@@ -12,7 +12,7 @@ pub mod llama_server;
 
 #[derive(Serialize, Clone)]
 pub struct EngineStatus {
-    /// "stopped" | "starting" | "ready" | "error"
+    /// "stopped" | "starting" | "ready" | "error" | "sleeping" (unloaded for being idle, D85)
     pub state: &'static str,
     pub message: Option<String>,
 }
@@ -34,6 +34,9 @@ pub struct SamplingOpts {
     pub frequency_penalty: Option<f32>,
     pub presence_penalty: Option<f32>,
     pub seed: Option<u64>,
+    /// Not a sampling parameter, but it travels with them: `Some(n)` = report the log-probability of each generated token and
+    /// of the `n` likeliest alternatives (`logprobs` of `/v1`, D91). `None` costs nothing.
+    pub logprobs: Option<usize>,
 }
 
 pub struct ChatRequest {
@@ -45,8 +48,41 @@ pub struct ChatRequest {
     pub sampling: SamplingOpts,
     /// Imagens das mensagens de usuário (já validadas em `image::parse_request_images`); só o motor próprio as usa.
     pub images: Vec<crate::image::ChatImage>,
+    /// Audio of user messages (already validated by `audio::parse_request_audios`); only for engines whose `audio()` is set.
+    pub audios: Vec<crate::audio::ChatAudio>,
     /// Gramática que restringe o texto gerado (`response_format`, D82): só o motor próprio a aplica.
     pub constraint: Option<std::sync::Arc<crate::grammar::Grammar>>,
+}
+
+/// One transcription (`/v1/audio/transcriptions`, D103): one audio, already 16 kHz mono 16-bit.
+pub struct TranscribeJob {
+    pub audio: crate::audio::ChatAudio,
+    /// two-letter ISO 639-1 code, lowercase
+    pub language: Option<String>,
+    pub temperature: f32,
+    pub max_tokens: u32,
+}
+
+impl TranscribeJob {
+    /// The transcription as an ordinary chat request with an instruction (the wording of llama.cpp b12606,
+    /// `common_chat_get_asr_prompt`).
+    pub fn into_chat(self) -> ChatRequest {
+        let content = match &self.language {
+            Some(l) => format!("Transcribe audio to text (language: {l})"),
+            None => "Transcribe audio to text".to_string(),
+        };
+        ChatRequest {
+            messages: vec![ChatMsg { role: "user".into(), content }],
+            temperature: Some(self.temperature),
+            max_tokens: Some(self.max_tokens),
+            stop: vec![],
+            // a transcription repeats words when the speaker does: no repetition penalty
+            sampling: SamplingOpts { repeat_penalty: Some(1.0), ..Default::default() },
+            images: vec![],
+            audios: vec![self.audio],
+            constraint: None,
+        }
+    }
 }
 
 /// Pedido de completar texto cru (`/v1/completions`), com ou sem sufixo (preenchimento no meio, FIM).
@@ -181,12 +217,29 @@ pub trait Engine: Send + Sync {
     async fn start(&self, settings: &Settings) -> Result<(), String>;
     async fn stop(&self);
     async fn status(&self) -> EngineStatus;
+    /// Loads the model again if it was unloaded for being idle (D85). Every request path calls this before reading the status.
+    async fn wake(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Process of an external engine, so its memory can be counted with Buriti's.
+    async fn child_pid(&self) -> Option<u32> {
+        None
+    }
     /// Gera a resposta em streaming (blocos `chat.completion.chunk`).
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String>;
     /// Completa texto cru em streaming (blocos `text_completion`, texto em `choices[0].text`).
     async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String>;
+    /// Speech to text (D103). An engine with a dedicated transcription prompt overrides this; the chunks may be chat
+    /// ones (`delta.content`) or text ones (`choices[0].text`), the last with a `finish_reason`.
+    async fn transcribe(&self, job: TranscribeJob) -> Result<ByteStream, String> {
+        self.chat(job.into_chat()).await
+    }
     /// O que o motor sabe fazer com imagens (`None` = nada; é o caso do llama.cpp nesta versão).
     fn vision(&self) -> Option<crate::image::VisionCaps> {
+        None
+    }
+    /// What the engine does with audio (D99; `None` = nothing, which is the case of the own engine for now).
+    fn audio(&self) -> Option<crate::audio::AudioCaps> {
         None
     }
     /// Chamada de funções (`tools`) no chat (D79): só o motor próprio, e só se o template do modelo carregado tiver ferramentas.

@@ -1,0 +1,42 @@
+Third-party notices
+
+Buriti is licensed under the Apache License 2.0 (see LICENSE and NOTICE). The parts listed here come from
+other projects and keep their own license.
+
+--------------------------------------------------------------------------------
+ggml (part of llama.cpp, https://github.com/ggml-org/llama.cpp, tag b12606)
+
+Used in:
+- src/native/ggml_tables.rs: lookup tables of the IQ quantization formats, values copied unchanged.
+- src/native/quant_ik.rs: the block layouts and decoding rules of the Q2_K, Q3_K and IQ formats, rewritten in
+  Rust from ggml-quants.c and ggml-common.h.
+- src/native/ucat.rs: Unicode category ranges, generated from llama.cpp's unicode-data.cpp.
+- src/native/audio/mel.rs and src/native/audio/encoder.rs: the log-mel preprocessing (padding, filter bank, scaling,
+  chunking) and the order of the Voxtral audio encoder graph, rewritten in Rust from tools/mtmd (mtmd-audio.cpp,
+  mtmd-subcontext.cpp, mtmd-graph.cpp, models/whisper-enc.cpp).
+- src/native/vision/qwen3vl.rs, src/image.rs (FitRule), web/index.html (fitSize) and the 3D rotary positions and
+  DeepStack in src/native/model.rs: the image size rule, the Qwen3-VL vision graph and the text model rules, rewritten
+  in Rust and JavaScript from tools/mtmd (mtmd-image.cpp, mtmd-graph.cpp, mtmd.cpp, models/qwen3vl.cpp),
+  src/models/qwen3vl.cpp and ggml's ops.cpp (interpolation, M-RoPE).
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -66,12 +66,32 @@ pub enum Dtype {
     Q5_1,
     Q5K,
     BF16,
+    // Q2_K, Q3_K e a familia IQ (`quant_ik.rs`); todos a partir de `Q2K`
+    Q2K,
+    Q3K,
+    IQ4NL,
+    IQ4XS,
+    IQ3XXS,
+    IQ3S,
+    IQ2XXS,
+    IQ2XS,
+    IQ2S,
+    IQ1S,
+    IQ1M,
 }
 
 impl Dtype {
-    pub const COUNT: usize = 11;
-    pub const NAMES: [&'static str; Dtype::COUNT] =
-        ["F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16"];
+    pub const COUNT: usize = 22;
+    pub const NAMES: [&'static str; Dtype::COUNT] = [
+        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "Q2_K", "Q3_K", "IQ4_NL", "IQ4_XS",
+        "IQ3_XXS", "IQ3_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ1_S", "IQ1_M",
+    ];
+
+    /// Q2_K, Q3_K ou um formato IQ (decodificados e multiplicados em `quant_ik.rs`).
+    #[inline]
+    pub fn is_ik(self) -> bool {
+        self as usize >= Dtype::Q2K as usize
+    }
 
     fn from_ggml(t: u32) -> Option<Dtype> {
         Some(match t {
@@ -82,9 +102,21 @@ impl Dtype {
             6 => Dtype::Q5_0,
             7 => Dtype::Q5_1,
             8 => Dtype::Q8_0,
+            10 => Dtype::Q2K,
+            11 => Dtype::Q3K,
             12 => Dtype::Q4K,
             13 => Dtype::Q5K,
             14 => Dtype::Q6K,
+            // 15 e o Q8_K: formato interno de ativacao do ggml, nunca de pesos
+            16 => Dtype::IQ2XXS,
+            17 => Dtype::IQ2XS,
+            18 => Dtype::IQ3XXS,
+            19 => Dtype::IQ1S,
+            20 => Dtype::IQ4NL,
+            21 => Dtype::IQ3S,
+            22 => Dtype::IQ2S,
+            23 => Dtype::IQ4XS,
+            29 => Dtype::IQ1M,
             30 => Dtype::BF16,
             _ => return None,
         })
@@ -103,6 +135,17 @@ impl Dtype {
             Dtype::Q4K => (256, 144),
             Dtype::Q5K => (256, 176),
             Dtype::Q6K => (256, 210),
+            Dtype::Q2K => (256, 84),
+            Dtype::Q3K => (256, 110),
+            Dtype::IQ4NL => (32, 18),
+            Dtype::IQ4XS => (256, 136),
+            Dtype::IQ3XXS => (256, 98),
+            Dtype::IQ3S => (256, 110),
+            Dtype::IQ2XXS => (256, 66),
+            Dtype::IQ2XS => (256, 74),
+            Dtype::IQ2S => (256, 82),
+            Dtype::IQ1S => (256, 50),
+            Dtype::IQ1M => (256, 56),
         }
     }
 }
@@ -236,7 +279,8 @@ impl Gguf {
             let data_start = r.p.div_ceil(align) * align;
             let tensors = infos
                 .into_iter()
-                .map(|(n, dims, ggml_type, off)| (n, TensorInfo { dims, ggml_type, offset: data_start + off }))
+                // saturado: um offset absurdo (arquivo malformado) cai na checagem de limites, sem estouro
+                .map(|(n, dims, ggml_type, off)| (n, TensorInfo { dims, ggml_type, offset: data_start.saturating_add(off) }))
                 .collect::<HashMap<_, _>>();
             (meta, tensors)
         };

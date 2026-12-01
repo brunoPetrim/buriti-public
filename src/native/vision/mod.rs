@@ -9,10 +9,21 @@
 #![allow(dead_code)]
 
 pub mod diag;
+pub mod gemm;
 pub mod mmproj;
 pub mod ops;
 pub mod prompt;
+pub mod qwen3vl;
 pub mod tower;
+
+/// The vision encoder next to a model: SmolVLM's (D58) or Qwen3-VL's (D105) with the image size rule in force.
+pub enum Tower {
+    Smol(mmproj::Mmproj),
+    Qwen(qwen3vl::QwenMmproj, crate::image::FitRule),
+}
+
+#[cfg(test)]
+mod qwen3vl_tests;
 
 #[cfg(test)]
 mod reference;

@@ -30,6 +30,15 @@ pub const PDF_TIMEOUT: Duration = Duration::from_secs(20);
 /// Teto da saída lida do filho (bytes). 8 MiB > 4 x 2M caracteres: se o teto for atingido, o texto já passa do
 /// corte de caracteres de `attach::finish_pdf_text` e a resposta sai marcada como cortada.
 pub const PDF_OUT_CAP: usize = 8 * 1024 * 1024;
+/// Largest PDF or DOCX that document search reads (D104). Attachments stay at `attach::MAX_FILE_BYTES`; the larger limit is
+/// given to the child as its second argument.
+pub const INDEX_MAX_BYTES: usize = 20 * 1024 * 1024;
+
+/// The size limit of this reader child: its second argument, never below the attachment limit nor above the search one.
+pub fn child_max_bytes() -> usize {
+    std::env::args().nth(2).and_then(|a| a.parse::<usize>().ok()).unwrap_or(MAX_FILE_BYTES).clamp(MAX_FILE_BYTES, INDEX_MAX_BYTES)
+}
+
 /// Teto de descompressão por fluxo (objetos, xref e conteúdo de página).
 pub const MAX_DECOMPRESSED: usize = 64 * 1024 * 1024;
 /// Mais páginas que isto: recusa (a extração seria lenta e o texto passaria do contexto de qualquer modelo).
@@ -100,10 +109,11 @@ pub fn extract_with_limits(bytes: &[u8], max_pages: usize) -> Result<String, Cor
     doc.extract_text_with_limit(&pages, MAX_DECOMPRESSED).map_err(|e| CoreErr::Failed(e.to_string()))
 }
 
-/// Corpo do processo filho (`buriti --pdf-extract`): devolve o código de saída.
-pub fn child_main() -> i32 {
+/// Setup common to the reader children (PDF here, DOCX in `crate::docx`): the watchdog and the test-only hooks.
+/// `Some(code)` = a test hook already did the work; exit with that code.
+pub fn reader_child_setup() -> Option<i32> {
     // VIGIA: um fio que encerra o processo no prazo, aconteça o que acontecer (leitura da entrada parada, laço
-    // infinito do lopdf, pai morto). Sem ele, um filho órfão bloqueado ficaria vivo para sempre (visto em teste).
+    // infinito do leitor, pai morto). Sem ele, um filho órfão bloqueado ficaria vivo para sempre (visto em teste).
     let deadline = std::env::var("BURITI_TEST_PDF_CHILD_DEADLINE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(Duration::from_millis).unwrap_or(CHILD_DEADLINE);
     thread::spawn(move || {
         thread::sleep(deadline);
@@ -124,12 +134,21 @@ pub fn child_main() -> i32 {
             let chunk = vec![b'a'; 64 * 1024];
             let mut out = std::io::stdout().lock();
             while out.write_all(&chunk).is_ok() {}
-            return 0;
+            return Some(0);
         }
         _ => {}
     }
+    None
+}
+
+/// Corpo do processo filho (`buriti --pdf-extract`): devolve o código de saída.
+pub fn child_main() -> i32 {
+    if let Some(code) = reader_child_setup() {
+        return code;
+    }
     let mut buf = Vec::new();
-    if std::io::stdin().lock().take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut buf).is_err() || buf.is_empty() || buf.len() > MAX_FILE_BYTES {
+    let max = child_max_bytes();
+    if std::io::stdin().lock().take(max as u64 + 1).read_to_end(&mut buf).is_err() || buf.is_empty() || buf.len() > max {
         eprintln!("entrada inválida");
         return EXIT_BAD_INPUT;
     }
@@ -160,13 +179,22 @@ pub fn timeout_from_env() -> Duration {
 }
 
 /// Extrai o texto reexecutando este binário; bloqueante (o servidor chama dentro de `spawn_blocking`).
-/// Uma extração por vez: PDFs simultâneos esperam na fila em vez de lançar vários processos pesados.
+/// Uma extração por vez (PDF ou DOCX): pedidos simultâneos esperam na fila em vez de lançar vários processos pesados.
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn extract_via_child(bytes: &[u8]) -> Result<String, String> {
-    let _fila = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let exe = std::env::current_exe().map_err(|e| format!("não foi possível localizar o executável: {e}"))?;
     run_child(&exe, bytes, timeout_from_env())
+}
+
+/// How an isolated reader child ended.
+pub enum ChildEnd {
+    /// the child exited by itself (`code` = `None` if killed by a signal)
+    Exited { code: Option<i32>, out: Vec<u8>, err: Vec<u8> },
+    /// the output reached `PDF_OUT_CAP`; the child was killed
+    Capped(Vec<u8>),
+    /// over the time limit; the child was killed
+    TimedOut,
 }
 
 /// Garante `kill` + `wait` do filho em QUALQUER saída de `run_child` (retorno antecipado, pânico): nenhum zumbi nem órfão.
@@ -191,19 +219,35 @@ impl Drop for Reaper {
     }
 }
 
-pub fn run_child(exe: &Path, bytes: &[u8], timeout: Duration) -> Result<String, String> {
+/// Runs this binary again with `arg`, feeding `bytes` on stdin, with a time limit and an output cap.
+pub fn run_isolated(exe: &Path, arg: &str, bytes: &[u8], timeout: Duration) -> Result<ChildEnd, String> {
+    run_isolated_capped(exe, arg, bytes, timeout, PDF_OUT_CAP)
+}
+
+/// `run_isolated` with the output cap chosen by the caller (the image decoder knows the size of its answer, D103).
+pub fn run_isolated_capped(exe: &Path, arg: &str, bytes: &[u8], timeout: Duration, out_cap: usize) -> Result<ChildEnd, String> {
+    run_isolated_full(exe, &[arg], bytes, timeout, out_cap)
+}
+
+/// Like `run_isolated`, with more than one argument (document search also passes its size limit, D104).
+pub fn run_isolated_with(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration) -> Result<ChildEnd, String> {
+    run_isolated_full(exe, args, bytes, timeout, PDF_OUT_CAP)
+}
+
+fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration, out_cap: usize) -> Result<ChildEnd, String> {
+    let _fila = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut cmd = Command::new(exe);
-    cmd.arg(PDF_CHILD_ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = Reaper(cmd.spawn().map_err(|e| format!("não foi possível iniciar o leitor de PDF: {e}"))?);
+    let mut child = Reaper(cmd.spawn().map_err(|e| format!("não foi possível iniciar o leitor de arquivos: {e}"))?);
     let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("não foi possível abrir os canais do leitor de PDF".into());
+        return Err("não foi possível abrir os canais do leitor de arquivos".into());
     };
     let data = bytes.to_vec();
     // três threads: escrever a entrada, ler a saída (com teto) e ler o erro (curto); nenhuma bloqueia o laço do tempo limite
@@ -217,8 +261,8 @@ pub fn run_child(exe: &Path, bytes: &[u8], timeout: Duration) -> Result<String, 
     let capped_w = capped.clone();
     let reader = thread::spawn(move || {
         let mut v = Vec::new();
-        let _ = (&mut stdout).take(PDF_OUT_CAP as u64).read_to_end(&mut v);
-        if v.len() >= PDF_OUT_CAP {
+        let _ = (&mut stdout).take(out_cap as u64).read_to_end(&mut v);
+        if v.len() >= out_cap {
             capped_w.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         v
@@ -253,22 +297,40 @@ pub fn run_child(exe: &Path, bytes: &[u8], timeout: Duration) -> Result<String, 
     let err = err_reader.join().unwrap_or_default();
 
     if timed_out {
-        return Err(msg_timeout(timeout));
+        return Ok(ChildEnd::TimedOut);
     }
     if killed_for_cap {
-        // saída acima do teto: usa o que veio (o corte de caracteres e o aviso de "cortado" ficam em finish_pdf_text)
-        return Ok(String::from_utf8_lossy(&out).into_owned());
+        return Ok(ChildEnd::Capped(out));
     }
-    let Some(status) = status else { return Err(msg_crash()) };
-    match status.code() {
-        Some(0) => Ok(String::from_utf8_lossy(&out).into_owned()),
-        Some(EXIT_ENCRYPTED) => Err(msg_encrypted()),
-        Some(EXIT_TOO_MANY_PAGES) => Err(msg_pages()),
-        Some(EXIT_FAILED) | Some(EXIT_BAD_INPUT) => {
-            let m = String::from_utf8_lossy(&err).trim().to_string();
-            Err(if m.is_empty() { "unknown failure".to_string() } else { m })
-        }
-        _ => Err(msg_crash()),
+    Ok(ChildEnd::Exited { code: status.and_then(|s| s.code()), out, err })
+}
+
+/// Like `extract_via_child`, for document search: files up to `INDEX_MAX_BYTES`.
+pub fn extract_large_via_child(bytes: &[u8]) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("não foi possível localizar o executável: {e}"))?;
+    let (max, timeout) = (INDEX_MAX_BYTES.to_string(), timeout_from_env());
+    outcome(run_isolated_with(&exe, &[PDF_CHILD_ARG, &max], bytes, timeout)?, timeout)
+}
+
+pub fn run_child(exe: &Path, bytes: &[u8], timeout: Duration) -> Result<String, String> {
+    outcome(run_isolated(exe, PDF_CHILD_ARG, bytes, timeout)?, timeout)
+}
+
+fn outcome(end: ChildEnd, timeout: Duration) -> Result<String, String> {
+    match end {
+        ChildEnd::TimedOut => Err(msg_timeout(timeout)),
+        // saída acima do teto: usa o que veio (o corte de caracteres e o aviso de "cortado" ficam em finish_pdf_text)
+        ChildEnd::Capped(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
+        ChildEnd::Exited { code, out, err } => match code {
+            Some(0) => Ok(String::from_utf8_lossy(&out).into_owned()),
+            Some(EXIT_ENCRYPTED) => Err(msg_encrypted()),
+            Some(EXIT_TOO_MANY_PAGES) => Err(msg_pages()),
+            Some(EXIT_FAILED) | Some(EXIT_BAD_INPUT) => {
+                let m = String::from_utf8_lossy(&err).trim().to_string();
+                Err(if m.is_empty() { "unknown failure".to_string() } else { m })
+            }
+            _ => Err(msg_crash()),
+        },
     }
 }
 

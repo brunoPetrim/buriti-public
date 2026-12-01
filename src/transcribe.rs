@@ -1,0 +1,474 @@
+//! `POST /v1/audio/transcriptions` (D103), in the shape of the OpenAI API: a `multipart/form-data` body with `file`,
+//! `model` and optionally `language`, `temperature` and `response_format` (`json`, the default, `text`, `srt`, `vtt` or
+//! `verbose_json`). Anything else is refused rather than ignored.
+//!
+//! The model gives no timestamps. For `srt`, `vtt` and `verbose_json` the audio is cut into blocks of at most 30 s at the
+//! quietest moment near the end of each block, every block is transcribed on its own, and the times are those of the
+//! blocks: coarse, and a word at a cut may suffer.
+//!
+//! The audio goes to the active engine (`Engine::audio`, D99/D100) through `Engine::transcribe`. By default that is an
+//! ordinary chat request with a transcription instruction (`TranscribeJob::into_chat`): a chat answer of an audio model,
+//! not a dedicated speech-to-text decoder, so the text may differ from what was said.
+//!
+//! The multipart reader is deliberately small: the body is already in memory (capped by the route), field names are
+//! matched exactly, and a malformed body is an error.
+
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+
+use crate::{
+    audio::{self, ChatAudio, SAMPLE_RATE},
+    engine::{sse_events, Engine, TranscribeJob},
+    openai::{engine_failure, oai_err, ready_engine},
+    server::Shared,
+};
+
+/// The largest request body (OpenAI's own file limit). 5 minutes of 16 kHz mono 16-bit audio are 9.6 MB; stereo or
+/// higher rates reach this limit sooner.
+pub const MAX_BODY: usize = 25 * 1024 * 1024;
+const MAX_PARTS: usize = 16;
+
+#[derive(Debug)]
+pub struct Part<'a> {
+    pub name: String,
+    pub data: &'a [u8],
+}
+
+/// The boundary of a `multipart/form-data` content type.
+pub fn boundary(content_type: &str) -> Option<String> {
+    let mut parts = content_type.split(';');
+    if !parts.next()?.trim().eq_ignore_ascii_case("multipart/form-data") {
+        return None;
+    }
+    let b = parts.find_map(|p| {
+        let (k, v) = p.trim().split_once('=')?;
+        k.eq_ignore_ascii_case("boundary").then(|| v.trim().trim_matches('"').to_string())
+    })?;
+    (!b.is_empty() && b.len() <= 200).then_some(b)
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    let first = *needle.first()?;
+    let mut at = 0;
+    while at + needle.len() <= hay.len() {
+        let p = at + hay[at..=hay.len() - needle.len()].iter().position(|&c| c == first)?;
+        if &hay[p..p + needle.len()] == needle {
+            return Some(p);
+        }
+        at = p + 1;
+    }
+    None
+}
+
+/// The value of a quoted (or bare) parameter of a `Content-Disposition` header.
+fn disposition_param(header: &str, key: &str) -> Option<String> {
+    let mut rest = header.split_once(';')?.1;
+    loop {
+        let (k, after) = rest.split_once('=')?;
+        let (value, next) = match after.strip_prefix('"') {
+            Some(q) => {
+                let end = q.find('"')?;
+                (&q[..end], q[end + 1..].split_once(';').map_or("", |x| x.1))
+            }
+            None => match after.split_once(';') {
+                Some((v, n)) => (v.trim(), n),
+                None => (after.trim(), ""),
+            },
+        };
+        if k.trim().eq_ignore_ascii_case(key) {
+            return Some(value.to_string());
+        }
+        rest = next;
+    }
+}
+
+/// Splits a `multipart/form-data` body into its parts.
+pub fn parse_multipart<'a>(body: &'a [u8], boundary: &str) -> Result<Vec<Part<'a>>, String> {
+    let bad = |w: &str| format!("Malformed multipart body: {w}.");
+    let open = format!("--{boundary}").into_bytes();
+    let delim = format!("\r\n--{boundary}").into_bytes();
+    let start = find(body, &open).ok_or_else(|| bad("the boundary was not found"))?;
+    let mut rest = &body[start + open.len()..];
+    let mut out: Vec<Part> = Vec::new();
+    loop {
+        if rest.starts_with(b"--") {
+            return Ok(out);
+        }
+        rest = rest.strip_prefix(b"\r\n").ok_or_else(|| bad("a boundary line is not followed by a line break"))?;
+        let head_end = find(rest, b"\r\n\r\n").ok_or_else(|| bad("a part has no headers"))?;
+        if head_end > 4096 {
+            return Err(bad("the headers of a part are too long"));
+        }
+        let headers = String::from_utf8_lossy(&rest[..head_end]);
+        let name = headers
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().eq_ignore_ascii_case("content-disposition").then(|| disposition_param(v, "name"))?
+            })
+            .ok_or_else(|| bad("a part has no name"))?;
+        let data = &rest[head_end + 4..];
+        let end = find(data, &delim).ok_or_else(|| bad("a part is not closed (truncated upload?)"))?;
+        if out.len() >= MAX_PARTS {
+            return Err(bad("too many parts"));
+        }
+        out.push(Part { name, data: &data[..end] });
+        rest = &data[end + delim.len()..];
+    }
+}
+
+#[derive(Debug)]
+pub struct Fields<'a> {
+    pub file: &'a [u8],
+    pub language: Option<String>,
+    pub temperature: f32,
+    pub format: Format,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Json,
+    Text,
+    Srt,
+    Vtt,
+    Verbose,
+}
+
+/// Checks the fields of the form. Unknown or unsupported fields are errors.
+pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
+    let (mut file, mut model, mut language, mut temperature, mut format, mut granularity) = (None, None, None, None, None, None);
+    for p in parts {
+        let text = || std::str::from_utf8(p.data).map(str::trim).map_err(|_| format!("The field `{}` is not text.", p.name));
+        let seen = match p.name.as_str() {
+            "file" => file.replace(p.data).is_some(),
+            "model" => model.replace(text()?).is_some(),
+            "language" => language.replace(text()?).is_some(),
+            "temperature" => temperature.replace(text()?).is_some(),
+            "response_format" => format.replace(text()?).is_some(),
+            "timestamp_granularities[]" => granularity.replace(text()?).is_some(),
+            // a client may say explicitly that it does not want streaming
+            "stream" if text()?.eq_ignore_ascii_case("false") => false,
+            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format).", other.chars().take(40).collect::<String>())),
+        };
+        if seen {
+            return Err(format!("The field `{}` is repeated.", p.name));
+        }
+    }
+    let file = file.ok_or("The field `file` is required.")?;
+    if model.is_none_or(str::is_empty) {
+        return Err("The field `model` is required.".into());
+    }
+    let language = match language.filter(|l| !l.is_empty()) {
+        None => None,
+        Some(l) if l.len() == 2 && l.bytes().all(|b| b.is_ascii_alphabetic()) => Some(l.to_ascii_lowercase()),
+        Some(_) => return Err("`language` must be a two-letter ISO 639-1 code (for example `en` or `pt`).".into()),
+    };
+    let temperature = match temperature.filter(|t| !t.is_empty()) {
+        None => 0.0,
+        Some(t) => t.parse::<f32>().ok().filter(|t| (0.0..=1.0).contains(t)).ok_or("`temperature` must be a number from 0 to 1.")?,
+    };
+    let format = match format.filter(|f| !f.is_empty()) {
+        None | Some("json") => Format::Json,
+        Some("text") => Format::Text,
+        Some("srt") => Format::Srt,
+        Some("vtt") => Format::Vtt,
+        Some("verbose_json") => Format::Verbose,
+        Some(_) => return Err("`response_format` must be `json`, `text`, `srt`, `vtt` or `verbose_json`.".into()),
+    };
+    match granularity {
+        None => {}
+        Some("segment") if format == Format::Verbose => {}
+        Some(_) => return Err("`timestamp_granularities[]` only accepts `segment`, with `verbose_json` (word timestamps are not produced).".into()),
+    }
+    Ok(Fields { file, language, temperature, format })
+}
+
+/// The output budget of a transcription: generous for speech (about 3 to 5 tokens per second) and inside the context.
+pub fn output_budget(ctx: usize, audio_tokens: usize, seconds: usize) -> Option<u32> {
+    let free = ctx.saturating_sub(audio_tokens + 64);
+    let n = (seconds * 8 + 64).min(free).min(ctx / 2);
+    (n >= 32).then_some(n as u32)
+}
+
+fn bad(msg: impl Into<String>) -> Response {
+    oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", msg)
+}
+
+/// Blocks of at most 30 s (start, end, in samples), each cut at the quietest 200 ms near its end. The last block keeps at
+/// least 10 s: given a few seconds alone, Voxtral tends to answer them instead of transcribing.
+fn blocks(s: &[i16]) -> Vec<(usize, usize)> {
+    let rate = SAMPLE_RATE as usize;
+    let (max, window) = (30 * rate, rate / 5);
+    let mut out = Vec::new();
+    let mut at = 0;
+    while s.len() - at > max {
+        let hi = (at + max).min(s.len() - 10 * rate);
+        let lo = (at + 20 * rate).min(hi - 5 * rate);
+        let loud = |p: usize| s[p..p + window].iter().map(|&v| i64::from(v).abs()).sum::<i64>();
+        // the last of the equally quiet windows keeps the block long
+        let best = (lo..=hi - window).step_by(window / 2).min_by_key(|&p| (loud(p), usize::MAX - p)).unwrap_or(hi - window);
+        let cut = best + window / 2;
+        out.push((at, cut));
+        at = cut;
+    }
+    out.push((at, s.len()));
+    out
+}
+
+/// SubRip (`vtt` = false) or WebVTT text from (start, end, text) in seconds.
+fn subtitles(segments: &[(f64, f64, String)], vtt: bool) -> String {
+    let time = |t: f64| {
+        let ms = (t * 1000.0).round() as u64;
+        format!("{:02}:{:02}:{:02}{}{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, if vtt { '.' } else { ',' }, ms % 1000)
+    };
+    let mut out = String::from(if vtt { "WEBVTT\n\n" } else { "" });
+    for (i, (start, end, text)) in segments.iter().enumerate() {
+        if !vtt {
+            out.push_str(&format!("{}\n", i + 1));
+        }
+        out.push_str(&format!("{} --> {}\n{text}\n\n", time(*start), time(*end)));
+    }
+    out
+}
+
+/// One pass of the model over one piece of audio.
+async fn transcribe_one(engine: &dyn Engine, samples: &[i16], language: Option<String>, temperature: f32, ctx: usize, audio_tokens: usize) -> Result<String, Response> {
+    let Some(max_tokens) = output_budget(ctx, audio_tokens, samples.len().div_ceil(SAMPLE_RATE as usize)) else {
+        return Err(bad(format!("The audio does not fit in the configured context (about {audio_tokens} tokens of audio, context of {ctx}). Send a shorter clip or raise the context in Settings.")));
+    };
+    let floats = samples.iter().map(|&s| s as f32 / 32768.0).collect();
+    let job = TranscribeJob { audio: ChatAudio { msg: 0, wav: wav_of(samples), samples: floats }, language, temperature, max_tokens };
+    let upstream = engine.transcribe(job).await.map_err(|e| engine_failure(crate::errcode::english(&e)))?;
+    let (mut text, mut finish) = (String::new(), None);
+    let mut events = Box::pin(sse_events(upstream));
+    while let Some(v) = events.next().await {
+        if let Some(e) = engine_error(&v) {
+            return Err(oai_err(StatusCode::BAD_GATEWAY, "engine_error", e));
+        }
+        let choice = &v["choices"][0];
+        text.push_str(choice["delta"]["content"].as_str().or_else(|| choice["text"].as_str()).unwrap_or(""));
+        if let Some(f) = v["choices"][0]["finish_reason"].as_str() {
+            finish = Some(f.to_string());
+        }
+    }
+    match finish.as_deref() {
+        Some("stop") => Ok(text.trim().to_string()),
+        // a cut transcription looks complete to the client, so it is an error
+        Some("length") => Err(bad("The transcription did not finish within the output limit (context too small for this clip, or the model kept repeating). Raise the context or send a shorter clip.")),
+        _ => Err(oai_err(StatusCode::BAD_GATEWAY, "engine_error", "The engine stopped before finishing the transcription.")),
+    }
+}
+
+pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let Some(b) = headers.get(header::CONTENT_TYPE).and_then(|h| h.to_str().ok()).and_then(boundary) else {
+        return bad("The body must be multipart/form-data with the fields `file` and `model`.");
+    };
+    // parsing and resampling up to 25 MB: off the async threads
+    let prepared = tokio::task::spawn_blocking(move || {
+        let parts = parse_multipart(&raw, &b)?;
+        let f = parse_fields(&parts)?;
+        let samples = crate::wavconv::to_16k_mono(f.file)?;
+        Ok::<_, String>((samples, f.language, f.temperature, f.format))
+    })
+    .await;
+    let (samples, language, temperature, format) = match prepared {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => return bad(e),
+        Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
+    };
+    let engine = match ready_engine(&st).await {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    let Some(caps) = engine.audio() else {
+        return bad("The active model or engine does not accept audio. Load an audio model (Voxtral Mini) with its audio projector.");
+    };
+    let ctx = st.settings.read().await.ctx_size as usize;
+    let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
+    let pieces = if timed { blocks(&samples) } else { vec![(0, samples.len())] };
+    let rate = f64::from(SAMPLE_RATE);
+    let mut segments = Vec::new();
+    for (a, z) in pieces {
+        let piece = &samples[a..z];
+        match transcribe_one(&*engine, piece, language.clone(), temperature, ctx, caps.tokens(piece.len())).await {
+            Ok(text) if timed && text.is_empty() => {}
+            Ok(text) => segments.push((a as f64 / rate, z as f64 / rate, text)),
+            Err(r) => return r,
+        }
+    }
+    let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
+    match format {
+        Format::Json => Json(json!({ "text": text })).into_response(),
+        Format::Text => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{text}\n")).into_response(),
+        Format::Srt => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], subtitles(&segments, false)).into_response(),
+        Format::Vtt => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], subtitles(&segments, true)).into_response(),
+        Format::Verbose => {
+            let list: Vec<Value> = segments.iter().enumerate().map(|(i, (a, z, t))| json!({ "id": i, "start": a, "end": z, "text": t })).collect();
+            let mut out = json!({ "task": "transcribe", "duration": samples.len() as f64 / rate, "text": text, "segments": list });
+            if let Some(l) = language {
+                out["language"] = json!(l);
+            }
+            Json(out).into_response()
+        }
+    }
+}
+
+/// An error the engine reports inside the stream (the own engine's `buriti_error`, or llama-server's `error`).
+pub fn engine_error(v: &Value) -> Option<String> {
+    if let Some(en) = v["buriti_error"]["en"].as_str() {
+        return Some(en.to_string());
+    }
+    let e = v.get("error").filter(|e| !e.is_null())?;
+    Some(e["message"].as_str().map(str::to_string).unwrap_or_else(|| e.to_string()))
+}
+
+/// The WAV shape the engines take (the one `audio::parse_wav` accepts).
+pub fn wav_of(samples: &[i16]) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut w = Vec::with_capacity(audio::HEADER_LEN + data as usize);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    w.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        w.extend_from_slice(&s.to_le_bytes());
+    }
+    w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A multipart body: `(name, value)` parts.
+    pub fn body(b: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (n, v) in parts {
+            out.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{n}\"{}\r\n\r\n", if *n == "file" { "; filename=\"a;b.wav\"\r\nContent-Type: audio/wav" } else { "" }).bytes());
+            out.extend_from_slice(v);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend(format!("--{b}--\r\n").bytes());
+        out
+    }
+
+    #[test]
+    fn boundary_of_content_types() {
+        assert_eq!(boundary("multipart/form-data; boundary=abc").as_deref(), Some("abc"));
+        assert_eq!(boundary("Multipart/Form-Data; charset=utf-8; boundary=\"a b\"").as_deref(), Some("a b"));
+        for bad in ["application/json", "multipart/form-data", "multipart/form-data; boundary=", "multipart/mixed; boundary=a"] {
+            assert!(boundary(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parts_keep_their_bytes_exactly() {
+        // binary data with line breaks, dashes and a partial boundary inside
+        let data = b"RIFF\r\n--XY\r\n\r\n--X\0\xff\r\n".to_vec();
+        let b = body("XYZ", &[("model", b"m"), ("file", &data)]);
+        let p = parse_multipart(&b, "XYZ").unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].name.as_str(), p[0].data), ("model", &b"m"[..]));
+        assert_eq!((p[1].name.as_str(), p[1].data), ("file", &data[..]));
+        // the name is not taken from `filename`
+        let odd = b"--q\r\nContent-Disposition: form-data; filename=\"name=model\"; name=\"file\"\r\n\r\nx\r\n--q--\r\n";
+        assert_eq!(parse_multipart(odd, "q").unwrap()[0].name, "file");
+    }
+
+    #[test]
+    fn broken_multipart_is_refused() {
+        let good = body("q", &[("model", b"m")]);
+        for bad in [&good[..good.len() - 12], &b"no boundary"[..], b"--q\r\nX: y\r\n\r\nv\r\n--q--\r\n", b"--qjunk"] {
+            assert!(parse_multipart(bad, "q").is_err(), "{:?}", String::from_utf8_lossy(bad));
+        }
+        let many = body("q", &vec![("a", &b"1"[..]); MAX_PARTS + 1]);
+        assert!(parse_multipart(&many, "q").unwrap_err().contains("too many"));
+    }
+
+    fn fields(parts: &[(&str, &[u8])]) -> Result<(Option<String>, f32, bool), String> {
+        let b = body("q", parts);
+        let p = parse_multipart(&b, "q").unwrap();
+        parse_fields(&p).map(|f| (f.language, f.temperature, f.format == Format::Text))
+    }
+
+    #[test]
+    fn fields_are_checked_and_unknown_ones_refused() {
+        let base: [(&str, &[u8]); 2] = [("file", b"x"), ("model", b"whisper-1")];
+        assert_eq!(fields(&base).unwrap(), (None, 0.0, false));
+        let with = |extra: (&str, &'static [u8])| fields(&[base[0], base[1], extra]);
+        assert_eq!(with(("language", b"PT")).unwrap().0.as_deref(), Some("pt"));
+        assert_eq!(with(("temperature", b"0.4")).unwrap().1, 0.4);
+        assert!(with(("response_format", b"text")).unwrap().2);
+        assert!(!with(("response_format", b"json")).unwrap().2);
+        assert!(with(("stream", b"false")).is_ok());
+        for (extra, word) in [
+            (("response_format", &b"xml"[..]), "json"),
+            (("response_format", b"diarized_json"), "json"),
+            (("language", b"english"), "ISO"),
+            (("temperature", b"2"), "0 to 1"),
+            (("temperature", b"nan"), "0 to 1"),
+            (("stream", b"true"), "stream"),
+            (("prompt", b"names"), "prompt"),
+            (("timestamp_granularities[]", b"word"), "timestamp"),
+            (("model", b"again"), "repeated"),
+        ] {
+            let e = with(extra).unwrap_err();
+            assert!(e.contains(word), "{extra:?}: {e}");
+        }
+        assert!(fields(&[base[1]]).unwrap_err().contains("file"));
+        assert!(fields(&[base[0]]).unwrap_err().contains("model"));
+        assert!(fields(&[base[0], ("model", b" ")]).unwrap_err().contains("model"));
+    }
+
+    #[test]
+    fn long_audio_is_cut_at_a_quiet_moment_and_loses_nothing() {
+        let rate = SAMPLE_RATE as usize;
+        // 70 s of tone with a pause at 27 s
+        let mut s = vec![1000i16; 70 * rate];
+        s[27 * rate..27 * rate + rate / 2].fill(0);
+        let cuts = blocks(&s);
+        assert_eq!(cuts[0].0, 0);
+        assert!((27 * rate..=27 * rate + rate / 2).contains(&cuts[0].1), "{cuts:?}");
+        assert!(cuts.windows(2).all(|w| w[0].1 == w[1].0));
+        assert_eq!(cuts.last().unwrap().1, s.len());
+        assert!(cuts.iter().all(|&(a, b)| b - a <= 30 * rate && b - a >= 10 * rate), "{cuts:?}");
+        let short = blocks(&s[..31 * rate]);
+        assert!(short.len() == 2 && short[1].1 - short[1].0 >= 10 * rate, "{short:?}");
+        assert_eq!(blocks(&s[..rate]), vec![(0, rate)]);
+        assert_eq!(blocks(&s[..30 * rate + 1]).len(), 2);
+        let seg = [(0.0, 27.25, "a".to_string()), (27.25, 3661.5, "b".to_string())];
+        assert_eq!(subtitles(&seg, false), "1\n00:00:00,000 --> 00:00:27,250\na\n\n2\n00:00:27,250 --> 01:01:01,500\nb\n\n");
+        assert!(subtitles(&seg, true).starts_with("WEBVTT\n\n00:00:00.000 --> 00:00:27.250\na\n"));
+    }
+
+    #[test]
+    fn output_budget_stays_inside_the_context() {
+        assert_eq!(output_budget(4096, 375, 30), Some(304));
+        assert_eq!(output_budget(2048, 1875, 150), Some(109)); // what is left
+        assert_eq!(output_budget(2048, 1875 + 100, 150), None);
+        assert_eq!(output_budget(32768, 3750, 300), Some(2464));
+        assert_eq!(output_budget(512, 187, 300), Some(256)); // never above half the context
+    }
+
+    #[test]
+    fn the_wav_built_here_is_the_one_the_engines_accept() {
+        let s: Vec<i16> = (0..2000).map(|i| (i * 31) as i16).collect();
+        let back = audio::parse_wav(&wav_of(&s)).unwrap();
+        assert_eq!(back, s.iter().map(|&v| v as f32 / 32768.0).collect::<Vec<_>>());
+    }
+}

@@ -106,7 +106,10 @@ html.js .menu-btn { display: inline-flex; }
 .menu-btn .bars, .menu-btn .bars::before, .menu-btn .bars::after { display: block; width: 16px; height: 2px; background: currentColor; border-radius: 1px; content: ""; position: relative; }
 .menu-btn .bars::before { position: absolute; top: -5px; left: 0; }
 .menu-btn .bars::after { position: absolute; top: 5px; left: 0; }
-.lang-select { font: 13px var(--mono); color: var(--fg); background: var(--bg-2); border: 1px solid var(--line); border-radius: 4px; padding: 5px 6px; max-width: 150px; }
+.lang-select { font: 13px var(--mono); color: var(--fg); background: var(--bg-2); border: 1px solid var(--line); border-radius: 4px; padding: 5px 6px; max-width: 190px; }
+/* the three header controls have the same height, also when their labels are hidden */
+.theme-btn, .menu-btn, .lang-select { box-sizing: border-box; height: 32px; }
+.theme-btn, .menu-btn { min-width: 38px; justify-content: center; }
 html[dir="rtl"] .tools { margin-left: 0; margin-right: auto; }
 html[dir="rtl"] ul, html[dir="rtl"] ol { padding-left: 0; padding-right: 22px; }
 html[dir="rtl"] th, html[dir="rtl"] td, html[dir="rtl"] caption { text-align: right; }
@@ -204,7 +207,7 @@ footer p { margin: 0 0 8px; }
   .hero { padding-top: 32px; }
   .brand span { display: none; }
   .theme-btn .lbl, .menu-btn .lbl { display: none; }
-  .lang-select { max-width: 96px; }
+  .lang-select { max-width: 48vw; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

@@ -1,21 +1,33 @@
 mod attach;
+mod audio;
 mod catalog;
+mod child_guard;
 mod config;
+mod docx;
 mod download;
 mod embeddings;
 mod engine;
 mod errcode;
 mod fim;
+mod forced;
 mod gpu;
 mod grammar;
 mod history;
+mod idle;
 mod image;
 mod jsonschema;
+mod logprobs;
 mod native;
 mod openai;
+mod parallel;
 mod pdf;
+mod responses;
+mod search;
 mod server;
 mod tools;
+mod transcribe;
+mod v1_images;
+mod wavconv;
 
 use std::sync::Arc;
 
@@ -29,6 +41,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Processo filho do leitor de PDF (D55): tratado ANTES de tudo (sem servidor, portas, navegador nem configurações).
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf::PDF_CHILD_ARG) {
         std::process::exit(pdf::child_main());
+    }
+    // DOCX reader child (D99): same isolation as the PDF one.
+    if std::env::args_os().nth(1).is_some_and(|a| a == docx::DOCX_CHILD_ARG) {
+        std::process::exit(docx::child_main());
+    }
+    // Image decoder child (D103): same isolation as the PDF one.
+    if std::env::args_os().nth(1).is_some_and(|a| a == v1_images::IMAGE_CHILD_ARG) {
+        std::process::exit(v1_images::child_main());
     }
     // `buriti --gpu-info [--json]` (G1, D62): lists GPU adapters and exits; also used as the isolated child of /api/system.
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu::GPU_INFO_ARG) {
@@ -71,8 +91,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // A porta é escolhida (e aberta) antes de tudo: se a preferida estiver ocupada, usa a próxima livre
     let (listener, port, port_note) = paths.bind_web().await?;
     let engines = Engines {
-        llama: Arc::new(LlamaServerEngine::new(paths.clone(), settings.engine_port)),
-        native: Arc::new(native::NativeEngine::new(paths.clone())),
+        llama: Arc::new(idle::IdleEngine::new(Arc::new(LlamaServerEngine::new(paths.clone(), settings.engine_port)), paths.clone())),
+        native: Arc::new(idle::IdleEngine::new(Arc::new(native::NativeEngine::new(paths.clone())), paths.clone())),
     };
 
     // Vida real: se já há motor e modelo configurados, o motor sobe sozinho.

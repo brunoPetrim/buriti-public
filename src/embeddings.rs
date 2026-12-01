@@ -602,7 +602,6 @@ async fn reap_when_idle(path: PathBuf) {
 }
 
 /// Descarta o residente agora (por exemplo, ao trocar de modelo ou parar o motor).
-#[allow(dead_code)]
 pub fn drop_resident() {
     *RESIDENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
@@ -624,9 +623,11 @@ fn file_name_of(path: &str, fallback: &str) -> String {
     Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.to_string())
 }
 
-/// Nome do arquivo do modelo de embeddings padrão (`BURITI_EMBED_MODEL`, um .gguf da pasta de modelos), se configurado.
-fn default_embed_model() -> Option<String> {
-    std::env::var("BURITI_EMBED_MODEL").ok().map(|s| s.trim().to_string()).filter(|s| crate::config::valid_model_name(s))
+/// Nome do arquivo do modelo de embeddings padrão: o de `BURITI_EMBED_MODEL` (um .gguf da pasta de modelos), senão o modelo de
+/// embeddings do catálogo, se já foi baixado (D87). O plano de memória ainda decide se ele cabe.
+pub(crate) fn default_embed_model(models: &Path) -> Option<String> {
+    let env = std::env::var("BURITI_EMBED_MODEL").ok().map(|s| s.trim().to_string()).filter(|s| crate::config::valid_model_name(s));
+    env.or_else(|| crate::catalog::CATALOG.iter().find(|e| e.embedding && models.join(e.file).is_file()).map(|e| e.file.to_string()))
 }
 
 /// Resolve um nome da pasta de modelos para o arquivo (só nome simples, `.gguf` com o cabeçalho certo).
@@ -652,7 +653,7 @@ fn resolve_target(requested: Option<&str>, chat_id: &str, models: &Path) -> Resu
             None => Err(format!("Modelo de embeddings `{r}` não encontrado na pasta de modelos ({}). Coloque o .gguf lá, ou omita `model` para usar o modelo do chat.", models.display())),
         },
         // outros nomes (`text-embedding-3-small`, `default`...) são apelidos que os clientes mandam: valem como "o padrão do Buriti"
-        _ => Ok(match default_embed_model().and_then(|n| models_dir_file(models, &n).map(|p| (n, p))) {
+        _ => Ok(match default_embed_model(models).and_then(|n| models_dir_file(models, &n).map(|p| (n, p))) {
             Some((name, path)) if name != chat_id => Target::Dedicated { name, path, explicit: false },
             _ => Target::Chat,
         }),
@@ -709,7 +710,10 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     let result = match dedicated_path {
         Some(path) => run_dedicated(path, mode, job).await,
         None => {
-            if status.state != "ready" {
+            if let Err(e) = eng.wake().await {
+                return failure(e);
+            }
+            if eng.status().await.state != "ready" {
                 return api_err(StatusCode::CONFLICT, "model_not_ready", "Nenhum modelo carregado e pronto. Abra o Buriti, escolha o modelo e inicie o motor (ou nomeie um modelo de embeddings dedicado em `model`).");
             }
             eng.embed(job).await
@@ -783,7 +787,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Response {
     Json(json!({
         "ram_total_mb": ram_total_mb, "ram_available_mb": ram_available_mb, "chat_model": chat_id, "chat_on_gpu": chat_on_gpu,
         "current": current.to_json(),
-        "default_dedicated": default_embed_model(),
+        "default_dedicated": default_embed_model(&st.paths.models),
         "reference_embedder_mb": REFERENCE_EMBED_BYTES / 1_048_576,
         "candidates": candidates,
     }))

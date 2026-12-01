@@ -186,7 +186,7 @@ impl Mmproj {
     }
 }
 
-fn get_u(g: &Gguf, key: &str) -> Result<usize, String> {
+pub(super) fn get_u(g: &Gguf, key: &str) -> Result<usize, String> {
     let v = g.u64(key)?;
     usize::try_from(v).map_err(|_| format!("valor enorme em {key}"))
 }
@@ -261,7 +261,7 @@ fn read_hparams(g: &Gguf) -> Result<VisionHparams, String> {
 
 /// Localiza o tensor, confere `dims` e que os bytes cabem no arquivo; devolve a matriz
 /// `rows × cols` (linhas contíguas, `cols` múltiplo do bloco da quantização).
-fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Result<Mat, String> {
+pub(super) fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Result<Mat, String> {
     let info = g.tensors.get(name).ok_or_else(|| format!("tensor ausente no mmproj: {name}"))?;
     if info.dims != dims {
         return Err(format!("forma inesperada de {name}: {:?} (esperado {:?})", info.dims, dims));
@@ -279,12 +279,12 @@ fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Re
     Ok(Mat { off: info.offset, dtype, rows, cols })
 }
 
-fn mat(g: &Gguf, name: &str, rows: usize, cols: usize) -> Result<Mat, String> {
+pub(super) fn mat(g: &Gguf, name: &str, rows: usize, cols: usize) -> Result<Mat, String> {
     mat_raw(g, name, &[cols, rows], rows, cols)
 }
 
 /// Lê um vetor pequeno (F32/F16/BF16) como `f32`, conferindo o tamanho.
-fn vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Vec<f32>, String> {
+pub(super) fn vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Vec<f32>, String> {
     opt_vec_f32(g, name, len)?.ok_or_else(|| format!("tensor ausente no mmproj: {name}"))
 }
 

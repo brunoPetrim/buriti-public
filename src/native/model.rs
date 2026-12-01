@@ -10,12 +10,17 @@ use rayon::prelude::*;
 #[path = "starcoder2.rs"]
 pub(crate) mod starcoder2;
 
+/// Gemma 2 contra uma referência ingênua em f64 e os formatos de chat novos (modelos sintéticos, D94), num arquivo à parte.
+#[cfg(test)]
+#[path = "new_arch_tests.rs"]
+mod new_arch_tests;
+
 use super::{
     gguf::{Dtype, Gguf, Value},
     kernels::{dot_row_q, dot_row_q_x4, dot_row_q_x8, Act, ActCache},
     repack::{Kind32, Repacked},
     f16::store_f16,
-    vmath::{attend_group, gelu_mul, silu_mul},
+    vmath::{attend_group, attend_group_capped, gelu_mul, silu_mul},
     quant::{dequant_row, dot_f32, dot_row, f16_to_f32},
     tokenizer::Tokenizer,
 };
@@ -42,6 +47,66 @@ pub struct Config {
     pub n_rot: usize,
     /// fator que multiplica cos e sen do RoPE (`attn_factor` do longrope; 1 nos demais)
     pub rope_mscale: f32,
+    /// mistura de especialistas (MoE): quantos há e quantos cada token usa (0 = FFN densa)
+    pub n_expert: usize,
+    pub n_expert_used: usize,
+    /// MoE: renormaliza os pesos dos especialistas escolhidos para somarem 1 (Granite-MoE; o OLMoE não)
+    pub moe_norm: bool,
+    /// escala das pontuações de atenção no lugar de 1/√head_dim (Granite); 0 = a padrão
+    pub att_scale: f32,
+    /// fator que multiplica a saída da atenção e da FFN antes da soma residual (Granite; 1 nos demais)
+    pub residual_scale: f32,
+    /// os logits são divididos por este valor (Granite); 0 = sem
+    pub logit_scale: f32,
+    /// Gemma 2: soft capping das pontuações de atenção, `cap · tanh(s / cap)`; 0 = sem
+    pub att_softcap: f32,
+    /// Gemma 2: o mesmo nos logits finais; 0 = sem
+    pub final_softcap: f32,
+}
+
+/// Especialistas de uma camada MoE. Cada um é uma fatia (por linhas) dos tensores 3D do arquivo.
+struct Moe {
+    /// roteador: `n_expert` linhas de `n_embd` valores em f32
+    gate_inp: Vec<f32>,
+    experts: Vec<Expert>,
+}
+
+struct Expert {
+    gate: Tensor,
+    up: Tensor,
+    down: Tensor,
+}
+
+/// O reempacotamento copia os pesos para a memória própria do processo; um arquivo que ocupa mais da metade da RAM fica
+/// no mmap (o sistema descarta e relê as páginas conforme precisa), mais lento mas sem estourar a memória (D90).
+fn too_big_to_copy(file_bytes: usize) -> bool {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total = sys.total_memory();
+    total > 0 && file_bytes as u64 > total / 2
+}
+
+/// Escolhe os `k` especialistas de um token a partir das pontuações do roteador: softmax sobre TODOS, os `k` maiores
+/// (empate: o de menor índice), renormalizados se `norm` (como o `build_moe_ffn` do llama.cpp). Devolve em ordem de
+/// índice: é a ordem da soma, igual no caminho de um token e no lote.
+fn moe_select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f32)> {
+    let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut p: Vec<(usize, f32)> = logits.iter().map(|&x| (x - max).exp()).enumerate().collect();
+    let sum: f32 = p.iter().map(|&(_, v)| v).sum();
+    p.iter_mut().for_each(|e| e.1 /= sum);
+    p.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    p.truncate(k);
+    if norm {
+        let s: f32 = p.iter().map(|&(_, v)| v).sum();
+        p.iter_mut().for_each(|e| e.1 /= s);
+    }
+    p.sort_by_key(|e| e.0);
+    p
+}
+
+/// Pontuações do roteador para um token (produto em f32, sem quantizar a entrada).
+fn moe_logits(gate_inp: &[f32], h: &[f32]) -> Vec<f32> {
+    gate_inp.chunks_exact(h.len()).map(|row| row.iter().zip(h).map(|(a, b)| a * b).sum()).collect()
 }
 
 /// Ponteiro mutável que pode atravessar threads: o `matmat` o usa para que cada tarefa escreva só nas
@@ -130,6 +195,8 @@ struct Layer {
     w_gate: Tensor,
     w_up: Tensor,
     w_down: Tensor,
+    /// camada MoE: `w_gate`/`w_up`/`w_down` ficam vazios e a FFN é a dos especialistas
+    moe: Option<Moe>,
 }
 
 pub struct Model {
@@ -148,6 +215,70 @@ pub struct Model {
     n_ctx_orig: usize,
     /// pesos e extras do StarCoder2 (nesse caso `layers` fica vazio e `forward*` desviam para `starcoder2.rs`)
     sc2: Option<starcoder2::Sc2>,
+    /// Qwen3-VL: 3D rotary positions and DeepStack (D105)
+    mrope: Option<Mrope>,
+}
+
+/// Qwen3-VL text model (llama.cpp b12606, `src/models/qwen3vl.cpp` and the interleaved M-RoPE of `ggml`, MIT).
+struct Mrope {
+    /// how many rotary pairs follow the temporal, row and column position (`rope.dimension_sections`)
+    sections: [usize; 3],
+    /// the first layers that receive DeepStack image features after their output
+    n_deepstack: usize,
+}
+
+/// One image in the token sequence: the `nx * ny` positions from `start` hold image vectors, in row-major order of the
+/// token grid. Images are listed in sequence order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageSpan {
+    pub start: usize,
+    pub nx: usize,
+    pub ny: usize,
+}
+
+/// `[temporal, row, column]` position of the token at sequence index `i` (llama.cpp `mtmd_image_tokens_get_decoder_pos`):
+/// text uses one counter for all three; every vector of an image has the temporal position where the image starts, plus
+/// its row and column; the image then advances the counter by `max(nx, ny)` only.
+pub fn mrope_position(spans: &[ImageSpan], i: usize) -> [usize; 3] {
+    // positions saved so far: an image occupies nx*ny sequence slots but only max(nx, ny) positions
+    let mut saved = 0;
+    for s in spans {
+        let n = s.nx * s.ny;
+        if i < s.start {
+            break;
+        }
+        if i < s.start + n {
+            let p0 = s.start - saved;
+            let k = i - s.start;
+            return [p0, p0 + k / s.nx, p0 + k % s.nx];
+        }
+        saved += n - s.nx.max(s.ny);
+    }
+    [i - saved; 3]
+}
+
+/// Which position turns rotary pair `j` in the interleaved M-RoPE: 0 temporal, 1 row, 2 column, 3 the unused 4th one
+/// (always 0 for this model). Same choice as `ggml_mrope_cache_init` with `is_imrope`.
+fn mrope_axis(j: usize, s: [usize; 3]) -> usize {
+    if j % 3 == 1 && j < 3 * s[1] {
+        1
+    } else if j % 3 == 2 && j < 3 * s[2] {
+        2
+    } else if j % 3 == 0 && j < 3 * s[0] {
+        0
+    } else {
+        3
+    }
+}
+
+/// `(sin, cos)` of every rotary pair of a token at `[t, h, w]`.
+fn mrope_cs(out: &mut [(f32, f32)], pos: [usize; 3], inv_freq: &[f32], sections: [usize; 3], mscale: f32) {
+    for (j, o) in out.iter_mut().enumerate() {
+        let axis = mrope_axis(j, sections);
+        let p = if axis < 3 { pos[axis] } else { 0 };
+        let (sin, cos) = (p as f32 * inv_freq[j]).sin_cos();
+        *o = (sin * mscale, cos * mscale);
+    }
 }
 
 /// Estado de uma conversa: KV cache + buffers de trabalho.
@@ -158,6 +289,9 @@ pub struct Session {
     pub img_key: u64,
     /// quem escreveu o KV cache desta sessão (0 = ninguém ainda, 1 = CPU, 2 = GPU, D76): se o processador mudar, o cache não vale
     pub cache_owner: u8,
+    /// images in the current sequence, for the 3D positions of Qwen3-VL (empty for text and for other models). Whoever
+    /// feeds image vectors sets it for the whole sequence before the first of them.
+    pub spans: Vec<ImageSpan>,
     ctx: usize,
     k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória)
     v: Vec<Vec<u16>>,
@@ -198,6 +332,7 @@ impl Model {
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let g = Gguf::open(path)?;
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
+        let repack = repack && !(arch.ends_with("moe") && too_big_to_copy(g.mmap.len()));
         if arch == "starcoder2" {
             return starcoder2::load(g, repack);
         }
@@ -206,20 +341,23 @@ impl Model {
         // Qwen3: como o Qwen2 (RoPE NeoX), mas sem viés, com normalização RMS por cabeça em Q e K e
         // `head_dim` explícito no arquivo (pode diferir de n_embd / n_head).
         let rope_norm = match arch.as_str() {
-            "qwen2" | "qwen3" | "gemma3" | "phi3" => false,
+            "qwen2" | "qwen3" | "qwen3vl" | "gemma2" | "gemma3" | "phi3" => false,
             "llama" => true,
+            // MoE: OLMoE e Qwen3-MoE usam o RoPE "NeoX" e o Granite-MoE o de pares adjacentes (conferido no llama.cpp b12606)
+            "olmoe" | "qwen3moe" => false,
+            "granitemoe" => true,
             _ => {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3, llama / Llama 3.x, gemma3, phi3 and starcoder2). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl, llama / Llama 3.x, gemma2/gemma3, phi3, starcoder2, olmoe, granitemoe and qwen3moe). Use the llama.cpp engine."),
                 ))
             }
         };
         let key = |k: &str| format!("{arch}.{k}");
         let n_layer = g.u64(&key("block_count"))? as usize;
         let n_embd = g.u64(&key("embedding_length"))? as usize;
-        let n_ff = g.u64(&key("feed_forward_length"))? as usize;
+        let mut n_ff = g.u64(&key("feed_forward_length"))? as usize;
         let n_head = g.u64(&key("attention.head_count"))? as usize;
         let n_kv = g.u64(&key("attention.head_count_kv"))? as usize;
         let n_ctx_train = g.u64(&key("context_length")).unwrap_or(4096) as usize;
@@ -263,7 +401,70 @@ impl Model {
         let gemma = arch == "gemma3";
         let window = if gemma { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { 0 };
         let swa_pattern = if gemma { g.u64(&key("attention.sliding_window_pattern")).unwrap_or(6) as usize } else { 0 };
-        let embed_scale = if gemma { (n_embd as f32).sqrt() } else { 1.0 };
+        // Gemma 2 (regras do llama.cpp b12606, `src/models/gemma2.cpp`): janela de 4096 em camadas alternadas (a 0, a 2, ...),
+        // sem theta próprio; soft capping na atenção (50) e nos logits (30); no 27B (46 camadas) a escala da atenção é
+        // 1/√(n_embd/n_head) em vez de 1/√head_dim.
+        let gemma2 = arch == "gemma2";
+        let (window, swa_pattern) = if gemma2 {
+            (g.u64(&key("attention.sliding_window")).unwrap_or(4096) as usize, g.u64(&key("attention.sliding_window_pattern")).unwrap_or(2) as usize)
+        } else {
+            (window, swa_pattern)
+        };
+        let att_softcap = if gemma2 { g.f64(&key("attn_logit_softcapping")).unwrap_or(50.0) as f32 } else { 0.0 };
+        let final_softcap = if gemma2 { g.f64(&key("final_logit_softcapping")).unwrap_or(30.0) as f32 } else { 0.0 };
+        // Granite-MoE: escalas do próprio arquivo (embedding, atenção, residual, logits)
+        let granite = arch == "granitemoe";
+        let embed_scale = if gemma || gemma2 {
+            (n_embd as f32).sqrt()
+        } else if granite {
+            g.f64(&key("embedding_scale")).unwrap_or(1.0) as f32
+        } else {
+            1.0
+        };
+        let att_scale = if granite {
+            g.f64(&key("attention.scale")).unwrap_or(0.0) as f32
+        } else if gemma2 && n_layer == 46 {
+            1.0 / ((n_embd / n_head) as f32).sqrt()
+        } else {
+            0.0
+        };
+        let residual_scale = if granite { g.f64(&key("residual_scale")).unwrap_or(1.0) as f32 } else { 1.0 };
+        let logit_scale = if granite { g.f64(&key("logit_scale")).unwrap_or(0.0) as f32 } else { 0.0 };
+        let qwen_moe = arch == "qwen3moe";
+        let moe_arch = granite || qwen_moe || arch == "olmoe";
+        let (n_expert, n_expert_used) = if moe_arch { (g.u64(&key("expert_count"))? as usize, g.u64(&key("expert_used_count"))? as usize) } else { (0, 0) };
+        if moe_arch && (n_expert == 0 || n_expert_used == 0 || n_expert_used > n_expert) {
+            return Err("hiperparâmetros inconsistentes no modelo (especialistas)".into());
+        }
+        // Qwen3-MoE: cada especialista tem `expert_feed_forward_length` (ou, sem a chave, n_ff / usados, como o llama.cpp);
+        // nos outros MoE o `feed_forward_length` já é o do especialista
+        if qwen_moe {
+            n_ff = g.u64(&key("expert_feed_forward_length")).map(|x| x as usize).unwrap_or(n_ff / n_expert_used);
+        }
+
+        // Qwen3-VL: the sections of the 3D rotary embedding and the DeepStack layer count, checked against head_dim
+        let mrope = if arch == "qwen3vl" {
+            let bad = || "inconsistent hyperparameters in the model (rope.dimension_sections / n_deepstack_layers)".to_string();
+            let list: Vec<usize> = g
+                .meta
+                .get(&key("rope.dimension_sections"))
+                .and_then(Value::as_arr)
+                .ok_or_else(bad)?
+                .iter()
+                .map(|x| x.as_u64().map(|x| x as usize).ok_or_else(bad))
+                .collect::<Result<_, _>>()?;
+            // three sections used (the 4th must be 0) that add up to the number of rotary pairs
+            if list.len() < 3 || list.iter().any(|&x| x > 4096) || list[3..].iter().any(|&x| x != 0) || list[..3].iter().sum::<usize>() != n_rot / 2 {
+                return Err(bad());
+            }
+            let n_deepstack = g.u64(&key("n_deepstack_layers")).unwrap_or(0) as usize;
+            if n_deepstack > n_layer {
+                return Err(bad());
+            }
+            Some(Mrope { sections: [list[0], list[1], list[2]], n_deepstack })
+        } else {
+            None
+        };
 
         let t = |name: &str| load_tensor(&g, name);
         let v = |name: &str| load_vec(&g, name);
@@ -296,14 +497,28 @@ impl Model {
                 Ok(_) => return Err(format!("attn_qkv com formato inesperado na camada {i}")),
                 Err(_) => (t(&p("attn_q.weight"))?, t(&p("attn_k.weight"))?, t(&p("attn_v.weight"))?),
             };
-            let (w_gate, w_up) = if g.tensors.contains_key(&p("ffn_gate.weight")) {
-                (t(&p("ffn_gate.weight"))?, t(&p("ffn_up.weight"))?)
+            let (w_gate, w_up, w_down, moe) = if moe_arch {
+                let gate_inp = v(&p("ffn_gate_inp.weight"))?;
+                let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
+                if gate_inp.len() != n_expert * n_embd
+                    || gate.cols != n_embd || gate.rows != n_expert * n_ff
+                    || up.cols != n_embd || up.rows != n_expert * n_ff
+                    || down.cols != n_ff || down.rows != n_expert * n_embd
+                {
+                    return Err(format!("formato inesperado dos especialistas na camada {i}"));
+                }
+                let experts = (0..n_expert)
+                    .map(|e| Expert { gate: gate.slice_rows(e * n_ff, n_ff), up: up.slice_rows(e * n_ff, n_ff), down: down.slice_rows(e * n_embd, n_embd) })
+                    .collect();
+                (gate.slice_rows(0, 0), up.slice_rows(0, 0), down.slice_rows(0, 0), Some(Moe { gate_inp, experts }))
+            } else if g.tensors.contains_key(&p("ffn_gate.weight")) {
+                (t(&p("ffn_gate.weight"))?, t(&p("ffn_up.weight"))?, t(&p("ffn_down.weight"))?, None)
             } else {
                 let gu = t(&p("ffn_up.weight"))?;
                 if gu.rows != 2 * n_ff {
                     return Err(format!("ffn_up com formato inesperado na camada {i}"));
                 }
-                (gu.slice_rows(0, n_ff), gu.slice_rows(n_ff, n_ff))
+                (gu.slice_rows(0, n_ff), gu.slice_rows(n_ff, n_ff), t(&p("ffn_down.weight"))?, None)
             };
             let l = Layer {
                 post_attn_norm: vopt(&p("post_attention_norm.weight"))?,
@@ -325,19 +540,20 @@ impl Model {
                 ffn_norm: v(&p("ffn_norm.weight"))?,
                 w_gate,
                 w_up,
-                w_down: t(&p("ffn_down.weight"))?,
+                w_down,
+                moe,
             };
             let ok = l.wq.cols == n_embd && l.wq.rows == q_dim
                 && l.wk.rows == kv_dim && l.wv.rows == kv_dim
                 && l.wo.cols == q_dim && l.wo.rows == n_embd
-                && l.w_gate.cols == n_embd && l.w_gate.rows == n_ff
-                && l.w_up.rows == n_ff && l.w_down.cols == n_ff && l.w_down.rows == n_embd
+                && (l.moe.is_some() || (l.w_gate.cols == n_embd && l.w_gate.rows == n_ff
+                    && l.w_up.rows == n_ff && l.w_down.cols == n_ff && l.w_down.rows == n_embd))
                 && l.attn_norm.len() == n_embd && l.ffn_norm.len() == n_embd
                 && (l.bq.is_empty() || l.bq.len() == q_dim)
                 && (l.bk.is_empty() || l.bk.len() == kv_dim)
                 && (l.bv.is_empty() || l.bv.len() == kv_dim)
-                && (l.q_norm.is_empty() || l.q_norm.len() == head_dim)
-                && (l.k_norm.is_empty() || l.k_norm.len() == head_dim)
+                && (l.q_norm.is_empty() || l.q_norm.len() == head_dim || l.q_norm.len() == q_dim)
+                && (l.k_norm.is_empty() || l.k_norm.len() == head_dim || l.k_norm.len() == kv_dim)
                 && (l.post_attn_norm.is_empty() || l.post_attn_norm.len() == n_embd)
                 && (l.post_ffn_norm.is_empty() || l.post_ffn_norm.len() == n_embd);
             if !ok {
@@ -353,7 +569,8 @@ impl Model {
         if repack {
             let t0 = std::time::Instant::now();
             for l in layers.iter_mut() {
-                for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down] {
+                let experts = l.moe.iter_mut().flat_map(|m| m.experts.iter_mut().flat_map(|e| [&mut e.gate, &mut e.up, &mut e.down]));
+                for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down].into_iter().filter(|t| t.rows > 0).chain(experts) {
                     let b = t.try_repack(&g.mmap);
                     if b > 0 {
                         n_rep += 1;
@@ -420,7 +637,7 @@ impl Model {
         };
 
         Ok(Model {
-            cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma, window, n_rot, rope_mscale },
+            cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
             tok,
             gguf: g,
             layers,
@@ -432,7 +649,18 @@ impl Model {
             inv_freq_long,
             n_ctx_orig,
             sc2: None,
+            mrope,
         })
+    }
+
+    /// Does this model take images with 3D positions and DeepStack (Qwen3-VL)?
+    pub fn is_mrope(&self) -> bool {
+        self.mrope.is_some()
+    }
+
+    /// Values an image vector must carry: `n_embd`, plus one `n_embd` part per DeepStack layer.
+    pub fn image_input_dim(&self) -> usize {
+        self.cfg.n_embd * (1 + self.mrope.as_ref().map_or(0, |m| m.n_deepstack))
     }
 
     /// Frequências do RoPE das camadas globais: com `longrope`, o conjunto `long` quando o contexto
@@ -452,6 +680,7 @@ impl Model {
             tokens: Vec::new(),
             img_key: 0,
             cache_owner: 0,
+            spans: Vec::new(),
             ctx,
             k: (0..c.n_layer).map(|_| vec![0u16; ctx * kv_dim]).collect(),
             v: (0..c.n_layer).map(|_| vec![0u16; ctx * kv_dim]).collect(),
@@ -638,6 +867,9 @@ impl Model {
     /// (o Gemma multiplica só o embedding de token por √n_embd; o llama.cpp também não escala a entrada por embedding
     /// [Suposto]) e o token naquele índice (o marcador `<image>`) só ocupa o lugar na sequência. Posição, RoPE,
     /// KV e atenção são os de qualquer token. Sem `embds`, é exatamente `forward_batch`.
+    ///
+    /// Qwen3-VL (D105): an image vector has [`Model::image_input_dim`] values; the parts after the first `n_embd` are added
+    /// to the output of the first layers (DeepStack), and `s.spans` gives the 3D positions.
     pub fn forward_batch_embd(&self, s: &mut Session, tokens: &[u32], embds: &[(usize, &[f32])], start: usize, want_logits: bool) {
         self.forward_batch_core(s, tokens, embds, start, want_logits, None)
     }
@@ -667,7 +899,8 @@ impl Model {
             assert!(embds.is_empty(), "entrada por embedding não suportada no StarCoder2");
             return self.forward_batch_sc2(sc, s, tokens, start, want_logits);
         }
-        assert!(embds.iter().all(|(i, v)| *i < n && v.len() == self.cfg.n_embd), "embedding de imagem com índice ou tamanho inválido");
+        let full = self.image_input_dim();
+        assert!(embds.iter().all(|(i, v)| *i < n && (v.len() == self.cfg.n_embd || v.len() == full)), "embedding de imagem com índice ou tamanho inválido");
         let c = &self.cfg;
         let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
         let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
@@ -683,7 +916,7 @@ impl Model {
             x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
         }
         for (i, v) in embds {
-            x[i * n_embd..(i + 1) * n_embd].copy_from_slice(v);
+            x[i * n_embd..(i + 1) * n_embd].copy_from_slice(&v[..n_embd]);
         }
         let mut xn = vec![0.0f32; n * n_embd];
         let mut q = vec![0.0f32; n * q_dim];
@@ -693,7 +926,8 @@ impl Model {
         let mut tmp = vec![0.0f32; n * n_embd];
         let mut gate = vec![0.0f32; n * c.n_ff];
         let mut up = vec![0.0f32; n * c.n_ff];
-        let scale = 1.0 / (hd as f32).sqrt();
+        let scale = if c.att_scale > 0.0 { c.att_scale } else { 1.0 / (hd as f32).sqrt() };
+        let rs = c.residual_scale;
         let ctx = s.ctx;
         // seno e cosseno de cada posição do lote, calculados uma vez (iguais para todas as cabeças e camadas)
         let half = c.n_rot / 2; // RoPE parcial: só n_rot dimensões giram
@@ -703,6 +937,10 @@ impl Model {
         let mut cs = vec![(0f32, 0f32); n * half];
         let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }]; // camadas locais (Gemma 3)
         for i in 0..n {
+            if let Some(mr) = &self.mrope {
+                mrope_cs(&mut cs[i * half..(i + 1) * half], mrope_position(&s.spans, start + i), inv_g, mr.sections, m);
+                continue;
+            }
             for j in 0..half {
                 let (s1, c1) = ((start + i) as f32 * inv_g[j]).sin_cos();
                 cs[i * half + j] = (s1 * m, c1 * m);
@@ -734,15 +972,12 @@ impl Model {
                     *a += b;
                 }
                 // Qwen3/Gemma 3: RMSNorm por cabeça em Q e K, antes do RoPE (mesma conta do caminho de um token)
+                // um vetor de norma do tamanho de uma cabeça vale por cabeça; do tamanho de Q/K inteiro (OLMoE), de uma vez
                 if !l.q_norm.is_empty() {
-                    for h in 0..n_head {
-                        rmsnorm_inplace(&mut qi[h * hd..(h + 1) * hd], &l.q_norm, c.eps);
-                    }
+                    qi.chunks_mut(l.q_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.q_norm, c.eps));
                 }
                 if !l.k_norm.is_empty() {
-                    for h in 0..n_kv {
-                        rmsnorm_inplace(&mut ki[h * hd..(h + 1) * hd], &l.k_norm, c.eps);
-                    }
+                    ki.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
                 }
                 let table = if l.local { &cs_local } else { &cs };
                 let cs_i = &table[i * half..(i + 1) * half];
@@ -770,7 +1005,7 @@ impl Model {
                     // início da janela e a posição relativa
                     let pos = start + i;
                     let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
-                    attend_group(qg, &kc[t0 * kv_dim..], &vc[t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, sc, out);
+                    attend_group_capped(qg, &kc[t0 * kv_dim..], &vc[t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
                 },
             );
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -782,12 +1017,19 @@ impl Model {
                 }
             }
             for (a, d) in x.iter_mut().zip(&tmp) {
-                *a += d;
+                *a += rs * d;
             }
 
-            // ---- feed-forward (SwiGLU, ou GeGLU no Gemma)
+            // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas de cada token)
             for i in 0..n {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
+            }
+            if let Some(moe) = &l.moe {
+                self.moe_batch(moe, &xn, n, &mut tmp);
+                for (a, d) in x.iter_mut().zip(&tmp) {
+                    *a += rs * d;
+                }
+                continue;
             }
             self.matmat(&l.w_gate, &xn, n, c.n_ff, &mut gate);
             self.matmat(&l.w_up, &xn, n, c.n_ff, &mut up);
@@ -805,7 +1047,15 @@ impl Model {
                 }
             }
             for (a, d) in x.iter_mut().zip(&tmp) {
-                *a += d;
+                *a += rs * d;
+            }
+
+            // DeepStack (Qwen3-VL): the image positions get one more part of their vector after each of the first layers
+            if self.mrope.as_ref().is_some_and(|m| li < m.n_deepstack) {
+                for (i, v) in embds.iter().filter(|(_, v)| v.len() == full) {
+                    let part = &v[(li + 1) * n_embd..(li + 2) * n_embd];
+                    x[i * n_embd..(i + 1) * n_embd].iter_mut().zip(part).for_each(|(a, b)| *a += b);
+                }
             }
         }
 
@@ -820,6 +1070,70 @@ impl Model {
             // só o último token precisa dos logits (a matriz do vocabulário é a maior de todas)
             rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+            self.scale_logits(&mut s.logits);
+        }
+    }
+
+    fn scale_logits(&self, logits: &mut [f32]) {
+        if self.cfg.logit_scale > 0.0 {
+            let k = 1.0 / self.cfg.logit_scale;
+            logits.iter_mut().for_each(|v| *v *= k);
+        }
+        // Gemma 2: soft capping dos logits finais
+        let cap = self.cfg.final_softcap;
+        if cap != 0.0 {
+            let inv = 1.0 / cap;
+            logits.iter_mut().for_each(|v| *v = cap * (*v * inv).tanh());
+        }
+    }
+
+    /// FFN de uma camada MoE para um token: `out` = soma ponderada dos especialistas escolhidos (ordem de índice).
+    fn moe_token(&self, moe: &Moe, h: &[f32], out: &mut [f32]) {
+        let c = &self.cfg;
+        let (mut gate, mut up, mut down) = (vec![0.0f32; c.n_ff], vec![0.0f32; c.n_ff], vec![0.0f32; c.n_embd]);
+        let mut ac_h = ActCache::default(); // a entrada é a mesma para o gate e o up de todos os especialistas
+        out.fill(0.0);
+        for (e, w) in moe_select(&moe_logits(&moe.gate_inp, h), c.n_expert_used, c.moe_norm) {
+            let x = &moe.experts[e];
+            self.matvec(&x.gate, h, &mut gate, &mut ac_h);
+            self.matvec(&x.up, h, &mut up, &mut ac_h);
+            silu_mul(&mut gate, &up);
+            self.matvec(&x.down, &gate, &mut down, &mut ActCache::default());
+            for (o, d) in out.iter_mut().zip(&down) {
+                *o += w * d;
+            }
+        }
+    }
+
+    /// Como `moe_token` para `n` tokens: agrupa por especialista (um `matmat` por grupo). Os especialistas são percorridos
+    /// em ordem de índice, então cada token soma na mesma ordem do caminho de um token (resultado idêntico).
+    fn moe_batch(&self, moe: &Moe, xn: &[f32], n: usize, out: &mut [f32]) {
+        let c = &self.cfg;
+        let n_embd = c.n_embd;
+        let mut users: Vec<Vec<(usize, f32)>> = vec![Vec::new(); c.n_expert];
+        for i in 0..n {
+            for (e, w) in moe_select(&moe_logits(&moe.gate_inp, &xn[i * n_embd..(i + 1) * n_embd]), c.n_expert_used, c.moe_norm) {
+                users[e].push((i, w));
+            }
+        }
+        out.fill(0.0);
+        for (e, list) in users.iter().enumerate() {
+            if list.is_empty() {
+                continue;
+            }
+            let m = list.len();
+            let x = &moe.experts[e];
+            let h: Vec<f32> = list.iter().flat_map(|&(i, _)| xn[i * n_embd..(i + 1) * n_embd].iter().copied()).collect();
+            let (mut gate, mut up, mut down) = (vec![0.0f32; m * c.n_ff], vec![0.0f32; m * c.n_ff], vec![0.0f32; m * n_embd]);
+            self.matmat(&x.gate, &h, m, c.n_ff, &mut gate);
+            self.matmat(&x.up, &h, m, c.n_ff, &mut up);
+            gate.par_chunks_mut(c.n_ff).zip(up.par_chunks(c.n_ff)).for_each(|(g, u)| silu_mul(g, u));
+            self.matmat(&x.down, &gate, m, n_embd, &mut down);
+            for (j, &(i, w)) in list.iter().enumerate() {
+                for (o, d) in out[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&down[j * n_embd..(j + 1) * n_embd]) {
+                    *o += w * d;
+                }
+            }
         }
     }
 
@@ -842,6 +1156,12 @@ impl Model {
         if c.embed_scale != 1.0 {
             s.x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
         }
+        // Qwen3-VL: 3D positions (after an image the position is behind the sequence index)
+        let mrope = self.mrope.as_ref().map(|mr| {
+            let mut cs = vec![(0f32, 0f32); c.n_rot / 2];
+            mrope_cs(&mut cs, mrope_position(&s.spans, pos), self.inv_global(ctx_cfg), mr.sections, c.rope_mscale);
+            cs
+        });
 
         for (li, l) in self.layers.iter().enumerate() {
             // ---- atenção
@@ -860,33 +1180,37 @@ impl Model {
                 *a += b;
             }
             if !l.q_norm.is_empty() {
-                for h in 0..n_head {
-                    rmsnorm_inplace(&mut s.q[h * hd..(h + 1) * hd], &l.q_norm, c.eps);
-                }
+                s.q.chunks_mut(l.q_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.q_norm, c.eps));
             }
             if !l.k_norm.is_empty() {
-                for h in 0..n_kv {
-                    rmsnorm_inplace(&mut s.kk[h * hd..(h + 1) * hd], &l.k_norm, c.eps);
-                }
+                s.kk.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
             }
             let inv = if l.local { &self.inv_freq_local[..] } else { self.inv_global(ctx_cfg) };
             for h in 0..n_head {
-                rope(&mut s.q[h * hd..(h + 1) * hd], pos, inv, c.rope_norm, c.rope_mscale);
+                let v = &mut s.q[h * hd..(h + 1) * hd];
+                match &mrope {
+                    Some(cs) => rope_cs(v, cs, c.rope_norm),
+                    None => rope(v, pos, inv, c.rope_norm, c.rope_mscale),
+                }
             }
             for h in 0..n_kv {
-                rope(&mut s.kk[h * hd..(h + 1) * hd], pos, inv, c.rope_norm, c.rope_mscale);
+                let v = &mut s.kk[h * hd..(h + 1) * hd];
+                match &mrope {
+                    Some(cs) => rope_cs(v, cs, c.rope_norm),
+                    None => rope(v, pos, inv, c.rope_norm, c.rope_mscale),
+                }
             }
             store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
             store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
 
-            let scale = 1.0 / (hd as f32).sqrt();
+            let scale = if c.att_scale > 0.0 { c.att_scale } else { 1.0 / (hd as f32).sqrt() };
             let t_att = std::time::Instant::now();
             // camada local (Gemma 3): só as últimas `window` posições (cache a partir do início da janela)
             let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
             for g in 0..n_kv {
                 // as mesmas contas do lote (`attend_group`): o resultado é idêntico
                 let (a, b) = (g * group * hd, (g + 1) * group * hd);
-                attend_group(&s.q[a..b], &s.k[li][t0 * kv_dim..], &s.v[li][t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, &mut s.scores, &mut s.att[a..b]);
+                attend_group_capped(&s.q[a..b], &s.k[li][t0 * kv_dim..], &s.v[li][t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             ac.clear();
@@ -895,11 +1219,18 @@ impl Model {
                 rmsnorm_inplace(&mut s.tmp, &l.post_attn_norm, c.eps); // Gemma 3
             }
             for (x, d) in s.x.iter_mut().zip(&s.tmp) {
-                *x += d;
+                *x += c.residual_scale * d;
             }
 
-            // ---- feed-forward (SwiGLU, ou GeGLU no Gemma)
+            // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas do token)
             rmsnorm(&mut s.xn, &s.x, &l.ffn_norm, c.eps);
+            if let Some(moe) = &l.moe {
+                self.moe_token(moe, &s.xn, &mut s.tmp);
+                for (x, d) in s.x.iter_mut().zip(&s.tmp) {
+                    *x += c.residual_scale * d;
+                }
+                continue;
+            }
             ac.clear();
             self.matvec(&l.w_gate, &s.xn, &mut s.gate, &mut ac);
             self.matvec(&l.w_up, &s.xn, &mut s.up, &mut ac);
@@ -916,7 +1247,7 @@ impl Model {
                 rmsnorm_inplace(&mut s.tmp, &l.post_ffn_norm, c.eps);
             }
             for (x, d) in s.x.iter_mut().zip(&s.tmp) {
-                *x += d;
+                *x += c.residual_scale * d;
             }
         }
 
@@ -925,6 +1256,7 @@ impl Model {
             // só as linhas do vocabulário (o tensor pode ter mais)
             ac.clear();
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ac);
+            self.scale_logits(&mut s.logits);
         }
     }
 }
@@ -983,16 +1315,17 @@ pub(crate) fn rope(v: &mut [f32], pos: usize, inv_freq: &[f32], norm: bool, msca
     }
 }
 
-fn load_tensor(g: &Gguf, name: &str) -> Result<Tensor, String> {
+pub(super) fn load_tensor(g: &Gguf, name: &str) -> Result<Tensor, String> {
     let info = g.tensors.get(name).ok_or_else(|| format!("tensor ausente: {name}"))?;
     let dtype = Gguf::dtype_of(info).ok_or_else(|| crate::errcode::coded("err_quant", &[name, &info.ggml_type.to_string()], format!("tensor {name}: quantization type {} is not supported by the own engine yet", info.ggml_type)))?;
     let cols = info.dims[0];
-    let rows: usize = info.dims[1..].iter().product();
+    // dimensões absurdas (arquivo malformado) saturam e caem nas checagens abaixo, sem estouro
+    let rows: usize = info.dims[1..].iter().fold(1, |n, &d| n.saturating_mul(d));
     let (be, bb) = dtype.block();
     if cols % be != 0 {
         return Err(format!("tensor {name}: {cols} colunas não é múltiplo do bloco {be}"));
     }
-    let row_bytes = cols / be * bb;
+    let row_bytes = (cols / be).saturating_mul(bb);
     let end = rows.checked_mul(row_bytes).and_then(|n| n.checked_add(info.offset));
     if end.is_none_or(|e| e > g.mmap.len()) {
         return Err(format!("tensor {name} ultrapassa o tamanho do arquivo"));
@@ -1028,18 +1361,56 @@ fn release_pages(mm: &[u8], off: usize, n: usize) -> usize {
 fn load_vec(g: &Gguf, name: &str) -> Result<Vec<f32>, String> {
     let t = load_tensor(g, name)?;
     let n = t.cols * t.rows;
+    // o tipo é conferido ANTES de fatiar: num formato de blocos, `n * bytes_do_bloco` passaria do arquivo (pânico)
+    if !matches!(t.dtype, Dtype::F32 | Dtype::F16 | Dtype::BF16) {
+        return Err(format!("tensor {name}: expected F32/F16/BF16"));
+    }
     let bytes = &g.mmap[t.off..t.off + n * t.dtype.block().1];
     match t.dtype {
         Dtype::F32 => Ok(bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
         Dtype::F16 => Ok(bytes.chunks_exact(2).map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]]))).collect()),
         Dtype::BF16 => Ok(bytes.chunks_exact(2).map(|c| f32::from_bits((u16::from_le_bytes([c[0], c[1]]) as u32) << 16)).collect()),
-        _ => Err(format!("tensor {name}: esperado F32/F16/BF16")),
+        _ => Err(format!("tensor {name}: expected F32/F16/BF16")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Referência em f64 do roteador: softmax sobre todos, os k maiores, renormalizados ou não.
+    fn reference(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f64)> {
+        let sum: f64 = logits.iter().map(|&x| (x as f64).exp()).sum();
+        let mut p: Vec<(usize, f64)> = logits.iter().enumerate().map(|(i, &x)| (i, (x as f64).exp() / sum)).collect();
+        p.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        p.truncate(k);
+        let s: f64 = p.iter().map(|e| e.1).sum();
+        if norm {
+            p.iter_mut().for_each(|e| e.1 /= s);
+        }
+        p.sort_by_key(|e| e.0);
+        p
+    }
+
+    #[test]
+    fn moe_router_picks_the_top_experts_in_index_order() {
+        let logits = [0.3f32, 2.0, -1.0, 2.0, 0.9, -3.0, 1.5, 0.0];
+        for norm in [false, true] {
+            for k in [1usize, 2, 4, 8] {
+                let got = moe_select(&logits, k, norm);
+                let want = reference(&logits, k, norm);
+                assert_eq!(got.iter().map(|e| e.0).collect::<Vec<_>>(), want.iter().map(|e| e.0).collect::<Vec<_>>(), "k={k} norm={norm}");
+                for (g, w) in got.iter().zip(&want) {
+                    assert!((g.1 as f64 - w.1).abs() < 1e-6, "k={k} norm={norm}: {g:?} {w:?}");
+                }
+                let total: f32 = got.iter().map(|e| e.1).sum();
+                assert!(if norm || k == 8 { (total - 1.0).abs() < 1e-5 } else { total < 1.0 }, "soma {total} com k={k} norm={norm}");
+            }
+        }
+        // empate: o de menor índice (1 antes de 3)
+        assert_eq!(moe_select(&logits, 1, false)[0].0, 1);
+        assert_eq!(moe_logits(&[1.0, 0.0, 0.0, 2.0], &[3.0, 5.0]), vec![3.0, 10.0]);
+    }
 
     /// O prefill em lote deve dar o mesmo resultado que processar token a token.
     /// Usa o modelo indicado em BURITI_TEST_MODEL (ou o Qwen 0,5B de buriti-data); pula se não existir.
@@ -1618,6 +1989,17 @@ impl Tensor {
 impl Model {
     /// The weights and norms for the GPU path. StarCoder2 (its own forward) is not covered yet (task G11).
     pub(crate) fn gpu_view(&self) -> Result<GpuView<'_>, String> {
+        if self.cfg.n_expert > 0 {
+            return Err(crate::errcode::coded("err_gpu_moe", &[], "mixture-of-experts models run on the CPU only"));
+        }
+        // Qwen3-VL (3D positions, DeepStack) does not exist in the shaders
+        if self.mrope.is_some() {
+            return Err(crate::errcode::coded("err_gpu_vl", &[], "Qwen3-VL models run on the CPU only"));
+        }
+        // Gemma 2 (soft capping) não existe nos shaders: recusa em vez de calcular errado
+        if self.cfg.att_softcap != 0.0 || self.cfg.final_softcap != 0.0 {
+            return Err(crate::errcode::coded("err_gpu_gemma2", &[], "Gemma 2 models run on the CPU only"));
+        }
         let mm = &self.gguf.mmap[..];
         if let Some(sc) = &self.sc2 {
             let layers = sc

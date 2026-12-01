@@ -4,12 +4,18 @@
 //! só CPU, com kernels AVX2 explícitos (reserva genérica em outras CPUs) e prefill em lote.
 //! É experimental e mais lento que o llama.cpp.
 
+mod audio;
 pub(crate) mod f16;
+mod ggml_tables;
 pub(crate) mod gguf;
 mod kernels;
+mod quant_ik;
 pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
+mod slots;
+#[cfg(test)]
+mod slots_tests;
 #[cfg(test)]
 mod repack_exp;
 #[cfg(test)]
@@ -18,8 +24,14 @@ mod reuse_tests;
 mod fim_tests;
 #[cfg(test)]
 mod json_tests;
+#[cfg(test)]
+mod logprobs_tests;
+#[cfg(test)]
+pub(crate) use stopper::Stopper; // with `Utf8Stream`, for the pure tests of `crate::logprobs`, which drive both as `run` does
 mod stopper;
+mod tekken;
 mod tokenizer;
+mod ucat;
 mod vision;
 pub(crate) mod vmath;
 
@@ -42,7 +54,7 @@ use crate::{
     engine::{self, ByteStream, ChatMsg, ChatRequest, CompletionRequest, Engine, EngineStatus, SamplingOpts},
 };
 use model::{Model, Session};
-use tokenizer::Utf8Stream;
+pub(crate) use tokenizer::Utf8Stream;
 
 /// O backend de GPU (D69): o modelo inteiro na placa, um token por submissão e prefill em lote. Sem a feature `gpu` o tipo existe mas
 /// nunca é construído.
@@ -54,9 +66,13 @@ type Gpu = std::convert::Infallible;
 struct Loaded {
     model: Model,
     /// torre de visão (`<modelo>.mmproj.gguf` ao lado do modelo; só no formato SmolVLM), se existir e combinar com o modelo
-    vision: Option<vision::mmproj::Mmproj>,
+    vision: Option<vision::Tower>,
+    /// audio encoder of the same `<model>.mmproj.gguf` pair (Voxtral, D100) and the languages the file declares; CPU only
+    audio: Option<(audio::AudioMmproj, Vec<String>, audio::Pooling)>,
     session: Mutex<Session>,
     pool: rayon::ThreadPool,
+    /// extra sessions for requests that run at the same time (D92); empty = one request at a time
+    slots: slots::Slots,
     /// se existe, o forward (prefill e geração) roda na GPU e o KV cache fica na memória de vídeo; `session` só guarda os tokens e os logits
     gpu: Option<Gpu>,
     /// aviso para a interface (em português; a interface o traduz por padrão de texto): onde está calculando ou por que a GPU não foi usada
@@ -70,7 +86,9 @@ impl Loaded {
         self.trie
             .get_or_init(|| {
                 let tok = &self.model.tok;
-                Arc::new(crate::grammar::TokenTrie::build(tok.vocab_size(), |id| tok.text_token_bytes(id)))
+                // D103: the two tool-call tags are special tokens, but a forced call (`tool_choice`) has to be able to write them
+                let tag = |id: u32| Some(tok.token_bytes(id)).filter(|b| b == b"<tool_call>" || b == b"</tool_call>");
+                Arc::new(crate::grammar::TokenTrie::build(tok.vocab_size(), |id| tok.text_token_bytes(id).or_else(|| tag(id))))
             })
             .clone()
     }
@@ -212,7 +230,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Mutex::new(model.new_session(ctx));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, session, pool, gpu: None, note: String::new(), trie: Default::default() })
+    Ok(Loaded { model, vision: None, audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default() })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -259,6 +277,39 @@ fn setup_fim(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, chat: &
     finish_fim_load(slot, epoch, my_epoch, job, false);
 }
 
+impl NativeEngine {
+    /// One chat answer, or a transcription when `asr` carries its (optional) language.
+    fn answer(&self, req: ChatRequest, asr: Option<Option<String>>) -> Result<ByteStream, String> {
+        let loaded = self.ready()?;
+        let (tx, rx) = mpsc::channel::<Bytes>(64);
+        tokio::task::spawn_blocking(move || {
+            // one generator per slot (each slot keeps its KV cache between the turns of a conversation); one slot = one at a time
+            loaded.with_slot(&slots::chat_key(&req.messages), &tx, |sess, pool| {
+                pool.install(|| {
+                    // saída restrita (D82): a máscara de tokens sai da gramática e da trie do vocabulário
+                    let constraint = match &req.constraint {
+                        None => None,
+                        Some(g) => match crate::grammar::Constraint::new(g.clone(), loaded.trie(), loaded.model.tok.eos.clone()) {
+                            Ok(c) => Some(c),
+                            Err(e) => {
+                                let _ = tx.blocking_send(sse_usage(Kind::Chat, &format!("[{e}]"), Some("stop"), Some((0, 0))));
+                                return;
+                            }
+                        },
+                    };
+                    if req.audios.is_empty() {
+                        generate(&loaded.model, loaded.vision.as_ref(), loaded.gpu.as_ref(), sess, &req, &tx, constraint)
+                    } else {
+                        generate_audio(&loaded.model, loaded.audio.as_ref().map(|(m, _, p)| (m, *p)), loaded.gpu.as_ref(), sess, &req, asr.as_ref(), &tx, constraint)
+                    }
+                })
+            });
+            let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
+        });
+        Ok(receiver_stream(rx))
+    }
+}
+
 #[async_trait]
 impl Engine for NativeEngine {
     fn name(&self) -> &'static str {
@@ -279,12 +330,16 @@ impl Engine for NativeEngine {
         };
         let want_ctx = s.ctx_size as usize;
         // onde calcular (D69): só consulta as GPUs (num processo filho, para um driver que trava não derrubar o servidor) se não for "cpu"
-        let (mode, device) = (s.processor.clone(), s.gpu_device.clone());
+        // images and audio only work on the CPU, so "auto" must not move such a model to the GPU and lose them
+        let (mode, device) = (effective_processor(&s.processor, projector_of(&path).is_file()), s.gpu_device.clone());
         // modelo FIM dedicado (D78): resolvido aqui; um arquivo ruim não impede o motor de subir (o chat segue, em modo compartilhado)
         let fim_cfg = s.fim_file(&self.paths);
         let fim_enabled = s.fim_mode != "off";
         let fim_slot = self.fim.clone();
         crate::fim::set_live(None);
+        // requests at the same time (D92): the pure plan decides, once the model says what its KV cache costs
+        let (parallel, fim_reserve) = (s.parallel.clone(), crate::parallel::fim_reserve_mb(s, &self.paths));
+        let audio_detail = s.audio_detail.clone();
         let plan = if mode == "cpu" { None } else { Some(gpu_plan().await) };
         let my_epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         *self.state.lock().unwrap() = State::Loading;
@@ -292,6 +347,8 @@ impl Engine for NativeEngine {
         let (state, epoch) = (self.state.clone(), self.epoch.clone());
         tokio::task::spawn_blocking(move || {
             let t0 = Instant::now();
+            let (ram_total_mb, ram_available_mb) = crate::embeddings::measure_ram(); // before the model takes its share
+            let mut slot_plan = None;
             let res = (|| -> Result<Loaded, String> {
                 // com a GPU em jogo o reempacotamento da CPU não é necessário (e duplicaria os pesos na RAM): carrega sem ele e só refaz
                 // com ele se a CPU for a escolhida
@@ -300,13 +357,30 @@ impl Engine for NativeEngine {
                 let (gpu, note) = pick_backend(&model, &path, ctx, &mode, &device, plan.as_ref());
                 let model = if gpu.is_none() && mode != "cpu" { Model::load(&path)? } else { model };
                 // a torre de visão roda na CPU e injeta vetores no forward da CPU: com a GPU ativa as imagens não são oferecidas (tarefa G11)
-                let vision = if gpu.is_some() { None } else { load_vision(&path, &model) };
+                let vision = if gpu.is_some() { None } else { load_vision(&path, &model, ctx, threads) };
+                // the audio encoder feeds the CPU forward pass too (D100)
+                let pooling = audio_pooling(&audio_detail, ctx, ram_total_mb);
+                let audio = if gpu.is_some() { None } else { load_audio(&path, &model).map(|(m, languages)| (m, languages, pooling)) };
                 let session = Mutex::new(model.new_session(ctx));
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
                     .build()
                     .map_err(|e| format!("pool de threads: {e}"))?;
-                Ok(Loaded { model, vision, session, pool, gpu, note, trie: Default::default() })
+                let plan = crate::parallel::slots_plan(&crate::parallel::SlotsInput {
+                    setting: &parallel,
+                    ram_total_mb,
+                    ram_available_mb,
+                    model_bytes: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                    kv_bytes_per_token: (model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 4) as u64,
+                    ctx: ctx as u32,
+                    cpu_threads: threads,
+                    gpu: if gpu.is_some() { crate::parallel::Gpu::Own } else { crate::parallel::Gpu::None },
+                    reserved_mb: fim_reserve,
+                });
+                let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
+                eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
+                slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
+                Ok(Loaded { model, vision, audio, session, pool, slots, gpu, note, trie: Default::default() })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -316,6 +390,7 @@ impl Engine for NativeEngine {
                     Ok(l) => {
                         let l = Arc::new(l);
                         *state.lock().unwrap() = State::Ready(l.clone());
+                        crate::parallel::set_live(slot_plan);
                         // o chat já atende; o modelo FIM (se o plano de memória o permitir) carrega agora, nesta mesma thread
                         let vram = plan.as_ref().and_then(|p| {
                             let name = crate::fim::gpu_name_from_status(Some(&l.note))?;
@@ -335,6 +410,7 @@ impl Engine for NativeEngine {
         *self.state.lock().unwrap() = State::Stopped;
         *self.fim.state.lock().unwrap_or_else(|e| e.into_inner()) = FimState::Off; // descarrega o modelo FIM (quem ainda o usa segura o Arc até acabar)
         crate::fim::set_live(None);
+        crate::parallel::clear_live("native");
     }
 
     async fn status(&self) -> EngineStatus {
@@ -347,29 +423,13 @@ impl Engine for NativeEngine {
     }
 
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
-        let loaded = self.ready()?;
-        let (tx, rx) = mpsc::channel::<Bytes>(64);
-        tokio::task::spawn_blocking(move || {
-            // um único gerador por vez (o KV cache é compartilhado entre os turnos da conversa)
-            with_session(&loaded.session, &tx, |sess| {
-                loaded.pool.install(|| {
-                    // saída restrita (D82): a máscara de tokens sai da gramática e da trie do vocabulário
-                    let constraint = match &req.constraint {
-                        None => None,
-                        Some(g) => match crate::grammar::Constraint::new(g.clone(), loaded.trie(), loaded.model.tok.eos.clone()) {
-                            Ok(c) => Some(c),
-                            Err(e) => {
-                                let _ = tx.blocking_send(sse_usage(Kind::Chat, &format!("[{e}]"), Some("stop"), Some((0, 0))));
-                                return;
-                            }
-                        },
-                    };
-                    generate(&loaded.model, loaded.vision.as_ref(), loaded.gpu.as_ref(), sess, &req, &tx, constraint)
-                })
-            });
-            let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
-        });
-        Ok(receiver_stream(rx))
+        self.answer(req, None)
+    }
+
+    /// With the model's own transcription prompt: asked in a chat, Voxtral tends to answer what it hears.
+    async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
+        let language = job.language.clone();
+        self.answer(job.into_chat(), Some(language))
     }
 
     /// Embeddings com o modelo já carregado (D77). Sessão própria (não toca no KV cache do chat); roda no pool do motor.
@@ -385,9 +445,20 @@ impl Engine for NativeEngine {
         }
     }
 
+    fn audio(&self) -> Option<crate::audio::AudioCaps> {
+        match &*self.state.lock().unwrap() {
+            State::Ready(l) => l.audio.as_ref().map(|(m, languages, pooling)| crate::audio::AudioCaps {
+                chunk_seconds: crate::audio::CHUNK_SECONDS,
+                tokens_per_chunk: audio::encoder::tokens_per_chunk(m, *pooling) as u32,
+                languages: languages.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     fn vision(&self) -> Option<crate::image::VisionCaps> {
         match &*self.state.lock().unwrap() {
-            State::Ready(l) => l.vision.as_ref().map(|m| vision::prompt::caps(m, VISION_MAX_GRID)),
+            State::Ready(l) => l.vision.as_ref().map(vision_caps),
             _ => None,
         }
     }
@@ -401,7 +472,8 @@ impl Engine for NativeEngine {
         }
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         tokio::task::spawn_blocking(move || {
-            with_session(&loaded.session, &tx, |sess| loaded.pool.install(|| complete(&loaded.model, loaded.gpu.as_ref(), sess, &req, &tx)));
+            let key = slots::text_key(&req.prompt, req.suffix.is_some());
+            loaded.with_slot(&key, &tx, |sess, pool| pool.install(|| complete(&loaded.model, loaded.gpu.as_ref(), sess, &req, &tx)));
             let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
         });
         Ok(receiver_stream(rx))
@@ -506,8 +578,18 @@ enum Kind {
     Text,
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // `run` sends through `sse_logprobs` since D91
 fn sse(kind: Kind, text: &str, finish: Option<&str>) -> Bytes {
     sse_usage(kind, text, finish, None)
+}
+
+/// A block with the `logprobs` of the tokens it completes (D91), already in the shape of the endpoint.
+fn sse_logprobs(kind: Kind, text: &str, finish: Option<&str>, usage: Option<(usize, usize)>, logprobs: Option<serde_json::Value>) -> Bytes {
+    let mut chunk = chunk_json(kind, text, finish, usage);
+    if let Some(l) = logprobs {
+        chunk["choices"][0]["logprobs"] = l;
+    }
+    Bytes::from(format!("data: {chunk}\n\n"))
 }
 
 /// Como `sse`, com a contagem de tokens `(do prompt, gerados)` no campo extra `usage` (só no bloco final):
@@ -561,6 +643,8 @@ struct Sampling {
     frequency_penalty: f32,
     presence_penalty: f32,
     seed: Option<u64>,
+    /// not used by the sampler: report log-probabilities with this many alternatives (D91)
+    logprobs: Option<usize>,
 }
 
 impl Sampling {
@@ -573,6 +657,7 @@ impl Sampling {
         self.frequency_penalty = o.frequency_penalty.unwrap_or(self.frequency_penalty);
         self.presence_penalty = o.presence_penalty.unwrap_or(self.presence_penalty);
         self.seed = o.seed.or(self.seed);
+        self.logprobs = o.logprobs;
         self
     }
 }
@@ -580,21 +665,65 @@ impl Sampling {
 /// Maior grade de fatias por lado aceita (3×3 + visão geral = 10 blocos de 64 vetores; o contexto decide o resto).
 const VISION_MAX_GRID: usize = 3;
 
+/// What the page must prepare for this encoder: square tiles (SmolVLM) or one resized image (Qwen3-VL).
+fn vision_caps(t: &vision::Tower) -> crate::image::VisionCaps {
+    match t {
+        vision::Tower::Smol(m) => vision::prompt::caps(m, VISION_MAX_GRID),
+        vision::Tower::Qwen(_, rule) => crate::image::VisionCaps { tile: rule.factor, per_tile: 1, max_grid: 0, fit: Some(*rule) },
+    }
+}
+
+/// The image or audio companion of a model: `<model name without .gguf>.mmproj.gguf` beside it.
+fn projector_of(model_path: &std::path::Path) -> std::path::PathBuf {
+    let stem = model_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    model_path.with_file_name(format!("{stem}.mmproj.gguf"))
+}
+
+/// "auto" with a companion means the CPU; an explicit "cpu" or "gpu" is respected.
+fn effective_processor(setting: &str, has_projector: bool) -> String {
+    if setting == "auto" && has_projector { "cpu".into() } else { setting.into() }
+}
+
+#[cfg(test)]
+#[test]
+fn auto_keeps_models_with_a_companion_on_the_cpu() {
+    assert_eq!(effective_processor("auto", true), "cpu");
+    assert_eq!(effective_processor("auto", false), "auto");
+    assert_eq!(effective_processor("gpu", true), "gpu");
+    assert_eq!(effective_processor("cpu", false), "cpu");
+    assert_eq!(projector_of(std::path::Path::new("a/m.q8.gguf")), std::path::Path::new("a/m.q8.mmproj.gguf"));
+}
+
 /// Procura `<nome do modelo sem .gguf>.mmproj.gguf` ao lado do modelo (é como o catálogo grava o par). Falha de leitura ou
 /// projeção que não combina com o modelo: segue só com texto (aviso no console), nunca derruba o carregamento.
-fn load_vision(model_path: &std::path::Path, model: &Model) -> Option<vision::mmproj::Mmproj> {
+fn load_vision(model_path: &std::path::Path, model: &Model, ctx: usize, threads: usize) -> Option<vision::Tower> {
     model.tok.image_slot_id()?;
     let stem = model_path.file_stem()?.to_string_lossy().into_owned();
     let p = model_path.with_file_name(format!("{stem}.mmproj.gguf"));
     if !p.is_file() {
         return None;
     }
-    match vision::mmproj::Mmproj::open(&p) {
-        Ok(m) if m.hp.proj_dim == model.cfg.n_embd => Some(m),
-        Ok(_) => {
-            eprintln!("[native] mmproj ignorado: a projeção não combina com o modelo ({})", p.display());
-            None
+    let max = std::env::var("BURITI_VISION_MAX_TOKENS").ok().and_then(|v| v.parse::<usize>().ok());
+    let opened = gguf::Gguf::open(&p).and_then(|g| {
+        // the projector must produce what this language model takes: same width and, for Qwen3-VL, the same DeepStack parts
+        let mismatch = || "the projection does not match the model".to_string();
+        if vision::qwen3vl::is_qwen3vl(&g) {
+            let m = vision::qwen3vl::QwenMmproj::from_gguf(g)?;
+            if !model.is_mrope() || m.hp.proj_dim != model.cfg.n_embd || m.out_dim() != model.image_input_dim() {
+                return Err(mismatch());
+            }
+            let rule = m.fit_rule(ctx, threads, max);
+            Ok(vision::Tower::Qwen(m, rule))
+        } else {
+            let m = vision::mmproj::Mmproj::from_gguf(g)?;
+            if model.is_mrope() || m.hp.proj_dim != model.cfg.n_embd {
+                return Err(mismatch());
+            }
+            Ok(vision::Tower::Smol(m))
         }
+    });
+    match opened {
+        Ok(t) => Some(t),
         Err(e) => {
             eprintln!("[native] mmproj ignorado ({}): {e}", p.display());
             None
@@ -602,10 +731,131 @@ fn load_vision(model_path: &std::path::Path, model: &Model) -> Option<vision::mm
     }
 }
 
-fn generate(model: &Model, mm: Option<&vision::mmproj::Mmproj>, gpu: Option<&Gpu>, sess: &mut Session, req: &ChatRequest, tx: &mpsc::Sender<Bytes>, constraint: Option<crate::grammar::Constraint>) {
+/// The audio encoder in `<model name without .gguf>.mmproj.gguf`, when the text model has an audio format (Voxtral). Any
+/// problem leaves the model as text only, with a note on the console.
+/// How much of the audio reaches the model (D114). "auto" asks for the detailed mode only where the double cost fits: a
+/// context of 8192 or more on a machine with about 16 GB of RAM.
+fn audio_pooling(setting: &str, ctx: usize, ram_total_mb: u64) -> audio::Pooling {
+    match setting {
+        "high" => audio::Pooling::HuggingFace,
+        "auto" if ctx >= 8192 && ram_total_mb >= 12_000 => audio::Pooling::HuggingFace,
+        _ => audio::Pooling::LlamaCpp,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audio_detail_follows_the_choice_and_the_machine() {
+    use audio::Pooling::{HuggingFace as High, LlamaCpp as Normal};
+    for (setting, ctx, ram, want) in [("normal", 32768, 64_000, Normal), ("high", 512, 4_000, High), ("auto", 8192, 16_000, High), ("auto", 8191, 64_000, Normal), ("auto", 32768, 8_000, Normal)] {
+        assert!(audio_pooling(setting, ctx, ram) == want, "{setting} {ctx} {ram}");
+    }
+}
+
+fn load_audio(model_path: &std::path::Path, model: &Model) -> Option<(audio::AudioMmproj, Vec<String>)> {
+    model.tok.audio_marks()?;
+    let stem = model_path.file_stem()?.to_string_lossy().into_owned();
+    let p = model_path.with_file_name(format!("{stem}.mmproj.gguf"));
+    if !p.is_file() {
+        return None;
+    }
+    match audio::AudioMmproj::open(&p) {
+        Ok(m) if m.hp.proj_dim == model.cfg.n_embd => {
+            let languages = gguf::Gguf::open(&p)
+                .ok()
+                .and_then(|g| g.meta.get("general.languages").and_then(|v| v.as_arr()).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()))
+                .unwrap_or_default();
+            Some((m, languages))
+        }
+        Ok(_) => {
+            eprintln!("[native] audio mmproj ignored: its projection does not match the model ({})", p.display());
+            None
+        }
+        Err(e) => {
+            eprintln!("[native] audio mmproj ignored ({}): {e}", p.display());
+            None
+        }
+    }
+}
+
+/// Chat with attached audio (D99/D100). As with images, no older message is dropped: the audio points to a message.
+fn generate_audio(model: &Model, am: Option<(&audio::AudioMmproj, audio::Pooling)>, gpu: Option<&Gpu>, sess: &mut Session, req: &ChatRequest, asr: Option<&Option<String>>, tx: &mpsc::Sender<Bytes>, constraint: Option<crate::grammar::Constraint>) {
     let ctx = sess.ctx();
     let max_new = (req.max_tokens.unwrap_or(1024) as usize).clamp(1, ctx / 2);
-    let sampling = Sampling { temperature: req.temperature.unwrap_or(0.7).clamp(0.0, 2.0), top_k: 20, top_p: 0.8, min_p: 0.0, repeat_penalty: 1.05, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None }
+    let sampling = Sampling { temperature: req.temperature.unwrap_or(0.7).clamp(0.0, 2.0), top_k: 20, top_p: 0.8, min_p: 0.0, repeat_penalty: 1.05, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
+        .with(&req.sampling);
+    let fail = |code: &str, params: &[&str], text: &str| {
+        let _ = tx.blocking_send(sse_error(Kind::Chat, code, params, text, Some("stop"), Some((0, 0))));
+    };
+    let Some((am, pooling)) = am else {
+        return fail("err_audio_unsupported", &[], "The active model or engine does not accept audio.");
+    };
+    let clips: Vec<audio::AudioClip> = req.audios.iter().map(|a| audio::AudioClip { msg: a.msg, samples: a.samples.as_slice().into() }).collect();
+    let built = match (asr, clips.first()) {
+        (Some(language), Some(c)) => audio::build_transcription_prompt(&model.tok, am, c.samples.clone(), language.as_deref(), pooling),
+        _ => audio::build_chat_prompt(&model.tok, am, &req.messages, &clips, pooling),
+    };
+    match built {
+        Ok((prompt, ap)) if prompt.len() + max_new < ctx => {
+            run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, Some(Media::Audio(&ap, am)), gpu, constraint);
+        }
+        Ok((prompt, _)) => {
+            let _ = tx.blocking_send(sse_error(Kind::Chat, "err_ctx_short", &[], "The message is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
+        }
+        Err(e) => fail("err_audio_invalid", &[], &format!("invalid audio: {e}")),
+    }
+}
+
+/// Vectors that replace token embeddings at some prompt positions: an image or an audio.
+enum Media<'a> {
+    Image(&'a vision::prompt::ImagePrompt, &'a vision::mmproj::Mmproj),
+    Audio(&'a audio::AudioPrompt, &'a audio::AudioMmproj),
+    /// Qwen3-VL (D105): also carries the 3D positions of the image
+    Qwen(&'a vision::qwen3vl::QwenPrompt, &'a vision::qwen3vl::QwenMmproj),
+}
+
+impl Media<'_> {
+    /// identifies the content, so the KV cache of its positions is reused only for the same one
+    fn key(&self) -> u64 {
+        match self {
+            Media::Image(p, _) => p.key,
+            Media::Audio(p, _) => p.key,
+            Media::Qwen(p, _) => p.key,
+        }
+    }
+    fn slots(&self) -> &[usize] {
+        match self {
+            Media::Image(p, _) => &p.slots,
+            Media::Audio(p, _) => &p.slots,
+            Media::Qwen(p, _) => &p.slots,
+        }
+    }
+    fn dim(&self) -> usize {
+        match self {
+            Media::Image(_, m) => m.hp.proj_dim,
+            Media::Audio(_, m) => m.hp.proj_dim,
+            Media::Qwen(_, m) => m.out_dim(),
+        }
+    }
+    fn embeddings(&self, cancel: &(dyn Fn() -> bool + Sync)) -> Result<Vec<f32>, String> {
+        match self {
+            Media::Image(p, m) => p.embeddings(m),
+            Media::Audio(p, m) => p.embeddings(m, Some(cancel)),
+            Media::Qwen(p, m) => p.embeddings(m, Some(cancel)),
+        }
+    }
+    fn spans(&self) -> &[model::ImageSpan] {
+        match self {
+            Media::Qwen(p, _) => &p.spans,
+            _ => &[],
+        }
+    }
+}
+
+fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: &mut Session, req: &ChatRequest, tx: &mpsc::Sender<Bytes>, constraint: Option<crate::grammar::Constraint>) {
+    let ctx = sess.ctx();
+    let max_new = (req.max_tokens.unwrap_or(1024) as usize).clamp(1, ctx / 2);
+    let sampling = Sampling { temperature: req.temperature.unwrap_or(0.7).clamp(0.0, 2.0), top_k: 20, top_p: 0.8, min_p: 0.0, repeat_penalty: 1.05, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
         .with(&req.sampling);
 
     // com imagem: sem descartar mensagens antigas (o índice da imagem e o cache dependem delas)
@@ -614,9 +864,13 @@ fn generate(model: &Model, mm: Option<&vision::mmproj::Mmproj>, gpu: Option<&Gpu
             let _ = tx.blocking_send(sse_error(Kind::Chat, "err_img_novision", &[], "The active model does not accept images.", Some("stop"), Some((0, 0))));
             return;
         };
+        let mm = match mm {
+            vision::Tower::Smol(m) => m,
+            vision::Tower::Qwen(m, _) => return generate_qwen_image(model, m, gpu, sess, req, tx, constraint, sampling),
+        };
         match vision::prompt::build_prompt(&model.tok, mm.hp.n_tokens(), &req.messages, &req.images) {
             Ok((prompt, ip)) if prompt.len() + max_new < ctx => {
-                run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, Some((&ip, mm)), gpu, constraint);
+                run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, Some(Media::Image(&ip, mm)), gpu, constraint);
             }
             Ok((prompt, _)) => {
                 let _ = tx.blocking_send(sse_error(Kind::Chat, "err_img_ctx_over", &[], "The message with the image is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
@@ -642,6 +896,26 @@ fn generate(model: &Model, mm: Option<&vision::mmproj::Mmproj>, gpu: Option<&Gpu
     run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, None, gpu, constraint);
 }
 
+/// Chat with an image on Qwen3-VL (D105). An image is large next to a small context (up to half of it), so instead of
+/// reserving the whole answer length up front, the answer gets what is left, as long as that is at least 256 tokens.
+#[allow(clippy::too_many_arguments)]
+fn generate_qwen_image(model: &Model, mm: &vision::qwen3vl::QwenMmproj, gpu: Option<&Gpu>, sess: &mut Session, req: &ChatRequest, tx: &mpsc::Sender<Bytes>, constraint: Option<crate::grammar::Constraint>, sampling: Sampling) {
+    let ctx = sess.ctx();
+    let want = (req.max_tokens.unwrap_or(1024) as usize).clamp(1, ctx / 2);
+    match vision::qwen3vl::build_prompt(&model.tok, mm.factor(), &req.messages, &req.images) {
+        Ok((prompt, qp)) if prompt.len() + want.min(256) < ctx => {
+            let max_new = want.min(ctx - prompt.len() - 1);
+            run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, Some(Media::Qwen(&qp, mm)), gpu, constraint);
+        }
+        Ok((prompt, _)) => {
+            let _ = tx.blocking_send(sse_error(Kind::Chat, "err_img_ctx_over", &[], "The message with the image is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
+        }
+        Err(e) => {
+            let _ = tx.blocking_send(sse_error(Kind::Chat, "err_img_process", &[&e], &format!("Failed to process the image: {e}"), Some("stop"), Some((0, 0))));
+        }
+    }
+}
+
 /// O que encerra a geração além do fim de texto do modelo: textos do pedido, ids de tokens extras (fim de
 /// arquivo/lacuna dos modelos de código) e o sufixo do FIM (o modelo voltou a copiar o que já existe).
 struct Stops<'a> {
@@ -655,7 +929,7 @@ struct Stops<'a> {
 fn complete(model: &Model, gpu: Option<&Gpu>, sess: &mut Session, req: &CompletionRequest, tx: &mpsc::Sender<Bytes>) {
     let ctx = sess.ctx();
     let max_new = (req.max_tokens.unwrap_or(256) as usize).clamp(1, ctx / 2);
-    let sampling = Sampling { temperature: req.temperature.unwrap_or(0.2).clamp(0.0, 2.0), top_k: 40, top_p: 0.95, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None }
+    let sampling = Sampling { temperature: req.temperature.unwrap_or(0.2).clamp(0.0, 2.0), top_k: 40, top_p: 0.95, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
         .with(&req.sampling);
     // orçamento: o do pedido (ou o padrão do FIM, já resolvido em `openai.rs`), nunca acima do que cabe no contexto
     let ctx_budget = ctx.saturating_sub(max_new);
@@ -725,7 +999,7 @@ thread_local! {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, sampling: Sampling, stops: &Stops, kind: Kind, tx: &mpsc::Sender<Bytes>, images: Option<(&vision::prompt::ImagePrompt, &vision::mmproj::Mmproj)>, gpu: Option<&Gpu>, mut constraint: Option<crate::grammar::Constraint>) {
+fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, sampling: Sampling, stops: &Stops, kind: Kind, tx: &mpsc::Sender<Bytes>, media: Option<Media>, gpu: Option<&Gpu>, mut constraint: Option<crate::grammar::Constraint>) {
     let _ = &gpu; // sem a feature `gpu` o parâmetro não é usado
     let ctx = sess.ctx();
     if prompt.is_empty() {
@@ -738,17 +1012,26 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     }
 
     // reaproveita o KV cache do prefixo comum com o pedido anterior (D76): só os tokens depois dele são processados
-    let image_limit = images.map(|(ip, _)| (ip.key, ip.slots.first().copied().unwrap_or(0)));
+    let image_limit = media.as_ref().map(|m| (m.key(), m.slots().first().copied().unwrap_or(0)));
     let common = reusable_prefix(sess, &prompt, gpu.is_some(), image_limit);
-    // vetores de imagem só são calculados (a torre custa segundos por bloco) se alguma posição de imagem for recalculada
+    // 3D positions of this sequence (Qwen3-VL); the reused prefix has the same ones, as it needs the same images
+    sess.spans = media.as_ref().map_or_else(Vec::new, |m| m.spans().to_vec());
+    // vetores de imagem ou áudio só são calculados (a torre custa segundos por bloco) se alguma posição deles for recalculada
     let mut embd: Vec<f32> = Vec::new();
-    if let Some((ip, mm)) = images {
-        if ip.slots.last().is_some_and(|&p| p >= common) {
+    if let Some(m) = &media {
+        if m.slots().last().is_some_and(|&p| p >= common) {
             sess.img_key = 0; // o KV das posições de imagem vai ser reescrito
-            match ip.embeddings(mm) {
+            match m.embeddings(&|| tx.is_closed()) {
                 Ok(e) => embd = e,
                 Err(e) => {
-                    let _ = tx.blocking_send(sse_error(kind, "err_img_process", &[&e], &format!("Failed to process the image: {e}"), Some("stop"), Some((0, 0))));
+                    if tx.is_closed() {
+                        return;
+                    }
+                    let (code, what) = match m {
+                        Media::Image(..) | Media::Qwen(..) => ("err_img_process", "image"),
+                        Media::Audio(..) => ("err_audio_invalid", "audio"),
+                    };
+                    let _ = tx.blocking_send(sse_error(kind, code, &[&e], &format!("Failed to process the {what}: {e}"), Some("stop"), Some((0, 0))));
                     return;
                 }
             }
@@ -783,10 +1066,10 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             continue;
         }
         let end = (i + prefill_batch()).min(prompt.len());
-        let ev: Vec<(usize, &[f32])> = match images {
-            Some((ip, mm)) if !embd.is_empty() => {
-                let d = mm.hp.proj_dim;
-                ip.slots.iter().enumerate().filter(|(_, &p)| p >= i && p < end).map(|(k, &p)| (p - i, &embd[k * d..(k + 1) * d])).collect()
+        let ev: Vec<(usize, &[f32])> = match &media {
+            Some(m) if !embd.is_empty() => {
+                let d = m.dim();
+                m.slots().iter().enumerate().filter(|(_, &p)| p >= i && p < end).map(|(k, &p)| (p - i, &embd[k * d..(k + 1) * d])).collect()
             }
             _ => Vec::new(),
         };
@@ -794,8 +1077,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         sess.tokens.extend_from_slice(&prompt[i..end]);
         i = end;
     }
-    if let Some((ip, _)) = images {
-        sess.img_key = ip.key;
+    if let Some(m) = &media {
+        sess.img_key = m.key();
     }
     let prefill = t0.elapsed().as_secs_f32();
     if std::env::var_os("BURITI_DIAG").is_some() {
@@ -816,6 +1099,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut finish = "length";
     // textos de parada: segura o final do texto que ainda pode virar o começo de um deles
     let mut stopper = stopper::Stopper::new(stops.texts, stops.suffix);
+    // `logprobs` (D91): nothing is copied or computed unless the request asked for them
+    let mut tracker = sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat));
 
     while generated < max_new && sess.tokens.len() < ctx {
         if tx.is_closed() {
@@ -823,6 +1108,10 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             break;
         }
         let recent_from = sess.tokens.len().saturating_sub(64);
+        // logprobs: the raw logits, before the grammar mask and the penalties change them in place
+        if let Some(t) = tracker.as_mut() {
+            t.capture(&sess.logits);
+        }
         // gramática (D82): os tokens que a quebrariam ficam com logit -infinito antes da amostragem
         if let Some(c) = constraint.as_mut() {
             if !c.mask(&mut sess.logits) {
@@ -841,6 +1130,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         if let Some(c) = constraint.as_mut() {
             c.accept(&model.tok.token_bytes(next));
         }
+        if let Some(t) = tracker.as_mut() {
+            t.token(next, utf8.pending(), |id| model.tok.token_bytes(id));
+        }
         let mut text = utf8.push(&model.tok.token_bytes(next));
         // SentencePiece com prefixo de espaço (Mistral...): o 1º token da resposta é "▁Palavra", que vira
         // " Palavra"; o espaço inicial é artefato do tokenizador e não deve aparecer no chat
@@ -852,9 +1144,13 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 }
             }
         }
+        if let Some(t) = tracker.as_mut() {
+            t.text(&text, utf8.pending());
+        }
         // com textos de parada, só sai o que já não pode ser parte de um deles
         let (out, hit) = stopper.push(&text);
-        if !out.is_empty() && tx.blocking_send(sse(kind, &out, None)).is_err() {
+        let lp = tracker.as_mut().and_then(|t| t.release(out.len()));
+        if (!out.is_empty() || lp.is_some()) && tx.blocking_send(sse_logprobs(kind, &out, None, None, lp)).is_err() {
             // cliente desconectou: para de gerar (o estado do cache segue consistente)
             finish = "cancelled";
             break;
@@ -898,11 +1194,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     if finish != "cancelled" {
         // sobra do texto segurado: não era parada (se parou por um padrão, o `Stopper` já a descartou)
         let rest = stopper.flush();
+        let mut lp = tracker.as_mut().and_then(|t| t.finish(rest.len()));
         if !rest.is_empty() {
-            let _ = tx.blocking_send(sse(kind, &rest, None));
+            let _ = tx.blocking_send(sse_logprobs(kind, &rest, None, None, lp.take()));
         }
         // prompt_tokens conta o prompt inteiro, inclusive o prefixo reaproveitado do KV cache (como a OpenAI)
-        let _ = tx.blocking_send(sse_usage(kind, "", Some(finish), Some((prompt.len(), generated))));
+        let _ = tx.blocking_send(sse_logprobs(kind, "", Some(finish), Some((prompt.len(), generated)), lp));
     }
     eprintln!(
         "[native] prompt: {n_prefill} tokens novos ({} reaproveitados) em {prefill:.1}s | geração: {generated} tokens em {gen:.1}s ({:.2} tok/s)",
@@ -1016,7 +1313,7 @@ mod sampling_tests {
     use super::*;
 
     fn base() -> Sampling {
-        Sampling { temperature: 1.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None }
+        Sampling { temperature: 1.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
     }
     fn greedy() -> Sampling {
         Sampling { temperature: 0.0, ..base() }
@@ -1081,7 +1378,7 @@ mod sampling_tests {
 
     #[test]
     fn request_options_override_defaults() {
-        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9) };
+        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None };
         let s = base().with(&o);
         assert_eq!((s.top_p, s.top_k, s.min_p, s.repeat_penalty, s.seed), (0.5, 7, 0.1, 1.3, Some(9)));
         assert_eq!((s.frequency_penalty, s.presence_penalty), (0.2, 0.1));

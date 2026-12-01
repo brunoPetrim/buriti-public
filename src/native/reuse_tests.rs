@@ -12,7 +12,7 @@ fn model_path() -> Option<String> {
 }
 
 fn greedy() -> Sampling {
-    Sampling { temperature: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None }
+    Sampling { temperature: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
 }
 
 /// Roda um pedido de texto cru e devolve tudo o que foi enviado ao cliente (texto, `finish_reason` e `usage`).

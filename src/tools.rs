@@ -58,7 +58,8 @@ impl ToolSupport {
                 "supported": true,
                 "format": match f { ToolFormat::Hermes { .. } => "hermes", ToolFormat::Llama3 => "llama3" },
                 "valid_json_guaranteed": false,
-                "note": "O formato é o do template do modelo, sem decodificação restrita: o JSON pode vir inválido (o texto cru volta em `content` com `buriti_tool_call_error`). Modelos abaixo de 3B erram com frequência; prefira Qwen2.5/Qwen3 ou Llama 3.1/3.2 de 7B/8B ou mais."
+                "forced_choice": true,
+                "note": "With `tool_choice` \"auto\" the call is not constrained: the JSON may come out invalid (the raw text is returned in `content` with `buriti_tool_call_error`), and models under 3B often get the format wrong (prefer Qwen2.5/Qwen3 or Llama 3.1/3.2 of 7B/8B or more). With \"required\" or a named function the call is enforced by a grammar built from the parameters schema."
             }),
             ToolSupport::No(r) => json!({ "supported": false, "reason": r }),
         }
@@ -1334,7 +1335,7 @@ mod tests {
         use futures_util::StreamExt;
         let sup = engine.tool_support();
         let p = plan(body, raw.as_bytes(), &sup).expect("plano");
-        let req = ChatRequest { messages: p.messages.clone(), temperature: Some(0.0), max_tokens: Some(160), stop: vec![], sampling: Default::default(), images: vec![], constraint: None };
+        let req = ChatRequest { messages: p.messages.clone(), temperature: Some(0.0), max_tokens: Some(160), stop: vec![], sampling: Default::default(), images: vec![], audios: vec![], constraint: None };
         let mut ev = Box::pin(sse_events(engine.chat(req).await.expect("chat")));
         let mut text = String::new();
         while let Some(v) = ev.next().await {

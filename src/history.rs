@@ -22,9 +22,12 @@ pub struct AttachMeta {
     pub name: String,
     #[serde(default)]
     pub size: u64,
-    /// "text" | "code" | "pdf" | "image"
+    /// "text" | "code" | "pdf" | "image" | "docx" | "audio" | "search" (a file whose passages were used, D104)
     #[serde(default)]
     pub kind: String,
+    /// duration in seconds, only for "audio" (the audio itself is never stored)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secs: Option<u32>,
 }
 
 pub const MAX_ATTACH_PER_MSG: usize = 20;
@@ -45,8 +48,12 @@ impl Message {
         self.attachments.truncate(MAX_ATTACH_PER_MSG);
         for a in &mut self.attachments {
             a.name = a.name.chars().filter(|c| !c.is_control()).take(MAX_ATTACH_NAME).collect();
-            if !matches!(a.kind.as_str(), "text" | "code" | "pdf" | "image") {
+            if !matches!(a.kind.as_str(), "text" | "code" | "pdf" | "image" | "docx" | "audio" | "search") {
                 a.kind = "text".into();
+            }
+            // only audio has a duration
+            if a.kind != "audio" {
+                a.secs = None;
             }
         }
     }
@@ -59,6 +66,9 @@ pub struct Chat {
     pub created: u64,
     pub updated: u64,
     pub messages: Vec<Message>,
+    /// The model that last answered here: a file name in the models folder or a full path ("" in older files).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
 }
 
 #[derive(Serialize)]
@@ -85,6 +95,11 @@ impl HistoryStore {
         let key = load_or_create_key(key_file)?;
         let cipher = ChaCha20Poly1305::new_from_slice(&key).map_err(|e| e.to_string())?;
         Ok(Self { dir, cipher })
+    }
+
+    /// The cipher of the history, so that the search indexes (D104) use the same key handling.
+    pub(crate) fn cipher(&self) -> ChaCha20Poly1305 {
+        self.cipher.clone()
     }
 
     pub fn new_id() -> String {
@@ -201,24 +216,35 @@ mod tests {
         assert!(out.contains("a.rs") && out.contains("\"size\":12"));
         // pelo cofre criptografado também
         let (store, dir) = temp_store("anexo");
-        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![m] };
+        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![m], model: "some.gguf".into() };
         store.save(&chat).unwrap();
         let back = store.load(&chat.id).unwrap();
-        assert_eq!(back.messages[0].attachments, vec![AttachMeta { name: "a.rs".into(), size: 12, kind: "code".into() }]);
+        assert_eq!(back.messages[0].attachments, vec![AttachMeta { name: "a.rs".into(), size: 12, kind: "code".into(), secs: None }]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
+    fn audio_keeps_only_name_size_type_and_duration() {
+        let raw = r#"{"role":"user","content":"x","audios":["UklGRg=="],"attachments":[{"name":"a.ogg","size":7,"kind":"audio","secs":12,"wav":"UklGRg=="},{"name":"d.docx","size":3,"kind":"docx","text":"SECRET"}]}"#;
+        let mut m: Message = serde_json::from_str(raw).unwrap();
+        m.sanitize();
+        assert_eq!(
+            serde_json::to_string(&m).unwrap(),
+            r#"{"role":"user","content":"x","attachments":[{"name":"a.ogg","size":7,"kind":"audio","secs":12},{"name":"d.docx","size":3,"kind":"docx"}]}"#
+        );
+    }
+
+    #[test]
     fn sanitize_limita_e_normaliza() {
-        let many = (0..30).map(|i| AttachMeta { name: format!("f{i}\n"), size: 1, kind: "exe".into() }).collect();
+        let many = (0..30).map(|i| AttachMeta { name: format!("f{i}\n"), size: 1, kind: "exe".into(), secs: Some(9) }).collect();
         let mut m = Message { role: "user".into(), content: String::new(), attachments: many };
         m.attachments[0].name = "x".repeat(500);
         m.sanitize();
         assert_eq!(m.attachments.len(), MAX_ATTACH_PER_MSG);
         assert_eq!(m.attachments[0].name.chars().count(), MAX_ATTACH_NAME);
         assert_eq!(m.attachments[1].name, "f1"); // caractere de controle removido
-        assert!(m.attachments.iter().all(|a| a.kind == "text"));
-        let mut ok = Message { role: "user".into(), content: String::new(), attachments: vec![AttachMeta { name: "a.pdf".into(), size: 1, kind: "pdf".into() }] };
+        assert!(m.attachments.iter().all(|a| a.kind == "text" && a.secs.is_none()));
+        let mut ok = Message { role: "user".into(), content: String::new(), attachments: vec![AttachMeta { name: "a.pdf".into(), size: 1, kind: "pdf".into(), secs: None }] };
         ok.sanitize();
         assert_eq!(ok.attachments[0].kind, "pdf");
     }

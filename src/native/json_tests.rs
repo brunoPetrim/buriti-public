@@ -54,6 +54,7 @@ fn ask(model: &Model, trie: &Arc<TokenTrie>, schema: Option<&Value>, constrained
         stop: vec![],
         sampling: SamplingOpts { seed: Some(seed), ..Default::default() },
         images: vec![],
+        audios: vec![],
         constraint: constrained.then(|| grammar.clone()),
     };
     let mut sess = model.new_session(1024);

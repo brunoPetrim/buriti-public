@@ -36,6 +36,10 @@ impl Stopper {
             None => (released, pattern_hit),
             Some(g) => {
                 let (out, cut) = g.feed(&released);
+                if cut {
+                    // what was still held comes after the cut: without this, `flush` would send it
+                    self.held.clear();
+                }
                 (out, pattern_hit || cut)
             }
         }
@@ -165,15 +169,18 @@ mod tests {
         let stops: Vec<String> = stops.iter().map(|s| s.to_string()).collect();
         let mut st = Stopper::new(&stops, suffix);
         let mut out = String::new();
+        let mut stopped = false;
         for c in chunks {
             let (o, hit) = st.push(c);
             out.push_str(&o);
             if hit {
-                return (out, true);
+                stopped = true;
+                break;
             }
         }
+        // like `native::run`: `flush` is called after a stop too, and must add nothing past the cut
         out.push_str(&st.flush());
-        (out, false)
+        (out, stopped)
     }
 
     #[test]
@@ -262,6 +269,20 @@ more"], &[], Some(suffix)).0, "< s.length) {
 }");
         // sem guarda quando o sufixo não começa fechando algo
         assert_eq!(run(&["a}"], &[], Some("\n  next();")), ("a}".into(), false));
+    }
+
+    #[test]
+    fn nothing_leaks_after_a_bracket_cut_with_text_still_held() {
+        // a suffix long enough to also be a stop pattern, so up to 23 bytes are held back when the guard cuts
+        let suffix = "\n  }\n\n  has(key) {\n    return true;\n";
+        let text = "x = 1;\n  }\n  leaked_text_after_the_cut = 2;\n";
+        for cut in 0..=text.len() {
+            let (a, b) = text.split_at(cut);
+            assert_eq!(run(&[a, b], &[], Some(suffix)), ("x = 1;".into(), true), "cut at {cut}");
+        }
+        let ch: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        let refs: Vec<&str> = ch.iter().map(String::as_str).collect();
+        assert_eq!(run(&refs, &[], Some(suffix)), ("x = 1;".into(), true));
     }
 
     #[test]

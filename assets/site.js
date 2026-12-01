@@ -1,4 +1,6 @@
-/* Theme, menu and language. Loaded in <head>. No network (translations are local files). */
+/* Theme, menu and language. Loaded in <head>. No network (translations are local files).
+   Two kinds of page: the root (English HTML, translated here by saved choice or browser language) and
+   the generated <lang>/index.html pages (already translated; the URL decides, nothing is replaced). */
 (function () {
   var root = document.documentElement;
   root.className = (root.className ? root.className + " " : "") + "js";
@@ -12,6 +14,7 @@
   };
   var RTL = { ar: 1, ur: 1 };
   var cur = "en", T = {}; // T = textos do idioma atual (vazio = ingles do proprio HTML)
+  var PAGE = root.getAttribute("data-page-lang"); // idioma fixo de uma pagina gerada; null na raiz
   window.BURITI_I18N = window.BURITI_I18N || {};
 
   function store(get, k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* storage bloqueado */ } return null; }
@@ -48,8 +51,15 @@
     if (mb) mb.querySelector(".lbl").textContent = x("x_menu", "Menu");
     themeLabel();
   }
-  function setLang(lang, remember) {
-    if (remember) store(0, LANG_KEY, lang);
+  /* escolha no seletor: guarda e vai para a URL do idioma, mantendo a ancora */
+  function choose(lang) {
+    store(0, LANG_KEY, lang);
+    if (!PAGE && lang === "en") return apply("en", null); // ja esta na pagina em ingles
+    var url = (PAGE ? "../" : "") + (lang === "en" ? "" : lang + "/");
+    if (location.protocol === "file:") url += "index.html"; // file:// nao abre o index de uma pasta
+    location.href = (url || "./") + location.hash;
+  }
+  function setLang(lang) {
     if (lang === "en") return apply("en", null);
     var ready = window.BURITI_I18N[lang];
     if (ready) return apply(lang, ready);
@@ -110,11 +120,23 @@
       Object.keys(NAMES).forEach(function (k) {
         var o = document.createElement("option"); o.value = k; o.textContent = NAMES[k]; sel.appendChild(o);
       });
-      sel.addEventListener("change", function () { setLang(sel.value, true); });
+      sel.addEventListener("change", function () { choose(sel.value); });
+      // voltar pelo historico pode restaurar a pagina com o seletor no idioma escolhido antes
+      window.addEventListener("pageshow", function () { sel.value = cur; });
+    }
+    if (PAGE) { // pagina ja traduzida: so os textos do botao de tema, que mudam com o clique
+      cur = PAGE;
+      if (btn) T = {
+        x_to_light: btn.getAttribute("data-to-light"), x_to_dark: btn.getAttribute("data-to-dark"),
+        x_switch_light: btn.getAttribute("data-switch-light"), x_switch_dark: btn.getAttribute("data-switch-dark")
+      };
+      if (sel) sel.value = PAGE;
+      themeLabel();
+      return;
     }
     var first = pick();
     if (sel) sel.value = first;
     themeLabel();
-    if (first !== "en") setLang(first, false);
+    if (first !== "en") setLang(first);
   });
 })();

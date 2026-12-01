@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Traducoes da pagina do site (index.html). Uso (rode na raiz do repositorio):
 //   node tools/i18n-site.js sync    marca o HTML (data-i18n="<hash>"), regrava i18n/_source_en.json e lista o que falta por idioma
-//   node tools/i18n-site.js build   gera assets/i18n/<lang>.js a partir de i18n/<lang>.json
-//   node tools/i18n-site.js check   confere os 34 idiomas (chaves, tags, entidades); sai com 1 se algo falta
+//   node tools/i18n-site.js build   gera assets/i18n/<lang>.js, <lang>/index.html, sitemap.xml e o hreflang do index.html
+//   node tools/i18n-site.js check   confere os 34 idiomas (chaves, tags, entidades) e as paginas geradas; sai com 1 se algo falta
+// Depois do build: node tools/verify-pages.js (confere as paginas por fora do gerador)
 // O ingles e o proprio texto do index.html. A chave de cada texto e o hash do ingles: se o ingles muda,
 // a chave muda e o idioma passa a "faltar" ate ser retraduzido (a pagina cai para o ingles nesse trecho).
 // Elementos com translate="no" ficam de fora. Blocos <pre> (codigo) nunca sao traduzidos.
@@ -160,7 +161,12 @@ function build() {
     fs.writeFileSync(path.join(OUT_DIR, l + ".js"), `window.BURITI_I18N=window.BURITI_I18N||{};window.BURITI_I18N[${JSON.stringify(l)}]=${JSON.stringify(out)};\n`);
   }
   console.log("gerado em assets/i18n/");
+  pages.build(pageCtx);
 }
+
+// paginas estaticas por idioma (<lang>/index.html), sitemap.xml e hreflang: tools/i18n-pages.js
+const pages = require("./i18n-pages.js");
+const pageCtx = { root: ROOT, langs: LANGS, extra: EXTRA, collect, hash, attr, loadLang };
 
 const cmd = process.argv[2];
 if (cmd === "sync") sync();
@@ -178,5 +184,6 @@ else if (cmd === "check") {
   const bad = report(src, true);
   const built = LANGS.filter((l) => !fs.existsSync(path.join(OUT_DIR, l + ".js")));
   if (built.length) console.log('sem assets/i18n/*.js para: ' + built.join(", ") + ' (rode "build")');
-  process.exit(bad || stale.length || built.length ? 1 : 0);
+  const pageProblems = pages.check(pageCtx);
+  process.exit(bad || stale.length || built.length || pageProblems ? 1 : 0);
 } else console.log("uso: node tools/i18n-site.js sync|build|check");

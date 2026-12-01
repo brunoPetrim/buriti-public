@@ -5,6 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - a lightweight, accessible local LLM server in Rust</title>
 <meta data-i18n-a="e46ee170" name="description" content="Buriti is a small local server written in Rust with a web UI in 34 languages. It runs GGUF models with llama.cpp or with its own pure-Rust CPU engine, and exposes an OpenAI-compatible API for code editors. No telemetry.">
+<link rel="canonical" href="https://buriti.ai/">
+<!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
+<link rel="alternate" hreflang="en" href="https://buriti.ai/">
+<link rel="alternate" hreflang="pt" href="https://buriti.ai/pt/">
+<link rel="alternate" hreflang="es" href="https://buriti.ai/es/">
+<link rel="alternate" hreflang="zh" href="https://buriti.ai/zh/">
+<link rel="alternate" hreflang="ru" href="https://buriti.ai/ru/">
+<link rel="alternate" hreflang="ja" href="https://buriti.ai/ja/">
+<link rel="alternate" hreflang="ko" href="https://buriti.ai/ko/">
+<link rel="alternate" hreflang="ar" href="https://buriti.ai/ar/">
+<link rel="alternate" hreflang="de" href="https://buriti.ai/de/">
+<link rel="alternate" hreflang="fr" href="https://buriti.ai/fr/">
+<link rel="alternate" hreflang="sw" href="https://buriti.ai/sw/">
+<link rel="alternate" hreflang="it" href="https://buriti.ai/it/">
+<link rel="alternate" hreflang="id" href="https://buriti.ai/id/">
+<link rel="alternate" hreflang="tl" href="https://buriti.ai/fil/">
+<link rel="alternate" hreflang="hi" href="https://buriti.ai/hi/">
+<link rel="alternate" hreflang="th" href="https://buriti.ai/th/">
+<link rel="alternate" hreflang="vi" href="https://buriti.ai/vi/">
+<link rel="alternate" hreflang="km" href="https://buriti.ai/km/">
+<link rel="alternate" hreflang="yo" href="https://buriti.ai/yo/">
+<link rel="alternate" hreflang="am" href="https://buriti.ai/am/">
+<link rel="alternate" hreflang="om" href="https://buriti.ai/om/">
+<link rel="alternate" hreflang="ha" href="https://buriti.ai/ha/">
+<link rel="alternate" hreflang="zu" href="https://buriti.ai/zu/">
+<link rel="alternate" hreflang="ig" href="https://buriti.ai/ig/">
+<link rel="alternate" hreflang="sn" href="https://buriti.ai/sn/">
+<link rel="alternate" hreflang="bn" href="https://buriti.ai/bn/">
+<link rel="alternate" hreflang="ms" href="https://buriti.ai/ms/">
+<link rel="alternate" hreflang="ur" href="https://buriti.ai/ur/">
+<link rel="alternate" hreflang="pa" href="https://buriti.ai/pa/">
+<link rel="alternate" hreflang="ht" href="https://buriti.ai/ht/">
+<link rel="alternate" hreflang="pap" href="https://buriti.ai/pap/">
+<link rel="alternate" hreflang="pl" href="https://buriti.ai/pl/">
+<link rel="alternate" hreflang="ro" href="https://buriti.ai/ro/">
+<link rel="alternate" hreflang="nl" href="https://buriti.ai/nl/">
+<link rel="alternate" hreflang="x-default" href="https://buriti.ai/">
+<!-- hreflang:end -->
 <meta name="color-scheme" content="dark light">
 <script>document.documentElement.className="js";</script>
 <link rel="icon" href="assets/buriti_favicon.ico" sizes="any">
@@ -38,6 +76,7 @@
       <a data-i18n="db07be18" href="#languages">Languages</a>
       <a data-i18n="8119e7f3" href="#roadmap">Roadmap</a>
       <a data-i18n="18b017e5" href="#contributing">Contribute</a>
+      <a data-i18n="5ce563e2" href="#team">Maintainers</a>
       <a data-i18n="3229609e" href="#license">License</a>
     </nav>
   </div>
@@ -51,7 +90,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="assets/buriti_logo.png" alt="Buriti logo: a buriti palm with orange fruit over green hills, next to the word buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">A lightweight, friendly local runner for AI models, accessible to everyone and adaptable to different computing and financial realities. A small local server in Rust with a web UI in 34 languages that runs GGUF models, with two engines to choose from: <strong>llama.cpp</strong>, or Buriti's own <strong>pure-Rust engine</strong>.</p>
-    <p data-i18n="78d90179" class="sub">One executable of about 5 MB. Your chats are stored encrypted on your machine. No telemetry: the network is used only when you click a download.</p>
+    <p data-i18n="418a3a5b" class="sub">One executable of about 13 MB. Your chats are stored encrypted on your machine. No telemetry: the network is used only when you click a download.</p>
     <div data-i18n="01d9c2ba" class="btns">
       <a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>
       <a class="btn secondary" href="#build">Build from source</a>
@@ -85,7 +124,7 @@
         <p data-i18n="2b1a517f">To use a model you already have, point Buriti at the <code>.gguf</code> path. Files are used where they are: <strong>nothing is uploaded or copied</strong>.</p>
       </div>
     </div>
-    <div data-i18n="6253807a" class="note"><strong>Status:</strong> working and in active development. Tested on Windows 10 x64. Linux and macOS builds are expected to work but have <strong>not been tested yet</strong>. No pre-built binaries are published yet.</div>
+    <div data-i18n="3e64c900" class="note"><strong>Status:</strong> in active development. Tested on Windows 10 x64; Linux and macOS pass the CI tests but <strong>were not run by hand</strong>. No binaries yet.</div>
   </div>
 </section>
 
@@ -101,8 +140,11 @@
       <li data-i18n="dac27670">Light and dark themes, a built-in tutorial and on-screen warnings for the usual pain points (weak PC, low RAM, SmartScreen, firewall, losing the history key).</li>
       <li data-i18n="d6a1b685">One executable: the web UI is embedded in the binary.</li>
       <li data-i18n="fffd5504">Downloads (models and the llama.cpp engine) accepted only when their SHA-256 matches.</li>
+      <li data-i18n="69a5f3b9">Attach text, code, PDF and Word files, audio or pictures, or point to a folder and ask your own documents: everything stays on your computer. Audio (Voxtral Mini) and pictures (Qwen3-VL 2B, SmolVLM) are experimental.</li>
+      <li data-i18n="b5e2d153">Export conversations, see tokens per second and memory use, and unload the model when idle.</li>
+      <li data-i18n="c02dccc9">Own engine: function calling (some model families), embeddings and JSON Schema output.</li>
     </ul>
-    <p data-i18n="22d9fb69">The catalog ships these models, all Q4_K_M with verified SHA-256 (see the README for the current list): Qwen 2.5 0.5B / 1.5B / 3B, Qwen 3 0.6B, Gemma 3 1B, Llama 3.2 1B / 3B, Phi-3.1 mini, Phi-3.5 mini, Phi-4-mini and Mistral 7B Instruct v0.3. Check each model's license before commercial use: the Qwen 2.5 3B card is marked non-commercial (Qwen Research License) and Gemma has its own terms.</p>
+    <p data-i18n="58ce008e">The catalog has Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite and SmolVLM models, from 0.5B to 30B, plus an embedding model for the local API, each verified by SHA-256 (list in the README). Check each model's license before commercial use: some restrict it or have their own terms.</p>
   </div>
 </section>
 
@@ -113,11 +155,11 @@
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="1b7ac078"><code>llama-server</code>, downloaded from the UI with a SHA-256 check and run as a child process. The fastest and most compatible option; the only route to GPU (Vulkan build, <em>untested on real hardware</em>).</p>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, downloaded with a SHA-256 check and run as a child process. The most compatible option, with a Vulkan build for GPUs.</p>
       </div>
       <div class="card">
         <h3 data-i18n="d504185d">Buriti's own engine</h3>
-        <p data-i18n="64ae2367">Written from scratch in Rust and built into the executable: no download, no extra process. CPU only (AVX2/F16C on x86-64, NEON on ARM64). Matches llama.cpp's generation speed on several models (see <a href="#performance">Performance</a>).</p>
+        <p data-i18n="20159260">Pure Rust, built into the executable. Runs on the CPU and, optionally, on a GPU (<code>wgpu</code>). See <a href="#performance">Performance</a>.</p>
       </div>
     </div>
 
@@ -134,6 +176,12 @@
           <tr><td data-i18n="2eac04d1">Mistral 7B Instruct v0.3</td><td data-i18n="9125c3e5">Quantized files only (weaker evidence)</td></tr>
           <tr><td data-i18n="e3a82da7">Phi-3 mini 4k</td><td data-i18n="272190d4">Quantized files only (Q4_K_M and Q8_0)</td></tr>
           <tr><td data-i18n="2242d237">Phi-3.5 mini, Phi-4-mini</td><td data-i18n="9de92443">Tokens, chat ids and logits on quantized files; no F16 control. Phi-4-mini had no end-to-end chat test in that round</td></tr>
+          <tr><td translate="no">Gemma 2 (2B, 9B)</td><td data-i18n="72f2d035">F16 control on the 2B; 9B on a quantized file. CPU only</td></tr>
+          <tr><td translate="no">Mistral Nemo 12B, Small 24B</td><td data-i18n="9125c3e5">Quantized files only (weaker evidence)</td></tr>
+          <tr><td translate="no">Voxtral Mini 3B</td><td translate="no">text + audio</td></tr>
+          <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
+          <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">Quantized files only (weaker evidence)</td></tr>
+          <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">Quantized files only (weaker evidence)</td></tr>
         </tbody>
       </table>
     </div>
@@ -143,8 +191,8 @@
         <thead><tr><th data-i18n="0bf8509b">Supported</th><th data-i18n="94cbfd78">Not supported yet (use llama.cpp)</th></tr></thead>
         <tbody>
           <tr>
-            <td><code>Q4_0</code> <code>Q4_1</code> <code>Q5_0</code> <code>Q5_1</code> <code>Q8_0</code> <code>Q4_K</code> <code>Q5_K</code> <code>Q6_K</code> <code>F16</code> <code>BF16</code> <code>F32</code></td>
-            <td data-i18n="3f0159d3"><code>Q2_K</code> <code>Q3_K</code> <code>Q8_K</code> and the <code>IQ*</code> family</td>
+            <td><code>Q4_0</code> <code>Q4_1</code> <code>Q5_0</code> <code>Q5_1</code> <code>Q8_0</code> <code>Q4_K</code> <code>Q5_K</code> <code>Q6_K</code> <code>F16</code> <code>BF16</code> <code>F32</code> <code>Q2_K</code> <code>Q3_K</code> <code>IQ1</code> <code>IQ2</code> <code>IQ3</code> <code>IQ4</code></td>
+            <td translate="no"><code>Q8_K</code></td>
           </tr>
         </tbody>
       </table>
@@ -157,22 +205,22 @@
           <tr><td data-i18n="6ecf26df">Runs on CPU</td><td data-i18n="fb360f9c" class="yes">yes</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 with AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">yes (explicit kernels; generic fallback for other CPUs)</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="4a8f14b7">ARM64 with NEON</td><td data-i18n="fdba1d92">implemented; validated only by emulation, cross-compilation and a runtime self-test. Speed unmeasured</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
-          <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="fa362531" class="no">no (planned via wgpu)</td><td data-i18n="38129abb">Vulkan build available; untested by the maintainer</td></tr>
-          <tr><td data-i18n="96a46e99">Gemma 1 and 2, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">refused with a clear message</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
-          <tr><td data-i18n="93c4ef92">Vision models, mixture-of-experts</td><td data-i18n="fd128635" class="no">no</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
-          <tr><td data-i18n="abda8494">Phi-3 mini 128K, Phi-3 small/medium, Phi-4 14B</td><td data-i18n="0dd069c1" class="no">not covered</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
-          <tr><td data-i18n="29c0fb9d">Mistral Nemo/Small ("tekken" tokenizer)</td><td data-i18n="0dd069c1" class="no">not covered</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
+          <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">optional; tried on one GPU</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
+          <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">refused with a clear message</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
+          <tr><td data-i18n="09e871c9">Images</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">no</td></tr>
+          <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
+          <tr><td data-i18n="6d43b7d5">Phi-3 mini 128K, Phi-3 small/medium</td><td data-i18n="0dd069c1" class="no">not covered</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
         </tbody>
       </table>
     </div>
-    <p data-i18n="b27da2d3" class="muted">Not covered by validation: Qwen3 1.7B/8B and Gemma 3 4B and up use the same code but were not tested with real files. Context beyond about 8 thousand tokens was not exercised for the Phi longrope models.</p>
+    <p data-i18n="a68818a8" class="muted">Not covered by validation: Gemma 3 12B and up, and contexts beyond about 8 thousand tokens on the Phi longrope models.</p>
   </div>
 </section>
 
 <section id="build">
   <div class="wrap">
     <h2 data-i18n="772da181">Quick start / build from source</h2>
-    <p data-i18n="bd4c26c3" class="kicker">Requirements: Rust (stable, via <a href="https://rustup.rs">rustup</a>) and a linker/C toolchain for your OS. There are no system libraries to install.</p>
+    <p data-i18n="078d2c2b" class="kicker">Requirements: Rust (stable, via <a href="https://rustup.rs" target="_blank" rel="noopener">rustup</a>) and a linker/C toolchain for your OS. There are no system libraries to install.</p>
 
     <h3 data-i18n="ca05c4b8">Windows (no Visual Studio needed)</h3>
     <p data-i18n="57c86e65">The maintainer uses the GNU toolchain with MinGW-w64. The MSVC build tools also work in principle, but that path has not been verified.</p>
@@ -205,7 +253,7 @@
       <li data-i18n="e6d67975">In the <strong>"Let's get started"</strong> card choose an engine (download llama.cpp, verified with SHA-256, or use Buriti's own), then a model from the catalog or a <code>.gguf</code> from your disk.</li>
       <li data-i18n="456b2f31">Start the engine and chat. Next time the engine starts by itself.</li>
     </ol>
-    <p data-i18n="8491f676">A first release build takes a few minutes (about 5.5 minutes on a 2-core laptop, because of LTO) and yields an executable of about 5 MB that runs from any folder. A plain <code>cargo build</code> is also optimized (<code>opt-level = 3</code>), because the engine is about 20 times slower without optimization. Stop with <code>Ctrl+C</code>; the engines stop too.</p>
+    <p data-i18n="9ae3c203">A first release build takes a few minutes (about 9 minutes on a 2-core laptop, because of LTO) and yields an executable of about 13 MB that runs from any folder. A plain <code>cargo build</code> is also optimized (<code>opt-level = 3</code>), because the engine is about 20 times slower without optimization. Stop with <code>Ctrl+C</code>; the engines stop too.</p>
 
     <h3 data-i18n="75416485">Configuration</h3>
     <p data-i18n="cbdff777">Day-to-day settings live in the UI. These environment variables are for deployment and development:</p>
@@ -334,8 +382,10 @@
         <thead><tr><th data-i18n="8777dd55">Method and path</th><th data-i18n="a0fb821b">Purpose</th></tr></thead>
         <tbody>
           <tr><td><code>GET /v1/models</code></td><td data-i18n="243fe702">The loaded model.</td></tr>
-          <tr><td><code>POST /v1/chat/completions</code></td><td data-i18n="e9a9f601">Chat, streaming (SSE) or not. Fields: <code>messages</code>, <code>stream</code>, <code>temperature</code>, <code>max_tokens</code>, <code>stop</code>.</td></tr>
+          <tr><td><code>POST /v1/chat/completions</code></td><td data-i18n="95b89504">Chat, streaming (SSE) or not. Fields: <code>messages</code>, <code>stream</code>, <code>temperature</code>, <code>max_tokens</code>, <code>stop</code>, <code>logprobs</code>, <code>top_logprobs</code>; on the own engine also <code>tools</code> and <code>response_format</code>.</td></tr>
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Raw text completion. With <code>suffix</code> the model fills the gap between <code>prompt</code> (code before the cursor) and <code>suffix</code> (code after it): fill-in-the-middle, which is how inline autocomplete works.</td></tr>
+          <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Transcription of a WAV audio file; needs an audio model.</td></tr>
+          <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">A subset of the Responses API, without stored conversations.</td></tr>
         </tbody>
       </table>
     </div>
@@ -366,7 +416,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="87b84ee2">Cline (VS Code)</h3>
-        <p data-i18n="483ea1fb">Choose the OpenAI Compatible provider and enter the base URL, API key and model id. Cline is an agent that needs tool calling, which Buriti lacks, so expect limited results.</p>
+        <p data-i18n="12e420e3">Choose OpenAI Compatible and enter the base URL, key and model id. Cline needs tool calling (own engine, some model families); not tested.</p>
       </div>
     </div>
     <div class="codebox"><div data-i18n="d7d99eef" class="bar">~/.continue/config.yaml</div><pre><code><span class="k">name</span>: Buriti local
@@ -395,8 +445,8 @@
     <div class="note">
       <ul>
         <li data-i18n="71a08ed3"><strong>No editor plugin has been tested end to end</strong> (Continue, Cline, JetBrains). The wire format follows the documentation; real interoperability is unverified.</li>
-        <li data-i18n="2c7fa1a0">Not supported, and rejected with a clear error instead of being ignored: tool/function calling (<code>tools</code>), <code>n</code> &gt; 1 and image content. No embeddings endpoint (so no codebase indexing), no <code>usage</code> and no <code>logprobs</code>.</li>
-        <li data-i18n="206f087c">Requests are processed one at a time, and chat and autocomplete share the one loaded model.</li>
+        <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema and images in <code>/v1</code> need the own engine. <code>n</code> &gt; 1 is rejected. Several requests can run at the same time, at the cost of more memory.</li>
+        <li data-i18n="b65535f5">One request at a time. Autocomplete can use a second model if memory allows.</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle needs a model with FIM tokens; the Qwen2.5-Coder family works in both engines. Instruct variants tend to keep generating after the gap, base models stop cleanly, and editor plugins usually cut the output. FIM for other model families was not tested.</li>
         <li data-i18n="df580c4e">Autocomplete latency depends on your CPU. Measured once, with Qwen2.5-Coder 1.5B on the i7-7500U: about 0.3 to 0.5 s of prefill for 15 to 20 tokens and about 14 tokens/s generation. Only viable with small models.</li>
       </ul>
@@ -437,8 +487,37 @@
       <li data-i18n="6903bb2e"><strong>Prefill</strong> is at or above llama.cpp on all 12 models (101 to 184%). <strong>Generation</strong> is within 91 to 109% of llama.cpp, so it is close but not ahead.</li>
       <li data-i18n="1c717d01">The weights of the Q4_K, Q6_K, Q8_0 and Q5_0 formats are repacked into interleaved rows when the model loads. The earlier table on this page, with 66% and 69% prefill for the 1.5B class, is replaced by this one.</li>
       <li data-i18n="459bd971">The measuring laptop throttles when hot: the llama.cpp baseline itself fell from about 82/28 tok/s (prefill/generation, Qwen 0.5B) cold to about 57/19 hot. That is why every comparison is interleaved and run cold.</li>
-      <li data-i18n="4fd3163a">Not measured: Ollama's own overhead, ARM64 speed, any CPU other than this one (no AVX-VNNI or AVX-512 here), long contexts (the prompt is about 560 tokens), and, beyond a small sample, the quality of the repacked Q8_0 and Q5_0 paths against llama.cpp. Phi-3.5 mini is supported but is not in this table: the measurements of its Q5_K path were too noisy to publish.</li>
+      <li data-i18n="0a20983f">Not measured: Ollama's own overhead, ARM64 speed, any CPU other than this one (no AVX-VNNI or AVX-512 here), long contexts (the prompt is about 560 tokens), and, beyond a small sample, the quality of the repacked Q8_0 and Q5_0 paths against llama.cpp.</li>
     </ul>
+
+    <div class="tbl">
+      <table>
+        <caption data-i18n="c96beae7">Models added or measured again for version 0.2.0: same machine, method and prompt size, measured on 2026-12-01 (Q4_K_M unless noted). llama.cpp itself ran slower than on 2026-11-24 on some of them, so compare ratios within one table, not tok/s between the two</caption>
+        <thead>
+          <tr><th data-i18n="68c2cc7f" rowspan="2">Model</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Generation (tok/s)</th></tr>
+          <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
+        </thead>
+        <tbody>
+          <tr><td translate="no">Qwen 2.5 0.5B</td><td class="num">76.8</td><td class="num">133.2</td><td class="num">173%</td><td class="num">24.6</td><td class="num">31.5</td><td class="num">128%</td></tr>
+          <tr><td translate="no">Qwen2.5-Coder 1.5B (Q8_0)</td><td class="num">32.8</td><td class="num">57.0</td><td class="num">174%</td><td class="num">9.09</td><td class="num">8.87</td><td class="num">98%</td></tr>
+          <tr><td translate="no">Qwen3 1.7B</td><td class="num">55.2</td><td class="num">64.2</td><td class="num">116%</td><td class="num">12.95</td><td class="num">12.55</td><td class="num">97%</td></tr>
+          <tr><td translate="no">Gemma 2 2B</td><td class="num">38.5</td><td class="num">48.4</td><td class="num">126%</td><td class="num">8.18</td><td class="num">8.18</td><td class="num">100%</td></tr>
+          <tr><td translate="no">Granite 3.1 3B-A800M</td><td class="num">58.4</td><td class="num">53.7</td><td class="num">92%</td><td class="num">24.36</td><td class="num">19.25</td><td class="num">79%</td></tr>
+          <tr><td translate="no">Phi-3.5 mini</td><td class="num">22.0</td><td class="num">23.4</td><td class="num">106%</td><td class="num">6.31</td><td class="num">5.94</td><td class="num">94%</td></tr>
+          <tr><td translate="no">Gemma 3 4B</td><td class="num">24.9</td><td class="num">31.5</td><td class="num">126%</td><td class="num">5.87</td><td class="num">5.77</td><td class="num">98%</td></tr>
+          <tr><td translate="no">OLMoE 1B-7B</td><td class="num">33.0</td><td class="num">44.2</td><td class="num">134%</td><td class="num">12.26</td><td class="num">16.91</td><td class="num">138%</td></tr>
+          <tr><td translate="no">StarCoder2 7B</td><td class="num">11.2</td><td class="num">14.4</td><td class="num">129%</td><td class="num">3.32</td><td class="num">3.32</td><td class="num">100%</td></tr>
+          <tr><td translate="no">Qwen2.5 7B</td><td class="num">12.7</td><td class="num">16.2</td><td class="num">127%</td><td class="num">3.43</td><td class="num">3.37</td><td class="num">98%</td></tr>
+          <tr><td translate="no">Llama 3.1 8B</td><td class="num">11.4</td><td class="num">14.9</td><td class="num">131%</td><td class="num">2.69</td><td class="num">3.16</td><td class="num">117%</td></tr>
+          <tr><td translate="no">Qwen3 8B</td><td class="num">10.9</td><td class="num">14.6</td><td class="num">134%</td><td class="num">3.01</td><td class="num">3.12</td><td class="num">104%</td></tr>
+          <tr><td translate="no">Gemma 2 9B</td><td class="num">9.5</td><td class="num">12.0</td><td class="num">126%</td><td class="num">2.50</td><td class="num">2.51</td><td class="num">100%</td></tr>
+          <tr><td translate="no">Mistral Nemo 12B</td><td class="num">7.2</td><td class="num">9.4</td><td class="num">131%</td><td class="num">1.81</td><td class="num">2.07</td><td class="num">114%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="626e5fae">In this second table only Granite 3.1 3B-A800M is behind llama.cpp (92% prefill, 79% generation). The OLMoE rounds disagreed a lot (prefill ratio 68 to 152%), so read that row as unreliable. Phi-4 14B, Mistral Small 24B and Qwen3 30B were not measured.</p>
+
+    <p data-i18n="9e1c5607">On the own engine the Q2_K, Q3_K and IQ formats are slow: 29 to 67% of llama.cpp's prefill speed and 52 to 86% of its generation speed on 0.5B and 1B models (2026-12-01). For them, prefer the llama.cpp engine or a Q4_K_M file.</p>
 
     <h3 data-i18n="ec425b2a">GPU (own engine, wgpu)</h3>
     <p data-i18n="46ca552d">On an NVIDIA GeForce 940MX (4 GiB, Vulkan) with Qwen 2.5 0.5B Q4_K_M, the own engine reached 202 tok/s of prefill against 167 tok/s for the llama.cpp Vulkan build (121%), and 22.1 tok/s of generation against 24.4 (91%): medians of 3 interleaved rounds after a 60 second rest. It is one GPU and one model, so treat it as indicative.</p>
@@ -497,19 +576,17 @@
     <h2 data-i18n="78c2424e">Roadmap and limitations</h2>
     <h3 data-i18n="8f99072d">Limitations today</h3>
     <ul>
-      <li data-i18n="59cb1486">Tested mainly on <strong>one Windows 10 machine</strong>. Linux and macOS are untested, including the <code>.tar.gz</code> engine download and extraction.</li>
-      <li data-i18n="13d0fec5">GPU (the Vulkan build of llama.cpp) has not been tested on real hardware.</li>
+      <li data-i18n="928498a2">Tested by hand on <strong>one Windows 10 machine</strong>; Linux and macOS only in CI.</li>
+      <li data-i18n="cfcb7821">GPU support was measured on one low-end card only.</li>
       <li data-i18n="43250925">No pre-built binaries, installer or code signing yet.</li>
-      <li data-i18n="d07e5029">The own engine is CPU only. On ARM64 the NEON kernels are validated by emulation, cross-compilation and a self-test (no ARM machine was available), so their speed is unmeasured.</li>
+      <li data-i18n="0803f385">On ARM64 the NEON kernels are validated by emulation, cross-compilation and a self-test (no ARM machine was available), so their speed is unmeasured.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planned</h3>
     <ul>
       <li data-i18n="1d985d98">Prefill speed for 1B to 3B models: kernels with fewer instructions per multiply-accumulate, AVX-VNNI, an LTO release build and re-measuring Llama 3.2 3B.</li>
       <li data-i18n="52a7d453">NEON: measure on real ARM (Apple Silicon, Raspberry Pi 5); use <code>sdot</code>.</li>
-      <li data-i18n="07310d8b">More architectures (Gemma 2, larger Gemma 3, Mistral Nemo/Small) and remaining quantizations (<code>Q2_K</code>, <code>Q3_K</code>, <code>Q8_K</code>, <code>IQ*</code>).</li>
-      <li data-i18n="69887803">API: embeddings, tool calling, parallel requests, <code>usage</code> and <code>logprobs</code>; test real editor plugins end to end.</li>
+      <li data-i18n="800bc2d7">API: more tool-calling models; test real editors.</li>
       <li data-i18n="3639d5b2">Distribution: CI-built binaries (MSVC on Windows), optional master password or OS keystore for the history key, an updatable catalog.</li>
-      <li data-i18n="92d4b703">GPU in the own engine via <code>wgpu</code> (Vulkan/Metal/DX12) and an installer.</li>
     </ul>
   </div>
 </section>
@@ -525,18 +602,30 @@
       <li data-i18n="d1cdf3c0">When measuring speed, interleave runs with llama.cpp, run cold, repeat 3 or more times and report the condition; do not call noise a gain.</li>
       <li data-i18n="89ee24d6">Treat third-party code and binaries as untrusted: review before running anything.</li>
     </ul>
-    <p data-i18n="2e744d82">Run the tests with <code>cargo test</code> (30 unit tests plus 7 ignored diagnostics). Issues, test reports from Linux, macOS and ARM machines, and translation reviews are all welcome on the <a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>.</p>
+    <p data-i18n="cb8b64b1">Run the tests with <code>cargo test</code> (more than 300 unit tests). Issues, test reports from Linux, macOS and ARM machines, and translation reviews are all welcome on the <a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>.</p>
+  </div>
+</section>
+
+<section id="team">
+  <div class="wrap">
+    <h2 data-i18n="5ce563e2">Maintainers</h2>
+    <p data-i18n="a55de7a7">The project is administered by these collaborators, on GitHub:</p>
+    <ul>
+      <li translate="no"><a href="https://github.com/brunoPetrim" target="_blank" rel="noopener">github.com/brunoPetrim</a></li>
+      <li translate="no"><a href="https://github.com/welsoncarvalho" target="_blank" rel="noopener">github.com/welsoncarvalho</a></li>
+      <li translate="no"><a href="https://github.com/wellingtonfscarvalho" target="_blank" rel="noopener">github.com/wellingtonfscarvalho</a></li>
+    </ul>
   </div>
 </section>
 
 <section id="license">
   <div class="wrap">
     <h2 data-i18n="3229609e">License</h2>
-    <p data-i18n="67a9b283">Buriti is licensed under the <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">PolyForm Noncommercial License 1.0.0</a>. It is free for noncommercial use: personal use, research, experiments, hobby projects, study, and use by charities, educational institutions, public research, public safety or health, environmental and government organizations. Commercial use needs separate written permission from the licensor.</p>
-    <p data-i18n="0bf5e60c">This is a source-available license, not an OSI-approved open-source license, because it does not allow commercial use. The summary above is not legal advice: the license text is what counts.</p>
+    <p data-i18n="8847aa0a">Buriti is open source, under the <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache License 2.0</a>: you can use, study, modify and share it, including commercially. Copies and derived works must keep the license and the notices of the NOTICE file, which names Buriti.</p>
+    <p data-i18n="f10d228e">It comes without warranty. The license does not grant rights to the Buriti name or logo. This summary is not legal advice: the license text is what counts.</p>
     <p data-i18n="f521592e">Models have their own licenses, independent of Buriti's, and Buriti's license does not change them. Some require attribution, restrict certain uses or forbid commercial use. Read the full terms on each model's card before using it commercially.</p>
     <p data-i18n="b655d40b">Dependencies: on 2026-11-23 the declared license of each of the 254 Rust crates the project depends on was checked, and all are permissive (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or similar); this is not a legal audit. llama.cpp (MIT license) is downloaded by the app on request and is not bundled.</p>
-    <p data-i18n="656c90be">Commercial licensing: Petrim Tecnologia da Informação (<a href="https://petrim.com.br">petrim.com.br</a>, <a href="mailto:contato@petrim.com.br">contato@petrim.com.br</a>).</p>
+    <p data-i18n="8d36d154">Developed by Petrim Tecnologia da Informação (<a href="https://petrim.com.br" target="_blank" rel="noopener">petrim.com.br</a>, <a href="mailto:contato@petrim.com.br">contato@petrim.com.br</a>).</p>
   </div>
 </section>
 
@@ -544,12 +633,12 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="b34cd2b0">Buriti builds on the ideas and file formats of <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> and the GGUF format, and its engine is checked against llama.cpp.</p>
+    <p data-i18n="91ec49ab">Buriti builds on the ideas and file formats of <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> and the GGUF format, and its engine is checked against llama.cpp.</p>
     <p data-i18n="c5bcc23b"><strong>About the buriti</strong></p>
     <p data-i18n="26d4f982">In the heart of the Cerrado, where the sun warms the earth and the horizon seems endless, the buriti stands as the silent guardian of the waters. <strong>Where there is buriti, there is water</strong>, an ancient promise that guides travelers, animals and generations along the veredas.</p>
     <p data-i18n="af772d24">Its roots embrace the moist soil and protect the springs that give birth to rivers. Between the deep green of its fan-shaped leaves and the golden glow of its fruits, the buriti turns the landscape into shelter, food and living memory of the sertão.</p>
     <p data-i18n="2b83bf18">Each vereda is a breath of freshness in the middle of the drought, a sacred meeting of earth, wind and running water. Caring for the buriti is caring for the source that keeps the Cerrado alive and pulsing.</p>
-    <p data-i18n="90e5bac9">License: <a href="#license">PolyForm Noncommercial 1.0.0</a> (source-available, free for noncommercial use). Copyright 2026 Petrim Tecnologia da Informação.</p>
+    <p data-i18n="ecea09a6">License: <a href="#license">Apache License 2.0</a> (open source). Copyright 2026 Petrim Tecnologia da Informação.</p>
     <p data-i18n="2d202e52"><a href="https://github.com/brunoPetrim/buriti-public">github.com/brunoPetrim/buriti-public</a> &middot; <a href="#top">back to top</a></p>
   </div>
 </footer>

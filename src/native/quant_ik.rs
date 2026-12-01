@@ -1,0 +1,739 @@
+//! Q2_K, Q3_K and the IQ family (IQ4_NL, IQ4_XS, IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ1_S, IQ1_M).
+//!
+//! Block layouts and decoding rules follow `ggml-quants.c` / `ggml-common.h` of llama.cpp (tag b12606),
+//! Copyright (c) 2023-2026 The ggml authors, MIT License (see `THIRD-PARTY-NOTICES.txt`). The lookup tables are in
+//! `ggml_tables.rs`.
+//!
+//! Two decoders, written separately on purpose so that each one tests the other:
+//! - [`dequant_ref`]: the float reference, a transcription of ggml's `dequantize_row_*`, element by element.
+//! - `decode` (scalar) and `x86::decode` (AVX2): the integer form used by the kernels. Every one of these formats is
+//!   `weight = d * sc[group of 16] * w[i] - dmin * min[group of 16]` with `w` an int8 and `sc`, `min` small integers,
+//!   so the product with an int8 activation is exact integer arithmetic.
+//!
+//! The kernels have no repacked layout: every call decodes the block and multiplies it by 1, 4 or 8 activations.
+//! The float operations are the same, in the same order, in the scalar and AVX2 paths and for any number of
+//! activations, so all of them give bit-identical results. ARM64 uses the scalar path (no NEON kernels here).
+//! Exception: IQ4_NL (blocks of 32) uses the engine's 32-block AVX2 kernel in `kernels.rs`, which, like the Q4_0
+//! one, sums in a different float order than the scalar path (1, 4 and 8 activations are still identical).
+
+use super::{ggml_tables::*, gguf::Dtype, kernels::Act, quant::f16_to_f32};
+
+#[inline(always)]
+fn f16_at(b: &[u8], i: usize) -> f32 {
+    f16_to_f32(u16::from_le_bytes([b[i], b[i + 1]]))
+}
+
+#[inline(always)]
+fn u16_at(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([b[i], b[i + 1]])
+}
+
+#[inline(always)]
+fn u32_at(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+/// The 16 six-bit scales of a Q3_K block (stored in 12 bytes), already shifted by -32.
+#[inline(always)]
+fn q3k_scales(s: &[u8]) -> [i16; 16] {
+    const K1: u32 = 0x0303_0303;
+    const K2: u32 = 0x0f0f_0f0f;
+    let (a0, a1, t) = (u32_at(s, 0), u32_at(s, 4), u32_at(s, 8));
+    let aux = [
+        (a0 & K2) | ((t & K1) << 4),
+        (a1 & K2) | (((t >> 2) & K1) << 4),
+        ((a0 >> 4) & K2) | (((t >> 4) & K1) << 4),
+        ((a1 >> 4) & K2) | (((t >> 6) & K1) << 4),
+    ];
+    let mut out = [0i16; 16];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = ((aux[i / 4] >> (8 * (i % 4))) as u8 as i8 as i16) - 32;
+    }
+    out
+}
+
+/// The f16 scale of an IQ1_M block, hidden in the top nibble of its four scale words.
+#[inline(always)]
+fn iq1m_d(sc: [u16; 4]) -> f32 {
+    f16_to_f32((sc[0] >> 12) | ((sc[1] >> 8) & 0x00f0) | ((sc[2] >> 4) & 0x0f00) | (sc[3] & 0xf000))
+}
+
+// ------------------------------------------------------------------ float reference
+
+/// Float reference: decodes ONE block (`dtype.block()`), following ggml's `dequantize_row_*`.
+pub(super) fn dequant_ref(dtype: Dtype, blk: &[u8], y: &mut [f32]) {
+    let (be, bb) = dtype.block();
+    let (blk, y) = (&blk[..bb], &mut y[..be]);
+    // sign mask byte -> +1 or -1 for element j of a group of 8
+    let sign = |s: u8, j: usize| if s & (1 << j) != 0 { -1.0f32 } else { 1.0 };
+    let signs7 = |i: u32| KSIGNS_IQ2XS[(i & 127) as usize];
+    match dtype {
+        Dtype::Q2K => {
+            let (d, dmin) = (f16_at(blk, 80), f16_at(blk, 82));
+            let mut o = 0;
+            let mut is = 0;
+            for n in 0..2 {
+                let q = &blk[16 + 32 * n..16 + 32 * n + 32];
+                for j in 0..4 {
+                    for half in 0..2 {
+                        let sc = blk[is];
+                        is += 1;
+                        let (dl, ml) = (d * (sc & 0xF) as f32, dmin * (sc >> 4) as f32);
+                        for l in 0..16 {
+                            y[o] = dl * ((q[l + 16 * half] >> (2 * j)) & 3) as f32 - ml;
+                            o += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Dtype::Q3K => {
+            let d = f16_at(blk, 108);
+            let (hm, qs) = (&blk[0..32], &blk[32..96]);
+            let sc = q3k_scales(&blk[96..108]);
+            let (mut o, mut is, mut m) = (0, 0, 1u8);
+            for n in 0..2 {
+                let q = &qs[32 * n..32 * n + 32];
+                for j in 0..4 {
+                    for half in 0..2 {
+                        let dl = d * sc[is] as f32;
+                        is += 1;
+                        for l in 16 * half..16 * half + 16 {
+                            let low = ((q[l] >> (2 * j)) & 3) as i8;
+                            y[o] = dl * (low - if hm[l] & m != 0 { 0 } else { 4 }) as f32;
+                            o += 1;
+                        }
+                    }
+                    m = m.rotate_left(1);
+                }
+            }
+        }
+        Dtype::IQ4NL => {
+            let d = f16_at(blk, 0);
+            for j in 0..16 {
+                y[j] = d * KVALUES_IQ4NL[(blk[2 + j] & 0xf) as usize] as f32;
+                y[j + 16] = d * KVALUES_IQ4NL[(blk[2 + j] >> 4) as usize] as f32;
+            }
+        }
+        Dtype::IQ4XS => {
+            let d = f16_at(blk, 0);
+            let scales_h = u16_at(blk, 2);
+            for ib in 0..8 {
+                let ls = ((blk[4 + ib / 2] >> (4 * (ib % 2))) & 0xf) as i32 | ((((scales_h >> (2 * ib)) & 3) as i32) << 4);
+                let dl = d * (ls - 32) as f32;
+                for j in 0..16 {
+                    let q = blk[8 + 16 * ib + j];
+                    y[32 * ib + j] = dl * KVALUES_IQ4NL[(q & 0xf) as usize] as f32;
+                    y[32 * ib + j + 16] = dl * KVALUES_IQ4NL[(q >> 4) as usize] as f32;
+                }
+            }
+        }
+        Dtype::IQ3XXS => {
+            let d = f16_at(blk, 0);
+            for ib in 0..8 {
+                let qs = &blk[2 + 8 * ib..2 + 8 * ib + 8];
+                let aux = u32_at(blk, 66 + 4 * ib);
+                let db = d * (0.5 + (aux >> 28) as f32) * 0.5;
+                for l in 0..4 {
+                    let s = signs7(aux >> (7 * l));
+                    let g1 = IQ3XXS_GRID[qs[2 * l] as usize].to_le_bytes();
+                    let g2 = IQ3XXS_GRID[qs[2 * l + 1] as usize].to_le_bytes();
+                    for j in 0..4 {
+                        y[32 * ib + 8 * l + j] = db * g1[j] as f32 * sign(s, j);
+                        y[32 * ib + 8 * l + j + 4] = db * g2[j] as f32 * sign(s, j + 4);
+                    }
+                }
+            }
+        }
+        Dtype::IQ3S => {
+            let d = f16_at(blk, 0);
+            let (qs, qh, signs, scales) = (&blk[2..66], &blk[66..74], &blk[74..106], &blk[106..110]);
+            for ib in 0..8 {
+                let db = d * (1 + 2 * ((scales[ib / 2] >> (4 * (ib % 2))) & 0xf) as i32) as f32;
+                for l in 0..4 {
+                    let hi = |bit: usize| (((qh[ib] >> bit) & 1) as usize) << 8;
+                    let g1 = IQ3S_GRID[qs[8 * ib + 2 * l] as usize | hi(2 * l)].to_le_bytes();
+                    let g2 = IQ3S_GRID[qs[8 * ib + 2 * l + 1] as usize | hi(2 * l + 1)].to_le_bytes();
+                    let s = signs[4 * ib + l];
+                    for j in 0..4 {
+                        y[32 * ib + 8 * l + j] = db * g1[j] as f32 * sign(s, j);
+                        y[32 * ib + 8 * l + j + 4] = db * g2[j] as f32 * sign(s, j + 4);
+                    }
+                }
+            }
+        }
+        Dtype::IQ2XXS => {
+            let d = f16_at(blk, 0);
+            for ib in 0..8 {
+                let idx = &blk[2 + 8 * ib..2 + 8 * ib + 4];
+                let aux = u32_at(blk, 2 + 8 * ib + 4);
+                let db = d * (0.5 + (aux >> 28) as f32) * 0.25;
+                for l in 0..4 {
+                    let g = IQ2XXS_GRID[idx[l] as usize].to_le_bytes();
+                    let s = signs7(aux >> (7 * l));
+                    for j in 0..8 {
+                        y[32 * ib + 8 * l + j] = db * g[j] as f32 * sign(s, j);
+                    }
+                }
+            }
+        }
+        Dtype::IQ2XS => {
+            let d = f16_at(blk, 0);
+            for ib in 0..8 {
+                let sc = blk[66 + ib];
+                let db = [d * (0.5 + (sc & 0xf) as f32) * 0.25, d * (0.5 + (sc >> 4) as f32) * 0.25];
+                for l in 0..4 {
+                    let v = u16_at(blk, 2 + 8 * ib + 2 * l);
+                    let g = IQ2XS_GRID[(v & 511) as usize].to_le_bytes();
+                    let s = KSIGNS_IQ2XS[(v >> 9) as usize];
+                    for j in 0..8 {
+                        y[32 * ib + 8 * l + j] = db[l / 2] * g[j] as f32 * sign(s, j);
+                    }
+                }
+            }
+        }
+        Dtype::IQ2S => {
+            let d = f16_at(blk, 0);
+            let (qs, signs, qh, scales) = (&blk[2..34], &blk[34..66], &blk[66..74], &blk[74..82]);
+            for ib in 0..8 {
+                let sc = scales[ib];
+                let db = [d * (0.5 + (sc & 0xf) as f32) * 0.25, d * (0.5 + (sc >> 4) as f32) * 0.25];
+                for l in 0..4 {
+                    let idx = qs[4 * ib + l] as usize | (((qh[ib] >> (2 * l)) & 3) as usize) << 8;
+                    let g = IQ2S_GRID[idx].to_le_bytes();
+                    for j in 0..8 {
+                        y[32 * ib + 8 * l + j] = db[l / 2] * g[j] as f32 * sign(signs[4 * ib + l], j);
+                    }
+                }
+            }
+        }
+        Dtype::IQ1S => {
+            let d = f16_at(blk, 0);
+            for ib in 0..8 {
+                let qh = u16_at(blk, 34 + 2 * ib);
+                let dl = d * (2 * ((qh >> 12) & 7) + 1) as f32;
+                let delta = if qh & 0x8000 != 0 { -0.125 } else { 0.125 };
+                for l in 0..4 {
+                    let idx = blk[2 + 4 * ib + l] as usize | (((qh >> (3 * l)) & 7) as usize) << 8;
+                    let g = IQ1S_GRID[idx].to_le_bytes();
+                    for j in 0..8 {
+                        y[32 * ib + 8 * l + j] = dl * (g[j] as i8 as f32 + delta);
+                    }
+                }
+            }
+        }
+        Dtype::IQ1M => {
+            let (qs, qh) = (&blk[0..32], &blk[32..48]);
+            let sc: [u16; 4] = std::array::from_fn(|i| u16_at(blk, 48 + 2 * i));
+            let d = iq1m_d(sc);
+            for ib in 0..8 {
+                let w = sc[ib / 2] >> (6 * (ib % 2));
+                let dl = [d * (2 * (w & 7) + 1) as f32, d * (2 * ((w >> 3) & 7) + 1) as f32];
+                let (h0, h1) = (qh[2 * ib], qh[2 * ib + 1]);
+                let idx = [
+                    qs[4 * ib] as usize | (((h0 as u16) << 8) & 0x700) as usize,
+                    qs[4 * ib + 1] as usize | (((h0 as u16) << 4) & 0x700) as usize,
+                    qs[4 * ib + 2] as usize | (((h1 as u16) << 8) & 0x700) as usize,
+                    qs[4 * ib + 3] as usize | (((h1 as u16) << 4) & 0x700) as usize,
+                ];
+                let neg = [h0 & 0x08, h0 & 0x80, h1 & 0x08, h1 & 0x80];
+                for l in 0..4 {
+                    let g = IQ1S_GRID[idx[l]].to_le_bytes();
+                    let delta = if neg[l] != 0 { -0.125 } else { 0.125 };
+                    for j in 0..8 {
+                        y[32 * ib + 8 * l + j] = dl[l / 2] * (g[j] as i8 as f32 + delta);
+                    }
+                }
+            }
+        }
+        _ => unreachable!("not a Q2_K/Q3_K/IQ format"),
+    }
+}
+
+// ------------------------------------------------------------------ integer form (kernels)
+
+/// `weight[i] = d * sc[i / 16] * w[i] - dmin * min[i / 16]`
+struct Block {
+    w: [i8; 256],
+    sc: [i16; 16],
+    min: [i16; 16],
+    d: f32,
+    dmin: f32,
+}
+
+// the dtype as a const generic, so each kernel is compiled for one format
+const T_Q2K: u8 = Dtype::Q2K as u8;
+const T_Q3K: u8 = Dtype::Q3K as u8;
+const T_IQ4NL: u8 = Dtype::IQ4NL as u8;
+const T_IQ4XS: u8 = Dtype::IQ4XS as u8;
+const T_IQ3XXS: u8 = Dtype::IQ3XXS as u8;
+const T_IQ3S: u8 = Dtype::IQ3S as u8;
+const T_IQ2XXS: u8 = Dtype::IQ2XXS as u8;
+const T_IQ2XS: u8 = Dtype::IQ2XS as u8;
+const T_IQ2S: u8 = Dtype::IQ2S as u8;
+const T_IQ1S: u8 = Dtype::IQ1S as u8;
+const T_IQ1M: u8 = Dtype::IQ1M as u8;
+
+/// (elements per block, bytes per block) for the const-generic kernels; checked against `Dtype::block` by a test.
+const fn shape(t: u8) -> (usize, usize) {
+    match t {
+        T_Q2K => (256, 84),
+        T_Q3K => (256, 110),
+        T_IQ4NL => (32, 18),
+        T_IQ4XS => (256, 136),
+        T_IQ3XXS => (256, 98),
+        T_IQ3S => (256, 110),
+        T_IQ2XXS => (256, 66),
+        T_IQ2XS => (256, 74),
+        T_IQ2S => (256, 82),
+        T_IQ1S => (256, 50),
+        _ => (256, 56),
+    }
+}
+
+/// The integer scales and float factors of a block (everything but the weights).
+#[inline(always)]
+fn scales<const T: u8>(blk: &[u8], sc: &mut [i16; 16], min: &mut [i16; 16]) -> (f32, f32) {
+    // per-32 scale nibbles stored in consecutive bytes (low nibble first group of 16, high nibble the second)
+    let mut nibble_pairs = |s: &[u8]| {
+        for ib in 0..8 {
+            sc[2 * ib] = 2 * (s[ib] & 0xf) as i16 + 1;
+            sc[2 * ib + 1] = 2 * (s[ib] >> 4) as i16 + 1;
+        }
+    };
+    match T {
+        T_Q2K => {
+            for g in 0..16 {
+                sc[g] = (blk[g] & 0xF) as i16;
+                min[g] = (blk[g] >> 4) as i16;
+            }
+            (f16_at(blk, 80), f16_at(blk, 82))
+        }
+        T_Q3K => {
+            *sc = q3k_scales(&blk[96..108]);
+            (f16_at(blk, 108), 0.0)
+        }
+        T_IQ4NL => {
+            sc[0] = 1;
+            sc[1] = 1;
+            (f16_at(blk, 0), 0.0)
+        }
+        T_IQ4XS => {
+            let h = u16_at(blk, 2);
+            for ib in 0..8 {
+                let ls = ((blk[4 + ib / 2] >> (4 * (ib % 2))) & 0xf) as i16 | ((((h >> (2 * ib)) & 3) as i16) << 4);
+                sc[2 * ib] = ls - 32;
+                sc[2 * ib + 1] = ls - 32;
+            }
+            (f16_at(blk, 0), 0.0)
+        }
+        T_IQ3XXS => {
+            for ib in 0..8 {
+                let s = 2 * (u32_at(blk, 66 + 4 * ib) >> 28) as i16 + 1;
+                sc[2 * ib] = s;
+                sc[2 * ib + 1] = s;
+            }
+            (f16_at(blk, 0) * 0.25, 0.0)
+        }
+        T_IQ3S => {
+            for ib in 0..8 {
+                let s = 2 * ((blk[106 + ib / 2] >> (4 * (ib % 2))) & 0xf) as i16 + 1;
+                sc[2 * ib] = s;
+                sc[2 * ib + 1] = s;
+            }
+            (f16_at(blk, 0), 0.0)
+        }
+        T_IQ2XXS => {
+            for ib in 0..8 {
+                let s = 2 * (u32_at(blk, 2 + 8 * ib + 4) >> 28) as i16 + 1;
+                sc[2 * ib] = s;
+                sc[2 * ib + 1] = s;
+            }
+            (f16_at(blk, 0) * 0.125, 0.0)
+        }
+        T_IQ2XS => {
+            nibble_pairs(&blk[66..74]);
+            (f16_at(blk, 0) * 0.125, 0.0)
+        }
+        T_IQ2S => {
+            nibble_pairs(&blk[74..82]);
+            (f16_at(blk, 0) * 0.125, 0.0)
+        }
+        T_IQ1S => {
+            for ib in 0..8 {
+                let s = 2 * ((u16_at(blk, 34 + 2 * ib) >> 12) & 7) as i16 + 1;
+                sc[2 * ib] = s;
+                sc[2 * ib + 1] = s;
+            }
+            (f16_at(blk, 0) * 0.125, 0.0)
+        }
+        _ => {
+            let w: [u16; 4] = std::array::from_fn(|i| u16_at(blk, 48 + 2 * i));
+            for ib in 0..8 {
+                let v = w[ib / 2] >> (6 * (ib % 2));
+                sc[2 * ib] = 2 * (v & 7) as i16 + 1;
+                sc[2 * ib + 1] = 2 * ((v >> 3) & 7) as i16 + 1;
+            }
+            (iq1m_d(w) * 0.125, 0.0)
+        }
+    }
+}
+
+/// Byte `j` is 0xFF when bit `j` of the index is set (sign masks: `(w ^ m) - m` negates where `m` is 0xFF).
+static BITS64: [u64; 256] = {
+    let mut t = [0u64; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut j = 0;
+        while j < 8 {
+            if i & (1 << j) != 0 {
+                t[i] |= 0xff << (8 * j);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    t
+};
+
+/// IQ1_M: the four grid indices and the four delta signs (true = negative) of 32 weights.
+#[inline(always)]
+fn iq1m_group(blk: &[u8], ib: usize) -> ([usize; 4], [bool; 4]) {
+    let (h0, h1) = (blk[32 + 2 * ib] as usize, blk[32 + 2 * ib + 1] as usize);
+    let q = &blk[4 * ib..4 * ib + 4];
+    (
+        [
+            q[0] as usize | ((h0 & 7) << 8),
+            q[1] as usize | (((h0 >> 4) & 7) << 8),
+            q[2] as usize | ((h1 & 7) << 8),
+            q[3] as usize | (((h1 >> 4) & 7) << 8),
+        ],
+        [h0 & 0x08 != 0, h0 & 0x80 != 0, h1 & 0x08 != 0, h1 & 0x80 != 0],
+    )
+}
+
+/// Scalar decode of the 32 weights of chunk `c` (c < elements / 32), in element order.
+#[inline(always)]
+fn decode_chunk<const T: u8>(blk: &[u8], c: usize, w: &mut [i8]) {
+    // eight grid bytes with signs applied
+    let put8 = |w: &mut [i8], l: usize, g: u64, s: u8| {
+        let m = BITS64[s as usize].to_le_bytes();
+        for (j, v) in g.to_le_bytes().into_iter().enumerate() {
+            w[8 * l + j] = (v as i8 ^ m[j] as i8).wrapping_sub(m[j] as i8);
+        }
+    };
+    match T {
+        T_Q2K => {
+            let q = &blk[16 + 32 * (c / 4)..16 + 32 * (c / 4) + 32];
+            for l in 0..32 {
+                w[l] = ((q[l] >> (2 * (c % 4))) & 3) as i8;
+            }
+        }
+        T_Q3K => {
+            let q = &blk[32 + 32 * (c / 4)..32 + 32 * (c / 4) + 32];
+            for l in 0..32 {
+                let low = ((q[l] >> (2 * (c % 4))) & 3) as i8;
+                w[l] = low - if blk[l] & (1 << c) != 0 { 0 } else { 4 };
+            }
+        }
+        T_IQ4NL | T_IQ4XS => {
+            let q = if T == T_IQ4NL { &blk[2..18] } else { &blk[8 + 16 * c..8 + 16 * c + 16] };
+            for l in 0..16 {
+                w[l] = KVALUES_IQ4NL[(q[l] & 0xf) as usize];
+                w[l + 16] = KVALUES_IQ4NL[(q[l] >> 4) as usize];
+            }
+        }
+        T_IQ3XXS | T_IQ3S => {
+            for l in 0..4 {
+                let (g1, g2, s) = if T == T_IQ3XXS {
+                    let aux = u32_at(blk, 66 + 4 * c);
+                    let q = &blk[2 + 8 * c + 2 * l..2 + 8 * c + 2 * l + 2];
+                    (IQ3XXS_GRID[q[0] as usize], IQ3XXS_GRID[q[1] as usize], KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize])
+                } else {
+                    let h = blk[66 + c] as usize;
+                    let q = &blk[2 + 8 * c + 2 * l..2 + 8 * c + 2 * l + 2];
+                    let i1 = q[0] as usize | (((h >> (2 * l)) & 1) << 8);
+                    let i2 = q[1] as usize | (((h >> (2 * l + 1)) & 1) << 8);
+                    (IQ3S_GRID[i1], IQ3S_GRID[i2], blk[74 + 4 * c + l])
+                };
+                put8(w, l, g1 as u64 | (g2 as u64) << 32, s);
+            }
+        }
+        T_IQ2XXS => {
+            let aux = u32_at(blk, 2 + 8 * c + 4);
+            for l in 0..4 {
+                put8(w, l, IQ2XXS_GRID[blk[2 + 8 * c + l] as usize], KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize]);
+            }
+        }
+        T_IQ2XS => {
+            for l in 0..4 {
+                let v = u16_at(blk, 2 + 8 * c + 2 * l);
+                put8(w, l, IQ2XS_GRID[(v & 511) as usize], KSIGNS_IQ2XS[(v >> 9) as usize]);
+            }
+        }
+        T_IQ2S => {
+            let h = blk[66 + c] as usize;
+            for l in 0..4 {
+                let i = blk[2 + 4 * c + l] as usize | (((h >> (2 * l)) & 3) << 8);
+                put8(w, l, IQ2S_GRID[i], blk[34 + 4 * c + l]);
+            }
+        }
+        T_IQ1S => {
+            let h = u16_at(blk, 34 + 2 * c) as usize;
+            let delta: i8 = if h & 0x8000 != 0 { -1 } else { 1 };
+            for l in 0..4 {
+                let g = IQ1S_GRID[blk[2 + 4 * c + l] as usize | (((h >> (3 * l)) & 7) << 8)];
+                for (j, v) in g.to_le_bytes().into_iter().enumerate() {
+                    w[8 * l + j] = 8 * (v as i8) + delta;
+                }
+            }
+        }
+        _ => {
+            let (idx, neg) = iq1m_group(blk, c);
+            for l in 0..4 {
+                let delta: i8 = if neg[l] { -1 } else { 1 };
+                for (j, v) in IQ1S_GRID[idx[l]].to_le_bytes().into_iter().enumerate() {
+                    w[8 * l + j] = 8 * (v as i8) + delta;
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn decode<const T: u8>(blk: &[u8]) -> Block {
+    let mut b = Block { w: [0; 256], sc: [0; 16], min: [0; 16], d: 0.0, dmin: 0.0 };
+    (b.d, b.dmin) = scales::<T>(blk, &mut b.sc, &mut b.min);
+    for c in 0..shape(T).0 / 32 {
+        decode_chunk::<T>(blk, c, &mut b.w[32 * c..32 * c + 32]);
+    }
+    b
+}
+
+fn check_lengths<const N: usize>(a: &[&Act; N], nb: usize, be: usize, mins: bool) {
+    for x in a {
+        assert!(x.q.len() >= nb * be && x.d.len() >= nb && (!mins || x.bsums.len() >= nb * be / 16));
+    }
+}
+
+/// Scalar kernel (ARM64, and x86 without AVX2). Same float operations in the same order as the AVX2 one.
+fn dot_scalar<const N: usize, const T: u8>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    let (be, bb) = shape(T);
+    let nb = row.len() / bb;
+    check_lengths(&a, nb, be, T == T_Q2K);
+    let ng = be / 16;
+    let mut acc = [0f32; N];
+    for (i, blk) in row.chunks_exact(bb).enumerate() {
+        let b = decode::<T>(blk);
+        for n in 0..N {
+            let x = &a[n].q[i * be..(i + 1) * be];
+            let mut sum = 0i32;
+            let mut summ = 0i32;
+            for g in 0..ng {
+                let mut s = 0i32;
+                for l in 16 * g..16 * g + 16 {
+                    s += (b.w[l] as i16 * x[l] as i16) as i32;
+                }
+                sum += s * b.sc[g] as i32;
+                if T == T_Q2K {
+                    summ += b.min[g] as i32 * a[n].bsums[i * ng + g] as i32;
+                }
+            }
+            acc[n] += a[n].d[i] * (b.d * sum as f32 - b.dmin * summ as f32);
+        }
+    }
+    acc
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use std::arch::x86_64::*;
+
+    use super::*;
+
+    #[inline(always)]
+    unsafe fn load32(b: &[u8]) -> __m256i {
+        assert!(b.len() >= 32);
+        _mm256_loadu_si256(b.as_ptr() as *const __m256i)
+    }
+
+    /// Four groups of 8 grid bytes with their sign bytes.
+    #[inline(always)]
+    unsafe fn grid_signed(g: [u64; 4], s: [u8; 4]) -> __m256i {
+        let w = _mm256_set_epi64x(g[3] as i64, g[2] as i64, g[1] as i64, g[0] as i64);
+        let m = _mm256_set_epi64x(
+            BITS64[s[3] as usize] as i64,
+            BITS64[s[2] as usize] as i64,
+            BITS64[s[1] as usize] as i64,
+            BITS64[s[0] as usize] as i64,
+        );
+        _mm256_sub_epi8(_mm256_xor_si256(w, m), m)
+    }
+
+    /// IQ1: `8 * grid + delta`, with grid in {-1, 0, 1} and one delta (+1 or -1) per group of 8.
+    #[inline(always)]
+    unsafe fn iq1(idx: [usize; 4], neg: [bool; 4]) -> __m256i {
+        let g = _mm256_set_epi64x(IQ1S_GRID[idx[3]] as i64, IQ1S_GRID[idx[2]] as i64, IQ1S_GRID[idx[1]] as i64, IQ1S_GRID[idx[0]] as i64);
+        let g2 = _mm256_add_epi8(g, g);
+        let g4 = _mm256_add_epi8(g2, g2);
+        let g8 = _mm256_add_epi8(g4, g4);
+        let d = |n: bool| if n { -1i64 } else { 0x0101_0101_0101_0101 };
+        _mm256_add_epi8(g8, _mm256_set_epi64x(d(neg[3]), d(neg[2]), d(neg[1]), d(neg[0])))
+    }
+
+    /// The 32 weights of chunk `c` as int8, in element order (same values as `decode_chunk`).
+    #[inline(always)]
+    unsafe fn chunk<const T: u8>(blk: &[u8], c: usize) -> __m256i {
+        match T {
+            T_Q2K => {
+                let v = load32(&blk[16 + 32 * (c / 4)..]);
+                let s = _mm256_srl_epi16(v, _mm_cvtsi32_si128(2 * (c % 4) as i32));
+                _mm256_and_si256(s, _mm256_set1_epi8(3))
+            }
+            T_Q3K => {
+                let v = load32(&blk[32 + 32 * (c / 4)..]);
+                let s = _mm256_srl_epi16(v, _mm_cvtsi32_si128(2 * (c % 4) as i32));
+                let low = _mm256_and_si256(s, _mm256_set1_epi8(3));
+                let hm = _mm256_and_si256(load32(blk), _mm256_set1_epi8((1u8 << c) as i8));
+                let unset = _mm256_cmpeq_epi8(hm, _mm256_setzero_si256());
+                _mm256_sub_epi8(low, _mm256_and_si256(unset, _mm256_set1_epi8(4)))
+            }
+            T_IQ4XS => {
+                let q = &blk[8 + 16 * c..8 + 16 * c + 16];
+                let qs = _mm_loadu_si128(q.as_ptr() as *const __m128i);
+                let m4 = _mm_set1_epi8(0x0F);
+                let idx = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(qs, 4), m4), _mm_and_si128(qs, m4));
+                let table = _mm256_broadcastsi128_si256(_mm_loadu_si128(KVALUES_IQ4NL.as_ptr() as *const __m128i));
+                _mm256_shuffle_epi8(table, idx)
+            }
+            T_IQ3XXS | T_IQ3S => {
+                let q = &blk[2 + 8 * c..2 + 8 * c + 8];
+                let (idx, s): ([usize; 8], [u8; 4]) = if T == T_IQ3XXS {
+                    let aux = u32_at(blk, 66 + 4 * c);
+                    (std::array::from_fn(|k| q[k] as usize), std::array::from_fn(|l| KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize]))
+                } else {
+                    let h = blk[66 + c] as usize;
+                    (std::array::from_fn(|k| q[k] as usize | (((h >> k) & 1) << 8)), std::array::from_fn(|l| blk[74 + 4 * c + l]))
+                };
+                let g = |k: usize| if T == T_IQ3XXS { IQ3XXS_GRID[idx[k]] as u64 } else { IQ3S_GRID[idx[k]] as u64 };
+                grid_signed(std::array::from_fn(|l| g(2 * l) | (g(2 * l + 1) << 32)), s)
+            }
+            T_IQ2XXS => {
+                let aux = u32_at(blk, 2 + 8 * c + 4);
+                grid_signed(
+                    std::array::from_fn(|l| IQ2XXS_GRID[blk[2 + 8 * c + l] as usize]),
+                    std::array::from_fn(|l| KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize]),
+                )
+            }
+            T_IQ2XS => {
+                let v: [u16; 4] = std::array::from_fn(|l| u16_at(blk, 2 + 8 * c + 2 * l));
+                grid_signed(std::array::from_fn(|l| IQ2XS_GRID[(v[l] & 511) as usize]), std::array::from_fn(|l| KSIGNS_IQ2XS[(v[l] >> 9) as usize]))
+            }
+            T_IQ2S => {
+                let h = blk[66 + c] as usize;
+                grid_signed(
+                    std::array::from_fn(|l| IQ2S_GRID[blk[2 + 4 * c + l] as usize | (((h >> (2 * l)) & 3) << 8)]),
+                    std::array::from_fn(|l| blk[34 + 4 * c + l]),
+                )
+            }
+            T_IQ1S => {
+                let h = u16_at(blk, 34 + 2 * c) as usize;
+                iq1(std::array::from_fn(|l| blk[2 + 4 * c + l] as usize | (((h >> (3 * l)) & 7) << 8)), [h & 0x8000 != 0; 4])
+            }
+            _ => {
+                let (idx, neg) = iq1m_group(blk, c);
+                iq1(idx, neg)
+            }
+        }
+    }
+
+    /// Decodes each block once and multiplies it by `N` activations. `C` = chunks of 32 per block.
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub(super) unsafe fn dot<const N: usize, const T: u8, const C: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+        let (be, bb) = shape(T);
+        debug_assert_eq!(C, be / 32);
+        let nb = row.len() / bb;
+        check_lengths(&a, nb, be, T == T_Q2K);
+        let mut acc = [0f32; N];
+        for (i, blk) in row.chunks_exact(bb).enumerate() {
+            let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
+            let (d, dmin) = scales::<T>(blk, &mut sc, &mut min);
+            let mut w = [_mm256_setzero_si256(); C];
+            let mut abs = [_mm256_setzero_si256(); C];
+            let mut scv = [_mm256_setzero_si256(); C];
+            for c in 0..C {
+                w[c] = chunk::<T>(blk, c);
+                abs[c] = _mm256_abs_epi8(w[c]);
+                scv[c] = _mm256_set_m128i(_mm_set1_epi16(sc[2 * c + 1]), _mm_set1_epi16(sc[2 * c]));
+            }
+            for n in 0..N {
+                let x = a[n].q.as_ptr().add(i * be);
+                let mut s = _mm256_setzero_si256();
+                for c in 0..C {
+                    let xv = _mm256_loadu_si256(x.add(32 * c) as *const __m256i);
+                    // |w| (unsigned, <= 127) times x with the sign of w: pairs fit in i16
+                    let p = _mm256_maddubs_epi16(abs[c], _mm256_sign_epi8(xv, w[c]));
+                    s = _mm256_add_epi32(s, _mm256_madd_epi16(p, scv[c]));
+                }
+                let sum = hsum_i32(s);
+                let summ = if T == T_Q2K {
+                    let b = _mm256_loadu_si256(a[n].bsums.as_ptr().add(i * 16) as *const __m256i);
+                    hsum_i32(_mm256_madd_epi16(_mm256_loadu_si256(min.as_ptr() as *const __m256i), b))
+                } else {
+                    0
+                };
+                acc[n] += a[n].d[i] * (d * sum as f32 - dmin * summ as f32);
+            }
+        }
+        acc
+    }
+
+    #[inline(always)]
+    unsafe fn hsum_i32(v: __m256i) -> i32 {
+        let s = _mm_add_epi32(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
+        let s = _mm_add_epi32(s, _mm_shuffle_epi32(s, 0b01_00_11_10));
+        let s = _mm_add_epi32(s, _mm_shuffle_epi32(s, 0b10_11_00_01));
+        _mm_cvtsi128_si32(s)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn has_avx2() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+}
+
+/// One row of weights times `N` activations. `dtype.is_ik()` must hold.
+pub(super) fn dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    macro_rules! run {
+        ($t:ident, $c:expr) => {{
+            #[cfg(target_arch = "x86_64")]
+            {
+                if has_avx2() {
+                    // SAFETY: only called after AVX2, FMA and F16C were detected; lengths are asserted inside.
+                    return unsafe { x86::dot::<N, $t, $c>(row, a) };
+                }
+            }
+            dot_scalar::<N, $t>(row, a)
+        }};
+    }
+    match dtype {
+        Dtype::Q2K => run!(T_Q2K, 8),
+        Dtype::Q3K => run!(T_Q3K, 8),
+        // IQ4_NL: with AVX2 the kernel is in kernels.rs (shared shape with Q4_0); only the scalar path lives here
+        Dtype::IQ4NL => dot_scalar::<N, T_IQ4NL>(row, a),
+        Dtype::IQ4XS => run!(T_IQ4XS, 8),
+        Dtype::IQ3XXS => run!(T_IQ3XXS, 8),
+        Dtype::IQ3S => run!(T_IQ3S, 8),
+        Dtype::IQ2XXS => run!(T_IQ2XXS, 8),
+        Dtype::IQ2XS => run!(T_IQ2XS, 8),
+        Dtype::IQ2S => run!(T_IQ2S, 8),
+        Dtype::IQ1S => run!(T_IQ1S, 8),
+        Dtype::IQ1M => run!(T_IQ1M, 8),
+        _ => unreachable!("not a Q2_K/Q3_K/IQ format"),
+    }
+}
+
+#[cfg(test)]
+#[path = "quant_ik_tests.rs"]
+mod tests;

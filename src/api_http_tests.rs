@@ -1,0 +1,454 @@
+//! D103 through the real HTTP server (axum) with a fake engine: audio transcriptions, images, forced `tool_choice` and
+//! `/v1/responses`. What is refused (and never reaches the engine), what the engine receives, and the answers. No model.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::body::Bytes;
+use futures_util::stream;
+use serde_json::{json, Value};
+use tokio::sync::RwLock;
+
+use crate::{
+    audio::AudioCaps,
+    config::{Paths, Settings},
+    engine::{ByteStream, ChatRequest, CompletionRequest, Engine, EngineStatus},
+    history::HistoryStore,
+    image::VisionCaps,
+    server::{router, AppState, Engines},
+    v1_images::tests::{data_url, png_bytes},
+    wavconv::tests::wav,
+};
+
+/// What the fake can do and what it answers.
+#[derive(Clone)]
+struct Setup {
+    audio: bool,
+    vision: bool,
+    constraint: bool,
+    ctx: u32,
+    /// the chunks of the answer
+    reply: Vec<Value>,
+    /// the engine has its own transcription (as llama.cpp may), behind the idle wrapper the server uses
+    own_transcribe: bool,
+}
+
+fn chunk(text: &str, finish: Option<&str>) -> Value {
+    json!({ "choices": [{ "index": 0, "delta": { "content": text }, "finish_reason": finish }] })
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        let mut last = chunk("", Some("stop"));
+        last["usage"] = json!({ "prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9 });
+        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false }
+    }
+}
+
+struct Fake {
+    setup: Setup,
+    asked: Mutex<Vec<ChatRequest>>,
+}
+
+#[async_trait]
+impl Engine for Fake {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    async fn start(&self, _s: &Settings) -> Result<(), String> {
+        Ok(())
+    }
+    async fn stop(&self) {}
+    async fn status(&self) -> EngineStatus {
+        EngineStatus { state: "ready", message: None }
+    }
+    async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
+        self.asked.lock().unwrap().push(req);
+        let mut chunks: Vec<Result<Bytes, Box<dyn std::error::Error + Send + Sync>>> = self.setup.reply.iter().map(|c| Ok(Bytes::from(format!("data: {c}\n\n")))).collect();
+        chunks.push(Ok(Bytes::from_static(b"data: [DONE]\n\n")));
+        Ok(Box::pin(stream::iter(chunks)))
+    }
+    async fn complete(&self, _req: CompletionRequest) -> Result<ByteStream, String> {
+        Err("not used".into())
+    }
+    async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
+        if !self.setup.own_transcribe {
+            return self.chat(job.into_chat()).await;
+        }
+        // text chunks, the shape of a raw completion
+        let text = format!("own {} {}", job.language.unwrap_or_default(), job.audio.samples.len());
+        let c = json!({ "choices": [{ "index": 0, "text": text, "finish_reason": "stop" }] });
+        let chunk: Result<Bytes, Box<dyn std::error::Error + Send + Sync>> = Ok(Bytes::from(format!("data: {c}\n\n")));
+        Ok(Box::pin(stream::iter(vec![chunk])))
+    }
+    fn tool_support(&self) -> crate::tools::ToolSupport {
+        crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::Hermes { qwen3: false, double_braces: false, default_system: None })
+    }
+    fn supports_constraint(&self) -> bool {
+        self.setup.constraint
+    }
+    fn audio(&self) -> Option<AudioCaps> {
+        self.setup.audio.then(|| AudioCaps { chunk_seconds: 30, tokens_per_chunk: 187, languages: vec![] })
+    }
+    fn vision(&self) -> Option<VisionCaps> {
+        self.setup.vision.then_some(VisionCaps { tile: 8, per_tile: 4, max_grid: 2, fit: None })
+    }
+}
+
+async fn rig(setup: Setup) -> (u16, Arc<Fake>) {
+    let mut id = [0u8; 8];
+    let _ = getrandom::fill(&mut id);
+    let dir = std::env::temp_dir().join(format!("buriti-api-test-{}-{}", std::process::id(), u64::from_le_bytes(id)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = Paths { home: dir.clone(), models: dir.join("models"), engine_dir: dir.join("engine"), history: dir.join("history"), settings_file: dir.join("settings.json") };
+    let history = HistoryStore::open(dir.join("history"), &dir.join("key.bin")).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let ctx_size = setup.ctx;
+    let fake = Arc::new(Fake { setup, asked: Mutex::new(vec![]) });
+    let mut engine: Arc<dyn Engine> = fake.clone();
+    if fake.setup.own_transcribe {
+        engine = Arc::new(crate::idle::IdleEngine::new(engine, paths.clone()));
+    }
+    let state = Arc::new(AppState {
+        paths,
+        settings: RwLock::new(Settings { engine_kind: "native".into(), ctx_size, ..Settings::default() }),
+        engines: Engines { llama: engine.clone(), native: engine },
+        history,
+        downloads: crate::download::Downloads::new(),
+        token: "t".into(),
+        api_key: RwLock::new("testkey".into()),
+        port,
+    });
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router(state)).await;
+    });
+    (port, fake)
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).no_proxy().build().unwrap()
+}
+
+async fn post(port: u16, path: &str, content_type: &str, body: Vec<u8>) -> (u16, String) {
+    let r = client()
+        .post(format!("http://127.0.0.1:{port}{path}"))
+        .header("Authorization", "Bearer testkey")
+        .header("Content-Type", content_type)
+        .body(body)
+        .send()
+        .await
+        .expect("request");
+    (r.status().as_u16(), r.text().await.expect("body"))
+}
+
+async fn post_json(port: u16, path: &str, body: &Value) -> (u16, String) {
+    post(port, path, "application/json", body.to_string().into_bytes()).await
+}
+
+fn message(text: &str) -> String {
+    serde_json::from_str::<Value>(text).unwrap()["error"]["message"].as_str().unwrap_or_else(|| panic!("no error message in {text}")).to_string()
+}
+
+const TRANSCRIBE: &str = "/v1/audio/transcriptions";
+const CHAT: &str = "/v1/chat/completions";
+const RESPONSES: &str = "/v1/responses";
+const FORM: &str = "multipart/form-data; boundary=BnD";
+
+fn form(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (n, v) in parts {
+        let file = if *n == "file" { "; filename=\"a.wav\"" } else { "" };
+        out.extend(format!("--BnD\r\nContent-Disposition: form-data; name=\"{n}\"{file}\r\n\r\n").bytes());
+        out.extend_from_slice(v);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"--BnD--\r\n");
+    out
+}
+
+/// One second of 44.1 kHz stereo.
+fn stereo_wav(seconds: usize) -> Vec<u8> {
+    let data: Vec<u8> = (0..44100 * seconds).flat_map(|i| [(i % 100) as i16 * 50, (i % 70) as i16 * -50]).flat_map(i16::to_le_bytes).collect();
+    wav(1, 16, 2, 44100, &data)
+}
+
+// ------------------------------------------------------------------ audio
+
+#[tokio::test]
+async fn transcription_converts_the_wav_and_returns_the_text() {
+    let (port, fake) = rig(Setup::default()).await;
+    let w = stereo_wav(2);
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"whisper-1"), ("file", &w), ("language", b"pt")])).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!({ "text": "hello world" }));
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &w), ("response_format", b"text"), ("temperature", b"0.3")])).await;
+    assert_eq!((status, text.as_str()), (200, "hello world\n"));
+    let asked = fake.asked.lock().unwrap();
+    let a = &asked[0];
+    assert_eq!(a.audios.len(), 1);
+    assert_eq!(a.audios[0].samples.len(), 32000, "2 s resampled to 16 kHz mono");
+    assert_eq!(crate::audio::parse_wav(&a.audios[0].wav).unwrap(), a.audios[0].samples);
+    assert_eq!(a.messages.len(), 1);
+    assert_eq!(a.messages[0].content, "Transcribe audio to text (language: pt)");
+    assert_eq!((a.temperature, a.sampling.repeat_penalty, a.max_tokens), (Some(0.0), Some(1.0), Some(80)));
+    assert_eq!(asked[1].messages[0].content, "Transcribe audio to text");
+    assert_eq!(asked[1].temperature, Some(0.3));
+}
+
+#[tokio::test]
+async fn an_engine_can_have_its_own_transcription() {
+    let (port, fake) = rig(Setup { own_transcribe: true, ..Default::default() }).await;
+    let w = stereo_wav(1);
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &w), ("language", b"de")])).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!({ "text": "own de 16000" }));
+    assert!(fake.asked.lock().unwrap().is_empty(), "not the chat route");
+}
+
+#[tokio::test]
+async fn transcription_refuses_what_it_does_not_do() {
+    let (port, fake) = rig(Setup::default()).await;
+    let w = stereo_wav(1);
+    for (body, word) in [
+        (form(&[("model", b"m"), ("file", b"ID3\x03\0\0\0\0\0\0mp3 data")]), "MP3"),
+        (form(&[("model", b"m"), ("file", b"OggS\0\x02 opus")]), "Ogg"),
+        (form(&[("model", b"m"), ("file", &w), ("response_format", b"xml")]), "response_format"),
+        (form(&[("model", b"m"), ("file", &w), ("prompt", b"x")]), "prompt"),
+        (form(&[("file", &w)]), "model"),
+        (form(&[("model", b"m")]), "file"),
+    ] {
+        let (status, text) = post(port, TRANSCRIBE, FORM, body).await;
+        assert_eq!(status, 400, "{word}: {text}");
+        assert!(message(&text).contains(word), "{word}: {text}");
+    }
+    let (status, text) = post_json(port, TRANSCRIBE, &json!({ "model": "m" })).await;
+    assert_eq!(status, 400);
+    assert!(message(&text).contains("multipart"), "{text}");
+    assert!(fake.asked.lock().unwrap().is_empty());
+    // the key is required here as everywhere else
+    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Content-Type", FORM).body(form(&[("model", b"m"), ("file", &w)])).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Authorization", "Bearer testkey").header("Host", "evil.example").header("Content-Type", FORM).body(form(&[("model", b"m"), ("file", &w)])).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn transcription_body_limit_is_its_own() {
+    let (port, fake) = rig(Setup { ctx: 32768, ..Default::default() }).await;
+    // 55 s of 44.1 kHz stereo is 9.7 MB, over the 8 MB limit of the other /v1 routes
+    let w = stereo_wav(55);
+    assert!(w.len() > 9 * 1024 * 1024);
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &w)])).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(fake.asked.lock().unwrap()[0].audios[0].samples.len(), 55 * 16000);
+    let (status, _) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "x".repeat(9 << 20) }] })).await;
+    assert_eq!(status, 413, "the chat keeps its limit");
+    // above the transcription limit the server stops reading
+    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Authorization", "Bearer testkey").header("Content-Type", FORM).body(vec![0u8; crate::transcribe::MAX_BODY + 1]).send().await;
+    assert!(r.map_or(true, |r| r.status().as_u16() == 413));
+    assert_eq!(fake.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn transcription_needs_audio_context_and_a_complete_answer() {
+    let w = stereo_wav(1);
+    let f = || form(&[("model", b"m"), ("file", &w)]);
+    let (port, _) = rig(Setup { audio: false, ..Default::default() }).await;
+    let (status, text) = post(port, TRANSCRIBE, FORM, f()).await;
+    assert_eq!(status, 400);
+    assert!(message(&text).contains("does not accept audio"), "{text}");
+    let (port, fake) = rig(Setup { ctx: 256, ..Default::default() }).await;
+    let (status, text) = post(port, TRANSCRIBE, FORM, f()).await;
+    assert_eq!(status, 400);
+    assert!(message(&text).contains("context"), "{text}");
+    assert!(fake.asked.lock().unwrap().is_empty());
+    // a cut transcription and an engine error are errors, not text
+    let (port, _) = rig(Setup { reply: vec![chunk("half", Some("length"))], ..Default::default() }).await;
+    let (status, text) = post(port, TRANSCRIBE, FORM, f()).await;
+    assert_eq!(status, 400, "{text}");
+    let mut e = chunk("[boom]", Some("stop"));
+    e["buriti_error"] = json!({ "code": "err_audio_invalid", "en": "boom happened" });
+    let (port, _) = rig(Setup { reply: vec![e], ..Default::default() }).await;
+    let (status, text) = post(port, TRANSCRIBE, FORM, f()).await;
+    assert_eq!(status, 502, "{text}");
+    assert_eq!(message(&text), "boom happened");
+    let (port, _) = rig(Setup { reply: vec![chunk("never ends", None)], ..Default::default() }).await;
+    assert_eq!(post(port, TRANSCRIBE, FORM, f()).await.0, 502);
+}
+
+// ------------------------------------------------------------------ images
+
+fn image_part(w: u32, h: u32) -> Value {
+    let png = png_bytes(w, h, png::ColorType::Rgb, png::BitDepth::Eight, &vec![200; (w * h * 3) as usize]);
+    json!({ "type": "image_url", "image_url": { "url": data_url("image/png", &png) } })
+}
+
+#[tokio::test]
+async fn an_image_reaches_the_engine_as_tiles_of_its_message() {
+    let (port, fake) = rig(Setup::default()).await;
+    let body = json!({ "messages": [{ "role": "system", "content": "s" }, { "role": "user", "content": [image_part(20, 9), { "type": "text", "text": "what is it?" }] }] });
+    let (status, text) = post_json(port, CHAT, &body).await;
+    assert_eq!(status, 200, "{text}");
+    let asked = fake.asked.lock().unwrap();
+    let r = &asked[0];
+    assert_eq!(r.messages[1].content, "what is it?");
+    assert_eq!(r.images.len(), 1);
+    assert_eq!((r.images[0].msg, r.images[0].grid, r.images[0].tiles.len()), (1, (2, 2), 5));
+    assert!(r.images[0].tiles.iter().all(|t| t.len() == 8 * 8 * 3 && t.iter().all(|&b| b == 200)));
+}
+
+#[tokio::test]
+async fn images_that_cannot_be_handled_are_refused() {
+    let (port, fake) = rig(Setup::default()).await;
+    let user = |content: Value| json!({ "messages": [{ "role": "user", "content": content }] });
+    let remote = json!({ "type": "image_url", "image_url": { "url": "https://example.com/cat.png" } });
+    let broken = json!({ "type": "image_url", "image_url": { "url": data_url("image/png", b"\x89PNG\r\n\x1a\nnope") } });
+    let mut with_tools = user(json!([image_part(2, 2)]));
+    with_tools["tools"] = json!([{ "type": "function", "function": { "name": "f" } }]);
+    for (body, word) in [(user(json!([remote])), "does not fetch"), (user(json!([broken])), "Cannot read"), (user(json!([image_part(2, 2), image_part(2, 2)])), "per request"), (with_tools, "tools")] {
+        let (status, text) = post_json(port, CHAT, &body).await;
+        assert_eq!(status, 400, "{word}: {text}");
+        assert!(message(&text).contains(word), "{word}: {text}");
+    }
+    assert!(fake.asked.lock().unwrap().is_empty());
+    let (port, fake) = rig(Setup { vision: false, ..Default::default() }).await;
+    let (status, text) = post_json(port, CHAT, &user(json!([image_part(2, 2)]))).await;
+    assert_eq!(status, 400);
+    assert!(message(&text).contains("does not accept images"), "{text}");
+    assert!(fake.asked.lock().unwrap().is_empty());
+    // 5 tiles x 4 vectors + 8 = 28 tokens do not fit in a context of 24
+    let (port, fake) = rig(Setup { ctx: 24, ..Default::default() }).await;
+    let (status, text) = post_json(port, CHAT, &user(json!([image_part(20, 20)]))).await;
+    assert_eq!(status, 400, "{text}");
+    assert!(message(&text).contains("context"), "{text}");
+    assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+// ------------------------------------------------------------------ forced tool_choice
+
+fn tools() -> Value {
+    json!([{ "type": "function", "function": { "name": "get_weather", "parameters": { "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"] } } }])
+}
+
+const CALL: &str = "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}\n</tool_call>";
+
+#[tokio::test]
+async fn a_forced_choice_constrains_the_engine() {
+    let (port, fake) = rig(Setup { reply: vec![chunk(CALL, Some("stop"))], ..Default::default() }).await;
+    let body = |choice: Value| json!({ "messages": [{ "role": "user", "content": "x" }], "tools": tools(), "tool_choice": choice });
+    for choice in [json!("required"), json!({ "type": "function", "function": { "name": "get_weather" } })] {
+        let (status, text) = post_json(port, CHAT, &body(choice)).await;
+        assert_eq!(status, 200, "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["choices"][0]["finish_reason"], "tool_calls");
+        assert!(v.get("buriti_tool_call_error").is_none());
+    }
+    assert_eq!(post_json(port, CHAT, &body(json!("auto"))).await.0, 200);
+    let asked = fake.asked.lock().unwrap();
+    for r in &asked[..2] {
+        let g = r.constraint.as_ref().expect("a grammar");
+        assert!(g.matches(CALL.as_bytes()));
+        assert!(!g.matches(b"The weather is nice."));
+    }
+    assert!(asked[2].constraint.is_none(), "auto is not constrained");
+}
+
+#[tokio::test]
+async fn a_choice_that_cannot_be_forced_is_refused() {
+    let (port, fake) = rig(Setup::default()).await;
+    let mut bad_schema = tools();
+    bad_schema[0]["function"]["parameters"]["properties"]["city"]["minLength"] = json!(2);
+    for (body, word) in [
+        (json!({ "messages": [{ "role": "user", "content": "x" }], "tools": bad_schema, "tool_choice": "required" }), "minLength"),
+        (json!({ "messages": [{ "role": "user", "content": "x" }], "tool_choice": "required" }), "no `tools`"),
+    ] {
+        let (status, text) = post_json(port, CHAT, &body).await;
+        assert_eq!(status, 400, "{word}: {text}");
+        assert!(message(&text).contains(word), "{word}: {text}");
+    }
+    assert!(fake.asked.lock().unwrap().is_empty());
+    let (port, fake) = rig(Setup { constraint: false, ..Default::default() }).await;
+    let (status, text) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "x" }], "tools": tools(), "tool_choice": "required" })).await;
+    assert_eq!(status, 400);
+    assert!(message(&text).contains("own engine"), "{text}");
+    assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+// ------------------------------------------------------------------ responses
+
+#[tokio::test]
+async fn responses_text_streamed_and_not() {
+    let (port, fake) = rig(Setup::default()).await;
+    let (status, text) = post_json(port, RESPONSES, &json!({ "model": "m", "input": "hi", "instructions": "be brief", "max_output_tokens": 50, "temperature": 0.2 })).await;
+    assert_eq!(status, 200, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((v["object"].as_str(), v["status"].as_str()), (Some("response"), Some("completed")));
+    assert_eq!(v["output"][0]["type"], "message");
+    assert_eq!(v["output"][0]["content"][0], json!({ "type": "output_text", "text": " hello world", "annotations": [], "logprobs": [] }));
+    assert_eq!(v["usage"]["input_tokens"], 7);
+    {
+        let asked = fake.asked.lock().unwrap();
+        let r = &asked[0];
+        assert_eq!(r.messages.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect::<Vec<_>>(), [("system", "be brief"), ("user", "hi")]);
+        assert_eq!((r.max_tokens, r.temperature), (Some(50), Some(0.2)));
+    }
+    let (status, sse) = post_json(port, RESPONSES, &json!({ "input": "hi", "stream": true })).await;
+    assert_eq!(status, 200);
+    let names: Vec<&str> = sse.lines().filter_map(|l| l.strip_prefix("event: ")).collect();
+    assert_eq!(names.first(), Some(&"response.created"));
+    assert_eq!(names.last(), Some(&"response.completed"));
+    let data: Vec<Value> = sse.lines().filter_map(|l| l.strip_prefix("data: ")).map(|j| serde_json::from_str(j).unwrap()).collect();
+    assert_eq!(names, data.iter().map(|d| d["type"].as_str().unwrap()).collect::<Vec<_>>());
+    let deltas: String = data.iter().filter(|d| d["type"] == "response.output_text.delta").map(|d| d["delta"].as_str().unwrap()).collect();
+    assert_eq!(deltas, " hello world");
+    assert_eq!(data.last().unwrap()["response"]["usage"]["total_tokens"], 9);
+}
+
+#[tokio::test]
+async fn responses_function_tools_and_images() {
+    let (port, fake) = rig(Setup { reply: vec![chunk(CALL, Some("stop"))], ..Default::default() }).await;
+    let tool = json!({ "type": "function", "name": "get_weather", "parameters": { "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"] } });
+    let (status, text) = post_json(port, RESPONSES, &json!({ "input": "weather in Paris?", "tools": [tool], "tool_choice": "required" })).await;
+    assert_eq!(status, 200, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["output"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!((v["output"][0]["type"].as_str(), v["output"][0]["name"].as_str()), (Some("function_call"), Some("get_weather")));
+    assert_eq!(v["output"][0]["arguments"], "{\"city\":\"Paris\"}");
+    assert!(fake.asked.lock().unwrap()[0].constraint.as_ref().unwrap().matches(CALL.as_bytes()));
+    // the second turn: the call and its output come back in `input`
+    let call_id = v["output"][0]["call_id"].clone();
+    let input = json!([{ "role": "user", "content": "weather in Paris?" }, v["output"][0], { "type": "function_call_output", "call_id": call_id, "output": "20 C" }]);
+    let (status, text) = post_json(port, RESPONSES, &json!({ "input": input, "tools": [tool] })).await;
+    assert_eq!(status, 200, "{text}");
+    let last = fake.asked.lock().unwrap().last().unwrap().messages.last().unwrap().content.clone();
+    assert!(last.contains("<tool_response>") && last.contains("20 C"), "{last}");
+    // an image
+    let png = png_bytes(4, 4, png::ColorType::Rgb, png::BitDepth::Eight, &[9; 48]);
+    let input = json!([{ "role": "user", "content": [{ "type": "input_text", "text": "?" }, { "type": "input_image", "image_url": data_url("image/png", &png) }] }]);
+    assert_eq!(post_json(port, RESPONSES, &json!({ "input": input })).await.0, 200);
+    assert_eq!(fake.asked.lock().unwrap().last().unwrap().images.len(), 1);
+}
+
+#[tokio::test]
+async fn responses_refusals_and_failures() {
+    let (port, fake) = rig(Setup::default()).await;
+    for (body, word) in [(json!({ "input": "x", "store": true }), "store"), (json!({ "input": "x", "previous_response_id": "r" }), "previous_response_id"), (json!({ "input": "x", "tools": [{ "type": "web_search" }] }), "web_search")] {
+        let (status, text) = post_json(port, RESPONSES, &body).await;
+        assert_eq!(status, 400, "{text}");
+        assert!(message(&text).contains(word), "{text}");
+    }
+    assert_eq!(post(port, RESPONSES, "application/json", b"{nope".to_vec()).await.0, 400);
+    let r = client().post(format!("http://127.0.0.1:{port}{RESPONSES}")).json(&json!({ "input": "x" })).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    assert!(fake.asked.lock().unwrap().is_empty());
+    let mut e = chunk("[x]", Some("stop"));
+    e["buriti_error"] = json!({ "code": "err_ctx_short", "en": "does not fit" });
+    let (port, _) = rig(Setup { reply: vec![e], ..Default::default() }).await;
+    let (status, text) = post_json(port, RESPONSES, &json!({ "input": "x" })).await;
+    assert_eq!(status, 502);
+    assert_eq!(message(&text), "does not fit");
+    let (_, sse) = post_json(port, RESPONSES, &json!({ "input": "x", "stream": true })).await;
+    assert!(sse.contains("event: response.failed") && !sse.contains("response.completed"), "{sse}");
+}

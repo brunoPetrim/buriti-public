@@ -251,6 +251,26 @@ pub fn attend_group(
     scores: &mut [f32],
     out: &mut [f32],
 ) {
+    attend_group_capped(q, kc, vc, pos, g, group, hd, kv_dim, scale, 0.0, scores, out)
+}
+
+/// `attend_group` with Gemma 2's attention soft capping: each score becomes `cap · tanh(score / cap)` after the scale and
+/// before the softmax (llama.cpp's flash-attention `logit_softcap`). `cap == 0` = no capping.
+#[allow(clippy::too_many_arguments)]
+pub fn attend_group_capped(
+    q: &[f32],
+    kc: &[u16],
+    vc: &[u16],
+    pos: usize,
+    g: usize,
+    group: usize,
+    hd: usize,
+    kv_dim: usize,
+    scale: f32,
+    cap: f32,
+    scores: &mut [f32],
+    out: &mut [f32],
+) {
     assert!(hd <= MAX_HEAD_DIM && hd % 2 == 0);
     assert!(q.len() >= group * hd && out.len() >= group * hd && scores.len() >= group * (pos + 1));
     assert!(kc.len() >= pos * kv_dim + (g + 1) * hd && vc.len() >= pos * kv_dim + (g + 1) * hd);
@@ -258,14 +278,22 @@ pub fn attend_group(
     {
         if has_avx2() && hd % 8 == 0 {
             // SAFETY: só chamamos depois de confirmar AVX2, FMA e F16C; os limites foram conferidos acima.
-            return unsafe { attend_group_avx2(q, kc, vc, pos, g, group, hd, kv_dim, scale, scores, out) };
+            return unsafe { attend_group_avx2(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
         }
     }
-    attend_group_scalar(q, kc, vc, pos, g, group, hd, kv_dim, scale, scores, out)
+    attend_group_scalar(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out)
+}
+
+/// Soft capping of a run of attention scores (the same scalar code on every path, so batch and single token agree bit for bit).
+fn soft_cap(scores: &mut [f32], cap: f32) {
+    if cap != 0.0 {
+        let inv = 1.0 / cap;
+        scores.iter_mut().for_each(|s| *s = cap * (*s * inv).tanh());
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn attend_group_scalar(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, scores: &mut [f32], out: &mut [f32]) {
+fn attend_group_scalar(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
     let np = pos + 1;
     let mut buf = [0f32; MAX_HEAD_DIM];
     for t in 0..np {
@@ -280,6 +308,7 @@ fn attend_group_scalar(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, 
             scores[j * np + t] = s * scale;
         }
     }
+    soft_cap(&mut scores[..group * np], cap);
     for j in 0..group {
         softmax_scalar(&mut scores[j * np..(j + 1) * np]);
     }
@@ -300,7 +329,7 @@ fn attend_group_scalar(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma,f16c")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, scores: &mut [f32], out: &mut [f32]) {
+unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
     use std::arch::x86_64::*;
     let np = pos + 1;
     let mut buf = [0f32; MAX_HEAD_DIM];
@@ -329,7 +358,8 @@ unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: us
             *scores.get_unchecked_mut(j * np + t) = hsum(_mm256_add_ps(a0, a1)) * scale;
         }
     }
-    // 2) softmax de cada cabeça
+    // 2) soft capping (Gemma 2) e softmax de cada cabeça
+    soft_cap(&mut scores[..group * np], cap);
     for j in 0..group {
         softmax_avx2(&mut scores[j * np..(j + 1) * np]);
     }
@@ -418,10 +448,13 @@ mod tests {
             let mut sc1 = vec![0f32; group * (pos + 1)];
             let mut sc2 = sc1.clone();
             let (mut o1, mut o2) = (vec![0f32; group * hd], vec![0f32; group * hd]);
-            attend_group(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, &mut sc1, &mut o1);
-            attend_group_scalar(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, &mut sc2, &mut o2);
-            for (a, b) in o1.iter().zip(&o2) {
-                assert!((a - b).abs() <= 2e-5 * (1.0 + b.abs()), "grupo={group} hd={hd} pos={pos}: {a} vs {b}");
+            // sem e com soft capping (Gemma 2)
+            for cap in [0.0f32, 3.0] {
+                attend_group_capped(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut sc1, &mut o1);
+                attend_group_scalar(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut sc2, &mut o2);
+                for (a, b) in o1.iter().zip(&o2) {
+                    assert!((a - b).abs() <= 2e-5 * (1.0 + b.abs()), "grupo={group} hd={hd} pos={pos} cap={cap}: {a} vs {b}");
+                }
             }
         }
     }

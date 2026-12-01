@@ -30,6 +30,13 @@ pub struct Settings {
     pub fim_model_path: String,
     /// "auto" (padrão: o plano de memória decide entre compartilhado, residente e sob demanda) ou "off" (um modelo só).
     pub fim_mode: String,
+    /// Unload the model after some time without requests (D85): "auto" (the machine decides), "never" or minutes.
+    pub idle_unload: String,
+    /// Requests that run at the same time (D92): "auto" (the memory plan decides) or 1 to 8. 1 = one at a time.
+    pub parallel: String,
+    /// Detail of the audio the model receives (D114): "auto", "normal" (187 tokens per 30 s, as llama.cpp) or "high" (375).
+    /// Own engine only.
+    pub audio_detail: String,
 }
 
 impl Default for Settings {
@@ -47,6 +54,9 @@ impl Default for Settings {
             fim_model: String::new(),
             fim_model_path: String::new(),
             fim_mode: "auto".into(),
+            idle_unload: "auto".into(),
+            parallel: "auto".into(),
+            audio_detail: "auto".into(),
         }
     }
 }
@@ -99,6 +109,16 @@ impl Settings {
         self.fim_mode = self.fim_mode.trim().to_ascii_lowercase();
         if self.fim_mode != "auto" && self.fim_mode != "off" {
             self.fim_mode = "auto".into();
+        }
+        // idle unload (D85): unknown values fall back to the automatic mode
+        self.idle_unload = self.idle_unload.trim().to_ascii_lowercase();
+        if self.idle_unload != "never" && !self.idle_unload.parse::<u32>().is_ok_and(|m| (1..=1440).contains(&m)) {
+            self.idle_unload = "auto".into();
+        }
+        self.parallel = crate::parallel::normalize_setting(&self.parallel); // D92
+        self.audio_detail = self.audio_detail.trim().to_ascii_lowercase();
+        if self.audio_detail != "normal" && self.audio_detail != "high" {
+            self.audio_detail = "auto".into();
         }
         Ok(self)
     }
@@ -385,6 +405,15 @@ mod port_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_defaults_to_auto_and_is_normalized() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.parallel, "auto", "a settings file from before D92 still loads");
+        let ok = |p: &str| Settings { parallel: p.into(), ..Settings::default() }.sanitize().unwrap().parallel;
+        assert_eq!((ok("1"), ok(" 4 "), ok("AUTO")), ("1".to_string(), "4".to_string(), "auto".to_string()));
+        assert_eq!((ok("0"), ok("100"), ok("lots")), ("auto".to_string(), "auto".to_string(), "auto".to_string()));
+    }
 
     #[test]
     fn processor_and_device_are_normalized() {

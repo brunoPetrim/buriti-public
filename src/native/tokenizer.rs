@@ -38,8 +38,16 @@ pub struct Tokenizer {
     gpt4o: bool,
     /// pré-tokenizador "starcoder" (StarCoder2): cada dígito sozinho + o padrão do GPT-2 (ver `next_pretoken_starcoder`)
     starcoder: bool,
+    /// pré-tokenizador "olmo": o padrão do GPT-2, com os números inteiros (D88)
+    gpt2plain: bool,
+    /// pré-tokenizador "tekken" (Mistral Nemo / Small 24B, D94): ver `tekken.rs`; um pré-token que já é um token não passa pelo BPE
+    tekken: bool,
+    /// Gemma 2: o template do arquivo recusa o sistema; ele entra na mensagem seguinte como o llama.cpp faz (D94)
+    gemma2: bool,
     /// o que o template do arquivo permite com ferramentas (D79)
     tool_support: crate::tools::ToolSupport,
+    /// Qwen3-VL (D105): `<|vision_start|>`, `<|image_pad|>` and `<|vision_end|>`
+    vision_marks: Option<[u32; 3]>,
 }
 
 /// Trecho do texto depois de separar os tokens definidos pelo usuário.
@@ -65,6 +73,9 @@ enum Chat {
     Inst { bos: u32, inst: u32, inst_end: u32, eos: u32 },
     /// Gemma: `<start_of_turn>user` ... `<end_of_turn>`
     Gemma { bos: u32, start_turn: u32, end_turn: u32 },
+    /// Mistral com tokenizador "tekken" (D94): `[INST]...[/INST]` sem espaços. `sys_tags`: o Small 24B 2501 põe o sistema entre
+    /// `[SYSTEM_PROMPT]` e `[/SYSTEM_PROMPT]`; sem elas (Nemo) o sistema entra na ÚLTIMA mensagem do usuário.
+    Tekken { bos: u32, inst: u32, inst_end: u32, eos: u32, sys_tags: Option<(u32, u32)> },
     /// Phi-3: `<|user|>` ... `<|end|>`
     Phi3 { bos: u32, system: u32, user: u32, assistant: u32, end: u32, nl: bool },
     /// StarCoder2: `instruct` = o GGUF traz o template `### Instruction` / `### Response` (15B-instruct);
@@ -72,10 +83,24 @@ enum Chat {
     StarCoder { bos: u32, eos: u32, instruct: bool },
     /// SmolVLM / Idefics3 (SmolLM2): `<|im_start|>User: ...<end_of_utterance>\nAssistant:`; NÃO é ChatML (D50/M3)
     SmolVlm { im_start: u32, end_utt: u32 },
+    /// OLMoE: `<|user|>\n...\n<|assistant|>\n` (as marcas são TEXTO no vocabulário, não tokens especiais)
+    Olmo { bos: u32, eos: u32 },
+    /// Phi-4 (14B): `<|im_start|>papel<|im_sep|>conteúdo<|im_end|>`, sem quebras de linha
+    Phi4 { start: u32, sep: u32, end: u32 },
+    /// Granite 3.x: `<|start_of_role|>papel<|end_of_role|>...<|end_of_text|>`
+    Granite { start: u32, end_role: u32, eot: u32, sep: &'static str },
 }
 
 /// Marcador de imagem no texto de uma mensagem (o `mtmd_default_marker()` do llama.cpp).
 pub const IMAGE_MARKER: &str = "<__media__>";
+
+/// Marker tokens of audio input (Voxtral).
+#[derive(Debug, Clone, Copy)]
+pub struct AudioMarks {
+    pub begin: u32,
+    pub audio: u32,
+    pub transcribe: Option<u32>,
+}
 
 /// Marcadores de código reconhecidos no texto dos pedidos de completar (Qwen2.5-Coder e a família StarCoder).
 const CODE_MARKERS: [&str; 12] = [
@@ -129,7 +154,7 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
             ToolSupport::Yes(ToolFormat::Hermes { qwen3: *qwen3, double_braces: false, default_system: *sys })
         }
         Chat::Llama3 { .. } if tmpl.contains("Environment: ipython") && tmpl.contains("tool_calls") => ToolSupport::Yes(ToolFormat::Llama3),
-        Chat::Inst { .. } if tmpl.contains("[AVAILABLE_TOOLS]") => ToolSupport::not_implemented("Mistral, [AVAILABLE_TOOLS]"),
+        Chat::Inst { .. } | Chat::Tekken { .. } if tmpl.contains("[AVAILABLE_TOOLS]") => ToolSupport::not_implemented("Mistral, [AVAILABLE_TOOLS]"),
         _ => ToolSupport::no_template(arch),
     }
 }
@@ -144,11 +169,14 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
     let marker = match chat {
         Chat::ChatMl { .. } => "<|im_start|>",
         Chat::Llama3 { .. } => "<|start_header_id|>",
-        Chat::Inst { .. } => "[INST]",
+        Chat::Inst { .. } | Chat::Tekken { .. } => "[INST]",
         Chat::Gemma { .. } => "<start_of_turn>",
         Chat::Phi3 { .. } => "<|end|>",
         Chat::StarCoder { .. } => "### Instruction",
         Chat::SmolVlm { .. } => "<end_of_utterance>",
+        Chat::Olmo { .. } => "<|assistant|>",
+        Chat::Phi4 { .. } => "<|im_sep|>",
+        Chat::Granite { .. } => "<|start_of_role|>",
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
         return Ok(());
@@ -247,6 +275,14 @@ impl Tokenizer {
                 }
                 _ => return Err(crate::errcode::coded("err_sp_arch", &[&arch], format!("the SentencePiece model of architecture '{arch}' has no recognised chat format; use llama.cpp"))),
             }
+        } else if arch == "phi3" && tmpl.contains("<|im_sep|>") {
+            // Phi-4 14B: pré-tokenizador "dbrx", o mesmo padrão do "llama-bpe" (dígitos de 3 em 3)
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "dbrx" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Phi-4 (only 'dbrx')")));
+            }
+            let end = find("<|im_end|>")?;
+            (Chat::Phi4 { start: find("<|im_start|>")?, sep: find("<|im_sep|>")?, end }, 3, vec![end])
         } else if arch == "phi3" {
             // Phi-4-mini: BPE (o200k) com as mesmas tags do Phi-3 (`<|user|>`...`<|end|>`), mas SEM quebras de linha
             let end = find("<|end|>")?;
@@ -268,6 +304,46 @@ impl Tokenizer {
             let end = find("<|endoftext|>")?;
             let bos = meta_id("tokenizer.ggml.bos_token_id").unwrap_or(end);
             (Chat::StarCoder { bos, eos: end, instruct: tmpl.contains("### Instruction") }, 1, vec![end])
+        } else if arch == "olmoe" {
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "olmo" || !tmpl.contains("<|assistant|>") {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for OLMoE (only 'olmo')")));
+            }
+            let eos = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF sem token EOS")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").unwrap_or(eos);
+            (Chat::Olmo { bos, eos }, 1, vec![eos])
+        } else if arch == "granitemoe" {
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "refact" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Granite (only 'refact')")));
+            }
+            let eot = find("<|end_of_text|>")?;
+            // o que separa as mensagens é o que o template do arquivo escreve (há conversões com espaço no lugar da quebra)
+            let sep = if tmpl.contains("<|end_of_text|>\n'") || tmpl.contains("<|end_of_text|>\\n'") { "\n" } else { " " };
+            (Chat::Granite { start: find("<|start_of_role|>")?, end_role: find("<|end_of_role|>")?, eot, sep }, 1, vec![eot])
+        } else if arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken") {
+            // Mistral Nemo e Small 24B (D94). Só os dois formatos conferidos nos metadados: o do Nemo (sistema na última mensagem
+            // do usuário) e o do Small 2501 (`[SYSTEM_PROMPT]`). Um template com sistema padrão próprio ou outro formato é recusado.
+            let control = |t: &str| to_id.get(t).copied().filter(|&i| type_ids.get(i as usize).copied() == Some(3));
+            let refuse = || crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp"));
+            // Voxtral (D100): the published GGUF carries a template whose default system prompt belongs to another model
+            // (Devstral); Mistral's own tokenizer adds none, so it is ignored here (llama-server would inject it).
+            let voxtral = control("[BEGIN_AUDIO]").is_some()
+                && control("[AUDIO]").is_some()
+                && (g.meta.get("general.tags").and_then(|v| v.as_arr()).is_some_and(|a| a.iter().any(|t| t.as_str() == Some("audio-text-to-text")))
+                    || g.meta.get("general.name").and_then(|v| v.as_str()).is_some_and(|n| n.to_ascii_lowercase().contains("voxtral")));
+            if (tmpl.contains("default_system") && !voxtral) || !(tmpl.is_empty() || tmpl.contains("[SYSTEM_PROMPT]") || tmpl.contains("system_message")) {
+                return Err(refuse());
+            }
+            let sys_tags = if tmpl.contains("[SYSTEM_PROMPT]") {
+                Some((control("[SYSTEM_PROMPT]").ok_or_else(refuse)?, control("[/SYSTEM_PROMPT]").ok_or_else(refuse)?))
+            } else {
+                None
+            };
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF sem token EOS")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).ok_or("GGUF sem token BOS")?;
+            let (inst, inst_end) = (control("[INST]").ok_or_else(refuse)?, control("[/INST]").ok_or_else(refuse)?);
+            (Chat::Tekken { bos, inst, inst_end, eos: eos_id, sys_tags }, 1, vec![eos_id])
         } else if arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("smollm") {
             // SmolLM2 (SmolVLM): BPE com o pré-tokenizador "smollm" (igual ao "starcoder" no llama.cpp b12606: dígitos
             // soltos + padrão do GPT-2) e o template `User:`/`Assistant:` (o do arquivo contém <end_of_utterance>)
@@ -305,17 +381,28 @@ impl Tokenizer {
             }
             // sistema padrão (quando o chat não traz um): o Qwen2.5 usa o texto da Alibaba; o Qwen2.5-Coder
             // e outros ChatML usam "You are a helpful assistant."; o Qwen3 não injeta nada
-            let sys = if arch == "qwen3" {
+            // Qwen3-VL's template adds no system prompt either (D105)
+            let sys = if arch == "qwen3" || arch == "qwen3moe" || arch == "qwen3vl" {
                 None
             } else if tmpl.contains("You are Qwen, created by Alibaba Cloud") || !tmpl.contains("You are a helpful assistant") {
                 Some("You are Qwen, created by Alibaba Cloud. You are a helpful assistant.")
             } else {
                 Some("You are a helpful assistant.")
             };
-            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: arch == "qwen3", sys }, 1, eos)
+            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: arch == "qwen3" || arch == "qwen3moe", sys }, 1, eos)
         };
         check_template(&chat, arch, tmpl)?;
-        let tool_support = tool_support_for(&chat, arch, tmpl);
+        // Tool calling with Qwen3-VL was not checked against anything, so it is refused rather than guessed (D105)
+        let tool_support = if arch == "qwen3vl" {
+            crate::tools::ToolSupport::not_implemented("Qwen3-VL")
+        } else {
+            tool_support_for(&chat, arch, tmpl)
+        };
+        let vision_marks = if arch == "qwen3vl" {
+            Some([find("<|vision_start|>")?, find("<|image_pad|>")?, find("<|vision_end|>")?])
+        } else {
+            None
+        };
         let is_smollm = matches!(chat, Chat::SmolVlm { .. });
         if let Some(e) = g.meta.get("tokenizer.ggml.eos_token_id").and_then(|v| v.as_u64()) {
             if !eos.contains(&(e as u32)) {
@@ -351,9 +438,23 @@ impl Tokenizer {
             Chat::Llama3 { bos, start_header, end_header, eot } => protected.extend([*bos, *start_header, *end_header, *eot]),
             Chat::Inst { bos, inst, inst_end, eos } => protected.extend([*bos, *inst, *inst_end, *eos]),
             Chat::Gemma { bos, start_turn, end_turn } => protected.extend([*bos, *start_turn, *end_turn]),
+            Chat::Tekken { bos, inst, inst_end, eos, sys_tags } => {
+                protected.extend([*bos, *inst, *inst_end, *eos]);
+                if let Some((a, b)) = sys_tags {
+                    protected.extend([*a, *b]);
+                }
+            }
             Chat::Phi3 { bos, system, user, assistant, end, .. } => protected.extend([*bos, *system, *user, *assistant, *end]),
             Chat::StarCoder { bos, eos, .. } => protected.extend([*bos, *eos]),
             Chat::SmolVlm { im_start, end_utt } => protected.extend([*im_start, *end_utt]),
+            Chat::Olmo { bos, eos } => protected.extend([*bos, *eos]),
+            Chat::Phi4 { start, sep, end } => protected.extend([*start, *sep, *end]),
+            Chat::Granite { start, end_role, eot, .. } => protected.extend([*start, *end_role, *eot]),
+        }
+        // typed image markers are never turned into tokens: each `<|image_pad|>` of the prompt needs an image vector
+        if let Some(m) = vision_marks {
+            protected.extend(m);
+            protected.extend(to_id.get("<|video_pad|>").copied());
         }
         let mut user_tokens: Vec<(String, u32)> = type_ids
             .iter()
@@ -363,15 +464,15 @@ impl Tokenizer {
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm, tool_support })
+        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe", tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks })
     }
 
     /// Token de início de texto (BOS), se o modelo exige (Llama 3); o prompt de chat já o inclui.
     #[cfg_attr(not(test), allow(dead_code))] // o prompt de chat já inclui o BOS; só os testes de logits o usam
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
-            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } => if self.add_bos { Some(bos) } else { None },
-            Chat::ChatMl { .. } | Chat::SmolVlm { .. } => None,
+            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } => if self.add_bos { Some(bos) } else { None },
+            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Phi4 { .. } => None,
         }
     }
 
@@ -381,9 +482,50 @@ impl Tokenizer {
         self.to_id.get(&enc).copied()
     }
 
-    /// Id do `<image>` (o marcador de posição de cada vetor de imagem) no formato SmolVLM.
+    /// Id do marcador de posição de cada vetor de imagem: `<image>` (SmolVLM) ou `<|image_pad|>` (Qwen3-VL).
     pub fn image_slot_id(&self) -> Option<u32> {
+        if let Some([_, pad, _]) = self.vision_marks {
+            return Some(pad);
+        }
         matches!(self.chat, Chat::SmolVlm { .. }).then(|| self.to_id.get("<image>").copied()).flatten()
+    }
+
+    /// Ids of one image for Qwen3-VL: `<|vision_start|>`, `n` x `<|image_pad|>`, `<|vision_end|>`.
+    pub fn qwen_vl_image_ids(&self, n: usize) -> Option<Vec<u32>> {
+        let [start, pad, end] = self.vision_marks?;
+        let mut out = Vec::with_capacity(n + 2);
+        out.push(start);
+        out.extend(std::iter::repeat_n(pad, n));
+        out.push(end);
+        Some(out)
+    }
+
+    /// The audio marker tokens of a tekken model with audio input (Voxtral, D100).
+    pub fn audio_marks(&self) -> Option<AudioMarks> {
+        if !matches!(self.chat, Chat::Tekken { .. }) {
+            return None;
+        }
+        let control = |t: &str| self.to_id.get(t).copied().filter(|&i| self.types.get(i as usize).copied() == Some(3));
+        Some(AudioMarks { begin: control("[BEGIN_AUDIO]")?, audio: control("[AUDIO]")?, transcribe: control("[TRANSCRIBE]") })
+    }
+
+    /// Mistral's transcription request (`mistral-common`, instruct mode): `<s>[INST]audio[/INST]lang:xx[TRANSCRIBE]`.
+    /// `audio` is the `[BEGIN_AUDIO]` id followed by one `[AUDIO]` id per audio vector.
+    pub fn transcription_prompt(&self, audio: &[u32], language: Option<&str>) -> Option<Vec<u32>> {
+        let transcribe = self.audio_marks()?.transcribe?;
+        let Chat::Tekken { bos, inst, inst_end, .. } = self.chat else { return None };
+        let mut segs: Vec<Seg> = Vec::new();
+        if self.add_bos {
+            segs.push(Seg::Special(bos));
+        }
+        segs.push(Seg::Special(inst));
+        segs.extend(audio.iter().map(|&id| Seg::Special(id)));
+        segs.push(Seg::Special(inst_end));
+        if let Some(l) = language {
+            segs.push(Seg::Text(format!("lang:{l}")));
+        }
+        segs.push(Seg::Special(transcribe));
+        Some(self.encode_segments(&segs))
     }
 
     /// Ids de UMA imagem no formato Idefics3 do llama.cpp b12606 (`mtmd.cpp`, `ov_img_first = false`): com grade
@@ -577,6 +719,31 @@ impl Tokenizer {
             return;
         }
         let chars: Vec<char> = text.chars().collect();
+        if self.tekken {
+            // `ignore_merges` do llama.cpp: o pré-token que já é um token do vocabulário sai direto (nunca um de controle)
+            let mut i = 0;
+            while i < chars.len() {
+                let k = super::tekken::next_pretoken(&chars, i);
+                let piece: String = chars[i..k].iter().collect();
+                let enc: String = piece.bytes().map(|b| self.byte_enc[b as usize]).collect();
+                match self.to_id.get(&enc) {
+                    Some(&id) if self.types.get(id as usize).copied() != Some(3) => out.push(id),
+                    _ => self.bpe(&piece, out),
+                }
+                i = k;
+            }
+            return;
+        }
+        if self.gpt2plain {
+            let mut i = 0;
+            while i < chars.len() {
+                let k = next_pretoken_starcoder(&chars, i);
+                let piece: String = chars[i..k].iter().collect();
+                self.bpe(&piece, out);
+                i = k;
+            }
+            return;
+        }
         if self.starcoder {
             // 1º passo do llama.cpp: cada dígito é um trecho; 2º: o padrão do GPT-2 em cada trecho sem dígitos
             let mut i = 0;
@@ -770,6 +937,7 @@ impl Tokenizer {
         };
         match self.chat {
             Chat::ChatMl { im_start, im_end, qwen3, sys } => {
+                let mut images_used = 0usize;
                 // Qwen2.5 injeta um sistema padrão quando não há (o texto depende do template); o Qwen3 não
                 if let (Some(sys), true) = (sys, msgs.first().map(|m| m.role.as_str()) != Some("system")) {
                     segs.push(Seg::Special(im_start));
@@ -781,7 +949,22 @@ impl Tokenizer {
                     segs.push(Seg::Special(im_start));
                     // Qwen3: o raciocínio das respostas antigas não volta ao prompt (como no template oficial)
                     let content = if qwen3 && m.role == "assistant" { drop_thinking(&m.content) } else { m.content.as_str() };
-                    push_text(&mut segs, &format!("{}\n{}", m.role, content));
+                    match expand {
+                        // Qwen3-VL: each marker of a user message becomes the ids of one image (D105)
+                        Some(ex) if self.vision_marks.is_some() && m.role == "user" && content.contains(IMAGE_MARKER) => {
+                            push_text(&mut segs, &format!("{}\n", m.role));
+                            for (i, part) in content.split(IMAGE_MARKER).enumerate() {
+                                if i > 0 {
+                                    segs.extend(ex(images_used).into_iter().map(Seg::Special));
+                                    images_used += 1;
+                                }
+                                if !part.is_empty() {
+                                    push_text(&mut segs, part);
+                                }
+                            }
+                        }
+                        _ => push_text(&mut segs, &format!("{}\n{}", m.role, content)),
+                    }
                     segs.push(Seg::Special(im_end));
                     push_text(&mut segs, "\n");
                 }
@@ -844,7 +1027,22 @@ impl Tokenizer {
                 }
             }
             Chat::Gemma { bos, start_turn, end_turn } => {
-                // o sistema (se houver) vira o prefixo da primeira mensagem do usuário
+                // Gemma 2 (D94): o template do arquivo lança exceção com `system`; o llama-server então junta o sistema à
+                // mensagem seguinte com UMA quebra de linha (`system_message_not_supported` do llama.cpp b12606) e o template
+                // apara o resultado. Um sistema sozinho é descartado.
+                let merged: Vec<ChatMsg>;
+                let msgs: &[ChatMsg] = match msgs.first() {
+                    Some(m) if self.gemma2 && m.role == "system" => {
+                        let mut rest = msgs[1..].to_vec();
+                        if let Some(next) = rest.first_mut() {
+                            next.content = format!("{}\n{}", m.content, next.content);
+                        }
+                        merged = rest;
+                        &merged
+                    }
+                    _ => msgs,
+                };
+                // Gemma 3: o sistema (se houver) vira o prefixo da primeira mensagem do usuário
                 let (prefix, rest) = match msgs.first() {
                     Some(m) if m.role == "system" => (format!("{}\n\n", m.content), &msgs[1..]),
                     _ => (String::new(), msgs),
@@ -861,6 +1059,51 @@ impl Tokenizer {
                 }
                 segs.push(Seg::Special(start_turn));
                 push_text(&mut segs, "model\n");
+            }
+            Chat::Tekken { bos, inst, inst_end, eos, sys_tags } => {
+                // Templates embutidos (conferidos nos metadados): o Nemo põe o sistema inicial dentro da ÚLTIMA mensagem (se
+                // for do usuário), seguido de "\n\n"; o Small 2501 escreve cada mensagem de sistema entre as suas marcas.
+                let (system, rest) = match msgs.first() {
+                    Some(m) if m.role == "system" && sys_tags.is_none() => (Some(m.content.as_str()), &msgs[1..]),
+                    _ => (None, msgs),
+                };
+                if self.add_bos {
+                    segs.push(Seg::Special(bos));
+                }
+                let mut media = 0usize;
+                for (i, m) in rest.iter().enumerate() {
+                    match (m.role.as_str(), sys_tags) {
+                        ("assistant", _) => {
+                            push_text(&mut segs, &m.content);
+                            segs.push(Seg::Special(eos));
+                        }
+                        ("system", Some((open, close))) => {
+                            segs.push(Seg::Special(open));
+                            push_text(&mut segs, &m.content);
+                            segs.push(Seg::Special(close));
+                        }
+                        _ => {
+                            segs.push(Seg::Special(inst));
+                            match system {
+                                Some(sys) if i + 1 == rest.len() => push_text(&mut segs, &format!("{sys}\n\n{}", m.content)),
+                                // audio (Voxtral, D100): each marker of a user message becomes the ids of `expand`
+                                _ if expand.is_some() && m.role == "user" && m.content.contains(IMAGE_MARKER) => {
+                                    for (j, part) in m.content.split(IMAGE_MARKER).enumerate() {
+                                        if j > 0 {
+                                            segs.extend(expand.into_iter().flat_map(|ex| ex(media)).map(Seg::Special));
+                                            media += 1;
+                                        }
+                                        if !part.is_empty() {
+                                            push_text(&mut segs, part);
+                                        }
+                                    }
+                                }
+                                _ => push_text(&mut segs, &m.content),
+                            }
+                            segs.push(Seg::Special(inst_end));
+                        }
+                    }
+                }
             }
             Chat::Phi3 { bos, system, user, assistant, end, nl } => {
                 // `nl`: o template do Phi-3 põe "\n" depois da tag e depois de <|end|>; o do Phi-4-mini não
@@ -885,6 +1128,66 @@ impl Tokenizer {
                 if !nl.is_empty() {
                     push_text(&mut segs, nl);
                 }
+            }
+            Chat::Phi4 { start, sep, end } => {
+                for m in msgs {
+                    let role = match m.role.as_str() {
+                        "system" => "system",
+                        "assistant" => "assistant",
+                        _ => "user",
+                    };
+                    segs.push(Seg::Special(start));
+                    push_text(&mut segs, role);
+                    segs.push(Seg::Special(sep));
+                    push_text(&mut segs, &m.content);
+                    segs.push(Seg::Special(end));
+                }
+                segs.push(Seg::Special(start));
+                push_text(&mut segs, "assistant");
+                segs.push(Seg::Special(sep));
+            }
+            Chat::Olmo { bos, eos } => {
+                // template do GGUF: `{{ bos_token }}` e, por mensagem, `<|papel|>\n` + conteúdo; a resposta termina em EOS
+                segs.push(Seg::Special(bos));
+                for (i, m) in msgs.iter().enumerate() {
+                    let role = match m.role.as_str() {
+                        "system" => "system",
+                        "assistant" => "assistant",
+                        _ => "user",
+                    };
+                    push_text(&mut segs, &format!("<|{role}|>\n{}", m.content));
+                    if role == "assistant" {
+                        segs.push(Seg::Special(eos));
+                        if i + 1 < msgs.len() {
+                            push_text(&mut segs, "\n");
+                        }
+                    } else {
+                        push_text(&mut segs, "\n");
+                    }
+                }
+                push_text(&mut segs, "<|assistant|>\n");
+            }
+            Chat::Granite { start, end_role, eot, sep } => {
+                // o template sempre abre com um sistema: o da conversa, senão o padrão do arquivo
+                let (system, rest) = match msgs.first() {
+                    Some(m) if m.role == "system" => (m.content.clone(), &msgs[1..]),
+                    _ => ("Knowledge Cutoff Date: April 2024. You are Granite, developed by IBM. You are a helpful AI assistant.".to_string(), msgs),
+                };
+                let turn = |segs: &mut Vec<Seg>, role: &str, content: &str| {
+                    segs.push(Seg::Special(start));
+                    push_text(segs, role);
+                    segs.push(Seg::Special(end_role));
+                    push_text(segs, content);
+                    segs.push(Seg::Special(eot));
+                    push_text(segs, sep);
+                };
+                turn(&mut segs, "system", &system);
+                for m in rest {
+                    turn(&mut segs, &m.role, &m.content);
+                }
+                segs.push(Seg::Special(start));
+                push_text(&mut segs, "assistant");
+                segs.push(Seg::Special(end_role));
             }
             Chat::StarCoder { bos, eos, instruct: false } => {
                 // Modelo base (sem template): o "chat" é texto cru, o modelo continua o que o usuário escreveu. As
@@ -1025,6 +1328,11 @@ pub struct Utf8Stream {
 }
 
 impl Utf8Stream {
+    /// Bytes of an unfinished character still being held (D91).
+    pub fn pending(&self) -> usize {
+        self.buf.len()
+    }
+
     pub fn push(&mut self, bytes: &[u8]) -> String {
         self.buf.extend_from_slice(bytes);
         let mut out = String::new();
@@ -1276,6 +1584,14 @@ pub(crate) fn next_pretoken_starcoder(c: &[char], i: usize) -> usize {
     if f < n && is_letter(c[f]) {
         let mut k = f;
         while k < n && is_letter(c[k]) {
+            k += 1;
+        }
+        return k;
+    }
+    // ` ?\p{N}+` (OLMoE; no StarCoder os dígitos chegam aqui um a um, então dá no mesmo)
+    if f < n && is_number(c[f]) {
+        let mut k = f;
+        while k < n && is_number(c[k]) {
             k += 1;
         }
         return k;

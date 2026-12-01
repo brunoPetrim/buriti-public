@@ -7,6 +7,10 @@
 //! geral. Cada bloco tem exatamente `tile`×`tile` pixels (o tamanho que o modelo declara em `VisionCaps`, 512 no
 //! SmolVLM). Nada disso é guardado: só o nome, o tamanho e o tipo "image" vão para o histórico (`history::AttachMeta`).
 //! O conteúdo é DADO não confiável: limites de contagem e de tamanho são checados ANTES de decodificar.
+//!
+//! Models with their own resize rule (Qwen3-VL, D105) use a second form: `GET /api/vision` returns `fit`
+//! (`{factor, min_pixels, max_pixels}`), the page scales the whole image to one size that satisfies it and sends
+//! `"images": [{"size": [w, h], "rgb": "<base64 of w*h*3 bytes>"}]`. [`FitRule::fit`] is the rule, mirrored in the page.
 
 use serde_json::Value;
 
@@ -25,6 +29,58 @@ pub struct VisionCaps {
     pub per_tile: usize,
     /// maior grade de fatias por lado (a visão geral vem a mais)
     pub max_grid: usize,
+    /// `None` = square tiles (SmolVLM); `Some` = one image resized to a size the model accepts (Qwen3-VL)
+    pub fit: Option<FitRule>,
+}
+
+/// Size rule of a model that takes the whole image at its own resolution: both sides are multiples of `factor`
+/// (patch x merge) and the area is between `min_pixels` and `max_pixels`. Each `factor` x `factor` square is one vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FitRule {
+    pub factor: usize,
+    pub min_pixels: usize,
+    pub max_pixels: usize,
+}
+
+impl FitRule {
+    /// Target size for a `w` x `h` original: `calc_size_preserved_ratio` of llama.cpp b12606
+    /// (`tools/mtmd/mtmd-image.cpp`, MIT), the rule it uses for Qwen3-VL images (f32 arithmetic, round half to even),
+    /// plus a last clamp of the long side for aspect ratios so extreme that the original rule would exceed `max_pixels`.
+    /// The page mirrors it in JavaScript (the browser resizes there); `/v1` uses this one (`v1_images`).
+    pub fn fit(&self, w: usize, h: usize) -> (usize, usize) {
+        let f = self.factor;
+        if w == 0 || h == 0 || f == 0 {
+            return (0, 0);
+        }
+        let (wf, hf) = (w as f32, h as f32);
+        let round = |x: f32| (x / f as f32).round_ties_even() as usize * f;
+        let ceil = |x: f32| (x / f as f32).ceil() as usize * f;
+        let floor = |x: f32| (x / f as f32).floor() as usize * f;
+        let (mut wb, mut hb) = (round(wf).max(f), round(hf).max(f));
+        if wb.saturating_mul(hb) > self.max_pixels {
+            let beta = (hf * wf / self.max_pixels as f32).sqrt();
+            hb = floor(hf / beta).max(f);
+            wb = floor(wf / beta).max(f);
+        } else if wb * hb < self.min_pixels {
+            let beta = (self.min_pixels as f32 / (hf * wf)).sqrt();
+            hb = ceil(hf * beta);
+            wb = ceil(wf * beta);
+        }
+        if wb.saturating_mul(hb) > self.max_pixels {
+            if wb >= hb {
+                wb = (self.max_pixels / hb / f * f).max(f);
+            } else {
+                hb = (self.max_pixels / wb / f * f).max(f);
+            }
+        }
+        (wb, hb)
+    }
+
+    /// Is `w` x `h` a size the engine accepts?
+    pub fn accepts(&self, w: usize, h: usize) -> bool {
+        let f = self.factor;
+        f > 0 && w >= f && h >= f && w % f == 0 && h % f == 0 && w.checked_mul(h).is_some_and(|a| a >= self.min_pixels && a <= self.max_pixels)
+    }
 }
 
 /// Imagem de uma mensagem, já validada: blocos RGB (fatias linha a linha e, por último, a visão geral).
@@ -34,6 +90,8 @@ pub struct ChatImage {
     pub msg: usize,
     pub grid: (usize, usize),
     pub tiles: Vec<Vec<u8>>,
+    /// `Some((w, h))`: one whole image of that size (models with a [`FitRule`]); then `tiles` has exactly one entry
+    pub size: Option<(usize, usize)>,
 }
 
 impl ChatImage {
@@ -105,7 +163,11 @@ pub fn parse_request_images(messages: &Value, caps: Option<VisionCaps>) -> Resul
             if out.len() >= MAX_IMAGES_PER_REQUEST {
                 return Err(crate::errcode::coded("err_img_one", &[], format!("Only {MAX_IMAGES_PER_REQUEST} image per request is allowed.")));
             }
-            let g = im.get("grid").and_then(Value::as_array).ok_or_else(|| crate::errcode::coded("err_img_invalid", &[], "the image has no `grid`"))?;
+            if let Some(rule) = caps.fit {
+                out.push(parse_fitted(im, mi, rule)?);
+                continue;
+            }
+            let g =im.get("grid").and_then(Value::as_array).ok_or_else(|| crate::errcode::coded("err_img_invalid", &[], "the image has no `grid`"))?;
             let (gx, gy) = match (g.first().and_then(Value::as_u64), g.get(1).and_then(Value::as_u64), g.len()) {
                 (Some(x), Some(y), 2) => (x as usize, y as usize),
                 _ => return Err(crate::errcode::coded("err_img_invalid", &[], "invalid `grid`")),
@@ -124,10 +186,26 @@ pub fn parse_request_images(messages: &Value, caps: Option<VisionCaps>) -> Resul
                 let s = t.as_str().ok_or_else(|| crate::errcode::coded("err_img_invalid", &[], "an image tile is not base64 text"))?;
                 dec.push(b64_decode_exact(s, size).map_err(|e| crate::errcode::coded("err_img_invalid", &[], format!("invalid image tile: {e}")))?);
             }
-            out.push(ChatImage { msg: mi, grid: (gx, gy), tiles: dec });
+            out.push(ChatImage { msg: mi, grid: (gx, gy), tiles: dec, size: None });
         }
     }
     Ok(out)
+}
+
+/// The `{"size": [w, h], "rgb": "..."}` form. The size is validated BEFORE the base64 is decoded.
+fn parse_fitted(im: &Value, msg: usize, rule: FitRule) -> Result<ChatImage, String> {
+    let bad = |why: String| crate::errcode::coded("err_img_invalid", &[], why);
+    let s = im.get("size").and_then(Value::as_array).ok_or_else(|| bad("the image has no `size`".into()))?;
+    let (w, h) = match (s.first().and_then(Value::as_u64), s.get(1).and_then(Value::as_u64), s.len()) {
+        (Some(w), Some(h), 2) => (w as usize, h as usize),
+        _ => return Err(bad("invalid `size`".into())),
+    };
+    if !rule.accepts(w, h) {
+        return Err(bad(format!("invalid image size {w}x{h}: both sides must be multiples of {} and the area between {} and {} pixels", rule.factor, rule.min_pixels, rule.max_pixels)));
+    }
+    let t = im.get("rgb").and_then(Value::as_str).ok_or_else(|| bad("the image has no `rgb` data".into()))?;
+    let data = b64_decode_exact(t, w * h * 3).map_err(|e| bad(format!("invalid image data: {e}")))?;
+    Ok(ChatImage { msg, grid: (0, 0), tiles: vec![data], size: Some((w, h)) })
 }
 
 #[cfg(test)]
@@ -168,7 +246,53 @@ mod tests {
     }
 
     fn caps() -> VisionCaps {
-        VisionCaps { tile: 4, per_tile: 1, max_grid: 3 }
+        VisionCaps { tile: 4, per_tile: 1, max_grid: 3, fit: None }
+    }
+
+    #[test]
+    fn fit_rule_follows_llama_cpp_and_stays_in_bounds() {
+        // Qwen3-VL: factor 32, 8 to 1024 vectors
+        let r = FitRule { factor: 32, min_pixels: 8 * 1024, max_pixels: 1024 * 1024 };
+        // already a valid size: unchanged (llama.cpp then resizes by identity)
+        for (w, h) in [(512, 384), (32, 256), (1024, 1024), (640, 448)] {
+            assert_eq!(r.fit(w, h), (w, h), "{w}x{h}");
+        }
+        // round half to even: 80/32 = 2.5 -> 2, 112/32 = 3.5 -> 4
+        assert_eq!(r.fit(80 * 4, 112 * 4), (320, 448));
+        assert_eq!(r.fit(112, 112), (128, 128));
+        assert_eq!(r.fit(80, 112), (64, 128));
+        // too large: floor of the area-preserving scale
+        assert_eq!(r.fit(4000, 3000), (1152, 864));
+        assert_eq!(r.fit(3000, 4000), (864, 1152));
+        // too small: ceil of the area-preserving scale
+        assert_eq!(r.fit(40, 40), (96, 96));
+        // every size, including extreme aspect ratios, ends up accepted
+        for (w, h) in [(1, 1), (1, 100_000), (100_000, 1), (7, 3000), (65_535, 65_535), (33, 31), (1170, 2532), (2480, 3508)] {
+            let (a, b) = r.fit(w, h);
+            assert!(r.accepts(a, b), "{w}x{h} -> {a}x{b}");
+        }
+        assert!(!r.accepts(100, 128) && !r.accepts(32, 32) && !r.accepts(2048, 1024) && !r.accepts(0, 32) && !r.accepts(usize::MAX - 31, 64));
+    }
+
+    #[test]
+    fn parse_fitted_images() {
+        let rule = FitRule { factor: 4, min_pixels: 16, max_pixels: 64 };
+        let caps = Some(VisionCaps { tile: 4, per_tile: 1, max_grid: 0, fit: Some(rule) });
+        let rgb = b64(&[9u8; 8 * 4 * 3]);
+        let one = |im: Value| json!([{"role":"user","content":"x","images":[im]}]);
+        let ok = one(json!({"size":[8,4],"rgb":rgb}));
+        let r = parse_request_images(&ok, caps).unwrap();
+        assert_eq!((r[0].size, r[0].grid, r[0].tiles.len(), r[0].tiles[0].len()), (Some((8, 4)), (0, 0), 1, 96));
+        let err = |v: Value| crate::errcode::english(&parse_request_images(&v, caps).unwrap_err());
+        assert!(err(one(json!({"size":[6,4],"rgb":rgb}))).contains("multiples"));
+        assert!(err(one(json!({"size":[16,16],"rgb":rgb}))).contains("multiples"));
+        assert!(err(one(json!({"size":[4,8],"rgb":b64(&[9u8; 90])}))).contains("invalid image data"));
+        assert!(err(one(json!({"size":[8],"rgb":rgb}))).contains("size"));
+        assert!(err(one(json!({"size":[18446744073709551612u64, 8],"rgb":rgb}))).contains("multiples"));
+        assert!(err(one(json!({"size":[8,4]}))).contains("rgb"));
+        // the tile form is not accepted by a fit model, and the fit form is not accepted by a tile model
+        assert!(err(one(json!({"grid":[0,0],"tiles":[tile_b64()]}))).contains("size"));
+        assert!(parse_request_images(&ok, Some(VisionCaps { tile: 4, per_tile: 1, max_grid: 3, fit: None })).is_err());
     }
     fn tile_b64() -> String {
         b64(&vec![7u8; 4 * 4 * 3])

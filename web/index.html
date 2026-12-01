@@ -32,13 +32,23 @@
   nav button.on { background:var(--card); color:var(--fg); border:1px solid var(--line); }
   .grow { margin-inline-start:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   #pillbox { position:relative; display:inline-block; }
+  /* theme, language and engine status: same height and same border */
+  header #theme, header #lang, header #pill { box-sizing:border-box; height:38px; border-radius:8px; vertical-align:middle; }
+  header #theme { display:inline-flex; align-items:center; justify-content:center; min-width:42px; padding:0 10px; }
+  header #lang { padding-top:0; padding-bottom:0; }
+  header #pill { display:inline-flex; align-items:center; padding:0 12px; border:1px solid var(--field); }
+  header #pill.ok { border-color:var(--accent); }
+  header #pill.warn { border-color:var(--warn-line); }
+  header #pill.bad { border-color:var(--err); }
   #pill { display:inline-block; font-size:.85rem; padding:3px 10px; border-radius:99px; border:1px solid var(--line); background:var(--card); }
   /* estado do motor: verde = pronto; aviso = carregando/parado/sem conexão; vermelho = erro. O texto do selo diz o estado (a cor não é a única pista). */
   #pill.ok { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
   #pill.warn { background:var(--warn); color:var(--fg); border-color:var(--warn-line); }
   #pill.bad { background:var(--card); color:var(--err); border-color:var(--err); }
   #pill[tabindex]:focus-visible { outline:2px solid var(--fg); outline-offset:2px; }
-  #pill-tip { display:none; position:absolute; top:calc(100% + 6px); inset-inline-end:0; z-index:20; width:max-content; max-width:min(420px, 90vw); padding:6px 10px; border-radius:8px; background:var(--card); color:var(--fg); border:1px solid var(--line); box-shadow:0 4px 14px rgba(0,0,0,.18); font-size:.8rem; line-height:1.35; text-align:start; }
+  .tipbox { position:relative; display:inline-block; vertical-align:middle; }
+  .tipbox:hover .tip, .tipbox:has(button:focus-visible) .tip { display:block; }
+  .tipbox .tip, #pill-tip { display:none; position:absolute; top:calc(100% + 6px); inset-inline-end:0; z-index:20; width:max-content; max-width:min(420px, 90vw); padding:6px 10px; border-radius:8px; background:var(--card); color:var(--fg); border:1px solid var(--line); box-shadow:0 4px 14px rgba(0,0,0,.18); font-size:.8rem; line-height:1.35; text-align:start; }
   #pillbox:hover #pill-tip, #pill:focus ~ #pill-tip { display:block; }
   #pillbox.notip #pill-tip { display:none !important; }
   main { flex:1; width:100%; max-width:1100px; margin:0 auto; padding:16px; }
@@ -67,6 +77,18 @@
   #chatcol { position:relative; }
   #chat-form { display:flex; flex-direction:column; gap:6px; padding-top:12px; }
   .inputrow { display:flex; gap:8px; }
+  /* an unavailable button fades its icon only, so that its tooltip stays readable */
+  .inputrow button[data-tip][aria-disabled=true] { opacity:1; }
+  .inputrow button[data-tip][aria-disabled=true] svg { opacity:.35; }
+  .modelbar.missing { border-color:var(--warn-line); background:var(--warn); }
+  .catfilter { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 12px; }
+  .fbadge { font:inherit; font-size:.85rem; padding:4px 14px; border-radius:999px; border:1px solid var(--field); background:var(--card); color:var(--fg); cursor:pointer; }
+  .fbadge[aria-pressed=true] { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+  /* own tooltip: appears at once, on hover and on keyboard focus (the browser one was not seen) */
+  .inputrow button[data-tip] { position:relative; }
+  .inputrow button[data-tip]:hover::after, .inputrow button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+  /* the focus ring of the message box follows its own border: an outer one left a gap and was cut at the bottom */
+  #input:focus-visible { outline:2px solid transparent; outline-offset:-2px; border-color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
   #attach-btn, #img-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
   #attach-btn svg, #img-btn svg { display:block; flex:none; }
   #img-hint { margin:0; } #img-hint[hidden] { display:none; }
@@ -88,7 +110,8 @@
   .msg .atts { margin-top:8px; white-space:normal; }
   #attach-note { margin:0; color:var(--err); } #attach-note:empty { display:none; }
   #attach-warn { margin:0; padding:8px 12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:.9rem; } #attach-warn[hidden], #attach-meter[hidden], #dropov[hidden] { display:none; }
-  #attach-meter { margin:0; display:flex; gap:8px; align-items:center; }
+  #attach-meter { margin:0; display:flex; flex-wrap:wrap; column-gap:10px; align-items:center; }
+  #attach-meter-ok { color:var(--fg); font-weight:600; }
   #dropov { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.45); pointer-events:none; padding:16px; }
   #dropov .box { background:var(--card); color:var(--fg); border:3px dashed var(--accent); border-radius:16px; padding:28px 32px; max-width:520px; text-align:center; }
   #dropov .box strong { display:block; font-size:1.2rem; margin-bottom:6px; }
@@ -129,14 +152,34 @@
   progress { width:160px; height:10px; }
   ol.steps, ul.steps { padding-inline-start:1.4em; } ol.steps li, ul.steps li { margin:10px 0; }
   #s-help h3 { margin:22px 0 4px; font-size:1.05rem; }
+  /* glossário: grupos nativos <details>, abertos e fechados pelo teclado sem script */
+  #s-help { overflow-wrap:break-word; }
+  details.gloss { background:var(--card); border:1px solid var(--field); border-radius:10px; margin:8px 0; }
+  details.gloss summary { cursor:pointer; padding:10px 14px; font-weight:600; border-radius:10px; }
+  details.gloss ul { margin:0; padding:0 14px 8px; padding-inline-start:2em; }
+  details.gloss li { margin:10px 0; }
   code { font-family:ui-monospace,monospace; font-size:.85rem; word-break:break-all; }
   dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:12px; width:min(640px,94vw); max-height:80vh; padding:0; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
+  #modelinfo .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #modelinfo h2 { margin:0 0 8px; font-size:1.1rem; }
+  #modelinfo .card { margin:8px 0 12px; }
   .dlg-h { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); }
   .dlg-h code { flex:1; direction:ltr; text-align:start; }
   #fslist { overflow:auto; max-height:55vh; padding:6px; }
   .fsrow { display:flex; gap:8px; width:100%; padding:6px 10px; border-radius:6px; cursor:pointer; direction:ltr; text-align:start; background:none; border:0; color:inherit; font:inherit; }
   .fsrow:hover { background:var(--bg); } .fsrow .sz { margin-inline-start:auto; color:var(--muted); font-size:.85rem; }
+  /* search in the user's documents (D104) */
+  #docs-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
+  #docs-btn svg { display:block; flex:none; }
+  #srch-bar { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:0; font-size:.85rem; }
+  #srch-bar[hidden], #srch-pick[hidden], #srch-job[hidden] { display:none; }
+  #srch-bar .where { overflow-wrap:anywhere; flex:1; min-width:12ch; } #srch-bar label { display:inline; margin:0; font-weight:normal; } #srch-bar select { padding:2px 6px; }
+  #srchdlg { width:min(760px,96vw); max-height:90vh; }
+  #srchbody { overflow:auto; max-height:calc(90vh - 60px); padding:4px 14px 14px; overflow-wrap:break-word; }
+  .ways { display:flex; flex-wrap:wrap; gap:10px; } .ways .card { flex:1 1 280px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; } .ways p { margin:0; flex:1; } .ways h3 { margin:0; font-size:1rem; }
+  #srch-list { list-style:none; margin:0; padding:0; }
+  label.check { font-weight:normal; margin:8px 0 0; }
   @media (max-width:700px) { #s-chat.on { flex-direction:column; } #side { width:100%; max-height:130px; border:0; } }
 </style>
 </head>
@@ -152,8 +195,8 @@
     <button id="t-help" data-i18n="tab_help"></button>
   </nav>
   <div class="grow">
-    <button id="theme" class="btn sec sm" type="button"></button>
-    <select id="lang" aria-label="Language"></select>
+    <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
+    <span class="tipbox"><select id="lang" aria-label="Language" aria-describedby="lang-tip"></select><span id="lang-tip" class="tip" role="tooltip" data-i18n="tip_lang"></span></span>
     <span id="pillbox" class="notip"><span id="pill" role="status">…</span><span id="pill-tip" role="tooltip"></span></span>
   </div>
 </header>
@@ -179,9 +222,13 @@
         <ul id="attach-list" data-i18n-aria="att_list"></ul>
         <p id="attach-note"></p>
         <p id="img-hint" class="hint" hidden></p>
-        <div id="attach-warn" class="card warn" hidden><span id="attach-warn-t"></span><button type="button" class="btn sec sm" id="attach-trunc" data-i18n="att_truncate"></button></div>
-        <div id="attach-meter" class="hint" hidden><progress id="attach-prog" max="100" value="0" aria-hidden="true"></progress><span id="attach-meter-t"></span></div>
+        <p id="audio-hint" class="hint" hidden></p>
+        <div id="attach-warn" class="card warn" hidden><span id="attach-warn-t"></span><button type="button" class="btn sec sm" id="attach-trunc" data-i18n="att_truncate"></button><button type="button" class="btn sec sm" id="attach-search" data-i18n="srch_instead"></button></div>
+        <div id="attach-meter" class="hint" hidden><span id="attach-meter-ok"></span><span id="attach-meter-t"></span></div>
+        <div id="srch-bar" hidden></div>
+        <p id="load-hint" class="hint" hidden></p>
         <div class="inputrow">
+          <button class="btn sec" id="docs-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg></button>
           <button class="btn sec" id="attach-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
           <button class="btn sec" id="img-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg></button>
           <textarea id="input" rows="2" data-i18n-aria="chat_label"></textarea>
@@ -199,10 +246,13 @@
     <h2 data-i18n="cat_title"></h2>
     <p class="hint" data-i18n="cat_note"></p>
     <p class="hint" data-i18n="cat_license_note"></p>
+    <div id="catfilter" class="catfilter" role="group"></div>
+    <p class="hint" id="catnone" data-i18n="flt_none" hidden></p>
     <div id="catalog"></div>
 
     <div class="card">
       <div><strong data-i18n="cur_model"></strong>: <code id="curmodel">—</code></div>
+      <div class="hint" id="curmodel-acc"></div>
       <div class="row">
         <button class="btn sec" type="button" id="browse1" data-i18n="browse_btn"></button>
       </div>
@@ -259,6 +309,21 @@
     <input id="ctx" type="number" min="256" max="32768" step="256">
     <label for="port" data-i18n="port_label"></label>
     <input id="port" type="number" min="1024" max="65535">
+    <label for="idle" data-i18n="rs_idle_label"></label>
+    <select id="idle"></select>
+    <p class="hint" data-i18n="rs_idle_hint"></p>
+    <label for="parallel" data-i18n="pr_label"></label>
+    <select id="parallel" aria-describedby="prhint prrec"></select>
+    <p class="hint" id="prhint" data-i18n="pr_hint"></p>
+    <p class="hint" id="prrec"></p>
+    <label for="audiodetail" data-i18n="ad_label" data-i18n-title="ad_hint"></label>
+    <select id="audiodetail" data-i18n-title="ad_hint" aria-describedby="adhint">
+      <option value="auto" data-i18n="ad_auto"></option>
+      <option value="normal" data-i18n="ad_normal"></option>
+      <option value="high" data-i18n="ad_high"></option>
+    </select>
+    <p class="hint" id="adhint" data-i18n="ad_hint"></p>
+    <p class="hint" id="mem"></p>
 
     <div class="row">
       <button class="btn" id="save" data-i18n="save"></button>
@@ -339,17 +404,88 @@
     </ol>
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
-      <li data-i18n="help_f_engines"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li>
-      <li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
+      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li>
+      <li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
     </ul>
+
+    <h2 data-i18n="help_bg_title"></h2>
+    <h3 data-i18n="help_bg_choose"></h3>
+    <p data-i18n="help_bg_choose1"></p>
+    <p data-i18n="help_bg_choose2"></p>
+    <h3 data-i18n="help_bg_weak"></h3>
+    <p data-i18n="help_bg_weak1"></p>
+    <h3 data-i18n="help_bg_priv"></h3>
+    <p data-i18n="help_bg_priv1"></p>
+    <p data-i18n="help_bg_priv2"></p>
+    <h3 data-i18n="help_bg_wrong"></h3>
+    <p data-i18n="help_bg_wrong1"></p>
+
+    <h2 data-i18n="help_gl_title"></h2>
+    <p class="hint" data-i18n="help_gl_intro"></p>
+    <details class="gloss">
+      <summary data-i18n="help_gl_g_ai"></summary>
+      <ul>
+        <li data-i18n="help_gl_model"></li><li data-i18n="help_gl_local"></li><li data-i18n="help_gl_prompt"></li><li data-i18n="help_gl_token"></li>
+        <li data-i18n="help_gl_halluc"></li><li data-i18n="help_gl_think"></li><li data-i18n="help_gl_vision"></li><li data-i18n="help_gl_embed"></li>
+      </ul>
+    </details>
+    <details class="gloss">
+      <summary data-i18n="help_gl_g_files"></summary>
+      <ul>
+        <li data-i18n="help_gl_open"></li><li data-i18n="help_gl_gguf"></li><li data-i18n="help_gl_params"></li><li data-i18n="help_gl_quant"></li>
+        <li data-i18n="help_gl_qnames"></li><li data-i18n="help_gl_moe"></li><li data-i18n="help_gl_base"></li><li data-i18n="help_gl_license"></li>
+        <li data-i18n="help_gl_sha"></li>
+      </ul>
+    </details>
+    <details class="gloss">
+      <summary data-i18n="help_gl_g_run"></summary>
+      <ul>
+        <li data-i18n="help_gl_engine"></li><li data-i18n="help_gl_cpu"></li><li data-i18n="help_gl_mem"></li><li data-i18n="help_gl_gpu"></li>
+        <li data-i18n="help_gl_context"></li><li data-i18n="help_gl_temp"></li><li data-i18n="help_gl_tps"></li>
+      </ul>
+    </details>
+    <details class="gloss">
+      <summary data-i18n="help_gl_g_conn"></summary>
+      <ul>
+        <li data-i18n="help_gl_api"></li><li data-i18n="help_gl_fim"></li>
+      </ul>
+    </details>
+    <p class="hint" data-i18n="help_ai_tr"></p>
     <div id="pains-help"></div>
   </section>
 </main>
+
+<dialog id="modelinfo" aria-labelledby="mi-title">
+  <div class="mi">
+    <h2 id="mi-title" tabindex="-1" autofocus></h2>
+    <div id="mi-body"></div>
+    <button class="btn" id="mi-close" type="button" data-i18n="mi_close"></button>
+  </div>
+</dialog>
+<dialog id="srchdlg" data-i18n-aria="srch_btn">
+  <div class="dlg-h">
+    <strong style="flex:1" data-i18n="srch_btn"></strong>
+    <button class="btn sec sm" id="srch-close" type="button" data-i18n="cancel"></button>
+  </div>
+  <div id="srchbody">
+    <p data-i18n="srch_intro"></p>
+    <div class="ways">
+      <div class="card"><h3 data-i18n="srch_att_h"></h3><p class="hint" data-i18n="srch_att_p"></p><button type="button" class="btn sec" id="srch-attach" data-i18n="srch_att_h"></button></div>
+      <div class="card"><h3 data-i18n="srch_pt_h"></h3><p class="hint" data-i18n="srch_pt_p"></p><button type="button" class="btn" id="srch-choose" data-i18n="srch_pt_do"></button></div>
+    </div>
+    <div id="srch-pick" class="card" hidden></div>
+    <div id="srch-job" class="card" hidden><span id="srch-job-t"></span> <progress id="srch-job-p" max="100" value="0" aria-hidden="true"></progress> <button type="button" class="btn sec sm" id="srch-job-x" data-i18n="cancel"></button></div>
+    <p class="hint" id="srch-err" style="color:var(--err)"></p>
+    <h3 data-i18n="srch_list"></h3>
+    <ul id="srch-list"></ul>
+  </div>
+</dialog>
 
 <dialog id="dlg" data-i18n-aria="browse_btn">
   <div class="dlg-h">
     <button class="btn sec sm" id="fsup" type="button" data-i18n="browse_up"></button>
     <code id="fspath"></code>
+    <button class="btn sm" id="fsuse" type="button" data-i18n="srch_use_folder" hidden></button>
     <button class="btn sec sm" id="fsclose" type="button" data-i18n="cancel"></button>
   </div>
   <div id="fslist"></div>
@@ -370,6 +506,7 @@ const ICONS = {
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   code: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 12l-2 2.5 2 2.5M14 12l2 2.5-2 2.5"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/>',
+  audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
 };
@@ -493,14 +630,17 @@ function applyTheme() {
   $("logo").src = THEME === "dark" ? "/images/buriti_logo_dark_mode.png" : "/images/buriti_logo.png";
   const label = t(THEME === "dark" ? "theme_light" : "theme_dark");
   $("theme").replaceChildren(ico(THEME === "dark" ? "sun" : "moon", 18));
-  $("theme").title = label; $("theme").setAttribute("aria-label", label);
+  $("theme").setAttribute("aria-label", label); $("theme-tip").textContent = label;
 }
 $("theme").onclick = () => { THEME = THEME === "dark" ? "light" : "dark"; try { localStorage.setItem("buriti-theme", THEME); } catch {} applyTheme(); };
 
 // ---------- estado
 let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, CHATS = [], CUR = null;
 let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid} do motor ativo, ou null (não enxerga imagens)
+let AUDIO = null; // {chunk_seconds, tokens_per_chunk, languages, max_seconds} of the active engine, or null (it cannot hear)
 const history = [];
+// the model of the open conversation, and the one it asks for when that file is not on this computer
+let CHAT_MODEL = "", MISSING = "";
 try {
   const m = location.hash.match(/token=([0-9a-f]+)/);
   if (m) { sessionStorage.setItem("buriti-token", m[1]); history_replace(); }
@@ -563,7 +703,8 @@ function renderSetup() {
   if (sig === setupSig && el.firstChild) return;
   setupSig = sig;
   el.innerHTML = "";
-  if (engineState === "ready" || !SYS) return;
+  // while a model loads the card would only flash for a few seconds: what it says is in the model window
+  if (canSend() || engineState === "starting" || !SYS) return;
   const native = SETTINGS.engine_kind === "native";
   const hasEngine = native || SYS.engine_found, hasModel = !!(SETTINGS.model || SETTINGS.model_path);
   const mark = (ok) => h("span", { class: "mark" }, h("span", { "aria-hidden": "true" }, ok ? "✓" : "○"), h("span", { class: "sr" }, t(ok ? "step_done" : "step_todo") + " "));
@@ -579,7 +720,7 @@ function renderSetup() {
     h("div", { class: "step" }, mark(hasEngine), t("step1"), engineBtns),
     h("div", { class: "step" }, mark(hasModel), t("step2"), h("button", { class: hasModel ? "btn sec sm" : "btn sm", onclick: () => tab("models") }, t("tab_models"))),
     h("div", { class: "step" }, mark(false), t("step3"),
-      hasEngine && hasModel && engineState === "stopped" ? h("button", { class: "btn sm", onclick: () => post("/engine/start").then(refreshStatus).catch((e) => alert(tm(e.message))) }, t("start")) : null),
+      hasEngine && hasModel && engineState === "stopped" ? h("button", { class: "btn sm", onclick: () => { showModelInfo(); post("/engine/start").then(refreshStatus).catch((e) => alert(tm(e.message))); } }, t("start")) : null),
     lastStatus && lastStatus.state === "error" ? h("p", { class: "hint", style: "color:var(--err)" }, tm(lastStatus.message)) : null));
   const p = h("div", {}); el.append(p); renderPains(p);
 }
@@ -590,8 +731,8 @@ function recommended() {
   const ramGB = SYS.ram_mb / 1024, th = SYS.cpu_threads;
   const maxSize = th <= 4 ? 1.2e9 : th <= 8 ? 2.2e9 : 1e13;
   // não recomenda sozinho um modelo de licença não comercial (ele continua no catálogo, com o aviso)
-  const ok = CATALOG.filter((e) => !e.coding && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial);
-  const pool = ok.length ? ok : [CATALOG.find((e) => !e.coding) || CATALOG[0]];
+  const ok = CATALOG.filter((e) => !e.coding && !e.embedding && !e.audio && !e.vision && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial);
+  const pool = ok.length ? ok : [CATALOG.find((e) => !e.coding && !e.embedding) || CATALOG[0]];
   return pool.reduce((a, b) => (b.size > a.size ? b : a)).id;
 }
 function fmtMonth(ym) {
@@ -601,8 +742,26 @@ function fmtMonth(ym) {
 }
 const chip = (k, v, cls) => h("span", { class: "chip" + (cls ? " " + cls : "") }, k ? h("span", { class: "k" }, k + ":") : null, v);
 // texto por modelo (m_<id>_good/use/avoid); cai para o inglês se a língua não o traduziu
+// models that reuse a sibling's text (the part not listed has its own key)
+const MODEL_TEXT_OF = {
+  "qwen3-1.7b": { good: "qwen3-0.6b", use: "qwen3-4b", avoid: "qwen3-4b", desc: "qwen3-4b" },
+  "gemma3-4b": { use: "llama3.2-3b" },
+  "qwen2.5-7b": { good: "qwen2.5-1.5b", use: "mistral-7b-v0.3", avoid: "mistral-7b-v0.3" },
+  "llama3.1-8b": { use: "mistral-7b-v0.3", avoid: "llama3.2-3b", desc: "qwen2.5-7b" },
+  "qwen3-8b": { good: "qwen3-0.6b", use: "mistral-7b-v0.3", avoid: "mistral-7b-v0.3", desc: "qwen3-4b" },
+  "granite-3.1-3b-moe": { use: "qwen2.5-1.5b" },
+  "phi-4": { desc: "qwen2.5-7b", use: "mistral-7b-v0.3" },
+  "qwen3-30b-moe": { good: "qwen3-0.6b", desc: "granite-3.1-3b-moe", use: "mistral-7b-v0.3", avoid: "phi-4" },
+  "olmoe-1b-7b": { use: "qwen2.5-1.5b", desc: "granite-3.1-3b-moe", avoid: "granite-3.1-3b-moe" },
+  "gemma2-2b": { desc: "gemma3-1b", use: "qwen2.5-1.5b", avoid: "gemma3-4b" },
+  "gemma2-9b": { good: "gemma2-2b", desc: "qwen2.5-7b", use: "mistral-nemo-12b", avoid: "gemma3-4b" },
+  "mistral-nemo-12b": { desc: "qwen2.5-7b", avoid: "phi-4" },
+  "mistral-small-24b": { desc: "qwen2.5-7b", use: "mistral-nemo-12b" },
+  "starcoder2-7b": { desc: "starcoder2-3b", use: "starcoder2-3b", avoid: "starcoder2-3b" },
+};
 function modelText(e, part) {
-  const key = "m_" + e.id.replace(/[^a-z0-9]/gi, "_") + "_" + part;
+  const id = (MODEL_TEXT_OF[e.id] || {})[part] || e.id;
+  const key = "m_" + id.replace(/[^a-z0-9]/gi, "_") + "_" + part;
   const v = (I18N[LANG] && I18N[LANG][key]) || I18N.en[key];
   return v || null;
 }
@@ -621,33 +780,97 @@ function renderCatalogInfo(e) {
     .map(([part, lbl, cls]) => { const x = modelText(e, part); return x ? h("div", { class: cls }, h("span", { class: "k" }, t(lbl) + ":"), x) : null; });
   return [h("div", { class: "chips" }, chips), h("div", { class: "facts" }, facts)];
 }
+// what a model accepts as attachments (embedding models are not for chat)
+function acceptsText(e) { return e.embedding ? "" : t(e.audio ? "cat_acc_aud" : e.vision ? "cat_acc_img" : "cat_acc_base"); }
+// language names in the interface language; an unknown code stays as written
+function langNames(codes) {
+  let names = null;
+  try { names = new Intl.DisplayNames([LANG, "en"], { type: "language" }); } catch {}
+  return (codes || []).map((c) => { try { return (names && names.of(c)) || c; } catch { return c; } }).join(", ");
+}
+// ---------- filter by use (not remembered: the page always opens with everything)
+const CAT_USES = ["chat", "docs", "img", "audio", "code"];
+const catOn = new Set(CAT_USES);
+// completion-only code models and the tiny vision one are not offered as conversation
+const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "smolvlm-500m"];
+function usesOf(e) {
+  return [!e.embedding && !NOT_CHAT.includes(e.id) && "chat", (e.embedding || e.id === "qwen3vl-2b") && "docs", e.vision && "img", e.audio && "audio", e.coding && "code"].filter(Boolean);
+}
+const catShows = (e) => catOn.size === CAT_USES.length || usesOf(e).some((u) => catOn.has(u));
+function renderFilter() {
+  const el = $("catfilter");
+  el.setAttribute("aria-label", t("flt_label"));
+  if (!el.firstChild) {
+    for (const id of ["all", ...CAT_USES]) {
+      el.append(h("button", { type: "button", class: "fbadge", "data-use": id, onclick: () => {
+        if (id === "all") { const full = catOn.size === CAT_USES.length; catOn.clear(); if (!full) CAT_USES.forEach((u) => catOn.add(u)); }
+        else if (!catOn.delete(id)) catOn.add(id);
+        renderFilter(); renderCatalog();
+      } }, ""));
+    }
+  }
+  for (const b of el.children) {
+    const id = b.dataset.use;
+    b.textContent = t("flt_" + id);
+    b.setAttribute("aria-pressed", String(id === "all" ? catOn.size === CAT_USES.length : catOn.has(id)));
+  }
+  $("catnone").hidden = catOn.size > 0;
+}
 function renderCatalog() {
   const el = $("catalog"); el.innerHTML = "";
   const rec = recommended();
+  renderFilter();
   for (const e of CATALOG) {
+    if (!catShows(e)) continue;
     const p = DL[e.id];
-    const action = e.installed ? h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use")) :
+    const action = e.installed ? (e.embedding ? h("code", {}, "/v1/embeddings") : h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use"))) :
       p && p.state === "running" ? dlBox(e.id) :
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
     el.append(h("div", { class: "card" },
-      h("div", { class: "cat-title" }, h("strong", {}, e.name), e.id === rec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("cat_have")) : null, e.vision ? h("span", { class: "badge" }, t("cat_vision")) : null),
+      h("div", { class: "cat-title" }, h("strong", {}, e.name), e.id === rec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("cat_have")) : null, e.vision ? h("span", { class: "badge" }, t("cat_vision")) : null, e.audio ? h("span", { class: "badge" }, t("cat_audio")) : null),
       h("div", { class: "hint" }, modelText(e, "desc") || e.desc), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
-      e.vision && !e.installed ? h("div", { class: "hint" }, t("cat_vision_dl")) : null,
+      e.embedding ? null : h("div", { class: "hint" }, acceptsText(e)),
+      e.audio ? h("div", { class: "hint" }, fmt(t("cat_audio_langs"), { langs: langNames(e.audio_languages) })) : null,
+      e.vision && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_vision_dl"), { size: fmtGB(e.mmproj_size) })) : null,
+      e.audio && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_audio_dl"), { size: fmtGB(e.mmproj_size) })) : null,
       SETTINGS.engine_kind === "native" && !e.native ? h("div", { class: "hint", style: "color:var(--err)" }, t("native_unsupported")) : null,
       h("div", { class: "row" }, action)));
   }
   const cur = SETTINGS.model_path || SETTINGS.model;
   $("curmodel").textContent = cur || "—";
+  const used = cur && CATALOG.find((e) => (e.file || "").toLowerCase() === cur.split(/[\\/]/).pop().toLowerCase());
+  $("curmodel-acc").textContent = used ? acceptsText(used) : "";
 }
 async function useNative() {
   try { await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, engine_kind: "native" }) }); await loadConfig(); }
   catch (e) { alert(tm(e.message)); }
 }
 async function useModel(file) {
+  const before = currentModel();
   await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, model: file, model_path: "" }) });
   await loadConfig();
+  onModelChosen(before);
   await post("/engine/start").catch(() => {});
-  tab("chat"); refreshStatus();
+  tab("chat"); refreshStatus(); showModelInfo();
+}
+
+// What is worth knowing about a model, in a window that stays until closed: the first time each model is started
+// (remembered in this browser), not when the page opens.
+const SEEN_KEY = "buriti-models-seen";
+function showModelInfo() {
+  const file = SETTINGS.model_path || SETTINGS.model;
+  if (!file) return;
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem(SEEN_KEY)) || []; } catch {}
+  if (seen.includes(file)) return;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify([...seen, file].slice(-200))); } catch {}
+  const name = file.split(/[\\/]/).pop(), hit = CATALOG.find((e) => (e.file || "").toLowerCase() === name.toLowerCase());
+  $("mi-title").textContent = hit ? hit.name : name;
+  const body = $("mi-body"), pains = h("div", {});
+  body.replaceChildren(...[hit && acceptsText(hit) ? h("p", {}, acceptsText(hit)) : null, hit && hit.english_best ? h("p", {}, t("chat_en_hint")) : null, pains].filter(Boolean));
+  renderPains(pains);
+  $("modelinfo").showModal();
+  $("modelinfo").scrollTop = 0; // always read from the top
 }
 
 // ---------- downloads (polling)
@@ -664,19 +887,22 @@ setInterval(pollDownloads, 1000);
 
 // ---------- escolher arquivo no disco (sem upload: só o caminho é guardado)
 const dlg = $("dlg");
+let PICK_DOCS = null; // set while the browser chooses documents (D104) instead of a model
 async function browse(path) {
   try {
-    const r = await (await api("/fs?path=" + encodeURIComponent(path))).json();
+    const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=docs" : ""))).json();
+    $("fsuse").hidden = !PICK_DOCS || !r.path; $("fsuse").onclick = () => { dlg.close(); PICK_DOCS(r.path); };
     $("fspath").textContent = r.path || t("browse_pc");
     $("fsup").disabled = !r.path; $("fsup").onclick = () => browse(r.parent || "");
     const list = $("fslist"); list.innerHTML = "";
     for (const e of r.entries) {
-      list.append(h("button", { type: "button", class: "fsrow", onclick: () => (e.dir ? browse(e.path) : chooseFile(e.path)) },
-        ico(e.dir ? "folder" : "file", 18), h("span", {}, e.name), e.size ? h("span", { class: "sz" }, fmtGB(e.size)) : null));
+      list.append(h("button", { type: "button", class: "fsrow", onclick: () => (e.dir ? browse(e.path) : PICK_DOCS ? (dlg.close(), PICK_DOCS(e.path)) : chooseFile(e.path)) },
+        ico(e.dir ? "folder" : "file", 18), h("span", {}, e.name), e.size ? h("span", { class: "sz" }, PICK_DOCS ? fmtSize(e.size) : fmtGB(e.size)) : null));
     }
   } catch (e) { $("fslist").textContent = t("error") + ": " + tm(e.message); }
 }
-async function openBrowse() { dlg.showModal(); await browse(""); }
+async function openBrowse() { PICK_DOCS = null; dlg.showModal(); await browse(""); }
+async function browseDocs(pick) { PICK_DOCS = pick; dlg.showModal(); await browse(""); }
 async function chooseFile(p) {
   dlg.close();
   try {
@@ -694,12 +920,24 @@ function renderModelBar() {
   const file = cur.split(/[\\/]/).pop().toLowerCase();
   const hit = file && CATALOG.find((e) => (e.file || "").toLowerCase() === file);
   const name = cur ? (hit ? hit.name : cur.split(/[\\/]/).pop()) : "";
-  const sig = LANG + "|" + cur + "|" + name;
-  if (b.dataset.sig !== sig) {
+  const accepts = hit ? acceptsText(hit) : "";
+  const sig = LANG + "|" + cur + "|" + name + "|" + accepts + "|" + MISSING;
+  b.classList.toggle("missing", !!MISSING);
+  if (MISSING) {
+    if (b.dataset.sig !== sig) {
+      b.dataset.sig = sig;
+      b.classList.remove("none");
+      const gone = MISSING.split(/[\\/]/).pop(), known = CATALOG.find((e) => (e.file || "").toLowerCase() === gone.toLowerCase());
+      const label = known ? known.name : gone;
+      b.title = t("mc_missing_tip");
+      b.setAttribute("aria-label", label + ": " + t("mc_missing") + ". " + t("mc_missing_tip"));
+      b.replaceChildren(ico("warn", 16), h("span", { class: "mn" }, label), h("span", { class: "badge" }, t("mc_missing")));
+    }
+  } else if (b.dataset.sig !== sig) {
     b.dataset.sig = sig;
     b.classList.toggle("none", !cur);
-    b.title = cur ? t("chat_model_tip") + (cur.includes("/") || cur.includes("\\") ? "\n" + cur : "") : t("chat_model_none");
-    b.setAttribute("aria-label", cur ? fmt(t("chat_model_aria"), { name }) : t("chat_model_none"));
+    b.title = cur ? t("chat_model_tip") + (cur.includes("/") || cur.includes("\\") ? "\n" + cur : "") + (accepts ? "\n" + accepts : "") : t("chat_model_none");
+    b.setAttribute("aria-label", cur ? fmt(t("chat_model_aria"), { name }) + (accepts ? " " + accepts : "") : t("chat_model_none"));
     b.replaceChildren(ico("chip", 16), h("span", { class: "mn" }, cur ? name : t("chat_model_none")));
   }
   b.onclick = () => tab("models");
@@ -723,17 +961,29 @@ function renderLangHint(hit) {
   if (!was) announce(t("chat_en_hint"));
 }
 let BUSY = false;
-function setSend() { const off = BUSY || engineState !== "ready"; $("send").setAttribute("aria-disabled", off ? "true" : "false"); }
+const canSend = () => engineState === "ready" || engineState === "sleeping";
+const currentModel = () => SETTINGS.model_path || SETTINGS.model || "";
+// why the open conversation cannot send: its model is gone, being switched to, or not the selected one
+let SWITCHING = false;
+const wrongModel = () => !!MISSING || SWITCHING || (!!CHAT_MODEL && CHAT_MODEL !== currentModel());
+// why the buttons are grey while a model loads; the status badge already announces it to screen readers
+function updateLoadHint() {
+  const loading = SWITCHING || engineState === "starting", el = $("load-hint");
+  el.hidden = !loading;
+  if (loading) el.textContent = "⏳ " + t("st_tip_starting");
+}
+function setSend() { updateLoadHint(); const off = BUSY || !canSend() || wrongModel(); $("send").setAttribute("aria-disabled", off ? "true" : "false"); }
 function renderStatus() {
   renderModelBar();
   let txt, tip = "", cls = "warn";
-  if (!lastStatus) txt = t("st_noconn");
+  if (!lastStatus) { txt = t("st_noconn"); tip = t("st_tip_noconn"); }
   else {
     const st = lastStatus.state;
-    const key = { stopped: "st_stopped", starting: "st_starting", ready: "st_ready", error: "st_error" }[st];
+    const key = { stopped: "st_stopped", starting: "st_starting", ready: "st_ready", sleeping: "st_ready", error: "st_error" }[st];
     txt = t(key);
     const msg = lastStatus.message ? tm(lastStatus.message) : "";
     if (st === "ready") { cls = "ok"; tip = msg || t("st_tip_ready"); }
+    else if (st === "sleeping") { cls = "ok"; tip = t("rs_tip_sleep"); }
     else if (st === "error") { cls = "bad"; tip = msg; }
     else tip = t(st === "starting" ? "st_tip_starting" : "st_tip_stopped");
   }
@@ -748,14 +998,26 @@ function renderStatus() {
   if (tip) { pill.setAttribute("tabindex", "0"); pill.setAttribute("aria-describedby", "pill-tip"); }
   else { pill.removeAttribute("tabindex"); pill.removeAttribute("aria-describedby"); }
 }
+// while loading, look again soon: the buttons should come back the moment the model is ready, not up to 2 s later
+let fastPoll = false;
+function pollWhileLoading() {
+  if (fastPoll || engineState !== "starting") return;
+  fastPoll = true;
+  setTimeout(async () => { fastPoll = false; await refreshStatus(); }, 400);
+}
 async function refreshStatus() {
+  const before = engineState;
   try {
     lastStatus = await (await api("/engine/status")).json(); engineState = lastStatus.state; setSend();
-    const v = engineState === "ready" ? await (await api("/vision")).json().catch(() => null) : null;
+    const v = canSend() ? await (await api("/vision")).json().catch(() => null) : null;
     if (JSON.stringify(v) !== JSON.stringify(VISION)) { VISION = v; if (!BUSY) renderAttach(); }
+    updateImgBtn();
+    const au = canSend() ? await (await api("/audio")).json().catch(() => null) : null;
+    if (JSON.stringify(au) !== JSON.stringify(AUDIO)) { AUDIO = au; if (!BUSY) renderAttach(); }
   }
   catch { lastStatus = null; }
-  renderStatus(); renderSetup();
+  setSend(); updateImgBtn(); renderStatus(); renderSetup(); pollWhileLoading();
+  if (engineState !== before && $("s-cfg").classList.contains("on")) loadParallel(); // the running plan appears once ready
 }
 setInterval(refreshStatus, 2000);
 
@@ -767,6 +1029,55 @@ function renderSys() {
   $("sys").textContent = `${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
     (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path}`);
 }
+// idle unload (D85): the choices, with what "automatic" does on this computer
+let RES = null;
+function renderIdle() {
+  const sel = $("idle"), auto = RES ? RES.idle_auto_minutes : 0, want = SETTINGS.idle_unload || "auto";
+  const sig = LANG + "|" + auto + "|" + want;
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  const after = (n) => fmt(t("rs_idle_after"), { n });
+  sel.replaceChildren(new Option(fmt(t("rs_idle_auto"), { what: auto ? after(auto) : t("rs_idle_keep") }), "auto"),
+    new Option(t("rs_idle_never"), "never"), ...["5", "15", "60"].map((n) => new Option(after(n), n)));
+  if (![...sel.options].some((o) => o.value === want)) sel.add(new Option(after(want), want));
+  sel.value = want;
+}
+async function loadResources() {
+  try { RES = await (await api("/resources")).json(); } catch { return; }
+  const gb = (mb) => (mb / 1024).toLocaleString(LANG, { maximumFractionDigits: 1 });
+  const s = fmt(t("rs_mem"), { used: gb(RES.ram_used_mb), total: gb(RES.ram_total_mb), app: gb(RES.app_mb) });
+  if ($("mem").textContent !== s) $("mem").textContent = s;
+  if (document.activeElement !== $("idle") && $("idle").value === (SETTINGS.idle_unload || "auto")) renderIdle();
+}
+setInterval(() => { if ($("s-cfg").classList.contains("on") && !document.hidden) loadResources(); }, 3000);
+$("t-cfg").addEventListener("click", loadResources);
+
+// requests at the same time (D92): the choices and what the memory plan recommends on this computer
+let PAR = null;
+function renderParallel() {
+  const sel = $("parallel"), rec = PAR && PAR.recommended, live = PAR && PAR.live, want = SETTINGS.parallel || "auto";
+  const sig = LANG + "|" + (rec ? rec.slots : "") + "|" + want;
+  if (sel.dataset.sig !== sig && (!sel.dataset.sig || sel.value === sel.dataset.want)) {
+    sel.dataset.sig = sig; sel.dataset.want = want;
+    const n = (v) => fmt(t("pr_n"), { n: v });
+    sel.replaceChildren(new Option(fmt(t("pr_auto"), { n: rec ? rec.slots : "…" }), "auto"), new Option(t("pr_one"), "1"),
+      ...["2", "4", "8"].map((v) => new Option(n(v), v)));
+    if (![...sel.options].some((o) => o.value === want)) sel.add(new Option(n(want), want));
+    sel.value = want;
+  }
+  const parts = [];
+  if (rec) parts.push(fmt(t("pr_rec"), { n: rec.slots }), t("pr_why_" + rec.reason_code), fmt(t("pr_cost"), { mb: rec.per_slot_mb }));
+  if (live) parts.push(fmt(t("pr_live"), { n: live.slots }));
+  if (live && live.reason_code === "reduced") parts.push(t("pr_why_reduced"));
+  const s = parts.join(" ");
+  if ($("prrec").textContent !== s) $("prrec").textContent = s;
+}
+async function loadParallel() {
+  try { PAR = await (await api("/parallel")).json(); } catch { return; }
+  renderParallel();
+}
+$("t-cfg").addEventListener("click", loadParallel);
+
 // dispositivo de GPU do motor próprio (D69): só aparece com o motor próprio e se há uma GPU de verdade (não um renderizador por software)
 function fillGpuDevices() {
   const sel = $("gpudev"); if (!sel) return;
@@ -793,23 +1104,29 @@ async function loadConfig() {
   const [s, m] = await Promise.all([api("/settings").then((r) => r.json()), api("/models").then((r) => r.json())]);
   SETTINGS = s; MODELS = m.models;
   $("model").innerHTML = ""; $("model").add(new Option(t("model_select"), ""));
-  for (const x of m.models) $("model").add(new Option(`${x.name} (${fmtGB(x.size)})`, x.name));
+  for (const x of m.models.filter((x) => !x.embedding || x.name === s.model)) $("model").add(new Option(`${x.name} (${fmtGB(x.size)})`, x.name));
   $("model").value = s.model; $("modeldir").textContent = m.dir; $("modelpath").value = s.model_path || "";
   $("gpu").value = s.gpu_layers; $("gpuv").textContent = s.gpu_layers;
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
+  $("audiodetail").value = s.audio_detail || "auto";
+  $("idle").dataset.sig = ""; renderIdle(); loadResources();
+  $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
   renderCatalog(); renderSetup(); updateMeter();
 }
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best" });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best" });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
+  const before = currentModel();
   const r = await (await api("/settings", { method: "PUT", body: JSON.stringify(readForm()) })).json();
+  await loadConfig(); onModelChosen(before);
   return r.message ? t("saved") + " " + tm(r.message) : r.restarted ? t("saved_restart") : t("saved");
 });
-$("start").onclick = () => act(async () => { await post("/engine/start"); return t("starting_msg"); });
+$("start").onclick = () => act(async () => { await post("/engine/start"); showModelInfo(); return t("starting_msg"); });
+$("mi-close").onclick = () => $("modelinfo").close();
 $("stop").onclick = () => act(async () => { await post("/engine/stop"); return t("stopped_msg"); });
 
 // ---------- histórico (lista lateral; arquivos criptografados no servidor)
@@ -819,6 +1136,7 @@ function renderChats() {
   for (const c of CHATS) {
     list.append(h("div", { class: "item" + (c.id === CUR ? " on" : ""), onclick: () => openChat(c.id) },
       h("button", Object.assign({ type: "button", class: "open" }, c.id === CUR ? { "aria-current": "true" } : {}), c.title || "…"),
+      h("button", { type: "button", title: t("hist_exp"), "aria-label": t("hist_exp") + ": " + (c.title || "…"), onclick: (ev) => { ev.stopPropagation(); exportChat(c.id); } }, h("span", { "aria-hidden": "true" }, "⤓")),
       h("button", { type: "button", title: t("hist_del"), "aria-label": t("hist_del") + ": " + (c.title || "…"), onclick: (ev) => { ev.stopPropagation(); delChat(c.id); } }, h("span", { "aria-hidden": "true" }, "✕"))));
   }
 }
@@ -827,15 +1145,57 @@ async function loadChats() { try { CHATS = await (await api("/chats")).json(); }
 function quiet(fn) { const l = $("log"); l.setAttribute("aria-live", "off"); try { fn(); } finally { setTimeout(() => l.setAttribute("aria-live", "polite"), 100); } }
 function renderLog() { quiet(() => { $("log").innerHTML = ""; for (const m of history) addMsg(m.role, m.content, "", m); }); }
 async function openChat(id) {
-  try { const c = await (await api("/chats/" + id)).json(); CUR = id; history.length = 0; history.push(...c.messages); renderLog(); renderChats(); tab("chat"); }
+  try { const c = await (await api("/chats/" + id)).json(); CUR = id; history.length = 0; history.push(...c.messages); renderLog(); renderChats(); tab("chat"); await goToChatModel(c); }
   catch (e) { alert(tm(e.message)); }
+}
+function chatMarkdown(c) {
+  const out = ["# " + (c.title || "Buriti"), "", new Date(c.updated * 1000).toISOString().slice(0, 10), ""];
+  for (const m of c.messages) {
+    out.push("## " + (m.role === "user" ? t("chat_you") : m.role === "assistant" ? t("chat_assistant") : m.role), "", m.content, "");
+    if (m.attachments && m.attachments.length) out.push(...m.attachments.map((a) => "- 📎 " + a.name), "");
+  }
+  return out.join("\n");
+}
+async function exportChat(id) {
+  if (!confirm(t("exp_confirm"))) return;
+  try {
+    const c = await (await api("/chats/" + id)).json();
+    const name = (c.title || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 50).replace(/[. ]+$/, "") || "buriti-chat";
+    const url = URL.createObjectURL(new Blob([chatMarkdown(c)], { type: "text/markdown;charset=utf-8" }));
+    const a = h("a", { href: url, download: name + ".md" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { alert(tm(e.message)); }
 }
 async function delChat(id) {
   if (!confirm(t("hist_del") + "?")) return;
   await api("/chats/" + id, { method: "DELETE" }).catch(() => {});
   if (id === CUR) newChat(); await loadChats();
 }
-function newChat() { CUR = null; history.length = 0; clearPending(); renderLog(); renderChats(); }
+// Back to the model of the conversation (older ones have none recorded and keep the current one). A running engine
+// restarts with it; a stopped one stays stopped.
+async function goToChatModel(c) {
+  CHAT_MODEL = c.model || "";
+  MISSING = c.model && !c.model_present ? c.model : "";
+  if (c.model && c.model_present && c.model !== currentModel() && !BUSY) {
+    const full = c.model.includes("/") || c.model.includes("\\");
+    SWITCHING = true; setSend();
+    try {
+      await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, model: full ? "" : c.model, model_path: full ? c.model : "" }) });
+      await loadConfig();
+      await refreshStatus();
+    } finally { SWITCHING = false; }
+  }
+  renderModelBar(); setSend();
+}
+// the person chose another model: that is another conversation (the open one stays in the history)
+function onModelChosen(before) {
+  const now = currentModel();
+  if (now !== before && history.length && !BUSY && now !== CHAT_MODEL) newChat();
+  else clearMissing();
+}
+function clearMissing() { MISSING = ""; renderModelBar(); setSend(); }
+function newChat() { CHAT_MODEL = ""; clearMissing(); CUR = null; history.length = 0; clearPending(); renderLog(); renderChats(); }
 $("newchat").onclick = newChat;
 async function saveChat() {
   if (!history.length) return;
@@ -843,16 +1203,21 @@ async function saveChat() {
     if (!CUR) CUR = (await (await post("/chats")).json()).id;
     const u = history.find((m) => m.role === "user") || { content: "" };
     const title = (u.content || (u.attachments && u.attachments[0] && u.attachments[0].name) || "").slice(0, 60);
-    // NUNCA grava o conteúdo dos arquivos (_files fica só na memória): só nome, tamanho e tipo
+    // NUNCA grava o conteúdo dos arquivos (_files fica só na memória): só nome, tamanho e tipo (e a duração do áudio)
     const messages = history.map((m) => (m.attachments && m.attachments.length ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content }));
-    await api("/chats/" + CUR, { method: "PUT", body: JSON.stringify({ title, messages }) });
+    await api("/chats/" + CUR, { method: "PUT", body: JSON.stringify({ title, messages, model: CHAT_MODEL }) });
     await loadChats();
   } catch (e) { console.warn(e); }
 }
 
-// ---------- anexos (texto, código e PDF). Os arquivos são lidos AQUI, no navegador, ou (PDF) pelo servidor local;
+// ---------- anexos (texto, código, PDF, DOCX, imagem e áudio). Os arquivos são lidos AQUI, no navegador, ou (PDF, DOCX) pelo servidor local;
 // nada vai para fora do computador e o conteúdo nunca entra no histórico salvo (só nome, tamanho e tipo).
 const ATT_MAX = 5 * 1024 * 1024, ATT_MAX_N = 10, ATT_WARN = 0.8;
+// audio: limit of the original file; the duration limit and the sample rate are the server's (src/audio.rs)
+const AUDIO_MAX = 20 * 1024 * 1024, AUDIO_MAX_S = 300, AUDIO_RATE = 16000;
+const AUDIO_EXT = new Set("wav mp3 ogg oga opus m4a".split(" "));
+const AUDIO_TYPES = /^audio\/(wav|x-wav|wave|mpeg|mp3|ogg|opus|mp4|x-m4a)$/;
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const CODE_EXT = new Set("js mjs cjs jsx ts tsx py rs go java kt kts c h cc cpp cxx hpp hh cs php rb sh bash zsh bat cmd ps1 psm1 sql swift lua r pl scala dart vue svelte html htm css scss sass less xml svg json jsonc jsonl yaml yml toml ini cfg conf properties gradle cmake mk dockerfile tf proto graphql ex exs erl hs clj groovy vb asm".split(" "));
 const TEXT_EXT = new Set("txt md markdown rst tex csv tsv log env gitignore gitattributes editorconfig srt vtt".split(" "));
 const IMG_EXT = new Set("png jpg jpeg gif webp bmp avif".split(" "));
@@ -865,6 +1230,9 @@ const fmtSize = (b) => (b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(b
 function attKind(f) {
   const n = (f.name || "").toLowerCase(), dot = n.lastIndexOf("."), ext = dot >= 0 ? n.slice(dot + 1) : "";
   if (ext === "pdf" || f.type === "application/pdf") return "pdf";
+  if (ext === "docx" || f.type === DOCX_TYPE) return "docx";
+  if (ext === "flac" || /^audio\/(x-)?flac$/.test(f.type)) return "flac";
+  if (AUDIO_EXT.has(ext) || AUDIO_TYPES.test(f.type)) return "audio";
   if (IMG_EXT.has(ext)) return "image";
   if (CODE_EXT.has(ext)) return "code";
   if (TEXT_EXT.has(ext) || TEXT_NAMES.has(n)) return "text";
@@ -882,7 +1250,7 @@ function longestTicks(s) { let m = 0, c = 0; for (let i = 0; i < s.length; i++) 
 // Bloco de um arquivo na mensagem enviada ao motor. O conteúdo é TEXTO NÃO CONFIÁVEL (dado, não instrução):
 // por isso vai cercado e com o nome visível; a cerca é maior que qualquer sequência de crases do conteúdo.
 function blockFor(a) {
-  if (a.kind === "image" || a.text == null) return ""; // PONTO DE EXTENSÃO (visão): imagens entrarão aqui como parte de imagem da mensagem
+  if (a.kind === "image" || a.kind === "audio" || a.text == null) return ""; // imagem e áudio vão à parte (`images`, `audios`)
   const fence = "`".repeat(Math.max(3, longestTicks(a.text) + 1));
   return "### Arquivo: " + a.name + "\n" + fence + "\n" + a.text + "\n" + fence;
 }
@@ -891,17 +1259,30 @@ function composeContent(m) { return [m.content, ...(m._files || []).map(blockFor
 // descartam as mais velhas quando a conversa passa do contexto; só a última não pode ser cortada.
 function ctxTotal(extra) {
   let n = 0;
-  if (extra) n += estTokens(composeContent(extra)) + (extra._files || []).reduce((s, x) => s + (x.img ? x.img.tokens : 0), 0);
-  else n += PENDING.reduce((s, a) => s + (a.status === "ready" ? estTokens(blockFor(a)) + (a.img ? a.img.tokens : 0) : 0), 0) + estTokens($("input").value);
+  if (extra) n += estTokens(composeContent(extra)) + (extra._files || []).reduce((s, x) => s + (x.img ? x.img.tokens : 0) + (x.audio ? x.audio.tokens : 0), 0);
+  else n += PENDING.reduce((s, a) => s + (a.status === "ready" ? estTokens(blockFor(a)) + (a.img ? a.img.tokens : 0) + (a.audio ? a.audio.tokens : 0) : 0), 0) + estTokens($("input").value);
+  // without a new audio, the last one of the conversation is sent again and takes context (like the server counts it)
+  if (!(extra ? extra._files || [] : PENDING).some((x) => x.audio) && AUDIO) {
+    const old = lastAudio(history);
+    if (old) n += old.audio.tokens;
+  }
   return n;
+}
+// the most recent audio still in memory: { at: message index, audio } (only it goes to the engine, 1 per request)
+function lastAudio(list) {
+  for (let i = list.length - 1; i >= 0; i--) { const f = (list[i]._files || []).find((x) => x.audio); if (f) return { at: i, audio: f.audio }; }
+  return null;
 }
 function setNote(msg) { $("attach-note").textContent = msg || ""; }
 function reject(msg) { setNote(msg); announce(msg); }
 function updateMeter() {
   const has = PENDING.length > 0, used = ctxTotal(), max = msgLimit(), pct = Math.round((used / max) * 100);
   $("attach-meter").hidden = !has;
+  // no bar here: a partly filled one reads as an upload that never ends. Say what state the attachment is in.
+  const reading = PENDING.some((a) => a.status === "reading"), ready = !reading && PENDING.some((a) => a.status === "ready");
+  const state = reading ? t("att_busy") : ready ? "✓ " + t("att_ready_send") : "";
+  if ($("attach-meter-ok").textContent !== state) $("attach-meter-ok").textContent = state;
   $("attach-meter-t").textContent = fmt(t("att_meter"), { used, max, pct });
-  $("attach-prog").value = Math.min(100, pct);
   const warn = has && used > max * ATT_WARN;
   $("attach-warn").hidden = !warn;
   if (warn) {
@@ -923,14 +1304,18 @@ function truncateToFit() {
 }
 $("attach-trunc").onclick = truncateToFit;
 function chipEl(a, opts) {
-  const icon = a.thumb ? h("img", { class: "thumb", src: a.thumb, alt: a.kind === "image" ? fmt(t("att_img_alt"), { name: a.name }) : "" }) : h("span", { class: "ico", "aria-hidden": "true" }, ico({ pdf: "file", code: "code", text: "file", image: "image" }[a.kind] || "file", 22));
-  const bits = [t("att_kind_" + a.kind), fmtSize(a.size)];
+  const icon = a.thumb ? h("img", { class: "thumb", src: a.thumb, alt: a.kind === "image" ? fmt(t("att_img_alt"), { name: a.name }) : "" }) : h("span", { class: "ico", "aria-hidden": "true" }, ico({ pdf: "file", docx: "file", code: "code", text: "file", image: "image", audio: "audio" }[a.kind] || "file", 22));
+  if (a.kind === "search") opts = { ...opts, gone: false };
+  const bits = a.kind === "search" ? [t("att_kind_search")] : [t("att_kind_" + a.kind), fmtSize(a.size)];
+  if (a.secs) bits.push(Math.floor(a.secs / 60) + ":" + String(a.secs % 60).padStart(2, "0"));
   if (opts.gone) bits.push(t("att_gone"));
   else if (a.kind === "image") { if (a.status === "unsupported") bits.push(t("att_img_novision")); else if (a.status === "reading") bits.push(t("att_img_prep")); else if (a.img) bits.push(fmt(t("att_tokens"), { n: a.img.tokens })); }
+  else if (a.kind === "audio") { if (a.status === "unsupported") bits.push(t("att_audio_unsupported")); else if (a.status === "reading") bits.push(t("att_audio_prep")); else if (a.audio) bits.push(fmt(t("att_tokens"), { n: a.audio.tokens })); }
   else if (a.status === "reading") bits.push(fmt(t("att_reading"), { name: a.name }));
+  else if (a.kind === "search") { /* nothing more to say */ }
   else if (a.text != null) { bits.push(fmt(t("att_tokens"), { n: estTokens(a.text) })); if (a.truncated) bits.push(t("att_truncated")); }
   const rm = fmt(t("att_remove"), { name: a.name });
-  const li = h("li", { class: "att" + (opts.gone ? " gone" : "") + (a.kind === "image" && a.status === "unsupported" && !opts.gone ? " unsupported" : ""), "data-attid": a.id || "" },
+  const li = h("li", { class: "att" + (opts.gone ? " gone" : "") + (a.status === "unsupported" && !opts.gone ? " unsupported" : ""), "data-attid": a.id || "" },
     icon, h("span", { class: "txt" }, h("span", { class: "nm", title: a.name }, a.name), h("span", { class: "meta" }, bits.join(" · "))),
     opts.remove ? h("button", { type: "button", class: "rm", "aria-label": rm, title: rm, onclick: () => removeAtt(a.id) }, h("span", { "aria-hidden": "true" }, "✕")) : null);
   if (a.status === "reading") li.setAttribute("aria-busy", "true");
@@ -938,11 +1323,12 @@ function chipEl(a, opts) {
 }
 // chips dentro da mensagem enviada; sem _files = conversa reaberta: o conteúdo não foi guardado
 function msgAtts(m) {
-  return h("ul", { class: "atts", "aria-label": t("att_list") }, m.attachments.map((x) => chipEl({ name: x.name, size: x.size, kind: x.kind, text: null, status: "ready" }, { gone: !m._files, remove: false })));
+  return h("ul", { class: "atts", "aria-label": t("att_list") }, m.attachments.map((x) => chipEl({ name: x.name, size: x.size, kind: x.kind, secs: x.secs, text: null, status: "ready" }, { gone: !m._files, remove: false })));
 }
 function renderAttach() {
   $("attach-list").replaceChildren(...PENDING.map((a) => chipEl(a, { remove: true })));
   const hasImg = PENDING.some((a) => a.img); $("img-hint").hidden = !hasImg; $("img-hint").textContent = hasImg ? t("att_img_hist") : "";
+  const hasAudio = PENDING.some((a) => a.audio); $("audio-hint").hidden = !hasAudio; $("audio-hint").textContent = hasAudio ? audioNotice() : "";
   updateMeter();
 }
 function clearPending() { for (const a of PENDING) if (a.thumb) URL.revokeObjectURL(a.thumb); PENDING = []; setNote(""); renderAttach(); }
@@ -953,26 +1339,50 @@ function removeAtt(id) {
   const btns = $("attach-list").querySelectorAll("button.rm");
   (btns[Math.min(i, btns.length - 1)] || $("attach-btn")).focus();
 }
-// ---------- imagens (visão): decodifica e reduz AQUI (canvas); o servidor só recebe blocos RGB 512x512 em base64, na mesma
-// ordem de src/image.rs: fatias linha a linha e, por último, a visão geral. Nada é guardado no histórico.
+// ---------- imagens (visão): decodifica e reduz AQUI (canvas); o servidor só recebe RGB em base64, no formato que o modelo
+// ativo pede em GET /api/vision (src/image.rs): blocos quadrados (fatias linha a linha e, por último, a visão geral) ou,
+// quando há `fit`, a imagem inteira num tamanho que o modelo aceita. Nada é guardado no histórico.
 function u8ToB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+// the same rule as FitRule::fit in src/image.rs (llama.cpp's calc_size_preserved_ratio, f32, round half to even)
+function fitSize(r, w, h) {
+  const f = r.factor, fr = Math.fround;
+  const even = (v) => { const q = fr(v / f), n = Math.floor(q), d = q - n; return (d > 0.5 || (d === 0.5 && n % 2 === 1) ? n + 1 : n) * f; };
+  let wb = Math.max(f, even(w)), hb = Math.max(f, even(h));
+  if (wb * hb > r.max_pixels) {
+    const beta = fr(Math.sqrt(fr(fr(h * w) / r.max_pixels)));
+    hb = Math.max(f, Math.floor(fr(fr(h / beta) / f)) * f); wb = Math.max(f, Math.floor(fr(fr(w / beta) / f)) * f);
+  } else if (wb * hb < r.min_pixels) {
+    const beta = fr(Math.sqrt(fr(r.min_pixels / fr(h * w))));
+    hb = Math.ceil(fr(fr(h * beta) / f)) * f; wb = Math.ceil(fr(fr(w * beta) / f)) * f;
+  }
+  if (wb * hb > r.max_pixels) { // extreme aspect ratios: shorten the long side
+    if (wb >= hb) wb = Math.max(f, Math.floor(r.max_pixels / hb / f) * f); else hb = Math.max(f, Math.floor(r.max_pixels / wb / f) * f);
+  }
+  return [wb, hb];
+}
 async function prepareImage(f) {
-  const T = VISION.tile, G = VISION.max_grid;
+  const V = VISION, T = V.tile, G = V.max_grid, rule = JSON.stringify(V);
   const bmp = await createImageBitmap(f);
   try {
     const w = bmp.width, hh = bmp.height;
     if (!w || !hh || w * hh > 100e6) throw new Error("size");
+    const mk = (cw, ch) => { const c = document.createElement("canvas"); c.width = cw; c.height = ch; const x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.fillRect(0, 0, cw, ch); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high"; return [c, x]; };
+    const rgbOf = (x, cw, ch) => { const d = x.getImageData(0, 0, cw, ch).data, o = new Uint8Array(cw * ch * 3); for (let i = 0, j = 0; i < d.length; i += 4) { o[j++] = d[i]; o[j++] = d[i + 1]; o[j++] = d[i + 2]; } return u8ToB64(o); };
+    if (V.fit) {
+      const [fw, fh] = fitSize(V.fit, w, hh);
+      const [, x] = mk(fw, fh); x.drawImage(bmp, 0, 0, w, hh, 0, 0, fw, fh);
+      return { size: [fw, fh], rgb: rgbOf(x, fw, fh), tokens: (fw / V.fit.factor) * (fh / V.fit.factor) + 8, rule };
+    }
     // grade de fatias: só se a imagem passa de um bloco (como o llama.cpp: ceil(lado/512), no máximo G por lado)
     const gx = Math.max(w, hh) > T ? Math.min(G, Math.ceil(w / T)) : 0, gy = Math.max(w, hh) > T ? Math.min(G, Math.ceil(hh / T)) : 0;
-    const mk = (cw, ch) => { const c = document.createElement("canvas"); c.width = cw; c.height = ch; const x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.fillRect(0, 0, cw, ch); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high"; return [c, x]; };
-    const rgb = (x) => { const d = x.getImageData(0, 0, T, T).data, o = new Uint8Array(T * T * 3); for (let i = 0, j = 0; i < d.length; i += 4) { o[j++] = d[i]; o[j++] = d[i + 1]; o[j++] = d[i + 2]; } return u8ToB64(o); };
+    const rgb = (x) => rgbOf(x, T, T);
     const tiles = [];
     if (gx) {
       const [rc, rx] = mk(gx * T, gy * T); rx.drawImage(bmp, 0, 0, w, hh, 0, 0, gx * T, gy * T);
       for (let y = 0; y < gy; y++) for (let x = 0; x < gx; x++) { const [, tx] = mk(T, T); tx.drawImage(rc, x * T, y * T, T, T, 0, 0, T, T); tiles.push(rgb(tx)); }
     }
     const [, ox] = mk(T, T); ox.drawImage(bmp, 0, 0, w, hh, 0, 0, T, T); tiles.push(rgb(ox));
-    return { grid: [gx, gy], tiles, tokens: tiles.length * VISION.per_tile + 8 };
+    return { grid: [gx, gy], tiles, tokens: tiles.length * V.per_tile + 8, rule };
   } finally { bmp.close(); }
 }
 async function addImage(a, f) {
@@ -983,6 +1393,7 @@ async function addImage(a, f) {
   PENDING.push(a); renderAttach(); announce(t("att_img_prep"));
   try {
     a.img = await prepareImage(f);
+    a.file = f; // kept in memory only, to prepare it again if the model changes
     if (!PENDING.includes(a)) return; // removida enquanto preparava
     a.status = "ready"; setNote(""); renderAttach(); announce(fmt(t("att_added"), { name }));
   } catch {
@@ -991,17 +1402,82 @@ async function addImage(a, f) {
     renderAttach(); reject(fmt(t("att_img_fail"), { name }));
   }
 }
+// ---------- audio: decoded and resampled HERE (Web Audio API) to 16 kHz mono 16-bit WAV, the only shape src/audio.rs
+// accepts. Nothing is kept: the history gets only the name, size and duration.
+// what to tell the user when an audio is attached: the languages the model covers best, and that it is not kept
+function audioNotice() {
+  const l = AUDIO && AUDIO.languages && AUDIO.languages.length ? fmt(t("att_audio_langs"), { langs: langNames(AUDIO.languages) }) + " " : "";
+  return l + t("att_audio_hist");
+}
+// duration from the container, to refuse a very long file before decoding it all into memory (null = unknown)
+function mediaDuration(f) {
+  return new Promise((done) => {
+    const url = URL.createObjectURL(f), el = new Audio();
+    const end = (v) => { clearTimeout(timer); URL.revokeObjectURL(url); el.removeAttribute("src"); done(v); };
+    const timer = setTimeout(() => end(null), 3000);
+    el.preload = "metadata";
+    el.onloadedmetadata = () => end(Number.isFinite(el.duration) ? el.duration : null);
+    el.onerror = () => end(null);
+    el.src = url;
+  });
+}
+// mixes the channels and writes the 44-byte header WAV
+function wavFrom(buf) {
+  const n = buf.length, ch = buf.numberOfChannels, out = new DataView(new ArrayBuffer(44 + n * 2));
+  const tag = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+  tag(0, "RIFF"); out.setUint32(4, 36 + n * 2, true); tag(8, "WAVEfmt "); out.setUint32(16, 16, true); out.setUint16(20, 1, true);
+  out.setUint16(22, 1, true); out.setUint32(24, AUDIO_RATE, true); out.setUint32(28, AUDIO_RATE * 2, true); out.setUint16(32, 2, true);
+  out.setUint16(34, 16, true); tag(36, "data"); out.setUint32(40, n * 2, true);
+  const data = Array.from({ length: ch }, (_, c) => buf.getChannelData(c));
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let c = 0; c < ch; c++) s += data[c][i];
+    out.setInt16(44 + i * 2, Math.max(-32768, Math.min(32767, Math.round((s / ch) * 32768))), true);
+  }
+  return new Uint8Array(out.buffer);
+}
+async function prepareAudio(f) {
+  const long = await mediaDuration(f);
+  if (long != null && long > AUDIO_MAX_S + 0.5) throw new Error("long");
+  // decodeAudioData resamples to the rate of its context
+  const ctx = new OfflineAudioContext(1, 1, AUDIO_RATE);
+  const buf = await ctx.decodeAudioData(await f.arrayBuffer());
+  if (buf.sampleRate !== AUDIO_RATE) throw new Error("rate");
+  if (buf.length > AUDIO_MAX_S * AUDIO_RATE) throw new Error("long");
+  if (buf.length < AUDIO_RATE / 10) throw new Error("short");
+  const chunk = AUDIO.chunk_seconds * AUDIO_RATE;
+  return { b64: u8ToB64(wavFrom(buf)), secs: Math.max(1, Math.round(buf.length / AUDIO_RATE)), tokens: Math.ceil(buf.length / chunk) * AUDIO.tokens_per_chunk };
+}
+async function addAudio(a, f) {
+  const name = a.name;
+  if (!AUDIO) { a.status = "unsupported"; PENDING.push(a); renderAttach(); announce(fmt(t("att_added"), { name }) + " " + t("att_audio_unsupported")); return; }
+  if (PENDING.some((x) => x.kind === "audio")) return reject(t("att_audio_one"));
+  PENDING.push(a); renderAttach(); announce(t("att_audio_prep"));
+  try {
+    const au = await prepareAudio(f);
+    if (!PENDING.includes(a)) return; // removed while preparing
+    a.audio = au; a.secs = au.secs; a.status = "ready"; setNote(""); renderAttach(); announce(fmt(t("att_added"), { name }) + " " + audioNotice());
+  } catch (e) {
+    const i = PENDING.indexOf(a); if (i >= 0) PENDING.splice(i, 1);
+    renderAttach();
+    const key = e && e.message === "long" ? "att_audio_long" : e && e.message === "short" ? "att_audio_short" : "att_audio_fail";
+    reject(fmt(t(key), { name, max: AUDIO_MAX_S / 60 }));
+  }
+}
 async function addOne(f) {
   const name = f.name || "file", kind = attKind(f);
+  const max = kind === "audio" ? AUDIO_MAX : ATT_MAX;
   if (!f.size) return reject(fmt(t("att_rej_empty"), { name }));
-  if (f.size > ATT_MAX) return reject(fmt(t("att_rej_big"), { name, max: ATT_MAX / 1048576 }));
+  if (f.size > max) return reject(fmt(t("att_rej_big"), { name, max: max / 1048576 }));
+  if (kind === "flac") return reject(fmt(t("att_audio_flac"), { name }));
   if (!kind) return reject(fmt(t("att_rej_type"), { name }));
   const a = { id: "a" + ++attSeq, name, size: f.size, kind, status: "reading", text: null };
   if (kind === "image") return addImage(a, f);
+  if (kind === "audio") return addAudio(a, f);
   PENDING.push(a); renderAttach();
   try {
-    if (kind === "pdf") {
-      const r = await (await api("/attach/pdf", { method: "POST", headers: { "Content-Type": "application/pdf" }, body: f })).json();
+    if (kind === "pdf" || kind === "docx") {
+      const r = await (await api("/attach/" + kind, { method: "POST", headers: { "Content-Type": kind === "pdf" ? "application/pdf" : DOCX_TYPE }, body: f })).json();
       a.text = r.text; a.truncated = !!r.truncated;
     } else a.text = await readTextFile(f);
     if (!PENDING.includes(a)) return; // removido enquanto lia
@@ -1009,7 +1485,7 @@ async function addOne(f) {
   } catch (e) {
     const i = PENDING.indexOf(a); if (i >= 0) PENDING.splice(i, 1);
     renderAttach();
-    reject(kind === "pdf" ? fmt(t("att_rej_pdf"), { name, reason: tm(e.message) }) : fmt(t("att_rej_binary"), { name }));
+    reject(kind === "pdf" ? fmt(t("att_rej_pdf"), { name, reason: tm(e.message) }) : kind === "docx" ? fmt(t("att_rej_docx"), { name, reason: tm(e.message) }) : fmt(t("att_rej_binary"), { name }));
   }
 }
 async function addFiles(list) {
@@ -1019,9 +1495,19 @@ async function addFiles(list) {
     await addOne(f);
   }
 }
-$("file-input").setAttribute("accept", [...CODE_EXT, ...TEXT_EXT, ...IMG_EXT, "pdf"].map((x) => "." + x).join(","));
+$("file-input").setAttribute("accept", [...CODE_EXT, ...TEXT_EXT, ...IMG_EXT, ...AUDIO_EXT, "pdf", "docx"].map((x) => "." + x).join(","));
 $("attach-btn").onclick = () => $("file-input").click();
-$("img-btn").onclick = () => $("img-input").click();
+// Without a running model that sees images the button stays focusable (so the tooltip can say why) but does nothing.
+// Images pasted or dropped still show up as "not sent", as before.
+// a model the catalog says can see, but not as it is running now (llama.cpp engine, or the GPU chosen): say what to do
+const canSeeElsewhere = () => { const f = (SETTINGS.model_path || SETTINGS.model || "").split(/[\\/]/).pop().toLowerCase(); return CATALOG.some((e) => e.vision && (e.file || "").toLowerCase() === f); };
+const imgWhyNot = () => (VISION ? "" : t(!canSend() ? "img_off_engine" : canSeeElsewhere() ? "img_need_own" : "att_img_novision"));
+function updateImgBtn() {
+  const b = $("img-btn"), why = imgWhyNot(), tip = why ? t("tip_img") + " — " + why : t("tip_img");
+  b.setAttribute("aria-disabled", why ? "true" : "false");
+  if (b.dataset.tip !== tip) { b.dataset.tip = tip; b.setAttribute("aria-description", tip); }
+}
+$("img-btn").onclick = () => { const why = imgWhyNot(); if (why) announce(why); else $("img-input").click(); };
 $("img-input").onchange = async (e) => { const l = [...e.target.files]; e.target.value = ""; await addFiles(l); $("img-btn").focus(); };
 $("file-input").onchange = async (e) => { const l = [...e.target.files]; e.target.value = ""; await addFiles(l); $("attach-btn").focus(); };
 // arrastar e soltar (a janela toda; fora do Chat só impede o navegador de abrir o arquivo)
@@ -1048,30 +1534,47 @@ function addMsg(role, text, cls = "", m = null) {
   const body = h("span", { class: "body" }, text);
   const d = h("div", { class: "msg " + role + " " + cls }, who, body, m && m.attachments && m.attachments.length ? msgAtts(m) : null);
   d.body = body;
-  $("log").append(d); scrollChatToEnd(); return d;
+  $("log").append(d); FOLLOW = true; scrollChatToEnd(); return d;
 }
 // rola só a área de mensagens (scrollIntoView rolaria também main e a página)
 function scrollChatToEnd() { const s = $("scroll"); s.scrollTop = s.scrollHeight; }
+// Durante a resposta a tela só acompanha o texto enquanto a pessoa está no fim: rolar para cima
+// solta (para ler com calma), voltar ao fim prende de novo. Uma mensagem nova também prende.
+let FOLLOW = true, lastTop = 0;
+const followChat = () => { if (FOLLOW) scrollChatToEnd(); };
+$("scroll").addEventListener("scroll", () => {
+  const s = $("scroll"), gap = s.scrollHeight - s.scrollTop - s.clientHeight;
+  if (s.scrollTop < lastTop && gap > 2) FOLLOW = false;
+  else if (s.scrollTop >= lastTop && gap <= 24) FOLLOW = true;
+  lastTop = s.scrollTop;
+}, { passive: true });
+// a roda solta na hora, antes de o próximo pedaço de texto puxar a tela de volta
+$("scroll").addEventListener("wheel", (e) => { if (e.deltaY < 0 && $("scroll").scrollTop > 0) FOLLOW = false; }, { passive: true });
 const setBody = (m, s) => { (m.body || m).textContent = s; };
 $("chat-form").onsubmit = async (ev) => {
   ev.preventDefault();
   const text = $("input").value.trim();
   if (BUSY) return;
   if (PENDING.some((a) => a.status === "reading")) { announce(t("att_busy")); return; }
-  const files = PENDING.filter((a) => a.status === "ready");
-  const nImg = PENDING.filter((a) => a.kind === "image").length, nSkip = PENDING.filter((a) => a.status === "unsupported").length;
-  if (!text && !files.length) { if (nImg) setNote(t("att_img_nosent")); return; }
-  if (engineState !== "ready") { announce(t("send_disabled")); return; }
+  // an audio prepared before the model was changed to one that cannot hear is left out too (and the note says so)
+  const deaf = (a) => a.kind === "audio" && canSend() && !AUDIO;
+  const files = PENDING.filter((a) => a.status === "ready" && !deaf(a));
+  const skipped = PENDING.filter((a) => a.status === "unsupported" || deaf(a));
+  const skipNote = skipped.length ? t(skipped.some((a) => a.kind === "audio") ? "att_audio_nosent" : "att_img_nosent") : "";
+  if (!text && !files.length) { if (skipNote) setNote(skipNote); return; }
+  if (wrongModel()) { const why = t(MISSING ? "mc_missing_tip" : "mc_other"); setNote(why); announce(why); return; }
+  if (!canSend()) { announce(t("send_disabled")); return; }
+  CHAT_MODEL = SETTINGS.model_path || SETTINGS.model || "";
   const entry = { role: "user", content: text };
   if (files.length) {
-    entry.attachments = files.map((a) => ({ name: a.name, size: a.size, kind: a.kind }));
-    entry._files = files.map((a) => ({ name: a.name, kind: a.kind, text: a.text, img: a.img })); // só na memória desta sessão (a imagem nunca vai para o histórico salvo)
+    entry.attachments = files.map((a) => (a.kind === "audio" ? { name: a.name, size: a.size, kind: a.kind, secs: a.secs } : { name: a.name, size: a.size, kind: a.kind }));
+    entry._files = files.map((a) => ({ name: a.name, kind: a.kind, text: a.text, img: a.img, audio: a.audio, file: a.img ? a.file : undefined })); //só na memória desta sessão (imagem e áudio nunca vão para o histórico salvo)
   }
   // limite duro: acima do contexto não envia (o servidor também recusa); aos 80% só avisa (updateMeter)
   const total = ctxTotal(entry), max = msgLimit();
   if (total > max) { setNote(fmt(t("att_over_send"), { used: total, max })); announce(fmt(t("att_over_send"), { used: total, max })); updateMeter(); return; }
   $("input").value = "";
-  clearPending(); setNote(nSkip ? t("att_img_nosent") : "");
+  clearPending(); setNote(skipNote);
   history.push(entry);
   quiet(() => addMsg("user", text, "", entry));
   BUSY = true; setSend(); announce(t("chat_thinking"));
@@ -1079,12 +1582,35 @@ $("chat-form").onsubmit = async (ev) => {
   const out = addMsg("assistant", ".");
   // "pensando": . .. ... . .. ... enquanto a resposta não começa
   let nDots = 1;
-  const dotsTimer = setInterval(() => { nDots = nDots % 3 + 1; setBody(out, ".".repeat(nDots)); }, 400);
-  let acc = "";
+  const dots = () => setInterval(() => { nDots = nDots % 3 + 1; setBody(out, ".".repeat(nDots)); }, 400);
+  let dotsTimer = dots();
+  let acc = "", found = null;
+  // speed (D85): estimated from the chunks while generating, exact at the end from the engine's token count
+  const speed = h("div", { class: "hint speed", "aria-hidden": "true" });
+  let first = 0, last = 0, chunks = 0, used = 0;
+  const showSpeed = (n, until) => {
+    if (n < 2 || until <= first) return;
+    const tps = ((n - 1) / ((until - first) / 1000)).toLocaleString(LANG, { maximumFractionDigits: 1 });
+    speed.textContent = fmt(t("rs_speed"), { tps, n });
+    if (!speed.isConnected) out.append(speed);
+  };
   try {
     // só a imagem mais recente vai ao motor (1 por pedido); as anteriores ficam só como texto
     let imgAt = -1; history.forEach((m, i) => { if ((m._files || []).some((x) => x.img)) imgAt = i; });
-    const r = await post("/chat", { messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [{ grid: g.grid, tiles: g.tiles }]; } return o; }) });
+    const heard = AUDIO ? lastAudio(history) : null; // same rule for audio; never sent to an engine that cannot hear
+    // search in the user's documents (D104): the passages go before this question only and are never saved
+    if (SEARCH && text) {
+      clearInterval(dotsTimer);
+      const before = history.slice(0, -1).filter((m) => m.role === "user" && m.content).pop();
+      found = await searchFor(text, ctxTotal(entry), (s) => { setBody(out, s); announce(s); }, before && before.content);
+      setBody(out, ".");
+      dotsTimer = dots();
+    }
+    const asked = history.length - 1;
+    // another model may want another shape or size: prepare the kept image again
+    const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
+    if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
+    const r = await post("/chat", { messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) });
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -1100,13 +1626,27 @@ $("chat-form").onsubmit = async (ev) => {
         try {
           const j = JSON.parse(data);
           // mensagem do servidor dentro do fluxo (D83): vem com {code, args, en} e é traduzida para o idioma do usuário
+          if (j.usage?.completion_tokens) used = j.usage.completion_tokens;
           if (j.buriti_error) acc += (acc ? "\n" : "") + "[" + tm(JSON.stringify(j.buriti_error)) + "]";
-          else acc += j.choices?.[0]?.delta?.content || "";
-          if (acc) { clearInterval(dotsTimer); setBody(out, acc); scrollChatToEnd(); }
+          else {
+            const piece = j.choices?.[0]?.delta?.content || "";
+            if (piece) { acc += piece; chunks++; last = performance.now(); if (!first) first = last; showSpeed(chunks, last); }
+          }
+          if (acc) { clearInterval(dotsTimer); setBody(out, acc); followChat(); }
         } catch {}
       }
     }
-    history.push({ role: "assistant", content: acc });
+    const reply = { role: "assistant", content: acc };
+    if (found) {
+      const sources = searchSources(found);
+      if (sources.length) { reply.attachments = sources; out.append(msgAtts(reply)); }
+      const note = searchNotes(found);
+      if (note) { out.append(h("div", { class: "hint" }, note)); announce(note); }
+      followChat();
+    }
+    history.push(reply);
+    showSpeed(used || chunks, last);
+    speed.removeAttribute("aria-hidden");
   } catch (e) {
     setBody(out, t("error") + ": " + tm(e.message)); out.classList.add("err"); history.pop();
     // devolve o texto e os arquivos de texto ao campo, para o usuário não perder o que já anexou
@@ -1183,15 +1723,18 @@ function applyLang() {
   applyTheme();
   document.querySelectorAll("[data-i18n]").forEach((e) => setI18n(e, t(e.dataset.i18n)));
   document.querySelectorAll("[data-i18n-ph]").forEach((e) => (e.placeholder = t(e.dataset.i18nPh)));
+  document.querySelectorAll("[data-i18n-title]").forEach((e) => (e.title = t(e.dataset.i18nTitle)));
   $("input").placeholder = t("chat_ph") + " " + t("att_ph_hint");
-  $("attach-btn").title = t("att_btn"); $("attach-btn").setAttribute("aria-label", t("att_btn"));
-  $("img-btn").title = t("img_btn"); $("img-btn").setAttribute("aria-label", t("img_btn"));
+  $("attach-btn").dataset.tip = t("tip_att"); $("attach-btn").setAttribute("aria-description", t("tip_att")); $("attach-btn").setAttribute("aria-label", t("att_btn"));
+  $("img-btn").setAttribute("aria-label", t("img_btn")); updateImgBtn();
   renderAttach(); if (!BUSY && history.length) renderLog();
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
   document.title = "Buriti — " + $("t-" + (["chat", "models", "cfg", "api", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
-  fillGpuDevices();
+  fillGpuDevices(); renderIdle(); if (RES) loadResources();
+  renderParallel();
+  if (typeof renderSearch === "function") renderSearch();
   renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderChats(); renderApi();
   renderPains($("pains-models")); renderPains($("pains-help"));
   if (!history.length) $("log").innerHTML = "";
@@ -1203,5 +1746,6 @@ applyLang(); tab("chat");
   await refreshStatus(); applyLang();
 })();
 </script>
+<script src="/search.js"></script>
 </body>
 </html>

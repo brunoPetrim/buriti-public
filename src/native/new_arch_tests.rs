@@ -1,0 +1,563 @@
+//! D94: Gemma 2 against a naive f64 reference on a synthetic F32 model, strict "batch == token by token" on it, and the
+//! chat formats of Gemma 2 and of the two "tekken" Mistrals on synthetic vocabularies. No model file is needed.
+//!
+//! The reference follows `src/models/gemma2.cpp` of llama.cpp b12606. It takes switches that turn each Gemma 2 feature
+//! off or wrong: the engine must be FAR from every perturbed reference, which shows the comparison can see that feature.
+
+use super::*;
+use crate::engine::ChatMsg;
+
+// ------------------------------------------------------------------ a tiny GGUF writer
+
+#[derive(Default)]
+struct W {
+    kv: Vec<u8>,
+    n_kv: u64,
+}
+
+impl W {
+    fn key(&mut self, k: &str, ty: u32) {
+        self.n_kv += 1;
+        self.kv.extend((k.len() as u64).to_le_bytes());
+        self.kv.extend(k.as_bytes());
+        self.kv.extend(ty.to_le_bytes());
+    }
+    fn str(&mut self, k: &str, v: &str) {
+        self.key(k, 8);
+        self.raw_str(v);
+    }
+    fn raw_str(&mut self, v: &str) {
+        self.kv.extend((v.len() as u64).to_le_bytes());
+        self.kv.extend(v.as_bytes());
+    }
+    fn u32(&mut self, k: &str, v: u32) {
+        self.key(k, 4);
+        self.kv.extend(v.to_le_bytes());
+    }
+    fn f32(&mut self, k: &str, v: f32) {
+        self.key(k, 6);
+        self.kv.extend(v.to_le_bytes());
+    }
+    fn bool(&mut self, k: &str, v: bool) {
+        self.key(k, 7);
+        self.kv.push(v as u8);
+    }
+    fn array(&mut self, k: &str, ty: u32, n: usize) {
+        self.key(k, 9);
+        self.kv.extend(ty.to_le_bytes());
+        self.kv.extend((n as u64).to_le_bytes());
+    }
+    fn strs(&mut self, k: &str, v: &[String]) {
+        self.array(k, 8, v.len());
+        v.iter().for_each(|s| self.raw_str(s));
+    }
+    fn i32s(&mut self, k: &str, v: &[i32]) {
+        self.array(k, 5, v.len());
+        v.iter().for_each(|x| self.kv.extend(x.to_le_bytes()));
+    }
+    fn f32s(&mut self, k: &str, v: &[f32]) {
+        self.array(k, 6, v.len());
+        v.iter().for_each(|x| self.kv.extend(x.to_le_bytes()));
+    }
+
+    /// Writes the file with F32 tensors `(name, dims with columns first, data)`.
+    fn write(&self, tensors: &[T], path: &std::path::Path) {
+        let mut b = Vec::new();
+        b.extend(b"GGUF");
+        b.extend(3u32.to_le_bytes());
+        b.extend((tensors.len() as u64).to_le_bytes());
+        b.extend(self.n_kv.to_le_bytes());
+        b.extend(&self.kv);
+        let mut off = 0u64;
+        for t in tensors {
+            b.extend((t.name.len() as u64).to_le_bytes());
+            b.extend(t.name.as_bytes());
+            b.extend((t.dims.len() as u32).to_le_bytes());
+            t.dims.iter().for_each(|d| b.extend((*d as u64).to_le_bytes()));
+            b.extend(0u32.to_le_bytes()); // F32
+            b.extend(off.to_le_bytes());
+            off += (t.data.len() as u64 * 4).div_ceil(32) * 32;
+        }
+        b.resize(b.len().div_ceil(32) * 32, 0);
+        for t in tensors {
+            t.data.iter().for_each(|v| b.extend(v.to_le_bytes()));
+            b.resize(b.len().div_ceil(32) * 32, 0);
+        }
+        std::fs::write(path, &b).unwrap();
+    }
+}
+
+struct T {
+    name: String,
+    dims: Vec<usize>,
+    data: Vec<f32>,
+}
+
+fn tmp_path(tag: &str) -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("buriti-d94-{}-{n}-{tag}.gguf", std::process::id()))
+}
+
+// ------------------------------------------------------------------ synthetic Gemma vocabulary (SentencePiece)
+
+const GEMMA_VOCAB: usize = 4 + 256 + 26 + 3;
+const START_TURN: u32 = (4 + 256 + 26) as u32;
+
+fn gemma_vocab(w: &mut W) {
+    let mut tokens: Vec<String> = ["<pad>", "<eos>", "<bos>", "<unk>"].map(String::from).to_vec();
+    let mut types = vec![3i32; 4];
+    for b in 0..256 {
+        tokens.push(format!("<0x{b:02X}>"));
+        types.push(6);
+    }
+    for c in 'a'..='z' {
+        tokens.push(c.to_string());
+        types.push(1);
+    }
+    for s in ["<start_of_turn>", "<end_of_turn>", "\u{2581}"] {
+        tokens.push(s.to_string());
+        types.push(if s.starts_with('<') { 3 } else { 1 });
+    }
+    assert_eq!(tokens.len(), GEMMA_VOCAB);
+    w.str("tokenizer.ggml.model", "llama");
+    w.strs("tokenizer.ggml.tokens", &tokens);
+    w.f32s("tokenizer.ggml.scores", &vec![0.0; tokens.len()]);
+    w.i32s("tokenizer.ggml.token_type", &types);
+    w.u32("tokenizer.ggml.bos_token_id", 2);
+    w.u32("tokenizer.ggml.eos_token_id", 1);
+    w.bool("tokenizer.ggml.add_bos_token", true);
+    w.bool("tokenizer.ggml.add_space_prefix", false);
+}
+
+// ------------------------------------------------------------------ synthetic Gemma 2 model
+
+#[derive(Clone, Copy)]
+struct Spec {
+    n_layer: usize,
+    n_embd: usize,
+    n_head: usize,
+    n_kv: usize,
+    hd: usize,
+    n_ff: usize,
+    window: usize,
+}
+/// Four layers (local, global, local, global), GQA 2:1, a window of 5 positions.
+const SMALL: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 16, n_ff: 96, window: 5 };
+/// 46 layers: the 27B rule, attention scaled by 1/sqrt(n_embd / n_head) = 1/sqrt(8) instead of 1/sqrt(head_dim) = 1/4.
+const DEEP: Spec = Spec { n_layer: 46, n_embd: 32, n_head: 4, n_kv: 2, hd: 16, n_ff: 32, window: 5 };
+const ATT_CAP: f32 = 2.0;
+const FINAL_CAP: f32 = 1.5;
+const EPS: f32 = 1e-6;
+const THETA: f64 = 10000.0;
+
+fn lcg(s: &mut u64) -> f32 {
+    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    ((*s >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
+}
+
+fn weights(sp: Spec, seed: u64) -> Vec<T> {
+    let mut s = seed;
+    let mut out = Vec::new();
+    let mut mat = |name: String, rows: usize, cols: usize, s: &mut u64| {
+        let k = 1.5 / (cols as f32).sqrt() * 1.7;
+        out.push(T { name, dims: vec![cols, rows], data: (0..rows * cols).map(|_| lcg(s) * k).collect() });
+    };
+    mat("token_embd.weight".into(), GEMMA_VOCAB, sp.n_embd, &mut s);
+    for i in 0..sp.n_layer {
+        let p = |x: &str| format!("blk.{i}.{x}");
+        mat(p("attn_q.weight"), sp.n_head * sp.hd, sp.n_embd, &mut s);
+        mat(p("attn_k.weight"), sp.n_kv * sp.hd, sp.n_embd, &mut s);
+        mat(p("attn_v.weight"), sp.n_kv * sp.hd, sp.n_embd, &mut s);
+        mat(p("attn_output.weight"), sp.n_embd, sp.n_head * sp.hd, &mut s);
+        mat(p("ffn_gate.weight"), sp.n_ff, sp.n_embd, &mut s);
+        mat(p("ffn_up.weight"), sp.n_ff, sp.n_embd, &mut s);
+        mat(p("ffn_down.weight"), sp.n_embd, sp.n_ff, &mut s);
+    }
+    let mut norm = |name: String, s: &mut u64| out.push(T { name, dims: vec![sp.n_embd], data: (0..sp.n_embd).map(|_| 1.0 + lcg(s) * 0.5).collect() });
+    norm("output_norm.weight".into(), &mut s);
+    for i in 0..sp.n_layer {
+        for n in ["attn_norm", "post_attention_norm", "ffn_norm", "post_ffw_norm"] {
+            norm(format!("blk.{i}.{n}.weight"), &mut s);
+        }
+    }
+    out
+}
+
+fn write_model(sp: Spec, w: &[T], path: &std::path::Path) {
+    let mut h = W::default();
+    h.str("general.architecture", "gemma2");
+    h.u32("gemma2.block_count", sp.n_layer as u32);
+    h.u32("gemma2.context_length", 8192);
+    h.u32("gemma2.embedding_length", sp.n_embd as u32);
+    h.u32("gemma2.feed_forward_length", sp.n_ff as u32);
+    h.u32("gemma2.attention.head_count", sp.n_head as u32);
+    h.u32("gemma2.attention.head_count_kv", sp.n_kv as u32);
+    h.u32("gemma2.attention.key_length", sp.hd as u32);
+    h.u32("gemma2.attention.value_length", sp.hd as u32);
+    h.f32("gemma2.attention.layer_norm_rms_epsilon", EPS);
+    h.u32("gemma2.attention.sliding_window", sp.window as u32);
+    h.f32("gemma2.attn_logit_softcapping", ATT_CAP);
+    h.f32("gemma2.final_logit_softcapping", FINAL_CAP);
+    gemma_vocab(&mut h);
+    h.write(w, path);
+}
+
+// ------------------------------------------------------------------ naive f64 reference
+
+/// What the reference does wrong on purpose (all false = Gemma 2).
+#[derive(Clone, Copy, Default)]
+struct Wrong {
+    no_att_cap: bool,
+    no_final_cap: bool,
+    no_window: bool,
+    window_everywhere: bool,
+    odd_layers_local: bool,
+    no_post_attn: bool,
+    no_post_ffn: bool,
+    no_embed_scale: bool,
+    scale_from_head_dim: bool,
+    silu: bool,
+    adjacent_rope: bool,
+}
+
+fn get<'a>(w: &'a [T], name: &str) -> &'a [f32] {
+    &w.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name}")).data
+}
+fn lin(x: &[f64], w: &[f32], rows: usize) -> Vec<f64> {
+    let cols = x.len();
+    (0..rows).map(|r| (0..cols).map(|c| w[r * cols + c] as f64 * x[c]).sum()).collect()
+}
+fn rms(x: &[f64], w: &[f32]) -> Vec<f64> {
+    let ms = x.iter().map(|a| a * a).sum::<f64>() / x.len() as f64;
+    x.iter().zip(w).map(|(a, w)| a / (ms + EPS as f64).sqrt() * *w as f64).collect()
+}
+fn round_f16(v: f64) -> f64 {
+    crate::native::quant::f16_to_f32(crate::native::f16::f32_to_f16(v as f32)) as f64
+}
+
+/// Logits of the last token, in f64; only K and V go through f16 (the engine's cache).
+fn reference(sp: Spec, w: &[T], tokens: &[u32], wrong: Wrong) -> Vec<f64> {
+    let (hd, q_dim, kv_dim) = (sp.hd, sp.n_head * sp.hd, sp.n_kv * sp.hd);
+    let group = sp.n_head / sp.n_kv;
+    let embd = get(w, "token_embd.weight");
+    let scale = if sp.n_layer == 46 && !wrong.scale_from_head_dim { 1.0 / ((sp.n_embd / sp.n_head) as f64).sqrt() } else { 1.0 / (hd as f64).sqrt() };
+    let mut ks: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer];
+    let mut vs = ks.clone();
+    let mut last = Vec::new();
+    for (pos, &tk) in tokens.iter().enumerate() {
+        let es = if wrong.no_embed_scale { 1.0 } else { (sp.n_embd as f32).sqrt() as f64 };
+        let mut x: Vec<f64> = embd[tk as usize * sp.n_embd..(tk as usize + 1) * sp.n_embd].iter().map(|&v| v as f64 * es).collect();
+        for li in 0..sp.n_layer {
+            let p = |s: &str| get(w, &format!("blk.{li}.{s}.weight"));
+            let xn = rms(&x, p("attn_norm"));
+            let mut q = lin(&xn, p("attn_q"), q_dim);
+            let mut k = lin(&xn, p("attn_k"), kv_dim);
+            let v = lin(&xn, p("attn_v"), kv_dim);
+            let rot = |vec: &mut [f64], heads: usize| {
+                for h in 0..heads {
+                    for i in 0..hd / 2 {
+                        let ang = pos as f64 * THETA.powf(-(2.0 * i as f64) / hd as f64);
+                        let (sn, cs) = ang.sin_cos();
+                        let (ia, ib) = if wrong.adjacent_rope { (h * hd + 2 * i, h * hd + 2 * i + 1) } else { (h * hd + i, h * hd + i + hd / 2) };
+                        let (a, b) = (vec[ia], vec[ib]);
+                        vec[ia] = a * cs - b * sn;
+                        vec[ib] = a * sn + b * cs;
+                    }
+                }
+            };
+            rot(&mut q, sp.n_head);
+            rot(&mut k, sp.n_kv);
+            ks[li].push(k.iter().map(|&a| round_f16(a)).collect());
+            vs[li].push(v.iter().map(|&a| round_f16(a)).collect());
+            let local = if wrong.odd_layers_local { li % 2 == 1 } else { li % 2 == 0 };
+            let windowed = !wrong.no_window && (local || wrong.window_everywhere);
+            let first = if windowed { (pos + 1).saturating_sub(sp.window) } else { 0 };
+            let mut att = vec![0f64; q_dim];
+            for h in 0..sp.n_head {
+                let g = h / group;
+                let sc: Vec<f64> = (first..=pos)
+                    .map(|t| {
+                        let s = (0..hd).map(|d| q[h * hd + d] * ks[li][t][g * hd + d]).sum::<f64>() * scale;
+                        if wrong.no_att_cap { s } else { ATT_CAP as f64 * (s / ATT_CAP as f64).tanh() }
+                    })
+                    .collect();
+                let mx = sc.iter().cloned().fold(f64::MIN, f64::max);
+                let e: Vec<f64> = sc.iter().map(|s| (s - mx).exp()).collect();
+                let z: f64 = e.iter().sum();
+                for d in 0..hd {
+                    att[h * hd + d] = (first..=pos).map(|t| e[t - first] / z * vs[li][t][g * hd + d]).sum();
+                }
+            }
+            let mut o = lin(&att, p("attn_output"), sp.n_embd);
+            if !wrong.no_post_attn {
+                o = rms(&o, p("post_attention_norm"));
+            }
+            x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
+            let xn = rms(&x, p("ffn_norm"));
+            let gate = lin(&xn, p("ffn_gate"), sp.n_ff);
+            let up = lin(&xn, p("ffn_up"), sp.n_ff);
+            let act = |g: f64| {
+                if wrong.silu {
+                    g / (1.0 + (-g).exp())
+                } else {
+                    0.5 * g * (1.0 + ((2.0 / std::f64::consts::PI).sqrt() * (g + 0.044715 * g * g * g)).tanh())
+                }
+            };
+            let m: Vec<f64> = gate.iter().zip(&up).map(|(&g, &u)| act(g) * u).collect();
+            let mut d = lin(&m, p("ffn_down"), sp.n_embd);
+            if !wrong.no_post_ffn {
+                d = rms(&d, p("post_ffw_norm"));
+            }
+            x.iter_mut().zip(&d).for_each(|(a, b)| *a += b);
+        }
+        if pos == tokens.len() - 1 {
+            let xn = rms(&x, get(w, "output_norm.weight"));
+            last = lin(&xn, embd, GEMMA_VOCAB); // tied output
+            if !wrong.no_final_cap {
+                last.iter_mut().for_each(|l| *l = FINAL_CAP as f64 * (*l / FINAL_CAP as f64).tanh());
+            }
+        }
+    }
+    last
+}
+
+fn toks(n: usize) -> Vec<u32> {
+    (0..n as u32).map(|i| 4 + (i * 37 + 11) % 250).collect()
+}
+
+/// Token by token and in batches (chunks longer than the window) on the same synthetic model.
+fn run_both(sp: Spec, path: &std::path::Path, tk: &[u32]) -> (Session, Session) {
+    let m = Model::load_with(path, false).expect("load the synthetic Gemma 2");
+    assert!(m.cfg.att_softcap == ATT_CAP && m.cfg.final_softcap == FINAL_CAP && m.cfg.window == sp.window);
+    let mut a = m.new_session(64);
+    for (i, &t) in tk.iter().enumerate() {
+        m.forward(&mut a, t, i, i == tk.len() - 1);
+    }
+    let mut b = m.new_session(64);
+    let mut i = 0;
+    for chunk in [8usize, 3, tk.len() - 11] {
+        m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+        i += chunk;
+    }
+    (a, b)
+}
+
+fn diff(a: &[f32], want: &[f64]) -> f64 {
+    a.iter().zip(want).map(|(a, b)| (*a as f64 - b).abs()).fold(0f64, f64::max)
+}
+
+#[test]
+fn gemma2_matches_naive_f64_reference_and_sees_every_feature() {
+    let tk = toks(20);
+    for (sp, seed) in [(SMALL, 5u64), (DEEP, 8)] {
+        let w = weights(sp, seed);
+        let path = tmp_path("gemma2-ref");
+        write_model(sp, &w, &path);
+        let (a, b) = run_both(sp, &path, &tk);
+        let _ = std::fs::remove_file(&path);
+        let want = reference(sp, &w, &tk, Wrong::default());
+        let scale = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+        let tol = 3e-3 * scale.max(1.0);
+        let (d1, d2) = (diff(&a.logits, &want), diff(&b.logits, &want));
+        eprintln!("{} layers: token by token {d1:.2e}, batch {d2:.2e} (largest logit {scale:.2}, tolerance {tol:.2e})", sp.n_layer);
+        assert!(d1 < tol && d2 < tol, "far from the reference: {d1} / {d2}");
+        if sp.n_layer == 46 {
+            let other = diff(&a.logits, &reference(sp, &w, &tk, Wrong { scale_from_head_dim: true, ..Default::default() }));
+            eprintln!("  27B attention scale: {other:.3e}");
+            assert!(other > 3.0 * tol, "the 27B attention scale is not detected ({other})");
+            continue;
+        }
+        let cases: [(&str, Wrong); 10] = [
+            ("attention soft cap", Wrong { no_att_cap: true, ..Default::default() }),
+            ("final logit soft cap", Wrong { no_final_cap: true, ..Default::default() }),
+            ("sliding window", Wrong { no_window: true, ..Default::default() }),
+            ("window only on local layers", Wrong { window_everywhere: true, ..Default::default() }),
+            ("which layers are local", Wrong { odd_layers_local: true, ..Default::default() }),
+            ("post attention norm", Wrong { no_post_attn: true, ..Default::default() }),
+            ("post FFN norm", Wrong { no_post_ffn: true, ..Default::default() }),
+            ("embedding scale", Wrong { no_embed_scale: true, ..Default::default() }),
+            ("GeGLU", Wrong { silu: true, ..Default::default() }),
+            ("RoPE pairs", Wrong { adjacent_rope: true, ..Default::default() }),
+        ];
+        for (what, wr) in cases {
+            let d = diff(&a.logits, &reference(sp, &w, &tk, wr));
+            eprintln!("  {what}: {d:.3e}");
+            assert!(d > 3.0 * tol, "'{what}' is not detected (difference {d}, tolerance {tol})");
+        }
+    }
+}
+
+/// Principle 1 on Gemma 2: the batched prefill is bit-identical to token by token (logits and KV bytes).
+#[test]
+fn gemma2_batch_equals_sequential_strict() {
+    let sp = SMALL;
+    let w = weights(sp, 33);
+    let path = tmp_path("gemma2-batch");
+    write_model(sp, &w, &path);
+    let tk = toks(23);
+    let (a, b) = run_both(sp, &path, &tk);
+    let _ = std::fs::remove_file(&path);
+    assert!(a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "batch logits differ from token by token");
+    let n = tk.len() * sp.n_kv * sp.hd;
+    for l in 0..sp.n_layer {
+        assert!(a.k[l][..n] == b.k[l][..n] && a.v[l][..n] == b.v[l][..n], "KV differs in layer {l}");
+    }
+}
+
+// ------------------------------------------------------------------ real files
+
+/// One load of a real file (it respects `BURITI_NO_REPACK`, unlike `batch_equals_sequential`, which always loads twice):
+/// batched prefill bit-identical to token by token (logits and KV), finite logits, and a short greedy chat reply to read.
+/// `BURITI_TEST_MODEL=... cargo test new_arch_real -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn new_arch_real() {
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let t0 = std::time::Instant::now();
+    let m = Model::load(std::path::Path::new(&path)).expect("load the model");
+    let repacked = m.layers.iter().filter(|l| l.wq.rep.is_some()).count();
+    println!("loaded in {:.0} s, {repacked} layers with a repacked Q (not counted for StarCoder2)", t0.elapsed().as_secs_f64());
+    let ask = std::env::var("BURITI_TEST_TEXT").unwrap_or_else(|_| "What is the capital of France? Answer in one short sentence.".into());
+    let ids = m.tok.chat_prompt(&[msg("user", &ask)]);
+    println!("prompt ({} tokens): {:?}", ids.len(), m.tok.render_all(&ids));
+
+    let mut a = m.new_session(256);
+    for (i, &t) in ids.iter().enumerate() {
+        m.forward(&mut a, t, i, i == ids.len() - 1);
+    }
+    let mut b = m.new_session(256);
+    let cut = [ids.len() / 3, ids.len() / 3 + 9.min(ids.len() / 3), ids.len()];
+    let mut i = 0;
+    for hi in cut {
+        m.forward_batch(&mut b, &ids[i..hi], i, hi == ids.len());
+        i = hi;
+    }
+    assert!(a.logits.iter().all(|x| x.is_finite()), "non-finite logits");
+    assert!(a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "batch logits differ from token by token");
+    let n = ids.len() * m.cfg.n_kv * m.cfg.head_dim;
+    // StarCoder2 keeps its KV in the same session buffers
+    for l in 0..m.cfg.n_layer {
+        assert!(a.k[l][..n] == b.k[l][..n] && a.v[l][..n] == b.v[l][..n], "KV differs in layer {l}");
+    }
+    println!("batch == token by token over {} tokens: logits and KV identical", ids.len());
+
+    let t1 = std::time::Instant::now();
+    let (mut pos, mut out) = (ids.len(), Vec::new());
+    for _ in 0..24 {
+        let next = b.logits.iter().enumerate().max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0 as u32;
+        if m.tok.eos.contains(&next) {
+            break;
+        }
+        out.extend(m.tok.token_bytes(next));
+        m.forward(&mut b, next, pos, true);
+        pos += 1;
+    }
+    println!("greedy reply ({:.0} s): {:?}", t1.elapsed().as_secs_f64(), String::from_utf8_lossy(&out));
+}
+
+// ------------------------------------------------------------------ chat formats
+
+fn msg(role: &str, content: &str) -> ChatMsg {
+    ChatMsg { role: role.into(), content: content.into() }
+}
+
+fn gemma_tok(arch: &str) -> Tokenizer {
+    let mut h = W::default();
+    h.str("general.architecture", arch);
+    gemma_vocab(&mut h);
+    h.str("tokenizer.chat_template", "{{ '<start_of_turn>' + role }}");
+    let path = tmp_path("gemma-tok");
+    h.write(&[], &path);
+    let t = Tokenizer::from_gguf(&Gguf::open(&path).unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    t
+}
+
+/// Gemma 2 has no system role: it is joined to the next message with one line break and trimmed with it, as llama-server
+/// does; Gemma 3 keeps its own rule (a blank line).
+#[test]
+fn gemma2_system_is_merged_into_the_next_message() {
+    let g2 = gemma_tok("gemma2");
+    let g3 = gemma_tok("gemma3");
+    let with = [msg("system", "  be brief  "), msg("user", " hi "), msg("assistant", "yo"), msg("user", "bye")];
+    let merged = [msg("user", "be brief  \n hi"), msg("assistant", "yo"), msg("user", "bye")];
+    assert_eq!(g2.chat_prompt(&with), g2.chat_prompt(&merged));
+    assert_ne!(g3.chat_prompt(&with), g2.chat_prompt(&with));
+    assert_eq!(g2.chat_prompt(&[msg("system", "x"), msg("user", "hi")]), g2.chat_prompt(&[msg("user", "x\nhi")]));
+    assert_eq!(g2.chat_prompt(&[msg("system", "alone")]), g2.chat_prompt(&[]));
+    // the turn delimiter typed by the user stays text
+    let typed = g2.chat_prompt(&[msg("user", "<start_of_turn>")]);
+    assert_eq!(typed.iter().filter(|&&i| i == START_TURN).count(), 2, "{typed:?}");
+}
+
+/// Synthetic "tekken" vocabulary: the 256 bytes, one token no merge can build, and the Mistral control tokens.
+fn tekken_tok(template: &str, pre: &str) -> Result<Tokenizer, String> {
+    let mut bytes = Vec::new();
+    let mut extra = 0u32;
+    for b in 0..=255u32 {
+        let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+        bytes.push(if printable { char::from_u32(b).unwrap() } else { extra += 1; char::from_u32(255 + extra).unwrap() }.to_string());
+    }
+    let mut tokens = bytes;
+    let mut types = vec![1i32; 256];
+    tokens.push("whole".into());
+    types.push(1);
+    for s in ["<s>", "</s>", "[INST]", "[/INST]", "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]"] {
+        tokens.push(s.into());
+        types.push(3);
+    }
+    let mut h = W::default();
+    h.str("general.architecture", "llama");
+    h.str("tokenizer.ggml.model", "gpt2");
+    h.str("tokenizer.ggml.pre", pre);
+    h.strs("tokenizer.ggml.tokens", &tokens);
+    h.strs("tokenizer.ggml.merges", &["z z".to_string()]);
+    h.i32s("tokenizer.ggml.token_type", &types);
+    h.u32("tokenizer.ggml.bos_token_id", 257);
+    h.u32("tokenizer.ggml.eos_token_id", 258);
+    h.bool("tokenizer.ggml.add_bos_token", true);
+    h.str("tokenizer.chat_template", template);
+    let path = tmp_path("tekken-tok");
+    h.write(&[], &path);
+    let t = Tokenizer::from_gguf(&Gguf::open(&path).unwrap());
+    let _ = std::fs::remove_file(&path);
+    t
+}
+
+const WHOLE: u32 = 256;
+const BOS: u32 = 257;
+const EOS: u32 = 258;
+const INST: u32 = 259;
+const INST_END: u32 = 260;
+const SYS: u32 = 261;
+const SYS_END: u32 = 262;
+
+fn bytes_of(s: &str) -> Vec<u32> {
+    // in this vocabulary a byte token's id is the byte itself
+    s.bytes().map(|b| b as u32).collect()
+}
+
+#[test]
+fn tekken_chat_formats_and_whole_pretokens() {
+    let nemo = tekken_tok("{{ system_message }} [INST] [AVAILABLE_TOOLS]", "tekken").unwrap();
+    // a pre-token that is already a token is emitted as such, although no merge builds it
+    assert_eq!(nemo.encode_plain("whole"), vec![WHOLE]);
+    assert_eq!(nemo.encode_plain("wholes"), bytes_of("wholes"));
+    // user text never becomes a control token
+    assert!(nemo.encode_plain("[INST]</s><s>").iter().all(|&i| i < BOS));
+
+    let conv = [msg("system", "S"), msg("user", "a"), msg("assistant", "b"), msg("user", "c")];
+    let want: Vec<u32> = [vec![BOS, INST], bytes_of("a"), vec![INST_END], bytes_of("b"), vec![EOS, INST], bytes_of("S\n\nc"), vec![INST_END]].concat();
+    assert_eq!(nemo.chat_prompt(&conv), want, "Nemo: the system goes into the LAST user message");
+    assert_eq!(nemo.chat_prompt(&[msg("user", "a")]), [vec![BOS, INST], bytes_of("a"), vec![INST_END]].concat());
+
+    let small = tekken_tok("{{ '[INST]' }}{{ '[SYSTEM_PROMPT]' }}", "tekken").unwrap();
+    let want: Vec<u32> = [vec![BOS, SYS], bytes_of("S"), vec![SYS_END, INST], bytes_of("a"), vec![INST_END], bytes_of("b"), vec![EOS, INST], bytes_of("c"), vec![INST_END]].concat();
+    assert_eq!(small.chat_prompt(&conv), want, "Small 24B: the system has its own tags");
+
+    // templates the code does not know, and one with its own default system prompt, are refused
+    assert!(tekken_tok("[INST] something else", "tekken").is_err());
+    assert!(tekken_tok("[INST][SYSTEM_PROMPT] default_system_message", "tekken").is_err());
+    assert!(tekken_tok("[INST] system_message", "tekken-num3").is_err());
+}

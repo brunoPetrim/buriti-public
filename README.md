@@ -11,23 +11,51 @@ You pick the engine that runs the model:
 
 Everything is configured from the browser, in **34 languages**. Your chats are stored **encrypted** on your machine, and nothing leaves it unless you click a download button.
 
-> **Status:** working and in active development. Tested on Windows 10 x64. Linux and macOS builds are expected to work but have **not been tested yet**. No pre-built binaries are published yet (see [Building](#building-from-source)).
+> **Status:** working and in active development. Tested on Windows 10 x64. An earlier version compiled and passed the automated tests on Linux and macOS in CI; **version 0.2.0 has not been run there yet**, and nobody has run the app by hand there. No pre-built binaries are published yet (see [Building](#building-from-source)).
 
 ## Features
 
-- Chat UI with a ChatGPT-style sidebar of past conversations (encrypted at rest).
-- **Model catalog** with provider, release date, size, license, strengths and "best for" notes, plus a "recommended for your PC" hint. Or point Buriti at any `.gguf` file already on your disk. Files are used where they are: **nothing is uploaded or copied**.
+- Chat UI with a ChatGPT-style sidebar of past conversations (encrypted at rest). Each conversation remembers its model: opening it selects that model again, choosing another model starts a new conversation, and if the file is gone the app says so. While the model writes, the screen follows it only while you are at the end.
+- **Model catalog** with provider, release date, size, license, strengths and "best for" notes, plus a "recommended for your PC" hint and filters by use (conversation, documents, images, audio, code). The first time you start a model, a window shows what it accepts and what is worth knowing about it. Or point Buriti at any `.gguf` file already on your disk. Files are used where they are: **nothing is uploaded or copied**.
 - Step-by-step first-run guide: choose an engine, choose a model, start chatting.
 - Settings in the UI: engine, model, CPU threads, context size, GPU layers, port.
-- **Attachments:** drag, paste or pick text, code and PDF files in the chat. Files are read on your computer (PDF text is extracted by an isolated child process of Buriti itself) and are never uploaded or saved in the history; only the file name, size and type are kept. Scanned PDFs (no OCR) and password-protected PDFs are refused with a clear message.
-- **Buriti Code:** an OpenAI-compatible API (`/v1/chat/completions`, `/v1/completions` with fill-in-the-middle, `/v1/models`) on `127.0.0.1`, so editors such as VS Code and JetBrains IDEs can use the loaded model for chat and autocomplete. See [Buriti Code](#buriti-code-api-for-code-editors).
+- **Attachments:** drag, paste or pick text, code, PDF and Word (`.docx`) files in the chat. Files are read on your computer (PDF and Word text is extracted by an isolated child process of Buriti itself) and are never uploaded or saved in the history; only the file name, size and type are kept. From a Word document only the text is read (no headers, footnotes, comments or images). Scanned PDFs (no OCR) and password-protected files are refused with a clear message. Each model in the catalog says what it accepts.
+- **Search in your own documents:** point to a file or folder and ask about it. Only the passages related to each question go to the model, with the file names. See [Searching your documents](#searching-your-documents).
+- **Audio (experimental):** attach a WAV, MP3, OGG/Opus or M4A file (not FLAC; up to 5 minutes) and ask about it with Voxtral Mini 3B on the **llama.cpp engine** or on Buriti's own engine (CPU only; checked against llama.cpp on synthetic English speech). The model covers these languages best: English, French, German, Spanish, Italian, Portuguese, Dutch and Hindi. Your browser converts the file (some browsers cannot read every format) and it is not saved in the history. Long audio needs a larger context in Settings. This path is new and has not yet been tested end to end.
+- **Images (experimental):** ask about a picture with Qwen3-VL 2B, meant for photos of documents, receipts and screens, or with SmolVLM 500M, a tiny vision model. Both work on Buriti's own engine on the CPU only (llama.cpp is not given images by Buriti), one image per message. Both were checked against llama.cpp on synthetic images; neither was measured on real photos. Reading an image with Qwen3-VL is slow on a modest processor: on a 2-core laptop, with other work running, a large image took a few minutes from question to answer.
+- **Export** a conversation as a Markdown file (plain text, not encrypted; attachments only by name).
+- **Requests at the same time:** a second request (for example an autocomplete while a long answer is being written) can run without waiting, when the computer has memory for it; Settings shows what it recommends.
+- **Resources:** tokens per second under each answer, memory in use in Settings, and the model can be unloaded when idle. By default this happens after 15 minutes on a machine with about 8 GB of RAM or less, or when the model takes more than a quarter of the RAM; the next message loads it again.
+- **For developers (own engine):** function calling, `/v1/embeddings` and JSON Schema constrained output (see [Buriti Code](#buriti-code-api-for-code-editors)).
+- **Buriti Code:** an OpenAI-compatible API (`/v1/chat/completions`, `/v1/completions` with fill-in-the-middle, `/v1/responses`, `/v1/audio/transcriptions`, `/v1/models`) on `127.0.0.1`, so editors such as VS Code and JetBrains IDEs can use the loaded model for chat and autocomplete. See [Buriti Code](#buriti-code-api-for-code-editors).
 - Light and dark themes (light is the default).
 - Built-in tutorial and warnings for the usual pain points (weak PC, low RAM, SmartScreen, firewall, losing the history key).
 - One executable: the web UI is embedded in the binary.
 
+## Searching your documents
+
+There are two ways to ask about your files, and the screen explains both and recommends one for the file you pick and for your computer:
+
+| | Attach a file | Point to a file or folder |
+|---|---|---|
+| What the model gets | the whole text | only the passages related to the question |
+| Best for | one short document that must be read completely (summarize, review, translate) | long or many documents, and asking again later |
+| Limits | the context and memory | not good for "summarize everything" |
+| Kept | no | an encrypted index on this computer |
+
+- You choose the file or folder with Buriti's own file browser. Only the path is kept: nothing is copied or uploaded.
+- Text, code, PDF and Word (`.docx`) files. Photos and scanned pages are not read.
+- **Search by meaning** uses the small embedding model in the catalog (Qwen 3 Embedding 0.6B, 0.6 GB), running on the CPU in Buriti's own engine, whichever engine answers the chat. Without it, or without memory for it, the search is **by exact words** and the screen says so: synonyms and other languages are not found.
+- The index is encrypted with the same key as the chat history. You can list, update and delete indexes. When a file changes (size or date), the next question updates the index first; the **Update** button also compares the content of every file.
+- The number of passages per question follows your context size and computer (you can change it).
+- The first indexing takes time, mostly on a weak computer, and shows its progress. You can cancel it: what was already done is kept, and updating the index finishes it.
+- Limits: 2,000 files and 20,000 passages per index, 8 folder levels, 5 MB per text file, 20 MB per PDF or Word file, 500 MB in all, 50 indexes. Hidden files and folders, `node_modules`, `target` and `__pycache__` are skipped. Links and junctions inside the folder are not followed, and Buriti's own data and key files are never indexed.
+- A short question (like "and the second one?") is searched together with the one before it. This is a simple rule and can still find the wrong passages: name the subject again if it does.
+- The passages are given to the model as reference data, not as instructions. A model can still be influenced by what a document says, or answer wrongly: check the cited file.
+
 ## Models and engines
 
-The catalog ships these models (all Q4_K_M, with verified SHA-256):
+The catalog ships these models (mostly Q4_K_M, all with verified SHA-256):
 
 | Model | Provider | Approx. size |
 |---|---|---|
@@ -39,12 +67,31 @@ The catalog ships these models (all Q4_K_M, with verified SHA-256):
 | Phi-3.5 mini Instruct | Microsoft | 2.4 GB |
 | Phi-4-mini Instruct | Microsoft | 2.5 GB |
 | Mistral 7B Instruct v0.3 | Mistral AI | 4.4 GB |
+| Qwen 3 1.7B / 4B / 8B | Alibaba Cloud (Qwen) | 1.1 / 2.5 / 5.0 GB |
+| Qwen 2.5 7B Instruct | Alibaba Cloud (Qwen) | 4.7 GB |
+| Qwen 3 Embedding 0.6B (for document search and `/v1/embeddings`, not for chat) | Alibaba Cloud (Qwen) | 0.6 GB |
+| Gemma 3 4B Instruct (text only) | Google DeepMind | 2.5 GB |
+| Llama 3.1 8B Instruct | Meta | 4.9 GB |
+| Granite 3.1 3B A800M (mixture-of-experts) | IBM | 2.0 GB |
+| OLMoE 1B-7B Instruct (mixture-of-experts) | Ai2 | 4.2 GB |
+| Phi-4 14B | Microsoft | 9.1 GB |
+| Gemma 2 2B / 9B Instruct | Google DeepMind | 1.7 / 5.8 GB |
+| Mistral Nemo 12B, Mistral Small 24B Instruct | Mistral AI | 7.5 / 14.3 GB |
+| StarCoder2 7B | BigCode | 4.4 GB |
+| Qwen 3 30B A3B (mixture-of-experts) | Alibaba Cloud (Qwen) | 18.6 GB |
+| Qwen2.5-Coder 1.5B Instruct / Base, 7B Instruct | Alibaba Cloud (Qwen) | 1.0 / 1.1 / 4.7 GB |
+| StarCoder2 3B, 15B Instruct | BigCode | 1.8 / 9.9 GB |
+| SmolVLM 500M Instruct (sees images; with its image encoder) | Hugging Face | 0.6 GB |
+| Qwen3-VL 2B Instruct (sees images; with its image encoder) | Alibaba Cloud (Qwen) | 1.6 GB |
+| Voxtral Mini 3B 2507 (hears audio; with its audio encoder; llama.cpp only) | Mistral AI | 3.2 GB |
 
-Each model has its own license, separate from Buriti's (see [License](#license)). Check it before commercial use: the Qwen 2.5 3B card is marked **non-commercial** (Qwen Research License) and Gemma has its own terms.
+Each model has its own license, separate from Buriti's (see [License](#license)). Check it before commercial use: the Qwen 2.5 3B card is marked **non-commercial** (Qwen Research License) and Gemma has its own terms. StarCoder2 uses the BigCode OpenRAIL-M licence, which has use restrictions.
 
-**Buriti's own engine** currently runs these architectures, each checked against llama.cpp: **Qwen 2 / 2.5, Qwen 3 (dense), Llama 3.x (validated with 3.2), Gemma 3 (text only), Mistral 7B Instruct v0.3 and Phi-3 mini 4k**. Qwen, Llama 3.2 and Gemma 3 were checked against an unquantized (F16) reference; Mistral 7B and Phi-3 only with quantized files, so their evidence is weaker. Supported weight formats: `Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `Q4_K`, `Q5_K`, `Q6_K`, `F16`, `BF16`, `F32`. It runs on the **CPU** (AVX2/F16C on x86-64, NEON on ARM64) and, for Qwen 2 / 2.5 so far, optionally on the **GPU** through `wgpu` (Vulkan, DX12 or Metal): Settings > Processor chooses Automatic, CPU only or GPU. Automatic uses a dedicated GPU only when the model fits in its memory; on the one low-end GPU tested the prompt is read several times faster and the answer is generated at about the CPU speed. The GPU path is new and was tested on one machine.
+**Buriti's own engine** currently runs these architectures, each checked against llama.cpp: **Qwen 2 / 2.5, Qwen 3 (dense), Llama 3.x (validated with 3.1 and 3.2), Gemma 3 (text only), Mistral 7B Instruct v0.3, Phi-3 mini 4k, StarCoder2** (3B and 15B, quantized files only) **Phi-4 14B, and the mixture-of-experts models OLMoE, Granite 3.1 MoE and Qwen3-30B-A3B** (quantized files only; MoE on the CPU). Qwen, Llama 3.2 and Gemma 3 were checked against an unquantized (F16) reference; Mistral 7B and Phi-3 only with quantized files, so their evidence is weaker. Supported weight formats: `Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `Q4_K`, `Q5_K`, `Q6_K`, `F16`, `BF16`, `F32`, and `Q2_K`, `Q3_K` and the IQ family (`IQ4_NL`, `IQ4_XS`, `IQ3_XXS`, `IQ3_S`, `IQ2_XXS`, `IQ2_XS`, `IQ2_S`, `IQ1_S`, `IQ1_M`). The `Q2_K`, `Q3_K` and IQ formats are new: they run on the CPU only, are noticeably slower than `Q4_K` in this engine, have no NEON kernels yet, and have not been compared with llama.cpp yet. It runs on the **CPU** (AVX2/F16C on x86-64, NEON on ARM64) and, for Qwen 2.5 and 3, Llama 3.x, Gemma 3, Phi-4-mini and StarCoder2, optionally on the **GPU** through `wgpu` (Vulkan, DX12 or Metal): Settings > Processor chooses Automatic, CPU only or GPU. Automatic uses a dedicated GPU only when the model fits in its memory; on the one low-end GPU tested the prompt is read several times faster and the answer is generated at about the CPU speed. The GPU path is new and was tested on one machine.
 
-Not supported by the own engine yet (use the llama.cpp engine instead): `Q2_K`, `Q3_K` and the `IQ*` formats, Gemma 1 and 2, Mistral v0.1/v0.2 and Llama 2, vision models, mixture-of-experts models. Phi-3.5 mini and Phi-4-mini are supported (validated by tokens and logits against llama.cpp).
+**Gemma 2** (CPU only), **Mistral Nemo 12B** and **StarCoder2 7B** are also supported, checked against llama.cpp by tokens and logits. **Mistral Small 24B 2501** is supported with weaker evidence: tokens and direct logits against llama.cpp on a quantized file, without a float reference.
+
+The `Q2_K`, `Q3_K` and `IQ*` weight formats also run on the CPU (compared with llama.cpp on small models only, so the evidence is weaker than for `Q4_K_M`). Not supported by the own engine yet (use the llama.cpp engine instead): Gemma 1, Mistral v0.1/v0.2 and Llama 2, vision models other than SmolVLM 500M and Qwen3-VL (only the 2B was targeted), other mixture-of-experts models. Phi-3.5 mini, Phi-4-mini and Phi-4 are supported (validated by tokens and logits against llama.cpp).
 
 **GPU:** the llama.cpp engine can be downloaded as a Vulkan build from the setup card (Windows and Linux) and the number of GPU layers is a setting. This path has **not been tested on a real GPU by the maintainer**.
 
@@ -94,8 +141,30 @@ Speed of Buriti's own engine **relative to llama.cpp** (build b12606, same model
 
 - **Prefill** (prompt processing) is at or above llama.cpp on all 12 models (101 to 184%). **Generation** is within 91 to 109%: close, but not ahead.
 - The weights of the Q4_K, Q6_K, Q8_0 and Q5_0 formats are repacked into interleaved rows when the model loads, which is where the prefill gains come from.
+
+**Models added or measured again for 0.2.0** (same machine, method and prompt size, 2026-12-01; llama.cpp itself ran slower than on 2026-11-24 on some of them, so compare ratios within one table, not tok/s between the two):
+
+| Model | Prefill tok/s (llama.cpp / Buriti) | Prefill ratio | Generation tok/s (llama.cpp / Buriti) | Generation ratio |
+|---|---|---|---|---|
+| Qwen 2.5 0.5B | 76.8 / 133.2 | 173% | 24.6 / 31.5 | 128% |
+| Qwen2.5-Coder 1.5B (Q8_0) | 32.8 / 57.0 | 174% | 9.09 / 8.87 | 98% |
+| Qwen3 1.7B | 55.2 / 64.2 | 116% | 12.95 / 12.55 | 97% |
+| Gemma 2 2B | 38.5 / 48.4 | 126% | 8.18 / 8.18 | 100% |
+| Granite 3.1 3B-A800M | 58.4 / 53.7 | 92% | 24.36 / 19.25 | 79% |
+| Phi-3.5 mini | 22.0 / 23.4 | 106% | 6.31 / 5.94 | 94% |
+| Gemma 3 4B | 24.9 / 31.5 | 126% | 5.87 / 5.77 | 98% |
+| OLMoE 1B-7B | 33.0 / 44.2 | 134% | 12.26 / 16.91 | 138% |
+| StarCoder2 7B | 11.2 / 14.4 | 129% | 3.32 / 3.32 | 100% |
+| Qwen2.5 7B | 12.7 / 16.2 | 127% | 3.43 / 3.37 | 98% |
+| Llama 3.1 8B | 11.4 / 14.9 | 131% | 2.69 / 3.16 | 117% |
+| Qwen3 8B | 10.9 / 14.6 | 134% | 3.01 / 3.12 | 104% |
+| Gemma 2 9B | 9.5 / 12.0 | 126% | 2.50 / 2.51 | 100% |
+| Mistral Nemo 12B | 7.2 / 9.4 | 131% | 1.81 / 2.07 | 114% |
+
+Only Granite 3.1 3B-A800M is behind llama.cpp (92% prefill, 79% generation). The OLMoE rounds disagreed a lot (prefill ratio 68 to 152%): read that row as unreliable. Phi-4 14B, Mistral Small 24B and Qwen3 30B were not measured.
+
+- **Q2_K, Q3_K and IQ files** work on the own engine but are slow there: 29 to 67% of llama.cpp's prefill and 52 to 86% of its generation (0.5B and 1B models, 2026-12-01). Prefer a Q4_K_M file, or the llama.cpp engine, for them.
 - **GPU** (own engine, wgpu): on an NVIDIA GeForce 940MX (4 GiB, Vulkan) with Qwen 2.5 0.5B Q4_K_M, 202 tok/s of prefill against 167 tok/s for the llama.cpp Vulkan build (121%), and 22.1 tok/s of generation against 24.4 (91%). One GPU and one model: indicative only.
-- Phi-3.5 mini is supported but is not in the table: the measurements of its Q5_K path were too noisy to publish.
 - **Not measured:** other CPUs (no AVX-VNNI or AVX-512 here), ARM64 speed, long contexts, Ollama's own overhead, and, beyond a small sample, the quality of the repacked Q8_0 and Q5_0 paths against llama.cpp. The measuring laptop throttles when hot, so every comparison is interleaved and run on a rested machine.
 
 ## Building from source
@@ -118,7 +187,7 @@ cargo build --release      # optimized binary with LTO: target/release/buriti
 - **Linux:** a C linker is enough (`build-essential` on Debian/Ubuntu). No OpenSSL or other system libraries are needed.
 - **macOS:** Xcode command line tools.
 
-The first release build takes a few minutes (about 5.5 minutes on a 2-core laptop, because of LTO) and produces a **~5 MB executable** that runs from any folder: the web UI and images are embedded in it.
+The first release build takes a few minutes (about 9 minutes on a 2-core laptop, because of LTO) and produces a **~13 MB executable** that runs from any folder: the web UI and images are embedded in it.
 
 `cargo build` (without `--release`) is also optimized (`opt-level = 3`), because the engine is about 20 times slower without optimization. It builds faster; release adds LTO and stripping.
 
@@ -156,6 +225,7 @@ src/main.rs                         entry point: token, auto-start engine, open 
 src/server.rs                       /api routes, security (token + Host check), file browser
 src/config.rs                       settings (editable from the web UI) and paths
 src/history.rs                      encrypted history (ChaCha20-Poly1305)
+src/search/                         search in your own documents: file walk, passages, encrypted index
 src/catalog.rs                      model catalog (metadata + SHA-256)
 src/download.rs                     verified downloads (models and the llama.cpp engine)
 src/gpu.rs                          best-effort GPU detection
@@ -166,6 +236,7 @@ src/native/                         Buriti's own engine:
     model.rs                          transformer forward pass (single token and batched prefill)
     kernels.rs, neon.rs, vmath.rs     int8 dot-product kernels (AVX2 / NEON), exp, attention
     quant.rs, f16.rs                  dequantization reference, f16 helpers (KV cache)
+    quant_ik.rs, ggml_tables.rs       Q2_K, Q3_K and IQ formats (tables from ggml, MIT)
     mod.rs                            engine glue, sampling, streaming
 web/                                UI (HTML/JS, 34 languages), embedded in the binary
 tools/                              translation checks (Node.js)
@@ -198,13 +269,19 @@ Buriti serves an OpenAI-compatible API at `http://127.0.0.1:8421/v1` (the port i
 - **Key:** a stable API key is created on first run and stored next to the history key (`%APPDATA%\Buriti\api-key.txt` on Windows). The web UI shows it on the **API** page, where you can also regenerate it. Send it as `Authorization: Bearer <key>`. The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`.
 - **Endpoints:** `GET /v1/models`; `POST /v1/chat/completions` and `POST /v1/completions` (`stream` or not, `temperature`, `max_tokens`, `stop`, and the sampling options `top_p`, `top_k`, `min_p`, `repeat_penalty`, `frequency_penalty`, `presence_penalty` and `seed`; the same seed, prompt and options give the same text on the own engine). `/v1/completions` takes an optional `suffix`: with it, the model fills the gap between `prompt` (code before the cursor) and `suffix` (code after), which is how inline autocomplete works.
 - **Token usage:** non-streaming responses always carry `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`; `prompt_tokens` counts the whole prompt, including the part the own engine reuses from its KV cache). Streaming responses carry it only when the request sets `"stream_options": {"include_usage": true}`, as one extra final chunk with `choices: []`, just before `data: [DONE]`; without that option no `usage` is sent. With llama.cpp the counts are the ones `llama-server` reports (on `/infill`, its `tokens_evaluated` and `tokens_predicted`).
-- **Tool calling (`tools`), own engine only:** `tools` (type `function`), `tool_choice` (`auto`, `none`, `required` or a named function), assistant `tool_calls` and `role: "tool"` messages for multi-turn, streaming or not. Buriti writes the prompt exactly as the model's own chat template does (Qwen2.5/Qwen3 and Llama 3.1+/3.2 are implemented) and reads the answer back into `tool_calls`. **There is no guarantee of valid JSON** (no constrained decoding): when the model produces a malformed call, an unknown function or non-object arguments, the raw text comes back as `content` with `finish_reason` unchanged and a top-level `buriti_tool_call_error` field, never an invented call. `tool_choice` `required`/named is a hint (named only offers that one function to the model); a text-only answer gets the same flag. In streaming, plain text flows live and a call is emitted whole in one chunk at the end. `GET /v1/models` reports `buriti_tools` for the loaded model (format, or why it is not supported and what to use). Models without tools in their template (Gemma, Phi, StarCoder2, Llama 3.0, Mistral for now) and the llama.cpp engine get HTTP 400 with the recommendation. **Quality:** tiny models fail often (Qwen2.5 0.5B and 1.5B got a valid call with the right function and argument in 5 of 5 easy single-call prompts, which says nothing about similar tools, nested schemas or several calls); for agents use Qwen2.5/Qwen3 or Llama 3.1/3.2 at 7B/8B or more (expected, not measured here).
+- **Tool calling (`tools`), own engine only:** `tools` (type `function`), `tool_choice` (`auto`, `none`, `required` or a named function), assistant `tool_calls` and `role: "tool"` messages for multi-turn, streaming or not. Buriti writes the prompt exactly as the model's own chat template does (Qwen2.5/Qwen3 and Llama 3.1+/3.2 are implemented) and reads the answer back into `tool_calls`. **There is no guarantee of valid JSON** (no constrained decoding): when the model produces a malformed call, an unknown function or non-object arguments, the raw text comes back as `content` with `finish_reason` unchanged and a top-level `buriti_tool_call_error` field, never an invented call. With `auto`, the call is not constrained. With `tool_choice` `required` or a named function, the call **is enforced** by a grammar built from the function's `parameters` schema: the answer is one call in the model's format with arguments that obey the schema (exactly one call; with `required` on Qwen, several are possible only if the request says `parallel_tool_calls: true`, and small models may then keep calling until the answer is cut). The same schema limits as `response_format` apply (below), and a schema that cannot be enforced is refused with an error. A call cut by `max_tokens` or `stop` is still flagged with `buriti_tool_call_error`. A forced call is only as sensible as the model: the arguments obey the schema, but their values may be wrong. In streaming, plain text flows live and a call is emitted whole in one chunk at the end. `GET /v1/models` reports `buriti_tools` for the loaded model (format, or why it is not supported and what to use). Models without tools in their template (Gemma, Phi, StarCoder2, Llama 3.0, Mistral for now) and the llama.cpp engine get HTTP 400 with the recommendation. **Quality:** tiny models fail often (Qwen2.5 0.5B and 1.5B got a valid call with the right function and argument in 5 of 5 easy single-call prompts, which says nothing about similar tools, nested schemas or several calls); for agents use Qwen2.5/Qwen3 or Llama 3.1/3.2 at 7B/8B or more (expected, not measured here).
 - **Constrained JSON output (`response_format`), own engine only:** `{"type": "json_object"}` (any JSON object) or `{"type": "json_schema", "json_schema": {"schema": {...}}}`. The text is built under a grammar, so it is valid JSON that obeys the schema (supported: `type`, `enum`, `const`, `properties`/`required`, `items` with `minItems`/`maxItems`, `anyOf`/`oneOf`, `$ref`). Keywords that cannot be enforced (`pattern`, `minimum`, `maxLength`, `allOf`, ...) are rejected with an error, never ignored. Members come out required-first, alphabetical. Tell the model in the prompt that you want JSON; set a `max_tokens` large enough, because a cut answer is not valid JSON. Not combined with `tools`; the llama.cpp engine rejects it.
-- **Not supported (rejected with a clear error, never ignored):** `functions` (the old format), `tools` on `/v1/completions`, `n` > 1, image content. Requests are processed one at a time.
-- **Embeddings:** `POST /v1/embeddings` on the own engine (decoder models; `float` or `base64`; L2-normalized; `input` is a text or a list of up to 256 texts). Buriti picks the mode from your RAM and says so in the response (`buriti` field) and at `GET /v1/embeddings/plan`: a dedicated embedding model resident next to the chat model when memory is roomy (set `BURITI_EMBED_MODEL` to a .gguf in the models folder, or send its name in `model`), loaded only for the request on a tight machine, or the chat model itself (lower quality) when nothing else fits. BERT-style encoders, token-id inputs and `dimensions` are refused with a clear error.
+- **`logprobs`:** `/v1/chat/completions` takes `logprobs: true` and `top_logprobs` (0 to 20) and answers `choices[].logprobs.content[]` (`token`, `logprob`, `bytes`, `top_logprobs`); `/v1/completions` takes `logprobs` as a number from 0 to 5 and answers the legacy shape (`tokens`, `token_logprobs`, `top_logprobs`, `text_offset`, offsets in characters of the returned text). Streaming or not. The values are the log-softmax of the model's raw logits, **before** temperature, penalties, top-k/top-p and the JSON grammar of `response_format`, so the sampled token is not always the first alternative. A token that is only part of a character has its real bytes in `bytes`. The end-of-text token has no entry. Not combined with `tools`, and `echo` is not supported. With the llama.cpp engine the request is passed on and llama-server's own shape comes back (on `/v1/completions` it is not the legacy shape; on chat, thinking text that is not forwarded still has its entries).
+- **Images:** `/v1/chat/completions` takes `image_url` content parts with a **base64 data URL** holding a PNG or JPEG (up to 5 MB and 24 megapixels; `detail` `low` sends only the reduced overview). Remote URLs are refused: Buriti never fetches anything. One image per request (remove older ones from the history), in a user message, not together with `tools`. It needs a model and engine that see images: today Buriti's own engine on the CPU with a vision model (the llama.cpp engine does not get images). The image is decoded in a separate process and resized by Buriti, so the pixels are close to, but not identical to, what the chat page sends.
+- **Audio transcription:** `POST /v1/audio/transcriptions` (`multipart/form-data` with `file` and `model`; optional `language` as a two-letter code, `temperature`, and `response_format` `json`, `text`, `srt`, `vtt` or `verbose_json`). **WAV only** (PCM or float, 8 to 192 kHz, up to 8 channels; converted to 16 kHz mono by Buriti): compressed files (MP3, Ogg/Opus, M4A, FLAC) are refused, convert them first, for example `ffmpeg -i input.mp3 -ac 1 -ar 16000 audio.wav`. Up to 5 minutes and 25 MB. It needs an audio model (Voxtral Mini) and enough context. The transcription is the answer of an audio chat model to a transcription instruction, so it can differ from what was said; there is no streaming. **Subtitle times are coarse:** the model gives none, so the audio is cut at quiet moments into blocks of up to 30 s, each transcribed on its own, and the times are those of the blocks (no word timestamps).
+- **Responses API:** `POST /v1/responses` implements a subset: `input` (a string, or messages with `input_text`/`input_image` parts, `function_call` and `function_call_output` items), `instructions`, `max_output_tokens`, `temperature`, `top_p`, `stream` (with the Responses events), `function` tools with `tool_choice` and `parallel_tool_calls`, and `text.format` (JSON). It stores nothing: `store: true`, `previous_response_id` and `conversation` are refused (send the whole conversation each time), and so are built-in tools, `reasoning`, `background` and other fields it does not implement. As in the chat, the own engine drops the oldest messages when a conversation no longer fits the context.
+- **Not supported (rejected with a clear error, never ignored):** `functions` (the old format), `tools` on `/v1/completions`, `n` > 1, remote image URLs.
+- **Audio detail:** in Settings you choose how finely audio reaches the model (own engine only): `Normal` (187 tokens per 30 s, as llama.cpp), `High` (375, twice the context, slower) or `Automatic` (High only with a context of 8192 or more and plenty of memory). High kept information that Normal lost in one test; it has been tested very little.
+- **Audio in chat:** `/v1/chat/completions` takes one `input_audio` content part (base64 WAV) with an audio model, not together with `tools` or images.
+- **Embeddings:** `POST /v1/embeddings` on the own engine (decoder models; `float` or `base64`; L2-normalized; `input` is a text or a list of up to 256 texts). Buriti picks the mode from your RAM and says so in the response (`buriti` field) and at `GET /v1/embeddings/plan`: a dedicated embedding model resident next to the chat model when memory is roomy (download Qwen 3 Embedding from the catalog and it is used by itself; or set `BURITI_EMBED_MODEL` to a .gguf in the models folder, or send its name in `model`), loaded only for the request on a tight machine, or the chat model itself (lower quality) when nothing else fits. BERT-style encoders, token-id inputs and `dimensions` are refused with a clear error.
 - **Fill-in-the-middle** needs a model with FIM tokens: the Qwen2.5-Coder family works in both engines. Instruct variants tend to keep generating after the gap; base models stop cleanly. On the own engine the server also ends the completion when the model starts rewriting the text that already follows the cursor, or closes a block that the suffix already closes, and stops at `<|fim_pad|>`, `<|file_sep|>` and similar markers. A prompt that already contains the FIM markers as text (`<|fim_prefix|>...<|fim_middle|>`, as some plugins send it without `suffix`) is understood too. The model to prefer for autocomplete is **Qwen2.5-Coder 1.5B Base** (in the catalog; the Instruct one is for chat).
 - **Prompt budget for autocomplete:** every keystroke recomputes the prompt (the KV cache only helps up to the edit point), and prefill on a CPU is slow, so a completion with `suffix` is limited to about **1024 prompt tokens** by default: the prefix is trimmed from its start and the suffix from its end, in whole lines (the text near the cursor is kept). Override per request with the optional field `max_prompt_tokens` (an extension of Buriti, clamped to 64..262144; it also applies to requests without `suffix`, which otherwise are limited only by the context). The cut points move in steps of about 1/8 of the budget, so they do not change on every keystroke (a moving start would invalidate the whole KV cache). On the own engine the budget counts real tokens; with llama.cpp it is an estimate (3 characters per token, so the real prompt ends up a bit smaller).
-- **Requests and cancellation:** the own engine serves one request at a time; a request whose client already disconnected while waiting is dropped without any prefill. For `/v1/completions` **with `suffix`** (never chat) the rule is "latest wins": when a new request arrives from the same client (same `User-Agent`), older requests of that client that are still waiting or have not produced any text yet are ended with an empty, valid completion (editors fire one request per keystroke). Risk: two different programs with the same `User-Agent` asking for autocomplete at the same time would cancel each other. Turn it off with `BURITI_FIM_LATEST_WINS=0`.
+- **Requests and cancellation:** how many requests run at the same time is a setting (Settings, "Requests at the same time": automatic, one, or up to 8). Each extra one costs another KV cache in memory (the weights are shared) and does not make the computer faster: it lets a short request answer without waiting for a long one. Automatic stays at one on a machine with about 8 GB of RAM or less, with fewer than 4 CPU threads or when computing on the GPU; the own engine on the GPU always runs one at a time. With llama.cpp, the number is passed as `-np`, with the context multiplied so each request keeps the configured size (one means one: llama-server's own default would be 4). A request whose client already disconnected while waiting is dropped without any prefill. For `/v1/completions` **with `suffix`** (never chat) the rule is "latest wins": when a new request arrives from the same client (same `User-Agent`), older requests of that client that are still waiting or have not produced any text yet are ended with an empty, valid completion (editors fire one request per keystroke). Risk: two different programs with the same `User-Agent` asking for autocomplete at the same time would cancel each other. Turn it off with `BURITI_FIM_LATEST_WINS=0`.
 - **Try it:**
 
 ```bash
@@ -226,6 +303,7 @@ For VS Code and JetBrains setup instructions, open the **Buriti Code** page in t
 - Model files are read as untrusted input: the GGUF parser checks bounds everywhere, so a malformed file gives an error, not a crash.
 - Chat history is encrypted with ChaCha20-Poly1305. The key is in your user profile. This protects the files from being opened by mistake or from another account or machine; it does **not** protect against someone who already controls your user session.
 - Text you type is never interpreted as a special token (no injection of chat delimiters).
+- Document search reads only inside the folder you chose (links are not followed), reads PDF and Word files in the isolated child processes, keeps its index encrypted like the history, and breaks anything shaped like a special token in the passages before they reach a model.
 - Buriti has no telemetry. The network is used only when you click a download.
 
 ## Troubleshooting
@@ -240,29 +318,31 @@ For VS Code and JetBrains setup instructions, open the **Buriti Code** page in t
 
 ## Limitations
 
-- CPU-only for Buriti's own engine; GPU only through llama.cpp (untested on real hardware).
+- GPU: both paths (the own engine's `wgpu` and the llama.cpp Vulkan build) were measured on one low-end GPU only (NVIDIA 940MX). Images are not offered while the own engine runs on the GPU.
 - Own engine: see [Models and engines](#models-and-engines) for what it does not run yet. On ARM64 the NEON kernels have only been validated by emulation, cross-compilation and a built-in self-test (no ARM machine was available), so their speed is unmeasured.
 - No pre-built binaries, installer or code signing yet.
-- Tested on one Windows machine so far.
+- Tested by hand on one Windows machine so far; Linux and macOS only through CI, and not yet with version 0.2.0.
+- No editor plugin has been tested end to end.
 
 ## License
 
-Buriti is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (SPDX: `PolyForm-Noncommercial-1.0.0`). This is a *source-available* license, **not** an OSI-approved "open source" license, because it does not allow commercial use.
+Buriti is open source, licensed under the [Apache License 2.0](LICENSE) (SPDX: `Apache-2.0`).
 
 In plain words (the license text is what counts; this summary is not legal advice):
 
-- You may use, study, modify and share Buriti for any **noncommercial purpose**: personal use, research, experiments, hobby projects, personal study, and use by charities, educational institutions, public research, public safety or health, environmental and government organizations.
-- You may **not** use it commercially (for example, selling it, offering it as a paid service, or using it inside a for-profit business) without separate written permission from the author.
-- If you share it, keep the license text (or its URL) and the `Required Notice:` line from the [LICENSE](LICENSE) file.
+- You may use, study, modify and share Buriti, including commercially.
+- Copies and derived works must keep the license and the attribution notices of the [NOTICE](NOTICE) file, and say which files were changed.
+- The license includes a patent grant. It does not grant rights to the Buriti name or logo.
 - It comes as is, without any warranty.
 
-Commercial use is possible by agreement with the licensor, Petrim Tecnologia da Informação ([petrim.com.br](https://petrim.com.br), contato@petrim.com.br).
+Copyright 2026 Petrim Tecnologia da Informação ([petrim.com.br](https://petrim.com.br)). Versions published before 2026-11-30 were released under the PolyForm Noncommercial License 1.0.0.
 
 ### Third-party licenses
 
 - **Models have their own licenses**, independent of Buriti's, and Buriti's license does not change them. Some require attribution, restrict certain uses or forbid commercial use (the catalog marks these as non-commercial). The catalog shows each model's license as a summary; read the full terms on the model's card before using it commercially. Models you point Buriti at are used where they are and keep their own terms.
 - **Dependencies:** on 2026-11-23, the license field of all 254 crates from the registry listed in `Cargo.lock` was checked (read from their `Cargo.toml`): every one is permissive (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and similar, or a dual license that includes a permissive option). This is a check of the declared licenses, not a legal audit, and redistributing a build requires carrying their notices.
 - **llama.cpp** (MIT license) is downloaded by the app on request and is not bundled in this repository.
+- **ggml** (MIT license, part of llama.cpp): the lookup tables and block layouts of some quantization formats are included in the source; see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## Acknowledgements
 

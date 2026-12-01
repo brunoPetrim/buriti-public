@@ -51,6 +51,12 @@ impl Act {
             Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 => Some(Self::quantize(x, 32, true)),
             // Q4_1/Q5_1 têm um mínimo por bloco: precisam da soma da ativação (bsums, de 16 em 16)
             Dtype::Q4_1 | Dtype::Q5_1 => Some(Self::quantize(x, 32, true)),
+            // Q2_K/Q3_K e a familia IQ (quant_ik.rs), como o vec_dot_type do ggml: o IQ4_NL usa o Q8_0
+            // (blocos de 32); os demais usam o Q8_K (blocos de 256).
+            Dtype::IQ4NL if ggml => Some(Self::quantize_ggml(x, false)),
+            Dtype::IQ4NL => Some(Self::quantize(x, 32, true)),
+            d if d.is_ik() && ggml => Some(Self::quantize_ggml(x, true)),
+            _ => Some(Self::quantize(x, 256, true)),
         }
     }
 
@@ -61,6 +67,8 @@ impl Act {
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(0),
             Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 => Some(2),
             Dtype::Q4_1 | Dtype::Q5_1 => Some(3),
+            Dtype::IQ4NL => Some(2),
+            _ => Some(0), // Q2_K, Q3_K e os demais IQ: blocos de 256, como os formatos K
         }
     }
 
@@ -253,6 +261,10 @@ fn scale_min_k4(j: usize, q: &[u8]) -> (i32, i32) {
 
 /// Produto de uma linha quantizada de pesos por uma ativação já quantizada.
 pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    // o IQ4_NL tem kernel AVX2 próprio aqui (abaixo); sem AVX2 cai no caminho escalar de quant_ik.rs
+    if dtype.is_ik() && dtype != Dtype::IQ4NL {
+        return super::quant_ik::dot::<1>(dtype, row, [a])[0];
+    }
     #[cfg(target_arch = "x86_64")]
     {
         if has_avx2() {
@@ -262,6 +274,7 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
                     Dtype::Q8_0 => x86::dot_q8_0(row, a),
                     Dtype::Q4_0 => x86::dot_q4_0(row, a),
                     Dtype::Q5_0 => x86::dot_q5_0(row, a),
+                    Dtype::IQ4NL => x86::dot_iq4_nl(row, a),
                     Dtype::Q4K => x86::dot_q4k::<1>(row, [a])[0],
                     Dtype::Q6K => x86::dot_q6k::<1>(row, [a])[0],
                     Dtype::Q4_1 => x86::dot_q4_1(row, a),
@@ -384,6 +397,15 @@ mod x86 {
 
     kernel32!(dot_q8_0, 34, |blk| _mm256_loadu_si256(blk.as_ptr().add(2) as *const __m256i));
     kernel32!(dot_q4_0, 18, |blk| _mm256_sub_epi8(nibbles(blk.as_ptr().add(2)), _mm256_set1_epi8(8)));
+    /// IQ4_NL (D95): bloco de 32 como o Q4_0 (escala f16 + 16 bytes de nibbles), com os pesos vindos da tabela
+    /// `kvalues_iq4nl`. É o tipo que o llama-quantize usa quando as colunas não são múltiplo de 256.
+    #[inline(always)]
+    unsafe fn iq4nl_weights(blk: &[u8]) -> __m256i {
+        let table = _mm_loadu_si128(crate::native::ggml_tables::KVALUES_IQ4NL.as_ptr() as *const __m128i);
+        _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(table), nibbles(blk.as_ptr().add(2)))
+    }
+    kernel32!(dot_iq4_nl, 18, |blk| iq4nl_weights(blk));
+
     kernel32!(dot_q5_0, 22, |blk| {
         let qh = u32::from_le_bytes([blk[2], blk[3], blk[4], blk[5]]);
         // bit 4 do peso: se for 0, o valor é nibble-16 (bits altos em 1: 0xF0); se for 1, é o nibble
@@ -695,6 +717,7 @@ mod x86 {
 
     kernel32_x4!(dot_q8_0_x4, 34, |blk| _mm256_loadu_si256(blk.as_ptr().add(2) as *const __m256i));
     kernel32_x4!(dot_q4_0_x4, 18, |blk| _mm256_sub_epi8(nibbles(blk.as_ptr().add(2)), _mm256_set1_epi8(8)));
+    kernel32_x4!(dot_iq4_nl_x4, 18, |blk| iq4nl_weights(blk));
     kernel32_x4!(dot_q5_0_x4, 22, |blk| {
         let qh = u32::from_le_bytes([blk[2], blk[3], blk[4], blk[5]]);
         let hi5 = _mm256_andnot_si256(bytes_from_bits_32(qh), _mm256_set1_epi8(0xF0u8 as i8));
@@ -715,15 +738,20 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
                     Dtype::Q8_0 => x86::dot_q8_0_x4(row, a),
                     Dtype::Q4_0 => x86::dot_q4_0_x4(row, a),
                     Dtype::Q5_0 => x86::dot_q5_0_x4(row, a),
+                    Dtype::IQ4NL => x86::dot_iq4_nl_x4(row, a),
                     Dtype::Q4K => x86::dot_q4k::<4>(row, a),
                     Dtype::Q6K => x86::dot_q6k::<4>(row, a),
                     Dtype::Q4_1 => x86::dot_q4_1_x4(row, a),
                     Dtype::Q5_1 => x86::dot_q5_1_x4(row, a),
                     Dtype::Q5K => x86::dot_q5k::<4>(row, a),
-                    Dtype::F32 | Dtype::F16 | Dtype::BF16 => unreachable!("formatos float usam o caminho em float"),
+                    d if d.is_ik() => super::quant_ik::dot::<4>(d, row, a),
+                    _ => unreachable!("formatos float usam o caminho em float"),
                 }
             };
         }
+    }
+    if dtype.is_ik() {
+        return super::quant_ik::dot::<4>(dtype, row, a);
     }
     [dot_row_q(dtype, row, a[0]), dot_row_q(dtype, row, a[1]), dot_row_q(dtype, row, a[2]), dot_row_q(dtype, row, a[3])]
 }
@@ -731,6 +759,9 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
 /// 8 ativações por passada (resultado idêntico a 8 chamadas de `dot_row_q`). Nos formatos K os pesos
 /// são desempacotados uma vez para as 8; nos demais, são dois grupos de 4.
 pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
+    if dtype.is_ik() && dtype != Dtype::IQ4NL {
+        return super::quant_ik::dot::<8>(dtype, row, a);
+    }
     #[cfg(target_arch = "x86_64")]
     {
         if has_avx2() {
@@ -927,7 +958,8 @@ fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
                 acc += d * a.d[i] * sum as f32;
             }
         }
-        Dtype::F32 | Dtype::F16 | Dtype::BF16 => unreachable!("formatos float usam o caminho em float"),
+        d if d.is_ik() => acc = super::quant_ik::dot::<1>(d, row, [a])[0],
+        _ => unreachable!("formatos float usam o caminho em float"),
     }
     acc
 }

@@ -38,6 +38,9 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/models", get(models))
         .route("/chat/completions", post(chat_completions))
         .route("/completions", post(completions))
+        .route("/responses", post(crate::responses::handler)) // D103
+        // D103: audio files are larger than editor prompts (the inner limit wins over the one below)
+        .route("/audio/transcriptions", post(crate::transcribe::handler).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BODY)))
         .route("/embeddings", post(crate::embeddings::handler)) // D77
         .route("/embeddings/plan", get(crate::embeddings::plan_handler))
         .route("/fim/plan", get(crate::fim::plan_handler)) // D78
@@ -54,7 +57,7 @@ fn ct_eq(a: &str, b: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn oai_err(status: StatusCode, kind: &str, msg: impl Into<String>) -> Response {
+pub(crate) fn oai_err(status: StatusCode, kind: &str, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": { "message": msg.into(), "type": kind, "param": null, "code": null } }))).into_response()
 }
 
@@ -87,7 +90,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-fn model_id(s: &crate::config::Settings) -> String {
+pub(crate) fn model_id(s: &crate::config::Settings) -> String {
     if !s.model_path.is_empty() {
         std::path::Path::new(&s.model_path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
     } else {
@@ -101,7 +104,7 @@ async fn models(State(st): State<Shared>) -> Json<Value> {
     // extensão do Buriti (D79): se o modelo carregado aceita `tools`, em que formato e com que ressalvas (ou o que usar no lugar)
     if let Some(m) = data.first_mut() {
         let e = active(&st).await;
-        if e.status().await.state == "ready" {
+        if matches!(e.status().await.state, "ready" | "sleeping") {
             m["buriti_tools"] = e.tool_support().describe();
         }
     }
@@ -134,7 +137,16 @@ fn parse_sampling(v: &Value) -> SamplingOpts {
         frequency_penalty: f("frequency_penalty").map(|x| x.clamp(-2.0, 2.0)),
         presence_penalty: f("presence_penalty").map(|x| x.clamp(-2.0, 2.0)),
         seed: v.get("seed").and_then(|s| s.as_u64().or_else(|| s.as_i64().map(|i| i as u64))),
+        logprobs: None, // validated by each handler (the two endpoints read it differently): `crate::logprobs`
     }
+}
+
+/// The engine's events, with the `logprobs` alternatives cut to the number requested (D91).
+fn engine_events(upstream: engine::ByteStream, logprobs: Option<usize>) -> impl Stream<Item = Value> + Send {
+    sse_events(upstream).map(move |v| match logprobs {
+        Some(n) => crate::logprobs::trim_event(v, n),
+        None => v,
+    })
 }
 
 /// Orçamento de tokens do prompt de um completar. `max_prompt_tokens` (extensão do Buriti, opcional) vale para qualquer
@@ -151,8 +163,8 @@ fn resolve_prompt_budget(v: &Value, has_suffix: bool) -> Option<usize> {
 // ------------------------------------------------ "o último vence" (só FIM)
 
 /// Regra "o último pedido vence" para `/v1/completions` COM `suffix` (nunca no chat). Motivo: o editor dispara um pedido
-/// de autocompletar por tecla e cancela fechando a conexão, mas alguns demoram ou nem fecham, e o motor atende um pedido
-/// por vez: sem isso, os pedidos velhos (já obsoletos) fazem fila na frente do atual e o prefill de cada um gasta dezenas
+/// de autocompletar por tecla e cancela fechando a conexão, mas alguns demoram ou nem fecham, e o motor pode atender um só
+/// pedido por vez (configuração `parallel`, D92): sem isso, os pedidos velhos (já obsoletos) fazem fila na frente do atual e o prefill de cada um gasta dezenas
 /// de segundos de CPU. RISCO: dois programas diferentes pedindo FIM ao mesmo tempo com o mesmo `User-Agent` (por
 /// exemplo dois editores baseados no mesmo cliente HTTP) cancelariam um ao outro; o pedido cancelado recebe uma resposta
 /// vazia e válida (texto vazio, `finish_reason: "stop"`), não um erro. Só vale para pedidos que ainda esperam ou ainda
@@ -308,18 +320,18 @@ fn parse_messages(v: &Value) -> Result<Vec<ChatMsg>, String> {
 
 // ----------------------------------------------------------------- saída
 
-fn rand_id(prefix: &str) -> String {
+pub(crate) fn rand_id(prefix: &str) -> String {
     let mut b = [0u8; 12];
     let _ = getrandom::fill(&mut b);
     format!("{prefix}-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
 /// Id de chamada de função no estilo da OpenAI (`call_<hex>`).
-fn call_id() -> String {
+pub(crate) fn call_id() -> String {
     rand_id("call").replacen('-', "_", 1)
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -327,15 +339,16 @@ fn sse_line(v: &Value) -> Bytes {
     Bytes::from(format!("data: {v}\n\n"))
 }
 
-async fn ready_engine(st: &Shared) -> Result<std::sync::Arc<dyn engine::Engine>, Response> {
+pub(crate) async fn ready_engine(st: &Shared) -> Result<std::sync::Arc<dyn engine::Engine>, Response> {
     let e = active(st).await;
+    e.wake().await.map_err(engine_failure)?;
     if e.status().await.state != "ready" {
         return Err(oai_err(StatusCode::CONFLICT, "model_not_ready", "Nenhum modelo carregado e pronto. Abra o Buriti, escolha o modelo e inicie o motor."));
     }
     Ok(e)
 }
 
-fn engine_failure(e: String) -> Response {
+pub(crate) fn engine_failure(e: String) -> Response {
     if let Some(msg) = e.strip_prefix(engine::BAD_REQUEST) {
         oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", msg.trim().to_string())
     } else {
@@ -343,7 +356,7 @@ fn engine_failure(e: String) -> Response {
     }
 }
 
-fn sse_response(body: impl futures_util::Stream<Item = Bytes> + Send + 'static) -> Response {
+pub(crate) fn sse_response(body: impl futures_util::Stream<Item = Bytes> + Send + 'static) -> Response {
     let body = body.map(Ok::<_, Infallible>);
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream")
@@ -361,7 +374,7 @@ fn chunk_parts(v: &Value, chat: bool) -> (String, Option<String>) {
 
 /// Contagem de tokens de um bloco do motor (`usage`), normalizada para os três campos da OpenAI. Aceita só números;
 /// o `total_tokens` que faltar é a soma dos outros dois. Qualquer outra coisa (por exemplo os `timings` do llama.cpp) é descartada.
-fn normalize_usage(v: &Value) -> Option<Value> {
+pub(crate) fn normalize_usage(v: &Value) -> Option<Value> {
     let u = v.get("usage").filter(|u| u.is_object())?;
     let p = u.get("prompt_tokens").and_then(Value::as_u64)?;
     let c = u.get("completion_tokens").and_then(Value::as_u64)?;
@@ -379,13 +392,18 @@ fn wants_stream_usage(body: &Value) -> bool {
 /// `choices: []` (como a OpenAI), logo depois do bloco do `finish_reason`. Sem `include_usage` o `usage` nunca sai.
 fn stream_chunks(v: &Value, chat: bool, include_usage: bool, mk: &dyn Fn(Vec<Value>, Option<Value>) -> Value) -> Vec<Value> {
     let (text, finish) = chunk_parts(v, chat);
+    let logprobs = &v["choices"][0]["logprobs"]; // D91: null unless requested
     let mut out = Vec::new();
-    if !(text.is_empty() && finish.is_none()) {
+    if !(text.is_empty() && finish.is_none() && logprobs.is_null()) {
         let choice = if chat {
             let delta = if text.is_empty() { json!({}) } else { json!({ "content": text }) };
-            json!({ "index": 0, "delta": delta, "finish_reason": finish })
+            let mut c = json!({ "index": 0, "delta": delta, "finish_reason": finish });
+            if !logprobs.is_null() {
+                c["logprobs"] = logprobs.clone();
+            }
+            c
         } else {
-            json!({ "index": 0, "text": text, "logprobs": null, "finish_reason": finish })
+            json!({ "index": 0, "text": text, "logprobs": logprobs, "finish_reason": finish })
         };
         out.push(mk(vec![choice], None));
     }
@@ -409,61 +427,167 @@ fn parse_body(raw: &[u8]) -> Result<Value, Response> {
 
 // -------------------------------------------------------------- endpoints
 
-async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match parse_body(&raw) {
-        Ok(b) => b,
-        Err(r) => return r,
-    };
-    if let Some(m) = unsupported(&body, true) {
-        return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", m);
+/// A chat request accepted and running in the engine: its events and what is needed to shape the answer.
+pub(crate) struct ChatRun {
+    pub upstream: engine::ByteStream,
+    /// set when the answer must be read back as function calls
+    pub tool: Option<(tools::ToolFormat, Vec<String>, tools::ToolChoice)>,
+    pub logprobs: Option<usize>,
+}
+
+fn bad_request(msg: impl Into<String>) -> Response {
+    oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", msg)
+}
+
+/// Takes the `input_audio` parts out of `messages` (the OpenAI shape, base64 WAV only); `usize` is the message index.
+fn take_audios(body: &mut Value) -> Result<Vec<(usize, Vec<u8>)>, String> {
+    let mut out = Vec::new();
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return Ok(out) };
+    for (mi, m) in messages.iter_mut().enumerate() {
+        let user = m.get("role").and_then(Value::as_str) == Some("user");
+        let Some(parts) = m.get_mut("content").and_then(Value::as_array_mut) else { continue };
+        let is_audio = |p: &Value| p.get("type").and_then(Value::as_str) == Some("input_audio");
+        for p in parts.iter().filter(|p| is_audio(p)) {
+            if !user {
+                return Err("Audio is only accepted in user messages.".into());
+            }
+            if out.len() >= crate::audio::MAX_AUDIOS_PER_REQUEST {
+                return Err("Only one audio per request is supported; remove the earlier audio from the history.".into());
+            }
+            let a = p.get("input_audio").and_then(Value::as_object).ok_or("An `input_audio` part needs the object `input_audio` with `data` and `format`.")?;
+            if a.get("format").and_then(Value::as_str) != Some("wav") {
+                return Err("`input_audio.format` must be `wav`.".into());
+            }
+            let data = a.get("data").and_then(Value::as_str).ok_or("`input_audio.data` is missing.")?;
+            if data.len() > crate::transcribe::MAX_BODY.div_ceil(3) * 4 || data.is_empty() || data.len() % 4 != 0 {
+                return Err("`input_audio.data` is not valid base64 or is too large.".into());
+            }
+            let pad = data.bytes().rev().take(2).take_while(|&c| c == b'=').count();
+            let wav = crate::image::b64_decode_exact(data, data.len() / 4 * 3 - pad).map_err(|_| "`input_audio.data` is not valid base64.".to_string())?;
+            out.push((mi, wav));
+        }
+        parts.retain(|p| !is_audio(p));
     }
+    Ok(out)
+}
+
+/// Checks a `/v1/chat/completions` body and starts it. `raw` is the body as text (the key order of `tools` matters).
+/// `/v1/responses` (D103) builds an equivalent body and goes through here too.
+pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Result<ChatRun, Response> {
+    if let Some(m) = unsupported(&body, true) {
+        return Err(bad_request(m));
+    }
+    let logprobs = crate::logprobs::parse_chat(&body).map_err(bad_request)?;
     // com ferramentas (D79) as mensagens são montadas por `tools::plan` (precisa do motor, que diz o formato do modelo)
     let uses_tools = tools::wants_tools(&body);
-    let plain = if uses_tools {
-        None
-    } else {
-        match parse_messages(&body) {
-            Ok(m) => Some(m),
-            Err(e) => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
-        }
-    };
-    // saída restrita (D82): `response_format` com `json_object` ou `json_schema`
-    let constraint = match crate::jsonschema::from_response_format(&body) {
-        Ok(c) => c,
-        Err(e) => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
-    };
-    if constraint.is_some() && uses_tools {
-        return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", "`response_format` cannot be combined with `tools` in this version.");
+    // D103: a forced call without anything to call used to be ignored
+    let forces = body.get("tool_choice").is_some_and(|c| c.is_object() || c == "required");
+    if forces && !uses_tools {
+        return Err(bad_request("`tool_choice` forces a function call, but there are no `tools`."));
     }
-    let engine = match ready_engine(&st).await {
-        Ok(e) => e,
-        Err(r) => return r,
-    };
+    // D103: `image_url` parts leave the messages here; they are decoded once the engine says what it takes
+    let images = crate::v1_images::take_images(&mut body).map_err(bad_request)?;
+    if !images.is_empty() && uses_tools {
+        return Err(bad_request("Images cannot be combined with `tools` in this version."));
+    }
+    let audios = take_audios(&mut body).map_err(bad_request)?;
+    if !audios.is_empty() && (uses_tools || !images.is_empty()) {
+        return Err(bad_request("Audio cannot be combined with `tools` or images in this version."));
+    }
+    let plain = if uses_tools { None } else { Some(parse_messages(&body).map_err(bad_request)?) };
+    // saída restrita (D82): `response_format` com `json_object` ou `json_schema`
+    let mut constraint = crate::jsonschema::from_response_format(&body).map_err(bad_request)?;
+    if constraint.is_some() && uses_tools {
+        return Err(bad_request("`response_format` cannot be combined with `tools` in this version."));
+    }
+    let engine = ready_engine(st).await?;
     if constraint.is_some() && !engine.supports_constraint() {
-        return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", "`response_format` is only available with Buriti's own engine (Settings, Engine); the llama.cpp engine does not apply it here.");
+        return Err(bad_request("`response_format` is only available with Buriti's own engine (Settings, Engine); the llama.cpp engine does not apply it here."));
     }
     let (messages, tool) = match plain {
         Some(m) => (m, None),
-        None => match tools::plan(&body, &raw, &engine.tool_support()) {
-            Ok(p) => {
-                let parses = p.parses();
-                (p.messages, parses.then_some((p.fmt, p.offered, p.choice)))
+        None => {
+            let p = tools::plan(&body, raw, &engine.tool_support()).map_err(bad_request)?;
+            // D103: a forced call is enforced with a grammar
+            if matches!(p.choice, tools::ToolChoice::Required | tools::ToolChoice::Named(_)) {
+                if !engine.supports_constraint() {
+                    return Err(bad_request("`tool_choice` \"required\" or a named function can only be enforced by Buriti's own engine; use \"auto\"."));
+                }
+                constraint = crate::forced::grammar(&body, &p.fmt, &p.offered, &p.choice).map_err(bad_request)?;
             }
-            Err(e) => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
-        },
+            let parses = p.parses();
+            (p.messages, parses.then_some((p.fmt, p.offered, p.choice)))
+        }
+    };
+    // D91: a call is buffered and rewritten into `tool_calls`, so its tokens have no place in `logprobs.content`; refused rather
+    // than answered with entries that do not match the content (`tool_choice: "none"` parses nothing and is accepted)
+    if logprobs.is_some() && tool.is_some() {
+        return Err(bad_request("`logprobs` cannot be combined with `tools` in this version."));
+    }
+    let images = if images.is_empty() {
+        vec![]
+    } else {
+        let Some(caps) = engine.vision() else {
+            return Err(bad_request("The active model or engine does not accept images. Use Buriti's own engine on the CPU with a vision model."));
+        };
+        let decoded = tokio::task::spawn_blocking(move || images.iter().map(|i| crate::v1_images::to_chat_image(i, caps)).collect::<Result<Vec<_>, _>>()).await;
+        let decoded = match decoded {
+            Ok(r) => r.map_err(bad_request)?,
+            Err(_) => return Err(oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the image.")),
+        };
+        let tokens = decoded.iter().map(|i| i.n_tiles() * caps.per_tile + 8).sum();
+        crate::attach::check_context(&messages, st.settings.read().await.ctx_size, tokens).map_err(|e| bad_request(crate::errcode::english(&e)))?;
+        decoded
+    };
+    let audios = if audios.is_empty() {
+        vec![]
+    } else {
+        let Some(caps) = engine.audio() else {
+            return Err(bad_request("The active model or engine does not accept audio. Load an audio model (Voxtral Mini) with its audio projector."));
+        };
+        let decoded = tokio::task::spawn_blocking(move || {
+            audios
+                .into_iter()
+                .map(|(msg, file)| {
+                    let s = crate::wavconv::to_16k_mono(&file)?;
+                    let samples = s.iter().map(|&v| v as f32 / 32768.0).collect();
+                    Ok(crate::audio::ChatAudio { msg, wav: crate::transcribe::wav_of(&s), samples })
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .await;
+        let decoded = match decoded {
+            Ok(r) => r.map_err(bad_request)?,
+            Err(_) => return Err(oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio.")),
+        };
+        let tokens = decoded.iter().map(|a| caps.tokens(a.samples.len())).sum();
+        crate::attach::check_context(&messages, st.settings.read().await.ctx_size, tokens).map_err(|e| bad_request(crate::errcode::english(&e)))?;
+        decoded
     };
     let req = ChatRequest {
         messages,
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
         max_tokens: parse_max_tokens(&body),
         stop: parse_stop(&body),
-        sampling: parse_sampling(&body),
-        images: vec![], // `image_url` ainda é recusado nesta API (precisaria de decodificadores de PNG/JPEG; D58)
+        sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
+        images,
+        audios,
         constraint,
     };
-    let upstream = match engine.chat(req).await {
-        Ok(s) => s,
-        Err(e) => return engine_failure(e),
+    let upstream = engine.chat(req).await.map_err(engine_failure)?;
+    Ok(ChatRun { upstream, tool, logprobs })
+}
+
+async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
+    let body = match parse_body(&raw) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let stream_out = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let include_usage = wants_stream_usage(&body);
+    let ChatRun { upstream, tool, logprobs } = match start_chat(&st, body, &raw).await {
+        Ok(r) => r,
+        Err(r) => return r,
     };
     let (id, created, model) = (rand_id("chatcmpl"), unix_now(), model_id(&*st.settings.read().await));
     let (id_c, model_c) = (id.clone(), model.clone());
@@ -475,8 +599,7 @@ async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
         c
     };
 
-    if body.get("stream").and_then(Value::as_bool).unwrap_or(false) {
-        let include_usage = wants_stream_usage(&body);
+    if stream_out {
         let first = sse_line(&mk(vec![json!({ "index": 0, "delta": { "role": "assistant", "content": "" }, "finish_reason": null })], None));
         let done = stream::once(async { Bytes::from_static(b"data: [DONE]\n\n") });
         if let Some((fmt, offered, choice)) = tool {
@@ -485,15 +608,17 @@ async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
             let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_stream_chunks(&v, &mut ts, &choice, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
             return sse_response(stream::once(async move { first }).chain(events).chain(done));
         }
-        let events = sse_events(upstream).flat_map(move |v| stream::iter(stream_chunks(&v, true, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
+        let events = engine_events(upstream, logprobs).flat_map(move |v| stream::iter(stream_chunks(&v, true, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
         let all = stream::once(async move { first }).chain(events).chain(done);
         return sse_response(all);
     }
 
     let (mut text, mut finish, mut usage) = (String::new(), "stop".to_string(), None);
-    let mut events = Box::pin(sse_events(upstream));
+    let mut lp = Value::Null;
+    let mut events = Box::pin(engine_events(upstream, logprobs));
     while let Some(v) = events.next().await {
         let (t, f) = chunk_parts(&v, true);
+        crate::logprobs::merge(&mut lp, &v["choices"][0]["logprobs"]);
         text.push_str(&t);
         if let Some(f) = f {
             finish = f;
@@ -516,6 +641,9 @@ async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
     };
     let mut out = json!({ "id": id, "object": "chat.completion", "created": created, "model": model,
         "choices": [{ "index": 0, "message": message, "finish_reason": finish }] });
+    if logprobs.is_some() {
+        out["choices"][0]["logprobs"] = lp;
+    }
     if let Some(e) = extra {
         out["buriti_tool_call_error"] = json!(e);
     }
@@ -527,13 +655,14 @@ async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
 
 /// O que há de errado com a resposta de um pedido com ferramentas, para o campo `buriti_tool_call_error` (extensão do
 /// Buriti): o texto parecia uma chamada mas não passou na validação, ou `tool_choice` pedia uma chamada e não veio nenhuma.
-/// Não há decodificação restrita: o JSON do modelo pode vir inválido e a escolha de `tool_choice` não é imposta.
-fn tool_error(o: &tools::Outcome, choice: &tools::ToolChoice) -> Option<String> {
+/// Com `auto` não há decodificação restrita: o JSON do modelo pode vir inválido. `required` e função nomeada são impostos
+/// por gramática (D103), mas a resposta ainda pode ser cortada no meio (`max_tokens`, `stop`).
+pub(crate) fn tool_error(o: &tools::Outcome, choice: &tools::ToolChoice) -> Option<String> {
     if let Some(e) = &o.error {
         return Some(e.clone());
     }
     let forced = matches!(choice, tools::ToolChoice::Required | tools::ToolChoice::Named(_));
-    (forced && o.calls.is_empty()).then(|| "`tool_choice` pedia uma chamada de função, mas o modelo respondeu só texto (sem decodificação restrita, o Buriti não consegue obrigar).".to_string())
+    (forced && o.calls.is_empty()).then(|| "`tool_choice` required a function call, but the answer ended before a complete one (cut by `max_tokens`, a `stop` text or the context).".to_string())
 }
 
 /// Blocos de saída (formato da OpenAI) de um evento do motor num pedido com ferramentas: o texto comum vira `delta.content`
@@ -580,6 +709,10 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     if let Some(m) = unsupported(&body, false) {
         return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", m);
     }
+    let logprobs = match crate::logprobs::parse_completions(&body) {
+        Ok(l) => l,
+        Err(e) => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
+    };
     // `prompt`: texto, ou lista de textos (usa o primeiro); listas de tokens não são suportadas
     let prompt = match body.get("prompt") {
         Some(Value::String(s)) => s.clone(),
@@ -598,7 +731,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
         max_tokens: parse_max_tokens(&body),
         stop: parse_stop(&body),
-        sampling: parse_sampling(&body),
+        sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
         max_prompt_tokens: resolve_prompt_budget(&body, has_suffix),
     };
     let (id, created, model) = (rand_id("cmpl"), unix_now(), model_id(&*st.settings.read().await));
@@ -627,7 +760,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         Ok(s) => s,
         Err(e) => return engine_failure(e),
     };
-    let events = track(sse_events(upstream), ticket);
+    let events = track(engine_events(upstream, logprobs), ticket);
 
     if stream_out {
         let include_usage = wants_stream_usage(&body);
@@ -637,15 +770,17 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
 
     let (mut text, mut finish, mut usage) = (String::new(), "stop".to_string(), None);
     let mut events = events;
+    let mut lp = Value::Null;
     while let Some(v) = events.next().await {
         let (t, f) = chunk_parts(&v, false);
+        crate::logprobs::merge(&mut lp, &v["choices"][0]["logprobs"]);
         text.push_str(&t);
         if let Some(f) = f {
             finish = f;
         }
         usage = normalize_usage(&v).or(usage);
     }
-    Json(mk(vec![json!({ "index": 0, "text": text, "logprobs": null, "finish_reason": finish })], usage)).into_response()
+    Json(mk(vec![json!({ "index": 0, "text": text, "logprobs": lp, "finish_reason": finish })], usage)).into_response()
 }
 
 #[cfg(test)]
@@ -799,6 +934,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn logprobs_pass_through_the_stream_and_are_trimmed() {
+        // an entry-only chunk (no text yet), then text with entries, then the end; llama-server sends more alternatives than 0
+        let sse = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":null,\"logprobs\":{\"content\":[{\"token\":\"a\",\"top_logprobs\":[1]}]}}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ab\"},\"finish_reason\":null,\"logprobs\":{\"content\":[{\"token\":\"b\",\"top_logprobs\":[2]}]}}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let run = |chat: bool, n: Option<usize>| {
+            let input: engine::ByteStream = Box::pin(stream::iter(vec![Ok::<Bytes, Box<dyn std::error::Error + Send + Sync>>(Bytes::from(sse.to_string()))]));
+            super::engine_events(input, n).flat_map(move |v| stream::iter(stream_chunks(&v, chat, false, &mk_test))).collect::<Vec<_>>()
+        };
+        let out = run(true, Some(0)).await;
+        assert_eq!(out.len(), 3, "the chunk that only carries logprobs is not dropped");
+        assert_eq!(out[0]["choices"][0]["logprobs"], json!({ "content": [{ "token": "a", "top_logprobs": [] }] }));
+        assert_eq!(out[1]["choices"][0]["delta"]["content"], "ab");
+        assert!(out[2]["choices"][0].get("logprobs").is_none(), "no logprobs key when there is nothing to say");
+        let out = run(true, Some(1)).await;
+        assert_eq!(out[1]["choices"][0]["logprobs"]["content"][0]["top_logprobs"], json!([2]));
+        // completions keep the `logprobs` key (null when absent), as before D91
+        let out = run(false, Some(1)).await;
+        assert!(out[0]["choices"][0]["logprobs"].is_object());
+        assert!(out.last().unwrap()["choices"][0].as_object().unwrap().contains_key("logprobs"));
+    }
+
+    #[tokio::test]
     async fn usage_rides_on_the_final_native_chunk() {
         // motor próprio: finish_reason e usage no MESMO bloco -> dois blocos de saída (finish, depois usage)
         let native = "data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,\"text\":\"\",\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":6,\"total_tokens\":10}}\n\n";
@@ -834,6 +995,11 @@ mod tests {
         assert_eq!(m[2].content, "");
         assert!(parse_messages(&json!({ "messages": [{ "role": "tool", "content": "x" }] })).is_err());
         assert!(parse_messages(&json!({ "messages": [{ "role": "user", "content": [{ "type": "image_url" }] }] })).is_err());
+        let mut b = json!({ "messages": [{ "role": "user", "content": [{ "type": "text", "text": "hi" }, { "type": "input_audio", "input_audio": { "data": "UklGRg==", "format": "wav" } }] }] });
+        assert_eq!(take_audios(&mut b).unwrap(), vec![(0, b"RIFF".to_vec())]);
+        assert_eq!(b["messages"][0]["content"].as_array().unwrap().len(), 1);
+        let mut mp3 = json!({ "messages": [{ "role": "user", "content": [{ "type": "input_audio", "input_audio": { "data": "UklGRg==", "format": "mp3" } }] }] });
+        assert!(take_audios(&mut mp3).unwrap_err().contains("wav"));
         assert!(parse_messages(&json!({ "messages": [] })).is_err());
         // `tools` vale no chat (D79) e continua recusado em /v1/completions; `functions` (formato antigo) é recusado nos dois
         assert!(unsupported(&json!({ "tools": [{ "type": "function" }] }), true).is_none());
@@ -919,3 +1085,7 @@ mod tests {
         assert!(tool_error(&named, &tools::ToolChoice::None).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "api_http_tests.rs"]
+mod api_http_tests;

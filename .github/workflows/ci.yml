@@ -1,10 +1,8 @@
-# Buriti continuous integration. See docs/CI.md (costs, how to run Windows and macOS by hand, what it does NOT cover).
+# Buriti continuous integration. It runs ONLY in a public repository (every job checks it): standard machines are free
+# there. In a private repository the jobs are skipped and use no minutes.
 #
-# - On every push to main and on pull requests: Linux x86-64 only.
+# - On every push to main and on pull requests that change code: Linux x86-64 only.
 # - By hand (Actions > CI > Run workflow) you choose where it runs: tick or untick "linux", "windows" and "macos".
-#   Untick Linux and tick only macOS (or only Windows) to run just that one.
-# - Windows minutes cost about 1.7x the Linux ones and macOS about 10x, and the repository is private (US$ 12 included
-#   per month on the Free plan).
 #
 # Security: minimal permissions (read only), only official GitHub actions pinned by commit hash (the tag stays in the
 # comment), Rust through the `rustup` that already ships on the machine, and NOTHING from third parties is executed:
@@ -12,9 +10,28 @@
 name: CI
 
 on:
+  # the public repository also holds the web site: only changes to the program start a run
   push:
     branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "web/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "buriti.rc"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "web/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "buriti.rc"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
       linux:
@@ -45,7 +62,7 @@ env:
 jobs:
   test:
     name: ${{ matrix.name }}
-    if: github.event_name != 'workflow_dispatch' || inputs.linux
+    if: github.event.repository.private == false && (github.event_name != 'workflow_dispatch' || inputs.linux)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -76,7 +93,7 @@ jobs:
 
   windows:
     name: ${{ matrix.name }}
-    if: github.event_name == 'workflow_dispatch' && inputs.windows
+    if: github.event.repository.private == false && github.event_name == 'workflow_dispatch' && inputs.windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -107,7 +124,7 @@ jobs:
 
   macos:
     name: ${{ matrix.name }}
-    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    if: github.event.repository.private == false && github.event_name == 'workflow_dispatch' && inputs.macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:

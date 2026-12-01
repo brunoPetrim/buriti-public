@@ -1,9 +1,9 @@
 [package]
 name = "buriti"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Interface web local e leve para rodar modelos de IA open source"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "Apache-2.0"
 
 # Dependências mantidas no mínimo de propósito.
 [dependencies]
@@ -24,6 +24,9 @@ flate2 = "1"
 # texto de PDF anexado (D55): roda só no processo filho isolado (`--pdf-extract`), nunca no servidor
 lopdf = { version = "0.47", default-features = false }
 tar = "0.4"
+# images sent to `/v1` as data URLs (D103): decoded only in the isolated child process (`--image-decode`)
+png = "0.18"
+zune-jpeg = "0.5"
 # motor próprio: mapeia o .gguf em memória e paraleliza o produto matriz-vetor
 memmap2 = "0.9"
 rayon = "1"

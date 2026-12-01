@@ -1,7 +1,7 @@
-//! Anexos do chat (texto, código e PDF).
+//! Anexos do chat (texto, código, PDF e DOCX; imagens em `crate::image`, áudio em `crate::audio`).
 //!
 //! Os arquivos NUNCA são guardados nem enviados para fora: o navegador lê texto/código sozinho e manda
-//! só os bytes de PDF para o servidor local (loopback), que devolve o texto extraído. Nada vai para o
+//! só os bytes de PDF e de DOCX para o servidor local (loopback), que devolve o texto extraído. Nada vai para o
 //! histórico além do nome, tamanho e tipo (ver `history::AttachMeta`).
 //!
 //! O conteúdo de um anexo é TEXTO NÃO CONFIÁVEL: a interface o põe na mensagem como dado, dentro de um
@@ -46,12 +46,7 @@ pub fn finish_pdf_text(r: Result<String, String>) -> Result<PdfText, String> {
     if text.trim().is_empty() {
         return Err(crate::errcode::coded("err_attach_nopdftext", &[], "The PDF has no selectable text (it may be scanned); there is no OCR in this version."));
     }
-    let total = text.chars().count();
-    if total > MAX_PDF_TEXT_CHARS {
-        let cut: String = text.chars().take(MAX_PDF_TEXT_CHARS).collect();
-        return Ok(PdfText { chars: MAX_PDF_TEXT_CHARS, text: cut, truncated: true });
-    }
-    Ok(PdfText { text, chars: total, truncated: false })
+    Ok(cut_text(text))
 }
 
 /// Caminho completo de um PDF recebido: limites, cabeçalho e extração.
@@ -75,6 +70,47 @@ pub fn process_pdf_with(bytes: &[u8], extract: impl FnOnce(&[u8]) -> Result<Stri
     finish_pdf_text(extract(bytes))
 }
 
+/// Full path of a received DOCX: limits, header and extraction (isolated child, `crate::docx`).
+pub fn process_docx(bytes: &[u8]) -> Result<PdfText, String> {
+    process_docx_with(bytes, crate::docx::extract_via_child)
+}
+
+/// Like `process_docx`, with the extractor injected (unit tests cannot run the binary again).
+pub fn process_docx_with(bytes: &[u8], extract: impl FnOnce(&[u8]) -> Result<String, String>) -> Result<PdfText, String> {
+    if bytes.is_empty() {
+        return Err(crate::errcode::coded("err_attach_empty", &[], "The file is empty."));
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(too_big());
+    }
+    // an encrypted Office file is an OLE compound file, not a zip
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        return Err(crate::docx::msg_protected());
+    }
+    if !bytes.starts_with(b"PK") {
+        return Err(crate::errcode::coded("err_attach_notdocx", &[], "The file does not look like a Word document (.docx)."));
+    }
+    let text = match extract(bytes) {
+        Ok(t) => t,
+        Err(e) if crate::docx::is_final_message(&e) => return Err(e),
+        Err(e) => return Err(crate::errcode::coded("err_attach_docx", &[&e], format!("Could not read the Word document: {e}"))),
+    };
+    if text.trim().is_empty() {
+        return Err(crate::errcode::coded("err_attach_nodocxtext", &[], "The document has no text (only text is read, not images)."));
+    }
+    Ok(cut_text(text))
+}
+
+/// Cuts a huge extracted text and says so.
+fn cut_text(text: String) -> PdfText {
+    let total = text.chars().count();
+    if total > MAX_PDF_TEXT_CHARS {
+        let cut: String = text.chars().take(MAX_PDF_TEXT_CHARS).collect();
+        return PdfText { chars: MAX_PDF_TEXT_CHARS, text: cut, truncated: true };
+    }
+    PdfText { text, chars: total, truncated: false }
+}
+
 pub fn too_big() -> String {
     let mb = (MAX_FILE_BYTES / (1024 * 1024)).to_string();
     crate::errcode::coded("err_attach_big", &[&mb], format!("The file is too large (limit of {mb} MB)."))
@@ -90,9 +126,11 @@ pub fn message_limit(ctx_size: u32) -> usize {
 /// Rede de segurança do servidor: recusa o pedido só se a ÚLTIMA mensagem (a que não dá para cortar) passa do limite.
 /// As mensagens antigas NÃO contam: os motores já descartam as mais velhas quando a conversa passa do contexto
 /// (o motor próprio em `native::generate`), então conversas longas sem anexo continuam funcionando.
-pub fn check_context(messages: &[ChatMsg], ctx_size: u32) -> Result<(), String> {
+/// `extra` = tokens of attachments that are not text (the audio, wherever it is in the conversation: llama-server does not
+/// drop it, so it always takes context).
+pub fn check_context(messages: &[ChatMsg], ctx_size: u32, extra: usize) -> Result<(), String> {
     let Some(last) = messages.last() else { return Ok(()) };
-    let used = estimate_tokens(&last.content);
+    let used = estimate_tokens(&last.content) + extra;
     let limit = message_limit(ctx_size);
     if used > limit {
         return Err(crate::errcode::coded(
@@ -160,17 +198,40 @@ mod tests {
         assert_eq!(message_limit(1000), 900);
         // 3150 caracteres = 900 tokens estimados
         let m = [msg(&"a".repeat(3150))];
-        assert!(check_context(&m, 1000).is_ok()); // no limite exato passa
-        assert!(check_context(&[msg(&"a".repeat(3151))], 1000).is_err());
-        let e = check_context(&m, 512).unwrap_err();
+        assert!(check_context(&m, 1000, 0).is_ok()); // no limite exato passa
+        assert!(check_context(&[msg(&"a".repeat(3151))], 1000, 0).is_err());
+        let e = check_context(&m, 512, 0).unwrap_err();
         let en = crate::errcode::english(&e);
         assert!(en.contains("about 900 tokens") && en.contains("limit is 461"), "{e}");
         // conversa longa com última mensagem curta: passa (os motores cortam as antigas)
         let longa = [msg(&"a".repeat(20000)), msg("ok"), msg(&"b".repeat(20000)), msg("e agora?")];
-        assert!(check_context(&longa, 1000).is_ok());
+        assert!(check_context(&longa, 1000, 0).is_ok());
         // o anexo grande está na última mensagem: recusa
         let com_anexo = [msg("oi"), msg(&"c".repeat(20000))];
-        assert!(check_context(&com_anexo, 1000).is_err());
-        assert!(check_context(&[], 1000).is_ok());
+        assert!(check_context(&com_anexo, 1000, 0).is_err());
+        assert!(check_context(&[], 1000, 0).is_ok());
+        // audio tokens count on top of the last message: 900 is the limit of a context of 1000
+        let short = [msg("abcd")]; // 2 tokens
+        assert!(check_context(&short, 1000, 898).is_ok());
+        assert!(check_context(&short, 1000, 899).is_err());
+    }
+
+    #[test]
+    fn docx_limits_header_and_messages() {
+        let code = |r: Result<PdfText, String>| crate::errcode::code_of(&r.unwrap_err()).unwrap();
+        let ex = |_: &[u8]| Ok("text".to_string());
+        assert_eq!(code(process_docx_with(b"", ex)), "err_attach_empty");
+        let mut big = b"PK".to_vec();
+        big.resize(MAX_FILE_BYTES + 1, 0);
+        assert_eq!(code(process_docx_with(&big, ex)), "err_attach_big");
+        big.truncate(MAX_FILE_BYTES);
+        assert_eq!(process_docx_with(&big, ex).unwrap().text, "text");
+        assert_eq!(code(process_docx_with(b"%PDF-1.4", ex)), "err_attach_notdocx");
+        assert_eq!(code(process_docx_with(&[0xD0, 0xCF, 0x11, 0xE0, 0], ex)), "err_attach_docx_locked");
+        assert_eq!(code(process_docx_with(b"PK..", |_| Ok(" \n\t".into()))), "err_attach_nodocxtext");
+        assert_eq!(code(process_docx_with(b"PK..", |_| Err("bad zip".into()))), "err_attach_docx");
+        assert_eq!(code(process_docx_with(b"PK..", |_| Err(crate::docx::msg_too_much()))), "err_attach_docx_huge");
+        let cut = process_docx_with(b"PK..", |_| Ok("\u{e9}".repeat(MAX_PDF_TEXT_CHARS + 3))).unwrap();
+        assert!(cut.truncated && cut.chars == MAX_PDF_TEXT_CHARS && cut.text.chars().count() == MAX_PDF_TEXT_CHARS);
     }
 }

@@ -15,7 +15,7 @@ for (const f of ["i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js"]) {
   if (fs.existsSync(p)) src += fs.readFileSync(p, "utf8") + "\n";
 }
 const { I18N, LANG_NAMES } = new Function(src + "; return { I18N, LANG_NAMES };")();
-const html = fs.readFileSync(path.join(web, "index.html"), "utf8");
+const html = fs.readFileSync(path.join(web, "index.html"), "utf8") + fs.readFileSync(path.join(web, "search.js"), "utf8");
 
 const used = new Set();
 for (const m of html.matchAll(/\bt\(\s*"([a-z0-9_]+)"\s*\)/gi)) used.add(m[1]);

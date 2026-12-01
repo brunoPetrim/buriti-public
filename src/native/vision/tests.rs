@@ -996,7 +996,7 @@ fn server_prompt_build_and_key() {
     let Ok(p) = std::env::var("BURITI_TEST_LM") else { return };
     let tok = Tokenizer::from_gguf(&Gguf::open(std::path::Path::new(&p)).unwrap()).unwrap();
     let m = |r: &str, c: &str| ChatMsg { role: r.into(), content: c.into() };
-    let img = |k: &str, msg: usize, grid: (usize, usize)| ChatImage { msg, grid, tiles: vec![tile_of(k); if grid.0 * grid.1 > 0 { grid.0 * grid.1 + 1 } else { 1 }] };
+    let img = |k: &str, msg: usize, grid: (usize, usize)| ChatImage { msg, grid, tiles: vec![tile_of(k); if grid.0 * grid.1 > 0 { grid.0 * grid.1 + 1 } else { 1 }], size: None };
     let msgs = [m("user", &format!("{IMAGE_MARKER}{IMAGE_MARKER}oi")), m("assistant", "ok"), m("user", "e agora?")];
     let (ids, ip) = prompt::build_prompt(&tok, 64, &msgs, &[img("disc", 0, (0, 0))]).unwrap();
     assert_eq!(ip.slots.len(), 64, "o <__media__> digitado não pode criar posições de imagem");
@@ -1026,7 +1026,7 @@ fn server_chat_with_image_and_cache() {
     use crate::native::model::Model;
     let Some(path) = real_path() else { panic!("defina BURITI_TEST_MMPROJ") };
     let lm = Model::load(std::path::Path::new(&std::env::var("BURITI_TEST_LM").expect("defina BURITI_TEST_LM"))).unwrap();
-    let mm = Mmproj::open(&path).unwrap();
+    let mm = super::Tower::Smol(Mmproj::open(&path).unwrap());
     let mut sess = lm.new_session(1024);
     let ask = |sess: &mut crate::native::model::Session, kind: &str, q: &str| -> (String, f32) {
         let req = ChatRequest {
@@ -1035,7 +1035,8 @@ fn server_chat_with_image_and_cache() {
             max_tokens: Some(30),
             stop: vec![],
             sampling: Default::default(),
-            images: vec![ChatImage { msg: 0, grid: (0, 0), tiles: vec![tile_of(kind)] }],
+            images: vec![ChatImage { msg: 0, grid: (0, 0), tiles: vec![tile_of(kind)], size: None }],
+            audios: vec![],
             constraint: None,
         };
         let (tx, mut rx) = tokio::sync::mpsc::channel::<axum::body::Bytes>(1024);

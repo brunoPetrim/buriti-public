@@ -68,7 +68,10 @@ pub fn router(state: Shared) -> Router {
         .route("/models", get(list_models))
         .route("/fs", get(fs_list))
         .route("/system", get(system))
+        .route("/resources", get(resources))
+        .route("/parallel", get(crate::parallel::plan_handler))
         .route("/vision", get(vision_caps))
+        .route("/audio", get(audio_caps))
         .route("/catalog", get(catalog_list))
         .route("/catalog/download", post(catalog_download))
         .route("/engine/download", post(engine_download))
@@ -81,9 +84,12 @@ pub fn router(state: Shared) -> Router {
         .route("/chat", post(chat).layer(DefaultBodyLimit::max(attach::CHAT_BODY_MAX)))
         // bytes de PDF vão só para este servidor local; o corpo é lido com teto dentro do handler
         .route("/attach/pdf", post(attach_pdf).layer(DefaultBodyLimit::disable()))
+        .route("/attach/docx", post(attach_docx).layer(DefaultBodyLimit::disable()))
         .route("/apikey", get(apikey_get).post(apikey_regenerate))
         .route("/chats", get(chats_list).post(chat_create))
         .route("/chats/{id}", get(chat_get).put(chat_put).delete(chat_delete))
+        // search in the user's own documents (D104)
+        .merge(crate::search::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     Router::new()
@@ -93,6 +99,7 @@ pub fn router(state: Shared) -> Router {
         .route("/i18n3.js", get(i18n3_js))
         .route("/i18n4.js", get(i18n4_js))
         .route("/i18n5.js", get(i18n5_js))
+        .route("/search.js", get(|| async { js(include_str!("../web/search.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -208,7 +215,8 @@ async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
         let name = e.file_name().to_string_lossy().to_string();
         if name.to_ascii_lowercase().ends_with(".gguf") {
             let size = e.metadata().await.map(|m| m.len()).unwrap_or(0);
-            models.push(json!({ "name": name, "size": size }));
+            let embedding = catalog::CATALOG.iter().any(|e| e.embedding && e.file == name);
+            models.push(json!({ "name": name, "size": size, "embedding": embedding }));
         }
     }
     models.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -241,23 +249,47 @@ async fn system(State(st): State<Shared>) -> Json<Value> {
 
 // ------------------------------------------- navegador de arquivos (sem upload)
 
+/// Memory right now (D85): the machine's and Buriti's own (plus the llama.cpp process, when there is one), and what the
+/// idle unload does with the saved settings.
+async fn resources(State(st): State<Shared>) -> Json<Value> {
+    let engine = active(&st).await;
+    let mut pids = vec![sysinfo::Pid::from_u32(std::process::id())];
+    pids.extend(engine.child_pid().await.map(sysinfo::Pid::from_u32));
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
+    let app: u64 = pids.iter().filter_map(|p| sys.process(*p)).map(|p| p.memory()).sum();
+    let s = st.settings.read().await.clone();
+    let model_bytes = s.model_file(&st.paths).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+    let total_mb = sys.total_memory() / 1_048_576;
+    Json(json!({
+        "ram_total_mb": total_mb,
+        "ram_used_mb": total_mb.saturating_sub(sys.available_memory() / 1_048_576),
+        "app_mb": app / 1_048_576,
+        "idle_auto_minutes": crate::idle::idle_minutes("auto", total_mb, model_bytes),
+    }))
+}
+
 #[derive(Deserialize)]
 struct FsQuery {
     path: Option<String>,
+    /// "docs" lists the files document search can read instead of .gguf models (D104)
+    kind: Option<String>,
 }
 
 /// Lista pastas e arquivos .gguf do disco local para o usuário apontar um modelo.
 /// Nada é lido nem enviado: só nomes. O arquivo escolhido é usado onde está.
 async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
     let path = q.path.unwrap_or_default();
-    tokio::task::spawn_blocking(move || fs_list_blocking(&path))
+    let docs = q.kind.as_deref() == Some("docs");
+    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs))
         .await
         .map_err(err500)?
         .map(Json)
         .map_err(err400)
 }
 
-fn fs_list_blocking(path: &str) -> Result<Value, String> {
+fn fs_list_blocking(path: &str, docs: bool) -> Result<Value, String> {
     let mut entries: Vec<Value> = Vec::new();
 
     if path.is_empty() {
@@ -300,7 +332,7 @@ fn fs_list_blocking(path: &str) -> Result<Value, String> {
         let full = e.path().display().to_string();
         if meta.is_dir() {
             dirs.push(json!({ "name": name, "path": full, "dir": true }));
-        } else if name.to_ascii_lowercase().ends_with(".gguf") {
+        } else if if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
             files.push(json!({ "name": name, "path": full, "dir": false, "size": meta.len() }));
         }
     }
@@ -319,7 +351,19 @@ fn fs_list_blocking(path: &str) -> Result<Value, String> {
 /// O que o motor ativo faz com imagens (`null` = nada); a interface só deixa preparar a imagem se houver visão.
 async fn vision_caps(State(st): State<Shared>) -> Json<Value> {
     match active(&st).await.vision() {
-        Some(c) => Json(json!({ "tile": c.tile, "per_tile": c.per_tile, "max_grid": c.max_grid })),
+        Some(c) => Json(json!({ "tile": c.tile, "per_tile": c.per_tile, "max_grid": c.max_grid,
+            "fit": c.fit.map(|f| json!({ "factor": f.factor, "min_pixels": f.min_pixels, "max_pixels": f.max_pixels })) })),
+        None => Json(Value::Null),
+    }
+}
+
+/// What the active engine does with audio (`null` = nothing); the UI only prepares an audio when this is set.
+async fn audio_caps(State(st): State<Shared>) -> Json<Value> {
+    match active(&st).await.audio() {
+        Some(c) => Json(json!({
+            "chunk_seconds": c.chunk_seconds, "tokens_per_chunk": c.tokens_per_chunk, "languages": c.languages,
+            "max_seconds": crate::audio::MAX_SECONDS,
+        })),
         None => Json(Value::Null),
     }
 }
@@ -332,9 +376,12 @@ async fn catalog_list(State(st): State<Shared>) -> Json<Value> {
                 "id": e.id, "name": e.name, "desc": e.desc, "file": e.file,
                 "size": e.size, "min_ram_gb": e.min_ram_gb, "native": e.native,
                 "provider": e.provider, "released": e.released, "params": e.params, "ctx_k": e.ctx_k,
-                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding,
+                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding,
                 "installed": st.paths.models.join(e.file).is_file() && catalog::mmproj_for(e.id).is_none_or(|_| st.paths.models.join(catalog::mmproj_file(e)).is_file()),
-                "vision": catalog::mmproj_for(e.id).is_some(),
+                "vision": catalog::mmproj_for(e.id).is_some_and(|m| m.audio_languages.is_empty()),
+                "audio": catalog::mmproj_for(e.id).is_some_and(|m| !m.audio_languages.is_empty()),
+                "audio_languages": catalog::mmproj_for(e.id).map_or(&[][..], |m| m.audio_languages),
+                "mmproj_size": catalog::mmproj_for(e.id).map_or(0, |m| m.size),
             })
         })
         .collect();
@@ -394,6 +441,7 @@ async fn engine_stop(State(st): State<Shared>) -> Json<Value> {
 /// Encaminha o chat ao motor ativo com streaming (SSE), repassando só campos conhecidos.
 async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Response, ApiErr> {
     let engine = active(&st).await;
+    engine.wake().await.map_err(err400)?;
     if engine.status().await.state != "ready" {
         return Err((StatusCode::CONFLICT, crate::errcode::coded("err_engine_not_ready", &[], "The engine is not ready.")));
     }
@@ -402,9 +450,13 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
     if messages.is_empty() || messages.iter().any(|m| !matches!(m.role.as_str(), "system" | "user" | "assistant")) {
         return Err(err400(crate::errcode::coded("err_empty_messages", &[], "empty messages or a message with an invalid role")));
     }
+    let raw = body.get("messages").unwrap_or(&Value::Null);
+    let images = crate::image::parse_request_images(raw, engine.vision()).map_err(err400)?;
+    let audio_caps = engine.audio();
+    let audios = crate::audio::parse_request_audios(raw, audio_caps.as_ref()).map_err(err400)?;
     // rede de segurança: anexos grandes não podem estourar o contexto configurado
-    attach::check_context(&messages, st.settings.read().await.ctx_size).map_err(err400)?;
-    let images = crate::image::parse_request_images(body.get("messages").unwrap_or(&Value::Null), engine.vision()).map_err(err400)?;
+    let audio_tokens = audio_caps.map_or(0, |c| audios.iter().map(|a| c.tokens(a.samples.len())).sum());
+    attach::check_context(&messages, st.settings.read().await.ctx_size, audio_tokens).map_err(err400)?;
     let req = ChatRequest {
         messages,
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
@@ -412,6 +464,7 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
         stop: vec![],
         sampling: Default::default(),
         images,
+        audios,
         constraint: None,
     };
     let stream = engine.chat(req).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
@@ -431,6 +484,15 @@ async fn attach_pdf(body: Body) -> Result<Json<Value>, ApiErr> {
     let r = tokio::task::spawn_blocking(move || attach::process_pdf(&bytes))
         .await
         .map_err(|_| err500("Não foi possível ler o PDF: falha interna na extração"))?;
+    r.map(|t| Json(json!(t))).map_err(err400)
+}
+
+/// Receives the bytes of a .docx (raw body, up to 5 MB) and returns its text. Nothing is written to disk.
+async fn attach_docx(body: Body) -> Result<Json<Value>, ApiErr> {
+    let bytes = axum::body::to_bytes(body, attach::MAX_FILE_BYTES + 1).await.map_err(|_| err400(attach::too_big()))?;
+    let r = tokio::task::spawn_blocking(move || attach::process_docx(&bytes))
+        .await
+        .map_err(|_| err500("Could not read the Word document: internal failure"))?;
     r.map(|t| Json(json!(t))).map_err(err400)
 }
 
@@ -455,19 +517,35 @@ async fn chats_list(State(st): State<Shared>) -> Json<Value> {
 }
 
 async fn chat_create(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
-    let chat = Chat { id: HistoryStore::new_id(), title: String::new(), created: now(), updated: now(), messages: vec![] };
+    let chat = Chat { id: HistoryStore::new_id(), title: String::new(), created: now(), updated: now(), messages: vec![], model: String::new() };
     st.history.save(&chat).map_err(err500)?;
     Ok(Json(json!(chat)))
 }
 
-async fn chat_get(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json<Chat>, ApiErr> {
-    st.history.load(&id).map(Json).map_err(|e| (StatusCode::NOT_FOUND, e))
+/// Is the model of a conversation still on this computer? (a name in the models folder, or a full path)
+fn model_present(models: &std::path::Path, model: &str) -> bool {
+    let p = std::path::Path::new(model);
+    if p.is_absolute() {
+        model.to_ascii_lowercase().ends_with(".gguf") && p.is_file()
+    } else {
+        crate::config::valid_model_name(model) && models.join(model).is_file()
+    }
+}
+
+async fn chat_get(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
+    let chat = st.history.load(&id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let present = !chat.model.is_empty() && model_present(&st.paths.models, &chat.model);
+    let mut v = json!(chat);
+    v["model_present"] = json!(present);
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]
 struct ChatBody {
     title: String,
     messages: Vec<Message>,
+    #[serde(default)]
+    model: String,
 }
 
 async fn chat_put(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<ChatBody>) -> Result<Json<Value>, ApiErr> {
@@ -476,7 +554,8 @@ async fn chat_put(State(st): State<Shared>, Path(id): Path<String>, Json(b): Jso
     for m in &mut messages {
         m.sanitize(); // só metadados de anexo (nome, tamanho, tipo); nunca conteúdo
     }
-    let chat = Chat { id, title: b.title.chars().take(80).collect(), created, updated: now(), messages };
+    let model = b.model.chars().filter(|c| !c.is_control()).take(1000).collect();
+    let chat = Chat { id, title: b.title.chars().take(80).collect(), created, updated: now(), messages, model };
     st.history.save(&chat).map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -489,3 +568,20 @@ async fn chat_delete(State(st): State<Shared>, Path(id): Path<String>) -> Result
 #[cfg(test)]
 #[path = "cancel_tests.rs"]
 mod cancel_tests;
+
+#[cfg(test)]
+#[test]
+fn a_chat_model_is_looked_for_where_it_was() {
+    let dir = std::env::temp_dir().join(format!("buriti-chatmodel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("here.gguf"), b"x").unwrap();
+    std::fs::write(dir.join("note.txt"), b"x").unwrap();
+    let full = |n: &str| dir.join(n).display().to_string();
+    assert!(model_present(&dir, "here.gguf"));
+    assert!(model_present(&dir, &full("here.gguf")));
+    for gone in ["gone.gguf", "../here.gguf", "note.txt"] {
+        assert!(!model_present(&dir, gone), "{gone}");
+    }
+    assert!(!model_present(&dir, &full("note.txt")));
+    let _ = std::fs::remove_dir_all(&dir);
+}

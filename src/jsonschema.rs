@@ -117,6 +117,49 @@ impl<'a> Conv<'a> {
         Conv { b, root, refs: HashMap::new(), ws, string, number, integer, boolean, null, any, object_any }
     }
 
+    /// The arguments of a function: its `parameters` schema, which must describe an object. `$ref` is relative to it.
+    fn arguments(&mut self, schema: &'a Value) -> Result<u32, String> {
+        let m = match schema {
+            Value::Null => None,
+            Value::Object(m) => Some(m),
+            _ => return Err("JSON Schema: `parameters` must be an object".into()),
+        };
+        let nothing = |c: &mut Self| {
+            let mut s = Builder::lit("{}");
+            s.push(rule(c.ws));
+            c.b.rule_of(vec![s])
+        };
+        let Some(m) = m else { return Ok(nothing(self)) };
+        match m.get("type") {
+            None => {
+                if let Some(k) = ["anyOf", "oneOf", "enum", "const", "$ref", "items"].iter().find(|k| m.contains_key(**k)) {
+                    return Err(format!("JSON Schema: `parameters` must be a schema with \"type\": \"object\", not '{k}'"));
+                }
+            }
+            Some(Value::String(t)) if t == "object" => {}
+            Some(_) => return Err("JSON Schema: `parameters` must have \"type\": \"object\"".into()),
+        }
+        if let Some(k) = m.keys().find(|k| UNSUPPORTED.contains(&k.as_str())) {
+            return Err(format!("JSON Schema: the keyword '{k}' is not supported by constrained generation yet (it cannot be enforced)."));
+        }
+        let properties = m.get("properties").and_then(Value::as_object);
+        let empty = properties.is_none_or(Map::is_empty);
+        let extra = m.get("additionalProperties");
+        if empty && extra.is_some_and(Value::is_object) {
+            return Err("JSON Schema: 'additionalProperties' with a schema cannot be enforced".into());
+        }
+        // `"properties": {}` is how a function without arguments is declared
+        if empty && (properties.is_some() || extra == Some(&Value::Bool(false))) {
+            return Ok(nothing(self));
+        }
+        if empty {
+            return Ok(self.object_any);
+        }
+        self.root = schema;
+        self.refs.clear();
+        self.object(m, 0)
+    }
+
     fn literal(&mut self, values: &[Value]) -> Result<u32, String> {
         if values.is_empty() {
             return Err("JSON Schema: an empty 'enum' accepts no value".into());
@@ -348,6 +391,46 @@ pub fn grammar_for_schema(schema: &Value) -> Result<Grammar, String> {
     let mut c = Conv::new(schema);
     let r = c.visit(schema, 0)?;
     c.b.build(r)
+}
+
+/// How a model writes a function call: `before` + `"name"` + `middle` + arguments + `after`.
+pub struct CallShape {
+    pub before: &'static str,
+    pub middle: &'static str,
+    pub after: &'static str,
+    /// between two calls
+    pub separator: &'static str,
+    pub max_calls: usize,
+}
+
+/// One to `shape.max_calls` calls of the given functions, each with arguments matching its parameters schema (D103).
+/// `Value::Null` or an object schema without properties means a function without arguments.
+pub fn grammar_for_calls(calls: &[(&str, &Value)], shape: &CallShape) -> Result<Grammar, String> {
+    if calls.is_empty() {
+        return Err("there is no function to call".into());
+    }
+    let dummy = Value::Null;
+    let mut c = Conv::new(&dummy);
+    let mut alts = Vec::new();
+    for &(name, schema) in calls {
+        let args = c.arguments(schema).map_err(|e| format!("function `{name}`: {e}"))?;
+        let mut seq = Builder::lit(shape.before);
+        seq.extend(Builder::lit(&serde_json::to_string(name).map_err(|e| e.to_string())?));
+        seq.extend(Builder::lit(shape.middle));
+        seq.push(rule(args));
+        seq.extend(Builder::lit(shape.after));
+        alts.push(seq);
+    }
+    let one = c.b.rule_of(alts);
+    let mut root = vec![rule(one)];
+    if shape.max_calls > 1 {
+        let mut next = Builder::lit(shape.separator);
+        next.push(rule(one));
+        let more = c.b.up_to(next, shape.max_calls - 1);
+        root.push(rule(more));
+    }
+    let root = c.b.rule_of(vec![root]);
+    c.b.build(root)
 }
 
 /// The grammar requested by the `response_format` of a chat request (`None` when there is none or it is `text`).

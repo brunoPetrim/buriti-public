@@ -17,7 +17,7 @@ fn loaded(path: &std::path::Path) -> Loaded {
     let model = Model::load_with(path, false).expect("carregar modelo");
     let session = Mutex::new(model.new_session(512));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-    Loaded { model, vision: None, session, pool, gpu: None, note: String::new(), trie: Default::default() }
+    Loaded { model, vision: None, audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default() }
 }
 
 fn engine_with(main: Loaded, fim: FimState) -> (NativeEngine, Arc<Loaded>) {
@@ -38,7 +38,7 @@ async fn drain(s: ByteStream) -> String {
 }
 
 fn chat_req(q: &str) -> ChatRequest {
-    ChatRequest { messages: vec![ChatMsg { role: "user".into(), content: q.into() }], temperature: Some(0.0), max_tokens: Some(4), stop: vec![], sampling: Default::default(), images: vec![], constraint: None }
+    ChatRequest { messages: vec![ChatMsg { role: "user".into(), content: q.into() }], temperature: Some(0.0), max_tokens: Some(4), stop: vec![], sampling: Default::default(), images: vec![], audios: vec![], constraint: None }
 }
 
 fn fim_req(prefix: &str, suffix: &str) -> CompletionRequest {

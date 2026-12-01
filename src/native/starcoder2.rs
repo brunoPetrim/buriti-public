@@ -215,7 +215,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     let half = head_dim / 2;
     let inv_freq: Vec<f32> = (0..half).map(|i| theta.powf(-(2.0 * i as f32) / head_dim as f32)).collect();
     Ok(Model {
-        cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: true, window: 0, n_rot: head_dim, rope_mscale: 1.0 },
+        cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: true, window: 0, n_rot: head_dim, rope_mscale: 1.0, n_expert: 0, n_expert_used: 0, moe_norm: false, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
         gguf: g,
         layers: Vec::new(),
@@ -227,6 +227,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         inv_freq_long: Vec::new(),
         n_ctx_orig: n_ctx_train,
         sc2: Some(Sc2 { layers, out_norm_b, ones: vec![1.0; n_ff.max(2048)] }),
+        mrope: None,
     })
 }
 

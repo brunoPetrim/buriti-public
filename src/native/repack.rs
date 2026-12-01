@@ -202,15 +202,14 @@ impl Kind32 {
     }
 }
 
-/// O reempacotamento deste formato de bloco de 32 está ligado? `BURITI_NO_REPACK_Q8_0` e `BURITI_NO_REPACK_Q5_0`
-/// desligam um formato (chaves de DIAGNÓSTICO para comparar ligado/desligado no mesmo binário). O Q4_0 fica DESLIGADO
-/// por padrão (D81: nenhum modelo local tem tensor Q4_0, então o ganho e o prefill em lote não foram medidos num modelo
-/// real; só o kernel foi provado com matrizes sintéticas): `BURITI_REPACK_Q4_0=1` o liga (e `BURITI_NO_REPACK_Q4_0` o desliga).
+/// O reempacotamento deste formato de bloco de 32 está ligado? Os três (Q8_0, Q5_0, Q4_0) ficam ligados por padrão
+/// (Q4_0 desde a D89, medido em arquivos reais); `BURITI_NO_REPACK_Q8_0`, `BURITI_NO_REPACK_Q5_0` e `BURITI_NO_REPACK_Q4_0`
+/// desligam um formato (chaves de DIAGNÓSTICO para comparar ligado/desligado no mesmo binário).
 pub fn enabled32(k: Kind32) -> bool {
     static V: std::sync::OnceLock<[bool; 3]> = std::sync::OnceLock::new();
     let v = V.get_or_init(|| {
         let set = |n: &str| std::env::var_os(n).is_some_and(|v| v != "0" && !v.is_empty());
-        [!set("BURITI_NO_REPACK_Q8_0"), !set("BURITI_NO_REPACK_Q5_0"), set("BURITI_REPACK_Q4_0") && !set("BURITI_NO_REPACK_Q4_0")]
+        [!set("BURITI_NO_REPACK_Q8_0"), !set("BURITI_NO_REPACK_Q5_0"), !set("BURITI_NO_REPACK_Q4_0")]
     });
     match k {
         Kind32::Q8_0 => v[0],
