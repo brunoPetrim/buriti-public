@@ -37,6 +37,28 @@ pub struct Settings {
     /// Detail of the audio the model receives (D114): "auto", "normal" (187 tokens per 30 s, as llama.cpp) or "high" (375).
     /// Own engine only.
     pub audio_detail: String,
+    /// Who transcribes `/v1/audio/transcriptions` (D122): "auto" (as before: the loaded audio model), "voxtral" (the same,
+    /// said explicitly) or "whisper" (whisper.cpp, its own package and model).
+    pub transcribe_engine: String,
+    /// Id of the Whisper model (`whisper::models`); "" = the first one installed.
+    pub whisper_model: String,
+    /// LoRA adapters (D127), applied in order on top of the model: the path of each `.gguf` file (used where it is, never
+    /// copied) and a scale from 0 to 2. Own engine (CPU only) and llama.cpp (`--lora`).
+    pub lora: Vec<LoraEntry>,
+}
+
+/// One LoRA adapter of the settings.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LoraEntry {
+    pub path: String,
+    pub scale: f32,
+}
+
+impl Default for LoraEntry {
+    fn default() -> Self {
+        Self { path: String::new(), scale: 1.0 }
+    }
 }
 
 impl Default for Settings {
@@ -57,6 +79,9 @@ impl Default for Settings {
             idle_unload: "auto".into(),
             parallel: "auto".into(),
             audio_detail: "auto".into(),
+            transcribe_engine: "auto".into(),
+            whisper_model: String::new(),
+            lora: Vec::new(),
         }
     }
 }
@@ -119,6 +144,33 @@ impl Settings {
         self.audio_detail = self.audio_detail.trim().to_ascii_lowercase();
         if self.audio_detail != "normal" && self.audio_detail != "high" {
             self.audio_detail = "auto".into();
+        }
+        // transcription engine and Whisper model (D122): unknown values fall back to the default, never to an error
+        self.transcribe_engine = self.transcribe_engine.trim().to_ascii_lowercase();
+        if self.transcribe_engine != "voxtral" && self.transcribe_engine != "whisper" {
+            self.transcribe_engine = "auto".into();
+        }
+        self.whisper_model = self.whisper_model.trim().to_ascii_lowercase();
+        if !crate::whisper::models::valid_id(&self.whisper_model) {
+            self.whisper_model.clear();
+        }
+        // LoRA adapters (D127): absolute .gguf paths, scale 0 to 2, no repeats, a bounded number
+        let mut seen: Vec<String> = Vec::new();
+        for e in self.lora.iter_mut() {
+            e.path = e.path.trim().trim_matches('"').to_string();
+            if !crate::native::lora::valid_path(&e.path) {
+                return Err(crate::errcode::coded("err_lora_path", &[], "Invalid adapter path: use the full path of a .gguf file."));
+            }
+            e.scale = crate::native::lora::clamp_scale(e.scale);
+            let key = if cfg!(windows) { e.path.to_ascii_lowercase() } else { e.path.clone() };
+            if seen.contains(&key) {
+                return Err(crate::errcode::coded("err_lora_dup", &[], "This adapter is already in the list."));
+            }
+            seen.push(key);
+        }
+        if self.lora.len() > crate::native::lora::MAX_ADAPTERS {
+            let n = crate::native::lora::MAX_ADAPTERS.to_string();
+            return Err(crate::errcode::coded("err_lora_too_many", &[&n], format!("At most {n} adapters can be active.")));
         }
         Ok(self)
     }
@@ -343,6 +395,40 @@ impl Paths {
         find_file(&self.engine_dir, name, 3).unwrap_or(direct)
     }
 
+    /// Where the whisper.cpp package is extracted (D122). Separate from the llama.cpp one.
+    pub fn whisper_engine_dir(&self) -> PathBuf {
+        self.home.join("whisper-engine")
+    }
+
+    /// The Whisper models (`ggml-*.bin`).
+    pub fn whisper_models_dir(&self) -> PathBuf {
+        self.home.join("whisper-models")
+    }
+
+    /// An empty directory given to `--public` (the static files whisper-server would serve): nothing is ever in it.
+    pub fn whisper_public_dir(&self) -> PathBuf {
+        self.home.join("whisper-public")
+    }
+
+    /// The (empty) working directory of the whisper-server process: it never sees anything else of Buriti's data.
+    pub fn whisper_work_dir(&self) -> PathBuf {
+        self.home.join("whisper-work")
+    }
+
+    /// Path of `whisper-server`. Not editable from the web, like `engine_binary`: only the `BURITI_WHISPER_ENGINE` variable.
+    pub fn whisper_binary(&self) -> PathBuf {
+        if let Some(p) = std::env::var_os("BURITI_WHISPER_ENGINE") {
+            return PathBuf::from(p);
+        }
+        let name = if cfg!(windows) { "whisper-server.exe" } else { "whisper-server" };
+        let dir = self.whisper_engine_dir();
+        let direct = dir.join(name);
+        if direct.is_file() {
+            return direct;
+        }
+        find_file(&dir, name, 3).unwrap_or(direct)
+    }
+
     pub fn load_settings(&self) -> Settings {
         std::fs::read_to_string(&self.settings_file)
             .ok()
@@ -355,6 +441,10 @@ impl Paths {
         let json = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
         std::fs::write(&self.settings_file, json)
     }
+}
+
+pub fn find_file_pub(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
+    find_file(dir, name, depth)
 }
 
 fn find_file(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
@@ -413,6 +503,23 @@ mod tests {
         let ok = |p: &str| Settings { parallel: p.into(), ..Settings::default() }.sanitize().unwrap().parallel;
         assert_eq!((ok("1"), ok(" 4 "), ok("AUTO")), ("1".to_string(), "4".to_string(), "auto".to_string()));
         assert_eq!((ok("0"), ok("100"), ok("lots")), ("auto".to_string(), "auto".to_string(), "auto".to_string()));
+    }
+
+    #[test]
+    fn transcribe_engine_and_whisper_model_are_validated() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!((old.transcribe_engine.as_str(), old.whisper_model.as_str()), ("auto", ""), "a file from before D122 still loads");
+        let ok = |e: &str, m: &str| Settings { transcribe_engine: e.into(), whisper_model: m.into(), ..Settings::default() }.sanitize().unwrap();
+        assert_eq!(ok(" Whisper ", " Small ").transcribe_engine, "whisper");
+        assert_eq!(ok("whisper", " Small ").whisper_model, "small");
+        assert_eq!(ok("VOXTRAL", "").transcribe_engine, "voxtral");
+        assert_eq!(ok("auto", "").transcribe_engine, "auto");
+        for bad in ["", "ollama", "whisper;rm", "../whisper"] {
+            assert_eq!(ok(bad, "").transcribe_engine, "auto", "{bad}");
+        }
+        for bad in ["huge", "../tiny", "ggml-tiny.bin", "C:\\x"] {
+            assert_eq!(ok("whisper", bad).whisper_model, "", "{bad}");
+        }
     }
 
     #[test]

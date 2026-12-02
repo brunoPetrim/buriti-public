@@ -1,6 +1,6 @@
 # macOS test plan (for the developer and their Claude)
 
-You are reading this because someone asked you to test Buriti 0.2.0 on a Mac. **You do not have the project's history:
+You are reading this because someone asked you to test Buriti 0.3.0 on a Mac. **You do not have the project's history:
 everything you need is here.** Reply to the person in Brazilian Portuguese; write files, code comments and commit text in English.
 
 ## What Buriti is
@@ -10,7 +10,7 @@ Read `README.md` first (build, run, tests, performance table and how it was meas
 
 ## What is known, and what is not
 - All development and every measurement so far were on **one Windows 10 x86-64 laptop** (i7-7500U, 2 cores). An earlier
-  version built and passed `cargo test` on Linux and macOS in CI; **0.2.0 has never run on a Mac**, and **the NEON kernels
+  version built and passed `cargo test` on Linux and macOS in CI; **0.3.0 has never run on a Mac**, and **the NEON kernels
   have never run on real ARM hardware** (only emulated in tests, with a runtime self-test that falls back to generic code).
 - The GPU path (wgpu) was only tried on an NVIDIA GeForce 940MX through Vulkan. **Metal is untested.** The GPU path
   refuses mixture-of-experts, image and audio models; images and audio work on the CPU only.

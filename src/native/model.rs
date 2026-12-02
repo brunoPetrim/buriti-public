@@ -15,9 +15,15 @@ pub(crate) mod starcoder2;
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
 
+/// LoRA adapters (D127): tests on synthetic models and adapters.
+#[cfg(test)]
+#[path = "lora_tests.rs"]
+pub(crate) mod lora_tests;
+
 use super::{
     gguf::{Dtype, Gguf, Value},
     kernels::{dot_row_q, dot_row_q_x4, dot_row_q_x8, Act, ActCache},
+    lora::{self, LoraSet},
     repack::{Kind32, Repacked},
     f16::store_f16,
     vmath::{attend_group, attend_group_capped, gelu_mul, silu_mul},
@@ -217,6 +223,8 @@ pub struct Model {
     sc2: Option<starcoder2::Sc2>,
     /// Qwen3-VL: 3D rotary positions and DeepStack (D105)
     mrope: Option<Mrope>,
+    /// LoRA adapters (D127), added to the output of the layer matrices; `None` = the path is untouched
+    lora: Option<LoraSet>,
 }
 
 /// Qwen3-VL text model (llama.cpp b12606, `src/models/qwen3vl.cpp` and the interleaved M-RoPE of `ggml`, MIT).
@@ -289,6 +297,8 @@ pub struct Session {
     pub img_key: u64,
     /// quem escreveu o KV cache desta sessão (0 = ninguém ainda, 1 = CPU, 2 = GPU, D76): se o processador mudar, o cache não vale
     pub cache_owner: u8,
+    /// adapter set (`Model::lora_key`) the KV cache was computed under; a cache from another set is never reused (D127)
+    pub lora_key: u64,
     /// images in the current sequence, for the 3D positions of Qwen3-VL (empty for text and for other models). Whoever
     /// feeds image vectors sets it for the whole sequence before the first of them.
     pub spans: Vec<ImageSpan>,
@@ -650,7 +660,49 @@ impl Model {
             n_ctx_orig,
             sc2: None,
             mrope,
+            lora: None,
         })
+    }
+
+    /// Adds the LoRA branches of `(layer, kind)` to `out` (D127). Without adapters this is one branch on `None`.
+    #[inline]
+    fn lora_add(&self, layer: usize, kind: lora::Kind, xs: &[f32], n: usize, out: &mut [f32]) {
+        if let Some(ls) = &self.lora {
+            ls.apply(layer, kind, xs, n, out);
+        }
+    }
+
+    /// Identifies the adapter set (0 = none); a session whose KV cache was computed under another key must not reuse it.
+    pub fn lora_key(&self) -> u64 {
+        self.lora.as_ref().map_or(0, |l| l.key)
+    }
+
+    /// Memory the loaded adapters take (f32 matrices), 0 = none.
+    pub fn lora_memory_bytes(&self) -> u64 {
+        self.lora.as_ref().map_or(0, LoraSet::memory_bytes)
+    }
+
+    /// Loads the adapters `(path, user scale)` in order and applies them from now on (D127). Entries with scale 0 are not
+    /// loaded (identical to having none). An adapter that does not fit this model is skipped and returned with the reason
+    /// (a coded error); the others are used. Refuses everything (all returned) for architectures and kinds of model the
+    /// own engine does not adapt: not qwen2/qwen3/llama, MoE, Qwen3-VL, StarCoder2. Call it before the first session.
+    pub fn attach_lora(&mut self, entries: &[(std::path::PathBuf, f32)]) -> Vec<(std::path::PathBuf, String)> {
+        let mut skipped = Vec::new();
+        self.lora = None;
+        let arch = self.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
+        let why_not = (self.sc2.is_some() || self.cfg.n_expert > 0 || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
+            .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, llama). Use the llama.cpp engine.")));
+        let mut loaded = Vec::new();
+        for (path, scale) in entries.iter().filter(|(_, s)| *s > 0.0) {
+            match why_not.clone().map_or_else(|| lora::load(path, &self.gguf, *scale), Err) {
+                Ok(a) => loaded.push(a),
+                Err(e) => skipped.push((path.clone(), e)),
+            }
+        }
+        if !loaded.is_empty() {
+            self.lora = Some(LoraSet::new(loaded));
+        }
+        skipped
     }
 
     /// Does this model take images with 3D positions and DeepStack (Qwen3-VL)?
@@ -680,6 +732,7 @@ impl Model {
             tokens: Vec::new(),
             img_key: 0,
             cache_owner: 0,
+            lora_key: self.lora_key(),
             spans: Vec::new(),
             ctx,
             k: (0..c.n_layer).map(|_| vec![0u16; ctx * kv_dim]).collect(),
@@ -959,6 +1012,9 @@ impl Model {
             self.matmat(&l.wq, &xn, n, q_dim, &mut q);
             self.matmat(&l.wk, &xn, n, kv_dim, &mut kk);
             self.matmat(&l.wv, &xn, n, kv_dim, &mut vv);
+            self.lora_add(li, lora::Q, &xn, n, &mut q);
+            self.lora_add(li, lora::K, &xn, n, &mut kk);
+            self.lora_add(li, lora::V, &xn, n, &mut vv);
             for i in 0..n {
                 let pos = start + i;
                 let (qi, ki, vi) = (&mut q[i * q_dim..(i + 1) * q_dim], &mut kk[i * kv_dim..(i + 1) * kv_dim], &mut vv[i * kv_dim..(i + 1) * kv_dim]);
@@ -1010,6 +1066,7 @@ impl Model {
             );
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             self.matmat(&l.wo, &att, n, n_embd, &mut tmp);
+            self.lora_add(li, lora::O, &att, n, &mut tmp);
             if !l.post_attn_norm.is_empty() {
                 // Gemma 3: norma depois da atenção, antes da soma residual
                 for t in tmp.chunks_mut(n_embd) {
@@ -1033,6 +1090,8 @@ impl Model {
             }
             self.matmat(&l.w_gate, &xn, n, c.n_ff, &mut gate);
             self.matmat(&l.w_up, &xn, n, c.n_ff, &mut up);
+            self.lora_add(li, lora::GATE, &xn, n, &mut gate);
+            self.lora_add(li, lora::UP, &xn, n, &mut up);
             let t_silu = std::time::Instant::now();
             if c.gelu {
                 gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
@@ -1041,6 +1100,7 @@ impl Model {
             }
             PH_NS[2].fetch_add(t_silu.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             self.matmat(&l.w_down, &gate, n, n_embd, &mut tmp);
+            self.lora_add(li, lora::DOWN, &gate, n, &mut tmp);
             if !l.post_ffn_norm.is_empty() {
                 for t in tmp.chunks_mut(n_embd) {
                     rmsnorm_inplace(t, &l.post_ffn_norm, c.eps);
@@ -1170,6 +1230,9 @@ impl Model {
             self.matvec(&l.wq, &s.xn, &mut s.q, &mut ac);
             self.matvec(&l.wk, &s.xn, &mut s.kk, &mut ac);
             self.matvec(&l.wv, &s.xn, &mut s.vv, &mut ac);
+            self.lora_add(li, lora::Q, &s.xn, 1, &mut s.q);
+            self.lora_add(li, lora::K, &s.xn, 1, &mut s.kk);
+            self.lora_add(li, lora::V, &s.xn, 1, &mut s.vv);
             for (a, b) in s.q.iter_mut().zip(&l.bq) {
                 *a += b;
             }
@@ -1215,6 +1278,7 @@ impl Model {
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             ac.clear();
             self.matvec(&l.wo, &s.att, &mut s.tmp, &mut ac);
+            self.lora_add(li, lora::O, &s.att, 1, &mut s.tmp);
             if !l.post_attn_norm.is_empty() {
                 rmsnorm_inplace(&mut s.tmp, &l.post_attn_norm, c.eps); // Gemma 3
             }
@@ -1234,6 +1298,8 @@ impl Model {
             ac.clear();
             self.matvec(&l.w_gate, &s.xn, &mut s.gate, &mut ac);
             self.matvec(&l.w_up, &s.xn, &mut s.up, &mut ac);
+            self.lora_add(li, lora::GATE, &s.xn, 1, &mut s.gate);
+            self.lora_add(li, lora::UP, &s.xn, 1, &mut s.up);
             let t_silu = std::time::Instant::now();
             if c.gelu {
                 gelu_mul(&mut s.gate, &s.up); // gelu(g) * u
@@ -1243,6 +1309,7 @@ impl Model {
             PH_NS[2].fetch_add(t_silu.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             ac.clear();
             self.matvec(&l.w_down, &s.gate, &mut s.tmp, &mut ac);
+            self.lora_add(li, lora::DOWN, &s.gate, 1, &mut s.tmp);
             if !l.post_ffn_norm.is_empty() {
                 rmsnorm_inplace(&mut s.tmp, &l.post_ffn_norm, c.eps);
             }
@@ -1860,7 +1927,13 @@ mod tests {
     fn dump_logits() {
         let path = std::env::var("BURITI_TEST_MODEL").expect("defina BURITI_TEST_MODEL");
         let text = std::env::var("BURITI_TEST_TEXT").unwrap_or_else(|_| "The capital of France is".into());
-        let m = Model::load(Path::new(&path)).expect("carregar modelo");
+        let mut m = Model::load(Path::new(&path)).expect("carregar modelo");
+        // BURITI_TEST_LORA (+ BURITI_TEST_LORA_SCALE): applies an adapter (D127), to compare with llama-server --lora
+        if let Ok(p) = std::env::var("BURITI_TEST_LORA") {
+            let scale: f32 = std::env::var("BURITI_TEST_LORA_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+            let skipped = m.attach_lora(&[(std::path::PathBuf::from(p), scale)]);
+            assert!(skipped.is_empty(), "adapter refused: {skipped:?}");
+        }
         let mut ids = m.tok.encode_plain(&text);
         if let Some(b) = m.tok.bos() {
             ids.insert(0, b); // Llama 3 espera o BOS no início

@@ -1,6 +1,6 @@
 [package]
 name = "buriti"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Interface web local e leve para rodar modelos de IA open source"
 license = "Apache-2.0"
@@ -31,7 +31,7 @@ zune-jpeg = "0.5"
 memmap2 = "0.9"
 rayon = "1"
 # RAM total, para recomendar modelos
-sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 # GPU discovery (G1, D62): wgpu only enumerates adapters here; optional via the `gpu` feature
 wgpu = { version = "30.0.2", default-features = false, features = ["wgsl", "vulkan", "dx12", "metal"], optional = true }
 pollster = { version = "0.4", optional = true }

@@ -9,6 +9,7 @@ pub(crate) mod f16;
 mod ggml_tables;
 pub(crate) mod gguf;
 mod kernels;
+pub(crate) mod lora;
 mod quant_ik;
 pub(crate) mod model;
 pub(crate) mod quant;
@@ -20,6 +21,8 @@ mod slots_tests;
 mod repack_exp;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod lora_reuse_tests;
 #[cfg(test)]
 mod fim_tests;
 #[cfg(test)]
@@ -332,6 +335,10 @@ impl Engine for NativeEngine {
         // onde calcular (D69): só consulta as GPUs (num processo filho, para um driver que trava não derrubar o servidor) se não for "cpu"
         // images and audio only work on the CPU, so "auto" must not move such a model to the GPU and lose them
         let (mode, device) = (effective_processor(&s.processor, projector_of(&path).is_file()), s.gpu_device.clone());
+        // LoRA adapters (D127) run on the CPU only: with any adapter in use the model computes on the CPU, even if a GPU was chosen
+        let lora_entries: Vec<(std::path::PathBuf, f32)> = s.lora.iter().filter(|e| e.scale > 0.0).map(|e| (std::path::PathBuf::from(&e.path), e.scale)).collect();
+        let lora_cpu = !lora_entries.is_empty() && mode != "cpu";
+        let mode = if lora_entries.is_empty() { mode } else { "cpu".to_string() };
         // modelo FIM dedicado (D78): resolvido aqui; um arquivo ruim não impede o motor de subir (o chat segue, em modo compartilhado)
         let fim_cfg = s.fim_file(&self.paths);
         let fim_enabled = s.fim_mode != "off";
@@ -355,7 +362,31 @@ impl Engine for NativeEngine {
                 let model = if mode == "cpu" { Model::load(&path)? } else { Model::load_with(&path, false)? };
                 let ctx = want_ctx.min(model.cfg.n_ctx_train).max(256);
                 let (gpu, note) = pick_backend(&model, &path, ctx, &mode, &device, plan.as_ref());
-                let model = if gpu.is_none() && mode != "cpu" { Model::load(&path)? } else { model };
+                let mut model = if gpu.is_none() && mode != "cpu" { Model::load(&path)? } else { model };
+                let mut note = note;
+                if !lora_entries.is_empty() {
+                    // the adapters are read and checked here, once; the files are not kept open or mapped
+                    let skipped = if projector_of(&path).is_file() {
+                        let why = crate::errcode::coded("err_lora_multimodal", &[], "LoRA adapters are not applied to models with image or audio input.");
+                        lora_entries.iter().map(|(p, _)| (p.clone(), why.clone())).collect()
+                    } else {
+                        model.attach_lora(&lora_entries)
+                    };
+                    for (p, why) in &skipped {
+                        eprintln!("[native] adapter {} not applied: {}", p.display(), crate::errcode::english(why));
+                    }
+                    let applied: Vec<String> = lora_entries.iter().filter(|(p, _)| !skipped.iter().any(|(q, _)| q == p)).map(|(p, _)| p.display().to_string()).collect();
+                    if !skipped.is_empty() {
+                        let n = skipped.len().to_string();
+                        note = crate::errcode::coded("err_lora_skipped", &[&n], format!("{n} adapter(s) were not applied because they do not fit this model; see the LoRA adapters card in Models."));
+                    } else if lora_cpu {
+                        note = crate::errcode::coded("err_lora_cpu_only", &[], "LoRA adapters run only on the CPU; the model is computing on the CPU.");
+                    }
+                    eprintln!("[native] LoRA adapters in use: {} ({:.1} MB of memory)", applied.len(), model.lora_memory_bytes() as f64 / 1e6);
+                    lora::set_live(Some(lora::Live { engine: "native", applied }));
+                } else {
+                    lora::set_live(None);
+                }
                 // a torre de visão roda na CPU e injeta vetores no forward da CPU: com a GPU ativa as imagens não são oferecidas (tarefa G11)
                 let vision = if gpu.is_some() { None } else { load_vision(&path, &model, ctx, threads) };
                 // the audio encoder feeds the CPU forward pass too (D100)
@@ -375,7 +406,7 @@ impl Engine for NativeEngine {
                     ctx: ctx as u32,
                     cpu_threads: threads,
                     gpu: if gpu.is_some() { crate::parallel::Gpu::Own } else { crate::parallel::Gpu::None },
-                    reserved_mb: fim_reserve,
+                    reserved_mb: fim_reserve + model.lora_memory_bytes().div_ceil(1 << 20),
                 });
                 let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
@@ -411,6 +442,7 @@ impl Engine for NativeEngine {
         *self.fim.state.lock().unwrap_or_else(|e| e.into_inner()) = FimState::Off; // descarrega o modelo FIM (quem ainda o usa segura o Arc até acabar)
         crate::fim::set_live(None);
         crate::parallel::clear_live("native");
+        lora::set_live(None);
     }
 
     async fn status(&self) -> EngineStatus {
@@ -442,6 +474,13 @@ impl Engine for NativeEngine {
         match &*self.state.lock().unwrap() {
             State::Ready(l) => l.model.tok.tool_support(),
             _ => crate::tools::ToolSupport::No("Nenhum modelo carregado no motor próprio.".into()),
+        }
+    }
+
+    fn typed_translation(&self) -> bool {
+        match &*self.state.lock().unwrap() {
+            State::Ready(l) => l.model.tok.typed_translation(),
+            _ => false,
         }
     }
 
@@ -994,6 +1033,12 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
+    /// Only for the test with teeth of D127: `run` does not compare the adapter set of the cache with the model's.
+    static PLANT_SKIP_LORA_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// Só para o teste com dentes: soma tokens ao prefixo reaproveitado (por thread, não contamina os outros testes).
     static PLANT_EXTRA_REUSE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1013,6 +1058,16 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
 
     // reaproveita o KV cache do prefixo comum com o pedido anterior (D76): só os tokens depois dele são processados
     let image_limit = media.as_ref().map(|m| (m.key(), m.slots().first().copied().unwrap_or(0)));
+    // D127: a cache computed under another set of adapters (or none) is wrong for this model: start from nothing
+    #[cfg(test)]
+    let plant_skip = PLANT_SKIP_LORA_KEY.with(|c| c.get()); // bug planted by the tests: reuse the cache of another adapter set
+    #[cfg(not(test))]
+    let plant_skip = false;
+    if sess.lora_key != model.lora_key() && !plant_skip {
+        sess.tokens.clear();
+        sess.img_key = 0;
+        sess.lora_key = model.lora_key();
+    }
     let common = reusable_prefix(sess, &prompt, gpu.is_some(), image_limit);
     // 3D positions of this sequence (Qwen3-VL); the reused prefix has the same ones, as it needs the same images
     sess.spans = media.as_ref().map_or_else(Vec::new, |m| m.spans().to_vec());

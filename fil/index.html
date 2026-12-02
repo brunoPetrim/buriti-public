@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo ng Buriti: isang buriti palm na may kahel na bunga sa ibabaw ng mga berdeng burol, katabi ng salitang buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Isang magaan at magiliw na lokal na tagapagpatakbo ng mga modelo ng AI, abot-kamay ng lahat at nakakaangkop sa iba't ibang kalagayan sa kompyuter at pananalapi. Isang maliit na lokal na server sa Rust na may web UI sa 34 na wika, na nagpapatakbo ng mga modelong GGUF at may dalawang makina na mapagpipilian: <strong>llama.cpp</strong>, o ang sariling <strong>purong Rust na makina</strong> ng Buriti.</p>
-    <p data-i18n="418a3a5b" class="sub">Isang executable na humigit-kumulang 13 MB. Ang mga chat mo ay nakaimbak nang naka-encrypt sa iyong makina. Walang telemetry: gumagamit lang ng network kapag nag-click ka ng download.</p>
+    <p data-i18n="edd10ad1" class="sub">Isang executable na humigit-kumulang 16 MB. Ang mga chat mo ay nakaimbak nang naka-encrypt sa iyong makina. Walang telemetry: gumagamit lang ng network kapag nag-click ka ng download.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">I-build mula sa source</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Status ng proyekto">
       <li data-i18n="265f778d">isinulat sa Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Para gamitin ang model na mayroon ka na, ituro ang Buriti sa path ng <code>.gguf</code>. Ginagamit ang mga file kung nasaan sila: <strong>walang ina-upload o kinokopya</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Katayuan:</strong> aktibong dine-develop. Nasubukan sa Windows 10 x64; pumapasa ang Linux at macOS sa mga test ng CI pero <strong>hindi pa nasubukang gamitin nang mano-mano</strong>. Wala pang binary.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Katayuan:</strong> aktibong binubuo. Nasubukan sa Windows 10 x64. Ang mas naunang bersyon ay pumasa sa mga pagsusuri ng CI sa Linux at macOS; <strong>ang bersyon 0.3.0 ay hindi pa napapatakbo roon</strong>, at wala pang gumamit ng app nang mano-mano roon. Wala pang mga binary.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Mag-attach ng text, code, PDF at Word, audio o larawan, o ituro ang isang folder at magtanong sa sarili mong mga dokumento: nananatili ang lahat sa computer mo. Eksperimental ang audio (Voxtral Mini) at larawan (Qwen3-VL 2B, SmolVLM).</li>
       <li data-i18n="b5e2d153">I-export ang mga usapan, tingnan ang token bawat segundo at gamit na memory, at i-unload ang model kapag idle.</li>
       <li data-i18n="c02dccc9">Sariling engine: function calling (ilang pamilya ng model), embeddings at output na JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Paliitin ang isang model</strong> (tab na Mga Model): gumagawa ng mas maliit na kopya ng model na mayroon ka na (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> o <code>Q4_0</code>) gamit ang sariling quantizer ng Buriti, na isinulat sa Rust, nang walang <code>llama-quantize</code>. Ipinapakita muna nito ang eksaktong laki, sinusuri ang libreng espasyo sa disk, maaaring kanselahin, at hindi kailanman binabago ang orihinal. Sa dalawang model na pansubok, ang output nito ay magkapareho byte por byte sa output ng llama.cpp para sa mga format na ito, kung saan pinapayagan ng laki ng mga hilera ng model. Hindi pa nasubukan sa malalaking model o sa labas ng Windows.</li>
+      <li data-i18n="b188c0bc"><strong>Mga LoRA adapter</strong>: magdagdag ng maliit na file (isang wika, isang paksa, isang istilo) sa ibabaw ng isang model; ginagamit ito kung nasaan ito at walang kinokopya. Sa sariling engine, gumagana ito sa mga model na Qwen2, Qwen3 at Llama, nang hindi pinagsasama sa mga weight; sa llama.cpp, ipinapasa ito nang buo. Sa isang pagsubok na may totoong adapter, nagkasundo ang dalawang engine sa nangungunang token at gumalaw nang magkatulad; humigit-kumulang 8% na mas mabagal ang paglikha at 12 hanggang 19% na mas mabagal ang pagproseso ng prompt. Sa CPU ito nagkukuwenta kahit napili ang GPU.</li>
+      <li data-i18n="f22f098a"><strong>Button na Isalin</strong> sa tabi ng kahon ng mensahe: nagbubukas ng window na may sarili nitong model ng pagsasalin, na pinipili roon (TranslateGemma 4B, dina-download mula sa tab na Mga Model; kung hindi ito naka-install, dadalhin ka ng window sa entry nito sa Mga Model). Hiwalay ito sa model ng chat, na hindi ginagalaw. Nagsasalin ito sa pagitan ng 51 wika at sinasabi, bawat wika, kung maayos, mas mababa, o hindi talaga sinukat ng mga may-akda ng model ang wikang iyon (ang inilathala nilang pagsusuri). Hindi sine-save ang teksto sa iyong mga usapan.</li>
+      <li data-i18n="a34fa393"><strong>Transkripsyon gamit ang Whisper (opsyonal na pangalawang engine)</strong>: ang whisper.cpp, na dina-download nang may pagsusuri ng SHA-256 at nakikinig lamang sa <code>127.0.0.1</code>, ay nagbibigay ng totoong timestamp para sa mga subtitle na SRT at VTT. Hindi available sa macOS (walang opisyal na binary). Nasubukan mula simula hanggang dulo gamit lamang ang pinakamaliit na model at isang sintetikong boses (tama ang Ingles, mahina ang Portuges sa model na iyon). Walang password ang lokal na port nito: tingnan ang <a href="#security">Seguridad</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Mga mungkahi at ulat ng problema</strong>: ipinapaliwanag ng pahina ng Tulong kung paano ipadala ang mga ito bilang <a href="https://github.com/brunoPetrim/buriti-public/issues">issue sa GitHub</a>, na may mga form na nagtatanong ng makakatulong (sistema, memorya, model, engine) at nagbababala na huwag magpadala ng personal na datos.</li>
     </ul>
     <p data-i18n="58ce008e">May mga model na Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite at SmolVLM ang katalogo, mula 0.5B hanggang 30B, bawat isa ay sinusuri gamit ang SHA-256 (listahan sa README). Mayroon ding embedding model para sa lokal na API. Tingnan ang lisensya ng bawat model bago ang komersyal na paggamit: may naglilimita nito o may sariling tuntunin.</p>
+    <p data-i18n="39fdb93c">Mga model sa katalogo na tumatakbo lamang sa engine na llama.cpp: <strong>GLM-OCR</strong> (nagbabasa ng teksto sa mga larawan ng dokumento, lisensyang MIT), <strong>Granite Docling 258M</strong> (nasuri lamang sa isang sintetikong pahina), <strong>EmbeddingGemma 300M</strong> at <strong>bge-m3</strong> (mga embedding para sa paghahanap, hindi para sa chat) at <strong>gpt-oss 20B</strong> (model na nangangatwiran na 12 GB: sa computer na 16 GB, tumagal ito nang humigit-kumulang 11 minuto bago mag-load at lumikha ng humigit-kumulang 1 hanggang 3 token/s sa isang maikling pagsubok).</p>
+    <p data-i18n="1c7d8999">Tumatakbo ang <strong>TranslateGemma 4B</strong> sa sariling engine ng Buriti at sa pamamagitan ng llama.cpp (sinuri laban sa llama.cpp: magkakaparehong token id sa 11 sa 11 teksto at, sa apat na maikling teksto, error laban sa float na sanggunian na kasinlaki ng sa llama.cpp). Isa itong conversion ng komunidad, at kailangan ito ng window ng pagsasalin.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Sa card na <strong>"Let's get started"</strong>, pumili ng engine (i-download ang llama.cpp, na-verify gamit ang SHA-256, o gamitin ang sariling engine ng Buriti), pagkatapos ay isang model mula sa katalogo o isang <code>.gguf</code> mula sa disk mo.</li>
       <li data-i18n="456b2f31">Simulan ang engine at mag-chat. Sa susunod, kusa nang magsisimula ang engine.</li>
     </ol>
-    <p data-i18n="9ae3c203">Ang unang release build ay inaabot ng ilang minuto (mga 9 minuto sa isang 2-core na laptop, dahil sa LTO) at gumagawa ng executable na humigit-kumulang 13 MB na tumatakbo mula sa kahit anong folder. Optimized din ang simpleng <code>cargo build</code> (<code>opt-level = 3</code>), dahil humigit-kumulang 20 beses na mas mabagal ang engine kapag walang optimization. Ihinto gamit ang <code>Ctrl+C</code>; humihinto rin ang mga engine.</p>
+    <p data-i18n="fb9634b2">Ang unang release build ay inaabot ng ilang minuto (mga 9 minuto sa isang 2-core na laptop, dahil sa LTO) at gumagawa ng executable na humigit-kumulang 16 MB na tumatakbo mula sa kahit anong folder. Optimized din ang simpleng <code>cargo build</code> (<code>opt-level = 3</code>), dahil humigit-kumulang 20 beses na mas mabagal ang engine kapag walang optimization. Ihinto gamit ang <code>Ctrl+C</code>; humihinto rin ang mga engine.</p>
 
     <h3 data-i18n="75416485">Konpigurasyon</h3>
     <p data-i18n="cbdff777">Nasa UI ang mga pang-araw-araw na setting. Ang mga environment variable na ito ay para sa deployment at development:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Mga modelong idinagdag o sinukat muli para sa bersyong 0.2.0: parehong makina, paraan at laki ng prompt, sinukat noong 2026-12-01 (Q4_K_M maliban kung iba ang nakasaad). Mas mabagal ang llama.cpp mismo sa ilan kaysa noong 2026-11-24, kaya ihambing ang mga ratio sa loob ng iisang talahanayan, hindi ang tok/s sa pagitan ng dalawa</caption>
+        <caption data-i18n="cb7a0193">Mga modelong idinagdag o sinukat muli para sa bersyong 0.3.0: parehong makina, paraan at laki ng prompt, sinukat noong 2026-12-01 (Q4_K_M maliban kung iba ang nakasaad). Mas mabagal ang llama.cpp mismo sa ilan kaysa noong 2026-11-24, kaya ihambing ang mga ratio sa loob ng iisang talahanayan, hindi ang tok/s sa pagitan ng dalawa</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Model</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Generation (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Ang path ng engine binary ay mababago lamang gamit ang <code>BURITI_ENGINE</code>, hindi mula sa web UI.</li>
       <li data-i18n="55d713ca">Hindi pinagkakatiwalaang input ang mga model file: sinusuri ng GGUF parser ang mga hangganan saanman.</li>
+      <li data-i18n="027ace88">Nakikinig din lamang sa <code>127.0.0.1</code> ang opsyonal na engine ng transkripsyon na Whisper (whisper.cpp), ngunit <strong>walang password</strong> ang lokal na port nito: maaari itong gamitin ng ibang programa sa iyong computer. Ipinaliliwanag ang natitirang panganib na ito sa pahina ng Tulong.</li>
       <li data-i18n="5e361dd1">Ang tekstong tina-type mo ay hindi kailanman binibigyang-kahulugan bilang special token, kaya hindi mai-inject ang mga chat delimiter.</li>
       <li data-i18n="a43faabf"><strong>Walang telemetry.</strong> Gumagamit lang ng network kapag nag-click ka ng download. Hindi rin gumagawa ng panlabas na request ang site ng proyektong ito: walang analytics, walang CDN, walang web font.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap at mga limitasyon</h2>
     <h3 data-i18n="8f99072d">Mga limitasyon ngayon</h3>
     <ul>
-      <li data-i18n="928498a2">Mano-manong nasubukan sa <strong>isang Windows 10 na computer</strong> lang; sa CI lang ang Linux at macOS.</li>
+      <li data-i18n="02af6878">Nasubukan nang mano-mano sa <strong>isang makinang Windows 10 lamang</strong>; ang Linux at macOS ay sa CI lamang, sa mas naunang bersyon (hindi pa napapatakbo roon ang 0.3.0).</li>
       <li data-i18n="cfcb7821">Nasukat ang suporta sa GPU sa isang mababang uri ng card lang.</li>
       <li data-i18n="43250925">Wala pang pre-built na binary, installer, o code signing.</li>
       <li data-i18n="0803f385">Sa ARM64, ang mga NEON kernel ay na-validate sa pamamagitan ng emulation, cross-compilation, at self-test (walang available na ARM na makina), kaya hindi pa nasusukat ang bilis nila.</li>

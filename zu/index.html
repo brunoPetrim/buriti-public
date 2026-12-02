@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Uphawu lwe-Buriti: isundu le-buriti elinezithelo ezinsundu-osawolintshi phezu kwamagquma aluhlaza, eduze negama elithi buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Isiqhubi sasendaweni samamodeli e-AI esilula futhi esinobungane, esifinyeleleka kuwo wonke umuntu futhi esizivumelanisa nezimo ezahlukene zekhompyutha nezezimali. Iseva encane yasendaweni ebhalwe nge-Rust enesixhumi esibonakalayo sewebhu ngezilimi ezingu-34, eqhuba amamodeli e-GGUF, inezinjini ezimbili ongakhetha kuzo: <strong>llama.cpp</strong>, noma <strong>injini ye-Rust emsulwa</strong> ye-Buriti uqobo.</p>
-    <p data-i18n="418a3a5b" class="sub">Ifayela elilodwa elisebenzayo elilinganiselwa ku-13 MB. Izingxoxo zakho zigcinwa zifihliwe kukhompyutha yakho. Ayikho i-telemetry: inethiwekhi isetshenziswa kuphela lapho ucofa ukulanda.</p>
+    <p data-i18n="edd10ad1" class="sub">Ifayela elilodwa elisebenzayo elilinganiselwa ku-16 MB. Izingxoxo zakho zigcinwa zifihliwe kukhompyutha yakho. Ayikho i-telemetry: inethiwekhi isetshenziswa kuphela lapho ucofa ukulanda.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Indawo yokugcina ye-GitHub</a> <a class="btn secondary" href="#build">Akha ngekhodi yomthombo</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Isimo sephrojekthi">
       <li data-i18n="265f778d">ibhalwe nge-Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Ukuze usebenzise imodeli osuvele unayo, khomba i-Buriti endleleni ye-<code>.gguf</code>. Amafayela asetshenziswa lapho akhona: <strong>akukho okulayishwayo noma okukopishiwe</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Isimo:</strong> iyathuthukiswa ngenkuthalo. Ihlolwe ku-Windows 10 x64; i-Linux ne-macOS ziyaphumelela ezivivinyweni ze-CI kodwa <strong>azikazanywa ngesandla</strong>. Awekho ama-binary okwamanje.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Isimo:</strong> isathuthuka ngokuphelele. Ihlolwe ku-Windows 10 x64. Inguqulo endala yaphumelela ukuhlolwa kwe-CI ku-Linux nasku-macOS; <strong>inguqulo 0.3.0 ayikaze iqhutshwe lapho</strong>, futhi akekho osebenzise uhlelo ngesandla lapho. Azikho ama-binary alungisiwe okwamanje.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Namathisela amafayela ombhalo, ikhodi, i-PDF ne-Word, umsindo noma izithombe, noma khomba ifolda ubuze imibhalo yakho: konke kuhlala ekhompyutheni yakho. Umsindo (Voxtral Mini) nezithombe (Qwen3-VL 2B, SmolVLM) kusahlolwa.</li>
       <li data-i18n="b5e2d153">Khipha izingxoxo, ubone ama-token ngomzuzwana nokusetshenziswa kwememori, ukhiphe imodeli uma ingasebenzi.</li>
       <li data-i18n="c02dccc9">Injini yethu: ukubiza imisebenzi (eminye imindeni yamamodeli), embeddings nomphumela we-JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Yenza imodeli ibe mincane</strong> (ithebhu Yamamodeli): idala ikhophi encane yemodeli oseyinayo (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> noma <code>Q4_0</code>) ngomkhawulisi we-Buriti uqobo, obhalwe nge-Rust, ngaphandle kwe-<code>llama-quantize</code>. Kuqala ikhombisa usayizi ongaqondile, ihlola isikhala sediski esikhululekile, ingakhanselwa futhi ayiyishintshi neze eyasekuqaleni. Kumamodeli amabili okuhlola, okuvelayo kwakufana ngebhayithi nebhayithi nokwe-llama.cpp kulezi zinhlobo, lapho osayizi bemigqa yemodeli bekuvumela. Ayihlolwanga kumamodeli amakhulu noma ngaphandle kwe-Windows.</li>
+      <li data-i18n="b188c0bc"><strong>Ama-adapter e-LoRA</strong>: engeza ifayela elincane (ulimi, isihloko, isitayela) phezu kwemodeli; lisetshenziswa lapho likhona futhi akukho okukopishiwe. Kunjini yayo, isebenza namamodeli e-Qwen2, Qwen3 ne-Llama, ingahlanganiswa nezisindo; nge-llama.cpp idluliselwa njengoba injalo. Ekuhlolweni okukodwa nge-adapter yangempela, onjini ababili bavumelana ngethokheni lokuqala futhi bashintsha ngezinga elifanayo; ukukhiqiza kwehle ngo-8% nokucutshungulwa kwe-prompt kwehle ngo-12 kuya ku-19%. Ibala kwi-CPU nakuba kukhethwe i-GPU.</li>
+      <li data-i18n="f22f098a"><strong>Inkinobho Yokuhumusha</strong> eduze kwebhokisi lomyalezo: ivula iwindi elinemodeli yalo yokuhumusha, ekhethwa lapho (i-TranslateGemma 4B, ekhishwa ethabeni lamaModeli; uma ingafakiwe, iwindi likuyisa kokungena kwayo kumaModeli). Ihlukile kumodeli yengxoxo, engathintwa. Ihumusha phakathi kwezilimi ezingu-51 futhi ikutshela, ulimi ngalunye, ukuthi ababhali bemodeli balinqume kahle, kancane, noma abalinqumanga nhlobo (ukuhlolwa abakushicilele). Umbhalo awugcinwa ezingxoxweni zakho.</li>
+      <li data-i18n="a34fa393"><strong>Ukukopisha izwi nge-Whisper (injini yesibili ekhethwayo)</strong>: i-whisper.cpp, elandwa ngokuhlolwa kwe-SHA-256 futhi ilalela ku-<code>127.0.0.1</code> kuphela, inikeza izitembu zesikhathi zangempela zamagama ancane e-SRT ne-VTT. Ayitholakali ku-macOS (ayikho i-binary esemthethweni). Ihlolwe isuka ekuqaleni iye ekugcineni ngemodeli encane kakhulu kuphela nangezwi lokwenziwa (isiNgisi sinembile, isiPutukezi sibuthaka ngaleyo modeli). Imbobo yayo yasendaweni ayinaphasiwedi: bheka <a href="#security">Ukuphepha</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Iziphakamiso nemibiko yezinkinga</strong>: ikhasi Losizo liyachaza ukuthi ungazithumela kanjani njenge-<a href="https://github.com/brunoPetrim/buriti-public/issues">issues ku-GitHub</a>, ngamafomu abuza okusizayo (isistimu, inkumbulo, imodeli, injini) futhi axwayisa ukuthi ungathumeli idatha yomuntu siqu.</li>
     </ul>
     <p data-i18n="58ce008e">Ikhathalogi inamamodeli e-Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite ne-SmolVLM, kusukela ku-0.5B kuya ku-30B, ngalinye liqinisekiswa nge-SHA-256 (uhlu ku-README). Kukhona nemodeli ye-embedding ye-API yasendaweni. Hlola ilayisensi yemodeli ngayinye ngaphambi kokuyisebenzisela ezentengiselwano: amanye ayakunqabela noma anemigomo yawo.</p>
+    <p data-i18n="39fdb93c">Amamodeli ekhathalogi asebenza kuphela enjinini ye-llama.cpp: <strong>GLM-OCR</strong> (ifunda umbhalo ezithombeni zemibhalo, ilayisense ye-MIT), <strong>Granite Docling 258M</strong> (ihlolwe kuphela ekhasini elenziwe), <strong>EmbeddingGemma 300M</strong> ne-<strong>bge-m3</strong> (ama-embeddings okusesha, hhayi okuxoxa) kanye ne-<strong>gpt-oss 20B</strong> (imodeli yokucabanga ye-12 GB: kukhompyutha ye-16 GB ithathe cishe imizuzu engu-11 ukulayisha futhi yakhiqiza cishe amathokheni ayi-1 kuya kwangu-3 ngomzuzwana ekuhlolweni okufushane).</p>
+    <p data-i18n="1c7d8999">I-<strong>TranslateGemma 4B</strong> isebenza enjinini ye-Buriti uqobo nangoku-llama.cpp (ihlolwe ngokumelene ne-llama.cpp: ama-id e-token afanayo emibhalweni engu-11 kwengu-11 futhi, emibhalweni emifushane emine, iphutha uma kuqhathaniswa nesethenjwa se-float sosayizi ofanayo lilingana nelika-llama.cpp). Iyinguquko yomphakathi, futhi iwindi lokuhumusha liyidinga.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Ekhadini elithi <strong>"Let's get started"</strong> khetha injini (landa i-llama.cpp, eqinisekiswe nge-SHA-256, noma sebenzisa eye-Buriti), bese ukhetha imodeli ekhathalogi noma i-<code>.gguf</code> ediskini lakho.</li>
       <li data-i18n="456b2f31">Qala injini bese uxoxa. Ngesinye isikhathi injini izoziqalela yodwa.</li>
     </ol>
-    <p data-i18n="9ae3c203">Ukwakhiwa kwe-release kokuqala kuthatha imizuzu embalwa (cishe imizuzu engu-9 ku-laptop ene-cores ezi-2, ngenxa ye-LTO) futhi kukhiqiza ifayela elisebenzayo elilinganiselwa ku-13 MB elisebenza kunoma yiliphi ifolda. I-<code>cargo build</code> evamile nayo iyaphucwa (<code>opt-level = 3</code>), ngoba injini ihamba ngokuphusha cishe izikhathi eziyi-20 ngaphandle kokuphucwa. Misa nge-<code>Ctrl+C</code>; izinjini nazo ziyama.</p>
+    <p data-i18n="fb9634b2">Ukwakhiwa kwe-release kokuqala kuthatha imizuzu embalwa (cishe imizuzu engu-9 ku-laptop ene-cores ezi-2, ngenxa ye-LTO) futhi kukhiqiza ifayela elisebenzayo elilinganiselwa ku-16 MB elisebenza kunoma yiliphi ifolda. I-<code>cargo build</code> evamile nayo iyaphucwa (<code>opt-level = 3</code>), ngoba injini ihamba ngokuphusha cishe izikhathi eziyi-20 ngaphandle kokuphucwa. Misa nge-<code>Ctrl+C</code>; izinjini nazo ziyama.</p>
 
     <h3 data-i18n="75416485">Ukucushwa</h3>
     <p data-i18n="cbdff777">Izilungiselelo zansuku zonke zisesixhumanisini. Lezi environment variables zenzelwe ukusatshalaliswa nokuthuthukiswa:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Amamodeli angeziwe noma akalwe kabusha enguqulo 0.2.0: umshini, indlela nobukhulu be-prompt okufanayo, kukalwe ngo-2026-12-01 (Q4_K_M ngaphandle uma kushiwo okunye). I-llama.cpp ngokwayo ibihamba kancane kwamanye kunango-2026-11-24, ngakho qhathanisa amaresho ngaphakathi kwethebula elilodwa, hhayi i-tok/s phakathi kwawo womabili</caption>
+        <caption data-i18n="cb7a0193">Amamodeli angeziwe noma akalwe kabusha enguqulo 0.3.0: umshini, indlela nobukhulu be-prompt okufanayo, kukalwe ngo-2026-12-01 (Q4_K_M ngaphandle uma kushiwo okunye). I-llama.cpp ngokwayo ibihamba kancane kwamanye kunango-2026-11-24, ngakho qhathanisa amaresho ngaphakathi kwethebula elilodwa, hhayi i-tok/s phakathi kwawo womabili</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Imodeli</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Ukukhiqiza (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Indlela yefayela lenjini ingashintshwa ngo-<code>BURITI_ENGINE</code> kuphela, hhayi kusuka kusixhumanisi sewebhu.</li>
       <li data-i18n="55d713ca">Amafayela amamodeli ayinto engethenjwa: i-parser ye-GGUF ihlola imingcele yonke indawo.</li>
+      <li data-i18n="027ace88">Injini ekhethwayo yokukopisha izwi i-Whisper (whisper.cpp) nayo ilalela ku-<code>127.0.0.1</code> kuphela, kodwa imbobo yayo yasendaweni <strong>ayinaphasiwedi</strong>: enye inhlelo kukhompyutha yakho ingayisebenzisa. Lobu bungozi obusele buchazwe ekhasini Losizo.</li>
       <li data-i18n="5e361dd1">Umbhalo owuthayiphayo awuze uhunyushwe njenge-token ekhethekile, ngakho izihlukanisi zengxoxo azikwazi ukufakwa.</li>
       <li data-i18n="a43faabf"><strong>Ayikho i-telemetry.</strong> Inethiwekhi isetshenziswa kuphela lapho ucofa ukulanda. Le sayithi yephrojekthi nayo ayenzi izicelo zangaphandle: akukho analytics, akukho CDN, akukho zinhlobo zofonti zewebhu.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Imephu yendlela nemingcele</h2>
     <h3 data-i18n="8f99072d">Imingcele yanamuhla</h3>
     <ul>
-      <li data-i18n="928498a2">Ihlolwe ngesandla <strong>kukhompyutha eyodwa ye-Windows 10</strong> kuphela; i-Linux ne-macOS ku-CI kuphela.</li>
+      <li data-i18n="02af6878">Kuhlolwe ngesandla <strong>emshinini owodwa we-Windows 10</strong> kuphela; i-Linux ne-macOS ku-CI kuphela, ngenguqulo endala (0.3.0 ayikaze iqhutshwe lapho).</li>
       <li data-i18n="cfcb7821">Ukwesekwa kwe-GPU kukalwe ekhadini elilodwa eliphansi kuphela.</li>
       <li data-i18n="43250925">Akukabikho amafayela akhiwe kusengaphambili, isifaki noma ukusayina ikhodi.</li>
       <li data-i18n="0803f385">Ku-ARM64 ama-kernel e-NEON aqinisekiswe ngokulingisa, ukwakha ngokuphambene nokuhlolwa kwawo ngokwawo (bekungekho mshini we-ARM), ngakho isivinini sawo asikalinganiswa.</li>

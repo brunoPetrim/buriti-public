@@ -122,6 +122,7 @@ async fn rig_with(blind: bool) -> Rig {
     let fake: Arc<dyn Engine> = Arc::new(Fake { session: Arc::new(Mutex::new(())), log: log.clone(), blind });
     let settings = Settings { engine_kind: "native".into(), ..Settings::default() };
     let state = Arc::new(AppState {
+        whisper: crate::whisper::Whisper::new(paths.clone()),
         paths,
         settings: RwLock::new(settings),
         engines: Engines { llama: fake.clone(), native: fake },

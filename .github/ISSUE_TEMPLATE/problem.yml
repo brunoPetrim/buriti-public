@@ -1,0 +1,99 @@
+name: Problem report (Relato de problema)
+description: Something does not work as expected. / Algo não funciona como esperado.
+title: "Problem: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. English or Portuguese helps the most, but any language is welcome.
+        Obrigado pelo relato. Inglês ou português ajuda mais, mas qualquer idioma é bem-vindo.
+
+        **Please do not write personal data here** (passwords, API keys, text from your conversations, folder names that show your user name). Blur or remove them from screenshots and logs.
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues and did not find this problem (or I added a comment there).
+          required: true
+        - label: I removed personal data from everything I am sending.
+          required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      description: A short numbered list helps a lot.
+      placeholder: |
+        1. Open the Models tab
+        2. ...
+    validations:
+      required: false
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: ram
+    attributes:
+      label: Amount of RAM
+      placeholder: 8 GB
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Buriti version
+      description: If you do not know, write "do not know".
+    validations:
+      required: false
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine in use
+      options:
+        - Buriti's own engine
+        - llama.cpp
+        - Do not know
+    validations:
+      required: true
+  - type: dropdown
+    id: processor
+    attributes:
+      label: Processor chosen (Settings)
+      options:
+        - Automatic
+        - CPU
+        - GPU
+        - Do not know
+    validations:
+      required: false
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The name shown in the Models tab.
+      placeholder: Qwen2.5 1.5B
+    validations:
+      required: false
+  - type: textarea
+    id: log
+    attributes:
+      label: Messages or logs (optional)
+      description: Copy the text of the error message. Do not paste anything that shows personal data.
+      render: text
+    validations:
+      required: false

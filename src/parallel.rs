@@ -150,6 +150,13 @@ pub fn fim_reserve_mb(s: &crate::config::Settings, paths: &crate::config::Paths)
     bytes.map_or(0, |b| crate::fim::resident_need_mb(b, s.ctx_size) as u64)
 }
 
+/// RAM the LoRA adapters of the settings will take, in MiB (D127): the size of the files, doubled because an F16 adapter becomes f32
+/// matrices in the own engine (an estimate: llama.cpp keeps them in the file's type).
+pub fn lora_reserve_mb(s: &crate::config::Settings) -> u64 {
+    let bytes: u64 = s.lora.iter().filter(|e| e.scale > 0.0).filter_map(|e| std::fs::metadata(&e.path).ok()).map(|m| m.len()).sum();
+    (bytes * 2).div_ceil(1 << 20)
+}
+
 pub fn cpu_threads() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
 }
@@ -230,7 +237,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
             ctx: s.ctx_size,
             cpu_threads: engine_threads(s.threads),
             gpu,
-            reserved_mb: fim_reserve_mb(&s, &paths),
+            reserved_mb: fim_reserve_mb(&s, &paths) + lora_reserve_mb(&s),
         }))
     })
     .await

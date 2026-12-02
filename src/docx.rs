@@ -18,7 +18,6 @@ use std::{
     time::Duration,
 };
 
-use crate::attach::MAX_FILE_BYTES;
 use crate::pdf::ChildEnd;
 
 /// Internal argument that turns the binary into a DOCX extractor (stdin -> stdout).

@@ -67,6 +67,8 @@
   .modelbar .mn { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
   .modelbar.none { border-style:dashed; opacity:.85; }
   .langhint { display:flex; align-items:flex-start; gap:8px; margin:0 0 8px; padding:7px 10px; border:1px solid var(--field); border-radius:8px; font-size:.85rem; }
+  /* the `hidden` attribute must always win: a class that sets `display` (like .row) would otherwise show a hidden element */
+  [hidden] { display:none !important; }
   .langhint[hidden] { display:none; }
   .langhint .lt { flex:1; }
   .langhint button { flex:none; display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0; border:1px solid transparent; border-radius:6px; background:transparent; color:inherit; cursor:pointer; }
@@ -82,6 +84,7 @@
   .inputrow button[data-tip][aria-disabled=true] svg { opacity:.35; }
   .modelbar.missing { border-color:var(--warn-line); background:var(--warn); }
   .catfilter { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 12px; }
+  .cat-hl { outline:3px solid var(--accent); outline-offset:2px; }
   .fbadge { font:inherit; font-size:.85rem; padding:4px 14px; border-radius:999px; border:1px solid var(--field); background:var(--card); color:var(--fg); cursor:pointer; }
   .fbadge[aria-pressed=true] { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
   /* own tooltip: appears at once, on hover and on keyboard focus (the browser one was not seen) */
@@ -89,8 +92,19 @@
   .inputrow button[data-tip]:hover::after, .inputrow button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
   /* the focus ring of the message box follows its own border: an outer one left a gap and was cut at the bottom */
   #input:focus-visible { outline:2px solid transparent; outline-offset:-2px; border-color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
-  #attach-btn, #img-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
-  #attach-btn svg, #img-btn svg { display:block; flex:none; }
+  #attach-btn, #img-btn, #tr-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
+  #attach-btn svg, #img-btn svg, #tr-btn svg { display:block; flex:none; }
+  /* Translate helper (D126) */
+  #trdlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #trdlg h2 { margin:0 0 8px; font-size:1.1rem; }
+  #trdlg .tr-langs { display:flex; flex-wrap:wrap; gap:8px 16px; margin:8px 0; }
+  #trdlg .tr-langs > div { flex:1 1 200px; min-width:0; }
+  #trdlg label { display:block; font-weight:600; margin:8px 0 4px; }
+  #trdlg select, #trdlg textarea { width:100%; box-sizing:border-box; }
+  #trdlg textarea { resize:vertical; min-height:6em; }
+  #trdlg #tr-out { background:var(--bg); }
+  #trdlg .tr-why { margin:8px 0; }
+  #trdlg .tr-bad { color:var(--err); }
   #img-hint { margin:0; } #img-hint[hidden] { display:none; }
   /* anexos: chips acima do campo (lista com rolagem própria, para não encolher o chat) */
   #attach-list, .atts { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
@@ -164,6 +178,29 @@
   #modelinfo .mi { padding:16px 20px; overflow-wrap:anywhere; }
   #modelinfo h2 { margin:0 0 8px; font-size:1.1rem; }
   #modelinfo .card { margin:8px 0 12px; }
+  /* make a model smaller (D124) */
+  .mylist { list-style:none; margin:0; padding:0; }
+  .mylist li { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  .mylist li:first-child { border-top:0; }
+  .mylist .nm { flex:1 1 16ch; overflow-wrap:anywhere; direction:ltr; text-align:start; }
+  /* LoRA adapters (D127) */
+  .lora-scale { display:flex; align-items:center; gap:8px; }
+  .lora-scale input[type=range] { width:9rem; margin:0; }
+  .lora-scale input[type=number] { width:5.5rem; margin:0; }
+  .lora-state { display:inline-flex; align-items:center; gap:4px; }
+  .lora-state.bad { color:var(--err); }
+  #qzdlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #qzdlg h2 { margin:0 0 8px; font-size:1.1rem; }
+  #qzdlg fieldset { border:1px solid var(--field); border-radius:10px; margin:8px 0; padding:6px 12px 10px; }
+  #qzdlg legend { font-weight:600; padding:0 6px; }
+  #qzdlg label.qz-opt { display:block; margin:8px 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font-weight:normal; cursor:pointer; }
+  #qzdlg label.qz-opt:has(input:checked) { border-color:var(--accent); }
+  #qzdlg label.qz-opt:has(input:disabled) { cursor:default; }
+  #qzdlg label.qz-opt .hint { display:block; margin:2px 0 0; padding-inline-start:1.7em; }
+  #qzdlg .qz-sz { display:block; padding-inline-start:1.7em; }
+  #qzdlg .qz-bad { color:var(--err); }
+  #qzdlg progress { width:min(260px,60%); }
+  .qz-result { font-weight:600; }
   .dlg-h { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); }
   .dlg-h code { flex:1; direction:ltr; text-align:start; }
   #fslist { overflow:auto; max-height:55vh; padding:6px; }
@@ -231,6 +268,7 @@
           <button class="btn sec" id="docs-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg></button>
           <button class="btn sec" id="attach-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
           <button class="btn sec" id="img-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg></button>
+          <button class="btn sec" id="tr-btn" type="button" data-i18n-aria="tr_btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h8M7 3v2M4 9c1.4 3 3.6 5 6.5 6M10 5c-.9 4-3.2 7-6.5 9"/><path d="M13 21l4-10 4 10M14.5 18h5"/></svg></button>
           <textarea id="input" rows="2" data-i18n-aria="chat_label"></textarea>
           <button class="btn" id="send" type="submit" data-i18n="send"></button>
         </div>
@@ -257,6 +295,24 @@
         <button class="btn sec" type="button" id="browse1" data-i18n="browse_btn"></button>
       </div>
       <p class="hint" data-i18n="browse_hint"></p>
+    </div>
+    <!-- make a model smaller (D124) -->
+    <div class="card" id="qz-card">
+      <h3 id="qz-card-h" data-i18n="qz_section"></h3>
+      <p class="hint" data-i18n="qz_section_hint"></p>
+      <ul id="mymodels" class="mylist" aria-labelledby="qz-card-h"></ul>
+    </div>
+    <!-- LoRA adapters (D127) -->
+    <div class="card" id="lora-card">
+      <h3 id="lora-h" data-i18n="lora_title"></h3>
+      <p class="hint" data-i18n="lora_intro"></p>
+      <p class="hint" id="lora-engine-note"></p>
+      <p class="hint" id="lora-cpu" data-i18n="lora_cpu_note" hidden></p>
+      <p class="hint" id="lora-nomodel" data-i18n="lora_nomodel" hidden></p>
+      <ul id="lora-list" class="mylist" aria-labelledby="lora-h"></ul>
+      <p class="hint" id="lora-empty" data-i18n="lora_empty"></p>
+      <div class="row"><button class="btn sec" type="button" id="lora-add" data-i18n="lora_add"></button></div>
+      <p class="hint" id="lora-err" style="color:var(--err)"></p>
     </div>
     <div id="pains-models"></div>
   </section>
@@ -316,13 +372,36 @@
     <select id="parallel" aria-describedby="prhint prrec"></select>
     <p class="hint" id="prhint" data-i18n="pr_hint"></p>
     <p class="hint" id="prrec"></p>
-    <label for="audiodetail" data-i18n="ad_label" data-i18n-title="ad_hint"></label>
+    <label id="adlabel" for="audiodetail" data-i18n="ad_label" data-i18n-title="ad_hint"></label>
     <select id="audiodetail" data-i18n-title="ad_hint" aria-describedby="adhint">
       <option value="auto" data-i18n="ad_auto"></option>
       <option value="normal" data-i18n="ad_normal"></option>
       <option value="high" data-i18n="ad_high"></option>
     </select>
     <p class="hint" id="adhint" data-i18n="ad_hint"></p>
+    <!-- Whisper (whisper.cpp) as an alternative transcription engine (D122) -->
+    <label for="txeng" data-i18n="wh_label"></label>
+    <select id="txeng" aria-describedby="whhint">
+      <option value="auto" data-i18n="wh_auto"></option>
+      <option value="voxtral" data-i18n="wh_voxtral"></option>
+      <option value="whisper" data-i18n="wh_whisper"></option>
+    </select>
+    <p class="hint" id="whhint" data-i18n="wh_hint"></p>
+    <div id="whisper-detail" hidden>
+      <p class="hint" id="whstate"></p>
+      <div class="row"><button class="btn sec sm" type="button" id="whinstall" data-i18n="wh_install"></button></div>
+      <label for="whmodel" data-i18n="wh_model"></label>
+      <select id="whmodel"></select>
+      <div class="row">
+        <button class="btn sec sm" type="button" id="whdl" data-i18n="wh_dl_model"></button>
+        <progress id="whbar" max="100" value="0" hidden data-i18n-aria="dl_progress"></progress>
+        <span id="whpct" class="hint"></span>
+        <button class="btn sec sm" type="button" id="whcancel" data-i18n="cancel" hidden></button>
+      </div>
+      <p class="hint" id="whmsg"></p>
+      <p class="hint" data-i18n="wh_vcredist"></p>
+      <p class="hint" data-i18n="wh_license"></p>
+    </div>
     <p class="hint" id="mem"></p>
 
     <div class="row">
@@ -405,7 +484,7 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li>
-      <li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
     </ul>
 
     <h2 data-i18n="help_bg_title"></h2>
@@ -419,6 +498,15 @@
     <p data-i18n="help_bg_priv2"></p>
     <h3 data-i18n="help_bg_wrong"></h3>
     <p data-i18n="help_bg_wrong1"></p>
+
+    <h2 data-i18n="help_fb_title"></h2>
+    <p data-i18n="help_fb_intro"></p>
+    <ol class="steps">
+      <li data-i18n="help_fb_1"></li><li data-i18n="help_fb_2"></li><li data-i18n="help_fb_3"></li><li data-i18n="help_fb_4"></li><li data-i18n="help_fb_5"></li>
+    </ol>
+    <p class="hint"><a href="https://github.com/brunoPetrim/buriti-public/issues" target="_blank" rel="noopener noreferrer" data-i18n="help_fb_link_all"></a> ·
+      <a href="https://github.com/brunoPetrim/buriti-public/issues/new" target="_blank" rel="noopener noreferrer" data-i18n="help_fb_link_new"></a></p>
+    <p class="hint" data-i18n="help_fb_note"></p>
 
     <h2 data-i18n="help_gl_title"></h2>
     <p class="hint" data-i18n="help_gl_intro"></p>
@@ -461,6 +549,65 @@
     <div id="mi-body"></div>
     <button class="btn" id="mi-close" type="button" data-i18n="mi_close"></button>
   </div>
+</dialog>
+<dialog id="qzdlg" aria-labelledby="qz-title">
+  <form id="qz-form" class="mi" novalidate>
+    <h2 id="qz-title" tabindex="-1"></h2>
+    <p id="qz-loading" class="hint" data-i18n="qz_loading" hidden></p>
+    <div id="qz-ready" hidden>
+      <p class="hint" data-i18n="qz_intro"></p>
+      <fieldset id="qz-types"><legend data-i18n="qz_pick"></legend><div id="qz-opts"></div></fieldset>
+      <div id="qz-warn" class="card warn" hidden>
+        <strong id="qz-warn-h" data-i18n="qz_requant_h"></strong>
+        <p data-i18n="qz_requant_p"></p>
+        <label class="check"><input type="checkbox" id="qz-allow"> <span data-i18n="qz_requant_ok"></span></label>
+      </div>
+      <p id="qz-note" class="hint"></p>
+      <p id="qz-space" class="hint"></p>
+    </div>
+    <div id="qz-run" hidden>
+      <p class="hint" data-i18n="qz_bg"></p>
+      <p><progress id="qz-bar" max="100" value="0" data-i18n-aria="qz_progress"></progress> <span id="qz-pct">0%</span> <span id="qz-stage" class="hint"></span></p>
+    </div>
+    <p id="qz-result" class="qz-result" hidden></p>
+    <div class="row">
+      <button class="btn" id="qz-start" type="submit" hidden data-i18n="qz_start"></button>
+      <button class="btn sec" id="qz-cancel" type="button" hidden data-i18n="qz_cancel"></button>
+      <button class="btn sec" id="qz-close" type="button" data-i18n="qz_close"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="trdlg" aria-labelledby="tr-title">
+  <form id="tr-form" class="mi" novalidate>
+    <h2 id="tr-title" tabindex="-1" data-i18n="tr_title"></h2>
+    <p class="hint" data-i18n="tr_intro"></p>
+    <label for="tr-model" data-i18n="tr_model"></label>
+    <select id="tr-model" aria-describedby="tr-modelinfo"></select>
+    <p id="tr-modelinfo" class="card warn tr-why" hidden></p>
+    <div class="row" id="tr-gotorow" hidden><button class="btn" id="tr-goto" type="button" data-i18n="tr_goto"></button></div>
+    <p id="tr-why" class="card warn tr-why" hidden></p>
+    <div class="tr-langs">
+      <div><label for="tr-src" data-i18n="tr_from"></label><select id="tr-src"></select></div>
+      <div><label for="tr-tgt" data-i18n="tr_to"></label><select id="tr-tgt"></select></div>
+    </div>
+    <p id="tr-acc" class="card warn tr-why" hidden></p>
+    <p id="tr-accsrc" class="hint" hidden></p>
+    <label for="tr-text" data-i18n="tr_text"></label>
+    <textarea id="tr-text" rows="6" dir="auto" aria-describedby="tr-count"></textarea>
+    <p id="tr-count" class="hint"></p>
+    <p id="tr-msg" class="hint" hidden></p>
+    <div class="row">
+      <button class="btn" id="tr-go" type="submit" data-i18n="tr_go"></button>
+      <button class="btn sec" id="tr-cancel" type="button" data-i18n="tr_cancel" hidden></button>
+    </div>
+    <label for="tr-out" data-i18n="tr_out"></label>
+    <textarea id="tr-out" rows="6" dir="auto" readonly></textarea>
+    <div class="row">
+      <button class="btn sec" id="tr-copy" type="button" data-i18n="tr_copy" disabled></button>
+      <button class="btn sec" id="tr-use" type="button" data-i18n="tr_use" disabled></button>
+      <button class="btn sec" id="tr-close" type="button" data-i18n="tr_close"></button>
+    </div>
+  </form>
 </dialog>
 <dialog id="srchdlg" data-i18n-aria="srch_btn">
   <div class="dlg-h">
@@ -789,12 +936,16 @@ function langNames(codes) {
   return (codes || []).map((c) => { try { return (names && names.of(c)) || c; } catch { return c; } }).join(", ");
 }
 // ---------- filter by use (not remembered: the page always opens with everything)
-const CAT_USES = ["chat", "docs", "img", "audio", "code"];
+// uses: chat = conversation, docs = documents, img = images, audio, code, translate = models made for translation (catalog flag
+// `translation`; they are NOT listed under conversation, like NOT_CHAT: to list them there too, drop `!e.translation` below)
+const CAT_USES = ["chat", "docs", "img", "audio", "code", "translate"];
 const catOn = new Set(CAT_USES);
 // completion-only code models and the tiny vision one are not offered as conversation
 const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "smolvlm-500m"];
+// models that read documents (scans, pages, tables) count under "Documents" too
+const DOC_MODELS = ["qwen3vl-2b", "glm-ocr", "granite-docling-258m"];
 function usesOf(e) {
-  return [!e.embedding && !NOT_CHAT.includes(e.id) && "chat", (e.embedding || e.id === "qwen3vl-2b") && "docs", e.vision && "img", e.audio && "audio", e.coding && "code"].filter(Boolean);
+  return [!e.embedding && !e.translation && !NOT_CHAT.includes(e.id) && "chat", (e.embedding || DOC_MODELS.includes(e.id)) && "docs", e.vision && "img", e.audio && "audio", e.coding && "code", e.translation && "translate"].filter(Boolean);
 }
 const catShows = (e) => catOn.size === CAT_USES.length || usesOf(e).some((u) => catOn.has(u));
 function renderFilter() {
@@ -826,7 +977,7 @@ function renderCatalog() {
     const action = e.installed ? (e.embedding ? h("code", {}, "/v1/embeddings") : h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use"))) :
       p && p.state === "running" ? dlBox(e.id) :
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
-    el.append(h("div", { class: "card" },
+    el.append(h("div", { class: "card", id: "cat-" + e.id, tabindex: "-1" },
       h("div", { class: "cat-title" }, h("strong", {}, e.name), e.id === rec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("cat_have")) : null, e.vision ? h("span", { class: "badge" }, t("cat_vision")) : null, e.audio ? h("span", { class: "badge" }, t("cat_audio")) : null),
       h("div", { class: "hint" }, modelText(e, "desc") || e.desc), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
       e.embedding ? null : h("div", { class: "hint" }, acceptsText(e)),
@@ -879,8 +1030,9 @@ async function pollDownloads() {
     const list = await (await api("/downloads")).json();
     const prev = DL; DL = {}; let changed = false;
     for (const p of list) { DL[p.id] = p; if (p.state === "running" || (prev[p.id] && prev[p.id].state !== p.state)) changed = true; }
-    for (const p of list) if (p.state === "done" && prev[p.id] && prev[p.id].state === "running") { if (p.kind === "engine") await loadSys(); else await loadCatalog(); }
-    if (changed) { renderSetup(); renderCatalog(); }
+    for (const p of list) if (p.state === "done" && prev[p.id] && prev[p.id].state === "running") { if (p.kind === "engine") await loadSys(); else if (p.kind.startsWith("whisper")) await loadWhisper(); else if (p.kind === "quantize") await loadModelsOnly(); else await loadCatalog(); }
+    if (changed) { renderSetup(); renderCatalog(); renderWhisper(); }
+    qzSync(); renderMyModels();
   } catch {}
 }
 setInterval(pollDownloads, 1000);
@@ -888,6 +1040,7 @@ setInterval(pollDownloads, 1000);
 // ---------- escolher arquivo no disco (sem upload: só o caminho é guardado)
 const dlg = $("dlg");
 let PICK_DOCS = null; // set while the browser chooses documents (D104) instead of a model
+let PICK_GGUF = null; // set while the browser chooses a .gguf for something else than the model (a LoRA adapter, D127)
 async function browse(path) {
   try {
     const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=docs" : ""))).json();
@@ -896,13 +1049,14 @@ async function browse(path) {
     $("fsup").disabled = !r.path; $("fsup").onclick = () => browse(r.parent || "");
     const list = $("fslist"); list.innerHTML = "";
     for (const e of r.entries) {
-      list.append(h("button", { type: "button", class: "fsrow", onclick: () => (e.dir ? browse(e.path) : PICK_DOCS ? (dlg.close(), PICK_DOCS(e.path)) : chooseFile(e.path)) },
-        ico(e.dir ? "folder" : "file", 18), h("span", {}, e.name), e.size ? h("span", { class: "sz" }, PICK_DOCS ? fmtSize(e.size) : fmtGB(e.size)) : null));
+      list.append(h("button", { type: "button", class: "fsrow", onclick: () => (e.dir ? browse(e.path) : PICK_GGUF ? (dlg.close(), PICK_GGUF(e.path)) : PICK_DOCS ? (dlg.close(), PICK_DOCS(e.path)) : chooseFile(e.path)) },
+        ico(e.dir ? "folder" : "file", 18), h("span", {}, e.name), e.size ? h("span", { class: "sz" }, PICK_DOCS || PICK_GGUF ? fmtSize(e.size) : fmtGB(e.size)) : null));
     }
   } catch (e) { $("fslist").textContent = t("error") + ": " + tm(e.message); }
 }
-async function openBrowse() { PICK_DOCS = null; dlg.showModal(); await browse(""); }
-async function browseDocs(pick) { PICK_DOCS = pick; dlg.showModal(); await browse(""); }
+async function openBrowse() { PICK_DOCS = null; PICK_GGUF = null; dlg.showModal(); await browse(""); }
+async function browseDocs(pick) { PICK_DOCS = pick; PICK_GGUF = null; dlg.showModal(); await browse(""); }
+async function pickGguf(pick) { PICK_DOCS = null; PICK_GGUF = pick; dlg.showModal(); await browse(""); }
 async function chooseFile(p) {
   dlg.close();
   try {
@@ -972,7 +1126,7 @@ function updateLoadHint() {
   el.hidden = !loading;
   if (loading) el.textContent = "⏳ " + t("st_tip_starting");
 }
-function setSend() { updateLoadHint(); const off = BUSY || !canSend() || wrongModel(); $("send").setAttribute("aria-disabled", off ? "true" : "false"); }
+function setSend() { updateLoadHint(); updateTrBtn(); trSync(); const off = BUSY || !canSend() || wrongModel(); $("send").setAttribute("aria-disabled", off ? "true" : "false"); if (PENDING.length) updateMeter(); }
 function renderStatus() {
   renderModelBar();
   let txt, tip = "", cls = "warn";
@@ -1018,6 +1172,7 @@ async function refreshStatus() {
   catch { lastStatus = null; }
   setSend(); updateImgBtn(); renderStatus(); renderSetup(); pollWhileLoading();
   if (engineState !== before && $("s-cfg").classList.contains("on")) loadParallel(); // the running plan appears once ready
+  if (engineState !== before) loadLora(); // "in use" appears once the engine is ready
 }
 setInterval(refreshStatus, 2000);
 
@@ -1029,6 +1184,233 @@ function renderSys() {
   $("sys").textContent = `${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
     (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path}`);
 }
+// ---------- make a model smaller (D124)
+// QCHECK: per model, what GET /api/quantize/estimates said once ({size, can, err}). QZ: the open dialog ({m, est, sel, seq, view}).
+// The progress comes from the same /api/downloads list as the downloads (kind "quantize", id "quantize:<file name>").
+const QCHECK = {};
+// GB for the big ones, MB or KB for a small file (fmtGB would show 0.00 GB)
+const qzSize = (b) => (b >= 1e9 ? fmtGB(b) : fmtSize(b));
+let QZ = null, QZ_SIG = "", QZ_CHECKING = false;
+const QZ_ORDER = ["Q8_0", "Q5_K_M", "Q4_K_M", "Q5_0", "Q4_0"];
+const qzKey = (m) => (m.path ? "p:" + m.path : "m:" + m.name);
+const qzQuery = (m) => (m.path ? "path=" + encodeURIComponent(m.path) : "model=" + encodeURIComponent(m.name));
+const qzBody = (m) => (m.path ? { path: m.path } : { model: m.name });
+const qzRunning = () => Object.values(DL).find((p) => p.kind === "quantize" && p.state === "running") || null;
+const qzJob = (m) => DL["quantize:" + m.name] || null;
+function qzModels() {
+  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size }));
+  const p = SETTINGS && SETTINGS.model_path;
+  if (p) list.push({ name: p.split(/[\\/]/).pop(), path: p, size: 0 });
+  return list;
+}
+// the list in the Models tab: rebuilt only when something it shows changed (a rebuild every second would drop the keyboard focus)
+function renderMyModels() {
+  const el = $("mymodels"), run = qzRunning(), ms = qzModels();
+  const sig = JSON.stringify([LANG, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, c && [c.can, c.err]]; }), run && run.id]);
+  if (sig === QZ_SIG && el.firstChild) return;
+  QZ_SIG = sig;
+  const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-qz");
+  el.replaceChildren();
+  if (!ms.length) el.append(h("li", { class: "hint" }, t("qz_empty")));
+  for (const m of ms) {
+    const key = qzKey(m), c = QCHECK[key], mine = run && run.id === "quantize:" + m.name;
+    let why = null;
+    if (!mine && run) why = t("qz_busy_other");
+    else if (!mine && c && !c.can) why = c.err ? tm(c.err) : t("qz_nothing");
+    const btn = h("button", { type: "button", class: "btn sec sm", "data-qz": key, "aria-label": fmt(mine ? t("qz_show_for") : t("qz_btn_for"), { name: m.name }), onclick: () => openQuant(m) }, mine ? t("qz_show") : t("qz_btn"));
+    if (why) btn.disabled = true;
+    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, btn, why ? h("span", { class: "hint" }, why) : null));
+  }
+  if (had) { const b = [...el.querySelectorAll("[data-qz]")].find((x) => x.getAttribute("data-qz") === had); if (b && !b.disabled) b.focus(); }
+  qzCheckAll();
+}
+// what each model can be turned into, one header read at a time, once per model (a model with nothing to convert is greyed with the reason)
+async function qzCheckAll() {
+  if (QZ_CHECKING) return;
+  QZ_CHECKING = true;
+  try {
+    for (const m of qzModels()) {
+      const k = qzKey(m);
+      if (QCHECK[k] && QCHECK[k].size === m.size) continue;
+      try { const r = await (await api("/quantize/estimates?" + qzQuery(m))).json(); QCHECK[k] = { size: m.size, can: !!r.can_convert }; }
+      catch (e) { QCHECK[k] = { size: m.size, can: false, err: e.message }; }
+      renderMyModels();
+    }
+  } finally { QZ_CHECKING = false; }
+}
+async function loadModelsOnly() {
+  try {
+    const m = await (await api("/models")).json(); MODELS = m.models;
+    const cur = $("model").value;
+    $("model").innerHTML = ""; $("model").add(new Option(t("model_select"), ""));
+    for (const x of m.models.filter((x) => !x.embedding || x.name === SETTINGS.model)) $("model").add(new Option(`${x.name} (${fmtGB(x.size)})`, x.name));
+    $("model").value = cur;
+    renderMyModels();
+  } catch {}
+}
+function qzView(view) {
+  const was = QZ.view; QZ.view = view;
+  $("qz-loading").hidden = view !== "loading";
+  $("qz-ready").hidden = view !== "ready";
+  $("qz-run").hidden = view !== "run";
+  $("qz-start").hidden = view !== "ready";
+  $("qz-cancel").hidden = view !== "run";
+  if (view === "run" && was !== "run") { $("qz-cancel").disabled = false; $("qz-cancel").textContent = t("qz_cancel"); }
+}
+function qzResult(text, bad) { const r = $("qz-result"); r.hidden = !text; r.textContent = text || ""; r.classList.toggle("qz-bad", !!bad); }
+async function openQuant(m) {
+  QZ = { m, est: null, sel: null, seq: null, view: "", ended: false };
+  $("qz-title").textContent = fmt(t("qz_title"), { name: m.name });
+  qzResult(""); $("qz-allow").checked = false; $("qz-opts").replaceChildren();
+  const dlgEl = $("qzdlg"), run = qzRunning();
+  if (run && run.id === "quantize:" + m.name) { QZ.seq = run.detail && run.detail.seq; qzView("run"); } else qzView("loading");
+  dlgEl.showModal(); dlgEl.scrollTop = 0; $("qz-title").focus();
+  qzSync();
+  if (QZ.view === "run") return;
+  const mine = QZ;
+  let est;
+  try { est = await (await api("/quantize/estimates?" + qzQuery(m))).json(); } catch (e) { if (QZ === mine) { qzView("end"); qzResult(t("error") + ": " + tm(e.message), true); } return; }
+  if (QZ !== mine) return;
+  QZ.est = est;
+  if (!est.can_convert) { qzView("end"); qzResult(t("qz_nothing"), true); return; }
+  renderQz(); qzView("ready");
+}
+// the radio list and what depends on the choice (warning, free space, whether Start can be pressed)
+function renderQz() {
+  const e = QZ && QZ.est;
+  if (!e) return;
+  const types = QZ_ORDER.map((n) => e.types.find((x) => x.type === n)).filter(Boolean);
+  if (!QZ.sel) QZ.sel = (types.find((x) => x.type === "Q4_K_M" && !x.nothing_to_do) || types.find((x) => !x.nothing_to_do) || {}).type || null;
+  const box = $("qz-opts"); box.replaceChildren();
+  for (const x of types) {
+    const pct = e.input_bytes ? Math.round((x.output_bytes / e.input_bytes) * 100) : 0;
+    const inp = h("input", { type: "radio", name: "qztype", value: x.type });
+    inp.checked = QZ.sel === x.type; inp.disabled = x.nothing_to_do;
+    inp.onchange = () => { QZ.sel = x.type; qzUpdate(); };
+    const sz = x.nothing_to_do ? t("qz_same") : fmt(t("qz_pct_of"), { size: qzSize(x.output_bytes), pct }) + (x.bigger ? " · " + t("qz_larger") : "");
+    box.append(h("label", { class: "qz-opt" }, inp, " ", h("strong", {}, x.type), " ", h("span", { class: "qz-sz" }, sz), h("span", { class: "hint" }, t("qz_q_" + x.type))));
+  }
+  qzUpdate();
+}
+function qzUpdate() {
+  const e = QZ && QZ.est;
+  if (!e) return;
+  const x = e.types.find((y) => y.type === QZ.sel);
+  const re = !!(x && x.needs_requantize);
+  $("qz-warn").hidden = !re;
+  $("qz-note").textContent = x ? x.warnings.filter((w) => !String(w).includes("warn_quant_requantize")).map((w) => tm(w)).join(" ") : "";
+  const sp = $("qz-space");
+  let fits = true;
+  if (x) {
+    if (e.free_bytes == null) sp.textContent = fmt(t("qz_space_unknown"), { need: qzSize(x.need_bytes) });
+    else { fits = x.fits; sp.textContent = fmt(t(fits ? "qz_space_ok" : "qz_space_no"), { free: qzSize(e.free_bytes), need: qzSize(x.need_bytes) }); }
+  } else sp.textContent = "";
+  sp.classList.toggle("qz-bad", !fits);
+  $("qz-start").disabled = !x || !fits || (re && !$("qz-allow").checked);
+  $("qz-start").setAttribute("aria-describedby", "qz-note qz-space");
+}
+$("qz-allow").onchange = qzUpdate;
+$("qz-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (!QZ || !QZ.est || !QZ.sel || $("qz-start").disabled) return;
+  const x = QZ.est.types.find((y) => y.type === QZ.sel);
+  try {
+    const r = await (await post("/quantize/start", { ...qzBody(QZ.m), type: QZ.sel, allow_requantize: !!(x && x.needs_requantize && $("qz-allow").checked) })).json();
+    QZ.seq = r.seq; QZ.ended = false;
+    qzResult(""); qzView("run");
+    $("qz-bar").value = 0; $("qz-pct").textContent = "0%"; $("qz-stage").textContent = "";
+    announce(t("qz_started")); $("qz-cancel").focus(); pollDownloads();
+  } catch (e) { const m = t("error") + ": " + tm(e.message); qzResult(m, true); announce(m); }
+};
+$("qz-cancel").onclick = () => { $("qz-cancel").disabled = true; $("qz-cancel").textContent = t("qz_cancelling"); post("/quantize/cancel").catch(() => {}); };
+$("qz-close").onclick = () => $("qzdlg").close();
+$("qzdlg").addEventListener("close", () => { if (!$("qzdlg").open) QZ = null; }); // not when it was already reopened
+// called at every poll: updates the bar and the numbers IN PLACE (nothing is rebuilt), and reports the end once
+function qzSync() {
+  if (!QZ || !$("qzdlg").open) return;
+  const p = qzJob(QZ.m);
+  if (!p || !p.detail || p.kind !== "quantize") return;
+  if (QZ.seq == null) { if (p.state !== "running") return; QZ.seq = p.detail.seq; }
+  if (p.detail.seq !== QZ.seq) return;
+  const d = p.detail;
+  if (p.state === "running") {
+    if (QZ.view !== "run") qzView("run");
+    const pct = p.total ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
+    if ($("qz-bar").value !== pct) $("qz-bar").value = pct;
+    const txt = pct + "%"; if ($("qz-pct").textContent !== txt) $("qz-pct").textContent = txt;
+    const st = d.tensors ? fmt(t("qz_stage"), { n: d.tensor, total: d.tensors }) : ""; if ($("qz-stage").textContent !== st) $("qz-stage").textContent = st;
+    return;
+  }
+  if (QZ.ended) return;
+  QZ.ended = true;
+  qzView("end");
+  if (p.state === "done") {
+    const pct = d.input_bytes ? Math.round((d.output_bytes / d.input_bytes) * 100) : 0;
+    const warn = (d.warnings || []).map((w) => tm(w)).join(" ");
+    const msg = fmt(t("qz_done"), { name: d.output, size: qzSize(d.output_bytes), pct }) + (warn ? " " + warn : "");
+    qzResult(msg); announce(msg);
+  } else {
+    let cancelled = false;
+    try { cancelled = JSON.parse(p.message).code === "err_quant_cancelled"; } catch {}
+    const msg = cancelled ? t("qz_cancelled") : fmt(t("qz_failed"), { reason: tm(p.message) });
+    qzResult(msg, !cancelled); announce(msg);
+  }
+  $("qz-close").focus();
+}
+// the language changed with the window open
+function qzRelang() {
+  if (!QZ) return;
+  $("qz-title").textContent = fmt(t("qz_title"), { name: QZ.m.name });
+  if (QZ.est && QZ.view === "ready") renderQz();
+}
+// ---------- Whisper (whisper.cpp) as a transcription engine (D122)
+// WH = what GET /api/whisper said: { supported, installed, running, models: [{ id, size, installed }] }. Nothing here shows a port or a URL of the server.
+let WH = null, whPrev = {};
+async function loadWhisper() { try { WH = await (await api("/whisper")).json(); } catch { WH = null; } renderWhisper(); }
+function renderWhisper() {
+  const on = $("txeng").value === "whisper";
+  $("whisper-detail").hidden = !on;
+  // the audio detail is a setting of the audio models of the own engine: it does not apply to Whisper
+  for (const id of ["adlabel", "audiodetail", "adhint"]) $(id).hidden = on;
+  if (!on || !WH) return;
+  const eng = DL["whisper-engine"], sel = $("whmodel"), want = sel.value || SETTINGS.whisper_model || "";
+  const label = (m) => fmt(t("wh_m_" + m.id), { size: fmtSize(m.size) }) + (m.installed ? " · " + t("cat_have") : "");
+  const sig = LANG + "|" + WH.models.map((m) => m.id + m.installed).join(",");
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.replaceChildren(new Option(t("wh_m_any"), ""), ...WH.models.map((m) => new Option(label(m), m.id)));
+    sel.value = want;
+  }
+  const running = (id) => DL[id] && DL[id].state === "running";
+  const cur = WH.models.find((m) => m.id === sel.value);
+  const dlId = "whisper:" + sel.value, busy = running("whisper-engine") || (sel.value && running(dlId));
+  const state = !WH.supported ? t("wh_unsupported") : !WH.installed ? t("wh_not_installed") : t("wh_installed");
+  if ($("whstate").textContent !== state) $("whstate").textContent = state;
+  $("whinstall").hidden = !WH.supported || WH.installed;
+  $("whinstall").disabled = !!busy;
+  $("whdl").hidden = !WH.supported;
+  $("whdl").disabled = !!busy || !cur || cur.installed;
+  // progress: one persistent bar, updated in place (a new button every second would take the keyboard focus away)
+  const act = running("whisper-engine") ? DL["whisper-engine"] : sel.value && running(dlId) ? DL[dlId] : null;
+  $("whbar").hidden = $("whcancel").hidden = !act;
+  if (act) { const pct = act.total ? Math.round((act.done / act.total) * 100) : 0; $("whbar").value = pct; $("whpct").textContent = pct + "%"; $("whcancel").dataset.id = act.id; } else $("whpct").textContent = "";
+  // say what happened once per change of state
+  for (const id of ["whisper-engine", ...WH.models.map((m) => "whisper:" + m.id)]) {
+    const p = DL[id], was = whPrev[id], now = p && p.state;
+    if (now !== was) {
+      whPrev[id] = now;
+      if (now === "done" && was === "running") announce(t("wh_done"));
+      if (now === "error") { const m = t("error") + ": " + tm(p.message); $("whmsg").textContent = m; announce(m); }
+      if (now === "running") $("whmsg").textContent = "";
+    }
+  }
+}
+$("txeng").addEventListener("change", () => { renderWhisper(); if (WH === null) loadWhisper(); });
+$("whmodel").addEventListener("change", renderWhisper);
+$("whinstall").onclick = () => post("/whisper/download", { what: "engine" }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
+$("whdl").onclick = () => post("/whisper/download", { what: $("whmodel").value }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
+$("whcancel").onclick = () => { const id = $("whcancel").dataset.id; if (id) post("/downloads/cancel", { id }); };
+
 // idle unload (D85): the choices, with what "automatic" does on this computer
 let RES = null;
 function renderIdle() {
@@ -1110,14 +1492,15 @@ async function loadConfig() {
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
+  $("txeng").value = s.transcribe_engine || "auto"; loadWhisper();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
-  renderCatalog(); renderSetup(); updateMeter();
+  renderCatalog(); renderMyModels(); renderSetup(); updateMeter(); loadLora();
 }
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best" });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", transcribe_engine: $("txeng").value || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best" });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
@@ -1128,6 +1511,74 @@ $("save").onclick = () => act(async () => {
 $("start").onclick = () => act(async () => { await post("/engine/start"); showModelInfo(); return t("starting_msg"); });
 $("mi-close").onclick = () => $("modelinfo").close();
 $("stop").onclick = () => act(async () => { await post("/engine/stop"); return t("stopped_msg"); });
+
+// ---------- LoRA adapters (D127): a list of small files applied on top of the model; path only, nothing is copied
+let LORA = null;
+const LORA_LLAMA_CODES = ["err_lora_base_arch", "err_lora_target", "err_lora_multimodal"]; // reasons that mean "use the llama.cpp engine"
+const loraCode = (e) => { try { return JSON.parse(e).code || ""; } catch { return ""; } };
+async function loadLora() {
+  try { LORA = await (await api("/lora")).json(); } catch { LORA = null; }
+  renderLora();
+}
+function loraState(a) {
+  if (a.state === "active") return t("lora_state_active");
+  if (a.state === "ready") return t("lora_state_ready");
+  const why = tm(a.reason);
+  return fmt(t(LORA_LLAMA_CODES.includes(loraCode(a.reason)) && LORA.engine === "native" ? "lora_state_llama" : "lora_state_bad"), { reason: why });
+}
+function loraWarn(w) { return fmt(t(w.code), Object.fromEntries(w.args.map((x, i) => [i, x]))); }
+function renderLora() {
+  const el = $("lora-list");
+  const sig = JSON.stringify([LANG, LORA]);
+  if (sig === el.dataset.sig) return; // nothing changed: keep the focus and do not announce again
+  el.dataset.sig = sig;
+  const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-lf");
+  el.replaceChildren();
+  const list = (LORA && LORA.adapters) || [];
+  $("lora-empty").hidden = list.length > 0;
+  $("lora-nomodel").hidden = !LORA || !!LORA.model;
+  $("lora-cpu").hidden = !LORA || !LORA.cpu_fallback;
+  $("lora-engine-note").textContent = t(LORA && LORA.engine === "native" ? "lora_own_note" : "lora_llama_note");
+  $("lora-add").disabled = !LORA || list.length >= LORA.max_adapters;
+  for (const a of list) {
+    const info = a.info;
+    const num = h("input", { type: "number", min: "0", max: "2", step: "0.05", value: String(a.scale), "data-lf": a.path + "|n", "aria-label": fmt(t("lora_scale_aria"), { name: a.name }) });
+    const rng = h("input", { type: "range", min: "0", max: "2", step: "0.05", value: String(a.scale), "data-lf": a.path + "|r", "aria-label": fmt(t("lora_scale_aria"), { name: a.name }) });
+    const commit = async (v) => {
+      v = Math.min(2, Math.max(0, Number.isFinite(+v) ? +v : 1));
+      if (v === a.scale) return;
+      try { await post("/lora/scale", { path: a.path, scale: v }); announce(fmt(t("lora_scale_set"), { name: a.name, scale: v }) + " " + t("lora_reload")); }
+      catch (e) { $("lora-err").textContent = tm(e.message); }
+      await loadConfig().catch(() => {}); await loadLora(); refreshStatus();
+    };
+    rng.oninput = () => { num.value = rng.value; };
+    rng.onchange = () => commit(rng.value);
+    num.onchange = () => { rng.value = num.value; commit(num.value); };
+    const rm = h("button", { type: "button", class: "btn sec sm", "data-lf": a.path + "|x", "aria-label": fmt(t("lora_remove_aria"), { name: a.name }), onclick: async () => {
+      try { await post("/lora/remove", { path: a.path }); announce(fmt(t("lora_removed"), { name: a.name })); } catch (e) { $("lora-err").textContent = tm(e.message); }
+      await loadConfig().catch(() => {}); await loadLora(); refreshStatus(); $("lora-add").focus();
+    } }, t("lora_remove"));
+    const detail = info ? fmt(t("lora_info"), { rank: info.rank_min === info.rank_max ? info.rank_max : info.rank_min + "-" + info.rank_max, alpha: info.alpha, layers: info.layers, size: fmtSize(info.memory_bytes) }) : "";
+    el.append(h("li", { class: "lora-item" },
+      h("span", { class: "nm" }, h("code", { title: a.path }, a.name)),
+      h("span", { class: "hint lora-state" + (a.state === "error" ? " bad" : "") }, a.state === "error" ? ico("warn", 14) : null, " ", loraState(a)),
+      detail ? h("span", { class: "hint" }, detail) : null,
+      info && info.warnings.length ? h("span", { class: "hint" }, info.warnings.map(loraWarn).join(" ")) : null,
+      h("span", { class: "lora-scale" }, h("span", { class: "hint", "aria-hidden": "true" }, t("lora_scale")), rng, num),
+      rm));
+  }
+  if (had) { const b = [...el.querySelectorAll("[data-lf]")].find((x) => x.getAttribute("data-lf") === had); if (b) b.focus(); }
+}
+$("lora-add").onclick = () => {
+  $("lora-err").textContent = "";
+  pickGguf(async (p) => {
+    try {
+      const r = await (await post("/lora/add", { path: p, scale: 1 })).json();
+      announce(fmt(t("lora_added"), { name: p.split(/[\\/]/).pop() }) + " " + (r.restarted ? t("lora_reload") : ""));
+    } catch (e) { $("lora-err").textContent = tm(e.message); announce(tm(e.message)); }
+    await loadConfig().catch(() => {}); await loadLora(); refreshStatus();
+  });
+};
 
 // ---------- histórico (lista lateral; arquivos criptografados no servidor)
 function renderChats() {
@@ -1280,7 +1731,9 @@ function updateMeter() {
   $("attach-meter").hidden = !has;
   // no bar here: a partly filled one reads as an upload that never ends. Say what state the attachment is in.
   const reading = PENDING.some((a) => a.status === "reading"), ready = !reading && PENDING.some((a) => a.status === "ready");
-  const state = reading ? t("att_busy") : ready ? "✓ " + t("att_ready_send") : "";
+  // "press Send" only when Send works (engine stopped or conversation model missing keep it grey)
+  const sendOn = !BUSY && canSend() && !wrongModel();
+  const state = reading ? t("att_busy") : ready && sendOn ? "✓ " + t("att_ready_send") : "";
   if ($("attach-meter-ok").textContent !== state) $("attach-meter-ok").textContent = state;
   $("attach-meter-t").textContent = fmt(t("att_meter"), { used, max, pct });
   const warn = has && used > max * ATT_WARN;
@@ -1663,6 +2116,265 @@ $("chat-form").onsubmit = async (ev) => {
 $("input").addEventListener("input", updateMeter);
 $("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("chat-form").requestSubmit(); } };
 
+// ---------- Translate helper (D126)
+// A one-off request: the text goes to /api/chat as ONE plain-text message (temperature 0) and the answer is shown here only.
+// Nothing is added to `history` and nothing is saved (the conversation is saved by saveChat(), which this code never calls).
+// The long instruction below is the one TranslateGemma was tuned on (measured 2026-12-02: short requests, or typed content with
+// source_lang_code/target_lang_code, did not translate). Language names are in English on purpose, whatever the interface language.
+const TR_MAX_CHARS = 20000;
+const TR_LANGS = [
+  ["en", "English"], ["en-GB", "English"], ["pt-BR", "Portuguese"], ["pt-PT", "Portuguese"], ["es", "Spanish"], ["es-MX", "Spanish"],
+  ["zh-Hans", "Chinese"], ["zh-Hant", "Chinese"], ["ru", "Russian"], ["ja", "Japanese"], ["ko", "Korean"], ["ar", "Arabic"],
+  ["de", "German"], ["fr", "French"], ["fr-CA", "French"], ["sw", "Swahili"], ["it", "Italian"], ["id", "Indonesian"], ["fil-PH", "Filipino"],
+  ["hi", "Hindi"], ["th", "Thai"], ["vi", "Vietnamese"], ["km", "Khmer"], ["yo", "Yoruba"], ["am", "Amharic"], ["om", "Oromo"],
+  ["ha", "Hausa"], ["zu", "Zulu"], ["ig", "Igbo"], ["sn", "Shona"], ["bn", "Bengali"], ["ms", "Malay"], ["ur", "Urdu"],
+  ["pa", "Punjabi"], ["ht", "Haitian"], ["pl", "Polish"], ["ro", "Romanian"], ["nl", "Dutch"],
+  ["tr", "Turkish"], ["uk", "Ukrainian"], ["cs", "Czech"], ["el", "Greek"], ["he", "Hebrew"], ["fa", "Persian"], ["sv", "Swedish"],
+  ["da", "Danish"], ["fi", "Finnish"], ["hu", "Hungarian"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"],
+].map(([code, name]) => ({ code, name }));
+const trByCode = (c) => TR_LANGS.find((l) => l.code === c) || null;
+// the interface language code -> the code used in the instruction
+const trOfInterface = (l) => ({ pt: "pt-BR", zh: "zh-Hans", fil: "fil-PH" }[l] || l);
+// the language in its own name: the interface table when it has it, else the browser's, else the English name
+function trOwnName(l) {
+  const iface = Object.keys(LANG_NAMES).find((k) => trOfInterface(k) === l.code);
+  if (iface) return LANG_NAMES[iface];
+  try { const n = new Intl.DisplayNames([l.code], { type: "language" }).of(l.code); if (n && n !== l.code) return n.charAt(0).toLocaleUpperCase(l.code) + n.slice(1); } catch {}
+  return l.name;
+}
+const trLabel = (l) => { const own = trOwnName(l); return own === l.name ? own + " (" + l.code + ")" : own + " · " + l.name + " (" + l.code + ")"; };
+// exactly the wording that was measured; `src` null = auto-detect (the variant without the source language)
+function trPrompt(src, tgt, text) {
+  const T = tgt.name + " (" + tgt.code + ")";
+  if (!src) return "You are a professional translator. Your goal is to accurately convey the meaning and nuances of the original text while adhering to " + T + " grammar, vocabulary, and cultural sensitivities.\nProduce only the " + T + " translation, without any additional explanations or commentary. Please translate the following text into " + T + ":\n\n\n" + text;
+  const S = src.name + " (" + src.code + ")";
+  return "You are a professional " + S + " to " + T + " translator. Your goal is to accurately convey the meaning and nuances of the original " + src.name + " text while adhering to " + T + " grammar, vocabulary, and cultural sensitivities.\nProduce only the " + T + " translation, without any additional explanations or commentary. Please translate the following " + src.name + " text into " + T + ":\n\n\n" + text;
+}
+let TR = { running: false, ctl: null, why: "", picked: false, t0: 0, firstAt: 0 };
+// a model that thinks aloud (Qwen3...) must not put its reasoning in the translation: hide it, show what comes after it
+function trClean(s) {
+  const x = s.replace(/^\s+/, "");
+  if (!x.startsWith("<think>")) return x;
+  const i = x.lastIndexOf("</think>");
+  return i < 0 ? "" : x.slice(i + 8).replace(/^\s+/, "");
+}
+// The dialog has its OWN model (D129): the chat's model, state and engine do not matter here. Why a translation cannot start now
+// ("" = it can): no translation model listed, or the chosen one is not installed (the dialog then offers the jump to Models).
+let TRM = { list: null, accMsg: "" };
+const trModel = () => (TRM.list || []).find((m) => m.id === $("tr-model").value) || null;
+function trWhy() {
+  if (!TRM.list) return "";
+  if (!TRM.list.length) return t("tr_nomodels");
+  const m = trModel();
+  if (m && !m.installed) return fmt(t("tr_notinst"), { name: m.name, size: fmtGB(m.size) });
+  return "";
+}
+function updateTrBtn() {
+  const b = $("tr-btn"), tip = t("tr_tip");
+  if (b.dataset.tip !== tip) { b.dataset.tip = tip; b.setAttribute("aria-description", tip); }
+}
+// the model list: catalog entries made for translation, plus local translategemma files; default = the remembered one, else the first installed, else the first
+async function trLoadModels() {
+  let j = null;
+  try { j = await (await api("/translate/models")).json(); } catch { j = null; }
+  if (!j) return;
+  const keep = $("tr-model").value;
+  TRM.list = j.models || [];
+  let saved = ""; try { saved = localStorage.getItem("buriti-tr-model") || ""; } catch {}
+  const pick = [keep, saved].find((id) => id && TRM.list.some((m) => m.id === id)) || (TRM.list.find((m) => m.installed) || TRM.list[0] || {}).id || "";
+  $("tr-model").replaceChildren(...TRM.list.map((m) => new Option(fmt(t("tr_model_opt"), { name: m.name, size: fmtGB(m.size), state: t(m.installed ? "tr_state_inst" : "tr_state_not") }), m.id)));
+  $("tr-model").value = pick;
+  if (!TRM.list.length) $("tr-model").replaceChildren(new Option(t("tr_nomodels"), ""));
+  trFillLangs(); trSync();
+}
+function trFillLangs() {
+  const keep = { src: $("tr-src").value, tgt: $("tr-tgt").value };
+  let saved = ""; try { saved = localStorage.getItem("buriti-tr-tgt") || ""; } catch {}
+  const m = trModel(), tiers = m && m.tiers;
+  const tierOf = (c) => (tiers && tiers[c] ? tiers[c].tier : null);
+  const sorted = [...TR_LANGS].sort((a, b) => trOwnName(a).localeCompare(trOwnName(b), LANG));
+  const short = { well: "tr_t_well", less: "tr_t_less", none: "tr_t_none" };
+  const opt = (l) => { const tr = tierOf(l.code); return new Option(trLabel(l) + (short[tr] ? " - " + t(short[tr]) : ""), l.code); };
+  // with a table: grouped by published accuracy (text labels, never colour alone); without one: one flat list
+  const fill = (sel, first) => {
+    const nodes = first ? [first] : [];
+    if (!tiers) nodes.push(...sorted.map(opt));
+    else for (const [tr, key] of [["reference", "tr_g_ref"], ["well", "tr_g_well"], ["less", "tr_g_less"], ["none", "tr_g_none"]]) {
+      const g = sorted.filter((l) => tierOf(l.code) === tr);
+      if (g.length) { const og = document.createElement("optgroup"); og.label = t(key); og.append(...g.map(opt)); nodes.push(og); }
+    }
+    sel.replaceChildren(...nodes);
+  };
+  fill($("tr-src"), new Option(t("tr_auto"), "auto"));
+  fill($("tr-tgt"), null);
+  $("tr-src").value = keep.src || "auto";
+  $("tr-tgt").value = (TR.picked && keep.tgt) || (trByCode(saved) ? saved : trByCode(trOfInterface(LANG)) ? trOfInterface(LANG) : "en");
+}
+function trCount() {
+  const n = $("tr-text").value.length, c = $("tr-count");
+  c.textContent = fmt(t("tr_count"), { n: n.toLocaleString(LANG), max: TR_MAX_CHARS.toLocaleString(LANG) });
+  c.classList.toggle("tr-bad", n > TR_MAX_CHARS);
+}
+function trMsg(text, bad) { const m = $("tr-msg"); m.hidden = !text; m.textContent = text || ""; m.classList.toggle("tr-bad", !!bad); }
+// what the published evaluation says about the chosen languages (text, announced when it changes)
+function trAccuracy() {
+  const m = trModel(), box = $("tr-acc"), src = $("tr-accsrc");
+  const lines = [];
+  if (m && !m.tiers) lines.push(t("tr_acc_notable"));
+  if (m && m.tiers) {
+    const one = (role, code) => {
+      const x = m.tiers[code], l = trByCode(code);
+      if (!x || !l || x.tier === "well" || x.tier === "reference") return;
+      const name = trOwnName(l);
+      if (x.tier === "less") lines.push(fmt(t("tr_acc_less"), { role, lang: name, score: x.metricx.toFixed(2), avg: String(m.tier_cutoff) }));
+      else lines.push(fmt(t("tr_acc_none"), { role, lang: name }));
+    };
+    if ($("tr-src").value === "auto") lines.push(t("tr_acc_auto")); else one(t("tr_from"), $("tr-src").value);
+    one(t("tr_to"), $("tr-tgt").value);
+    src.textContent = t("tr_acc_src"); src.hidden = false;
+  } else src.hidden = true;
+  const msg = lines.join(" ");
+  box.hidden = !msg; if (box.textContent !== msg) { box.textContent = msg; if (msg && TRM.accMsg !== msg) announce(msg); }
+  TRM.accMsg = msg;
+}
+// the info line, the Translate button and the accuracy message follow the chosen model and the languages
+function trSync() {
+  const dlg = $("trdlg");
+  if (!dlg.open) return;
+  const why = TR.running ? "" : trWhy(), w = $("tr-modelinfo");
+  if (w.textContent !== why) { w.textContent = why; if (why && TR.why !== why) announce(why); }
+  TR.why = why; w.hidden = !why;
+  const m = trModel(), missing = !!why && !!m && !m.installed;
+  $("tr-gotorow").hidden = !missing;
+  const go = $("tr-go");
+  go.disabled = !!why;
+  if (why) go.setAttribute("aria-describedby", "tr-modelinfo"); else go.removeAttribute("aria-describedby");
+  $("tr-model").disabled = TR.running;
+  trAccuracy();
+}
+function trRunning(on) {
+  TR.running = on;
+  $("tr-go").hidden = on; $("tr-cancel").hidden = !on;
+  $("tr-text").readOnly = on; $("tr-src").disabled = on; $("tr-tgt").disabled = on; $("tr-model").disabled = on;
+  $("tr-form").setAttribute("aria-busy", on ? "true" : "false");
+  if (on) { $("tr-copy").disabled = true; $("tr-use").disabled = true; }
+  trSync();
+}
+function openTranslate() {
+  trFillLangs(); trCount(); trMsg("");
+  const dlg = $("trdlg");
+  TR.why = ""; TRM.accMsg = "";
+  dlg.showModal(); dlg.scrollTop = 0; $("tr-title").focus();
+  trSync();
+  trLoadModels(); // fresh at every opening: a model downloaded meanwhile shows as installed
+}
+$("tr-model").onchange = () => { try { localStorage.setItem("buriti-tr-model", $("tr-model").value); } catch {} trMsg(""); trFillLangs(); trSync(); };
+// not installed: close the dialog, open Models at that model (made visible whatever the filter says), focus its download button; nothing is downloaded
+$("tr-goto").onclick = () => {
+  const m = trModel(); if (!m) return;
+  $("trdlg").close();
+  const e = CATALOG.find((c) => c.id === m.id);
+  if (e && !catShows(e)) { CAT_USES.forEach((u) => catOn.add(u)); renderCatalog(); }
+  tab("models");
+  const card = $("cat-" + m.id);
+  if (card) {
+    const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    card.classList.add("cat-hl"); setTimeout(() => card.classList.remove("cat-hl"), 3000);
+    (card.querySelector(".row button") || card).focus({ preventScroll: true });
+  }
+  announce(fmt(t("tr_goto_done"), { name: m.name }));
+};
+$("tr-btn").onclick = openTranslate;
+$("tr-text").addEventListener("input", trCount);
+$("tr-close").onclick = () => $("trdlg").close();
+$("trdlg").addEventListener("close", () => { if (TR.ctl) TR.ctl.abort(); if (TR.running) trRunning(false); });
+$("tr-cancel").onclick = () => { if (TR.ctl) TR.ctl.abort(); };
+$("tr-src").onchange = () => { trMsg(""); trAccuracy(); };
+$("tr-tgt").onchange = () => { TR.picked = true; trMsg(""); trAccuracy(); try { localStorage.setItem("buriti-tr-tgt", $("tr-tgt").value); } catch {} };
+function trRelang() { if (!$("trdlg").open) return; trFillLangs(); trCount(); trSync(); }
+$("tr-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (TR.running) return;
+  const bad = (m, focus) => { trMsg(m, true); announce(m); if (focus) $(focus).focus(); };
+  const why = trWhy();
+  if (why) { bad(why); return; }
+  const text = $("tr-text").value.trim();
+  if (!text) { bad(t("tr_empty"), "tr-text"); return; }
+  const src = $("tr-src").value === "auto" ? null : trByCode($("tr-src").value), tgt = trByCode($("tr-tgt").value);
+  if (!tgt) return;
+  if (src && src.code === tgt.code) { bad(t("tr_same"), "tr-tgt"); return; }
+  if (text.length > TR_MAX_CHARS) { bad(fmt(t("tr_too_big"), { max: TR_MAX_CHARS.toLocaleString(LANG) }), "tr-text"); return; }
+  const mdl = trModel();
+  if (!mdl) return;
+  const prompt = trPrompt(src, tgt, text), inTok = estTokens(prompt), room = ctxMax() - inTok;
+  // same rule as an attachment: the message may take 90% of the context; the rest has to hold the translation (about as long as the text)
+  if (inTok > msgLimit() || room < estTokens(text) + 32) { bad(fmt(t("tr_too_long"), { used: inTok, max: msgLimit() }), "tr-text"); return; }
+  const maxTok = Math.max(32, Math.min(room - 8, Math.max(512, estTokens(text) * 2 + 64)));
+  const ctl = new AbortController();
+  TR.ctl = ctl; TR.t0 = performance.now(); TR.firstAt = 0; trMsg(t("tr_running")); $("tr-out").value = "";
+  trRunning(true); announce(t("tr_running")); $("tr-cancel").focus();
+  let acc = "", err = "", cut = false, used = 0;
+  try {
+    const r = await api("/translate", { method: "POST", signal: ctl.signal, body: JSON.stringify({ model: mdl.id, source: src ? src.code : "auto", target: tgt.code, text, max_tokens: maxTok }) });
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        try {
+          const j = JSON.parse(data);
+          if (j.usage?.completion_tokens) used = j.usage.completion_tokens;
+          if (j.buriti_status === "loading") { trMsg(t("tr_loading_model")); announce(t("tr_loading_model")); }
+          else if (j.buriti_error) err = tm(JSON.stringify(j.buriti_error));
+          else {
+            const c = j.choices?.[0];
+            if (c?.finish_reason === "length") cut = true;
+            const piece = c?.delta?.content || "";
+            if (piece) { acc += piece; if (!TR.firstAt) TR.firstAt = performance.now(); $("tr-out").value = trClean(acc); $("tr-out").scrollTop = $("tr-out").scrollHeight; }
+          }
+        } catch {}
+      }
+    }
+  } catch (e) {
+    if (!ctl.signal.aborted) err = tm(e.message);
+  }
+  TR.ctl = null;
+  const aborted = ctl.signal.aborted;
+  if (!$("trdlg").open) { TR.running = false; return; } // closed meanwhile: nothing to show, and nothing was kept anywhere
+  if (used >= maxTok) cut = true;
+  const result = trClean(acc).trim();
+  $("tr-out").value = result;
+  trRunning(false);
+  $("tr-copy").disabled = !result; $("tr-use").disabled = !result;
+  if (aborted) { const m = t("tr_cancelled"); trMsg(m); announce(m); $("tr-go").focus(); }
+  else if (err) { const m = fmt(t("tr_failed"), { reason: err }); trMsg(m, true); announce(m); $("tr-go").focus(); }
+  else if (!result) { const m = t("tr_noout"); trMsg(m, true); announce(m); $("tr-go").focus(); }
+  else {
+    const m = t("tr_done") + (cut ? " " + t("tr_cut") : "");
+    trMsg(cut ? t("tr_cut") : "", cut); announce(m); $("tr-out").focus();
+  }
+};
+$("tr-copy").onclick = async () => {
+  const txt = $("tr-out").value;
+  try { await navigator.clipboard.writeText(txt); }
+  catch { const ta = h("textarea", { style: "position:fixed;opacity:0" }); ta.value = txt; $("trdlg").append(ta); ta.select(); try { document.execCommand("copy"); } catch {} ta.remove(); $("tr-copy").focus(); }
+  announce(t("tr_copied"));
+};
+$("tr-use").onclick = () => {
+  const inp = $("input"), v = $("tr-out").value;
+  if (!v) return;
+  inp.value = inp.value.trim() ? inp.value.replace(/\s+$/, "") + "\n" + v : v;
+  $("trdlg").close(); updateMeter(); inp.focus(); announce(t("tr_used"));
+};
+
 // ---------- API / Buriti Code
 let APIKEY = null, APIKEY_SHOW = false;
 const apiBase = () => "http://127.0.0.1:" + location.port + "/v1";
@@ -1726,16 +2438,16 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-title]").forEach((e) => (e.title = t(e.dataset.i18nTitle)));
   $("input").placeholder = t("chat_ph") + " " + t("att_ph_hint");
   $("attach-btn").dataset.tip = t("tip_att"); $("attach-btn").setAttribute("aria-description", t("tip_att")); $("attach-btn").setAttribute("aria-label", t("att_btn"));
-  $("img-btn").setAttribute("aria-label", t("img_btn")); updateImgBtn();
+  $("img-btn").setAttribute("aria-label", t("img_btn")); updateImgBtn(); updateTrBtn(); trRelang();
   renderAttach(); if (!BUSY && history.length) renderLog();
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
   document.title = "Buriti — " + $("t-" + (["chat", "models", "cfg", "api", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
-  renderParallel();
+  renderParallel(); renderWhisper();
   if (typeof renderSearch === "function") renderSearch();
-  renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderChats(); renderApi();
+  renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderMyModels(); qzRelang(); renderLora(); renderChats(); renderApi();
   renderPains($("pains-models")); renderPains($("pains-help"));
   if (!history.length) $("log").innerHTML = "";
 }

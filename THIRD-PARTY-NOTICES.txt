@@ -10,6 +10,10 @@ Used in:
 - src/native/ggml_tables.rs: lookup tables of the IQ quantization formats, values copied unchanged.
 - src/native/quant_ik.rs: the block layouts and decoding rules of the Q2_K, Q3_K and IQ formats, rewritten in
   Rust from ggml-quants.c and ggml-common.h.
+- src/quantize/kernels.rs: the quantizers of Q8_0, Q4_0, Q5_0, Q5_1, Q4_K, Q5_K and Q6_K and their scale-search helpers,
+  rewritten in Rust from ggml-quants.c (quantize_row_*_ref, make_qx_quants, make_qkx2_quants, nearest_int).
+- src/quantize/rules.rs: which tensors are quantized and to which format (the Q4_K_M / Q5_K_M mixes, the fallbacks for
+  rows that do not fit a block), rewritten in Rust from src/llama-quant.cpp.
 - src/native/ucat.rs: Unicode category ranges, generated from llama.cpp's unicode-data.cpp.
 - src/native/audio/mel.rs and src/native/audio/encoder.rs: the log-mel preprocessing (padding, filter bank, scaling,
   chunking) and the order of the Voxtral audio encoder graph, rewritten in Rust from tools/mtmd (mtmd-audio.cpp,

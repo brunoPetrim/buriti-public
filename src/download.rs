@@ -33,11 +33,16 @@ pub struct Progress {
     pub done: u64,
     pub total: u64,
     pub message: Option<String>,
+    /// extra facts of some kinds (quantize: output name, tensor n of m, final size, warnings)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<serde_json::Value>,
 }
 
 pub struct Downloads {
     items: Mutex<HashMap<String, (Progress, Arc<AtomicBool>)>>,
     http: reqwest::Client,
+    /// free bytes of the disk of a folder (`None` = unknown); a field so tests can fake it
+    free_space: Mutex<Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -48,6 +53,7 @@ impl Downloads {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             items: Mutex::new(HashMap::new()),
+            free_space: Mutex::new(Arc::new(quantize_job::free_disk_space)),
             http: reqwest::Client::builder()
                 .user_agent("buriti")
                 .connect_timeout(Duration::from_secs(15))
@@ -74,7 +80,7 @@ impl Downloads {
         let flag = Arc::new(AtomicBool::new(false));
         m.insert(
             id.to_string(),
-            (Progress { id: id.to_string(), kind, state: "running", done: 0, total, message: None }, flag.clone()),
+            (Progress { id: id.to_string(), kind, state: "running", done: 0, total, message: None, detail: None }, flag.clone()),
         );
         Ok(flag)
     }
@@ -296,3 +302,132 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
     let f = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     tar::Archive::new(flate2::read::GzDecoder::new(f)).unpack(dest).map_err(|e| e.to_string())
 }
+
+// ------------------------------------------------------------------ whisper.cpp (D122)
+
+const WHISPER_RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=30";
+const WHISPER_URL_PREFIX: &str = "https://github.com/ggml-org/whisper.cpp/";
+/// Progress id of the whisper.cpp package; models use `whisper:<id>`.
+pub const WHISPER_ENGINE_ID: &str = "whisper-engine";
+
+/// The number of a `bNNNN` tag (the `v1.x` releases of whisper.cpp carry no binaries).
+fn build_number(tag: &str) -> Option<u64> {
+    tag.strip_prefix('b')?.parse().ok()
+}
+
+/// The newest `bNNNN` release that has `asset` with a SHA-256 digest: (tag, url, sha256).
+fn pick_whisper_release(releases: &[serde_json::Value], asset: &str) -> Option<(String, String, String)> {
+    releases
+        .iter()
+        .filter(|r| r["draft"].as_bool() != Some(true))
+        .filter_map(|r| {
+            let n = build_number(r["tag_name"].as_str()?)?;
+            let a = r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(asset))?;
+            let url = a["browser_download_url"].as_str().filter(|u| !u.is_empty())?;
+            let sha = a["digest"].as_str()?.strip_prefix("sha256:").filter(|s| s.len() == 64)?;
+            Some((n, r["tag_name"].as_str()?.to_string(), url.to_string(), sha.to_string()))
+        })
+        .max_by_key(|x| x.0)
+        .map(|(_, tag, url, sha)| (tag, url, sha))
+}
+
+impl Downloads {
+    /// Downloads and extracts the whisper.cpp package (never runs anything of it).
+    pub fn start_whisper_engine(self: &Arc<Self>, paths: Paths) -> Result<(), String> {
+        self.start_whisper_engine_from(paths, WHISPER_RELEASES_URL.into(), WHISPER_URL_PREFIX.into())
+    }
+
+    /// Same, with the release list and the accepted download prefix given (tests point them at a local server).
+    pub fn start_whisper_engine_from(self: &Arc<Self>, paths: Paths, releases_url: String, url_prefix: String) -> Result<(), String> {
+        let os = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
+        let asset = crate::whisper::this_asset().ok_or_else(|| coded("err_whisper_unsupported", &[&os], format!("whisper.cpp has no package for {os} (macOS and other systems are not offered).")))?;
+        let cancel = self.begin(WHISPER_ENGINE_ID, "whisper-engine", 0)?;
+        let this = self.clone();
+        tokio::spawn(async move {
+            let res = this.whisper_engine_job(&paths, asset, &releases_url, &url_prefix, &cancel).await;
+            this.finish(WHISPER_ENGINE_ID, res);
+        });
+        Ok(())
+    }
+
+    async fn whisper_engine_job(&self, paths: &Paths, asset: &str, releases_url: &str, url_prefix: &str, cancel: &AtomicBool) -> Result<(), String> {
+        let releases: Vec<serde_json::Value> = self
+            .http
+            .get(releases_url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| coded("err_github", &[&e.to_string()], format!("failed to query GitHub: {e}")))?
+            .error_for_status()
+            .map_err(|e| coded("err_github_resp", &[&e.to_string()], format!("GitHub answered with an error: {e}")))?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let (_tag, url, sha) = pick_whisper_release(&releases, asset)
+            .ok_or_else(|| coded("err_whisper_no_release", &[asset], format!("No recent whisper.cpp release has '{asset}' with a SHA-256 hash. Download it manually from github.com/ggml-org/whisper.cpp/releases")))?;
+        if !url.starts_with(url_prefix) {
+            return Err(coded("err_bad_url", &[], "Unexpected download URL; aborted."));
+        }
+        let final_dir = paths.whisper_engine_dir();
+        let stage = final_dir.with_file_name("whisper-engine.new");
+        let _ = tokio::fs::remove_dir_all(&stage).await;
+        tokio::fs::create_dir_all(&stage).await.map_err(|e| e.to_string())?;
+        let archive = stage.with_file_name(format!("{asset}.part"));
+        if let Err(e) = self.fetch(WHISPER_ENGINE_ID, &url, &archive, &sha, cancel, 0, 0).await {
+            let _ = tokio::fs::remove_file(&archive).await;
+            let _ = tokio::fs::remove_dir_all(&stage).await;
+            return Err(e);
+        }
+        let (arc, dest, is_zip) = (archive.clone(), stage.clone(), asset.ends_with(".zip"));
+        let ex = tokio::task::spawn_blocking(move || if is_zip { extract_zip(&arc, &dest) } else { extract_tar_gz(&arc, &dest) }).await.map_err(|e| e.to_string())?;
+        let _ = tokio::fs::remove_file(&archive).await;
+        if let Err(e) = ex {
+            let _ = tokio::fs::remove_dir_all(&stage).await;
+            return Err(e);
+        }
+        let name = if cfg!(windows) { "whisper-server.exe" } else { "whisper-server" };
+        if crate::config::find_file_pub(&stage, name, 3).is_none() {
+            let _ = tokio::fs::remove_dir_all(&stage).await;
+            return Err(coded("err_whisper_no_server_pkg", &[], "Extracted, but whisper-server was not found in the package."));
+        }
+        // swap the new package in only when it is complete
+        let _ = tokio::fs::remove_dir_all(&final_dir).await;
+        tokio::fs::rename(&stage, &final_dir).await.map_err(|e| e.to_string())
+    }
+
+    /// Downloads one Whisper model; the SHA-256 of `models.rs` must match.
+    pub fn start_whisper_model(self: &Arc<Self>, paths: Paths, m: &'static crate::whisper::models::WhisperModel) -> Result<(), String> {
+        self.start_whisper_model_from(paths, m, m.url.to_string(), m.sha256.to_string())
+    }
+
+    /// Same, with the URL and the hash given (tests).
+    pub fn start_whisper_model_from(self: &Arc<Self>, paths: Paths, m: &'static crate::whisper::models::WhisperModel, url: String, sha: String) -> Result<(), String> {
+        let id = format!("whisper:{}", m.id);
+        let cancel = self.begin(&id, "whisper-model", m.size)?;
+        let this = self.clone();
+        tokio::spawn(async move {
+            let dir = paths.whisper_models_dir();
+            let res = async {
+                tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+                let (dest, part) = (dir.join(m.file), dir.join(format!("{}.part", m.file)));
+                let r = this.fetch(&id, &url, &part, &sha, &cancel, 0, 0).await;
+                if r.is_err() {
+                    let _ = tokio::fs::remove_file(&part).await;
+                }
+                r?;
+                tokio::fs::rename(&part, &dest).await.map_err(|e| e.to_string())
+            }
+            .await;
+            this.finish(&id, res);
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod whisper_tests;
+
+// "Make this model smaller" (D124)
+pub mod quantize_job;
+#[cfg(test)]
+mod quantize_tests;

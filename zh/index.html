@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Buriti 标志：绿色山丘上一棵结着橙色果实的 buriti 棕榈，旁边是 buriti 字样" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">一个轻量、友好的本地 AI 模型运行器，人人可用，并能适应不同的计算条件和经济状况。这是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面，可运行 GGUF 模型，并提供两种引擎供选择：<strong>llama.cpp</strong>，或 Buriti 自己的<strong>纯 Rust 引擎</strong>。</p>
-    <p data-i18n="418a3a5b" class="sub">单个可执行文件，约 13 MB。你的对话以加密形式保存在本机。无遥测：只有在你点击下载时才会使用网络。</p>
+    <p data-i18n="edd10ad1" class="sub">单个可执行文件，约 16 MB。你的对话以加密形式保存在本机。无遥测：只有在你点击下载时才会使用网络。</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="项目状态">
       <li data-i18n="265f778d">使用 Rust 编写</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">要使用你已有的模型，只需让 Buriti 指向 <code>.gguf</code> 的路径。文件就在原处使用：<strong>不会上传，也不会复制</strong>。</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>状态：</strong>积极开发中。已在 Windows 10 x64 上测试；Linux 和 macOS 通过了 CI 测试，但<strong>尚未人工试用</strong>。暂无二进制文件。</div>
+    <div data-i18n="b6ecc156" class="note"><strong>状态：</strong>积极开发中。已在 Windows 10 x64 上测试。早期版本曾在 Linux 和 macOS 的 CI 中通过测试；<strong>0.3.0 版本尚未在那里运行过</strong>，也没有人在那里手动使用过该应用。暂无二进制文件。</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">可附加文本、代码、PDF 和 Word 文件、音频或图片，也可以指定一个文件夹向自己的文档提问：一切都留在你的电脑上。音频（Voxtral Mini）和图片（Qwen3-VL 2B、SmolVLM）为实验功能。</li>
       <li data-i18n="b5e2d153">导出对话，查看每秒 tokens 和内存占用，并在空闲时卸载模型。</li>
       <li data-i18n="c02dccc9">自研引擎：函数调用（部分模型系列）、嵌入和按 JSON Schema 输出。</li>
+      <li data-i18n="8e56681c"><strong>把模型变小</strong>（“模型”标签页）：用 Buriti 自带的、以 Rust 编写的量化器，为你已有的模型创建一个更小的副本（<code>Q8_0</code>、<code>Q5_K_M</code>、<code>Q4_K_M</code>、<code>Q5_0</code> 或 <code>Q4_0</code>），不使用 <code>llama-quantize</code>。它会先显示确切大小，检查磁盘剩余空间，可以随时取消，并且绝不修改原文件。在两个测试模型上，这些格式的输出与 llama.cpp 逐字节完全相同（在模型的行大小允许的情况下）。尚未在大模型上或 Windows 以外的系统上测试。</li>
+      <li data-i18n="b188c0bc"><strong>LoRA 适配器</strong>：在模型之上添加一个小文件（一种语言、一个主题、一种风格）；它就地使用，不会复制任何内容。在自带引擎中，它适用于 Qwen2、Qwen3 和 Llama 模型，不会合并进权重；使用 llama.cpp 时则原样传递。在一次使用真实适配器的测试中，两个引擎对首选词元的判断一致，变化幅度相近；生成速度慢约 8%，提示词处理慢 12% 到 19%。即使选择了 GPU，它也在 CPU 上计算。</li>
+      <li data-i18n="f22f098a"><strong>翻译按钮</strong>位于消息框旁边：打开一个窗口，使用它自己的翻译模型，并在窗口中选择（TranslateGemma 4B，从“模型”标签页下载；如果尚未安装，窗口会带你到它在“模型”中的条目）。它与聊天模型相互独立，不会改动聊天模型。它支持 51 种语言之间的翻译，并按语言说明该模型的作者对其评测得好、较差还是完全没有评测（依据他们发布的评估）。文本不会保存到你的对话中。</li>
+      <li data-i18n="a34fa393"><strong>Whisper 转写（可选的第二引擎）</strong>：whisper.cpp 经 SHA-256 校验后下载，只监听 <code>127.0.0.1</code>，可为 SRT 和 VTT 字幕提供真实的时间戳。macOS 上不可用（没有官方二进制文件）。仅用最小的模型和合成语音做过端到端测试（英语正确，该模型处理葡萄牙语效果较差）。它的本地端口没有密码：见<a href="#security">安全</a>。</li>
+      <li data-i18n="e5b5fa63"><strong>建议与问题反馈</strong>：帮助页面说明了如何以 <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub 上的 issue</a> 形式提交，表单会询问有用的信息（系统、内存、模型、引擎），并提醒不要发送个人数据。</li>
     </ul>
     <p data-i18n="58ce008e">目录包含 Qwen、Gemma、Llama、Phi、Mistral、StarCoder2、OLMoE、Granite 和 SmolVLM 模型，从 0.5B 到 30B，每个都经 SHA-256 校验（列表见 README）。另有一个用于本地 API 的嵌入模型。商用前请查看各模型的许可证：有些限制商用或另有条款。</p>
+    <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> 既能在 Buriti 自带的引擎中运行，也能通过 llama.cpp 运行（已与 llama.cpp 对照检查：11 个文本中有 11 个词元 id 完全一致；在四个短文本上，相对于同等大小的浮点参考的误差与 llama.cpp 的相当）。它是社区转换版本，翻译窗口需要用到它。</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">在<strong>“Let's get started”</strong>卡片中选择一个引擎（下载 llama.cpp 并用 SHA-256 校验，或使用 Buriti 自有引擎），然后从目录中选择一个模型，或选择磁盘上的 <code>.gguf</code> 文件。</li>
       <li data-i18n="456b2f31">启动引擎并开始聊天。下次引擎会自动启动。</li>
     </ol>
-    <p data-i18n="9ae3c203">首次 release 构建需要几分钟（在 2 核笔记本上约 9 分钟，因为用了 LTO），生成约 13 MB 的可执行文件，可以在任意文件夹中运行。直接执行 <code>cargo build</code> 同样是经过优化的（<code>opt-level = 3</code>），因为不优化时引擎会慢约 20 倍。用 <code>Ctrl+C</code> 停止；引擎也会随之停止。</p>
+    <p data-i18n="fb9634b2">首次 release 构建需要几分钟（在 2 核笔记本上约 9 分钟，因为用了 LTO），生成约 16 MB 的可执行文件，可以在任意文件夹中运行。直接执行 <code>cargo build</code> 同样是经过优化的（<code>opt-level = 3</code>），因为不优化时引擎会慢约 20 倍。用 <code>Ctrl+C</code> 停止；引擎也会随之停止。</p>
 
     <h3 data-i18n="75416485">配置</h3>
     <p data-i18n="cbdff777">日常设置都在界面中。以下环境变量用于部署和开发：</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">为 0.2.0 版新增或重新测量的模型：同一台机器、同样的方法和提示长度，测于 2026-12-01（未注明的为 Q4_K_M）。其中一些模型上 llama.cpp 本身比 2026-11-24 时慢，因此请在同一张表内比较比例，不要在两张表之间比较 tok/s</caption>
+        <caption data-i18n="cb7a0193">为 0.3.0 版新增或重新测量的模型：同一台机器、同样的方法和提示长度，测于 2026-12-01（未注明的为 Q4_K_M）。其中一些模型上 llama.cpp 本身比 2026-11-24 时慢，因此请在同一张表内比较比例，不要在两张表之间比较 tok/s</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">模型</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">生成 (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">引擎可执行文件的路径只能通过 <code>BURITI_ENGINE</code> 修改，不能在网页界面中修改。</li>
       <li data-i18n="55d713ca">模型文件被视为不可信输入：GGUF 解析器在各处都做了边界检查。</li>
+      <li data-i18n="027ace88">可选的 Whisper 转写引擎（whisper.cpp）同样只监听 <code>127.0.0.1</code>，但它的本地端口<strong>没有密码</strong>：你电脑上的其他程序可能会使用它。帮助页面解释了这一残余风险。</li>
       <li data-i18n="5e361dd1">你输入的文本绝不会被解释为特殊 token，因此无法注入聊天分隔符。</li>
       <li data-i18n="a43faabf"><strong>无遥测。</strong>只有在你点击下载时才会使用网络。本项目网站也不发出任何外部请求：没有统计分析，没有 CDN，没有网络字体。</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">路线图与局限</h2>
     <h3 data-i18n="8f99072d">目前的局限</h3>
     <ul>
-      <li data-i18n="928498a2">仅在<strong>一台 Windows 10 电脑</strong>上人工测试过；Linux 和 macOS 只在 CI 中测试。</li>
+      <li data-i18n="02af6878">仅在<strong>一台 Windows 10 机器</strong>上手动测试过；Linux 和 macOS 只在 CI 中用早期版本测试过（0.3.0 尚未在那里运行）。</li>
       <li data-i18n="cfcb7821">GPU 支持只在一块入门级显卡上测量过。</li>
       <li data-i18n="43250925">目前还没有预编译的二进制文件、安装程序和代码签名。</li>
       <li data-i18n="0803f385">在 ARM64 上，NEON kernel 通过模拟、交叉编译和自检进行了验证（没有可用的 ARM 机器），因此它们的速度未测量。</li>

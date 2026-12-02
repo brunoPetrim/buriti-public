@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Buriti 로고: 초록 언덕 위에 주황색 열매가 달린 buriti 야자나무와 그 옆의 buriti 글자" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">누구나 쓸 수 있고 다양한 컴퓨팅 환경과 경제적 형편에 맞출 수 있는, 가볍고 친근한 로컬 AI 모델 실행기입니다. Rust로 만든 작은 로컬 서버로, 34개 언어의 웹 UI를 갖추고 GGUF 모델을 실행하며 두 가지 엔진 중에서 고를 수 있습니다: <strong>llama.cpp</strong> 또는 Buriti 자체의 <strong>순수 Rust 엔진</strong>.</p>
-    <p data-i18n="418a3a5b" class="sub">실행 파일 하나, 약 13 MB. 대화는 암호화되어 내 컴퓨터에 저장됩니다. 텔레메트리 없음: 다운로드를 클릭할 때만 네트워크를 사용합니다.</p>
+    <p data-i18n="edd10ad1" class="sub">실행 파일 하나, 약 16 MB. 대화는 암호화되어 내 컴퓨터에 저장됩니다. 텔레메트리 없음: 다운로드를 클릭할 때만 네트워크를 사용합니다.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 저장소</a> <a class="btn secondary" href="#build">소스에서 빌드</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="프로젝트 상태">
       <li data-i18n="265f778d">Rust로 작성</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">이미 가지고 있는 모델을 쓰려면 Buriti에 <code>.gguf</code> 경로를 알려 주면 됩니다. 파일은 있는 그대로 사용됩니다. <strong>업로드도 복사도 하지 않습니다</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>상태:</strong> 활발히 개발 중입니다. Windows 10 x64에서 테스트했습니다. Linux와 macOS는 CI 테스트를 통과하지만 <strong>직접 써 보지는 않았습니다</strong>. 아직 바이너리는 없습니다.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>상태:</strong> 활발히 개발 중입니다. Windows 10 x64에서 테스트했습니다. 이전 버전은 Linux와 macOS의 CI 테스트를 통과했지만, <strong>0.3.0 버전은 아직 그곳에서 실행해 보지 않았고</strong> 아무도 그곳에서 앱을 직접 사용해 본 적이 없습니다. 아직 바이너리는 없습니다.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">텍스트, 코드, PDF, Word, 오디오, 이미지를 첨부하거나 폴더를 지정해 내 문서에 질문할 수 있습니다. 모든 것은 내 컴퓨터에 남습니다. 오디오(Voxtral Mini)와 이미지(Qwen3-VL 2B, SmolVLM)는 실험적입니다.</li>
       <li data-i18n="b5e2d153">대화를 내보내고, 초당 토큰과 메모리 사용량을 확인하고, 유휴 시 모델을 내립니다.</li>
       <li data-i18n="c02dccc9">자체 엔진: 함수 호출(일부 모델 계열), 임베딩, JSON Schema 출력.</li>
+      <li data-i18n="8e56681c"><strong>모델 작게 만들기</strong>(모델 탭): 이미 가지고 있는 모델의 더 작은 사본(<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> 또는 <code>Q4_0</code>)을 Rust로 작성된 Buriti 자체 양자화 도구로 만듭니다. <code>llama-quantize</code>는 사용하지 않습니다. 먼저 정확한 크기를 보여 주고, 디스크 여유 공간을 확인하며, 취소할 수 있고, 원본은 절대 변경하지 않습니다. 테스트 모델 두 개에서, 모델의 행 크기가 허용하는 경우 이 형식들의 출력이 llama.cpp의 출력과 바이트 단위로 동일했습니다. 큰 모델이나 Windows 외의 환경에서는 테스트하지 않았습니다.</li>
+      <li data-i18n="b188c0bc"><strong>LoRA 어댑터</strong>: 모델 위에 작은 파일(언어, 주제, 문체)을 추가합니다. 파일은 있는 자리에서 사용되며 아무것도 복사되지 않습니다. 자체 엔진에서는 Qwen2, Qwen3, Llama 모델에서 가중치에 병합하지 않고 작동하며, llama.cpp에서는 그대로 전달됩니다. 실제 어댑터 하나로 한 테스트에서 두 엔진은 가장 유력한 토큰에서 일치했고 비슷한 크기로 변했습니다. 생성은 약 8%, 프롬프트 처리는 12~19% 느려졌습니다. GPU를 선택해도 CPU에서 계산합니다.</li>
+      <li data-i18n="f22f098a"><strong>번역 버튼</strong>은 메시지 입력창 옆에 있습니다: 자체 번역 모델이 있는 창이 열리며, 모델은 그 창에서 선택합니다(TranslateGemma 4B, 모델 탭에서 내려받음; 설치되어 있지 않으면 창이 모델 탭의 해당 항목으로 안내합니다). 채팅 모델과는 별개이며 채팅 모델은 건드리지 않습니다. 51개 언어 사이를 번역하고, 언어별로 모델 제작자가 그 언어를 잘 평가했는지, 덜 평가했는지, 전혀 평가하지 않았는지를 알려 줍니다(제작자가 공개한 평가 기준). 텍스트는 대화에 저장되지 않습니다.</li>
+      <li data-i18n="a34fa393"><strong>Whisper 받아쓰기(선택 사항인 두 번째 엔진)</strong>: whisper.cpp는 SHA-256 확인과 함께 내려받으며 <code>127.0.0.1</code>에서만 대기하고, SRT와 VTT 자막을 위한 실제 타임스탬프를 제공합니다. macOS에서는 사용할 수 없습니다(공식 바이너리가 없음). 가장 작은 모델과 합성 음성으로만 처음부터 끝까지 테스트했습니다(영어는 정확, 그 모델로는 포르투갈어가 미흡). 로컬 포트에는 비밀번호가 없습니다. <a href="#security">보안</a>을 참고하세요.</li>
+      <li data-i18n="e5b5fa63"><strong>제안 및 문제 신고</strong>: 도움말 페이지에서 <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub 이슈</a>로 보내는 방법을 설명합니다. 양식에서 도움이 되는 정보(시스템, 메모리, 모델, 엔진)를 묻고 개인 정보를 보내지 말라고 안내합니다.</li>
     </ul>
     <p data-i18n="58ce008e">카탈로그에는 0.5B부터 30B까지의 Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite, SmolVLM 모델이 있으며 모두 SHA-256으로 확인합니다(목록은 README). 로컬 API용 임베딩 모델도 있습니다. 상업적으로 쓰기 전에 각 모델의 라이선스를 확인하세요. 제한하거나 자체 약관이 있는 모델도 있습니다.</p>
+    <p data-i18n="39fdb93c">llama.cpp 엔진에서만 실행되는 카탈로그 모델: <strong>GLM-OCR</strong>(문서 이미지의 글자를 읽음, MIT 라이선스), <strong>Granite Docling 258M</strong>(합성 페이지에서만 확인), <strong>EmbeddingGemma 300M</strong>과 <strong>bge-m3</strong>(검색용 임베딩이며 채팅용이 아님), <strong>gpt-oss 20B</strong>(12GB 추론 모델: 16GB 컴퓨터에서 불러오는 데 약 11분이 걸렸고 짧은 테스트에서 초당 약 1~3토큰을 생성했습니다).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong>는 Buriti 자체 엔진과 llama.cpp 모두에서 실행됩니다(llama.cpp와 대조 확인: 텍스트 11개 중 11개에서 토큰 ID가 동일했고, 짧은 텍스트 4개에서 같은 크기의 float 기준 대비 오차가 llama.cpp와 같은 수준이었습니다). 커뮤니티 변환본이며 번역 창에 필요합니다.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975"><strong>"Let's get started"</strong> 카드에서 엔진을 고릅니다(SHA-256으로 검증되는 llama.cpp를 내려받거나 Buriti 자체 엔진 사용). 그다음 카탈로그의 모델이나 디스크의 <code>.gguf</code> 파일을 고릅니다.</li>
       <li data-i18n="456b2f31">엔진을 시작하고 채팅하세요. 다음부터는 엔진이 자동으로 시작됩니다.</li>
     </ol>
-    <p data-i18n="9ae3c203">첫 릴리스 빌드는 몇 분 걸리며(LTO 때문에 2코어 노트북에서 약 9분), 어느 폴더에서든 실행되는 약 13 MB의 실행 파일이 만들어집니다. 그냥 <code>cargo build</code>만 해도 최적화됩니다(<code>opt-level = 3</code>). 최적화하지 않으면 엔진이 약 20배 느리기 때문입니다. <code>Ctrl+C</code>로 중지하면 엔진도 함께 멈춥니다.</p>
+    <p data-i18n="fb9634b2">첫 릴리스 빌드는 몇 분 걸리며(LTO 때문에 2코어 노트북에서 약 9분), 어느 폴더에서든 실행되는 약 16 MB의 실행 파일이 만들어집니다. 그냥 <code>cargo build</code>만 해도 최적화됩니다(<code>opt-level = 3</code>). 최적화하지 않으면 엔진이 약 20배 느리기 때문입니다. <code>Ctrl+C</code>로 중지하면 엔진도 함께 멈춥니다.</p>
 
     <h3 data-i18n="75416485">설정</h3>
     <p data-i18n="cbdff777">일상적인 설정은 UI에 있습니다. 다음 환경 변수는 배포와 개발용입니다.</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">버전 0.2.0에서 추가했거나 다시 측정한 모델: 같은 컴퓨터, 방법, 프롬프트 크기로 2026-12-01에 측정(별도 표시가 없으면 Q4_K_M). 일부 모델에서는 llama.cpp 자체가 2026-11-24보다 느렸으므로, 두 표 사이의 tok/s가 아니라 같은 표 안의 비율을 비교하세요</caption>
+        <caption data-i18n="cb7a0193">버전 0.3.0에서 추가했거나 다시 측정한 모델: 같은 컴퓨터, 방법, 프롬프트 크기로 2026-12-01에 측정(별도 표시가 없으면 Q4_K_M). 일부 모델에서는 llama.cpp 자체가 2026-11-24보다 느렸으므로, 두 표 사이의 tok/s가 아니라 같은 표 안의 비율을 비교하세요</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">모델</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">생성 (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">엔진 바이너리 경로는 <code>BURITI_ENGINE</code>으로만 바꿀 수 있으며, 웹 UI에서는 바꿀 수 없습니다.</li>
       <li data-i18n="55d713ca">모델 파일은 신뢰할 수 없는 입력입니다. GGUF 파서는 모든 곳에서 범위를 검사합니다.</li>
+      <li data-i18n="027ace88">선택 사항인 Whisper 받아쓰기 엔진(whisper.cpp)도 <code>127.0.0.1</code>에서만 대기하지만, 로컬 포트에 <strong>비밀번호가 없습니다</strong>. 컴퓨터의 다른 프로그램이 사용할 수 있습니다. 이 잔여 위험은 도움말 페이지에서 설명합니다.</li>
       <li data-i18n="5e361dd1">입력한 텍스트는 특수 토큰으로 해석되지 않으므로 채팅 구분자를 주입할 수 없습니다.</li>
       <li data-i18n="a43faabf"><strong>텔레메트리 없음.</strong> 다운로드를 클릭할 때만 네트워크를 사용합니다. 이 프로젝트 사이트도 외부 요청을 하지 않습니다. 분석 도구도, CDN도, 웹 폰트도 없습니다.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">로드맵과 한계</h2>
     <h3 data-i18n="8f99072d">현재의 한계</h3>
     <ul>
-      <li data-i18n="928498a2"><strong>Windows 10 컴퓨터 한 대</strong>에서만 직접 테스트했습니다. Linux와 macOS는 CI에서만 확인했습니다.</li>
+      <li data-i18n="02af6878"><strong>Windows 10 컴퓨터 한 대</strong>에서만 직접 테스트했습니다. Linux와 macOS는 이전 버전으로 CI에서만 확인했습니다(0.3.0은 아직 그곳에서 실행하지 않았습니다).</li>
       <li data-i18n="cfcb7821">GPU 지원은 보급형 카드 한 종에서만 측정했습니다.</li>
       <li data-i18n="43250925">아직 미리 빌드된 바이너리, 설치 프로그램, 코드 서명이 없습니다.</li>
       <li data-i18n="0803f385">ARM64의 NEON kernel은 에뮬레이션, 크로스 컴파일, 자체 테스트로 검증했으며(ARM 머신이 없었습니다) 따라서 속도는 측정하지 않았습니다.</li>

@@ -16,18 +16,27 @@ mod history;
 mod idle;
 mod image;
 mod jsonschema;
+mod lora_api;
 mod logprobs;
 mod native;
 mod openai;
 mod parallel;
 mod pdf;
+#[allow(dead_code)] // API for the Models tab (D123); the server wiring comes from the main session
+mod quantize;
 mod responses;
 mod search;
 mod server;
 mod tools;
 mod transcribe;
+mod translate;
+mod translate_langs;
+mod translate_tiers;
+mod translate_tiers_data;
+mod translate_typed;
 mod v1_images;
 mod wavconv;
+mod whisper;
 
 use std::sync::Arc;
 
@@ -110,6 +119,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         engines,
         history,
         downloads: download::Downloads::new(),
+        whisper: whisper::Whisper::new(paths.clone()),
         token: token.clone(),
         api_key: RwLock::new(api_key),
         port,
@@ -133,6 +143,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     state.engines.llama.stop().await;
     state.engines.native.stop().await;
+    state.whisper.stop().await;
+    // a conversion in progress stops and deletes its partial file
+    state.downloads.stop_quantize(std::time::Duration::from_secs(10)).await;
     Ok(())
 }
 

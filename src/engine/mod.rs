@@ -246,6 +246,10 @@ pub trait Engine: Send + Sync {
     fn tool_support(&self) -> crate::tools::ToolSupport {
         crate::tools::ToolSupport::llama_cpp()
     }
+    /// D129: the loaded model's chat template takes typed translation content (`source_lang_code`): only the own engine knows.
+    fn typed_translation(&self) -> bool {
+        false
+    }
     /// Saída restrita por gramática (`response_format` com `json_object` ou `json_schema`, D82): só o motor próprio a aplica.
     fn supports_constraint(&self) -> bool {
         false

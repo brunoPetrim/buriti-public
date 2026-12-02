@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="የBuriti አርማ፦ አረንጓዴ ኮረብታዎች ላይ ብርቱካናማ ፍሬ ያለው የburiti ዘንባባ፣ ከburiti ቃል አጠገብ" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">ቀላልና ወዳጃዊ የሆነ የAI ሞዴሎች አካባቢያዊ አስኪያጅ፣ ለሁሉም ተደራሽ የሆነና ከተለያዩ የኮምፒውተርና የገንዘብ ሁኔታዎች ጋር የሚስማማ። በ Rust የተጻፈ ትንሽ አካባቢያዊ አገልጋይ ሲሆን በ34 ቋንቋዎች የድር በይነገጽ አለው፤ የGGUF ሞዴሎችን ያስኬዳል፤ የሚመረጡ ሁለት ሞተሮችም አሉት፦ <strong>llama.cpp</strong> ወይም የBuriti የራሱ <strong>ንጹህ የRust ሞተር</strong>።</p>
-    <p data-i18n="418a3a5b" class="sub">ወደ 13 MB የሚሆን አንድ executable። ውይይቶችዎ በኮምፒውተርዎ ላይ ተመስጥረው ይቀመጣሉ። ምንም telemetry የለም፤ ኔትወርክ የሚጠቀመው download ሲጫኑ ብቻ ነው።</p>
+    <p data-i18n="edd10ad1" class="sub">ወደ 16 MB የሚሆን አንድ executable። ውይይቶችዎ በኮምፒውተርዎ ላይ ተመስጥረው ይቀመጣሉ። ምንም telemetry የለም፤ ኔትወርክ የሚጠቀመው download ሲጫኑ ብቻ ነው።</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">ከsource መገንባት</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="የፕሮጀክቱ ሁኔታ">
       <li data-i18n="265f778d">በRust የተጻፈ</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">ቀድሞ ያለዎትን ሞዴል ለመጠቀም Buriti ን ወደ <code>.gguf</code> መንገድ ያመልክቱ። ፋይሎች ባሉበት ቦታ ይጠቀማሉ፦ <strong>ምንም አይጫንም ወይም አይገለበጥም</strong>።</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>ሁኔታ፦</strong> በንቃት እየተገነባ ነው። በWindows 10 x64 ተፈትኗል፤ Linux እና macOS የCI ፈተናዎችን ያልፋሉ፣ ግን <strong>በእጅ አልተሞከሩም</strong>። ገና ባይነሪ የለም።</div>
+    <div data-i18n="b6ecc156" class="note"><strong>ሁኔታ፦</strong> በንቃት በመሠራት ላይ ነው። በWindows 10 x64 ላይ ተሞክሯል። ቀዳሚ ስሪት በLinux እና macOS ላይ የCI ፈተናዎችን አልፏል፤ <strong>ስሪት 0.3.0 እዚያ ገና አልተሰራም</strong>፣ እና እዚያ መተግበሪያውን በእጅ የተጠቀመ የለም። ገና የተዘጋጁ ባይነሪዎች የሉም።</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">የጽሑፍ፣ የኮድ፣ የPDF እና የWord ፋይሎችን፣ ድምፅ ወይም ምስል ያያይዙ፣ ወይም አቃፊ ጠቁመው የራስዎን ሰነዶች ይጠይቁ፦ ሁሉም በኮምፒውተርዎ ይቀራል። ድምፅ (Voxtral Mini) እና ምስል (Qwen3-VL 2B፣ SmolVLM) በሙከራ ላይ ናቸው።</li>
       <li data-i18n="b5e2d153">ውይይቶችን ይላኩ፣ ቶከን በሰከንድ እና የማህደረ ትውስታ አጠቃቀምን ይመልከቱ፣ ሥራ ሲፈታ ሞዴሉን ያውርዱ።</li>
       <li data-i18n="c02dccc9">የራሱ ሞተር፦ የተግባር ጥሪ (አንዳንድ የሞዴል ቤተሰቦች)፣ embeddings እና JSON Schema ውጤት።</li>
+      <li data-i18n="8e56681c"><strong>ሞዴልን ማሳነስ</strong> (የሞዴሎች ትር)፦ ከአሁን በፊት ካለዎት ሞዴል ያነሰ ቅጂ ይፈጥራል (<code>Q8_0</code>፣ <code>Q5_K_M</code>፣ <code>Q4_K_M</code>፣ <code>Q5_0</code> ወይም <code>Q4_0</code>)፣ በRust በተጻፈው የBuriti የራሱ ኳንታይዘር፣ <code>llama-quantize</code> ሳይጠቀም። መጀመሪያ ትክክለኛውን መጠን ያሳያል፣ ያለውን የዲስክ ነፃ ቦታ ይፈትሻል፣ መሰረዝ ይቻላል፣ ዋናውንም በፍጹም አይቀይርም። በሁለት የሙከራ ሞዴሎች ላይ ለእነዚህ ቅርጸቶች ውጤቱ ከllama.cpp ጋር ባይት በባይት ተመሳሳይ ነበር፣ የሞዴሉ የረድፍ መጠኖች በሚፈቅዱበት። በትላልቅ ሞዴሎች ላይ ወይም ከWindows ውጭ አልተሞከረም።</li>
+      <li data-i18n="b188c0bc"><strong>የLoRA አስማሚዎች</strong>፦ በሞዴል ላይ ትንሽ ፋይል (ቋንቋ፣ ርዕስ፣ ዘይቤ) ይጨምሩ፤ ባለበት ቦታ ይጠቀማል፣ ምንም አይቀዳም። በራሱ ሞተር ከQwen2፣ Qwen3 እና Llama ሞዴሎች ጋር ይሠራል፣ ከክብደቶቹ ጋር ሳይዋሃድ፤ ከllama.cpp ጋር እንዳለ ይተላለፋል። ከእውነተኛ አስማሚ ጋር በአንድ ሙከራ ሁለቱ ሞተሮች በዋናው ቶከን ተስማሙ እና በተመሳሳይ መጠን ተንቀሳቀሱ፤ ማመንጨቱ በ8% ገደማ ዘገየ፣ የፕሮምፕት ሂደቱም በ12 እስከ 19% ዘገየ። GPU ቢመረጥም በCPU ላይ ያሰላል።</li>
+      <li data-i18n="f22f098a"><strong>የትርጉም አዝራር</strong> ከመልእክት ሳጥኑ አጠገብ፦ የራሱ የትርጉም ሞዴል ያለው መስኮት ይከፍታል፤ ሞዴሉም እዚያው ይመረጣል (TranslateGemma 4B፣ ከሞዴሎች ትር የሚወርድ፤ ካልተጫነ መስኮቱ በሞዴሎች ውስጥ ወዳለው ማስገቢያው ይወስድዎታል)። ከውይይት ሞዴሉ የተለየ ነው፤ እሱም አይነካም። በ51 ቋንቋዎች መካከል ይተረጉማል፤ ለእያንዳንዱ ቋንቋም የሞዴሉ ደራሲዎች በደንብ፣ ባነሰ ወይም ጨርሶ እንዳልለኩት ይነግርዎታል (ያሳተሙት ግምገማ)። ጽሑፉ በውይይቶችዎ ውስጥ አይቀመጥም።</li>
+      <li data-i18n="a34fa393"><strong>በWhisper መገልበጥ (አማራጭ ሁለተኛ ሞተር)</strong>፦ whisper.cpp በSHA-256 ፍተሻ ወርዶ በ<code>127.0.0.1</code> ብቻ እያዳመጠ ለSRT እና VTT ንዑስ ርዕሶች እውነተኛ የጊዜ ማህተሞችን ይሰጣል። በmacOS ላይ አይገኝም (ኦፊሴላዊ ባይነሪ የለም)። ከመጀመሪያ እስከ መጨረሻ የተሞከረው በትንሹ ሞዴል እና በሰው ሠራሽ ድምጽ ብቻ ነው (እንግሊዝኛ ትክክል፣ ፖርቹጋልኛ በዚያ ሞዴል ደካማ)። የአካባቢው ወደቡ የይለፍ ቃል የለውም፦ <a href="#security">ደህንነት</a>ን ይመልከቱ።</li>
+      <li data-i18n="e5b5fa63"><strong>ጥቆማዎች እና የችግር ሪፖርቶች</strong>፦ የእገዛ ገጹ እንደ <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub issues</a> እንዴት መላክ እንደሚቻል ያብራራል፤ የሚረዳውን (ሲስተም፣ ማህደረ ትውስታ፣ ሞዴል፣ ሞተር) የሚጠይቁ ቅጾች አሉት፣ የግል ውሂብ እንዳይላክም ያስጠነቅቃሉ።</li>
     </ul>
     <p data-i18n="58ce008e">ካታሎጉ ከ0.5B እስከ 30B ያሉ Qwen፣ Gemma፣ Llama፣ Phi፣ Mistral፣ StarCoder2፣ OLMoE፣ Granite እና SmolVLM ሞዴሎች አሉት፤ እያንዳንዱ በSHA-256 ይረጋገጣል (ዝርዝሩ በREADME)። ለአካባቢው API የembedding ሞዴልም አለ። ለንግድ ከመጠቀምዎ በፊት የእያንዳንዱን ሞዴል ፈቃድ ይመልከቱ፦ አንዳንዶቹ ይገድባሉ ወይም የራሳቸው ውል አላቸው።</p>
+    <p data-i18n="39fdb93c">በllama.cpp ሞተር ላይ ብቻ የሚሠሩ የካታሎግ ሞዴሎች፦ <strong>GLM-OCR</strong> (በሰነድ ምስሎች ውስጥ ያለውን ጽሑፍ ያነባል፣ MIT ፈቃድ)፣ <strong>Granite Docling 258M</strong> (በአንድ ሰው ሠራሽ ገጽ ላይ ብቻ ተፈትሿል)፣ <strong>EmbeddingGemma 300M</strong> እና <strong>bge-m3</strong> (ለፍለጋ embeddings፣ ለውይይት አይደለም) እና <strong>gpt-oss 20B</strong> (12 GB የማመዛዘን ሞዴል፦ በ16 GB ኮምፒውተር ላይ ለመጫን 11 ደቂቃ ያህል ወሰደ፣ በአጭር ሙከራም በሰከንድ 1 እስከ 3 ቶከን አመነጨ)።</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> በBuriti የራሱ ሞተር እና በllama.cpp በኩል ይሠራል (ከllama.cpp ጋር ተነጻጽሯል፦ ከ11 ጽሑፎች 11ዱ ውስጥ ተመሳሳይ የቶክን መታወቂያዎች፣ እና በአራት አጫጭር ጽሑፎች ላይ ከተመሳሳይ መጠን የfloat ማጣቀሻ አንጻር ያለው ስህተት ከllama.cpp ጋር እኩል)። የማኅበረሰብ ልውውጥ ነው፤ የትርጉም መስኮቱም ይፈልገዋል።</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">በ<strong>"Let's get started"</strong> ካርድ ውስጥ ሞተር ይምረጡ (llama.cpp ያውርዱ፣ በSHA-256 የተረጋገጠ፣ ወይም የBuriti ራሱን ይጠቀሙ)፣ ከዚያ ከካታሎጉ ሞዴል ወይም ከዲስክዎ <code>.gguf</code> ይምረጡ።</li>
       <li data-i18n="456b2f31">ሞተሩን ያስጀምሩና ይወያዩ። በቀጣዩ ጊዜ ሞተሩ በራሱ ይጀምራል።</li>
     </ol>
-    <p data-i18n="9ae3c203">የመጀመሪያ release build ጥቂት ደቂቃዎች ይወስዳል (በ2-core ላፕቶፕ ላይ ወደ 9 ደቂቃ፣ በLTO ምክንያት) እና ከማንኛውም አቃፊ የሚሠራ ወደ 13 MB executable ይሰጣል። ተራ <code>cargo build</code> እንዲሁ የተመቻቸ ነው (<code>opt-level = 3</code>)፤ ምክንያቱም ሞተሩ ያለ ማመቻቸት ወደ 20 እጥፍ ቀርፋፋ ነው። በ<code>Ctrl+C</code> ያቁሙ፤ ሞተሮችም ይቆማሉ።</p>
+    <p data-i18n="fb9634b2">የመጀመሪያ release build ጥቂት ደቂቃዎች ይወስዳል (በ2-core ላፕቶፕ ላይ ወደ 9 ደቂቃ፣ በLTO ምክንያት) እና ከማንኛውም አቃፊ የሚሠራ ወደ 16 MB executable ይሰጣል። ተራ <code>cargo build</code> እንዲሁ የተመቻቸ ነው (<code>opt-level = 3</code>)፤ ምክንያቱም ሞተሩ ያለ ማመቻቸት ወደ 20 እጥፍ ቀርፋፋ ነው። በ<code>Ctrl+C</code> ያቁሙ፤ ሞተሮችም ይቆማሉ።</p>
 
     <h3 data-i18n="75416485">ውቅር</h3>
     <p data-i18n="cbdff777">የዕለት ተዕለት ቅንብሮች በUI ውስጥ ናቸው። እነዚህ environment variables ለdeployment እና ለልማት ናቸው፦</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">ለስሪት 0.2.0 የተጨመሩ ወይም እንደገና የተለኩ ሞዴሎች፦ ተመሳሳይ ማሽን፣ ዘዴ እና የፕሮምፕት መጠን፣ በ2026-12-01 የተለካ (ሌላ ካልተገለጸ Q4_K_M)። በአንዳንዶቹ llama.cpp ራሱ ከ2026-11-24 ይልቅ ቀስ ብሎ ሠርቷል፤ ስለዚህ ሬሾዎችን በአንድ ሰንጠረዥ ውስጥ ያወዳድሩ እንጂ በሁለቱ መካከል tok/s አይደለም</caption>
+        <caption data-i18n="cb7a0193">ለስሪት 0.3.0 የተጨመሩ ወይም እንደገና የተለኩ ሞዴሎች፦ ተመሳሳይ ማሽን፣ ዘዴ እና የፕሮምፕት መጠን፣ በ2026-12-01 የተለካ (ሌላ ካልተገለጸ Q4_K_M)። በአንዳንዶቹ llama.cpp ራሱ ከ2026-11-24 ይልቅ ቀስ ብሎ ሠርቷል፤ ስለዚህ ሬሾዎችን በአንድ ሰንጠረዥ ውስጥ ያወዳድሩ እንጂ በሁለቱ መካከል tok/s አይደለም</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">ሞዴል</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">ማመንጨት (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">የሞተሩ binary መንገድ መቀየር የሚቻለው በ<code>BURITI_ENGINE</code> ብቻ ነው፤ ከድር UI መቀየር አይቻልም።</li>
       <li data-i18n="55d713ca">የሞዴል ፋይሎች ያልታመነ ግብዓት ናቸው፦ የGGUF parser በየቦታው ድንበሮችን ይፈትሻል።</li>
+      <li data-i18n="027ace88">አማራጩ የWhisper መገልበጫ ሞተር (whisper.cpp) እንዲሁ በ<code>127.0.0.1</code> ብቻ ያዳምጣል፣ ነገር ግን የአካባቢው ወደቡ <strong>የይለፍ ቃል የለውም</strong>፦ በኮምፒውተርዎ ላይ ያለ ሌላ ፕሮግራም ሊጠቀምበት ይችላል። ይህ ቀሪ አደጋ በእገዛ ገጹ ላይ ተብራርቷል።</li>
       <li data-i18n="5e361dd1">የሚጽፉት ጽሑፍ እንደ special token ፈጽሞ አይተረጎምም፤ ስለዚህ የchat መለያዎች ሊገቡ አይችሉም።</li>
       <li data-i18n="a43faabf"><strong>ምንም telemetry የለም።</strong> ኔትወርክ የሚጠቀመው download ሲጫኑ ብቻ ነው። ይህ የፕሮጀክት ድረ ገጽም ምንም ውጫዊ ጥያቄ አያደርግም፦ analytics የለም፣ CDN የለም፣ web fonts የለም።</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap እና ገደቦች</h2>
     <h3 data-i18n="8f99072d">ዛሬ ያሉ ገደቦች</h3>
     <ul>
-      <li data-i18n="928498a2">በእጅ የተፈተነው በ<strong>አንድ የWindows 10 ኮምፒውተር</strong> ብቻ ነው፤ Linux እና macOS በCI ብቻ።</li>
+      <li data-i18n="02af6878">በእጅ የተሞከረው በ<strong>አንድ የWindows 10 ማሽን</strong> ላይ ብቻ ነው፤ Linux እና macOS በCI ብቻ፣ በቀዳሚ ስሪት (0.3.0 እዚያ ገና አልተሰራም)።</li>
       <li data-i18n="cfcb7821">የGPU ድጋፍ የተለካው በአንድ ዝቅተኛ ደረጃ ካርድ ብቻ ነው።</li>
       <li data-i18n="43250925">እስካሁን ምንም ቀድሞ የተገነቡ binaries፣ installer ወይም code signing የለም።</li>
       <li data-i18n="0803f385">በARM64 የNEON kernels በemulation፣ cross-compilation እና self-test ተረጋግጠዋል (ምንም የARM ማሽን አልነበረም)፤ ስለዚህ ፍጥነታቸው አልተለካም።</li>

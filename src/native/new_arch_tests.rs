@@ -10,58 +10,58 @@ use crate::engine::ChatMsg;
 // ------------------------------------------------------------------ a tiny GGUF writer
 
 #[derive(Default)]
-struct W {
-    kv: Vec<u8>,
-    n_kv: u64,
+pub(super) struct W {
+    pub(super) kv: Vec<u8>,
+    pub(super) n_kv: u64,
 }
 
 impl W {
-    fn key(&mut self, k: &str, ty: u32) {
+    pub(super) fn key(&mut self, k: &str, ty: u32) {
         self.n_kv += 1;
         self.kv.extend((k.len() as u64).to_le_bytes());
         self.kv.extend(k.as_bytes());
         self.kv.extend(ty.to_le_bytes());
     }
-    fn str(&mut self, k: &str, v: &str) {
+    pub(super) fn str(&mut self, k: &str, v: &str) {
         self.key(k, 8);
         self.raw_str(v);
     }
-    fn raw_str(&mut self, v: &str) {
+    pub(super) fn raw_str(&mut self, v: &str) {
         self.kv.extend((v.len() as u64).to_le_bytes());
         self.kv.extend(v.as_bytes());
     }
-    fn u32(&mut self, k: &str, v: u32) {
+    pub(super) fn u32(&mut self, k: &str, v: u32) {
         self.key(k, 4);
         self.kv.extend(v.to_le_bytes());
     }
-    fn f32(&mut self, k: &str, v: f32) {
+    pub(super) fn f32(&mut self, k: &str, v: f32) {
         self.key(k, 6);
         self.kv.extend(v.to_le_bytes());
     }
-    fn bool(&mut self, k: &str, v: bool) {
+    pub(super) fn bool(&mut self, k: &str, v: bool) {
         self.key(k, 7);
         self.kv.push(v as u8);
     }
-    fn array(&mut self, k: &str, ty: u32, n: usize) {
+    pub(super) fn array(&mut self, k: &str, ty: u32, n: usize) {
         self.key(k, 9);
         self.kv.extend(ty.to_le_bytes());
         self.kv.extend((n as u64).to_le_bytes());
     }
-    fn strs(&mut self, k: &str, v: &[String]) {
+    pub(super) fn strs(&mut self, k: &str, v: &[String]) {
         self.array(k, 8, v.len());
         v.iter().for_each(|s| self.raw_str(s));
     }
-    fn i32s(&mut self, k: &str, v: &[i32]) {
+    pub(super) fn i32s(&mut self, k: &str, v: &[i32]) {
         self.array(k, 5, v.len());
         v.iter().for_each(|x| self.kv.extend(x.to_le_bytes()));
     }
-    fn f32s(&mut self, k: &str, v: &[f32]) {
+    pub(super) fn f32s(&mut self, k: &str, v: &[f32]) {
         self.array(k, 6, v.len());
         v.iter().for_each(|x| self.kv.extend(x.to_le_bytes()));
     }
 
     /// Writes the file with F32 tensors `(name, dims with columns first, data)`.
-    fn write(&self, tensors: &[T], path: &std::path::Path) {
+    pub(super) fn write(&self, tensors: &[T], path: &std::path::Path) {
         let mut b = Vec::new();
         b.extend(b"GGUF");
         b.extend(3u32.to_le_bytes());
@@ -87,13 +87,13 @@ impl W {
     }
 }
 
-struct T {
-    name: String,
-    dims: Vec<usize>,
-    data: Vec<f32>,
+pub(super) struct T {
+    pub(super) name: String,
+    pub(super) dims: Vec<usize>,
+    pub(super) data: Vec<f32>,
 }
 
-fn tmp_path(tag: &str) -> std::path::PathBuf {
+pub(super) fn tmp_path(tag: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::env::temp_dir().join(format!("buriti-d94-{}-{n}-{tag}.gguf", std::process::id()))
@@ -101,10 +101,10 @@ fn tmp_path(tag: &str) -> std::path::PathBuf {
 
 // ------------------------------------------------------------------ synthetic Gemma vocabulary (SentencePiece)
 
-const GEMMA_VOCAB: usize = 4 + 256 + 26 + 3;
+pub(super) const GEMMA_VOCAB: usize = 4 + 256 + 26 + 3;
 const START_TURN: u32 = (4 + 256 + 26) as u32;
 
-fn gemma_vocab(w: &mut W) {
+pub(super) fn gemma_vocab(w: &mut W) {
     let mut tokens: Vec<String> = ["<pad>", "<eos>", "<bos>", "<unk>"].map(String::from).to_vec();
     let mut types = vec![3i32; 4];
     for b in 0..256 {
@@ -151,7 +151,7 @@ const FINAL_CAP: f32 = 1.5;
 const EPS: f32 = 1e-6;
 const THETA: f64 = 10000.0;
 
-fn lcg(s: &mut u64) -> f32 {
+pub(super) fn lcg(s: &mut u64) -> f32 {
     *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     ((*s >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
 }
@@ -560,4 +560,82 @@ fn tekken_chat_formats_and_whole_pretokens() {
     assert!(tekken_tok("[INST] something else", "tekken").is_err());
     assert!(tekken_tok("[INST][SYSTEM_PROMPT] default_system_message", "tekken").is_err());
     assert!(tekken_tok("[INST] system_message", "tekken-num3").is_err());
+}
+
+// ------------------------------------------------------------------ D129: typed translation content (TranslateGemma)
+
+fn gemma_tok_template(arch: &str, template: &str) -> Tokenizer {
+    let mut h = W::default();
+    h.str("general.architecture", arch);
+    gemma_vocab(&mut h);
+    h.str("tokenizer.chat_template", template);
+    let path = tmp_path("gemma-tok-typed");
+    h.write(&[], &path);
+    let t = Tokenizer::from_gguf(&Gguf::open(&path).unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    t
+}
+
+/// The API turns typed content into the template's instruction only for a model whose template has `source_lang_code`.
+#[test]
+fn typed_translation_follows_the_chat_template() {
+    let tg = gemma_tok_template("gemma3", "<start_of_turn>user
+{{ content[\"source_lang_code\"] }}");
+    let plain = gemma_tok_template("gemma3", "<start_of_turn>{{ role }}");
+    assert!(tg.typed_translation());
+    assert!(!plain.typed_translation(), "an ordinary Gemma template does not take typed content");
+    assert!(!gemma_tok("gemma3").typed_translation());
+}
+
+/// What the engine renders for a typed message is exactly `<bos><start_of_turn>user\n{instruction}<end_of_turn>\n<start_of_turn>model\n`
+/// (the template of TranslateGemma, read from its GGUF, produces that text).
+#[test]
+fn typed_message_renders_as_the_template_does() {
+    let tok = gemma_tok_template("gemma3", "<start_of_turn>user
+{{ content[\"source_lang_code\"] }}");
+    let mut body = serde_json::json!({ "messages": [{ "role": "user", "content": [{ "type": "text", "source_lang_code": "en", "target_lang_code": "pt-BR", "text": "ab" }] }] });
+    assert!(crate::translate_typed::rewrite(&mut body).unwrap());
+    let content = body["messages"][0]["content"].as_str().unwrap().to_string();
+    let ids = tok.chat_prompt(&[msg("user", &content)]);
+    let want = format!("<bos><start_of_turn>user\n{content}<end_of_turn>\n<start_of_turn>model\n");
+    assert_eq!(tok.render_all(&ids), want);
+}
+
+/// Prints (and writes into `BURITI_TEST_OUT`) what the own engine renders for three typed requests with the real TranslateGemma
+/// tokenizer, for the comparison with llama-server's `/apply-template`:
+/// `BURITI_TEST_MODEL=<translategemma .gguf> BURITI_TEST_OUT=<dir> cargo test dump_typed_prompts -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn dump_typed_prompts() {
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let out = std::env::var("BURITI_TEST_OUT").expect("set BURITI_TEST_OUT");
+    let tok = Tokenizer::from_gguf(&Gguf::open(std::path::Path::new(&path)).expect("open the GGUF")).expect("tokenizer");
+    assert!(tok.typed_translation(), "this model's template does not take typed content");
+    for (i, (src, tgt, text)) in crate::translate_typed::cases().iter().enumerate() {
+        let mut body = serde_json::json!({ "messages": [{ "role": "user", "content": [{ "type": "text", "source_lang_code": src, "target_lang_code": tgt, "text": text }] }] });
+        assert!(crate::translate_typed::rewrite(&mut body).unwrap());
+        let ids = tok.chat_prompt(&[msg("user", body["messages"][0]["content"].as_str().unwrap())]);
+        let text = tok.render_all(&ids);
+        println!("TYPED {i} {}", serde_json::to_string(&text).unwrap());
+        println!("TYPEDIDS {i} {}", ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+        std::fs::write(std::path::Path::new(&out).join(format!("own-{i}.txt")), &text).unwrap();
+        std::fs::write(std::path::Path::new(&out).join(format!("own-{i}.ids")), ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap();
+    }
+}
+
+/// The model template of TranslateGemma renders ANY plain user message as a translation request with default languages
+/// (English (en-GB) to English (en-GB)); llama.cpp's `/apply-template` never receives the language codes of a typed part, so a
+/// typed message cannot be compared with it directly. The default case can: typed en-GB to en-GB for the same text must give
+/// exactly the ids that llama.cpp builds for a plain message (compare-tokens, "conversa 0").
+/// `BURITI_TEST_MODEL=<translategemma .gguf> cargo test dump_typed_default_case -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn dump_typed_default_case() {
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let tok = Tokenizer::from_gguf(&Gguf::open(std::path::Path::new(&path)).expect("open the GGUF")).expect("tokenizer");
+    assert!(tok.typed_translation(), "this model's template does not take typed content");
+    let mut body = serde_json::json!({ "messages": [{ "role": "user", "content": [{ "type": "text", "source_lang_code": "en-GB", "target_lang_code": "en-GB", "text": "Hello! What is 12345 + 678?" }] }] });
+    assert!(crate::translate_typed::rewrite(&mut body).unwrap());
+    let ids = tok.chat_prompt(&[msg("user", body["messages"][0]["content"].as_str().unwrap())]);
+    println!("DEFAULTIDS {}", ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
 }

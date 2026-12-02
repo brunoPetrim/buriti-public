@@ -31,6 +31,8 @@ struct Setup {
     reply: Vec<Value>,
     /// the engine has its own transcription (as llama.cpp may), behind the idle wrapper the server uses
     own_transcribe: bool,
+    /// port of a fake whisper-server: the settings choose Whisper and the model is "installed" (D122)
+    whisper_port: Option<u16>,
 }
 
 fn chunk(text: &str, finish: Option<&str>) -> Value {
@@ -41,7 +43,7 @@ impl Default for Setup {
     fn default() -> Self {
         let mut last = chunk("", Some("stop"));
         last["usage"] = json!({ "prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9 });
-        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false }
+        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false, whisper_port: None }
     }
 }
 
@@ -110,9 +112,18 @@ async fn rig(setup: Setup) -> (u16, Arc<Fake>) {
     if fake.setup.own_transcribe {
         engine = Arc::new(crate::idle::IdleEngine::new(engine, paths.clone()));
     }
+    let whisper = crate::whisper::Whisper::new(paths.clone());
+    let mut settings = Settings { engine_kind: "native".into(), ctx_size, ..Settings::default() };
+    if let Some(p) = fake.setup.whisper_port {
+        std::fs::create_dir_all(paths.whisper_models_dir()).unwrap();
+        std::fs::write(paths.whisper_models_dir().join("ggml-tiny.bin"), b"m").unwrap();
+        whisper.attach_for_test(p, "/pfx", "tiny", 0).await;
+        (settings.transcribe_engine, settings.whisper_model) = ("whisper".into(), "tiny".into());
+    }
     let state = Arc::new(AppState {
+        whisper,
         paths,
-        settings: RwLock::new(Settings { engine_kind: "native".into(), ctx_size, ..Settings::default() }),
+        settings: RwLock::new(settings),
         engines: Engines { llama: engine.clone(), native: engine },
         history,
         downloads: crate::download::Downloads::new(),
@@ -176,6 +187,56 @@ fn stereo_wav(seconds: usize) -> Vec<u8> {
 // ------------------------------------------------------------------ audio
 
 #[tokio::test]
+async fn whisper_transcribes_with_real_times_and_needs_no_chat_model() {
+    use crate::whisper::tests::fake_whisper;
+    let (wport, seen) = fake_whisper().await;
+    // the chat engine cannot hear at all: Whisper does not need it
+    let (port, fake) = rig(Setup { audio: false, whisper_port: Some(wport), ..Default::default() }).await;
+    let w = stereo_wav(2);
+    let ask = |fmt: &str, lang: Option<&str>| {
+        let mut parts: Vec<(&str, Vec<u8>)> = vec![("model", b"whisper-1".to_vec()), ("file", w.clone()), ("response_format", fmt.as_bytes().to_vec())];
+        if let Some(l) = lang {
+            parts.push(("language", l.as_bytes().to_vec()));
+        }
+        let body = form(&parts.iter().map(|(n, v)| (*n, v.as_slice())).collect::<Vec<_>>());
+        async move { post(port, TRANSCRIBE, FORM, body).await }
+    };
+    let (st, text) = ask("json", Some("en")).await;
+    assert_eq!((st, serde_json::from_str::<Value>(&text).unwrap()), (200, json!({ "text": "Hello there. General Kenobi." })), "{text}");
+    let (st, srt) = ask("srt", None).await;
+    assert_eq!(st, 200, "{srt}");
+    assert_eq!(srt, "1
+00:00:00,000 --> 00:00:02,500
+Hello there.
+
+2
+00:00:02,500 --> 00:00:06,500
+General Kenobi.
+
+");
+    let (_, vtt) = ask("vtt", None).await;
+    assert!(vtt.starts_with("WEBVTT
+
+00:00:00.000 --> 00:00:02.500
+Hello there.
+"), "{vtt}");
+    let (_, v) = ask("verbose_json", None).await;
+    let v: Value = serde_json::from_str(&v).unwrap();
+    assert_eq!((v["segments"][1]["start"].as_f64(), v["segments"][1]["end"].as_f64(), v["language"].as_str()), (Some(2.5), Some(6.5), Some("english")));
+    assert_eq!(v["duration"].as_f64(), Some(2.0), "the duration of the audio sent, not of the model");
+    let (_, t) = ask("text", None).await;
+    assert_eq!(t, "Hello there. General Kenobi.
+");
+    // the server was asked with one block: no 30 s splitting, one request per call, and the chat engine was never used
+    assert_eq!(seen.lock().unwrap().len(), 5);
+    assert!(fake.asked.lock().unwrap().is_empty());
+    // a server error becomes a 502, a server that is not installed or has no model a 409
+    let (st, e) = ask("json", Some("xx")).await;
+    assert_eq!(st, 502, "{e}");
+    assert!(message(&e).contains("500"), "{e}");
+}
+
+#[tokio::test]
 async fn transcription_converts_the_wav_and_returns_the_text() {
     let (port, fake) = rig(Setup::default()).await;
     let w = stereo_wav(2);
@@ -227,10 +288,17 @@ async fn transcription_refuses_what_it_does_not_do() {
     assert!(message(&text).contains("multipart"), "{text}");
     assert!(fake.asked.lock().unwrap().is_empty());
     // the key is required here as everywhere else
-    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Content-Type", FORM).body(form(&[("model", b"m"), ("file", &w)])).send().await.unwrap();
-    assert_eq!(r.status().as_u16(), 401);
-    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Authorization", "Bearer testkey").header("Host", "evil.example").header("Content-Type", FORM).body(form(&[("model", b"m"), ("file", &w)])).send().await.unwrap();
-    assert_eq!(r.status().as_u16(), 401);
+    // An unauthorized request is answered with 401 before its body is read; the server then closes the connection with data
+    // still unread and the client may see a reset (Windows error 10053) instead of the answer. Both mean "refused": what must
+    // hold is that the engine is never asked. (This was the intermittent failure of the full suite, seen on 2026-12-02.)
+    let refused = |r: Result<reqwest::Response, reqwest::Error>| match r {
+        Ok(r) => r.status().as_u16() == 401,
+        Err(e) => e.is_request(),
+    };
+    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Content-Type", FORM).body(form(&[("model", b"m"), ("file", &w)])).send().await;
+    assert!(refused(r), "a request without the key must be refused");
+    let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Authorization", "Bearer testkey").header("Host", "evil.example").header("Content-Type", FORM).body(form(&[("model", b"m"), ("file", &w)])).send().await;
+    assert!(refused(r), "a request with a foreign Host must be refused");
     assert!(fake.asked.lock().unwrap().is_empty());
 }
 

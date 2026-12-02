@@ -228,6 +228,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         n_ctx_orig: n_ctx_train,
         sc2: Some(Sc2 { layers, out_norm_b, ones: vec![1.0; n_ff.max(2048)] }),
         mrope: None,
+        lora: None,
     })
 }
 

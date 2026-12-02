@@ -285,6 +285,93 @@ more"], &[], Some(suffix)).0, "< s.length) {
         assert_eq!(run(&refs, &[], Some(suffix)), ("x = 1;".into(), true));
     }
 
+    /// Feeds `chunks` and returns (text from pushes, hit, text from flush right after a hit).
+    fn run_split(chunks: &[&str], stops: &[&str], suffix: Option<&str>) -> (String, bool, String) {
+        let stops: Vec<String> = stops.iter().map(|s| s.to_string()).collect();
+        let mut st = Stopper::new(&stops, suffix);
+        let mut out = String::new();
+        for c in chunks {
+            let (o, hit) = st.push(c);
+            out.push_str(&o);
+            if hit {
+                return (out, true, st.flush());
+            }
+        }
+        (out, false, st.flush())
+    }
+
+    fn every_split_and_per_char(text: &str, mut check: impl FnMut(&[&str], &str)) {
+        for cut in 0..=text.len() {
+            if text.is_char_boundary(cut) {
+                let (a, b) = text.split_at(cut);
+                check(&[a, b], &format!("cut at {cut}"));
+            }
+        }
+        let ch: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        let refs: Vec<&str> = ch.iter().map(String::as_str).collect();
+        check(&refs, "per char");
+    }
+
+    #[test]
+    fn flush_after_a_cut_is_empty_for_every_cut_kind() {
+        let suffix = "\n  return result;\n}\n\nmodule.exports = {};";
+        // 1) suffix-head regeneration (the head is also a stop pattern), garbage after it
+        let t1 = "a = 1;  \n  return result;\n}\n\nmodule.exports = {}; GARBAGE_AFTER";
+        every_split_and_per_char(t1, |c, w| {
+            let (o, hit, f) = run_split(c, &[], Some(suffix));
+            assert_eq!((o.as_str(), hit, f.as_str()), ("a = 1;  ", true, ""), "{w}");
+        });
+        // 2) user stop string split across pushes, with a long suffix head also held, trailing text after the stop
+        let t2 = "x = 1;  <|stop|> tail_that_must_not_leak_at_all";
+        every_split_and_per_char(t2, |c, w| {
+            let (o, hit, f) = run_split(c, &["<|stop|>"], Some(suffix));
+            assert_eq!((o.as_str(), hit, f.as_str()), ("x = 1;  ", true, ""), "{w}");
+        });
+        // 3) stop string with the whitespace-holding bracket guard active: nothing after the stop, even pending blanks
+        let t3 = "ok  <|stop|>  \n  tail";
+        every_split_and_per_char(t3, |c, w| {
+            let (o, hit, f) = run_split(c, &["<|stop|>"], Some("}\n"));
+            assert!(hit, "{w}");
+            assert_eq!(format!("{o}{f}"), "ok  ", "{w}");
+        });
+    }
+
+    #[test]
+    fn multibyte_text_near_the_hold_limit_is_cut_cleanly() {
+        // the suffix head is 24 chars of 2 bytes each: hold_max is in BYTES, and the cut must stay on a char boundary
+        let suffix = "ééééééééééééééééééééééééé tail";
+        let head: String = suffix.chars().take(SUFFIX_HEAD_CHARS).collect();
+        let text = format!("ação{head}LEAK");
+        every_split_and_per_char(&text, |c, w| {
+            let (o, hit, f) = run_split(c, &[], Some(suffix));
+            assert_eq!((o.as_str(), hit, f.as_str()), ("ação", true, ""), "{w}");
+        });
+        // a near miss (one char short of the head) is not cut and comes out whole after `flush`
+        let near: String = head.chars().take(SUFFIX_HEAD_CHARS - 1).collect();
+        let text = near.clone();
+        every_split_and_per_char(&text, |c, w| {
+            let (o, hit, f) = run_split(c, &[], Some(suffix));
+            assert_eq!((format!("{o}{f}"), hit), (text.clone(), false), "{w}");
+        });
+    }
+
+    #[test]
+    fn bracket_cut_and_stop_in_the_same_push_leak_nothing() {
+        // the stop text arrives in the same chunk as the duplicated closer: the earlier of the two wins, nothing after
+        let suffix = "\n  }\n\n  has(key) {\n    return true;\n";
+        let (o, hit, f) = run_split(&["a = 1;\n  }  STOP  more"], &["STOP"], Some(suffix));
+        assert_eq!((o.as_str(), hit, f.as_str()), ("a = 1;", true, ""));
+        // closer cut with a user stop pattern configured but NOT hit: the held tail (up to hold_max bytes) must not leak
+        let long_tail = "a = 1;\n  }  tail_that_is_longer_than_the_hold_limit_xxxxxxxxxxxx";
+        let (o, hit, f) = run_split(&[long_tail], &["STOP"], Some(suffix));
+        assert_eq!((o.as_str(), hit, f.as_str()), ("a = 1;", true, ""));
+        let (o, hit, f) = run_split(&["a = 1;\n  }", "  tail_that_is_longer_than_the_hold_limit_xxxxxxxxxxxx"], &["STOP"], Some(suffix));
+        assert_eq!((o.as_str(), hit, f.as_str()), ("a = 1;", true, ""));
+        let (o, hit, f) = run_split(&["a = 1;  STOP\n  }  more"], &["STOP"], Some(suffix));
+        assert!(hit);
+        assert_eq!(format!("{o}{f}"), "a = 1;  ");
+    }
+
     #[test]
     fn bracket_guard_ignores_strings_and_comments() {
         let suffix = ")";

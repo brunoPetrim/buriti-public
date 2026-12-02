@@ -501,6 +501,11 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         return Err(bad_request("`response_format` cannot be combined with `tools` in this version."));
     }
     let engine = ready_engine(st).await?;
+    // D129: typed translation content becomes the template's instruction, only for a model whose template takes it
+    let mut plain = plain;
+    if plain.is_some() && engine.typed_translation() && crate::translate_typed::rewrite(&mut body).map_err(|e| bad_request(crate::errcode::english(&e)))? {
+        plain = Some(parse_messages(&body).map_err(bad_request)?);
+    }
     if constraint.is_some() && !engine.supports_constraint() {
         return Err(bad_request("`response_format` is only available with Buriti's own engine (Settings, Engine); the llama.cpp engine does not apply it here."));
     }

@@ -35,6 +35,8 @@ pub struct CatalogEntry {
     pub coding: bool,
     /// modelo de embeddings (`/v1/embeddings`): não é de conversa, fica fora do seletor de modelo e vira o padrão da rota (D87)
     pub embedding: bool,
+    /// made for translation (D129): the Translate button of the chat is enabled only with a model that has this flag
+    pub translation: bool,
 }
 
 pub const CATALOG: &[CatalogEntry] = &[
@@ -59,6 +61,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: true,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen2.5-0.5b",
@@ -81,6 +84,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen3-0.6b",
@@ -103,6 +107,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "gemma3-1b",
@@ -125,6 +130,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "llama3.2-1b",
@@ -147,6 +153,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen3-1.7b",
@@ -169,6 +176,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen2.5-coder-1.5b",
@@ -191,6 +199,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: true,
         embedding: false,
+        translation: false,
     },
     // Versão BASE (não Instruct) do Coder: a melhor para autocompletar (FIM) no editor. O Qwen não publica GGUF do base;
     // o arquivo é o Q8_0 OFICIAL da organização do llama.cpp (ggml-org), Apache 2.0, sem acesso restrito (tamanho e
@@ -221,6 +230,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: true,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen2.5-1.5b",
@@ -243,6 +253,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "starcoder2-3b",
@@ -269,6 +280,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: true,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "granite-3.1-3b-moe",
@@ -291,6 +303,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "gemma2-2b",
@@ -315,6 +328,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "llama3.2-3b",
@@ -337,6 +351,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "phi-3.1-mini",
@@ -359,6 +374,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "phi-3.5-mini",
@@ -381,6 +397,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "phi-4-mini",
@@ -403,6 +420,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "gemma3-4b",
@@ -425,6 +443,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen3-4b",
@@ -447,6 +466,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "olmoe-1b-7b",
@@ -469,6 +489,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "mistral-7b-v0.3",
@@ -491,6 +512,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "starcoder2-7b",
@@ -515,6 +537,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: true,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen2.5-7b",
@@ -537,6 +560,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "llama3.1-8b",
@@ -559,6 +583,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen3-8b",
@@ -581,6 +606,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "gemma2-9b",
@@ -605,6 +631,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen2.5-coder-7b",
@@ -627,6 +654,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: true,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "mistral-nemo-12b",
@@ -651,6 +679,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "starcoder2-15b-instruct",
@@ -676,6 +705,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: true,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "phi-4",
@@ -698,6 +728,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "mistral-small-24b",
@@ -722,6 +753,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "qwen3-30b-moe",
@@ -744,6 +776,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         coding: false,
         embedding: false,
+        translation: false,
     },
     // D99: audio model (llama.cpp only for now). Size and SHA-256 from the Hugging Face tree API (2026-11-30). `min_ram_gb`
     // is an ESTIMATE (2.5 GB model + 0.7 GB audio encoder + context), not measured.
@@ -768,6 +801,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     CatalogEntry {
         id: "smolvlm-500m",
@@ -790,6 +824,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
     },
     // D105: Qwen3-VL on the own engine, not yet compared with llama.cpp (hence `native: false`). Sizes and SHA-256 of the
     // official Qwen/Qwen3-VL-2B-Instruct-GGUF files (Hugging Face tree API, checked against the downloaded files, 2026-11-30).
@@ -815,6 +850,174 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         coding: false,
         embedding: false,
+        translation: false,
+    },
+    // D125 (2026-12-01): six entries added from files downloaded and SHA-256 checked after download.
+    // Sizes and SHA-256 come from the Hugging Face API (`?blobs=true`, LFS hash) and match the downloaded files.
+    // ALL of them are `native: false`: the own engine does not support glm4, gemma-embedding or bert, and for gemma3
+    // (TranslateGemma), llama (Granite Docling) and the gpt-oss architecture the token ids and logits were NOT compared
+    // with llama.cpp (CLAUDE.md principle 5). `min_ram_gb` values are estimates, not measured. None was loaded in
+    // llama.cpp by the agent (third-party binary): see tools/ or the load-check script of the main session.
+    //
+    // GLM-OCR (Z.ai / Zhipu, MIT): document OCR. Vision comes from the `mmproj` companion (projector `glm4v`); the own
+    // engine reads neither the architecture nor this projector, so images work only with llama.cpp.
+    CatalogEntry {
+        id: "glm-ocr",
+        name: "GLM-OCR (Q8_0, reads documents)",
+        desc: "Small OCR model: turns scans and photos of documents, tables and formulas into text. Needs the llama.cpp engine; downloads the image encoder (mmproj) too.",
+        file: "GLM-OCR-Q8_0.gguf",
+        url: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/main/GLM-OCR-Q8_0.gguf",
+        size: 950_433_408,
+        sha256: "45bc244a6446aff850521dc41f18bc8d7105ad5f0c2c8c28af04e7cc4f4d50b1",
+        min_ram_gb: 4,
+        native: false,
+        provider: "Z.ai (Zhipu AI)",
+        released: "2026-02",
+        params: "0.9B",
+        ctx_k: 128,
+        license: "MIT",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+    },
+    // Granite Docling 258M (IBM, Apache 2.0): converts a page image into structured "DocTags". The text part is the
+    // `llama` architecture and the encoder is `idefics3` (the same family as SmolVLM, which the own engine reads), but the
+    // tokenizer is `granite-docling` and nothing was compared with llama.cpp, so `native: false`.
+    CatalogEntry {
+        id: "granite-docling-258m",
+        name: "Granite Docling 258M (Q8_0, reads documents)",
+        desc: "Tiny document model: converts a page image into structured text (DocTags: headings, tables, code, formulas). Downloads the image encoder (mmproj) too.",
+        file: "granite-docling-258M-Q8_0.gguf",
+        url: "https://huggingface.co/ggml-org/granite-docling-258M-GGUF/resolve/main/granite-docling-258M-Q8_0.gguf",
+        size: 177_918_144,
+        sha256: "b687245c212b59da938e411e2d4485596cbaeed1ae52706582ac38ed6a970f76",
+        min_ram_gb: 2,
+        native: false,
+        provider: "IBM",
+        released: "2025-09",
+        params: "0.26B",
+        ctx_k: 8,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+    },
+    // TranslateGemma 4B (Google, Gemma Terms of Use). The official `google/translategemma-4b-it` repository is gated
+    // (manual approval); this is an UNOFFICIAL community conversion (bullerwins) that is not gated. Architecture `gemma3`
+    // (the own engine supports it). `native: true` since 2026-12-02 (D129): token ids identical on 11 of 11 texts, the
+    // error against the float reference is 0.155 (ours) / 0.133 (llama.cpp), the typed en-GB to en-GB prompt gives the
+    // same ids as llama.cpp's plain-message render. The model's own template wraps EVERY plain message in a translation
+    // request, so the usual "chat prompt identical" check does not apply to it.
+    CatalogEntry {
+        id: "translategemma-4b",
+        name: "TranslateGemma 4B (Q4_K_M)",
+        desc: "Google's translation model for 55 languages. Unofficial community conversion of the gated original. It translates well only with its long instruction (\"You are a professional English (en) to Portuguese (pt-BR) translator ... Please translate the following English text into Portuguese (pt-BR):\"); a short request such as 'translate this' often comes back in the same language.",
+        file: "translategemma-4b-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/bullerwins/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it-Q4_K_M.gguf",
+        size: 2_489_909_312,
+        sha256: "7f7357c14abd9da4eb200b38b05da502cd6e10d7e1d403fbc9f78c19f3209b72",
+        min_ram_gb: 6,
+        native: true,
+        provider: "Google DeepMind",
+        released: "2026-01",
+        params: "4.3B",
+        ctx_k: 128,
+        license: "Gemma Terms of Use",
+        non_commercial: false,
+        langs: "55",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: true,
+    },
+    // EmbeddingGemma 300M (Google, Gemma Terms of Use): embeddings, architecture `gemma-embedding` (not in the own
+    // engine). Official ggml-org conversion, not gated. Context 2048 tokens; mean pooling.
+    CatalogEntry {
+        id: "embeddinggemma-300m",
+        name: "EmbeddingGemma 300M (Q8_0)",
+        desc: "Turns text into numbers for search and similarity (embeddings), in over 100 languages. Not for chat. Needs the llama.cpp engine.",
+        file: "embeddinggemma-300M-Q8_0.gguf",
+        url: "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf",
+        size: 333_590_944,
+        sha256: "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+        min_ram_gb: 2,
+        native: false,
+        provider: "Google DeepMind",
+        released: "2025-09",
+        params: "0.3B",
+        ctx_k: 2,
+        license: "Gemma Terms of Use",
+        non_commercial: false,
+        langs: "100+",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+    },
+    // BGE-M3 (BAAI, MIT): multilingual embeddings, architecture `bert` (XLM-RoBERTa; not in the own engine). Official
+    // ggml-org conversion of the dense vectors only (no sparse or multi-vector output). Context 8192 tokens.
+    CatalogEntry {
+        id: "bge-m3",
+        name: "BGE-M3 (Q8_0)",
+        desc: "Multilingual embeddings for search and similarity, with long inputs (8K tokens). Not for chat. Needs the llama.cpp engine.",
+        file: "bge-m3-q8_0.gguf",
+        url: "https://huggingface.co/ggml-org/bge-m3-Q8_0-GGUF/resolve/main/bge-m3-q8_0.gguf",
+        size: 634_553_760,
+        sha256: "aa473d51f451a22f0fcf39ba3330c14bed38a385712b1113440f69df4047a173",
+        min_ram_gb: 2,
+        native: false,
+        provider: "BAAI",
+        released: "2024-01",
+        params: "0.57B",
+        ctx_k: 8,
+        license: "MIT",
+        non_commercial: false,
+        langs: "100+",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+    },
+    // gpt-oss 20B (OpenAI, Apache 2.0 + usage policy; not gated). Official ggml-org conversion, MXFP4 (the model's own
+    // 4-bit format; there is no smaller file). 20.9B parameters, mixture of experts (3.6B active). The file is 12.1 GB,
+    // so `min_ram_gb` is 16 (estimate, not measured): the "recommended for your PC" logic (min_ram_gb <= RAM / 2) only
+    // picks it on machines with 32 GB or more, and it never picks a `thinking` model as the starting point on small PCs.
+    // Architecture `gpt-oss` and the MXFP4 dtype are not in the own engine. KNOWN ISSUE, not solved: the model writes a
+    // "reasoning" channel before the answer (Harmony format); how that reaches the chat (separate reasoning vs the text)
+    // depends on the llama-server template handling and has not been checked in Buriti. File NOT downloaded by the agent.
+    CatalogEntry {
+        id: "gpt-oss-20b",
+        name: "gpt-oss 20B (MXFP4)",
+        desc: "OpenAI's open-weight reasoning model (mixture of experts, 3.6B active). Heavy: a 12 GB file. It reasons before answering. Needs the llama.cpp engine.",
+        file: "gpt-oss-20b-MXFP4.gguf",
+        url: "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf",
+        size: 12_109_566_624,
+        sha256: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+        min_ram_gb: 16,
+        native: false,
+        provider: "OpenAI",
+        released: "2025-08",
+        params: "20.9B",
+        ctx_k: 128,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
     },
 ];
 
@@ -848,6 +1051,21 @@ pub const MMPROJ: &[MmprojFile] = &[
         url: "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-f16.gguf",
         size: 199_468_800,
         sha256: "4b2fca922e549e9b9608f4ba56f93565dd5220e935ba5570a2a864a0fcc988a6",
+        audio_languages: &[],
+    },
+    // D125: GLM-OCR and Granite Docling (Q8_0 encoders, from the same ggml-org repositories as the models)
+    MmprojFile {
+        model_id: "glm-ocr",
+        url: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/main/mmproj-GLM-OCR-Q8_0.gguf",
+        size: 484_403_648,
+        sha256: "9c4b58e33e316ed142eb5dcb41abec3844d3e6e5dc361ffb782c3fa9d175141f",
+        audio_languages: &[],
+    },
+    MmprojFile {
+        model_id: "granite-docling-258m",
+        url: "https://huggingface.co/ggml-org/granite-docling-258M-GGUF/resolve/main/mmproj-granite-docling-258M-Q8_0.gguf",
+        size: 103_769_792,
+        sha256: "3d440e65a91e640dc0a53897ad7897700c39324802aaff2072232b6f21d0cadb",
         audio_languages: &[],
     },
     MmprojFile {
@@ -892,5 +1110,29 @@ mod tests {
         assert!(mmproj_for("smolvlm-500m").unwrap().audio_languages.is_empty());
         assert!(mmproj_for("qwen3vl-2b").unwrap().audio_languages.is_empty());
         assert!(find("qwen3vl-2b").unwrap().native, "compared with llama.cpp (D105)");
+    }
+
+    #[test]
+    fn d121_entries_are_consistent_and_not_native() {
+        let ids = ["glm-ocr", "granite-docling-258m", "translategemma-4b", "embeddinggemma-300m", "bge-m3", "gpt-oss-20b"];
+        for id in ids {
+            let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
+            // TranslateGemma was validated against llama.cpp on 2026-12-02 (D129): the only one of the six that is native
+            assert_eq!(e.native, id == "translategemma-4b", "{id}: native only after a validation against llama.cpp");
+            assert!(e.url.starts_with("https://huggingface.co/") && e.url.ends_with(e.file), "{id}: url/file");
+            assert!(e.size > 0 && !e.non_commercial, "{id}");
+        }
+        // unique ids and files across the whole catalog
+        for (i, a) in CATALOG.iter().enumerate() {
+            for b in &CATALOG[i + 1..] {
+                assert!(a.id != b.id && a.file != b.file, "duplicate {} / {}", a.id, b.id);
+            }
+        }
+        assert!(find("embeddinggemma-300m").unwrap().embedding && find("bge-m3").unwrap().embedding);
+        assert!(mmproj_for("glm-ocr").is_some_and(|m| m.audio_languages.is_empty() && m.size == 484_403_648));
+        assert!(mmproj_for("granite-docling-258m").is_some_and(|m| m.audio_languages.is_empty()));
+        // heavy model: the "recommended" rule (min_ram_gb <= RAM / 2) must not pick it below 32 GB
+        let g = find("gpt-oss-20b").unwrap();
+        assert!(g.min_ram_gb * 2 > 16 + 8 && g.thinking && g.size > 12_000_000_000);
     }
 }

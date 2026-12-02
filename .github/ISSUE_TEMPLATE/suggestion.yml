@@ -1,0 +1,59 @@
+name: Suggestion (Sugestão)
+description: An idea, a feature or a model you would like to see in Buriti. / Uma ideia, um recurso ou um modelo que você gostaria de ver.
+title: "Suggestion: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping Buriti grow. English or Portuguese helps the most, but any language is welcome.
+        Obrigado por ajudar o Buriti. Inglês ou português ajuda mais, mas qualquer idioma é bem-vindo.
+
+        **Please do not write personal data here** (passwords, API keys, text from your conversations, folder names that show your user name).
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues and did not find the same suggestion (or I added a comment there).
+          required: true
+        - label: I did not include personal data.
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is it about?
+      options:
+        - Models and catalog
+        - Chat
+        - Documents and search
+        - Images
+        - Audio and transcription
+        - API for code editors (Buriti Code)
+        - Interface, accessibility or languages
+        - Speed or memory use (weak computers)
+        - Installation or other systems (Linux, macOS, phones)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: Say it in your own words. A model suggestion: give its name and where it can be downloaded.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+      description: What do you want to do that is hard or impossible today? Who would use it?
+    validations:
+      required: false
+  - type: input
+    id: machine
+    attributes:
+      label: Your computer (optional)
+      description: System and amount of RAM, if it matters for this suggestion.
+      placeholder: Windows 11, 8 GB of RAM
+    validations:
+      required: false

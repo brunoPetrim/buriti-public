@@ -40,6 +40,8 @@ pub struct AppState {
     pub engines: Engines,
     pub history: HistoryStore,
     pub downloads: Arc<Downloads>,
+    /// whisper.cpp as an alternative transcription engine (D122)
+    pub whisper: Arc<crate::whisper::Whisper>,
     pub token: String,
     /// Chave estável da API compatível com a OpenAI (`/v1`); ver `openai.rs`.
     pub api_key: RwLock<String>,
@@ -75,6 +77,11 @@ pub fn router(state: Shared) -> Router {
         .route("/catalog", get(catalog_list))
         .route("/catalog/download", post(catalog_download))
         .route("/engine/download", post(engine_download))
+        .route("/whisper", get(whisper_info))
+        .route("/whisper/download", post(whisper_download))
+        .route("/quantize/estimates", get(quantize_estimates))
+        .route("/quantize/start", post(quantize_start))
+        .route("/quantize/cancel", post(quantize_cancel))
         .route("/downloads", get(downloads_list))
         .route("/downloads/cancel", post(downloads_cancel))
         .route("/engine/status", get(engine_status))
@@ -82,6 +89,8 @@ pub fn router(state: Shared) -> Router {
         .route("/engine/stop", post(engine_stop))
         // o limite padrão do axum (2 MB) barraria anexos de texto grandes; o servidor checa o contexto depois
         .route("/chat", post(chat).layer(DefaultBodyLimit::max(attach::CHAT_BODY_MAX)))
+        .route("/translate", post(crate::translate::handler).layer(DefaultBodyLimit::max(256 * 1024)))
+        .route("/translate/models", get(crate::translate::models_handler))
         // bytes de PDF vão só para este servidor local; o corpo é lido com teto dentro do handler
         .route("/attach/pdf", post(attach_pdf).layer(DefaultBodyLimit::disable()))
         .route("/attach/docx", post(attach_docx).layer(DefaultBodyLimit::disable()))
@@ -90,6 +99,8 @@ pub fn router(state: Shared) -> Router {
         .route("/chats/{id}", get(chat_get).put(chat_put).delete(chat_delete))
         // search in the user's own documents (D104)
         .merge(crate::search::routes())
+        // LoRA adapters (D127)
+        .merge(crate::lora_api::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     Router::new()
@@ -185,7 +196,7 @@ async fn get_settings(State(st): State<Shared>) -> Json<Settings> {
     Json(st.settings.read().await.clone())
 }
 
-async fn put_settings(State(st): State<Shared>, Json(new): Json<Settings>) -> Result<Json<Value>, ApiErr> {
+pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Settings>) -> Result<Json<Value>, ApiErr> {
     let new = new.sanitize().map_err(err400)?;
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());
@@ -376,7 +387,7 @@ async fn catalog_list(State(st): State<Shared>) -> Json<Value> {
                 "id": e.id, "name": e.name, "desc": e.desc, "file": e.file,
                 "size": e.size, "min_ram_gb": e.min_ram_gb, "native": e.native,
                 "provider": e.provider, "released": e.released, "params": e.params, "ctx_k": e.ctx_k,
-                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding,
+                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding, "translation": e.translation,
                 "installed": st.paths.models.join(e.file).is_file() && catalog::mmproj_for(e.id).is_none_or(|_| st.paths.models.join(catalog::mmproj_file(e)).is_file()),
                 "vision": catalog::mmproj_for(e.id).is_some_and(|m| m.audio_languages.is_empty()),
                 "audio": catalog::mmproj_for(e.id).is_some_and(|m| !m.audio_languages.is_empty()),
@@ -408,12 +419,100 @@ async fn engine_download(State(st): State<Shared>, Json(b): Json<BackendBody>) -
     Ok(Json(json!({ "ok": true })))
 }
 
+/// State of the Whisper engine for the Settings screen: is it offered here, is the package there, which models are installed.
+async fn whisper_info(State(st): State<Shared>) -> Json<Value> {
+    let s = st.settings.read().await.clone();
+    let dir = st.paths.whisper_models_dir();
+    let list: Vec<Value> = crate::whisper::models::MODELS
+        .iter()
+        .map(|m| json!({ "id": m.id, "file": m.file, "size": m.size, "installed": dir.join(m.file).is_file() }))
+        .collect();
+    Json(json!({
+        "supported": crate::whisper::this_asset().is_some(),
+        "installed": st.paths.whisper_binary().is_file(),
+        "running": st.whisper.is_running(),
+        "models": list,
+        "engine": s.transcribe_engine,
+        "model": s.whisper_model,
+    }))
+}
+
+#[derive(Deserialize)]
+struct WhisperDl {
+    /// "engine" or the id of a model
+    what: String,
+}
+
+async fn whisper_download(State(st): State<Shared>, Json(b): Json<WhisperDl>) -> Result<Json<Value>, ApiErr> {
+    if b.what == "engine" {
+        st.whisper.stop().await; // the files are replaced: a running server would lock them on Windows
+        st.downloads.start_whisper_engine(st.paths.clone()).map_err(err400)?;
+    } else {
+        let m = crate::whisper::models::find(&b.what).ok_or_else(|| err400(crate::errcode::coded("err_whisper_bad_model", &[], "Unknown Whisper model.")))?;
+        st.downloads.start_whisper_model(st.paths.clone(), m).map_err(err400)?;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn downloads_list(State(st): State<Shared>) -> Json<Value> {
     Json(json!(st.downloads.list()))
 }
 
 async fn downloads_cancel(State(st): State<Shared>, Json(b): Json<IdBody>) -> Json<Value> {
     st.downloads.cancel(&b.id);
+    Json(json!({ "ok": true }))
+}
+
+// ------------------------------------------------- make a model smaller (D124)
+
+#[derive(Deserialize)]
+struct QuantQuery {
+    /// a .gguf of the models folder (plain name) ...
+    model: Option<String>,
+    /// ... or a local file (absolute path); exactly one of them
+    path: Option<String>,
+}
+
+/// Exact output size, warnings and free space for every format offered for one model. Reads only the header.
+async fn quantize_estimates(State(st): State<Shared>, Query(q): Query<QuantQuery>) -> Result<Json<Value>, ApiErr> {
+    let src = crate::download::quantize_job::resolve_source(&st.paths, q.model.as_deref(), q.path.as_deref()).map_err(err400)?;
+    let (free_fn, models) = (st.downloads.free_space_fn(), st.paths.models.clone());
+    tokio::task::spawn_blocking(move || {
+        let free = if models.is_dir() { free_fn(&models) } else { None };
+        crate::download::quantize_job::describe(&src, free)
+    })
+    .await
+    .map_err(err500)?
+    .map(Json)
+    .map_err(err400)
+}
+
+#[derive(Deserialize)]
+struct QuantStart {
+    model: Option<String>,
+    path: Option<String>,
+    /// "Q8_0", "Q5_K_M", ... (never a path: the output goes to the models folder under a name chosen here)
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    allow_requantize: bool,
+}
+
+/// Starts the conversion and answers at once; progress is in `/api/downloads` under the returned id.
+async fn quantize_start(State(st): State<Shared>, Json(b): Json<QuantStart>) -> Result<Json<Value>, ApiErr> {
+    let q = crate::quantize::QType::parse(&b.kind).map_err(err400)?;
+    let src = crate::download::quantize_job::resolve_source(&st.paths, b.model.as_deref(), b.path.as_deref()).map_err(err400)?;
+    let (paths, free_fn) = (st.paths.clone(), st.downloads.free_space_fn());
+    let allow = b.allow_requantize;
+    let prep = tokio::task::spawn_blocking(move || crate::download::quantize_job::prepare(&paths, src, q, allow, &*free_fn)).await.map_err(err500)?.map_err(err400)?;
+    let out = prep.out_name.clone();
+    let threads = st.settings.read().await.threads as usize;
+    let (id, seq) = st.downloads.start_quantize(prep, q, allow, threads).map_err(|e| (StatusCode::CONFLICT, e))?;
+    Ok(Json(json!({ "ok": true, "id": id, "seq": seq, "output": out })))
+}
+
+async fn quantize_cancel(State(st): State<Shared>) -> Json<Value> {
+    st.downloads.cancel_quantize();
     Json(json!({ "ok": true }))
 }
 
@@ -585,3 +684,11 @@ fn a_chat_model_is_looked_for_where_it_was() {
     assert!(!model_present(&dir, &full("note.txt")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(test)]
+#[path = "translate_tests.rs"]
+mod translate_tests;
+
+#[cfg(test)]
+#[path = "lora_http_tests.rs"]
+mod lora_http_tests;

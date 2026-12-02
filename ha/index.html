@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Tambarin Buriti: itacen dabino na buriti mai 'ya'yan itace masu launin lemu a kan koren tuddai, kusa da kalmar buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Mai tafiyar da samfuran AI a gida, mai sauƙi kuma abokin mutane, wanda kowa zai iya amfani da shi, kuma yana dacewa da yanayin kwamfuta da na kuɗi daban-daban. Ƙaramar sabar gida a cikin Rust mai mu'amalar yanar gizo cikin harsuna 34, tana tafiyar da samfuran GGUF, da injuna biyu da za a zaɓa daga ciki: <strong>llama.cpp</strong>, ko <strong>injin Rust tsantsa</strong> na Buriti da kansa.</p>
-    <p data-i18n="418a3a5b" class="sub">Fayil guda mai aiwatarwa na kusan 13 MB. Ana adana hirarrakinka a ɓoye a kan kwamfutarka. Babu telemetry: ana amfani da intanet ne kawai idan ka danna zazzagewa.</p>
+    <p data-i18n="edd10ad1" class="sub">Fayil guda mai aiwatarwa na kusan 16 MB. Ana adana hirarrakinka a ɓoye a kan kwamfutarka. Babu telemetry: ana amfani da intanet ne kawai idan ka danna zazzagewa.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ma'ajiyar GitHub</a> <a class="btn secondary" href="#build">Gina daga tushen lamba</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Matsayin aikin">
       <li data-i18n="265f778d">an rubuta a Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Don amfani da samfurin da kake da shi, nuna wa Buriti hanyar <code>.gguf</code>. Ana amfani da fayiloli a inda suke: <strong>ba a loda ko kwafar komai ba</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Matsayi:</strong> ana ci gaba da haɓakawa. An gwada a Windows 10 x64; Linux da macOS suna wuce gwajin CI amma <strong>ba a gwada su da hannu ba</strong>. Babu binary tukuna.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Matsayi:</strong> ana ci gaba da ƙirƙirarsa sosai. An gwada shi a kan Windows 10 x64. Wani tsohon sigar ya ci gwajin CI a Linux da macOS; <strong>ba a riga an gudanar da sigar 0.3.0 a can ba</strong>, kuma babu wanda ya yi amfani da manhajar da hannu a can. Har yanzu babu shirye-shiryen binary.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Haɗa fayilolin rubutu, lambar tsari, PDF da Word, sauti ko hotuna, ko nuna babban fayil ka yi wa takardunka tambaya: komai yana zama a kwamfutarka. Sauti (Voxtral Mini) da hotuna (Qwen3-VL 2B, SmolVLM) na gwaji ne.</li>
       <li data-i18n="b5e2d153">Fitar da tattaunawa, ga token a kowace daƙiƙa da amfani da ƙwaƙwalwa, kuma sauke samfurin idan ba aiki.</li>
       <li data-i18n="c02dccc9">Injin namu: kiran ayyuka (wasu dangin samfura), embeddings da fitarwar JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Rage girman samfuri</strong> (shafin Samfura): yana yin ƙaramar kwafin samfurin da kake da shi (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> ko <code>Q4_0</code>) da na'urar quantizer ta Buriti da aka rubuta da Rust, ba tare da <code>llama-quantize</code> ba. Yana fara nuna ainihin girman, yana duba sararin diski da ya rage, ana iya soke shi, kuma ba ya taɓa canza na asali. A kan samfuran gwaji biyu, fitowarsa ta yi daidai bait-da-bait da ta llama.cpp ga waɗannan tsare-tsare, inda girman layukan samfurin ya yarda. Ba a gwada shi a kan manyan samfura ko a wajen Windows ba.</li>
+      <li data-i18n="b188c0bc"><strong>Adaftar LoRA</strong>: ƙara ƙaramin fayil (harshe, batu, salo) a kan samfuri; ana amfani da shi a inda yake kuma ba a kwafi komai. A injin kansa yana aiki da samfuran Qwen2, Qwen3 da Llama, ba tare da haɗa shi da nauyi ba; da llama.cpp ana mika shi yadda yake. A gwaji ɗaya da adaftar gaske, injinan biyu sun yarda a kan token na farko kuma sun motsa da adadi makamancin haka; samarwa ya ragu da kusan 8% sarrafa prompt kuma ya ragu da 12 zuwa 19%. Yana lissafi a kan CPU ko da an zaɓi GPU.</li>
+      <li data-i18n="f22f098a"><strong>Maɓallin Fassara</strong> kusa da akwatin saƙo: yana buɗe taga mai samfurin fassara nasa na kansa, wanda ake zaɓa a can (TranslateGemma 4B, da ake saukewa daga shafin Samfura; idan ba a shigar da shi ba, tagar tana kai ka zuwa shigarsa a cikin Samfura). Ya bambanta da samfurin tattaunawa, wanda ba a taɓa shi ba. Yana fassara tsakanin harsuna 51 kuma yana gaya maka, a kowane harshe, ko masu ƙirƙirar samfurin sun auna shi da kyau, ƙasa da haka, ko ba su auna shi ba kwata-kwata (kimantawarsu da aka buga). Ba a adana rubutun a cikin tattaunawarka.</li>
+      <li data-i18n="a34fa393"><strong>Rubuta murya da Whisper (injin na biyu na zaɓi)</strong>: whisper.cpp, da ake saukewa tare da duba SHA-256 kuma yana saurare a <code>127.0.0.1</code> kawai, yana ba da ainihin alamun lokaci don rubutun SRT da VTT. Babu shi a macOS (babu binary na hukuma). An gwada shi daga farko zuwa ƙarshe da ƙaramin samfuri kawai da muryar roba (Turanci daidai, Fotigal ba shi da kyau da wannan samfurin). Tashar cikinsa ba ta da kalmar sirri: duba <a href="#security">Tsaro</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Shawarwari da rahoton matsaloli</strong>: shafin Taimako yana bayyana yadda ake aika su a matsayin <a href="https://github.com/brunoPetrim/buriti-public/issues">issues a GitHub</a>, da fom ɗin da ke tambaya abin da ke taimakawa (tsari, ƙwaƙwalwa, samfuri, injin) kuma suna gargaɗi kada a aika bayanan sirri.</li>
     </ul>
     <p data-i18n="58ce008e">Kundin yana da samfuran Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite da SmolVLM, daga 0.5B zuwa 30B, ana tantance kowanne da SHA-256 (jeri a README). Akwai kuma samfurin embedding don API na gida. Duba lasisin kowane samfuri kafin amfanin kasuwanci: wasu suna hana shi ko suna da nasu sharuɗɗa.</p>
+    <p data-i18n="39fdb93c">Samfuran kundin da ke aiki kawai a injin llama.cpp: <strong>GLM-OCR</strong> (yana karanta rubutu a hotunan takardu, lasisin MIT), <strong>Granite Docling 258M</strong> (an duba shi a kan shafin roba ɗaya kawai), <strong>EmbeddingGemma 300M</strong> da <strong>bge-m3</strong> (embeddings don bincike, ba don hira ba) da <strong>gpt-oss 20B</strong> (samfurin tunani na 12 GB: a kwamfuta mai 16 GB ya ɗauki kusan mintuna 11 kafin ya ɗora kuma ya samar da token 1 zuwa 3 a daƙiƙa a gajeren gwaji).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> yana aiki a cikin injin Buriti na kansa da kuma ta llama.cpp (an duba shi da llama.cpp: ids na token iri ɗaya a rubutu 11 cikin 11 kuma, a gajerun rubutu huɗu, kuskure idan aka kwatanta da abin misali na float mai girma ɗaya daidai yake da na llama.cpp). Sauyi ne daga al'umma, kuma tagar fassara tana buƙatarsa.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">A katin <strong>"Let's get started"</strong> zaɓi inji (zazzage llama.cpp, an tabbatar da SHA-256, ko amfani da na Buriti), sannan samfuri daga kundin ko <code>.gguf</code> daga faifanka.</li>
       <li data-i18n="456b2f31">Fara injin kuma ka yi hira. A gaba injin zai fara da kansa.</li>
     </ol>
-    <p data-i18n="9ae3c203">Ginin release na farko yana ɗaukar mintuna kaɗan (kusan mintuna 9 a laptop mai cores 2, saboda LTO) kuma yana samar da fayil mai aiwatarwa na kusan 13 MB da ke gudana daga kowane babban fayil. <code>cargo build</code> na yau da kullum shi ma an inganta shi (<code>opt-level = 3</code>), saboda injin yana jinkiri sau kusan 20 ba tare da ingantawa ba. Dakatar da <code>Ctrl+C</code>; injunan suma suna tsayawa.</p>
+    <p data-i18n="fb9634b2">Ginin release na farko yana ɗaukar mintuna kaɗan (kusan mintuna 9 a laptop mai cores 2, saboda LTO) kuma yana samar da fayil mai aiwatarwa na kusan 16 MB da ke gudana daga kowane babban fayil. <code>cargo build</code> na yau da kullum shi ma an inganta shi (<code>opt-level = 3</code>), saboda injin yana jinkiri sau kusan 20 ba tare da ingantawa ba. Dakatar da <code>Ctrl+C</code>; injunan suma suna tsayawa.</p>
 
     <h3 data-i18n="75416485">Saitunan tsari</h3>
     <p data-i18n="cbdff777">Saitunan yau da kullum suna cikin mahaɗa. Waɗannan masu canji na muhalli (environment variables) na turawa ne da haɓakawa:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Samfurorin da aka ƙara ko aka sake aunawa don sigar 0.2.0: na'ura, hanya da girman prompt iri ɗaya, an auna a 2026-12-01 (Q4_K_M sai an faɗi akasin haka). llama.cpp kansa ya fi jinkiri a wasunsu fiye da na 2026-11-24, don haka a kwatanta rabo a cikin tebur ɗaya, ba tok/s tsakanin biyun ba</caption>
+        <caption data-i18n="cb7a0193">Samfurorin da aka ƙara ko aka sake aunawa don sigar 0.3.0: na'ura, hanya da girman prompt iri ɗaya, an auna a 2026-12-01 (Q4_K_M sai an faɗi akasin haka). llama.cpp kansa ya fi jinkiri a wasunsu fiye da na 2026-11-24, don haka a kwatanta rabo a cikin tebur ɗaya, ba tok/s tsakanin biyun ba</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Samfuri</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Samarwa (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Ana iya canza hanyar fayil ɗin injin da <code>BURITI_ENGINE</code> kawai, ba daga mahaɗar yanar gizo ba.</li>
       <li data-i18n="55d713ca">Fayilolin samfuri shigarwa ne da ba a amince da shi ba: mai tantance GGUF yana duba iyaka a ko'ina.</li>
+      <li data-i18n="027ace88">Injin rubuta murya na Whisper na zaɓi (whisper.cpp) shi ma yana saurare a <code>127.0.0.1</code> kawai, amma tashar cikinsa <strong>ba ta da kalmar sirri</strong>: wata manhaja a kwamfutarka na iya amfani da ita. An bayyana wannan haɗarin da ya rage a shafin Taimako.</li>
       <li data-i18n="5e361dd1">Ba a taɓa fassara rubutun da ka rubuta a matsayin token na musamman ba, don haka ba za a iya shigar da masu raba hira ta wannan hanya ba.</li>
       <li data-i18n="a43faabf"><strong>Babu telemetry.</strong> Ana amfani da intanet ne kawai idan ka danna zazzagewa. Wannan shafin aikin ma ba ya yin buƙatun waje: babu analytics, babu CDN, babu rubutun yanar gizo (web fonts).</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Taswirar hanya da iyakoki</h2>
     <h3 data-i18n="8f99072d">Iyakokin yau</h3>
     <ul>
-      <li data-i18n="928498a2">An gwada da hannu a <strong>kwamfuta ɗaya ta Windows 10</strong> kawai; Linux da macOS a CI kawai.</li>
+      <li data-i18n="02af6878">An gwada da hannu a kan <strong>kwamfutar Windows 10 ɗaya</strong> kawai; Linux da macOS a CI kawai, da tsohon sigar (ba a riga an gudanar da 0.3.0 a can ba).</li>
       <li data-i18n="cfcb7821">An auna goyon bayan GPU a kati ɗaya mai ƙaramin matsayi kawai.</li>
       <li data-i18n="43250925">Har yanzu babu fayilolin da aka riga aka gina, mai shigarwa ko sa hannun lamba (code signing).</li>
       <li data-i18n="0803f385">A ARM64 an tabbatar da kernels na NEON ta kwaikwayo, gina na giciye da gwajin kai (babu na'urar ARM), don haka ba a auna saurinsu ba.</li>

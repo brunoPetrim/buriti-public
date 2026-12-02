@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Buriti-logo: een buriti-palm met oranje vruchten voor groene heuvels, naast het woord buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Een lichte, vriendelijke lokale uitvoerder voor AI-modellen, toegankelijk voor iedereen en aanpasbaar aan verschillende reken- en financiële omstandigheden. Een kleine lokale server in Rust met een webinterface in 34 talen, die GGUF-modellen uitvoert, met twee engines om uit te kiezen: <strong>llama.cpp</strong> of Buriti's eigen <strong>pure Rust-engine</strong>.</p>
-    <p data-i18n="418a3a5b" class="sub">Eén uitvoerbaar bestand van ongeveer 13 MB. Je chats worden versleuteld op je eigen machine opgeslagen. Geen telemetrie: het netwerk wordt alleen gebruikt als je op een download klikt.</p>
+    <p data-i18n="edd10ad1" class="sub">Eén uitvoerbaar bestand van ongeveer 16 MB. Je chats worden versleuteld op je eigen machine opgeslagen. Geen telemetrie: het netwerk wordt alleen gebruikt als je op een download klikt.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub-repository</a> <a class="btn secondary" href="#build">Bouwen vanuit de broncode</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Projectstatus">
       <li data-i18n="265f778d">geschreven in Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Om een model te gebruiken dat je al hebt, wijs je Buriti naar het pad van de <code>.gguf</code>. Bestanden worden gebruikt waar ze staan: <strong>er wordt niets geüpload of gekopieerd</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Status:</strong> in actieve ontwikkeling. Getest op Windows 10 x64; Linux en macOS slagen voor de CI-tests maar zijn <strong>niet met de hand geprobeerd</strong>. Nog geen binaire bestanden.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Status:</strong> in actieve ontwikkeling. Getest op Windows 10 x64. Een eerdere versie slaagde voor de CI-tests op Linux en macOS; <strong>versie 0.3.0 is daar nog niet uitgevoerd</strong>, en niemand heeft de app daar met de hand gebruikt. Nog geen binaire bestanden.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Voeg tekst-, code-, PDF- en Word-bestanden, audio of afbeeldingen toe, of wijs een map aan en stel vragen aan je eigen documenten: alles blijft op je computer. Audio (Voxtral Mini) en afbeeldingen (Qwen3-VL 2B, SmolVLM) zijn experimenteel.</li>
       <li data-i18n="b5e2d153">Exporteer gesprekken, zie tokens per seconde en geheugengebruik, en ontlaad het model bij inactiviteit.</li>
       <li data-i18n="c02dccc9">Eigen engine: functieaanroepen (sommige modelfamilies), embeddings en uitvoer volgens JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Een model kleiner maken</strong> (tabblad Modellen): maakt een kleinere kopie van een model dat je al hebt (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> of <code>Q4_0</code>) met Buriti's eigen quantizer, geschreven in Rust, zonder <code>llama-quantize</code>. Eerst wordt de exacte grootte getoond en de vrije schijfruimte gecontroleerd; het kan worden geannuleerd en wijzigt het origineel nooit. Bij twee testmodellen was de uitvoer voor deze formaten byte voor byte gelijk aan die van llama.cpp, waar de rijgroottes van het model dat toelaten. Niet getest met grote modellen of buiten Windows.</li>
+      <li data-i18n="b188c0bc"><strong>LoRA-adapters</strong>: voeg een klein bestand (een taal, een onderwerp, een stijl) toe bovenop een model; het wordt gebruikt waar het staat en er wordt niets gekopieerd. In de eigen engine werkt het met Qwen2-, Qwen3- en Llama-modellen, zonder samensmelting met de gewichten; bij llama.cpp wordt het doorgegeven. In één test met een echte adapter waren beide engines het eens over het eerste token en verschoven ze ongeveer evenveel; genereren was ongeveer 8% trager en promptverwerking 12 tot 19% trager. Het rekent op de CPU, ook als de GPU is gekozen.</li>
+      <li data-i18n="f22f098a"><strong>Vertaalknop</strong> naast het berichtvak: opent een venster met een eigen vertaalmodel, dat daar wordt gekozen (TranslateGemma 4B, gedownload via het tabblad Modellen; als het niet is geïnstalleerd, brengt het venster je naar de vermelding ervan in Modellen). Het staat los van het chatmodel, dat niet wordt aangeraakt. Het vertaalt tussen 51 talen en laat per taal zien of de makers van het model die goed, minder goed of helemaal niet hebben gemeten (hun gepubliceerde evaluatie). De tekst wordt niet in je gesprekken opgeslagen.</li>
+      <li data-i18n="a34fa393"><strong>Transcriptie met Whisper (optionele tweede engine)</strong>: whisper.cpp, gedownload met SHA-256-controle en alleen luisterend op <code>127.0.0.1</code>, geeft echte tijdstempels voor SRT- en VTT-ondertitels. Niet beschikbaar op macOS (geen officieel binair bestand). Alleen van begin tot eind getest met het kleinste model en een synthetische stem (Engels goed, Portugees zwak met dat model). De lokale poort heeft geen wachtwoord: zie <a href="#security">Beveiliging</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Suggesties en probleemmeldingen</strong>: de Help-pagina legt uit hoe je ze als <a href="https://github.com/brunoPetrim/buriti-public/issues">issues op GitHub</a> verstuurt, met formulieren die vragen naar wat helpt (systeem, geheugen, model, engine) en waarschuwen geen persoonlijke gegevens te sturen.</li>
     </ul>
     <p data-i18n="58ce008e">De catalogus bevat Qwen-, Gemma-, Llama-, Phi-, Mistral-, StarCoder2, OLMoE, Granite- en SmolVLM-modellen van 0.5B tot 30B, elk gecontroleerd met SHA-256 (lijst in de README). Er is ook een embeddingmodel voor de lokale API. Controleer vóór commercieel gebruik de licentie van elk model: sommige beperken het of hebben eigen voorwaarden.</p>
+    <p data-i18n="39fdb93c">Catalogusmodellen die alleen op de llama.cpp-engine draaien: <strong>GLM-OCR</strong> (leest tekst in afbeeldingen van documenten, MIT-licentie), <strong>Granite Docling 258M</strong> (alleen gecontroleerd op een synthetische pagina), <strong>EmbeddingGemma 300M</strong> en <strong>bge-m3</strong> (embeddings voor zoeken, niet voor chat) en <strong>gpt-oss 20B</strong> (een redeneermodel van 12 GB: op een computer met 16 GB duurde het laden ongeveer 11 minuten en genereerde het in een korte test ongeveer 1 tot 3 tokens/s).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> draait in de eigen engine van Buriti en via llama.cpp (gecontroleerd tegen llama.cpp: identieke token-id's bij 11 van de 11 teksten en, bij vier korte teksten, een fout ten opzichte van een float-referentie die even groot is als die van llama.cpp). Het is een community-conversie, en het vertaalvenster heeft het nodig.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Kies in de kaart <strong>"Let's get started"</strong> een engine (llama.cpp downloaden, gecontroleerd met SHA-256, of die van Buriti zelf gebruiken) en daarna een model uit de catalogus of een <code>.gguf</code> van je schijf.</li>
       <li data-i18n="456b2f31">Start de engine en chat. De volgende keer start de engine vanzelf.</li>
     </ol>
-    <p data-i18n="9ae3c203">Een eerste release-build duurt enkele minuten (ongeveer 9 minuten op een laptop met 2 kernen, vanwege LTO) en levert een uitvoerbaar bestand van ongeveer 13 MB op dat vanuit elke map draait. Een gewone <code>cargo build</code> is ook geoptimaliseerd (<code>opt-level = 3</code>), omdat de engine zonder optimalisatie ongeveer 20 keer trager is. Stop met <code>Ctrl+C</code>; de engines stoppen ook.</p>
+    <p data-i18n="fb9634b2">Een eerste release-build duurt enkele minuten (ongeveer 9 minuten op een laptop met 2 kernen, vanwege LTO) en levert een uitvoerbaar bestand van ongeveer 16 MB op dat vanuit elke map draait. Een gewone <code>cargo build</code> is ook geoptimaliseerd (<code>opt-level = 3</code>), omdat de engine zonder optimalisatie ongeveer 20 keer trager is. Stop met <code>Ctrl+C</code>; de engines stoppen ook.</p>
 
     <h3 data-i18n="75416485">Configuratie</h3>
     <p data-i18n="cbdff777">Dagelijkse instellingen staan in de interface. Deze omgevingsvariabelen zijn bedoeld voor deployment en ontwikkeling:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Voor versie 0.2.0 toegevoegde of opnieuw gemeten modellen: dezelfde machine, methode en promptgrootte, gemeten op 2026-12-01 (Q4_K_M tenzij anders vermeld). llama.cpp zelf was bij sommige trager dan op 2026-11-24, vergelijk dus verhoudingen binnen één tabel, niet tok/s tussen de twee</caption>
+        <caption data-i18n="cb7a0193">Voor versie 0.3.0 toegevoegde of opnieuw gemeten modellen: dezelfde machine, methode en promptgrootte, gemeten op 2026-12-01 (Q4_K_M tenzij anders vermeld). llama.cpp zelf was bij sommige trager dan op 2026-11-24, vergelijk dus verhoudingen binnen één tabel, niet tok/s tussen de twee</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Model</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Generatie (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Het pad van de engine-binary kan alleen met <code>BURITI_ENGINE</code> worden gewijzigd, niet via de webinterface.</li>
       <li data-i18n="55d713ca">Modelbestanden zijn onbetrouwbare invoer: de GGUF-parser controleert overal de grenzen.</li>
+      <li data-i18n="027ace88">De optionele Whisper-transcriptie-engine (whisper.cpp) luistert ook alleen op <code>127.0.0.1</code>, maar de lokale poort heeft <strong>geen wachtwoord</strong>: een ander programma op je computer zou hem kunnen gebruiken. Dit restrisico wordt uitgelegd op de Help-pagina.</li>
       <li data-i18n="5e361dd1">Tekst die je typt wordt nooit als speciaal token geïnterpreteerd, zodat chat-scheidingstekens niet kunnen worden ingespoten.</li>
       <li data-i18n="a43faabf"><strong>Geen telemetrie.</strong> Het netwerk wordt alleen gebruikt als je op een download klikt. Ook deze projectsite doet geen externe verzoeken: geen analytics, geen CDN, geen webfonts.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap en beperkingen</h2>
     <h3 data-i18n="8f99072d">Beperkingen op dit moment</h3>
     <ul>
-      <li data-i18n="928498a2">Met de hand getest op <strong>één Windows 10-computer</strong>; Linux en macOS alleen in CI.</li>
+      <li data-i18n="02af6878">Met de hand getest op <strong>één Windows 10-machine</strong>; Linux en macOS alleen in CI, met een eerdere versie (0.3.0 is daar nog niet uitgevoerd).</li>
       <li data-i18n="cfcb7821">De GPU-ondersteuning is op slechts één instapkaart gemeten.</li>
       <li data-i18n="43250925">Nog geen voorgecompileerde binaries, installer of codeondertekening.</li>
       <li data-i18n="0803f385">Op ARM64 zijn de NEON-kernels gevalideerd met emulatie, cross-compilatie en een zelftest (er was geen ARM-machine beschikbaar), dus hun snelheid is niet gemeten.</li>

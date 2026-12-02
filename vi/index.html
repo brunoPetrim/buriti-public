@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo Buriti: một cây cọ buriti với quả màu cam trên những ngọn đồi xanh, bên cạnh chữ buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Một trình chạy mô hình AI cục bộ nhẹ và thân thiện, ai cũng dùng được và thích ứng với nhiều hoàn cảnh khác nhau về máy tính lẫn tài chính. Một máy chủ cục bộ nhỏ viết bằng Rust, có giao diện web 34 ngôn ngữ, chạy mô hình GGUF với hai động cơ để chọn: <strong>llama.cpp</strong>, hoặc <strong>động cơ Rust thuần</strong> của riêng Buriti.</p>
-    <p data-i18n="418a3a5b" class="sub">Một tệp thực thi khoảng 13 MB. Các cuộc trò chuyện được lưu mã hóa trên máy của bạn. Không telemetry: mạng chỉ được dùng khi bạn bấm tải xuống.</p>
+    <p data-i18n="edd10ad1" class="sub">Một tệp thực thi khoảng 16 MB. Các cuộc trò chuyện được lưu mã hóa trên máy của bạn. Không telemetry: mạng chỉ được dùng khi bạn bấm tải xuống.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Kho GitHub</a> <a class="btn secondary" href="#build">Build từ mã nguồn</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Tình trạng dự án">
       <li data-i18n="265f778d">viết bằng Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Để dùng một mô hình bạn đã có, chỉ cần trỏ Buriti tới đường dẫn <code>.gguf</code>. Tệp được dùng ngay tại chỗ: <strong>không tải lên, không sao chép</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Trạng thái:</strong> đang phát triển tích cực. Đã thử trên Windows 10 x64; Linux và macOS vượt qua kiểm thử CI nhưng <strong>chưa được dùng thử trực tiếp</strong>. Chưa có tệp nhị phân.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Tình trạng:</strong> đang được phát triển tích cực. Đã thử trên Windows 10 x64. Một phiên bản cũ hơn đã qua các bài kiểm tra CI trên Linux và macOS; <strong>phiên bản 0.3.0 chưa được chạy ở đó</strong>, và chưa ai dùng thử ứng dụng thủ công ở đó. Chưa có tệp nhị phân dựng sẵn.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Đính kèm tệp văn bản, mã, PDF và Word, âm thanh hoặc hình ảnh, hoặc chỉ đến một thư mục rồi hỏi chính tài liệu của bạn: mọi thứ ở lại trên máy bạn. Âm thanh (Voxtral Mini) và hình ảnh (Qwen3-VL 2B, SmolVLM) còn thử nghiệm.</li>
       <li data-i18n="b5e2d153">Xuất cuộc trò chuyện, xem token mỗi giây và bộ nhớ đang dùng, và gỡ mô hình khi rảnh.</li>
       <li data-i18n="c02dccc9">Bộ máy riêng: gọi hàm (một số họ mô hình), embeddings và đầu ra theo JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Làm mô hình nhỏ hơn</strong> (tab Mô hình): tạo một bản sao nhỏ hơn của mô hình bạn đã có (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> hoặc <code>Q4_0</code>) bằng bộ lượng tử hóa riêng của Buriti, viết bằng Rust, không dùng <code>llama-quantize</code>. Nó hiển thị kích thước chính xác trước, kiểm tra dung lượng đĩa trống, có thể hủy và không bao giờ thay đổi bản gốc. Trên hai mô hình thử nghiệm, kết quả của các định dạng này giống hệt từng byte so với llama.cpp, ở những chỗ kích thước hàng của mô hình cho phép. Chưa thử trên mô hình lớn hoặc ngoài Windows.</li>
+      <li data-i18n="b188c0bc"><strong>Bộ điều hợp LoRA</strong>: thêm một tệp nhỏ (một ngôn ngữ, một chủ đề, một phong cách) lên trên một mô hình; tệp được dùng ngay tại chỗ và không sao chép gì. Với động cơ riêng, nó chạy với các mô hình Qwen2, Qwen3 và Llama, không gộp vào trọng số; với llama.cpp, nó được chuyển tiếp nguyên trạng. Trong một lần thử với một bộ điều hợp thật, hai động cơ đồng ý về token đứng đầu và dịch chuyển với mức tương tự nhau; việc sinh văn bản chậm hơn khoảng 8% và xử lý lời nhắc chậm hơn 12 đến 19%. Nó tính toán trên CPU ngay cả khi đã chọn GPU.</li>
+      <li data-i18n="f22f098a"><strong>Nút Dịch</strong> cạnh ô tin nhắn: mở một cửa sổ với mô hình dịch riêng, được chọn ngay tại đó (TranslateGemma 4B, tải từ tab Mô hình; nếu chưa cài, cửa sổ sẽ đưa bạn đến mục của nó trong Mô hình). Nó tách biệt với mô hình trò chuyện, vốn không bị đụng tới. Nút này dịch giữa 51 ngôn ngữ và cho biết, theo từng ngôn ngữ, các tác giả của mô hình đã đo tốt, kém hơn hay hoàn toàn không đo (theo đánh giá họ đã công bố). Văn bản không được lưu trong các cuộc trò chuyện của bạn.</li>
+      <li data-i18n="a34fa393"><strong>Chép lời bằng Whisper (động cơ thứ hai, tùy chọn)</strong>: whisper.cpp, được tải về kèm kiểm tra SHA-256 và chỉ lắng nghe trên <code>127.0.0.1</code>, cho mốc thời gian thật cho phụ đề SRT và VTT. Không có trên macOS (không có tệp nhị phân chính thức). Chỉ mới thử từ đầu đến cuối với mô hình nhỏ nhất và giọng tổng hợp (tiếng Anh đúng, tiếng Bồ Đào Nha kém với mô hình đó). Cổng cục bộ của nó không có mật khẩu: xem <a href="#security">Bảo mật</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Góp ý và báo cáo sự cố</strong>: trang Trợ giúp giải thích cách gửi chúng dưới dạng <a href="https://github.com/brunoPetrim/buriti-public/issues">issue trên GitHub</a>, với các biểu mẫu hỏi những thông tin hữu ích (hệ thống, bộ nhớ, mô hình, động cơ) và cảnh báo không gửi dữ liệu cá nhân.</li>
     </ul>
     <p data-i18n="58ce008e">Danh mục có các mô hình Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite và SmolVLM từ 0.5B đến 30B, mỗi mô hình được kiểm tra bằng SHA-256 (danh sách trong README). Ngoài ra có một mô hình embedding cho API cục bộ. Hãy xem giấy phép từng mô hình trước khi dùng thương mại: một số hạn chế hoặc có điều khoản riêng.</p>
+    <p data-i18n="39fdb93c">Các mô hình trong danh mục chỉ chạy trên động cơ llama.cpp: <strong>GLM-OCR</strong> (đọc chữ trong ảnh tài liệu, giấy phép MIT), <strong>Granite Docling 258M</strong> (chỉ kiểm tra trên một trang tổng hợp), <strong>EmbeddingGemma 300M</strong> và <strong>bge-m3</strong> (embedding để tìm kiếm, không dùng để trò chuyện) và <strong>gpt-oss 20B</strong> (mô hình suy luận 12 GB: trên máy 16 GB mất khoảng 11 phút để tải và sinh khoảng 1 đến 3 token/giây trong một thử nghiệm ngắn).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> chạy trong engine riêng của Buriti và qua llama.cpp (đã đối chiếu với llama.cpp: id token giống hệt nhau ở 11 trên 11 văn bản và, trên bốn văn bản ngắn, sai số so với tham chiếu float cùng kích thước ngang với sai số của llama.cpp). Đây là bản chuyển đổi của cộng đồng, và cửa sổ dịch cần đến nó.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Trong thẻ <strong>"Let's get started"</strong>, chọn một engine (tải llama.cpp, được xác minh bằng SHA-256, hoặc dùng engine riêng của Buriti), rồi chọn một mô hình từ danh mục hoặc một tệp <code>.gguf</code> trên đĩa.</li>
       <li data-i18n="456b2f31">Khởi động engine và trò chuyện. Lần sau engine sẽ tự khởi động.</li>
     </ol>
-    <p data-i18n="9ae3c203">Bản build release đầu tiên mất vài phút (khoảng 9 phút trên laptop 2 nhân, do LTO) và tạo ra tệp thực thi khoảng 13 MB, chạy được từ bất kỳ thư mục nào. Lệnh <code>cargo build</code> thông thường cũng đã được tối ưu (<code>opt-level = 3</code>), vì không tối ưu thì engine chậm hơn khoảng 20 lần. Dừng bằng <code>Ctrl+C</code>; các engine cũng dừng theo.</p>
+    <p data-i18n="fb9634b2">Bản build release đầu tiên mất vài phút (khoảng 9 phút trên laptop 2 nhân, do LTO) và tạo ra tệp thực thi khoảng 16 MB, chạy được từ bất kỳ thư mục nào. Lệnh <code>cargo build</code> thông thường cũng đã được tối ưu (<code>opt-level = 3</code>), vì không tối ưu thì engine chậm hơn khoảng 20 lần. Dừng bằng <code>Ctrl+C</code>; các engine cũng dừng theo.</p>
 
     <h3 data-i18n="75416485">Cấu hình</h3>
     <p data-i18n="cbdff777">Các cài đặt hằng ngày nằm trong giao diện. Những biến môi trường này dành cho triển khai và phát triển:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Các mô hình được thêm hoặc đo lại cho phiên bản 0.2.0: cùng máy, phương pháp và độ dài prompt, đo ngày 2026-12-01 (Q4_K_M trừ khi ghi khác). Ở một số mô hình chính llama.cpp chạy chậm hơn so với ngày 2026-11-24, vì vậy hãy so tỷ lệ trong cùng một bảng, không so tok/s giữa hai bảng</caption>
+        <caption data-i18n="cb7a0193">Các mô hình được thêm hoặc đo lại cho phiên bản 0.3.0: cùng máy, phương pháp và độ dài prompt, đo ngày 2026-12-01 (Q4_K_M trừ khi ghi khác). Ở một số mô hình chính llama.cpp chạy chậm hơn so với ngày 2026-11-24, vì vậy hãy so tỷ lệ trong cùng một bảng, không so tok/s giữa hai bảng</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Mô hình</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Sinh (generation) (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Đường dẫn tới tệp thực thi của engine chỉ có thể đổi bằng <code>BURITI_ENGINE</code>, không đổi được từ giao diện web.</li>
       <li data-i18n="55d713ca">Tệp mô hình là đầu vào không đáng tin: bộ phân tích GGUF kiểm tra giới hạn ở mọi nơi.</li>
+      <li data-i18n="027ace88">Động cơ chép lời Whisper tùy chọn (whisper.cpp) cũng chỉ lắng nghe trên <code>127.0.0.1</code>, nhưng cổng cục bộ của nó <strong>không có mật khẩu</strong>: một chương trình khác trên máy bạn có thể dùng nó. Rủi ro còn lại này được giải thích trong trang Trợ giúp.</li>
       <li data-i18n="5e361dd1">Văn bản bạn gõ không bao giờ bị hiểu là token đặc biệt, nên không thể chèn các dấu phân tách của chat.</li>
       <li data-i18n="a43faabf"><strong>Không telemetry.</strong> Mạng chỉ được dùng khi bạn bấm tải xuống. Trang web của dự án này cũng không gửi yêu cầu ra ngoài: không analytics, không CDN, không web font.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Lộ trình và hạn chế</h2>
     <h3 data-i18n="8f99072d">Hạn chế hiện tại</h3>
     <ul>
-      <li data-i18n="928498a2">Mới thử trực tiếp trên <strong>một máy Windows 10</strong>; Linux và macOS chỉ trong CI.</li>
+      <li data-i18n="02af6878">Đã thử thủ công trên <strong>một máy Windows 10</strong>; Linux và macOS chỉ trong CI, với phiên bản cũ hơn (0.3.0 chưa được chạy ở đó).</li>
       <li data-i18n="cfcb7821">Hỗ trợ GPU mới được đo trên một card phổ thông.</li>
       <li data-i18n="43250925">Chưa có bản nhị phân dựng sẵn, trình cài đặt hay chữ ký mã.</li>
       <li data-i18n="0803f385">Trên ARM64, các kernel NEON được kiểm chứng bằng giả lập, biên dịch chéo và một bài tự kiểm tra (không có máy ARM nào), nên tốc độ của chúng chưa được đo.</li>

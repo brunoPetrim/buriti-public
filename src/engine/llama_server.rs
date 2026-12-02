@@ -93,6 +93,12 @@ impl Engine for LlamaServerEngine {
         if s.threads > 0 {
             cmd.arg("-t").arg(s.threads.to_string());
         }
+        // LoRA adapters (D127): passed to llama-server; the ones that do not fit this model are left out (the card says why)
+        let (lora_flags, lora_applied) = {
+            let (s2, m2) = (s.clone(), model.clone());
+            tokio::task::spawn_blocking(move || lora_args(&s2, &m2)).await.unwrap_or_default()
+        };
+        cmd.args(lora_flags);
         // audio models (D99): the projector next to the model, and for Voxtral our choice of chat template
         let projector = audio_projector(&model);
         if let Some(p) = &projector {
@@ -118,6 +124,7 @@ impl Engine for LlamaServerEngine {
         self.voxtral.store(projector.as_ref().is_some_and(|p| p.kind == "voxtral"), Ordering::SeqCst);
         self.set_audio(projector.map(|p| AudioCaps { chunk_seconds: crate::audio::CHUNK_SECONDS, tokens_per_chunk: crate::audio::TOKENS_PER_CHUNK, languages: p.languages }));
         crate::parallel::set_live(slots);
+        crate::native::lora::set_live(if lora_applied.is_empty() { None } else { Some(crate::native::lora::Live { engine: "llama", applied: lora_applied }) });
         Ok(())
     }
 
@@ -128,6 +135,9 @@ impl Engine for LlamaServerEngine {
     async fn stop(&self) {
         self.set_audio(None);
         crate::parallel::clear_live("llama");
+        if crate::native::lora::live().is_some_and(|l| l.engine == "llama") {
+            crate::native::lora::set_live(None);
+        }
         let child = self.child.lock().await.take();
         if let Some(mut c) = child {
             let _ = c.kill().await;
@@ -268,7 +278,7 @@ impl LlamaServerEngine {
                 ctx: s.ctx_size,
                 cpu_threads: engine_threads(s.threads),
                 gpu: if s.gpu_layers > 0 { Gpu::Llama } else { Gpu::None },
-                reserved_mb: 0,
+                reserved_mb: crate::parallel::lora_reserve_mb(&s),
             });
             eprintln!("[llama] requests at once: {} ({}), {} MiB per extra slot", plan.slots, plan.reason_code, plan.per_slot_mb);
             let name = model.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -469,6 +479,38 @@ fn completion_to_chat(v: &Value) -> Value {
     chunk
 }
 
+/// `--lora <file>` (or `--lora-scaled <file> <scale>` when the scale is not 1) for one adapter (D127).
+fn lora_flags(path: &std::path::Path, scale: f32) -> Vec<std::ffi::OsString> {
+    if (scale - 1.0).abs() < 1e-6 {
+        vec!["--lora".into(), path.as_os_str().to_owned()]
+    } else {
+        vec!["--lora-scaled".into(), path.as_os_str().to_owned(), format!("{scale}").into()]
+    }
+}
+
+/// The llama-server arguments for the adapters of the settings, and the paths used. An adapter with scale 0, or one whose
+/// header does not fit the model (not an adapter, another architecture, a tensor the model lacks), is left out.
+fn lora_args(s: &Settings, model: &std::path::Path) -> (Vec<std::ffi::OsString>, Vec<String>) {
+    use crate::native::lora;
+    let base = lora::open_base(model).ok();
+    let (mut args, mut used) = (Vec::new(), Vec::new());
+    for e in s.lora.iter().filter(|e| e.scale > 0.0) {
+        let p = std::path::Path::new(&e.path);
+        let checked = match &base {
+            Some(b) => lora::inspect_against(p, b, false),
+            None => lora::inspect(p),
+        };
+        match checked {
+            Ok(_) => {
+                args.extend(lora_flags(p, e.scale));
+                used.push(e.path.clone());
+            }
+            Err(why) => eprintln!("[llama] adapter {} not used: {}", e.path, crate::errcode::english(&why)),
+        }
+    }
+    (args, used)
+}
+
 /// Context arguments of llama-server for `slots` requests at once (D92). `-c` is the TOTAL context, which llama-server divides
 /// among the slots given with `-np`, so it is multiplied to keep the context the user configured for each request. `-np` is always
 /// passed: without it llama-server opens 4 slots sharing one cache, so "one at a time" would not be one (D93, D97).
@@ -635,5 +677,31 @@ mod tests {
         assert_eq!(with(Some(7), LogprobsRoute::Chat), json!({ "logprobs": true, "top_logprobs": 7 }));
         assert_eq!(with(Some(5), LogprobsRoute::Completions), json!({ "logprobs": 5 }));
         assert_eq!(with(Some(0), LogprobsRoute::Infill), json!({ "n_probs": 1 }));
+    }
+
+    /// D127: what is passed to llama-server (never started here): `--lora` for scale 1, `--lora-scaled` otherwise, nothing for
+    /// scale 0, for a file that does not fit the model or for one that is not an adapter.
+    #[test]
+    fn lora_adapters_become_llama_server_flags() {
+        use crate::native::model::lora_tests::*;
+        let os = |v: &[std::ffi::OsString]| v.iter().map(|x| x.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let f = Files::new("lora-flags");
+        let (base, good, other, junk) = (f.path("base.gguf"), f.path("good.gguf"), f.path("qwen.gguf"), f.path("junk.gguf"));
+        write_base(&base_weights("llama", 1), F32, "llama", &base);
+        write_adapter(&make_adapter(4, 8.0, 2, 0.3, &[F16], false), "llama", &good);
+        write_adapter(&make_adapter(4, 8.0, 3, 0.3, &[F16], false), "qwen2", &other);
+        std::fs::write(&junk, b"nope").unwrap();
+        let p = |x: &std::path::Path| x.display().to_string();
+        assert_eq!(os(&lora_flags(&good, 1.0)), ["--lora".to_string(), p(&good)]);
+        assert_eq!(os(&lora_flags(&good, 0.5)), ["--lora-scaled".to_string(), p(&good), "0.5".to_string()]);
+        assert_eq!(os(&lora_flags(&good, 1.75)), ["--lora-scaled".to_string(), p(&good), "1.75".to_string()]);
+        let entry = |x: &std::path::Path, scale: f32| crate::config::LoraEntry { path: p(x), scale };
+        let s = Settings { lora: vec![entry(&good, 0.5), entry(&other, 1.0), entry(&junk, 1.0), entry(&f.path("gone.gguf"), 1.0), entry(&good, 0.0)], ..Settings::default() };
+        let (args, used) = lora_args(&s, &base);
+        assert_eq!(os(&args), ["--lora-scaled".to_string(), p(&good), "0.5".to_string()], "only the adapter that fits is passed; scale 0 is left out");
+        assert_eq!(used, vec![p(&good)]);
+        // no adapters: no flags at all (the command line is what it was before D127)
+        let (args, used) = lora_args(&Settings::default(), &base);
+        assert!(args.is_empty() && used.is_empty());
     }
 }

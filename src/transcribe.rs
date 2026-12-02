@@ -283,6 +283,10 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         Ok(Err(e)) => return bad(e),
         Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
     };
+    let settings = st.settings.read().await.clone();
+    if settings.transcribe_engine == "whisper" {
+        return whisper_response(&st, &settings, samples, language, temperature, format).await;
+    }
     let engine = match ready_engine(&st).await {
         Ok(e) => e,
         Err(r) => return r,
@@ -304,20 +308,44 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         }
     }
     let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
+    render(format, &segments, text, samples.len() as f64 / rate, language)
+}
+
+/// The answer in the format asked for, from (start, end, text) segments; shared by every engine.
+fn render(format: Format, segments: &[(f64, f64, String)], text: String, duration: f64, language: Option<String>) -> Response {
     match format {
         Format::Json => Json(json!({ "text": text })).into_response(),
         Format::Text => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{text}\n")).into_response(),
-        Format::Srt => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], subtitles(&segments, false)).into_response(),
-        Format::Vtt => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], subtitles(&segments, true)).into_response(),
+        Format::Srt => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], subtitles(segments, false)).into_response(),
+        Format::Vtt => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], subtitles(segments, true)).into_response(),
         Format::Verbose => {
             let list: Vec<Value> = segments.iter().enumerate().map(|(i, (a, z, t))| json!({ "id": i, "start": a, "end": z, "text": t })).collect();
-            let mut out = json!({ "task": "transcribe", "duration": samples.len() as f64 / rate, "text": text, "segments": list });
+            let mut out = json!({ "task": "transcribe", "duration": duration, "text": text, "segments": list });
             if let Some(l) = language {
                 out["language"] = json!(l);
             }
             Json(out).into_response()
         }
     }
+}
+
+/// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the
+/// 30 s blocks of the other engines are not used.
+async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format) -> Response {
+    let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
+    let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
+    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed };
+    drop(samples);
+    let t = match st.whisper.transcribe(settings, job).await {
+        Ok(t) => t,
+        Err(e) => {
+            let msg = crate::whisper::api_text(&e);
+            return if crate::whisper::is_setup_error(&e) { oai_err(StatusCode::CONFLICT, "model_not_ready", msg) } else { oai_err(StatusCode::BAD_GATEWAY, "engine_error", msg) };
+        }
+    };
+    let segments = if timed { t.segments } else if t.text.is_empty() { vec![] } else { vec![(0.0, duration, t.text.clone())] };
+    let text = if timed { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
+    render(format, &segments, text, duration, t.language.or(language))
 }
 
 /// An error the engine reports inside the stream (the own engine's `buriti_error`, or llama-server's `error`).

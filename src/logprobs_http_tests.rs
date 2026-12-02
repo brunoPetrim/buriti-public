@@ -73,6 +73,7 @@ async fn rig() -> (u16, Arc<Fake>) {
     let fake = Arc::new(Fake::default());
     let engine: Arc<dyn Engine> = fake.clone();
     let state = Arc::new(AppState {
+        whisper: crate::whisper::Whisper::new(paths.clone()),
         paths,
         settings: RwLock::new(Settings { engine_kind: "native".into(), ..Settings::default() }),
         engines: Engines { llama: engine.clone(), native: engine },

@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo Buriti: pokok palma buriti dengan buah oren di atas bukit hijau, di sebelah perkataan buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Pelaksana model AI tempatan yang ringan dan mesra, boleh diakses oleh semua orang dan boleh menyesuaikan diri dengan pelbagai keadaan pengkomputeran dan kewangan. Pelayan tempatan kecil dalam Rust dengan antara muka web dalam 34 bahasa yang menjalankan model GGUF, dengan dua enjin untuk dipilih: <strong>llama.cpp</strong>, atau <strong>enjin Rust tulen</strong> milik Buriti sendiri.</p>
-    <p data-i18n="418a3a5b" class="sub">Satu fail boleh laksana sebesar kira-kira 13 MB. Sembang anda disimpan dalam keadaan disulitkan pada mesin anda. Tiada telemetri: rangkaian hanya digunakan apabila anda mengklik muat turun.</p>
+    <p data-i18n="edd10ad1" class="sub">Satu fail boleh laksana sebesar kira-kira 16 MB. Sembang anda disimpan dalam keadaan disulitkan pada mesin anda. Tiada telemetri: rangkaian hanya digunakan apabila anda mengklik muat turun.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repositori GitHub</a> <a class="btn secondary" href="#build">Build daripada sumber</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Status projek">
       <li data-i18n="265f778d">ditulis dengan Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Untuk menggunakan model yang sudah anda ada, tunjukkan Buriti kepada laluan <code>.gguf</code>. Fail digunakan di tempat asalnya: <strong>tiada apa-apa dimuat naik atau disalin</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Status:</strong> dalam pembangunan aktif. Diuji pada Windows 10 x64; Linux dan macOS lulus ujian CI tetapi <strong>belum dicuba secara manual</strong>. Belum ada binari.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Status:</strong> dalam pembangunan aktif. Diuji pada Windows 10 x64. Versi yang lebih awal lulus ujian CI pada Linux dan macOS; <strong>versi 0.3.0 belum dijalankan di sana</strong>, dan belum ada sesiapa yang menggunakan aplikasi ini secara manual di sana. Belum ada fail binari siap pakai.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Lampirkan fail teks, kod, PDF dan Word, audio atau gambar, atau tunjukkan folder dan tanya dokumen anda sendiri: semuanya kekal dalam komputer anda. Audio (Voxtral Mini) dan gambar (Qwen3-VL 2B, SmolVLM) masih percubaan.</li>
       <li data-i18n="b5e2d153">Eksport perbualan, lihat token sesaat dan penggunaan memori, dan nyahmuat model apabila melahu.</li>
       <li data-i18n="c02dccc9">Enjin sendiri: panggilan fungsi (sesetengah keluarga model), embeddings dan output JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Kecilkan model</strong> (tab Model): mencipta salinan yang lebih kecil bagi model yang anda sudah ada (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> atau <code>Q4_0</code>) dengan pengkuantum Buriti sendiri, ditulis dalam Rust, tanpa <code>llama-quantize</code>. Ia menunjukkan saiz tepat dahulu, menyemak ruang cakera kosong, boleh dibatalkan dan tidak pernah mengubah yang asal. Pada dua model ujian, outputnya sama bait demi bait dengan output llama.cpp untuk format ini, di mana saiz baris model membenarkan. Belum diuji pada model besar atau di luar Windows.</li>
+      <li data-i18n="b188c0bc"><strong>Penyesuai LoRA</strong>: tambahkan fail kecil (satu bahasa, satu topik, satu gaya) di atas sesuatu model; ia digunakan di tempatnya dan tiada apa yang disalin. Dalam enjin sendiri, ia berfungsi dengan model Qwen2, Qwen3 dan Llama, tanpa digabungkan ke dalam pemberat; dengan llama.cpp, ia diteruskan seadanya. Dalam satu ujian dengan penyesuai sebenar, kedua-dua enjin bersetuju pada token teratas dan beralih dengan jumlah yang serupa; penjanaan lebih perlahan kira-kira 8% dan pemprosesan prompt lebih perlahan 12 hingga 19%. Ia mengira pada CPU walaupun GPU dipilih.</li>
+      <li data-i18n="f22f098a"><strong>Butang Terjemah</strong> di sebelah kotak mesej: membuka tetingkap dengan model terjemahannya sendiri, yang dipilih di situ (TranslateGemma 4B, dimuat turun dari tab Model; jika belum dipasang, tetingkap membawa anda ke entrinya dalam Model). Ia berasingan daripada model sembang, yang tidak disentuh. Ia menterjemah antara 51 bahasa dan memberitahu, bagi setiap bahasa, sama ada pembuat model mengukurnya dengan baik, kurang baik, atau tidak langsung (penilaian yang mereka terbitkan). Teks tidak disimpan dalam perbualan anda.</li>
+      <li data-i18n="a34fa393"><strong>Transkripsi dengan Whisper (enjin kedua pilihan)</strong>: whisper.cpp, dimuat turun dengan semakan SHA-256 dan hanya mendengar pada <code>127.0.0.1</code>, memberikan cap masa sebenar untuk sari kata SRT dan VTT. Tiada pada macOS (tiada binari rasmi). Diuji dari awal hingga akhir hanya dengan model terkecil dan suara sintetik (Inggeris betul, Portugis lemah dengan model itu). Port tempatannya tiada kata laluan: lihat <a href="#security">Keselamatan</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Cadangan dan laporan masalah</strong>: halaman Bantuan menerangkan cara menghantarnya sebagai <a href="https://github.com/brunoPetrim/buriti-public/issues">issue di GitHub</a>, dengan borang yang bertanya perkara yang membantu (sistem, memori, model, enjin) dan memberi amaran supaya tidak menghantar data peribadi.</li>
     </ul>
     <p data-i18n="58ce008e">Katalog mengandungi model Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite dan SmolVLM dari 0.5B hingga 30B, setiap satu disahkan dengan SHA-256 (senarai dalam README). Terdapat juga model embedding untuk API setempat. Semak lesen setiap model sebelum penggunaan komersial: sesetengahnya mengehadkannya atau mempunyai terma sendiri.</p>
+    <p data-i18n="39fdb93c">Model katalog yang hanya berjalan pada enjin llama.cpp: <strong>GLM-OCR</strong> (membaca teks dalam imej dokumen, lesen MIT), <strong>Granite Docling 258M</strong> (hanya diperiksa pada satu halaman sintetik), <strong>EmbeddingGemma 300M</strong> dan <strong>bge-m3</strong> (embedding untuk carian, bukan untuk sembang) serta <strong>gpt-oss 20B</strong> (model penaakulan 12 GB: pada komputer 16 GB ia mengambil kira-kira 11 minit untuk dimuatkan dan menjana kira-kira 1 hingga 3 token/s dalam ujian ringkas).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> berjalan dalam enjin Buriti sendiri dan melalui llama.cpp (disemak dengan llama.cpp: id token yang serupa pada 11 daripada 11 teks dan, pada empat teks pendek, ralat berbanding rujukan float yang sama saiz setara dengan ralat llama.cpp). Ia penukaran komuniti, dan tetingkap terjemahan memerlukannya.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Dalam kad <strong>"Let's get started"</strong> pilih enjin (muat turun llama.cpp, disahkan dengan SHA-256, atau gunakan enjin Buriti sendiri), kemudian model daripada katalog atau <code>.gguf</code> daripada cakera anda.</li>
       <li data-i18n="456b2f31">Mulakan enjin dan bersembang. Lain kali enjin bermula sendiri.</li>
     </ol>
-    <p data-i18n="9ae3c203">Build release pertama mengambil beberapa minit (kira-kira 9 minit pada komputer riba 2 teras, kerana LTO) dan menghasilkan fail boleh laksana sebesar kira-kira 13 MB yang berjalan dari mana-mana folder. <code>cargo build</code> biasa juga dioptimumkan (<code>opt-level = 3</code>), kerana enjin kira-kira 20 kali lebih perlahan tanpa pengoptimuman. Hentikan dengan <code>Ctrl+C</code>; enjin turut berhenti.</p>
+    <p data-i18n="fb9634b2">Build release pertama mengambil beberapa minit (kira-kira 9 minit pada komputer riba 2 teras, kerana LTO) dan menghasilkan fail boleh laksana sebesar kira-kira 16 MB yang berjalan dari mana-mana folder. <code>cargo build</code> biasa juga dioptimumkan (<code>opt-level = 3</code>), kerana enjin kira-kira 20 kali lebih perlahan tanpa pengoptimuman. Hentikan dengan <code>Ctrl+C</code>; enjin turut berhenti.</p>
 
     <h3 data-i18n="75416485">Konfigurasi</h3>
     <p data-i18n="cbdff777">Tetapan harian terletak dalam UI. Pemboleh ubah persekitaran ini adalah untuk pengerahan dan pembangunan:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Model yang ditambah atau diukur semula untuk versi 0.2.0: mesin, kaedah dan saiz prompt yang sama, diukur pada 2026-12-01 (Q4_K_M kecuali dinyatakan sebaliknya). llama.cpp sendiri lebih perlahan berbanding 2026-11-24 pada sesetengahnya, jadi bandingkan nisbah dalam satu jadual, bukan tok/s antara kedua-duanya</caption>
+        <caption data-i18n="cb7a0193">Model yang ditambah atau diukur semula untuk versi 0.3.0: mesin, kaedah dan saiz prompt yang sama, diukur pada 2026-12-01 (Q4_K_M kecuali dinyatakan sebaliknya). llama.cpp sendiri lebih perlahan berbanding 2026-11-24 pada sesetengahnya, jadi bandingkan nisbah dalam satu jadual, bukan tok/s antara kedua-duanya</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Model</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Penjanaan (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Laluan binari enjin hanya boleh diubah dengan <code>BURITI_ENGINE</code>, bukan daripada UI web.</li>
       <li data-i18n="55d713ca">Fail model ialah input yang tidak dipercayai: penghurai GGUF menyemak sempadan di mana-mana.</li>
+      <li data-i18n="027ace88">Enjin transkripsi Whisper pilihan (whisper.cpp) juga hanya mendengar pada <code>127.0.0.1</code>, tetapi port tempatannya <strong>tiada kata laluan</strong>: program lain pada komputer anda boleh menggunakannya. Risiko baki ini diterangkan pada halaman Bantuan.</li>
       <li data-i18n="5e361dd1">Teks yang anda taip tidak pernah ditafsirkan sebagai token khas, jadi pembatas sembang tidak boleh disuntik.</li>
       <li data-i18n="a43faabf"><strong>Tiada telemetri.</strong> Rangkaian hanya digunakan apabila anda mengklik muat turun. Laman projek ini juga tidak membuat permintaan luaran: tiada analitik, tiada CDN, tiada fon web.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap dan had</h2>
     <h3 data-i18n="8f99072d">Had pada hari ini</h3>
     <ul>
-      <li data-i18n="928498a2">Diuji secara manual pada <strong>sebuah komputer Windows 10</strong>; Linux dan macOS hanya dalam CI.</li>
+      <li data-i18n="02af6878">Diuji secara manual pada <strong>satu mesin Windows 10</strong> sahaja; Linux dan macOS hanya dalam CI, dengan versi yang lebih awal (0.3.0 belum dijalankan di sana).</li>
       <li data-i18n="cfcb7821">Sokongan GPU hanya diukur pada satu kad kelas rendah.</li>
       <li data-i18n="43250925">Belum ada binari siap guna, pemasang atau penandatanganan kod.</li>
       <li data-i18n="0803f385">Pada ARM64 kernel NEON disahkan melalui emulasi, kompilasi silang dan ujian kendiri (tiada mesin ARM tersedia), jadi kelajuannya tidak diukur.</li>

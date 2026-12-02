@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo yeBuriti: muchindwe weburiti une michero yeorenji pamusoro pezvikomo zvakasvibira, padhuze neizwi rekuti buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Chishandisi chepamba chemamodhero eAI, chisina kurema uye chine hushamwari, chinowanikwa nemunhu wese uye chinogona kuenderana nemamiriro akasiyana ekombuta nemari. Sevha diki yepamba yakanyorwa neRust ine interface yewebhu mumitauro 34, inomhanyisa mamodhero eGGUF, ine injini mbiri dzokusarudza: <strong>llama.cpp</strong>, kana <strong>injini yeRust chaiyo</strong> yaBuriti pachayo.</p>
-    <p data-i18n="418a3a5b" class="sub">Faira rimwe rinomhanya rinosvika 13 MB. Hurukuro dzako dzinochengetwa dzakavharirwa (encrypted) pakombuta yako. Hapana telemetry: network inoshandiswa chete kana wadzvanya download.</p>
+    <p data-i18n="edd10ad1" class="sub">Faira rimwe rinomhanya rinosvika 16 MB. Hurukuro dzako dzinochengetwa dzakavharirwa (encrypted) pakombuta yako. Hapana telemetry: network inoshandiswa chete kana wadzvanya download.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Gadzira kubva pa-source</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Mamiriro epurojekiti">
       <li data-i18n="265f778d">yakanyorwa muRust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Kushandisa modeli yauinayo kare, ratidza Buriti nzira ye<code>.gguf</code>. Mafaira anoshandiswa pawakaaisa: <strong>hapana chinoiswa pa-internet kana kukopwa</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Mamiriro:</strong> iri kugadzirwa zvine simba. Yakaedzwa paWindows 10 x64; Linux nemacOS dzinopasa bvunzo dzeCI asi <strong>hadzisati dzaedzwa nemaoko</strong>. Hapasati paine mabinary.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Mamiriro:</strong> achiri kuvandwa zvakanyanya. Yakaedzwa paWindows 10 x64. Vhezheni yekare yakapfuura bvunzo dzeCI paLinux neparamacOS; <strong>vhezheni 0.3.0 haisati yamhanywa ipapo</strong>, uye hapana akashandisa app iyi nemaoko ipapo. Hapasati paine mafaera ebinary akagadzirwa.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Namira mafaira ezvinyorwa, kodhi, PDF neWord, ruzha kana mifananidzo, kana kuti ratidza forodha ubvunze magwaro ako: zvose zvinoramba zviri pakombiyuta yako. Ruzha (Voxtral Mini) nemifananidzo (Qwen3-VL 2B, SmolVLM) zvichiri kuedzwa.</li>
       <li data-i18n="b5e2d153">Buritsa hurukuro, ona ma-token pasekondi nekushandiswa kwememory, uye bvisa modhi pasina basa.</li>
       <li data-i18n="c02dccc9">Injini yedu: kudana mabasa (dzimwe mhuri dzemamodhi), embeddings nezvinobuda zveJSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Dzikisa saizi yemodel</strong> (tab yeMamodel): inogadzira kopi diki yemodel yauinayo kare (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> kana <code>Q4_0</code>) nequantizer yaBuriti pachayo, yakanyorwa muRust, pasina <code>llama-quantize</code>. Inotanga yaratidza saizi chaiyo, inotarisa nzvimbo isina chinhu paedhisiki, inogona kurambidzwa, uye haimbosandure yekutanga. Pamamodel maviri ekuedza, zvakabuda zvakafanana bhaiti nebhaiti nezvellama.cpp pamafomati aya, kwainobvumira saizi yemitsetse yemodel. Haisati yaedzwa pamamodel makuru kana kunze kweWindows.</li>
+      <li data-i18n="b188c0bc"><strong>Maadapter eLoRA</strong>: wedzera faera diki (mutauro, musoro wenyaya, maitiro) pamusoro pemodel; inoshandiswa pairi uye hapana chinotsikwa. Muinjini yayo pachayo, inoshanda nemamodel eQwen2, Qwen3 neLlama, isina kusanganiswa nehuremu; nellama.cpp inongopfuudzwa sezvainoenda. Muedzo mumwe neadapter chaiyo, mainjini maviri akabvumirana patokeni yekutanga ndokuchinja zvakafanana; kugadzira kwakanonoka ne8% nekugadzirisa prompt ne12 kusvika ku19%. Inoverenga paCPU kunyange GPU yasarudzwa.</li>
+      <li data-i18n="f22f098a"><strong>Bhatani reKushandura</strong> padhuze nebhokisi remharidzo: rinovhura hwindo rine model yaro rekushandura, inosarudzwa ipapo (TranslateGemma 4B, inodhawunirodhwa kubva pagwaro reMamodel; kana isina kuiswa, hwindo rinokutora kuenda kune yayo mukati meMamodel). Yakaparadzaniswa nemodel yekutaura, isingabatwi. Inoshandura pakati pemitauro 51 uye inokuudza, mutauro nemutauro, kana vakagadzira model vakauyera zvakanaka, zvishoma, kana vasina kuuyera zvachose (kuongororwa kwavakaburitsa). Zvakanyorwa hazvichachengetwi mumhurukirano dzako.</li>
+      <li data-i18n="a34fa393"><strong>Kunyora izwi neWhisper (injini yechipiri inosarudzwa)</strong>: whisper.cpp, inodhaunirodhwa nekutariswa kweSHA-256 uye inonzwa pa<code>127.0.0.1</code> chete, inopa nguva chaidzo dzemasubtitles eSRT neVTT. Haipo pamacOS (hapana binary yepamutemo). Yakaedzwa kubva pakutanga kusvika pakupera nemodel diki chete uye izwi rakagadzirwa (Chirungu chakarurama, Chiporutugizi chisina kunaka nemodel iyoyo). Port yayo yepanzvimbo haina password: tarisa <a href="#security">Kuchengetedzeka</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Zvikumbiro nemishumo yematambudziko</strong>: peji reRubatsiro rinotsanangura kuti mungazvitumira sei sema<a href="https://github.com/brunoPetrim/buriti-public/issues">issues paGitHub</a>, nemafomu anobvunza zvinobatsira (sisitimu, ndangariro, model, injini) uye anyevera kuti musatumire data yega.</li>
     </ul>
     <p data-i18n="58ce008e">Katarogu rine mamodhi eQwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite neSmolVLM, kubva pa0.5B kusvika pa30B, imwe neimwe ichiongororwa neSHA-256 (rondedzero muREADME). Panewo modhi yeembedding yeAPI yemuno. Tarisa rezinesi remodhi imwe neimwe usati waishandisa pakutengeserana: mamwe anozvirambidza kana kuva nemitemo yawo.</p>
+    <p data-i18n="39fdb93c">Mamodel ekatarogu anoshanda paninjini yellama.cpp chete: <strong>GLM-OCR</strong> (inoverenga zvakanyorwa mumifananidzo yemagwaro, rezinesi reMIT), <strong>Granite Docling 258M</strong> (yakatariswa papeji imwe chete yakagadzirwa), <strong>EmbeddingGemma 300M</strong> ne<strong>bge-m3</strong> (embeddings dzekutsvaga, kwete dzekutaura) ne<strong>gpt-oss 20B</strong> (model yekufunga ye12 GB: pakombuta ye16 GB yakatora maminetsi anenge 11 kuita load uye yakagadzira matokeni anenge 1 kusvika ku3 pasekondi muedzo pfupi).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> inoshanda muenjini yeBuriti pachayo uye kuburikidza ne llama.cpp (yakatarwa neya llama.cpp: ma id etoken akafanana pamanyoro 11 pa11 uye, pamanyoro mapfupi mana, kukanganisa pakuenzaniswa nechimiro che float chehukuru hwakafanana kwakaenzana neya llama.cpp). Kushandurwa kwenharaunda, uye hwindo rekushandura rinoida.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Mukadhi re<strong>"Let's get started"</strong> sarudza engine (download llama.cpp, yakasimbiswa neSHA-256, kana shandisa yeBuriti pachayo), wozosarudza modeli kubva mukatarogu kana <code>.gguf</code> kubva padisk yako.</li>
       <li data-i18n="456b2f31">Tanga engine uye utaure. Nguva inotevera engine inozvitanga yoga.</li>
     </ol>
-    <p data-i18n="9ae3c203">Release build yekutanga inotora maminetsi akati wandei (anenge 9 maminetsi pa-laptop ye2-core, nekuda kweLTO) uye inobudisa faira rinomhanya rinosvika 13 MB rinoshanda ripi neripi foldara. <code>cargo build</code> yakajairika inovandudzwawo (<code>opt-level = 3</code>), nekuti engine inononoka kanenge ka20 isina optimization. Mira ne<code>Ctrl+C</code>; maengine anomirawo.</p>
+    <p data-i18n="fb9634b2">Release build yekutanga inotora maminetsi akati wandei (anenge 9 maminetsi pa-laptop ye2-core, nekuda kweLTO) uye inobudisa faira rinomhanya rinosvika 16 MB rinoshanda ripi neripi foldara. <code>cargo build</code> yakajairika inovandudzwawo (<code>opt-level = 3</code>), nekuti engine inononoka kanenge ka20 isina optimization. Mira ne<code>Ctrl+C</code>; maengine anomirawo.</p>
 
     <h3 data-i18n="75416485">Kugadzirisa</h3>
     <p data-i18n="cbdff777">Zvigadziriso zvezuva nezuva zviri muUI. Environment variables idzi dzeri dzekushandisa (deployment) nekuvandudza:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Mamodheru akawedzerwa kana kuyerwa patsva eshanduro 0.2.0: muchina, nzira uye saizi yeprompt zvakafanana, zvakayerwa musi wa2026-12-01 (Q4_K_M kunze kwekunge zvataurwa zvimwe). llama.cpp pachayo yainonoka pane mamwe kupfuura musi wa2026-11-24, saka enzanisai reshiyo mukati metafura imwe, kwete tok/s pakati peviri</caption>
+        <caption data-i18n="cb7a0193">Mamodheru akawedzerwa kana kuyerwa patsva eshanduro 0.3.0: muchina, nzira uye saizi yeprompt zvakafanana, zvakayerwa musi wa2026-12-01 (Q4_K_M kunze kwekunge zvataurwa zvimwe). llama.cpp pachayo yainonoka pane mamwe kupfuura musi wa2026-11-24, saka enzanisai reshiyo mukati metafura imwe, kwete tok/s pakati peviri</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Modeli</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Kugadzira (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Nzira yeengine binary inogona kushandurwa chete ne<code>BURITI_ENGINE</code>, kwete kubva muweb UI.</li>
       <li data-i18n="55d713ca">Mafaira emodeli ndiwo input isingatendwi: GGUF parser inotarisa miganhu kwose kwose.</li>
+      <li data-i18n="027ace88">Injini inosarudzwa yekunyora izwi yeWhisper (whisper.cpp) inonzwawo pa<code>127.0.0.1</code> chete, asi port yayo yepanzvimbo <strong>haina password</strong>: imwe program iri pakombuta yako ingaishandisa. Njodzi iyi yasara inotsanangurwa papeji reRubatsiro.</li>
       <li data-i18n="5e361dd1">Zvinyorwa zvaunotaipa hazvimbotorwi sespecial token, saka ma-delimiter echat haagoni kuiswa nenzira yekuvhiringidza.</li>
       <li data-i18n="a43faabf"><strong>Hapana telemetry.</strong> Network inoshandiswa chete kana wadzvanya download. Saiti iyi yepurojekiti haitumiri zvikumbiro kunze: hapana analytics, hapana CDN, hapana web fonts.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap nemiganhu</h2>
     <h3 data-i18n="8f99072d">Miganhu yazvino</h3>
     <ul>
-      <li data-i18n="928498a2">Yakaedzwa nemaoko pa<strong>kombiyuta imwe yeWindows 10</strong> chete; Linux nemacOS muCI chete.</li>
+      <li data-i18n="02af6878">Yakaedzwa nemaoko pa<strong>muchina mumwe weWindows 10</strong> chete; Linux neparamacOS muCI chete, nevhezheni yekare (0.3.0 haisati yamhanywa ipapo).</li>
       <li data-i18n="cfcb7821">Rutsigiro rweGPU rwakayerwa pakadhi rimwe repasi chete.</li>
       <li data-i18n="43250925">Hapana binaries dzakagadzirirwa, installer kana code signing parizvino.</li>
       <li data-i18n="0803f385">PaARM64 ma-kernel eNEON akasimbiswa neemulation, cross-compilation uye self-test (hapana mushini weARM wakawanikwa), saka kumhanya kwawo hakuna kuyerwa.</li>

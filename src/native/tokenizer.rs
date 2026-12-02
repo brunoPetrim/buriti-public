@@ -46,6 +46,8 @@ pub struct Tokenizer {
     gemma2: bool,
     /// o que o template do arquivo permite com ferramentas (D79)
     tool_support: crate::tools::ToolSupport,
+    /// D129: the chat template mentions `source_lang_code` (TranslateGemma): typed translation content applies
+    typed_translation: bool,
     /// Qwen3-VL (D105): `<|vision_start|>`, `<|image_pad|>` and `<|vision_end|>`
     vision_marks: Option<[u32; 3]>,
 }
@@ -464,7 +466,7 @@ impl Tokenizer {
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe", tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks })
+        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe", tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER) })
     }
 
     /// Token de início de texto (BOS), se o modelo exige (Llama 3); o prompt de chat já o inclui.
@@ -1311,6 +1313,11 @@ impl Tokenizer {
     }
 
     /// O que o template deste modelo permite com ferramentas (D79).
+    /// D129: typed translation content (`source_lang_code`) applies: the template says so and the format is Gemma's
+    pub fn typed_translation(&self) -> bool {
+        self.typed_translation && matches!(self.chat, Chat::Gemma { .. })
+    }
+
     pub fn tool_support(&self) -> crate::tools::ToolSupport {
         self.tool_support.clone()
     }

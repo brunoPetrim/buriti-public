@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo Buriti: yon palmis buriti ak fwi zoranj sou kolin vèt, bò mo buriti a" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Yon moun ki fè modèl AI mache lokalman, lejè e zanmitay, ki aksesib pou tout moun e ki ka adapte l ak diferan reyalite enfòmatik ak finansye. Yon ti sèvè lokal an Rust ak yon entèfas wèb nan 34 lang, ki fè modèl GGUF mache, avèk de motè pou chwazi: <strong>llama.cpp</strong>, oswa <strong>motè Rust pi</strong> Buriti li menm.</p>
-    <p data-i18n="418a3a5b" class="sub">Yon sèl egzekitab ki gen anviwon 13 MB. Konvèsasyon w yo estoke chifre sou machin ou. Pa gen telemetry: rezo a itilize sèlman lè w klike sou yon telechajman.</p>
+    <p data-i18n="edd10ad1" class="sub">Yon sèl egzekitab ki gen anviwon 16 MB. Konvèsasyon w yo estoke chifre sou machin ou. Pa gen telemetry: rezo a itilize sèlman lè w klike sou yon telechajman.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Konstwi depi sous</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Eta pwojè a">
       <li data-i18n="265f778d">ekri an Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Pou itilize yon modèl ou deja genyen, endike Buriti chemen <code>.gguf</code> la. Dosye yo itilize kote yo ye a: <strong>anyen pa voye ni kopye</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Estati:</strong> an devlopman aktif. Teste sou Windows 10 x64; Linux ak macOS pase tès CI yo men <strong>yo poko eseye ak men</strong>. Poko gen binè.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Estati:</strong> an devlopman aktif. Teste sou Windows 10 x64. Yon vèsyon pi ansyen te pase tès CI yo sou Linux ak macOS; <strong>vèsyon 0.3.0 poko egzekite la a</strong>, e pèsonn pa janm itilize aplikasyon an alamen la a. Poko gen fichye binè ki pare.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Ajoute fichye tèks, kòd, PDF ak Word, odyo oswa imaj, oswa montre yon dosye epi poze dokiman pa w yo kesyon: tout bagay rete sou òdinatè w. Odyo (Voxtral Mini) ak imaj (Qwen3-VL 2B, SmolVLM) eksperimantal.</li>
       <li data-i18n="b5e2d153">Ekspòte konvèsasyon, wè token pa segonn ak itilizasyon memwa, epi dechaje modèl la lè l pa ap travay.</li>
       <li data-i18n="c02dccc9">Pwòp motè: apèl fonksyon (kèk fanmi modèl), embeddings ak sòti JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Fè yon modèl pi piti</strong> (onglè Modèl): kreye yon kopi pi piti nan yon modèl ou deja genyen (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> oswa <code>Q4_0</code>) ak pwòp kwantizè Buriti a, ekri an Rust, san <code>llama-quantize</code>. Li montre gwosè egzak la anvan, li tcheke espas lib sou disk la, ou ka anile l, e li pa janm chanje orijinal la. Sou de modèl tès, sòti li a te idantik oktè pa oktè ak sa llama.cpp pou fòma sa yo, kote gwosè ranje modèl la pèmèt sa. Pa teste sou gwo modèl oswa deyò Windows.</li>
+      <li data-i18n="b188c0bc"><strong>Adaptè LoRA</strong>: ajoute yon ti fichye (yon lang, yon sijè, yon style) sou tèt yon modèl; yo itilize l kote l ye a e yo pa kopye anyen. Nan pwòp motè a, li mache ak modèl Qwen2, Qwen3 ak Llama, san yo pa fusyone l ak pwa yo; ak llama.cpp, yo pase l jan l ye a. Nan yon tès ak yon vrè adaptè, de motè yo te dakò sou token ki pi probab la epi yo te deplase ak kantite ki sanble; jenerasyon an te apeprè 8% pi dousman e trètman prompt la 12 a 19% pi dousman. Li kalkile sou CPU menm lè yo chwazi GPU.</li>
+      <li data-i18n="f22f098a"><strong>Bouton Tradui</strong> bò bwat mesaj la: li ouvri yon fenèt ak pwòp modèl tradiksyon li, yo chwazi la a (TranslateGemma 4B, ou telechaje nan onglè Modèl yo; si li pa enstale, fenèt la mennen w nan antre li nan Modèl yo). Li separe de modèl chat la, yo pa manyen l. Li tradui ant 51 lang epi li di w, pou chak lang, si otè modèl la te mezire l byen, mwens byen oswa pa menm yon ti kras (evalyasyon yo te pibliye a). Yo pa anrejistre tèks la nan konvèsasyon ou yo.</li>
+      <li data-i18n="a34fa393"><strong>Transkripsyon ak Whisper (dezyèm motè opsyonèl)</strong>: whisper.cpp, telechaje ak verifikasyon SHA-256 e ki koute sèlman sou <code>127.0.0.1</code>, bay vrè makè tan pou soutit SRT ak VTT. Pa disponib sou macOS (pa gen binè ofisyèl). Teste de bout an bout sèlman ak pi piti modèl la ak yon vwa sentetik (anglè kòrèk, pòtigè pòv ak modèl sa a). Pò lokal li a pa gen modpas: gade <a href="#security">Sekirite</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Sijesyon ak rapò pwoblèm</strong>: paj Èd la eksplike ki jan pou voye yo kòm <a href="https://github.com/brunoPetrim/buriti-public/issues">issues sou GitHub</a>, ak fòm ki mande sa ki ede (sistèm, memwa, modèl, motè) epi ki avèti pou pa voye done pèsonèl.</li>
     </ul>
     <p data-i18n="58ce008e">Katalòg la gen modèl Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite ak SmolVLM, soti 0.5B rive 30B, chak verifye ak SHA-256 (lis la nan README). Gen tou yon modèl embedding pou API lokal la. Tcheke lisans chak modèl anvan itilizasyon komèsyal: gen ki limite l oswa ki gen pwòp kondisyon yo.</p>
+    <p data-i18n="39fdb93c">Modèl katalòg ki mache sèlman sou motè llama.cpp: <strong>GLM-OCR</strong> (li tèks nan imaj dokiman, lisans MIT), <strong>Granite Docling 258M</strong> (verifye sèlman sou yon paj sentetik), <strong>EmbeddingGemma 300M</strong> ak <strong>bge-m3</strong> (embeddings pou rechèch, pa pou chat) ak <strong>gpt-oss 20B</strong> (modèl rezònman 12 GB: sou yon òdinatè 16 GB li pran apeprè 11 minit pou chaje epi li jenere apeprè 1 a 3 token pa segonn nan yon tès kout).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> mache nan pwòp motè Buriti a ak atravè llama.cpp (verifye kont llama.cpp: id token idantik sou 11 tèks sou 11 epi, sou kat tèks kout, yon erè kont yon referans float ki gen menm gwosè a ki egal ak erè llama.cpp la). Se yon konvèsyon kominote a, epi fenèt tradiksyon an bezwen li.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">Nan kat <strong>"Let's get started"</strong> la, chwazi yon motè (telechaje llama.cpp, verifye ak SHA-256, oswa itilize pwòp motè Buriti a), answit yon modèl nan katalòg la oswa yon <code>.gguf</code> sou disk ou.</li>
       <li data-i18n="456b2f31">Lanse motè a epi chat. Pwochen fwa a motè a kòmanse poukont li.</li>
     </ol>
-    <p data-i18n="9ae3c203">Yon premye release build pran kèk minit (anviwon 9 minit sou yon laptop 2-core, akòz LTO) epi bay yon egzekitab ki gen anviwon 13 MB ki mache depi nenpòt dosye. Yon <code>cargo build</code> senp optimize tou (<code>opt-level = 3</code>), paske motè a anviwon 20 fwa pi dousman san optimizasyon. Rete ak <code>Ctrl+C</code>; motè yo rete tou.</p>
+    <p data-i18n="fb9634b2">Yon premye release build pran kèk minit (anviwon 9 minit sou yon laptop 2-core, akòz LTO) epi bay yon egzekitab ki gen anviwon 16 MB ki mache depi nenpòt dosye. Yon <code>cargo build</code> senp optimize tou (<code>opt-level = 3</code>), paske motè a anviwon 20 fwa pi dousman san optimizasyon. Rete ak <code>Ctrl+C</code>; motè yo rete tou.</p>
 
     <h3 data-i18n="75416485">Konfigirasyon</h3>
     <p data-i18n="cbdff777">Paramèt chak jou yo nan UI a. Varyab anviwònman sa yo se pou deplwaman ak devlopman:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Modèl yo ajoute oswa mezire ankò pou vèsyon 0.2.0: menm machin, menm metòd ak menm gwosè prompt, mezire 2026-12-01 (Q4_K_M sof si yo di lòt bagay). llama.cpp li menm te pi dousman pase 2026-11-24 sou kèk nan yo, kidonk konpare rapò yo anndan yon sèl tablo, pa tok/s ant de yo</caption>
+        <caption data-i18n="cb7a0193">Modèl yo ajoute oswa mezire ankò pou vèsyon 0.3.0: menm machin, menm metòd ak menm gwosè prompt, mezire 2026-12-01 (Q4_K_M sof si yo di lòt bagay). llama.cpp li menm te pi dousman pase 2026-11-24 sou kèk nan yo, kidonk konpare rapò yo anndan yon sèl tablo, pa tok/s ant de yo</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Modèl</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Jenerasyon (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Chemen binè motè a ka chanje sèlman ak <code>BURITI_ENGINE</code>, pa depi entèfas wèb la.</li>
       <li data-i18n="55d713ca">Dosye modèl yo se done ki pa fè konfyans: parser GGUF verifye limit toupatou.</li>
+      <li data-i18n="027ace88">Motè transkripsyon Whisper opsyonèl la (whisper.cpp) tou koute sèlman sou <code>127.0.0.1</code>, men pò lokal li a <strong>pa gen modpas</strong>: yon lòt pwogram sou òdinatè ou ta ka itilize l. Yo eksplike risk ki rete sa a nan paj Èd la.</li>
       <li data-i18n="5e361dd1">Tèks ou tape pa janm entèprete kòm yon special token, kidonk delimitè chat yo pa ka enjekte.</li>
       <li data-i18n="a43faabf"><strong>Pa gen telemetry.</strong> Rezo a itilize sèlman lè w klike sou yon telechajman. Sit pwojè sa a pa fè okenn demann ekstèn tou: pa gen analytics, pa gen CDN, pa gen web fonts.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap ak limit yo</h2>
     <h3 data-i18n="8f99072d">Limit jodi a</h3>
     <ul>
-      <li data-i18n="928498a2">Teste ak men sou <strong>yon sèl òdinatè Windows 10</strong>; Linux ak macOS sèlman nan CI.</li>
+      <li data-i18n="02af6878">Teste alamen sou <strong>yon sèl machin Windows 10</strong>; Linux ak macOS sèlman nan CI, ak yon vèsyon pi ansyen (0.3.0 poko egzekite la a).</li>
       <li data-i18n="cfcb7821">Yo mezire sipò GPU a sou yon sèl kat ba nivo.</li>
       <li data-i18n="43250925">Pa gen binè ki prekonstwi, enstalatè ni siyati kòd ankò.</li>
       <li data-i18n="0803f385">Sou ARM64, kernels NEON yo valide pa emulation, kwa-konpilasyon ak yon self-test (pa t gen okenn machin ARM disponib), kidonk vitès yo pa mezire.</li>

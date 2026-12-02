@@ -91,7 +91,7 @@
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Sigla Buriti: o palmă buriti cu fructe portocalii deasupra unor dealuri verzi, lângă cuvântul buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
     <p data-i18n="87e9ffab" class="lead">Un executor local de modele AI, ușor și prietenos, accesibil tuturor și adaptabil la realități diferite de calcul și financiare. Un server local mic, în Rust, cu interfață web în 34 de limbi, care rulează modele GGUF și oferă două motoare la alegere: <strong>llama.cpp</strong> sau <strong>motorul propriu în Rust pur</strong> al Buriti.</p>
-    <p data-i18n="418a3a5b" class="sub">Un singur executabil de aproximativ 13 MB. Conversațiile tale sunt stocate criptat pe mașina ta. Fără telemetrie: rețeaua este folosită doar când apeși pe o descărcare.</p>
+    <p data-i18n="edd10ad1" class="sub">Un singur executabil de aproximativ 16 MB. Conversațiile tale sunt stocate criptat pe mașina ta. Fără telemetrie: rețeaua este folosită doar când apeși pe o descărcare.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Depozit GitHub</a> <a class="btn secondary" href="#build">Compilează din sursă</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Starea proiectului">
       <li data-i18n="265f778d">scris în Rust</li>
@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Ca să folosești un model pe care îl ai deja, indică-i lui Buriti calea către <code>.gguf</code>. Fișierele sunt folosite pe loc: <strong>nimic nu este încărcat sau copiat</strong>.</p>
       </div>
     </div>
-    <div data-i18n="3e64c900" class="note"><strong>Stare:</strong> în dezvoltare activă. Testat pe Windows 10 x64; Linux și macOS trec testele CI, dar <strong>nu au fost folosite manual</strong>. Încă nu există binare.</div>
+    <div data-i18n="b6ecc156" class="note"><strong>Stare:</strong> în dezvoltare activă. Testat pe Windows 10 x64. O versiune mai veche a trecut testele CI pe Linux și macOS; <strong>versiunea 0.3.0 nu a fost încă rulată acolo</strong>, iar nimeni nu a folosit aplicația manual acolo. Încă nu există fișiere binare gata făcute.</div>
   </div>
 </section>
 
@@ -141,8 +141,15 @@
       <li data-i18n="69a5f3b9">Atașați fișiere text, cod, PDF și Word, audio sau imagini, ori indicați un dosar și întrebați propriile documente: totul rămâne pe calculatorul dvs. Audio (Voxtral Mini) și imaginile (Qwen3-VL 2B, SmolVLM) sunt experimentale.</li>
       <li data-i18n="b5e2d153">Exportă conversații, vezi tokenii pe secundă și memoria folosită și descarcă modelul când e inactiv.</li>
       <li data-i18n="c02dccc9">Motor propriu: apelare de funcții (unele familii de modele), embeddings și ieșire JSON Schema.</li>
+      <li data-i18n="8e56681c"><strong>Micșorează un model</strong> (fila Modele): creează o copie mai mică a unui model pe care îl ai deja (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> sau <code>Q4_0</code>) cu cuantizatorul propriu al Buriti, scris în Rust, fără <code>llama-quantize</code>. Arată mai întâi dimensiunea exactă, verifică spațiul liber de pe disc, poate fi anulat și nu modifică niciodată originalul. Pe două modele de test, rezultatul a fost identic octet cu octet cu cel al llama.cpp pentru aceste formate, acolo unde dimensiunile rândurilor modelului permit. Netestat pe modele mari sau în afara Windows.</li>
+      <li data-i18n="b188c0bc"><strong>Adaptoare LoRA</strong>: adaugă un fișier mic (o limbă, un subiect, un stil) peste un model; este folosit unde se află și nu se copiază nimic. În motorul propriu funcționează cu modelele Qwen2, Qwen3 și Llama, fără a fi îmbinat în ponderi; cu llama.cpp este transmis ca atare. Într-un test cu un adaptor real, cele două motoare au fost de acord asupra tokenului principal și s-au mișcat cu valori asemănătoare; generarea a fost cu circa 8% mai lentă, iar procesarea promptului cu 12 până la 19% mai lentă. Calculează pe CPU chiar dacă este aleasă GPU.</li>
+      <li data-i18n="f22f098a"><strong>Butonul Tradu</strong> lângă caseta de mesaj: deschide o fereastră cu propriul model de traducere, ales acolo (TranslateGemma 4B, descărcat din fila Modele; dacă nu este instalat, fereastra te duce la intrarea lui din Modele). Este separat de modelul de chat, care nu este atins. Traduce între 51 de limbi și îți spune, pentru fiecare limbă, dacă autorii modelului au măsurat-o bine, mai puțin bine sau deloc (evaluarea lor publicată). Textul nu este salvat în conversațiile tale.</li>
+      <li data-i18n="a34fa393"><strong>Transcriere cu Whisper (al doilea motor, opțional)</strong>: whisper.cpp, descărcat cu verificare SHA-256 și ascultând doar pe <code>127.0.0.1</code>, oferă marcaje de timp reale pentru subtitrările SRT și VTT. Indisponibil pe macOS (nu există binar oficial). Testat de la cap la coadă doar cu cel mai mic model și o voce sintetică (engleza corectă, portugheza slabă cu acel model). Portul său local nu are parolă: vezi <a href="#security">Securitate</a>.</li>
+      <li data-i18n="e5b5fa63"><strong>Sugestii și raportări de probleme</strong>: pagina Ajutor explică cum să le trimiți ca <a href="https://github.com/brunoPetrim/buriti-public/issues">issues pe GitHub</a>, cu formulare care cer ce ajută (sistem, memorie, model, motor) și avertizează să nu trimiți date personale.</li>
     </ul>
     <p data-i18n="58ce008e">Catalogul conține modele Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite și SmolVLM, de la 0.5B la 30B, fiecare verificat prin SHA-256 (lista în README). Există și un model de embedding pentru API-ul local. Verificați licența fiecărui model înainte de utilizarea comercială: unele o restricționează sau au termeni proprii.</p>
+    <p data-i18n="39fdb93c">Modele din catalog care rulează doar pe motorul llama.cpp: <strong>GLM-OCR</strong> (citește textul din imagini cu documente, licență MIT), <strong>Granite Docling 258M</strong> (verificat doar pe o pagină sintetică), <strong>EmbeddingGemma 300M</strong> și <strong>bge-m3</strong> (embeddings pentru căutare, nu pentru chat) și <strong>gpt-oss 20B</strong> (model de raționament de 12 GB: pe un calculator cu 16 GB a durat circa 11 minute să se încarce și a generat circa 1 până la 3 tokeni/s într-un test scurt).</p>
+    <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> rulează în motorul propriu al Buriti și prin llama.cpp (verificat față de llama.cpp: id-uri de token identice la 11 din 11 texte și, la patru texte scurte, o eroare față de o referință float de aceeași mărime, egală cu cea a llama.cpp). Este o conversie a comunității, iar fereastra de traducere are nevoie de el.</p>
   </div>
 </section>
 
@@ -251,7 +258,7 @@
       <li data-i18n="e6d67975">În cardul <strong>„Să începem”</strong> alege un motor (descarcă llama.cpp, verificat cu SHA-256, sau folosește-l pe cel propriu al Buriti), apoi un model din catalog sau un <code>.gguf</code> de pe disc.</li>
       <li data-i18n="456b2f31">Pornește motorul și conversează. Data viitoare motorul pornește singur.</li>
     </ol>
-    <p data-i18n="9ae3c203">Prima compilare release durează câteva minute (aproximativ 9 minute pe un laptop cu 2 nuclee, din cauza LTO) și produce un executabil de aproximativ 13 MB, care rulează din orice folder. Un simplu <code>cargo build</code> este și el optimizat (<code>opt-level = 3</code>), pentru că fără optimizare motorul este de aproximativ 20 de ori mai lent. Oprește cu <code>Ctrl+C</code>; se opresc și motoarele.</p>
+    <p data-i18n="fb9634b2">Prima compilare release durează câteva minute (aproximativ 9 minute pe un laptop cu 2 nuclee, din cauza LTO) și produce un executabil de aproximativ 16 MB, care rulează din orice folder. Un simplu <code>cargo build</code> este și el optimizat (<code>opt-level = 3</code>), pentru că fără optimizare motorul este de aproximativ 20 de ori mai lent. Oprește cu <code>Ctrl+C</code>; se opresc și motoarele.</p>
 
     <h3 data-i18n="75416485">Configurare</h3>
     <p data-i18n="cbdff777">Setările de zi cu zi se află în interfață. Aceste variabile de mediu sunt pentru implementare și dezvoltare:</p>
@@ -490,7 +497,7 @@
 
     <div class="tbl">
       <table>
-        <caption data-i18n="c96beae7">Modele adăugate sau măsurate din nou pentru versiunea 0.2.0: aceeași mașină, metodă și dimensiune a promptului, măsurate la 2026-12-01 (Q4_K_M dacă nu se specifică altfel). llama.cpp însuși a fost mai lent decât la 2026-11-24 la unele, deci comparați rapoartele în cadrul aceluiași tabel, nu tok/s între cele două</caption>
+        <caption data-i18n="cb7a0193">Modele adăugate sau măsurate din nou pentru versiunea 0.3.0: aceeași mașină, metodă și dimensiune a promptului, măsurate la 2026-12-01 (Q4_K_M dacă nu se specifică altfel). llama.cpp însuși a fost mai lent decât la 2026-11-24 la unele, deci comparați rapoartele în cadrul aceluiași tabel, nu tok/s între cele două</caption>
         <thead>
           <tr><th data-i18n="68c2cc7f" rowspan="2">Model</th><th data-i18n="decbb2db" colspan="3">Prefill (tok/s)</th><th data-i18n="21984ed2" colspan="3">Generare (tok/s)</th></tr>
           <tr><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th><th translate="no" class="num">llama.cpp</th><th translate="no" class="num">Buriti</th><th data-i18n="3e8577af" class="num">Buriti / llama.cpp</th></tr>
@@ -556,6 +563,7 @@
     <ul>
       <li data-i18n="88127799">Calea binarului motorului poate fi schimbată doar cu <code>BURITI_ENGINE</code>, nu din interfața web.</li>
       <li data-i18n="55d713ca">Fișierele de model sunt intrare nesigură: parserul GGUF verifică limitele peste tot.</li>
+      <li data-i18n="027ace88">Motorul opțional de transcriere Whisper (whisper.cpp) ascultă și el doar pe <code>127.0.0.1</code>, dar portul său local <strong>nu are parolă</strong>: un alt program de pe calculatorul tău l-ar putea folosi. Acest risc rezidual este explicat în pagina Ajutor.</li>
       <li data-i18n="5e361dd1">Textul pe care îl scrii nu este niciodată interpretat ca token special, deci delimitatorii de chat nu pot fi injectați.</li>
       <li data-i18n="a43faabf"><strong>Fără telemetrie.</strong> Rețeaua este folosită doar când apeși pe o descărcare. Nici acest site al proiectului nu face cereri externe: fără analytics, fără CDN, fără fonturi web.</li>
     </ul>
@@ -574,7 +582,7 @@
     <h2 data-i18n="78c2424e">Roadmap și limitări</h2>
     <h3 data-i18n="8f99072d">Limitări actuale</h3>
     <ul>
-      <li data-i18n="928498a2">Testat manual pe <strong>un singur calculator cu Windows 10</strong>; Linux și macOS doar în CI.</li>
+      <li data-i18n="02af6878">Testat manual pe <strong>o singură mașină cu Windows 10</strong>; Linux și macOS doar în CI, cu o versiune mai veche (0.3.0 nu a fost încă rulată acolo).</li>
       <li data-i18n="cfcb7821">Suportul GPU a fost măsurat pe o singură placă entry-level.</li>
       <li data-i18n="43250925">Încă nu există binare precompilate, program de instalare sau semnare a codului.</li>
       <li data-i18n="0803f385">Pe ARM64, kernel-urile NEON sunt validate prin emulare, compilare încrucișată și un autotest (nu a existat o mașină ARM disponibilă), deci viteza lor nu a fost măsurată.</li>

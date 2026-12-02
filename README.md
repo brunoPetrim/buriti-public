@@ -11,12 +11,12 @@ You pick the engine that runs the model:
 
 Everything is configured from the browser, in **34 languages**. Your chats are stored **encrypted** on your machine, and nothing leaves it unless you click a download button.
 
-> **Status:** working and in active development. Tested on Windows 10 x64. An earlier version compiled and passed the automated tests on Linux and macOS in CI; **version 0.2.0 has not been run there yet**, and nobody has run the app by hand there. No pre-built binaries are published yet (see [Building](#building-from-source)).
+> **Status:** working and in active development. Tested on Windows 10 x64. An earlier version compiled and passed the automated tests on Linux and macOS in CI; **version 0.3.0 has not been run there yet**, and nobody has run the app by hand there. No pre-built binaries are published yet (see [Building](#building-from-source)).
 
 ## Features
 
 - Chat UI with a ChatGPT-style sidebar of past conversations (encrypted at rest). Each conversation remembers its model: opening it selects that model again, choosing another model starts a new conversation, and if the file is gone the app says so. While the model writes, the screen follows it only while you are at the end.
-- **Model catalog** with provider, release date, size, license, strengths and "best for" notes, plus a "recommended for your PC" hint and filters by use (conversation, documents, images, audio, code). The first time you start a model, a window shows what it accepts and what is worth knowing about it. Or point Buriti at any `.gguf` file already on your disk. Files are used where they are: **nothing is uploaded or copied**.
+- **Model catalog** with provider, release date, size, license, strengths and "best for" notes, plus a "recommended for your PC" hint and filters by use (conversation, documents, images, audio, code, translation). The first time you start a model, a window shows what it accepts and what is worth knowing about it. Or point Buriti at any `.gguf` file already on your disk. Files are used where they are: **nothing is uploaded or copied**.
 - Step-by-step first-run guide: choose an engine, choose a model, start chatting.
 - Settings in the UI: engine, model, CPU threads, context size, GPU layers, port.
 - **Attachments:** drag, paste or pick text, code, PDF and Word (`.docx`) files in the chat. Files are read on your computer (PDF and Word text is extracted by an isolated child process of Buriti itself) and are never uploaded or saved in the history; only the file name, size and type are kept. From a Word document only the text is read (no headers, footnotes, comments or images). Scanned PDFs (no OCR) and password-protected files are refused with a clear message. Each model in the catalog says what it accepts.
@@ -26,6 +26,11 @@ Everything is configured from the browser, in **34 languages**. Your chats are s
 - **Export** a conversation as a Markdown file (plain text, not encrypted; attachments only by name).
 - **Requests at the same time:** a second request (for example an autocomplete while a long answer is being written) can run without waiting, when the computer has memory for it; Settings shows what it recommends.
 - **Resources:** tokens per second under each answer, memory in use in Settings, and the model can be unloaded when idle. By default this happens after 15 minutes on a machine with about 8 GB of RAM or less, or when the model takes more than a quarter of the RAM; the next message loads it again.
+- **Make a model smaller:** in the Models tab, create a smaller copy of a model you already have (Q8_0, Q5_K_M, Q4_K_M, Q5_0 or Q4_0). The quantizer is Buriti's own, written in Rust (no `llama-quantize` involved); on two test models its output was byte-identical to llama.cpp's for Q8_0, Q4_0, Q5_0, Q4_K_M and Q5_K_M (Q5_K_M and Q6_K were only compared where the model's rows allow it). It shows the exact size first, checks free disk space, can be cancelled and never touches the original. Not tested on large models or outside Windows.
+- **LoRA adapters:** add a small adapter file (a language, a subject or a style) on top of a model, used where it is on your disk. In Buriti's own engine it works on Qwen2, Qwen3 and Llama models without merging into the weights; with llama.cpp it is passed along. In a test with one real adapter the own engine and llama.cpp agreed on the top token and moved by similar amounts; the adapter made generation about 8% and prefill about 12 to 19% slower. On an F16 base the two engines agree to within 0.001 in logprob with an identical top-10 order. Not on the GPU (it computes on the CPU), not on other architectures.
+- **Translate button** next to the message box: opens a window with its **own translation model**, chosen there (TranslateGemma 4B, downloaded from the Models tab; if it is not installed the window takes you to its entry in Models). It is separate from the chat model, which is not touched. It translates between 51 languages and tells you, per language, whether the model's authors measured it well, less well, or not at all (their published evaluation). The text is not saved in your conversations.
+- **Transcription with Whisper (optional):** a second engine for audio transcription (whisper.cpp, downloaded with a SHA-256 check, listening only on `127.0.0.1`), with real timestamps for subtitles (SRT, VTT). Not available on macOS (no official binary). Tested end to end on one 14-second Portuguese recording with the tiny, small and turbo models (the turbo model took about 4 times the audio length on a 2-core laptop, the small one about 0.8 times); see the Help page for the residual risk of its local port.
+- **Suggestions and problem reports:** the Help page explains how to send them as issues on the project's GitHub page, with forms that ask for what helps (system, memory, model, engine) and warn against sending personal data.
 - **For developers (own engine):** function calling, `/v1/embeddings` and JSON Schema constrained output (see [Buriti Code](#buriti-code-api-for-code-editors)).
 - **Buriti Code:** an OpenAI-compatible API (`/v1/chat/completions`, `/v1/completions` with fill-in-the-middle, `/v1/responses`, `/v1/audio/transcriptions`, `/v1/models`) on `127.0.0.1`, so editors such as VS Code and JetBrains IDEs can use the loaded model for chat and autocomplete. See [Buriti Code](#buriti-code-api-for-code-editors).
 - Light and dark themes (light is the default).
@@ -84,6 +89,11 @@ The catalog ships these models (mostly Q4_K_M, all with verified SHA-256):
 | SmolVLM 500M Instruct (sees images; with its image encoder) | Hugging Face | 0.6 GB |
 | Qwen3-VL 2B Instruct (sees images; with its image encoder) | Alibaba Cloud (Qwen) | 1.6 GB |
 | Voxtral Mini 3B 2507 (hears audio; with its audio encoder; llama.cpp only) | Mistral AI | 3.2 GB |
+| GLM-OCR (reads text from images of documents; with its image encoder; llama.cpp only) | Z.ai (Zhipu AI) | 1.4 GB |
+| Granite Docling 258M (page image to structured text; llama.cpp only; checked only on a synthetic page) | IBM | 0.3 GB |
+| TranslateGemma 4B (translation; community conversion; runs in Buriti's own engine and through llama.cpp; the model behind the Translate button; checked against llama.cpp on four short texts) | Google DeepMind | 2.5 GB |
+| EmbeddingGemma 300M, bge-m3 (embeddings for search, not for chat; llama.cpp only) | Google DeepMind, BAAI | 0.3 / 0.6 GB |
+| gpt-oss 20B (reasoning model, mixture-of-experts; llama.cpp only; heavy: on a 16 GB computer it took about 11 minutes to load and generated about 1 to 3 tokens/s in a short test) | OpenAI | 12.1 GB |
 
 Each model has its own license, separate from Buriti's (see [License](#license)). Check it before commercial use: the Qwen 2.5 3B card is marked **non-commercial** (Qwen Research License) and Gemma has its own terms. StarCoder2 uses the BigCode OpenRAIL-M licence, which has use restrictions.
 
@@ -142,7 +152,7 @@ Speed of Buriti's own engine **relative to llama.cpp** (build b12606, same model
 - **Prefill** (prompt processing) is at or above llama.cpp on all 12 models (101 to 184%). **Generation** is within 91 to 109%: close, but not ahead.
 - The weights of the Q4_K, Q6_K, Q8_0 and Q5_0 formats are repacked into interleaved rows when the model loads, which is where the prefill gains come from.
 
-**Models added or measured again for 0.2.0** (same machine, method and prompt size, 2026-12-01; llama.cpp itself ran slower than on 2026-11-24 on some of them, so compare ratios within one table, not tok/s between the two):
+**Models added or measured again for 0.3.0** (same machine, method and prompt size, 2026-12-01; llama.cpp itself ran slower than on 2026-11-24 on some of them, so compare ratios within one table, not tok/s between the two):
 
 | Model | Prefill tok/s (llama.cpp / Buriti) | Prefill ratio | Generation tok/s (llama.cpp / Buriti) | Generation ratio |
 |---|---|---|---|---|
@@ -187,7 +197,7 @@ cargo build --release      # optimized binary with LTO: target/release/buriti
 - **Linux:** a C linker is enough (`build-essential` on Debian/Ubuntu). No OpenSSL or other system libraries are needed.
 - **macOS:** Xcode command line tools.
 
-The first release build takes a few minutes (about 9 minutes on a 2-core laptop, because of LTO) and produces a **~13 MB executable** that runs from any folder: the web UI and images are embedded in it.
+The first release build takes a few minutes (about 9 to 10 minutes on a 2-core laptop, because of LTO; 10 min 22 s measured on 2026-12-02) and produces a **~16 MB executable** (16.7 MB measured on the Windows release build of 2026-12-02) that runs from any folder: the web UI and images are embedded in it.
 
 `cargo build` (without `--release`) is also optimized (`opt-level = 3`), because the engine is about 20 times slower without optimization. It builds faster; release adds LTO and stripping.
 
@@ -321,7 +331,7 @@ For VS Code and JetBrains setup instructions, open the **Buriti Code** page in t
 - GPU: both paths (the own engine's `wgpu` and the llama.cpp Vulkan build) were measured on one low-end GPU only (NVIDIA 940MX). Images are not offered while the own engine runs on the GPU.
 - Own engine: see [Models and engines](#models-and-engines) for what it does not run yet. On ARM64 the NEON kernels have only been validated by emulation, cross-compilation and a built-in self-test (no ARM machine was available), so their speed is unmeasured.
 - No pre-built binaries, installer or code signing yet.
-- Tested by hand on one Windows machine so far; Linux and macOS only through CI, and not yet with version 0.2.0.
+- Tested by hand on one Windows machine so far; Linux and macOS only through CI, and not yet with version 0.3.0.
 - No editor plugin has been tested end to end.
 
 ## License
