@@ -234,20 +234,21 @@ async function suiteReport(be, app, R, check) {
   const focusAfter = await be.ev("document.activeElement && (document.activeElement.id || document.activeElement.tagName)");
   rc("the bar does not take the focus", focusAfter === focusBefore, `focus on ${focusAfter} (before ${focusBefore})`);
   // 2. a coded API error (no model chosen: err_fit_no_model) and a network failure
-  await be.ev("(fetch('/api/fit', { headers: { 'X-Buriti-Token': TOKEN } }).then((r) => r.status).catch(() => 0), 1)");
+  await be.ev(`(fetch('/api/fit', { headers: { 'X-Buriti-Token': ${JSON.stringify(app.token)} } }).then((r) => r.status).catch(() => 0), 1)`);
   await sleep(500);
   if (be.offline) {
     await be.offline(true);
-    await be.ev("(fetch('/api/settings', { headers: { 'X-Buriti-Token': TOKEN } }).catch(() => 'failed'), 1)");
+    await be.ev(`(fetch('/api/settings', { headers: { 'X-Buriti-Token': ${JSON.stringify(app.token)} } }).catch(() => 'failed'), 1)`);
     await sleep(500);
     await be.offline(false);
     rep.facts.network_failure = "real offline switch (DevTools protocol)";
   } else {
-    // WebDriver classic has no offline switch: a request the browser itself refuses (a header value with a line break) fails in the
-    // same fetch call, which is what the page's wrapper watches
-    await be.ev("(fetch('/api/settings', { headers: { 'X-Buriti-Token': TOKEN, 'X-Planted': 'a' + String.fromCharCode(10) + 'b' } }).catch(() => 'failed'), 1)");
+    // WebDriver classic has no offline switch: a request to a port nobody listens on is a real network failure (connection refused) that
+    // goes through the same fetch call the page's wrapper watches. (A header value with a line break was tried first: Safari throws that one
+    // as a synchronous error that surfaces in the NEXT WebDriver command and stops the whole suite.) The call is guarded either way.
+    await be.ev("(() => { try { fetch('http://127.0.0.1:1/offline-probe').catch(() => 'failed'); } catch (e) {} return 1; })()");
     await sleep(500);
-    rep.facts.network_failure = "emulated by a request the browser refuses (no offline switch in WebDriver classic)";
+    rep.facts.network_failure = "emulated by a request to a closed port (no offline switch in WebDriver classic)";
   }
   await sleep(500);
   const kinds = (await be.ev("window.__buritiReport.events().map((e) => e.kind + ':' + (e.code || ''))")) || [];
@@ -273,7 +274,10 @@ async function suiteReport(be, app, R, check) {
   const href2 = await be.ev("document.getElementById('rp-open').href");
   let q2 = null;
   try { q2 = new URL(href2).searchParams; } catch (_) {}
-  rc("a description with accents, Japanese, an emoji and reserved characters round trips through the link", !!q2 && q2.get("what") === UNICODE_TEXT);
+  const gotWhat = q2 ? q2.get("what") : null;
+  // the detail names what came back (escaped, so that an invisible difference such as a normalisation or a dropped character shows up)
+  rc("a description with accents, Japanese, an emoji and reserved characters round trips through the link", !!q2 && gotWhat === UNICODE_TEXT,
+    gotWhat === UNICODE_TEXT ? "" : "got " + JSON.stringify(gotWhat) + " (" + (gotWhat === null ? 0 : [...gotWhat].length) + " code points), expected " + [...UNICODE_TEXT].length + "; link length " + String(href2 || "").length);
   rc("an unticked stack block leaves the link", !!q2 && !/Stack:/.test(q2.get("log") || "") && /Recent events:/.test(q2.get("log") || ""));
   rc("the dialog is a native dialog with labelled controls", await be.ev("!!document.querySelector('#rpdlg[aria-labelledby=rp-title]') && [...document.querySelectorAll('#rpdlg textarea')].every((t) => document.querySelector('label[for=' + t.id + ']') || (t.getAttribute('aria-labelledby') && (document.getElementById(t.getAttribute('aria-labelledby')) || { textContent: '' }).textContent.trim()))"));
   // 5. the copy button: which path this browser takes (clipboard API or the old copy command), and what it copies
@@ -292,7 +296,7 @@ async function suiteReport(be, app, R, check) {
   rep.facts.long_text_link_length = big.len;
   rc("a very long text: the link stays at 7000 characters or less and the clipboard note is shown", big.len > 0 && big.len <= 7000 && big.hidden === false, "link length " + big.len);
   // 7. the crash route is wired (no crash happened)
-  await be.ev("(window.__lc = 'pending', fetch('/api/report/last-crash', { headers: { 'X-Buriti-Token': TOKEN } }).then((r) => r.text()).then((t) => { window.__lc = t; }).catch(() => { window.__lc = 'failed'; }), 1)");
+  await be.ev(`(window.__lc = 'pending', fetch('/api/report/last-crash', { headers: { 'X-Buriti-Token': ${JSON.stringify(app.token)} } }).then((r) => r.text()).then((t) => { window.__lc = t; }).catch(() => { window.__lc = 'failed'; }), 1)`);
   await sleep(500);
   rc("the last-crash route answers null when nothing crashed", (await be.ev("window.__lc")) === "null");
   rep.notes.push("The page is made to throw an error that holds made-up paths, a made-up address and a made-up chat sentence plus the real session token; the dialog text, the prefilled link and the copied text must hold none of them. The clipboard, the length a link may have and the dialog behaviour differ per browser: the facts are recorded.");

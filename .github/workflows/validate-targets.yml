@@ -160,7 +160,7 @@ jobs:
         run: node tools/ci-targets.js gate
 
   linux-arm:
-    name: Linux ARM64 (native: the aarch64-unknown-linux-gnu target, features)
+    name: "Linux ARM64 (native: the aarch64-unknown-linux-gnu target, features)"
     if: github.event.repository.private == false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90

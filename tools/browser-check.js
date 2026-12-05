@@ -155,7 +155,24 @@ class WebDriver {
     this.caps = { console_errors: false, full_page_screenshot: false, real_key_events: true };
   }
   S(p) { return `/session/${this.sid}${p}`; }
-  async ev(expr) { return this.http("POST", this.S("/execute/sync"), { script: "return " + expr, args: [] }); }
+  async ev(expr) {
+    if (this.name !== "firefox") return this.http("POST", this.S("/execute/sync"), { script: "return " + expr, args: [] });
+    // geckodriver runs a script in a sandbox: it cannot see the page's top-level `let`/`const` (TOKEN, SETTINGS), the properties the page
+    // added to `window` (window.__ann, window.__cb) are hidden behind a wrapper, and an error thrown from a timer never reaches the page's
+    // own handlers. So the expression runs in the PAGE (an injected script element) and its JSON result comes back through an attribute.
+    const wrapped = `(() => {
+      const id = 'bev' + Math.random().toString(36).slice(2);
+      const s = document.createElement('script');
+      s.textContent = 'try { document.documentElement.setAttribute("' + id + '", JSON.stringify({ v: (' + ${JSON.stringify(expr)} + '\\n) })); } catch (e) { document.documentElement.setAttribute("' + id + '", JSON.stringify({ e: String((e && e.message) || e) })); }';
+      document.documentElement.appendChild(s); s.remove();
+      const out = document.documentElement.getAttribute(id); document.documentElement.removeAttribute(id); return out; })()`;
+    const raw = await this.http("POST", this.S("/execute/sync"), { script: "return " + wrapped, args: [] });
+    if (raw === null || raw === undefined) return undefined;
+    if (typeof raw !== "string") return raw;
+    const r = JSON.parse(raw);
+    if (r.e !== undefined) throw new Error("page script: " + r.e);
+    return r.v;
+  }
   async nav(url) { await this.http("POST", this.S("/url"), { url }); await sleep(1500); }
   async reload() { await this.http("POST", this.S("/refresh"), {}); await sleep(3000); }
   async viewport(w, h) { try { await this.http("POST", this.S("/window/rect"), { width: w, height: h + 100 }); } catch (_) {} }
@@ -379,7 +396,10 @@ async function suiteKbd(be, app, lang, R, check) {
 
 async function suiteSite(be, R, check, saveShot) {
   const root = process.cwd();
-  const langDirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && /^[a-z]{2,3}$/.test(d.name) && exists(path.join(root, d.name, "index.html"))).map((d) => d.name).sort();
+  // `web` matches the language-folder pattern but it is the PROGRAM's own page (served by the program, with its scripts from routes that do not
+  // exist on file://), not a page of the site: opening it from disk always fails (I18N is not defined, no logo), so it is left out
+  const NOT_SITE = new Set(["web"]);
+  const langDirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && /^[a-z]{2,3}$/.test(d.name) && !NOT_SITE.has(d.name) && exists(path.join(root, d.name, "index.html"))).map((d) => d.name).sort();
   if (!exists(path.join(root, "index.html"))) { R.could_not.push("site: no index.html in the repository root"); return; }
   const pages = ["", ...langDirs];
   const VPS = [["desktop", 1280, 900], ["phone", 390, 800]];

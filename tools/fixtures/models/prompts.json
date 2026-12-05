@@ -1,0 +1,11 @@
+{
+ "schema": "buriti-model-prompts/1",
+ "n_tokens": 24,
+ "top_logprobs": 5,
+ "temperature": 0,
+ "prompts": [
+  { "id": "capital", "text": "What is the capital of France? Answer in one short sentence." },
+  { "id": "code", "text": "Write a Python function that returns the n-th Fibonacci number." },
+  { "id": "pt", "text": "Traduza para o inglês: bom dia, como vai você?" }
+ ]
+}

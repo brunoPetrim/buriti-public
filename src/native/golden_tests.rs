@@ -8,7 +8,7 @@
 //! models. The hashes are for x86-64 with AVX2/FMA/F16C only (another instruction set may sum in another order); the test
 //! skips elsewhere. The recorded numbers must NEVER be edited to make a failing refactor pass: they are the reference.
 
-use super::lora_tests::{base_weights, bpe_vocab, encode, prompt, run_hash, vocab_size, write_gguf, Tn, BF16, E, F16, F32, FF, H, KVH, L, Q8_0};
+use super::lora_tests::{base_weights, bpe_vocab, encode, fnv, prompt, run_hash, vocab_size, write_gguf, Tn, BF16, E, F16, F32, FF, H, HD, KVH, L, Q8_0};
 use super::new_arch_tests::{tmp_path, W};
 use super::*;
 
@@ -155,6 +155,54 @@ fn golden_hashes_of_the_gguf_path_are_unchanged() {
         }
     }
     assert!(bad.is_empty(), "the GGUF load/forward path changed (or the hashes are not recorded yet): {bad:?}");
+}
+
+/// DIAGNOSTIC ONLY, never asserts: prints a hash of every stage of the tiny F32 models (the frequencies and the sin/cos table of
+/// RoPE, the embedding rows, the K and V cache of each layer, the logits). Run it on two machines and compare the lines: the first
+/// stage that differs is where the two platforms start to disagree (the golden test only says that the end result differs).
+/// `cargo test golden_stage_hashes -- --ignored --nocapture`; CI runs it as the `golden_stages` phase of ci.yml.
+#[test]
+#[ignore = "diagnostic: prints stage hashes for a platform comparison"]
+fn golden_stage_hashes() {
+    for (name, arch, ty) in [("llama-f32", "llama", Gt::F32), ("qwen2-f32", "qwen2", Gt::F32), ("llama-f16", "llama", Gt::F16)] {
+        let w = base_weights(arch, 0x1234_5678);
+        let path = tmp_path("golden-stages");
+        write_model(&w, ty, false, arch, &path);
+        let m = Model::load_with(&path, false).unwrap();
+        let toks = prompt();
+        let n = toks.len();
+        let h0 = 0xcbf29ce484222325u64;
+        let line = |what: &str, h: u64| eprintln!("STAGE {name} {what} {h:#018x}");
+        line("inv_freq", fnv(m.inv_freq.iter().map(|x| x.to_bits()), h0));
+        let half = m.cfg.n_rot / 2;
+        let inv = m.inv_global(128);
+        let mut cs = Vec::new();
+        for i in 0..n {
+            for j in 0..half {
+                let (s1, c1) = (i as f32 * inv[j]).sin_cos();
+                cs.push(s1.to_bits());
+                cs.push(c1.to_bits());
+            }
+        }
+        line("sin_cos_table", fnv(cs, h0));
+        let mm = &m.gguf.mmap[..];
+        let mut emb = Vec::new();
+        for &t in &toks {
+            let mut row = vec![0f32; m.cfg.n_embd];
+            dequant_row(m.embd.dtype, m.embd.row(mm, t as usize), &mut row);
+            emb.extend(row.iter().map(|x| x.to_bits()));
+        }
+        line("embedding_rows", fnv(emb, h0));
+        let mut s = m.new_session(128);
+        m.forward_batch(&mut s, &toks, 0, true);
+        let (k, v) = s.kv();
+        for l in 0..k.len() {
+            line(&format!("layer{l}.k"), fnv(k[l][..n * KVH * HD].iter().map(|x| *x as u32), h0));
+            line(&format!("layer{l}.v"), fnv(v[l][..n * KVH * HD].iter().map(|x| *x as u32), h0));
+        }
+        line("logits", fnv(s.logits.iter().map(|x| x.to_bits()), h0));
+        std::fs::remove_file(&path).ok();
+    }
 }
 
 /// A GGUF read from a file and the same bytes held in memory (`Backing::Owned` through `Gguf::from_parts`) must give the

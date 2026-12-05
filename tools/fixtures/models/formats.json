@@ -1,0 +1,173 @@
+[
+ {
+  "label": "Q4_0",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q4_0.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q4_0.gguf",
+  "size": 770928384,
+  "sha256": "6cffbef54c52a4ea7948402df2e9571cb648bf79ead2becd24f90618d1a0a622"
+ },
+ {
+  "label": "Q4_1",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q4_1.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q4_1.gguf",
+  "size": 831745792,
+  "sha256": "6e35ca7e357c6c7f55a34d683e538614cb3e34b1155d92731da75c1685136add"
+ },
+ {
+  "label": "Q5_0",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q5_0.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q5_0.gguf",
+  "size": 892563200,
+  "sha256": "065ebfbb1a7e783d187b1d42c22b29bcb842f95baa024493deecdf3912369c61"
+ },
+ {
+  "label": "Q5_1",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q5_1.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q5_1.gguf",
+  "size": 953380608,
+  "sha256": "e614b5c69b8e18bbfb8fa66cf062ca5271dc4b138b7f1b241ba82cf76c186e1d"
+ },
+ {
+  "label": "Q8_0",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q8_0.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q8_0.gguf",
+  "size": 1321082624,
+  "sha256": "1b7f984d853990d1deb8b1f9be54a9eea3a3c05a955d6e74e97053f1c06d37e6"
+ },
+ {
+  "label": "Q4_K_M",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q4_K_M.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q4_K_M.gguf",
+  "size": 807694080,
+  "sha256": "f3cdd84d4a33483d749ddbe9cf13433b763ce41352f58b86cc67718325a38885"
+ },
+ {
+  "label": "Q5_K_M",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q5_K_M.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q5_K_M.gguf",
+  "size": 911503104,
+  "sha256": "94d1d59561e77064c255c14ff834574bc04226b244aeecece21470e17400e993"
+ },
+ {
+  "label": "Q6_K",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q6_K.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q6_K.gguf",
+  "size": 1021800192,
+  "sha256": "3e22c35a5214a758faf2ca6bdd175aab574a4f8d2914e81f90375393bc0bf3df"
+ },
+ {
+  "label": "Q3_K_M",
+  "repo": "QuantFactory/Llama-3.2-1B-Instruct-GGUF",
+  "revision": "b3dd7c2b74b8666a5c9d365775bdeea3377ad0db",
+  "file": "Llama-3.2-1B-Instruct.Q3_K_M.gguf",
+  "url": "https://huggingface.co/QuantFactory/Llama-3.2-1B-Instruct-GGUF/resolve/b3dd7c2b74b8666a5c9d365775bdeea3377ad0db/Llama-3.2-1B-Instruct.Q3_K_M.gguf",
+  "size": 690843392,
+  "sha256": "8615679adade707a41e985bc573b27e7d124b7d6bb8d6003c59423b87bad71a6"
+ },
+ {
+  "label": "Q2_K",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.Q2_K.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.Q2_K.gguf",
+  "size": 580874336,
+  "sha256": "ce3936167a11ecac5dff0fdf7b04e83f3aab669cf55f58829e1592d0f098b983"
+ },
+ {
+  "label": "IQ4_XS",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ4_XS.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ4_XS.gguf",
+  "size": 743141472,
+  "sha256": "4c74d8db1f4aed528bb8094e68da2b323c575885ef2ca01ea15a06011de03e46"
+ },
+ {
+  "label": "IQ3_XXS",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ3_XXS.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ3_XXS.gguf",
+  "size": 562110560,
+  "sha256": "15e8773cf0a31bedaa18833db5a9144fe77c84086bd5993335ec9cd81566479f"
+ },
+ {
+  "label": "IQ2_XS",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ2_XS.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ2_XS.gguf",
+  "size": 475865184,
+  "sha256": "a3bc120a81fd58dbcb30501334637ccc056df8a24917f815b47a8b2517d3ccdc"
+ },
+ {
+  "label": "IQ1_S",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ1_S.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ1_S.gguf",
+  "size": 393551968,
+  "sha256": "016228e0b6c9e90d0165f37ebb13e568858c79d5c782663e794e5ad362803ede"
+ },
+ {
+  "label": "IQ1_M",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ1_M.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ1_M.gguf",
+  "size": 413605984,
+  "sha256": "73a623288302182b1d8380b2722a2d7d6097a3ca36f2c6d30f933ecf939ac81b"
+ },
+ {
+  "label": "IQ2_XXS",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ2_XXS.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ2_XXS.gguf",
+  "size": 447029344,
+  "sha256": "9c0e9da30e8e032ff76ad4f38941cf53e1a3677384863e6c7d81cdbd76b65bcf"
+ },
+ {
+  "label": "IQ4_NL",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ4_NL.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ4_NL.gguf",
+  "size": 773025888,
+  "sha256": "8836d39cd5a730fa5e8f8daa21524fb272a8f9c3775cc1f264263733e3ab17d8"
+ },
+ {
+  "label": "IQ3_S",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ3_S.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ3_S.gguf",
+  "size": 643919968,
+  "sha256": "437a3f3d5f3ed1ac9d42a53cc5c457015fc907704fd71f9ed6dca997e48301c2"
+ },
+ {
+  "label": "IQ2_S",
+  "repo": "legraphista/Llama-3.2-1B-Instruct-IMat-GGUF",
+  "revision": "b7b41491f5851d3de29e05521fb5b99f25c45666",
+  "file": "Llama-3.2-1B-Instruct.IQ2_S.gguf",
+  "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/b7b41491f5851d3de29e05521fb5b99f25c45666/Llama-3.2-1B-Instruct.IQ2_S.gguf",
+  "size": 488710240,
+  "sha256": "809c03d2b5078c94ad21e22811872b9795d498a53cae3e20a6c381b66ae2b6e1"
+ }
+]

@@ -225,7 +225,7 @@ class FakePage {
     if (x === "document.activeElement && (document.activeElement.id || document.activeElement.tagName)") return this.bugs.stealsFocus && this.bar ? "rp-bar-open" : "BODY";
     if (/throw new Error\(/.test(x)) { if (!this.bugs.noBar) { this.bar = true; this.ann.push("a"); if (this.bugs.twoAnnouncements) this.ann.push("b"); } return 1; }
     if (/fetch\('\/api\/fit'/.test(x)) { if (!this.bugs.noCodedEvent) this.events.push("code:err_fit_no_model"); return 1; }
-    if (/fetch\('\/api\/settings'/.test(x)) { if (!this.bugs.noNetworkEvent) this.events.push("network:"); return 1; }
+    if (/fetch\('\/api\/settings'/.test(x) || /offline-probe/.test(x)) { if (!this.bugs.noNetworkEvent) this.events.push("network:"); return 1; }
     if (/events\(\)\.map/.test(x)) return this.events;
     if (x === "window.__ann.filter(Boolean)") return this.ann;
     if (x === "document.getElementById('rpdlg').open === true") return this.dlg === "rpdlg";

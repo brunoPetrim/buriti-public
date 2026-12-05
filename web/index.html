@@ -91,7 +91,7 @@
   .inputrow button[data-tip] { position:relative; }
   .inputrow button[data-tip]:hover::after, .inputrow button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
   /* the focus ring of the message box follows its own border: an outer one left a gap and was cut at the bottom */
-  #input:focus-visible { outline:2px solid transparent; outline-offset:-2px; border-color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+  #input:focus-visible, select:focus-visible, textarea:focus-visible, input[type=number]:focus-visible, input[type=text]:focus-visible, input[type=password]:focus-visible { outline:2px solid transparent; outline-offset:-2px; border-color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
   #attach-btn, #img-btn, #tr-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
   #attach-btn svg, #img-btn svg, #tr-btn svg { display:block; flex:none; }
   /* Translate helper (D126) */

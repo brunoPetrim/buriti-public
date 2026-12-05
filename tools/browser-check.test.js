@@ -67,6 +67,30 @@ test("planted bug: a client that does not mask is refused by the fake server (th
   srv.close();
 });
 
+test("Firefox client: the expression runs in the PAGE (an injected script), its JSON result or error comes back, and Safari keeps the plain path", async () => {
+  const scripts = [];
+  const srv = http.createServer((req, res) => {
+    let body = ""; req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      const send = (value) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ value })); };
+      if (req.url === "/session/s1/execute/sync") { const sc = JSON.parse(body).script; scripts.push(sc); return send(/ok-case/.test(sc) ? '{"v":{"a":[1,2]}}' : /err-case/.test(sc) ? '{"e":"TOKEN is not defined"}' : /none-case/.test(sc) ? null : { plain: true }); }
+      send(null);
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const ff = new B.WebDriver("firefox", "unused", {});
+  ff.port = srv.address().port; ff.sid = "s1";
+  assert.deepStrictEqual(await ff.ev("'ok-case'"), { a: [1, 2] });
+  await assert.rejects(() => ff.ev("'err-case'"), /TOKEN is not defined/);
+  assert.strictEqual(await ff.ev("'none-case'"), undefined);
+  assert.ok(scripts[0].includes("createElement('script')") && scripts[0].includes("ok-case"), "the expression travels inside an injected script element");
+  const sf = new B.WebDriver("safari", "unused", {});
+  sf.port = srv.address().port; sf.sid = "s1";
+  assert.deepStrictEqual(await sf.ev("(1)"), { plain: true });
+  assert.strictEqual(scripts[scripts.length - 1], "return (1)", "Safari still sends the expression as it is");
+  srv.close();
+});
+
 test("WebDriver client: session, execute, keys through the Actions API, screenshot, errors", async () => {
   const seen = [];
   const srv = http.createServer((req, res) => {

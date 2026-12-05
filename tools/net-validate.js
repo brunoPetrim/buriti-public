@@ -579,14 +579,20 @@ async function run(opts) {
             need(!(d.j || []).some((x) => x.id === "hf:huge-Q4.gguf"), "a job was created");
             return redact(L.enOf(j.text)).slice(0, 160);
           });
-          await rec.step("free space: the 111 GB catalog entry is refused with err_quant_no_space (the way it was checked on Windows, D141)", async () => {
+          const bigName = "free space: the 111 GB catalog entry is refused with err_quant_no_space (the way it was checked on Windows, D141)";
+          // A runner with a big disk (the ARM64 one has about 113 GB free) can hold the entry, so the refusal cannot be shown: that is a limit
+          // of the lab, not a fault of the program, and it is reported as NOT RUN (the 3 TiB step above covers the same refusal).
+          const catAll = await c.json("GET", "/api/catalog");
+          const bigPre = catAll.status === 200 && Array.isArray(catAll.j.entries) ? catAll.j.entries.filter((e) => e.size > 100e9).sort((x, y) => x.size - y.size)[0] : null;
+          let freePre = null;
+          try { const s = fs.statfsSync(c.home); freePre = Number(s.bavail) * Number(s.bsize); } catch (_) {}
+          if (bigPre && freePre !== null && freePre > bigPre.size) rec.skip(bigName, `this machine has ${Math.round(freePre / 1e9)} GB free, more than the ${Math.round(bigPre.size / 1e9)} GB entry needs: the refusal cannot be shown here (the 3 TiB listing step covers the same refusal)`);
+          else await rec.step(bigName, async () => {
             const cat = await c.json("GET", "/api/catalog");
             need(cat.status === 200 && Array.isArray(cat.j.entries), "catalog status " + cat.status);
             const big = cat.j.entries.filter((e) => e.size > 100e9).sort((x, y) => x.size - y.size)[0];
             need(big, "no catalog entry above 100 GB");
-            let free = null;
-            try { const s = fs.statfsSync(c.home); free = Number(s.bavail) * Number(s.bsize); } catch (_) {}
-            if (free !== null && free > big.size) throw new Error(`this machine has ${Math.round(free / 1e9)} GB free, more than the entry needs: the refusal cannot be shown here`);
+            let free = freePre;
             const j = await c.json("POST", "/api/catalog/download", { id: big.id });
             need(j.status === 400, "status " + j.status + " " + redact(j.text).slice(0, 100));
             need(L.codeOf(j.text) === "err_quant_no_space", "code " + L.codeOf(j.text));

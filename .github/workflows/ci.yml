@@ -126,6 +126,13 @@ jobs:
         continue-on-error: true
         shell: bash
         run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      # Diagnostic only (never fails the job): a hash per stage of the tiny F32 models, to find where two platforms first differ
+      # (the golden test reports only that the end result differs). Look for the lines "STAGE <model> <stage> <hash>" in this step.
+      - name: Stage hashes of the golden models (diagnostic)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run golden_stages -- cargo test --locked golden_stage_hashes -- --ignored --nocapture
       - name: GPU adapters the program can list (a runner normally has none)
         if: always()
         continue-on-error: true
@@ -247,6 +254,13 @@ jobs:
         continue-on-error: true
         shell: bash
         run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      # Diagnostic only (never fails the job): a hash per stage of the tiny F32 models, to find where two platforms first differ
+      # (the golden test reports only that the end result differs). Look for the lines "STAGE <model> <stage> <hash>" in this step.
+      - name: Stage hashes of the golden models (diagnostic)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run golden_stages -- cargo test --locked golden_stage_hashes -- --ignored --nocapture
       - name: GPU adapters the program can list (a runner normally has none)
         if: always()
         continue-on-error: true

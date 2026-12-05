@@ -1,0 +1,27 @@
+{
+ "schema": "buriti-model-convert-golden/1",
+ "folder": "qwen3-0.6b-bf16",
+ "source": "mlx-community/Qwen3-0.6B-bf16@42096995f6402fde107068cf530136fe64b604f8",
+ "recorded": {
+  "date": "2026-12-04",
+  "platform": "win32/x64",
+  "how": "tools/models-run.js convert --record; a debug build of the working tree of 2026-12-04 (before D161)"
+ },
+ "outputs": [
+  {
+   "type": "F16",
+   "bytes": 1198181792,
+   "sha256": "0cbec73bbd5021451e4172d334f248d0fc4472685ebe8ec2f1fdc7168ae946ad"
+  },
+  {
+   "type": "Q8_0",
+   "bytes": 639446464,
+   "sha256": "6e14a93ff21a65124ec93787ee2a459b6d2a3f41c6e8d0a092d45c5b9a57ebd2"
+  },
+  {
+   "type": "Q4_K_M",
+   "bytes": 396704192,
+   "sha256": "3a80174d7b3596b69a028907fd751d2e6c6182dc7d76fea2480290df6b2a84d7"
+  }
+ ]
+}
