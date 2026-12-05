@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">이미 가지고 있는 모델을 쓰려면 Buriti에 <code>.gguf</code> 경로를 알려 주면 됩니다. 파일은 있는 그대로 사용됩니다. <strong>업로드도 복사도 하지 않습니다</strong>.</p>
       </div>
     </div>
-    <div data-i18n="b6ecc156" class="note"><strong>상태:</strong> 활발히 개발 중입니다. Windows 10 x64에서 테스트했습니다. 이전 버전은 Linux와 macOS의 CI 테스트를 통과했지만, <strong>0.3.0 버전은 아직 그곳에서 실행해 보지 않았고</strong> 아무도 그곳에서 앱을 직접 사용해 본 적이 없습니다. 아직 바이너리는 없습니다.</div>
+    <div data-i18n="a5a6c5d6" class="note"><strong>상태:</strong> 활발히 개발 중입니다. Windows 10 x64에서 테스트했습니다. 이전 버전은 Linux와 macOS의 CI 테스트를 통과했지만, <strong>0.4.0 버전은 아직 그곳에서 실행해 보지 않았고</strong> 아무도 그곳에서 앱을 직접 실행해 보지 않았습니다. 아직 바이너리는 없습니다.</div>
   </div>
 </section>
 
@@ -144,12 +144,27 @@
       <li data-i18n="8e56681c"><strong>모델 작게 만들기</strong>(모델 탭): 이미 가지고 있는 모델의 더 작은 사본(<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> 또는 <code>Q4_0</code>)을 Rust로 작성된 Buriti 자체 양자화 도구로 만듭니다. <code>llama-quantize</code>는 사용하지 않습니다. 먼저 정확한 크기를 보여 주고, 디스크 여유 공간을 확인하며, 취소할 수 있고, 원본은 절대 변경하지 않습니다. 테스트 모델 두 개에서, 모델의 행 크기가 허용하는 경우 이 형식들의 출력이 llama.cpp의 출력과 바이트 단위로 동일했습니다. 큰 모델이나 Windows 외의 환경에서는 테스트하지 않았습니다.</li>
       <li data-i18n="b188c0bc"><strong>LoRA 어댑터</strong>: 모델 위에 작은 파일(언어, 주제, 문체)을 추가합니다. 파일은 있는 자리에서 사용되며 아무것도 복사되지 않습니다. 자체 엔진에서는 Qwen2, Qwen3, Llama 모델에서 가중치에 병합하지 않고 작동하며, llama.cpp에서는 그대로 전달됩니다. 실제 어댑터 하나로 한 테스트에서 두 엔진은 가장 유력한 토큰에서 일치했고 비슷한 크기로 변했습니다. 생성은 약 8%, 프롬프트 처리는 12~19% 느려졌습니다. GPU를 선택해도 CPU에서 계산합니다.</li>
       <li data-i18n="f22f098a"><strong>번역 버튼</strong>은 메시지 입력창 옆에 있습니다: 자체 번역 모델이 있는 창이 열리며, 모델은 그 창에서 선택합니다(TranslateGemma 4B, 모델 탭에서 내려받음; 설치되어 있지 않으면 창이 모델 탭의 해당 항목으로 안내합니다). 채팅 모델과는 별개이며 채팅 모델은 건드리지 않습니다. 51개 언어 사이를 번역하고, 언어별로 모델 제작자가 그 언어를 잘 평가했는지, 덜 평가했는지, 전혀 평가하지 않았는지를 알려 줍니다(제작자가 공개한 평가 기준). 텍스트는 대화에 저장되지 않습니다.</li>
+      <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code>는 문서가 질의에 얼마나 잘 답하는지에 따라 문서를 정렬합니다. 자체 엔진에서는 Qwen3-Reranker 0.6B를, llama.cpp를 통해서는 BGE reranker v2 m3를 사용합니다. 25개 질문으로 한 문서 테스트에서는 이득이 없었으므로, 요청에서 지정하지 않는 한 문서 검색은 이를 사용하지 않습니다.</li>
+      <li data-i18n="817c2aca"><strong>더 빠른 K-quant 및 IQ 커널</strong>(자체 엔진): Q2_K와 Q3_K 내적 및 IQ 형식을 다시 작성했으며, 결과는 비트 단위로 동일합니다. 커널 마이크로 벤치마크에서 프리필 폭(한 번에 4개와 8개 토큰)은 12%에서 73% 빨라졌고, Q2_K와 Q3_K의 생성은 최대 42% 빨라졌습니다. 모델 전체의 속도는 측정하지 않았습니다.</li>
+      <li data-i18n="d4afbf98"><strong>Hugging Face 폴더를 GGUF로 변환</strong>(현재는 API를 통해): 부동소수점 safetensors 모델을 프로그램을 벗어나지 않고 GGUF 파일(F16, BF16, F32 또는 Q8_0, Q4_0, Q5_0, Q4_K_M, Q5_K_M으로 양자화)로 변환합니다.</li>
+      <li data-i18n="43a0630f"><strong>스캔한 PDF</strong>: PDF에 텍스트 레이어가 없으면 페이지를 이미지로 만들어 이미지를 볼 수 있는 모델에 한 번에 한 페이지씩 보내며, 페이지 사이를 이동하는 버튼이 있습니다.</li>
       <li data-i18n="a34fa393"><strong>Whisper 받아쓰기(선택 사항인 두 번째 엔진)</strong>: whisper.cpp는 SHA-256 확인과 함께 내려받으며 <code>127.0.0.1</code>에서만 대기하고, SRT와 VTT 자막을 위한 실제 타임스탬프를 제공합니다. macOS에서는 사용할 수 없습니다(공식 바이너리가 없음). 가장 작은 모델과 합성 음성으로만 처음부터 끝까지 테스트했습니다(영어는 정확, 그 모델로는 포르투갈어가 미흡). 로컬 포트에는 비밀번호가 없습니다. <a href="#security">보안</a>을 참고하세요.</li>
       <li data-i18n="e5b5fa63"><strong>제안 및 문제 신고</strong>: 도움말 페이지에서 <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub 이슈</a>로 보내는 방법을 설명합니다. 양식에서 도움이 되는 정보(시스템, 메모리, 모델, 엔진)를 묻고 개인 정보를 보내지 말라고 안내합니다.</li>
+      <li data-i18n="3121e28f"><strong>Hugging Face에서 모델 추가</strong>: 주소를 입력하면 Buriti가 저장소를 읽고 커밋을 고정하며, Hub에서 받은 SHA-256과 일치하는 파일만 받아들입니다. gated 저장소와 비공개 저장소는 거부됩니다. 여러 파일로 나뉜 대형 모델(<code>-00001-of-0000N</code>)은 하나의 작업으로 내려받으며, 파일마다 해시를 확인하고 이어받기를 지원합니다. 로컬 테스트 서버로는 시험했지만, 큰 실제 다운로드로는 아직 시험하지 않았습니다.</li>
+      <li data-i18n="709c63ca"><strong>"이 컴퓨터에서 실행 가능"</strong> 표시가 모든 모델 카드와 선택한 컨텍스트 크기에 나타납니다: 가능, 빠듯함, 불가능, 알 수 없음 중 하나이며, 모델 파일과 컨텍스트에 필요한 메모리를 바탕으로 합니다. CPU의 자체 엔진에 대해 모델 4개로 보정했으며, llama.cpp와 GPU 메모리는 보정하지 않았습니다.</li>
+      <li data-i18n="358ece2b">Windows와 Ubuntu용 llama.cpp <strong>CUDA 패키지</strong>로, Engine 탭에서 SHA-256 검증과 함께 내려받으며 GPU 세대에 따라 CUDA 버전을 고릅니다. 아직 어떤 NVIDIA GPU에서도 실행해 보지 않았습니다.</li>
+      <li data-i18n="c996b43f"><strong>어시스턴트, 폴더, 편집, 다시 생성</strong>: 시스템 프롬프트와 설정을 이름 있는 어시스턴트로 저장하고, 대화를 폴더로 묶고, 이미 보낸 메시지를 수정하거나 마지막 답변을 다시 생성할 수 있습니다. 모두 기록과 함께 암호화되어 저장됩니다. 테스트와 한 대의 컴퓨터에서 스크립트로 실행한 브라우저 점검으로 확인했으며, 스크린 리더로는 확인하지 않았습니다.</li>
+      <li data-i18n="62139e84"><strong>스스로 최신 상태를 유지하는 문서 색인</strong>(선택 사항, 색인별): Buriti는 가끔 폴더를 다시 읽고 변경된 파일만 다시 임베딩하며, 채팅이 진행 중이거나 노트북이 배터리로 동작 중일 때는 기다립니다(Windows 및 Linux). 임베딩 모델로 EmbeddingGemma와 BGE-M3를 선택할 수 있으며, 작은 테스트 코퍼스에서는 기본 모델과 거의 비슷한 빈도로 올바른 구절을 찾았습니다.</li>
+      <li data-i18n="36a4a415"><strong>이 문제 신고하기</strong>: 문제가 생기면 앱이 내용이 미리 채워진 GitHub 이슈를 제안합니다. 경로, 키, 이메일 주소, 채팅 내용은 먼저 제거됩니다. 사용자가 내용을 읽고 링크를 열어 본인의 GitHub 계정으로 직접 보냅니다. Buriti는 아무것도 보내지 않습니다.</li>
+      <li data-i18n="852e22e1"><strong>회사 네트워크</strong>: 설정에서 다운로드용 프록시와 추가 인증서를 지정할 수 있습니다. 사이트가 차단되면 IT 부서에 허용을 요청할 사이트 이름을 메시지로 알려 주며, 모든 파일, 크기, SHA-256, 주소가 담긴 내려받을 수 있는 목록으로 인터넷이 없는 컴퓨터에 모델을 직접 복사해 넣을 수 있습니다.</li>
+      <li data-i18n="5354f1c8"><strong>API에서 이름으로 모델 선택</strong>: <code>model</code>의 <code>/v1</code> 필드에 설치된 모델의 이름을 지정할 수 있으며, Buriti가 먼저 그 모델로 전환합니다(한 번에 하나). 알 수 없는 이름은 현재 로드된 모델이 대신 답하지 않고 거부됩니다. 유휴 상태일 때 각 모델을 로드된 채로 유지하는 시간은 모델별로 설정할 수 있습니다.</li>
+      <li data-i18n="f922e454"><strong>llama.cpp 추가 기능</strong>: llama.cpp를 통한 SmolVLM 이미지 처리, 비디오 메모리보다 큰 mixture-of-experts 모델을 위한 옵션, 카탈로그의 분할된 모델 파일. 아주 작은 모델에서만 확인했으며, 매우 큰 카탈로그 항목은 다운로드하거나 실행한 적이 없습니다.</li>
     </ul>
     <p data-i18n="58ce008e">카탈로그에는 0.5B부터 30B까지의 Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite, SmolVLM 모델이 있으며 모두 SHA-256으로 확인합니다(목록은 README). 로컬 API용 임베딩 모델도 있습니다. 상업적으로 쓰기 전에 각 모델의 라이선스를 확인하세요. 제한하거나 자체 약관이 있는 모델도 있습니다.</p>
     <p data-i18n="39fdb93c">llama.cpp 엔진에서만 실행되는 카탈로그 모델: <strong>GLM-OCR</strong>(문서 이미지의 글자를 읽음, MIT 라이선스), <strong>Granite Docling 258M</strong>(합성 페이지에서만 확인), <strong>EmbeddingGemma 300M</strong>과 <strong>bge-m3</strong>(검색용 임베딩이며 채팅용이 아님), <strong>gpt-oss 20B</strong>(12GB 추론 모델: 16GB 컴퓨터에서 불러오는 데 약 11분이 걸렸고 짧은 테스트에서 초당 약 1~3토큰을 생성했습니다).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong>는 Buriti 자체 엔진과 llama.cpp 모두에서 실행됩니다(llama.cpp와 대조 확인: 텍스트 11개 중 11개에서 토큰 ID가 동일했고, 짧은 텍스트 4개에서 같은 크기의 float 기준 대비 오차가 llama.cpp와 같은 수준이었습니다). 커뮤니티 변환본이며 번역 창에 필요합니다.</p>
+    <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B와 Llama 8B</strong>(<code>&lt;think&gt;</code> 태그 안에서 생각하는 추론 모델)는 Buriti의 자체 엔진과 llama.cpp에서 모두 실행됩니다. 1.5B는 F16 파일로 llama.cpp와 대조했으며, 짧은 텍스트 4개에서 top-10이 같았고 logit 차이는 0.0011 이내였습니다. 8B는 Q8_0과 Q4_K_M 파일로 확인했으며, 텍스트 4개에서 토큰 ID, 채팅 프롬프트 ID, top-1이 같았습니다. 14B 증류 모델은 llama.cpp로만 실행됩니다.</p>
+    <p data-i18n="082efb21"><strong>자체 엔진의 실험적 지원:</strong> <em>실험적</em>으로 표시된 모델은 아키텍처를 구현하고 llama.cpp와 대조했지만, 모델 전체는 검증된 모델과 같은 기준으로 증명되지 않았습니다(예를 들어 비교할 F16 파일이 없습니다). 현재는 <strong>Qwen 3.5 2B</strong>와 <strong>gpt-oss 20B</strong>입니다. gpt-oss 20B는 12 GB 파일과 많은 메모리가 필요합니다. 16 GB 컴퓨터에서 파일이 하드 디스크에 있을 때 로드하는 데 몇 분이 걸렸고 초당 2토큰에 훨씬 못 미치게 생성했습니다. Qwen 3.5 0.8B는 검증되었습니다. 가중치를 F32로 넓히면 logit이 llama.cpp와 0.0006 이내로 일치합니다.</p>
   </div>
 </section>
 
@@ -187,6 +202,8 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">양자화된 파일만(근거가 약함)</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">양자화된 파일만(근거가 약함)</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5 (Gated DeltaNet 하이브리드)</td><td data-i18n="7c1ab6cd">0.8B: 토큰 ID, 채팅 ID, F32로 넓힌 logit이 0.0006 이내. 2B(실험적): 토큰 ID와 채팅 ID 동일, 양자화 오차는 llama.cpp의 약 0.87</td></tr>
+          <tr><td data-i18n="6b17858c">gpt-oss 20B (실험적)</td><td data-i18n="e622af86">실제 12 GB 파일: 텍스트 5개에서 top-1과 처음 생성된 8개 토큰이 같았지만, 한 텍스트는 평균 logprob이 0.31 다릅니다. 대조할 F16 파일은 없습니다</td></tr>
         </tbody>
       </table>
     </div>
@@ -210,6 +227,7 @@
           <tr><td data-i18n="6ecf26df">CPU에서 실행</td><td data-i18n="fb360f9c" class="yes">예</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
           <tr><td data-i18n="6994ffdb">AVX2/F16C를 지원하는 x86-64</td><td data-i18n="daf7e6f0" class="yes">예(전용 kernel 사용, 다른 CPU는 범용 폴백)</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
           <tr><td data-i18n="4a8f14b7">NEON을 지원하는 ARM64</td><td data-i18n="fdba1d92">구현됨. 에뮬레이션, 크로스 컴파일, 런타임 자체 테스트로만 검증. 속도는 측정하지 않음</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
+          <tr><td data-i18n="53a4c8fc">MLX 모델 폴더 (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS 전용. Windows에서 테스트 파일로 빌드하고 시험했으며, Mac에서는 한 번도 실행하지 않았습니다</td><td data-i18n="fd128635" class="no">아니요</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">선택 사항; GPU 한 종에서 확인</td><td data-i18n="4a6856d2">llama.cpp에 따름</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">분명한 메시지와 함께 거부</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
           <tr><td data-i18n="09e871c9">이미지</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">아니요</td></tr>
@@ -218,6 +236,9 @@
         </tbody>
       </table>
     </div>
+    <h3 data-i18n="34e2f37a">MLX 모델 (macOS 전용, Mac에서 시험하지 않음)</h3>
+    <p data-i18n="224d31c9">macOS에서는 자체 엔진이 Hugging Face의 <strong>MLX</strong> 모델 폴더(<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code>, safetensors)도 읽을 수 있습니다. 우선 Qwen 2 / 2.5, Qwen 3, Llama 3.x를 4비트와 float 가중치로 지원합니다. 이 모델에는 llama.cpp를 쓰지 않고 변환기도 거치지 않습니다. 폴더를 직접 읽고 4비트 가중치를 엔진의 <code>Q4_1</code> 블록으로 다시 묶습니다. Models 페이지의 MLX 탭은 모든 시스템에서 보이지만, 이 모델의 다운로드와 사용은 macOS에서만 켜지며 다른 곳에서는 버튼이 꺼져 있고 이유를 알려 줍니다. 다운로드는 엄선한 목록에서 이루어지며 모든 파일을 SHA-256으로 검증합니다.</p>
+    <div data-i18n="d2bffd19" class="note"><strong>솔직한 현재 상태:</strong> 이 기능은 Windows에서만, 테스트 파일과 에뮬레이션한 NEON으로 빌드하고 시험했습니다. Mac에서는 한 번도 실행한 적이 없고, 실제 MLX 모델을 불러오거나 질문해 본 적도 없습니다. 속도, 정확도(4비트 MLX 모델은 같은 모델의 <code>Q4_K_M</code>보다 정확도가 낮을 수 있음), 메모리 사용량, 실제 모델의 채팅 템플릿은 검증되지 않았습니다. CPU만 지원하며, MLX 8비트와 MLX 폴더의 Mistral, Gemma, Phi는 아직 지원하지 않습니다.</div>
     <p data-i18n="a68818a8" class="muted">검증 범위 밖: Gemma 3 12B 이상, 그리고 Phi longrope 모델에서 약 8천 토큰을 넘는 컨텍스트.</p>
   </div>
 </section>
@@ -582,15 +603,17 @@
     <h2 data-i18n="78c2424e">로드맵과 한계</h2>
     <h3 data-i18n="8f99072d">현재의 한계</h3>
     <ul>
-      <li data-i18n="02af6878"><strong>Windows 10 컴퓨터 한 대</strong>에서만 직접 테스트했습니다. Linux와 macOS는 이전 버전으로 CI에서만 확인했습니다(0.3.0은 아직 그곳에서 실행하지 않았습니다).</li>
+      <li data-i18n="a22aeefd"><strong>Windows 10 컴퓨터 한 대</strong>에서 직접 테스트했습니다. Linux와 macOS는 CI에서만, 이전 버전으로 테스트했습니다(0.4.0은 아직 그곳에서 실행해 보지 않았습니다).</li>
       <li data-i18n="cfcb7821">GPU 지원은 보급형 카드 한 종에서만 측정했습니다.</li>
       <li data-i18n="43250925">아직 미리 빌드된 바이너리, 설치 프로그램, 코드 서명이 없습니다.</li>
+      <li data-i18n="afda00a3">MLX 모델(macOS 전용)은 Windows에서 테스트 파일과 에뮬레이션한 NEON으로 빌드하고 시험했습니다. Mac에서는 한 번도 실행하지 않았고 실제 MLX 모델도 불러오지 않았습니다.</li>
       <li data-i18n="0803f385">ARM64의 NEON kernel은 에뮬레이션, 크로스 컴파일, 자체 테스트로 검증했으며(ARM 머신이 없었습니다) 따라서 속도는 측정하지 않았습니다.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">계획</h3>
     <ul>
       <li data-i18n="1d985d98">1B~3B 모델의 prefill 속도: 곱셈-누산당 명령어 수가 적은 kernel, AVX-VNNI, LTO 릴리스 빌드, Llama 3.2 3B 재측정.</li>
       <li data-i18n="52a7d453">NEON: 실제 ARM(Apple Silicon, Raspberry Pi 5)에서 측정하고 <code>sdot</code> 사용.</li>
+      <li data-i18n="2c3a815c">MLX: Mac에서의 첫 실제 시험(작은 모델, float 모델 대비 logits, 채팅, 속도). 그다음 MLX 8비트와 더 많은 모델 계열.</li>
       <li data-i18n="800bc2d7">API: tool calling 모델 확대; 실제 편집기 테스트.</li>
       <li data-i18n="3639d5b2">배포: CI에서 빌드한 바이너리(Windows는 MSVC), 히스토리 키용 선택적 마스터 비밀번호 또는 OS 키스토어, 갱신 가능한 카탈로그.</li>
     </ul>

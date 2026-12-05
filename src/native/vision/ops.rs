@@ -70,7 +70,7 @@ pub fn gelu_ggml_f16(x: f32) -> f32 {
 #[cfg(target_arch = "x86_64")]
 pub fn has_avx2() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+    *OK.get_or_init(|| (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
 }
 #[cfg(not(target_arch = "x86_64"))]
 pub fn has_avx2() -> bool {

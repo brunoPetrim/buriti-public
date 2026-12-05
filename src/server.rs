@@ -72,16 +72,26 @@ pub fn router(state: Shared) -> Router {
         .route("/system", get(system))
         .route("/resources", get(resources))
         .route("/parallel", get(crate::parallel::plan_handler))
+        .route("/fit", get(crate::fit_api::handler))
         .route("/vision", get(vision_caps))
         .route("/audio", get(audio_caps))
+        .route("/thinking", get(thinking_caps))
         .route("/catalog", get(catalog_list))
         .route("/catalog/download", post(catalog_download))
+        .route("/offline-kit", get(crate::offline_kit::handler))
         .route("/engine/download", post(engine_download))
+        .route("/engine/cuda", get(cuda_info))
+        .route("/engine/cuda/plan", get(cuda_plan))
+        .route("/engine/cuda/download", post(cuda_download))
+        .route("/engine/cuda/use", post(cuda_use))
         .route("/whisper", get(whisper_info))
         .route("/whisper/download", post(whisper_download))
         .route("/quantize/estimates", get(quantize_estimates))
         .route("/quantize/start", post(quantize_start))
         .route("/quantize/cancel", post(quantize_cancel))
+        .route("/convert/estimates", get(convert_estimates))
+        .route("/convert/start", post(convert_start))
+        .route("/convert/cancel", post(convert_cancel))
         .route("/downloads", get(downloads_list))
         .route("/downloads/cancel", post(downloads_cancel))
         .route("/engine/status", get(engine_status))
@@ -93,6 +103,7 @@ pub fn router(state: Shared) -> Router {
         .route("/translate/models", get(crate::translate::models_handler))
         // bytes de PDF vão só para este servidor local; o corpo é lido com teto dentro do handler
         .route("/attach/pdf", post(attach_pdf).layer(DefaultBodyLimit::disable()))
+        .route("/attach/pdf-page", post(crate::pdf_scan::attach_pdf_page).layer(DefaultBodyLimit::disable()))
         .route("/attach/docx", post(attach_docx).layer(DefaultBodyLimit::disable()))
         .route("/apikey", get(apikey_get).post(apikey_regenerate))
         .route("/chats", get(chats_list).post(chat_create))
@@ -101,6 +112,16 @@ pub fn router(state: Shared) -> Router {
         .merge(crate::search::routes())
         // LoRA adapters (D127)
         .merge(crate::lora_api::routes())
+        // models of several files and Hugging Face addresses (D131)
+        .merge(crate::hf::routes())
+        // MLX / Hugging Face model folders (MLX/HF project)
+        .merge(crate::mlx_api::routes())
+        // presets and folders of conversations (D139)
+        .merge(crate::organize_api::routes())
+        // certificates, proxy and the connection test (D138)
+        .merge(crate::netcfg::routes())
+        // "Report this problem": redaction, prefilled GitHub issue link, last crash (D143)
+        .merge(crate::report::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     Router::new()
@@ -111,6 +132,8 @@ pub fn router(state: Shared) -> Router {
         .route("/i18n4.js", get(i18n4_js))
         .route("/i18n5.js", get(i18n5_js))
         .route("/search.js", get(|| async { js(include_str!("../web/search.js")) }))
+        .route("/report.js", get(|| async { js(include_str!("../web/report.js")) }))
+        .route("/organize.js", get(|| async { js(include_str!("../web/organize.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -197,7 +220,10 @@ async fn get_settings(State(st): State<Shared>) -> Json<Settings> {
 }
 
 pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Settings>) -> Result<Json<Value>, ApiErr> {
-    let new = new.sanitize().map_err(err400)?;
+    let mut new = new.sanitize().map_err(err400)?;
+    crate::hfmodel::gate::check_settings(&new, &st.paths).map_err(err400)?;
+    // An MLX model folder only runs in the own engine: switch to it instead of failing at start (MLX plan, T6).
+    crate::hfmodel::gate::use_native_for(&mut new);
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());
 
@@ -221,15 +247,30 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
 
 async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     let mut models = Vec::new();
+    let fit_ctx = crate::fit_api::context(&st, &Default::default()).await;
     let mut rd = tokio::fs::read_dir(&st.paths.models).await.map_err(err500)?;
     while let Some(e) = rd.next_entry().await.map_err(err500)? {
         let name = e.file_name().to_string_lossy().to_string();
         if name.to_ascii_lowercase().ends_with(".gguf") {
-            let size = e.metadata().await.map(|m| m.len()).unwrap_or(0);
+            let mut size = e.metadata().await.map(|m| m.len()).unwrap_or(0);
             let embedding = catalog::CATALOG.iter().any(|e| e.embedding && e.file == name);
-            models.push(json!({ "name": name, "size": size, "embedding": embedding }));
+            // a split model (D131) is listed ONCE, by its first shard, with the total size, and only when every shard is there
+            let mut parts = 1;
+            if crate::split::is_later_shard(&name) {
+                continue;
+            }
+            if crate::split::is_first(&name) {
+                match crate::split::group_in(&st.paths.models, &name) {
+                    Some((n, total)) => (parts, size) = (n, total),
+                    None => continue,
+                }
+            }
+            let source = crate::hf::read_source(&st.paths.models, &name);
+            let fit = fit_ctx.file_json(&st.paths.models.join(&name), &st.paths);
+            models.push(json!({ "name": name, "size": size, "embedding": embedding, "parts": parts, "source": source, "fit": fit }));
         }
     }
+    models.extend(crate::hfmodel::folder::list_installed(&st.paths)); // MLX/HF model folders
     models.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(Json(json!({ "dir": st.paths.models.display().to_string(), "models": models })))
 }
@@ -255,6 +296,8 @@ async fn system(State(st): State<Shared>) -> Json<Value> {
         "engine_path": bin.display().to_string(),
         "data_dir": st.paths.home.display().to_string(),
         "key_file": st.paths.key_file().display().to_string(),
+        "mlx_supported": crate::hfmodel::gate::mlx_supported(),
+        "mlx_reason_code": crate::hfmodel::gate::reason_code(),
     }))
 }
 
@@ -271,7 +314,7 @@ async fn resources(State(st): State<Shared>) -> Json<Value> {
     sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
     let app: u64 = pids.iter().filter_map(|p| sys.process(*p)).map(|p| p.memory()).sum();
     let s = st.settings.read().await.clone();
-    let model_bytes = s.model_file(&st.paths).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+    let model_bytes = s.model_file(&st.paths).ok().map(|p| crate::hfmodel::folder::bytes_of(&p)).unwrap_or(0);
     let total_mb = sys.total_memory() / 1_048_576;
     Json(json!({
         "ram_total_mb": total_mb,
@@ -368,6 +411,11 @@ async fn vision_caps(State(st): State<Shared>) -> Json<Value> {
     }
 }
 
+/// D173: whether the loaded model has a thinking on/off switch; the UI shows its checkbox only when `switch` is true.
+async fn thinking_caps(State(st): State<Shared>) -> Json<Value> {
+    Json(json!({ "switch": active(&st).await.thinking_switch() }))
+}
+
 /// What the active engine does with audio (`null` = nothing); the UI only prepares an audio when this is set.
 async fn audio_caps(State(st): State<Shared>) -> Json<Value> {
     match active(&st).await.audio() {
@@ -380,19 +428,22 @@ async fn audio_caps(State(st): State<Shared>) -> Json<Value> {
 }
 
 async fn catalog_list(State(st): State<Shared>) -> Json<Value> {
+    let fit_ctx = crate::fit_api::context(&st, &Default::default()).await;
     let entries: Vec<Value> = catalog::CATALOG
         .iter()
         .map(|e| {
             json!({
                 "id": e.id, "name": e.name, "desc": e.desc, "file": e.file,
-                "size": e.size, "min_ram_gb": e.min_ram_gb, "native": e.native,
+                "size": e.size, "min_ram_gb": e.min_ram_gb, "native": e.native, "native_state": catalog::native_state(e),
                 "provider": e.provider, "released": e.released, "params": e.params, "ctx_k": e.ctx_k,
-                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding, "translation": e.translation,
-                "installed": st.paths.models.join(e.file).is_file() && catalog::mmproj_for(e.id).is_none_or(|_| st.paths.models.join(catalog::mmproj_file(e)).is_file()),
+                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding, "rerank": e.rerank, "translation": e.translation,
+                "installed": catalog::is_installed(&st.paths.models, e),
+                "parts": catalog::part_count(e),
                 "vision": catalog::mmproj_for(e.id).is_some_and(|m| m.audio_languages.is_empty()),
                 "audio": catalog::mmproj_for(e.id).is_some_and(|m| !m.audio_languages.is_empty()),
                 "audio_languages": catalog::mmproj_for(e.id).map_or(&[][..], |m| m.audio_languages),
                 "mmproj_size": catalog::mmproj_for(e.id).map_or(0, |m| m.size),
+                "fit": fit_ctx.catalog_json(e, &st.paths),
             })
         })
         .collect();
@@ -416,6 +467,64 @@ async fn catalog_download(State(st): State<Shared>, Json(b): Json<IdBody>) -> Re
 
 async fn engine_download(State(st): State<Shared>, Json(b): Json<BackendBody>) -> Result<Json<Value>, ApiErr> {
     st.downloads.start_engine(st.paths.clone(), b.backend).map_err(err400)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- the CUDA package of llama.cpp (D133)
+
+#[derive(Deserialize)]
+struct CudaBody {
+    #[serde(default)]
+    version: String,
+}
+
+/// State of the CUDA package for Settings: local files and the GPU discovery only (no network, nothing of NVIDIA is run).
+async fn cuda_info(State(st): State<Shared>) -> Json<Value> {
+    let d = gpu::discover_isolated().await;
+    let chosen = st.settings.read().await.cuda_version.clone();
+    Json(crate::download::cuda::describe(&st.paths, &d.adapters, crate::download::cuda::Plat::this(), &chosen))
+}
+
+/// The release that would be downloaded and its sizes (asks GitHub).
+async fn cuda_plan(State(st): State<Shared>, Query(q): Query<CudaBody>) -> Result<Json<Value>, ApiErr> {
+    use crate::download::cuda;
+    let plat = cuda::Plat::this().ok_or_else(|| err400(cuda::unsupported()))?;
+    let d = gpu::discover_isolated().await;
+    let major = cuda::resolve_major(&q.version, plat, &cuda::nvidia_of(&d.adapters)).map_err(err400)?;
+    let pick = st.downloads.cuda_plan(major, plat, cuda::CUDA_RELEASES_URL).await.map_err(err400)?;
+    Ok(Json(cuda::plan_json(&pick)))
+}
+
+async fn cuda_download(State(st): State<Shared>, Json(b): Json<CudaBody>) -> Result<Json<Value>, ApiErr> {
+    use crate::download::cuda;
+    let plat = cuda::Plat::this().ok_or_else(|| err400(cuda::unsupported()))?;
+    let d = gpu::discover_isolated().await;
+    let major = cuda::resolve_major(&b.version, plat, &cuda::nvidia_of(&d.adapters)).map_err(err400)?;
+    // the running server may hold files of the package that is about to be replaced
+    if st.paths.cuda_active() {
+        st.engines.llama.stop().await;
+    }
+    st.downloads.start_cuda(st.paths.clone(), major).map_err(err400)?;
+    Ok(Json(json!({ "ok": true, "major": major })))
+}
+
+#[derive(Deserialize)]
+struct CudaUseBody {
+    /// "cuda" or "default" (the CPU or Vulkan package)
+    backend: String,
+}
+
+/// Switches between the CUDA package and the default one without downloading anything; the engine is stopped (the user starts it again).
+async fn cuda_use(State(st): State<Shared>, Json(b): Json<CudaUseBody>) -> Result<Json<Value>, ApiErr> {
+    let which = match b.backend.as_str() {
+        "cuda" | "default" => b.backend.as_str(),
+        _ => return Err(err400(crate::errcode::coded("err_bad_backend", &[], "invalid backend"))),
+    };
+    if which == "cuda" && crate::config::find_file_pub(&st.paths.cuda_engine_dir(), if cfg!(windows) { "llama-server.exe" } else { "llama-server" }, 3).is_none() {
+        return Err(err400(crate::errcode::coded("err_cuda_not_installed", &[], "The CUDA package is not installed.")));
+    }
+    st.engines.llama.stop().await;
+    crate::download::cuda::write_backend(&st.paths, which).map_err(err500)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -516,6 +625,47 @@ async fn quantize_cancel(State(st): State<Shared>) -> Json<Value> {
     Json(json!({ "ok": true }))
 }
 
+// ------------------------------------------------------- Hugging Face folder -> GGUF (D151)
+
+/// Sizes and free space for every output type of a float model folder (`model` = "mlx/<id>" or `path` = absolute folder).
+async fn convert_estimates(State(st): State<Shared>, Query(q): Query<QuantQuery>) -> Result<Json<Value>, ApiErr> {
+    let dir = crate::download::convert_job::resolve_folder(&st.paths, q.model.as_deref(), q.path.as_deref()).map_err(err400)?;
+    let (free_fn, models) = (st.downloads.free_space_fn(), st.paths.models.clone());
+    tokio::task::spawn_blocking(move || {
+        let free = if models.is_dir() { free_fn(&models) } else { None };
+        crate::download::convert_job::describe(&dir, free)
+    })
+    .await
+    .map_err(err500)?
+    .map(Json)
+    .map_err(err400)
+}
+
+#[derive(Deserialize)]
+struct ConvertStart {
+    model: Option<String>,
+    path: Option<String>,
+    /// "keep", "F16", "BF16", "F32" or a quantizer type ("Q8_0", "Q4_K_M", ...); never an output path
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+async fn convert_start(State(st): State<Shared>, Json(b): Json<ConvertStart>) -> Result<Json<Value>, ApiErr> {
+    let target = crate::hfmodel::arch::convert::Target::parse(&b.kind).map_err(err400)?;
+    let dir = crate::download::convert_job::resolve_folder(&st.paths, b.model.as_deref(), b.path.as_deref()).map_err(err400)?;
+    let (paths, free_fn) = (st.paths.clone(), st.downloads.free_space_fn());
+    let prep = tokio::task::spawn_blocking(move || crate::download::convert_job::prepare(&paths, dir, target, &*free_fn)).await.map_err(err500)?.map_err(err400)?;
+    let out = prep.out_name.clone();
+    let threads = st.settings.read().await.threads as usize;
+    let (id, seq) = st.downloads.start_convert(prep, threads).map_err(|e| (StatusCode::CONFLICT, e))?;
+    Ok(Json(json!({ "ok": true, "id": id, "seq": seq, "output": out })))
+}
+
+async fn convert_cancel(State(st): State<Shared>) -> Json<Value> {
+    st.downloads.cancel_convert();
+    Json(json!({ "ok": true }))
+}
+
 // --------------------------------------------------------------------- motor
 
 async fn engine_status(State(st): State<Shared>) -> Json<Value> {
@@ -561,7 +711,7 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
         max_tokens: body.get("max_tokens").and_then(Value::as_u64).map(|v| v as u32),
         stop: vec![],
-        sampling: Default::default(),
+        sampling: crate::engine::SamplingOpts { enable_thinking: crate::openai::parse_enable_thinking(&body), ..Default::default() },
         images,
         audios,
         constraint: None,
@@ -627,7 +777,7 @@ fn model_present(models: &std::path::Path, model: &str) -> bool {
     if p.is_absolute() {
         model.to_ascii_lowercase().ends_with(".gguf") && p.is_file()
     } else {
-        crate::config::valid_model_name(model) && models.join(model).is_file()
+        (crate::config::valid_model_name(model) && models.join(model).is_file()) || crate::hfmodel::folder::present(models, model)
     }
 }
 

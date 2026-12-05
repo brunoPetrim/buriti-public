@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Pou itilize yon modèl ou deja genyen, endike Buriti chemen <code>.gguf</code> la. Dosye yo itilize kote yo ye a: <strong>anyen pa voye ni kopye</strong>.</p>
       </div>
     </div>
-    <div data-i18n="b6ecc156" class="note"><strong>Estati:</strong> an devlopman aktif. Teste sou Windows 10 x64. Yon vèsyon pi ansyen te pase tès CI yo sou Linux ak macOS; <strong>vèsyon 0.3.0 poko egzekite la a</strong>, e pèsonn pa janm itilize aplikasyon an alamen la a. Poko gen fichye binè ki pare.</div>
+    <div data-i18n="a5a6c5d6" class="note"><strong>Eta:</strong> an devlopman aktif. Teste sou Windows 10 x64. Yon vèsyon anvan te pase tès CI yo sou Linux ak macOS; <strong>vèsyon 0.4.0 pa janm egzekite la a ankò</strong>, e pèsonn pa egzekite aplikasyon an alamen la a. Poko gen binè.</div>
   </div>
 </section>
 
@@ -144,12 +144,27 @@
       <li data-i18n="8e56681c"><strong>Fè yon modèl pi piti</strong> (onglè Modèl): kreye yon kopi pi piti nan yon modèl ou deja genyen (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> oswa <code>Q4_0</code>) ak pwòp kwantizè Buriti a, ekri an Rust, san <code>llama-quantize</code>. Li montre gwosè egzak la anvan, li tcheke espas lib sou disk la, ou ka anile l, e li pa janm chanje orijinal la. Sou de modèl tès, sòti li a te idantik oktè pa oktè ak sa llama.cpp pou fòma sa yo, kote gwosè ranje modèl la pèmèt sa. Pa teste sou gwo modèl oswa deyò Windows.</li>
       <li data-i18n="b188c0bc"><strong>Adaptè LoRA</strong>: ajoute yon ti fichye (yon lang, yon sijè, yon style) sou tèt yon modèl; yo itilize l kote l ye a e yo pa kopye anyen. Nan pwòp motè a, li mache ak modèl Qwen2, Qwen3 ak Llama, san yo pa fusyone l ak pwa yo; ak llama.cpp, yo pase l jan l ye a. Nan yon tès ak yon vrè adaptè, de motè yo te dakò sou token ki pi probab la epi yo te deplase ak kantite ki sanble; jenerasyon an te apeprè 8% pi dousman e trètman prompt la 12 a 19% pi dousman. Li kalkile sou CPU menm lè yo chwazi GPU.</li>
       <li data-i18n="f22f098a"><strong>Bouton Tradui</strong> bò bwat mesaj la: li ouvri yon fenèt ak pwòp modèl tradiksyon li, yo chwazi la a (TranslateGemma 4B, ou telechaje nan onglè Modèl yo; si li pa enstale, fenèt la mennen w nan antre li nan Modèl yo). Li separe de modèl chat la, yo pa manyen l. Li tradui ant 51 lang epi li di w, pou chak lang, si otè modèl la te mezire l byen, mwens byen oswa pa menm yon ti kras (evalyasyon yo te pibliye a). Yo pa anrejistre tèks la nan konvèsasyon ou yo.</li>
+      <li data-i18n="3633ce98"><strong>API Rerank</strong>: <code>POST /v1/rerank</code> klase dokiman selon jan yo reponn yon kesyon, avèk Qwen3-Reranker 0.6B sou motè pa nou an oswa BGE reranker v2 m3 atravè llama.cpp. Nan tès dokiman nou an ak 25 kesyon, li pa bay okenn amelyorasyon, konsa rechèch dokiman an pa sèvi avè l sof si yon demann mande l.</li>
+      <li data-i18n="817c2aca"><strong>Nwayo K-quant ak IQ pi rapid</strong> nan motè pwòp la: yo reekri pwodui eskalè Q2_K ak Q3_K yo ak fòma IQ yo, san rezilta yo chanje yon sèl bit. Nan yon mikwo-benchmark nwayo, lajè prefill yo (4 ak 8 token alafwa) te kouri 12% rive 73% pi vit, e jenerasyon an jiska 42% pi vit pou Q2_K ak Q3_K; yo pa mezire vitès yon modèl antye.</li>
+      <li data-i18n="d4afbf98"><strong>Konvèti yon katab Hugging Face an GGUF</strong> (pa API pou kounye a): modèl safetensors an flotan yo vin fichye GGUF (F16, BF16, F32, oswa kwantize an Q8_0, Q4_0, Q5_0, Q4_K_M oswa Q5_K_M) san kite pwogram nan.</li>
+      <li data-i18n="43a0630f"><strong>PDF eskane</strong>: lè yon PDF pa gen kouch tèks, yo voye yon paj kòm imaj bay yon modèl ki kapab wè imaj, yon paj alafwa, ak bouton pou deplase ant paj yo.</li>
       <li data-i18n="a34fa393"><strong>Transkripsyon ak Whisper (dezyèm motè opsyonèl)</strong>: whisper.cpp, telechaje ak verifikasyon SHA-256 e ki koute sèlman sou <code>127.0.0.1</code>, bay vrè makè tan pou soutit SRT ak VTT. Pa disponib sou macOS (pa gen binè ofisyèl). Teste de bout an bout sèlman ak pi piti modèl la ak yon vwa sentetik (anglè kòrèk, pòtigè pòv ak modèl sa a). Pò lokal li a pa gen modpas: gade <a href="#security">Sekirite</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Sijesyon ak rapò pwoblèm</strong>: paj Èd la eksplike ki jan pou voye yo kòm <a href="https://github.com/brunoPetrim/buriti-public/issues">issues sou GitHub</a>, ak fòm ki mande sa ki ede (sistèm, memwa, modèl, motè) epi ki avèti pou pa voye done pèsonèl.</li>
+      <li data-i18n="3121e28f"><strong>Ajoute yon modèl soti nan Hugging Face</strong> ak adrès li: Buriti li depo a, li fikse commit la epi li aksepte yon fichye sèlman si SHA-256 li soti nan Hub la koresponn; depo gated ak depo prive refize. Gwo modèl ki divize an plizyè fichye (<code>-00001-of-0000N</code>) telechaje kòm yon sèl travay, ak yon hash pou chak fichye ak repriz. Teste ak yon sèvè tès lokal, poko ak yon gwo telechajman reyèl.</li>
+      <li data-i18n="709c63ca"><strong>"Li antre sou òdinatè sa a"</strong> sou chak kat modèl ak pou gwosè kontèks ki chwazi a: li antre, li jis, li pa antre oswa enkoni, dapre fichye modèl la ak memwa kontèks la bezwen. Kalibre pou motè pwòp la sou CPU ak kat modèl; llama.cpp ak memwa GPU a pa kalibre.</li>
+      <li data-i18n="358ece2b"><strong>Pake CUDA</strong> pou llama.cpp sou Windows ak Ubuntu, telechaje nan onglè Engine ak yon verifikasyon SHA-256; li chwazi vèsyon CUDA dapre jenerasyon GPU a. Li poko janm fonksyone sou okenn GPU NVIDIA.</li>
+      <li data-i18n="c996b43f"><strong>Asistan, dosye, modifye ak rejenere</strong>: sere yon prompt sistèm ak paramèt kòm yon asistan ki gen non, gwoupe konvèsasyon yo nan dosye, modifye yon mesaj ou te deja voye oswa rejenere dènye repons lan. Tout bagay estoke chifre ansanm ak istwa a. Teste ak tès ak yon kouri navigatè ak script sou yon sèl machin, pa ak yon lektè ekran.</li>
+      <li data-i18n="62139e84"><strong>Endèks dokiman ki rete ajou poukont li</strong> (opsyonèl, pou chak endèks): Buriti re-li dosye a de tan zan tan epi li re-entegre sèlman fichye ki chanje yo, li tann pandan yon chat ap mache oswa lè òdinatè a sou batri (Windows ak Linux). Ou ka chwazi EmbeddingGemma ak BGE-M3 kòm modèl entegrasyon; sou yon ti kòpis tès, yo jwenn bon pasaj yo apeprè otan fwa ke modèl pa default la.</li>
+      <li data-i18n="36a4a415"><strong>Rapòte pwoblèm sa a</strong>: lè yon bagay echwe, aplikasyon an ofri yon issue GitHub ki deja ranpli. Chemen, kle, adrès imèl ak tèks chat ou yo retire anvan; ou li tèks la, ou louvri lyen an epi ou voye li ak pwòp kont GitHub ou. Buriti pa voye anyen.</li>
+      <li data-i18n="852e22e1"><strong>Rezo konpayi</strong>: Paramèt yo aksepte yon proxy ak sètifika siplemantè pou telechajman; lè yon sit bloke, mesaj la bay non sit la pou mande IT otorize l, epi yon lis telechajab ak chak fichye, gwosè, SHA-256 ak adrès pèmèt kopye modèl yo alamen pou yon òdinatè ki pa gen entènèt.</li>
+      <li data-i18n="5354f1c8"><strong>Chwazi modèl la pa non nan API a</strong>: chan <code>model</code> nan <code>/v1</code> ka bay non yon modèl ki enstale epi Buriti chanje sou li anvan (youn alafwa); yon non ki pa konni refize olye yon lòt modèl ki chaje reponn. Ou ka fikse pou chak modèl konbyen tan li rete chaje lè li san aktivite.</li>
+      <li data-i18n="f922e454"><strong>Ekstra llama.cpp</strong>: imaj ak SmolVLM atravè llama.cpp, opsyon pou modèl melanj-ekspè ki pi gwo pase memwa videyo a, ak fichye modèl divize nan katalòg la. Teste sèlman sou ti modèl; antre trè gwo nan katalòg la pa janm telechaje ni kouri.</li>
     </ul>
     <p data-i18n="58ce008e">Katalòg la gen modèl Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite ak SmolVLM, soti 0.5B rive 30B, chak verifye ak SHA-256 (lis la nan README). Gen tou yon modèl embedding pou API lokal la. Tcheke lisans chak modèl anvan itilizasyon komèsyal: gen ki limite l oswa ki gen pwòp kondisyon yo.</p>
     <p data-i18n="39fdb93c">Modèl katalòg ki mache sèlman sou motè llama.cpp: <strong>GLM-OCR</strong> (li tèks nan imaj dokiman, lisans MIT), <strong>Granite Docling 258M</strong> (verifye sèlman sou yon paj sentetik), <strong>EmbeddingGemma 300M</strong> ak <strong>bge-m3</strong> (embeddings pou rechèch, pa pou chat) ak <strong>gpt-oss 20B</strong> (modèl rezònman 12 GB: sou yon òdinatè 16 GB li pran apeprè 11 minit pou chaje epi li jenere apeprè 1 a 3 token pa segonn nan yon tès kout).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> mache nan pwòp motè Buriti a ak atravè llama.cpp (verifye kont llama.cpp: id token idantik sou 11 tèks sou 11 epi, sou kat tèks kout, yon erè kont yon referans float ki gen menm gwosè a ki egal ak erè llama.cpp la). Se yon konvèsyon kominote a, epi fenèt tradiksyon an bezwen li.</p>
+    <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B ak Llama 8B</strong> (modèl rezònman ki panse andedan tag <code>&lt;think&gt;</code>) mache nan motè pwòp Buriti a ak atravè llama.cpp. Yo verifye 1.5B a kont llama.cpp sou fichye F16 a: menm top-10 ak logits nan 0.0011 sou kat tèks kout. Yo verifye 8B a sou fichye Q8_0 ak Q4_K_M li yo: menm id token, menm id prompt chat ak menm top-1 sou kat tèks. Distil 14B a mache sèlman atravè llama.cpp.</p>
+    <p data-i18n="082efb21"><strong>Eksperimantal nan motè pwòp la:</strong> yon modèl make <em>eksperimantal</em> gen achitekti li enplemante e verifye kont llama.cpp, men yo pa pwouve tout modèl la ak menm nivo ak yon modèl verifye (pa egzanp, pa gen fichye F16 pou konpare). Jodi a sa yo se <strong>Qwen 3.5 2B</strong> ak <strong>gpt-oss 20B</strong>. gpt-oss 20B mande yon fichye 12 GB ak anpil memwa: sou yon òdinatè 16 GB ak fichye a sou yon disk di, chajman an te pran plizyè minit e jenerasyon an te byen anba 2 token pa segonn. Qwen 3.5 0.8B verifye: ak pwa li yo elaji an F32, logits yo dakò ak llama.cpp nan 0.0006.</p>
   </div>
 </section>
 
@@ -187,6 +202,8 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">Sèlman dosye quantized (prèv ki pi fèb)</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">Sèlman dosye quantized (prèv ki pi fèb)</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5 (ibrid Gated DeltaNet)</td><td data-i18n="7c1ab6cd">0.8B: id token, id chat ak logits elaji an F32 nan 0.0006. 2B (eksperimantal): id token ak id chat egal, erè kwantize a apeprè 0.87 nan sa llama.cpp</td></tr>
+          <tr><td data-i18n="6b17858c">gpt-oss 20B (eksperimantal)</td><td data-i18n="e622af86">Vrè fichye 12 GB: menm top-1 ak menm 8 premye token jenere sou 5 tèks, men yon tèks diferan pa 0.31 nan logprob mwayen; pa gen fichye F16 pou konpare</td></tr>
         </tbody>
       </table>
     </div>
@@ -210,6 +227,7 @@
           <tr><td data-i18n="6ecf26df">Mache sou CPU</td><td data-i18n="fb360f9c" class="yes">wi</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ak AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">wi (kernels eksplisit; chemen jenerik pou lòt CPU)</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
           <tr><td data-i18n="4a8f14b7">ARM64 ak NEON</td><td data-i18n="fdba1d92">enplemante; valide sèlman pa emulation, kwa-konpilasyon ak yon self-test pandan egzekisyon. Vitès pa mezire</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
+          <tr><td data-i18n="53a4c8fc">Dosye modèl MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS sèlman; konstwi ak teste sou Windows ak fichye tès, pa janm fonksyone sou yon Mac</td><td data-i18n="fd128635" class="no">non</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">opsyonèl; eseye sou yon sèl GPU</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">refize ak yon mesaj klè</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
           <tr><td data-i18n="09e871c9">Imaj</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">non</td></tr>
@@ -218,6 +236,9 @@
         </tbody>
       </table>
     </div>
+    <h3 data-i18n="34e2f37a">Modèl MLX (macOS sèlman, pa teste sou yon Mac)</h3>
+    <p data-i18n="224d31c9">Sou macOS, motè pwòp la kapab li tou dosye modèl <strong>MLX</strong> ki soti nan Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ak safetensors), anvan tout pou Qwen 2 / 2.5, Qwen 3 ak Llama 3.x, ak pwa 4-bit ak float. Yo pa itilize llama.cpp pou yo epi pa gen okenn konvètisè: dosye a li dirèkteman epi pwa 4-bit yo repake nan blòk <code>Q4_1</code> motè a. Onglè MLX paj Models la vizib sou tout sistèm, men telechaje ak itilize modèl sa yo aktive sou macOS sèlman; lòt kote, bouton li yo dezaktive epi di poukisa. Telechajman yo soti nan yon lis seleksyone epi yo verifye chak fichye ak yon SHA-256.</p>
+    <div data-i18n="d2bffd19" class="note"><strong>Eta onèt:</strong> sa a konstwi ak teste sou Windows sèlman, ak fichye tès ak NEON emile. Li pa janm fonksyone sou yon Mac, epi okenn vrè modèl MLX pa chaje ni poze kesyon. Vitès, presizyon (yon modèl MLX 4-bit ka mwens presi pase menm modèl la an <code>Q4_K_M</code>), itilizasyon memwa ak modèl chat vrè modèl yo pa verifye. CPU sèlman; MLX 8-bit ak Mistral, Gemma ak Phi nan dosye MLX poko sipòte.</div>
     <p data-i18n="a68818a8" class="muted">Verifikasyon an pa kouvri: Gemma 3 12B ak pi wo, ak kontèks ki depase anviwon 8 mil token sou modèl Phi longrope yo.</p>
   </div>
 </section>
@@ -582,15 +603,17 @@
     <h2 data-i18n="78c2424e">Roadmap ak limit yo</h2>
     <h3 data-i18n="8f99072d">Limit jodi a</h3>
     <ul>
-      <li data-i18n="02af6878">Teste alamen sou <strong>yon sèl machin Windows 10</strong>; Linux ak macOS sèlman nan CI, ak yon vèsyon pi ansyen (0.3.0 poko egzekite la a).</li>
+      <li data-i18n="a22aeefd">Teste alamen sou <strong>yon sèl machin Windows 10</strong>; Linux ak macOS sèlman nan CI, ak yon vèsyon anvan (0.4.0 pa janm egzekite la a ankò).</li>
       <li data-i18n="cfcb7821">Yo mezire sipò GPU a sou yon sèl kat ba nivo.</li>
       <li data-i18n="43250925">Pa gen binè ki prekonstwi, enstalatè ni siyati kòd ankò.</li>
+      <li data-i18n="afda00a3">Modèl MLX (macOS sèlman) te konstwi ak teste sou Windows ak fichye tès ak NEON emile; yo pa janm fonksyone sou yon Mac epi okenn vrè modèl MLX pa chaje.</li>
       <li data-i18n="0803f385">Sou ARM64, kernels NEON yo valide pa emulation, kwa-konpilasyon ak yon self-test (pa t gen okenn machin ARM disponib), kidonk vitès yo pa mezire.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planifye</h3>
     <ul>
       <li data-i18n="1d985d98">Vitès prefill pou modèl 1B a 3B: kernels ak mwens enstriksyon pa multiply-accumulate, AVX-VNNI, yon release build LTO ak remezire Llama 3.2 3B.</li>
       <li data-i18n="52a7d453">NEON: mezire sou vrè ARM (Apple Silicon, Raspberry Pi 5); itilize <code>sdot</code>.</li>
+      <li data-i18n="2c3a815c">MLX: yon premye vrè tès sou yon Mac (ti modèl, logits kont modèl float la, chat, vitès); answit MLX 8-bit ak plis fanmi modèl.</li>
       <li data-i18n="800bc2d7">API: plis modèl ak tool calling; teste vrè editè.</li>
       <li data-i18n="3639d5b2">Distribisyon: binè ki konstwi pa CI (MSVC sou Windows), modpas mèt opsyonèl oswa OS keystore pou kle istwa a, yon katalòg ki ka mete ajou.</li>
     </ul>

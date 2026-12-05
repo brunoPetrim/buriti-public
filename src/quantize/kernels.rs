@@ -54,12 +54,13 @@ pub fn ggml_id(d: Dtype) -> u32 {
         Dtype::IQ4XS => 23,
         Dtype::IQ1M => 29,
         Dtype::BF16 => 30,
+        Dtype::MXFP4 => 39,
     }
 }
 
 /// The inverse of `ggml_id`.
 pub fn from_ggml_id(t: u32) -> Option<Dtype> {
-    const ALL: [Dtype; 22] = [
+    const ALL: [Dtype; 23] = [
         Dtype::F32,
         Dtype::F16,
         Dtype::Q4_0,
@@ -82,6 +83,7 @@ pub fn from_ggml_id(t: u32) -> Option<Dtype> {
         Dtype::IQ4XS,
         Dtype::IQ1M,
         Dtype::BF16,
+        Dtype::MXFP4,
     ];
     ALL.into_iter().find(|d| ggml_id(*d) == t)
 }

@@ -1,6 +1,6 @@
 # Linux test plan (for the developer and their Claude)
 
-You are reading this because someone asked you to test Buriti 0.3.0 on Linux. **You do not have the project's history:
+You are reading this because someone asked you to test Buriti 0.4.0 on Linux. **You do not have the project's history:
 everything you need is here.** Reply to the person in Brazilian Portuguese; write files, code comments and commit text in English.
 
 ## What Buriti is
@@ -10,7 +10,7 @@ Read `README.md` first (build, run, tests, performance table and how it was meas
 
 ## What is known, and what is not
 - All development and every measurement so far were on **one Windows 10 x86-64 laptop** (i7-7500U, 2 cores). An earlier
-  version built and passed `cargo test` on Linux in CI; **0.3.0 has never run on Linux**, and nobody has used the app by hand there.
+  version built and passed `cargo test` on Linux in CI; **0.4.0 has never run on Linux**, and nobody has used the app by hand there.
 - The GPU path (wgpu) was only tried on an NVIDIA GeForce 940MX through Vulkan on Windows. **Vulkan on Linux is untested.** It
   refuses mixture-of-experts, image and audio models; those work on the CPU only.
 - The child-process guard on Linux (`src/child_guard.rs`, `PR_SET_PDEATHSIG`) was written but **never run**: it must be checked (step 4).
@@ -21,6 +21,8 @@ Read `README.md` first (build, run, tests, performance table and how it was meas
 1. **Build and test.** `cargo build --release` and `cargo test` (the suite takes ~10 minutes; a few tests need model files and
    skip themselves). Report the exact result and the machine (CPU model, cores, RAM, distribution and kernel, glibc, Rust version,
    GPU and driver if any). Note any system package the build needed.
+   **The CI also produces a machine-readable report** (a block between `=== BURITI-CI-REPORT v1 BEGIN ===` and `END` in the log of its "CI report" step, the same text in the job summary; produced by `tools/ci-report.js`). If you run or look at that workflow, copy the block into your answer or attach it, so the owner's Claude sees exactly what ran there. It is not a substitute for the steps below.
+   There is also a manual workflow, **validate-real** (Actions tab > validate-real > Run workflow; `.github/workflows/validate-real.yml`), that runs the NEON tests and a real Qwen3-0.6B MLX model on a Linux ARM64 runner and prints a second block, `BURITI-VALIDATE-REAL`; it has never run yet, its speed lines are noisy and not a claim, and it does not replace running the app by hand.
 2. **Run the app by hand.** Start the binary with `BURITI_HOME=<empty temp folder>`, `BURITI_PORT`, `BURITI_NO_BROWSER=1`; open the
    URL with `#token=` printed at start. Walk through: pick a small model from the catalog (it downloads with a SHA-256 check),
    start the own engine, chat, open an old conversation, change the language. Report what looked wrong (layout, fonts, file browser

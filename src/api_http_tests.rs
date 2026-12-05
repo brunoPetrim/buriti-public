@@ -260,10 +260,10 @@ async fn transcription_converts_the_wav_and_returns_the_text() {
 #[tokio::test]
 async fn an_engine_can_have_its_own_transcription() {
     let (port, fake) = rig(Setup { own_transcribe: true, ..Default::default() }).await;
-    let w = stereo_wav(1);
+    let w = stereo_wav(2);
     let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &w), ("language", b"de")])).await;
     assert_eq!(status, 200, "{text}");
-    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!({ "text": "own de 16000" }));
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!({ "text": "own de 32000" }));
     assert!(fake.asked.lock().unwrap().is_empty(), "not the chat route");
 }
 
@@ -321,7 +321,7 @@ async fn transcription_body_limit_is_its_own() {
 
 #[tokio::test]
 async fn transcription_needs_audio_context_and_a_complete_answer() {
-    let w = stereo_wav(1);
+    let w = stereo_wav(2);
     let f = || form(&[("model", b"m"), ("file", &w)]);
     let (port, _) = rig(Setup { audio: false, ..Default::default() }).await;
     let (status, text) = post(port, TRANSCRIBE, FORM, f()).await;
@@ -449,7 +449,7 @@ async fn a_choice_that_cannot_be_forced_is_refused() {
 #[tokio::test]
 async fn responses_text_streamed_and_not() {
     let (port, fake) = rig(Setup::default()).await;
-    let (status, text) = post_json(port, RESPONSES, &json!({ "model": "m", "input": "hi", "instructions": "be brief", "max_output_tokens": 50, "temperature": 0.2 })).await;
+    let (status, text) = post_json(port, RESPONSES, &json!({ "input": "hi", "instructions": "be brief", "max_output_tokens": 50, "temperature": 0.2 })).await;
     assert_eq!(status, 200, "{text}");
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!((v["object"].as_str(), v["status"].as_str()), (Some("response"), Some("completed")));
@@ -519,4 +519,172 @@ async fn responses_refusals_and_failures() {
     assert_eq!(message(&text), "does not fit");
     let (_, sse) = post_json(port, RESPONSES, &json!({ "input": "x", "stream": true })).await;
     assert!(sse.contains("event: response.failed") && !sse.contains("response.completed"), "{sse}");
+}
+
+// -------------------------------------------------------- reasoning_content (D136)
+
+/// A chunk that carries only thinking text (what llama.cpp sends for a model that thinks aloud, such as gpt-oss).
+fn thought(text: &str) -> Value {
+    json!({ "choices": [{ "index": 0, "delta": { "reasoning_content": text, "content": null }, "finish_reason": null }] })
+}
+
+fn sse_deltas(sse: &str) -> Vec<Value> {
+    sse.lines().filter_map(|l| l.strip_prefix("data: ")).filter(|d| *d != "[DONE]").map(|d| serde_json::from_str::<Value>(d).unwrap()["choices"][0]["delta"].clone()).collect()
+}
+
+#[tokio::test]
+async fn reasoning_content_passes_through_v1_chat_streamed_and_not() {
+    let mut last = chunk("", Some("stop"));
+    last["usage"] = json!({ "prompt_tokens": 7, "completion_tokens": 4, "total_tokens": 11 });
+    let reply = vec![thought("The user "), thought("wants hi."), chunk("Hi", None), chunk("!", None), last];
+    let (port, _) = rig(Setup { reply, ..Default::default() }).await;
+    let (status, text) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "hi" }] })).await;
+    assert_eq!(status, 200, "{text}");
+    let m = &serde_json::from_str::<Value>(&text).unwrap()["choices"][0]["message"];
+    assert_eq!((m["content"].as_str(), m["reasoning_content"].as_str()), (Some("Hi!"), Some("The user wants hi.")), "{text}");
+    let (status, sse) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "hi" }], "stream": true })).await;
+    assert_eq!(status, 200, "{sse}");
+    let d = sse_deltas(&sse);
+    let thinking: String = d.iter().filter_map(|x| x["reasoning_content"].as_str()).collect();
+    let said: String = d.iter().filter_map(|x| x["content"].as_str()).collect();
+    assert_eq!((thinking.as_str(), said.as_str()), ("The user wants hi.", "Hi!"), "{sse}");
+    // the thinking comes before the answer, and never in the same delta as the text
+    let first_text = d.iter().position(|x| x["content"].as_str().is_some_and(|c| !c.is_empty())).unwrap();
+    assert!(d[..first_text].iter().any(|x| x.get("reasoning_content").is_some()), "{sse}");
+    // with tools the live text path passes it too
+    let tools = json!([{ "type": "function", "function": { "name": "f", "parameters": { "type": "object", "properties": {} } } }]);
+    let (_, sse) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "hi" }], "stream": true, "tools": tools })).await;
+    let d = sse_deltas(&sse);
+    assert_eq!(d.iter().filter_map(|x| x["reasoning_content"].as_str()).collect::<String>(), "The user wants hi.", "{sse}");
+    assert_eq!(d.iter().filter_map(|x| x["content"].as_str()).collect::<String>(), "Hi!", "{sse}");
+}
+
+#[tokio::test]
+async fn without_reasoning_the_v1_chat_shape_is_unchanged() {
+    let (port, _) = rig(Setup::default()).await;
+    let (_, text) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "hi" }] })).await;
+    let m = &serde_json::from_str::<Value>(&text).unwrap()["choices"][0]["message"];
+    assert_eq!(m, &json!({ "role": "assistant", "content": " hello world" }), "no reasoning_content field when the engine sent none");
+    let (_, sse) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "hi" }], "stream": true })).await;
+    assert!(!sse.contains("reasoning_content"), "{sse}");
+}
+
+// ------------------------------------------------------ clips that are too short (D135, D138)
+
+#[tokio::test]
+async fn a_clip_under_one_and_a_half_seconds_is_refused_before_the_engine() {
+    let (port, fake) = rig(Setup::default()).await;
+    // 1 s of 44.1 kHz stereo: 16000 samples at 16 kHz
+    let short = stereo_wav(1);
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &short)])).await;
+    assert_eq!(status, 400, "{text}");
+    assert!(message(&text).contains("too short") && message(&text).contains("1.0 s"), "{text}");
+    assert!(fake.asked.lock().unwrap().is_empty(), "the engine never saw it");
+    // 1.5 s passes (the boundary is inclusive): 24000 samples
+    let secs15: Vec<u8> = (0..16000 * 3 / 2).flat_map(|i| ((i % 100) as i16 * 50).to_le_bytes()).collect();
+    let w = wav(1, 16, 1, 16000, &secs15);
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &w)])).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(fake.asked.lock().unwrap().len(), 1);
+    // Whisper is not affected (D135): a 1 s clip reaches it
+    let (wport, seen) = crate::whisper::tests::fake_whisper().await;
+    let (port, _) = rig(Setup { whisper_port: Some(wport), ..Default::default() }).await;
+    let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &short)])).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+// ------------------------------------------------------ /api/network (D138)
+
+#[tokio::test]
+async fn the_network_route_saves_validates_and_never_returns_the_password() {
+    let _g = crate::netcfg::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (port, _) = rig(Setup::default()).await;
+    let url = format!("http://127.0.0.1:{port}/api/network");
+    let call = |method: &str, body: Option<Value>, token: bool| {
+        let c = client();
+        let mut r = if method == "GET" { c.get(&url) } else { c.put(&url) };
+        if token {
+            r = r.header("X-Buriti-Token", "t");
+        }
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        async move {
+            let resp = r.send().await.unwrap();
+            (resp.status().as_u16(), resp.text().await.unwrap())
+        }
+    };
+    assert_eq!(call("GET", None, false).await.0, 401, "the token is needed");
+    let (st, text) = call("PUT", Some(json!({ "proxy_url": "http://proxy.corp.example:3128", "proxy_user": "ana", "proxy_password": "s3cret-pw", "no_proxy": "127.0.0.1,localhost" })), true).await;
+    assert_eq!(st, 200, "{text}");
+    assert!(!text.contains("s3cret-pw"));
+    let (st, text) = call("GET", None, true).await;
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((st, v["proxy_url"].as_str(), v["has_password"].as_bool(), v["system_certs"].as_bool()), (200, Some("http://proxy.corp.example:3128"), Some(true), Some(cfg!(feature = "system-certs"))), "{text}");
+    assert!(!text.contains("s3cret-pw"), "{text}");
+    // a refused value is a 400 with a code, and the saved values stay
+    let (st, text) = call("PUT", Some(json!({ "proxy_url": "socks5://x:1" })), true).await;
+    assert_eq!((st, crate::errcode::code_of(&text).as_deref()), (400, Some("err_proxy_url")), "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&call("GET", None, true).await.1).unwrap()["proxy_url"], "http://proxy.corp.example:3128");
+    let (_, _) = call("PUT", Some(json!({ "proxy_url": "" })), true).await;
+    crate::netcfg::reset_for_test();
+}
+
+// ------------------------------------------------------ /api/offline-kit (D147)
+
+#[tokio::test]
+async fn the_offline_kit_route_needs_the_token_and_lists_the_files_of_this_build() {
+    let (port, _) = rig(Setup::default()).await;
+    let url = format!("http://127.0.0.1:{port}/api/offline-kit");
+    let r = client().get(&url).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401, "the session token is needed");
+    // the API key of /v1 is not the session token
+    let r = client().get(&url).header("Authorization", "Bearer testkey").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    let r = client().get(&url).header("X-Buriti-Token", "t").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    let text = r.text().await.unwrap();
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    let files = v["files"].as_array().unwrap();
+    let q = crate::catalog::find("qwen3-0.6b").unwrap();
+    let row = files.iter().find(|f| f["id"] == "qwen3-0.6b" && f["kind"] == "model").unwrap();
+    assert_eq!((row["file"].as_str(), row["sha256"].as_str(), row["size"].as_u64()), (Some(q.file), Some(q.sha256), Some(q.size)));
+    assert!(v["hosts"].as_array().unwrap().iter().any(|h| h["host"] == "huggingface.co"));
+    assert!(!text.contains("testkey"), "the key never goes into the list");
+}
+
+// ------------------------------------------------------------------ D152: /v1/rerank (refusals; the models are tested in rerank_tests)
+
+#[tokio::test]
+async fn rerank_route_has_the_v1_guard_and_refuses_before_any_model_work() {
+    let (port, fake) = rig(Setup::default()).await;
+    let url = format!("http://127.0.0.1:{port}/v1/rerank");
+    let body = json!({ "query": "q", "documents": ["a", "b"] });
+    // the key is required (the same middleware as the rest of /v1)
+    let r = client().post(&url).json(&body).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    let r = client().post(&url).header("Authorization", "Bearer wrong").json(&body).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    // a foreign Host is refused even with the key (DNS rebinding)
+    let r = client().post(&url).header("Authorization", "Bearer testkey").header("Host", "evil.example:80").json(&body).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    // bad bodies: 400 with the field named
+    for (b, word) in [(json!({ "documents": ["a"] }), "query"), (json!({ "query": "q", "documents": [] }), "documents"), (json!({ "query": "q", "documents": ["a"], "rank_fields": ["x"] }), "rank_fields"), (json!({ "query": "q", "documents": ["a"], "top_n": 0 }), "top_n")] {
+        let (s, t) = post_json(port, "/v1/rerank", &b).await;
+        assert_eq!(s, 400, "{b}: {t}");
+        assert!(message(&t).contains(word), "{t}");
+    }
+    let (s, t) = post(port, "/v1/rerank", "application/json", b"not json".to_vec()).await;
+    assert_eq!(s, 400, "{t}");
+    // no reranker installed: a clear 404 with a stable code, and the chat engine was never asked
+    let (s, t) = post_json(port, "/v1/rerank", &body).await;
+    assert_eq!(s, 404, "{t}");
+    assert_eq!(serde_json::from_str::<Value>(&t).unwrap()["error"]["code"], "model_not_installed");
+    let (s, t) = post_json(port, "/v1/rerank", &json!({ "model": "rerank-english-v3.0", "query": "q", "documents": ["a"] })).await;
+    assert_eq!((s, serde_json::from_str::<Value>(&t).unwrap()["error"]["code"].as_str().map(str::to_string)), (404, Some("model_unknown".to_string())));
+    let (s, t) = post_json(port, "/v1/rerank", &json!({ "model": "qwen3-0.6b", "query": "q", "documents": ["a"] })).await;
+    assert_eq!((s, serde_json::from_str::<Value>(&t).unwrap()["error"]["code"].as_str().map(str::to_string)), (400, Some("model_not_reranker".to_string())));
+    assert!(fake.asked.lock().unwrap().is_empty());
 }

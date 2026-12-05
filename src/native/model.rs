@@ -10,6 +10,14 @@ use rayon::prelude::*;
 #[path = "starcoder2.rs"]
 pub(crate) mod starcoder2;
 
+// Qwen3.5 (Gated DeltaNet + full attention, recurrent state per session): own file, same pattern as StarCoder2 (D167).
+#[path = "qwen35.rs"]
+pub(crate) mod qwen35;
+
+// gpt-oss (D171): forward pass, loader pieces and tests in their own file, same pattern as StarCoder2 and Qwen3.5.
+#[path = "gptoss/oss.rs"]
+pub(crate) mod oss;
+
 /// Gemma 2 contra uma referência ingênua em f64 e os formatos de chat novos (modelos sintéticos, D94), num arquivo à parte.
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
@@ -19,6 +27,14 @@ mod new_arch_tests;
 #[cfg(test)]
 #[path = "lora_tests.rs"]
 pub(crate) mod lora_tests;
+
+/// No-change guard of the GGUF load path (MLX/HF project): recorded hashes on tiny synthetic models.
+#[cfg(test)]
+#[path = "golden_tests.rs"]
+pub(crate) mod golden_tests;
+#[cfg(test)]
+#[path = "mxfp4_tests.rs"]
+pub(crate) mod mxfp4_tests;
 
 use super::{
     gguf::{Dtype, Gguf, Value},
@@ -75,6 +91,17 @@ struct Moe {
     /// roteador: `n_expert` linhas de `n_embd` valores em f32
     gate_inp: Vec<f32>,
     experts: Vec<Expert>,
+    /// gpt-oss (D171): router bias and the per-expert biases; `None` for every other MoE model
+    oss: Option<MoeOss>,
+}
+
+/// The extra tensors of a gpt-oss MoE layer: `router_b` has `n_expert` values, `gate_b`/`up_b` have `n_expert * n_ff` and
+/// `down_b` has `n_expert * n_embd` (expert `e` owns the floats `e * dim ..`).
+struct MoeOss {
+    router_b: Vec<f32>,
+    gate_b: Vec<f32>,
+    up_b: Vec<f32>,
+    down_b: Vec<f32>,
 }
 
 struct Expert {
@@ -197,6 +224,10 @@ struct Layer {
     wv: Tensor,
     bv: Vec<f32>,
     wo: Tensor,
+    /// gpt-oss: bias of the attention output projection (empty = none)
+    bo: Vec<f32>,
+    /// gpt-oss: one learned attention-sink logit per query head (empty = none)
+    sinks: Vec<f32>,
     ffn_norm: Vec<f32>,
     w_gate: Tensor,
     w_up: Tensor,
@@ -221,10 +252,14 @@ pub struct Model {
     n_ctx_orig: usize,
     /// pesos e extras do StarCoder2 (nesse caso `layers` fica vazio e `forward*` desviam para `starcoder2.rs`)
     sc2: Option<starcoder2::Sc2>,
+    /// Qwen3.5 (Gated DeltaNet): weights and layout (then `layers` is empty and `forward*` go to `qwen35.rs`)
+    q35: Option<qwen35::Q35>,
     /// Qwen3-VL: 3D rotary positions and DeepStack (D105)
     mrope: Option<Mrope>,
     /// LoRA adapters (D127), added to the output of the layer matrices; `None` = the path is untouched
     lora: Option<LoraSet>,
+    /// gpt-oss (D171): YaRN RoPE parameters; `Some` switches `forward*` to `gptoss/oss.rs`
+    oss: Option<oss::Oss>,
 }
 
 /// Qwen3-VL text model (llama.cpp b12606, `src/models/qwen3vl.cpp` and the interleaved M-RoPE of `ggml`, MIT).
@@ -302,6 +337,8 @@ pub struct Session {
     /// images in the current sequence, for the 3D positions of Qwen3-VL (empty for text and for other models). Whoever
     /// feeds image vectors sets it for the whole sequence before the first of them.
     pub spans: Vec<ImageSpan>,
+    /// recurrent state of a Qwen3.5 session (D167); `None` for every other model. It cannot be cut like the KV cache: see `qwen35.rs`.
+    pub(crate) rec: Option<qwen35::RecSlot>,
     ctx: usize,
     k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória)
     v: Vec<Vec<u16>>,
@@ -338,13 +375,22 @@ impl Model {
     /// `repack`: reempacota os tensores Q4_K elegíveis das camadas (só faz efeito com AVX2/FMA/F16C).
     /// `load` decide por `repack::enabled()` (uma vez por processo); os testes escolhem à mão.
     pub fn load_with(path: &Path, repack: bool) -> Result<Model, String> {
+        // a model folder (Hugging Face / MLX) becomes a GGUF held in memory; a file is mapped as always
+        let g = if path.is_dir() { crate::hfmodel::open_dir(path)? } else { Gguf::open(path)? };
+        Self::from_gguf(g, repack)
+    }
+
+    /// The model of an already opened GGUF (a mapped file or the in-memory one of a model folder).
+    pub fn from_gguf(g: Gguf, repack: bool) -> Result<Model, String> {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
-        let g = Gguf::open(path)?;
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let repack = repack && !(arch.ends_with("moe") && too_big_to_copy(g.mmap.len()));
+        let repack = repack && !((arch.ends_with("moe") || arch == "gpt-oss") && too_big_to_copy(g.mmap.len()));
         if arch == "starcoder2" {
             return starcoder2::load(g, repack);
+        }
+        if arch == "qwen35" {
+            return qwen35::load(g, repack);
         }
         // Qwen2: RoPE "NeoX" (pares i, i+hd/2), com viés em Q/K/V. Llama 3.x: RoPE de pares adjacentes
         // (os pesos Q/K do GGUF já vêm permutados para isso), sem viés, com fatores de frequência.
@@ -355,12 +401,14 @@ impl Model {
             "llama" => true,
             // MoE: OLMoE e Qwen3-MoE usam o RoPE "NeoX" e o Granite-MoE o de pares adjacentes (conferido no llama.cpp b12606)
             "olmoe" | "qwen3moe" => false,
+            // gpt-oss (D171): NeoX pairs with YaRN
+            "gpt-oss" => false,
             "granitemoe" => true,
             _ => {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl, llama / Llama 3.x, gemma2/gemma3, phi3, starcoder2, olmoe, granitemoe and qwen3moe). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35, llama / Llama 3.x, gemma2/gemma3, phi3, starcoder2, olmoe, granitemoe, qwen3moe and gpt-oss). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -441,7 +489,9 @@ impl Model {
         let residual_scale = if granite { g.f64(&key("residual_scale")).unwrap_or(1.0) as f32 } else { 1.0 };
         let logit_scale = if granite { g.f64(&key("logit_scale")).unwrap_or(0.0) as f32 } else { 0.0 };
         let qwen_moe = arch == "qwen3moe";
-        let moe_arch = granite || qwen_moe || arch == "olmoe";
+        // gpt-oss (D171): MoE with biases, sinks and YaRN; its forward pass lives in `gptoss/oss.rs`
+        let is_oss = arch == "gpt-oss";
+        let moe_arch = granite || qwen_moe || is_oss || arch == "olmoe";
         let (n_expert, n_expert_used) = if moe_arch { (g.u64(&key("expert_count"))? as usize, g.u64(&key("expert_used_count"))? as usize) } else { (0, 0) };
         if moe_arch && (n_expert == 0 || n_expert_used == 0 || n_expert_used > n_expert) {
             return Err("hiperparâmetros inconsistentes no modelo (especialistas)".into());
@@ -450,6 +500,9 @@ impl Model {
         // nos outros MoE o `feed_forward_length` já é o do especialista
         if qwen_moe {
             n_ff = g.u64(&key("expert_feed_forward_length")).map(|x| x as usize).unwrap_or(n_ff / n_expert_used);
+        }
+        if is_oss {
+            n_ff = g.u64(&key("expert_feed_forward_length")).map(|x| x as usize).unwrap_or(n_ff);
         }
 
         // Qwen3-VL: the sections of the 3D rotary embedding and the DeepStack layer count, checked against head_dim
@@ -493,7 +546,7 @@ impl Model {
         // Phi-3: janela deslizante em TODAS as camadas (`sliding_window`, 2047 no mini-4k). O RoPE com
         // `longrope` (Phi-3.5, Phi-4-mini) ainda não é suportado: recusa em vez de rodar errado.
         let phi3 = arch == "phi3";
-        let window = if phi3 { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
+        let window = if phi3 || is_oss { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
 
         let q_dim = n_head * head_dim;
         let kv_dim = n_kv * head_dim;
@@ -509,6 +562,16 @@ impl Model {
             };
             let (w_gate, w_up, w_down, moe) = if moe_arch {
                 let gate_inp = v(&p("ffn_gate_inp.weight"))?;
+                // gpt-oss: router bias and one bias vector per expert tensor (F32, `[dim, n_expert]`)
+                let moe_oss = if is_oss {
+                    let mo = MoeOss { router_b: v(&p("ffn_gate_inp.bias"))?, gate_b: v(&p("ffn_gate_exps.bias"))?, up_b: v(&p("ffn_up_exps.bias"))?, down_b: v(&p("ffn_down_exps.bias"))? };
+                    if mo.router_b.len() != n_expert || mo.gate_b.len() != n_expert * n_ff || mo.up_b.len() != n_expert * n_ff || mo.down_b.len() != n_expert * n_embd {
+                        return Err(format!("unexpected size of the router or expert biases in layer {i}"));
+                    }
+                    Some(mo)
+                } else {
+                    None
+                };
                 let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
                 if gate_inp.len() != n_expert * n_embd
                     || gate.cols != n_embd || gate.rows != n_expert * n_ff
@@ -520,7 +583,7 @@ impl Model {
                 let experts = (0..n_expert)
                     .map(|e| Expert { gate: gate.slice_rows(e * n_ff, n_ff), up: up.slice_rows(e * n_ff, n_ff), down: down.slice_rows(e * n_embd, n_embd) })
                     .collect();
-                (gate.slice_rows(0, 0), up.slice_rows(0, 0), down.slice_rows(0, 0), Some(Moe { gate_inp, experts }))
+                (gate.slice_rows(0, 0), up.slice_rows(0, 0), down.slice_rows(0, 0), Some(Moe { gate_inp, experts, oss: moe_oss }))
             } else if g.tensors.contains_key(&p("ffn_gate.weight")) {
                 (t(&p("ffn_gate.weight"))?, t(&p("ffn_up.weight"))?, t(&p("ffn_down.weight"))?, None)
             } else {
@@ -531,11 +594,12 @@ impl Model {
                 (gu.slice_rows(0, n_ff), gu.slice_rows(n_ff, n_ff), t(&p("ffn_down.weight"))?, None)
             };
             let l = Layer {
-                post_attn_norm: vopt(&p("post_attention_norm.weight"))?,
+                // gpt-oss: `post_attention_norm` is the norm BEFORE the MoE (our `ffn_norm`), not Gemma's norm after the attention
+                post_attn_norm: if is_oss { Vec::new() } else { vopt(&p("post_attention_norm.weight"))? },
                 post_ffn_norm: vopt(&p("post_ffw_norm.weight"))?,
                 // janela deslizante: em todas as camadas (Phi-3) ou nas "locais" do Gemma 3; só o Gemma 3 também
                 // usa outro theta de RoPE nessas camadas (`local`)
-                swa: window > 0 && (phi3 || (swa_pattern > 0 && i % swa_pattern < swa_pattern - 1)),
+                swa: window > 0 && (phi3 || (is_oss && crate::native::gptoss::attn::layer_is_sliding(i)) || (swa_pattern > 0 && i % swa_pattern < swa_pattern - 1)),
                 local: gemma && window > 0 && swa_pattern > 0 && i % swa_pattern < swa_pattern - 1,
                 attn_norm: v(&p("attn_norm.weight"))?,
                 wq,
@@ -547,7 +611,9 @@ impl Model {
                 wv,
                 bv: vopt(&p("attn_v.bias"))?,
                 wo: t(&p("attn_output.weight"))?,
-                ffn_norm: v(&p("ffn_norm.weight"))?,
+                bo: vopt(&p("attn_output.bias"))?,
+                sinks: vopt(&p("attn_sinks.weight"))?,
+                ffn_norm: if is_oss { v(&p("post_attention_norm.weight"))? } else { v(&p("ffn_norm.weight"))? },
                 w_gate,
                 w_up,
                 w_down,
@@ -562,6 +628,9 @@ impl Model {
                 && (l.bq.is_empty() || l.bq.len() == q_dim)
                 && (l.bk.is_empty() || l.bk.len() == kv_dim)
                 && (l.bv.is_empty() || l.bv.len() == kv_dim)
+                && (l.bo.is_empty() || l.bo.len() == n_embd)
+                && (l.sinks.is_empty() || l.sinks.len() == n_head)
+                && (!is_oss || (!l.sinks.is_empty() && !l.bo.is_empty()))
                 && (l.q_norm.is_empty() || l.q_norm.len() == head_dim || l.q_norm.len() == q_dim)
                 && (l.k_norm.is_empty() || l.k_norm.len() == head_dim || l.k_norm.len() == kv_dim)
                 && (l.post_attn_norm.is_empty() || l.post_attn_norm.len() == n_embd)
@@ -593,7 +662,7 @@ impl Model {
             }
             // As páginas originais desses tensores não serão mais lidas: tira do conjunto de trabalho (só Windows;
             // continuam mapeadas e legíveis, apenas saem da RAM do processo até alguém tocá-las de novo).
-            let freed: usize = released.iter().map(|&(o, n)| release_pages(&g.mmap, o, n)).sum();
+            let freed: usize = if g.mmap.is_map() { released.iter().map(|&(o, n)| release_pages(&g.mmap, o, n)).sum() } else { 0 };
             if n_rep > 0 && std::env::var_os("BURITI_DIAG").is_some() {
                 eprintln!("[native] páginas do mmap liberadas do conjunto de trabalho: {:.1} MB", freed as f64 / 1e6);
                 let kinds: Vec<String> = by_dtype.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| format!("{n} {}", Dtype::NAMES[i])).collect();
@@ -646,6 +715,7 @@ impl Model {
             inv_freq.clone()
         };
 
+        let oss = if is_oss { Some(oss::Oss::from_gguf(&g, &key, n_rot, theta, n_ctx_train)?) } else { None };
         Ok(Model {
             cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
             tok,
@@ -659,8 +729,10 @@ impl Model {
             inv_freq_long,
             n_ctx_orig,
             sc2: None,
+            q35: None,
             mrope,
             lora: None,
+            oss,
         })
     }
 
@@ -690,7 +762,7 @@ impl Model {
         let mut skipped = Vec::new();
         self.lora = None;
         let arch = self.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let why_not = (self.sc2.is_some() || self.cfg.n_expert > 0 || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
+        let why_not = (self.sc2.is_some() || self.q35.is_some() || self.cfg.n_expert > 0 || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
             .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, llama). Use the llama.cpp engine.")));
         let mut loaded = Vec::new();
         for (path, scale) in entries.iter().filter(|(_, s)| *s > 0.0) {
@@ -725,6 +797,11 @@ impl Model {
         }
     }
 
+    /// Does layer `i` keep a KV cache? (every layer, except the Gated DeltaNet layers of Qwen3.5)
+    fn has_kv(&self, i: usize) -> bool {
+        self.q35.as_ref().is_none_or(|q| q.has_kv(i))
+    }
+
     pub fn new_session(&self, ctx: usize) -> Session {
         let c = &self.cfg;
         let kv_dim = c.n_kv * c.head_dim;
@@ -734,9 +811,11 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             spans: Vec::new(),
+            rec: self.q35.as_ref().map(qwen35::new_rec),
             ctx,
-            k: (0..c.n_layer).map(|_| vec![0u16; ctx * kv_dim]).collect(),
-            v: (0..c.n_layer).map(|_| vec![0u16; ctx * kv_dim]).collect(),
+            // Qwen3.5: only the full-attention layers keep a KV cache
+            k: (0..c.n_layer).map(|i| vec![0u16; if self.has_kv(i) { ctx * kv_dim } else { 0 }]).collect(),
+            v: (0..c.n_layer).map(|i| vec![0u16; if self.has_kv(i) { ctx * kv_dim } else { 0 }]).collect(),
             x: vec![0.0; c.n_embd],
             xn: vec![0.0; c.n_embd],
             tmp: vec![0.0; c.n_embd],
@@ -755,6 +834,14 @@ impl Model {
     /// `ac` guarda a entrada quantizada: multiplicações seguidas sobre o mesmo `x` a reaproveitam
     /// (o chamador dá `ac.clear()` quando `x` muda).
     fn matvec(&self, t: &Tensor, x: &[f32], out: &mut [f32], ac: &mut ActCache) {
+        // diagnostic (D167): llama.cpp rounds the activation of a BF16 product to bf16
+        let xr;
+        let x = if matches!(t.dtype, Dtype::BF16) && super::quant::bf16_act() {
+            xr = super::quant::round_bf16(x);
+            &xr[..]
+        } else {
+            x
+        };
         debug_assert_eq!(x.len(), t.cols);
         debug_assert!(out.len() <= t.rows);
         let mm = &self.gguf.mmap[..];
@@ -796,6 +883,13 @@ impl Model {
     /// Cada linha de pesos é lida uma vez e usada para os `n` vetores: o prefill deixa de ser
     /// limitado pela banda da RAM.
     fn matmat(&self, t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
+        let xr;
+        let xs = if matches!(t.dtype, Dtype::BF16) && super::quant::bf16_act() {
+            xr = super::quant::round_bf16(xs);
+            &xr[..]
+        } else {
+            xs
+        };
         let cols = t.cols;
         debug_assert_eq!(xs.len(), n * cols);
         debug_assert_eq!(out.len(), n * rows_out);
@@ -934,6 +1028,12 @@ impl Model {
         if self.sc2.is_some() {
             return Err("embeddings não são suportados para o StarCoder2 no motor próprio".into());
         }
+        if self.q35.is_some() {
+            return Err("embeddings are not supported for Qwen3.5 in the own engine".into());
+        }
+        if self.oss.is_some() {
+            return Err("embeddings are not supported for gpt-oss in the own engine".into());
+        }
         self.forward_batch_core(s, tokens, &[], start, false, Some(out));
         Ok(())
     }
@@ -951,6 +1051,14 @@ impl Model {
         if let Some(sc) = &self.sc2 {
             assert!(embds.is_empty(), "entrada por embedding não suportada no StarCoder2");
             return self.forward_batch_sc2(sc, s, tokens, start, want_logits);
+        }
+        if let Some(q) = &self.q35 {
+            assert!(embds.is_empty(), "embedding input is not supported for Qwen3.5");
+            return self.forward_batch_q35(q, s, tokens, start, want_logits);
+        }
+        if let Some(o) = &self.oss {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for gpt-oss");
+            return self.forward_batch_oss(o, s, tokens, start, want_logits);
         }
         let full = self.image_input_dim();
         assert!(embds.iter().all(|(i, v)| *i < n && (v.len() == self.cfg.n_embd || v.len() == full)), "embedding de imagem com índice ou tamanho inválido");
@@ -1202,6 +1310,12 @@ impl Model {
     pub fn forward(&self, s: &mut Session, token: u32, pos: usize, want_logits: bool) {
         if let Some(sc) = &self.sc2 {
             return self.forward_sc2(sc, s, token, pos, want_logits);
+        }
+        if let Some(q) = &self.q35 {
+            return self.forward_q35(q, s, token, pos, want_logits);
+        }
+        if let Some(o) = &self.oss {
+            return self.forward_oss(o, s, token, pos, want_logits);
         }
         let c = &self.cfg;
         let (hd, n_head, n_kv) = (c.head_dim, c.n_head, c.n_kv);
@@ -1913,8 +2027,10 @@ mod tests {
             // resposta antiga com raciocínio (Qwen3 o remove do histórico)
             vec![msg("user", "What is 2+2?"), msg("assistant", "<think>\nThe user asks a sum.\n</think>\n\n4."), msg("user", "And 3+3?")],
         ];
+        // BURITI_TEST_THINKING=0: the prompt of Qwen3.5 with thinking off (D173); compare with `/apply-template` + `chat_template_kwargs`
+        let thinking = std::env::var("BURITI_TEST_THINKING").map_or(true, |v| v != "0");
         for (i, c) in convs.iter().enumerate() {
-            let ids = tok.chat_prompt(c);
+            let ids = tok.chat_prompt_think(c, None, thinking);
             println!("CHAT {i} {}", serde_json::to_string(&tok.render_all(&ids)).unwrap());
             println!("CHATIDS {i} {}", ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
         }
@@ -2062,6 +2178,9 @@ impl Tensor {
 impl Model {
     /// The weights and norms for the GPU path. StarCoder2 (its own forward) is not covered yet (task G11).
     pub(crate) fn gpu_view(&self) -> Result<GpuView<'_>, String> {
+        if self.q35.is_some() {
+            return Err("Qwen3.5 (recurrent state) runs on the CPU only".into());
+        }
         if self.cfg.n_expert > 0 {
             return Err(crate::errcode::coded("err_gpu_moe", &[], "mixture-of-experts models run on the CPU only"));
         }
@@ -2145,5 +2264,94 @@ impl Model {
         } else {
             self.inv_global(ctx)
         }
+    }
+}
+
+/// Container tests of the MLX/HF project (task T1): the in-memory `Backing::Owned` behaves like the mapped file for every
+/// reader of `Gguf`, a damaged buffer is an error and never a panic, and a folder path never panics the loader.
+#[cfg(test)]
+mod owned_backing_tests {
+    use super::golden_tests::{write_model, Gt};
+    use super::lora_tests::base_weights;
+    use super::new_arch_tests::tmp_path;
+    use super::*;
+    use crate::native::quant::dequant_row;
+
+    const TYPES: [(Gt, &str, bool); 5] = [(Gt::F32, "llama", false), (Gt::BF16, "qwen2", false), (Gt::Q8_0, "qwen2", true), (Gt::Q4_1, "llama", true), (Gt::Q5_0, "llama", false)];
+
+    fn mapped_and_owned(ty: Gt, arch: &str, qe: bool) -> (Gguf, Gguf) {
+        let path = tmp_path("owned-container");
+        write_model(&base_weights(arch, 7), ty, qe, arch, &path);
+        let g = Gguf::open(&path).unwrap();
+        let owned = Gguf::from_parts(g.meta.clone(), g.tensors.clone(), std::fs::read(&path).unwrap());
+        (g, owned)
+    }
+
+    #[test]
+    fn every_tensor_reads_the_same_from_a_mapped_file_and_from_memory() {
+        for (ty, arch, qe) in TYPES {
+            let (g, o) = mapped_and_owned(ty, arch, qe);
+            assert!(g.mmap.is_map() && !o.mmap.is_map());
+            assert_eq!(g.mmap.len(), o.mmap.len());
+            assert!(g.mmap[..] == o.mmap[..], "{ty:?}: the bytes differ");
+            let mut keys: Vec<_> = g.meta.keys().collect();
+            keys.sort();
+            let mut okeys: Vec<_> = o.meta.keys().collect();
+            okeys.sort();
+            assert_eq!(keys, okeys);
+            for k in keys {
+                assert_eq!(format!("{:?}", g.meta[k]), format!("{:?}", o.meta[k]), "meta {k}");
+            }
+            let mut n_rows = 0;
+            for (name, info) in &g.tensors {
+                let dt = Gguf::dtype_of(info).unwrap_or_else(|| panic!("{name}: dtype"));
+                let (be, bb) = dt.block();
+                let cols = info.dims[0];
+                let rows: usize = info.dims[1..].iter().product();
+                let rb = cols / be * bb;
+                for r in 0..rows {
+                    let (mut a, mut b) = (vec![0f32; cols], vec![0f32; cols]);
+                    dequant_row(dt, &g.mmap[info.offset + r * rb..info.offset + (r + 1) * rb], &mut a);
+                    dequant_row(dt, &o.mmap[info.offset + r * rb..info.offset + (r + 1) * rb], &mut b);
+                    assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "{ty:?} {name} row {r}");
+                    n_rows += 1;
+                }
+            }
+            assert!(n_rows > 20, "the test read nothing");
+        }
+    }
+
+    #[test]
+    fn a_truncated_in_memory_gguf_is_an_error_not_a_panic() {
+        let (_g, o) = mapped_and_owned(Gt::Q8_0, "llama", false);
+        let full = o.mmap.len();
+        let last_end = o.tensors.values().map(|t| t.offset).max().unwrap();
+        let mut refused = 0;
+        // cut the buffer at points inside and at the end of the tensor data, with the tables untouched
+        for cut in [full - 1, full - 7, full - 100, (full + last_end) / 2, last_end + 1, last_end, last_end / 2, 4096.min(full - 1), 0] {
+            let data = o.mmap[..cut].to_vec();
+            let t = Gguf::from_parts(o.meta.clone(), o.tensors.clone(), data);
+            match Model::from_gguf(t, true) {
+                Err(e) => {
+                    refused += 1;
+                    assert!(!e.is_empty());
+                }
+                Ok(_) => panic!("a model with its last tensor cut at {cut} of {full} bytes was accepted"),
+            }
+        }
+        assert_eq!(refused, 9);
+    }
+
+    #[test]
+    fn a_folder_path_never_panics_the_loader() {
+        // an empty folder, a folder with garbage safetensors, a missing path: errors (the folder reader is T3's; until it
+        // exists the error is `err_not_implemented`, afterwards `err_mlx_*` / `err_st_*`)
+        let d = crate::hfmodel::testkit::tmp_dir("model-dir");
+        let code = |r: Result<Model, String>| crate::errcode::code_of(&r.err().expect("must fail")).unwrap_or_default();
+        assert!(code(Model::load_with(&d.path, false)).starts_with("err_"));
+        std::fs::write(d.path.join("config.json"), b"{}").unwrap();
+        std::fs::write(d.path.join("model.safetensors"), [0xffu8; 40]).unwrap();
+        assert!(code(Model::load_with(&d.path, true)).starts_with("err_"));
+        assert!(Model::load_with(&d.path.join("missing"), false).is_err());
     }
 }

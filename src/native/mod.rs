@@ -9,6 +9,7 @@ pub(crate) mod f16;
 mod ggml_tables;
 pub(crate) mod gguf;
 mod kernels;
+mod mxfp4;
 pub(crate) mod lora;
 mod quant_ik;
 pub(crate) mod model;
@@ -34,7 +35,10 @@ pub(crate) use stopper::Stopper; // with `Utf8Stream`, for the pure tests of `cr
 mod stopper;
 mod tekken;
 mod tokenizer;
+#[cfg(test)]
+pub(crate) use tokenizer::Tokenizer;
 mod ucat;
+mod gptoss;
 mod vision;
 pub(crate) mod vmath;
 
@@ -257,7 +261,7 @@ fn setup_fim(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, chat: &
         ram_available_mb,
         vram_mb,
         chat_on_gpu: chat.gpu.is_some(),
-        chat_bytes: std::fs::metadata(chat_path).map(|m| m.len()).unwrap_or(0),
+        chat_bytes: crate::hfmodel::folder::bytes_of(chat_path),
         fim_bytes: path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()),
         ctx: ctx as u32,
         enabled,
@@ -325,7 +329,12 @@ impl Engine for NativeEngine {
 
     async fn start(&self, s: &Settings) -> Result<(), String> {
         self.stop().await;
+        crate::hfmodel::gate::check_engine_start(s, "native")?; // MLX/HF: macOS gate
         let path = s.model_file(&self.paths)?;
+        // a split model (`name-00001-of-0000N.gguf`, D131): said before anything is read (the reader itself refuses it too)
+        if let Some(n) = crate::split::parts_of_path(&path) {
+            return Err(crate::errcode::coded("err_split_native", &[&n.to_string()], format!("This model is split in {n} files; the own engine reads one file. Use the llama.cpp engine.")));
+        }
         let threads = if s.threads > 0 {
             s.threads as usize
         } else {
@@ -335,6 +344,7 @@ impl Engine for NativeEngine {
         // onde calcular (D69): só consulta as GPUs (num processo filho, para um driver que trava não derrubar o servidor) se não for "cpu"
         // images and audio only work on the CPU, so "auto" must not move such a model to the GPU and lose them
         let (mode, device) = (effective_processor(&s.processor, projector_of(&path).is_file()), s.gpu_device.clone());
+        let mode = crate::hfmodel::gate::processor_for(&path, mode); // MLX/HF folders: CPU only
         // LoRA adapters (D127) run on the CPU only: with any adapter in use the model computes on the CPU, even if a GPU was chosen
         let lora_entries: Vec<(std::path::PathBuf, f32)> = s.lora.iter().filter(|e| e.scale > 0.0).map(|e| (std::path::PathBuf::from(&e.path), e.scale)).collect();
         let lora_cpu = !lora_entries.is_empty() && mode != "cpu";
@@ -401,7 +411,7 @@ impl Engine for NativeEngine {
                     setting: &parallel,
                     ram_total_mb,
                     ram_available_mb,
-                    model_bytes: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                    model_bytes: crate::hfmodel::folder::bytes_of(&path),
                     kv_bytes_per_token: (model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 4) as u64,
                     ctx: ctx as u32,
                     cpu_threads: threads,
@@ -484,6 +494,13 @@ impl Engine for NativeEngine {
         }
     }
 
+    fn thinking_switch(&self) -> bool {
+        match &*self.state.lock().unwrap() {
+            State::Ready(l) => l.model.tok.thinking_switch(),
+            _ => false,
+        }
+    }
+
     fn audio(&self) -> Option<crate::audio::AudioCaps> {
         match &*self.state.lock().unwrap() {
             State::Ready(l) => l.audio.as_ref().map(|(m, languages, pooling)| crate::audio::AudioCaps {
@@ -550,7 +567,7 @@ async fn gpu_plan() -> GpuPlan {
 fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, device: &str, plan: Option<&GpuPlan>) -> (Option<Gpu>, String) {
     use crate::gpu::choose::{choose, need_bytes, Choice, CpuReason};
     let Some(plan) = plan else { return (None, String::new()) };
-    let weights = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let weights = crate::hfmodel::folder::bytes_of(path);
     let need = need_bytes(weights, model.cfg.n_layer, model.cfg.n_kv * model.cfg.head_dim, ctx);
     let memory = |a: &crate::gpu::discovery::AdapterReport| plan.infos.iter().find(|i| crate::gpu::same_gpu(&i.name, &a.name)).and_then(|i| i.vram_mb);
     let off = |why: &str| crate::errcode::coded("err_gpu_off", &[why], format!("GPU not used ({}); computing on the CPU.", crate::errcode::english(why)));
@@ -622,6 +639,12 @@ fn sse(kind: Kind, text: &str, finish: Option<&str>) -> Bytes {
     sse_usage(kind, text, finish, None)
 }
 
+/// A chat block that carries thinking text (`delta.reasoning_content`, the field llama.cpp uses; `openai.rs` forwards it).
+fn sse_reasoning(text: &str) -> Bytes {
+    let chunk = json!({ "object": "chat.completion.chunk", "choices": [{ "index": 0, "delta": { "reasoning_content": text }, "finish_reason": null }] });
+    Bytes::from(format!("data: {chunk}\n\n"))
+}
+
 /// A block with the `logprobs` of the tokens it completes (D91), already in the shape of the endpoint.
 fn sse_logprobs(kind: Kind, text: &str, finish: Option<&str>, usage: Option<(usize, usize)>, logprobs: Option<serde_json::Value>) -> Bytes {
     let mut chunk = chunk_json(kind, text, finish, usage);
@@ -657,6 +680,15 @@ fn sse_error(kind: Kind, code: &str, args: &[&str], en: &str, finish: Option<&st
     let mut chunk = chunk_json(kind, &format!("[{en}]"), finish, usage);
     chunk["buriti_error"] = serde_json::from_str(&crate::errcode::coded(code, args, en)).unwrap_or(serde_json::Value::Null);
     Bytes::from(format!("data: {chunk}\n\n"))
+}
+
+/// Diagnostic only (`BURITI_FORCE_GENERIC=1`, read once per process, environment only: the web interface cannot set it): no SIMD kernels
+/// are used (no AVX2/F16C on x86-64, no NEON on ARM64), so every operation takes the generic (scalar) path, the one a CPU without those
+/// instructions runs. The kernels give identical results by design, so the output must equal the fast path
+/// (D166). Slower: for tests and CI only.
+pub(crate) fn force_generic() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("BURITI_FORCE_GENERIC").is_some_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// Tokens do prompt processados por passada no prefill (padrão 32; `BURITI_PREFILL_BATCH` só para experimentos de
@@ -922,11 +954,12 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
     }
     // prompt: se não couber no contexto, descarta as mensagens mais antigas (mantém a última)
     let mut msgs: Vec<ChatMsg> = req.messages.clone();
-    let mut prompt = model.tok.chat_prompt(&msgs);
+    let thinking = req.sampling.enable_thinking.unwrap_or(true); // D173: only the Qwen3.5 format reads it
+    let mut prompt = model.tok.chat_prompt_think(&msgs, None, thinking);
     while prompt.len() + max_new > ctx && msgs.len() > 1 {
         let drop_at = if msgs[0].role == "system" && msgs.len() > 2 { 1 } else { 0 };
         msgs.remove(drop_at);
-        prompt = model.tok.chat_prompt(&msgs);
+        prompt = model.tok.chat_prompt_think(&msgs, None, thinking);
     }
     if prompt.len() + 1 >= ctx {
         let _ = tx.blocking_send(sse_error(Kind::Chat, "err_ctx_short", &[], "The message is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
@@ -1020,7 +1053,11 @@ fn reusable_prefix(sess: &mut Session, prompt: &[u32], gpu: bool, image_limit: O
     {
         common += PLANT_EXTRA_REUSE.with(|c| c.get()); // bug plantado pelos testes: reaproveita tokens demais
     }
-    let common = common.min(prompt.len().saturating_sub(1)); // ao menos o último token é recalculado
+    let mut common = common.min(prompt.len().saturating_sub(1)); // ao menos o último token é recalculado
+    // Qwen3.5 (D167): a recurrent state cannot be cut at `common`; it keeps the live state, restores its checkpoint or starts over
+    if let Some(r) = sess.rec.as_mut() {
+        common = r.resume(common);
+    }
     sess.tokens.truncate(common);
     common
 }
@@ -1096,6 +1133,14 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let t0 = Instant::now();
     // prefill em lotes: cada linha de pesos é lida uma vez por lote, não uma vez por token
     let mut i = common;
+    // Qwen3.5 (D167): the recurrent state is checkpointed right before the last prompt token, so a repeated or extended prompt
+    // can restart from there (the KV cache of the other models is simply cut)
+    let rec_cut = if sess.rec.is_some() { prompt.len() - 1 } else { usize::MAX };
+    if i == rec_cut {
+        if let Some(r) = sess.rec.as_mut() {
+            r.checkpoint();
+        }
+    }
     while i < prompt.len() {
         if tx.is_closed() {
             return; // cliente saiu no meio do prefill (pode levar dezenas de segundos a CPU): o cache fica consistente até aqui
@@ -1120,7 +1165,10 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             i = end;
             continue;
         }
-        let end = (i + prefill_batch()).min(prompt.len());
+        let mut end = (i + prefill_batch()).min(prompt.len());
+        if i < rec_cut && end > rec_cut {
+            end = rec_cut;
+        }
         let ev: Vec<(usize, &[f32])> = match &media {
             Some(m) if !embd.is_empty() => {
                 let d = m.dim();
@@ -1131,6 +1179,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         model.forward_batch_embd(sess, &prompt[i..end], &ev, i, end == prompt.len());
         sess.tokens.extend_from_slice(&prompt[i..end]);
         i = end;
+        if i == rec_cut {
+            if let Some(r) = sess.rec.as_mut() {
+                r.checkpoint();
+            }
+        }
     }
     if let Some(m) = &media {
         sess.img_key = m.key();
@@ -1155,7 +1208,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     // textos de parada: segura o final do texto que ainda pode virar o começo de um deles
     let mut stopper = stopper::Stopper::new(stops.texts, stops.suffix);
     // `logprobs` (D91): nothing is copied or computed unless the request asked for them
-    let mut tracker = sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat));
+    // gpt-oss (D171): the output is Harmony text; the splitter sends the analysis as `reasoning_content` and the final message as
+    // `content`, so the channel header words never reach the page. Chat only. `logprobs` are not supported for this family: the text
+    // they describe is split in two streams (documented in D171), so the tracker stays off.
+    let hids = if kind == Kind::Chat { model.tok.harmony_ids() } else { None };
+    let mut harmony = hids.map(gptoss::harmony::Splitter::new);
+    let mut tracker = if harmony.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
 
     while generated < max_new && sess.tokens.len() < ctx {
         if tx.is_closed() {
@@ -1198,6 +1256,28 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     text = rest.to_string();
                 }
             }
+        }
+        let mut reasoning = String::new();
+        if let (Some(h), Some(ids)) = (harmony.as_mut(), hids) {
+            let deltas = if ids.protected().contains(&next) {
+                h.push(gptoss::harmony::Piece::Special(next))
+            } else if !text.is_empty() {
+                h.push(gptoss::harmony::Piece::Text(&text))
+            } else {
+                Vec::new()
+            };
+            text = String::new();
+            for d in deltas {
+                match d {
+                    gptoss::harmony::Delta::Reasoning(t) => reasoning.push_str(&t),
+                    gptoss::harmony::Delta::Content(t) => text.push_str(&t),
+                    gptoss::harmony::Delta::Call { .. } => {} // function calling is refused for this family
+                }
+            }
+        }
+        if !reasoning.is_empty() && tx.blocking_send(sse_reasoning(&reasoning)).is_err() {
+            finish = "cancelled";
+            break;
         }
         if let Some(t) = tracker.as_mut() {
             t.text(&text, utf8.pending());
@@ -1433,7 +1513,7 @@ mod sampling_tests {
 
     #[test]
     fn request_options_override_defaults() {
-        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None };
+        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None };
         let s = base().with(&o);
         assert_eq!((s.top_p, s.top_k, s.min_p, s.repeat_penalty, s.seed), (0.5, 7, 0.1, 1.3, Some(9)));
         assert_eq!((s.frequency_penalty, s.presence_penalty), (0.2, 0.1));

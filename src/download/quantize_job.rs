@@ -75,6 +75,11 @@ pub fn job_id(source: &Path) -> String {
 /// cleaned to plain characters, so the result always passes `valid_model_name`.
 pub fn output_name(dir: &Path, source: &Path, q: QType) -> String {
     let stem = source.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    output_name_with(dir, &stem, q.name())
+}
+
+/// Same with an explicit stem and suffix (`<stem>-<suffix>.gguf`), shared with the folder converter.
+pub fn output_name_with(dir: &Path, stem: &str, suffix: &str) -> String {
     let mut clean: String = stem.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ' | '(' | ')') { c } else { '_' }).collect();
     while clean.contains("..") {
         clean = clean.replace("..", ".");
@@ -82,7 +87,7 @@ pub fn output_name(dir: &Path, source: &Path, q: QType) -> String {
     let clean: String = clean.trim_matches(|c: char| c == '.' || c == ' ').chars().take(120).collect();
     let clean = if clean.is_empty() { "model".to_string() } else { clean };
     for n in 1u32.. {
-        let name = if n == 1 { format!("{clean}-{}.gguf", q.name()) } else { format!("{clean}-{}-{n}.gguf", q.name()) };
+        let name = if n == 1 { format!("{clean}-{suffix}.gguf") } else { format!("{clean}-{suffix}-{n}.gguf") };
         if valid_model_name(&name) && !dir.join(&name).exists() && !dir.join(format!("{name}.part")).exists() {
             return name;
         }
@@ -163,7 +168,7 @@ impl Downloads {
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let cancel = {
             let mut m = self.items.lock().unwrap();
-            if m.values().any(|(x, _)| x.kind == "quantize" && x.state == "running") {
+            if m.values().any(|(x, _)| (x.kind == "quantize" || x.kind == "convert") && x.state == "running") {
                 return Err(coded("err_quant_busy", &[], "Another conversion is already running; wait for it to finish."));
             }
             let flag = Arc::new(AtomicBool::new(false));

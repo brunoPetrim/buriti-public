@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">ቀድሞ ያለዎትን ሞዴል ለመጠቀም Buriti ን ወደ <code>.gguf</code> መንገድ ያመልክቱ። ፋይሎች ባሉበት ቦታ ይጠቀማሉ፦ <strong>ምንም አይጫንም ወይም አይገለበጥም</strong>።</p>
       </div>
     </div>
-    <div data-i18n="b6ecc156" class="note"><strong>ሁኔታ፦</strong> በንቃት በመሠራት ላይ ነው። በWindows 10 x64 ላይ ተሞክሯል። ቀዳሚ ስሪት በLinux እና macOS ላይ የCI ፈተናዎችን አልፏል፤ <strong>ስሪት 0.3.0 እዚያ ገና አልተሰራም</strong>፣ እና እዚያ መተግበሪያውን በእጅ የተጠቀመ የለም። ገና የተዘጋጁ ባይነሪዎች የሉም።</div>
+    <div data-i18n="a5a6c5d6" class="note"><strong>ሁኔታ፦</strong> በንቃት በመሠራት ላይ ነው። በWindows 10 x64 ላይ ተፈትኗል። ቀደም ያለ ስሪት በLinux እና macOS ላይ የCI ፈተናዎችን አልፎ ነበር፤ <strong>ስሪት 0.4.0 እዚያ ገና አልተሠራም</strong>፣ እና እዚያ መተግበሪያውን በእጅ ያሠራ ማንም የለም። እስካሁን binaries የሉም።</div>
   </div>
 </section>
 
@@ -144,12 +144,27 @@
       <li data-i18n="8e56681c"><strong>ሞዴልን ማሳነስ</strong> (የሞዴሎች ትር)፦ ከአሁን በፊት ካለዎት ሞዴል ያነሰ ቅጂ ይፈጥራል (<code>Q8_0</code>፣ <code>Q5_K_M</code>፣ <code>Q4_K_M</code>፣ <code>Q5_0</code> ወይም <code>Q4_0</code>)፣ በRust በተጻፈው የBuriti የራሱ ኳንታይዘር፣ <code>llama-quantize</code> ሳይጠቀም። መጀመሪያ ትክክለኛውን መጠን ያሳያል፣ ያለውን የዲስክ ነፃ ቦታ ይፈትሻል፣ መሰረዝ ይቻላል፣ ዋናውንም በፍጹም አይቀይርም። በሁለት የሙከራ ሞዴሎች ላይ ለእነዚህ ቅርጸቶች ውጤቱ ከllama.cpp ጋር ባይት በባይት ተመሳሳይ ነበር፣ የሞዴሉ የረድፍ መጠኖች በሚፈቅዱበት። በትላልቅ ሞዴሎች ላይ ወይም ከWindows ውጭ አልተሞከረም።</li>
       <li data-i18n="b188c0bc"><strong>የLoRA አስማሚዎች</strong>፦ በሞዴል ላይ ትንሽ ፋይል (ቋንቋ፣ ርዕስ፣ ዘይቤ) ይጨምሩ፤ ባለበት ቦታ ይጠቀማል፣ ምንም አይቀዳም። በራሱ ሞተር ከQwen2፣ Qwen3 እና Llama ሞዴሎች ጋር ይሠራል፣ ከክብደቶቹ ጋር ሳይዋሃድ፤ ከllama.cpp ጋር እንዳለ ይተላለፋል። ከእውነተኛ አስማሚ ጋር በአንድ ሙከራ ሁለቱ ሞተሮች በዋናው ቶከን ተስማሙ እና በተመሳሳይ መጠን ተንቀሳቀሱ፤ ማመንጨቱ በ8% ገደማ ዘገየ፣ የፕሮምፕት ሂደቱም በ12 እስከ 19% ዘገየ። GPU ቢመረጥም በCPU ላይ ያሰላል።</li>
       <li data-i18n="f22f098a"><strong>የትርጉም አዝራር</strong> ከመልእክት ሳጥኑ አጠገብ፦ የራሱ የትርጉም ሞዴል ያለው መስኮት ይከፍታል፤ ሞዴሉም እዚያው ይመረጣል (TranslateGemma 4B፣ ከሞዴሎች ትር የሚወርድ፤ ካልተጫነ መስኮቱ በሞዴሎች ውስጥ ወዳለው ማስገቢያው ይወስድዎታል)። ከውይይት ሞዴሉ የተለየ ነው፤ እሱም አይነካም። በ51 ቋንቋዎች መካከል ይተረጉማል፤ ለእያንዳንዱ ቋንቋም የሞዴሉ ደራሲዎች በደንብ፣ ባነሰ ወይም ጨርሶ እንዳልለኩት ይነግርዎታል (ያሳተሙት ግምገማ)። ጽሑፉ በውይይቶችዎ ውስጥ አይቀመጥም።</li>
+      <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> ሰነዶችን ለጥያቄ ምን ያህል በደንብ እንደሚመልሱ መሠረት አድርጎ ያደራድራል፤ በራሱ ሞተር Qwen3-Reranker 0.6B ወይም በllama.cpp በኩል BGE reranker v2 m3 ይጠቀማል። በ25 ጥያቄዎች የሰነድ ሙከራችን ምንም ጥቅም አልሰጠም፤ ስለዚህ ጥያቄ ካልጠየቀ በስተቀር የሰነድ ፍለጋ አይጠቀምበትም።</li>
+      <li data-i18n="817c2aca"><strong>ፈጣን የK-quant እና IQ kernels</strong> በራሱ ሞተር ውስጥ፦ የQ2_K እና Q3_K dot products እና የIQ ቅርጸቶች እንደገና ተጽፈዋል፤ ውጤቱ በbit ደረጃ አልተለወጠም። በkernel ማይክሮ-ቤንችማርክ የprefill ስፋቶች (በአንድ ጊዜ 4 እና 8 tokens) ከ12% እስከ 73% ፈጥነዋል፣ ለQ2_K እና Q3_K ማመንጨት እስከ 42% ፈጥኗል፤ የሙሉ ሞዴል ፍጥነት አልተለካም።</li>
+      <li data-i18n="d4afbf98"><strong>የHugging Face ፎልደርን ወደ GGUF መቀየር</strong> (ለአሁኑ በAPI በኩል)፦ የfloat safetensors ሞዴሎች ፕሮግራሙን ሳይለቁ ወደ GGUF ፋይሎች ይቀየራሉ (F16፣ BF16፣ F32፣ ወይም ወደ Q8_0፣ Q4_0፣ Q5_0፣ Q4_K_M ወይም Q5_K_M quantized)።</li>
+      <li data-i18n="43a0630f"><strong>የተቃኙ PDFs</strong>፦ PDF የጽሑፍ ንብርብር ከሌለው፣ አንድ ገጽ እንደ ምስል ምስሎችን ማየት ለሚችል ሞዴል ይላካል፣ በአንድ ጊዜ አንድ ገጽ፣ በገጾች መካከል ለመሄድ አዝራሮች አሉት።</li>
       <li data-i18n="a34fa393"><strong>በWhisper መገልበጥ (አማራጭ ሁለተኛ ሞተር)</strong>፦ whisper.cpp በSHA-256 ፍተሻ ወርዶ በ<code>127.0.0.1</code> ብቻ እያዳመጠ ለSRT እና VTT ንዑስ ርዕሶች እውነተኛ የጊዜ ማህተሞችን ይሰጣል። በmacOS ላይ አይገኝም (ኦፊሴላዊ ባይነሪ የለም)። ከመጀመሪያ እስከ መጨረሻ የተሞከረው በትንሹ ሞዴል እና በሰው ሠራሽ ድምጽ ብቻ ነው (እንግሊዝኛ ትክክል፣ ፖርቹጋልኛ በዚያ ሞዴል ደካማ)። የአካባቢው ወደቡ የይለፍ ቃል የለውም፦ <a href="#security">ደህንነት</a>ን ይመልከቱ።</li>
       <li data-i18n="e5b5fa63"><strong>ጥቆማዎች እና የችግር ሪፖርቶች</strong>፦ የእገዛ ገጹ እንደ <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub issues</a> እንዴት መላክ እንደሚቻል ያብራራል፤ የሚረዳውን (ሲስተም፣ ማህደረ ትውስታ፣ ሞዴል፣ ሞተር) የሚጠይቁ ቅጾች አሉት፣ የግል ውሂብ እንዳይላክም ያስጠነቅቃሉ።</li>
+      <li data-i18n="3121e28f"><strong>ሞዴልን ከ Hugging Face ያክሉ</strong> በአድራሻው፦ Buriti ማከማቻውን ያነባል፣ commit ን ይቆልፋል፣ እና ፋይልን የሚቀበለው ከ Hub የመጣው SHA-256 ሲዛመድ ብቻ ነው፤ ዝግ (gated) እና የግል ማከማቻዎች ውድቅ ይደረጋሉ። በበርካታ ፋይሎች የተከፈሉ ትልልቅ ሞዴሎች (<code>-00001-of-0000N</code>) እንደ አንድ ሥራ ይወርዳሉ፤ ለእያንዳንዱ ፋይል hash አለ፣ መቀጠልም ይችላል። በአካባቢያዊ የሙከራ አገልጋይ ላይ ተፈትኗል፤ በትልቅ እውነተኛ ማውረድ ገና አልተፈተነም።</li>
+      <li data-i18n="709c63ca"><strong>"በዚህ ኮምፒውተር ላይ ይሠራል"</strong> በእያንዳንዱ የሞዴል ካርድ ላይ እና ለተመረጠው የcontext መጠን፦ ይሠራል፣ ጠባብ ነው፣ አይሠራም ወይም አይታወቅም፤ ከሞዴሉ ፋይል እና ከcontext ከሚፈልገው ማህደረ ትውስታ የሚሰላ። በራሱ ሞተር በCPU ላይ በአራት ሞዴሎች ተስተካክሏል፤ llama.cpp እና የGPU ማህደረ ትውስታ አልተስተካከሉም።</li>
+      <li data-i18n="358ece2b"><strong>CUDA ጥቅል</strong> ለ llama.cpp በ Windows እና Ubuntu ላይ፣ ከ Engine ትር በ SHA-256 ፍተሻ ይወርዳል፤ የCUDA ስሪቱን ከGPU ትውልድ ይመርጣል። እስካሁን በማንኛውም NVIDIA GPU ላይ አልተሞከረም።</li>
+      <li data-i18n="c996b43f"><strong>ረዳቶች፣ አቃፊዎች፣ ማረም እና እንደገና ማመንጨት</strong>፦ የሲስተም ፕሮምፕትና ቅንብሮችን በስም እንደ ረዳት ያስቀምጡ፣ ውይይቶችን በአቃፊዎች ይሰብስቡ፣ ቀድሞ የላኩትን መልእክት ያርሙ ወይም የመጨረሻውን መልስ እንደገና ያመንጩ። ሁሉም ከታሪኩ ጋር ተመስጥሮ ይቀመጣል። በሙከራዎችና በአንድ ኮምፒውተር ላይ በስክሪፕት በተካሄደ የአሳሽ ሩጫ ተፈትሿል፤ በስክሪን አንባቢ አልተፈተሸም።</li>
+      <li data-i18n="62139e84"><strong>ራሱን የሚያዘምን የሰነድ ማውጫ</strong> (አማራጭ፣ ለእያንዳንዱ ማውጫ)፦ Buriti አቃፊውን አልፎ አልፎ እንደገና ያነባል፣ የተቀየሩትን ፋይሎች ብቻ እንደገና ኢምቤድ ያደርጋል፤ ውይይት እየሄደ ሳለ ወይም ላፕቶፑ በባትሪ ላይ ሲሆን ይጠብቃል (Windows እና Linux)። EmbeddingGemma እና BGE-M3 እንደ ኢምቤዲንግ ሞዴል ሊመረጡ ይችላሉ፤ በትንሽ የሙከራ ስብስብ ላይ ትክክለኛዎቹን ክፍሎች ከነባሪው ጋር በተመሳሳይ ያህል ጊዜ አግኝተዋል።</li>
+      <li data-i18n="36a4a415"><strong>ይህን ችግር ሪፖርት ያድርጉ</strong>፦ አንድ ነገር ሲወድቅ መተግበሪያው አስቀድሞ የተሞላ የGitHub issue ያቀርባል። መንገዶች፣ ቁልፎች፣ የኢሜይል አድራሻዎችና የውይይት ጽሑፍዎ አስቀድሞ ይወገዳሉ፤ ጽሑፉን ያነባሉ፣ አገናኙን ይከፍታሉ እና በራስዎ የGitHub መለያ ይልካሉ። Buriti ምንም አይልክም።</li>
+      <li data-i18n="852e22e1"><strong>የኩባንያ አውታረ መረቦች</strong>፦ ቅንብሮች ለውርዶች ፕሮክሲና ተጨማሪ ሰርቲፊኬቶችን ይቀበላል፤ ጣቢያ ሲታገድ መልእክቱ IT እንዲፈቅድ የሚጠየቅበትን ጣቢያ ይጠቅሳል፤ የእያንዳንዱ ፋይል፣ መጠን፣ SHA-256 እና አድራሻ ዝርዝር ሊወርድ ይችላል፣ ይህም ኢንተርኔት ለሌለው ኮምፒውተር ሞዴሎችን በእጅ ለመቅዳት ያስችላል።</li>
+      <li data-i18n="5354f1c8"><strong>በኤፒአይ ውስጥ ሞዴሉን በስም ይምረጡ</strong>፦ የ<code>model</code> <code>/v1</code> መስክ የተጫነ ሞዴልን መሰየም ይችላል፣ Buriti መጀመሪያ ወደ እሱ ይቀይራል (አንድ ጊዜ አንድ)፤ ያልታወቀ ስም አሁን የተጫነው ሞዴል እንዲመልስ ከመደረግ ይልቅ ውድቅ ይደረጋል። እያንዳንዱ ሞዴል ስራ ሲፈታ ምን ያህል ጊዜ እንደተጫነ እንደሚቆይ ለእያንዳንዱ ሞዴል ማዘጋጀት ይቻላል።</li>
+      <li data-i18n="f922e454"><strong>የllama.cpp ተጨማሪዎች</strong>፦ በllama.cpp በኩል በSmolVLM ምስሎች፣ ከቪዲዮ ማህደረ ትውስታ የሚበልጡ የሚክስቸር-ኦፍ-ኤክስፐርትስ ሞዴሎች አማራጮች፣ እና በካታሎጉ ውስጥ የተከፋፈሉ የሞዴል ፋይሎች። በጣም ትናንሽ ሞዴሎች ላይ ብቻ ተፈትሿል፤ በጣም ትላልቅ የካታሎግ ግቤቶች ፈጽሞ አልወረዱም ወይም አልተሄዱም።</li>
     </ul>
     <p data-i18n="58ce008e">ካታሎጉ ከ0.5B እስከ 30B ያሉ Qwen፣ Gemma፣ Llama፣ Phi፣ Mistral፣ StarCoder2፣ OLMoE፣ Granite እና SmolVLM ሞዴሎች አሉት፤ እያንዳንዱ በSHA-256 ይረጋገጣል (ዝርዝሩ በREADME)። ለአካባቢው API የembedding ሞዴልም አለ። ለንግድ ከመጠቀምዎ በፊት የእያንዳንዱን ሞዴል ፈቃድ ይመልከቱ፦ አንዳንዶቹ ይገድባሉ ወይም የራሳቸው ውል አላቸው።</p>
     <p data-i18n="39fdb93c">በllama.cpp ሞተር ላይ ብቻ የሚሠሩ የካታሎግ ሞዴሎች፦ <strong>GLM-OCR</strong> (በሰነድ ምስሎች ውስጥ ያለውን ጽሑፍ ያነባል፣ MIT ፈቃድ)፣ <strong>Granite Docling 258M</strong> (በአንድ ሰው ሠራሽ ገጽ ላይ ብቻ ተፈትሿል)፣ <strong>EmbeddingGemma 300M</strong> እና <strong>bge-m3</strong> (ለፍለጋ embeddings፣ ለውይይት አይደለም) እና <strong>gpt-oss 20B</strong> (12 GB የማመዛዘን ሞዴል፦ በ16 GB ኮምፒውተር ላይ ለመጫን 11 ደቂቃ ያህል ወሰደ፣ በአጭር ሙከራም በሰከንድ 1 እስከ 3 ቶከን አመነጨ)።</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> በBuriti የራሱ ሞተር እና በllama.cpp በኩል ይሠራል (ከllama.cpp ጋር ተነጻጽሯል፦ ከ11 ጽሑፎች 11ዱ ውስጥ ተመሳሳይ የቶክን መታወቂያዎች፣ እና በአራት አጫጭር ጽሑፎች ላይ ከተመሳሳይ መጠን የfloat ማጣቀሻ አንጻር ያለው ስህተት ከllama.cpp ጋር እኩል)። የማኅበረሰብ ልውውጥ ነው፤ የትርጉም መስኮቱም ይፈልገዋል።</p>
+    <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B እና Llama 8B</strong> (በ<code>&lt;think&gt;</code> tags ውስጥ የሚያስቡ የምክንያት ሞዴሎች) በBuriti ራሱ ሞተር እና በllama.cpp በኩል ይሠራሉ። 1.5B በF16 ፋይል ላይ ከllama.cpp ጋር ተነጻጽሯል፦ በአራት አጫጭር ጽሑፎች ላይ ተመሳሳይ top-10 እና logits በ0.0011 ውስጥ። 8B በQ8_0 እና Q4_K_M ፋይሎቹ ላይ ተፈትሿል፦ በአራት ጽሑፎች ላይ ተመሳሳይ token ids፣ ተመሳሳይ chat prompt ids እና ተመሳሳይ top-1። 14B distill በllama.cpp በኩል ብቻ ይሠራል።</p>
+    <p data-i18n="082efb21"><strong>በራሱ ሞተር ውስጥ ሙከራዊ፦</strong> <em>ሙከራዊ</em> ተብሎ የተመለከተ ሞዴል architectureው ተተግብሮ ከllama.cpp ጋር ተፈትሿል፣ ነገር ግን ሙሉ ሞዴሉ እንደተረጋገጠ ሞዴል በተመሳሳይ ደረጃ አልተረጋገጠም (ለምሳሌ ለማነጻጸር የF16 ፋይል የለም)። ዛሬ እነዚህ <strong>Qwen 3.5 2B</strong> እና <strong>gpt-oss 20B</strong> ናቸው። gpt-oss 20B 12 ጊባ ፋይል እና ብዙ ማህደረ ትውስታ ይፈልጋል፦ ፋይሉ በሃርድ ዲስክ ላይ ባለበት 16 ጊባ ኮምፒውተር ላይ መጫኑ ደቂቃዎች ወስዷል፣ ማመንጨቱም ከ2 tokens በሰከንድ በጣም ያነሰ ነበር። Qwen 3.5 0.8B ተረጋግጧል፦ weights ወደ F32 ሲሰፉ logits ከllama.cpp ጋር በ0.0006 ውስጥ ይስማማሉ።</p>
   </div>
 </section>
 
@@ -187,6 +202,8 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">quantized ፋይሎች ብቻ (ደካማ ማስረጃ)</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">quantized ፋይሎች ብቻ (ደካማ ማስረጃ)</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5 (Gated DeltaNet hybrid)</td><td data-i18n="7c1ab6cd">0.8B፦ token ids፣ chat ids እና ወደ F32 የሰፉ logits በ0.0006 ውስጥ። 2B (ሙከራዊ)፦ token ids እና chat ids እኩል፣ quantized ስህተት ከllama.cpp ወደ 0.87 ያህል</td></tr>
+          <tr><td data-i18n="6b17858c">gpt-oss 20B (ሙከራዊ)</td><td data-i18n="e622af86">እውነተኛ 12 ጊባ ፋይል፦ በ5 ጽሑፎች ላይ ተመሳሳይ top-1 እና ተመሳሳይ የመጀመሪያ 8 የተመነጩ tokens፣ ነገር ግን አንድ ጽሑፍ በአማካይ logprob በ0.31 ይለያል፤ ለማነጻጸር የF16 ፋይል የለም</td></tr>
         </tbody>
       </table>
     </div>
@@ -210,6 +227,7 @@
           <tr><td data-i18n="6ecf26df">በCPU ላይ ይሠራል</td><td data-i18n="fb360f9c" class="yes">አዎ</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ከAVX2/F16C ጋር</td><td data-i18n="daf7e6f0" class="yes">አዎ (ግልጽ kernels፤ ለሌሎች CPUዎች አጠቃላይ ምትክ መንገድ)</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
           <tr><td data-i18n="4a8f14b7">ARM64 ከNEON ጋር</td><td data-i18n="fdba1d92">ተተግብሯል፤ የተረጋገጠው በemulation፣ cross-compilation እና runtime self-test ብቻ ነው። ፍጥነቱ አልተለካም</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
+          <tr><td data-i18n="53a4c8fc">የMLX ሞዴል አቃፊዎች (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS ላይ ብቻ፤ በ Windows ላይ በሙከራ ፋይሎች ተገንብቶ ተፈትኗል፣ በ Mac ላይ ፈጽሞ አልሄደም</td><td data-i18n="fd128635" class="no">አይደለም</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">አማራጭ፤ በአንድ GPU ተሞክሯል</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">በግልጽ መልዕክት ውድቅ ይደረጋል</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
           <tr><td data-i18n="09e871c9">ምስሎች</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">አይደለም</td></tr>
@@ -218,6 +236,9 @@
         </tbody>
       </table>
     </div>
+    <h3 data-i18n="34e2f37a">የMLX ሞዴሎች (macOS ላይ ብቻ፣ በ Mac ላይ አልተፈተኑም)</h3>
+    <p data-i18n="224d31c9">በ macOS ላይ የራሱ ሞተር የ<strong>MLX</strong> ሞዴል አቃፊዎችንም ከ Hugging Face ማንበብ ይችላል (<code>mlx-community</code>፦ <code>config.json</code>፣ <code>tokenizer.json</code> እና safetensors)፣ በመጀመሪያ ለ Qwen 2 / 2.5፣ Qwen 3 እና Llama 3.x፣ በ4-ቢት እና በfloat ክብደቶች። llama.cpp ለእነሱ አይጠቀምም፣ ምንም መቀየሪያም አይሳተፍም፦ አቃፊው በቀጥታ ይነበባል እና የ4-ቢት ክብደቶች ወደ ሞተሩ <code>Q4_1</code> ብሎኮች እንደገና ይታሸጋሉ። የModels ገጽ MLX ትር በሁሉም ሲስተም ላይ ይታያል፣ ነገር ግን እነዚህን ሞዴሎች ማውረድ እና መጠቀም የሚችለው macOS ላይ ብቻ ነው፤ በሌላ ቦታ አዝራሮቹ ጠፍተዋል እና ምክንያቱን ይናገራሉ። ውርዶች ከተመረጠ ዝርዝር ይመጣሉ እና እያንዳንዱ ፋይል በSHA-256 ይረጋገጣል።</p>
+    <div data-i18n="d2bffd19" class="note"><strong>ሐቀኛ ሁኔታ፦</strong> ይህ የተገነባው እና የተፈተነው በ Windows ላይ ብቻ ነው፣ በሙከራ ፋይሎች እና በተመሰለ NEON። በ Mac ላይ ፈጽሞ አልሄደም፣ እና ምንም እውነተኛ MLX ሞዴል አልተጫነም ወይም ጥያቄ አልተጠየቀም። ፍጥነት፣ ትክክለኛነት (የ4-ቢት MLX ሞዴል ከተመሳሳዩ ሞዴል <code>Q4_K_M</code> ያነሰ ትክክለኛ ሊሆን ይችላል)፣ የማህደረ ትውስታ አጠቃቀም እና የእውነተኛ ሞዴሎች የውይይት አብነት አልተረጋገጡም። CPU ብቻ፤ MLX 8-ቢት እና ከMLX አቃፊዎች Mistral፣ Gemma እና Phi ገና አይደገፉም።</div>
     <p data-i18n="a68818a8" class="muted">በማረጋገጫ ያልተሸፈነ፦ Gemma 3 12B እና ከዚያ በላይ፣ እንዲሁም በPhi longrope ሞዴሎች ከ8 ሺህ ቶከን ገደማ በላይ ያለ አውድ።</p>
   </div>
 </section>
@@ -582,15 +603,17 @@
     <h2 data-i18n="78c2424e">Roadmap እና ገደቦች</h2>
     <h3 data-i18n="8f99072d">ዛሬ ያሉ ገደቦች</h3>
     <ul>
-      <li data-i18n="02af6878">በእጅ የተሞከረው በ<strong>አንድ የWindows 10 ማሽን</strong> ላይ ብቻ ነው፤ Linux እና macOS በCI ብቻ፣ በቀዳሚ ስሪት (0.3.0 እዚያ ገና አልተሰራም)።</li>
+      <li data-i18n="a22aeefd">በ<strong>አንድ Windows 10 ኮምፒውተር</strong> ላይ በእጅ ተፈትኗል፤ Linux እና macOS በCI ብቻ፣ በቀደመ ስሪት (0.4.0 እዚያ ገና አልተሠራም)።</li>
       <li data-i18n="cfcb7821">የGPU ድጋፍ የተለካው በአንድ ዝቅተኛ ደረጃ ካርድ ብቻ ነው።</li>
       <li data-i18n="43250925">እስካሁን ምንም ቀድሞ የተገነቡ binaries፣ installer ወይም code signing የለም።</li>
+      <li data-i18n="afda00a3">የMLX ሞዴሎች (macOS ላይ ብቻ) በ Windows ላይ በሙከራ ፋይሎች እና በተመሰለ NEON ተገንብተው ተፈትነዋል፤ በ Mac ላይ ፈጽሞ አልሄዱም እና ምንም እውነተኛ MLX ሞዴል አልተጫነም።</li>
       <li data-i18n="0803f385">በARM64 የNEON kernels በemulation፣ cross-compilation እና self-test ተረጋግጠዋል (ምንም የARM ማሽን አልነበረም)፤ ስለዚህ ፍጥነታቸው አልተለካም።</li>
     </ul>
     <h3 data-i18n="9cbe42aa">የታቀደ</h3>
     <ul>
       <li data-i18n="1d985d98">ለ1B እስከ 3B ሞዴሎች የprefill ፍጥነት፦ በአንድ multiply-accumulate ጥቂት መመሪያዎች ያሏቸው kernels፣ AVX-VNNI፣ LTO release build እና Llama 3.2 3B ን እንደገና መለካት።</li>
       <li data-i18n="52a7d453">NEON፦ በእውነተኛ ARM (Apple Silicon፣ Raspberry Pi 5) መለካት፤ <code>sdot</code> መጠቀም።</li>
+      <li data-i18n="2c3a815c">MLX፦ በ Mac ላይ የመጀመሪያ እውነተኛ ሙከራ (ትናንሽ ሞዴሎች፣ ከfloat ሞዴል ጋር logits፣ ውይይት፣ ፍጥነት)፤ ከዚያ MLX 8-ቢት እና ተጨማሪ የሞዴል ቤተሰቦች።</li>
       <li data-i18n="800bc2d7">API፦ ተጨማሪ የtool calling ሞዴሎች፤ እውነተኛ አርታኢዎችን መፈተን።</li>
       <li data-i18n="3639d5b2">ስርጭት፦ በCI የተገነቡ binaries (በWindows MSVC)፣ ለታሪክ ቁልፍ አማራጭ master password ወይም የOS keystore፣ ሊዘምን የሚችል ካታሎግ።</li>
     </ul>

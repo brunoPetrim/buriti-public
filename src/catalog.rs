@@ -37,6 +37,9 @@ pub struct CatalogEntry {
     pub embedding: bool,
     /// made for translation (D129): the Translate button of the chat is enabled only with a model that has this flag
     pub translation: bool,
+    /// reranker (`/v1/rerank`, D152): always also `embedding: true` so every "not a chat model" rule applies, but it is never an
+    /// embedder for the document search
+    pub rerank: bool,
 }
 
 pub const CATALOG: &[CatalogEntry] = &[
@@ -62,6 +65,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: true,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen2.5-0.5b",
@@ -85,6 +89,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen3-0.6b",
@@ -108,6 +113,55 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen3.5-0.8b",
+        name: "Qwen 3.5 0.8B (Q4_K_M)",
+        desc: "Alibaba's newest tiny model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
+        file: "Qwen3.5-0.8B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+        size: 532_517_120,
+        sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        min_ram_gb: 2,
+        native: true,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-03",
+        params: "0.8B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "201",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen3.5-2b",
+        name: "Qwen 3.5 2B (Q4_K_M)",
+        desc: "Alibaba's small Qwen 3.5 model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here.",
+        file: "Qwen3.5-2B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+        size: 1_280_835_840,
+        sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        min_ram_gb: 3,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-03",
+        params: "2B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "201",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "gemma3-1b",
@@ -131,6 +185,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "llama3.2-1b",
@@ -154,6 +209,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen3-1.7b",
@@ -177,6 +233,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen2.5-coder-1.5b",
@@ -200,6 +257,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: true,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     // Versão BASE (não Instruct) do Coder: a melhor para autocompletar (FIM) no editor. O Qwen não publica GGUF do base;
     // o arquivo é o Q8_0 OFICIAL da organização do llama.cpp (ggml-org), Apache 2.0, sem acesso restrito (tamanho e
@@ -231,6 +289,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: true,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen2.5-1.5b",
@@ -254,6 +313,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "starcoder2-3b",
@@ -281,6 +341,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: true,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "granite-3.1-3b-moe",
@@ -304,6 +365,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "gemma2-2b",
@@ -329,6 +391,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "llama3.2-3b",
@@ -352,6 +415,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "phi-3.1-mini",
@@ -375,6 +439,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "phi-3.5-mini",
@@ -398,6 +463,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "phi-4-mini",
@@ -421,6 +487,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "gemma3-4b",
@@ -444,6 +511,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen3-4b",
@@ -467,6 +535,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "olmoe-1b-7b",
@@ -490,6 +559,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "mistral-7b-v0.3",
@@ -513,6 +583,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "starcoder2-7b",
@@ -538,6 +609,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: true,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen2.5-7b",
@@ -561,6 +633,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "llama3.1-8b",
@@ -584,6 +657,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen3-8b",
@@ -607,6 +681,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "gemma2-9b",
@@ -632,6 +707,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen2.5-coder-7b",
@@ -655,6 +731,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: true,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "mistral-nemo-12b",
@@ -680,6 +757,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "starcoder2-15b-instruct",
@@ -706,6 +784,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: true,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "phi-4",
@@ -729,6 +808,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "mistral-small-24b",
@@ -754,6 +834,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "qwen3-30b-moe",
@@ -777,6 +858,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     // D99: audio model (llama.cpp only for now). Size and SHA-256 from the Hugging Face tree API (2026-11-30). `min_ram_gb`
     // is an ESTIMATE (2.5 GB model + 0.7 GB audio encoder + context), not measured.
@@ -802,6 +884,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     CatalogEntry {
         id: "smolvlm-500m",
@@ -825,6 +908,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     // D105: Qwen3-VL on the own engine, not yet compared with llama.cpp (hence `native: false`). Sizes and SHA-256 of the
     // official Qwen/Qwen3-VL-2B-Instruct-GGUF files (Hugging Face tree API, checked against the downloaded files, 2026-11-30).
@@ -851,6 +935,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     // D125 (2026-12-01): six entries added from files downloaded and SHA-256 checked after download.
     // Sizes and SHA-256 come from the Hugging Face API (`?blobs=true`, LFS hash) and match the downloaded files.
@@ -883,6 +968,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     // Granite Docling 258M (IBM, Apache 2.0): converts a page image into structured "DocTags". The text part is the
     // `llama` architecture and the encoder is `idefics3` (the same family as SmolVLM, which the own engine reads), but the
@@ -890,7 +976,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "granite-docling-258m",
         name: "Granite Docling 258M (Q8_0, reads documents)",
-        desc: "Tiny document model: converts a page image into structured text (DocTags: headings, tables, code, formulas). Downloads the image encoder (mmproj) too.",
+        desc: "Tiny document model (0.26B): reads the text of a page image and writes it with position tags (<loc_..>), meant to produce structured DocTags. Only tried on one synthetic page, where it missed the title and flattened a table: do not count on headings, table structure or on every line of a page being read. Downloads the image encoder (mmproj) too.",
         file: "granite-docling-258M-Q8_0.gguf",
         url: "https://huggingface.co/ggml-org/granite-docling-258M-GGUF/resolve/main/granite-docling-258M-Q8_0.gguf",
         size: 177_918_144,
@@ -909,6 +995,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
     },
     // TranslateGemma 4B (Google, Gemma Terms of Use). The official `google/translategemma-4b-it` repository is gated
     // (manual approval); this is an UNOFFICIAL community conversion (bullerwins) that is not gated. Architecture `gemma3`
@@ -919,7 +1006,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "translategemma-4b",
         name: "TranslateGemma 4B (Q4_K_M)",
-        desc: "Google's translation model for 55 languages. Unofficial community conversion of the gated original. It translates well only with its long instruction (\"You are a professional English (en) to Portuguese (pt-BR) translator ... Please translate the following English text into Portuguese (pt-BR):\"); a short request such as 'translate this' often comes back in the same language.",
+        desc: "Google's translation model for 55 languages. Unofficial community conversion of the gated original. Use it from the Translate button (its own window, recommended): the window writes the model's long official instruction for you. A plain chat message is not translated unless it carries that instruction.",
         file: "translategemma-4b-it-Q4_K_M.gguf",
         url: "https://huggingface.co/bullerwins/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it-Q4_K_M.gguf",
         size: 2_489_909_312,
@@ -938,6 +1025,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: true,
+        rerank: false,
     },
     // EmbeddingGemma 300M (Google, Gemma Terms of Use): embeddings, architecture `gemma-embedding` (not in the own
     // engine). Official ggml-org conversion, not gated. Context 2048 tokens; mean pooling.
@@ -963,6 +1051,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: true,
         translation: false,
+        rerank: false,
     },
     // BGE-M3 (BAAI, MIT): multilingual embeddings, architecture `bert` (XLM-RoBERTa; not in the own engine). Official
     // ggml-org conversion of the dense vectors only (no sparse or multi-vector output). Context 8192 tokens.
@@ -988,18 +1077,69 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: true,
         translation: false,
+        rerank: false,
+    },
+    // Rerankers (D152): given a question and passages, they score each pair. Both Apache 2.0 (read from the model cards).
+    // Qwen3-Reranker runs in the own engine (yes/no logits of a decoder); bge-reranker-v2-m3 is a cross-encoder (`bert`, only llama.cpp).
+    CatalogEntry {
+        id: "qwen3-reranker-0.6b",
+        name: "Qwen 3 Reranker 0.6B (Q8_0)",
+        desc: "Sorts passages by how well they answer a question (/v1/rerank and the document search). Not for chat.",
+        file: "qwen3-reranker-0.6b-q8_0.gguf",
+        url: "https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf",
+        size: 639_153_184,
+        sha256: "22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48",
+        min_ram_gb: 2,
+        native: true,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2025-05",
+        params: "0.6B",
+        ctx_k: 32,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "100+",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+        rerank: true,
+    },
+    CatalogEntry {
+        id: "bge-reranker-v2-m3",
+        name: "BGE Reranker v2 M3 (Q8_0)",
+        desc: "Multilingual reranker: sorts passages by how well they answer a question (/v1/rerank). Not for chat. Needs the llama.cpp engine.",
+        file: "bge-reranker-v2-m3-Q8_0.gguf",
+        url: "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf",
+        size: 635_676_416,
+        sha256: "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+        min_ram_gb: 2,
+        native: false,
+        provider: "BAAI",
+        released: "2024-03",
+        params: "0.57B",
+        ctx_k: 8,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "100+",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+        rerank: true,
     },
     // gpt-oss 20B (OpenAI, Apache 2.0 + usage policy; not gated). Official ggml-org conversion, MXFP4 (the model's own
     // 4-bit format; there is no smaller file). 20.9B parameters, mixture of experts (3.6B active). The file is 12.1 GB,
     // so `min_ram_gb` is 16 (estimate, not measured): the "recommended for your PC" logic (min_ram_gb <= RAM / 2) only
     // picks it on machines with 32 GB or more, and it never picks a `thinking` model as the starting point on small PCs.
-    // Architecture `gpt-oss` and the MXFP4 dtype are not in the own engine. KNOWN ISSUE, not solved: the model writes a
-    // "reasoning" channel before the answer (Harmony format); how that reaches the chat (separate reasoning vs the text)
-    // depends on the llama-server template handling and has not been checked in Buriti. File NOT downloaded by the agent.
+    // D171: the own engine runs it (architecture `gpt-oss`, MXFP4 experts, Harmony format with the reasoning split into
+    // `reasoning_content`). It is in `NATIVE_EXPERIMENTAL`, not `native: true`: top-1 and the greedy tokens equal llama.cpp,
+    // but there is no F16 file to prove the 0.003 bar and one of five texts differs by 0.31 in mean logprob (D171).
     CatalogEntry {
         id: "gpt-oss-20b",
         name: "gpt-oss 20B (MXFP4)",
-        desc: "OpenAI's open-weight reasoning model (mixture of experts, 3.6B active). Heavy: a 12 GB file. It reasons before answering. Needs the llama.cpp engine.",
+        desc: "OpenAI's open-weight reasoning model (mixture of experts, 3.6B active). Heavy: a 12 GB file. It reasons before answering (the reasoning is shown apart from the answer). Runs through llama.cpp and, as experimental, in Buriti's own engine: a heavy test on a 16 GB computer gave under 0.05 tokens/s generating cold and 1.8 tokens/s reading a long prompt once the file was in memory.",
         file: "gpt-oss-20b-MXFP4.gguf",
         url: "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf",
         size: 12_109_566_624,
@@ -1018,6 +1158,177 @@ pub const CATALOG: &[CatalogEntry] = &[
         coding: false,
         embedding: false,
         translation: false,
+        rerank: false,
+    },
+    // D141: DeepSeek-R1 distills (Qwen 2.5 and Llama 3.1 bases). The own engine writes their chat template since D155. The Qwen 1.5B is native (D155: F16 logits within 0.0011 of llama.cpp, top-10 identical, 2026-12-04) and so is the Llama 8B (D170: token ids, chat ids and Q8_0 and Q4_K_M logits compared with llama.cpp); the Qwen 14B was not compared, so it stays false.
+    CatalogEntry {
+        id: "deepseek-r1-distill-qwen-1.5b",
+        name: "DeepSeek-R1 Distill Qwen 1.5B (Q4_K_M)",
+        desc: "DeepSeek-R1 reasoning distilled into a tiny Qwen 2.5 base: it thinks step by step inside <think> tags before answering. Best in English and Chinese; weak at facts, good for small maths and logic problems. Runs through llama.cpp (the own engine knows its chat template since D155, but the model is not yet validated there).",
+        file: "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
+        size: 1_117_321_312,
+        sha256: "f3bdf9cf31dee4b57ae4e455a1cb0d01b5c2c1b50d72d3112141c195506c2840",
+        min_ram_gb: 4,
+        native: true,
+        provider: "DeepSeek",
+        released: "2025-01",
+        params: "1.78B",
+        ctx_k: 128,
+        license: "MIT (built on Qwen 2.5, Apache 2.0)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "deepseek-r1-distill-llama-8b",
+        name: "DeepSeek-R1 Distill Llama 8B (Q4_K_M)",
+        desc: "DeepSeek-R1 reasoning distilled into Llama 3.1 8B: it thinks step by step inside <think> tags before answering. A 4.9 GB file; slow on most CPUs because it writes a long reasoning first. Because it is built on Llama 3.1 the Llama 3.1 Community License also applies. Runs through llama.cpp.",
+        file: "DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Llama-8B-GGUF/resolve/main/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf",
+        size: 4_920_737_216,
+        sha256: "0addb1339a82385bcd973186cd80d18dcc71885d45eabd899781a118d03827d9",
+        min_ram_gb: 10,
+        native: true,
+        provider: "DeepSeek",
+        released: "2025-01",
+        params: "8.03B",
+        ctx_k: 128,
+        license: "MIT + Llama 3.1 Community",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "deepseek-r1-distill-qwen-14b",
+        name: "DeepSeek-R1 Distill Qwen 14B (Q4_K_M)",
+        desc: "DeepSeek-R1 reasoning distilled into Qwen 2.5 14B: the strongest of the three distills here for maths, logic and code, but a 9 GB file that needs a 16 GB machine and is slow on a CPU because it writes a long reasoning first. Runs through llama.cpp.",
+        file: "DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-14B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf",
+        size: 8_988_109_984,
+        sha256: "67a7933cf2ad596a393c8e13b30bc4da2d50b283e250b78554aed18817eca31c",
+        min_ram_gb: 16,
+        native: false,
+        provider: "DeepSeek",
+        released: "2025-01",
+        params: "14.8B",
+        ctx_k: 128,
+        license: "MIT (built on Qwen 2.5, Apache 2.0)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    // D141: very large models, data only (native false, nothing tested at this size). Split files: see SPLITS.
+    CatalogEntry {
+        id: "qwen3.8-flash-next",
+        name: "Qwen 3.8 Flash Next (UD-Q4_K_XL, huge)",
+        desc: "HUGE: 111.3 GB in 4 files; it needs about 121 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed. Qwen's open mixture-of-experts model (about 177B parameters, 6B active, vision-capable family). Text only here (the image encoder is not downloaded). The Qwen Community License needs a separate licence from Qwen for a Model-as-a-Service or AI work assistant (coding or office productivity) business, and asks to show the model name in products above 100 million monthly users or US$ 20 million monthly revenue.",
+        file: "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+        size: 111_334_654_778,
+        sha256: "acc44040f74d0e55fb89c3967056cce5dbda1bcc52e909c3ba6fc72b5e9c0858",
+        min_ram_gb: 121,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-08",
+        params: "177B (6B active)",
+        ctx_k: 256,
+        license: "Qwen Community 1.0",
+        non_commercial: false,
+        langs: "100+",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "glm-5.3-flash-iq1s",
+        name: "GLM 5.3 Flash (UD-IQ1_S, huge)",
+        desc: "HUGE: 93.1 GB in 3 files; it needs about 102 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed. Z.ai's mixture-of-experts model (about 321B parameters, 18B active) in the smallest quantization, about 1 bit per weight: expect a large quality loss. MIT licence.",
+        file: "GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf",
+        url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf",
+        size: 93_087_245_088,
+        sha256: "909a8a2dedb493c5a694facfd1e0e9a3309ac66fbb9d270c024ff5d12e0d565f",
+        min_ram_gb: 102,
+        native: false,
+        provider: "Z.ai",
+        released: "2026-08",
+        params: "321B (18B active)",
+        ctx_k: 1024,
+        license: "MIT",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "glm-5.3-flash",
+        name: "GLM 5.3 Flash (UD-Q4_K_XL, huge)",
+        desc: "HUGE: 199.7 GB in 6 files; it needs about 216 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed. Z.ai's mixture-of-experts model (about 321B parameters, 18B active) in a 4-bit class quantization. MIT licence.",
+        file: "GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf",
+        url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf",
+        size: 199_707_321_472,
+        sha256: "b59c030090f012b38213bc8c4f78ce10767f2693d730d0dbcd3dc16a5f69e2bc",
+        min_ram_gb: 216,
+        native: false,
+        provider: "Z.ai",
+        released: "2026-08",
+        params: "321B (18B active)",
+        ctx_k: 1024,
+        license: "MIT",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "glm-5.3-iq1s",
+        name: "GLM 5.3 (UD-IQ1_S, giant)",
+        desc: "HUGE: 216.7 GB in 6 files; it needs about 234 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed. Z.ai's flagship mixture-of-experts model (about 754B parameters) in the smallest quantization, about 1 bit per weight: expect a large quality loss. The GLM-5.3 licence is MIT-style; a Model-as-a-Service business with more than US$ 10 billion revenue in 12 months must pass a Z.ai security review.",
+        file: "GLM-5.3-UD-IQ1_S-00001-of-00006.gguf",
+        url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf",
+        size: 216_715_365_893,
+        sha256: "ff3adab0853dfb00bdf3889ec3f5556196f56b65783115720d57767bbd760dd9",
+        min_ram_gb: 234,
+        native: false,
+        provider: "Z.ai",
+        released: "2026-08",
+        params: "754B",
+        ctx_k: 1024,
+        license: "GLM-5.3 (MIT-style)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
     },
 ];
 
@@ -1086,8 +1397,101 @@ pub fn mmproj_file(e: &CatalogEntry) -> String {
     format!("{}.mmproj.gguf", e.file.strip_suffix(".gguf").unwrap_or(e.file))
 }
 
+/// Models whose architecture was checked on a synthetic or layer-sliced file against llama.cpp, but whose FULL model was not run end to end
+/// (docs/ROADMAP.md, "Very large models: how to test the own engine without the whole file"). Shown as "experimental" next to the verified
+/// own-engine chip; `native: true` stays reserved for a validation of the real model. Entries: Qwen3.5 2B (D172: tokens equal llama.cpp, quantized error ratio 0.87, the 4-layer F32 copy exact; the full 2B was not compared in F32) and gpt-oss 20B (D171). Qwen3.5 0.8B was the first and moved to native: true in D172 (the BF16 gap is llama.cpp's own BF16 path: on the F32-widened weights the logits agree to 0.0006).
+pub const NATIVE_EXPERIMENTAL: &[&str] = &["qwen3.5-2b", "gpt-oss-20b"];
+
+/// "verified" (`native: true`), "experimental" (listed in `NATIVE_EXPERIMENTAL`) or "no" (llama.cpp only).
+pub fn native_state(e: &CatalogEntry) -> &'static str {
+    if e.native {
+        "verified"
+    } else if NATIVE_EXPERIMENTAL.contains(&e.id) {
+        "experimental"
+    } else {
+        "no"
+    }
+}
+
 pub fn find(id: &str) -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|e| e.id == id)
+}
+
+/// One file of a split model (D131: llama.cpp `gguf-split`, `name-00001-of-0000N.gguf`).
+pub struct SplitPart {
+    pub file: &'static str,
+    pub url: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+/// The files of a catalog model that is split. A single-file entry has no row here and works exactly as before. For a row:
+/// `parts` lists EVERY shard in order, the entry's `file`, `url` and `sha256` are those of the first shard (the file the
+/// engine is opened by) and the entry's `size` is the TOTAL of all the shards (what the card and the disk check show).
+/// Every size and hash must be re-read from the Hugging Face API (`?blobs=true`, `lfs.sha256`) before a row is added.
+pub struct SplitModel {
+    pub model_id: &'static str,
+    pub parts: &'static [SplitPart],
+}
+
+pub const SPLITS: &[SplitModel] = &[
+    SplitModel {
+        model_id: "qwen3.8-flash-next",
+        parts: &[
+            SplitPart { file: "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", url: "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", size: 10_946_618, sha256: "acc44040f74d0e55fb89c3967056cce5dbda1bcc52e909c3ba6fc72b5e9c0858" },
+            SplitPart { file: "Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf", url: "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf", size: 49_720_539_552, sha256: "45792ae869072d8229384c51c7c73dd959e191505252b41dd71852d9746f5ce4" },
+            SplitPart { file: "Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf", url: "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf", size: 32_803_030_176, sha256: "8c76e79d444b16a663d9c8db54e585ed3b1da13eebd2619c37b0c355da803c82" },
+            SplitPart { file: "Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf", url: "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf", size: 28_800_138_432, sha256: "5de8b5dbf89409acc39468decafd4a4a95b13c29d88a14b0356107897829ec36" },
+        ],
+    },
+    SplitModel {
+        model_id: "glm-5.3-flash-iq1s",
+        parts: &[
+            SplitPart { file: "GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf", size: 9_429_984, sha256: "909a8a2dedb493c5a694facfd1e0e9a3309ac66fbb9d270c024ff5d12e0d565f" },
+            SplitPart { file: "GLM-5.3-Flash-UD-IQ1_S-00002-of-00003.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00002-of-00003.gguf", size: 49_621_122_496, sha256: "b99c4dd929601884ff95d9ddeb581a5ef93fd281c37c162e48b2981bf23c0830" },
+            SplitPart { file: "GLM-5.3-Flash-UD-IQ1_S-00003-of-00003.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00003-of-00003.gguf", size: 43_456_692_608, sha256: "9bb0ff754968d588793d795c715cc2a7d5292280ff9d0df46b7e1edd57da34a1" },
+        ],
+    },
+    SplitModel {
+        model_id: "glm-5.3-flash",
+        parts: &[
+            SplitPart { file: "GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf", size: 9_429_984, sha256: "b59c030090f012b38213bc8c4f78ce10767f2693d730d0dbcd3dc16a5f69e2bc" },
+            SplitPart { file: "GLM-5.3-Flash-UD-Q4_K_XL-00002-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00002-of-00006.gguf", size: 49_198_039_200, sha256: "d3ecb6ff3957a99878f9a0352676a0913748a431a9a4a1b1ffa5ade9b8947a74" },
+            SplitPart { file: "GLM-5.3-Flash-UD-Q4_K_XL-00003-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00003-of-00006.gguf", size: 49_988_626_304, sha256: "328073c004e7c5395b208247feed26089db247b94dd8fa4ab0f2569d86c1d770" },
+            SplitPart { file: "GLM-5.3-Flash-UD-Q4_K_XL-00004-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00004-of-00006.gguf", size: 48_700_701_344, sha256: "6803ab7effa6da4a0b02c9c7865952fdd6c5b2e10e53903348da369e90bd13f9" },
+            SplitPart { file: "GLM-5.3-Flash-UD-Q4_K_XL-00005-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00005-of-00006.gguf", size: 49_026_026_752, sha256: "852f3df9dacde3d196796f9fe738468e80c8701555ff0a8c30bc010fb8974dd8" },
+            SplitPart { file: "GLM-5.3-Flash-UD-Q4_K_XL-00006-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF/resolve/main/UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00006-of-00006.gguf", size: 2_784_497_888, sha256: "c6ba510fafc1e12cc0addbc361a329c0c592ab96980098e7e25e107d8faa983e" },
+        ],
+    },
+    SplitModel {
+        model_id: "glm-5.3-iq1s",
+        parts: &[
+            SplitPart { file: "GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", size: 9_428_677, sha256: "ff3adab0853dfb00bdf3889ec3f5556196f56b65783115720d57767bbd760dd9" },
+            SplitPart { file: "GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", size: 49_968_868_928, sha256: "659d04cf4fc0b6026944f34c0b590a635803bff06c1775361e28490db7b168f8" },
+            SplitPart { file: "GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", size: 49_728_982_688, sha256: "433302bac0e2d54da64c7c2f28509fa1b235aeccdf5b215a8a446ebaad1b5b27" },
+            SplitPart { file: "GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", size: 49_210_788_064, sha256: "d0a6f19452d5b5cd498e1eb8fbe856e00aed7da1f80c27c095301eabe81e9bc1" },
+            SplitPart { file: "GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", size: 49_471_673_632, sha256: "2ea1537ffab40fa8b8584a8647ec10fbaa6199dfed45e4019b822da2b319db37" },
+            SplitPart { file: "GLM-5.3-UD-IQ1_S-00006-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00006-of-00006.gguf", size: 18_325_623_904, sha256: "42a76ef04ffc5e321e1240f4e572b6fa6fc3315da5bea22fb598d7460db210fe" },
+        ],
+    },
+];
+
+pub fn parts_for(model_id: &str) -> Option<&'static [SplitPart]> {
+    SPLITS.iter().find(|s| s.model_id == model_id).map(|s| s.parts)
+}
+
+/// How many files the model has on the disk (1 for a plain entry).
+pub fn part_count(e: &CatalogEntry) -> usize {
+    parts_for(e.id).map_or(1, <[SplitPart]>::len)
+}
+
+/// Is the model complete in `dir`: every shard and the companion `mmproj` when it has one.
+pub fn is_installed(dir: &std::path::Path, e: &CatalogEntry) -> bool {
+    let parts_ok = match parts_for(e.id) {
+        Some(parts) => parts.iter().all(|p| dir.join(p.file).is_file()),
+        None => dir.join(e.file).is_file(),
+    };
+    parts_ok && mmproj_for(e.id).is_none_or(|_| dir.join(mmproj_file(e)).is_file())
 }
 
 #[cfg(test)]
@@ -1135,4 +1539,64 @@ mod tests {
         let g = find("gpt-oss-20b").unwrap();
         assert!(g.min_ram_gb * 2 > 16 + 8 && g.thinking && g.size > 12_000_000_000);
     }
+
+    /// D156: the catalog texts must not claim more than was measured. TranslateGemma translates in the plain chat only
+    /// with its long official instruction (the Translate window adds it); Granite Docling was tried on one synthetic
+    /// page (title missed, table flattened), so no claim of table structure or full-page reading.
+    #[test]
+    fn d156_catalog_texts_do_not_overclaim() {
+        let tg = find("translategemma-4b").unwrap().desc;
+        assert!(tg.contains("Translate button") && tg.contains("long official instruction"), "window recommended, chat needs the instruction");
+        assert!(tg.contains("not translated unless"), "plain chat limit visible");
+        let gd = find("granite-docling-258m").unwrap().desc;
+        assert!(gd.contains("missed the title") && gd.contains("flattened a table"), "the measured limits stay visible");
+        assert!(gd.contains("synthetic"), "says what it was tried on");
+        // the old claim: a list of structures the model was never shown to produce
+        assert!(!gd.contains("headings, tables, code, formulas"), "no claim of structure");
+        assert!(!gd.contains("converts a page image into structured text"), "no claim of conversion");
+    }
+
+    /// D141: DeepSeek-R1 distills and the very large split models are data only: never native, hashes and sizes consistent.
+    #[test]
+    fn d141_distills_and_huge_models_are_data_only() {
+        let hex = |s: &str| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+        for id in ["deepseek-r1-distill-qwen-1.5b", "deepseek-r1-distill-llama-8b", "deepseek-r1-distill-qwen-14b"] {
+            let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
+            // native only where the real model was compared with llama.cpp (D155: the 1.5B on the F16 file; D170: the 8B on Q8_0 and Q4_K_M); the 14B stays false
+            assert!(e.native == (id == "deepseek-r1-distill-qwen-1.5b" || id == "deepseek-r1-distill-llama-8b") && e.thinking && !e.non_commercial && !e.coding && !e.embedding, "{id}");
+            assert!(e.url.starts_with("https://huggingface.co/unsloth/") && e.url.ends_with(e.file) && hex(e.sha256), "{id}");
+            assert!(parts_for(id).is_none() && e.license.starts_with("MIT"), "{id}");
+            // a file of this size needs at least that much RAM
+            assert!(u64::from(e.min_ram_gb) * 1_000_000_000 > e.size, "{id}");
+        }
+        assert!(find("deepseek-r1-distill-llama-8b").unwrap().license.contains("Llama 3.1"), "the Llama licence must be named");
+        for id in ["qwen3.8-flash-next", "glm-5.3-flash-iq1s", "glm-5.3-flash", "glm-5.3-iq1s"] {
+            let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
+            let parts = parts_for(id).unwrap_or_else(|| panic!("{id}: no SPLITS row"));
+            assert!(!e.native && !e.non_commercial && e.size > 90_000_000_000, "{id}");
+            assert!(parts.iter().all(|p| hex(p.sha256) && p.url.starts_with("https://huggingface.co/unsloth/")), "{id}");
+            // the whole file has to fit in RAM for the first run, so the "recommended" rule (RAM / 2) must never pick it
+            assert!(u64::from(e.min_ram_gb) * 1_000_000_000 > e.size, "{id}");
+            assert!(e.desc.contains("Nothing was tested at this size"), "{id}: the warning");
+        }
+        assert!(find("qwen3.8-flash-next").unwrap().desc.contains("AI work assistant"), "Qwen licence clause");
+        assert!(find("glm-5.3-iq1s").unwrap().desc.contains("security review"), "GLM-5.3 licence clause");
+    }
+    /// The three own-engine states (ROADMAP, "Very large models"): "verified" is exactly `native: true`; "experimental" is a separate list whose
+    /// entries exist, are not native (the two promises never overlap) and are listed once; everything else is "no".
+    #[test]
+    fn native_state_has_three_exclusive_states() {
+        for e in CATALOG.iter() {
+            let s = native_state(e);
+            assert_eq!(s == "verified", e.native, "{}", e.id);
+            assert_eq!(s == "experimental", !e.native && NATIVE_EXPERIMENTAL.contains(&e.id), "{}", e.id);
+            assert!(["verified", "experimental", "no"].contains(&s), "{}", e.id);
+        }
+        for (i, id) in NATIVE_EXPERIMENTAL.iter().enumerate() {
+            let e = find(id).unwrap_or_else(|| panic!("experimental id {id} is not in the catalog"));
+            assert!(!e.native, "{id}: verified and experimental at once");
+            assert!(!NATIVE_EXPERIMENTAL[..i].contains(id), "{id} listed twice");
+        }
+    }
+
 }

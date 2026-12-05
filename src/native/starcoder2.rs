@@ -208,7 +208,9 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             }
         }
         for &(o, n) in &released {
-            release_pages(&g.mmap, o, n);
+            if g.mmap.is_map() {
+                release_pages(&g.mmap, o, n);
+            }
         }
     }
 
@@ -227,8 +229,10 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         inv_freq_long: Vec::new(),
         n_ctx_orig: n_ctx_train,
         sc2: Some(Sc2 { layers, out_norm_b, ones: vec![1.0; n_ff.max(2048)] }),
+        q35: None,
         mrope: None,
         lora: None,
+        oss: None,
     })
 }
 

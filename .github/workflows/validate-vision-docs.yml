@@ -1,0 +1,123 @@
+# Buriti "validate-vision-docs": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# What it does, on real machines (Linux x86-64 AVX2, Linux ARM64 NEON, macOS Apple Silicon NEON): it builds the program
+# (`cargo build --locked`; the dev profile is already opt-level 3), starts it on 127.0.0.1 with a temporary data folder and checks,
+# over its own HTTP API with node (tools/ci-visiondocs.js, no package, no browser):
+#   1. vision: SmolVLM 500M in the own engine answers a question about a red square on white that the script writes as a PNG with
+#      node's zlib, through /v1/chat/completions (PNG data URL, decoded by the program's isolated child process, D103) and through
+#      /api/chat with 512x512 RGB tiles (the page's route; node stands in for the browser decoder, so this is NOT a browser test);
+#      a green control image must not get the red answer;
+#   2. document search end to end: a synthetic corpus of 8 files and 30 questions (tools/ci-docs-corpus.js), indexed by words only
+#      and with Qwen3-Embedding 0.6B; hit rates (right file, fact in the top 1, 2 and 4 passages) next to the Windows numbers of D142
+#      (another corpus: an order of magnitude, not a match);
+#   3. the documents watcher (D148) on the real file system: add, change and remove files in a watched folder; the walk, the
+#      update and the real background loop (it waits one interval of the machine, 10 to 20 minutes) pick them up; the battery
+#      rule on a runner that has no battery.
+# The program downloads both models ITSELF through its own route (`POST /api/catalog/download`), which checks the SHA-256 of every
+# file; the script checks the size and, against src/catalog.rs, the hash again. Data only: nothing third-party is executed, and
+# llama.cpp is NOT used here (the own engine runs both models). The result is the usual BURITI-CI-REPORT v1 block (section
+# `vision_docs`) of each job, to paste back.
+#
+# Same rules as ci.yml: permissions contents: read, no secrets, official actions pinned by commit hash, timeouts everywhere,
+# only in the public repository (D120).
+name: validate-vision-docs
+
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "Which checks to run (comma separated: vision,docs,watcher)"
+        type: string
+        default: "vision,docs,watcher"
+      watch_wait_min:
+        description: "Longest wait, in minutes, for the real background loop of the documents watcher (the loop runs every 10 to 20 minutes on these machines; it is skipped when the interval does not fit)"
+        type: string
+        default: "25"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-vision-docs-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  vision-docs:
+    name: ${{ matrix.name }}
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64 (AVX2)", os: ubuntu-latest }
+          - { name: "Linux ARM64 (NEON)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (NEON)", os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; df -Pk . | tail -n 1; } > ci-out/versions.txt
+      - name: Build the program (cargo build --locked; the dev profile is opt-level 3)
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo build --locked
+      - name: Machine facts as the program sees them (must say AVX2 or NEON)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: Node tool tests of this workflow (planted-bug proofs, no program needed)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          node tools/ci-report.js run node_selftest -- node tools/ci-docs-corpus.js --self-test
+          node tools/ci-report.js run node_tests -- node --test tools/ci-visiondocs.test.js
+      - name: Vision, document search and documents watcher over the program's own HTTP API (downloads two small models through the program; the watcher loop waits up to the interval of the machine)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 100
+        shell: bash
+        env:
+          BURITI_BIN: target/debug/buriti
+          PARTS: ${{ inputs.parts }}
+          WATCH_WAIT_MIN: ${{ inputs.watch_wait_min }}
+        run: |
+          if [ ! -f target/debug/buriti ]; then echo "SKIPPED: there is no executable (the build failed)."; exit 0; fi
+          free_gb="$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')"
+          echo "free disk: $free_gb GB"
+          if [ "$free_gb" -lt 4 ]; then echo "SKIPPED: needs about 4 GB of free disk for the two models, only $free_gb GB are free."; exit 0; fi
+          node tools/ci-report.js run vision_docs -- node tools/ci-visiondocs.js --out ci-out --parts "${PARTS:-vision,docs,watcher}" --watch-wait-min "${WATCH_WAIT_MIN:-25}"
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml (no upload action is used and a commit hash cannot be verified offline).
+      - name: Fail the job if the build or the checks failed
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "build,vision_docs"
+        run: node tools/ci-report.js gate

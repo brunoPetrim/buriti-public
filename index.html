@@ -124,7 +124,7 @@
         <p data-i18n="2b1a517f">To use a model you already have, point Buriti at the <code>.gguf</code> path. Files are used where they are: <strong>nothing is uploaded or copied</strong>.</p>
       </div>
     </div>
-    <div data-i18n="b6ecc156" class="note"><strong>Status:</strong> in active development. Tested on Windows 10 x64. An earlier version passed the CI tests on Linux and macOS; <strong>version 0.3.0 has not been run there yet</strong>, and nobody has run the app by hand there. No binaries yet.</div>
+    <div data-i18n="a5a6c5d6" class="note"><strong>Status:</strong> in active development. Tested on Windows 10 x64. An earlier version passed the CI tests on Linux and macOS; <strong>version 0.4.0 has not been run there yet</strong>, and nobody has run the app by hand there. No binaries yet.</div>
   </div>
 </section>
 
@@ -146,12 +146,27 @@
       <li data-i18n="8e56681c"><strong>Make a model smaller</strong> (Models tab): create a smaller copy of a model you already have (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> or <code>Q4_0</code>) with Buriti's own quantizer, written in Rust, with no <code>llama-quantize</code>. It shows the exact size first, checks the free disk space, can be cancelled and never changes the original. On two test models its output was byte-identical to llama.cpp's for these formats, where the model's row sizes allow it. Not tested on large models or outside Windows.</li>
       <li data-i18n="b188c0bc"><strong>LoRA adapters</strong>: add a small file (a language, a subject, a style) on top of a model; it is used where it is and nothing is copied. On the own engine it works with Qwen2, Qwen3 and Llama models, without merging into the weights; with llama.cpp it is passed along. In one test with a real adapter the two engines agreed on the top token and moved by similar amounts; generation was about 8% slower and prompt processing 12 to 19% slower. It computes on the CPU even when the GPU is chosen.</li>
       <li data-i18n="f22f098a"><strong>Translate button</strong> next to the message box: opens a window with its own translation model, chosen there (TranslateGemma 4B, downloaded from the Models tab; if it is not installed, the window takes you to its entry in Models). It is separate from the chat model, which is not touched. It translates between 51 languages and tells you, per language, whether the model's authors measured it well, less well or not at all (their published evaluation). The text is not saved in your conversations.</li>
+      <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> orders documents by how well they answer a query, with Qwen3-Reranker 0.6B on the own engine or BGE reranker v2 m3 through llama.cpp. In our 25-question document test it gave no gain, so the document search does not use it unless a request asks for it.</li>
+      <li data-i18n="817c2aca"><strong>Faster K-quant and IQ kernels</strong> in the own engine: the Q2_K and Q3_K dot products and the IQ formats were rewritten, with results unchanged bit for bit. In a kernel micro-benchmark the prefill widths (4 and 8 tokens at a time) ran 12% to 73% faster, and generation up to 42% faster for Q2_K and Q3_K; the speed of a whole model was not measured.</li>
+      <li data-i18n="d4afbf98"><strong>Convert a Hugging Face folder to GGUF</strong> (through the API for now): float safetensors models become GGUF files (F16, BF16, F32, or quantized to Q8_0, Q4_0, Q5_0, Q4_K_M or Q5_K_M) without leaving the program.</li>
+      <li data-i18n="43a0630f"><strong>Scanned PDFs</strong>: when a PDF has no text layer, a page is sent as an image to a model that can see images, one page at a time, with buttons to move between pages.</li>
       <li data-i18n="a34fa393"><strong>Whisper transcription (optional second engine)</strong>: whisper.cpp, downloaded with a SHA-256 check and listening only on <code>127.0.0.1</code>, gives real timestamps for SRT and VTT subtitles. Not available on macOS (no official binary). Tested end to end only with the smallest model and a synthetic voice (English right, Portuguese poor with that model). Its local port has no password: see <a href="#security">Security</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Suggestions and problem reports</strong>: the Help page explains how to send them as <a href="https://github.com/brunoPetrim/buriti-public/issues">issues on GitHub</a>, with forms that ask for what helps (system, memory, model, engine) and warn against sending personal data.</li>
+      <li data-i18n="3121e28f"><strong>Add a model from Hugging Face</strong> by its address: Buriti reads the repository, pins the commit and accepts a file only when its SHA-256 from the Hub matches; gated and private repositories are refused. Large models split in several files (<code>-00001-of-0000N</code>) download as one job, with a hash per file and resume. Tested against a local test server, not yet with a large real download.</li>
+      <li data-i18n="709c63ca"><strong>"Fits on this computer"</strong> on every model card and for the chosen context size: fits, tight, does not fit or unknown, from the model file and the memory the context needs. Calibrated for the own engine on the CPU with four models; llama.cpp and GPU memory are not calibrated.</li>
+      <li data-i18n="358ece2b"><strong>CUDA package</strong> for llama.cpp on Windows and Ubuntu, downloaded from the Engine tab with a SHA-256 check; it picks the CUDA version from the GPU generation. It has not been run on any NVIDIA GPU yet.</li>
+      <li data-i18n="c996b43f"><strong>Assistants, folders, edit and regenerate</strong>: save a system prompt and settings as a named assistant, group conversations into folders, edit a message you already sent or regenerate the last answer. All stored encrypted with the history. Checked by tests and a scripted browser run on one machine, not with a screen reader.</li>
+      <li data-i18n="62139e84"><strong>Document index that keeps itself up to date</strong> (optional, per index): Buriti re-reads the folder now and then and re-embeds only the files that changed, waiting while a chat is running or the laptop is on battery (Windows and Linux). EmbeddingGemma and BGE-M3 can be chosen as the embedding model; on a small test corpus they found the right passages about as often as the default one.</li>
+      <li data-i18n="36a4a415"><strong>Report this problem</strong>: when something fails, the app offers a prefilled GitHub issue. Paths, keys, e-mail addresses and your chat text are removed first; you read the text, open the link and send it with your own GitHub account. Nothing is sent by Buriti.</li>
+      <li data-i18n="852e22e1"><strong>Company networks</strong>: Settings accepts a proxy and extra certificates for downloads; when a site is blocked the message names the site to ask IT to allow, and a downloadable list of every file, size, SHA-256 and address allows the models to be copied in by hand for a computer with no internet.</li>
+      <li data-i18n="5354f1c8"><strong>Choose the model by name in the API</strong>: the <code>model</code> field of <code>/v1</code> may name an installed model and Buriti swaps to it first (one at a time); an unknown name is refused instead of being answered by whatever is loaded. How long each model stays loaded when idle can be set per model.</li>
+      <li data-i18n="f922e454"><strong>llama.cpp extras</strong>: pictures with SmolVLM through llama.cpp, options for mixture-of-experts models larger than the video memory, and split model files in the catalog. Checked on tiny models only; the very large catalog entries were never downloaded or run.</li>
     </ul>
     <p data-i18n="58ce008e">The catalog has Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite and SmolVLM models, from 0.5B to 30B, plus an embedding model for the local API, each verified by SHA-256 (list in the README). Check each model's license before commercial use: some restrict it or have their own terms.</p>
     <p data-i18n="39fdb93c">Catalog models that run only on the llama.cpp engine: <strong>GLM-OCR</strong> (reads text in document images, MIT license), <strong>Granite Docling 258M</strong> (checked only on a synthetic page), <strong>EmbeddingGemma 300M</strong> and <strong>bge-m3</strong> (embeddings for search, not for chat) and <strong>gpt-oss 20B</strong> (a reasoning model of 12 GB: on a 16 GB computer it took about 11 minutes to load and generated about 1 to 3 tokens/s in a short test).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> runs in Buriti's own engine and through llama.cpp (checked against llama.cpp: identical token ids on 11 of 11 texts, and an error against a float reference of the same size as llama.cpp's, on four short texts). It is a community conversion, and the translation window needs it.</p>
+    <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B and Llama 8B</strong> (reasoning models that think inside <code>&lt;think&gt;</code> tags) run in Buriti's own engine and through llama.cpp. The 1.5B was checked against llama.cpp on the F16 file: same top-10 and logits within 0.0011 on four short texts. The 8B was checked on its Q8_0 and Q4_K_M files: same token ids, same chat prompt ids and the same top-1 on four texts. The 14B distill runs through llama.cpp only.</p>
+    <p data-i18n="082efb21"><strong>Experimental in the own engine:</strong> a model marked <em>experimental</em> has its architecture implemented and checked against llama.cpp, but the whole model was not proven to the same standard as a verified one (for example, no F16 file exists to compare with). Today these are <strong>Qwen 3.5 2B</strong> and <strong>gpt-oss 20B</strong>. gpt-oss 20B needs a 12 GB file and a lot of memory: on a 16 GB computer with the file on a hard disk it took minutes to load and generated well under 2 tokens per second. Qwen 3.5 0.8B is verified: with its weights widened to F32 the logits agree with llama.cpp to 0.0006.</p>
   </div>
 </section>
 
@@ -189,6 +204,8 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">Quantized files only (weaker evidence)</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">Quantized files only (weaker evidence)</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5 (Gated DeltaNet hybrid)</td><td data-i18n="7c1ab6cd">0.8B: token ids, chat ids and F32-widened logits within 0.0006. 2B (experimental): token ids and chat ids equal, quantized error about 0.87 of llama.cpp's</td></tr>
+          <tr><td data-i18n="6b17858c">gpt-oss 20B (experimental)</td><td data-i18n="e622af86">Real 12 GB file: same top-1 and same first 8 generated tokens on 5 texts, but one text differs by 0.31 in mean logprob; no F16 file to check against</td></tr>
         </tbody>
       </table>
     </div>
@@ -212,6 +229,7 @@
           <tr><td data-i18n="6ecf26df">Runs on CPU</td><td data-i18n="fb360f9c" class="yes">yes</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 with AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">yes (explicit kernels; generic fallback for other CPUs)</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="4a8f14b7">ARM64 with NEON</td><td data-i18n="fdba1d92">implemented; validated only by emulation, cross-compilation and a runtime self-test. Speed unmeasured</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
+          <tr><td data-i18n="53a4c8fc">MLX model folders (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS only; built and tested on Windows with test files, never run on a Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">optional; tried on one GPU</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">refused with a clear message</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="09e871c9">Images</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">no</td></tr>
@@ -220,6 +238,9 @@
         </tbody>
       </table>
     </div>
+    <h3 data-i18n="34e2f37a">MLX models (macOS only, not tested on a Mac)</h3>
+    <p data-i18n="224d31c9">On macOS the own engine can also read <strong>MLX</strong> model folders from Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> and safetensors), first for Qwen 2 / 2.5, Qwen 3 and Llama 3.x, in 4-bit and float weights. llama.cpp is not used for them and no converter is involved: the folder is read directly and the 4-bit weights are re-packed into the engine's <code>Q4_1</code> blocks. The MLX tab of the Models page is visible on every system, but downloading and using these models is enabled only on macOS; elsewhere its buttons are turned off and say why. Downloads come from a curated list and every file is checked against a SHA-256.</p>
+    <div data-i18n="d2bffd19" class="note"><strong>Honest status:</strong> this was built and tested on Windows only, with test files and emulated NEON. It has never been run on a Mac, and no real MLX model has been loaded or asked a question. Speed, accuracy (a 4-bit MLX model may be less accurate than the same model as <code>Q4_K_M</code>), memory use and the chat template of real models are unverified. CPU only; MLX 8-bit and Mistral, Gemma and Phi from MLX folders are not supported yet.</div>
     <p data-i18n="a68818a8" class="muted">Not covered by validation: Gemma 3 12B and up, and contexts beyond about 8 thousand tokens on the Phi longrope models.</p>
   </div>
 </section>
@@ -584,15 +605,17 @@
     <h2 data-i18n="78c2424e">Roadmap and limitations</h2>
     <h3 data-i18n="8f99072d">Limitations today</h3>
     <ul>
-      <li data-i18n="02af6878">Tested by hand on <strong>one Windows 10 machine</strong>; Linux and macOS only in CI, with an earlier version (0.3.0 has not been run there yet).</li>
+      <li data-i18n="a22aeefd">Tested by hand on <strong>one Windows 10 machine</strong>; Linux and macOS only in CI, with an earlier version (0.4.0 has not been run there yet).</li>
       <li data-i18n="cfcb7821">GPU support was measured on one low-end card only.</li>
       <li data-i18n="43250925">No pre-built binaries, installer or code signing yet.</li>
+      <li data-i18n="afda00a3">MLX models (macOS only) were built and tested on Windows with test files and emulated NEON; they have never been run on a Mac and no real MLX model has been loaded.</li>
       <li data-i18n="0803f385">On ARM64 the NEON kernels are validated by emulation, cross-compilation and a self-test (no ARM machine was available), so their speed is unmeasured.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planned</h3>
     <ul>
       <li data-i18n="1d985d98">Prefill speed for 1B to 3B models: kernels with fewer instructions per multiply-accumulate, AVX-VNNI, an LTO release build and re-measuring Llama 3.2 3B.</li>
       <li data-i18n="52a7d453">NEON: measure on real ARM (Apple Silicon, Raspberry Pi 5); use <code>sdot</code>.</li>
+      <li data-i18n="2c3a815c">MLX: a first real test on a Mac (small models, logits against the float model, chat, speed); then MLX 8-bit and more model families.</li>
       <li data-i18n="800bc2d7">API: more tool-calling models; test real editors.</li>
       <li data-i18n="3639d5b2">Distribution: CI-built binaries (MSVC on Windows), optional master password or OS keystore for the history key, an updatable catalog.</li>
     </ul>

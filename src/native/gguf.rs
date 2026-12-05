@@ -66,6 +66,8 @@ pub enum Dtype {
     Q5_1,
     Q5K,
     BF16,
+    // MXFP4 (`mxfp4.rs`); it must stay before `Q2K` (`is_ik` is `>= Q2K`)
+    MXFP4,
     // Q2_K, Q3_K e a familia IQ (`quant_ik.rs`); todos a partir de `Q2K`
     Q2K,
     Q3K,
@@ -81,9 +83,9 @@ pub enum Dtype {
 }
 
 impl Dtype {
-    pub const COUNT: usize = 22;
+    pub const COUNT: usize = 23;
     pub const NAMES: [&'static str; Dtype::COUNT] = [
-        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "Q2_K", "Q3_K", "IQ4_NL", "IQ4_XS",
+        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "MXFP4", "Q2_K", "Q3_K", "IQ4_NL", "IQ4_XS",
         "IQ3_XXS", "IQ3_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ1_S", "IQ1_M",
     ];
 
@@ -91,6 +93,36 @@ impl Dtype {
     #[inline]
     pub fn is_ik(self) -> bool {
         self as usize >= Dtype::Q2K as usize
+    }
+
+    /// The ggml type id stored in a GGUF tensor-info entry (inverse of `from_ggml`).
+    #[allow(dead_code)] // used by `GgufBuilder` (hfmodel) and the tests
+    pub fn ggml_id(self) -> u32 {
+        match self {
+            Dtype::F32 => 0,
+            Dtype::F16 => 1,
+            Dtype::Q4_0 => 2,
+            Dtype::Q4_1 => 3,
+            Dtype::Q5_0 => 6,
+            Dtype::Q5_1 => 7,
+            Dtype::Q8_0 => 8,
+            Dtype::Q2K => 10,
+            Dtype::Q3K => 11,
+            Dtype::Q4K => 12,
+            Dtype::Q5K => 13,
+            Dtype::Q6K => 14,
+            Dtype::IQ2XXS => 16,
+            Dtype::IQ2XS => 17,
+            Dtype::IQ3XXS => 18,
+            Dtype::IQ1S => 19,
+            Dtype::IQ4NL => 20,
+            Dtype::IQ3S => 21,
+            Dtype::IQ2S => 22,
+            Dtype::IQ4XS => 23,
+            Dtype::IQ1M => 29,
+            Dtype::BF16 => 30,
+            Dtype::MXFP4 => 39,
+        }
     }
 
     fn from_ggml(t: u32) -> Option<Dtype> {
@@ -118,6 +150,7 @@ impl Dtype {
             23 => Dtype::IQ4XS,
             29 => Dtype::IQ1M,
             30 => Dtype::BF16,
+            39 => Dtype::MXFP4,
             _ => return None,
         })
     }
@@ -132,6 +165,7 @@ impl Dtype {
             Dtype::Q5_0 => (32, 22),
             Dtype::Q5_1 => (32, 24),
             Dtype::Q8_0 => (32, 34),
+            Dtype::MXFP4 => (32, 17),
             Dtype::Q4K => (256, 144),
             Dtype::Q5K => (256, 176),
             Dtype::Q6K => (256, 210),
@@ -158,8 +192,34 @@ pub struct TensorInfo {
     pub offset: usize,
 }
 
+/// The bytes behind a `Gguf`: a mapped file, or a buffer built in memory (a model folder from Hugging Face / MLX, see
+/// `crate::hfmodel`). Both deref to `[u8]`, so every consumer indexes `gguf.mmap[..]` the same way.
+#[allow(dead_code)] // `Owned` is built by `hfmodel` (wired by the MLX tasks) and by the tests
+pub enum Backing {
+    Map(Mmap),
+    Owned(Vec<u8>),
+}
+
+impl std::ops::Deref for Backing {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Backing::Map(m) => m,
+            Backing::Owned(v) => v,
+        }
+    }
+}
+
+impl Backing {
+    /// True for a mapped file (the OS-level page advice of `release_pages` only makes sense for those).
+    pub fn is_map(&self) -> bool {
+        matches!(self, Backing::Map(_))
+    }
+}
+
 pub struct Gguf {
-    pub mmap: Mmap,
+    /// name kept from the mmap-only days: it is a `Backing` now (derefs to `[u8]`)
+    pub mmap: Backing,
     pub meta: HashMap<String, Value>,
     pub tensors: HashMap<String, TensorInfo>,
 }
@@ -258,6 +318,10 @@ impl Gguf {
                 let ty = r.u32()?;
                 meta.insert(key, r.value(ty, 0)?);
             }
+            // a split model (llama.cpp gguf-split, D131) is several files; this reader opens one
+            if let Some(n) = meta.get("split.count").and_then(Value::as_u64).filter(|n| *n > 1) {
+                return Err(crate::errcode::coded("err_split_native", &[&n.to_string()], format!("This model is split in {n} files; the own engine reads one file. Use the llama.cpp engine.")));
+            }
 
             let mut infos = Vec::with_capacity(n_tensors);
             for _ in 0..n_tensors {
@@ -285,7 +349,13 @@ impl Gguf {
             (meta, tensors)
         };
 
-        Ok(Gguf { mmap, meta, tensors })
+        Ok(Gguf { mmap: Backing::Map(mmap), meta, tensors })
+    }
+
+    /// A GGUF held in memory. `tensors[..].offset` are ABSOLUTE offsets into `data` (as after `open`).
+    #[allow(dead_code)] // used by `GgufBuilder` and the tests until `hfmodel` is wired
+    pub fn from_parts(meta: HashMap<String, Value>, tensors: HashMap<String, TensorInfo>, data: Vec<u8>) -> Gguf {
+        Gguf { mmap: Backing::Owned(data), meta, tensors }
     }
 
     pub fn u64(&self, key: &str) -> Result<u64, String> {
@@ -297,5 +367,112 @@ impl Gguf {
 
     pub fn dtype_of(info: &TensorInfo) -> Option<Dtype> {
         Dtype::from_ggml(info.ggml_type)
+    }
+}
+
+/// Collects tensors into ONE owned buffer and metadata, then yields a `Gguf` held in memory (no file). Offsets are
+/// absolute into the buffer and every tensor starts on a 32-byte boundary, like in a real GGUF file.
+#[allow(dead_code)] // used by `hfmodel::arch` once T3 writes it
+pub struct GgufBuilder {
+    meta: HashMap<String, Value>,
+    tensors: HashMap<String, TensorInfo>,
+    data: Vec<u8>,
+}
+
+#[allow(dead_code)]
+impl GgufBuilder {
+    pub fn with_capacity(data_bytes: usize) -> Self {
+        GgufBuilder { meta: HashMap::new(), tensors: HashMap::new(), data: Vec::with_capacity(data_bytes) }
+    }
+
+    pub fn set(&mut self, key: &str, v: Value) {
+        self.meta.insert(key.to_string(), v);
+    }
+
+    pub fn set_arr_str(&mut self, key: &str, v: Vec<String>) {
+        self.meta.insert(key.to_string(), Value::A(v.into_iter().map(Value::S).collect()));
+    }
+
+    /// `dims` in GGUF order (dims[0] = columns, then rows ...). `bytes.len()` must equal rows * row_bytes of `dtype`.
+    pub fn add_tensor(&mut self, name: &str, dims: &[usize], dtype: Dtype, bytes: &[u8]) -> Result<(), String> {
+        let n = Self::expected_len(name, dims, dtype)?;
+        if bytes.len() != n {
+            return Err(crate::errcode::coded("err_hf_config", &[name], format!("tensor {name}: {} bytes given, {n} expected", bytes.len())));
+        }
+        self.add_tensor_with(name, dims, dtype, &mut |out| {
+            out.copy_from_slice(bytes);
+            Ok(())
+        })
+    }
+
+    /// Reserves the bytes and lets the caller write them in place (no second copy): used by the repack and the permutation.
+    pub fn add_tensor_with(&mut self, name: &str, dims: &[usize], dtype: Dtype, fill: &mut dyn FnMut(&mut [u8]) -> Result<(), String>) -> Result<(), String> {
+        let n = Self::expected_len(name, dims, dtype)?;
+        if self.tensors.contains_key(name) {
+            return Err(crate::errcode::coded("err_hf_config", &[name], format!("tensor {name} added twice")));
+        }
+        let start = self.data.len().div_ceil(32) * 32;
+        self.data.resize(start + n, 0);
+        fill(&mut self.data[start..start + n])?;
+        self.tensors.insert(name.to_string(), TensorInfo { dims: dims.to_vec(), ggml_type: dtype.ggml_id(), offset: start });
+        Ok(())
+    }
+
+    /// Bytes of a tensor of `dims` (GGUF order) and `dtype`; refuses shapes that do not tile into whole blocks.
+    fn expected_len(name: &str, dims: &[usize], dtype: Dtype) -> Result<usize, String> {
+        let bad = || crate::errcode::coded("err_hf_config", &[name], format!("tensor {name}: invalid shape {dims:?}"));
+        if dims.is_empty() || dims.len() > 4 || dims.contains(&0) {
+            return Err(bad());
+        }
+        let (be, bb) = dtype.block();
+        if dims[0] % be != 0 {
+            return Err(bad());
+        }
+        let mut n = dims[0] / be * bb;
+        for d in &dims[1..] {
+            n = n.checked_mul(*d).ok_or_else(bad)?;
+        }
+        Ok(n)
+    }
+
+    pub fn finish(self) -> Gguf {
+        Gguf::from_parts(self.meta, self.tensors, self.data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ggml_id_is_the_inverse_of_from_ggml() {
+        let mut seen = 0;
+        for i in 0..Dtype::COUNT {
+            // `NAMES` and the enum share one order; find each variant through its id round trip
+            let id = (0..64u32).find(|t| Dtype::from_ggml(*t).is_some_and(|d| d as usize == i)).expect("every dtype has an id");
+            let d = Dtype::from_ggml(id).unwrap();
+            assert_eq!(d.ggml_id(), id);
+            seen += 1;
+        }
+        assert_eq!(seen, Dtype::COUNT);
+    }
+
+    #[test]
+    fn builder_aligns_and_bounds_tensors() {
+        let mut b = GgufBuilder::with_capacity(0);
+        b.set("general.architecture", Value::S("llama".into()));
+        b.set_arr_str("tokenizer.ggml.tokens", vec!["a".into(), "b".into()]);
+        b.add_tensor("x", &[32, 2], Dtype::F32, &[1u8; 256]).unwrap();
+        b.add_tensor("y", &[64, 1], Dtype::Q8_0, &[2u8; 68]).unwrap();
+        assert!(b.add_tensor("x", &[1], Dtype::F32, &[0; 4]).is_err(), "duplicate name");
+        assert!(b.add_tensor("z", &[32, 1], Dtype::F32, &[0; 3]).is_err(), "wrong byte count");
+        assert!(b.add_tensor("w", &[33, 1], Dtype::Q8_0, &[0; 34]).is_err(), "not whole blocks");
+        let g = b.finish();
+        assert!(!g.mmap.is_map());
+        assert_eq!(g.tensors["x"].offset % 32, 0);
+        assert_eq!(g.tensors["y"].offset % 32, 0);
+        assert_eq!(&g.mmap[g.tensors["y"].offset..g.tensors["y"].offset + 68], &[2u8; 68][..]);
+        assert_eq!(g.meta["general.architecture"].as_str(), Some("llama"));
+        assert_eq!(g.meta["tokenizer.ggml.tokens"].as_arr().map(<[Value]>::len), Some(2));
     }
 }

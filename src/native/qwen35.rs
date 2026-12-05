@@ -1,0 +1,690 @@
+//! Qwen3.5 (arch `qwen35`: Gated DeltaNet linear attention in 3 of every 4 layers, full attention in the 4th) in the own
+//! engine. Submodule of `model.rs` (it uses the private `Tensor`, `Session`, `matvec`, `matmat`, `rope`...), like
+//! `starcoder2.rs`: the forward pass of the other families is not touched; `Model::forward*` come here when `q35` exists.
+//!
+//! What the model is, read from the llama.cpp b12606 sources as text (`src/models/qwen35.cpp`, `delta-net-base.cpp`,
+//! `ggml/src/ggml-cpu/ops.cpp` for `ggml_gated_delta_net` and `ggml_ssm_conv`; MIT) and from the GGUF of Qwen3.5-0.8B:
+//! - every layer: `x += mixer(rmsnorm(x, attn_norm))`, then `x += ffn(rmsnorm(x, post_attention_norm))` with a plain SwiGLU
+//!   FFN (the `+1` of the Hugging Face norms is already folded into the GGUF weights);
+//! - the mixer of layer `i` is full attention when `(i + 1) % full_attention_interval == 0`, else Gated DeltaNet;
+//! - **full attention**: `attn_q` has `2 * head_dim * n_head` rows, per head `[query | gate]`; RMSNorm per head on the query
+//!   and key, NeoX RoPE on the first `rope.dimension_count` dimensions (text-only IMRoPE has the same position on every
+//!   axis, so it is plain NeoX), scale `1/sqrt(head_dim)`, the output is multiplied by `sigmoid(gate)` before `attn_output`;
+//! - **Gated DeltaNet**: `qkv = attn_qkv(x)` (`[q | k | v]`, `2 * S * H_k + S * H_v` channels), `z = attn_gate(x)`,
+//!   `beta = sigmoid(ssm_beta(x))`, `g = softplus(ssm_alpha(x) + ssm_dt.bias) * ssm_a` (`ssm_a` is `-exp(A_log)`, negative);
+//!   a causal depthwise convolution of width 4 over the channels (the last 3 inputs are the conv state) and SiLU; `q` and
+//!   `k` are L2-normalised per head; per value head `h` (key head `h % H_k`, as the ggml broadcast does) the state `M`
+//!   (`S x S`) evolves token by token: `M *= exp(g)`, `d = (v - M k) * beta`, `M += d k^T`, `out = (M q) / sqrt(S)`; the
+//!   output is `rmsnorm(out, ssm_norm) * silu(z)` per head, then `ssm_out`;
+//! - tied embeddings, vocabulary 248320, no multi-token-prediction tensors in the files of the catalog.
+//!
+//! Recurrent state: a KV cache can be cut at any position, a recurrent state cannot. A session keeps the state after the
+//! last position it computed (`RecSlot::cur`, `cur_len`) and one **checkpoint** (the state after the prompt minus its
+//! last token, taken by `run` before the last token and the generation). `RecSlot::resume` decides what a new prompt may
+//! reuse: the live state when the new prompt continues exactly from it, else the checkpoint when the shared prefix covers
+//! it, else nothing (state zeroed). It never returns a length the state does not have.
+//!
+//! One code path (generic Rust; the matrix products use the engine's kernels with AVX2 where they have it). Single token
+//! and batch run the SAME function (`forward_core`); only the matrix product differs (`matvec` for one token, `matmat`
+//! for a batch, which the engine already keeps strictly equal), so batch == sequential is bit-exact by construction and
+//! is tested, state bytes included.
+
+use super::*;
+
+/// Only in tests: planted defects (CLAUDE.md principle 3). Outside the tests `planted` is always false and disappears.
+#[cfg(test)]
+pub(super) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(test)]
+#[inline(always)]
+fn planted(id: u32) -> bool {
+    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn planted(_id: u32) -> bool {
+    false
+}
+
+pub(super) struct LinLayer {
+    wqkv: Tensor,
+    wz: Tensor,
+    w_beta: Tensor,
+    w_alpha: Tensor,
+    /// `conv_dim` rows of `conv_k` taps (tap `conv_k - 1` multiplies the newest input)
+    conv: Vec<f32>,
+    dt_bias: Vec<f32>,
+    /// `-exp(A_log)`
+    a: Vec<f32>,
+    norm: Vec<f32>,
+    wout: Tensor,
+}
+
+pub(super) struct AttnLayer {
+    wq: Tensor,
+    wk: Tensor,
+    wv: Tensor,
+    wo: Tensor,
+    q_norm: Vec<f32>,
+    k_norm: Vec<f32>,
+}
+
+pub(super) enum Mixer {
+    Attn(AttnLayer),
+    Lin(LinLayer),
+}
+
+pub(super) struct Q35Layer {
+    attn_norm: Vec<f32>,
+    post_norm: Vec<f32>,
+    mixer: Mixer,
+    w_gate: Tensor,
+    w_up: Tensor,
+    w_down: Tensor,
+}
+
+pub(super) struct Q35 {
+    layers: Vec<Q35Layer>,
+    /// state size per head (`S`), key heads, value heads, conv taps
+    s: usize,
+    h_k: usize,
+    h_v: usize,
+    conv_k: usize,
+    conv_dim: usize,
+    key_dim: usize,
+    value_dim: usize,
+    /// RoPE frequencies of the `n_rot / 2` rotary pairs
+    inv_freq: Vec<f32>,
+}
+
+impl Q35 {
+    /// does layer `i` keep a KV cache (full attention)?
+    pub(super) fn has_kv(&self, i: usize) -> bool {
+        matches!(self.layers[i].mixer, Mixer::Attn(_))
+    }
+
+    /// bytes of recurrent state one session keeps for one copy (conv + delta state of every linear layer)
+    pub(super) fn state_bytes(&self) -> usize {
+        let lin = self.layers.iter().filter(|l| matches!(l.mixer, Mixer::Lin(_))).count();
+        lin * (self.h_v * self.s * self.s + self.conv_dim * (self.conv_k - 1)) * 4
+    }
+}
+
+/// The recurrent state of a session: per model layer (empty for the attention layers).
+#[derive(Clone)]
+pub(crate) struct Rec {
+    /// Gated DeltaNet state, `H_v` blocks of `S x S` (`M[j * S + i]`, `j` = value index)
+    st: Vec<Vec<f32>>,
+    /// conv state: per channel the last `conv_k - 1` inputs, oldest first
+    conv: Vec<Vec<f32>>,
+    /// number of positions the state has absorbed
+    len: usize,
+}
+
+impl Rec {
+    fn zeroed(&self) -> Rec {
+        Rec { st: self.st.iter().map(|v| vec![0.0; v.len()]).collect(), conv: self.conv.iter().map(|v| vec![0.0; v.len()]).collect(), len: 0 }
+    }
+}
+
+/// Live state + the checkpoint of a session (see the module comment).
+pub(crate) struct RecSlot {
+    cur: Rec,
+    ckpt: Option<Rec>,
+}
+
+impl RecSlot {
+    pub(crate) fn len(&self) -> usize {
+        self.cur.len
+    }
+
+    /// Keeps a copy of the live state as the checkpoint (it is valid for the first `len()` positions of the session).
+    pub(crate) fn checkpoint(&mut self) {
+        self.ckpt = Some(self.cur.clone());
+    }
+
+    /// How many positions of the session may be kept when the new prompt shares `common` leading tokens with it, and the
+    /// state afterwards equals the state after exactly that many positions. `common` is already limited to leave at
+    /// least the last prompt token to compute.
+    /// - the live state already is at `common`: keep it;
+    /// - else the checkpoint, if it is not beyond `common`: restore it;
+    /// - else zero the state and start from nothing.
+    pub(crate) fn resume(&mut self, common: usize) -> usize {
+        if self.cur.len == common {
+            return common;
+        }
+        if let Some(c) = &self.ckpt {
+            let usable = c.len <= common && !planted(30);
+            if usable {
+                self.cur = c.clone();
+                return self.cur.len;
+            }
+        }
+        if planted(31) {
+            // planted defect: keeps the old state while the cache is cut at 0 (a state not reset between conversations)
+            self.cur.len = 0;
+            return 0;
+        }
+        self.cur = self.cur.zeroed();
+        self.ckpt = None;
+        0
+    }
+
+    /// The state bytes (conv then delta state of every layer) for the tests that compare two sessions bit by bit.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for v in self.cur.conv.iter().chain(&self.cur.st) {
+            for x in v {
+                out.extend(x.to_le_bytes());
+            }
+        }
+        out
+    }
+}
+
+pub(super) fn new_rec(q: &Q35) -> RecSlot {
+    let lin = |l: &Q35Layer| matches!(l.mixer, Mixer::Lin(_));
+    let cur = Rec {
+        st: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.h_v * q.s * q.s] } else { Vec::new() }).collect(),
+        conv: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.conv_dim * (q.conv_k - 1)] } else { Vec::new() }).collect(),
+        len: 0,
+    };
+    RecSlot { cur, ckpt: None }
+}
+
+// ------------------------------------------------------------------ small math, one definition for every path
+
+#[inline(always)]
+fn sigmoid(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
+}
+
+#[inline(always)]
+fn silu(x: f32) -> f32 {
+    x / (1.0 + (-x).exp())
+}
+
+/// ggml's softplus: `log(1 + exp(x))`, `x` itself above 20.
+#[inline(always)]
+fn softplus(x: f32) -> f32 {
+    if x > 20.0 {
+        x
+    } else {
+        (1.0 + x.exp()).ln()
+    }
+}
+
+/// Dot product with 8 accumulators (fixed order: lanes, then pairwise); the length is a multiple of 8 in every model.
+#[inline(always)]
+fn dot8(a: &[f32], b: &[f32]) -> f32 {
+    debug_assert_eq!(a.len(), b.len());
+    let mut acc = [0f32; 8];
+    let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+    let (ra, rb) = (ca.remainder(), cb.remainder());
+    for (x, y) in ca.zip(cb) {
+        for l in 0..8 {
+            acc[l] += x[l] * y[l];
+        }
+    }
+    let mut tail = 0f32;
+    for (x, y) in ra.iter().zip(rb) {
+        tail += x * y;
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
+}
+
+/// The same sum in a different order (a planted defect: "chunked" summation that differs from the sequential one).
+#[allow(dead_code)]
+fn dot_reversed(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).rev().map(|(x, y)| x * y).sum()
+}
+
+/// `x / sqrt(sum(x^2) + eps)` per head (ggml: `rms_norm(x, eps / n) / sqrt(n)`).
+fn l2_norm_head(v: &mut [f32], eps: f32) {
+    let ss = if planted(7) { 1.0 } else { dot8(v, v) };
+    let inv = 1.0 / (ss + eps).sqrt();
+    for x in v.iter_mut() {
+        *x *= inv;
+    }
+}
+
+/// One value head of the Gated DeltaNet over `n` tokens, state `m` updated in place. `q`/`k`/`v` are token-major with the
+/// given row strides (`q`/`k`: the head's `S` values at `t * q_stride`, ...), `g`/`beta` hold the head's scalar per token.
+/// Writes `out[t * S .. (t + 1) * S]`. The same function serves one token and a batch: a head is independent of the others
+/// and its tokens are processed in order, so only the order of the operations inside decides the result.
+#[allow(clippy::too_many_arguments)]
+fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], beta: &[f32], out: &mut [f32]) {
+    let scale = if planted(8) { 1.0 } else { 1.0 / (s as f32).sqrt() };
+    let mut delta = vec![0f32; s];
+    for t in 0..n {
+        let (qt, kt, vt) = (&q[t * q_stride..t * q_stride + s], &k[t * k_stride..t * k_stride + s], &v[t * v_stride..t * v_stride + s]);
+        let eg = if planted(16) { 1.0 } else { g[t].exp() };
+        let b = beta[t];
+        // decay and `M k` in one pass over each row
+        for j in 0..s {
+            let row = &mut m[j * s..(j + 1) * s];
+            for x in row.iter_mut() {
+                *x *= eg;
+            }
+            let dot = if planted(20) && n > 1 { dot_reversed(row, kt) } else { dot8(row, kt) };
+            delta[j] = (vt[j] - dot) * b;
+        }
+        // `M += d k^T` and `M q` in one pass
+        let o = &mut out[t * s..(t + 1) * s];
+        for j in 0..s {
+            let row = &mut m[j * s..(j + 1) * s];
+            let d = delta[j];
+            for (x, kk) in row.iter_mut().zip(kt) {
+                *x += d * kk;
+            }
+            o[j] = (if planted(20) && n > 1 { dot_reversed(row, qt) } else { dot8(row, qt) }) * scale;
+        }
+    }
+}
+
+pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
+    let key = |k: &str| format!("qwen35.{k}");
+    let bad = |what: &str| format!("inconsistent hyperparameters in the model ({what})");
+    let n_layer_all = g.u64(&key("block_count"))? as usize;
+    // multi-token-prediction blocks come after the trunk and are not used
+    let n_next = g.u64(&key("nextn_predict_layers")).unwrap_or(0) as usize;
+    if n_next >= n_layer_all {
+        return Err(bad("nextn_predict_layers"));
+    }
+    let n_layer = n_layer_all - n_next;
+    let n_embd = g.u64(&key("embedding_length"))? as usize;
+    let n_ff = g.u64(&key("feed_forward_length"))? as usize;
+    let n_head = g.u64(&key("attention.head_count"))? as usize;
+    let n_kv = g.u64(&key("attention.head_count_kv"))? as usize;
+    let head_dim = g.u64(&key("attention.key_length"))? as usize;
+    let n_ctx_train = g.u64(&key("context_length")).unwrap_or(4096) as usize;
+    let eps = g.f64(&key("attention.layer_norm_rms_epsilon")).unwrap_or(1e-6) as f32;
+    let theta = g.f64(&key("rope.freq_base")).unwrap_or(10000.0) as f32;
+    let n_rot = g.u64(&key("rope.dimension_count")).map(|x| x as usize).unwrap_or(head_dim);
+    if n_layer == 0 || n_head == 0 || n_kv == 0 || n_head % n_kv != 0 || head_dim == 0 || head_dim % 2 != 0 || head_dim > 512 || n_rot == 0 || n_rot % 2 != 0 || n_rot > head_dim {
+        return Err(bad("attention"));
+    }
+    if let Ok(x) = g.u64(&key("attention.value_length")) {
+        if x as usize != head_dim {
+            return Err(format!("qwen35.attention.value_length = {x} differs from key_length = {head_dim}: not supported by the own engine"));
+        }
+    }
+    // text only: the three used rotary sections add up to the number of pairs, the 4th is 0 (checked: every axis then carries the text position)
+    if let Some(list) = g.meta.get(&key("rope.dimension_sections")).and_then(Value::as_arr) {
+        let list: Vec<usize> = list.iter().map(|x| x.as_u64().map(|x| x as usize).ok_or_else(|| bad("rope.dimension_sections"))).collect::<Result<_, _>>()?;
+        if list.len() < 3 || list.iter().any(|&x| x > 4096) || list[3..].iter().any(|&x| x != 0) || list[..3].iter().sum::<usize>() != n_rot / 2 {
+            return Err(bad("rope.dimension_sections"));
+        }
+    }
+    let conv_k = g.u64(&key("ssm.conv_kernel"))? as usize;
+    let s = g.u64(&key("ssm.state_size"))? as usize;
+    let h_k = g.u64(&key("ssm.group_count"))? as usize;
+    let h_v = g.u64(&key("ssm.time_step_rank"))? as usize;
+    let inner = g.u64(&key("ssm.inner_size"))? as usize;
+    let interval = g.u64(&key("full_attention_interval")).unwrap_or(4) as usize;
+    if conv_k < 2 || conv_k > 16 || s == 0 || s % 8 != 0 || s > 1024 || h_k == 0 || h_v == 0 || h_v % h_k != 0 || inner != s * h_v || interval == 0 {
+        return Err(bad("ssm"));
+    }
+    let (key_dim, value_dim) = (s * h_k, s * h_v);
+    let conv_dim = 2 * key_dim + value_dim;
+
+    let tok = Tokenizer::from_gguf(&g)?;
+    let n_vocab = tok.vocab_size();
+    let t = |name: &str| load_tensor(&g, name);
+    let v = |name: &str| load_vec(&g, name);
+
+    let embd = t("token_embd.weight")?;
+    let output = match t("output.weight") {
+        Ok(o) => o,
+        Err(_) => t("token_embd.weight")?,
+    };
+    if embd.cols != n_embd || embd.rows < n_vocab || output.cols != n_embd || output.rows < n_vocab {
+        return Err("unexpected shape of token_embd/output".into());
+    }
+    let (q_dim, kv_dim) = (n_head * head_dim, n_kv * head_dim);
+    let mut layers = Vec::with_capacity(n_layer);
+    for i in 0..n_layer {
+        let p = |x: &str| format!("blk.{i}.{x}");
+        let err = || format!("unexpected tensor shapes in layer {i}");
+        let recurrent = (i + 1) % interval != 0;
+        let mixer = if recurrent {
+            let l = LinLayer {
+                wqkv: t(&p("attn_qkv.weight"))?,
+                wz: t(&p("attn_gate.weight"))?,
+                w_beta: t(&p("ssm_beta.weight"))?,
+                w_alpha: t(&p("ssm_alpha.weight"))?,
+                conv: v(&p("ssm_conv1d.weight"))?,
+                dt_bias: v(&p("ssm_dt.bias"))?,
+                a: v(&p("ssm_a"))?,
+                norm: v(&p("ssm_norm.weight"))?,
+                wout: t(&p("ssm_out.weight"))?,
+            };
+            let ok = l.wqkv.cols == n_embd && l.wqkv.rows == conv_dim
+                && l.wz.cols == n_embd && l.wz.rows == value_dim
+                && l.w_beta.cols == n_embd && l.w_beta.rows == h_v
+                && l.w_alpha.cols == n_embd && l.w_alpha.rows == h_v
+                && l.conv.len() == conv_dim * conv_k
+                && l.dt_bias.len() == h_v && l.a.len() == h_v && l.norm.len() == s
+                && l.wout.cols == value_dim && l.wout.rows == n_embd;
+            if !ok {
+                return Err(err());
+            }
+            Mixer::Lin(l)
+        } else {
+            let l = AttnLayer { wq: t(&p("attn_q.weight"))?, wk: t(&p("attn_k.weight"))?, wv: t(&p("attn_v.weight"))?, wo: t(&p("attn_output.weight"))?, q_norm: v(&p("attn_q_norm.weight"))?, k_norm: v(&p("attn_k_norm.weight"))? };
+            let ok = l.wq.cols == n_embd && l.wq.rows == 2 * q_dim
+                && l.wk.cols == n_embd && l.wk.rows == kv_dim
+                && l.wv.cols == n_embd && l.wv.rows == kv_dim
+                && l.wo.cols == q_dim && l.wo.rows == n_embd
+                && l.q_norm.len() == head_dim && l.k_norm.len() == head_dim;
+            if !ok {
+                return Err(err());
+            }
+            Mixer::Attn(l)
+        };
+        let l = Q35Layer { attn_norm: v(&p("attn_norm.weight"))?, post_norm: v(&p("post_attention_norm.weight"))?, mixer, w_gate: t(&p("ffn_gate.weight"))?, w_up: t(&p("ffn_up.weight"))?, w_down: t(&p("ffn_down.weight"))? };
+        let ok = l.attn_norm.len() == n_embd && l.post_norm.len() == n_embd
+            && l.w_gate.cols == n_embd && l.w_gate.rows == n_ff
+            && l.w_up.cols == n_embd && l.w_up.rows == n_ff
+            && l.w_down.cols == n_ff && l.w_down.rows == n_embd;
+        if !ok {
+            return Err(format!("unexpected tensor shapes in layer {i}"));
+        }
+        layers.push(l);
+    }
+    let out_norm = v("output_norm.weight")?;
+    if out_norm.len() != n_embd {
+        return Err("unexpected shape of output_norm".into());
+    }
+
+    // same repacking of Q4_K/Q6_K... as the other families (layer matrices only, never the embedding)
+    if repack {
+        let mut released: Vec<(usize, usize)> = Vec::new();
+        for l in layers.iter_mut() {
+            let mut ts: Vec<&mut Tensor> = vec![&mut l.w_gate, &mut l.w_up, &mut l.w_down];
+            match &mut l.mixer {
+                Mixer::Attn(a) => ts.extend([&mut a.wq, &mut a.wk, &mut a.wv, &mut a.wo]),
+                Mixer::Lin(a) => ts.extend([&mut a.wqkv, &mut a.wz, &mut a.w_beta, &mut a.w_alpha, &mut a.wout]),
+            }
+            for t in ts {
+                let b = t.try_repack(&g.mmap);
+                if b > 0 {
+                    released.push((t.off, b));
+                }
+            }
+        }
+        for &(o, n) in &released {
+            if g.mmap.is_map() {
+                release_pages(&g.mmap, o, n);
+            }
+        }
+    }
+
+    let inv_freq: Vec<f32> = (0..n_rot / 2).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
+    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone() };
+    Ok(Model {
+        cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert: 0, n_expert_used: 0, moe_norm: false, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
+        tok,
+        gguf: g,
+        layers: Vec::new(),
+        embd,
+        output,
+        out_norm,
+        inv_freq_local: inv_freq.clone(),
+        inv_freq,
+        inv_freq_long: Vec::new(),
+        n_ctx_orig: n_ctx_train,
+        sc2: None,
+        q35: Some(q35),
+        mrope: None,
+        lora: None,
+        oss: None,
+    })
+}
+
+impl Model {
+    /// One token at position `pos`. Same function as the batch (`forward_core`), with `matvec` as the product.
+    pub(super) fn forward_q35(&self, q: &Q35, s: &mut Session, token: u32, pos: usize, want_logits: bool) {
+        self.forward_core(q, s, &[token], pos, want_logits)
+    }
+
+    /// `tokens` at positions `start..start + n` at once (prefill): bit-identical (logits, KV bytes and state bytes) to
+    /// `forward_q35` token by token.
+    pub(super) fn forward_batch_q35(&self, q: &Q35, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
+        self.forward_core(q, s, tokens, start, want_logits)
+    }
+
+    /// `out[i] = W xs[i]` for the `n` rows of `xs`: `matvec` for one, `matmat` for a batch.
+    fn mm35(&self, t: &Tensor, xs: &[f32], n: usize, out: &mut [f32], ac: &mut ActCache) {
+        if n == 1 {
+            self.matvec(t, xs, out, ac);
+        } else {
+            self.matmat(t, xs, n, t.rows, out);
+        }
+    }
+
+    fn forward_core(&self, q: &Q35, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
+        let n = tokens.len();
+        let c = &self.cfg;
+        let (hd, n_head, n_kv, n_embd, n_ff) = (c.head_dim, c.n_head, c.n_kv, c.n_embd, c.n_ff);
+        let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
+        let group = n_head / n_kv;
+        let mm = &self.gguf.mmap[..];
+        assert!(start + n <= s.ctx && tokens.iter().all(|&t| (t as usize) < c.n_vocab));
+        let mut rec = s.rec.take().expect("a Qwen3.5 session carries its recurrent state");
+        // the recurrent state follows the session: a call that does not continue from it would compute silently wrong numbers
+        assert_eq!(rec.cur.len, start, "recurrent state is at position {} but the call starts at {start}", rec.cur.len);
+        let (sd, h_k, h_v, ck, conv_dim, key_dim, value_dim) = (q.s, q.h_k, q.h_v, q.conv_k, q.conv_dim, q.key_dim, q.value_dim);
+        let mut ac = ActCache::default();
+
+        let mut x = vec![0.0f32; n * n_embd];
+        for (i, &tok) in tokens.iter().enumerate() {
+            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
+        }
+        let mut xn = vec![0.0f32; n * n_embd];
+        let mut tmp = vec![0.0f32; n * n_embd];
+        let mut gate = vec![0.0f32; n * n_ff];
+        let mut up = vec![0.0f32; n * n_ff];
+        // attention scratch
+        let mut qf = vec![0.0f32; n * 2 * q_dim];
+        let mut qq = vec![0.0f32; n * q_dim];
+        let mut kk = vec![0.0f32; n * kv_dim];
+        let mut vv = vec![0.0f32; n * kv_dim];
+        let mut att = vec![0.0f32; n * q_dim];
+        // Gated DeltaNet scratch
+        let mut qkv = vec![0.0f32; n * conv_dim];
+        let mut z = vec![0.0f32; n * value_dim];
+        let mut braw = vec![0.0f32; n * h_v];
+        let mut araw = vec![0.0f32; n * h_v];
+        let mut core = vec![0.0f32; n * value_dim];
+        let ctx = s.ctx;
+        let half = c.n_rot / 2;
+        let mut cs = vec![(0f32, 0f32); n * half];
+        for i in 0..n {
+            let p = if planted(21) && n > 1 { start + i + 1 } else { start + i };
+            for j in 0..half {
+                cs[i * half + j] = (p as f32 * q.inv_freq[j]).sin_cos();
+            }
+        }
+        let scale = 1.0 / (hd as f32).sqrt();
+
+        for (li, l) in q.layers.iter().enumerate() {
+            for i in 0..n {
+                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
+            }
+            ac.clear();
+            match &l.mixer {
+                Mixer::Attn(a) => {
+                    self.mm35(&a.wq, &xn, n, &mut qf, &mut ac);
+                    self.mm35(&a.wk, &xn, n, &mut kk, &mut ac);
+                    self.mm35(&a.wv, &xn, n, &mut vv, &mut ac);
+                    for i in 0..n {
+                        let pos = start + i;
+                        let qrow = &qf[i * 2 * q_dim..(i + 1) * 2 * q_dim];
+                        let (qi, ki, vi) = (&mut qq[i * q_dim..(i + 1) * q_dim], &mut kk[i * kv_dim..(i + 1) * kv_dim], &mut vv[i * kv_dim..(i + 1) * kv_dim]);
+                        for h in 0..n_head {
+                            // per head the row is [query | gate]
+                            qi[h * hd..(h + 1) * hd].copy_from_slice(&qrow[h * 2 * hd..h * 2 * hd + hd]);
+                            if !planted(15) {
+                                rmsnorm_inplace(&mut qi[h * hd..(h + 1) * hd], &a.q_norm, c.eps);
+                            }
+                        }
+                        for h in 0..n_kv {
+                            rmsnorm_inplace(&mut ki[h * hd..(h + 1) * hd], &a.k_norm, c.eps);
+                        }
+                        let cs_i = &cs[i * half..(i + 1) * half];
+                        let norm_pairs = planted(13);
+                        for h in 0..n_head {
+                            rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, norm_pairs);
+                        }
+                        for h in 0..n_kv {
+                            rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, norm_pairs);
+                        }
+                        store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                        store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                    }
+                    let (kc, vc) = (&s.k[li], &s.v[li]);
+                    att.par_chunks_mut(group * hd).enumerate().for_each_init(
+                        || vec![0.0f32; group * ctx],
+                        |sc_buf, (idx, out)| {
+                            let (i, g) = (idx / n_kv, idx % n_kv);
+                            let qg = &qq[i * q_dim + g * group * hd..i * q_dim + (g + 1) * group * hd];
+                            attend_group(qg, kc, vc, start + i, g, group, hd, kv_dim, scale, sc_buf, out);
+                        },
+                    );
+                    // output gate: att * sigmoid(gate), gate = the second half of each head's row
+                    for i in 0..n {
+                        let qrow = &qf[i * 2 * q_dim..(i + 1) * 2 * q_dim];
+                        for h in 0..n_head {
+                            let off = if planted(12) { h * 2 * hd } else { h * 2 * hd + hd };
+                            for d in 0..hd {
+                                let gt = qrow[off + d];
+                                let f = if planted(11) { 1.0 } else { sigmoid(gt) };
+                                att[i * q_dim + h * hd + d] *= f;
+                            }
+                        }
+                    }
+                    ac.clear();
+                    self.mm35(&a.wo, &att, n, &mut tmp, &mut ac);
+                }
+                Mixer::Lin(a) => {
+                    self.mm35(&a.wqkv, &xn, n, &mut qkv, &mut ac);
+                    self.mm35(&a.wz, &xn, n, &mut z, &mut ac);
+                    self.mm35(&a.w_beta, &xn, n, &mut braw, &mut ac);
+                    self.mm35(&a.w_alpha, &xn, n, &mut araw, &mut ac);
+                    let st = &mut rec.cur.st[li];
+                    let cst = &mut rec.cur.conv[li];
+                    // causal depthwise convolution, token by token: the window is the conv state (oldest first) then the input
+                    let mut conv_out = vec![0.0f32; n * conv_dim];
+                    for t in 0..n {
+                        let xin = &qkv[t * conv_dim..(t + 1) * conv_dim];
+                        let o = &mut conv_out[t * conv_dim..(t + 1) * conv_dim];
+                        for ch in 0..conv_dim {
+                            let w = &a.conv[ch * ck..(ch + 1) * ck];
+                            let sc = &mut cst[ch * (ck - 1)..(ch + 1) * (ck - 1)];
+                            let mut sum = 0f32;
+                            for tap in 0..ck - 1 {
+                                let wt = if planted(5) { w[ck - 1 - tap] } else { w[tap] };
+                                sum += sc[tap] * wt;
+                            }
+                            sum += xin[ch] * if planted(5) { w[0] } else { w[ck - 1] };
+                            o[ch] = if planted(6) { sum } else { silu(sum) };
+                            // shift the window: drop the oldest, keep the newest input
+                            if planted(4) {
+                                // planted defect: the state keeps the previous input again instead of the new one (off by one)
+                                sc.rotate_left(1);
+                            } else {
+                                sc.rotate_left(1);
+                                sc[ck - 2] = xin[ch];
+                            }
+                        }
+                    }
+                    // q and k: L2 norm per head
+                    for t in 0..n {
+                        let row = &mut conv_out[t * conv_dim..(t + 1) * conv_dim];
+                        for h in 0..h_k {
+                            l2_norm_head(&mut row[h * sd..(h + 1) * sd], c.eps);
+                            l2_norm_head(&mut row[key_dim + h * sd..key_dim + (h + 1) * sd], c.eps);
+                        }
+                    }
+                    // gate and beta per (token, head)
+                    let mut gv = vec![0.0f32; n * h_v];
+                    let mut bv = vec![0.0f32; n * h_v];
+                    for t in 0..n {
+                        for h in 0..h_v {
+                            let sp = if planted(3) { araw[t * h_v + h] + a.dt_bias[h] } else { softplus(araw[t * h_v + h] + a.dt_bias[h]) };
+                            gv[t * h_v + h] = if planted(1) { sp * -a.a[h] } else { sp * a.a[h] };
+                            bv[t * h_v + h] = if planted(2) { braw[t * h_v + h] } else { sigmoid(braw[t * h_v + h]) };
+                        }
+                    }
+                    // the delta rule: one task per value head (heads are independent; tokens in order inside)
+                    let heads: Vec<Vec<f32>> = st
+                        .par_chunks_mut(sd * sd)
+                        .enumerate()
+                        .map(|(h, m)| {
+                            let kh = if planted(9) { h / (h_v / h_k) } else { h % h_k };
+                            let (g1, b1): (Vec<f32>, Vec<f32>) = (0..n).map(|t| (gv[t * h_v + h], bv[t * h_v + h])).unzip();
+                            let mut o = vec![0.0f32; n * sd];
+                            gdn_head(sd, n, m, &conv_out[h_off(0, kh, sd)..], conv_dim, &conv_out[h_off(key_dim, kh, sd)..], conv_dim, &conv_out[h_off(2 * key_dim, h, sd)..], conv_dim, &g1, &b1, &mut o);
+                            o
+                        })
+                        .collect();
+                    // gated RMSNorm per head: rmsnorm(out, ssm_norm) * silu(z)
+                    for t in 0..n {
+                        for (h, o) in heads.iter().enumerate() {
+                            let src = &o[t * sd..(t + 1) * sd];
+                            let dst = &mut core[t * value_dim + h * sd..t * value_dim + (h + 1) * sd];
+                            rmsnorm(dst, src, &a.norm, c.eps);
+                            let zz = &z[t * value_dim + h * sd..t * value_dim + (h + 1) * sd];
+                            for (d, zv) in dst.iter_mut().zip(zz) {
+                                *d *= if planted(10) { 1.0 } else { silu(*zv) };
+                            }
+                        }
+                    }
+                    ac.clear();
+                    self.mm35(&a.wout, &core, n, &mut tmp, &mut ac);
+                }
+            }
+            for (a, d) in x.iter_mut().zip(&tmp) {
+                *a += d;
+            }
+
+            // FFN (SwiGLU) after the post-attention norm
+            for i in 0..n {
+                if planted(14) {
+                    xn[i * n_embd..(i + 1) * n_embd].copy_from_slice(&x[i * n_embd..(i + 1) * n_embd]);
+                } else {
+                    rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.post_norm, c.eps);
+                }
+            }
+            ac.clear();
+            self.mm35(&l.w_gate, &xn, n, &mut gate, &mut ac);
+            self.mm35(&l.w_up, &xn, n, &mut up, &mut ac);
+            for i in 0..n {
+                silu_mul(&mut gate[i * n_ff..(i + 1) * n_ff], &up[i * n_ff..(i + 1) * n_ff]);
+            }
+            ac.clear();
+            self.mm35(&l.w_down, &gate, n, &mut tmp, &mut ac);
+            for (a, d) in x.iter_mut().zip(&tmp) {
+                *a += d;
+            }
+        }
+        rec.cur.len = start + n;
+        s.rec = Some(rec);
+
+        if want_logits {
+            rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
+            self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+        }
+    }
+}
+
+/// offset of head `h` inside a conv-output row, in the section that starts at `base`
+#[inline(always)]
+fn h_off(base: usize, h: usize, s: usize) -> usize {
+    base + h * s
+}
+
+#[cfg(test)]
+#[path = "qwen35_tests.rs"]
+mod tests;

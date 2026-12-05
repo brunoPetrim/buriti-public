@@ -35,7 +35,7 @@ fn u32_at(b: &[u8], i: usize) -> u32 {
 
 /// The 16 six-bit scales of a Q3_K block (stored in 12 bytes), already shifted by -32.
 #[inline(always)]
-fn q3k_scales(s: &[u8]) -> [i16; 16] {
+pub(super) fn q3k_scales(s: &[u8]) -> [i16; 16] {
     const K1: u32 = 0x0303_0303;
     const K2: u32 = 0x0f0f_0f0f;
     let (a0, a1, t) = (u32_at(s, 0), u32_at(s, 4), u32_at(s, 8));
@@ -647,9 +647,202 @@ mod x86 {
         }
     }
 
+    /// Weights of chunk `c` of a Q2_K block as UNSIGNED bytes 0..3 (no sign handling needed in the product).
+    #[inline(always)]
+    unsafe fn chunk_q2k(blk: &[u8], c: usize) -> __m256i {
+        let v = load32(&blk[16 + 32 * (c / 4)..]);
+        let s = _mm256_srl_epi16(v, _mm_cvtsi32_si128(2 * (c % 4) as i32));
+        _mm256_and_si256(s, _mm256_set1_epi8(3))
+    }
+
+    /// Weights of chunk `c` of a Q3_K block plus 4, as UNSIGNED bytes 0..7: `low2 + 4 * highbit`. The true weight is
+    /// `u - 4`, so the product is `sum(u*x) - 4*sum(x)` and the second term comes from the activation's `bsums`.
+    #[inline(always)]
+    unsafe fn chunk_q3k_plus4(blk: &[u8], c: usize) -> __m256i {
+        let v = load32(&blk[32 + 32 * (c / 4)..]);
+        let low = _mm256_and_si256(_mm256_srl_epi16(v, _mm_cvtsi32_si128(2 * (c % 4) as i32)), _mm256_set1_epi8(3));
+        // bit `c` of every hmask byte moved to bit 2 (a 16-bit shift is enough: bit 2 of each byte only sees its own byte
+        // because the shift distance |c - 2| <= 5), then masked to 0 or 4
+        let hm = load32(blk);
+        let moved = if c >= 2 { _mm256_srl_epi16(hm, _mm_cvtsi32_si128(c as i32 - 2)) } else { _mm256_sll_epi16(hm, _mm_cvtsi32_si128(2 - c as i32)) };
+        _mm256_or_si256(low, _mm256_and_si256(moved, _mm256_set1_epi8(4)))
+    }
+
+    /// The per-chunk scale vector: 8 lanes (i16) with scale `2c` then 8 lanes with scale `2c+1`, taken from the 16
+    /// scale bytes (zero- or sign-extended).
+    #[inline(always)]
+    unsafe fn scale_lanes<const SIGNED: bool>(sc8: __m128i, c: usize) -> __m256i {
+        let lo = (2 * c) as u64 * 0x0101_0101_0101_0101;
+        let hi = (2 * c + 1) as u64 * 0x0101_0101_0101_0101;
+        let picked = _mm_shuffle_epi8(sc8, _mm_set_epi64x(hi as i64, lo as i64));
+        if SIGNED {
+            _mm256_cvtepi8_epi16(picked)
+        } else {
+            _mm256_cvtepu8_epi16(picked)
+        }
+    }
+
+    /// The 16 six-bit scales of a Q3_K block (12 bytes at `s`) as bytes, already shifted by -32 (same bit shuffling as
+    /// `q3k_scales`, which is the oracle in the tests).
+    #[inline(always)]
+    pub(super) unsafe fn q3k_scale_bytes(s: &[u8]) -> __m128i {
+        const K1: u32 = 0x0303_0303;
+        const K2: u32 = 0x0f0f_0f0f;
+        let (a0, a1, t) = (u32_at(s, 0), u32_at(s, 4), u32_at(s, 8));
+        let aux = _mm_set_epi32(
+            (((a1 >> 4) & K2) | (((t >> 6) & K1) << 4)) as i32,
+            (((a0 >> 4) & K2) | (((t >> 4) & K1) << 4)) as i32,
+            ((a1 & K2) | (((t >> 2) & K1) << 4)) as i32,
+            ((a0 & K2) | ((t & K1) << 4)) as i32,
+        );
+        _mm_sub_epi8(aux, _mm_set1_epi8(32))
+    }
+
+    /// Exact integer sums of 8 vectors of 8 lanes: lane `n` of the result is the sum of all lanes of `v[n]`.
+    #[inline(always)]
+    unsafe fn reduce8(v: &[__m256i]) -> __m256i {
+        let a = _mm256_hadd_epi32(_mm256_hadd_epi32(v[0], v[1]), _mm256_hadd_epi32(v[2], v[3]));
+        let b = _mm256_hadd_epi32(_mm256_hadd_epi32(v[4], v[5]), _mm256_hadd_epi32(v[6], v[7]));
+        let lo = _mm_add_epi32(_mm256_castsi256_si128(a), _mm256_extracti128_si256(a, 1));
+        let hi = _mm_add_epi32(_mm256_castsi256_si128(b), _mm256_extracti128_si256(b, 1));
+        _mm256_set_m128i(hi, lo)
+    }
+
+    #[inline(always)]
+    unsafe fn reduce4(v: &[__m256i]) -> __m128i {
+        let a = _mm256_hadd_epi32(_mm256_hadd_epi32(v[0], v[1]), _mm256_hadd_epi32(v[2], v[3]));
+        _mm_add_epi32(_mm256_castsi256_si128(a), _mm256_extracti128_si256(a, 1))
+    }
+
     /// Decodes each block once and multiplies it by `N` activations. `C` = chunks of 32 per block.
+    ///
+    /// Compared with [`dot_prev`] (same results, bit for bit): the chunks are decoded on the fly (no spill of 24 vectors),
+    /// Q2_K and Q3_K use unsigned weights (no `abs`/`sign` per activation; Q3_K's `-4` offset is folded back through
+    /// `bsums`), their scales are unpacked with vector instructions, and for 4 and 8 activations the integer sums of the
+    /// block are reduced together (`hadd` tree) and the float step `acc += dx * (d * sum - dmin * summ)` runs lane-wise
+    /// across the activations. Every float operation is the same, in the same order, per activation, and the integer
+    /// sums are exact, so the result does not change.
     #[target_feature(enable = "avx2,fma,f16c")]
     pub(super) unsafe fn dot<const N: usize, const T: u8, const C: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+        let (be, bb) = shape(T);
+        debug_assert_eq!(C, be / 32);
+        let nb = row.len() / bb;
+        check_lengths(&a, nb, be, T == T_Q2K || T == T_Q3K);
+        let mut acc = [0f32; N];
+        let mut accv8 = _mm256_setzero_ps();
+        let mut accv4 = _mm_setzero_ps();
+        for (i, blk) in row.chunks_exact(bb).enumerate() {
+            let xp: [*const i8; N] = std::array::from_fn(|n| a[n].q.as_ptr().add(i * be));
+            let mut s = [_mm256_setzero_si256(); N];
+            let mut m = [_mm256_setzero_si256(); N];
+            let (d, dmin);
+            if T == T_Q2K {
+                d = f16_at(blk, 80);
+                dmin = f16_at(blk, 82);
+                let v = _mm_loadu_si128(blk.as_ptr() as *const __m128i);
+                let m4 = _mm_set1_epi8(0x0F);
+                let sc8 = _mm_and_si128(v, m4);
+                let min16 = _mm256_cvtepu8_epi16(_mm_and_si128(_mm_srli_epi16(v, 4), m4));
+                for c in 0..C {
+                    let w = chunk_q2k(blk, c);
+                    let scv = scale_lanes::<false>(sc8, c);
+                    for n in 0..N {
+                        let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                        s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(_mm256_maddubs_epi16(w, xv), scv));
+                    }
+                }
+                for n in 0..N {
+                    let bs = _mm256_loadu_si256(a[n].bsums.as_ptr().add(i * 16) as *const __m256i);
+                    m[n] = _mm256_madd_epi16(min16, bs);
+                }
+            } else if T == T_Q3K {
+                d = f16_at(blk, 108);
+                dmin = 0.0;
+                let sc8 = q3k_scale_bytes(&blk[96..108]);
+                let sc16 = _mm256_cvtepi8_epi16(sc8);
+                for c in 0..C {
+                    let w = chunk_q3k_plus4(blk, c);
+                    let scv = scale_lanes::<true>(sc8, c);
+                    for n in 0..N {
+                        let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                        s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(_mm256_maddubs_epi16(w, xv), scv));
+                    }
+                }
+                // - 4 * sum_g sc[g] * bsum[g]
+                for n in 0..N {
+                    let bs = _mm256_loadu_si256(a[n].bsums.as_ptr().add(i * 16) as *const __m256i);
+                    s[n] = _mm256_sub_epi32(s[n], _mm256_slli_epi32(_mm256_madd_epi16(sc16, bs), 2));
+                }
+            } else {
+                let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
+                (d, dmin) = scales::<T>(blk, &mut sc, &mut min);
+                for c in 0..C {
+                    let w = chunk::<T>(blk, c);
+                    let abs = _mm256_abs_epi8(w);
+                    let scv = _mm256_set_m128i(_mm_set1_epi16(sc[2 * c + 1]), _mm_set1_epi16(sc[2 * c]));
+                    for n in 0..N {
+                        let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                        // |w| (unsigned, <= 127) times x with the sign of w: pairs fit in i16
+                        let p = _mm256_maddubs_epi16(abs, _mm256_sign_epi8(xv, w));
+                        s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(p, scv));
+                    }
+                }
+            }
+            let has_min = T == T_Q2K;
+            if N == 8 {
+                let sums = _mm256_cvtepi32_ps(reduce8(&s));
+                let mut t = _mm256_mul_ps(_mm256_set1_ps(d), sums);
+                if has_min {
+                    t = _mm256_sub_ps(t, _mm256_mul_ps(_mm256_set1_ps(dmin), _mm256_cvtepi32_ps(reduce8(&m))));
+                }
+                let g = |n: usize| *a[n.min(N - 1)].d.get_unchecked(i);
+                let dx = _mm256_set_ps(g(7), g(6), g(5), g(4), g(3), g(2), g(1), g(0));
+                accv8 = _mm256_add_ps(accv8, _mm256_mul_ps(dx, t));
+            } else if N == 4 {
+                let sums = _mm_cvtepi32_ps(reduce4(&s));
+                let mut t = _mm_mul_ps(_mm_set1_ps(d), sums);
+                if has_min {
+                    t = _mm_sub_ps(t, _mm_mul_ps(_mm_set1_ps(dmin), _mm_cvtepi32_ps(reduce4(&m))));
+                }
+                let g = |n: usize| *a[n.min(N - 1)].d.get_unchecked(i);
+                let dx = _mm_set_ps(g(3), g(2), g(1), g(0));
+                accv4 = _mm_add_ps(accv4, _mm_mul_ps(dx, t));
+            } else {
+                for n in 0..N {
+                    let (sum, summ) = if has_min {
+                        // both sums in one tree: lane 0 = sum, lane 1 = summ
+                        let x = _mm256_hadd_epi32(s[n], m[n]);
+                        let x = _mm256_hadd_epi32(x, x);
+                        let y = _mm_add_epi32(_mm256_castsi256_si128(x), _mm256_extracti128_si256(x, 1));
+                        (_mm_cvtsi128_si32(y), _mm_extract_epi32(y, 1))
+                    } else {
+                        (hsum_i32(s[n]), 0)
+                    };
+                    acc[n] += a[n].d[i] * (d * sum as f32 - dmin * summ as f32);
+                }
+            }
+        }
+        if N == 8 {
+            let mut out = [0f32; 8];
+            _mm256_storeu_ps(out.as_mut_ptr(), accv8);
+            for n in 0..N {
+                acc[n] = out[n];
+            }
+        } else if N == 4 {
+            let mut out = [0f32; 4];
+            _mm_storeu_ps(out.as_mut_ptr(), accv4);
+            for n in 0..N {
+                acc[n] = out[n];
+            }
+        }
+        acc
+    }
+
+    /// The decoder and multiply as they were before the Q2_K/Q3_K work (kept as the oracle and as the baseline of the
+    /// benchmark; the tests require its results to be bit-identical to [`dot`]).
+    #[cfg(test)]
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub(super) unsafe fn dot_prev<const N: usize, const T: u8, const C: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
         let (be, bb) = shape(T);
         debug_assert_eq!(C, be / 32);
         let nb = row.len() / bb;
@@ -700,7 +893,18 @@ mod x86 {
 #[cfg(target_arch = "x86_64")]
 fn has_avx2() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+    *OK.get_or_init(|| (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+}
+
+/// The scalar kernel of Q2_K and Q3_K on every CPU, whatever the features: the oracle that the NEON kernels
+/// (`neon.rs`) must equal bit for bit, in their runtime self-test and in the emulated tests.
+#[cfg_attr(not(any(target_arch = "aarch64", test)), allow(dead_code))]
+pub(super) fn dot_generic<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    match dtype {
+        Dtype::Q2K => dot_scalar::<N, T_Q2K>(row, a),
+        Dtype::Q3K => dot_scalar::<N, T_Q3K>(row, a),
+        _ => unreachable!("only Q2_K and Q3_K have a NEON kernel"),
+    }
 }
 
 /// One row of weights times `N` activations. `dtype.is_ik()` must hold.

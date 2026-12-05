@@ -5,7 +5,8 @@ let SRCH_N = "0"; // passages per question; "0" = automatic
 let SRCH = null; // last answer of GET /api/search
 let SRCH_PICK = null; // last answer of POST /api/search/inspect
 let srchSig = "", srchJobSaid = "";
-try { SEARCH = JSON.parse(sessionStorage.getItem("buriti-search") || "null"); SRCH_N = localStorage.getItem("buriti-search-n") || "0"; } catch {}
+let SRCH_EMB = ""; // catalog id of the embedding model chosen for a new index; "" = the one the server suggests (D142)
+try { SEARCH = JSON.parse(sessionStorage.getItem("buriti-search") || "null"); SRCH_N = localStorage.getItem("buriti-search-n") || "0"; SRCH_EMB = localStorage.getItem("buriti-search-emb") || ""; } catch {}
 
 const srchDlg = () => $("srchdlg");
 const srchSet = (v) => {
@@ -44,10 +45,13 @@ async function refreshSearch() {
   catch (e) { $("srch-err").textContent = t("error") + ": " + tm(e.message); return; }
   renderJob(); renderIndexes();
 }
+let srchTick = 0;
 setInterval(() => {
   if (!$("srchdlg") || !srchDlg().open || !SRCH) return;
-  const downloading = SRCH.embedder && DL[SRCH.embedder.catalog_id];
-  if ((SRCH.job && SRCH.job.state === "running") || (downloading && !SRCH.embedder.installed)) refreshSearch().then(() => SRCH_PICK && renderPick());
+  // the status of "keep updated" changes by itself, slowly: look every 15 seconds while the window is open
+  if (SRCH.indexes.some((i) => i.watch) && ++srchTick % 15 === 0) refreshSearch();
+  const downloading = SRCH.embedder && (SRCH.embedder.list || [SRCH.embedder]).some((x) => !x.installed && DL[x.catalog_id]);
+  if ((SRCH.job && SRCH.job.state === "running") || downloading) refreshSearch().then(() => SRCH_PICK && renderPick());
 }, 1000);
 
 function jobText(j) {
@@ -72,16 +76,49 @@ function renderJob() {
   if (said !== srchJobSaid) { srchJobSaid = said; announce($("srch-job-t").textContent); }
 }
 
+// the line that tells what "keep updated" is doing for one index
+function watchText(x) {
+  const w = SRCH.watch || {}, s = (w.items || {})[x.id] || { state: "waiting" };
+  const when = s.last_scan ? new Date(s.last_scan * 1000).toLocaleString(LANG) : "";
+  const min = srchNum(Math.max(1, Math.round((w.interval || 600) / 60)));
+  if (w.paused) return t("srch_watch_paused");
+  if (x.partial && s.state !== "scanning") return t("srch_watch_stopped");
+  switch (s.state) {
+    case "ok": return fmt(t("srch_watch_ok"), { when });
+    case "updated": return fmt(t("srch_watch_updated"), { when, n: srchNum(s.updated_files) });
+    case "scanning": return fmt(t("srch_watch_scanning"), { n: srchNum(s.pending) });
+    case "missing": return fmt(t("srch_watch_missing"), { when });
+    case "error": return fmt(t("srch_watch_error"), { when, error: tm(s.error || "") });
+    case "stopped": return t("srch_watch_stopped");
+    case "wait_chat": return t("srch_watch_wait_chat");
+    case "wait_battery": return t("srch_watch_wait_battery");
+    default: return fmt(t("srch_watch_never"), { min });
+  }
+}
+async function setWatch(x, on) {
+  try { await post("/search/" + x.id + "/watch", { on }); if (on) announce(t("srch_watch") + ": " + x.path); } catch (e) { $("srch-err").textContent = tm(e.message); }
+  await refreshSearch();
+}
+async function setWatchPause(paused) {
+  try { await post("/search/pause", { paused }); announce(paused ? t("srch_watch_paused") : t("srch_watch_resume")); } catch (e) { $("srch-err").textContent = tm(e.message); }
+  await refreshSearch();
+}
+
 function renderIndexes() {
   const box = $("srch-list");
-  const sig = LANG + "|" + JSON.stringify([SRCH.indexes, SRCH.damaged, SEARCH && SEARCH.id, SRCH.job && SRCH.job.state]);
+  const sig = LANG + "|" + JSON.stringify([SRCH.indexes, SRCH.damaged, SEARCH && SEARCH.id, SRCH.job && SRCH.job.state, SRCH.watch]);
   if (sig === srchSig) return;
   srchSig = sig;
+  // the list is redrawn when a status line changes: keep the keyboard where it was
+  const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
   const busy = SRCH.job && SRCH.job.state === "running";
   const rows = SRCH.indexes.map((x) => h("li", { class: "card" },
     h("code", {}, x.path),
-    h("div", { class: "hint" }, [fmt(t("srch_info"), { files: srchNum(x.files), passages: srchNum(x.passages) }), t(x.model ? "srch_by_meaning" : "srch_by_words"), new Date(x.updated * 1000).toLocaleString(LANG)].join(" · ")),
+    h("div", { class: "hint" }, [fmt(t("srch_info"), { files: srchNum(x.files), passages: srchNum(x.passages) }), x.model ? t("srch_by_meaning") + " (" + x.model.replace(/\.gguf$/i, "") + ")" : t("srch_by_words"), new Date(x.updated * 1000).toLocaleString(LANG)].join(" · ")),
     x.partial ? h("div", { class: "hint" }, t("srch_stopped")) : x.without_vector ? h("div", { class: "hint" }, t("srch_partial")) : null,
+    h("label", { class: "check" }, h("input", Object.assign({ type: "checkbox", id: "srch-watch-" + x.id, "aria-describedby": "srch-watch-s-" + x.id, onchange: (ev) => setWatch(x, ev.target.checked) }, x.watch ? { checked: true } : {})), " ", t("srch_watch")),
+    x.watch ? h("div", { class: "hint", id: "srch-watch-s-" + x.id }, watchText(x)) : h("div", { class: "hint", id: "srch-watch-s-" + x.id }, fmt(t("srch_watch_help"), { min: srchNum(Math.max(1, Math.round(((SRCH.watch && SRCH.watch.interval) || 600) / 60))) })),
+    x.watch ? h("button", { type: "button", id: "srch-watch-p-" + x.id, class: "btn sec sm", onclick: () => setWatchPause(!(SRCH.watch && SRCH.watch.paused)) }, t(SRCH.watch && SRCH.watch.paused ? "srch_watch_resume" : "srch_watch_pause")) : null,
     x.failed ? h("details", { class: "hint" }, h("summary", {}, fmt(t("srch_failed"), { n: srchNum(x.failed) })), h("ul", {}, x.problems.map(([f, e]) => h("li", {}, h("code", {}, f), " ", tm(e))))) : null,
     h("div", { class: "row" },
       h("button", { type: "button", class: "btn sm", "aria-label": t("srch_use") + ": " + x.path, onclick: () => useIndex(x) }, t("srch_use")),
@@ -90,6 +127,7 @@ function renderIndexes() {
   for (const id of SRCH.damaged) rows.push(h("li", { class: "card warn" }, t("err_search_damaged"), " ",
     h("button", { type: "button", class: "btn sec sm", onclick: () => deleteIndex(id) }, t("srch_delete"))));
   box.replaceChildren(...(rows.length ? rows : [h("li", { class: "hint" }, t("srch_list_empty"))]));
+  if (focused && $(focused)) $(focused).focus();
 }
 function useIndex(x) { srchSet({ id: x.id, path: x.path }); srchDlg().close(); $("input").focus(); announce(fmt(t("srch_active"), { path: x.path })); }
 async function updateIndex(id, verify) {
@@ -118,10 +156,12 @@ async function pickDocs(path) {
 function renderPick() {
   const box = $("srch-pick"), p = SRCH_PICK;
   if (!p) { box.hidden = true; delete box.dataset.sig; return box.replaceChildren(); }
-  const a = p.advice, e = (SRCH && SRCH.embedder) || p.embedder;
+  const base = (SRCH && SRCH.embedder) || p.embedder, models = base.list || [base];
+  // the user's choice, else the suggested one (installed default, or the recommended for this memory)
+  const a = p.advice, e = models.find((x) => x.catalog_id === SRCH_EMB) || base;
   const mb = (e.download_bytes / 1e6).toFixed(0) + " MB";
   const dl = DL[e.catalog_id];
-  const sig = LANG + JSON.stringify([p, e, dl && [dl.state, dl.done]]);
+  const sig = LANG + JSON.stringify([p, e, models.length, dl && [dl.state, dl.done]]);
   if (box.dataset.sig === sig && !box.hidden) return;
   box.dataset.sig = sig; box.hidden = false;
   const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
@@ -130,7 +170,10 @@ function renderPick() {
   words.checked = !!($("srch-words") && $("srch-words").checked);
   const mark = (way) => (a.recommended === way ? " (" + t("srch_rec") + ")" : "");
   const button = (id, way, ok, label, onclick) => h("button", Object.assign({ type: "button", id, class: a.recommended === way ? "btn" : "btn sec", onclick: ok ? onclick : () => announce(t("srch_why_" + a.reason)) }, ok ? {} : { "aria-disabled": "true" }), label + mark(way));
-  const meaning = e.installed && e.fits;
+  const meaning = e.usable !== undefined ? e.usable : e.installed && e.fits;
+  const pickEmb = h("select", { id: "srch-emb" }, models.map((x) => h("option", { value: x.catalog_id }, x.name + (x.recommended ? " (" + t("srch_rec") + ")" : "") + (x.installed ? "" : " - " + (x.download_bytes / 1e6).toFixed(0) + " MB"))));
+  pickEmb.value = e.catalog_id;
+  pickEmb.onchange = () => { SRCH_EMB = pickEmb.value; try { localStorage.setItem("buriti-search-emb", SRCH_EMB); } catch {} renderPick(); $("srch-emb") && $("srch-emb").focus(); };
   box.replaceChildren(...[ // absent lines are null: replaceChildren would print the word
     h("code", {}, p.path),
     h("div", { class: "hint" }, fmt(t("srch_found"), { files: srchNum(p.files), size: fmtSize(p.bytes) })),
@@ -139,11 +182,13 @@ function renderPick() {
     left ? h("div", { class: "hint" }, fmt(t("srch_skipped"), { n: srchNum(left) })) : null,
     h("p", {}, h("strong", {}, t("srch_why_" + a.reason))),
     a.context_needed ? h("div", { class: "hint" }, fmt(t("srch_raise"), { n: srchNum(a.context_needed) })) : null,
+    models.length > 1 ? h("div", { class: "row" }, h("label", { for: "srch-emb" }, t("srch_emb_label")), pickEmb) : null,
     h("div", { class: "hint" }, t(meaning ? "srch_mode_meaning" : "srch_mode_words")),
     !e.installed ? h("div", { class: "hint" }, fmt(t("srch_model_none"), { size: mb }), " ",
       dl && dl.state === "running" ? dlBox(e.catalog_id) : h("button", { type: "button", id: "srch-dl", class: "btn sec sm", onclick: () => post("/catalog/download", { id: e.catalog_id }).then(pollDownloads).then(refreshSearch).then(renderPick).catch((x) => alert(tm(x.message))) }, t("srch_model_dl")),
       dl && dl.state === "error" ? dlBox(e.catalog_id) : null) : null,
-    e.installed && !e.fits ? h("div", { class: "hint" }, t("srch_model_nofit")) : null,
+    e.installed && e.engine_ready === false ? h("div", { class: "hint" }, t("srch_emb_need_engine")) : null,
+    e.installed && e.engine_ready !== false && !e.fits ? h("div", { class: "hint" }, t("srch_model_nofit")) : null,
     meaning ? h("label", { class: "check" }, words, " ", t("srch_words_only")) : null,
     h("div", { class: "row" },
       p.is_dir ? null : button("srch-do-attach", "attach", a.attach_ok, t("srch_attach_now"), () => attachPath(p.path)),
@@ -163,7 +208,12 @@ async function attachPath(path) {
 async function indexPath(path) {
   const words = !!($("srch-words") && $("srch-words").checked);
   try {
-    await post("/search/index", { path, words_only: words });
+    // the model is named only when it is usable here; otherwise the server decides (words, or the default it has)
+    const base = (SRCH && SRCH.embedder) || (SRCH_PICK && SRCH_PICK.embedder) || {};
+    const chosen = (base.list || []).find((x) => x.catalog_id === SRCH_EMB);
+    const body = { path, words_only: words };
+    if (chosen && chosen.usable && !words) body.embedder = chosen.file;
+    await post("/search/index", body);
     SRCH_PICK = null; renderPick(); await refreshSearch(); $("srch-job-x").focus();
   } catch (e) { $("srch-pick-err").textContent = tm(e.message); announce(tm(e.message)); }
 }
@@ -203,9 +253,9 @@ async function searchFor(asked, used, say, previous) {
 // notes shown under the answer
 function searchNotes(r) {
   const out = [];
-  const key = { words_chosen: "srch_note_words", no_model: "srch_note_words", memory: "srch_model_nofit", model_missing: "srch_note_model_missing", root_missing: "srch_note_root", partial: "srch_partial", stopped: "srch_stopped" }[r.note];
+  const key = { words_chosen: "srch_note_words", no_model: "srch_note_words", memory: "srch_model_nofit", model_missing: "srch_note_model_missing", root_missing: "srch_note_root", partial: "srch_partial", stopped: "srch_stopped", engine_missing: "srch_emb_need_engine", model_mismatch: "srch_note_mismatch" }[r.note];
   if (key) out.push(t(key));
-  if (r.note === "memory") out.push(t("srch_note_words"));
+  if (["memory", "engine_missing", "model_mismatch"].includes(r.note)) out.push(t("srch_note_words"));
   if (!r.sources.length) out.push(t("srch_note_nothing"));
   else if (r.short_context) out.push(fmt(t("srch_note_short"), { n: r.sources.length }));
   return out.join(" ");

@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Để dùng một mô hình bạn đã có, chỉ cần trỏ Buriti tới đường dẫn <code>.gguf</code>. Tệp được dùng ngay tại chỗ: <strong>không tải lên, không sao chép</strong>.</p>
       </div>
     </div>
-    <div data-i18n="b6ecc156" class="note"><strong>Tình trạng:</strong> đang được phát triển tích cực. Đã thử trên Windows 10 x64. Một phiên bản cũ hơn đã qua các bài kiểm tra CI trên Linux và macOS; <strong>phiên bản 0.3.0 chưa được chạy ở đó</strong>, và chưa ai dùng thử ứng dụng thủ công ở đó. Chưa có tệp nhị phân dựng sẵn.</div>
+    <div data-i18n="a5a6c5d6" class="note"><strong>Trạng thái:</strong> đang được phát triển tích cực. Đã thử nghiệm trên Windows 10 x64. Một phiên bản trước đã qua các bài kiểm tra CI trên Linux và macOS; <strong>phiên bản 0.4.0 chưa được chạy ở đó</strong>, và chưa ai chạy ứng dụng thủ công ở đó. Chưa có tệp nhị phân.</div>
   </div>
 </section>
 
@@ -144,12 +144,27 @@
       <li data-i18n="8e56681c"><strong>Làm mô hình nhỏ hơn</strong> (tab Mô hình): tạo một bản sao nhỏ hơn của mô hình bạn đã có (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> hoặc <code>Q4_0</code>) bằng bộ lượng tử hóa riêng của Buriti, viết bằng Rust, không dùng <code>llama-quantize</code>. Nó hiển thị kích thước chính xác trước, kiểm tra dung lượng đĩa trống, có thể hủy và không bao giờ thay đổi bản gốc. Trên hai mô hình thử nghiệm, kết quả của các định dạng này giống hệt từng byte so với llama.cpp, ở những chỗ kích thước hàng của mô hình cho phép. Chưa thử trên mô hình lớn hoặc ngoài Windows.</li>
       <li data-i18n="b188c0bc"><strong>Bộ điều hợp LoRA</strong>: thêm một tệp nhỏ (một ngôn ngữ, một chủ đề, một phong cách) lên trên một mô hình; tệp được dùng ngay tại chỗ và không sao chép gì. Với động cơ riêng, nó chạy với các mô hình Qwen2, Qwen3 và Llama, không gộp vào trọng số; với llama.cpp, nó được chuyển tiếp nguyên trạng. Trong một lần thử với một bộ điều hợp thật, hai động cơ đồng ý về token đứng đầu và dịch chuyển với mức tương tự nhau; việc sinh văn bản chậm hơn khoảng 8% và xử lý lời nhắc chậm hơn 12 đến 19%. Nó tính toán trên CPU ngay cả khi đã chọn GPU.</li>
       <li data-i18n="f22f098a"><strong>Nút Dịch</strong> cạnh ô tin nhắn: mở một cửa sổ với mô hình dịch riêng, được chọn ngay tại đó (TranslateGemma 4B, tải từ tab Mô hình; nếu chưa cài, cửa sổ sẽ đưa bạn đến mục của nó trong Mô hình). Nó tách biệt với mô hình trò chuyện, vốn không bị đụng tới. Nút này dịch giữa 51 ngôn ngữ và cho biết, theo từng ngôn ngữ, các tác giả của mô hình đã đo tốt, kém hơn hay hoàn toàn không đo (theo đánh giá họ đã công bố). Văn bản không được lưu trong các cuộc trò chuyện của bạn.</li>
+      <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> sắp xếp tài liệu theo mức độ trả lời tốt một truy vấn, dùng Qwen3-Reranker 0.6B trên engine riêng hoặc BGE reranker v2 m3 qua llama.cpp. Trong bài kiểm tra 25 câu hỏi về tài liệu của chúng tôi, nó không mang lại lợi ích nào, nên tính năng tìm kiếm tài liệu không dùng nó trừ khi yêu cầu đòi hỏi.</li>
+      <li data-i18n="817c2aca"><strong>Kernel K-quant và IQ nhanh hơn</strong> trong engine riêng: các phép tích vô hướng Q2_K và Q3_K cùng các định dạng IQ đã được viết lại, kết quả giữ nguyên từng bit. Trong một micro-benchmark kernel, các độ rộng prefill (4 và 8 token mỗi lần) nhanh hơn 12% đến 73%, và việc sinh nhanh hơn tới 42% với Q2_K và Q3_K; tốc độ của cả một mô hình chưa được đo.</li>
+      <li data-i18n="d4afbf98"><strong>Chuyển thư mục Hugging Face sang GGUF</strong> (hiện qua API): các mô hình safetensors dấu phẩy động trở thành tệp GGUF (F16, BF16, F32, hoặc lượng tử hóa thành Q8_0, Q4_0, Q5_0, Q4_K_M hay Q5_K_M) mà không cần rời khỏi chương trình.</li>
+      <li data-i18n="43a0630f"><strong>PDF quét</strong>: khi một PDF không có lớp văn bản, một trang được gửi dưới dạng ảnh tới mô hình có thể xem ảnh, mỗi lần một trang, kèm các nút để chuyển giữa các trang.</li>
       <li data-i18n="a34fa393"><strong>Chép lời bằng Whisper (động cơ thứ hai, tùy chọn)</strong>: whisper.cpp, được tải về kèm kiểm tra SHA-256 và chỉ lắng nghe trên <code>127.0.0.1</code>, cho mốc thời gian thật cho phụ đề SRT và VTT. Không có trên macOS (không có tệp nhị phân chính thức). Chỉ mới thử từ đầu đến cuối với mô hình nhỏ nhất và giọng tổng hợp (tiếng Anh đúng, tiếng Bồ Đào Nha kém với mô hình đó). Cổng cục bộ của nó không có mật khẩu: xem <a href="#security">Bảo mật</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Góp ý và báo cáo sự cố</strong>: trang Trợ giúp giải thích cách gửi chúng dưới dạng <a href="https://github.com/brunoPetrim/buriti-public/issues">issue trên GitHub</a>, với các biểu mẫu hỏi những thông tin hữu ích (hệ thống, bộ nhớ, mô hình, động cơ) và cảnh báo không gửi dữ liệu cá nhân.</li>
+      <li data-i18n="3121e28f"><strong>Thêm mô hình từ Hugging Face</strong> bằng địa chỉ của nó: Buriti đọc kho lưu trữ, ghim commit và chỉ chấp nhận một tệp khi SHA-256 từ Hub khớp; kho bị hạn chế (gated) và kho riêng tư sẽ bị từ chối. Các mô hình lớn chia thành nhiều tệp (<code>-00001-of-0000N</code>) được tải xuống như một tác vụ duy nhất, với mã băm cho từng tệp và khả năng tiếp tục. Đã thử với một máy chủ thử nghiệm cục bộ, chưa thử với một lượt tải thật dung lượng lớn.</li>
+      <li data-i18n="709c63ca"><strong>"Vừa với máy tính này"</strong> trên mỗi thẻ mô hình và theo kích thước ngữ cảnh đã chọn: vừa, sát giới hạn, không vừa hoặc chưa rõ, dựa trên tệp mô hình và bộ nhớ mà ngữ cảnh cần. Được hiệu chỉnh cho engine riêng trên CPU với bốn mô hình; llama.cpp và bộ nhớ GPU chưa được hiệu chỉnh.</li>
+      <li data-i18n="358ece2b"><strong>Gói CUDA</strong> cho llama.cpp trên Windows và Ubuntu, tải từ tab Engine kèm kiểm tra SHA-256; nó chọn phiên bản CUDA theo thế hệ GPU. Chưa từng chạy trên bất kỳ GPU NVIDIA nào.</li>
+      <li data-i18n="c996b43f"><strong>Trợ lý, thư mục, chỉnh sửa và tạo lại</strong>: lưu system prompt và cài đặt thành một trợ lý có tên, gom các cuộc trò chuyện vào thư mục, chỉnh sửa tin nhắn đã gửi hoặc tạo lại câu trả lời cuối. Tất cả được lưu mã hóa cùng với lịch sử. Đã kiểm tra bằng các bài test và một lần chạy trình duyệt theo kịch bản trên một máy, không kiểm tra với trình đọc màn hình.</li>
+      <li data-i18n="62139e84"><strong>Chỉ mục tài liệu tự cập nhật</strong> (tùy chọn, theo từng chỉ mục): Buriti thỉnh thoảng đọc lại thư mục và chỉ tạo lại embedding cho các tệp đã thay đổi, chờ khi đang có cuộc trò chuyện hoặc laptop đang dùng pin (Windows và Linux). Có thể chọn EmbeddingGemma và BGE-M3 làm mô hình embedding; trên một bộ dữ liệu thử nhỏ, chúng tìm đúng đoạn văn với tần suất gần bằng mô hình mặc định.</li>
+      <li data-i18n="36a4a415"><strong>Báo cáo sự cố này</strong>: khi có lỗi, ứng dụng đề xuất một GitHub issue điền sẵn. Đường dẫn, khóa, địa chỉ e-mail và nội dung chat của bạn được xóa trước; bạn đọc nội dung, mở liên kết và gửi bằng tài khoản GitHub của chính mình. Buriti không gửi gì cả.</li>
+      <li data-i18n="852e22e1"><strong>Mạng công ty</strong>: Cài đặt chấp nhận proxy và chứng chỉ bổ sung cho việc tải xuống; khi một trang bị chặn, thông báo nêu tên trang cần nhờ bộ phận IT cho phép, và một danh sách tải về gồm mọi tệp, kích thước, SHA-256 và địa chỉ cho phép sao chép mô hình thủ công sang máy tính không có internet.</li>
+      <li data-i18n="5354f1c8"><strong>Chọn mô hình theo tên trong API</strong>: trường <code>model</code> của <code>/v1</code> có thể nêu tên một mô hình đã cài và Buriti sẽ chuyển sang mô hình đó trước (mỗi lần một mô hình); tên không xác định sẽ bị từ chối thay vì được trả lời bởi mô hình nào đang nạp. Thời gian mỗi mô hình được giữ trong bộ nhớ khi nhàn rỗi có thể đặt riêng cho từng mô hình.</li>
+      <li data-i18n="f922e454"><strong>Bổ sung cho llama.cpp</strong>: hình ảnh với SmolVLM qua llama.cpp, tùy chọn cho các mô hình mixture-of-experts lớn hơn bộ nhớ video, và các tệp mô hình chia nhỏ trong danh mục. Chỉ được kiểm tra trên các mô hình rất nhỏ; các mục rất lớn trong danh mục chưa từng được tải xuống hay chạy.</li>
     </ul>
     <p data-i18n="58ce008e">Danh mục có các mô hình Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite và SmolVLM từ 0.5B đến 30B, mỗi mô hình được kiểm tra bằng SHA-256 (danh sách trong README). Ngoài ra có một mô hình embedding cho API cục bộ. Hãy xem giấy phép từng mô hình trước khi dùng thương mại: một số hạn chế hoặc có điều khoản riêng.</p>
     <p data-i18n="39fdb93c">Các mô hình trong danh mục chỉ chạy trên động cơ llama.cpp: <strong>GLM-OCR</strong> (đọc chữ trong ảnh tài liệu, giấy phép MIT), <strong>Granite Docling 258M</strong> (chỉ kiểm tra trên một trang tổng hợp), <strong>EmbeddingGemma 300M</strong> và <strong>bge-m3</strong> (embedding để tìm kiếm, không dùng để trò chuyện) và <strong>gpt-oss 20B</strong> (mô hình suy luận 12 GB: trên máy 16 GB mất khoảng 11 phút để tải và sinh khoảng 1 đến 3 token/giây trong một thử nghiệm ngắn).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> chạy trong engine riêng của Buriti và qua llama.cpp (đã đối chiếu với llama.cpp: id token giống hệt nhau ở 11 trên 11 văn bản và, trên bốn văn bản ngắn, sai số so với tham chiếu float cùng kích thước ngang với sai số của llama.cpp). Đây là bản chuyển đổi của cộng đồng, và cửa sổ dịch cần đến nó.</p>
+    <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B và Llama 8B</strong> (các mô hình suy luận suy nghĩ bên trong thẻ <code>&lt;think&gt;</code>) chạy trong engine riêng của Buriti và qua llama.cpp. Bản 1.5B đã được đối chiếu với llama.cpp trên tệp F16: cùng top-10 và logit lệch trong 0,0011 trên bốn văn bản ngắn. Bản 8B đã được kiểm tra trên các tệp Q8_0 và Q4_K_M: cùng id token, cùng id của prompt chat và cùng top-1 trên bốn văn bản. Bản distill 14B chỉ chạy qua llama.cpp.</p>
+    <p data-i18n="082efb21"><strong>Thử nghiệm trong engine riêng:</strong> một mô hình được đánh dấu <em>experimental</em> có kiến trúc đã được cài đặt và đối chiếu với llama.cpp, nhưng toàn bộ mô hình chưa được chứng minh theo cùng tiêu chuẩn như mô hình đã xác minh (ví dụ: không có tệp F16 để so sánh). Hiện nay đó là <strong>Qwen 3.5 2B</strong> và <strong>gpt-oss 20B</strong>. gpt-oss 20B cần một tệp 12 GB và rất nhiều bộ nhớ: trên máy 16 GB với tệp nằm trên ổ cứng, mất nhiều phút để tải và sinh chưa tới 2 token mỗi giây. Qwen 3.5 0.8B đã được xác minh: khi trọng số được mở rộng sang F32, logit khớp với llama.cpp trong 0,0006.</p>
   </div>
 </section>
 
@@ -187,6 +202,8 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">Chỉ với tệp đã lượng tử hóa (bằng chứng yếu hơn)</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">Chỉ với tệp đã lượng tử hóa (bằng chứng yếu hơn)</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5 (lai Gated DeltaNet)</td><td data-i18n="7c1ab6cd">0.8B: id token, id chat và logit mở rộng sang F32 trong 0,0006. 2B (experimental): id token và id chat giống nhau, sai số khi lượng tử hóa khoảng 0,87 so với llama.cpp</td></tr>
+          <tr><td data-i18n="6b17858c">gpt-oss 20B (experimental)</td><td data-i18n="e622af86">Tệp thật 12 GB: cùng top-1 và cùng 8 token đầu được sinh trên 5 văn bản, nhưng một văn bản lệch 0,31 về logprob trung bình; không có tệp F16 để đối chiếu</td></tr>
         </tbody>
       </table>
     </div>
@@ -210,6 +227,7 @@
           <tr><td data-i18n="6ecf26df">Chạy trên CPU</td><td data-i18n="fb360f9c" class="yes">có</td><td data-i18n="fb360f9c" class="yes">có</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 với AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">có (kernel tường minh; dự phòng chung cho các CPU khác)</td><td data-i18n="fb360f9c" class="yes">có</td></tr>
           <tr><td data-i18n="4a8f14b7">ARM64 với NEON</td><td data-i18n="fdba1d92">đã triển khai; chỉ được kiểm chứng bằng giả lập, biên dịch chéo và một bài tự kiểm tra lúc chạy. Chưa đo tốc độ</td><td data-i18n="fb360f9c" class="yes">có</td></tr>
+          <tr><td data-i18n="53a4c8fc">Thư mục mô hình MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">chỉ macOS; được xây dựng và thử trên Windows bằng tệp thử nghiệm, chưa từng chạy trên Mac</td><td data-i18n="fd128635" class="no">không</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">tùy chọn; đã thử trên một GPU</td><td data-i18n="4a6856d2">theo llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">bị từ chối kèm thông báo rõ ràng</td><td data-i18n="fb360f9c" class="yes">có</td></tr>
           <tr><td data-i18n="09e871c9">Hình ảnh</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">không</td></tr>
@@ -218,6 +236,9 @@
         </tbody>
       </table>
     </div>
+    <h3 data-i18n="34e2f37a">Mô hình MLX (chỉ macOS, chưa thử trên Mac)</h3>
+    <p data-i18n="224d31c9">Trên macOS, engine riêng cũng có thể đọc các thư mục mô hình <strong>MLX</strong> từ Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> và safetensors), trước hết cho Qwen 2 / 2.5, Qwen 3 và Llama 3.x, với trọng số 4-bit và float. llama.cpp không được dùng cho chúng và không có bộ chuyển đổi nào: thư mục được đọc trực tiếp và trọng số 4-bit được đóng gói lại thành các khối <code>Q4_1</code> của engine. Tab MLX của trang Mô hình hiển thị trên mọi hệ thống, nhưng việc tải và dùng các mô hình này chỉ bật trên macOS; ở nơi khác các nút bị tắt và nêu rõ lý do. Các lượt tải đến từ một danh sách tuyển chọn và mỗi tệp đều được kiểm tra bằng SHA-256.</p>
+    <div data-i18n="d2bffd19" class="note"><strong>Tình trạng thực tế:</strong> thứ này chỉ được xây dựng và thử trên Windows, với tệp thử nghiệm và NEON giả lập. Nó chưa từng chạy trên Mac, và chưa có mô hình MLX thật nào được nạp hay được hỏi. Tốc độ, độ chính xác (mô hình MLX 4-bit có thể kém chính xác hơn cùng mô hình ở dạng <code>Q4_K_M</code>), mức dùng bộ nhớ và mẫu trò chuyện của các mô hình thật đều chưa được kiểm chứng. Chỉ CPU; MLX 8-bit và Mistral, Gemma, Phi từ thư mục MLX chưa được hỗ trợ.</div>
     <p data-i18n="a68818a8" class="muted">Chưa được kiểm chứng: Gemma 3 từ 12B trở lên, và ngữ cảnh dài hơn khoảng 8 nghìn token ở các mô hình Phi dùng longrope.</p>
   </div>
 </section>
@@ -582,15 +603,17 @@
     <h2 data-i18n="78c2424e">Lộ trình và hạn chế</h2>
     <h3 data-i18n="8f99072d">Hạn chế hiện tại</h3>
     <ul>
-      <li data-i18n="02af6878">Đã thử thủ công trên <strong>một máy Windows 10</strong>; Linux và macOS chỉ trong CI, với phiên bản cũ hơn (0.3.0 chưa được chạy ở đó).</li>
+      <li data-i18n="a22aeefd">Đã thử thủ công trên <strong>một máy Windows 10</strong>; Linux và macOS chỉ trong CI, với một phiên bản trước (0.4.0 chưa được chạy ở đó).</li>
       <li data-i18n="cfcb7821">Hỗ trợ GPU mới được đo trên một card phổ thông.</li>
       <li data-i18n="43250925">Chưa có bản nhị phân dựng sẵn, trình cài đặt hay chữ ký mã.</li>
+      <li data-i18n="afda00a3">Các mô hình MLX (chỉ macOS) được xây dựng và thử trên Windows bằng tệp thử nghiệm và NEON giả lập; chúng chưa từng chạy trên Mac và chưa có mô hình MLX thật nào được nạp.</li>
       <li data-i18n="0803f385">Trên ARM64, các kernel NEON được kiểm chứng bằng giả lập, biên dịch chéo và một bài tự kiểm tra (không có máy ARM nào), nên tốc độ của chúng chưa được đo.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Dự kiến</h3>
     <ul>
       <li data-i18n="1d985d98">Tốc độ prefill cho mô hình 1B đến 3B: kernel dùng ít lệnh hơn cho mỗi phép nhân-cộng dồn, AVX-VNNI, bản build release có LTO và đo lại Llama 3.2 3B.</li>
       <li data-i18n="52a7d453">NEON: đo trên ARM thật (Apple Silicon, Raspberry Pi 5); dùng <code>sdot</code>.</li>
+      <li data-i18n="2c3a815c">MLX: lần thử thật đầu tiên trên Mac (mô hình nhỏ, logits so với mô hình float, trò chuyện, tốc độ); sau đó là MLX 8-bit và thêm nhiều họ mô hình.</li>
       <li data-i18n="800bc2d7">API: thêm mô hình có tool calling; thử với trình soạn thảo thật.</li>
       <li data-i18n="3639d5b2">Phân phối: bản nhị phân build bằng CI (MSVC trên Windows), mật khẩu chủ tùy chọn hoặc kho khóa của hệ điều hành cho khóa lịch sử, danh mục có thể cập nhật.</li>
     </ul>

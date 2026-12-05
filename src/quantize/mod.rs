@@ -10,7 +10,7 @@
 //! `warn_quant_*` code. Pure Rust, no platform-specific API: it compiles on Windows, Linux, macOS and ARM.
 
 mod header;
-mod kernels;
+pub(crate) mod kernels;
 mod rules;
 #[cfg(test)]
 mod tests;

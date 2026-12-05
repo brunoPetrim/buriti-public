@@ -1,0 +1,125 @@
+# Buriti "validate-firstrun": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# What it adds (D162): the first-run and profile flows and a soak test of the RELEASE program on Linux x86-64, Linux ARM64 and macOS
+# Apple Silicon, with our own node script (tools/firstrun-validate.js):
+#   - where the history key (key.bin) and the API key (api-key.txt) are created on each system (read from src/config.rs, then checked),
+#     their modes, BURITI_HOME and BURITI_KEY_FILE, the default data folder next to the executable, a chat that survives kill -9, a chat
+#     that cannot be read with another key, an unwritable profile folder
+#   - the port rules: 8421 busy (a node server holds it) -> the next free port and port.txt, the saved port is kept, a second instance on
+#     the same data folder, BURITI_PORT busy or invalid, loopback only
+#   - the soak: three tiny catalog models downloaded by the program (SHA-256 checked by the program), 300 chat requests 2 at a time,
+#     RSS at the start / every 50 requests / the end (numbers and slope, labelled noise), swaps by name through /v1 between the three
+#     models, and the idle unload
+#
+# Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash (copied
+# from validate-real.yml), timeouts on the job and on every long step, no cache of models. NOTHING third-party is executed: the program is
+# built from this repository, the servers and the checks are node scripts of this repository. llama.cpp is NOT downloaded or run here (the
+# soak uses the program's own engine). The only downloads are three tiny GGUF DATA files (0.4 to 0.8 GB) from huggingface.co, fetched by
+# the program itself and checked against the SHA-256 of its catalog.
+# Disk: 14 GB on every runner: about 5 GB for the release build and about 2 GB for the three models (they are deleted with the job).
+# macOS has about 7 GB of RAM: the models are tiny on purpose.
+name: validate-firstrun
+
+on:
+  workflow_dispatch:
+    inputs:
+      requests:
+        description: "Chat requests of the soak (a number, 20 to 2000)"
+        type: string
+        default: "300"
+      sample_every:
+        description: "RSS is read every this many requests (a number, 5 to 500)"
+        type: string
+        default: "50"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-firstrun-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  firstrun:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64 (first run, soak)", os: ubuntu-latest }
+          - { name: "Linux ARM64 (first run, soak)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (first run, soak)", os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target and no models)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the machine
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; node --version; df -Pk . | tail -1; id -u; echo "HOME=$HOME"; } | tee ci-out/versions.txt
+      - name: Node tests of the lab and of the report sections (no program needed)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run node_lab_tests -- node --test tools/netlab.test.js tools/ci-network.test.js tools/ci-report.test.js
+      - name: Build the RELEASE program (the one under test)
+        if: always()
+        timeout-minutes: 60
+        shell: bash
+        run: node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: First run, profile and soak of the release program (see the header of tools/firstrun-validate.js)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 100
+        shell: bash
+        env:
+          BURITI_BIN: target/release/buriti
+          REQUESTS: ${{ inputs.requests }}
+          SAMPLE_EVERY: ${{ inputs.sample_every }}
+        run: |
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable (the build failed)."; exit 0; fi
+          # the inputs are text: only plain numbers go on the command line
+          case "$REQUESTS" in ''|*[!0-9]*) REQUESTS=300 ;; esac
+          case "$SAMPLE_EVERY" in ''|*[!0-9]*) SAMPLE_EVERY=50 ;; esac
+          if [ "$REQUESTS" -lt 20 ] || [ "$REQUESTS" -gt 2000 ]; then REQUESTS=300; fi
+          if [ "$SAMPLE_EVERY" -lt 5 ] || [ "$SAMPLE_EVERY" -gt 500 ]; then SAMPLE_EVERY=50; fi
+          df -Pk . | tail -1
+          node tools/ci-report.js run firstrun_validate -- node tools/firstrun-validate.js --out ci-out --requests "$REQUESTS" --sample-every "$SAMPLE_EVERY"
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
+      - name: Fail the job only if the build or the lab's own tests failed (a failed step of the validation is a finding and is in the report)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build_release,node_lab_tests
+        run: node tools/ci-report.js gate

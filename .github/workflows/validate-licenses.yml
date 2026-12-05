@@ -1,0 +1,72 @@
+# Buriti "validate-licenses": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# What it does: `node tools/check-licenses.js` runs `cargo metadata --format-version 1 --locked` and checks the SPDX license
+# expression of every dependency against an allowlist of PERMISSIVE licenses (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode,
+# CC0-1.0, 0BSD and a few more; GPL, AGPL, LGPL, SSPL, MPL-2.0 and unknown fail; CLAUDE.md, "Licenca do Buriti"). It also lists
+# which packages THIRD-PARTY-NOTICES.txt names. It changes nothing (Cargo.lock is read, never written). The same check is a step of
+# ci.yml (it fails the job on a violation) and runs by hand with `node tools/check-licenses.js`; this workflow only prints the
+# result as the usual BURITI-CI-REPORT v1 block (section `licenses`) to paste back.
+#
+# No dependency is compiled and nothing third-party is executed; cargo only reads the crates index and the manifests.
+# Same rules as ci.yml: permissions contents: read, no secrets, official actions pinned by commit hash, timeouts, public repository only.
+name: validate-licenses
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-licenses-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  licenses:
+    name: Dependency licenses
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Cargo registry cache (dependency sources only, not target)"
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      - name: "Self-test and node tests of the check (planted bugs: a GPL crate, an unknown license, a broken expression must all fail)"
+        if: always()
+        shell: bash
+        run: |
+          node tools/ci-report.js run node_selftest -- node tools/check-licenses.js --self-test
+          node tools/ci-report.js run node_tests -- node --test tools/check-licenses.test.js
+      - name: "Check every dependency license (cargo metadata --locked)"
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run licenses -- node tools/check-licenses.js --out ci-out
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "Dependency licenses"
+        run: node tools/ci-report.js report
+      - name: "Fail the job if a license is not allowed"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: "licenses,node_selftest"
+        run: node tools/ci-report.js gate

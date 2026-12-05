@@ -1,0 +1,122 @@
+# Buriti "validate-network": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# What it adds (D162): the network paths that D138 (certificates and proxy), D141 (split downloads) and D147 (blocked-domain messages)
+# listed as NOT covered, run for real on Linux x86-64, Linux ARM64 and macOS Apple Silicon with OUR OWN node scripts:
+#   (1) the app downloads through a local HTTP proxy (set with the program's own settings route); the bytes are counted in the proxy; the
+#       NO_PROXY list bypasses it; proxy credentials; a wrong password; HTTPS through CONNECT; the connection-test button
+#   (2) a local HTTPS server whose certificate is signed by a PRIVATE CA made at run time with the preinstalled `openssl`: the program
+#       refuses it without the CA and accepts it with BURITI_CA_FILE (and the web settings cannot add a CA); SHA-256 acceptance and
+#       refusal with local data
+#   (3) the kinds of D147 (certificate, proxy, dns, blocked, timeout) against local servers and proxies that fail in each way
+#   (4) a real small split download (ngxson/tinyllama_split_test, 3 shards, 24 MB), kill -9 in the middle of a download then restart and
+#       resume, the free-space refusal, and the first shard visible last
+#
+# Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash (copied
+# from validate-real.yml), timeouts on the job and on every long step, no cache of models. NOTHING third-party is executed: the program
+# under test is built from this repository, the servers are node scripts of this repository, `openssl` and `node` are the ones
+# preinstalled on the runner. llama.cpp is NOT downloaded or run here. The only download is the 24 MB split model from huggingface.co,
+# a DATA file whose SHA-256 the program checks (and the script checks again against the Hub listing).
+# Disk: 14 GB on every runner; this job needs about 5 GB (release build) and under 100 MB of data.
+name: validate-network
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_real:
+        description: "Skip the one step that uses the real Hugging Face (the 24 MB split model)"
+        type: boolean
+        default: false
+      skip_stall:
+        description: "Skip the two timeout cases (they wait about 60 s each)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-network-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  network:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64 (network paths)", os: ubuntu-latest }
+          - { name: "Linux ARM64 (network paths)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (network paths)", os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target and no models)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the tools the lab uses
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; node --version; openssl version; df -Pk . | tail -1; } | tee ci-out/versions.txt
+      - name: Node tests of the lab and of the report sections (no program needed)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run node_lab_tests -- node --test tools/netlab.test.js tools/ci-network.test.js tools/ci-report.test.js
+      - name: Build the RELEASE program (the one under test)
+        if: always()
+        timeout-minutes: 60
+        shell: bash
+        run: node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: Network validation of the release program (own servers on 127.0.0.1; see the header of tools/net-validate.js)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 40
+        shell: bash
+        env:
+          BURITI_BIN: target/release/buriti
+          SKIP_REAL: ${{ inputs.skip_real }}
+          SKIP_STALL: ${{ inputs.skip_stall }}
+        run: |
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable (the build failed)."; exit 0; fi
+          extra=""
+          if [ "$SKIP_REAL" = "true" ]; then extra="$extra --skip-real"; fi
+          if [ "$SKIP_STALL" = "true" ]; then extra="$extra --skip-stall"; fi
+          # shellcheck disable=SC2086
+          node tools/ci-report.js run net_validate -- node tools/net-validate.js --out ci-out $extra
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
+      - name: Fail the job only if the build or the lab's own tests failed (a failed network step is a finding and is in the report)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build_release,node_lab_tests
+        run: node tools/ci-report.js gate

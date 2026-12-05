@@ -119,8 +119,9 @@
   .att .txt { display:flex; flex-direction:column; min-width:0; }
   .att .nm { font-weight:600; max-width:22ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .att .meta { color:var(--muted); font-size:.78rem; overflow-wrap:anywhere; }
-  .att button.rm { flex:none; background:none; border:1px solid transparent; border-radius:6px; color:var(--fg); cursor:pointer; font:inherit; padding:2px 8px; }
-  .att button.rm:hover { border-color:var(--field); }
+  .att button.rm, .att button.pg-prev, .att button.pg-next { flex:none; background:none; border:1px solid transparent; border-radius:6px; color:var(--fg); cursor:pointer; font:inherit; padding:2px 8px; }
+  .att button.rm:hover, .att button.pg-prev:hover, .att button.pg-next:hover { border-color:var(--field); }
+  .att button.pg-prev:disabled, .att button.pg-next:disabled { opacity:.5; cursor:default; }
   .msg .atts { margin-top:8px; white-space:normal; }
   #attach-note { margin:0; color:var(--err); } #attach-note:empty { display:none; }
   #attach-warn { margin:0; padding:8px 12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:.9rem; } #attach-warn[hidden], #attach-meter[hidden], #dropov[hidden] { display:none; }
@@ -129,8 +130,8 @@
   #dropov { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.45); pointer-events:none; padding:16px; }
   #dropov .box { background:var(--card); color:var(--fg); border:3px dashed var(--accent); border-radius:16px; padding:28px 32px; max-width:520px; text-align:center; }
   #dropov .box strong { display:block; font-size:1.2rem; margin-bottom:6px; }
-  textarea, input[type=number], input[type=text], select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--field); border-radius:8px; padding:8px 10px; }
-  input[type=text] { width:100%; }
+  textarea, input[type=number], input[type=text], input[type=password], select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--field); border-radius:8px; padding:8px 10px; }
+  input[type=text], input[type=password] { width:100%; }
   textarea { flex:1; resize:none; }
   button.btn { background:var(--accent); color:var(--accent-fg); border:0; border-radius:8px; padding:8px 16px; cursor:pointer; font:inherit; }
   button.btn.sec { background:var(--card); color:var(--fg); border:1px solid var(--field); }
@@ -151,6 +152,14 @@
   .chip .k { color:var(--muted); }
   .chip.warn { background:var(--warn); border-color:var(--warn-line); }
   .chip.ok { border-color:var(--accent); }
+  /* "fits on this machine" (D132): a real button (it opens the reason as text for touch and keyboard); the state is a word and a symbol, never colour alone */
+  button.fitchip { font:inherit; font-size:.78rem; cursor:pointer; position:relative; padding:1px 9px; border-radius:99px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  button.fitchip[data-v="fits"] { border-color:var(--accent); }
+  button.fitchip[data-v="tight"] { background:var(--warn); border-color:var(--warn-line); }
+  button.fitchip[data-v="no_fit"] { border:2px solid var(--err); padding:0 8px; }
+  button.fitchip[data-v="unknown"] { border-style:dashed; border-color:var(--field); }
+  button.fitchip[data-tip]:hover::after, button.fitchip[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; top:calc(100% + 6px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+  .fit-detail { margin-top:6px; }
   .facts { margin-top:8px; display:grid; gap:4px; font-size:.9rem; }
   .facts div { overflow-wrap:anywhere; }
   .facts .k { font-weight:600; margin-inline-end:6px; }
@@ -183,6 +192,19 @@
   .mylist li { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
   .mylist li:first-child { border-top:0; }
   .mylist .nm { flex:1 1 16ch; overflow-wrap:anywhere; direction:ltr; text-align:start; }
+  /* MLX-T7: sub-tabs of Models and the MLX cards; an action that is not available stays focusable and says why */
+  .subtabs { display:flex; gap:4px; margin:8px 0 4px; border-bottom:1px solid var(--line); }
+  .subtab { font:inherit; background:none; color:var(--muted); border:1px solid transparent; border-bottom:0; border-radius:8px 8px 0 0; padding:6px 16px; cursor:pointer; margin-bottom:-1px; }
+  .subtab[aria-selected=true] { background:var(--card); color:var(--fg); border-color:var(--line); font-weight:600; }
+  .mlx-list { list-style:none; margin:0; padding:0; }
+  .mlx-list > li.card { margin-top:14px; }
+  .mlx-list .mlx-prog { display:inline-flex; gap:8px; align-items:center; }
+  .mlx-btn { position:relative; }
+  .mlx-btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
+  .mlx-btn[data-tip]:hover::after, .mlx-btn[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+  #hf-card button[data-tip] { position:relative; }
+  #hf-card button[data-tip]:hover::after, #hf-card button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+  #hf-jobs progress { width:min(240px, 50vw); }
   /* LoRA adapters (D127) */
   .lora-scale { display:flex; align-items:center; gap:8px; }
   .lora-scale input[type=range] { width:9rem; margin:0; }
@@ -211,7 +233,7 @@
   #docs-btn svg { display:block; flex:none; }
   #srch-bar { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:0; font-size:.85rem; }
   #srch-bar[hidden], #srch-pick[hidden], #srch-job[hidden] { display:none; }
-  #srch-bar .where { overflow-wrap:anywhere; flex:1; min-width:12ch; } #srch-bar label { display:inline; margin:0; font-weight:normal; } #srch-bar select { padding:2px 6px; }
+  #srch-bar .where { overflow-wrap:anywhere; flex:1; min-width:12ch; } #srch-bar label { display:inline; margin:0; font-weight:normal; } #srch-bar select { padding:8.5px 8px; }
   #srchdlg { width:min(760px,96vw); max-height:90vh; }
   #srchbody { overflow:auto; max-height:calc(90vh - 60px); padding:4px 14px 14px; overflow-wrap:break-word; }
   .ways { display:flex; flex-wrap:wrap; gap:10px; } .ways .card { flex:1 1 280px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; } .ways p { margin:0; flex:1; } .ways h3 { margin:0; font-size:1rem; }
@@ -264,6 +286,7 @@
         <div id="attach-meter" class="hint" hidden><span id="attach-meter-ok"></span><span id="attach-meter-t"></span></div>
         <div id="srch-bar" hidden></div>
         <p id="load-hint" class="hint" hidden></p>
+        <label class="check" id="think-row" hidden><input type="checkbox" id="think-on" checked> <span data-i18n="think_on"></span></label>
         <div class="inputrow">
           <button class="btn sec" id="docs-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg></button>
           <button class="btn sec" id="attach-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
@@ -282,6 +305,12 @@
   <!-- MODELOS -->
   <section id="s-models" aria-labelledby="t-models">
     <h2 data-i18n="cat_title"></h2>
+    <!-- MLX-T7 tabs: GGUF (everything that existed) and MLX (always navigable; actions disabled with the reason outside macOS) -->
+    <div class="subtabs" role="tablist" id="mlx-tablist" data-i18n-aria="mlx_tabs_aria">
+      <button type="button" role="tab" id="mt-gguf" class="subtab" aria-selected="true" aria-controls="mp-gguf" data-i18n="mlx_tab_gguf"></button>
+      <button type="button" role="tab" id="mt-mlx" class="subtab" aria-selected="false" aria-controls="mp-mlx" tabindex="-1" data-i18n="mlx_tab_mlx"></button>
+    </div>
+    <div id="mp-gguf" role="tabpanel" aria-labelledby="mt-gguf">
     <p class="hint" data-i18n="cat_note"></p>
     <p class="hint" data-i18n="cat_license_note"></p>
     <div id="catfilter" class="catfilter" role="group"></div>
@@ -295,6 +324,26 @@
         <button class="btn sec" type="button" id="browse1" data-i18n="browse_btn"></button>
       </div>
       <p class="hint" data-i18n="browse_hint"></p>
+    </div>
+    <!-- add a model from Hugging Face by address (D131) -->
+    <div class="card" id="hf-card">
+      <h3 id="hf-h" data-i18n="hf_title"></h3>
+      <p class="hint" data-i18n="hf_intro"></p>
+      <form id="hf-form" class="row" novalidate>
+        <label for="hf-input" class="sr" data-i18n="hf_label"></label>
+        <input id="hf-input" type="text" autocomplete="off" spellcheck="false" inputmode="url" data-i18n-ph="hf_ph" style="flex:1 1 18em">
+        <button class="btn sec" type="submit" id="hf-look" data-i18n="hf_look"></button>
+      </form>
+      <p class="hint" id="hf-msg" hidden></p>
+      <div id="hf-res" hidden>
+        <div class="hint" id="hf-meta"></div>
+        <ul id="hf-list" class="mylist" aria-labelledby="hf-h"></ul>
+        <div class="row" id="hf-mm" hidden>
+          <label><input type="checkbox" id="hf-mm-on"> <span id="hf-mm-t"></span></label>
+          <select id="hf-mm-sel" data-i18n-aria="hf_mm_pick" hidden></select>
+        </div>
+      </div>
+      <ul id="hf-jobs" class="mylist" aria-labelledby="hf-h"></ul>
     </div>
     <!-- make a model smaller (D124) -->
     <div class="card" id="qz-card">
@@ -315,6 +364,18 @@
       <p class="hint" id="lora-err" style="color:var(--err)"></p>
     </div>
     <div id="pains-models"></div>
+    </div>
+    <!-- MLX-T7 panel -->
+    <div id="mp-mlx" role="tabpanel" aria-labelledby="mt-mlx" hidden>
+      <h3 id="mlx-h" data-i18n="mlx_title"></h3>
+      <p class="hint" data-i18n="mlx_intro"></p>
+      <p class="hint" data-i18n="cat_license_note"></p>
+      <span id="mlx-why" class="sr"></span>
+      <div id="mlx-banner" class="card warn" hidden></div>
+      <p class="hint" id="mlx-msg" hidden></p>
+      <p class="hint" id="mlx-empty" data-i18n="mlx_empty" hidden></p>
+      <ul id="mlx-list" class="mlx-list" aria-labelledby="mlx-h"></ul>
+    </div>
   </section>
 
   <!-- CONFIGURAÇÕES -->
@@ -342,6 +403,59 @@
       <p class="hint" data-i18n="proc_hint"></p>
     </div>
 
+    <!-- NVIDIA CUDA package of llama.cpp (D133) -->
+    <div id="cudabox" class="card" hidden>
+      <h3 data-i18n="cuda_title"></h3>
+      <p class="hint" data-i18n="cuda_intro"></p>
+      <p class="hint" id="cudastate" tabindex="-1"></p>
+      <p class="hint" id="cudagpu"></p>
+      <p class="hint" id="cudawarn" style="color:var(--err)"></p>
+      <div id="cudaverbox">
+        <label for="cudaver" data-i18n="cuda_ver_label"></label>
+        <select id="cudaver"></select>
+        <p class="hint" data-i18n="cuda_ver_hint"></p>
+      </div>
+      <p class="hint" id="cudasize"></p>
+      <div class="row">
+        <button class="btn sec sm" type="button" id="cudainstall"></button>
+        <button class="btn sec sm" type="button" id="cudause" hidden data-i18n="cuda_use"></button>
+        <button class="btn sec sm" type="button" id="cudaback" hidden data-i18n="cuda_back"></button>
+        <progress id="cudabar" max="100" value="0" hidden data-i18n-aria="cuda_bar_aria"></progress>
+        <span id="cudapct" class="hint"></span>
+        <button class="btn sec sm" type="button" id="cudacancel" data-i18n="cancel" hidden></button>
+      </div>
+      <p class="hint" id="cudamsg"></p>
+      <p class="hint" data-i18n="cuda_warn"></p>
+    </div>
+
+    <!-- Network: proxy, extra certificates, connection test (D138) -->
+    <div id="netbox" class="card">
+      <h3 data-i18n="net_title"></h3>
+      <p class="hint" data-i18n="net_intro"></p>
+      <label for="net-proxy" data-i18n="net_proxy_label"></label>
+      <input id="net-proxy" type="text" dir="ltr" placeholder="http://proxy.example:3128" spellcheck="false" autocomplete="off">
+      <label for="net-user" data-i18n="net_user_label"></label>
+      <input id="net-user" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+      <label for="net-pass" data-i18n="net_pass_label"></label>
+      <input id="net-pass" type="password" dir="ltr" autocomplete="new-password">
+      <p class="hint" id="net-pass-hint"></p>
+      <label for="net-noproxy" data-i18n="net_noproxy_label"></label>
+      <input id="net-noproxy" type="text" dir="ltr" placeholder="localhost,.company.example" spellcheck="false" autocomplete="off">
+      <p class="hint" data-i18n="net_noproxy_hint"></p>
+      <p class="hint" id="net-ca"></p>
+      <p class="hint" data-i18n="net_security"></p>
+      <div class="row">
+        <button class="btn sec sm" type="button" id="net-save" data-i18n="net_save"></button>
+        <button class="btn sec sm" type="button" id="net-test" data-i18n="net_test"></button>
+      </div>
+      <p class="hint" id="net-msg"></p>
+      <ul id="net-results" class="mylist" aria-labelledby="net-test"></ul>
+      <p class="hint"><strong data-i18n="net_hosts_title"></strong> <span data-i18n="net_hosts_intro"></span></p>
+      <ul id="net-hosts" class="mylist"></ul>
+      <div class="row"><button class="btn sec sm" type="button" id="net-kit" data-i18n="net_kit"></button></div>
+      <p class="hint" data-i18n="net_kit_hint"></p>
+    </div>
+
     <label for="model" data-i18n="model"></label>
     <select id="model"></select>
     <p class="hint"><span data-i18n="model_dir"></span> <code id="modeldir"></code></p>
@@ -362,12 +476,16 @@
     <label for="threads" data-i18n="threads_label"></label>
     <input id="threads" type="number" min="0" max="256">
     <label for="ctx" data-i18n="ctx_label"></label>
-    <input id="ctx" type="number" min="256" max="32768" step="256">
+    <input id="ctx" type="number" min="256" max="32768" step="256" aria-describedby="ctxfit">
+    <p id="ctxfit" class="hint" hidden></p>
     <label for="port" data-i18n="port_label"></label>
     <input id="port" type="number" min="1024" max="65535">
     <label for="idle" data-i18n="rs_idle_label"></label>
     <select id="idle"></select>
     <p class="hint" data-i18n="rs_idle_hint"></p>
+    <label for="idlem" data-i18n="rs_idlem_label"></label>
+    <select id="idlem" aria-describedby="idlemhint"></select>
+    <p class="hint" id="idlemhint" data-i18n="rs_idlem_hint"></p>
     <label for="parallel" data-i18n="pr_label"></label>
     <select id="parallel" aria-describedby="prhint prrec"></select>
     <p class="hint" id="prhint" data-i18n="pr_hint"></p>
@@ -403,6 +521,33 @@
       <p class="hint" data-i18n="wh_license"></p>
     </div>
     <p class="hint" id="mem"></p>
+
+    <!-- llama.cpp options for models bigger than the video memory (D140) -->
+    <details id="lo-box" class="card">
+      <summary data-i18n="lo_title" style="cursor:pointer;font-weight:600"></summary>
+      <p class="hint" data-i18n="lo_intro"></p>
+      <p class="hint" id="lo-rec"></p>
+      <label for="lo-moe" data-i18n="lo_moe_label"></label>
+      <select id="lo-moe"></select>
+      <div id="lo-nbox">
+        <label for="lo-n" data-i18n="lo_n_label"></label>
+        <input id="lo-n" type="number" min="0" max="999" step="1">
+      </div>
+      <label for="lo-ot" data-i18n="lo_ot_label"></label>
+      <input id="lo-ot" type="text" dir="ltr" spellcheck="false" maxlength="512" autocomplete="off" placeholder="\.ffn_.*_exps\.=CPU" aria-describedby="lo-ot-hint">
+      <p class="hint" id="lo-ot-hint" data-i18n="lo_ot_hint"></p>
+      <label for="lo-ck" data-i18n="lo_ck_label"></label>
+      <select id="lo-ck"></select>
+      <label for="lo-cv" data-i18n="lo_cv_label"></label>
+      <select id="lo-cv" aria-describedby="lo-cache-hint"></select>
+      <p class="hint" id="lo-cache-hint" data-i18n="lo_cache_hint"></p>
+      <label for="lo-fa" data-i18n="lo_fa_label"></label>
+      <select id="lo-fa"></select>
+      <label for="lo-lm" data-i18n="lo_lm_label"></label>
+      <select id="lo-lm" aria-describedby="lo-lm-hint"></select>
+      <p class="hint" id="lo-lm-hint" data-i18n="lo_lm_hint"></p>
+      <p class="hint" id="lo-native" data-i18n="lo_only_llama" hidden></p>
+    </details>
 
     <div class="row">
       <button class="btn" id="save" data-i18n="save"></button>
@@ -483,8 +628,8 @@
     </ol>
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
-      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
+      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_offline"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
     </ul>
 
     <h2 data-i18n="help_bg_title"></h2>
@@ -643,6 +788,7 @@
 <script src="/i18n3.js"></script>
 <script src="/i18n4.js"></script>
 <script src="/i18n5.js"></script>
+<script src="/report.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const ICONS = {
@@ -784,6 +930,10 @@ $("theme").onclick = () => { THEME = THEME === "dark" ? "light" : "dark"; try { 
 // ---------- estado
 let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, CHATS = [], CUR = null;
 let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid} do motor ativo, ou null (não enxerga imagens)
+let THINK = false; // D173: the loaded model has a thinking on/off switch (Qwen3.5); its checkbox shows only then
+function thinkBody(b) { if (THINK && !$("think-on").checked) b.enable_thinking = false; return b; } // only "off" is sent: the default is thinking
+try { if (localStorage.getItem("buriti-think") === "0") $("think-on").checked = false; } catch {}
+$("think-on").addEventListener("change", () => { try { localStorage.setItem("buriti-think", $("think-on").checked ? "1" : "0"); } catch {} });
 let AUDIO = null; // {chunk_seconds, tokens_per_chunk, languages, max_seconds} of the active engine, or null (it cannot hear)
 const history = [];
 // the model of the open conversation, and the one it asks for when that file is not on this computer
@@ -795,8 +945,17 @@ try {
 } catch {}
 function history_replace() { window.history.replaceState(null, "", location.pathname); }
 
+// A page from an earlier run of the program (the session token changes at every start) gets 401 on everything: say so, instead of
+// the generic "something went wrong" and a report that cannot be sent either.
+function sessionExpired() {
+  if ($("sess-bar")) return;
+  const bar = h("div", { id: "sess-bar", class: "card warn", role: "alert" }, h("span", { "data-i18n": "err_session" }, t("err_session")));
+  const hd = document.querySelector("header"); hd.parentNode.insertBefore(bar, hd.nextSibling);
+  if (typeof announce === "function") announce(t("err_session"));
+}
 async function api(path, opts = {}) {
   const r = await fetch("/api" + path, { ...opts, headers: { "Content-Type": "application/json", "X-Buriti-Token": TOKEN, ...(opts.headers || {}) } });
+  if (r.status === 401) { sessionExpired(); const e = new Error(t("err_session")); e.name = "SessionError"; throw e; }
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r;
 }
@@ -879,13 +1038,30 @@ function recommended() {
   const maxSize = th <= 4 ? 1.2e9 : th <= 8 ? 2.2e9 : 1e13;
   // não recomenda sozinho um modelo de licença não comercial (ele continua no catálogo, com o aviso)
   const ok = CATALOG.filter((e) => !e.coding && !e.embedding && !e.audio && !e.vision && e.min_ram_gb <= ramGB / 2 && e.size <= maxSize && !e.non_commercial);
-  const pool = ok.length ? ok : [CATALOG.find((e) => !e.coding && !e.embedding) || CATALOG[0]];
+  // D132: where the server says whether it fits, a model that does not fit is not recommended and one with room comes first;
+  // "unknown" (no data) keeps today's rule
+  const verdictOf = (e) => (e.fit && e.fit.verdict) || "unknown";
+  const fits = ok.filter((e) => verdictOf(e) !== "no_fit"), roomy = fits.filter((e) => verdictOf(e) !== "tight");
+  const base = roomy.length ? roomy : fits.length ? fits : ok;
+  const pool = base.length ? base : [CATALOG.find((e) => !e.coding && !e.embedding) || CATALOG[0]];
   return pool.reduce((a, b) => (b.size > a.size ? b : a)).id;
 }
 function fmtMonth(ym) {
   const [y, m] = ym.split("-").map(Number);
   try { return new Intl.DateTimeFormat(LANG, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, 1))); }
   catch { return String(m).padStart(2, "0") + "/" + y; }
+}
+// ---------- "fits on this machine" (D132): the verdict of the server for the current settings, as a chip (word + symbol) with the reason as text
+const FIT_SYM = { fits: "✓", tight: "!", no_fit: "✕", unknown: "?" };
+const FITOPEN = new Set();
+const fitReason = (f) => [tm(f.reason), ...(f.hints || []).map(tm)].join(" ");
+function fitBlock(f, key) {
+  if (!f || !FIT_SYM[f.verdict]) return null;
+  const label = t("fit_" + f.verdict), why = fitReason(f), open = FITOPEN.has(key);
+  const b = h("button", { type: "button", class: "fitchip", "data-v": f.verdict, "data-tip": why, "aria-expanded": String(open), "aria-label": fmt(t("fit_chip_aria"), { state: label, reason: why }),
+    onclick: () => { FITOPEN.has(key) ? FITOPEN.delete(key) : FITOPEN.add(key); const d = b.parentNode.querySelector(".fit-detail"); if (d) d.hidden = !FITOPEN.has(key); b.setAttribute("aria-expanded", String(FITOPEN.has(key))); } },
+    h("span", { "aria-hidden": "true" }, FIT_SYM[f.verdict] + " "), label);
+  return h("div", { class: "fit-wrap" }, b, h("div", open ? { class: "hint fit-detail" } : { class: "hint fit-detail", hidden: "" }, why));
 }
 const chip = (k, v, cls) => h("span", { class: "chip" + (cls ? " " + cls : "") }, k ? h("span", { class: "k" }, k + ":") : null, v);
 // texto por modelo (m_<id>_good/use/avoid); cai para o inglês se a língua não o traduziu
@@ -923,6 +1099,7 @@ function renderCatalogInfo(e) {
   if (e.non_commercial) chips.push(chip("", t("cat_noncom"), "warn"));
   if (e.thinking) chips.push(chip("", t("cat_think"), "ok"));
   if (e.native) chips.push(chip("", t("cat_native_chip"), "ok"));
+  else if (e.native_state === "experimental") chips.push(chip("", t("cat_native_exp_chip"), "warn"));
   const facts = [["good", "cat_good", ""], ["use", "cat_bestfor", ""], ["avoid", "cat_avoid", "avoid"]]
     .map(([part, lbl, cls]) => { const x = modelText(e, part); return x ? h("div", { class: cls }, h("span", { class: "k" }, t(lbl) + ":"), x) : null; });
   return [h("div", { class: "chips" }, chips), h("div", { class: "facts" }, facts)];
@@ -974,17 +1151,19 @@ function renderCatalog() {
   for (const e of CATALOG) {
     if (!catShows(e)) continue;
     const p = DL[e.id];
-    const action = e.installed ? (e.embedding ? h("code", {}, "/v1/embeddings") : h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use"))) :
+    const action = e.installed ? (e.embedding ? h("code", {}, e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use"))) :
       p && p.state === "running" ? dlBox(e.id) :
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
     el.append(h("div", { class: "card", id: "cat-" + e.id, tabindex: "-1" },
       h("div", { class: "cat-title" }, h("strong", {}, e.name), e.id === rec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("cat_have")) : null, e.vision ? h("span", { class: "badge" }, t("cat_vision")) : null, e.audio ? h("span", { class: "badge" }, t("cat_audio")) : null),
-      h("div", { class: "hint" }, modelText(e, "desc") || e.desc), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
+      h("div", { class: "hint" }, modelText(e, "desc") || e.desc), fitBlock(e.fit, "cat:" + e.id), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
+      e.parts > 1 ? h("div", { class: "hint" }, fmt(t("hf_parts_note"), { n: e.parts }) + (SETTINGS.engine_kind === "native" ? " " + fmt(t("hf_split_hint"), { n: e.parts }) : "")) : null,
       e.embedding ? null : h("div", { class: "hint" }, acceptsText(e)),
       e.audio ? h("div", { class: "hint" }, fmt(t("cat_audio_langs"), { langs: langNames(e.audio_languages) })) : null,
       e.vision && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_vision_dl"), { size: fmtGB(e.mmproj_size) })) : null,
       e.audio && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_audio_dl"), { size: fmtGB(e.mmproj_size) })) : null,
-      SETTINGS.engine_kind === "native" && !e.native ? h("div", { class: "hint", style: "color:var(--err)" }, t("native_unsupported")) : null,
+      SETTINGS.engine_kind === "native" && !e.native && e.native_state !== "experimental" ? h("div", { class: "hint", style: "color:var(--err)" }, t("native_unsupported")) : null,
+      SETTINGS.engine_kind === "native" && e.native_state === "experimental" ? h("div", { class: "hint" }, t("native_experimental_note")) : null,
       h("div", { class: "row" }, action)));
   }
   const cur = SETTINGS.model_path || SETTINGS.model;
@@ -1018,7 +1197,7 @@ function showModelInfo() {
   const name = file.split(/[\\/]/).pop(), hit = CATALOG.find((e) => (e.file || "").toLowerCase() === name.toLowerCase());
   $("mi-title").textContent = hit ? hit.name : name;
   const body = $("mi-body"), pains = h("div", {});
-  body.replaceChildren(...[hit && acceptsText(hit) ? h("p", {}, acceptsText(hit)) : null, hit && hit.english_best ? h("p", {}, t("chat_en_hint")) : null, pains].filter(Boolean));
+  body.replaceChildren(...[hit && acceptsText(hit) ? h("p", {}, acceptsText(hit)) : null, hit && hit.english_best ? h("p", {}, t("chat_en_hint")) : null, hfSourceBox(name), pains].filter(Boolean));
   renderPains(pains);
   $("modelinfo").showModal();
   $("modelinfo").scrollTop = 0; // always read from the top
@@ -1030,9 +1209,9 @@ async function pollDownloads() {
     const list = await (await api("/downloads")).json();
     const prev = DL; DL = {}; let changed = false;
     for (const p of list) { DL[p.id] = p; if (p.state === "running" || (prev[p.id] && prev[p.id].state !== p.state)) changed = true; }
-    for (const p of list) if (p.state === "done" && prev[p.id] && prev[p.id].state === "running") { if (p.kind === "engine") await loadSys(); else if (p.kind.startsWith("whisper")) await loadWhisper(); else if (p.kind === "quantize") await loadModelsOnly(); else await loadCatalog(); }
-    if (changed) { renderSetup(); renderCatalog(); renderWhisper(); }
-    qzSync(); renderMyModels();
+    for (const p of list) if (p.state === "done" && prev[p.id] && prev[p.id].state === "running") { if (p.kind === "engine") await loadSys(); else if (p.kind === "cuda-engine") { await loadSys(); await loadCuda(); } else if (p.kind.startsWith("whisper")) await loadWhisper(); else if (p.kind === "quantize" || p.kind === "convert" || p.kind === "hf") await loadModelsOnly(); else await loadCatalog(); }
+    if (changed) { renderSetup(); renderCatalog(); renderWhisper(); renderCuda(); }
+    qzSync(); renderMyModels(); renderHfJobs();
   } catch {}
 }
 setInterval(pollDownloads, 1000);
@@ -1052,6 +1231,8 @@ async function browse(path) {
       list.append(h("button", { type: "button", class: "fsrow", onclick: () => (e.dir ? browse(e.path) : PICK_GGUF ? (dlg.close(), PICK_GGUF(e.path)) : PICK_DOCS ? (dlg.close(), PICK_DOCS(e.path)) : chooseFile(e.path)) },
         ico(e.dir ? "folder" : "file", 18), h("span", {}, e.name), e.size ? h("span", { class: "sz" }, PICK_DOCS || PICK_GGUF ? fmtSize(e.size) : fmtGB(e.size)) : null));
     }
+    // the focused control may have just been disabled ("Up" at the root) or removed (the list was rebuilt): keep the keyboard focus inside the dialog
+    if (dlg.open) { const a = document.activeElement; if (!a || a === document.body || a.disabled || !dlg.contains(a)) (list.querySelector(".fsrow") || $("fsclose")).focus(); }
   } catch (e) { $("fslist").textContent = t("error") + ": " + tm(e.message); }
 }
 async function openBrowse() { PICK_DOCS = null; PICK_GGUF = null; dlg.showModal(); await browse(""); }
@@ -1168,11 +1349,13 @@ async function refreshStatus() {
     updateImgBtn();
     const au = canSend() ? await (await api("/audio")).json().catch(() => null) : null;
     if (JSON.stringify(au) !== JSON.stringify(AUDIO)) { AUDIO = au; if (!BUSY) renderAttach(); }
+    const th = canSend() ? !!(await (await api("/thinking")).json().catch(() => null))?.switch : false;
+    if (th !== THINK) { THINK = th; $("think-row").hidden = !th; }
   }
   catch { lastStatus = null; }
   setSend(); updateImgBtn(); renderStatus(); renderSetup(); pollWhileLoading();
   if (engineState !== before && $("s-cfg").classList.contains("on")) loadParallel(); // the running plan appears once ready
-  if (engineState !== before) loadLora(); // "in use" appears once the engine is ready
+  if (engineState !== before) { loadLora(); if (CU && CU.active) loadCuda(); } // "in use" appears once the engine is ready
 }
 setInterval(refreshStatus, 2000);
 
@@ -1184,6 +1367,133 @@ function renderSys() {
   $("sys").textContent = `${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
     (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path}`);
 }
+// ---------- add a model from Hugging Face by address (D131)
+// HF = the last lookup {input, res, mm}. The page sends only the address and the path of the chosen file; the server reads the listing
+// again when the download starts and takes every hash and size from Hugging Face itself. Running jobs (kind "hf" of /api/downloads) are
+// drawn once per job and updated in place, so the keyboard focus stays where it is.
+let HF = null, HF_BUSY = false, HF_SIG = "";
+const HF_GONE = new Set(), HF_JOB = new Map();
+function hfMsg(text, bad) {
+  const m = $("hf-msg"); m.hidden = !text; m.textContent = text || ""; m.style.color = bad ? "var(--err)" : "";
+  if (text) announce(text);
+}
+$("hf-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (HF_BUSY) return;
+  const input = $("hf-input").value.trim();
+  if (!input) { hfMsg(t("hf_empty"), true); $("hf-input").focus(); return; }
+  HF_BUSY = true; $("hf-look").setAttribute("aria-disabled", "true");
+  hfMsg(t("hf_looking"));
+  try {
+    const res = await (await post("/hf/lookup", { input })).json();
+    const mm = res.mmproj.filter((x) => x.verifiable).sort((a, b) => a.size - b.size);
+    HF = { input, res, mm: { on: !!res.vision && mm.length > 0, id: mm.length ? mm[0].id : "" } };
+    hfMsg(res.choices.length ? fmt(t("hf_found"), { repo: res.repo, n: res.choices.length }) : fmt(t("hf_none"), { repo: res.repo }), !res.choices.length);
+  } catch (e) { HF = null; hfMsg(tm(e.message), true); }
+  HF_BUSY = false; $("hf-look").removeAttribute("aria-disabled");
+  HF_SIG = ""; renderHfRes();
+};
+function renderHfRes() {
+  const box = $("hf-res"), r = HF && HF.res, native = SETTINGS.engine_kind === "native";
+  const sig = JSON.stringify([LANG, native, r && [HF.input, r.repo, r.license, r.choices.map((c) => c.id)]]);
+  if (sig === HF_SIG) return;
+  HF_SIG = sig;
+  box.hidden = !r;
+  if (!r) return;
+  $("hf-meta").textContent = fmt(t("hf_repo"), { repo: r.repo }) + " · " + (r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown"));
+  const ul = $("hf-list"); ul.replaceChildren();
+  for (const c of r.choices) {
+    const btn = h("button", { type: "button", class: "btn sm", "data-hf": c.id, "aria-label": fmt(t("hf_dl_for"), { name: c.name }), onclick: () => hfDownload(c) }, t("hf_dl"));
+    if (!c.verifiable) btn.disabled = true;
+    ul.append(h("li", {}, h("span", { class: "nm" }, c.name), c.quant ? chip(t("hf_quant"), c.quant) : null, h("span", { class: "hint" }, qzSize(c.size)),
+      c.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: c.parts }) + (native ? " · " + fmt(t("hf_split_hint"), { n: c.parts }) : "")) : null,
+      btn, c.verifiable ? null : h("span", { class: "hint" }, t("hf_unverifiable"))));
+  }
+  // the companion file (image or audio encoder): offered when the repository has one; on by default for a vision-like model
+  const mm = r.mmproj.filter((x) => x.verifiable).sort((a, b) => a.size - b.size), row = $("hf-mm"), on = $("hf-mm-on"), sel = $("hf-mm-sel");
+  row.hidden = !mm.length;
+  if (!mm.length) return;
+  const label = () => { const x = mm.find((y) => y.id === HF.mm.id) || mm[0]; $("hf-mm-t").textContent = fmt(t("hf_mm_on"), { name: x.name, size: qzSize(x.size) }); };
+  on.checked = HF.mm.on; on.onchange = () => { HF.mm.on = on.checked; };
+  sel.replaceChildren(...mm.map((x) => new Option(x.name + " (" + qzSize(x.size) + ")", x.id)));
+  sel.value = HF.mm.id; sel.hidden = mm.length < 2; sel.onchange = () => { HF.mm.id = sel.value; label(); };
+  label();
+}
+async function hfDownload(c) {
+  const body = { input: HF.input, file: c.id, mmproj: HF.mm.on && HF.res.mmproj.length ? HF.mm.id : "" };
+  try {
+    const a = await (await post("/hf/download", body)).json();
+    announce(fmt(t("hf_started"), { name: a.name }));
+    HF_GONE.delete(a.id + ":error"); await pollDownloads();
+  } catch (e) { hfMsg(tm(e.message), true); }
+}
+function hfDrop(id, quiet) {
+  const e = HF_JOB.get(id); if (!e) return;
+  if (!quiet && e.li.contains(document.activeElement)) $("hf-input").focus();
+  e.li.remove(); HF_JOB.delete(id);
+}
+function hfMakeJob(p) {
+  const name = p.id.slice(3);
+  const nm = h("span", { class: "nm" }, name), bar = h("progress", { max: 100, value: 0, "aria-label": t("dl_progress") }), txt = h("span", { class: "hint" });
+  const cancel = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("hf_cancel_for"), { name }), onclick: () => post("/downloads/cancel", { id: p.id }) }, t("cancel"));
+  const dismiss = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("hf_dismiss_for"), { name }), onclick: () => { HF_GONE.add(p.id + ":" + (DL[p.id] || p).state); hfDrop(p.id); } }, t("hf_dismiss"));
+  const li = h("li", {}, nm, bar, txt, cancel, dismiss);
+  $("hf-jobs").append(li);
+  const e = { li, bar, txt, cancel, dismiss, state: p.state };
+  HF_JOB.set(p.id, e);
+  return e;
+}
+function renderHfJobs() {
+  const keep = new Set();
+  for (const p of Object.values(DL)) {
+    if (p.kind !== "hf") continue;
+    const name = p.id.slice(3), old = HF_JOB.get(p.id);
+    if (p.state === "done") { if (old && old.state === "running") announce(fmt(t("hf_done"), { name })); hfDrop(p.id); continue; }
+    if (p.state !== "running" && HF_GONE.has(p.id + ":" + p.state)) { hfDrop(p.id); continue; }
+    keep.add(p.id);
+    const e = old || hfMakeJob(p), running = p.state === "running", pct = p.total ? Math.floor((p.done / p.total) * 100) : 0, d = p.detail || {};
+    let cd = ""; try { cd = JSON.parse(p.message).code; } catch {}
+    const text = running ? pct + "%" + (d.parts > 1 ? " · " + fmt(t("hf_part"), { i: d.part, n: d.parts }) : "") + " · " + qzSize(p.done) + " / " + qzSize(p.total)
+      : cd === "err_cancelled" ? t("hf_cancelled") : fmt(t("hf_failed"), { name, reason: tm(p.message) });
+    e.bar.hidden = !running; e.bar.value = pct; e.cancel.hidden = !running; e.dismiss.hidden = running;
+    if (e.txt.textContent !== text) e.txt.textContent = text;
+    e.txt.style.color = running ? "" : "var(--err)";
+    if (e.state === "running" && !running) announce(text);
+    e.state = p.state;
+  }
+  for (const id of [...HF_JOB.keys()]) if (!keep.has(id)) hfDrop(id);
+  renderHfRes();
+}
+function hfRelang() {
+  const b = $("hf-look"); b.dataset.tip = t("hf_look_tip"); b.setAttribute("aria-description", t("hf_look_tip"));
+  HF_SIG = ""; renderHfRes();
+  for (const id of [...HF_JOB.keys()]) hfDrop(id, true);
+  renderHfJobs();
+}
+// delete a model with every file that belongs to it (all shards, the companion, the provenance note)
+function hfDelBtn(m) {
+  return h("button", { type: "button", class: "btn sec sm", "data-del": m.name, "aria-label": fmt(t("model_del_for"), { name: m.name }), onclick: () => hfDelete(m) }, t("model_del"));
+}
+async function hfDelete(m) {
+  if (!window.confirm(fmt(t("model_del_confirm"), { name: m.name }))) return;
+  try {
+    await post("/models/delete", { name: m.name });
+    announce(fmt(t("model_deleted"), { name: m.name }));
+    await Promise.all([loadModelsOnly(), loadCatalog()]);
+    const h3 = $("qz-card-h"); h3.tabIndex = -1; h3.focus();
+  } catch (e) { alert(tm(e.message)); }
+}
+// where a model added by address came from: shown in the model window (the repository, the licence, the hash that was checked)
+function hfSourceBox(name) {
+  const m = (MODELS || []).find((x) => x.name === name), s = m && m.source;
+  if (!s) return null;
+  return h("div", { class: "card" }, h("strong", {}, t("hf_src_title")),
+    h("p", {}, fmt(t("hf_src_repo"), { repo: s.repo }), " ", h("code", {}, s.page || "")),
+    h("p", {}, s.license ? fmt(t("hf_license"), { license: s.license }) : t("hf_license_unknown")),
+    s.sha256 ? h("p", {}, t("hf_src_sha"), " ", h("code", {}, s.sha256)) : null,
+    h("p", { class: "hint" }, t("hf_src_note")));
+}
+
 // ---------- make a model smaller (D124)
 // QCHECK: per model, what GET /api/quantize/estimates said once ({size, can, err}). QZ: the open dialog ({m, est, sel, seq, view}).
 // The progress comes from the same /api/downloads list as the downloads (kind "quantize", id "quantize:<file name>").
@@ -1198,7 +1508,7 @@ const qzBody = (m) => (m.path ? { path: m.path } : { model: m.name });
 const qzRunning = () => Object.values(DL).find((p) => p.kind === "quantize" && p.state === "running") || null;
 const qzJob = (m) => DL["quantize:" + m.name] || null;
 function qzModels() {
-  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size }));
+  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size, fit: x.fit, parts: x.parts || 1, source: x.source || null }));
   const p = SETTINGS && SETTINGS.model_path;
   if (p) list.push({ name: p.split(/[\\/]/).pop(), path: p, size: 0 });
   return list;
@@ -1206,7 +1516,7 @@ function qzModels() {
 // the list in the Models tab: rebuilt only when something it shows changed (a rebuild every second would drop the keyboard focus)
 function renderMyModels() {
   const el = $("mymodels"), run = qzRunning(), ms = qzModels();
-  const sig = JSON.stringify([LANG, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, c && [c.can, c.err]]; }), run && run.id]);
+  const sig = JSON.stringify([LANG, SETTINGS.engine_kind, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, m.parts, m.source && m.source.repo, c && [c.can, c.err], m.fit && [m.fit.verdict, m.fit.needed_mb, m.fit.available_mb]]; }), run && run.id]);
   if (sig === QZ_SIG && el.firstChild) return;
   QZ_SIG = sig;
   const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-qz");
@@ -1217,9 +1527,10 @@ function renderMyModels() {
     let why = null;
     if (!mine && run) why = t("qz_busy_other");
     else if (!mine && c && !c.can) why = c.err ? tm(c.err) : t("qz_nothing");
+    if (m.parts > 1 && !mine) why = t("hf_split_noquant");
     const btn = h("button", { type: "button", class: "btn sec sm", "data-qz": key, "aria-label": fmt(mine ? t("qz_show_for") : t("qz_btn_for"), { name: m.name }), onclick: () => openQuant(m) }, mine ? t("qz_show") : t("qz_btn"));
     if (why) btn.disabled = true;
-    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, btn, why ? h("span", { class: "hint" }, why) : null));
+    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
   }
   if (had) { const b = [...el.querySelectorAll("[data-qz]")].find((x) => x.getAttribute("data-qz") === had); if (b && !b.disabled) b.focus(); }
   qzCheckAll();
@@ -1231,7 +1542,7 @@ async function qzCheckAll() {
   try {
     for (const m of qzModels()) {
       const k = qzKey(m);
-      if (QCHECK[k] && QCHECK[k].size === m.size) continue;
+      if ((QCHECK[k] && QCHECK[k].size === m.size) || m.parts > 1) continue;
       try { const r = await (await api("/quantize/estimates?" + qzQuery(m))).json(); QCHECK[k] = { size: m.size, can: !!r.can_convert }; }
       catch (e) { QCHECK[k] = { size: m.size, can: false, err: e.message }; }
       renderMyModels();
@@ -1365,6 +1676,66 @@ function qzRelang() {
 }
 // ---------- Whisper (whisper.cpp) as a transcription engine (D122)
 // WH = what GET /api/whisper said: { supported, installed, running, models: [{ id, size, installed }] }. Nothing here shows a port or a URL of the server.
+// ---------- NVIDIA CUDA package of llama.cpp (D133)
+// CU = what GET /api/engine/cuda said; CUP = the plan (release and sizes: asked of GitHub once per choice), "wait" while asking, null when it failed.
+let CU = null, CUP = null, cuPlanKey = "", cuPrev = "";
+async function loadCuda() { try { CU = await (await api("/engine/cuda")).json(); } catch { CU = null; } renderCuda(); loadCudaPlan(); }
+async function loadCudaPlan() {
+  const v = $("cudaver").value || SETTINGS.cuda_version || "auto";
+  if (!CU || !CU.supported || cuPlanKey === v) return;
+  cuPlanKey = v; CUP = "wait"; renderCuda();
+  try { CUP = await (await api("/engine/cuda/plan?version=" + encodeURIComponent(v))).json(); } catch { CUP = null; }
+  renderCuda();
+}
+function renderCuda() {
+  const box = $("cudabox");
+  box.hidden = !CU || $("enginekind").value === "native";
+  if (box.hidden) return;
+  const set = (id, s) => { if ($(id).textContent !== s) $(id).textContent = s; };
+  const eng = DL["cuda-engine"], busy = !!eng && eng.state === "running", sup = CU.supported;
+  const ins = CU.installed;
+  set("cudastate", !sup ? t("cuda_state_unsupported") : ins ? fmt(t(CU.active ? "cuda_state_active" : "cuda_state_installed"), { cuda: ins.cuda, tag: ins.tag }) : t("cuda_state_none"));
+  set("cudagpu", !sup ? "" : CU.nvidia ? fmt(t("cuda_gpus"), { gpus: CU.gpus.map((g) => g.name).join(", ") }) + (CU.allow13 ? "" : " " + t("cuda_old_gpu")) : t("cuda_no_nvidia"));
+  const bad = CU.active && CU.verdict && (CU.verdict.kind === "no_device" || CU.verdict.kind === "not_loaded");
+  set("cudawarn", !sup ? "" : CU.driver_too_old ? fmt(t("cuda_driver_old"), { have: CU.driver, min: CU.min_driver[CU.chosen] }) : bad ? t("cuda_not_used") : "");
+  $("cudaverbox").hidden = !sup;
+  $("cudasize").hidden = !sup;
+  // the version choice: rebuilt only when the language or the facts change (a rebuild every second would take the keyboard focus away)
+  if (sup) {
+    const sig = LANG + "|" + JSON.stringify([CU.labels, CU.recommended, CU.allow13]), sel = $("cudaver");
+    if (sel.dataset.sig !== sig) {
+      const want = sel.value || SETTINGS.cuda_version || "auto";
+      sel.dataset.sig = sig;
+      const o13 = new Option(fmt(t("cuda_ver_13"), { cuda: CU.labels["13"] }), "13"); o13.disabled = !CU.allow13;
+      sel.replaceChildren(new Option(fmt(t("cuda_ver_auto"), { cuda: CU.labels[String(CU.recommended)] }), "auto"), new Option(fmt(t("cuda_ver_12"), { cuda: CU.labels["12"] }), "12"), o13);
+      sel.value = want === "13" && !CU.allow13 ? "auto" : want;
+    }
+    set("cudasize", CUP === "wait" ? t("cuda_size_checking") : CUP ? fmt(t("cuda_size"), { main: fmtSize(CUP.main_size), rt: fmtSize(CUP.cudart_size), total: fmtSize(CUP.total), need: fmtSize(CUP.need_free), tag: CUP.tag, cuda: CUP.cuda }) : t("cuda_size_fail"));
+  }
+  const inst = $("cudainstall"), label = t(ins ? "cuda_reinstall" : "cuda_install");
+  if (inst.textContent !== label) inst.textContent = label;
+  inst.hidden = !sup; inst.disabled = busy;
+  $("cudause").hidden = !sup || !ins || CU.active; $("cudause").disabled = busy;
+  $("cudaback").hidden = !sup || !CU.active; $("cudaback").disabled = busy;
+  // progress: one persistent bar, updated in place
+  $("cudabar").hidden = $("cudacancel").hidden = !busy;
+  if (busy) { const pct = eng.total ? Math.round((eng.done / eng.total) * 100) : 0; $("cudabar").value = pct; set("cudapct", pct + "%"); } else set("cudapct", "");
+  const now = eng && eng.state;
+  if (now !== cuPrev) {
+    const was = cuPrev; cuPrev = now;
+    if (now === "done" && was === "running") { announce(t("cuda_done")); set("cudamsg", t("cuda_done")); }
+    if (now === "error") { const m = t("error") + ": " + tm(eng.message); set("cudamsg", m); announce(m); }
+    if (now === "running") set("cudamsg", "");
+  }
+}
+$("enginekind").addEventListener("change", renderCuda);
+$("cudaver").addEventListener("change", () => { cuPlanKey = ""; loadCudaPlan(); });
+$("cudainstall").onclick = () => post("/engine/cuda/download", { version: $("cudaver").value || "auto" }).then(() => { announce(t("cuda_started")); $("cudamsg").textContent = ""; pollDownloads(); }).catch((e) => { const m = t("error") + ": " + tm(e.message); $("cudamsg").textContent = m; announce(m); });
+$("cudacancel").onclick = () => post("/downloads/cancel", { id: "cuda-engine" });
+const cudaSwitch = (backend, msg) => post("/engine/cuda/use", { backend }).then(async () => { await loadCuda(); await loadSys(); refreshStatus(); $("cudamsg").textContent = t(msg); announce(t(msg)); $("cudastate").focus(); }).catch((e) => { const m = t("error") + ": " + tm(e.message); $("cudamsg").textContent = m; announce(m); });
+$("cudause").onclick = () => cudaSwitch("cuda", "cuda_switched_cuda");
+$("cudaback").onclick = () => cudaSwitch("default", "cuda_switched_back");
+
 let WH = null, whPrev = {};
 async function loadWhisper() { try { WH = await (await api("/whisper")).json(); } catch { WH = null; } renderWhisper(); }
 function renderWhisper() {
@@ -1415,6 +1786,7 @@ $("whcancel").onclick = () => { const id = $("whcancel").dataset.id; if (id) pos
 let RES = null;
 function renderIdle() {
   const sel = $("idle"), auto = RES ? RES.idle_auto_minutes : 0, want = SETTINGS.idle_unload || "auto";
+  renderIdleModel();
   const sig = LANG + "|" + auto + "|" + want;
   if (sel.dataset.sig === sig) return;
   sel.dataset.sig = sig;
@@ -1424,6 +1796,24 @@ function renderIdle() {
   if (![...sel.options].some((o) => o.value === want)) sel.add(new Option(after(want), want));
   sel.value = want;
 }
+// keep-loaded time of the model chosen in the form (D146): overrides the setting above for that model only
+let IDLEM = null, IDLEM_SRC = null;
+const idleKey = () => { const p = $("modelpath").value.trim().replace(/^"|"$/g, ""); return (p ? p.split(/[\/]/).pop() : $("model").value) || ""; };
+function renderIdleModel() {
+  if (IDLEM_SRC !== SETTINGS) { IDLEM_SRC = SETTINGS; IDLEM = { ...(SETTINGS.idle_models || {}) }; }
+  const sel = $("idlem"), key = idleKey(), want = key ? IDLEM[key] || "" : "";
+  const sig = LANG + "|" + key + "|" + want;
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  const after = (n) => fmt(t("rs_idle_after"), { n });
+  sel.replaceChildren(new Option(t("rs_idlem_default"), ""), new Option(t("rs_idle_never"), "never"), ...["5", "15", "60"].map((n) => new Option(after(n), n)));
+  if (want && ![...sel.options].some((o) => o.value === want)) sel.add(new Option(after(want), want));
+  sel.value = want;
+  sel.disabled = !key;
+}
+$("idlem").addEventListener("change", () => { const k = idleKey(); if (!k) return; if ($("idlem").value) IDLEM[k] = $("idlem").value; else delete IDLEM[k]; $("idlem").dataset.sig = ""; });
+$("model").addEventListener("change", renderIdleModel);
+$("modelpath").addEventListener("input", renderIdleModel);
 async function loadResources() {
   try { RES = await (await api("/resources")).json(); } catch { return; }
   const gb = (mb) => (mb / 1024).toLocaleString(LANG, { maximumFractionDigits: 1 });
@@ -1433,6 +1823,59 @@ async function loadResources() {
 }
 setInterval(() => { if ($("s-cfg").classList.contains("on") && !document.hidden) loadResources(); }, 3000);
 $("t-cfg").addEventListener("click", loadResources);
+
+// ---------- Network: proxy, extra certificates and the connection test (D138)
+let NET = null;
+function renderNet() {
+  if (!NET) return;
+  $("net-proxy").value = NET.proxy_url || ""; $("net-user").value = NET.proxy_user || ""; $("net-noproxy").value = NET.no_proxy || ""; $("net-pass").value = "";
+  $("net-pass-hint").textContent = t(NET.has_password ? "net_pass_saved" : "net_pass_none");
+  const ca = NET.ca || {};
+  renderHosts();
+  $("net-ca").textContent = ca.error ? t("error") + ": " + tm(ca.error) : fmt(t(ca.file ? "net_ca_loaded" : "net_ca_none"), { env: ca.env || "BURITI_CA_FILE", file: ca.file || "", n: ca.count || 0 }) + (NET.system_certs ? " " + t("net_sys_on") : "");
+}
+function renderHosts() {
+  const ul = $("net-hosts");
+  if (!ul || !NET || !NET.hosts) return;
+  const sig = LANG + "|" + NET.hosts.map((x) => x.host).join();
+  if (ul.dataset.sig === sig) return; // only when something changed (it would lose the keyboard focus otherwise)
+  ul.dataset.sig = sig;
+  ul.replaceChildren(...NET.hosts.map((x) => h("li", {}, h("code", { dir: "ltr" }, x.subdomains ? x.host + " (+ *." + x.host + ")" : x.host), " — " + t(x.why_key))));
+}
+async function loadNet() {
+  try { NET = await (await api("/network")).json(); } catch { return; }
+  renderNet();
+}
+$("t-cfg").addEventListener("click", loadNet);
+$("net-save").onclick = async () => {
+  const body = { proxy_url: $("net-proxy").value, proxy_user: $("net-user").value, no_proxy: $("net-noproxy").value };
+  if ($("net-pass").value) body.proxy_password = $("net-pass").value; // empty = keep the saved one
+  try {
+    NET = await (await api("/network", { method: "PUT", body: JSON.stringify(body) })).json();
+    renderNet(); $("net-msg").textContent = t("net_saved"); announce(t("net_saved"));
+  } catch (e) { const m = t("error") + ": " + tm(e.message); $("net-msg").textContent = m; announce(m); }
+};
+$("net-test").onclick = async () => {
+  const btn = $("net-test"), list = $("net-results");
+  btn.disabled = true; list.textContent = ""; $("net-msg").textContent = t("net_testing"); announce(t("net_testing"));
+  try {
+    const r = await (await post("/network/test")).json();
+    for (const x of r.results || []) list.append(h("li", {}, (x.ok ? t("net_ok") : t("error")) + " — " + x.target + (x.ok ? (x.status ? " (HTTP " + x.status + ")" : "") : ": " + tm(x.message))));
+    const bad = (r.results || []).some((x) => !x.ok);
+    const m = t(bad ? "net_test_bad" : "net_test_ok"); $("net-msg").textContent = m; announce(m);
+  } catch (e) { const m = t("error") + ": " + tm(e.message); $("net-msg").textContent = m; announce(m); }
+  btn.disabled = false;
+};
+
+// the offline kit list (D147): what the installed version downloads, with the SHA-256, for IT (tools/offline-kit.js prints it)
+$("net-kit").onclick = async () => {
+  try {
+    const text = await (await api("/offline-kit")).text();
+    const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: "buriti-offline-kit.json" });
+    document.body.append(a); a.click(); a.remove();
+    $("net-msg").textContent = t("net_kit_done"); announce(t("net_kit_done"));
+  } catch (e) { const m = t("error") + ": " + tm(e.message); $("net-msg").textContent = m; announce(m); }
+};
 
 // requests at the same time (D92): the choices and what the memory plan recommends on this computer
 let PAR = null;
@@ -1459,6 +1902,26 @@ async function loadParallel() {
   renderParallel();
 }
 $("t-cfg").addEventListener("click", loadParallel);
+
+// the effect of the chosen context on the selected model (D132): asked of the server with what the form says now (not yet saved), after a pause
+let FITCTX_T = 0, FITCTX_SEQ = 0, FITCTX_LAST = "";
+function scheduleCtxFit() { clearTimeout(FITCTX_T); FITCTX_T = setTimeout(loadCtxFit, 400); }
+async function loadCtxFit() {
+  const el = $("ctxfit"), model = ($("modelpath").value || $("model").value || "").trim(), ctx = +$("ctx").value;
+  if (!model || !(ctx >= 256)) { el.hidden = true; el.textContent = ""; FITCTX_LAST = ""; return; }
+  const seq = ++FITCTX_SEQ;
+  const q = new URLSearchParams({ model, ctx: String(ctx), engine: $("enginekind").value, processor: $("processor").value || "auto", gpu_layers: $("gpu").value || "0" });
+  let f; try { f = await (await api("/fit?" + q)).json(); } catch { if (seq === FITCTX_SEQ) { el.hidden = true; el.textContent = ""; } return; }
+  if (seq !== FITCTX_SEQ || !FIT_SYM[f.verdict]) return;
+  const text = fmt(t("fit_ctx_line"), { ctx: String(f.ctx || ctx), state: t("fit_" + f.verdict) }) + " " + fitReason(f);
+  if (el.textContent !== text) el.textContent = text;
+  el.hidden = false;
+  // spoken only when the verdict changes (not on every key)
+  if (FITCTX_LAST && FITCTX_LAST !== f.verdict) announce(fmt(t("fit_changed"), { state: t("fit_" + f.verdict) }));
+  FITCTX_LAST = f.verdict;
+}
+for (const id of ["ctx", "model", "modelpath", "enginekind", "processor", "gpu"]) { const x = $(id); if (x) { x.addEventListener("input", scheduleCtxFit); x.addEventListener("change", scheduleCtxFit); } }
+$("t-cfg").addEventListener("click", () => { FITCTX_LAST = ""; loadCtxFit(); });
 
 // dispositivo de GPU do motor próprio (D69): só aparece com o motor próprio e se há uma GPU de verdade (não um renderizador por software)
 function fillGpuDevices() {
@@ -1492,25 +1955,75 @@ async function loadConfig() {
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
-  $("txeng").value = s.transcribe_engine || "auto"; loadWhisper();
+  $("txeng").value = s.transcribe_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
-  renderCatalog(); renderMyModels(); renderSetup(); updateMeter(); loadLora();
+  renderCatalog(); renderMyModels(); renderSetup(); updateMeter(); loadLora(); scheduleCtxFit(); loFill();
 }
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", transcribe_engine: $("txeng").value || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best" });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
   const r = await (await api("/settings", { method: "PUT", body: JSON.stringify(readForm()) })).json();
-  await loadConfig(); onModelChosen(before);
+  await loadConfig(); onModelChosen(before); loadCatalog().catch(() => {}); // the verdicts depend on the saved settings
   return r.message ? t("saved") + " " + tm(r.message) : r.restarted ? t("saved_restart") : t("saved");
 });
 $("start").onclick = () => act(async () => { await post("/engine/start"); showModelInfo(); return t("starting_msg"); });
 $("mi-close").onclick = () => $("modelinfo").close();
 $("stop").onclick = () => act(async () => { await post("/engine/stop"); return t("stopped_msg"); });
+
+// ---------- llama.cpp options for models bigger than the video memory (D140). Nothing here is automatic: the text only suggests.
+const LO_CACHE = ["f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"];
+const LO_LOAD = ["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"];
+const LO_DEF = { moe: "off", n_cpu_moe: 0, override_tensor: "", cache_type_k: "default", cache_type_v: "default", flash_attn: "auto", load_mode: "auto" };
+let LO_READY = false;
+function loRead() {
+  if (!LO_READY) return SETTINGS.llama_opts || LO_DEF;
+  const n = parseInt($("lo-n").value, 10);
+  return { moe: $("lo-moe").value, n_cpu_moe: Number.isFinite(n) ? Math.max(0, Math.min(999, n)) : 0, override_tensor: $("lo-ot").value.trim(),
+    cache_type_k: $("lo-ck").value, cache_type_v: $("lo-cv").value, flash_attn: $("lo-fa").value, load_mode: $("lo-lm").value };
+}
+// the choices are rebuilt only when the language changes (the chosen value is kept), so a refresh never takes the keyboard focus
+function loOptions() {
+  if ($("lo-moe").dataset.lang === LANG) return;
+  const fill = (id, list) => { const s = $(id), v = s.value; s.replaceChildren(...list.map(([val, label]) => new Option(label, val))); if (v && list.some(([val]) => val === v)) s.value = v; s.dataset.lang = LANG; };
+  fill("lo-moe", [["off", t("lo_moe_off")], ["all", t("lo_moe_all")], ["layers", t("lo_moe_layers")]]);
+  const cache = [["default", t("lo_cache_default")], ...LO_CACHE.map((c) => [c, c])];
+  fill("lo-ck", cache); fill("lo-cv", cache);
+  fill("lo-fa", [["auto", t("lo_fa_auto")], ["on", t("lo_fa_on")], ["off", t("lo_fa_off")]]);
+  fill("lo-lm", LO_LOAD.map((m) => [m, t("lo_lm_" + m.replace("+", "_"))]));
+}
+// the suggestion for the chosen model, from the size of its file and the memory this computer reports
+function loRecKey() {
+  const gpus = (SYS && SYS.gpus) || [], vram = Math.max(0, ...gpus.map((g) => g.vram_mb || 0)), ram = RES && RES.ram_total_mb;
+  const m = !$("modelpath").value.trim() && (MODELS || []).find((x) => x.name === $("model").value), size = m ? m.size / 1048576 : 0;
+  const gb = (mb) => (mb / 1024).toLocaleString(LANG, { maximumFractionDigits: 1 });
+  if (!size || !ram) return ["lo_rec_generic", {}];
+  const a = { size: gb(size), vram: gb(vram), ram: gb(ram) };
+  if (!vram) return ["lo_rec_nogpu", a];
+  if (size * 1.1 + 512 <= vram) return ["lo_rec_fits", a];
+  return [size * 1.05 <= ram * 0.85 ? "lo_rec_experts" : "lo_rec_nofit", a];
+}
+function loRender() {
+  loOptions();
+  const [k, a] = loRecKey(), text = fmt(t(k), a);
+  if ($("lo-rec").textContent !== text) $("lo-rec").textContent = text;
+  const native = $("enginekind").value === "native";
+  $("lo-native").hidden = !native;
+  $("lo-nbox").hidden = $("lo-moe").value !== "layers";
+}
+function loFill() {
+  const o = Object.assign({}, LO_DEF, SETTINGS.llama_opts || {});
+  $("lo-moe").dataset.lang = ""; loOptions();
+  $("lo-moe").value = o.moe; $("lo-n").value = o.n_cpu_moe; $("lo-ot").value = o.override_tensor;
+  $("lo-ck").value = o.cache_type_k; $("lo-cv").value = o.cache_type_v; $("lo-fa").value = o.flash_attn; $("lo-lm").value = o.load_mode;
+  LO_READY = true; loRender();
+}
+for (const id of ["lo-moe", "model", "modelpath", "enginekind"]) { const x = $(id); if (x) x.addEventListener("change", loRender); }
+setInterval(() => { if ($("s-cfg").classList.contains("on") && !document.hidden && LO_READY) loRender(); }, 3000);
 
 // ---------- LoRA adapters (D127): a list of small files applied on top of the model; path only, nothing is copied
 let LORA = null;
@@ -1762,7 +2275,7 @@ function chipEl(a, opts) {
   const bits = a.kind === "search" ? [t("att_kind_search")] : [t("att_kind_" + a.kind), fmtSize(a.size)];
   if (a.secs) bits.push(Math.floor(a.secs / 60) + ":" + String(a.secs % 60).padStart(2, "0"));
   if (opts.gone) bits.push(t("att_gone"));
-  else if (a.kind === "image") { if (a.status === "unsupported") bits.push(t("att_img_novision")); else if (a.status === "reading") bits.push(t("att_img_prep")); else if (a.img) bits.push(fmt(t("att_tokens"), { n: a.img.tokens })); }
+  else if (a.kind === "image") { if (a.pdf && a.status === "ready") bits.push(fmt(t("att_scan_page"), { page: a.page, pages: a.pages })); if (a.status === "unsupported") bits.push(t("att_img_novision")); else if (a.status === "reading") bits.push(t("att_img_prep")); else if (a.img) bits.push(fmt(t("att_tokens"), { n: a.img.tokens })); }
   else if (a.kind === "audio") { if (a.status === "unsupported") bits.push(t("att_audio_unsupported")); else if (a.status === "reading") bits.push(t("att_audio_prep")); else if (a.audio) bits.push(fmt(t("att_tokens"), { n: a.audio.tokens })); }
   else if (a.status === "reading") bits.push(fmt(t("att_reading"), { name: a.name }));
   else if (a.kind === "search") { /* nothing more to say */ }
@@ -1770,6 +2283,8 @@ function chipEl(a, opts) {
   const rm = fmt(t("att_remove"), { name: a.name });
   const li = h("li", { class: "att" + (opts.gone ? " gone" : "") + (a.status === "unsupported" && !opts.gone ? " unsupported" : ""), "data-attid": a.id || "" },
     icon, h("span", { class: "txt" }, h("span", { class: "nm", title: a.name }, a.name), h("span", { class: "meta" }, bits.join(" · "))),
+    opts.remove && a.pdf && a.pages > 1 ? h("button", { type: "button", class: "pg-prev", disabled: a.status !== "ready" || a.page <= 1, "aria-label": fmt(t("att_scan_prev"), { name: a.name }), title: fmt(t("att_scan_prev"), { name: a.name }), onclick: () => scanPage(a, -1) }, h("span", { "aria-hidden": "true" }, "◀")) : null,
+    opts.remove && a.pdf && a.pages > 1 ? h("button", { type: "button", class: "pg-next", disabled: a.status !== "ready" || a.page >= a.pages, "aria-label": fmt(t("att_scan_next"), { name: a.name }), title: fmt(t("att_scan_next"), { name: a.name }), onclick: () => scanPage(a, 1) }, h("span", { "aria-hidden": "true" }, "▶")) : null,
     opts.remove ? h("button", { type: "button", class: "rm", "aria-label": rm, title: rm, onclick: () => removeAtt(a.id) }, h("span", { "aria-hidden": "true" }, "✕")) : null);
   if (a.status === "reading") li.setAttribute("aria-busy", "true");
   return li;
@@ -1917,6 +2432,53 @@ async function addAudio(a, f) {
     reject(fmt(t(key), { name, max: AUDIO_MAX_S / 60 }));
   }
 }
+// ---------- scanned PDFs (D157): a PDF without a text layer is read page by page as an IMAGE (the server takes the page image
+// the scanner embedded, src/pdf_scan.rs; this page decodes it like any picture). One page per message, like any image.
+function isNoPdfText(e) { try { return JSON.parse(e.message).code === "err_attach_nopdftext"; } catch { return false; } }
+const visionModelName = () => (SETTINGS.model_path || SETTINGS.model || "").split(/[\\/]/).pop().replace(/\.gguf$/i, "");
+async function rotateBlob(blob, deg) { // the page's /Rotate, clockwise
+  const bmp = await createImageBitmap(blob);
+  try {
+    const q = deg % 180 !== 0, c = document.createElement("canvas"); c.width = q ? bmp.height : bmp.width; c.height = q ? bmp.width : bmp.height;
+    const x = c.getContext("2d"); x.translate(c.width / 2, c.height / 2); x.rotate((deg * Math.PI) / 180); x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+    return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("rotate"))), "image/png"));
+  } finally { bmp.close(); }
+}
+// fetches page `page` of a.pdf and makes it the image of `a`; throws on failure
+async function loadScanPage(a, page) {
+  const r = await api("/attach/pdf-page?page=" + page, { method: "POST", headers: { "Content-Type": "application/pdf" }, body: a.pdf });
+  const pages = +r.headers.get("X-Buriti-Pdf-Pages") || 1, rot = +r.headers.get("X-Buriti-Pdf-Rotate") || 0, many = +r.headers.get("X-Buriti-Pdf-Images") > 1;
+  let blob = await r.blob();
+  if (rot) blob = await rotateBlob(blob, rot);
+  const img = await prepareImage(blob);
+  if (a.thumb) URL.revokeObjectURL(a.thumb);
+  a.thumb = URL.createObjectURL(blob);
+  Object.assign(a, { kind: "image", page, pages, img, file: blob, status: "ready" });
+  return many;
+}
+async function addScannedPdf(a, f) {
+  a.pdf = f;
+  if (PENDING.some((x) => x !== a && x.kind === "image")) { const i = PENDING.indexOf(a); if (i >= 0) PENDING.splice(i, 1); renderAttach(); return reject(t("att_img_one")); }
+  announce(t("att_img_prep"));
+  try {
+    const many = await loadScanPage(a, 1);
+    if (!PENDING.includes(a)) return; // removed while preparing
+    setNote(many ? t("att_scan_mixed") : ""); renderAttach();
+    announce(fmt(t("att_scan_read"), { name: a.name, page: a.page, pages: a.pages, model: visionModelName() }) + (many ? " " + t("att_scan_mixed") : ""));
+  } catch (e) {
+    const i = PENDING.indexOf(a); if (i >= 0) PENDING.splice(i, 1);
+    renderAttach(); reject(fmt(t("att_rej_pdf"), { name: a.name, reason: tm(e.message) }));
+  }
+}
+async function scanPage(a, d) {
+  const p = a.page + d; if (!a.pdf || p < 1 || p > a.pages) return;
+  a.status = "reading"; renderAttach();
+  let many = false;
+  try { many = await loadScanPage(a, p); } catch (e) { a.status = "ready"; renderAttach(); return reject(fmt(t("att_rej_pdf"), { name: a.name, reason: tm(e.message) })); }
+  setNote(many ? t("att_scan_mixed") : ""); renderAttach();
+  announce(fmt(t("att_scan_read"), { name: a.name, page: a.page, pages: a.pages, model: visionModelName() }) + (many ? " " + t("att_scan_mixed") : ""));
+  const b = document.querySelector('[data-attid="' + a.id + '"] button.pg-' + (d > 0 ? "next" : "prev")); if (b && !b.disabled) b.focus();
+}
 async function addOne(f) {
   const name = f.name || "file", kind = attKind(f);
   const max = kind === "audio" ? AUDIO_MAX : ATT_MAX;
@@ -1930,7 +2492,9 @@ async function addOne(f) {
   PENDING.push(a); renderAttach();
   try {
     if (kind === "pdf" || kind === "docx") {
-      const r = await (await api("/attach/" + kind, { method: "POST", headers: { "Content-Type": kind === "pdf" ? "application/pdf" : DOCX_TYPE }, body: f })).json();
+      let r;
+      try { r = await (await api("/attach/" + kind, { method: "POST", headers: { "Content-Type": kind === "pdf" ? "application/pdf" : DOCX_TYPE }, body: f })).json(); }
+      catch (e) { if (kind === "pdf" && VISION && isNoPdfText(e)) return addScannedPdf(a, f); throw e; } // D157: no text layer: read a page as an image
       a.text = r.text; a.truncated = !!r.truncated;
     } else a.text = await readTextFile(f);
     if (!PENDING.includes(a)) return; // removido enquanto lia
@@ -1938,7 +2502,7 @@ async function addOne(f) {
   } catch (e) {
     const i = PENDING.indexOf(a); if (i >= 0) PENDING.splice(i, 1);
     renderAttach();
-    reject(kind === "pdf" ? fmt(t("att_rej_pdf"), { name, reason: tm(e.message) }) : kind === "docx" ? fmt(t("att_rej_docx"), { name, reason: tm(e.message) }) : fmt(t("att_rej_binary"), { name }));
+    reject(kind === "pdf" ? fmt(t("att_rej_pdf"), { name, reason: tm(e.message) + (isNoPdfText(e) ? " " + t("att_scan_novision") : "") }) : kind === "docx" ? fmt(t("att_rej_docx"), { name, reason: tm(e.message) }) : fmt(t("att_rej_binary"), { name }));
   }
 }
 async function addFiles(list) {
@@ -2037,7 +2601,7 @@ $("chat-form").onsubmit = async (ev) => {
   let nDots = 1;
   const dots = () => setInterval(() => { nDots = nDots % 3 + 1; setBody(out, ".".repeat(nDots)); }, 400);
   let dotsTimer = dots();
-  let acc = "", found = null;
+  let acc = "", found = null, thinking = false;
   // speed (D85): estimated from the chunks while generating, exact at the end from the engine's token count
   const speed = h("div", { class: "hint speed", "aria-hidden": "true" });
   let first = 0, last = 0, chunks = 0, used = 0;
@@ -2063,7 +2627,7 @@ $("chat-form").onsubmit = async (ev) => {
     // another model may want another shape or size: prepare the kept image again
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
-    const r = await post("/chat", { messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) });
+    const r = await post("/chat", thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })));
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -2083,6 +2647,8 @@ $("chat-form").onsubmit = async (ev) => {
           if (j.buriti_error) acc += (acc ? "\n" : "") + "[" + tm(JSON.stringify(j.buriti_error)) + "]";
           else {
             const piece = j.choices?.[0]?.delta?.content || "";
+            // D138: a model that thinks aloud (gpt-oss...) sends only `reasoning_content` first: say so once, instead of dots
+            if (!acc && !thinking && j.choices?.[0]?.delta?.reasoning_content) { thinking = true; clearInterval(dotsTimer); setBody(out, t("chat_reasoning")); announce(t("chat_reasoning")); }
             if (piece) { acc += piece; chunks++; last = performance.now(); if (!first) first = last; showSpeed(chunks, last); }
           }
           if (acc) { clearInterval(dotsTimer); setBody(out, acc); followChat(); }
@@ -2273,6 +2839,7 @@ $("tr-model").onchange = () => { try { localStorage.setItem("buriti-tr-model", $
 $("tr-goto").onclick = () => {
   const m = trModel(); if (!m) return;
   $("trdlg").close();
+  mlxSub("gguf"); // the translation models are GGUF cards: make that tab visible
   const e = CATALOG.find((c) => c.id === m.id);
   if (e && !catShows(e)) { CAT_USES.forEach((u) => catOn.add(u)); renderCatalog(); }
   tab("models");
@@ -2445,12 +3012,140 @@ function applyLang() {
   document.title = "Buriti — " + $("t-" + (["chat", "models", "cfg", "api", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
-  renderParallel(); renderWhisper();
+  renderParallel(); renderWhisper(); renderCuda(); renderHosts();
   if (typeof renderSearch === "function") renderSearch();
   renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderMyModels(); qzRelang(); renderLora(); renderChats(); renderApi();
   renderPains($("pains-models")); renderPains($("pains-help"));
+  if (typeof hfRelang === "function") hfRelang();
+  if (typeof mlxRelang === "function") mlxRelang();
   if (!history.length) $("log").innerHTML = "";
 }
+
+// ---------- MLX tab (Hugging Face folders in the MLX format). Always browsable; the actions that need macOS are real buttons that
+// stay focusable with aria-disabled="true", say why (tooltip + hidden text read through aria-describedby) and do nothing on click.
+let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {};
+function mlxSub(name, focus) {
+  MLX_SUB = name === "mlx" ? "mlx" : "gguf";
+  for (const n of ["gguf", "mlx"]) {
+    const on = n === MLX_SUB, b = $("mt-" + n);
+    b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; $("mp-" + n).hidden = !on;
+    if (on && focus) b.focus();
+  }
+}
+$("mt-gguf").onclick = () => mlxSub("gguf");
+$("mt-mlx").onclick = () => mlxSub("mlx");
+$("mlx-tablist").addEventListener("keydown", (ev) => {
+  const k = ev.key, rtl = document.documentElement.dir === "rtl";
+  if (k === "Home") mlxSub("gguf", true);
+  else if (k === "End") mlxSub("mlx", true);
+  else if (k === "ArrowRight" || k === "ArrowLeft") mlxSub((k === "ArrowRight") !== rtl ? "mlx" : "gguf", true);
+  else return;
+  ev.preventDefault();
+});
+function mlxMsg(txt) { const m = $("mlx-msg"); m.textContent = txt || ""; m.hidden = !txt; if (txt) announce(txt); }
+const mlxOn = () => !!(MLX && MLX.supported);
+// an action that needs macOS: on other systems it is aria-disabled, never `disabled`, so keyboard and screen reader users reach it and hear why
+function mlxBtn(label, aria, fn, cls) {
+  const b = h("button", { type: "button", class: "btn sm mlx-btn" + (cls ? " " + cls : ""), "aria-label": aria }, label);
+  if (!mlxOn()) { b.setAttribute("aria-disabled", "true"); b.dataset.tip = t("mlx_only_macos"); b.setAttribute("aria-describedby", "mlx-why"); }
+  b.onclick = () => { if (b.getAttribute("aria-disabled") === "true") { announce(t("mlx_only_macos")); return; } fn(); };
+  return b;
+}
+async function loadMlx() {
+  try { MLX = await (await api("/mlx/catalog")).json(); if (!Array.isArray(MLX.entries)) MLX.entries = []; mlxMsg(""); }
+  catch (e) { MLX = { supported: false, reason_code: null, entries: [] }; mlxMsg(fmt(t("mlx_load_error"), { reason: tm(e.message) })); }
+  renderMlx();
+}
+function mlxJob(id) { return DL["mlx:" + id]; }
+function renderMlx(force) {
+  if (!MLX) return;
+  const running = MLX.entries.filter((e) => { const p = mlxJob(e.id); return p ? p.state === "running" : e.installing; }).map((e) => e.id);
+  const sig = JSON.stringify([LANG, MLX, running]);
+  if (force || sig !== MLX_SIG) {
+    MLX_SIG = sig;
+    const off = !MLX.supported, why = t("mlx_only_macos");
+    $("mlx-why").textContent = off ? why : "";
+    const bn = $("mlx-banner"); bn.hidden = !off; bn.textContent = off ? t("mlx_browse_only") : "";
+    $("mlx-empty").hidden = MLX.entries.length > 0;
+    $("mlx-list").replaceChildren(...MLX.entries.map(mlxCard));
+  }
+  mlxProgress();
+}
+function mlxCard(e) {
+  const running = running_(e), name = e.name || e.id;
+  const prog = h("span", { class: "mlx-prog", "data-id": e.id });
+  const actions = [];
+  if (running) actions.push(prog);
+  else {
+    if (e.installed) {
+      actions.push(mlxBtn(t("mlx_use"), fmt(t("mlx_use_for"), { name }), () => mlxUse(e)));
+      actions.push(h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("mlx_remove_for"), { name }), onclick: () => mlxRemove(e) }, t("mlx_remove")));
+    } else actions.push(mlxBtn(t("cat_dl"), fmt(t("mlx_dl_for"), { name }), () => mlxDownload(e)));
+    actions.push(prog);
+  }
+  const lic = e.license ? (e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
+  return h("li", { class: "card", id: "mlx-" + e.id },
+    h("div", { class: "cat-title" }, h("strong", {}, name), e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
+    h("div", { class: "row", style: "margin-top:6px" },
+      chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip("", fmt(t("mlx_quant"), { bits: e.bits, group: e.group })),
+      chip(t("cat_ctx"), String(e.ctx)), chip(t("cat_license"), lic)),
+    e.fit ? fitBlock(e.fit, "mlx:" + e.id) : null,
+    h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + fmt(t("mlx_files"), { n: e.files })),
+    e.note_key && I18N.en[e.note_key] ? h("div", { class: "hint" }, t(e.note_key)) : null,
+    h("div", { class: "hint" }, t("mlx_native_note")),
+    h("div", { class: "row" }, ...actions));
+}
+function running_(e) { const p = mlxJob(e.id); return p ? p.state === "running" : !!e.installing; }
+// progress and errors are updated in place (rebuilding the card every second would drop the keyboard focus)
+function mlxProgress() {
+  for (const el of $("mlx-list").querySelectorAll(".mlx-prog")) {
+    const id = el.dataset.id, p = mlxJob(id);
+    let bar = el.querySelector("progress"), txt = el.querySelector(".pt"), cancel = el.querySelector("button");
+    if (p && p.state === "running") {
+      const pct = p.total ? Math.floor((p.done / p.total) * 100) : 0;
+      if (!bar) {
+        bar = h("progress", { max: 100, "aria-label": t("dl_progress") }); txt = h("span", { class: "pt" });
+        cancel = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("hf_cancel_for"), { name: id }), onclick: () => post("/downloads/cancel", { id: "mlx:" + id }) }, t("cancel"));
+        el.replaceChildren(bar, txt, cancel);
+      }
+      bar.value = pct; const s = pct + "%"; if (txt.textContent !== s) txt.textContent = s;
+    } else if (p && p.state === "error") {
+      let cd = ""; try { cd = JSON.parse(p.message).code; } catch {}
+      const s = cd === "err_cancelled" ? "" : t("error") + ": " + tm(p.message);
+      if (el.textContent !== s) { el.textContent = s; el.style.color = "var(--err)"; }
+    } else if (el.firstChild) el.replaceChildren();
+  }
+}
+function mlxDownload(e) {
+  post("/mlx/download", { id: e.id }).then(() => { mlxMsg(fmt(t("mlx_started"), { name: e.name || e.id })); pollDownloads(); }).catch((x) => mlxMsg(tm(x.message)));
+}
+async function mlxUse(e) {
+  try { await useModel("mlx/" + e.id); } catch (x) { mlxMsg(tm(x.message)); }
+}
+async function mlxRemove(e) {
+  const name = e.name || e.id;
+  if (!window.confirm(fmt(t("mlx_remove_confirm"), { name }))) return;
+  try {
+    await post("/mlx/remove", { id: e.id });
+    await loadMlx(); if (typeof loadConfig === "function") await loadConfig().catch(() => {});
+    mlxMsg(fmt(t("mlx_removed"), { name }));
+  } catch (x) { mlxMsg(tm(x.message)); }
+}
+function mlxRelang() { renderMlx(true); }
+// download jobs (kind "mlx") come from the shared /api/downloads polling: react to each change of state once
+setInterval(() => {
+  let reload = false;
+  for (const p of Object.values(DL)) {
+    if (p.kind !== "mlx") continue;
+    const old = MLX_STATE[p.id]; MLX_STATE[p.id] = p.state;
+    if (!old || old === p.state) continue;
+    const e = MLX && MLX.entries.find((x) => "mlx:" + x.id === p.id), name = e ? e.name || e.id : p.id.slice(4);
+    if (p.state === "done") { reload = true; announce(fmt(t("mlx_done"), { name })); }
+    else if (p.state === "error") { reload = true; let cd = ""; try { cd = JSON.parse(p.message).code; } catch {} if (cd !== "err_cancelled") announce(fmt(t("mlx_failed"), { name, reason: tm(p.message) })); }
+  }
+  if (reload) loadMlx().then(() => typeof loadConfig === "function" && loadConfig()).catch(() => {}); else renderMlx();
+}, 1000);
+loadMlx();
 
 applyLang(); tab("chat");
 (async () => {
@@ -2459,5 +3154,6 @@ applyLang(); tab("chat");
 })();
 </script>
 <script src="/search.js"></script>
+<script src="/organize.js"></script>
 </body>
 </html>

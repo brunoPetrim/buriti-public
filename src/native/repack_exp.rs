@@ -227,7 +227,7 @@ mod x86 {
 
 #[cfg(target_arch = "x86_64")]
 fn has_avx2() -> bool {
-    std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c")
+    (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c")
 }
 /// Fora do x86-64 não há AVX2: os testes que dependem dele conferem isto antes e pulam.
 #[cfg(not(target_arch = "x86_64"))]

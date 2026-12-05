@@ -402,3 +402,196 @@ fn bench_ik() {
         println!("{:8} x1 {:.2} Gmac/s, x8 {:.2} Gmac/s (1 thread) [{sink}]", Dtype::NAMES[dtype as usize], macs / best[0], 8.0 * macs / best[1]);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// New AVX2 kernel (`x86::dot`) against the previous one (`x86::dot_prev`, kept only for tests): bit-identical results.
+
+/// The previous kernel, `N` activations, 8 chunks per block (every format here has 256 elements per block).
+#[cfg(target_arch = "x86_64")]
+fn prev_kernel<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    macro_rules! run {
+        ($t:ident) => {
+            // SAFETY: only called after the test checked for AVX2, FMA and F16C.
+            unsafe { x86::dot_prev::<N, $t, 8>(row, a) }
+        };
+    }
+    match dtype {
+        Dtype::Q2K => run!(T_Q2K),
+        Dtype::Q3K => run!(T_Q3K),
+        Dtype::IQ4XS => run!(T_IQ4XS),
+        Dtype::IQ3XXS => run!(T_IQ3XXS),
+        Dtype::IQ3S => run!(T_IQ3S),
+        Dtype::IQ2XXS => run!(T_IQ2XXS),
+        Dtype::IQ2XS => run!(T_IQ2XS),
+        Dtype::IQ2S => run!(T_IQ2S),
+        Dtype::IQ1S => run!(T_IQ1S),
+        Dtype::IQ1M => run!(T_IQ1M),
+        _ => unreachable!(),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn have_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c")
+}
+
+/// Activations whose int8 values sit at the extremes (+-127 everywhere, or alternating): the largest partial sums.
+#[cfg(target_arch = "x86_64")]
+fn extreme_input(n: usize, kind: usize) -> Vec<f32> {
+    (0..n)
+        .map(|i| match kind {
+            0 => 127.0,
+            1 => -127.0,
+            2 => if i % 2 == 0 { 127.0 } else { -127.0 },
+            _ => if (i / 16) % 2 == 0 { 127.0 } else { -127.0 },
+        })
+        .collect()
+}
+
+/// Every format: the new kernel for 1, 4 and 8 activations equals the previous kernel bit for bit, on random rows,
+/// on all-ones and all-zeros rows (largest and smallest weights) and on extreme activations. Failures are
+/// collected so that one run names every format and width that differs.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn new_ik_kernels_are_bit_identical_to_the_previous_ones() {
+    if !have_avx2() {
+        return;
+    }
+    let mut failures: Vec<String> = Vec::new();
+    for (dtype, _) in FORMATS {
+        if dtype == Dtype::IQ4NL {
+            continue; // its AVX2 kernel is the 32-block one in kernels.rs, not touched here
+        }
+        let (be, bb) = dtype.block();
+        let nblocks = 5; // odd on purpose
+        let n = nblocks * be;
+        let mut rng = Rng(0xC0FFEE ^ dtype as u64);
+        let mut rows: Vec<Vec<u8>> = (0..60).map(|_| random_row(dtype, nblocks, &mut rng)).collect();
+        // all bytes 0xFF and 0x00 (the f16 scales stay finite: same helper, then forced to 1/32 again)
+        for fill in [0xFFu8, 0x00] {
+            let mut r = vec![fill; nblocks * bb];
+            let fixed = random_row(dtype, nblocks, &mut rng);
+            for (blk, f) in r.chunks_exact_mut(bb).zip(fixed.chunks_exact(bb)) {
+                // keep the scale bytes of the random row (finite f16), the quantized bytes of the fill
+                for k in 0..bb {
+                    let is_scale_f16 = match dtype {
+                        Dtype::Q2K => (80..84).contains(&k),
+                        Dtype::Q3K => (108..110).contains(&k),
+                        Dtype::IQ1M => (48..56).contains(&k),
+                        _ => k < 2,
+                    };
+                    if is_scale_f16 {
+                        blk[k] = f[k];
+                    }
+                }
+            }
+            rows.push(r);
+        }
+        let mut inputs: Vec<Vec<f32>> = (0..8).map(|_| random_input(n, &mut rng)).collect();
+        inputs.extend((0..4).map(|k| extreme_input(n, k)));
+        // 12 activations: widths 1, 4 and 8 use different ones
+        let acts: Vec<Act> = inputs.iter().map(|x| Act::new(dtype, x).unwrap()).collect();
+        for (ri, row) in rows.iter().enumerate() {
+            for start in [0usize, 4] {
+                let a8: [&Act; 8] = std::array::from_fn(|i| &acts[start + i]);
+                let want8 = prev_kernel::<8>(dtype, row, a8);
+                let got8 = dot::<8>(dtype, row, a8);
+                if want8.map(f32::to_bits) != got8.map(f32::to_bits) {
+                    failures.push(format!("{dtype:?} row {ri} start {start}: x8 {want8:?} vs {got8:?}"));
+                }
+                let a4: [&Act; 4] = std::array::from_fn(|i| a8[i]);
+                if prev_kernel::<4>(dtype, row, a4).map(f32::to_bits) != dot::<4>(dtype, row, a4).map(f32::to_bits) {
+                    failures.push(format!("{dtype:?} row {ri} start {start}: x4"));
+                }
+                for a1 in a8 {
+                    if prev_kernel::<1>(dtype, row, [a1])[0].to_bits() != dot::<1>(dtype, row, [a1])[0].to_bits() {
+                        failures.push(format!("{dtype:?} row {ri} start {start}: x1"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} differences, first ones: {:#?}", failures.len(), &failures[..failures.len().min(12)]);
+}
+
+/// The vector unpacking of the Q3_K scales equals the scalar `q3k_scales`, for random and extreme bytes.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn q3k_vector_scales_equal_scalar_scales() {
+    if !have_avx2() {
+        return;
+    }
+    let mut rng = Rng(0x5EED);
+    let mut cases: Vec<[u8; 12]> = (0..2000).map(|_| std::array::from_fn(|_| (rng.next() >> 9) as u8)).collect();
+    cases.push([0; 12]);
+    cases.push([0xFF; 12]);
+    for s in cases {
+        let want = q3k_scales(&s);
+        #[target_feature(enable = "avx2")]
+        unsafe fn run(s: &[u8; 12]) -> [i8; 16] {
+            let mut out = [0i8; 16];
+            std::arch::x86_64::_mm_storeu_si128(out.as_mut_ptr() as *mut _, x86::q3k_scale_bytes(s));
+            out
+        }
+        let got = unsafe { run(&s) };
+        for g in 0..16 {
+            assert_eq!(got[g] as i16, want[g], "scale {g} of {s:?}");
+        }
+    }
+}
+
+/// Paired speed of the previous and the new kernel in the SAME process, interleaved, best of 9 (one thread, ~1 M weights
+/// per pass): `cargo test bench_ik_pair -- --ignored --nocapture`. Results are asserted bit-identical on the way.
+#[cfg(target_arch = "x86_64")]
+#[test]
+#[ignore]
+fn bench_ik_pair() {
+    if !have_avx2() {
+        return;
+    }
+    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    for dtype in [Dtype::Q2K, Dtype::Q3K, Dtype::IQ4XS, Dtype::IQ3S, Dtype::IQ3XXS, Dtype::IQ2XXS, Dtype::IQ2XS, Dtype::IQ2S, Dtype::IQ1S, Dtype::IQ1M] {
+        let (be, bb) = dtype.block();
+        let (cols, rows) = (2048usize, 512usize);
+        let row_bytes = cols / be * bb;
+        let data = random_row(dtype, rows * cols / be, &mut rng);
+        let acts: Vec<Act> = (0..8).map(|_| Act::new(dtype, &random_input(cols, &mut rng)).unwrap()).collect();
+        let g8: [&Act; 8] = std::array::from_fn(|i| &acts[i]);
+        let g4: [&Act; 4] = std::array::from_fn(|i| &acts[i]);
+        let mut sink = 0f32;
+        // [x1 prev, x1 new, x4 prev, x4 new, x8 prev, x8 new]
+        let mut best = [f64::MAX; 6];
+        for _ in 0..9 {
+            for (slot, width, new) in [(0, 1, false), (1, 1, true), (2, 4, false), (3, 4, true), (4, 8, false), (5, 8, true)] {
+                let t0 = std::time::Instant::now();
+                for r in 0..rows {
+                    let row = &data[r * row_bytes..(r + 1) * row_bytes];
+                    sink += match (width, new) {
+                        (1, false) => prev_kernel::<1>(dtype, row, [g8[0]])[0],
+                        (1, true) => dot::<1>(dtype, row, [g8[0]])[0],
+                        (4, false) => prev_kernel::<4>(dtype, row, g4)[3],
+                        (4, true) => dot::<4>(dtype, row, g4)[3],
+                        (_, false) => prev_kernel::<8>(dtype, row, g8)[7],
+                        (_, true) => dot::<8>(dtype, row, g8)[7],
+                    };
+                }
+                best[slot] = best[slot].min(t0.elapsed().as_secs_f64());
+            }
+        }
+        let macs = (rows * cols) as f64 / 1e9;
+        let gm = |slot: usize, w: f64| w * macs / best[slot];
+        println!(
+            "{:7} x1 {:.2} -> {:.2} ({:+.0}%)  x4 {:.2} -> {:.2} ({:+.0}%)  x8 {:.2} -> {:.2} ({:+.0}%) Gmac/s [{sink}]",
+            Dtype::NAMES[dtype as usize],
+            gm(0, 1.0),
+            gm(1, 1.0),
+            100.0 * (best[0] / best[1] - 1.0),
+            gm(2, 4.0),
+            gm(3, 4.0),
+            100.0 * (best[2] / best[3] - 1.0),
+            gm(4, 8.0),
+            gm(5, 8.0),
+            100.0 * (best[4] / best[5] - 1.0)
+        );
+    }
+}

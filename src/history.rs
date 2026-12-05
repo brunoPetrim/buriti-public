@@ -102,6 +102,16 @@ impl HistoryStore {
         self.cipher.clone()
     }
 
+    /// The folder of the conversation files (the presets and folders file of `organize.rs` lives beside them).
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Is there a file for this conversation? (a valid id and a file; nothing is decrypted)
+    pub fn exists(&self, id: &str) -> bool {
+        self.path(id).map(|p| p.is_file()).unwrap_or(false)
+    }
+
     pub fn new_id() -> String {
         let mut b = [0u8; 8];
         getrandom::fill(&mut b).expect("aleatoriedade");
@@ -174,15 +184,7 @@ fn load_or_create_key(path: &Path) -> Result<[u8; 32], String> {
     }
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(path, key).map_err(|e| format!("não foi possível gravar a chave: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
+    crate::config::write_private(path, &key).map_err(|e| format!("não foi possível gravar a chave: {e}"))?;
     Ok(key)
 }
 

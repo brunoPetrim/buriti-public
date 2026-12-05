@@ -19,7 +19,7 @@ pub(crate) fn vocab_size(arch: &str) -> usize {
     if arch == "llama" { 260 } else { 259 }
 }
 
-fn bpe_vocab(w: &mut W, arch: &str) {
+pub(super) fn bpe_vocab(w: &mut W, arch: &str) {
     let mut tokens = Vec::new();
     let mut extra = 0u32;
     for b in 0..=255u32 {
@@ -221,7 +221,7 @@ pub(crate) fn run_hash(m: &Model, toks: &[u32]) -> (u64, u64) {
 fn avx2_fma() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c")
+        !crate::native::force_generic() && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -565,7 +565,7 @@ fn run_each(m: &Model, toks: &[u32]) -> Session {
     s
 }
 
-fn assert_batches_equal_sequential(m: &Model, what: &str) -> Result<(), String> {
+pub(crate) fn assert_batches_equal_sequential(m: &Model, what: &str) -> Result<(), String> {
     let toks = prompt();
     let seq = run_each(m, &toks);
     let patterns: [&[usize]; 6] = [&[37], &[32, 5], &[8, 8, 8, 8, 5], &[13, 13, 11], &[1, 36], &[4, 4, 4, 4, 4, 4, 4, 4, 4, 1]];

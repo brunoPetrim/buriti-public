@@ -1,0 +1,360 @@
+# Buriti "validate-targets": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# What it does: `cargo check --locked --all-targets` (the program AND its tests; NO linking and NOTHING runs) for targets we cannot
+# run, and for the Cargo feature sets on every operating system. The aim is to see, before any phone work starts, what fails to
+# compile: a FAILURE here is a FINDING for the Android and iOS plan of docs/ROADMAP.md, not a bug of the workflow. Every check
+# runs through `node tools/ci-targets.js run`, which records pass / FAIL / skipped, the first 15 lines of the first error and the
+# wall time, and always lets the job go on. The report block (BURITI-CI-REPORT v1, section `targets`) is printed at the end.
+#
+# Cross C compilers (the crate `ring`, behind rustls, compiles C and assembly in its build script, which `cargo check` runs; no
+# other crate of Cargo.lock needs a cross C compiler: the other `-sys` crates are bindings that carry no C source, and `vswhom-sys`
+# compiles C++ only on a Windows MSVC host, as a build dependency of the icon tool):
+#  - Android (ubuntu-latest): the runner image ships the Android NDK; the documented variables are ANDROID_NDK_LATEST_HOME,
+#    ANDROID_NDK_HOME and ANDROID_NDK_ROOT. The step uses the clang wrapper of the NDK (toolchains/llvm/prebuilt/linux-x86_64/bin/
+#    aarch64-linux-android<API>-clang) and sets CC_aarch64_linux_android, AR_aarch64_linux_android and the linker variable. If the
+#    NDK is not where the image documents it, the target is recorded as skipped with that reason.
+#  - x86_64-unknown-linux-musl: musl-gcc is used when it exists; otherwise the host gcc (glibc headers). That is an approximation
+#    for a CHECK (nothing is linked); the report says which compiler was used.
+#  - aarch64-unknown-linux-gnu: the Ubuntu x86-64 image has no aarch64 cross gcc, so it is SKIPPED there; it is checked natively on
+#    the ubuntu-24.04-arm job (the host target there).
+#  - Windows GNU targets from the Windows runner: x86_64-pc-windows-gnu when a MinGW gcc is found; aarch64-pc-windows-gnullvm is
+#    skipped (needs llvm-mingw, which the image does not ship).
+# Nothing is downloaded except what `rustup target add` fetches from the official Rust distribution (the same rustup call the
+# other workflows use for the toolchain) and the crates of Cargo.lock (SHA-256 checked by cargo). No third-party binary is run.
+#
+# Same rules as ci.yml: permissions contents: read, no secrets, official actions pinned by commit hash, timeouts everywhere,
+# only in the public repository (D120).
+name: validate-targets
+
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        description: "Android (aarch64-linux-android) with the NDK of the Ubuntu image"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-targets-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  linux-x86:
+    name: Linux x86-64 (host, features, Android, musl, cross gcc probes)
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Cargo registry cache (dependency sources only, not target)"
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: "Stable Rust (rustup already ships on the image) and the helper"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; rustup show; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          cat > ci-out/chk.sh <<'EOF'
+          # chk <name> <triple> [extra cargo args]: cargo check of the program and its tests for a target (adds the target first)
+          chk() {
+            n="$1"; t="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$t" -- bash -c 'rustup target add "$1" && cargo check --locked --all-targets --target "$@"' _ "$t" "$@"
+          }
+          # chkhost <name> <kind> [extra cargo args]: the same for the host
+          chkhost() {
+            n="$1"; k="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$(rustc -vV | awk '/^host:/ {print $2}')" --kind "$k" -- cargo check --locked --all-targets "$@"
+          }
+          EOF
+      - name: "Host control, default features (the plain check; this one must pass)"
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-default control
+      - name: "Host without the gpu feature (--no-default-features)"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-no-default-features features --no-default-features
+      - name: "Host with system-certs"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-system-certs features --features system-certs
+      - name: "aarch64-linux-android with the NDK of the image"
+        if: always() && inputs.android
+        shell: bash
+        run: |
+          . ci-out/chk.sh
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          echo "NDK variables: LATEST=${ANDROID_NDK_LATEST_HOME:-unset} HOME=${ANDROID_NDK_HOME:-unset} ROOT=${ANDROID_NDK_ROOT:-unset}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ -z "$NDK" ] || [ ! -d "$BIN" ]; then
+            node tools/ci-targets.js skip android-aarch64 aarch64-linux-android "the Android NDK was not found where the Ubuntu image documents it (ANDROID_NDK_LATEST_HOME, ANDROID_NDK_HOME, ANDROID_NDK_ROOT; looked for $BIN)"
+            exit 0
+          fi
+          # API level 24 when the NDK has it, otherwise the lowest wrapper it ships
+          CLANG="$BIN/aarch64-linux-android24-clang"
+          if [ ! -x "$CLANG" ]; then CLANG="$(ls "$BIN"/aarch64-linux-android*-clang 2>/dev/null | sort -V | head -n 1)"; fi
+          if [ -z "$CLANG" ] || [ ! -x "$CLANG" ]; then
+            node tools/ci-targets.js skip android-aarch64 aarch64-linux-android "no aarch64-linux-android*-clang wrapper in $BIN"
+            exit 0
+          fi
+          echo "using $CLANG"
+          export ANDROID_NDK_HOME="$NDK"
+          export CC_aarch64_linux_android="$CLANG"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CLANG"
+          chk android-aarch64 aarch64-linux-android
+      - name: "x86_64-unknown-linux-musl (musl-gcc if present, else the host gcc: an approximation for a check)"
+        if: always()
+        shell: bash
+        run: |
+          . ci-out/chk.sh
+          if command -v musl-gcc >/dev/null 2>&1; then export CC_x86_64_unknown_linux_musl=musl-gcc; echo "C compiler: musl-gcc"; else export CC_x86_64_unknown_linux_musl=gcc; echo "C compiler: host gcc (musl-gcc is not installed on the image; glibc headers, check only)"; fi
+          chk linux-musl-x86_64 x86_64-unknown-linux-musl
+      - name: "aarch64-unknown-linux-gnu (needs an aarch64 cross gcc; skipped when the image has none)"
+        if: always()
+        shell: bash
+        run: |
+          . ci-out/chk.sh
+          if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+            export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+            chk linux-gnu-aarch64 aarch64-unknown-linux-gnu
+          else
+            node tools/ci-targets.js skip linux-gnu-aarch64 aarch64-unknown-linux-gnu "aarch64-linux-gnu-gcc is not installed on the ubuntu-latest image (installing it would need apt); it is checked natively on the ubuntu-24.04-arm job"
+          fi
+      - name: "x86_64-pc-windows-gnu (only when a MinGW cross gcc is already on the image)"
+        if: always()
+        shell: bash
+        run: |
+          . ci-out/chk.sh
+          if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+            chk windows-gnu-x86_64 x86_64-pc-windows-gnu
+          else
+            node tools/ci-targets.js skip windows-gnu-x86_64 x86_64-pc-windows-gnu "x86_64-w64-mingw32-gcc is not installed on the ubuntu-latest image; this target is checked on the windows-latest job"
+          fi
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "validate-targets Linux x86-64"
+        run: node tools/ci-report.js report
+      - name: "Fail only if the host control failed"
+        if: always()
+        shell: bash
+        run: node tools/ci-targets.js gate
+
+  linux-arm:
+    name: Linux ARM64 (native: the aarch64-unknown-linux-gnu target, features)
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Cargo registry cache (dependency sources only, not target)"
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: "Stable Rust (rustup already ships on the image) and the helper"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; rustup show; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          cat > ci-out/chk.sh <<'EOF'
+          chkhost() {
+            n="$1"; k="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$(rustc -vV | awk '/^host:/ {print $2}')" --kind "$k" -- cargo check --locked --all-targets "$@"
+          }
+          EOF
+      - name: "Host control, default features (aarch64-unknown-linux-gnu natively; must pass)"
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-default control
+      - name: "Host without the gpu feature"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-no-default-features features --no-default-features
+      - name: "Host with system-certs"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-system-certs features --features system-certs
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "validate-targets Linux ARM64"
+        run: node tools/ci-report.js report
+      - name: "Fail only if the host control failed"
+        if: always()
+        shell: bash
+        run: node tools/ci-targets.js gate
+
+  macos:
+    name: macOS (host, features, x86_64-apple-darwin, iOS device and simulator)
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Cargo registry cache (dependency sources only, not target)"
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: "Stable Rust (rustup already ships on the image) and the helper"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; rustup show; xcodebuild -version; xcrun --sdk iphoneos --show-sdk-path; xcrun --sdk iphonesimulator --show-sdk-path; } > ci-out/versions.txt 2>&1 || true
+          cat ci-out/versions.txt
+          cat > ci-out/chk.sh <<'EOF'
+          chk() {
+            n="$1"; t="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$t" -- bash -c 'rustup target add "$1" && cargo check --locked --all-targets --target "$@"' _ "$t" "$@"
+          }
+          chkhost() {
+            n="$1"; k="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$(rustc -vV | awk '/^host:/ {print $2}')" --kind "$k" -- cargo check --locked --all-targets "$@"
+          }
+          EOF
+      - name: "Host control, default features (aarch64-apple-darwin; must pass)"
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-default control
+      - name: "Host without the gpu feature"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-no-default-features features --no-default-features
+      - name: "Host with system-certs (the macOS Keychain code path)"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-system-certs features --features system-certs
+      - name: "x86_64-apple-darwin"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chk macos-x86_64 x86_64-apple-darwin
+      - name: "aarch64-apple-ios (device)"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chk ios-aarch64 aarch64-apple-ios
+      - name: "aarch64-apple-ios-sim (simulator)"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chk ios-sim-aarch64 aarch64-apple-ios-sim
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "validate-targets macOS"
+        run: node tools/ci-report.js report
+      - name: "Fail only if the host control failed"
+        if: always()
+        shell: bash
+        run: node tools/ci-targets.js gate
+
+  windows:
+    name: Windows (host MSVC, features, GNU and ARM64 targets where feasible)
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Cargo registry cache (dependency sources only, not target)"
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: "Stable Rust (rustup already ships on the image) and the helper"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; rustup show; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          cat > ci-out/chk.sh <<'EOF'
+          chk() {
+            n="$1"; t="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$t" -- bash -c 'rustup target add "$1" && cargo check --locked --all-targets --target "$@"' _ "$t" "$@"
+          }
+          chkhost() {
+            n="$1"; k="$2"; shift 2
+            node tools/ci-targets.js run "$n" "$(rustc -vV | awk '/^host:/ {print $2}')" --kind "$k" -- cargo check --locked --all-targets "$@"
+          }
+          EOF
+      - name: "Host control, default features (x86_64-pc-windows-msvc, the toolchain the project never verified; must pass)"
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-default control
+      - name: "Host without the gpu feature"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-no-default-features features --no-default-features
+      - name: "Host with system-certs (the Windows certificate store code path)"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chkhost host-system-certs features --features system-certs
+      - name: "x86_64-pc-windows-gnu (the developer's toolchain; only when a MinGW gcc is already on the image)"
+        if: always()
+        shell: bash
+        run: |
+          . ci-out/chk.sh
+          GCC="$(command -v gcc || true)"
+          for d in /c/mingw64/bin /c/msys64/mingw64/bin "/c/Program Files/mingw64/bin"; do
+            if [ -z "$GCC" ] && [ -x "$d/gcc.exe" ]; then GCC="$d/gcc.exe"; export PATH="$d:$PATH"; fi
+          done
+          if [ -n "$GCC" ]; then
+            echo "MinGW gcc: $GCC"
+            export CC_x86_64_pc_windows_gnu="$GCC"
+            chk windows-gnu-x86_64 x86_64-pc-windows-gnu
+          else
+            node tools/ci-targets.js skip windows-gnu-x86_64 x86_64-pc-windows-gnu "no MinGW gcc found on the windows-latest image (looked on PATH, C:/mingw64, C:/msys64/mingw64)"
+          fi
+      - name: "aarch64-pc-windows-msvc (an attempt: it needs the MSVC ARM64 build tools of the image; a failure here may be about the image, read the error)"
+        if: always()
+        shell: bash
+        run: . ci-out/chk.sh && chk windows-msvc-aarch64 aarch64-pc-windows-msvc
+      - name: "aarch64-pc-windows-gnullvm (not feasible: needs llvm-mingw, which the image does not ship)"
+        if: always()
+        shell: bash
+        run: node tools/ci-targets.js skip windows-gnullvm-aarch64 aarch64-pc-windows-gnullvm "needs an llvm-mingw cross toolchain (clang and a mingw sysroot), which the image does not ship; installing one would mean downloading a third-party binary, which the CI rules forbid"
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "validate-targets Windows"
+        run: node tools/ci-report.js report
+      - name: "Fail only if the host control failed"
+        if: always()
+        shell: bash
+        run: node tools/ci-targets.js gate

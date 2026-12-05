@@ -324,7 +324,7 @@ async fn catalog_exposes_the_translation_flag_only_for_translategemma() {
 /// the template (one user message); with any other model the part is flattened to its text exactly as before. `ignore_flag`
 /// plants the bug "the instruction is built whatever the model".
 async fn check_typed_content(ignore_flag: bool) -> Result<(), String> {
-    let typed = json!({ "model": "m", "messages": [{ "role": "user", "content": [{ "type": "text", "source_lang_code": "en", "target_lang_code": "pt-BR", "text": "How are you?" }] }] });
+    let typed = json!({ "messages": [{ "role": "user", "content": [{ "type": "text", "source_lang_code": "en", "target_lang_code": "pt-BR", "text": "How are you?" }] }] });
     let post = |port: u16, body: Value| async move {
         let r = client().post(format!("http://127.0.0.1:{port}/v1/chat/completions")).header("Authorization", "Bearer testkey").json(&body).send().await.map_err(|e| e.to_string())?;
         let code = r.status().as_u16();

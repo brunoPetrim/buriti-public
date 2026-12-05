@@ -1,0 +1,168 @@
+# compare-llama-moe-code.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# (C) Mixture-of-experts and code models: OLMoE 1B-7B, Granite 3.1 3B-A800M, StarCoder2 3B, Phi-4-mini (Linux first: the macOS jobs are behind an input
+# and OLMoE never runs on the 7 GB macOS runner); Mistral 7B v0.3 only on Linux and only when asked (4.4 GB file, about 11 GB of RAM wanted).
+#
+# RULES OF THE COMPARISON WORKFLOWS (owner decision of 2026-12-04, D164; tools/ci-llama.js enforces the technical ones, and this comment is
+# the same in every compare-llama-*.yml):
+#  1. The ONLY third-party program that runs is the official llama.cpp, build b12606 (the build that was reviewed), and from it ONLY
+#     `llama-server` and `llama-bench`, bound to 127.0.0.1 with their own ports. `llama-connect` and every other binary of the package are
+#     refused by name and never started.
+#  2. It is downloaded from the official GitHub release over https and verified by SHA-256 AND size against tools/llama-cpp-ci-manifest.txt
+#     BEFORE the archive is read; a different value = refuse and delete. The tar members are listed first: an absolute path, a `..`,
+#     a link that leaves the folder, a hard link or a device = refuse; it is extracted into a NEW EMPTY directory.
+#  3. permissions: contents: read ONLY. No secrets, no actions/cache, no artifact upload, no write access, only workflow_dispatch, a timeout on
+#     the job and on every heavy step. The runners are GitHub-hosted, ephemeral and isolated (public repository: free).
+#  4. Official actions only, pinned by the same commit hash as ci.yml (actions/checkout v7.0.1). Nothing else is downloaded except
+#     Hugging Face model DATA (.gguf, safetensors, json), each file checked against a SHA-256 written in this repository first
+#     (tools/ci-compare-models.json, tools/mlx-bf16-manifest.txt; `node tools/check-ci-hashes.js` compares them with src/catalog.rs).
+#     A hash that is missing means the file is skipped with a message, never invented.
+#  5. The own engine is OUR program, built here with `cargo build --locked` (the development profile, opt-level 3: the profile the README
+#     table was measured with). Each model is deleted after its job (every standard runner has about 14 GB of disk).
+#  6. What it prints: the usual BURITI-CI-REPORT block with a `comparison` section (step "CI report"), in the log and in the job summary.
+#     Paste the blocks of the jobs back; `node tools/ci-compare-summary.js <blocks>` merges them into ONE report with the tables, the claims
+#     check and draft sentences for the README and the site. NOTHING in this workflow has run on a real runner yet (D164).
+name: compare-llama-moe-code
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Models to run, comma separated (default: granite-3.1-3b-moe only; the usual four: olmoe-1b-7b,granite-3.1-3b-moe,starcoder2-3b,phi-4-mini; Mistral has its own box)"
+        type: string
+        default: "granite-3.1-3b-moe"
+      mistral:
+        description: "Also run Mistral 7B Instruct v0.3 (Linux only; 4.4 GB download)"
+        type: boolean
+        default: false
+      run_x86:
+        description: "Runner: Linux x86-64 (ubuntu-latest, AVX2). Also used when no runner box is ticked"
+        type: boolean
+        default: true
+      run_arm:
+        description: "Runner: Linux ARM64 (ubuntu-24.04-arm, NEON)"
+        type: boolean
+        default: false
+      run_mac:
+        description: "Runner: macOS Apple Silicon (macos-15, NEON, 7 GB RAM; only Granite, StarCoder2 and Phi-4-mini fit it)"
+        type: boolean
+        default: false
+      rounds:
+        description: "Interleaved speed rounds"
+        type: string
+        default: "5"
+      cool:
+        description: "Seconds between the rounds"
+        type: string
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-llama-moe-code-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Choose the jobs (one per model and platform)
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        name: Matrix from the inputs (unknown model names are refused)
+        shell: bash
+        env:
+          MODELS: ${{ inputs.models }}
+          OSES: ${{ format('{0}{1}{2}', (inputs.run_x86 || !(inputs.run_arm || inputs.run_mac)) && 'ubuntu-latest,' || '', inputs.run_arm && 'ubuntu-24.04-arm,' || '', inputs.run_mac && 'macos-15,' || '') }}
+          MISTRAL: ${{ inputs.mistral }}
+        run: |
+          set -euo pipefail
+          node tools/ci-compare-run.js plan --suite moe-code --models "$MODELS" --mistral "$MISTRAL" --oses "$OSES"
+
+  compare:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Stable Rust (rustup already ships on the image)"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+      - name: "Machine facts and free disk"
+        shell: bash
+        run: |
+          df -h . || true
+          nproc 2>/dev/null || sysctl -n hw.ncpu
+          (grep -m1 -E "model name|Features" /proc/cpuinfo || sysctl -n machdep.cpu.brand_string) 2>/dev/null || true
+      - name: "Manifest and unit tests of the comparison tools (no network, no llama.cpp)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-llama.js check-manifest
+          node --test tools/ci-llama.test.js tools/ci-compare.test.js
+      - name: "Build the own engine (development profile, opt-level 3: the profile of the README table)"
+        shell: bash
+        timeout-minutes: 90
+        run: node tools/ci-report.js run build -- cargo build --locked
+      - name: "Build the test target once (the token ids of the own tokenizer come from the ignored test dump_tokens)"
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 90
+        run: node tools/ci-report.js run build_tests -- cargo test --locked --bin buriti --no-run
+      - name: "Download and verify llama.cpp b12606, download and verify the model files, run the comparison"
+        if: always()
+        shell: bash
+        timeout-minutes: 200
+        env:
+          BURITI_BIN: target/debug/buriti
+          MODEL: ${{ matrix.model }}
+          FORMATS: ${{ matrix.formats }}
+          EXTENDED: ${{ matrix.extended }}
+          ROUNDS: ${{ inputs.rounds }}
+          COOL: ${{ inputs.cool }}
+        run: |
+          set -euo pipefail
+          case "$ROUNDS" in ''|*[!0-9]*) echo "ROUNDS must be a whole number"; exit 1 ;; esac
+          case "$COOL" in ''|*[!0-9]*) echo "COOL must be a whole number"; exit 1 ;; esac
+          data="$RUNNER_TEMP/compare-data"
+          mkdir -p "$data"
+          node tools/ci-report.js run compare -- node tools/ci-compare-run.js run --model "$MODEL" --formats "$FORMATS" --extended "$EXTENDED" --float false --rounds "$ROUNDS" --cool "$COOL" --out ci-out --data "$data"
+      - name: "Delete the downloaded data (llama.cpp package and models)"
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/compare-data" || true
+          df -h . || true
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      - name: "Gate (the build and the comparison step must have finished; a verdict of the comparison is data, not a failure)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build,compare
+        run: node tools/ci-report.js gate

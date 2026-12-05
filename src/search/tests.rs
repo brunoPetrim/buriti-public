@@ -500,11 +500,12 @@ fn measure_search_on_a_real_corpus() {
         name: model_path.file_name().unwrap().to_string_lossy().into_owned(),
         size: std::fs::metadata(&model_path).unwrap().len(),
         path: model_path,
+        backend: super::Backend::Own,
     };
     let (ram_total_mb, ram_available_mb) = crate::embeddings::measure_ram();
     let plan = crate::embeddings::plan(&crate::embeddings::PlanInput { ram_total_mb, ram_available_mb, vram_mb: None, chat_on_gpu: false, chat_bytes: 0, embed_bytes: Some(file.size) });
     println!("RAM {ram_total_mb} MB (free {ram_available_mb:?}), plan {:?}", plan.mode);
-    let mut model = super::ModelVec { file: file.clone(), plan, loaded: None };
+    let mut model = super::ModelVec { file: file.clone(), plan, loaded: None, llama: None };
 
     let t0 = Instant::now();
     model.embed(vec!["warm up".into()]).unwrap();

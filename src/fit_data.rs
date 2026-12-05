@@ -1,0 +1,102 @@
+//! Attention-cache layout of the catalog models that may not be downloaded yet (D132). The memory check (`fit.rs`) reads the layout from
+//! the GGUF header once a file is installed; this table is only for the models still on the server. Each row says where it comes from.
+//! Rows marked `header` were read with the Gguf reader from the files in the test folder (data only); rows marked `config` come from the
+//! public `config.json` of the model's repository, read on 2026-12-02. A catalog entry without a row has an unknown layout and the check
+//! answers "unknown" for it until the file is downloaded (nothing is guessed).
+
+use crate::fit::Arch;
+
+pub struct Row {
+    pub id: &'static str,
+    /// GGUF architecture name
+    pub arch: &'static str,
+    pub layers: u32,
+    pub kv_heads: u32,
+    pub head_dim: u32,
+    /// layers that use a sliding window (Gemma 2 and 3, gpt-oss)
+    pub local_layers: u32,
+    pub window: u32,
+    pub ctx_train: u32,
+    pub moe: bool,
+    /// hybrid models (Qwen3.5): layers that keep a KV cache (0 = all) and the recurrent state bytes of one sequence
+    pub kv_layers: u32,
+    pub state_bytes: u64,
+    /// `header` or `config`
+    pub src: &'static str,
+}
+
+const fn r(id: &'static str, arch: &'static str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32, src: &'static str) -> Row {
+    Row { id, arch, layers, kv_heads, head_dim, local_layers: 0, window: 0, ctx_train, moe: false, kv_layers: 0, state_bytes: 0, src }
+}
+const fn swa(row: Row, local_layers: u32, window: u32) -> Row {
+    Row { local_layers, window, ..row }
+}
+const fn hybrid(row: Row, kv_layers: u32, state_bytes: u64) -> Row {
+    Row { kv_layers, state_bytes, ..row }
+}
+const fn moe(row: Row) -> Row {
+    Row { moe: true, ..row }
+}
+
+pub const ROWS: &[Row] = &[
+    // read from the GGUF headers (the files of the test folder; the Q4_0 / Q8_0 files have the same layout as the catalog's Q4_K_M)
+    r("qwen2.5-0.5b", "qwen2", 24, 2, 64, 32768, "header"),
+    r("qwen2.5-1.5b", "qwen2", 28, 2, 128, 32768, "header"),
+    r("qwen2.5-coder-1.5b", "qwen2", 28, 2, 128, 32768, "header"),
+    r("qwen2.5-coder-1.5b-base", "qwen2", 28, 2, 128, 32768, "header"),
+    r("qwen2.5-7b", "qwen2", 28, 4, 128, 32768, "header"),
+    r("qwen2.5-coder-7b", "qwen2", 28, 4, 128, 32768, "header"),
+    r("qwen3-0.6b", "qwen3", 28, 8, 128, 40960, "header"),
+    // hybrid: 6 of 24 layers keep a KV cache (2 heads of 256); 18 Gated DeltaNet layers keep 18 * (16*128*128 + 6144*3) f32 of state (read from the GGUF header)
+    hybrid(r("qwen3.5-0.8b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
+    // same layout as the 0.8B (24 layers, 6 with KV, 16 value heads): the same 20,201,472 bytes of state; hidden 2048
+    hybrid(r("qwen3.5-2b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
+    r("qwen3-1.7b", "qwen3", 28, 8, 128, 40960, "header"),
+    r("qwen3-4b", "qwen3", 36, 8, 128, 40960, "header"),
+    r("qwen3-8b", "qwen3", 36, 8, 128, 40960, "header"),
+    r("qwen3-embedding-0.6b", "qwen3", 28, 8, 128, 32768, "header"),
+    moe(r("qwen3-30b-moe", "qwen3moe", 48, 4, 128, 40960, "header")),
+    r("llama3.2-1b", "llama", 16, 8, 64, 131072, "header"),
+    r("llama3.2-3b", "llama", 28, 8, 128, 131072, "header"),
+    r("llama3.1-8b", "llama", 32, 8, 128, 131072, "header"),
+    r("mistral-7b-v0.3", "llama", 32, 8, 128, 32768, "header"),
+    moe(r("olmoe-1b-7b", "olmoe", 16, 16, 128, 4096, "header")),
+    moe(r("granite-3.1-3b-moe", "granitemoe", 32, 8, 64, 131072, "header")),
+    r("phi-3.1-mini", "phi3", 32, 32, 96, 4096, "header"),
+    r("phi-3.5-mini", "phi3", 32, 32, 96, 131072, "header"),
+    r("phi-4-mini", "phi3", 32, 8, 128, 131072, "header"),
+    r("phi-4", "phi3", 40, 10, 128, 16384, "header"),
+    r("starcoder2-3b", "starcoder2", 30, 2, 128, 16384, "header"),
+    r("starcoder2-15b-instruct", "starcoder2", 40, 4, 128, 16384, "header"),
+    swa(r("gemma3-1b", "gemma3", 26, 1, 256, 32768, "header"), 22, 512),
+    swa(r("gemma3-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),
+    // from the public config.json of the model's repository (read 2026-12-02)
+    swa(r("gemma2-2b", "gemma2", 26, 4, 256, 8192, "config"), 13, 4096),
+    swa(r("gemma2-9b", "gemma2", 42, 8, 256, 8192, "config"), 21, 4096),
+    r("mistral-nemo-12b", "llama", 40, 8, 128, 131072, "config"),
+    r("mistral-small-24b", "llama", 40, 8, 128, 32768, "config"),
+    r("starcoder2-7b", "starcoder2", 32, 4, 128, 16384, "config"),
+    swa(moe(r("gpt-oss-20b", "gpt-oss", 24, 8, 64, 131072, "config")), 12, 128),
+    r("bge-m3", "bert", 24, 16, 64, 8192, "config"),
+    swa(r("embeddinggemma-300m", "gemma-embedding", 24, 1, 256, 2048, "config"), 20, 512),
+    // TranslateGemma 4B is documented as Gemma 3 4B; the layout is the one read from the Gemma 3 4B header
+    swa(r("translategemma-4b", "gemma3", 34, 4, 256, 131072, "config"), 29, 1024),
+    r("qwen3vl-2b", "qwen3vl", 28, 8, 128, 262144, "config"),
+    r("smolvlm-500m", "llama", 32, 5, 64, 8192, "config"),
+    r("voxtral-mini-3b", "llama", 30, 8, 128, 131072, "config"),
+    r("granite-docling-258m", "llama", 30, 3, 64, 8192, "config"),
+    r("glm-ocr", "glm4", 16, 8, 128, 131072, "config"),
+];
+
+pub fn row_for(id: &str) -> Option<Arch> {
+    let r = ROWS.iter().find(|r| r.id == id)?;
+    let mut a = Arch::dense(r.arch, r.layers, r.kv_heads, r.head_dim, r.ctx_train);
+    if r.kv_layers > 0 {
+        a.kv_full = r.kv_layers as u64 * r.kv_heads as u64 * r.head_dim as u64 * 2;
+        a.state_bytes = r.state_bytes;
+    }
+    if r.local_layers > 0 {
+        a = a.with_swa(r.local_layers, r.window);
+    }
+    Some(if r.moe { a.moe() } else { a })
+}

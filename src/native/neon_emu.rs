@@ -119,6 +119,15 @@ pub fn vget_low_s8(a: int8x16_t) -> int8x8_t {
     r
 }
 
+/// `vqtbl1q_s8(t, idx)`: table lookup, lane i = t[idx[i]]; an index >= 16 gives 0 (as the instruction does).
+pub fn vqtbl1q_s8(t: int8x16_t, idx: uint8x16_t) -> int8x16_t {
+    let mut r = [0i8; 16];
+    for i in 0..16 {
+        r[i] = if idx[i] < 16 { t[idx[i] as usize] } else { 0 };
+    }
+    r
+}
+
 /// Multiplicação alargada 8×8 → 16 bits, por lane.
 pub fn vmull_s8(a: int8x8_t, b: int8x8_t) -> int16x8_t {
     let mut r = [0i16; 8];

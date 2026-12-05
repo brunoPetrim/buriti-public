@@ -68,6 +68,9 @@ pub struct Meta {
     /// the indexing was cancelled: only what was done until then is here
     #[serde(default)]
     pub partial: bool,
+    /// keep the index up to date by itself (D148); old files have no such field and read as `false`
+    #[serde(default)]
+    pub watch: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -132,6 +135,10 @@ pub trait VecModel {
     fn size(&self) -> u64;
     /// one normalized vector per text
     fn embed(&mut self, texts: Vec<String>) -> Result<Vec<Vec<f32>>, String>;
+    /// The text embedded for a passage of the file `rel`; a model that wants its own form (EmbeddingGemma, D142) overrides it.
+    fn document_input(&self, rel: &str, passage: &str) -> String {
+        embed_input(rel, passage)
+    }
 }
 
 #[derive(Default)]
@@ -277,7 +284,7 @@ pub fn build(
                 partial = true;
                 break;
             }
-            let texts = chunk.iter().map(|&i| embed_input(&files[passages[i].0 as usize].rel, &passages[i].1)).collect();
+            let texts = chunk.iter().map(|&i| m.document_input(&files[passages[i].0 as usize].rel, &passages[i].1)).collect();
             let out = m.embed(texts)?;
             if out.len() != chunk.len() || out.iter().any(|v| v.is_empty() || (dim != 0 && v.len() != dim)) {
                 return Err(coded("err_search_embed", &["wrong number or size of vectors"], "The embedding model failed: wrong number or size of vectors"));
@@ -326,6 +333,7 @@ pub fn build(
         links: walk.links,
         too_deep: walk.too_deep,
         partial,
+        watch: old.is_some_and(|o| o.meta.watch),
     };
     let passages = passages.into_iter().zip(scales).map(|((file, text, _), scale)| Passage { file, text, scale }).collect();
     Ok(Index { meta, files, passages, vectors })
@@ -576,7 +584,7 @@ impl Store {
         }
     }
 
-    fn seal(&self, aad: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+    pub(super) fn seal(&self, aad: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
         let ct = self
@@ -610,6 +618,29 @@ impl Store {
         out.extend_from_slice(&(meta.len() as u32).to_le_bytes());
         out.extend_from_slice(&meta);
         out.extend_from_slice(&body);
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    }
+
+    /// Turns "keep updated" on or off by sealing the meta part again; the body (passages, vectors) is copied as it is.
+    pub fn set_watch(&self, id: &str, on: bool) -> Result<(), String> {
+        let path = self.path(id)?;
+        let mut f = std::fs::File::open(&path).map_err(|_| missing())?;
+        let (mut meta, _) = self.read_meta(&mut f, id)?;
+        if meta.watch == on {
+            return Ok(());
+        }
+        meta.watch = on;
+        let mut rest = Vec::new();
+        f.read_to_end(&mut rest).map_err(|_| damaged())?;
+        drop(f);
+        let sealed = self.seal(&format!("search-meta:{id}"), &serde_json::to_vec(&meta).map_err(|e| e.to_string())?)?;
+        let mut out = Vec::with_capacity(8 + sealed.len() + rest.len());
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
+        out.extend_from_slice(&sealed);
+        out.extend_from_slice(&rest);
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())

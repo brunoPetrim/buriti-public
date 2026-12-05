@@ -627,7 +627,7 @@ fn file_name_of(path: &str, fallback: &str) -> String {
 /// embeddings do catálogo, se já foi baixado (D87). O plano de memória ainda decide se ele cabe.
 pub(crate) fn default_embed_model(models: &Path) -> Option<String> {
     let env = std::env::var("BURITI_EMBED_MODEL").ok().map(|s| s.trim().to_string()).filter(|s| crate::config::valid_model_name(s));
-    env.or_else(|| crate::catalog::CATALOG.iter().find(|e| e.embedding && models.join(e.file).is_file()).map(|e| e.file.to_string()))
+    env.or_else(|| crate::catalog::CATALOG.iter().find(|e| e.embedding && !e.rerank && e.native && models.join(e.file).is_file()).map(|e| e.file.to_string()))
 }
 
 /// Resolve um nome da pasta de modelos para o arquivo (só nome simples, `.gguf` com o cabeçalho certo).

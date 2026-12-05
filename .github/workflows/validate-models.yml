@@ -1,0 +1,330 @@
+# Buriti "validate-models": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# Question it answers (D161): does the own engine give the SAME greedy tokens for the same real model on x86-64 (AVX2), on ARM64 (NEON)
+# and on macOS ARM64, and the same as on the owner's Windows x86-64 machine? Each job starts OUR OWN release program on 127.0.0.1 with a
+# temporary data folder, points it at one real GGUF file, and asks 3 fixed prompts through its own POST /v1/chat/completions
+# (temperature 0, 24 tokens, logprobs with 5 alternatives). tools/models-run.js compares the tokens with the GOLDEN files recorded on
+# Windows (tools/fixtures/models/golden-*.json). A mismatch is a FINDING in the report (first position, near-tie or not, "same / diverges
+# late / diverges early"), never an automatic failure: float summation order may differ between CPUs.
+#
+# Jobs (one runner each):
+#  - plan: builds the matrices from the inputs (tools/ci-models.js matrix; unknown names are refused) and checks the tables.
+#  - families: ONE JOB PER MODEL AND RUNNER, so failures and reports are separate. The smallest catalog entry of each own-engine family
+#    that fits a 14 GB disk (every standard runner has 14 GB; the model is deleted at the end of its job; macOS has 7 GB of RAM).
+#  - formats: one job per runner. Llama 3.2 1B Instruct in the quantization formats of tools/fixtures/models/formats.json, one file at a
+#    time (each is deleted before the next); the formats without a NEON kernel run the generic path on ARM, which is the point. Then the
+#    safetensors -> GGUF converter and the quantizer on the Qwen3-0.6B bf16 folder, with the SHA-256 of each output in the report.
+#
+# Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash (copied from
+# ci.yml, the tag is in the comment), a timeout on every job, no cache of models (the cache holds the cargo registry sources only), and
+# NOTHING THIRD-PARTY IS EXECUTED: llama.cpp is not downloaded or run here. The only downloads are DATA files (.gguf, safetensors, json)
+# from huggingface.co; the URL, the size and the SHA-256 come from src/catalog.rs, tools/fixtures/models/formats.json and
+# tools/mlx-bf16-manifest.txt (never invented: an entry without a valid hash is SKIPPED with a message), every file is hashed before
+# anything uses it, and a mismatch deletes it (tools/ci-fetch.sh). `node tools/ci-models.js check` verifies the tables, the goldens and
+# this file against those rules.
+#
+# Disk: every step that needs space checks it first (need_disk) and SKIPS with a message that the report shows. Speed numbers come from
+# a shared, noisy runner, one run: NOT a speed claim. NOT RUN ON A REAL RUNNER YET (D161).
+name: validate-models
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Families to check, comma separated catalog ids (or: all, none). Default: one small model. The safe subset: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b,starcoder2-3b,phi-4-mini,granite-3.1-3b-moe (or: all). Others: olmoe-1b-7b, phi-3.5-mini, gemma2-2b"
+        type: string
+        default: "qwen3-0.6b"
+      run_x86:
+        description: "Runner: Linux x86-64 (ubuntu-latest, AVX2). Also used when no runner box is ticked"
+        type: boolean
+        default: true
+      run_arm:
+        description: "Runner: Linux ARM64 (ubuntu-24.04-arm, NEON)"
+        type: boolean
+        default: false
+      run_mac:
+        description: "Runner: macOS Apple Silicon (macos-15, NEON; 7 GB RAM, so the larger models may not load)"
+        type: boolean
+        default: false
+      mistral_7b:
+        description: "Also check Mistral 7B v0.3 (4.4 GB download; Linux runners only)"
+        type: boolean
+        default: false
+      formats:
+        description: "Quantization formats of Llama 3.2 1B to check, comma separated labels (or: all, none). Default: Q4_K_M only. The 14 usual: Q4_0,Q4_1,Q5_0,Q5_1,Q8_0,Q4_K_M,Q5_K_M,Q6_K,Q2_K,Q3_K_M,IQ4_XS,IQ3_XXS,IQ2_XS,IQ1_S; all adds IQ1_M, IQ2_XXS, IQ4_NL, IQ3_S, IQ2_S"
+        type: string
+        default: "Q4_K_M"
+      convert_check:
+        description: "Also run the converter and quantizer on the Qwen3-0.6B bf16 folder and report the SHA-256 of F16, Q8_0 and Q4_K_M"
+        type: boolean
+        default: false
+      batch_check:
+        description: "Also build the test binary (slow) and run the ignored real test new_arch_real (batch prefill == token by token on the real weights) and the machine-facts test"
+        type: boolean
+        default: false
+      no_repack_variant:
+        description: "Also run each family model again with BURITI_NO_REPACK=1 (the non-repacked kernels; NOT the scalar path)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-models-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    name: Plan the matrix and check the tables
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      families: ${{ steps.matrix.outputs.families }}
+      formats: ${{ steps.matrix.outputs.formats }}
+      formats_list: ${{ steps.matrix.outputs.formats_list }}
+      has_families: ${{ steps.matrix.outputs.has_families }}
+      has_formats: ${{ steps.matrix.outputs.has_formats }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tables, goldens and this workflow against the CI rules (a failure here saves 20 runner jobs)
+        shell: bash
+        run: |
+          node --version
+          node tools/ci-models.js check
+          node tools/ci-models.js --self-test
+      - name: Build the matrices from the inputs (unknown names are refused; the inputs go through the environment, never into the script)
+        id: matrix
+        shell: bash
+        env:
+          MODELS: ${{ inputs.models }}
+          OSES: ${{ format('{0}{1}{2}', (inputs.run_x86 || !(inputs.run_arm || inputs.run_mac)) && 'ubuntu-latest,' || '', inputs.run_arm && 'ubuntu-24.04-arm,' || '', inputs.run_mac && 'macos-15,' || '') }}
+          MISTRAL: ${{ inputs.mistral_7b }}
+          FORMATS: ${{ inputs.formats }}
+        run: |
+          node tools/ci-models.js matrix | tee matrix.out
+          cat matrix.out >> "$GITHUB_OUTPUT"
+
+  families:
+    name: ${{ matrix.name }} / ${{ matrix.id }}
+    needs: plan
+    if: github.event.repository.private == false && needs.plan.outputs.has_families == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.families) }}
+    env:
+      MODEL_ID: ${{ matrix.id }}
+      MODEL_LABEL: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Folder for the downloaded data (the runner context is not available in job-level env)
+        shell: bash
+        run: echo "REAL_DATA=$RUNNER_TEMP/real-data" >> "$GITHUB_ENV"
+      - name: Cargo registry cache (dependency sources only, not target and never a model)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the disk at the start
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out "$REAL_DATA"
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+          . tools/ci-fetch.sh
+          note_data "disk at the start" info "$(free_gb) GB free in the data folder"
+      - name: Release build of the program (the program under test; wall time goes into the report)
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          . tools/ci-fetch.sh
+          need_disk 5 "release build" || exit 1
+          node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: Download the model (URL, size and SHA-256 from src/catalog.rs; SKIPS with a message when the hash is missing or the disk is too small)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 40
+        run: |
+          . tools/ci-fetch.sh
+          get_catalog_file entry "$MODEL_ID" "$REAL_DATA/model" || true
+      - name: Own engine on this machine (3 prompts x 24 greedy tokens), compared with the Windows golden
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          if [ ! -f "$REAL_DATA/model/last-file" ]; then echo "SKIPPED: the model is not verified on disk (see the data notes of the report)."; exit 0; fi
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable."; exit 0; fi
+          f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
+          node tools/ci-report.js run model_run -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --out ci-out/models
+      - name: Same again with BURITI_NO_REPACK=1 (only when asked; the non-repacked kernels, NOT the scalar path)
+        if: always() && inputs.no_repack_variant
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          if [ ! -f "$REAL_DATA/model/last-file" ] || [ ! -f target/release/buriti ]; then echo "SKIPPED: no verified model or no executable."; exit 0; fi
+          f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
+          node tools/ci-report.js run model_run_no_repack -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --variant no_repack --out ci-out/models
+      - name: Free the disk (release build)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . tools/ci-fetch.sh
+          rm -rf target/release
+          note_data "disk after the engine runs" info "$(free_gb) GB free"
+      - name: Machine facts as the program sees them, and batch prefill == token by token on the REAL weights (ignored test new_arch_real; only when asked)
+        if: always() && inputs.batch_check
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 120
+        run: |
+          . tools/ci-fetch.sh
+          need_disk 5 "test build for the batch check" || exit 0
+          node tools/ci-report.js run build -- cargo test --locked --no-run
+          node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+          if [ ! -f "$REAL_DATA/model/last-file" ]; then echo "SKIPPED: the model is not verified on disk, so the batch check is not started (it would only skip itself)."; exit 0; fi
+          export BURITI_TEST_MODEL="$(cat "$REAL_DATA/model/last-file")"
+          node tools/ci-report.js run batch_real -- cargo test --locked new_arch_real -- --ignored --nocapture --test-threads=1
+      - name: Free the disk (model)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . tools/ci-fetch.sh
+          rm -rf "$REAL_DATA/model"
+          note_data "disk after the model was deleted" info "$(free_gb) GB free"
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }} / ${{ matrix.id }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
+      - name: Fail the job if the release build or an engine run failed (a mismatch with the golden is NOT a failure)
+        if: always()
+        shell: bash
+        run: |
+          req="build_release"
+          if [ -f ci-out/phases.tsv ]; then for p in $(cut -f1 ci-out/phases.tsv | grep -E '^model_run'); do req="$req,$p"; done; fi
+          BURITI_CI_REQUIRED="$req" node tools/ci-report.js gate
+
+  formats:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: github.event.repository.private == false && needs.plan.outputs.has_formats == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.formats) }}
+    env:
+      FORMATS_LIST: ${{ needs.plan.outputs.formats_list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Folder for the downloaded data (the runner context is not available in job-level env)
+        shell: bash
+        run: echo "REAL_DATA=$RUNNER_TEMP/real-data" >> "$GITHUB_ENV"
+      - name: Cargo registry cache (dependency sources only, not target and never a model)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the disk at the start
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out "$REAL_DATA"
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+          . tools/ci-fetch.sh
+          note_data "disk at the start" info "$(free_gb) GB free in the data folder"
+      - name: Release build of the program (the program under test; wall time goes into the report)
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          . tools/ci-fetch.sh
+          need_disk 5 "release build" || exit 1
+          node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: Each format of Llama 3.2 1B Instruct, one file at a time (URL, size and SHA-256 from formats.json; the file is deleted before the next one)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 200
+        run: |
+          . tools/ci-fetch.sh
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable."; exit 0; fi
+          for lab in $FORMATS_LIST; do
+            echo "=== format $lab ==="
+            if get_catalog_file format "$lab" "$REAL_DATA/fmt"; then
+              f="$(cat "$REAL_DATA/fmt/last-file")"; sha="$(cat "$REAL_DATA/fmt/last-sha256")"
+              node tools/ci-report.js run "model_run_$lab" -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "llama3.2-1b-$lab" --id "llama3.2-1b" --sha256 "$sha" --kind format --out ci-out/models
+            fi
+            rm -rf "$REAL_DATA/fmt"
+          done
+          note_data "disk after the formats" info "$(free_gb) GB free"
+      - name: Converter and quantizer reproducibility on the Qwen3-0.6B bf16 folder (F16, Q8_0, Q4_K_M; each output is hashed and deleted; only when asked)
+        if: always() && inputs.convert_check
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          . tools/ci-fetch.sh
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable."; exit 0; fi
+          need_disk 7 "converter check (bf16 folder and its outputs)" || exit 0
+          get_manifest_folder "qwen3-0.6b-bf16" "$REAL_DATA/qwen3-0.6b-bf16" mlx-community/Qwen3-0.6B-bf16 tools/mlx-bf16-manifest.txt || exit 0
+          node tools/ci-report.js run convert_run -- node tools/models-run.js convert --bin target/release/buriti --folder "$REAL_DATA/qwen3-0.6b-bf16" --types F16,Q8_0,Q4_K_M --out ci-out/models
+          rm -rf "$REAL_DATA/qwen3-0.6b-bf16" "$REAL_DATA/qwen3-0.6b-bf16.ok"
+      - name: Machine facts as the program sees them (must say NEON on the ARM runners)
+        if: always() && inputs.batch_check
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          . tools/ci-fetch.sh
+          rm -rf target/release
+          need_disk 5 "test build for the machine facts" || exit 0
+          node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      - name: Fail the job if the release build or an engine run failed (a mismatch with the golden is NOT a failure)
+        if: always()
+        shell: bash
+        run: |
+          req="build_release"
+          if [ -f ci-out/phases.tsv ]; then for p in $(cut -f1 ci-out/phases.tsv | grep -E '^(model_run|convert_run)'); do req="$req,$p"; done; fi
+          BURITI_CI_REQUIRED="$req" node tools/ci-report.js gate

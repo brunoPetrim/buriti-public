@@ -1,0 +1,107 @@
+# Buriti "validate-safari-sudo": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# This is the Safari variant of validate-browsers WITH the privileged step switched on. The owner decided on 2026-12-04 to keep it as a
+# separate workflow, so whoever starts it chooses to run the privileged command, and the main browser workflow stays without it.
+#
+# What it does: builds the program, runs `sudo -n /usr/bin/safaridriver --enable` (the documented way to allow Safari automation on a
+# macOS machine; non-interactive: if a password is needed the command fails and the report says why; no secret is involved; the runner
+# is a throw-away virtual machine hosted by GitHub), starts the program on 127.0.0.1 and drives the PRE-INSTALLED Safari with the
+# repository's own script (tools/browser-check.js) through the interface and through the static public site. The result is printed in
+# the usual BURITI-CI-REPORT v1 block (section "browsers") so the owner can paste it back. See docs/CI.md, D158 and D159.
+#
+# Owner exception to the "no third-party binaries in CI" rule: ONLY the browsers and WebDriver servers PRE-INSTALLED on the GitHub-hosted
+# image (here Safari and safaridriver) may be started, and in this workflow ONLY `sudo -n /usr/bin/safaridriver --enable` runs with
+# privilege. Nothing is downloaded or installed: no npm package, no browser, no driver. The browser visits only 127.0.0.1 and file:// pages.
+#
+# Same rules as ci.yml: permissions contents: read, no secrets, official actions pinned by commit hash, timeouts everywhere.
+name: validate-safari-sudo
+
+on:
+  workflow_dispatch:
+    inputs:
+      langs:
+        description: "Interface languages to check (comma separated codes)"
+        type: string
+        default: "en,ar,ur,ja,th,de"
+      suites:
+        description: "Suites to run (comma separated: ui,kbd,site,a11y,report)"
+        type: string
+        default: "ui,kbd,site,a11y,report"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-safari-sudo-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  safari:
+    name: Safari on macOS ARM64 (safaridriver enabled with sudo)
+    # same condition as ci.yml (D120): only in the public repository
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      - name: Build the program (the one the browser will open)
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo build --locked
+      - name: Safari remote automation (the privileged step of this workflow; fails without a password, which is then reported)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          if sudo -n /usr/bin/safaridriver --enable; then echo "safaridriver enabled"; else echo "safaridriver --enable failed (a password is needed?)"; fi
+      - name: Browser checks (preinstalled Safari only; our own script)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        env:
+          BURITI_BIN: target/debug/buriti
+          BROWSER: safari
+          LANGS: ${{ inputs.langs }}
+          SUITES: ${{ inputs.suites }}
+        run: |
+          node tools/ci-report.js run "browser_$BROWSER" -- node tools/browser-check.js --browser "$BROWSER" --langs "$LANGS" --suites "${SUITES:-ui,kbd,site,a11y,report}" --out ci-out
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: Safari on macOS ARM64 (safaridriver enabled with sudo)
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: the report lists the screenshots with their SHA-256 only.
+      - name: Fail the job if the build failed
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build
+        run: node tools/ci-report.js gate

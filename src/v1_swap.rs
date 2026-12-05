@@ -1,0 +1,393 @@
+//! Loading the model a `/v1` request names, on demand (D146).
+//!
+//! A chat, completion or responses request whose `model` names an INSTALLED model other than the loaded one swaps the engine to
+//! it, then answers. One model is resident at a time (the engines hold one model each): the swap stops the engine, starts it
+//! with the new model and waits until it is ready; a failed load restores the previous model, so no half-started state stays.
+//!
+//! Matching is strict and by exact string: the id `/v1/models` lists (a `.gguf` file of the models folder, or `mlx/<id>`), or a
+//! catalog id whose file is installed. No prefix, case or fuzzy matching, no paths (a name with a separator is not a model name),
+//! never a file outside the models folder. The engine kind of the settings is respected (an MLX folder needs the own engine and is
+//! refused, not switched, while llama.cpp is chosen).
+//!
+//! Serialisation: every request holds a shared lease on the loaded model until its response ends (a stream holds it until it is
+//! dropped); a swap takes the exclusive side, so it waits for the requests in flight and no new request starts during it
+//! (`tokio::sync::RwLock` queues readers behind a waiting writer). At most [`MAX_WAITING`] swaps wait; the next one is refused.
+//! The swap itself runs in its own task: a client that gives up while the model loads does not leave the engine half started.
+//!
+//! The `/v1` errors stay in Portuguese and carry a stable `code` field (they do not go through the UI's `tm()`).
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc, Mutex, OnceLock,
+    },
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
+use futures_util::Stream;
+use serde_json::json;
+use tokio::sync::{OwnedRwLockReadGuard, RwLock};
+
+use crate::{
+    catalog,
+    config::{is_gguf, valid_model_name, Paths, Settings},
+    engine::ByteStream,
+    fit::{ModelSpec, Verdict},
+    hfmodel,
+    server::{AppState, Shared},
+};
+
+/// Swaps that may wait at once; the next request that needs one is refused with `model_swap_busy`.
+pub const MAX_WAITING: usize = 8;
+/// A swap that is still "starting" after this long is given up (the engines have their own, shorter limits).
+const LOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Default)]
+struct Gate {
+    rw: Arc<RwLock<()>>,
+    waiting: AtomicUsize,
+    /// a defect planted by a test (see `Bug`); always 0 outside the tests
+    #[cfg(test)]
+    bug: std::sync::atomic::AtomicU8,
+}
+
+/// Defects the tests plant in this code to prove they fail without it.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum Bug {
+    None = 0,
+    /// a switch that does not wait for the requests in flight
+    NoWait = 1,
+    /// a failed load that does not restore the previous model
+    NoRestore = 2,
+}
+
+fn planted(g: &Gate, b: u8) -> bool {
+    #[cfg(test)]
+    {
+        g.bug.load(SeqCst) == b
+    }
+    #[cfg(not(test))]
+    {
+        let _ = (g, b);
+        false
+    }
+}
+
+/// One gate per data folder (the process has one; the tests of this crate each have their own).
+fn gate(st: &AppState) -> Arc<Gate> {
+    static GATES: OnceLock<Mutex<HashMap<PathBuf, Arc<Gate>>>> = OnceLock::new();
+    let mut g = GATES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    g.entry(st.paths.home.clone()).or_default().clone()
+}
+
+/// A request's right to the loaded model; dropping it lets a waiting swap go on.
+pub struct Lease(#[allow(dead_code)] OwnedRwLockReadGuard<()>);
+
+struct Leased {
+    inner: ByteStream,
+    _lease: Lease,
+}
+
+impl Stream for Leased {
+    type Item = <ByteStream as Stream>::Item;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+impl Lease {
+    /// The response stream keeps the model until it is dropped.
+    pub fn hold(self, inner: ByteStream) -> ByteStream {
+        Box::pin(Leased { inner, _lease: self })
+    }
+}
+
+/// What the `model` of a request asks for.
+#[derive(Debug, PartialEq)]
+pub enum Resolved {
+    /// no `model`, or the loaded one: nothing changes
+    Current,
+    Other(Target),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Target {
+    /// the `Settings::model` value (`name.gguf` or `mlx/<id>`)
+    pub model: String,
+    pub path: PathBuf,
+    pub mlx: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum SwapErr {
+    Unknown(String),
+    NotInstalled(String),
+    NotChat(String),
+    MlxPlatform,
+    EngineMismatch(String),
+    NoFit(String),
+    Busy,
+    Load(String),
+}
+
+fn api_err(status: StatusCode, kind: &str, code: &str, msg: String) -> Response {
+    (status, Json(json!({ "error": { "message": msg, "type": kind, "param": "model", "code": code } }))).into_response()
+}
+
+impl SwapErr {
+    pub fn code(&self) -> &'static str {
+        match self {
+            SwapErr::Unknown(_) => "model_unknown",
+            SwapErr::NotInstalled(_) => "model_not_installed",
+            SwapErr::NotChat(_) => "model_not_chat",
+            SwapErr::MlxPlatform => "mlx_unsupported",
+            SwapErr::EngineMismatch(_) => "engine_mismatch",
+            SwapErr::NoFit(_) => "model_no_fit",
+            SwapErr::Busy => "model_swap_busy",
+            SwapErr::Load(_) => "model_load_failed",
+        }
+    }
+
+    pub fn response(&self) -> Response {
+        let code = self.code();
+        match self {
+            SwapErr::Unknown(n) => api_err(StatusCode::NOT_FOUND, "model_not_found", code, format!("O modelo `{n}` não existe. Use um dos nomes de GET /v1/models.")),
+            SwapErr::NotInstalled(n) => api_err(StatusCode::NOT_FOUND, "model_not_found", code, format!("O modelo `{n}` não está instalado. Baixe-o na aba Modelos do Buriti.")),
+            SwapErr::NotChat(n) => {
+                let rerank = catalog::CATALOG.iter().any(|e| e.rerank && (e.id == n || e.file == n));
+                let msg = if rerank { format!("`{n}` é um modelo de reranking, não de conversa. Use-o em /v1/rerank.") } else { format!("`{n}` é um modelo de embeddings, não de conversa. Use-o em /v1/embeddings.") };
+                api_err(StatusCode::BAD_REQUEST, "invalid_request_error", code, msg)
+            }
+            SwapErr::MlxPlatform => api_err(StatusCode::BAD_REQUEST, "invalid_request_error", code, "Modelos MLX só funcionam no macOS.".into()),
+            SwapErr::EngineMismatch(n) => api_err(
+                StatusCode::CONFLICT,
+                "invalid_request_error",
+                code,
+                format!("O modelo `{n}` precisa do motor próprio do Buriti, mas o motor escolhido em Configurações é o llama.cpp. Troque o motor em Configurações."),
+            ),
+            SwapErr::NoFit(why) => api_err(StatusCode::CONFLICT, "insufficient_memory", code, format!("O modelo pedido não cabe na memória deste computador. {why}")),
+            SwapErr::Busy => api_err(StatusCode::TOO_MANY_REQUESTS, "server_busy", code, format!("Já há {MAX_WAITING} pedidos esperando a troca de modelo. Tente de novo em instantes.")),
+            SwapErr::Load(e) => api_err(StatusCode::BAD_GATEWAY, "engine_error", code, format!("Não foi possível carregar o modelo pedido (o anterior foi restaurado): {}", crate::errcode::english(e))),
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------ names
+
+/// Is `name` a chat-capable `.gguf` of the models folder, complete (a split model by its first part, with every part there)?
+fn installed_gguf(paths: &Paths, name: &str) -> bool {
+    if !valid_model_name(name) || hfmodel::folder::is_mlx_name(name) || crate::split::is_later_shard(name) {
+        return false;
+    }
+    // exact name as listed: a case-insensitive file system would also open "A.GGUF" for "a.gguf"
+    let listed = std::fs::read_dir(&paths.models).is_ok_and(|rd| rd.filter_map(|e| e.ok()).any(|e| e.file_name().to_str() == Some(name)));
+    let p = paths.models.join(name);
+    if !listed || !p.is_file() || !is_gguf(&p) {
+        return false;
+    }
+    !crate::split::is_first(name) || crate::split::group_in(&paths.models, name).is_some()
+}
+
+fn is_embedding_file(name: &str) -> bool {
+    catalog::CATALOG.iter().any(|e| e.embedding && e.file == name)
+}
+
+/// The ids `/v1/models` lists besides the loaded one: installed chat models (no embedding models, no MLX on a system without it).
+pub fn installed_ids(paths: &Paths) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&paths.models) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.to_ascii_lowercase().ends_with(".gguf") && installed_gguf(paths, &name) && !is_embedding_file(&name) {
+                out.push(name);
+            }
+        }
+    }
+    if hfmodel::gate::mlx_supported() {
+        out.extend(hfmodel::folder::list_installed(paths).iter().filter_map(|v| v["name"].as_str().map(str::to_string)));
+    }
+    out.sort();
+    out
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Maps the `model` string of a request to an installed model. Pure of side effects (reads the models folder only).
+pub fn resolve(paths: &Paths, cur: &Settings, requested: Option<&str>) -> Result<Resolved, SwapErr> {
+    resolve_with(paths, cur, requested, hfmodel::gate::mlx_supported())
+}
+
+/// `resolve` with the platform answer given (the real one reads an environment variable that tests must not race on).
+pub fn resolve_with(paths: &Paths, cur: &Settings, requested: Option<&str>, mlx_ok: bool) -> Result<Resolved, SwapErr> {
+    let Some(name) = requested.map(str::trim).filter(|n| !n.is_empty()) else { return Ok(Resolved::Current) };
+    if cur.has_model() && name == crate::openai::model_id(cur) {
+        return Ok(Resolved::Current);
+    }
+    let (model, path, mlx) = if hfmodel::folder::is_mlx_name(name) {
+        let listed = hfmodel::folder::list_installed(paths).iter().any(|v| v["name"].as_str() == Some(name));
+        if !listed || !hfmodel::folder::present(&paths.models, name) {
+            return Err(SwapErr::NotInstalled(name.to_string()));
+        }
+        (name.to_string(), paths.models.join("mlx").join(name.trim_start_matches("mlx/")), true)
+    } else if name.to_ascii_lowercase().ends_with(".gguf") {
+        // a file name: exact, no separators (`valid_model_name`), installed
+        if !valid_model_name(name) {
+            return Err(SwapErr::Unknown(name.to_string()));
+        }
+        if !installed_gguf(paths, name) {
+            return Err(SwapErr::NotInstalled(name.to_string()));
+        }
+        (name.to_string(), paths.models.join(name), false)
+    } else if let Some(e) = catalog::find(name) {
+        if e.embedding {
+            return Err(SwapErr::NotChat(name.to_string()));
+        }
+        if !installed_gguf(paths, e.file) {
+            return Err(SwapErr::NotInstalled(name.to_string()));
+        }
+        (e.file.to_string(), paths.models.join(e.file), false)
+    } else {
+        return Err(SwapErr::Unknown(name.to_string()));
+    };
+    if !mlx && is_embedding_file(&model) {
+        return Err(SwapErr::NotChat(name.to_string()));
+    }
+    if mlx {
+        if !mlx_ok {
+            return Err(SwapErr::MlxPlatform);
+        }
+        if cur.engine_kind != "native" {
+            return Err(SwapErr::EngineMismatch(name.to_string()));
+        }
+    }
+    if cur.model_file(paths).is_ok_and(|c| same_file(&c, &path)) {
+        return Ok(Resolved::Current);
+    }
+    Ok(Resolved::Other(Target { model, path, mlx }))
+}
+
+/// A verdict that stops the swap: only a clear "does not fit" (unknown and tight go on, as everywhere else).
+pub fn refuses(v: Verdict) -> bool {
+    v == Verdict::NoFit
+}
+
+// ------------------------------------------------------------------------------------------ swap
+
+/// Waits until the engine is no longer "starting"; `Ok` when it is ready.
+async fn wait_ready(eng: &Arc<dyn crate::engine::Engine>) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
+    loop {
+        let s = eng.status().await;
+        match s.state {
+            "starting" if t0.elapsed() < LOAD_LIMIT => tokio::time::sleep(Duration::from_millis(50)).await,
+            "ready" | "sleeping" => return Ok(()),
+            "starting" => return Err("the model took too long to load".into()),
+            _ => return Err(s.message.unwrap_or_else(|| format!("engine state: {}", s.state))),
+        }
+    }
+}
+
+async fn put(st: &Shared, s: &Settings) {
+    let _ = st.paths.save_settings(s);
+    *st.settings.write().await = s.clone();
+}
+
+/// Replaces the loaded model with `target`. The caller holds the exclusive side of the gate.
+async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Result<(), SwapErr> {
+    // memory (the project premise: adapt to the machine). One model is resident, so the loaded one is given back before the new
+    // one starts; `fit_api::context` counts what the running engine holds as available for exactly that reason.
+    if !target.mlx {
+        let fc = crate::fit_api::context(st, &Default::default()).await;
+        let r = fc.eval(&ModelSpec::of_file(&target.path), &st.paths);
+        if refuses(r.verdict) {
+            return Err(SwapErr::NoFit(crate::errcode::english(&r.reason)));
+        }
+    }
+    let mut new = cur.clone();
+    (new.model, new.model_path) = (target.model, String::new());
+    let new = new.sanitize().map_err(SwapErr::Load)?;
+    let was_running = {
+        let s = st.engines.get(&cur.engine_kind).status().await.state;
+        matches!(s, "ready" | "starting" | "sleeping")
+    };
+    let eng = st.engines.get(&new.engine_kind);
+    let other = if new.engine_kind == "native" { &st.engines.llama } else { &st.engines.native };
+    other.stop().await;
+    eng.stop().await; // unload first, then load
+    put(st, &new).await;
+    let loaded = match eng.start(&new).await {
+        Ok(()) => wait_ready(&eng).await,
+        Err(e) => Err(e),
+    };
+    let Err(e) = loaded else { return Ok(()) };
+    // restore: never leave the engine half started with the new model
+    eng.stop().await;
+    if !restore {
+        return Err(SwapErr::Load(e));
+    }
+    put(st, &cur).await;
+    if was_running && cur.has_model() && eng.start(&cur).await.is_ok() {
+        let _ = wait_ready(&eng).await;
+    }
+    Err(SwapErr::Load(e))
+}
+
+/// The lease to run one request on the model it names (or on the loaded one). May swap the model first.
+pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Response> {
+    let gate = gate(st);
+    let requested = requested.map(str::trim).filter(|n| !n.is_empty());
+    loop {
+        let cur = st.settings.read().await.clone();
+        match resolve(&st.paths, &cur, requested).map_err(|e| e.response())? {
+            Resolved::Current => {
+                let g = gate.rw.clone().read_owned().await;
+                // a swap may have run while this request waited: a named model must still be the loaded one
+                let now = st.settings.read().await.clone();
+                if requested.is_none() || matches!(resolve(&st.paths, &now, requested), Ok(Resolved::Current)) {
+                    return Ok(Lease(g));
+                }
+            }
+            Resolved::Other(_) => {
+                if gate.waiting.fetch_add(1, SeqCst) >= MAX_WAITING {
+                    gate.waiting.fetch_sub(1, SeqCst);
+                    return Err(SwapErr::Busy.response());
+                }
+                let w = if planted(&gate, 1) { Arc::new(RwLock::new(())).write_owned().await } else { gate.rw.clone().write_owned().await }; // waits for the requests in flight
+                gate.waiting.fetch_sub(1, SeqCst);
+                let cur = st.settings.read().await.clone();
+                // another request may have loaded it while this one waited
+                if let Ok(Resolved::Other(target)) = resolve(&st.paths, &cur, requested) {
+                    let (st2, restore) = (st.clone(), !planted(&gate, 2));
+                    let done = tokio::spawn(async move {
+                        let r = swap(&st2, cur, target, restore).await;
+                        drop(w);
+                        r
+                    });
+                    match done.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => return Err(e.response()),
+                        Err(_) => return Err(SwapErr::Load("internal failure".into()).response()),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "v1_swap_tests.rs"]
+mod tests;

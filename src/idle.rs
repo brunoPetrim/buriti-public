@@ -43,12 +43,17 @@ pub fn idle_minutes(setting: &str, ram_total_mb: u64, model_bytes: u64) -> u64 {
     }
 }
 
+/// The keep-loaded setting that applies to the model of `s` (D146): its own entry in `idle_models`, else `idle_unload`.
+pub fn setting_for(s: &Settings) -> &str {
+    s.idle_models.get(&crate::openai::model_id(s)).map(String::as_str).unwrap_or(&s.idle_unload)
+}
+
 /// The limit for the machine and model of these settings.
 fn machine_limit(s: &Settings, paths: &Paths) -> Option<Duration> {
     let model_bytes = s.model_file(paths).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
-    match idle_minutes(&s.idle_unload, sys.total_memory() / 1_048_576, model_bytes) {
+    match idle_minutes(setting_for(s), sys.total_memory() / 1_048_576, model_bytes) {
         0 => None,
         m => Some(Duration::from_secs(m * 60)),
     }
@@ -167,9 +172,18 @@ impl IdleEngine {
     fn busy(&self) -> Busy {
         let mut s = self.core.st();
         s.busy += 1;
+        REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         s.last = Instant::now();
         Busy(self.core.clone())
     }
+}
+
+/// Requests in progress on any engine (chat, completion, transcription): the background re-indexing of documents (D148)
+/// waits while this is not zero, so a scan never competes with an answer.
+static REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn requests_in_progress() -> usize {
+    REQUESTS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Counts one request in progress.
@@ -177,6 +191,7 @@ struct Busy(Arc<Core>);
 
 impl Drop for Busy {
     fn drop(&mut self) {
+        let _ = REQUESTS.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
         let mut s = self.0.st();
         s.busy = s.busy.saturating_sub(1);
         s.last = Instant::now();

@@ -43,6 +43,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/audio/transcriptions", post(crate::transcribe::handler).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BODY)))
         .route("/embeddings", post(crate::embeddings::handler)) // D77
         .route("/embeddings/plan", get(crate::embeddings::plan_handler))
+        .route("/rerank", post(crate::rerank::handler)) // D152
         .route("/fim/plan", get(crate::fim::plan_handler)) // D78
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // prompts de editor com muito código
         .layer(middleware::from_fn_with_state(state, guard))
@@ -108,6 +109,13 @@ async fn models(State(st): State<Shared>) -> Json<Value> {
             m["buriti_tools"] = e.tool_support().describe();
         }
     }
+    // D146: the other installed models, which a request can name (the engine loads one on demand)
+    let loaded = data.first().and_then(|m| m["id"].as_str()).map(str::to_string);
+    for id in crate::v1_swap::installed_ids(&st.paths) {
+        if loaded.as_deref() != Some(id.as_str()) {
+            data.push(json!({ "id": id, "object": "model", "created": 0, "owned_by": "buriti", "buriti_loaded": false }));
+        }
+    }
     Json(json!({ "object": "list", "data": data }))
 }
 
@@ -125,6 +133,12 @@ fn parse_max_tokens(v: &Value) -> Option<u32> {
     v.get("max_tokens").or_else(|| v.get("max_completion_tokens")).and_then(Value::as_u64).map(|n| n.min(u32::MAX as u64) as u32)
 }
 
+/// The thinking switch (D173): `chat_template_kwargs.enable_thinking` (what llama-server and the editors send) wins over a top-level
+/// `enable_thinking`. Anything that is not a boolean counts as absent.
+pub(crate) fn parse_enable_thinking(v: &Value) -> Option<bool> {
+    v.get("chat_template_kwargs").and_then(|k| k.get("enable_thinking")).and_then(Value::as_bool).or_else(|| v.get("enable_thinking").and_then(Value::as_bool))
+}
+
 /// Parâmetros de amostragem do corpo do pedido. Valores fora da faixa são limitados à faixa válida (não viram erro:
 /// os editores mandam valores estranhos de vez em quando). `null` equivale a ausente.
 fn parse_sampling(v: &Value) -> SamplingOpts {
@@ -138,6 +152,7 @@ fn parse_sampling(v: &Value) -> SamplingOpts {
         presence_penalty: f("presence_penalty").map(|x| x.clamp(-2.0, 2.0)),
         seed: v.get("seed").and_then(|s| s.as_u64().or_else(|| s.as_i64().map(|i| i as u64))),
         logprobs: None, // validated by each handler (the two endpoints read it differently): `crate::logprobs`
+        enable_thinking: parse_enable_thinking(v),
     }
 }
 
@@ -348,6 +363,13 @@ pub(crate) async fn ready_engine(st: &Shared) -> Result<std::sync::Arc<dyn engin
     Ok(e)
 }
 
+/// Like `ready_engine`, for a request that may name the model to run on (D146): swaps to an installed model it names and returns
+/// the lease that keeps that model loaded until the response ends. With no `model`, or the loaded one, nothing else changes.
+pub(crate) async fn ready_engine_for(st: &Shared, model: Option<&str>) -> Result<(std::sync::Arc<dyn engine::Engine>, crate::v1_swap::Lease), Response> {
+    let lease = crate::v1_swap::acquire(st, model).await?;
+    Ok((ready_engine(st).await?, lease))
+}
+
 pub(crate) fn engine_failure(e: String) -> Response {
     if let Some(msg) = e.strip_prefix(engine::BAD_REQUEST) {
         oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", msg.trim().to_string())
@@ -372,6 +394,12 @@ fn chunk_parts(v: &Value, chat: bool) -> (String, Option<String>) {
     (text.unwrap_or("").to_string(), ch["finish_reason"].as_str().map(str::to_string))
 }
 
+/// The thinking text of a chat chunk (`delta.reasoning_content`, which llama.cpp sends for models that think aloud, such as
+/// gpt-oss). Empty when the engine sends none (the own engine never does); only a string counts.
+fn chunk_reasoning(v: &Value) -> String {
+    v["choices"][0]["delta"]["reasoning_content"].as_str().unwrap_or("").to_string()
+}
+
 /// Contagem de tokens de um bloco do motor (`usage`), normalizada para os três campos da OpenAI. Aceita só números;
 /// o `total_tokens` que faltar é a soma dos outros dois. Qualquer outra coisa (por exemplo os `timings` do llama.cpp) é descartada.
 pub(crate) fn normalize_usage(v: &Value) -> Option<Value> {
@@ -393,10 +421,14 @@ fn wants_stream_usage(body: &Value) -> bool {
 fn stream_chunks(v: &Value, chat: bool, include_usage: bool, mk: &dyn Fn(Vec<Value>, Option<Value>) -> Value) -> Vec<Value> {
     let (text, finish) = chunk_parts(v, chat);
     let logprobs = &v["choices"][0]["logprobs"]; // D91: null unless requested
+    let reasoning = if chat { chunk_reasoning(v) } else { String::new() };
     let mut out = Vec::new();
-    if !(text.is_empty() && finish.is_none() && logprobs.is_null()) {
+    if !(text.is_empty() && finish.is_none() && logprobs.is_null() && reasoning.is_empty()) {
         let choice = if chat {
-            let delta = if text.is_empty() { json!({}) } else { json!({ "content": text }) };
+            let mut delta = if text.is_empty() { json!({}) } else { json!({ "content": text }) };
+            if !reasoning.is_empty() {
+                delta["reasoning_content"] = json!(reasoning);
+            }
             let mut c = json!({ "index": 0, "delta": delta, "finish_reason": finish });
             if !logprobs.is_null() {
                 c["logprobs"] = logprobs.clone();
@@ -500,7 +532,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     if constraint.is_some() && uses_tools {
         return Err(bad_request("`response_format` cannot be combined with `tools` in this version."));
     }
-    let engine = ready_engine(st).await?;
+    let (engine, lease) = ready_engine_for(st, body.get("model").and_then(Value::as_str)).await?;
     // D129: typed translation content becomes the template's instruction, only for a model whose template takes it
     let mut plain = plain;
     if plain.is_some() && engine.typed_translation() && crate::translate_typed::rewrite(&mut body).map_err(|e| bad_request(crate::errcode::english(&e)))? {
@@ -579,7 +611,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         audios,
         constraint,
     };
-    let upstream = engine.chat(req).await.map_err(engine_failure)?;
+    let upstream = lease.hold(engine.chat(req).await.map_err(engine_failure)?);
     Ok(ChatRun { upstream, tool, logprobs })
 }
 
@@ -619,10 +651,11 @@ async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
     }
 
     let (mut text, mut finish, mut usage) = (String::new(), "stop".to_string(), None);
-    let mut lp = Value::Null;
+    let (mut lp, mut thinking) = (Value::Null, String::new());
     let mut events = Box::pin(engine_events(upstream, logprobs));
     while let Some(v) = events.next().await {
         let (t, f) = chunk_parts(&v, true);
+        thinking.push_str(&chunk_reasoning(&v));
         crate::logprobs::merge(&mut lp, &v["choices"][0]["logprobs"]);
         text.push_str(&t);
         if let Some(f) = f {
@@ -644,6 +677,10 @@ async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
         }
         None => json!({ "role": "assistant", "content": text }),
     };
+    let mut message = message;
+    if !thinking.is_empty() {
+        message["reasoning_content"] = json!(thinking);
+    }
     let mut out = json!({ "id": id, "object": "chat.completion", "created": created, "model": model,
         "choices": [{ "index": 0, "message": message, "finish_reason": finish }] });
     if logprobs.is_some() {
@@ -677,6 +714,10 @@ fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: &tools::Too
     let (text, finish) = chunk_parts(v, true);
     let content = |t: String| json!({ "index": 0, "delta": { "content": t }, "finish_reason": null });
     let mut out = Vec::new();
+    let reasoning = chunk_reasoning(v);
+    if !reasoning.is_empty() {
+        out.push(mk(vec![json!({ "index": 0, "delta": { "reasoning_content": reasoning }, "finish_reason": null })], None));
+    }
     if !text.is_empty() {
         let live = ts.feed(&text);
         if !live.is_empty() {
@@ -726,7 +767,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     };
     let suffix = body.get("suffix").and_then(Value::as_str).map(str::to_string);
     let has_suffix = suffix.is_some();
-    let engine = match ready_engine(&st).await {
+    let (engine, lease) = match ready_engine_for(&st, body.get("model").and_then(Value::as_str)).await {
         Ok(e) => e,
         Err(r) => return r,
     };
@@ -762,7 +803,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         None => engine.complete(req).await,
     };
     let upstream = match upstream {
-        Ok(s) => s,
+        Ok(s) => lease.hold(s),
         Err(e) => return engine_failure(e),
     };
     let events = track(engine_events(upstream, logprobs), ticket);
@@ -798,6 +839,18 @@ mod tests {
         assert!(!ct_eq("abc", "abd"));
         assert!(!ct_eq("abc", "abcd"));
         assert!(!ct_eq("", "a"));
+    }
+
+    #[test]
+    fn thinking_switch_is_read_from_chat_template_kwargs_or_the_plain_field() {
+        // D173: llama-server's name (what editors send) wins over the plain field; anything that is not a boolean is absent
+        assert_eq!(parse_enable_thinking(&json!({})), None);
+        assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": { "enable_thinking": false } })), Some(false));
+        assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": { "enable_thinking": true }, "enable_thinking": false })), Some(true));
+        assert_eq!(parse_enable_thinking(&json!({ "enable_thinking": false })), Some(false));
+        assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": { "enable_thinking": "no" }, "enable_thinking": null })), None);
+        assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": null })), None);
+        assert_eq!(parse_sampling(&json!({ "chat_template_kwargs": { "enable_thinking": false } })).enable_thinking, Some(false));
     }
 
     #[test]

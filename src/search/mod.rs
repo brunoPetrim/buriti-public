@@ -6,9 +6,14 @@
 //! model. Meaning is searched with the embedding model of the catalog (D87) running in the own engine on the CPU,
 //! whatever engine answers the chat; without it (or without memory for it) the search is by words, and the screen says so.
 
+pub mod embedders;
+pub mod llama_embed;
+pub mod prompts;
+mod rerank_stage;
 pub mod store;
 pub mod text;
 pub mod walk;
+pub mod watch;
 
 use std::{
     path::PathBuf,
@@ -32,6 +37,7 @@ use crate::{
     native::model::Model,
     server::{active, Shared},
 };
+use llama_embed::Backend;
 use store::{Index, Progress, Store, VecModel};
 use walk::Kind;
 
@@ -45,6 +51,8 @@ pub fn routes() -> Router<Shared> {
         .route("/search/read", post(read_file))
         .route("/search/index", post(create))
         .route("/search/cancel", post(cancel))
+        .route("/search/pause", post(watch_pause))
+        .route("/search/{id}/watch", post(watch_set))
         .route("/search/{id}", delete(remove))
         .route("/search/{id}/update", post(update))
         .route("/search/{id}/query", post(query))
@@ -85,22 +93,35 @@ struct EmbedFile {
     name: String,
     path: PathBuf,
     size: u64,
+    backend: Backend,
 }
 
+/// The embedding file `name` of the models folder (a GGUF that the own engine or the package llama-server can run);
+/// without a name, the default of `embedders::default_file`.
 fn embed_file(st: &Shared, name: Option<&str>) -> Option<EmbedFile> {
     let name = match name {
         Some(n) => n.to_string(),
-        None => embeddings::default_embed_model(&st.paths.models)?,
+        None => embedders::default_file(&st.paths.models, machine().ram_total_mb, llama_ready(st))?,
     };
     if !crate::config::valid_model_name(&name) {
         return None;
     }
     let path = st.paths.models.join(&name);
-    if !crate::config::is_gguf(&path) || embeddings::check_embedder_file(&path).is_err() {
+    if !crate::config::is_gguf(&path) {
         return None;
     }
+    let backend = llama_embed::backend(&path)?;
     let size = std::fs::metadata(&path).ok()?.len();
-    Some(EmbedFile { name, path, size })
+    Some(EmbedFile { name, path, size, backend })
+}
+
+/// The package llama-server is installed (the models EmbeddingGemma and BGE-M3 need it).
+fn llama_ready(st: &Shared) -> bool {
+    st.paths.engine_binary().is_file()
+}
+
+fn engine_missing() -> String {
+    coded("err_search_embed_engine", &[], "This embedding model runs in the llama.cpp engine, which is not installed. Install it in Settings, or choose another embedding model.")
 }
 
 /// The memory plan of D77 for this file next to the chat model; `Shared` = it does not fit now.
@@ -132,6 +153,17 @@ struct ModelVec {
     file: EmbedFile,
     plan: embeddings::Plan,
     loaded: Option<(Model, rayon::ThreadPool)>,
+    /// (llama-server, log file) of a model that runs there (D142)
+    llama: Option<(PathBuf, PathBuf)>,
+}
+
+impl Drop for ModelVec {
+    fn drop(&mut self) {
+        // a model that does not stay resident ends with its job
+        if self.llama.is_some() && self.plan.mode == Mode::OnDemand {
+            llama_embed::release_blocking();
+        }
+    }
 }
 
 impl VecModel for ModelVec {
@@ -141,7 +173,14 @@ impl VecModel for ModelVec {
     fn size(&self) -> u64 {
         self.file.size
     }
+    fn document_input(&self, rel: &str, passage: &str) -> String {
+        prompts::document_input(&self.file.name, rel, passage)
+    }
     fn embed(&mut self, texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
+        if let Some((bin, log)) = &self.llama {
+            let (bin, log, path) = (bin.clone(), log.clone(), self.file.path.clone());
+            return tokio::runtime::Handle::current().block_on(llama_embed::run(&bin, &path, &log, &texts, true)).map_err(embed_failed);
+        }
         if self.loaded.is_none() {
             embeddings::drop_resident(); // never two copies of the model
             let model = Model::load_with(&self.file.path, self.plan.mode == Mode::Dedicated).map_err(embed_failed)?;
@@ -155,13 +194,19 @@ impl VecModel for ModelVec {
     }
 }
 
-/// Models like Qwen3-Embedding expect the question (not the passages) to carry an instruction.
+/// What each model expects around a question (Qwen3-Embedding, EmbeddingGemma: an instruction; BGE-M3: none).
 pub fn question_input(model: &str, question: &str) -> String {
-    if model.to_ascii_lowercase().contains("qwen3-embedding") {
-        format!("Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:{question}")
-    } else {
-        question.to_string()
-    }
+    prompts::query_input(model, question)
+}
+
+/// The vector of a question, from the engine that made the vectors of the index.
+async fn embed_question(st: &Shared, file: &EmbedFile, plan: &embeddings::Plan, question: &str) -> Result<Vec<f32>, String> {
+    let input = question_input(&file.name, question);
+    let out = match file.backend {
+        Backend::Own => embeddings::run_dedicated(file.path.clone(), plan.mode, job_of(vec![input], plan)).await?.vectors,
+        Backend::Llama => llama_embed::run(&st.paths.engine_binary(), &file.path, &st.paths.home.join("embed-engine.log"), &[input], plan.mode == Mode::Dedicated).await?,
+    };
+    out.into_iter().next().ok_or_else(|| "no vector came back".to_string())
 }
 
 // ------------------------------------------------------------------ background job
@@ -198,23 +243,12 @@ fn job_json() -> Value {
 }
 
 /// Starts building `id` in the background; only one at a time.
-async fn start(st: Shared, id: String, path: String, words_only: bool, verify: bool) -> Result<Json<Value>, ApiErr> {
+/// `embedder`: the file that makes the vectors (a new index: the user's choice; an update: the one the index records, so
+/// vectors of two models never mix); `None` = the default of `embedders::default_file`.
+async fn start(st: Shared, id: String, path: String, words_only: bool, verify: bool, embedder: Option<String>) -> Result<Json<Value>, ApiErr> {
     let progress = Arc::new(Progress::default());
-    {
-        let mut j = job_lock();
-        if j.as_ref().is_some_and(|j| j.state == "running") {
-            return Err((StatusCode::CONFLICT, coded("err_search_busy", &[], "Another index is being built. Wait for it or cancel it.")));
-        }
-        *j = Some(Job { id: id.clone(), path: path.clone(), progress: progress.clone(), started: Instant::now(), state: "running", error: None });
-    }
-    // the model, if it is there and fits; otherwise the index is by words (vectors already made are kept)
-    let model = match embed_file(&st, None).filter(|_| !words_only) {
-        Some(file) => {
-            let plan = memory_plan(&st, file.size).await;
-            (plan.mode != Mode::Shared).then(|| ModelVec { file, plan, loaded: None })
-        }
-        None => None,
-    };
+    take_slot(&id, &path, &progress)?;
+    let model = make_model(&st, words_only, embedder.as_deref()).await;
     let st2 = st.clone();
     let id2 = id.clone();
     tokio::spawn(async move {
@@ -222,20 +256,63 @@ async fn start(st: Shared, id: String, path: String, words_only: bool, verify: b
         let result = tokio::task::spawn_blocking(move || run_job(&st2, id2, path, words_only, verify, model, &progress2))
             .await
             .unwrap_or_else(|e| Err(coded("err_search_failed", &[&e.to_string()], format!("Could not index the documents: {e}"))));
-        let mut j = job_lock();
-        if let Some(j) = j.as_mut().filter(|j| Arc::ptr_eq(&j.progress, &progress)) {
-            match result {
-                Ok(()) if progress.cancel.load(SeqCst) => j.state = "cancelled",
-                Ok(()) => j.state = "done",
-                Err(_) if progress.cancel.load(SeqCst) => j.state = "cancelled",
-                Err(e) => {
-                    j.state = "error";
-                    j.error = Some(e);
-                }
-            }
-        }
+        finish_job(&progress, result);
     });
     Ok(Json(json!({ "id": id })))
+}
+
+/// Takes the only job slot: one indexing job at a time, whoever asks (the user or the background scan).
+fn take_slot(id: &str, path: &str, progress: &Arc<Progress>) -> Result<(), ApiErr> {
+    let mut j = job_lock();
+    if j.as_ref().is_some_and(|j| j.state == "running") {
+        return Err((StatusCode::CONFLICT, coded("err_search_busy", &[], "Another index is being built. Wait for it or cancel it.")));
+    }
+    *j = Some(Job { id: id.to_string(), path: path.to_string(), progress: progress.clone(), started: Instant::now(), state: "running", error: None });
+    Ok(())
+}
+
+/// The model, if it is there and fits; otherwise the index is by words (vectors already made are kept).
+async fn make_model(st: &Shared, words_only: bool, embedder: Option<&str>) -> Option<ModelVec> {
+    match embed_file(st, embedder).filter(|_| !words_only) {
+        // a model of the llama.cpp engine without the engine: the vectors the index has are kept
+        Some(file) if file.backend == Backend::Llama && !llama_ready(st) => None,
+        Some(file) => {
+            let plan = memory_plan(st, file.size).await;
+            let llama = (file.backend == Backend::Llama).then(|| (st.paths.engine_binary(), st.paths.home.join("embed-engine.log")));
+            (plan.mode != Mode::Shared).then(|| ModelVec { file, plan, loaded: None, llama })
+        }
+        None => None,
+    }
+}
+
+fn finish_job(progress: &Arc<Progress>, result: Result<(), String>) {
+    let mut j = job_lock();
+    if let Some(j) = j.as_mut().filter(|j| Arc::ptr_eq(&j.progress, progress)) {
+        match result {
+            Ok(()) if progress.cancel.load(SeqCst) => j.state = "cancelled",
+            Ok(()) => j.state = "done",
+            Err(_) if progress.cancel.load(SeqCst) => j.state = "cancelled",
+            Err(e) => {
+                j.state = "error";
+                j.error = Some(e);
+            }
+        }
+    }
+}
+
+/// Writes a finished index unless it is being deleted. "Keep updated" may have been switched while the job ran: the
+/// flag on disk wins over the one the job started with.
+fn save_checked(store: &Store, mut index: Index, progress: &Progress, existed: bool) -> Result<(), String> {
+    let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
+    let id = index.meta.id.clone();
+    // a cancelled build is kept (what was done is useful); one being deleted is not
+    if progress.discard.load(SeqCst) || (existed && !store.path(&id)?.is_file()) {
+        return Err(coded("err_cancelled", &[], "cancelled"));
+    }
+    if let Ok(m) = store.meta(&id) {
+        index.meta.watch = m.watch;
+    }
+    store.save(&index)
 }
 
 fn run_job(st: &Shared, id: String, path: String, words_only: bool, verify: bool, mut model: Option<ModelVec>, progress: &Progress) -> Result<(), String> {
@@ -247,32 +324,181 @@ fn run_job(st: &Shared, id: String, path: String, words_only: bool, verify: bool
     let input = store::BuildInput { id: id.clone(), path, walk, old: old.as_ref(), words_only, verify };
     let t0 = Instant::now();
     let index = store::build(input, model.as_mut().map(|m| m as &mut dyn VecModel), &walk::doc_via_child, progress)?;
-    let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
-    // a cancelled build is kept (what was done is useful); one being deleted is not
-    if progress.discard.load(SeqCst) || (existed && !store.path(&id)?.is_file()) {
-        return Err(coded("err_cancelled", &[], "cancelled"));
-    }
-    store.save(&index)?;
+    let (files, passages) = (index.meta.files, index.meta.passages);
+    save_checked(&store, index, progress, existed)?;
     // no names or paths in the log
-    eprintln!("[search] indexed {} file(s), {} passage(s) in {:.1}s", index.meta.files, index.meta.passages, t0.elapsed().as_secs_f32());
+    eprintln!("[search] indexed {files} file(s), {passages} passage(s) in {:.1}s", t0.elapsed().as_secs_f32());
     Ok(())
+}
+
+// ------------------------------------------------------------------ keep updated (D148)
+
+/// Starts the slow loop that looks at the watched folders. One look per tick, one index at a time, and only when the
+/// machine is free: no answer being generated, not on battery, no other indexing job, not paused.
+pub fn spawn_watcher(st: Shared) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            watch_tick(&st).await;
+        }
+    });
+}
+
+fn job_running() -> bool {
+    job_lock().as_ref().is_some_and(|j| j.state == "running")
+}
+
+async fn watch_tick(st: &Shared) {
+    if watch::WATCHER.paused() {
+        return;
+    }
+    let store = store_of(st);
+    let Ok((list, _)) = tokio::task::spawn_blocking(move || store.list()).await else { return };
+    let m = machine();
+    let interval = watch::interval_for(m.ram_total_mb, m.threads);
+    let now = crate::history::now();
+    // an index the user stopped is completed by the Update button, not by itself (same rule as before a question)
+    for meta in list.into_iter().filter(|m| m.watch && !m.partial) {
+        if !watch::WATCHER.due(&meta.id, now, interval) {
+            continue;
+        }
+        if crate::idle::requests_in_progress() > 0 {
+            watch::WATCHER.set_state(&meta.id, "wait_chat");
+            return;
+        }
+        if watch::on_battery() == Some(true) {
+            watch::WATCHER.set_state(&meta.id, "wait_battery");
+            return;
+        }
+        if job_running() {
+            return;
+        }
+        scan_one(st, meta, m, now).await;
+        return;
+    }
+}
+
+async fn scan_one(st: &Shared, meta: store::Meta, m: text::Machine, now: u64) {
+    let (store, exclude, id) = (store_of(st), excluded(st), meta.id.clone());
+    let pause = watch::pause_for(m.ram_total_mb, m.threads);
+    // the cheap look first: names, sizes and dates; nothing is shown on screen unless something changed
+    let (s2, e2, id2) = (store_of(st), exclude.clone(), id.clone());
+    let peeked = tokio::task::spawn_blocking(move || {
+        let env = watch::Env { store: &s2, exclude: &e2, doc: &walk::doc_via_child, busy: &|| false, pause: Default::default(), tick: Default::default(), now };
+        watch::peek(&env, &id2)
+    })
+    .await;
+    let peeked = match peeked {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => return watch::WATCHER.note_error(&id, now, e),
+        Err(e) => return watch::WATCHER.note_error(&id, now, e.to_string()),
+    };
+    if !matches!(peeked, watch::Peek::Changed(_)) {
+        return watch::WATCHER.note(&id, now, &peeked);
+    }
+    let progress = Arc::new(Progress::default());
+    if take_slot(&id, &meta.path, &progress).is_err() {
+        return; // the user started a job meanwhile: next tick
+    }
+    let model = make_model(st, meta.words_only, meta.model.as_deref()).await;
+    let progress2 = progress.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut model = model;
+        let busy = || crate::idle::requests_in_progress() > 0 || watch::on_battery() == Some(true);
+        let env = watch::Env { store: &store, exclude: &exclude, doc: &walk::doc_via_child, busy: &busy, pause, tick: std::time::Duration::from_secs(1), now };
+        let save = |ix: Index| save_checked(&store, ix, &progress2, true);
+        watch::scan(&watch::WATCHER, &env, &id, model.as_mut().map(|m| m as &mut dyn VecModel), &progress2, &save).map(|_| ())
+    })
+    .await
+    .unwrap_or_else(|e| Err(coded("err_search_failed", &[&e.to_string()], format!("Could not index the documents: {e}"))));
+    finish_job(&progress, result);
+}
+
+#[derive(Deserialize)]
+struct WatchBody {
+    on: bool,
+}
+
+/// "Keep updated" of one index, on or off.
+async fn watch_set(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<WatchBody>) -> Result<Json<Value>, ApiErr> {
+    let store = store_of(&st);
+    blocking(move || {
+        let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
+        store.set_watch(&id, b.on)?;
+        if !b.on {
+            watch::WATCHER.forget(&id);
+        }
+        Ok(Json(json!({ "ok": true })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct PauseBody {
+    paused: bool,
+}
+
+/// Pause or resume every scan (until the program closes).
+async fn watch_pause(Json(b): Json<PauseBody>) -> Json<Value> {
+    watch::WATCHER.set_paused(b.paused);
+    Json(json!({ "paused": b.paused }))
+}
+
+/// What the screen shows about watching: the pause, the interval and one status line per watched index.
+fn watch_json(list: &[store::Meta]) -> Value {
+    let m = machine();
+    let ids: Vec<String> = list.iter().filter(|i| i.watch).map(|i| i.id.clone()).collect();
+    json!({
+        "paused": watch::WATCHER.paused(), "interval": watch::interval_for(m.ram_total_mb, m.threads),
+        // null = this system does not say
+        "battery": watch::on_battery(), "items": watch::WATCHER.all(&ids),
+    })
 }
 
 // ------------------------------------------------------------------ routes
 
-async fn embedder_json(st: &Shared) -> Value {
-    let entry = crate::catalog::CATALOG.iter().find(|e| e.embedding);
+/// One embedding model of the catalog as the screen needs it: is it there, does it fit now, which engine runs it.
+async fn embedder_entry(st: &Shared, entry: &crate::catalog::CatalogEntry, recommended: &str) -> Value {
     let mut out = json!({
-        "installed": false, "fits": false, "mode": null,
-        "catalog_id": entry.map(|e| e.id), "download_bytes": entry.map_or(0, |e| e.size),
+        "installed": false, "fits": false, "mode": null, "usable": false,
+        "catalog_id": entry.id, "name": entry.name, "file": entry.file, "download_bytes": entry.size,
+        "backend": if entry.native { "own" } else { "llama" }, "engine_ready": entry.native || llama_ready(st),
+        "recommended": entry.id == recommended,
     });
-    if let Some(file) = embed_file(st, None) {
+    if let Some(file) = embed_file(st, Some(entry.file)) {
         let plan = memory_plan(st, file.size).await;
         out["installed"] = json!(true);
         out["fits"] = json!(plan.mode != Mode::Shared);
         out["mode"] = json!(plan.mode.name());
-        out["file"] = json!(file.name);
+        out["backend"] = json!(file.backend.name());
+        out["engine_ready"] = json!(file.backend == Backend::Own || llama_ready(st));
+        out["usable"] = json!(plan.mode != Mode::Shared && (file.backend == Backend::Own || llama_ready(st)));
     }
+    out
+}
+
+/// `embedder` = the default one (what an index uses when the user does not choose; same fields as before D142),
+/// `list` = every embedding model of the catalog, with the recommendation for this machine.
+async fn embedder_json(st: &Shared) -> Value {
+    let (ram_mb, ready) = (machine().ram_total_mb, llama_ready(st));
+    let recommended = embedders::recommend(ram_mb, ready);
+    let mut list = Vec::new();
+    for e in crate::catalog::CATALOG.iter().filter(|e| e.embedding && !e.rerank) {
+        list.push(embedder_entry(st, e, recommended).await);
+    }
+    // the default: the one `embed_file(None)` would use, or else the recommended one (to offer its download)
+    let default_file = embed_file(st, None).map(|f| f.name);
+    let chosen = list
+        .iter()
+        .find(|v| default_file.as_deref().is_some_and(|f| v["file"] == f))
+        .or_else(|| list.iter().find(|v| v["catalog_id"] == recommended))
+        .or_else(|| list.first())
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut out = chosen;
+    out["list"] = json!(list);
     out
 }
 
@@ -284,8 +510,9 @@ async fn state(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     let s = st.clone();
     let (list, damaged) = blocking(move || Ok(store_of(&s).list())).await?;
     let ctx = st.settings.read().await.ctx_size;
+    let watching = watch_json(&list);
     Ok(Json(json!({
-        "indexes": list, "damaged": damaged, "job": job_json(),
+        "indexes": list, "damaged": damaged, "job": job_json(), "watch": watching,
         "embedder": embedder_json(&st).await, "machine": machine_json(machine()), "ctx_size": ctx,
     })))
 }
@@ -295,6 +522,9 @@ struct PathBody {
     path: String,
     #[serde(default)]
     words_only: bool,
+    /// the embedding model for a new index (file name of the models folder); absent = the default
+    #[serde(default)]
+    embedder: Option<String>,
 }
 
 /// One file read whole, for "attach" from the app's own file browser. Same limits as an attachment.
@@ -391,7 +621,14 @@ async fn create(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<Jso
         Ok(crate::history::HistoryStore::new_id())
     })
     .await?;
-    start(st, id, path, b.words_only, false).await
+    // a model the user named must be usable now; the default may be missing (the index is then by words)
+    if let (Some(name), false) = (&b.embedder, b.words_only) {
+        let file = embed_file(&st, Some(name)).ok_or_else(|| err400(coded("err_search_embed_missing", &[name], format!("The embedding model {name} is not in the models folder or cannot be used for search."))))?;
+        if file.backend == Backend::Llama && !llama_ready(&st) {
+            return Err(err400(engine_missing()));
+        }
+    }
+    start(st, id, path, b.words_only, false, b.embedder).await
 }
 
 #[derive(Deserialize, Default)]
@@ -407,7 +644,10 @@ async fn update(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<
     let meta = blocking(move || store.meta(&id2)).await?;
     // a folder that is gone (unplugged drive) must not erase the index
     walk::walk(&meta.path, &excluded(&st), walk::Limits::default()).map_err(err400)?;
-    start(st, id, meta.path, meta.words_only, b.verify).await
+    // an update keeps the embedder of the index: vectors of two models never mix. An index with a model that is gone is
+    // updated with the vectors it has; an index made by words only gets the default model, as before.
+    let embedder = meta.model.clone();
+    start(st, id, meta.path, meta.words_only, b.verify, embedder).await
 }
 
 async fn cancel() -> Json<Value> {
@@ -427,6 +667,7 @@ async fn remove(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json
             j.progress.cancel.store(true, SeqCst);
             was_building = true;
         }
+        watch::WATCHER.forget(&id);
         match store.delete(&id) {
             Err(e) if !was_building => Err(e),
             _ => Ok(Json(json!({ "ok": true }))),
@@ -444,12 +685,21 @@ struct QueryBody {
     /// passages per question; 0 = automatic
     #[serde(default)]
     passages: usize,
+    /// sort the best rerank_stage::TOP passages with a reranking model first (D152); off by default
+    #[serde(default)]
+    rerank: bool,
 }
 
 /// The passages for a question, as the block to put before it. `vector` is `None` for a search by words.
 fn answer(index: &Index, question: &str, vector: Option<&[f32]>, ctx: u32, used: usize, m: text::Machine, requested: usize) -> Result<Value, String> {
+    answer_in_order(index, question, vector, ctx, used, m, requested, None)
+}
+
+/// `reordered`: the order of every ranked passage when a reranker already sorted them (D152); `None` = the first stage's own.
+#[allow(clippy::too_many_arguments)]
+fn answer_in_order(index: &Index, question: &str, vector: Option<&[f32]>, ctx: u32, used: usize, m: text::Machine, requested: usize, reordered: Option<Vec<usize>>) -> Result<Value, String> {
     let how = if vector.is_some() { store::How::Both } else { store::How::Words };
-    let ranked = store::rank(index, question, vector, how);
+    let ranked = reordered.unwrap_or_else(|| store::rank(index, question, vector, how));
     let budget = text::budget(ctx, used.max(text::tokens(question)), m, requested);
     let chosen = text::select(ranked.iter().map(|&i| (index.passages[i].text.as_str(), i)), budget);
     if chosen.is_empty() && !ranked.is_empty() {
@@ -489,14 +739,19 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
         None => note = Some(if index.meta.words_only { "words_chosen" } else { "no_model" }),
         Some(name) => match embed_file(&st, Some(name)).filter(|f| f.size == index.meta.model_size) {
             None => note = Some("model_missing"),
+            Some(file) if file.backend == Backend::Llama && !llama_ready(&st) => note = Some("engine_missing"),
             Some(file) => {
                 let plan = memory_plan(&st, file.size).await;
                 if plan.mode == Mode::Shared {
                     note = Some("memory");
                 } else {
-                    let job = job_of(vec![question_input(&file.name, &question)], &plan);
-                    let out = embeddings::run_dedicated(file.path.clone(), plan.mode, job).await.map_err(|e| err400(embed_failed(e)))?;
-                    vector = out.vectors.into_iter().next();
+                    let v = embed_question(&st, &file, &plan, &question).await.map_err(|e| err400(embed_failed(e)))?;
+                    // never compare vectors of another size (another model): by words, and say so
+                    if v.len() == index.meta.dim {
+                        vector = Some(v);
+                    } else {
+                        note = Some("model_mismatch");
+                    }
                 }
             }
         },
@@ -513,7 +768,18 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
     let ctx = st.settings.read().await.ctx_size;
     let passages = index.meta.passages;
     let index_partial = index.meta.partial;
-    let mut out = blocking(move || answer(&index, &question, vector.as_deref(), ctx, b.used_tokens, machine(), b.passages)).await?;
+    let index = std::sync::Arc::new(index);
+    let (mut reordered, mut rerank_note) = (None, None);
+    if b.rerank {
+        match rerank_stage::order(&st, &index, &question, vector.as_deref()).await {
+            Ok(o) => (reordered, rerank_note) = (Some(o), Some("applied")),
+            Err(why) => rerank_note = Some(why),
+        }
+    }
+    let mut out = blocking(move || answer_in_order(&index, &question, vector.as_deref(), ctx, b.used_tokens, machine(), b.passages, reordered)).await?;
+    if let Some(r) = rerank_note {
+        out["rerank"] = json!(r);
+    }
     out["note"] = json!(note);
     out["stale"] = match &changes {
         // an index the user stopped is not completed by itself before a question
@@ -526,3 +792,9 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod llama_embed_tests;
+
+#[cfg(test)]
+mod watch_tests;

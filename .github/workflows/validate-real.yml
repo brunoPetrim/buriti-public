@@ -1,0 +1,721 @@
+# Buriti "validate-real": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# What it adds to ci.yml: on real machines (macOS Apple Silicon, Linux ARM64, Linux x86-64) it runs the NEON tests with the real
+# instructions, the REAL-MODEL tests of the code that had only ever run on Windows (the ignored tests of src/hfmodel/real_tests.rs,
+# the safetensors -> GGUF converter, the reranker, the batch == token-by-token check on a real GGUF), the operating-system checks
+# (certificate store feature, battery rule, rename, mmap, file mode) and the node tool tests. It also runs the CUDA metadata tests
+# (static only: no CUDA kernel runs anywhere here). The browser checks are a separate workflow: validate-browsers.yml.
+#
+# D159: it also builds the RELEASE executable (wall time and size go into the report) and smoke-tests that real program over its own
+# HTTP API on 127.0.0.1 with a temporary data folder (tools/app-smoke.js: the program itself downloads one small catalog model and
+# checks its SHA-256; own engine; chat; /v1; the history file). That is OUR program, not a third-party one. It adds the Qwen3-1.7B
+# 8-bit MLX folder (1.8 GB, hashes from src/catalog_mlx.rs) loaded by the own engine and asked a short prompt.
+#
+# Security (same rules as ci.yml; CLAUDE.md): minimal permissions, only official GitHub actions pinned by commit hash (copied from
+# ci.yml, the tag is in the comment), no secrets, nothing third-party is EXECUTED. The only downloads are DATA files (safetensors,
+# json, .gguf) from huggingface.co; EVERY file is checked against a SHA-256 written in this repository before anything uses it,
+# and a mismatch deletes the file. The CI never downloads or runs llama-server, llama-bench or any other binary. The GGUF files
+# below were made by llama.cpp's converter, but they are used here as data (known-good token ids and logits), never executed.
+# `node tools/check-ci-hashes.js` compares every hash and revision of this file with src/catalog.rs, src/catalog_mlx.rs and
+# tools/mlx-bf16-manifest.txt.
+#
+# Where the hashes come from (a missing hash means a SKIPPED step with a message, never an invented value):
+#  - MLX folders (Qwen3-0.6B 4-bit and 8-bit, Gemma 3 1B 4-bit and 8-bit, Mistral 7B v0.3 4-bit tokenizer files): src/catalog_mlx.rs,
+#    with the full revision of the entry.
+#  - GGUF files (Qwen3-0.6B Q4_K_M, Gemma 3 1B Q4_K_M, Qwen3-Reranker 0.6B Q8_0, Mistral 7B v0.3 Q4_K_M): src/catalog.rs. Their URLs
+#    point at "main" (not a pinned commit); the SHA-256 protects them.
+#  - bf16 parent of Qwen3-0.6B: tools/mlx-bf16-manifest.txt (D149 addendum). The Gemma 3 1B float folder has NO manifest in the
+#    repository, so the float comparison of Gemma SKIPS with a message until tools/mlx-gemma3-1b-bf16-manifest.txt exists.
+#    Manifest format (plain text; the first line sets the revision, then one line per file; the file names are fixed):
+#        revision <40 lowercase hex characters: the full commit of the repository, from the Hub>
+#        <64 lowercase hex characters: SHA-256>  config.json
+#        <sha256>  model.safetensors
+#        <sha256>  model.safetensors.index.json
+#        <sha256>  tokenizer.json
+#        <sha256>  tokenizer_config.json
+#
+# Disk: the macOS ARM runner has only about 14 GB. Each group of downloads is deleted after its tests, and every step that needs
+# space checks it first and SKIPS with a message (which the report shows) when there is not enough.
+# Speed numbers printed here come from a shared, noisy runner, one run: NOT a speed claim.
+name: validate-real
+
+on:
+  workflow_dispatch:
+    inputs:
+      cuda_static:
+        description: "Run the CUDA metadata tests (static check; no GPU, no CUDA kernel runs)"
+        type: boolean
+        default: true
+      mistral_tokenizer:
+        description: "Also check the Mistral v0.3 tokenizer against its GGUF (downloads a 4.4 GB GGUF as data; needs about 7 GB of free disk)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-real-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  real:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 280
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "macOS Apple Silicon ARM64 (real NEON, real models)", os: macos-15 }
+          - { name: "Linux ARM64 (real NEON, real models)", os: ubuntu-24.04-arm }
+          - { name: "Linux x86-64 (AVX2, real models)", os: ubuntu-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Folder for the downloaded data (the runner context is not available in job-level env)
+        shell: bash
+        run: echo "REAL_DATA=$RUNNER_TEMP/real-data" >> "$GITHUB_ENV"
+      - name: Cargo registry cache (dependency sources only, not target)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      # ---- helper for the data downloads: written first, so every later step can use it
+      - name: Helper that downloads one file and refuses it unless the SHA-256 matches
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$REAL_DATA" ci-out
+          cat > "$REAL_DATA/fetch.sh" <<'EOF'
+          # usage: fetch_verified <https url> <expected sha256> <output file>
+          # The file is written to <output>.part, hashed, and moved into place only when the hash is equal; otherwise it is deleted.
+          sha_of() {
+            if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+          }
+          fetch_verified() {
+            url="$1"; want="$2"; out="$3"
+            case "$url" in https://huggingface.co/*) ;; *) echo "refused: not a huggingface.co https url: $url"; return 1 ;; esac
+            case "$want" in *[!0-9a-f]*|"") echo "refused: bad sha256 for $out"; return 1 ;; esac
+            [ "${#want}" -eq 64 ] || { echo "refused: sha256 for $out is not 64 characters"; return 1; }
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              --retry 3 --connect-timeout 30 --max-time 1500 -o "$out.part" "$url" < /dev/null || { rm -f "$out.part"; echo "download failed: $out"; return 1; }
+            got="$(sha_of "$out.part")"
+            if [ "$got" != "$want" ]; then
+              rm -f "$out.part"
+              echo "SHA-256 MISMATCH for $out: wanted $want, got $got. The file was deleted and is NOT used."
+              return 1
+            fi
+            mv "$out.part" "$out"
+            echo "verified $out ($want)"
+          }
+          # note_data <name> <verified|skipped|failed|info> <message>: one line of ci-out/data.tsv, read by tools/ci-report.js
+          note_data() {
+            mkdir -p "$GITHUB_WORKSPACE/ci-out"
+            printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$GITHUB_WORKSPACE/ci-out/data.tsv"
+          }
+          free_gb() { df -Pk "$REAL_DATA" | awk 'NR == 2 { print int($4 / 1048576) }'; }
+          # need_disk <gb> <name>: returns 1 (and records the reason) when less than <gb> GB are free
+          need_disk() {
+            have="$(free_gb)"
+            if [ "$have" -lt "$1" ]; then
+              echo "SKIPPED: $2 needs about $1 GB of free disk, only $have GB are free."
+              note_data "$2" skipped "needs about $1 GB free disk, only $have GB free"
+              return 1
+            fi
+          }
+          # get_folder <name> <dest dir> <repo> <40-hex revision>; "<file> <sha256>" lines on stdin. Creates <dest>.ok when all files verified.
+          get_folder() {
+            name="$1"; dest="$2"; repo="$3"; rev="$4"
+            rm -f "$dest.ok"; mkdir -p "$dest"
+            while read -r f sha; do
+              [ -n "$f" ] || continue
+              fetch_verified "https://huggingface.co/$repo/resolve/$rev/$f" "$sha" "$dest/$f" || { note_data "$name" failed "download or SHA-256 check of $f failed"; return 1; }
+            done
+            touch "$dest.ok"
+            note_data "$name" verified "$repo at $rev, every file SHA-256 checked"
+          }
+          # get_file <name> <url> <sha256> <output file>: one file; creates <output>.ok
+          get_file() {
+            rm -f "$4.ok"
+            fetch_verified "$2" "$3" "$4" || { note_data "$1" failed "download or SHA-256 check failed"; return 1; }
+            touch "$4.ok"
+            note_data "$1" verified "SHA-256 checked, $2"
+          }
+          # get_manifest_folder <name> <dest dir> <repo> <manifest>: reads revision and hashes of the 5 fixed files from the manifest;
+          # SKIPS (return 0, with a note) when the manifest is missing or incomplete. Nothing is invented.
+          get_manifest_folder() {
+            name="$1"; dest="$2"; repo="$3"; m="$4"
+            rm -f "$dest.ok"
+            if [ ! -f "$m" ]; then
+              echo "SKIPPED: $m does not exist. The repository has no full revision and no SHA-256 for $repo, so it is NOT downloaded."
+              note_data "$name" skipped "no $m: the repository has no revision and no SHA-256 for $repo"
+              return 0
+            fi
+            rev="$(awk '$1 == "revision" && length($2) == 40 && $2 !~ /[^0-9a-f]/ { print $2; exit }' "$m")"
+            if [ -z "$rev" ]; then echo "SKIPPED: $m has no valid 'revision <40 hex>' line."; note_data "$name" skipped "$m has no valid revision line"; return 0; fi
+            mkdir -p "$dest"
+            n=0
+            for f in config.json model.safetensors model.safetensors.index.json tokenizer.json tokenizer_config.json; do
+              sha="$(awk -v n="$f" '$2 == n && length($1) == 64 && $1 !~ /[^0-9a-f]/ { print $1; exit }' "$m")"
+              if [ -z "$sha" ]; then echo "SKIPPED: $m has no SHA-256 line for $f."; note_data "$name" skipped "$m has no SHA-256 for $f"; return 0; fi
+              fetch_verified "https://huggingface.co/$repo/resolve/$rev/$f" "$sha" "$dest/$f" || { note_data "$name" failed "download or SHA-256 check of $f failed"; return 1; }
+              n=$((n + 1))
+            done
+            [ "$n" -eq 5 ] || return 1
+            touch "$dest.ok"
+            note_data "$name" verified "$repo at $rev, hashes from $m"
+          }
+          EOF
+          . "$REAL_DATA/fetch.sh"
+          note_data "disk at the start" info "$(free_gb) GB free in the data folder"
+      # ---- the code under test (same phases and names as ci.yml, so tools/ci-report.js reads them)
+      - name: Build the tests
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+      - name: Tests (the project's dev profile, which is already opt-level 3)
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run test -- cargo test --locked
+      - name: NEON tests again, with output (real NEON instructions on the ARM runners; the MXFP4 NEON kernel and the Q4_1 kernels of the MLX path included)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run neon -- cargo test --locked neon -- --nocapture
+      - name: Machine facts as the program sees them (must say NEON on the ARM runners)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: Operating-system probes (battery rule without a battery, rename over a file, mmap, file mode, case sensitivity)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run platform_probe -- cargo test --locked ci_platform_report -- --ignored --nocapture
+      - name: Node tool tests (tools/*.test.js that exist in this checkout, and the self-test of the report tool)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          node --version
+          node tools/ci-report.js run node_selftest -- node tools/ci-report.js --self-test
+          files="$(ls tools/*.test.js 2>/dev/null | tr '\n' ' ')"
+          if [ -z "$files" ]; then echo "no tools/*.test.js in this checkout"; exit 0; fi
+          echo "files: $files"
+          # shellcheck disable=SC2086
+          node tools/ci-report.js run node_tests -- node --test $files
+      - name: Kernel micro-benchmarks (noisy shared runner, one run, NOT a speed claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
+          node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      # ================= the release build and a smoke test of the real program (D159). Our own program only.
+      - name: Release build (cargo build --release; the wall time is a phase of the report; skips when the disk is too small)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 80
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 5 "release build" || exit 0
+          node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: Smoke test of the release program over its own HTTP API (it downloads one small catalog model through its own route, SHA-256 checked by the program)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 50
+        shell: bash
+        env:
+          BURITI_BIN: target/release/buriti
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable (the release build was skipped or failed)."; note_data "app smoke test" skipped "no release executable"; exit 0; fi
+          need_disk 2 "app smoke test (one small catalog model)" || exit 0
+          node tools/ci-report.js run app_smoke -- node tools/app-smoke.js --out ci-out
+      - name: Free the disk (release build)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          rm -rf target/release
+          note_data "disk after the release build and smoke test" info "$(free_gb) GB free"
+      # ================= group 1: Qwen3-0.6B (4-bit, 8-bit, bf16 parent, Q4_K_M GGUF): MLX path, converter, real batch check
+      - name: Download the 4-bit MLX folder (Qwen3-0.6B-4bit, pinned revision, hashes from src/catalog_mlx.rs)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 2 "qwen3-0.6b-4bit" || exit 0
+          get_folder "qwen3-0.6b-4bit" "$REAL_DATA/q4" mlx-community/Qwen3-0.6B-4bit 73e3e38d981303bc594367cd910ea6eb48349da8 <<'HASHES'
+          config.json 15d3ac26c043ae477273ed5802ee0f0b33bb14f18c9d3dd70910c02d906e3f1f
+          model.safetensors 392e8d466d56100ada00eb82031fb854297fc9e389b7d303eba3af114e87bce2
+          model.safetensors.index.json 7b294141456f6904936db03c00bca50fb5f6198f652fe8483f9cd2a1018accfb
+          tokenizer.json aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4
+          tokenizer_config.json 253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0
+          HASHES
+      - name: Download the 8-bit MLX folder (Qwen3-0.6B-8bit, pinned revision, hashes from src/catalog_mlx.rs)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 3 "qwen3-0.6b-8bit" || exit 0
+          get_folder "qwen3-0.6b-8bit" "$REAL_DATA/q8" mlx-community/Qwen3-0.6B-8bit 11de96878523501bcaa86104e3c186de07ff9068 <<'HASHES'
+          config.json 9f387dcb1bf045cadb34a36e67569abd73c00e5322603df2b19d0c0f8cc9d240
+          model.safetensors 3ad5c96e0a476d4eee48e9f525d0ee0a3f1830b3e5b8e17b441de0661e921397
+          model.safetensors.index.json 45addf7779cdbd5af18d92f9f7b79c188f6ebbf32cff7b4ae7dbe68a91340ebc
+          tokenizer.json aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4
+          tokenizer_config.json 8e7dd4250db58b2a29792562d727b2715dc0fe79a94b446caa4c07db39eceba6
+          HASHES
+      - name: Download the bf16 parent (needs tools/mlx-bf16-manifest.txt; SKIPS when it is missing, nothing is invented)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 4 "qwen3-0.6b-bf16" || exit 0
+          get_manifest_folder "qwen3-0.6b-bf16" "$REAL_DATA/bf16" mlx-community/Qwen3-0.6B-bf16 tools/mlx-bf16-manifest.txt
+      - name: "Download the Qwen3-0.6B Q4_K_M GGUF (hash from src/catalog.rs, data = known-good token ids and logits)"
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 2 "qwen3-0.6b-q4_k_m.gguf" || exit 0
+          get_file "qwen3-0.6b-q4_k_m.gguf" https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf \
+            ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"
+      - name: Real MLX 4-bit model, load + greedy generation + speed (speed is noisy, NOT a claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/q4.ok" ]; then echo "SKIPPED: the 4-bit folder is not verified on disk."; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q4"
+          if [ -f "$REAL_DATA/bf16.ok" ]; then export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/bf16"; fi
+          node tools/ci-report.js run mlx_real_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
+      - name: Real MLX 4-bit model against the bf16 reference and the GGUF tokenizer (needs the bf16 folder)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/q4.ok" ] || [ ! -f "$REAL_DATA/bf16.ok" ]; then
+            echo "SKIPPED: needs the verified 4-bit folder AND the verified bf16 folder (see the bf16 download step). Without it the test would return silently, so it is not started."
+            exit 0
+          fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q4"
+          export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/bf16"
+          if [ -f "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_MLX_GGUF="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"; fi
+          node tools/ci-report.js run mlx_real_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
+      - name: Real MLX 8-bit (through Q8_0), D154, requantization error against the bf16 weights
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/q8.ok" ] || [ ! -f "$REAL_DATA/bf16.ok" ]; then
+            echo "SKIPPED: needs the verified 8-bit folder AND the verified bf16 folder."
+            exit 0
+          fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q8"
+          export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/bf16"
+          node tools/ci-report.js run mlx8_requant -- cargo test --locked hfmodel::real_tests::mlx_real_8bit_requantization_error_against_the_float_weights -- --ignored --exact --nocapture --test-threads=1
+      - name: Real MLX 8-bit model against the bf16 reference and the Q4_K_M GGUF (errors, KL, token ids)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+          BURITI_TEST_MLX_LABEL: "MLX8"
+        run: |
+          if [ ! -f "$REAL_DATA/q8.ok" ] || [ ! -f "$REAL_DATA/bf16.ok" ]; then
+            echo "SKIPPED: needs the verified 8-bit folder AND the verified bf16 folder."
+            exit 0
+          fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q8"
+          export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/bf16"
+          if [ -f "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_MLX_GGUF="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"; fi
+          node tools/ci-report.js run mlx8_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
+      - name: Real MLX 8-bit model, load + greedy generation + speed (speed is noisy, NOT a claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/q8.ok" ]; then echo "SKIPPED: the 8-bit folder is not verified on disk."; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q8"
+          node tools/ci-report.js run mlx8_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
+      - name: Real GGUF in the own engine, batch prefill == token by token on real weights (D153 NEON kernels with real Q4_K/Q6_K data)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          if [ ! -f "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: the GGUF is not verified on disk."; exit 0; fi
+          export BURITI_TEST_MODEL="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"
+          node tools/ci-report.js run gguf_real_batch -- cargo test --locked new_arch_real -- --ignored --nocapture --test-threads=1
+      - name: Real safetensors -> GGUF converter on the bf16 folder (D151; writes two files of about 1.2 GB into a scratch folder, deleted by the test)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          if [ ! -f "$REAL_DATA/bf16.ok" ]; then echo "SKIPPED: needs the verified bf16 folder."; exit 0; fi
+          need_disk 4 "convert_real scratch files" || exit 0
+          mkdir -p "$REAL_DATA/convert-scratch"
+          export BURITI_TEST_CONVERT_DIR="$REAL_DATA/bf16"
+          export BURITI_TEST_CONVERT_OUT="$REAL_DATA/convert-scratch"
+          if [ -f "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_CONVERT_GGUF="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"; fi
+          node tools/ci-report.js run convert_real -- cargo test --locked convert_real_folder_matches_the_loader_bit_for_bit -- --ignored --nocapture --test-threads=1
+          rm -rf "$REAL_DATA/convert-scratch"
+      - name: Free the disk (group 1 data)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          rm -rf "$REAL_DATA/q4" "$REAL_DATA/q8" "$REAL_DATA/bf16" "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf" "$REAL_DATA"/*.ok
+          note_data "disk after group 1" info "$(free_gb) GB free"
+      # ================= group 1b: Qwen3-1.7B 8-bit MLX folder (1.8 GB): loaded by the own engine and asked a short prompt (D159)
+      - name: Download the Qwen3-1.7B 8-bit MLX folder (pinned revision, hashes from src/catalog_mlx.rs, entry qwen3-1.7b-8bit)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 4 "qwen3-1.7b-8bit" || exit 0
+          get_folder "qwen3-1.7b-8bit" "$REAL_DATA/q17" mlx-community/Qwen3-1.7B-8bit 8c24f6782a91421513803ce527a27dcc560ab904 <<'HASHES'
+          config.json a1b1e21c63d5a1b9b6c6829138aeb3146256b6c4803a7064a6268f00f8b2526d
+          model.safetensors 91362cba4bbb481560ef149af63d88f2a542071c4c63df919b6021afd9fdee7e
+          model.safetensors.index.json 45c1f4ce8a2a35c75fbf973ffd70928f99d8072c3f94e6ffb656bc6c9ecf5ecd
+          tokenizer.json aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4
+          tokenizer_config.json 253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0
+          HASHES
+      - name: Real Qwen3-1.7B 8-bit, the own engine loads it and completes a short prompt (asserts full length, not degenerate, names Paris; the timing is noisy, NOT a claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/q17.ok" ]; then echo "SKIPPED: the 1.7B 8-bit folder is not verified on disk. (Without it the test would return silently, so it is not started.)"; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q17"
+          node tools/ci-report.js run qwen17_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1
+      - name: Free the disk (group 1b data)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          rm -rf "$REAL_DATA/q17" "$REAL_DATA"/*.ok
+          note_data "disk after group 1b" info "$(free_gb) GB free"
+      # ================= group 2: Gemma 3 1B (4-bit and 8-bit MLX folders, Q4_K_M GGUF, SentencePiece tokenizer, sliding window)
+      - name: Download the Gemma 3 1B folders and GGUF (pinned revisions and hashes from src/catalog_mlx.rs and src/catalog.rs)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          if need_disk 2 "gemma-3-1b-it-4bit"; then
+            get_folder "gemma-3-1b-it-4bit" "$REAL_DATA/g4" mlx-community/gemma-3-1b-it-4bit 2d44e83dc9e80843d22fb941d3d699a0b1351aa6 <<'HASHES'
+          config.json 8a92da3198f0d46af9d13b81f70950d3a673ddc2b2569fc3ea0d029cc3f9bf9e
+          model.safetensors 229f1dfe07d60d4af01e7b2e356b3d33f00c2c1c1b02394d7b3a70e6700405de
+          model.safetensors.index.json b479eca1f14de16218fc5f45aa270d008944cd3f261f78e90f9b718c8857faef
+          tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+          tokenizer_config.json bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1
+          HASHES
+          fi
+          if need_disk 4 "gemma-3-1b-it-8bit"; then
+            get_folder "gemma-3-1b-it-8bit" "$REAL_DATA/g8" mlx-community/gemma-3-1b-it-8bit 7b963136f21d05ca8b367c93a9c47a7944ad281a <<'HASHES'
+          config.json 11609c5a184ab6c9dfc05cbff358e91b14116f150676997cbe5e0642a5102296
+          model.safetensors c0795eea60413fc455178c1d81f78bcf382af17ca530da4ddcf3838bc63746e8
+          model.safetensors.index.json b29b2ad4ed2d6e49e18c27d16f4762de972fc6ae7ebc54c720368db7e3cd6c58
+          tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+          tokenizer_config.json bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1
+          HASHES
+          fi
+          if need_disk 3 "gemma-3-1b-it-q4_k_m.gguf"; then
+            get_file "gemma-3-1b-it-q4_k_m.gguf" https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf \
+              8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135 "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
+          fi
+          if need_disk 4 "gemma-3-1b-it-bf16 (float reference)"; then
+            get_manifest_folder "gemma-3-1b-it-bf16 (float reference)" "$REAL_DATA/gfloat" mlx-community/gemma-3-1b-it-bf16 tools/mlx-gemma3-1b-bf16-manifest.txt
+          fi
+          true
+      - name: Real Gemma 3 1B, MLX 4-bit against the GGUF, direct (D154)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+          BURITI_TEST_MLX_LABEL: "Gemma-MLX4"
+          BURITI_TEST_MLX_GGUF_LABEL: "Gemma-Q4_K_M"
+        run: |
+          if [ ! -f "$REAL_DATA/g4.ok" ] || [ ! -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: needs the verified 4-bit folder AND the verified GGUF."; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/g4"
+          export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
+          node tools/ci-report.js run gemma4_direct -- cargo test --locked hfmodel::real_tests::mlx_real_model_direct_against_gguf -- --ignored --exact --nocapture --test-threads=1
+      - name: Real Gemma 3 1B, MLX 8-bit against the GGUF, direct (D154)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+          BURITI_TEST_MLX_LABEL: "Gemma-MLX8"
+          BURITI_TEST_MLX_GGUF_LABEL: "Gemma-Q4_K_M"
+        run: |
+          if [ ! -f "$REAL_DATA/g8.ok" ] || [ ! -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: needs the verified 8-bit folder AND the verified GGUF."; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/g8"
+          export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
+          node tools/ci-report.js run gemma8_direct -- cargo test --locked hfmodel::real_tests::mlx_real_model_direct_against_gguf -- --ignored --exact --nocapture --test-threads=1
+      - name: Real Gemma 3 1B against its float parent (only when tools/mlx-gemma3-1b-bf16-manifest.txt exists; SKIPS otherwise)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/gfloat.ok" ]; then echo "SKIPPED: no verified float folder of Gemma 3 1B (no manifest in the repository). The 4-bit and 8-bit errors are then measured only against the GGUF."; exit 0; fi
+          export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/gfloat"
+          if [ -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"; fi
+          export BURITI_TEST_MLX_GGUF_LABEL="Gemma-Q4_K_M"
+          if [ -f "$REAL_DATA/g4.ok" ]; then
+            BURITI_TEST_MLX_DIR="$REAL_DATA/g4" BURITI_TEST_MLX_LABEL="Gemma-MLX4" node tools/ci-report.js run gemma4_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
+          fi
+          if [ -f "$REAL_DATA/g8.ok" ]; then
+            BURITI_TEST_MLX_DIR="$REAL_DATA/g8" BURITI_TEST_MLX_LABEL="Gemma-MLX8" node tools/ci-report.js run gemma8_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
+          fi
+      - name: Real Gemma 3 1B, prompt above the 512-token sliding window, last position (4-bit and 8-bit against the GGUF)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+          BURITI_TEST_MLX_GGUF_LABEL: "Gemma-Q4_K_M"
+        run: |
+          if [ ! -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: needs the verified GGUF."; exit 0; fi
+          export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
+          if [ -f "$REAL_DATA/g4.ok" ]; then
+            BURITI_TEST_MLX_DIR="$REAL_DATA/g4" BURITI_TEST_MLX_LABEL="Gemma-MLX4" node tools/ci-report.js run gemma4_long -- cargo test --locked hfmodel::real_tests::mlx_real_model_long_prompt_last_position -- --ignored --exact --nocapture --test-threads=1
+          else echo "SKIPPED: the 4-bit folder is not verified."; fi
+          if [ -f "$REAL_DATA/g8.ok" ]; then
+            BURITI_TEST_MLX_DIR="$REAL_DATA/g8" BURITI_TEST_MLX_LABEL="Gemma-MLX8" node tools/ci-report.js run gemma8_long -- cargo test --locked hfmodel::real_tests::mlx_real_model_long_prompt_last_position -- --ignored --exact --nocapture --test-threads=1
+          else echo "SKIPPED: the 8-bit folder is not verified."; fi
+      - name: Real Gemma 3 1B, SentencePiece tokenizer.json against the GGUF tokenizer
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          if [ ! -f "$REAL_DATA/g4.ok" ] || [ ! -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: needs the verified 4-bit folder (tokenizer files) AND the verified GGUF."; exit 0; fi
+          export BURITI_TEST_SPM_DIR="$REAL_DATA/g4"
+          export BURITI_TEST_SPM_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
+          export BURITI_TEST_SPM_ARCH="gemma3"
+          node tools/ci-report.js run gemma_spm -- cargo test --locked spm_real_tokenizer_matches_the_gguf -- --ignored --nocapture --test-threads=1
+      - name: Real Gemma 3 1B 4-bit, load + greedy generation + speed (speed is noisy, NOT a claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/g4.ok" ]; then echo "SKIPPED: the 4-bit folder is not verified on disk."; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/g4"
+          node tools/ci-report.js run gemma4_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
+      - name: Free the disk (group 2 data)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          rm -rf "$REAL_DATA/g4" "$REAL_DATA/g8" "$REAL_DATA/gfloat" "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf" "$REAL_DATA"/*.ok
+          note_data "disk after group 2" info "$(free_gb) GB free"
+      # ================= group 3: Qwen3-Reranker 0.6B Q8_0 in the own engine (D152)
+      - name: Download the Qwen3-Reranker 0.6B Q8_0 GGUF (hash from src/catalog.rs; data)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 2 "qwen3-reranker-0.6b-q8_0.gguf" || exit 0
+          get_file "qwen3-reranker-0.6b-q8_0.gguf" https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf \
+            22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48 "$REAL_DATA/qwen3-reranker-0.6b-q8_0.gguf"
+      - name: Real reranker in the own engine (rerank_tests::real_*; the comparison with llama.cpp is NOT possible here)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          if [ ! -f "$REAL_DATA/qwen3-reranker-0.6b-q8_0.gguf.ok" ]; then echo "SKIPPED: the reranker GGUF is not verified on disk. (Without it these tests print 'skipping' and pass, so they are not started.)"; exit 0; fi
+          export BURITI_TEST_RERANKER="$REAL_DATA/qwen3-reranker-0.6b-q8_0.gguf"
+          node tools/ci-report.js run rerank_real -- cargo test --locked rerank_tests::real_ -- --nocapture --test-threads=1
+      - name: Free the disk (group 3 data)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          rm -rf "$REAL_DATA/qwen3-reranker-0.6b-q8_0.gguf" "$REAL_DATA"/*.ok
+          note_data "disk after group 3" info "$(free_gb) GB free"
+      # ================= group 4 (only when asked): Mistral 7B v0.3 SentencePiece tokenizer against its GGUF (metadata only is read from the GGUF)
+      - name: Download the Mistral v0.3 tokenizer files and the Q4_K_M GGUF (4.4 GB, only when asked)
+        if: always() && inputs.mistral_tokenizer
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 7 "mistral-7b-v0.3 tokenizer check" || exit 0
+          get_folder "mistral-7b-instruct-v0.3 tokenizer files" "$REAL_DATA/mis" mlx-community/Mistral-7B-Instruct-v0.3-4bit a4b8f870474b0eb527f466a03fbc187830d271f5 <<'HASHES'
+          config.json efc145d2f53d6d6ef2639be0556b4ecf6faac6cf8a7199ad2b7bb5ebcf443bdd
+          tokenizer.json e553af6fff7d7ad76e830608b218c5c0b0822998d5a1a96099a74cd3c1cb1a49
+          tokenizer_config.json e8fbcfef34d855dba2c7f1d91a2c5470cf493d00ecfd06488ce21e45325bc8ae
+          HASHES
+          get_file "mistral-7b-instruct-v0.3-q4_k_m.gguf" https://huggingface.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF/resolve/main/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf \
+            1270d22c0fbb3d092fb725d4d96c457b7b687a5f5a715abe1e818da303e562b6 "$REAL_DATA/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf"
+      - name: Real Mistral v0.3 tokenizer.json against the GGUF tokenizer (only when asked)
+        if: always() && inputs.mistral_tokenizer
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          if [ ! -f "$REAL_DATA/mis.ok" ] || [ ! -f "$REAL_DATA/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: needs the verified tokenizer files AND the verified GGUF."; exit 0; fi
+          export BURITI_TEST_SPM_DIR="$REAL_DATA/mis"
+          export BURITI_TEST_SPM_GGUF="$REAL_DATA/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf"
+          export BURITI_TEST_SPM_ARCH="llama"
+          node tools/ci-report.js run mistral_spm -- cargo test --locked spm_real_tokenizer_matches_the_gguf -- --ignored --nocapture --test-threads=1
+      - name: Free the disk (group 4 data)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          rm -rf "$REAL_DATA/mis" "$REAL_DATA/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf" "$REAL_DATA"/*.ok
+          note_data "disk after the downloads" info "$(free_gb) GB free"
+      # ================= the operating-system certificate store feature (D138): LAST, because it recompiles and needs disk
+      - name: cargo build --features system-certs (the operating-system certificate store; type-checked only on Windows so far)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 3 "system-certs build" || exit 0
+          node tools/ci-report.js run syscerts_build -- cargo build --locked --features system-certs
+      - name: cargo test --features system-certs netcfg
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 3 "system-certs netcfg tests" || exit 0
+          node tools/ci-report.js run syscerts_netcfg -- cargo test --locked --features system-certs netcfg
+      # ---- report: ONE block (BURITI-CI-REPORT v1) that now also carries real_models, platform and the extra phases
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
+      - name: Fail the job if the build or the tests failed
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js gate
+
+  cuda-static:
+    name: CUDA metadata (static check only, no GPU)
+    if: github.event.repository.private == false && inputs.cuda_static
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      - name: Build the tests
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+      # What this checks: the CUDA package logic of src/download/cuda.rs (asset names, which release is picked, the SHA-256 digest
+      # requirement, the driver/GPU-generation rules, the archive safety, a download against a LOCAL mock server) and the shape of the
+      # MLX and GGUF catalogs (64-hex hashes, https huggingface.co URLs). There is no static CUDA hash table in the repository: the
+      # hashes of the real packages come from the GitHub release at run time. Nothing here runs a CUDA kernel or touches a GPU.
+      - name: CUDA and catalog metadata tests (filtered run; this is the "test" phase of this job's report, NOT the full suite)
+        shell: bash
+        run: node tools/ci-report.js run test -- cargo test --locked -- download::cuda::tests catalog
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "CUDA metadata (static check only, no GPU)"
+        run: |
+          node tools/ci-report.js report
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            { echo; echo "**Static check only: no CUDA kernel and no GPU ran in this job. The test counts above are for a FILTERED run (download::cuda::tests and the catalog tests), not the full suite.**"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "NOTE: static check only. No CUDA kernel and no GPU ran. The test counts are for a filtered run."
+      - name: Fail the job if the build or the tests failed
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js gate

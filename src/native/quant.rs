@@ -100,6 +100,7 @@ pub fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
                 }
             }
         }
+        Dtype::MXFP4 => super::mxfp4::dequant_block(blk, out),
         Dtype::Q4K => {
             let d = f16_at(blk, 0);
             let dmin = f16_at(blk, 2);
@@ -191,6 +192,24 @@ pub fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
     s
 }
 
+/// `BURITI_BF16_ACT=1` (diagnostic only, D167): the activation of every BF16 matrix product is rounded to bf16 first, which is what
+/// llama.cpp is believed to do (the vec_dot type of BF16 is BF16); in the comparison of D167 it did NOT reduce the gap. Off by default:
+/// the own engine keeps the activation in f32 for BF16 and F16 weights.
+pub fn bf16_act() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BURITI_BF16_ACT").is_some())
+}
+
+/// Round to nearest even to bf16 and back.
+pub fn round_bf16(x: &[f32]) -> Vec<f32> {
+    x.iter()
+        .map(|v| {
+            let b = v.to_bits();
+            f32::from_bits((b.wrapping_add(0x7FFF + ((b >> 16) & 1))) & 0xFFFF_0000)
+        })
+        .collect()
+}
+
 /// Produto de uma linha quantizada (bytes) por um vetor `x` de floats.
 /// No x86_64, usa a versão compilada com AVX2+FMA quando a CPU suporta (checado em tempo de
 /// execução, então o mesmo binário roda em CPUs antigas). Em ARM64 o NEON já é o padrão.
@@ -205,10 +224,15 @@ pub fn dot_row(dtype: Dtype, row: &[u8], x: &[f32]) -> f32 {
     dot_row_impl(dtype, row, x)
 }
 
+#[cfg(all(test, target_arch = "x86_64"))]
+pub(crate) fn has_avx2_fma_for_test() -> bool {
+    has_avx2_fma()
+}
+
 #[cfg(target_arch = "x86_64")]
 fn has_avx2_fma() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"))
+    *OK.get_or_init(|| (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma"))
 }
 
 #[cfg(target_arch = "x86_64")]

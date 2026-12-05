@@ -1,6 +1,36 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Writes a secret (a key, a password) so that nobody else on the machine can read it, on Unix: a folder that THIS call creates
+/// is made `0700` (a folder that already exists, such as a home folder, is left as it is), and the file is created with `0600`
+/// from the start (no window with the default mode); an existing file is tightened too. On Windows the profile folder is
+/// already private to the user, so this is a plain write.
+pub fn write_private(file: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let existed = dir.exists();
+        std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        if !existed {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        #[cfg(not(unix))]
+        let _ = existed;
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+        let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+        f.write_all(data)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(file, data)
+    }
+}
+
 /// Configurações editáveis pela interface web.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -32,6 +62,9 @@ pub struct Settings {
     pub fim_mode: String,
     /// Unload the model after some time without requests (D85): "auto" (the machine decides), "never" or minutes.
     pub idle_unload: String,
+    /// Per-model override of `idle_unload` (D146): the model id as `/v1/models` names it (file name, or `mlx/<id>`) to
+    /// `"never"` or a number of minutes (1 to 1440). A model that is not listed uses `idle_unload`.
+    pub idle_models: std::collections::BTreeMap<String, String>,
     /// Requests that run at the same time (D92): "auto" (the memory plan decides) or 1 to 8. 1 = one at a time.
     pub parallel: String,
     /// Detail of the audio the model receives (D114): "auto", "normal" (187 tokens per 30 s, as llama.cpp) or "high" (375).
@@ -42,9 +75,13 @@ pub struct Settings {
     pub transcribe_engine: String,
     /// Id of the Whisper model (`whisper::models`); "" = the first one installed.
     pub whisper_model: String,
+    /// CUDA package of llama.cpp (D133): which CUDA version to download, "auto" (the machine decides), "12" or "13".
+    pub cuda_version: String,
     /// LoRA adapters (D127), applied in order on top of the model: the path of each `.gguf` file (used where it is, never
     /// copied) and a scale from 0 to 2. Own engine (CPU only) and llama.cpp (`--lora`).
     pub lora: Vec<LoraEntry>,
+    /// llama.cpp options for models bigger than the video memory (D140): experts in RAM, KV cache type, flash attention, load mode.
+    pub llama_opts: crate::llama_opts::LlamaOpts,
 }
 
 /// One LoRA adapter of the settings.
@@ -77,11 +114,14 @@ impl Default for Settings {
             fim_model_path: String::new(),
             fim_mode: "auto".into(),
             idle_unload: "auto".into(),
+            idle_models: Default::default(),
             parallel: "auto".into(),
             audio_detail: "auto".into(),
             transcribe_engine: "auto".into(),
             whisper_model: String::new(),
+            cuda_version: "auto".into(),
             lora: Vec::new(),
+            llama_opts: Default::default(),
         }
     }
 }
@@ -97,7 +137,7 @@ impl Settings {
             let p = Path::new(&self.model_path);
             if self.model_path.contains('\0')
                 || !p.is_absolute()
-                || !self.model_path.to_ascii_lowercase().ends_with(".gguf")
+                || !(self.model_path.to_ascii_lowercase().ends_with(".gguf") || crate::hfmodel::folder::is_hf_dir(p))
             {
                 return Err(crate::errcode::coded("err_model_path", &[], "Invalid path: use the full path of a .gguf file."));
             }
@@ -140,6 +180,7 @@ impl Settings {
         if self.idle_unload != "never" && !self.idle_unload.parse::<u32>().is_ok_and(|m| (1..=1440).contains(&m)) {
             self.idle_unload = "auto".into();
         }
+        self.idle_models = sanitize_idle_models(std::mem::take(&mut self.idle_models))?; // D146
         self.parallel = crate::parallel::normalize_setting(&self.parallel); // D92
         self.audio_detail = self.audio_detail.trim().to_ascii_lowercase();
         if self.audio_detail != "normal" && self.audio_detail != "high" {
@@ -154,6 +195,12 @@ impl Settings {
         if !crate::whisper::models::valid_id(&self.whisper_model) {
             self.whisper_model.clear();
         }
+        // CUDA version (D133): anything but "12" or "13" means "auto"
+        self.cuda_version = self.cuda_version.trim().to_ascii_lowercase();
+        if self.cuda_version != "12" && self.cuda_version != "13" {
+            self.cuda_version = "auto".into();
+        }
+        self.llama_opts = self.llama_opts.sanitize()?; // D140
         // LoRA adapters (D127): absolute .gguf paths, scale 0 to 2, no repeats, a bounded number
         let mut seen: Vec<String> = Vec::new();
         for e in self.lora.iter_mut() {
@@ -199,6 +246,9 @@ impl Settings {
 
     /// Arquivo .gguf escolhido (caminho livre tem prioridade sobre o da pasta models/).
     pub fn model_file(&self, paths: &Paths) -> Result<PathBuf, String> {
+        if crate::hfmodel::folder::selects_folder(self) {
+            return crate::hfmodel::folder::resolve(paths, self); // MLX/HF model folder
+        }
         let p = if !self.model_path.is_empty() {
             PathBuf::from(&self.model_path)
         } else if !self.model.is_empty() {
@@ -248,13 +298,40 @@ pub fn free_local_port(start: u16) -> u16 {
 }
 
 /// Nome de arquivo .gguf simples (sem diretórios).
+/// Most per-model keep-loaded entries kept in the settings.
+pub const MAX_IDLE_MODELS: usize = 64;
+
+/// Per-model keep-loaded overrides (D146): keys are model ids (a `.gguf` file name or `mlx/<id>`), values `never` or 1 to 1440
+/// minutes. Anything else is refused (the interface only offers valid values), so a typo is not silently lost.
+fn sanitize_idle_models(m: std::collections::BTreeMap<String, String>) -> Result<std::collections::BTreeMap<String, String>, String> {
+    if m.len() > MAX_IDLE_MODELS {
+        let n = MAX_IDLE_MODELS.to_string();
+        return Err(crate::errcode::coded("err_idle_model_many", &[&n], format!("At most {n} models can have their own keep-loaded time.")));
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for (k, v) in m {
+        if !valid_model_name(&k) {
+            return Err(crate::errcode::coded("err_idle_model_key", &[], "Invalid model name in the keep-loaded list (use a .gguf file name from the models folder)."));
+        }
+        let v = v.trim().to_ascii_lowercase();
+        if v != "never" && !v.parse::<u32>().is_ok_and(|n| (1..=1440).contains(&n)) {
+            return Err(crate::errcode::coded("err_idle_model_value", &[], "Invalid keep-loaded time (use never, or 1 to 1440 minutes)."));
+        }
+        // "007" and "7" are the same time; keep one spelling
+        let v = if v == "never" { v } else { v.parse::<u32>().unwrap_or(0).to_string() };
+        out.insert(k, v);
+    }
+    Ok(out)
+}
+
 pub fn valid_model_name(m: &str) -> bool {
-    !m.is_empty()
-        && !m.contains('/')
-        && !m.contains('\\')
-        && !m.contains("..")
-        && !m.contains('\0')
-        && m.to_ascii_lowercase().ends_with(".gguf")
+    crate::hfmodel::folder::is_mlx_name(m) // MLX/HF: "mlx/<id>" names a model folder
+        || (!m.is_empty()
+            && !m.contains('/')
+            && !m.contains('\\')
+            && !m.contains("..")
+            && !m.contains('\0')
+            && m.to_ascii_lowercase().ends_with(".gguf"))
 }
 
 /// Confere o "número mágico" GGUF nos 4 primeiros bytes.
@@ -369,15 +446,7 @@ impl Paths {
         getrandom::fill(&mut raw).map_err(|e| format!("sem fonte de aleatoriedade: {e}"))?;
         let key = format!("buriti-{}", raw.iter().map(|b| format!("{b:02x}")).collect::<String>());
         let file = self.api_key_file();
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("pasta da chave: {e}"))?;
-        }
-        std::fs::write(&file, &key).map_err(|e| crate::errcode::coded("err_key_write", &[&e.to_string()], format!("could not write the API key: {e}")))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
-        }
+        write_private(&file, key.as_bytes()).map_err(|e| crate::errcode::coded("err_key_write", &[&e.to_string()], format!("could not write the API key: {e}")))?;
         Ok(key)
     }
 
@@ -388,11 +457,28 @@ impl Paths {
             return PathBuf::from(p);
         }
         let name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        // the CUDA package (D133), when it is the active one and complete
+        if self.cuda_active() {
+            if let Some(p) = find_file(&self.cuda_engine_dir(), name, 3) {
+                return p;
+            }
+        }
         let direct = self.engine_dir.join(name);
         if direct.is_file() {
             return direct;
         }
         find_file(&self.engine_dir, name, 3).unwrap_or(direct)
+    }
+
+    /// Where the CUDA package of llama.cpp is extracted (D133): its own folder, so the CPU/Vulkan package stays as it was.
+    pub fn cuda_engine_dir(&self) -> PathBuf {
+        self.home.join("engine-cuda")
+    }
+
+    /// Is the CUDA package the one to start? (`engine-backend.txt` says `cuda` and its server binary is there.)
+    pub fn cuda_active(&self) -> bool {
+        let name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        std::fs::read_to_string(self.home.join("engine-backend.txt")).is_ok_and(|s| s.trim() == "cuda") && find_file(&self.cuda_engine_dir(), name, 3).is_some()
     }
 
     /// Where the whisper.cpp package is extracted (D122). Separate from the llama.cpp one.
@@ -557,5 +643,38 @@ mod tests {
         assert_eq!(s.fim_file(&paths), Ok(None));
         let missing = Settings { fim_model: "nao-existe-fim.gguf".into(), ..Settings::default() };
         assert!(missing.fim_file(&paths).is_err());
+    }
+}
+
+#[cfg(test)]
+mod write_private_tests {
+    use super::write_private;
+
+    #[test]
+    fn a_secret_is_written_in_a_new_private_folder_and_an_old_folder_is_left_alone() {
+        let base = std::env::temp_dir().join(format!("buriti-wp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // a new folder: created, the secret inside, rewritten without leftovers
+        let f = base.join("profile").join("key.bin");
+        write_private(&f, b"0123456789").unwrap();
+        write_private(&f, b"abc").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"abc");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&base.join("profile")), 0o700, "the folder this call created");
+            assert_eq!(mode(&f), 0o600);
+            // a folder that already existed keeps its mode; a file that already existed is tightened
+            std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let g = base.join("old.bin");
+            std::fs::write(&g, b"x").unwrap();
+            std::fs::set_permissions(&g, std::fs::Permissions::from_mode(0o644)).unwrap();
+            write_private(&g, b"y").unwrap();
+            assert_eq!(mode(&base), 0o755, "an existing folder is not changed");
+            assert_eq!(mode(&g), 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

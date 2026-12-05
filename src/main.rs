@@ -1,7 +1,10 @@
 mod attach;
 mod audio;
 mod catalog;
+mod catalog_mlx;
 mod child_guard;
+#[cfg(test)]
+mod ci_report_tests;
 mod config;
 mod docx;
 mod download;
@@ -9,24 +12,43 @@ mod embeddings;
 mod engine;
 mod errcode;
 mod fim;
+mod fit;
+mod fit_api;
+mod fit_data;
 mod forced;
 mod gpu;
 mod grammar;
+mod hf;
+mod hfmodel;
 mod history;
 mod idle;
 mod image;
 mod jsonschema;
+mod llama_opts;
 mod lora_api;
 mod logprobs;
+mod mlx_api;
+mod netcfg;
+mod netfail;
 mod native;
+mod offline_kit;
 mod openai;
+mod v1_swap;
+mod organize;
+mod organize_api;
 mod parallel;
 mod pdf;
+mod pdf_scan;
 #[allow(dead_code)] // API for the Models tab (D123); the server wiring comes from the main session
 mod quantize;
+mod report;
+mod rerank;
+#[cfg(test)]
+mod rerank_tests;
 mod responses;
 mod search;
 mod server;
+mod split;
 mod tools;
 mod transcribe;
 mod translate;
@@ -50,6 +72,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Processo filho do leitor de PDF (D55): tratado ANTES de tudo (sem servidor, portas, navegador nem configurações).
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf::PDF_CHILD_ARG) {
         std::process::exit(pdf::child_main());
+    }
+    // Scanned-page reader child (D157): same isolation as the PDF text one.
+    if std::env::args_os().nth(1).is_some_and(|a| a == pdf_scan::SCAN_CHILD_ARG) {
+        std::process::exit(pdf_scan::child_main());
     }
     // DOCX reader child (D99): same isolation as the PDF one.
     if std::env::args_os().nth(1).is_some_and(|a| a == docx::DOCX_CHILD_ARG) {
@@ -88,6 +114,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let paths = Paths::from_env();
     paths.ensure_dirs()?;
     let settings = paths.load_settings();
+    netcfg::init(&paths); // BURITI_CA_FILE and the proxy, before any downloading client is built (D138)
     let history = HistoryStore::open(paths.history.clone(), &paths.key_file())?;
 
     // Token de sessão aleatório: só quem abre a URL impressa aqui acessa a API.
@@ -96,6 +123,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
 
     let api_key = paths.load_or_create_api_key()?;
+    // panic record (redacted, no content) in buriti-data/crash/ for the next start (D143)
+    report::install_panic_hook(&paths.home, vec![token.clone(), api_key.clone()]);
 
     // A porta é escolhida (e aberta) antes de tudo: se a preferida estiver ocupada, usa a próxima livre
     let (listener, port, port_note) = paths.bind_web().await?;
@@ -124,6 +153,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         api_key: RwLock::new(api_key),
         port,
     });
+    search::spawn_watcher(state.clone()); // keeps the indexes marked "keep updated" current (D148)
 
     let url = format!("http://127.0.0.1:{port}/#token={token}");
     if let Some(n) = &port_note {

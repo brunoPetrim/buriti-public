@@ -238,6 +238,23 @@ fn subtitles(segments: &[(f64, f64, String)], vtt: bool) -> String {
     out
 }
 
+/// Clips shorter than this (16 kHz samples, 1.5 s) are refused on the chat-model route: with about 1 s of audio the
+/// model answered instead of transcribing in both engines (D135). Not a measured limit; a safety margin above 1 s.
+pub const MIN_SAMPLES: usize = SAMPLE_RATE as usize * 3 / 2;
+
+/// The coded error `err_audio_too_short` for a clip of `samples` (16 kHz mono) under `MIN_SAMPLES`, else `None`.
+pub fn too_short(samples: usize) -> Option<String> {
+    if samples >= MIN_SAMPLES {
+        return None;
+    }
+    let secs = format!("{:.1}", samples as f64 / f64::from(SAMPLE_RATE));
+    Some(crate::errcode::coded(
+        "err_audio_too_short",
+        &[&secs],
+        format!("The audio is too short ({secs} s). A clip under 1.5 s may be answered instead of transcribed: send a longer clip, or choose Whisper as the transcription engine in Settings."),
+    ))
+}
+
 /// One pass of the model over one piece of audio.
 async fn transcribe_one(engine: &dyn Engine, samples: &[i16], language: Option<String>, temperature: f32, ctx: usize, audio_tokens: usize) -> Result<String, Response> {
     let Some(max_tokens) = output_budget(ctx, audio_tokens, samples.len().div_ceil(SAMPLE_RATE as usize)) else {
@@ -286,6 +303,10 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     let settings = st.settings.read().await.clone();
     if settings.transcribe_engine == "whisper" {
         return whisper_response(&st, &settings, samples, language, temperature, format).await;
+    }
+    // D135/D138: a chat model may answer a clip this short instead of transcribing it (Whisper does not, and returned above)
+    if let Some(e) = too_short(samples.len()) {
+        return bad(crate::errcode::english(&e));
     }
     let engine = match ready_engine(&st).await {
         Ok(e) => e,
@@ -393,6 +414,19 @@ mod tests {
         }
         out.extend(format!("--{b}--\r\n").bytes());
         out
+    }
+
+    #[test]
+    fn clips_under_one_and_a_half_seconds_are_too_short() {
+        assert_eq!(MIN_SAMPLES, 24_000);
+        assert!(too_short(MIN_SAMPLES).is_none(), "exactly 1.5 s is accepted");
+        assert!(too_short(16_000 * 30).is_none());
+        let e = too_short(MIN_SAMPLES - 1).expect("one sample under");
+        let (code, args, en) = crate::errcode::parse(&e).unwrap();
+        assert_eq!((code.as_str(), args.as_slice()), ("err_audio_too_short", &["1.5".to_string()][..]));
+        assert!(en.contains("too short") && en.contains("Whisper"), "{en}");
+        assert_eq!(crate::errcode::code_of(&too_short(0).unwrap()).as_deref(), Some("err_audio_too_short"), "empty audio too");
+        assert!(crate::errcode::parse(&too_short(16_000).unwrap()).unwrap().1[0] == "1.0", "the length is shown with one decimal");
     }
 
     #[test]

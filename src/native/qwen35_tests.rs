@@ -1,0 +1,798 @@
+//! Tests of the Qwen3.5 (Gated DeltaNet) path on tiny synthetic models (F32 weights): a naive f64 reference written
+//! independently of the engine code (state stored the other way round, convolution over the whole history), planted
+//! defects in every new piece, strict batch == sequential (logits, KV bytes, state bytes), the state reuse rules and the
+//! chat template. The checks against llama.cpp on the real files are in `compare-logits.ps1`/`compare-tokens.ps1`.
+
+use super::*;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::Mutex;
+
+/// The planted defects are global: the tests that run the engine take turns.
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn lcg(s: &mut u64) -> f32 {
+    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    ((*s >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0 // [-1, 1)
+}
+
+#[derive(Clone, Copy)]
+struct Spec {
+    n_layer: usize,
+    n_embd: usize,
+    n_head: usize,
+    n_kv: usize,
+    hd: usize,
+    n_rot: usize,
+    n_ff: usize,
+    s: usize,
+    h_k: usize,
+    h_v: usize,
+    conv_k: usize,
+    interval: usize,
+}
+/// Layers L A L A; 4 query heads for 2 key heads and 2 value heads per key head (the `h % H_k` broadcast matters).
+const SMALL: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 16, n_rot: 8, n_ff: 96, s: 8, h_k: 2, h_v: 4, conv_k: 4, interval: 2 };
+/// Layers L L L A L (the last one recurrent again), GQA 6:1, rotation on every dimension, equal head counts.
+const OTHER: Spec = Spec { n_layer: 5, n_embd: 48, n_head: 6, n_kv: 1, hd: 8, n_rot: 8, n_ff: 64, s: 16, h_k: 2, h_v: 2, conv_k: 4, interval: 4 };
+const THETA: f32 = 10000.0;
+const EPS: f32 = 1e-6;
+
+struct T {
+    name: String,
+    dims: Vec<usize>, // GGUF: dims[0] = columns
+    data: Vec<f32>,
+}
+
+fn is_lin(sp: Spec, i: usize) -> bool {
+    (i + 1) % sp.interval != 0
+}
+
+fn byte_chars() -> Vec<char> {
+    let mut out = Vec::new();
+    let mut n = 0u32;
+    for b in 0..=255u32 {
+        let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+        out.push(if printable { char::from_u32(b).unwrap() } else { n += 1; char::from_u32(255 + n).unwrap() });
+    }
+    out
+}
+
+const SPECIALS: [&str; 5] = ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<think>", "</think>"];
+
+fn vocab() -> (Vec<String>, Vec<String>) {
+    let bc = byte_chars();
+    let mut tokens: Vec<String> = bc.iter().map(|c| c.to_string()).collect();
+    let sp = bc[b' ' as usize];
+    tokens.extend(["th".to_string(), "the".to_string(), format!("{sp}the")]);
+    let merges = vec!["t h".to_string(), "th e".to_string(), format!("{sp} the")];
+    tokens.extend(SPECIALS.map(String::from));
+    (tokens, merges)
+}
+
+fn make_weights(sp: Spec, seed: u64) -> Vec<T> {
+    let mut s = seed;
+    let (q_dim, kv_dim) = (sp.n_head * sp.hd, sp.n_kv * sp.hd);
+    let (key_dim, value_dim) = (sp.s * sp.h_k, sp.s * sp.h_v);
+    let conv_dim = 2 * key_dim + value_dim;
+    let nv = vocab().0.len();
+    let mut out: Vec<T> = Vec::new();
+    let mat = |name: String, rows: usize, cols: usize, out: &mut Vec<T>, s: &mut u64| {
+        let k = 1.5 / (cols as f32).sqrt();
+        out.push(T { name, dims: vec![cols, rows], data: (0..rows * cols).map(|_| lcg(s) * k * 1.7).collect() });
+    };
+    let vecf = |name: String, n: usize, base: f32, amp: f32, out: &mut Vec<T>, s: &mut u64| {
+        out.push(T { name, dims: vec![n], data: (0..n).map(|_| base + lcg(s) * amp).collect() });
+    };
+    out.push(T { name: "token_embd.weight".into(), dims: vec![sp.n_embd, nv], data: (0..nv * sp.n_embd).map(|_| lcg(&mut s)).collect() });
+    vecf("output_norm.weight".into(), sp.n_embd, 1.0, 0.3, &mut out, &mut s);
+    for i in 0..sp.n_layer {
+        let p = |x: &str| format!("blk.{i}.{x}");
+        vecf(p("attn_norm.weight"), sp.n_embd, 1.0, 0.3, &mut out, &mut s);
+        vecf(p("post_attention_norm.weight"), sp.n_embd, 1.0, 0.3, &mut out, &mut s);
+        if is_lin(sp, i) {
+            mat(p("attn_qkv.weight"), conv_dim, sp.n_embd, &mut out, &mut s);
+            mat(p("attn_gate.weight"), value_dim, sp.n_embd, &mut out, &mut s);
+            mat(p("ssm_beta.weight"), sp.h_v, sp.n_embd, &mut out, &mut s);
+            mat(p("ssm_alpha.weight"), sp.h_v, sp.n_embd, &mut out, &mut s);
+            out.push(T { name: p("ssm_conv1d.weight"), dims: vec![sp.conv_k, conv_dim], data: (0..conv_dim * sp.conv_k).map(|_| lcg(&mut s) * 0.7).collect() });
+            vecf(p("ssm_dt.bias"), sp.h_v, 0.0, 1.0, &mut out, &mut s);
+            // -exp(A_log): negative, between about -0.4 and -2.7
+            out.push(T { name: p("ssm_a"), dims: vec![sp.h_v], data: (0..sp.h_v).map(|_| -lcg(&mut s).exp()).collect() });
+            vecf(p("ssm_norm.weight"), sp.s, 1.0, 0.3, &mut out, &mut s);
+            mat(p("ssm_out.weight"), sp.n_embd, value_dim, &mut out, &mut s);
+        } else {
+            mat(p("attn_q.weight"), 2 * q_dim, sp.n_embd, &mut out, &mut s);
+            mat(p("attn_k.weight"), kv_dim, sp.n_embd, &mut out, &mut s);
+            mat(p("attn_v.weight"), kv_dim, sp.n_embd, &mut out, &mut s);
+            mat(p("attn_output.weight"), sp.n_embd, q_dim, &mut out, &mut s);
+            vecf(p("attn_q_norm.weight"), sp.hd, 1.0, 0.3, &mut out, &mut s);
+            vecf(p("attn_k_norm.weight"), sp.hd, 1.0, 0.3, &mut out, &mut s);
+        }
+        mat(p("ffn_gate.weight"), sp.n_ff, sp.n_embd, &mut out, &mut s);
+        mat(p("ffn_up.weight"), sp.n_ff, sp.n_embd, &mut out, &mut s);
+        mat(p("ffn_down.weight"), sp.n_embd, sp.n_ff, &mut out, &mut s);
+    }
+    out
+}
+
+struct W(Vec<u8>, u64);
+impl W {
+    fn u32(&mut self, v: u32) {
+        self.0.extend(v.to_le_bytes());
+    }
+    fn u64(&mut self, v: u64) {
+        self.0.extend(v.to_le_bytes());
+    }
+    fn str(&mut self, s: &str) {
+        self.u64(s.len() as u64);
+        self.0.extend(s.as_bytes());
+    }
+    fn kv_str(&mut self, k: &str, v: &str) {
+        self.1 += 1;
+        self.str(k);
+        self.u32(8);
+        self.str(v);
+    }
+    fn kv_u32(&mut self, k: &str, v: u32) {
+        self.1 += 1;
+        self.str(k);
+        self.u32(4);
+        self.u32(v);
+    }
+    fn kv_f32(&mut self, k: &str, v: f32) {
+        self.1 += 1;
+        self.str(k);
+        self.u32(6);
+        self.0.extend(v.to_le_bytes());
+    }
+    fn kv_strs(&mut self, k: &str, v: &[String]) {
+        self.1 += 1;
+        self.str(k);
+        self.u32(9);
+        self.u32(8);
+        self.u64(v.len() as u64);
+        for s in v {
+            self.str(s);
+        }
+    }
+    fn kv_i32s(&mut self, k: &str, v: &[i32]) {
+        self.1 += 1;
+        self.str(k);
+        self.u32(9);
+        self.u32(5);
+        self.u64(v.len() as u64);
+        for x in v {
+            self.u32(*x as u32);
+        }
+    }
+}
+
+const TEMPLATE: &str = "{%- for message in messages %}<|im_start|>{{ message.role }}\n{{ message.content|trim }}<|im_end|>\n{%- endfor %}{%- if add_generation_prompt %}<|im_start|>assistant\n<think>\n\n</think>\n\n{%- endif %}";
+
+/// Synthetic Qwen3.5 GGUF (F32 weights). `mutate` edits the metadata count-free keys a test wants to break.
+fn write_gguf(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32]) {
+    let (tokens, merges) = vocab();
+    let mut types = vec![1i32; tokens.len()];
+    for t in types.iter_mut().skip(tokens.len() - SPECIALS.len()) {
+        *t = 3;
+    }
+    let mut body = W(Vec::new(), 0);
+    body.kv_str("general.architecture", "qwen35");
+    body.kv_u32("qwen35.block_count", sp.n_layer as u32);
+    body.kv_u32("qwen35.context_length", 4096);
+    body.kv_u32("qwen35.embedding_length", sp.n_embd as u32);
+    body.kv_u32("qwen35.feed_forward_length", sp.n_ff as u32);
+    body.kv_u32("qwen35.attention.head_count", sp.n_head as u32);
+    body.kv_u32("qwen35.attention.head_count_kv", sp.n_kv as u32);
+    body.kv_u32("qwen35.attention.key_length", sp.hd as u32);
+    body.kv_u32("qwen35.attention.value_length", sp.hd as u32);
+    body.kv_u32("qwen35.rope.dimension_count", sp.n_rot as u32);
+    body.kv_i32s("qwen35.rope.dimension_sections", sections);
+    body.kv_f32("qwen35.rope.freq_base", THETA);
+    body.kv_f32("qwen35.attention.layer_norm_rms_epsilon", EPS);
+    body.kv_u32("qwen35.ssm.conv_kernel", sp.conv_k as u32);
+    body.kv_u32("qwen35.ssm.state_size", sp.s as u32);
+    body.kv_u32("qwen35.ssm.group_count", sp.h_k as u32);
+    body.kv_u32("qwen35.ssm.time_step_rank", sp.h_v as u32);
+    body.kv_u32("qwen35.ssm.inner_size", (sp.s * sp.h_v) as u32);
+    body.kv_u32("qwen35.full_attention_interval", sp.interval as u32);
+    body.kv_str("tokenizer.ggml.model", "gpt2");
+    body.kv_str("tokenizer.ggml.pre", "qwen35");
+    body.kv_strs("tokenizer.ggml.tokens", &tokens);
+    body.kv_strs("tokenizer.ggml.merges", &merges);
+    body.kv_i32s("tokenizer.ggml.token_type", &types);
+    body.kv_u32("tokenizer.ggml.eos_token_id", (tokens.len() - 3) as u32);
+    body.kv_str("tokenizer.chat_template", TEMPLATE);
+    let mut h = W(Vec::new(), 0);
+    h.0.extend(b"GGUF");
+    h.u32(3);
+    h.u64(w.len() as u64);
+    h.u64(body.1);
+    h.0.extend(&body.0);
+    let mut off = 0u64;
+    for t in w {
+        h.str(&t.name);
+        h.u32(t.dims.len() as u32);
+        for d in &t.dims {
+            h.u64(*d as u64);
+        }
+        h.u32(0); // F32
+        h.u64(off);
+        off += (t.data.len() as u64 * 4).div_ceil(32) * 32;
+    }
+    while h.0.len() % 32 != 0 {
+        h.0.push(0);
+    }
+    for t in w {
+        for v in &t.data {
+            h.0.extend(v.to_le_bytes());
+        }
+        while h.0.len() % 32 != 0 {
+            h.0.push(0);
+        }
+    }
+    std::fs::write(path, &h.0).unwrap();
+}
+
+fn sections_of(sp: Spec) -> Vec<i32> {
+    let half = (sp.n_rot / 2) as i32;
+    let a = half / 2;
+    vec![a, half - a - (half - a) / 2, (half - a) / 2, 0]
+}
+
+fn tmp_path(tag: &str) -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    std::env::temp_dir().join(format!("buriti-q35-{}-{}-{tag}.gguf", std::process::id(), N.fetch_add(1, Relaxed)))
+}
+
+fn load_model(sp: Spec, seed: u64, tag: &str) -> (Model, Vec<T>, std::path::PathBuf) {
+    let w = make_weights(sp, seed);
+    let path = tmp_path(tag);
+    write_gguf(sp, &w, &path, &sections_of(sp));
+    let m = Model::load_with(&path, false).expect("load the synthetic GGUF");
+    (m, w, path)
+}
+
+// ------------------------------------------------------------------ naive f64 reference
+
+fn get<'a>(w: &'a [T], name: &str) -> &'a [f32] {
+    &w.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name}")).data
+}
+
+fn lin(x: &[f64], w: &[f32], rows: usize) -> Vec<f64> {
+    let cols = x.len();
+    (0..rows).map(|r| (0..cols).map(|c| w[r * cols + c] as f64 * x[c]).sum::<f64>()).collect()
+}
+
+fn rms_ref(x: &[f64], w: &[f32]) -> Vec<f64> {
+    let ms = x.iter().map(|a| a * a).sum::<f64>() / x.len() as f64;
+    x.iter().enumerate().map(|(i, a)| a / (ms + EPS as f64).sqrt() * w[i] as f64).collect()
+}
+
+fn sig(x: f64) -> f64 {
+    1.0 / (1.0 + (-x).exp())
+}
+fn silu_ref(x: f64) -> f64 {
+    x * sig(x)
+}
+fn round_f16(v: f64) -> f64 {
+    crate::native::quant::f16_to_f32(crate::native::f16::f32_to_f16(v as f32)) as f64
+}
+
+/// Logits of the last token, in f64 (only K and V go through f16, as the engine's cache does).
+fn ref_logits(sp: Spec, w: &[T], tokens: &[u32]) -> Vec<f64> {
+    let (hd, n_head, n_kv, s) = (sp.hd, sp.n_head, sp.n_kv, sp.s);
+    let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
+    let group = n_head / n_kv;
+    let (key_dim, value_dim) = (s * sp.h_k, s * sp.h_v);
+    let conv_dim = 2 * key_dim + value_dim;
+    let nv = vocab().0.len();
+    let embd = get(w, "token_embd.weight");
+    let mut ks: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer];
+    let mut vs: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer];
+    let mut hist: Vec<Vec<Vec<f64>>> = vec![Vec::new(); sp.n_layer]; // conv inputs of every past token
+    // state per layer and value head: m[i][j], i = key index, j = value index
+    let mut st: Vec<Vec<Vec<f64>>> = vec![vec![vec![0f64; s * s]; sp.h_v]; sp.n_layer];
+    let mut last = Vec::new();
+    for (pos, &tk) in tokens.iter().enumerate() {
+        let mut x: Vec<f64> = embd[tk as usize * sp.n_embd..(tk as usize + 1) * sp.n_embd].iter().map(|&v| v as f64).collect();
+        for li in 0..sp.n_layer {
+            let p = |n: &str| get(w, &format!("blk.{li}.{n}"));
+            let xn = rms_ref(&x, p("attn_norm.weight"));
+            let mixed: Vec<f64> = if is_lin(sp, li) {
+                let qkv = lin(&xn, p("attn_qkv.weight"), conv_dim);
+                let z = lin(&xn, p("attn_gate.weight"), value_dim);
+                let braw = lin(&xn, p("ssm_beta.weight"), sp.h_v);
+                let araw = lin(&xn, p("ssm_alpha.weight"), sp.h_v);
+                hist[li].push(qkv);
+                let conv_w = p("ssm_conv1d.weight");
+                let ck = sp.conv_k;
+                let mut c = vec![0f64; conv_dim];
+                for ch in 0..conv_dim {
+                    let mut sum = 0f64;
+                    for i in 0..ck {
+                        // tap i multiplies the input `ck - 1 - i` tokens back
+                        let back = ck - 1 - i;
+                        if pos >= back {
+                            sum += conv_w[ch * ck + i] as f64 * hist[li][pos - back][ch];
+                        }
+                    }
+                    c[ch] = silu_ref(sum);
+                }
+                let l2 = |v: &[f64]| -> Vec<f64> {
+                    let n = v.iter().map(|a| a * a).sum::<f64>() + EPS as f64;
+                    v.iter().map(|a| a / n.sqrt()).collect()
+                };
+                let mut core = vec![0f64; value_dim];
+                for h in 0..sp.h_v {
+                    let kh = h % sp.h_k;
+                    let q = l2(&c[kh * s..(kh + 1) * s]);
+                    let k = l2(&c[key_dim + kh * s..key_dim + (kh + 1) * s]);
+                    let v = &c[2 * key_dim + h * s..2 * key_dim + (h + 1) * s];
+                    let sp_ = {
+                        let a = araw[h] + p("ssm_dt.bias")[h] as f64;
+                        if a > 20.0 { a } else { (1.0 + a.exp()).ln() }
+                    };
+                    let g = sp_ * p("ssm_a")[h] as f64;
+                    let beta = sig(braw[h]);
+                    let m = &mut st[li][h];
+                    for a in m.iter_mut() {
+                        *a *= g.exp();
+                    }
+                    let kv_mem: Vec<f64> = (0..s).map(|j| (0..s).map(|i| m[i * s + j] * k[i]).sum()).collect();
+                    for j in 0..s {
+                        let d = (v[j] - kv_mem[j]) * beta;
+                        for i in 0..s {
+                            m[i * s + j] += k[i] * d;
+                        }
+                    }
+                    let out: Vec<f64> = (0..s).map(|j| (0..s).map(|i| m[i * s + j] * q[i]).sum::<f64>() / (s as f64).sqrt()).collect();
+                    let nrm = rms_ref(&out, p("ssm_norm.weight"));
+                    for j in 0..s {
+                        core[h * s + j] = nrm[j] * silu_ref(z[h * s + j]);
+                    }
+                }
+                lin(&core, p("ssm_out.weight"), sp.n_embd)
+            } else {
+                let qf = lin(&xn, p("attn_q.weight"), 2 * q_dim);
+                let mut k = lin(&xn, p("attn_k.weight"), kv_dim);
+                let v = lin(&xn, p("attn_v.weight"), kv_dim);
+                let mut q = vec![0f64; q_dim];
+                let mut gate = vec![0f64; q_dim];
+                for h in 0..n_head {
+                    let qh = rms_ref(&qf[h * 2 * hd..h * 2 * hd + hd], p("attn_q_norm.weight"));
+                    q[h * hd..(h + 1) * hd].copy_from_slice(&qh);
+                    gate[h * hd..(h + 1) * hd].copy_from_slice(&qf[h * 2 * hd + hd..(h + 1) * 2 * hd]);
+                }
+                for h in 0..n_kv {
+                    let kh = rms_ref(&k[h * hd..(h + 1) * hd], p("attn_k_norm.weight"));
+                    k[h * hd..(h + 1) * hd].copy_from_slice(&kh);
+                }
+                // NeoX rotation of the first n_rot dimensions
+                let rot = |vec: &mut [f64], heads: usize| {
+                    for h in 0..heads {
+                        for i in 0..sp.n_rot / 2 {
+                            let ang = pos as f64 * (THETA as f64).powf(-(2.0 * i as f64) / sp.n_rot as f64);
+                            let (sn, cs) = ang.sin_cos();
+                            let (a, b) = (vec[h * hd + i], vec[h * hd + i + sp.n_rot / 2]);
+                            vec[h * hd + i] = a * cs - b * sn;
+                            vec[h * hd + i + sp.n_rot / 2] = a * sn + b * cs;
+                        }
+                    }
+                };
+                rot(&mut q, n_head);
+                rot(&mut k, n_kv);
+                ks[li].push(k.iter().map(|&a| round_f16(a)).collect());
+                vs[li].push(v.iter().map(|&a| round_f16(a)).collect());
+                let mut att = vec![0f64; q_dim];
+                for h in 0..n_head {
+                    let g = h / group;
+                    let sc: Vec<f64> = (0..=pos).map(|t| (0..hd).map(|d| q[h * hd + d] * ks[li][t][g * hd + d]).sum::<f64>() / (hd as f64).sqrt()).collect();
+                    let mx = sc.iter().cloned().fold(f64::MIN, f64::max);
+                    let e: Vec<f64> = sc.iter().map(|s| (s - mx).exp()).collect();
+                    let zsum: f64 = e.iter().sum();
+                    for d in 0..hd {
+                        att[h * hd + d] = (0..=pos).map(|t| e[t] / zsum * vs[li][t][g * hd + d]).sum::<f64>() * sig(gate[h * hd + d]);
+                    }
+                }
+                lin(&att, p("attn_output.weight"), sp.n_embd)
+            };
+            for i in 0..sp.n_embd {
+                x[i] += mixed[i];
+            }
+            let xn = rms_ref(&x, p("post_attention_norm.weight"));
+            let g = lin(&xn, p("ffn_gate.weight"), sp.n_ff);
+            let u = lin(&xn, p("ffn_up.weight"), sp.n_ff);
+            let hid: Vec<f64> = g.iter().zip(&u).map(|(a, b)| silu_ref(*a) * b).collect();
+            let down = lin(&hid, p("ffn_down.weight"), sp.n_embd);
+            for i in 0..sp.n_embd {
+                x[i] += down[i];
+            }
+        }
+        if pos == tokens.len() - 1 {
+            let xn = rms_ref(&x, get(w, "output_norm.weight"));
+            last = (0..nv).map(|r| (0..sp.n_embd).map(|c| embd[r * sp.n_embd + c] as f64 * xn[c]).sum::<f64>()).collect();
+        }
+    }
+    last
+}
+
+fn toks(n: usize, seed: u32) -> Vec<u32> {
+    (0..n as u32).map(|i| (i * 37 + seed * 11) % 250 + 1).collect()
+}
+
+/// Largest difference between the engine's logits (token by token AND in batches) and the reference.
+fn engine_vs_ref(sp: Spec, seed: u64, ntok: usize, plant: u32) -> (f64, f64, f64) {
+    let (m, w, path) = load_model(sp, seed, "ref");
+    let tk = toks(ntok, seed as u32);
+    let want = ref_logits(sp, &w, &tk);
+    let scale = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+    PLANT.store(plant, Relaxed);
+    let mut a = m.new_session(64);
+    for (i, &t) in tk.iter().enumerate() {
+        m.forward(&mut a, t, i, i == tk.len() - 1);
+    }
+    let mut b = m.new_session(64);
+    let mut i = 0;
+    for chunk in [5usize, 4, ntok - 9] {
+        m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+        i += chunk;
+    }
+    PLANT.store(0, Relaxed);
+    let diff = |l: &[f32]| l.iter().zip(&want).map(|(a, b)| (*a as f64 - b).abs()).fold(0f64, f64::max);
+    let r = (diff(&a.logits), diff(&b.logits), scale);
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+    r
+}
+
+fn tol(scale: f64) -> f64 {
+    3e-3 * scale.max(1.0)
+}
+
+#[test]
+fn matches_naive_f64_reference() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (sp, seed) in [(SMALL, 7u64), (OTHER, 9)] {
+        let (d1, d2, scale) = engine_vs_ref(sp, seed, 14, 0);
+        eprintln!("layers={} h_k={} h_v={}: token by token {d1:.2e}, batch {d2:.2e} (largest logit {scale:.2})", sp.n_layer, sp.h_k, sp.h_v);
+        assert!(d1 < tol(scale), "token by token is far from the reference: {d1} (tol {})", tol(scale));
+        assert!(d2 < tol(scale), "batch is far from the reference: {d2}");
+    }
+}
+
+/// A defect planted in each new operation: the test above must fail (principle 3).
+#[test]
+fn planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let names = [
+        (1, "gate sign (decay above 1)"),
+        (2, "beta without sigmoid"),
+        (3, "no softplus on alpha"),
+        (4, "conv state off by one"),
+        (5, "conv taps reversed"),
+        (6, "no SiLU after the convolution"),
+        (7, "no L2 norm of q and k"),
+        (8, "no 1/sqrt(S) on the output"),
+        (9, "key head h / (H_v/H_k) instead of h % H_k"),
+        (10, "no silu(z) in the gated norm"),
+        (11, "no sigmoid output gate on the attention"),
+        (12, "output gate taken from the query half"),
+        (13, "adjacent-pair RoPE instead of NeoX"),
+        (14, "FFN input without the post-attention norm"),
+        (15, "no RMS norm on the query"),
+        (16, "state is never decayed"),
+    ];
+    for (id, what) in names {
+        let (d1, _d2, scale) = engine_vs_ref(SMALL, 7, 14, id);
+        eprintln!("defect {id} ({what}): diff {d1:.3e} (tol {:.1e})", tol(scale));
+        assert!(d1 > 3.0 * tol(scale), "the defect '{what}' was NOT detected (diff {d1})");
+    }
+}
+
+/// Principle 1: the batch prefill is identical to token by token: logits, KV bytes and the state bytes.
+fn strict_batch_check(sp: Spec, ntok: usize) -> (bool, bool, bool) {
+    let (m, _w, path) = load_model(sp, 21, "batch");
+    let tk = toks(ntok, 3);
+    let mut a = m.new_session(64);
+    for (i, &t) in tk.iter().enumerate() {
+        m.forward(&mut a, t, i, i == tk.len() - 1);
+    }
+    let mut b = m.new_session(64);
+    let mut i = 0;
+    for chunk in [8usize, 3, ntok - 11] {
+        m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+        i += chunk;
+    }
+    let logits_eq = a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits());
+    let kv = sp.n_kv * sp.hd;
+        let kv_eq = (0..sp.n_layer).all(|l| a.k[l].len() == b.k[l].len() && (a.k[l].is_empty() || (a.k[l][..ntok * kv] == b.k[l][..ntok * kv] && a.v[l][..ntok * kv] == b.v[l][..ntok * kv])));
+    let state_eq = a.rec.as_ref().unwrap().bytes() == b.rec.as_ref().unwrap().bytes();
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+    (logits_eq, kv_eq, state_eq)
+}
+
+#[test]
+fn batch_equals_sequential_strict() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for sp in [SMALL, OTHER] {
+        let (l, kv, st) = strict_batch_check(sp, 21);
+        assert!(l, "batch logits differ (bit by bit) from token by token");
+        assert!(kv, "batch KV bytes differ from token by token");
+        assert!(st, "batch recurrent-state bytes differ from token by token");
+    }
+}
+
+#[test]
+fn batch_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (id, what) in [(20, "different summation order in the delta rule, batch only"), (21, "RoPE position off by one, batch only")] {
+        PLANT.store(id, Relaxed);
+        let (l, kv, st) = strict_batch_check(SMALL, 21);
+        PLANT.store(0, Relaxed);
+        eprintln!("defect {id} ({what}): logits equal={l}, KV equal={kv}, state equal={st}");
+        assert!(!(l && kv && st), "the defect '{what}' was NOT detected by the strict equality");
+    }
+}
+
+/// The state follows the session: continuing from another position is refused loudly, never computed silently.
+#[test]
+#[should_panic(expected = "recurrent state is at position")]
+fn a_call_that_does_not_continue_from_the_state_panics() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 5, "gap");
+    let mut s = m.new_session(64);
+    m.forward(&mut s, 5, 0, false);
+    let _ = std::fs::remove_file(&path);
+    m.forward(&mut s, 6, 3, false);
+}
+
+// ------------------------------------------------------------------ loader
+
+#[test]
+fn rejects_inconsistent_hyperparameters() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = make_weights(SMALL, 3);
+    // sections that do not add up to the rotary pairs
+    let path = tmp_path("bad-sections");
+    write_gguf(SMALL, &w, &path, &[1, 1, 1, 0]);
+    assert!(Model::load_with(&path, false).is_err());
+    // the 4th section used (text-only is the only supported case)
+    write_gguf(SMALL, &w, &path, &[1, 1, 1, 1]);
+    assert!(Model::load_with(&path, false).is_err());
+    // a state size that is not a multiple of 8, and value heads that are not a multiple of the key heads
+    let bad = Spec { h_v: 3, h_k: 2, ..SMALL };
+    let wb = make_weights(bad, 3);
+    write_gguf(bad, &wb, &path, &sections_of(bad));
+    assert!(Model::load_with(&path, false).is_err());
+    // shapes: a tensor of the wrong size
+    let mut w2 = make_weights(SMALL, 3);
+    w2.iter_mut().find(|t| t.name == "blk.0.ssm_out.weight").unwrap().dims = vec![8, 8];
+    write_gguf(SMALL, &w2, &path, &sections_of(SMALL));
+    assert!(Model::load_with(&path, false).is_err());
+    // a missing tensor
+    let mut w3 = make_weights(SMALL, 3);
+    w3.retain(|t| t.name != "blk.0.ssm_a");
+    write_gguf(SMALL, &w3, &path, &sections_of(SMALL));
+    assert!(Model::load_with(&path, false).is_err());
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn memory_plan_numbers() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 3, "mem");
+    let q = m.q35.as_ref().unwrap();
+    // 2 linear layers: h_v * S * S + conv_dim * (k - 1) floats each
+    let conv_dim = 2 * 16 + 32;
+    assert_eq!(q.state_bytes(), 2 * (4 * 8 * 8 + conv_dim * 3) * 4);
+    let s = m.new_session(64);
+    // only the attention layers hold a KV cache
+    assert!(s.k[0].is_empty() && s.v[0].is_empty() && !s.k[1].is_empty() && s.k[2].is_empty() && !s.v[3].is_empty());
+    assert_eq!(s.rec.as_ref().unwrap().bytes().len(), q.state_bytes());
+    let _ = std::fs::remove_file(&path);
+}
+
+// ------------------------------------------------------------------ chat template
+
+#[test]
+fn chat_prompt_follows_the_template() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 3, "chat");
+    let msg = |r: &str, c: &str| crate::engine::ChatMsg { role: r.into(), content: c.into() };
+    let ids = m.tok.chat_prompt(&[msg("system", "  S \n"), msg("user", " hello "), msg("assistant", "<think>x</think>\n\nans"), msg("user", "q")]);
+    let text: String = m.tok.render_all(&ids);
+    assert_eq!(text, "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\nans<|im_end|>\n<|im_start|>user\nq<|im_end|>\n<|im_start|>assistant\n<think>\n");
+    assert_eq!(*ids.first().unwrap(), m.tok.lookup_text("<|im_start|>").unwrap(), "the role marker is the special token");
+    // no default system message, tools are refused rather than guessed
+    assert!(!text.contains("You are"));
+    let _ = std::fs::remove_file(&path);
+}
+
+// ------------------------------------------------------------------ state reuse across requests (D167)
+
+use crate::native::{reusable_prefix, run, Bytes, Kind, Sampling, Stops};
+use tokio::sync::mpsc;
+
+fn greedy() -> Sampling {
+    Sampling { temperature: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
+}
+
+fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> String {
+    let (tx, mut rx) = mpsc::channel::<Bytes>(256);
+    run(model, sess, prompt.to_vec(), max_new, greedy(), &Stops { texts: &[], ids: &[], suffix: None }, Kind::Text, &tx, None, None, None);
+    drop(tx);
+    let mut out = String::new();
+    while let Ok(b) = rx.try_recv() {
+        out.push_str(&String::from_utf8_lossy(&b));
+    }
+    out
+}
+
+fn lcp(a: &[u32], b: &[u32]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// `prev` then `next` in the SAME session (with reuse) against `next` in a fresh session. Returns the tokens reused.
+/// Reusing must change nothing: the text sent, the tokens, the logits, the KV bytes and the state bytes.
+fn check_case(m: &Model, name: &str, prev: &[u32], next: &[u32]) -> usize {
+    check_case_ctx(m, name, prev, next, 64)
+}
+
+fn check_case_ctx(m: &Model, name: &str, prev: &[u32], next: &[u32], ctx: usize) -> usize {
+    let mut fresh = m.new_session(ctx);
+    let want = go(m, &mut fresh, next, 4);
+    let mut reused = m.new_session(ctx);
+    go(m, &mut reused, prev, 4);
+    // what `run` will keep: ask the same function (it also restores or clears the state; asking twice is harmless)
+    let kept = reusable_prefix(&mut reused, next, false, None);
+    let got = go(m, &mut reused, next, 4);
+    assert_eq!(got, want, "{name}: the text sent to the client differs with reuse");
+    assert_eq!(reused.tokens, fresh.tokens, "{name}: tokens differ");
+    assert_eq!(reused.logits, fresh.logits, "{name}: logits differ with reuse (strict equality)");
+    assert_eq!(reused.rec.as_ref().unwrap().bytes(), fresh.rec.as_ref().unwrap().bytes(), "{name}: recurrent state differs with reuse");
+    let kv = m.cfg.n_kv * m.cfg.head_dim;
+    let n = reused.tokens.len() * kv;
+    let (rk, rv) = reused.kv();
+    let (fk, fv) = fresh.kv();
+    for l in 0..rk.len() {
+        if !rk[l].is_empty() {
+            assert!(rk[l][..n] == fk[l][..n] && rv[l][..n] == fv[l][..n], "{name}: KV of layer {l} differs with reuse");
+        }
+    }
+    kept
+}
+
+#[test]
+fn reuse_equals_full_prefill() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for sp in [SMALL, OTHER] {
+        let (m, _w, path) = load_model(sp, 11, "reuse");
+        let a = toks(30, 5);
+        let mut append = a.clone();
+        append.extend(toks(8, 9));
+        let mut middle = a[..12].to_vec();
+        middle.extend(toks(10, 17));
+        let shorter = a[..9].to_vec();
+        let mut disjoint = toks(20, 23);
+        disjoint[0] = a[0] % 200 + 3;
+        // appending: the checkpoint (30 - 1 tokens) is reused
+        assert_eq!(check_case(&m, "append", &a, &append), 29);
+        // identical prompt: the checkpoint again (the last token is recomputed)
+        assert_eq!(check_case(&m, "identical", &a, &a), 29);
+        // edits before the checkpoint, a shorter prompt and a disjoint one: nothing can be kept (the state cannot be cut)
+        assert_eq!(check_case(&m, "edit-middle", &a, &middle), 0);
+        assert_eq!(check_case(&m, "shorter", &a, &shorter), 0);
+        assert_eq!(check_case(&m, "disjoint", &a, &disjoint), 0);
+        drop(m);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// The live state is reused when the new prompt continues exactly from everything the session computed (prompt + reply).
+#[test]
+fn reuse_of_the_live_state_after_a_reply() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 11, "live");
+    let a = toks(20, 5);
+    let mut s = m.new_session(64);
+    go(&m, &mut s, &a, 4);
+    assert!(s.tokens.len() > a.len(), "the test needs a reply");
+    let mut next = s.tokens.clone();
+    next.extend(toks(5, 31));
+    let mut fresh = m.new_session(64);
+    let want = go(&m, &mut fresh, &next, 3);
+    let kept = reusable_prefix(&mut s, &next, false, None);
+    assert_eq!(lcp(&s.tokens, &next), s.tokens.len());
+    assert_eq!(kept, next.len() - 5, "everything the session computed is reused");
+    let got = go(&m, &mut s, &next, 3);
+    assert_eq!(got, want);
+    assert_eq!(s.logits, fresh.logits);
+    assert_eq!(s.rec.as_ref().unwrap().bytes(), fresh.rec.as_ref().unwrap().bytes());
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The planted defects of the reuse rules must break `reuse_equals_full_prefill`'s checks.
+#[test]
+fn planted_reuse_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 11, "reuse-bug");
+    let a = toks(30, 5);
+    let mut disjoint = toks(20, 23);
+    disjoint[0] = a[0] % 200 + 3;
+    let mut append = a.clone();
+    append.extend(toks(8, 9));
+    // 31: the old state is kept while the cache starts at 0 (state not reset between conversations)
+    PLANT.store(31, Relaxed);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_case(&m, "disjoint", &a, &disjoint)));
+    PLANT.store(0, Relaxed);
+    assert!(r.is_err(), "a state not reset between conversations was NOT detected");
+    // 30: the checkpoint is never used: it still gives the right numbers but reuses nothing (the expectation of 29 catches it)
+    PLANT.store(30, Relaxed);
+    let kept = check_case(&m, "append", &a, &append);
+    PLANT.store(0, Relaxed);
+    assert_eq!(kept, 0, "with the checkpoint disabled nothing is reused");
+    assert_ne!(kept, 29);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The diagnostic bf16 rounding of the activation (`BURITI_BF16_ACT`): ties to even, exact values untouched.
+#[test]
+fn bf16_rounding_is_nearest_even() {
+    let r = |v: f32| crate::native::quant::round_bf16(&[v])[0];
+    assert_eq!(r(1.0), 1.0);
+    assert_eq!(r(1.0 + 1.0 / 128.0), 1.0 + 1.0 / 128.0, "already a bf16 value");
+    assert_eq!(r(1.0 + 1.0 / 256.0), 1.0, "tie between 1.0 and 1+2^-7 goes to the even one");
+    assert_eq!(r(1.0 + 3.0 / 256.0), 1.0 + 1.0 / 64.0, "tie between 1+2^-7 and 1+2^-6 goes to the even one");
+    assert_eq!(r(1.0 + 1.0 / 256.0 + 1.0 / 4096.0), 1.0 + 1.0 / 128.0, "above the tie rounds up");
+    assert_eq!(r(-1.0 - 1.0 / 256.0), -1.0);
+}
+
+/// D172, real file (ignored: needs `BURITI_TEST_MODEL=<Qwen3.5 GGUF>`): the recurrence token by token against batches of
+/// several sizes (logits, KV bytes and state bytes bit-identical) and the reuse rules of `run()` on the real weights.
+#[test]
+#[ignore]
+fn real_file_recurrence_and_reuse() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let m = Model::load(std::path::Path::new(&path)).expect("load");
+    let text = "The quick brown fox jumps over the lazy dog near the river bank while the sun sets slowly behind the distant mountains. Once upon a time, in a small village near the sea, a baker kneaded dough at dawn and 12345 divided by 5 is 2469.";
+    let tk = m.tok.encode_plain(text);
+    let n = tk.len();
+    assert!(n > 50, "need a longer text, got {n}");
+    // 1. token by token against batches: 7 + 32 + rest, and one single batch of 32 + rest
+    let mut a = m.new_session(256);
+    for (i, &t) in tk.iter().enumerate() {
+        m.forward(&mut a, t, i, i == n - 1);
+    }
+    for split in [vec![7usize, 32, n - 39], vec![32, n - 32], vec![1, 1, 2, 3, n - 7]] {
+        let mut b = m.new_session(256);
+        let mut i = 0;
+        for chunk in &split {
+            m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == n);
+            i += chunk;
+        }
+        assert!(a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "logits differ for split {split:?}");
+        assert_eq!(a.rec.as_ref().unwrap().bytes(), b.rec.as_ref().unwrap().bytes(), "state differs for split {split:?}");
+        let kv = m.cfg.n_kv * m.cfg.head_dim;
+        for l in 0..m.cfg.n_layer {
+            if !a.k[l].is_empty() {
+                assert!(a.k[l][..n * kv] == b.k[l][..n * kv] && a.v[l][..n * kv] == b.v[l][..n * kv], "KV of layer {l} differs for split {split:?}");
+            }
+        }
+        println!("real file: split {split:?} bit-identical to token by token ({n} tokens)");
+    }
+    // 2. state reuse through run()
+    let a_ids = tk[..40].to_vec();
+    let mut append = a_ids.clone();
+    append.extend_from_slice(&tk[40..60]);
+    let mut middle = a_ids[..15].to_vec();
+    middle.extend_from_slice(&tk[50..n]);
+    let shorter = a_ids[..11].to_vec();
+    assert_eq!(check_case_ctx(&m, "append", &a_ids, &append, 256), 39);
+    assert_eq!(check_case_ctx(&m, "identical", &a_ids, &a_ids, 256), 39);
+    assert_eq!(check_case_ctx(&m, "edit-middle", &a_ids, &middle, 256), 0);
+    assert_eq!(check_case_ctx(&m, "shorter", &a_ids, &shorter, 256), 0);
+    println!("real file: reuse through run() equals a fresh prefill (text, tokens, logits, KV, state): append 39, identical 39, edit 0, shorter 0");
+}

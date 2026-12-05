@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::config::Settings;
 
+pub mod exit_reason;
 pub mod llama_server;
 
 #[derive(Serialize, Clone)]
@@ -37,6 +38,10 @@ pub struct SamplingOpts {
     /// Not a sampling parameter, but it travels with them: `Some(n)` = report the log-probability of each generated token and
     /// of the `n` likeliest alternatives (`logprobs` of `/v1`, D91). `None` costs nothing.
     pub logprobs: Option<usize>,
+    /// The thinking switch (D173): `Some(false)` = no thinking (the chat template of Qwen3.5 closes an empty think block). Read from
+    /// `chat_template_kwargs.enable_thinking` (the llama-server name) or `enable_thinking`; `None` = the template's default
+    /// (thinking on). Only the Qwen3.5 template has the switch: the other models ignore it.
+    pub enable_thinking: Option<bool>,
 }
 
 pub struct ChatRequest {
@@ -46,7 +51,8 @@ pub struct ChatRequest {
     /// Textos que encerram a geração (o texto de parada não é devolvido).
     pub stop: Vec<String>,
     pub sampling: SamplingOpts,
-    /// Imagens das mensagens de usuário (já validadas em `image::parse_request_images`); só o motor próprio as usa.
+    /// Imagens das mensagens de usuário (já validadas em `image::parse_request_images`); o motor próprio e o llama.cpp com um
+    /// `mmproj` de visão (D140, só a forma de imagem inteira) as usam.
     pub images: Vec<crate::image::ChatImage>,
     /// Audio of user messages (already validated by `audio::parse_request_audios`); only for engines whose `audio()` is set.
     pub audios: Vec<crate::audio::ChatAudio>,
@@ -234,13 +240,18 @@ pub trait Engine: Send + Sync {
     async fn transcribe(&self, job: TranscribeJob) -> Result<ByteStream, String> {
         self.chat(job.into_chat()).await
     }
-    /// O que o motor sabe fazer com imagens (`None` = nada; é o caso do llama.cpp nesta versão).
+    /// O que o motor sabe fazer com imagens (`None` = nada; o llama.cpp só tem visão quando um `mmproj` de imagem está ao lado do modelo, D140).
     fn vision(&self) -> Option<crate::image::VisionCaps> {
         None
     }
     /// What the engine does with audio (D99; `None` = nothing, which is the case of the own engine for now).
     fn audio(&self) -> Option<crate::audio::AudioCaps> {
         None
+    }
+    /// D173: the loaded model has a thinking on/off switch in its chat template (only Qwen3.5 in the own engine); the UI shows its
+    /// checkbox only then. The request option itself (`SamplingOpts::enable_thinking`) is never refused: other models ignore it.
+    fn thinking_switch(&self) -> bool {
+        false
     }
     /// Chamada de funções (`tools`) no chat (D79): só o motor próprio, e só se o template do modelo carregado tiver ferramentas.
     fn tool_support(&self) -> crate::tools::ToolSupport {

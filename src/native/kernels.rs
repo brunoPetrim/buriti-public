@@ -44,11 +44,11 @@ impl Act {
         match dtype {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K if ggml => Some(Self::quantize_ggml(x, true)),
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 if ggml => Some(Self::quantize_ggml(x, false)),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 if ggml => Some(Self::quantize_ggml(x, false)),
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(Self::quantize(x, 256, true)),
             // bsums (somas de 16) também aqui: o kernel reempacotado do Q4_0/Q5_0 (repack.rs) precisa da soma
             // dos 32 valores do bloco (correção do deslocamento dos pesos sem sinal); os kernels antigos não as leem.
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 => Some(Self::quantize(x, 32, true)),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 => Some(Self::quantize(x, 32, true)),
             // Q4_1/Q5_1 têm um mínimo por bloco: precisam da soma da ativação (bsums, de 16 em 16)
             Dtype::Q4_1 | Dtype::Q5_1 => Some(Self::quantize(x, 32, true)),
             // Q2_K/Q3_K e a familia IQ (quant_ik.rs), como o vec_dot_type do ggml: o IQ4_NL usa o Q8_0
@@ -65,7 +65,7 @@ impl Act {
         match dtype {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(0),
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 => Some(2),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 => Some(2),
             Dtype::Q4_1 | Dtype::Q5_1 => Some(3),
             Dtype::IQ4NL => Some(2),
             _ => Some(0), // Q2_K, Q3_K e os demais IQ: blocos de 256, como os formatos K
@@ -261,6 +261,15 @@ fn scale_min_k4(j: usize, q: &[u8]) -> (i32, i32) {
 
 /// Produto de uma linha quantizada de pesos por uma ativação já quantizada.
 pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    // Q2_K and Q3_K have NEON kernels (bit-identical to the scalar path of quant_ik.rs, self-tested at first use)
+    #[cfg(target_arch = "aarch64")]
+    {
+        if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
+            if let Some(r) = neon_ik_batch::<1>(dtype, row, [a], neon_ok()) {
+                return r[0];
+            }
+        }
+    }
     // o IQ4_NL tem kernel AVX2 próprio aqui (abaixo); sem AVX2 cai no caminho escalar de quant_ik.rs
     if dtype.is_ik() && dtype != Dtype::IQ4NL {
         return super::quant_ik::dot::<1>(dtype, row, [a])[0];
@@ -275,6 +284,7 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
                     Dtype::Q4_0 => x86::dot_q4_0(row, a),
                     Dtype::Q5_0 => x86::dot_q5_0(row, a),
                     Dtype::IQ4NL => x86::dot_iq4_nl(row, a),
+                    Dtype::MXFP4 => x86::dot_mxfp4(row, a),
                     Dtype::Q4K => x86::dot_q4k::<1>(row, [a])[0],
                     Dtype::Q6K => x86::dot_q6k::<1>(row, [a])[0],
                     Dtype::Q4_1 => x86::dot_q4_1(row, a),
@@ -300,6 +310,9 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
 fn neon_ok() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
+        if crate::native::force_generic() {
+            return false; // BURITI_FORCE_GENERIC: diagnostic switch, the generic path on purpose (no warning)
+        }
         let ok = neon::self_test();
         if !ok {
             eprintln!("[native] aviso: os kernels NEON falharam no autoteste; usando o caminho genérico (mais lento)");
@@ -363,6 +376,9 @@ mod x86 {
     /// dois acumuladores independentes (esconde a latência do fmadd); `$w` produz os 32 pesos int8.
     macro_rules! kernel32 {
         ($name:ident, $bsz:expr, |$blk:ident| $w:expr) => {
+            kernel32!($name, $bsz, scale |sb| f16_at(sb, 0), |$blk| $w);
+        };
+        ($name:ident, $bsz:expr, scale |$sb:ident| $sc:expr, |$blk:ident| $w:expr) => {
             #[target_feature(enable = "avx2,fma,f16c")]
             pub unsafe fn $name(row: &[u8], a: &Act) -> f32 {
                 let nb = row.len() / $bsz;
@@ -377,8 +393,8 @@ mod x86 {
                     let w1: __m256i = { let $blk = b1; $w };
                     let x0 = _mm256_loadu_si256(a.q.as_ptr().add(i * 32) as *const __m256i);
                     let x1 = _mm256_loadu_si256(a.q.as_ptr().add(i * 32 + 32) as *const __m256i);
-                    let d0 = f16_at(b0, 0) * *a.d.get_unchecked(i);
-                    let d1 = f16_at(b1, 0) * *a.d.get_unchecked(i + 1);
+                    let d0 = { let $sb = b0; $sc } * *a.d.get_unchecked(i);
+                    let d1 = { let $sb = b1; $sc } * *a.d.get_unchecked(i + 1);
                     acc0 = _mm256_fmadd_ps(_mm256_set1_ps(d0), _mm256_cvtepi32_ps(dot_i8(w0, x0)), acc0);
                     acc1 = _mm256_fmadd_ps(_mm256_set1_ps(d1), _mm256_cvtepi32_ps(dot_i8(w1, x1)), acc1);
                     i += 2;
@@ -387,7 +403,7 @@ mod x86 {
                     let b0 = &row[i * $bsz..(i + 1) * $bsz];
                     let w0: __m256i = { let $blk = b0; $w };
                     let x0 = _mm256_loadu_si256(a.q.as_ptr().add(i * 32) as *const __m256i);
-                    let d0 = f16_at(b0, 0) * *a.d.get_unchecked(i);
+                    let d0 = { let $sb = b0; $sc } * *a.d.get_unchecked(i);
                     acc0 = _mm256_fmadd_ps(_mm256_set1_ps(d0), _mm256_cvtepi32_ps(dot_i8(w0, x0)), acc0);
                 }
                 hsum_ps(_mm256_add_ps(acc0, acc1))
@@ -405,6 +421,15 @@ mod x86 {
         _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(table), nibbles(blk.as_ptr().add(2)))
     }
     kernel32!(dot_iq4_nl, 18, |blk| iq4nl_weights(blk));
+
+    /// MXFP4 (D153): 17-byte blocks, E8M0 scale in byte 0, 16 bytes of E2M1 nibbles from byte 1; the weights come from
+    /// the doubled E2M1 table by byte shuffle (same shape as IQ4_NL) and the block scale is `2^(e-128)`.
+    #[inline(always)]
+    unsafe fn mxfp4_weights(blk: &[u8]) -> __m256i {
+        let table = _mm_loadu_si128(crate::native::mxfp4::KVALUES_MXFP4.as_ptr() as *const __m128i);
+        _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(table), nibbles(blk.as_ptr().add(1)))
+    }
+    kernel32!(dot_mxfp4, 17, scale |sb| crate::native::mxfp4::e8m0_half(sb[0]), |blk| mxfp4_weights(blk));
 
     kernel32!(dot_q5_0, 22, |blk| {
         let qh = u32::from_le_bytes([blk[2], blk[3], blk[4], blk[5]]);
@@ -669,6 +694,9 @@ mod x86 {
     /// Formatos de bloco de 32 (Q8_0/Q4_0/Q5_0): `$w` produz os 32 pesos int8 do bloco `$blk`.
     macro_rules! kernel32_x4 {
         ($name:ident, $bsz:expr, |$blk:ident| $w:expr) => {
+            kernel32_x4!($name, $bsz, scale |sb| f16_at(sb, 0), |$blk| $w);
+        };
+        ($name:ident, $bsz:expr, scale |$sb:ident| $sc:expr, |$blk:ident| $w:expr) => {
             #[target_feature(enable = "avx2,fma,f16c")]
             pub unsafe fn $name(row: &[u8], a: [&Act; 4]) -> [f32; 4] {
                 // mesma ordem de soma do kernel de um token (blocos pares/ímpares em acumuladores
@@ -687,14 +715,14 @@ mod x86 {
                     let b1 = &row[(i + 1) * $bsz..(i + 2) * $bsz];
                     let w0: __m256i = { let $blk = b0; $w };
                     let w1: __m256i = { let $blk = b1; $w };
-                    step32_x4(w0, f16_at(b0, 0), i, &a, &mut acc0);
-                    step32_x4(w1, f16_at(b1, 0), i + 1, &a, &mut acc1);
+                    step32_x4(w0, { let $sb = b0; $sc }, i, &a, &mut acc0);
+                    step32_x4(w1, { let $sb = b1; $sc }, i + 1, &a, &mut acc1);
                     i += 2;
                 }
                 if i < nb {
                     let b0 = &row[i * $bsz..(i + 1) * $bsz];
                     let w0: __m256i = { let $blk = b0; $w };
-                    step32_x4(w0, f16_at(b0, 0), i, &a, &mut acc0);
+                    step32_x4(w0, { let $sb = b0; $sc }, i, &a, &mut acc0);
                 }
                 let r = |k: usize| hsum_ps(_mm256_add_ps(acc0[k], acc1[k]));
                 [r(0), r(1), r(2), r(3)]
@@ -718,6 +746,7 @@ mod x86 {
     kernel32_x4!(dot_q8_0_x4, 34, |blk| _mm256_loadu_si256(blk.as_ptr().add(2) as *const __m256i));
     kernel32_x4!(dot_q4_0_x4, 18, |blk| _mm256_sub_epi8(nibbles(blk.as_ptr().add(2)), _mm256_set1_epi8(8)));
     kernel32_x4!(dot_iq4_nl_x4, 18, |blk| iq4nl_weights(blk));
+    kernel32_x4!(dot_mxfp4_x4, 17, scale |sb| crate::native::mxfp4::e8m0_half(sb[0]), |blk| mxfp4_weights(blk));
     kernel32_x4!(dot_q5_0_x4, 22, |blk| {
         let qh = u32::from_le_bytes([blk[2], blk[3], blk[4], blk[5]]);
         let hi5 = _mm256_andnot_si256(bytes_from_bits_32(qh), _mm256_set1_epi8(0xF0u8 as i8));
@@ -739,6 +768,7 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
                     Dtype::Q4_0 => x86::dot_q4_0_x4(row, a),
                     Dtype::Q5_0 => x86::dot_q5_0_x4(row, a),
                     Dtype::IQ4NL => x86::dot_iq4_nl_x4(row, a),
+                    Dtype::MXFP4 => x86::dot_mxfp4_x4(row, a),
                     Dtype::Q4K => x86::dot_q4k::<4>(row, a),
                     Dtype::Q6K => x86::dot_q6k::<4>(row, a),
                     Dtype::Q4_1 => x86::dot_q4_1_x4(row, a),
@@ -750,8 +780,24 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
             };
         }
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
+            if let Some(r) = neon_ik_batch::<4>(dtype, row, a, neon_ok()) {
+                return r;
+            }
+        }
+    }
     if dtype.is_ik() {
         return super::quant_ik::dot::<4>(dtype, row, a);
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) {
+            if let Some(r) = neon_q4_1_batch::<4>(dtype, row, a, neon_ok()) {
+                return r;
+            }
+        }
     }
     [dot_row_q(dtype, row, a[0]), dot_row_q(dtype, row, a[1]), dot_row_q(dtype, row, a[2]), dot_row_q(dtype, row, a[3])]
 }
@@ -759,6 +805,14 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
 /// 8 ativações por passada (resultado idêntico a 8 chamadas de `dot_row_q`). Nos formatos K os pesos
 /// são desempacotados uma vez para as 8; nos demais, são dois grupos de 4.
 pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
+            if let Some(r) = neon_ik_batch::<8>(dtype, row, a, neon_ok()) {
+                return r;
+            }
+        }
+    }
     if dtype.is_ik() && dtype != Dtype::IQ4NL {
         return super::quant_ik::dot::<8>(dtype, row, a);
     }
@@ -776,15 +830,47 @@ pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
             }
         }
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) {
+            if let Some(r) = neon_q4_1_batch::<8>(dtype, row, a, neon_ok()) {
+                return r;
+            }
+        }
+    }
     let lo = dot_row_q_x4(dtype, row, [a[0], a[1], a[2], a[3]]);
     let hi = dot_row_q_x4(dtype, row, [a[4], a[5], a[6], a[7]]);
     [lo[0], lo[1], lo[2], lo[3], hi[0], hi[1], hi[2], hi[3]]
 }
 
+/// Q4_1 NEON batch kernel (N = 4 or 8) gated by the runtime self-test result: `None` means "use the
+/// generic path" (self-test failed). Takes the verdict as a parameter so a test can prove the fallback.
+#[cfg(any(target_arch = "aarch64", test))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+fn neon_q4_1_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_ready: bool) -> Option<[f32; N]> {
+    if !neon_ready {
+        return None;
+    }
+    // SAFETY: NEON is part of ARMv8 (aarch64); outside ARM (tests only) the instructions are emulated.
+    Some(unsafe { neon::dot_n::<N>(dtype, row, a) })
+}
+
+/// Q2_K / Q3_K NEON batch kernel (N = 1, 4 or 8), gated like `neon_q4_1_batch`: `None` means "use quant_ik.rs" (the
+/// self-test failed, or the format has no NEON kernel).
+#[cfg(any(target_arch = "aarch64", test))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+fn neon_ik_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_ready: bool) -> Option<[f32; N]> {
+    if !neon_ready || !matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
+        return None;
+    }
+    // SAFETY: NEON is part of ARMv8 (aarch64); outside ARM (tests only) the instructions are emulated.
+    Some(unsafe { neon::dot_ik_n::<N>(dtype, row, a) })
+}
+
 #[cfg(target_arch = "x86_64")]
 fn has_avx2() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+    *OK.get_or_init(|| (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -794,7 +880,7 @@ unsafe fn dot_row_q_avx2(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
 }
 
 #[inline(always)]
-fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+pub(crate) fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
     let mut acc = 0f32;
     match dtype {
         Dtype::Q8_0 => {
@@ -840,6 +926,18 @@ fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
                     s += (w[j] as i16 * xq[j] as i16) as i32;
                 }
                 acc += f16_at(blk, 0) * a.d[i] * s as f32;
+            }
+        }
+        Dtype::MXFP4 => {
+            for (i, blk) in row.chunks_exact(17).enumerate() {
+                let xq = &a.q[i * 32..i * 32 + 32];
+                let mut s = 0i32;
+                for j in 0..16 {
+                    let q = blk[1 + j];
+                    s += (crate::native::mxfp4::KVALUES_MXFP4[(q & 0xF) as usize] as i16 * xq[j] as i16) as i32;
+                    s += (crate::native::mxfp4::KVALUES_MXFP4[(q >> 4) as usize] as i16 * xq[j + 16] as i16) as i32;
+                }
+                acc += crate::native::mxfp4::e8m0_half(blk[0]) * a.d[i] * s as f32;
             }
         }
         Dtype::Q4_1 | Dtype::Q5_1 => {
@@ -967,6 +1065,23 @@ fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D166: with `BURITI_FORCE_GENERIC=1` in the environment no SIMD path is taken. Without it the test only checks the default
+    /// (the switch is off). CI and the owner run the whole native test set a second time with the variable set.
+    #[test]
+    fn the_force_generic_switch_turns_the_simd_paths_off() {
+        let env_on = std::env::var_os("BURITI_FORCE_GENERIC").is_some_and(|v| !v.is_empty() && v != "0");
+        assert_eq!(crate::native::force_generic(), env_on);
+        #[cfg(target_arch = "x86_64")]
+        if env_on {
+            assert!(!has_avx2(), "AVX2 kernels must be off");
+            assert!(!crate::native::quant::has_avx2_fma_for_test(), "the quant kernels must be off");
+        }
+        #[cfg(target_arch = "aarch64")]
+        if env_on {
+            assert!(!neon_ok(), "NEON kernels must be off");
+        }
+    }
     use crate::native::quant::{dequant_row, dot_row};
 
     struct Rng(u64);
@@ -1017,7 +1132,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_kernels() {
-        for (dtype, cols) in [(Dtype::Q4_0, 896), (Dtype::Q5_0, 896), (Dtype::Q8_0, 896), (Dtype::Q4K, 1536), (Dtype::Q6K, 1536)] {
+        for (dtype, cols) in [(Dtype::Q4_0, 896), (Dtype::IQ4NL, 896), (Dtype::MXFP4, 896), (Dtype::Q5_0, 896), (Dtype::Q8_0, 896), (Dtype::Q4K, 1536), (Dtype::Q6K, 1536)] {
             let (be, bb) = dtype.block();
             let rows = 4096;
             let row_bytes = cols / be * bb;
@@ -1026,6 +1141,10 @@ mod tests {
             for b in 0..rows * cols / be {
                 data[b * bb] = 0x00;
                 data[b * bb + 1] = 0x28;
+                if dtype == Dtype::MXFP4 {
+                    data[b * bb] = 122; // ordinary E8M0 scale; byte 1 is a nibble pair here
+                    data[b * bb + 1] = (rng.next() & 0xFF) as u8;
+                }
             }
             let x: Vec<f32> = (0..cols).map(|_| rng.f()).collect();
             let act = Act::new(dtype, &x).unwrap();
@@ -1413,6 +1532,73 @@ mod tests {
     #[test]
     fn q4_1() {
         check(Dtype::Q4_1, &[0, 2]);
+    }
+
+    /// Q4_1 NEON routing: a failed self-test means `None` (generic path); a passed one gives the
+    /// NEON batch result, close to the engine's own x4/x8 (different summation order, so not `==`).
+    #[test]
+    fn neon_q4_1_routing_and_fallback() {
+        let (be, bb) = Dtype::Q4_1.block();
+        let nblocks = 5;
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut row: Vec<u8> = (0..nblocks * bb).map(|_| (rng.next() & 0xFF) as u8).collect();
+        for b in 0..nblocks {
+            for off in [0usize, 2] {
+                row[b * bb + off] = 0x00;
+                row[b * bb + off + 1] = 0x28;
+            }
+        }
+        let acts: Vec<Act> = (0..8).map(|_| Act::new(Dtype::Q4_1, &(0..nblocks * be).map(|_| rng.f()).collect::<Vec<f32>>()).unwrap()).collect();
+        let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+        let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+        assert!(neon_q4_1_batch::<4>(Dtype::Q4_1, &row, r4, false).is_none());
+        assert!(neon_q4_1_batch::<8>(Dtype::Q4_1, &row, r8, false).is_none());
+        let n4 = neon_q4_1_batch::<4>(Dtype::Q4_1, &row, r4, true).unwrap();
+        let n8 = neon_q4_1_batch::<8>(Dtype::Q4_1, &row, r8, true).unwrap();
+        let e4 = dot_row_q_x4(Dtype::Q4_1, &row, r4);
+        let e8 = dot_row_q_x8(Dtype::Q4_1, &row, r8);
+        for k in 0..8 {
+            let tol = 1e-4 * e8[k].abs().max(1.0);
+            assert!((n8[k] - e8[k]).abs() <= tol, "x8 act {k}: neon {} vs engine {}", n8[k], e8[k]);
+            if k < 4 {
+                assert!((n4[k] - e4[k]).abs() <= tol, "x4 act {k}: neon {} vs engine {}", n4[k], e4[k]);
+                assert!(n4[k] == n8[k], "x4 and x8 neon differ for act {k}");
+            }
+        }
+    }
+    /// Q2_K / Q3_K NEON routing: a failed self-test (or another format) means `None`; otherwise the result is bit-identical
+    /// to the scalar path of quant_ik.rs for 1, 4 and 8 activations (NEON emulated here).
+    #[test]
+    fn neon_ik_routing_and_fallback() {
+        for (dtype, offs) in [(Dtype::Q2K, &[80usize, 82][..]), (Dtype::Q3K, &[108][..])] {
+            let (be, bb) = dtype.block();
+            let nblocks = 5;
+            let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+            let mut row: Vec<u8> = (0..nblocks * bb).map(|_| (rng.next() & 0xFF) as u8).collect();
+            for b in 0..nblocks {
+                for &off in offs {
+                    row[b * bb + off] = 0x00;
+                    row[b * bb + off + 1] = 0x28;
+                }
+            }
+            let acts: Vec<Act> = (0..8).map(|_| Act::new(dtype, &(0..nblocks * be).map(|_| rng.f()).collect::<Vec<f32>>()).unwrap()).collect();
+            let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+            let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+            assert!(neon_ik_batch::<4>(dtype, &row, r4, false).is_none());
+            assert!(neon_ik_batch::<8>(dtype, &row, r8, false).is_none());
+            assert!(neon_ik_batch::<1>(Dtype::IQ4XS, &row, [r8[0]], true).is_none(), "other formats are not routed");
+            let n4 = neon_ik_batch::<4>(dtype, &row, r4, true).unwrap();
+            let n8 = neon_ik_batch::<8>(dtype, &row, r8, true).unwrap();
+            let want = crate::native::quant_ik::dot_generic::<8>(dtype, &row, r8);
+            for k in 0..8 {
+                let n1 = neon_ik_batch::<1>(dtype, &row, [r8[k]], true).unwrap()[0];
+                assert_eq!(n1.to_bits(), want[k].to_bits(), "{dtype:?} x1 act {k}");
+                assert_eq!(n8[k].to_bits(), want[k].to_bits(), "{dtype:?} x8 act {k}");
+                if k < 4 {
+                    assert_eq!(n4[k].to_bits(), want[k].to_bits(), "{dtype:?} x4 act {k}");
+                }
+            }
+        }
     }
     #[test]
     fn q5_1() {

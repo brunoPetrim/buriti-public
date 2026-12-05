@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::{catalog::CatalogEntry, config::Paths, errcode::coded};
 
-const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8";
+pub(crate) const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8";
 
 #[derive(Serialize, Clone)]
 pub struct Progress {
@@ -40,9 +40,14 @@ pub struct Progress {
 
 pub struct Downloads {
     items: Mutex<HashMap<String, (Progress, Arc<AtomicBool>)>>,
-    http: reqwest::Client,
+    /// client of the downloads of the llama.cpp, CUDA and Whisper packages and of the catalog; rebuilt when the network
+    /// options change (D138: `netcfg`)
+    http: Mutex<(u64, reqwest::Client)>,
     /// free bytes of the disk of a folder (`None` = unknown); a field so tests can fake it
     free_space: Mutex<Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>>,
+    /// client of the Hugging Face downloads (split models, models added by address, D131): follows redirects only to the
+    /// hosts of `crate::hf::url_allowed`, never to another scheme
+    hf_http: Mutex<(u64, reqwest::Client)>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -54,12 +59,33 @@ impl Downloads {
         Arc::new(Self {
             items: Mutex::new(HashMap::new()),
             free_space: Mutex::new(Arc::new(quantize_job::free_disk_space)),
-            http: reqwest::Client::builder()
-                .user_agent("buriti")
-                .connect_timeout(Duration::from_secs(15))
-                .build()
-                .expect("cliente http"),
+            hf_http: Mutex::new((crate::netcfg::generation(), crate::hf::client())),
+            http: Mutex::new((crate::netcfg::generation(), Self::new_http())),
         })
+    }
+
+    fn new_http() -> reqwest::Client {
+        crate::netcfg::client(|| reqwest::Client::builder().user_agent("buriti").connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)))
+    }
+
+    /// The downloading client, rebuilt when the network options (certificates, proxy) changed since it was made.
+    pub(crate) fn http(&self) -> reqwest::Client {
+        let g = crate::netcfg::generation();
+        let mut h = self.http.lock().unwrap();
+        if h.0 != g {
+            *h = (g, Self::new_http());
+        }
+        h.1.clone()
+    }
+
+    /// Same for the Hugging Face client (a client set by a test is never replaced).
+    pub(crate) fn hf_client(&self) -> reqwest::Client {
+        let g = crate::netcfg::generation();
+        let mut h = self.hf_http.lock().unwrap();
+        if h.0 != g && h.0 != u64::MAX {
+            *h = (g, crate::hf::client());
+        }
+        h.1.clone()
     }
 
     pub fn list(&self) -> Vec<Progress> {
@@ -107,6 +133,11 @@ impl Downloads {
     // ---------------------------------------------------------------- modelos
 
     pub fn start_model(self: &Arc<Self>, paths: Paths, e: &'static CatalogEntry) -> Result<(), String> {
+        // a split model (D131): all the shards (and the mmproj) in one job, each verified by its own SHA-256
+        if let Some(parts) = crate::catalog::parts_for(e.id) {
+            let mm = crate::catalog::mmproj_for(e.id).map(|m| (m, crate::catalog::mmproj_file(e)));
+            return self.start_files(paths, e.id.to_string(), "model", parts::specs_for_catalog(parts, mm), Vec::new());
+        }
         // modelos com visão: o mmproj é baixado logo depois do modelo, com o mesmo id de progresso e a mesma conferência de SHA-256
         let mm = crate::catalog::mmproj_for(e.id);
         let cancel = self.begin(e.id, "model", e.size + mm.map_or(0, |m| m.size))?;
@@ -137,15 +168,18 @@ impl Downloads {
         Ok(())
     }
 
+    /// GET of a GitHub release list: a failure names the host and the kind (D147); a block page is told apart.
+    pub(crate) async fn github_get(&self, url: &str) -> Result<reqwest::Response, String> {
+        let resp = self.http().get(url).header("Accept", "application/vnd.github+json").send().await.map_err(|e| crate::netfail::from_reqwest(url, &e))?;
+        crate::netfail::screen(url, resp)
+    }
+
     /// Baixa `url` para `dest` em streaming, calculando o SHA-256 no caminho.
     /// `offset`: bytes já baixados de arquivos anteriores do mesmo item; `extra`: bytes dos arquivos seguintes (só para o total).
     async fn fetch(&self, id: &str, url: &str, dest: &Path, expect_sha: &str, cancel: &AtomicBool, offset: u64, extra: u64) -> Result<(), String> {
-        let resp = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| coded("err_network", &[&e.to_string()], format!("network failure: {e}")))?
+        let resp = crate::netfail::within(url, self.http().get(url).send()).await?.map_err(|e| crate::netfail::from_reqwest(url, &e))?;
+        let resp = crate::netfail::screen(url, resp)?;
+        let resp = resp
             .error_for_status()
             .map_err(|e| coded("err_server_error", &[&e.to_string()], format!("the server answered with an error: {e}")))?;
         if let Some(len) = resp.content_length() {
@@ -155,11 +189,13 @@ impl Downloads {
         let mut hasher = Sha256::new();
         let mut stream = resp.bytes_stream();
         let mut done = 0u64;
-        while let Some(chunk) = stream.next().await {
+        loop {
+            // a second guard besides the client's read timeout: no chunk in STALL_SECS is a stalled connection
+            let Some(chunk) = crate::netfail::within(url, stream.next()).await? else { break };
             if cancel.load(Ordering::Relaxed) {
                 return Err(coded("err_cancelled", &[], "cancelled"));
             }
-            let c = chunk.map_err(|e| coded("err_network", &[&e.to_string()], format!("network failure: {e}")))?;
+            let c = chunk.map_err(|e| crate::netfail::from_stream(url, &e))?;
             hasher.update(&c);
             file.write_all(&c).await.map_err(|e| e.to_string())?;
             done += c.len() as u64;
@@ -177,6 +213,9 @@ impl Downloads {
     // ------------------------------------------------------------------ motor
 
     pub fn start_engine(self: &Arc<Self>, paths: Paths, backend: String) -> Result<(), String> {
+        if backend == "cuda" {
+            return self.start_cuda(paths, 12); // D133: the interface picks the version through /engine/cuda/download
+        }
         let suffix = engine_asset_suffix(&backend)?;
         let cancel = self.begin("engine", "engine", 0)?;
         let this = self.clone();
@@ -190,12 +229,8 @@ impl Downloads {
     async fn engine_job(&self, paths: &Paths, suffix: &'static str, cancel: &AtomicBool) -> Result<(), String> {
         // Os releases do llama.cpp são todos "pré-release": /latest não serve; listamos os recentes.
         let releases: Vec<serde_json::Value> = self
-            .http
-            .get(RELEASES_URL)
-            .header("Accept", "application/vnd.github+json")
-            .send()
-            .await
-            .map_err(|e| coded("err_github", &[&e.to_string()], format!("failed to query GitHub: {e}")))?
+            .github_get(RELEASES_URL)
+            .await?
             .error_for_status()
             .map_err(|e| coded("err_github_resp", &[&e.to_string()], format!("GitHub answered with an error: {e}")))?
             .json()
@@ -250,7 +285,7 @@ impl Downloads {
 }
 
 /// Sufixo do asset do llama.cpp para este sistema. `backend`: "cpu" ou "vulkan".
-fn engine_asset_suffix(backend: &str) -> Result<&'static str, String> {
+pub(crate) fn engine_asset_suffix(backend: &str) -> Result<&'static str, String> {
     let gpu = match backend {
         "cpu" => false,
         "vulkan" => true,
@@ -305,8 +340,8 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
 
 // ------------------------------------------------------------------ whisper.cpp (D122)
 
-const WHISPER_RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=30";
-const WHISPER_URL_PREFIX: &str = "https://github.com/ggml-org/whisper.cpp/";
+pub(crate) const WHISPER_RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=30";
+pub(crate) const WHISPER_URL_PREFIX: &str = "https://github.com/ggml-org/whisper.cpp/";
 /// Progress id of the whisper.cpp package; models use `whisper:<id>`.
 pub const WHISPER_ENGINE_ID: &str = "whisper-engine";
 
@@ -352,12 +387,8 @@ impl Downloads {
 
     async fn whisper_engine_job(&self, paths: &Paths, asset: &str, releases_url: &str, url_prefix: &str, cancel: &AtomicBool) -> Result<(), String> {
         let releases: Vec<serde_json::Value> = self
-            .http
-            .get(releases_url)
-            .header("Accept", "application/vnd.github+json")
-            .send()
-            .await
-            .map_err(|e| coded("err_github", &[&e.to_string()], format!("failed to query GitHub: {e}")))?
+            .github_get(releases_url)
+            .await?
             .error_for_status()
             .map_err(|e| coded("err_github_resp", &[&e.to_string()], format!("GitHub answered with an error: {e}")))?
             .json()
@@ -427,7 +458,24 @@ impl Downloads {
 #[cfg(test)]
 mod whisper_tests;
 
+// The CUDA package of llama.cpp (D133)
+pub mod cuda;
+
+// models of several files: split GGUF and Hugging Face addresses (D131)
+pub mod parts;
+pub use parts::PartSpec;
+#[cfg(test)]
+mod parts_tests;
+
+// whole-folder download of MLX models (MLX/HF project)
+pub mod mlx_folder;
+
 // "Make this model smaller" (D124)
 pub mod quantize_job;
+pub mod convert_job;
 #[cfg(test)]
 mod quantize_tests;
+
+// which host failed and what kind of failure (D147)
+#[cfg(test)]
+mod netfail_tests;

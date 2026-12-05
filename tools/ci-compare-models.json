@@ -1,0 +1,451 @@
+{
+ "schema": "buriti-ci-compare-models/1",
+ "note": "Files for the comparison workflows (D164). source `catalog:<id>` = copied from src/catalog.rs (tools/check-ci-hashes.js compares them); `hub:<repo>` = size and SHA-256 from the Hugging Face tree API (lfs.oid) on 2026-12-04, verified again at every download. A file whose hash differs is deleted and not used.",
+ "models": {
+  "qwen2.5-0.5b": {
+   "title": "Qwen 2.5 0.5B Instruct",
+   "suite": "dense",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+     "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+     "bytes": 491400032,
+     "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+     "source": "catalog:qwen2.5-0.5b"
+    },
+    "F16": {
+     "file": "Qwen2.5-0.5B-Instruct-f16.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-f16.gguf",
+     "bytes": 994156864,
+     "sha256": "f1ad9d1174ce6ab47b584d522634c47e411b75bffdffd9a4e106e21e882392e5",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    }
+   },
+   "min_ram_gib": 3
+  },
+  "qwen3-0.6b": {
+   "title": "Qwen3 0.6B",
+   "suite": "dense",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "Qwen3-0.6B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+     "bytes": 396705472,
+     "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+     "source": "catalog:qwen3-0.6b"
+    },
+    "F16": {
+     "file": "Qwen3-0.6B-f16.gguf",
+     "url": "https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-f16.gguf",
+     "bytes": 1509347424,
+     "sha256": "ab9004daf660cd6a6ba1c07556e74fcceb2b756063ccce3f9c69d3a637b361cc",
+     "source": "hub:ggml-org/Qwen3-0.6B-GGUF"
+    }
+   },
+   "min_ram_gib": 3
+  },
+  "llama3.2-1b": {
+   "title": "Llama 3.2 1B Instruct",
+   "suite": "dense",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+     "bytes": 807694464,
+     "sha256": "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
+     "source": "catalog:llama3.2-1b"
+    },
+    "F16": {
+     "file": "Llama-3.2-1B-Instruct-f16.gguf",
+     "url": "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-f16.gguf",
+     "bytes": 2479595360,
+     "sha256": "1f33ad43d2b85b908ff06fe7002b69806a57359b9b2617ca27d7bdea428ae146",
+     "source": "hub:bartowski/Llama-3.2-1B-Instruct-GGUF"
+    }
+   },
+   "min_ram_gib": 4
+  },
+  "gemma3-1b": {
+   "title": "Gemma 3 1B Instruct",
+   "suite": "dense",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "gemma-3-1b-it-Q4_K_M.gguf",
+     "url": "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
+     "bytes": 806058240,
+     "sha256": "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135",
+     "source": "catalog:gemma3-1b"
+    },
+    "F16": {
+     "file": "gemma-3-1b-it-f16.gguf",
+     "url": "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-f16.gguf",
+     "bytes": 2006573568,
+     "sha256": "05bd381a5f45611ce53f4fdcc6641cf6cec68c3091d74e8a32ea591f062d3fc5",
+     "source": "hub:ggml-org/gemma-3-1b-it-GGUF"
+    }
+   },
+   "min_ram_gib": 4
+  },
+  "formats-qwen2.5-0.5b": {
+   "title": "Qwen 2.5 0.5B Instruct, D95/D115 formats (bartowski files; Q4_K_M is the control; 896 is not a multiple of 256, so the Q2_K file holds fallback types, see D95)",
+   "suite": "formats",
+   "kind": "chat",
+   "min_ram_gib": 3,
+   "files": {
+    "Q4_K_M": {
+     "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+     "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+     "bytes": 491400032,
+     "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+     "source": "catalog:qwen2.5-0.5b"
+    },
+    "F16": {
+     "file": "Qwen2.5-0.5B-Instruct-f16.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-f16.gguf",
+     "bytes": 994156864,
+     "sha256": "f1ad9d1174ce6ab47b584d522634c47e411b75bffdffd9a4e106e21e882392e5",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "Q2_K": {
+     "file": "Qwen2.5-0.5B-Instruct-Q2_K.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q2_K.gguf",
+     "bytes": 338607520,
+     "sha256": "c929ba8be98f584d0872923e373bda0da8a261eae05dd362590c9792adfc76d2",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "Q3_K_S": {
+     "file": "Qwen2.5-0.5B-Instruct-Q3_K_S.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q3_K_S.gguf",
+     "bytes": 338263456,
+     "sha256": "468787b643ef9081a75c6e7bd98da987f46583250248e0a0a7aca173308e8d34",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "Q3_K_M": {
+     "file": "Qwen2.5-0.5B-Instruct-Q3_K_M.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q3_K_M.gguf",
+     "bytes": 355466656,
+     "sha256": "e14591771b0a3070c50ff11ee6055ffbb25f0bf50b6f9474ec4a16ff4ace8df6",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "IQ2_M": {
+     "file": "Qwen2.5-0.5B-Instruct-IQ2_M.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-IQ2_M.gguf",
+     "bytes": 328597408,
+     "sha256": "2fc237e65e1f963310e9c961d8e71e932734a72f90e3216a972d83edd1feb756",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "IQ3_XS": {
+     "file": "Qwen2.5-0.5B-Instruct-IQ3_XS.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-IQ3_XS.gguf",
+     "bytes": 338607520,
+     "sha256": "c010afa79cb0607545b5b1f2af7e0a3a0311b28d33dadd92a9895f383f51a8e0",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "IQ3_M": {
+     "file": "Qwen2.5-0.5B-Instruct-IQ3_M.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-IQ3_M.gguf",
+     "bytes": 342752576,
+     "sha256": "0b2e17471ccc784dfd7b042a81e34289a3accb75ccda7347598a329e0a932099",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    },
+    "IQ4_XS": {
+     "file": "Qwen2.5-0.5B-Instruct-IQ4_XS.gguf",
+     "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-IQ4_XS.gguf",
+     "bytes": 349402688,
+     "sha256": "df178ccd68e24ce0c74f957765c00e8f5eec5c51216a1acd4444202e58df6cc1",
+     "source": "hub:bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+    }
+   },
+   "default_variants": [
+    "Q4_K_M",
+    "Q2_K",
+    "Q3_K_S",
+    "Q3_K_M",
+    "IQ2_M",
+    "IQ3_XS",
+    "IQ3_M",
+    "IQ4_XS"
+   ],
+   "float_variant": "F16"
+  },
+  "formats-llama3.2-1b": {
+   "title": "Llama 3.2 1B Instruct, D95/D115 formats (legraphista imatrix files; Q4_K_M is the control)",
+   "suite": "formats",
+   "kind": "chat",
+   "min_ram_gib": 4,
+   "files": {
+    "Q4_K_M": {
+     "file": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+     "bytes": 807694464,
+     "sha256": "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
+     "source": "catalog:llama3.2-1b"
+    },
+    "F16": {
+     "file": "Llama-3.2-1B-Instruct-f16.gguf",
+     "url": "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-f16.gguf",
+     "bytes": 2479595360,
+     "sha256": "1f33ad43d2b85b908ff06fe7002b69806a57359b9b2617ca27d7bdea428ae146",
+     "source": "hub:bartowski/Llama-3.2-1B-Instruct-GGUF"
+    },
+    "Q2_K": {
+     "file": "Llama-3.2-1B-Instruct.Q2_K.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.Q2_K.gguf",
+     "bytes": 580874336,
+     "sha256": "ce3936167a11ecac5dff0fdf7b04e83f3aab669cf55f58829e1592d0f098b983",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ1_S": {
+     "file": "Llama-3.2-1B-Instruct.IQ1_S.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ1_S.gguf",
+     "bytes": 393551968,
+     "sha256": "016228e0b6c9e90d0165f37ebb13e568858c79d5c782663e794e5ad362803ede",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ1_M": {
+     "file": "Llama-3.2-1B-Instruct.IQ1_M.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ1_M.gguf",
+     "bytes": 413605984,
+     "sha256": "73a623288302182b1d8380b2722a2d7d6097a3ca36f2c6d30f933ecf939ac81b",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ2_XXS": {
+     "file": "Llama-3.2-1B-Instruct.IQ2_XXS.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ2_XXS.gguf",
+     "bytes": 447029344,
+     "sha256": "9c0e9da30e8e032ff76ad4f38941cf53e1a3677384863e6c7d81cdbd76b65bcf",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ2_XS": {
+     "file": "Llama-3.2-1B-Instruct.IQ2_XS.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ2_XS.gguf",
+     "bytes": 475865184,
+     "sha256": "a3bc120a81fd58dbcb30501334637ccc056df8a24917f815b47a8b2517d3ccdc",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ3_XXS": {
+     "file": "Llama-3.2-1B-Instruct.IQ3_XXS.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ3_XXS.gguf",
+     "bytes": 562110560,
+     "sha256": "15e8773cf0a31bedaa18833db5a9144fe77c84086bd5993335ec9cd81566479f",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ2_S": {
+     "file": "Llama-3.2-1B-Instruct.IQ2_S.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ2_S.gguf",
+     "bytes": 488710240,
+     "sha256": "809c03d2b5078c94ad21e22811872b9795d498a53cae3e20a6c381b66ae2b6e1",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ3_S": {
+     "file": "Llama-3.2-1B-Instruct.IQ3_S.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ3_S.gguf",
+     "bytes": 643919968,
+     "sha256": "437a3f3d5f3ed1ac9d42a53cc5c457015fc907704fd71f9ed6dca997e48301c2",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ4_NL": {
+     "file": "Llama-3.2-1B-Instruct.IQ4_NL.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ4_NL.gguf",
+     "bytes": 773025888,
+     "sha256": "8836d39cd5a730fa5e8f8daa21524fb272a8f9c3775cc1f264263733e3ab17d8",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "IQ4_XS": {
+     "file": "Llama-3.2-1B-Instruct.IQ4_XS.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.IQ4_XS.gguf",
+     "bytes": 743141472,
+     "sha256": "4c74d8db1f4aed528bb8094e68da2b323c575885ef2ca01ea15a06011de03e46",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    },
+    "Q3_K_S": {
+     "file": "Llama-3.2-1B-Instruct.Q3_K_S.gguf",
+     "url": "https://huggingface.co/legraphista/Llama-3.2-1B-Instruct-IMat-GGUF/resolve/main/Llama-3.2-1B-Instruct.Q3_K_S.gguf",
+     "bytes": 641691744,
+     "sha256": "4e5df46c0a9cb3559309f7dfeb457b2392f5688ad3e83bd6b43fc8d6e5c95042",
+     "source": "hub:legraphista/Llama-3.2-1B-Instruct-IMat-GGUF"
+    }
+   },
+   "default_variants": [
+    "Q4_K_M",
+    "Q2_K",
+    "IQ1_S",
+    "IQ1_M",
+    "IQ2_XXS",
+    "IQ2_XS",
+    "IQ3_XXS"
+   ],
+   "extended_variants": [
+    "IQ2_S",
+    "IQ3_S",
+    "IQ4_NL",
+    "IQ4_XS",
+    "Q3_K_S"
+   ],
+   "float_variant": "F16"
+  },
+  "olmoe-1b-7b": {
+   "title": "OLMoE 1B-7B Instruct (mixture of experts)",
+   "suite": "moe-code",
+   "kind": "chat",
+   "platforms": [
+    "ubuntu-latest",
+    "ubuntu-24.04-arm"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "OLMoE-1B-7B-0125-Instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/allenai/OLMoE-1B-7B-0125-Instruct-GGUF/resolve/main/OLMoE-1B-7B-0125-Instruct-Q4_K_M.gguf",
+     "bytes": 4213512192,
+     "sha256": "4ddc0e53159ed512b8dd67914a66e27bc618f694672ba43a9a0454eabd9c684f",
+     "source": "catalog:olmoe-1b-7b"
+    }
+   },
+   "min_ram_gib": 10
+  },
+  "granite-3.1-3b-moe": {
+   "title": "Granite 3.1 3B-A800M Instruct (mixture of experts)",
+   "suite": "moe-code",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "granite-3.1-3b-a800m-instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF/resolve/main/granite-3.1-3b-a800m-instruct-Q4_K_M.gguf",
+     "bytes": 2016888384,
+     "sha256": "48e0edcd578fd4462f26127f04c651d0e650741110185297741089aea01a82b3",
+     "source": "catalog:granite-3.1-3b-moe"
+    }
+   },
+   "min_ram_gib": 6
+  },
+  "starcoder2-3b": {
+   "title": "StarCoder2 3B",
+   "suite": "moe-code",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "starcoder2-3b-Q4_K_M.gguf",
+     "url": "https://huggingface.co/second-state/StarCoder2-3B-GGUF/resolve/main/starcoder2-3b-Q4_K_M.gguf",
+     "bytes": 1848976448,
+     "sha256": "d8fb39287a463549b80d97473b0a7595c3a5a6da3ae2604ca33906a1a43f7175",
+     "source": "catalog:starcoder2-3b"
+    }
+   },
+   "min_ram_gib": 5,
+   "llama_args": [
+    "--override-kv",
+    "tokenizer.ggml.pre=str:starcoder"
+   ],
+   "texts_file": "tools/starcoder2-texts.json",
+   "no_chat_template": true
+  },
+  "phi-4-mini": {
+   "title": "Phi-4-mini Instruct",
+   "suite": "moe-code",
+   "kind": "chat",
+   "files": {
+    "Q4_K_M": {
+     "file": "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF/resolve/main/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf",
+     "bytes": 2491874688,
+     "sha256": "01999f17c39cc3074afae5e9c539bc82d45f2dd7faa3917c66cbef76fce8c0c2",
+     "source": "catalog:phi-4-mini"
+    }
+   },
+   "min_ram_gib": 6
+  },
+  "mistral-7b-v0.3": {
+   "title": "Mistral 7B Instruct v0.3",
+   "suite": "moe-code",
+   "kind": "chat",
+   "opt_in": "mistral",
+   "platforms": [
+    "ubuntu-latest",
+    "ubuntu-24.04-arm"
+   ],
+   "files": {
+    "Q4_K_M": {
+     "file": "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf",
+     "url": "https://huggingface.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF/resolve/main/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf",
+     "bytes": 4372812000,
+     "sha256": "1270d22c0fbb3d092fb725d4d96c457b7b687a5f5a715abe1e818da303e562b6",
+     "source": "catalog:mistral-7b-v0.3"
+    }
+   },
+   "min_ram_gib": 11
+  },
+  "qwen3-embedding-0.6b": {
+   "title": "Qwen3-Embedding 0.6B Q8_0",
+   "suite": "embed-rerank",
+   "kind": "embed",
+   "files": {
+    "Q8_0": {
+     "file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+     "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf",
+     "bytes": 639150592,
+     "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+     "source": "catalog:qwen3-embedding-0.6b"
+    }
+   },
+   "llama_args": [
+    "--pooling",
+    "last"
+   ],
+   "min_ram_gib": 3
+  },
+  "qwen3-reranker-0.6b": {
+   "title": "Qwen3-Reranker 0.6B Q8_0",
+   "suite": "embed-rerank",
+   "kind": "rerank",
+   "files": {
+    "Q8_0": {
+     "file": "qwen3-reranker-0.6b-q8_0.gguf",
+     "url": "https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf",
+     "bytes": 639153184,
+     "sha256": "22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48",
+     "source": "catalog:qwen3-reranker-0.6b"
+    }
+   },
+   "min_ram_gib": 3
+  },
+  "bge-reranker-v2-m3": {
+   "title": "BGE reranker v2 m3 Q8_0 (llama.cpp only)",
+   "suite": "embed-rerank",
+   "kind": "rerank",
+   "llama_only": true,
+   "files": {
+    "Q8_0": {
+     "file": "bge-reranker-v2-m3-Q8_0.gguf",
+     "url": "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf",
+     "bytes": 635676416,
+     "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+     "source": "catalog:bge-reranker-v2-m3"
+    }
+   },
+   "min_ram_gib": 3
+  },
+  "convert-qwen3-0.6b": {
+   "title": "Converter (D151): Qwen3-0.6B bf16 folder -> F16 with the app's route, then own engine and llama.cpp on that file",
+   "suite": "embed-rerank",
+   "kind": "convert",
+   "folder": {
+    "repo": "mlx-community/Qwen3-0.6B-bf16",
+    "manifest": "tools/mlx-bf16-manifest.txt"
+   },
+   "files": {
+    "F16_reference": {
+     "file": "Qwen3-0.6B-f16.gguf",
+     "url": "https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-f16.gguf",
+     "bytes": 1509347424,
+     "sha256": "ab9004daf660cd6a6ba1c07556e74fcceb2b756063ccce3f9c69d3a637b361cc",
+     "source": "hub:ggml-org/Qwen3-0.6B-GGUF"
+    }
+   },
+   "min_ram_gib": 4
+  }
+ }
+}

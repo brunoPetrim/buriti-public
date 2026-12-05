@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Pa usa un model ku bo tin kaba, wak Buriti pa e path di <code>.gguf</code>. Archivonan ta wòrdu usá unda nan ta: <strong>nada no ta wòrdu upload òf kopiá</strong>.</p>
       </div>
     </div>
-    <div data-i18n="b6ecc156" class="note"><strong>Estado:</strong> den desaroyo aktivo. Probá riba Windows 10 x64. Un version mas bieu a pasa e tèst di CI riba Linux i macOS; <strong>version 0.3.0 no a koré ainda eynan</strong>, i niun hende no a usa e aplikashon ku man eynan. Ainda no tin binario pronto.</div>
+    <div data-i18n="a5a6c5d6" class="note"><strong>Estado:</strong> den desaroyo aktivo. Probá riba Windows 10 x64. Un vershon anterior a pasa e tests di CI riba Linux i macOS; <strong>vershon 0.4.0 no a coriho énan ainda</strong>, i niun hende no a usa e app ayá ku man. Ainda no tin binario.</div>
   </div>
 </section>
 
@@ -144,12 +144,27 @@
       <li data-i18n="8e56681c"><strong>Hasi un model mas chikí</strong> (tab Models): ta krea un kopi mas chikí di un model ku bo tin kaba (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> òf <code>Q4_0</code>) ku e kuantizadó propio di Buriti, skirbí na Rust, sin <code>llama-quantize</code>. Prome e ta mustra e tamaño eksakto, ta verifiká spasio liber riba disko, por wòrdu kansela i nunka e ta kambia e original. Riba dos model di tèst, su resultado tabata idéntiko byte pa byte ku esun di llama.cpp pa e formatonan aki, unda e tamaño di e rònan di e model ta permití. No a prueba riba model grandi ni for di Windows.</li>
       <li data-i18n="b188c0bc"><strong>Adaptadó LoRA</strong>: agregá un archivo chikí (un idioma, un tema, un estilo) riba un model; e ta wòrdu usá unda e ta i no ta kopia nada. Den e motor propio e ta funshoná ku model Qwen2, Qwen3 i Llama, sin juntá ku e pesonan; ku llama.cpp e ta wòrdu pasá manera e ta. Den un tèst ku un adaptadó real, e dos motor a konkordá riba e token mas probabel i a move ku kantidat parti; generashon tabata mas o menos 8% mas lentu i prosesamentu di prompt 12 pa 19% mas lentu. E ta kalkulá riba CPU asta ora a skohe GPU.</li>
       <li data-i18n="f22f098a"><strong>Boton Tradusí</strong> banda di e kaha di mensahe: ta habri un bentana ku su mes model di tradukshon, skohe aya (TranslateGemma 4B, deskargá for di e tab Modelnan; si e no ta instalá, e bentana ta hiba bo na su entrada den Modelnan). E ta separá di e model di chat, ku no ta wòrdu tuká. E ta tradusí entre 51 idioma i ta bisa bo, pa idioma, si e outornan di e model a midi e bon, menos bon òf nada (nan evaluashon publiká). E teksto no ta wòrdu warda den bo konversashonnan.</li>
+      <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> ta ordená dokumento segun cuán bon nan ta kontestá un pregunta, ku Qwen3-Reranker 0.6B riba e motor propio of BGE reranker v2 m3 via llama.cpp. Den nos test di dokumento ku 25 pregunta, e no a duna ningun gana, p'esei e búskeda di dokumento no ta usa esaki, solamente si un petishon pidié.</li>
+      <li data-i18n="817c2aca"><strong>Kernels K-quant i IQ mas lihé</strong> den e motor propio: e produktonan di punto Q2_K i Q3_K i e formatonan IQ a wòrdu skirbí di nobo, ku resultado igual bit pa bit. Den un micro-benchmark di kernel, e anchonan di prefill (4 i 8 token na un biaha) a corre 12% te 73% mas lihé, i generashon te 42% mas lihé pa Q2_K i Q3_K; no a midi e velosidat di un modelo kompletu.</li>
+      <li data-i18n="d4afbf98"><strong>Konvertá un folder di Hugging Face na GGUF</strong> (pa medio di e API pa ora): modelonan safetensors di float ta bira archivonan GGUF (F16, BF16, F32, of kuantisá pa Q8_0, Q4_0, Q5_0, Q4_K_M of Q5_K_M) sin sali for di e programa.</li>
+      <li data-i18n="43a0630f"><strong>PDF skaneá</strong>: ora un PDF no tin kapa di teksto, un página ta wòrdu mandá komo imagen na un modelo ku por mira imagen, un página na un biaha, ku botonnan pa move entre páginanan.</li>
       <li data-i18n="a34fa393"><strong>Transkripshon ku Whisper (di dos motor opshonal)</strong>: whisper.cpp, deskarga ku verifikashon SHA-256 i skucha so riba <code>127.0.0.1</code>, ta duna marka di tempu real pa subtítulo SRT i VTT. No ta disponibel riba macOS (no tin binario ofisial). Probá di kuminsá te final so ku e model mas chikí i un bos sintétiko (Ingles korekto, Portugues flako ku e model ei). Su port lokal no tin wachtrèkòrdo: wak <a href="#security">Seguridat</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Sugerensia i reporte di problema</strong>: e página di Yudansa ta splika kon manda nan manera <a href="https://github.com/brunoPetrim/buriti-public/issues">issues riba GitHub</a>, ku formulario ku ta puntra loke ta yuda (sistema, memoria, model, motor) i ta avisá pa no manda dato personal.</li>
+      <li data-i18n="3121e28f"><strong>Agregá un modelo di Hugging Face</strong> pa su adres: Buriti ta lesa e repositorio, ta fiha e commit i ta aseptá un archivo solamente si e SHA-256 di Hub ta kuadra; repositorionan gated i privá ta wòrdu rechazá. Modelnan grandi partí den vários archivo (<code>-00001-of-0000N</code>) ta wòrdu download komo un tarea, ku un hash pa kada archivo i posibilidat di sigi. Prueba ku un server di prueba lokal, ainda no ku un download real grandi.</li>
+      <li data-i18n="709c63ca"><strong>"Ta kabe riba e kompiuter akí"</strong> riba kada karchi di model i pa e tamaño di kontexto skohé: ta kabe, ta strechi, no ta kabe òf no sa, partiendo for di e archivo di model i e memoria ku e kontexto ta nesesitá. Kalibrá pa e motor propio riba CPU ku kuater model; llama.cpp i memoria di GPU no ta kalibrá.</li>
+      <li data-i18n="358ece2b"><strong>Pakete CUDA</strong> pa llama.cpp riba Windows i Ubuntu, download for di e tab Engine ku un verifikashon di SHA-256; e ta skohe e vershon di CUDA segun e generashon di GPU. Ainda e no a kore riba ningun GPU di NVIDIA.</li>
+      <li data-i18n="c996b43f"><strong>Asistentenan, folder, edit i regenerá</strong>: warda un system prompt i ahustenan komo un asistente ku nòmber, grupa konversashonnan den folder, edita un mensahe ku bo a manda kaba of regenerá e último repuesta. Tur kos ta wardá kifrá huntu ku e historia. Verifiká ku tèst i un koridá di browser ku skript riba un mákina, no ku un lector di pantaya.</li>
+      <li data-i18n="62139e84"><strong>Indèks di dokumentu ku ta mantené su mes aktualisá</strong> (opshonal, pa indèks): Buriti ta lesa e folder di nobo di bes en kuando i ta embed di nobo solamente e archivonan ku a kambia, warda miéntras un chat ta kore òf e laptop ta riba bateria (Windows i Linux). Por skohe EmbeddingGemma i BGE-M3 komo model di embedding; riba un korpus chikitu di tèst nan a hañe e pasahenan korekto mas of menos mes bes ku e model standard.</li>
+      <li data-i18n="36a4a415"><strong>Raportá e problema aki</strong>: ora algu faya, e app ta ofresé un issue di GitHub yená di antemano. Pa promé ta kita rutanan, yabénan, adres di e-mail i bo teksto di chat; bo ta lesa e teksto, habri e link i manda ku bo mes kuenta di GitHub. Buriti no ta manda nada.</li>
+      <li data-i18n="852e22e1"><strong>Rednan di kompania</strong>: Settings ta aksepta un proxy i sertifikado ekstra pa download; ora un sitio ta blokeá, e mensahe ta nombra e sitio ku mester pidi IT pa permití, i un lista deskargabel di kada archivo, tamaño, SHA-256 i adres ta pèrmití pa kopia e modelnan ku man pa un kompiuter sin internet.</li>
+      <li data-i18n="5354f1c8"><strong>Skohe e model pa nòmber den API</strong>: e kampo <code>model</code> di <code>/v1</code> por nombra un model instalá i Buriti ta kambia pa e un promé (un pa bes); un nòmber desconosí ta wòrdu rechasá en vez di wòrdu kontestá pa kualkier model ku ta kargá. Kuantu tempu kada model ta keda kargá ora e ta sin uso por wòrdu setá pa kada model.</li>
+      <li data-i18n="f922e454"><strong>Ekstra di llama.cpp</strong>: potrèt ku SmolVLM via llama.cpp, opshonnan pa model di mixture-of-experts mas grandi ku e memoria di video, i archivonan di model dividí den e katálogo. Verifiká riba model chikitu so; e entradanan masha grandi di e katálogo nunka a wòrdu download òf kore.</li>
     </ul>
     <p data-i18n="58ce008e">E katálogo tin model Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite i SmolVLM, di 0.5B te 30B, kada un verifiká ku SHA-256 (lista den README). Tambe tin un model di embedding pa e API lokal. Kontrolá e lisensia di kada model promé ku uso komersial: algun ta limit'é òf tin nan mes kondishonnan.</p>
     <p data-i18n="39fdb93c">Modelnan di katálogo ku ta kore so riba e motor llama.cpp: <strong>GLM-OCR</strong> (ta lesa teksto den imagen di dokumento, lisensia MIT), <strong>Granite Docling 258M</strong> (verifiká so riba un página sintétiko), <strong>EmbeddingGemma 300M</strong> i <strong>bge-m3</strong> (embeddings pa buska, no pa chat) i <strong>gpt-oss 20B</strong> (model di rasonamentu di 12 GB: riba un komputadó di 16 GB e a tuma mas o menos 11 minüt pa karga i a generá mas o menos 1 pa 3 token pa sekònde den un tèst kòrtiku).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> ta kore den e motor propio di Buriti i via llama.cpp (verifiká kontra llama.cpp: id di token idéntiko riba 11 di 11 teksto i, riba kuater teksto kortiku, un error kontra un referensia float di mes tamaño ku ta igual na esun di llama.cpp). Ta un konversion di komunidat, i e bentana di tradukshon mester di dje.</p>
+    <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B i Llama 8B</strong> (modelonan di rasonamentu ku ta pensa den tags <code>&lt;think&gt;</code>) ta corre den e motor propio di Buriti i pa medio di llama.cpp. E 1.5B a wòrdu verifiká kontra llama.cpp riba e archivo F16: mes top-10 i logits aden di 0.0011 riba kuater teksto kortiku. E 8B a wòrdu verifiká riba su archivonan Q8_0 i Q4_K_M: mes id di token, mes id di prompt di chat i mes top-1 riba kuater teksto. E distill 14B ta corre sola pa medio di llama.cpp.</p>
+    <p data-i18n="082efb21"><strong>Eksperimental den e motor propio:</strong> un modelo marká komo <em>eksperimental</em> tin su arkitektura implementá i verifiká kontra llama.cpp, pero e modelo kompletu no a wòrdu probá ku e mes estándar ku un verifiká (por ehèmpel, no tin archivo F16 pa kompará ku dje). Awe esakinan ta <strong>Qwen 3.5 2B</strong> i <strong>gpt-oss 20B</strong>. gpt-oss 20B ta nesesitá un archivo di 12 GB i hopi memoria: riba un kompiuter di 16 GB ku e archivo riba un disko duro, e a tuma minüt pa karga i a generá hopi menos ku 2 token pa sekònde. Qwen 3.5 0.8B ta verifiká: ku su pesonan ankshá pa F32, e logits ta konkordá ku llama.cpp aden di 0.0006.</p>
   </div>
 </section>
 
@@ -187,6 +202,8 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">Archivonan kuantisá so (evidensia mas débil)</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">Archivonan kuantisá so (evidensia mas débil)</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5 (hibrido Gated DeltaNet)</td><td data-i18n="7c1ab6cd">0.8B: id di token, id di chat i logits ankshá pa F32 aden di 0.0006. 2B (eksperimental): id di token i id di chat igual, error kuantisá mas o menos 0.87 di esun di llama.cpp</td></tr>
+          <tr><td data-i18n="6b17858c">gpt-oss 20B (eksperimental)</td><td data-i18n="e622af86">Archivo real di 12 GB: mes top-1 i mes promé 8 token generá riba 5 teksto, pero un teksto ta diferente pa 0.31 den logprob promedio; no tin archivo F16 pa kompará</td></tr>
         </tbody>
       </table>
     </div>
@@ -210,6 +227,7 @@
           <tr><td data-i18n="6ecf26df">Ta kore riba CPU</td><td data-i18n="fb360f9c" class="yes">si</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ku AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">si (kernels eksplísito; fallback henerikó pa otro CPU)</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="4a8f14b7">ARM64 ku NEON</td><td data-i18n="fdba1d92">implementá; validá solamente pa medio di emulashon, kompilashon krusá i un autotest na runtime. Velosidat no midí</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
+          <tr><td data-i18n="53a4c8fc">Folder di model MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS so; traha i prueba riba Windows ku archivo di prueba, nunka kore riba un Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">opshonal; purbá riba un GPU</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">rechasá ku un mensahe kla</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="09e871c9">Potrèt</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">no</td></tr>
@@ -218,6 +236,9 @@
         </tbody>
       </table>
     </div>
+    <h3 data-i18n="34e2f37a">Model MLX (macOS so, no prueba riba un Mac)</h3>
+    <p data-i18n="224d31c9">Riba macOS e motor propio por lesa tambe folder di model <strong>MLX</strong> di Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> i safetensors), promé pa Qwen 2 / 2.5, Qwen 3 i Llama 3.x, ku pisu di 4-bit i float. Llama.cpp no ta wòrdu usá pa nan i no tin konvertidor: e folder ta wòrdu lesa direkto i e pisunan di 4-bit ta wòrdu empaketá di nobo den e blòknan <code>Q4_1</code> di e motor. E tab MLX di e página Models ta visibel riba tur sistema, ma download i uso di e modelnan akí ta aktivá riba macOS so; na otro lugá su boton ta apagá i ta bisa dikon. Download ta bin di un lista skohé i kada archivo ta wòrdu verifiká ku SHA-256.</p>
+    <div data-i18n="d2bffd19" class="note"><strong>Estado honesto:</strong> esaki a wòrdu traha i prueba riba Windows so, ku archivo di prueba i NEON emulá. Nunka a kore dje riba un Mac, i ningun model MLX real a wòrdu karga ni a wòrdu pregunta algu. Velosidat, preshishon (un model MLX di 4-bit por ta menos preshis ku e mesun model komo <code>Q4_K_M</code>), uso di memoria i e chat template di modelnan real no a wòrdu verifiká. CPU so; MLX 8-bit i Mistral, Gemma i Phi for di folder MLX ainda no ta sostené.</div>
     <p data-i18n="a68818a8" class="muted">No kubrí pa validashon: Gemma 3 12B i mas, i konteksto di mas ku mas o ménos 8 mil token den e modelnan Phi ku longrope.</p>
   </div>
 </section>
@@ -582,15 +603,17 @@
     <h2 data-i18n="78c2424e">Roadmap i limitashonnan</h2>
     <h3 data-i18n="8f99072d">Limitashonnan awor</h3>
     <ul>
-      <li data-i18n="02af6878">Probá ku man riba <strong>un so mákina Windows 10</strong>; Linux i macOS so den CI, ku un version mas bieu (0.3.0 no a koré ainda eynan).</li>
+      <li data-i18n="a22aeefd">Probá ku man riba <strong>un kompiuter Windows 10</strong>; Linux i macOS so den CI, ku un vershon anterior (0.4.0 no a coriho énan ainda).</li>
       <li data-i18n="cfcb7821">Sosten di GPU a wordu midí riba un solo karchi simpel.</li>
       <li data-i18n="43250925">Ainda no tin binario kaba, installer ni firma di kódigo.</li>
+      <li data-i18n="afda00a3">Modelnan MLX (macOS so) a wòrdu traha i prueba riba Windows ku archivo di prueba i NEON emulá; nunka nan a kore riba un Mac i ningun model MLX real a wòrdu karga.</li>
       <li data-i18n="0803f385">Riba ARM64 e kernelnan NEON ta validá pa emulashon, kompilashon krusá i un autotest (no tabatin ningun mákina ARM disponibel), pues nan velosidat no ta midí.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planeá</h3>
     <ul>
       <li data-i18n="1d985d98">Velosidat di prefill pa modelnan 1B pa 3B: kernels ku mas poko instrukshon pa multiply-accumulate, AVX-VNNI, un release build ku LTO i midi Llama 3.2 3B di nobo.</li>
       <li data-i18n="52a7d453">NEON: midi riba ARM real (Apple Silicon, Raspberry Pi 5); usa <code>sdot</code>.</li>
+      <li data-i18n="2c3a815c">MLX: un promé prueba real riba un Mac (model chikitu, logits kontra e model float, chat, velosidat); despues MLX 8-bit i mas famia di model.</li>
       <li data-i18n="800bc2d7">API: mas model ku tool calling; tèst editornan real.</li>
       <li data-i18n="3639d5b2">Distribushon: binarionan hasí pa CI (MSVC riba Windows), master password opshonal òf OS keystore pa e yave di historia, un katálogo aktualisabel.</li>
     </ul>

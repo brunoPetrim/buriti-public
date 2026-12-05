@@ -87,7 +87,9 @@ pub fn extract_in_process(bytes: &[u8]) -> Result<String, CoreErr> {
     extract_with_limits(bytes, MAX_PDF_PAGES)
 }
 
-pub fn extract_with_limits(bytes: &[u8], max_pages: usize) -> Result<String, CoreErr> {
+/// Loads a PDF with the decompression cap and the page limit; the page numbers come back in order.
+/// Shared by the text extraction and the scanned-page reader (`crate::pdf_scan`, D157).
+pub fn load_checked(bytes: &[u8], max_pages: usize) -> Result<(lopdf::Document, Vec<u32>), CoreErr> {
     let opts = lopdf::LoadOptions { max_decompressed_size: Some(MAX_DECOMPRESSED), ..Default::default() };
     let doc = match lopdf::Document::load_mem_with_options(bytes, opts) {
         Ok(d) => d,
@@ -106,6 +108,11 @@ pub fn extract_with_limits(bytes: &[u8], max_pages: usize) -> Result<String, Cor
     if pages.is_empty() {
         return Err(CoreErr::Failed("o PDF não tem páginas".into()));
     }
+    Ok((doc, pages))
+}
+
+pub fn extract_with_limits(bytes: &[u8], max_pages: usize) -> Result<String, CoreErr> {
+    let (doc, pages) = load_checked(bytes, max_pages)?;
     doc.extract_text_with_limit(&pages, MAX_DECOMPRESSED).map_err(|e| CoreErr::Failed(e.to_string()))
 }
 

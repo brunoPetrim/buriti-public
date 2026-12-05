@@ -1,0 +1,127 @@
+# Buriti "validate-browsers": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# What it does: builds the program, starts it on 127.0.0.1, and drives a REAL browser through the interface (layout, right-to-left,
+# unnamed controls, raw translation keys, a keyboard walk, dialog focus) and through the repository's static public site
+# (file:// pages, desktop and phone width, 34 pages). Nothing else is opened. The result is printed in the usual
+# BURITI-CI-REPORT v1 block (section "browsers") so the owner can paste it back. See docs/CI.md and D158.
+# D159 added two suites to every browser: `a11y` (arrow keys of the sub-tabs, two dialogs, light and dark theme, contrast of text and
+# of field borders, with a planted-bug proof) and `report` (the "Report this problem" bar, dialog, link and copy button: no token,
+# key, path, e-mail or chat text may reach them). The input `suites` picks which suites run.
+#
+# Owner exception to the "no third-party binaries in CI" rule (D158, decided by the owner on 2026-12-04): ONLY the browsers and
+# WebDriver servers that are PRE-INSTALLED on the GitHub-hosted runner image may be started: Google Chrome, Firefox with
+# geckodriver, Safari with safaridriver (macOS). Nothing is downloaded or installed: no npm package, no browser, no driver. If a
+# browser or driver is not where the image puts it, the check records "COULD NOT" with the reason and goes on.
+# The scripts are the repository's own (tools/browser-check.js). The browsers visit only 127.0.0.1 (our own build) and file:// pages.
+#
+# Safari: safaridriver needs remote automation to be enabled. The workflow tries without any privileged command; only when the
+# input safari_enable_sudo is ticked it runs `sudo -n safaridriver --enable` (non-interactive: if a password is needed it fails and
+# Safari is skipped with the reason in the report; no secret is involved).
+#
+# Same rules as ci.yml: permissions contents: read, no secrets, official actions pinned by commit hash, timeouts everywhere.
+name: validate-browsers
+
+on:
+  workflow_dispatch:
+    inputs:
+      langs:
+        description: "Interface languages to check in each browser (comma separated codes)"
+        type: string
+        default: "en,ar,ur,ja,th,de"
+      suites:
+        description: "Suites to run in each browser (comma separated: ui,kbd,site,a11y,report)"
+        type: string
+        default: "ui,kbd,site,a11y,report"
+      safari_enable_sudo:
+        description: "On macOS, run `sudo -n safaridriver --enable` first (needed when the image does not already allow Safari automation)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-browsers-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  browsers:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Chrome on Linux x86-64", os: ubuntu-latest, browser: chrome }
+          - { name: "Firefox on Linux x86-64", os: ubuntu-latest, browser: firefox }
+          - { name: "Chrome on macOS ARM64", os: macos-15, browser: chrome }
+          - { name: "Firefox on macOS ARM64", os: macos-15, browser: firefox }
+          - { name: "Safari on macOS ARM64", os: macos-15, browser: safari }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      - name: Build the program (the one the browser will open)
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo build --locked
+      - name: Safari remote automation (only when asked; may fail without a password, which is then reported)
+        if: matrix.browser == 'safari' && inputs.safari_enable_sudo
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          if sudo -n /usr/bin/safaridriver --enable; then echo "safaridriver enabled"; else echo "safaridriver --enable failed (a password is needed?)"; fi
+      - name: Browser checks (preinstalled browser only; our own script)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        env:
+          BURITI_BIN: target/debug/buriti
+          BROWSER: ${{ matrix.browser }}
+          LANGS: ${{ inputs.langs }}
+          SUITES: ${{ inputs.suites }}
+        run: |
+          node tools/ci-report.js run "browser_$BROWSER" -- node tools/browser-check.js --browser "$BROWSER" --langs "$LANGS" --suites "${SUITES:-ui,kbd,site,a11y,report}" --out ci-out
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml (no upload action: a commit hash cannot be verified offline), so the screenshots
+      # in ci-out/shots are not available after the job; the report lists them with their SHA-256 only.
+      - name: Fail the job if the build failed
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build
+        run: node tools/ci-report.js gate

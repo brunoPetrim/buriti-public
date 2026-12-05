@@ -7,6 +7,9 @@
 # Security: minimal permissions (read only), only official GitHub actions pinned by commit hash (the tag stays in the
 # comment), Rust through the `rustup` that already ships on the machine, and NOTHING from third parties is executed:
 # the CI never downloads or runs llama-server.
+#
+# The Linux and macOS jobs end with ONE structured report (tools/ci-report.js; docs/CI.md): a block between the markers
+# `=== BURITI-CI-REPORT v1 BEGIN ===` and `... END ...` in the log of the "CI report" step, the same text in the job summary.
 name: CI
 
 on:
@@ -21,6 +24,7 @@ on:
       - "Cargo.lock"
       - "build.rs"
       - "buriti.rc"
+      - "tools/ci-report.js"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -31,6 +35,7 @@ on:
       - "Cargo.lock"
       - "build.rs"
       - "buriti.rc"
+      - "tools/ci-report.js"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
@@ -87,9 +92,74 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
-      - name: Tests (the project's dev profile, which is already opt-level 3)
+      # ---- the CI report (tools/ci-report.js, docs/CI.md): every step below is run through it, which saves the output and the exit code
+      # and ALWAYS lets the job go on, so the report exists even when a step fails. The last step (gate) fails the job if build or tests failed.
+      # Nothing is downloaded: no models, no third-party binaries. The optional steps only run the project's own ignored tests.
+      - name: Record versions
+        if: always()
         shell: bash
-        run: cargo test --locked
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      # D163: every dependency license must be permissive (cargo metadata --locked; nothing is built). A violation fails the job; the result is
+      # also the section `licenses` of the report. By hand: node tools/check-licenses.js
+      - name: Dependency licenses (permissive allowlist; fails on GPL, AGPL, LGPL, SSPL, MPL-2.0 or an unknown license)
+        if: always()
+        shell: bash
+        run: node tools/check-licenses.js --out ci-out
+      - name: Build the tests
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+      - name: Tests (the project's dev profile, which is already opt-level 3)
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run test -- cargo test --locked
+      # Visibility only: the full run above already includes these tests; this repeats the NEON ones with their output so the log shows
+      # the real ARM64 results (on x86 it shows the emulator and the generic fallback).
+      - name: NEON tests again, with output (Q4_1 kernels of the MLX path included)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run neon -- cargo test --locked neon -- --nocapture
+      - name: Machine facts as the program sees them (CPU features, cores, memory)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: GPU adapters the program can list (a runner normally has none)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run gpu -- cargo test --locked ci_gpu_adapters -- --ignored --nocapture
+      - name: Kernel micro-benchmarks (noisy shared runner, one run, NOT a speed claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
+          node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload is DISABLED on purpose: this workflow uses no upload action yet and a full commit hash could not be verified
+      # offline (CLAUDE.md: never guess a hash). To enable: look up the commit of a release of actions/upload-artifact on GitHub, then
+      # uncomment and put the 40-character hash and its tag in the comment, as for the other actions. Until then the report is in the
+      # log (between the markers) and in the job summary.
+      # - name: Upload the report and the raw logs
+      #   if: always()
+      #   uses: actions/upload-artifact@<40-character-commit-hash> # <tag>
+      #   with:
+      #     name: buriti-ci-report-${{ runner.os }}-${{ runner.arch }}
+      #     path: ci-out/
+      #     if-no-files-found: warn
+      - name: Fail the job if the build or the tests failed
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js gate
 
   windows:
     name: ${{ matrix.name }}
@@ -149,5 +219,65 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
-      - name: Tests
-        run: cargo test --locked
+      # ---- the CI report (tools/ci-report.js, docs/CI.md): every step below is run through it, which saves the output and the exit code
+      # and ALWAYS lets the job go on, so the report exists even when a step fails. The last step (gate) fails the job if build or tests failed.
+      # Nothing is downloaded: no models, no third-party binaries. The optional steps only run the project's own ignored tests.
+      - name: Record versions
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      - name: Build the tests
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+      - name: Tests (the project's dev profile, which is already opt-level 3)
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run test -- cargo test --locked
+      # Visibility only: the full run above already includes these tests; this repeats the NEON ones with their output so the log shows
+      # the real ARM64 results (on x86 it shows the emulator and the generic fallback).
+      - name: NEON tests again, with output (Q4_1 kernels of the MLX path included)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run neon -- cargo test --locked neon -- --nocapture
+      - name: Machine facts as the program sees them (CPU features, cores, memory)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: GPU adapters the program can list (a runner normally has none)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run gpu -- cargo test --locked ci_gpu_adapters -- --ignored --nocapture
+      - name: Kernel micro-benchmarks (noisy shared runner, one run, NOT a speed claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
+          node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload is DISABLED on purpose: this workflow uses no upload action yet and a full commit hash could not be verified
+      # offline (CLAUDE.md: never guess a hash). To enable: look up the commit of a release of actions/upload-artifact on GitHub, then
+      # uncomment and put the 40-character hash and its tag in the comment, as for the other actions. Until then the report is in the
+      # log (between the markers) and in the job summary.
+      # - name: Upload the report and the raw logs
+      #   if: always()
+      #   uses: actions/upload-artifact@<40-character-commit-hash> # <tag>
+      #   with:
+      #     name: buriti-ci-report-${{ runner.os }}-${{ runner.arch }}
+      #     path: ci-out/
+      #     if-no-files-found: warn
+      - name: Fail the job if the build or the tests failed
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js gate

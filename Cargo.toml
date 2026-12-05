@@ -1,6 +1,6 @@
 [package]
 name = "buriti"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Interface web local e leve para rodar modelos de IA open source"
 license = "Apache-2.0"
@@ -39,6 +39,9 @@ pollster = { version = "0.4", optional = true }
 [features]
 default = ["gpu"]
 gpu = ["dep:wgpu", "dep:pollster"]
+# Off by default (D138): ALSO trust the operating system's certificate store (Windows store, macOS Keychain, Linux files),
+# for networks that inspect TLS with a company root. reqwest 0.12 puts the bundled list and the system store in one store.
+system-certs = ["reqwest/rustls-tls-native-roots"]
 
 # Em debug sem otimização o motor próprio fica 20x mais lento; otimizamos mesmo em dev.
 [profile.dev]

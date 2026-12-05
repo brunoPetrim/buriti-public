@@ -24,6 +24,8 @@ pub struct LlamaServerEngine {
     audio: std::sync::Mutex<Option<AudioCaps>>,
     /// the audio projector is Voxtral's: audio goes through a raw prompt, not the chat route (D102)
     voxtral: std::sync::atomic::AtomicBool,
+    /// what the running llama-server does with images (set when it is started with a vision mmproj, D140)
+    vision: std::sync::Mutex<Option<crate::image::VisionCaps>>,
     /// cliente com timeout curto (health check)
     http: reqwest::Client,
     /// cliente sem timeout total (streaming do chat)
@@ -39,6 +41,7 @@ impl LlamaServerEngine {
             port: AtomicU16::new(port),
             audio: std::sync::Mutex::new(None),
             voxtral: std::sync::atomic::AtomicBool::new(false),
+            vision: std::sync::Mutex::new(None),
             http: reqwest::Client::builder().timeout(Duration::from_millis(800)).build().expect("cliente http"),
             stream_http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).build().expect("cliente http"),
         }
@@ -50,6 +53,10 @@ impl LlamaServerEngine {
 
     fn set_audio(&self, caps: Option<AudioCaps>) {
         *self.audio.lock().unwrap_or_else(|e| e.into_inner()) = caps;
+    }
+
+    fn set_vision(&self, caps: Option<crate::image::VisionCaps>) {
+        *self.vision.lock().unwrap_or_else(|e| e.into_inner()) = caps;
     }
 }
 
@@ -66,6 +73,7 @@ impl Engine for LlamaServerEngine {
     async fn start(&self, s: &Settings) -> Result<(), String> {
         self.stop().await;
         *self.last_error.lock().await = None;
+        crate::hfmodel::gate::check_engine_start(s, "llama")?; // MLX/HF: needs the own engine
 
         let bin = self.paths.engine_binary();
         if !bin.is_file() {
@@ -85,25 +93,20 @@ impl Engine for LlamaServerEngine {
         let mut cmd = Command::new(&bin);
         // requests at the same time (D92): same plan as the own engine, before the model takes its share of the RAM
         let slots = self.slots_plan(s, &model).await;
-        cmd.arg("--host").arg("127.0.0.1")
-            .arg("--port").arg(engine_port.to_string())
-            .arg("-m").arg(&model)
-            .args(context_args(s.ctx_size, slots.as_ref().map_or(1, |p| p.plan.slots)))
-            .arg("-ngl").arg(s.gpu_layers.to_string());
-        if s.threads > 0 {
-            cmd.arg("-t").arg(s.threads.to_string());
-        }
         // LoRA adapters (D127): passed to llama-server; the ones that do not fit this model are left out (the card says why)
         let (lora_flags, lora_applied) = {
             let (s2, m2) = (s.clone(), model.clone());
             tokio::task::spawn_blocking(move || lora_args(&s2, &m2)).await.unwrap_or_default()
         };
-        cmd.args(lora_flags);
         // audio models (D99): the projector next to the model, and for Voxtral our choice of chat template
         let projector = audio_projector(&model);
-        if let Some(p) = &projector {
-            cmd.args(audio_args(p, s.gpu_layers));
+        // vision models (D140): the image projector next to the model (an audio projector wins when a file has both)
+        let vision_proj = if projector.is_none() { vision_projector(&model) } else { None };
+        let mut proj_args = projector.as_ref().map(|p| audio_args(p, s.gpu_layers)).unwrap_or_default();
+        if let Some(p) = &vision_proj {
+            proj_args = mmproj_args(p, s.gpu_layers);
         }
+        cmd.args(command_args(s, engine_port, &model, slots.as_ref().map_or(1, |p| p.plan.slots), lora_flags, proj_args));
         if let Some(dir) = bin.parent() {
             if !dir.as_os_str().is_empty() {
                 cmd.current_dir(dir); // DLLs/libs ao lado do binário
@@ -123,6 +126,7 @@ impl Engine for LlamaServerEngine {
         *self.child.lock().await = Some(child);
         self.voxtral.store(projector.as_ref().is_some_and(|p| p.kind == "voxtral"), Ordering::SeqCst);
         self.set_audio(projector.map(|p| AudioCaps { chunk_seconds: crate::audio::CHUNK_SECONDS, tokens_per_chunk: crate::audio::TOKENS_PER_CHUNK, languages: p.languages }));
+        self.set_vision(vision_proj.map(|_| LLAMA_VISION));
         crate::parallel::set_live(slots);
         crate::native::lora::set_live(if lora_applied.is_empty() { None } else { Some(crate::native::lora::Live { engine: "llama", applied: lora_applied }) });
         Ok(())
@@ -132,8 +136,13 @@ impl Engine for LlamaServerEngine {
         self.audio.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    fn vision(&self) -> Option<crate::image::VisionCaps> {
+        *self.vision.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     async fn stop(&self) {
         self.set_audio(None);
+        self.set_vision(None);
         crate::parallel::clear_live("llama");
         if crate::native::lora::live().is_some_and(|l| l.engine == "llama") {
             crate::native::lora::set_live(None);
@@ -169,7 +178,15 @@ impl Engine for LlamaServerEngine {
             }
             Some(Ok(Some(code))) => {
                 self.set_audio(None);
-                let m = crate::errcode::coded("err_engine_exit", &[&code.to_string()], format!("The engine exited ({code}). See engine.log"));
+                self.set_vision(None);
+                // D133: with the CUDA package, a Windows "DLL not found / bad image" exit means a CUDA or runtime library is missing
+                let m = if self.paths.cuda_active() && crate::whisper::exit_means_missing_runtime(code.code()) {
+                    crate::errcode::coded("err_cuda_runtime_missing", &[&code.to_string()], format!("The CUDA package could not start ({code}): a library it needs is missing or does not fit this system (a recent NVIDIA driver is required). Go back to the CPU or Vulkan package in Settings."))
+                } else {
+                    // D160: the real reason is in the tail of engine.log (bounded read, private parts redacted)
+                    let private = crate::report::Private::from_env(vec![], vec![self.paths.home.display().to_string()]);
+                    super::exit_reason::exit_error(&code.to_string(), &self.paths.home.join("engine.log"), &private)
+                };
                 *self.last_error.lock().await = Some(m.clone());
                 EngineStatus { state: "error", message: Some(m) }
             }
@@ -189,7 +206,7 @@ impl Engine for LlamaServerEngine {
             return self.voxtral_completion(prompt, &req).await;
         }
         // `include_usage`: o llama-server manda a contagem de tokens num bloco final (`usage`), que o openai.rs repassa
-        let mut payload = json!({ "messages": chat_messages(&req.messages, &req.audios), "stream": true, "stream_options": { "include_usage": true } });
+        let mut payload = json!({ "messages": chat_messages(&req.messages, &req.audios, &req.images), "stream": true, "stream_options": { "include_usage": true } });
         if let Some(t) = req.temperature {
             payload["temperature"] = json!(t);
         }
@@ -200,6 +217,9 @@ impl Engine for LlamaServerEngine {
             payload["stop"] = json!(req.stop);
         }
         req.sampling.add_to(&mut payload);
+        if let Some(on) = req.sampling.enable_thinking {
+            payload["chat_template_kwargs"] = json!({ "enable_thinking": on });
+        }
         add_logprobs(&mut payload, req.sampling.logprobs, LogprobsRoute::Chat);
         self.post_stream("/v1/chat/completions", payload).await
     }
@@ -363,8 +383,8 @@ struct AudioProjector {
     languages: Vec<String>,
 }
 
-/// Reads the projector's metadata (never anything else of it). `None` for no file, an unreadable one or a vision-only one:
-/// images are not sent to llama.cpp, so a vision projector is not loaded.
+/// Reads the projector's metadata (never anything else of it). `None` for no file, an unreadable one or a vision-only one
+/// (that one is `vision_projector`'s).
 fn audio_projector(model: &std::path::Path) -> Option<AudioProjector> {
     let name = model.file_name()?.to_str()?;
     let stem = name.strip_suffix(".gguf").unwrap_or(name);
@@ -387,13 +407,88 @@ fn audio_projector(model: &std::path::Path) -> Option<AudioProjector> {
     Some(AudioProjector { path, kind, languages })
 }
 
-/// Extra llama-server arguments of an audio model.
-fn audio_args(p: &AudioProjector, gpu_layers: u32) -> Vec<std::ffi::OsString> {
-    let mut a: Vec<std::ffi::OsString> = vec!["--mmproj".into(), p.path.clone().into_os_string()];
-    // llama-server puts the projector on a GPU by default even with `-ngl 0`: respect a CPU-only setting
+/// The whole llama-server command line after the program name (an argument vector: nothing goes through a shell). The order is
+/// fixed: server, model, context, GPU layers, threads, adapters, projector, then the options of the settings page (D140).
+fn command_args(s: &Settings, port: u16, model: &std::path::Path, slots: usize, lora: Vec<std::ffi::OsString>, projector: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = vec!["--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string().into(), "-m".into(), model.as_os_str().to_owned()];
+    a.extend(context_args(s.ctx_size, slots).into_iter().map(Into::into));
+    a.extend(["-ngl".into(), s.gpu_layers.to_string().into()]);
+    if s.threads > 0 {
+        a.extend(["-t".into(), s.threads.to_string().into()]);
+    }
+    a.extend(lora);
+    a.extend(projector);
+    a.extend(s.llama_opts.args());
+    a
+}
+
+/// What a vision model's image looks like to the page when llama-server reads it (D140): the whole picture, both sides a multiple
+/// of 32, 32x32 to 1024x1024 pixels. llama.cpp does its own resize and tiling; this only bounds what the browser sends (a BMP of
+/// at most 3 MB) and gives the page its token estimate (one vector per 32x32 square: an upper-ish guess, not the real count).
+const LLAMA_VISION: crate::image::VisionCaps = crate::image::VisionCaps { tile: 32, per_tile: 1, max_grid: 0, fit: Some(crate::image::FitRule { factor: 32, min_pixels: 32 * 32, max_pixels: 1024 * 1024 }) };
+
+/// The image projector next to the model (`<name>.mmproj.gguf`), if the file has a vision encoder. Only its metadata is read.
+fn vision_projector(model: &std::path::Path) -> Option<std::path::PathBuf> {
+    let name = model.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".gguf").unwrap_or(name);
+    let path = model.with_file_name(format!("{stem}.mmproj.gguf"));
+    if !path.is_file() {
+        return None;
+    }
+    let g = match crate::native::gguf::Gguf::open(&path) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("[llama] projector ignored ({}): {}", path.display(), crate::errcode::english(&e));
+            return None;
+        }
+    };
+    (g.meta.get("clip.has_vision_encoder").and_then(|v| v.as_bool()) == Some(true)).then_some(path)
+}
+
+/// `--mmproj <file>`, plus `--no-mmproj-offload` for a CPU-only setting: llama-server puts the projector on a GPU by default
+/// even with `-ngl 0`.
+fn mmproj_args(path: &std::path::Path, gpu_layers: u32) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = vec!["--mmproj".into(), path.as_os_str().to_owned()];
     if gpu_layers == 0 {
         a.push("--no-mmproj-offload".into());
     }
+    a
+}
+
+/// A 24-bit BMP of `rgb` (w*h*3 bytes): the simplest picture format llama.cpp's reader (stb_image) takes without a compressor.
+fn bmp_of_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+    let row = (w * 3).div_ceil(4) * 4;
+    let size = 54 + row * h;
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as u32).to_le_bytes());
+    out.extend_from_slice(&(h as u32).to_le_bytes()); // positive height: rows go bottom-up
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&[0; 24]); // no compression, size, resolution and palette fields
+    for y in (0..h).rev() {
+        for px in rgb[y * w * 3..(y + 1) * w * 3].chunks_exact(3) {
+            out.extend_from_slice(&[px[2], px[1], px[0]]);
+        }
+        out.resize(out.len() + (row - w * 3), 0);
+    }
+    out
+}
+
+/// The `image_url` part of a chat message for one page image (`None` for a tiled one, which only the own engine reads).
+fn image_part(im: &crate::image::ChatImage) -> Option<Value> {
+    let (w, h) = im.size?;
+    let rgb = im.tiles.first().filter(|t| t.len() == w * h * 3)?;
+    Some(json!({ "type": "image_url", "image_url": { "url": format!("data:image/bmp;base64,{}", b64_encode(&bmp_of_rgb(w, h, rgb))) } }))
+}
+
+/// Extra llama-server arguments of an audio model.
+fn audio_args(p: &AudioProjector, gpu_layers: u32) -> Vec<std::ffi::OsString> {
+    let mut a = mmproj_args(&p.path, gpu_layers);
     // The template inside the Voxtral GGUF (ggml-org) starts every chat without a system message with a long system prompt
     // of another model (a coding agent). Use llama.cpp's built-in Mistral format instead: `[INST]..[/INST]`, and
     // `[SYSTEM_PROMPT]` only when the request has a system message.
@@ -404,13 +499,15 @@ fn audio_args(p: &AudioProjector, gpu_layers: u32) -> Vec<std::ffi::OsString> {
 }
 
 /// The `messages` of the request to llama-server: text as always; a message with audio becomes a list of content parts,
-/// the audio first (the order Voxtral is trained with), as `input_audio` with the WAV in base64.
-fn chat_messages(messages: &[super::ChatMsg], audios: &[ChatAudio]) -> Value {
+/// the audio first (the order Voxtral is trained with), as `input_audio` with the WAV in base64; an image (D140) is an
+/// `image_url` part with a BMP data URL.
+fn chat_messages(messages: &[super::ChatMsg], audios: &[ChatAudio], images: &[crate::image::ChatImage]) -> Value {
     messages
         .iter()
         .enumerate()
         .map(|(i, m)| {
             let mut parts: Vec<Value> = audios.iter().filter(|a| a.msg == i).map(|a| json!({ "type": "input_audio", "input_audio": { "data": b64_encode(&a.wav), "format": "wav" } })).collect();
+            parts.extend(images.iter().filter(|im| im.msg == i).filter_map(image_part));
             if parts.is_empty() {
                 return json!({ "role": m.role, "content": m.content });
             }
@@ -573,8 +670,8 @@ mod tests {
         let audio = |m: usize| ChatAudio { msg: m, wav: wav.clone(), samples: vec![0.0; 4] };
         let msgs = [msg("system", "s"), msg("user", "what is said?"), msg("assistant", "a"), msg("user", "and now?")];
         // without audio the messages are exactly what they always were
-        assert_eq!(chat_messages(&msgs, &[]), serde_json::to_value(&msgs[..]).unwrap());
-        let v = chat_messages(&msgs, &[audio(1)]);
+        assert_eq!(chat_messages(&msgs, &[], &[]), serde_json::to_value(&msgs[..]).unwrap());
+        let v = chat_messages(&msgs, &[audio(1)], &[]);
         let b64 = b64_encode(&wav);
         assert_eq!(v[1], json!({ "role": "user", "content": [
             { "type": "input_audio", "input_audio": { "data": b64, "format": "wav" } },
@@ -584,7 +681,7 @@ mod tests {
         assert_eq!(v[3], json!({ "role": "user", "content": "and now?" }));
         assert_eq!(crate::image::b64_decode_exact(v[1]["content"][0]["input_audio"]["data"].as_str().unwrap(), wav.len()).unwrap(), wav);
         // audio without text: only the audio part
-        let v = chat_messages(&[msg("user", "")], &[audio(0)]);
+        let v = chat_messages(&[msg("user", "")], &[audio(0)], &[]);
         assert_eq!(v[0]["content"].as_array().unwrap().len(), 1);
         assert_eq!(v[0]["content"][0]["type"], "input_audio");
     }
@@ -703,5 +800,163 @@ mod tests {
         // no adapters: no flags at all (the command line is what it was before D127)
         let (args, used) = lora_args(&Settings::default(), &base);
         assert!(args.is_empty() && used.is_empty());
+    }
+
+    /// D140: a vision projector next to the model is found by its metadata only; audio-only, broken and missing ones are not.
+    #[test]
+    fn a_vision_projector_next_to_the_model_is_found() {
+        let dir = std::env::temp_dir().join(format!("buriti-vision-proj-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("v.gguf");
+        let proj = dir.join("v.mmproj.gguf");
+        let _ = std::fs::remove_file(&proj);
+        assert!(vision_projector(&model).is_none(), "no file");
+        std::fs::write(&proj, gguf_with(&[("clip.has_vision_encoder", 7, vec![1]), ("clip.projector_type", 8, gstr("idefics3"))])).unwrap();
+        assert_eq!(vision_projector(&model), Some(proj.clone()));
+        assert!(audio_projector(&model).is_none(), "a vision projector is not an audio one");
+        std::fs::write(&proj, gguf_with(&[("clip.has_vision_encoder", 7, vec![0])])).unwrap();
+        assert!(vision_projector(&model).is_none(), "encoder flag false");
+        std::fs::write(&proj, gguf_with(&[("clip.has_audio_encoder", 7, vec![1])])).unwrap();
+        assert!(vision_projector(&model).is_none(), "audio only");
+        std::fs::write(&proj, b"GGUF").unwrap();
+        assert!(vision_projector(&model).is_none(), "broken");
+        let _ = std::fs::remove_dir_all(&dir);
+        // the arguments: the same as the audio ones (CPU only keeps the projector off the GPU)
+        let p = std::path::Path::new("v.mmproj.gguf");
+        assert_eq!(strs(&mmproj_args(p, 0)), ["--mmproj", "v.mmproj.gguf", "--no-mmproj-offload"]);
+        assert_eq!(strs(&mmproj_args(p, 20)), ["--mmproj", "v.mmproj.gguf"]);
+    }
+
+    fn strs(v: &[std::ffi::OsString]) -> Vec<String> {
+        v.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn bmp_has_the_header_bottom_up_rows_bgr_and_padding() {
+        // 3x2 picture, rows of 9 bytes padded to 12; top row red, green, blue; bottom row white, black, gray
+        let rgb = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 7, 8, 9];
+        let b = bmp_of_rgb(3, 2, &rgb);
+        assert_eq!(b.len(), 54 + 12 * 2);
+        assert_eq!(&b[..2], b"BM");
+        let u32at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        assert_eq!((u32at(2), u32at(10), u32at(14), u32at(18), u32at(22)), (b.len() as u32, 54, 40, 3, 2));
+        assert_eq!((u16::from_le_bytes([b[26], b[27]]), u16::from_le_bytes([b[28], b[29]]), u32at(30)), (1, 24, 0), "planes, bits, no compression");
+        // the first stored row is the BOTTOM row, as BGR
+        assert_eq!(&b[54..66], &[255, 255, 255, 0, 0, 0, 9, 8, 7, 0, 0, 0]);
+        assert_eq!(&b[66..78], &[0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0]);
+        // no padding needed for a width that is a multiple of 4 bytes per row
+        assert_eq!(bmp_of_rgb(4, 1, &[1; 12]).len(), 54 + 12);
+    }
+
+    #[test]
+    fn an_image_becomes_an_image_url_part_before_the_text() {
+        let rgb = vec![5u8; 4 * 2 * 3];
+        let im = |msg: usize, size: Option<(usize, usize)>| crate::image::ChatImage { msg, grid: (0, 0), tiles: vec![rgb.clone()], size };
+        let msgs = [msg("system", "s"), msg("user", "what is this?"), msg("user", "again")];
+        // no image: exactly the messages as before
+        assert_eq!(chat_messages(&msgs, &[], &[]), serde_json::to_value(&msgs[..]).unwrap());
+        let v = chat_messages(&msgs, &[], &[im(1, Some((4, 2)))]);
+        let url = format!("data:image/bmp;base64,{}", b64_encode(&bmp_of_rgb(4, 2, &rgb)));
+        assert_eq!(v[1], json!({ "role": "user", "content": [{ "type": "image_url", "image_url": { "url": url } }, { "type": "text", "text": "what is this?" }] }));
+        assert_eq!(v[0], json!({ "role": "system", "content": "s" }));
+        assert_eq!(v[2], json!({ "role": "user", "content": "again" }));
+        // image without text: only the image part
+        assert_eq!(chat_messages(&[msg("user", "")], &[], &[im(0, Some((4, 2)))])[0]["content"].as_array().unwrap().len(), 1);
+        // a tiled picture (the own engine's form) or one whose bytes do not match its size is left out, not sent broken
+        assert_eq!(chat_messages(&msgs, &[], &[im(1, None)])[1], json!({ "role": "user", "content": "what is this?" }));
+        assert_eq!(chat_messages(&msgs, &[], &[im(1, Some((5, 2)))])[1], json!({ "role": "user", "content": "what is this?" }));
+    }
+
+    #[test]
+    fn the_page_gets_a_bounded_whole_picture_rule_for_llama_cpp() {
+        let r = LLAMA_VISION.fit.expect("a fit rule: the page sends the whole picture");
+        assert_eq!((r.factor, r.max_pixels), (32, 1 << 20));
+        // every size the page can compute is accepted by the server-side check and stays under 3 MB of RGB
+        for (w, h) in [(1, 1), (4000, 3000), (3000, 4000), (100_000, 1), (640, 480)] {
+            let (a, b) = r.fit(w, h);
+            assert!(r.accepts(a, b) && a * b * 3 <= 3 << 20, "{w}x{h} -> {a}x{b}");
+        }
+    }
+
+    /// D140, LIVE and ignored: starts the package llama-server with a vision model and asks about a picture through
+    /// `LlamaServerEngine` (the same `start`, `vision` and `chat` the app uses). Needs `BURITI_LIVE_ENGINE` (llama-server.exe),
+    /// `BURITI_LIVE_MODEL` (the .gguf, with `<name>.mmproj.gguf` next to it). Run:
+    /// `cargo test live_vision_question -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_vision_question() {
+        let (Some(engine), Some(model)) = (std::env::var_os("BURITI_LIVE_ENGINE"), std::env::var_os("BURITI_LIVE_MODEL")) else {
+            panic!("set BURITI_LIVE_ENGINE and BURITI_LIVE_MODEL");
+        };
+        std::env::set_var("BURITI_ENGINE", &engine);
+        let home = std::env::temp_dir().join(format!("buriti-live-vision-{}", std::process::id()));
+        let paths = Paths { models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json"), home: home.clone() };
+        std::fs::create_dir_all(&home).unwrap();
+        let e = LlamaServerEngine::new(paths, 8097);
+        let s = Settings { model_path: model.to_string_lossy().into_owned(), ctx_size: 2048, engine_port: 8097, ..Settings::default() };
+        e.start(&s).await.expect("start");
+        let caps = e.vision().expect("a vision projector next to the model must turn the vision on");
+        println!("vision caps: {caps:?}");
+        for _ in 0..120 {
+            if e.status().await.state == "ready" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        assert_eq!(e.status().await.state, "ready");
+        // 256x256: white page with a big red square in the middle (rows 64..192, columns 64..192)
+        let (w, h) = (256usize, 256usize);
+        let mut rgb = vec![255u8; w * h * 3];
+        for y in 64..192 {
+            for x in 64..192 {
+                rgb[(y * w + x) * 3 + 1] = 0;
+                rgb[(y * w + x) * 3 + 2] = 0;
+            }
+        }
+        let im = crate::image::ChatImage { msg: 0, grid: (0, 0), tiles: vec![rgb], size: Some((w, h)) };
+        let req = ChatRequest {
+            messages: vec![msg("user", "What color is the big square in this picture? Answer with one word.")],
+            temperature: Some(0.0),
+            max_tokens: Some(24),
+            stop: vec![],
+            sampling: Default::default(),
+            images: vec![im],
+            audios: vec![],
+            constraint: None,
+        };
+        let mut stream = e.chat(req).await.expect("chat");
+        let mut raw = String::new();
+        while let Some(chunk) = stream.next().await {
+            raw.push_str(&String::from_utf8_lossy(&chunk.expect("chunk")));
+        }
+        let answer: String = raw.lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|d| serde_json::from_str::<Value>(d).ok()).filter_map(|v| v["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
+        println!("ANSWER: {answer}");
+        e.stop().await;
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(answer.to_lowercase().contains("red"), "answer was: {answer}");
+    }
+
+    /// D140: the whole command line (nothing is started). Defaults add nothing; a vision model adds the projector; the
+    /// options of the settings page come last, each value as its own argument.
+    #[test]
+    fn the_command_line_is_built_in_a_fixed_order() {
+        let model = std::path::Path::new("m.gguf");
+        let none = || Vec::<std::ffi::OsString>::new();
+        let s = Settings { ctx_size: 4096, gpu_layers: 0, threads: 0, ..Settings::default() };
+        assert_eq!(strs(&command_args(&s, 8081, model, 1, none(), none())), ["--host", "127.0.0.1", "--port", "8081", "-m", "m.gguf", "-c", "4096", "-np", "1", "-ngl", "0"]);
+        // threads, two slots, an adapter and a vision projector
+        let s = Settings { ctx_size: 4096, gpu_layers: 0, threads: 6, ..Settings::default() };
+        let args = command_args(&s, 9000, model, 2, vec!["--lora".into(), "a.gguf".into()], mmproj_args(std::path::Path::new("m.mmproj.gguf"), 0));
+        assert_eq!(strs(&args), ["--host", "127.0.0.1", "--port", "9000", "-m", "m.gguf", "-c", "8192", "-np", "2", "-ngl", "0", "-t", "6", "--lora", "a.gguf", "--mmproj", "m.mmproj.gguf", "--no-mmproj-offload"]);
+        // a big mixture-of-experts model on a small GPU
+        let mut s = Settings { ctx_size: 4096, gpu_layers: 99, ..Settings::default() };
+        s.llama_opts = crate::llama_opts::LlamaOpts { moe: "all".into(), cache_type_k: "q8_0".into(), cache_type_v: "q8_0".into(), flash_attn: "on".into(), load_mode: "mlock".into(), ..Default::default() };
+        let args = strs(&command_args(&s, 8081, model, 1, none(), none()));
+        assert_eq!(&args[10..], ["-ngl", "99", "--cpu-moe", "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on", "-lm", "mlock"]);
+        // a pattern with characters that a shell would treat specially cannot get here (sanitize refuses it), and one that passes is one argument
+        s.llama_opts.override_tensor = r"\.ffn_.*_exps\.=CPU".into();
+        let args = strs(&command_args(&s, 8081, model, 1, none(), none()));
+        assert_eq!(args.iter().filter(|a| a.as_str() == r"\.ffn_.*_exps\.=CPU").count(), 1);
+        assert!(args.windows(2).any(|w| w[0] == "--override-tensor" && w[1] == r"\.ffn_.*_exps\.=CPU"));
     }
 }
