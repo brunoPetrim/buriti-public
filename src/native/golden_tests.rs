@@ -146,15 +146,46 @@ fn golden_hashes_of_the_gguf_path_are_unchanged() {
         eprintln!("skipped: the recorded hashes are for the AVX2/FMA kernels");
         return;
     }
+    // D-entry (CI 2026-12-05): the RoPE table comes from the system libm (`sin_cos`), and glibc (Linux) differs from the
+    // MinGW one the goldens were recorded with. Where the table hash differs from the recorded one, the cases in
+    // LIBM_SENSITIVE (f32 weights: nothing hides the last-bit difference; seen on Linux x86-64, EPYC 9V74) may differ; the
+    // other cases stay exact everywhere, and with a table equal to the recorded one nothing is excused.
+    let libm_differs = rope_table_hash() != RECORDED_ROPE_TABLE;
     let mut bad = Vec::new();
     for &(name, arch, ty, qe, repack, gl, gk) in CASES {
         let (l, k) = run_case(arch, ty, qe, repack);
         eprintln!("GOLDEN {name} logits={l:#018x} kv={k:#018x}");
         if (l, k) != (gl, gk) {
-            bad.push(name);
+            if libm_differs && LIBM_SENSITIVE.contains(&name) {
+                eprintln!("GOLDEN-NOTE {name}: differs, excused because this platform's sin/cos table differs from the recorded one");
+            } else {
+                bad.push(name);
+            }
         }
     }
     assert!(bad.is_empty(), "the GGUF load/forward path changed (or the hashes are not recorded yet): {bad:?}");
+}
+
+/// FNV of the RoPE sin/cos table of the tiny llama model, recorded on Windows (MinGW libm), `golden_stage_hashes` line 2.
+const RECORDED_ROPE_TABLE: u64 = 0x313b896c13f77294;
+const LIBM_SENSITIVE: &[&str] = &["llama-f32"];
+
+fn rope_table_hash() -> u64 {
+    let w = base_weights("llama", 0x1234_5678);
+    let path = tmp_path("golden-rope");
+    write_model(&w, Gt::F32, false, "llama", &path);
+    let m = Model::load_with(&path, false).unwrap();
+    std::fs::remove_file(&path).ok();
+    let (n, half, inv) = (prompt().len(), m.cfg.n_rot / 2, m.inv_global(128));
+    let mut cs = Vec::new();
+    for i in 0..n {
+        for j in 0..half {
+            let (s1, c1) = (i as f32 * inv[j]).sin_cos();
+            cs.push(s1.to_bits());
+            cs.push(c1.to_bits());
+        }
+    }
+    fnv(cs, 0xcbf29ce484222325u64)
 }
 
 /// DIAGNOSTIC ONLY, never asserts: prints a hash of every stage of the tiny F32 models (the frequencies and the sin/cos table of

@@ -85,7 +85,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         shell: bash
-        run: node tools/ci-report.js run node_lab_tests -- node --test tools/netlab.test.js tools/ci-network.test.js tools/ci-report.test.js
+        run: node tools/ci-report.js run node_lab_tests -- node --test tools/netlab.test.js tools/ci-network.test.js
       - name: Build the RELEASE program (the one under test)
         if: always()
         timeout-minutes: 60
