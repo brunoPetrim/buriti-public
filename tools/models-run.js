@@ -80,6 +80,7 @@ async function runModel(o) {
     R.size = fs.statSync(o.file).size;
     if (!/^[0-9a-f]{64}$/.test(R.sha256 || "")) { R.sha256 = await hashFile(o.file); R.notes.push("the SHA-256 was computed here (not given by the workflow)"); }
     if (!exists(o.exe)) { R.error = "the program executable does not exist"; return await finish(); }
+    if (process.env.BURITI_ROPE_F64 === "1") R.notes.push("BURITI_ROPE_F64=1: the sine and cosine of RoPE were computed in f64 (diagnostic D176); compare only with goldens recorded the same way");
     ({ app, home } = await startApp(o));
     if (!app.ok) { R.error = "the program did not print its address: " + S.makeRedactor([home])(app.log().slice(0, 200)).replace(/\s+/g, " "); return await finish(); }
     A = api(app, home);
@@ -131,7 +132,7 @@ async function runModel(o) {
       if (R.status !== "ok") throw new Error("not recorded: " + R.error);
       const g = {
         schema: M.SCHEMA_GOLDEN, model: { file: R.file, size: R.size, sha256: R.sha256, label: o.label, catalog_id: o.id || null },
-        recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, processor: "cpu", variant: R.variant, how: "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; a debug build of the working tree of 2026-12-04 (before D161)", engine_log: R.engine_log },
+        recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, processor: "cpu", variant: R.variant, how: "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; " + (process.env.BURITI_ROPE_F64 === "1" ? "BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64, D176); a dev-profile build of the working tree of 2026-12-06 on Windows x86-64" : "a debug build of the working tree of 2026-12-04 (before D161)"), engine_log: R.engine_log },
         settings: { n_tokens: nTokens, temperature: 0, top_logprobs: prompts.top_logprobs || 5, token_identity: "first 8 hex characters of the SHA-256 of the token bytes" },
         prompts: R.runs.map((x) => ({ id: x.prompt_id, prompt_tokens: x.prompt_tokens, finish_reason: x.finish_reason, excerpt_40: x.excerpt_40, digest: x.digest, tokens: x.tokens })),
       };

@@ -66,6 +66,10 @@ on:
         description: "Also measure how far the Q4_K_M file is from the F16 file of the SAME model on each runner (own engine only, teacher forced; builds the test binary; needs about 3 GB more disk). Compare the numbers between x86-64, ARM64 and macOS"
         type: boolean
         default: false
+      rope_f64:
+        description: "Diagnostic (D176): run the own engine with BURITI_ROPE_F64=1 (the sine and cosine of RoPE in f64) and compare with goldens recorded the same way on Windows (tools/fixtures/models-ropef64: Qwen3 0.6B and Mistral 7B only). If the differences against Windows disappear, the cause was the platform's libm"
+        type: boolean
+        default: false
       no_repack_variant:
         description: "Also run each family model again with BURITI_NO_REPACK=1 (the non-repacked kernels; NOT the scalar path)"
         type: boolean
@@ -128,6 +132,8 @@ jobs:
     env:
       MODEL_ID: ${{ matrix.id }}
       MODEL_LABEL: ${{ matrix.label }}
+      BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}
+      MODELS_GOLDEN_ARGS: ${{ inputs.rope_f64 && '--golden-dir tools/fixtures/models-ropef64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Folder for the downloaded data (the runner context is not available in job-level env)
@@ -180,7 +186,7 @@ jobs:
           if [ ! -f "$REAL_DATA/model/last-file" ]; then echo "SKIPPED: the model is not verified on disk (see the data notes of the report)."; exit 0; fi
           if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable."; exit 0; fi
           f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
-          node tools/ci-report.js run model_run -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --out ci-out/models
+          node tools/ci-report.js run model_run -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family $MODELS_GOLDEN_ARGS --out ci-out/models
       - name: Same again with BURITI_NO_REPACK=1 (only when asked; the non-repacked kernels, NOT the scalar path)
         if: always() && inputs.no_repack_variant
         continue-on-error: true
@@ -189,7 +195,7 @@ jobs:
         run: |
           if [ ! -f "$REAL_DATA/model/last-file" ] || [ ! -f target/release/buriti ]; then echo "SKIPPED: no verified model or no executable."; exit 0; fi
           f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
-          node tools/ci-report.js run model_run_no_repack -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --variant no_repack --out ci-out/models
+          node tools/ci-report.js run model_run_no_repack -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --variant no_repack $MODELS_GOLDEN_ARGS --out ci-out/models
       - name: Free the disk (release build)
         if: always()
         continue-on-error: true
@@ -245,6 +251,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.formats) }}
     env:
       FORMATS_LIST: ${{ needs.plan.outputs.formats_list }}
+      BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}
+      MODELS_GOLDEN_ARGS: ${{ inputs.rope_f64 && '--golden-dir tools/fixtures/models-ropef64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Folder for the downloaded data (the runner context is not available in job-level env)
@@ -292,7 +300,7 @@ jobs:
             echo "=== format $lab ==="
             if get_catalog_file format "$lab" "$REAL_DATA/fmt"; then
               f="$(cat "$REAL_DATA/fmt/last-file")"; sha="$(cat "$REAL_DATA/fmt/last-sha256")"
-              node tools/ci-report.js run "model_run_$lab" -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "llama3.2-1b-$lab" --id "llama3.2-1b" --sha256 "$sha" --kind format --out ci-out/models
+              node tools/ci-report.js run "model_run_$lab" -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "llama3.2-1b-$lab" --id "llama3.2-1b" --sha256 "$sha" --kind format $MODELS_GOLDEN_ARGS --out ci-out/models
             fi
             rm -rf "$REAL_DATA/fmt"
           done

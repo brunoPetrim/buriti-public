@@ -319,7 +319,7 @@ fn mrope_cs(out: &mut [(f32, f32)], pos: [usize; 3], inv_freq: &[f32], sections:
     for (j, o) in out.iter_mut().enumerate() {
         let axis = mrope_axis(j, sections);
         let p = if axis < 3 { pos[axis] } else { 0 };
-        let (sin, cos) = (p as f32 * inv_freq[j]).sin_cos();
+        let (sin, cos) = rope_sin_cos(p as f32 * inv_freq[j]);
         *o = (sin * mscale, cos * mscale);
     }
 }
@@ -1103,10 +1103,10 @@ impl Model {
                 continue;
             }
             for j in 0..half {
-                let (s1, c1) = ((start + i) as f32 * inv_g[j]).sin_cos();
+                let (s1, c1) = rope_sin_cos((start + i) as f32 * inv_g[j]);
                 cs[i * half + j] = (s1 * m, c1 * m);
                 if has_local {
-                    let (s2, c2) = ((start + i) as f32 * self.inv_freq_local[j]).sin_cos();
+                    let (s2, c2) = rope_sin_cos((start + i) as f32 * self.inv_freq_local[j]);
                     cs_local[i * half + j] = (s2 * m, c2 * m);
                 }
             }
@@ -1486,11 +1486,31 @@ fn rope_cs(v: &mut [f32], cs: &[(f32, f32)], norm: bool) {
     }
 }
 
+/// DIAGNOSTIC (D176), off by default: with the environment variable `BURITI_ROPE_F64=1` the sine and cosine of the RoPE angle are computed in f64 and
+/// rounded to f32, instead of the f32 `sin_cos` of the platform's libm. The f32 functions of glibc, MinGW and Apple's libm can differ in the last bit
+/// (measured: the RoPE table of the tiny golden model differs between Windows and Linux, D174), and the int8 rounding of the activations can turn that
+/// last bit into a larger difference of the logits. Only a switch for experiments (never settable from the web); the default path is unchanged.
+/// Covers the RoPE of `model.rs` (Llama, Qwen2, Qwen3, Mistral, Gemma, Phi, M-RoPE); Qwen3.5, StarCoder2 and the vision tower keep the f32 call.
+pub(crate) fn rope_sin_cos(x: f32) -> (f32, f32) {
+    static F64: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *F64.get_or_init(|| std::env::var("BURITI_ROPE_F64").map_or(false, |v| v == "1")) {
+        sin_cos_via_f64(x)
+    } else {
+        x.sin_cos()
+    }
+}
+
+/// The f64 route of `rope_sin_cos`, separate so that a test can call it without the environment.
+pub(crate) fn sin_cos_via_f64(x: f32) -> (f32, f32) {
+    let (s, c) = (x as f64).sin_cos();
+    (s as f32, c as f32)
+}
+
 /// RoPE: rotaciona cada par pelo ângulo `pos * inv_freq[i]`.
 pub(crate) fn rope(v: &mut [f32], pos: usize, inv_freq: &[f32], norm: bool, mscale: f32) {
     let half = inv_freq.len();
     for i in 0..half {
-        let (sin, cos) = (pos as f32 * inv_freq[i]).sin_cos();
+        let (sin, cos) = rope_sin_cos(pos as f32 * inv_freq[i]);
         let (sin, cos) = (sin * mscale, cos * mscale);
         rot_pair(v, i, half, sin, cos, norm);
     }
@@ -2136,6 +2156,49 @@ mod tests {
             all_d5max = all_d5max.max(d5_max);
         }
         println!("QEALL n={all_n} kl_mean={:.6} kl_max={all_klmax:.6} top1_agree={all_same}/{all_n} d5_mean={:.5} d5_max={all_d5max:.5}", all_kl / all_n as f64, all_d5 / all_n as f64);
+    }
+
+    /// D176: the f64 route of the RoPE sine and cosine stays within 1 ulp of the platform's f32 route over the angles a real model uses
+    /// (positions 0..4096 times the 64 frequencies of a theta 500000 head), sin^2 + cos^2 stays 1, and the check has teeth (a swapped pair is refused).
+    #[test]
+    fn rope_sin_cos_f64_route_is_within_one_ulp_and_the_default_is_the_f32_call() {
+        let ulp_apart = |a: f32, b: f32| -> u32 { (a.to_bits() as i64 - b.to_bits() as i64).unsigned_abs().min(u32::MAX as u64) as u32 };
+        // true when the pair is acceptable for the angle x
+        let acceptable = |f: &dyn Fn(f32) -> (f32, f32), x: f32| -> bool {
+            let (s, c) = f(x);
+            let (rs, rc) = x.sin_cos();
+            // near a zero crossing one ulp of the f32 result is tiny: compare in absolute terms there
+            let close = |a: f32, b: f32| ulp_apart(a, b) <= 1 || (a - b).abs() < 2e-7;
+            close(s, rs) && close(c, rc) && ((s as f64).powi(2) + (c as f64).powi(2) - 1.0).abs() < 4e-7
+        };
+        let inv: Vec<f32> = (0..64).map(|j| 500000f32.powf(-(j as f32) / 64.0)).collect();
+        let mut n = 0usize;
+        for p in (0..4096usize).step_by(7) {
+            for &f in &inv {
+                let x = p as f32 * f;
+                assert!(acceptable(&|v| sin_cos_via_f64(v), x), "angle {x}");
+                n += 1;
+            }
+        }
+        assert!(n > 20000);
+        // teeth: a swapped sine and cosine, and a rounding to f16-like precision, must both be refused by the same check
+        let swapped = |v: f32| {
+            let (s, c) = sin_cos_via_f64(v);
+            (c, s)
+        };
+        assert!((1..200).any(|p| !acceptable(&swapped, p as f32 * 0.37)), "the check must refuse a swapped pair");
+        let coarse = |v: f32| {
+            let (s, c) = sin_cos_via_f64(v);
+            (((s * 1000.0).round() / 1000.0), ((c * 1000.0).round() / 1000.0))
+        };
+        assert!((1..200).any(|p| !acceptable(&coarse, p as f32 * 0.37)), "the check must refuse a coarse pair");
+        // the default (no environment variable) is exactly the platform's f32 call
+        if std::env::var("BURITI_ROPE_F64").is_err() {
+            for p in 0..300 {
+                let x = p as f32 * 0.0137;
+                assert_eq!(rope_sin_cos(x), x.sin_cos());
+            }
+        }
     }
 
     /// Custo fixo de uma região paralela do rayon (acordar as threads): `cargo test forkjoin -- --ignored --nocapture`
