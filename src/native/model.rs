@@ -2073,6 +2073,71 @@ mod tests {
         }
     }
 
+    /// How far a quantized file is from the float file of the SAME model, on THIS machine (own engine only, no third-party binary):
+    /// the same token ids go through both models one position at a time (teacher forced), and at every position the whole next-token
+    /// distribution of the quantized model is compared with the float one: KL(float || quantized), whether the best token is the same,
+    /// and the largest |difference of logprob| among the float model's 5 best tokens. Run it on x86-64 and on ARM64 with the SAME two
+    /// files: if the numbers are alike, the NEON kernels are as accurate as the AVX2 ones; if one platform is clearly worse, that kernel
+    /// is the suspect (a different SUMMATION ORDER alone does not make a model worse than the quantization already does).
+    /// `BURITI_TEST_REF=<float.gguf> BURITI_TEST_MODEL=<quantized.gguf> cargo test quant_error_vs_reference -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    #[allow(unused_mut)]
+    fn quant_error_vs_reference() {
+        let rp = std::env::var("BURITI_TEST_REF").expect("set BURITI_TEST_REF (the float file)");
+        let qp = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL (the quantized file)");
+        let mut rm = Model::load(Path::new(&rp)).expect("load the float model");
+        let mut qm = Model::load(Path::new(&qp)).expect("load the quantized model");
+        let texts: [(&str, &str); 3] = [
+            ("en", "The capital of France is Paris. It is known for the Eiffel Tower, the Louvre and its many cafes. Millions of people visit the city every year to walk along the river Seine and to taste fresh bread."),
+            ("pt", "Bom dia! A capital do Brasil e Brasilia, uma cidade planejada que foi inaugurada em 1960. O projeto urbanistico foi de Lucio Costa e os edificios foram desenhados por Oscar Niemeyer."),
+            ("code", "def fibonacci(n):\n    if n < 2:\n        return n\n    a, b = 0, 1\n    for _ in range(n - 1):\n        a, b = b, a + b\n    return b\n\nprint([fibonacci(i) for i in range(10)])"),
+        ];
+        let logp = |logits: &[f32]| -> Vec<f64> {
+            let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+            let lse = max + logits.iter().map(|&l| (l as f64 - max).exp()).sum::<f64>().ln();
+            logits.iter().map(|&l| l as f64 - lse).collect()
+        };
+        let (mut all_n, mut all_kl, mut all_klmax, mut all_same, mut all_d5, mut all_d5max) = (0usize, 0f64, 0f64, 0usize, 0f64, 0f64);
+        for (name, text) in texts {
+            let mut ids = rm.tok.encode_plain(text);
+            let qids = qm.tok.encode_plain(text);
+            assert_eq!(ids, qids, "the two files must tokenize alike (same model, same tokenizer)");
+            if let Some(b) = rm.tok.bos() {
+                ids.insert(0, b);
+            }
+            let mut rs = rm.new_session(ids.len() + 16);
+            let mut qs = qm.new_session(ids.len() + 16);
+            let (mut n, mut kl_sum, mut kl_max, mut same, mut d5_sum, mut d5_max) = (0usize, 0f64, 0f64, 0usize, 0f64, 0f64);
+            for i in 0..ids.len() {
+                rm.forward_batch(&mut rs, &ids[i..i + 1], i, true);
+                qm.forward_batch(&mut qs, &ids[i..i + 1], i, true);
+                let (lr, lq) = (logp(&rs.logits), logp(&qs.logits));
+                let kl: f64 = lr.iter().zip(&lq).map(|(a, b)| a.exp() * (a - b)).sum();
+                let mut idx: Vec<usize> = (0..lr.len()).collect();
+                idx.sort_by(|&a, &b| lr[b].total_cmp(&lr[a]));
+                let qtop = (0..lq.len()).max_by(|&a, &b| lq[a].total_cmp(&lq[b])).unwrap();
+                let d5 = idx.iter().take(5).map(|&t| (lr[t] - lq[t]).abs()).fold(0f64, f64::max);
+                let agree = qtop == idx[0];
+                println!("QE {name} {i} kl={kl:.6} top1={} d5={d5:.5}", if agree { "same" } else { "DIFF" });
+                n += 1;
+                kl_sum += kl;
+                kl_max = kl_max.max(kl);
+                same += agree as usize;
+                d5_sum += d5;
+                d5_max = d5_max.max(d5);
+            }
+            println!("QESUM {name} n={n} kl_mean={:.6} kl_max={kl_max:.6} top1_agree={same}/{n} d5_mean={:.5} d5_max={d5_max:.5}", kl_sum / n as f64, d5_sum / n as f64);
+            all_n += n;
+            all_kl += kl_sum;
+            all_klmax = all_klmax.max(kl_max);
+            all_same += same;
+            all_d5 += d5_sum;
+            all_d5max = all_d5max.max(d5_max);
+        }
+        println!("QEALL n={all_n} kl_mean={:.6} kl_max={all_klmax:.6} top1_agree={all_same}/{all_n} d5_mean={:.5} d5_max={all_d5max:.5}", all_kl / all_n as f64, all_d5 / all_n as f64);
+    }
+
     /// Custo fixo de uma região paralela do rayon (acordar as threads): `cargo test forkjoin -- --ignored --nocapture`
     #[test]
     #[ignore]

@@ -120,3 +120,19 @@ test("WebDriver client: session, execute, keys through the Actions API, screensh
   await assert.rejects(() => w.http("POST", "/session/s1/url", { url: "http://bad" }), /nope/);
   srv.close();
 });
+
+test("WebDriver client: a VALUE with an `error` field is data, a non-2xx answer is an error (Safari stopped the report suite on the first case)", async () => {
+  const srv = http.createServer((req, res) => {
+    req.on("data", () => {}); req.on("end", () => {
+      if (req.url === "/value") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ value: { error: 87, message: "a dialog text", stack: 0 } })); }
+      res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ value: { error: "javascript error", message: "boom", stacktrace: "" } }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const w = new B.WebDriver("safari", "unused", {});
+  w.port = srv.address().port;
+  try {
+    assert.deepStrictEqual(await w.http("POST", "/value", {}), { error: 87, message: "a dialog text", stack: 0 }, "a returned object is a value");
+    await assert.rejects(() => w.http("POST", "/fail", {}), /boom/, "a 500 answer is an error");
+  } finally { srv.close(); }
+});

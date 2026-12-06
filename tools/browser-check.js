@@ -79,7 +79,7 @@ function wsConnect(url) {
 }
 
 // ---------------------------------------------------------------- backends: same small interface
-const KEYS = { Tab: String.fromCharCode(0xe004), Enter: String.fromCharCode(0xe007), Escape: String.fromCharCode(0xe00c), Shift: String.fromCharCode(0xe008), End: String.fromCharCode(0xe010), Home: String.fromCharCode(0xe011), ArrowLeft: String.fromCharCode(0xe012), ArrowRight: String.fromCharCode(0xe014) };
+const KEYS = { Tab: String.fromCharCode(0xe004), Enter: String.fromCharCode(0xe007), Return: String.fromCharCode(0xe006), Escape: String.fromCharCode(0xe00c), Shift: String.fromCharCode(0xe008), End: String.fromCharCode(0xe010), Home: String.fromCharCode(0xe011), ArrowLeft: String.fromCharCode(0xe012), ArrowRight: String.fromCharCode(0xe014) };
 const VK = { Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowRight: 39 };
 
 class Chrome {
@@ -141,7 +141,10 @@ class WebDriver {
     const r = await fetch(`http://127.0.0.1:${this.port}${p}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const t = await r.text();
     let j; try { j = JSON.parse(t); } catch (_) { j = { value: t }; }
-    if (!r.ok || (j.value && j.value.error)) throw new Error(`${method} ${p}: ${(j.value && (j.value.message || j.value.error)) || r.status}`.slice(0, 300));
+    // a WebDriver error is a non-2xx answer (or, defensively, an object with the three fields of the spec); a VALUE that a page script returns and
+    // that happens to have an `error` field (the report suite does) is not an error (Safari stopped the whole report suite on it)
+    const specError = j.value && typeof j.value === "object" && typeof j.value.error === "string" && typeof j.value.message === "string" && typeof j.value.stacktrace === "string";
+    if (!r.ok || specError) throw new Error(`${method} ${p}: ${(j.value && (j.value.message || j.value.error)) || r.status}`.slice(0, 300));
     return j.value;
   }
   async start() {
@@ -258,7 +261,8 @@ const PROBE_STOP = `(() => {
   const name = (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || (e.getAttribute('aria-labelledby') && (document.getElementById(e.getAttribute('aria-labelledby')) || {}).textContent) || e.textContent || e.getAttribute('title') || e.getAttribute('placeholder') || '').trim().slice(0, 40);
   const ring = (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) || (cs.boxShadow && cs.boxShadow !== 'none');
   const visible = r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
-  return { id: e.id || '', tag: e.tagName, name, ring: !!ring, visible, tabindex: e.getAttribute('tabindex') };
+  let fv = null; try { fv = e.matches(':focus-visible'); } catch (x) {}
+  return { id: e.id || '', tag: e.tagName, name, ring: !!ring, visible, tabindex: e.getAttribute('tabindex'), why: 'focus-visible=' + fv + ' hasFocus=' + document.hasFocus() + ' outline=' + cs.outlineStyle + '/' + cs.outlineWidth + ' shadow=' + (cs.boxShadow && cs.boxShadow !== 'none' ? 'yes' : 'none') };
 })()`;
 
 // ---------------------------------------------------------------- the suites
@@ -356,7 +360,7 @@ async function suiteKbd(be, app, lang, R, check) {
         seen.push(sig);
         if (!s.visible) problems.push("hidden stop " + sig);
         if (!s.name) problems.push("no name " + sig);
-        if (!s.ring) problems.push("no focus ring " + sig);
+        if (!s.ring) problems.push("no focus ring " + sig + " [" + s.why + "]");
         if (s.tabindex && +s.tabindex > 0) problems.push("positive tabindex " + sig);
       }
       check("kbd", `tab walk ${tabId}: ${seen.length} stops, none hidden, unnamed or without a focus ring${info}`, problems.length === 0 && seen.length > 1, problems.slice(0, 6).join(" | "));
@@ -371,7 +375,15 @@ async function suiteKbd(be, app, lang, R, check) {
       await be.ev(`(document.getElementById('${openerId}').focus(), 1)`);
       await be.key("Enter", false);
       await sleep(900);
-      if (!(await be.ev(`(() => { const d = document.getElementById('${dlgId}'); return !!d && d.open; })()`))) { check("kbd", label + ": opens with Enter on the opener" + info, false); return; }
+      const isOpen = `(() => { const d = document.getElementById('${dlgId}'); return !!d && d.open; })()`;
+      if (!(await be.ev(isOpen))) {
+        // WebDriver has two Enter keys (U+E007 "Enter", code NumpadEnter, and U+E006 "Return", code Enter). If only the second opens the dialog, the
+        // opener is fine and the harness key was the problem: say so instead of failing.
+        let viaReturn = false;
+        if (be.name === "firefox") { await be.key("Return", false); await sleep(900); viaReturn = !!(await be.ev(isOpen)); }
+        if (!viaReturn) { check("kbd", label + ": opens with Enter on the opener" + info, false, be.name === "firefox" ? "neither U+E007 (Enter) nor U+E006 (Return) opened it" : ""); return; }
+        check("kbd", label + ": opens with Enter on the opener" + info, true, "opened with U+E006 (Return), NOT with U+E007 (Enter): the key code of the harness, not the page");
+      }
       check("kbd", label + ": focus moves inside the dialog on open" + info, await be.ev(`!!document.activeElement && !!document.activeElement.closest('#${dlgId}')`));
       let stayed = true;
       for (let i = 0; i < 25 && stayed; i++) { await be.key("Tab", i % 5 === 4); stayed = await be.ev(`(() => { const e = document.activeElement; return !e || e === document.body || !!e.closest('#${dlgId}'); })()`); }

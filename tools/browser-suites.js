@@ -243,12 +243,13 @@ async function suiteReport(be, app, R, check) {
     await be.offline(false);
     rep.facts.network_failure = "real offline switch (DevTools protocol)";
   } else {
-    // WebDriver classic has no offline switch: a request to a port nobody listens on is a real network failure (connection refused) that
-    // goes through the same fetch call the page's wrapper watches. (A header value with a line break was tried first: Safari throws that one
-    // as a synchronous error that surfaces in the NEXT WebDriver command and stops the whole suite.) The call is guarded either way.
-    await be.ev("(() => { try { fetch('http://127.0.0.1:1/offline-probe').catch(() => 'failed'); } catch (e) {} return 1; })()");
+    // WebDriver classic has no offline switch. The page's wrapper (web/report.js) watches only SAME-ORIGIN calls, so a request to a closed port
+    // (tried before) is never seen. A same-origin GET with a body is refused by the browser itself (the promise rejects with a TypeError, the
+    // same path a connection failure takes in the wrapper). It is a rejected fetch, NOT a real lost connection. The call is guarded either way
+    // (a header value with a line break threw synchronously in Safari and stopped the whole suite).
+    await be.ev("(() => { try { fetch('/api/settings', { method: 'GET', body: 'x' }).catch(() => 'failed'); } catch (e) {} return 1; })()");
     await sleep(500);
-    rep.facts.network_failure = "emulated by a request to a closed port (no offline switch in WebDriver classic)";
+    rep.facts.network_failure = "emulated by a same-origin GET with a body, which the browser rejects with a TypeError (no offline switch in WebDriver classic; not a real lost connection)";
   }
   await sleep(500);
   const kinds = (await be.ev("window.__buritiReport.events().map((e) => e.kind + ':' + (e.code || ''))")) || [];
@@ -291,10 +292,16 @@ async function suiteReport(be, app, R, check) {
   rc("what the copy button copies carries no secret", leaked.length === 0, leaked.join(", "));
   // 6. a huge text falls back to the clipboard note and a short link
   await be.ev("(() => { const e = document.getElementById('rp-events'); e.value = 'line \u65e5\u672c\u8a9e\\n'.repeat(3000); e.dispatchEvent(new Event('input')); return 1; })()");
-  await sleep(900);
-  const big = (await be.ev("({ len: document.getElementById('rp-open').href.length, hidden: document.getElementById('rp-long').hidden })")) || { len: 0, hidden: true };
+  // the page handles 3000 lines after the input event; a slow virtual machine (macOS ARM64 runner) answered at 900 ms with the old short link and no
+  // note. Wait up to 6 s for the note and record how long it took, so a slow machine and a page that never shows it can be told apart.
+  const bigProbe = "({ len: document.getElementById('rp-open').href.length, hidden: document.getElementById('rp-long').hidden })";
+  const t0 = Date.now();
+  let big = { len: 0, hidden: true };
+  for (let i = 0; i < 12; i++) { await sleep(500); big = (await be.ev(bigProbe)) || big; if (big.hidden === false) break; }
+  const waitedMs = Date.now() - t0;
   rep.facts.long_text_link_length = big.len;
-  rc("a very long text: the link stays at 7000 characters or less and the clipboard note is shown", big.len > 0 && big.len <= 7000 && big.hidden === false, "link length " + big.len);
+  rep.facts.long_text_wait_ms = waitedMs;
+  rc("a very long text: the link stays at 7000 characters or less and the clipboard note is shown", big.len > 0 && big.len <= 7000 && big.hidden === false, "link length " + big.len + ", note " + (big.hidden === false ? "shown" : "NOT shown") + " after " + waitedMs + " ms");
   // 7. the crash route is wired (no crash happened)
   await be.ev(`(window.__lc = 'pending', fetch('/api/report/last-crash', { headers: { 'X-Buriti-Token': ${JSON.stringify(app.token)} } }).then((r) => r.text()).then((t) => { window.__lc = t; }).catch(() => { window.__lc = 'failed'; }), 1)`);
   await sleep(500);

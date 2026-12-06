@@ -3,7 +3,7 @@
 //
 //   node tools/models-run.js run     --bin <exe> --file <model.gguf> --label <name> --sha256 <64 hex> [--kind family|format] [--id <catalog id>]
 //                                    [--out ci-out/models] [--golden-dir tools/fixtures/models] [--variant default|no_repack] [--record]
-//   node tools/models-run.js convert --bin <exe> --folder <bf16 folder> --types F16,Q8_0,Q4_K_M [--out ci-out/models] [--record]
+//   node tools/models-run.js convert --bin <exe> --folder <bf16 folder> --types F16,Q8_0,Q4_K_M [--out ci-out/models] [--record] [--keep F16,Q4_K_M --keep-dir <dir>]
 //
 // `run`: starts the program on 127.0.0.1 with a temporary data folder, selects the own engine (processor forced to cpu) with the file,
 // waits until it is ready, asks the 3 prompts of tools/fixtures/models/prompts.json through POST /v1/chat/completions (temperature 0,
@@ -166,6 +166,7 @@ async function convertRun(o) {
   const out = o.out || "ci-out/models";
   fs.mkdirSync(out, { recursive: true });
   const types = (o.types || "F16,Q8_0,Q4_K_M").split(",").map((s) => s.trim()).filter(Boolean);
+  const keep = (o.keep || "").split(",").map((s) => s.trim()).filter(Boolean);
   const R = { schema: M.SCHEMA_CONVERT, folder: path.basename(o.folder), platform: process.platform, arch: process.arch, status: "error", error: null, outputs: [], notes: [] };
   const gpath = path.join(o.goldenDir || M.FIXTURES, "convert-golden.json");
   const golden = !o.record && exists(gpath) ? JSON.parse(fs.readFileSync(gpath, "utf8")) : null;
@@ -193,7 +194,13 @@ async function convertRun(o) {
         rec.bytes = fs.statSync(f).size;
         rec.sha256 = await hashFile(f);
         rec.seconds_noisy = Math.round((Date.now() - t0) / 100) / 10;
-        fs.rmSync(f, { force: true }); // disk guard: one output at a time
+        if (keep.includes(type) && o.keepDir) {
+          // the quantization-error test (D175) needs the F16 and the Q4_K_M files of THIS machine: move them out of the data folder, delete the rest
+          fs.mkdirSync(o.keepDir, { recursive: true });
+          const dest = path.join(o.keepDir, type + ".gguf");
+          try { fs.renameSync(f, dest); } catch (_) { fs.copyFileSync(f, dest); fs.rmSync(f, { force: true }); }
+          rec.kept_for_quant_error = true;
+        } else fs.rmSync(f, { force: true }); // disk guard: one output at a time
         const g = golden && golden.outputs && golden.outputs.find((x) => x.type === type);
         if (g) { rec.windows_sha256 = g.sha256; rec.windows_bytes = g.bytes; rec.equal = g.sha256 === rec.sha256 && g.bytes === rec.bytes; }
         else rec.windows_sha256 = null;
@@ -229,7 +236,7 @@ async function main() {
     for (const r of R.runs) console.log(`  ${r.prompt_id}: ${r.ok ? r.tokens.length + " tokens, digest " + r.digest : "FAILED " + r.error}`);
     process.exit(R.status === "ok" ? 0 : 1);
   } else if (cmd === "convert") {
-    const R = await convertRun({ exe, folder: arg("folder"), types: arg("types"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), record: a.includes("--record"), source: arg("source"), date: arg("date") });
+    const R = await convertRun({ exe, folder: arg("folder"), types: arg("types"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), record: a.includes("--record"), source: arg("source"), date: arg("date"), keep: arg("keep", ""), keepDir: arg("keep-dir") });
     console.log(`convert ${R.folder}: ${R.status}${R.error ? ": " + R.error : ""}`);
     for (const x of R.outputs) console.log(`  ${x.type}: ${x.error ? "FAILED " + x.error : x.bytes + " bytes " + x.sha256 + (x.windows_sha256 ? (x.equal ? " == windows" : " != windows") : " (not recorded)")}`);
     process.exit(R.status === "ok" ? 0 : 1);

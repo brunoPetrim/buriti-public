@@ -62,6 +62,10 @@ on:
         description: "Also build the test binary (slow) and run the ignored real test new_arch_real (batch prefill == token by token on the real weights) and the machine-facts test"
         type: boolean
         default: false
+      quant_error:
+        description: "Also measure how far the Q4_K_M file is from the F16 file of the SAME model on each runner (own engine only, teacher forced; builds the test binary; needs about 3 GB more disk). Compare the numbers between x86-64, ARM64 and macOS"
+        type: boolean
+        default: false
       no_repack_variant:
         description: "Also run each family model again with BURITI_NO_REPACK=1 (the non-repacked kernels; NOT the scalar path)"
         type: boolean
@@ -293,8 +297,8 @@ jobs:
             rm -rf "$REAL_DATA/fmt"
           done
           note_data "disk after the formats" info "$(free_gb) GB free"
-      - name: Converter and quantizer reproducibility on the Qwen3-0.6B bf16 folder (F16, Q8_0, Q4_K_M; each output is hashed and deleted; only when asked)
-        if: always() && inputs.convert_check
+      - name: Converter and quantizer reproducibility on the Qwen3-0.6B bf16 folder (F16, Q8_0, Q4_K_M; each output is hashed and deleted, F16 and Q4_K_M are kept when the quantization-error check is asked; only when asked)
+        if: always() && (inputs.convert_check || inputs.quant_error)
         continue-on-error: true
         shell: bash
         timeout-minutes: 90
@@ -303,7 +307,8 @@ jobs:
           if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable."; exit 0; fi
           need_disk 7 "converter check (bf16 folder and its outputs)" || exit 0
           get_manifest_folder "qwen3-0.6b-bf16" "$REAL_DATA/qwen3-0.6b-bf16" mlx-community/Qwen3-0.6B-bf16 tools/mlx-bf16-manifest.txt || exit 0
-          node tools/ci-report.js run convert_run -- node tools/models-run.js convert --bin target/release/buriti --folder "$REAL_DATA/qwen3-0.6b-bf16" --types F16,Q8_0,Q4_K_M --out ci-out/models
+          if [ "${{ inputs.quant_error }}" = "true" ]; then keep="--keep F16,Q4_K_M --keep-dir $REAL_DATA/quant-error"; else keep=""; fi
+          node tools/ci-report.js run convert_run -- node tools/models-run.js convert --bin target/release/buriti --folder "$REAL_DATA/qwen3-0.6b-bf16" --types F16,Q8_0,Q4_K_M $keep --out ci-out/models
           rm -rf "$REAL_DATA/qwen3-0.6b-bf16" "$REAL_DATA/qwen3-0.6b-bf16.ok"
       - name: Machine facts as the program sees them (must say NEON on the ARM runners)
         if: always() && inputs.batch_check
@@ -315,6 +320,21 @@ jobs:
           rm -rf target/release
           need_disk 5 "test build for the machine facts" || exit 0
           node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: Quantization error of Q4_K_M against F16 of the same model (own engine only, teacher forced; the numbers are in the log lines QESUM and QEALL; only when asked)
+        if: always() && inputs.quant_error
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          . tools/ci-fetch.sh
+          if [ ! -f "$REAL_DATA/quant-error/F16.gguf" ] || [ ! -f "$REAL_DATA/quant-error/Q4_K_M.gguf" ]; then echo "SKIPPED: the two converted files are not on disk, so there is nothing to compare."; exit 0; fi
+          rm -rf target/release
+          need_disk 5 "test build for the quantization-error check" || exit 0
+          export BURITI_TEST_REF="$REAL_DATA/quant-error/F16.gguf" BURITI_TEST_MODEL="$REAL_DATA/quant-error/Q4_K_M.gguf"
+          node tools/ci-report.js run quant_error -- cargo test --locked quant_error_vs_reference -- --ignored --nocapture --test-threads=1 | tee ci-out/quant-error.txt
+          echo "=== QUANTIZATION ERROR (own engine, Q4_K_M against F16, same machine) ==="
+          grep -E "^(QESUM|QEALL)" ci-out/quant-error.txt || echo "no QESUM line: the test did not finish"
+          rm -rf "$REAL_DATA/quant-error"
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

@@ -434,3 +434,19 @@ test("the converter driver hashes each output, deletes it, compares with the rec
   const written = fs.readFileSync(path.join(f.out, "convert.json"), "utf8");
   assert.ok(!written.includes(f.d), "no local path");
 });
+
+test("the converter driver keeps ONLY the types asked for the quantization-error test and deletes the others", async () => {
+  const f = fakeSetup();
+  fs.mkdirSync(f.gold);
+  const folder = path.join(f.d, "qwen3-0.6b-bf16");
+  fs.mkdirSync(folder);
+  const keepDir = path.join(f.d, "kept");
+  const r = await R.convertRun({ exe: process.execPath, args: [f.script], folder, types: "F16,Q8_0,Q4_K_M", keep: "F16,Q4_K_M", keepDir, out: f.out, goldenDir: f.gold, pollMs: 20 });
+  assert.strictEqual(r.status, "ok", r.error);
+  assert.deepStrictEqual(fs.readdirSync(keepDir).sort(), ["F16.gguf", "Q4_K_M.gguf"], "only the two asked types are kept");
+  assert.strictEqual(fs.readFileSync(path.join(keepDir, "F16.gguf"), "utf8"), "GGUFF16", "the kept file is the converted output, byte for byte");
+  assert.strictEqual(r.outputs.filter((o) => o.kept_for_quant_error).length, 2);
+  assert.ok(!r.outputs.find((o) => o.type === "Q8_0").kept_for_quant_error, "Q8_0 was not asked: it is deleted");
+  const none = await R.convertRun({ exe: process.execPath, args: [f.script], folder, types: "F16", out: f.out, goldenDir: f.gold, pollMs: 20 });
+  assert.ok(!none.outputs[0].kept_for_quant_error, "without --keep nothing is kept (the disk guard of the old behaviour)");
+});
