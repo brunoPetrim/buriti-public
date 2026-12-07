@@ -55,6 +55,10 @@ on:
         description: "Runner: macOS Apple Silicon (macos-15, NEON, 7 GB RAM)"
         type: boolean
         default: false
+      rope_f64:
+        description: "Diagnostic (D176): run the own engine with BURITI_ROPE_F64=1 (the sine and cosine of RoPE in f64, the same on every platform) so that the two routes can be compared with llama.cpp; the default route is the platform's f32 call. Run the job twice, with and without it"
+        type: boolean
+        default: false
       rounds:
         description: "Interleaved speed rounds"
         type: string
@@ -145,6 +149,7 @@ jobs:
         timeout-minutes: 200
         env:
           BURITI_BIN: target/debug/buriti
+          BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}
           MODEL: ${{ matrix.model }}
           FORMATS: ${{ matrix.formats }}
           EXTENDED: ${{ matrix.extended }}

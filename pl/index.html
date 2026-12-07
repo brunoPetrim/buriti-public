@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Aby użyć modelu, który już masz, wskaż Buriti ścieżkę do pliku <code>.gguf</code>. Pliki są używane tam, gdzie leżą: <strong>nic nie jest wysyłane ani kopiowane</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Status:</strong> w aktywnym rozwoju. Testowano na Windows 10 x64. Wcześniejsza wersja przeszła testy CI na Linuksie i macOS; <strong>wersja 0.4.0 nie była tam jeszcze uruchamiana</strong>, a nikt nie uruchamiał tam aplikacji ręcznie. Na razie bez plików binarnych.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> aktywnie rozwijany. Przetestowany ręcznie w systemie Windows 10 x64. W pierwszej rundzie CI na maszynach wirtualnych (2026-12-06) program zbudował się i działał także na <strong>Linux x86-64, Linux ARM64 i macOS Apple Silicon</strong>: pierwsze uruchomienie i folder profilu, pobieranie przez proxy i przez TLS, jeden model wizyjny oraz wyszukiwanie w dokumentach przeszły tam pomyślnie, w granicach wymienionych poniżej. Nikt nie używał aplikacji ręcznie w tych systemach, a Windows nie jest w CI. Na razie bez plików binarnych.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Asystenci, foldery, edycja i ponowne generowanie</strong>: zapisz prompt systemowy i ustawienia jako nazwanego asystenta, grupuj rozmowy w folderach, edytuj wysłaną już wiadomość albo wygeneruj ponownie ostatnią odpowiedź. Wszystko jest przechowywane w postaci zaszyfrowanej razem z historią. Sprawdzone testami i skryptowym uruchomieniem przeglądarki na jednym komputerze, nie z czytnikiem ekranu.</li>
       <li data-i18n="62139e84"><strong>Indeks dokumentów, który sam się aktualizuje</strong> (opcjonalny, dla każdego indeksu): Buriti co jakiś czas ponownie czyta folder i ponownie osadza tylko zmienione pliki, czekając, gdy trwa czat lub laptop pracuje na baterii (Windows i Linux). Jako model osadzeń można wybrać EmbeddingGemma i BGE-M3; na małym korpusie testowym znajdowały właściwe fragmenty mniej więcej równie często jak model domyślny.</li>
       <li data-i18n="36a4a415"><strong>Zgłoś ten problem</strong>: gdy coś zawiedzie, aplikacja proponuje wstępnie wypełnione zgłoszenie na GitHubie. Ścieżki, klucze, adresy e-mail i tekst twojego czatu są najpierw usuwane; czytasz tekst, otwierasz link i wysyłasz go własnym kontem GitHub. Buriti niczego nie wysyła.</li>
-      <li data-i18n="852e22e1"><strong>Sieci firmowe</strong>: Ustawienia przyjmują serwer proxy i dodatkowe certyfikaty do pobierania; gdy strona jest zablokowana, komunikat podaje, o której zezwolenie poprosić dział IT, a lista do pobrania z każdym plikiem, rozmiarem, SHA-256 i adresem pozwala skopiować modele ręcznie na komputer bez internetu.</li>
+      <li data-i18n="b4b1502a"><strong>Sieci firmowe</strong>: Ustawienia przyjmują proxy i dodatkowe certyfikaty do pobierania (gdy w Ustawieniach nie ma proxy, w jednym teście pobieranie użyło proxy ze zmiennej środowiskowej <code>HTTP_PROXY</code>; własne ustawienia proxy systemu operacyjnego nie są odczytywane, więc wpisz proxy w Ustawieniach lub ustaw zmienną); gdy strona jest zablokowana, komunikat podaje, o odblokowanie której strony poprosić dział IT, a lista do pobrania z każdym plikiem, rozmiarem, SHA-256 i adresem pozwala ręcznie skopiować modele na komputer bez internetu.</li>
       <li data-i18n="5354f1c8"><strong>Wybór modelu po nazwie w API</strong>: pole <code>model</code> w <code>/v1</code> może wskazywać zainstalowany model, a Buriti najpierw się na niego przełącza (po jednym naraz); nieznana nazwa jest odrzucana, zamiast otrzymać odpowiedź od tego, co akurat jest załadowane. Czas, przez jaki każdy model pozostaje załadowany podczas bezczynności, można ustawić osobno dla każdego modelu.</li>
       <li data-i18n="f922e454"><strong>Dodatki do llama.cpp</strong>: obrazy z SmolVLM przez llama.cpp, opcje dla modeli mixture-of-experts większych niż pamięć wideo oraz podzielone pliki modeli w katalogu. Sprawdzone tylko na maleńkich modelach; bardzo duże pozycje katalogu nigdy nie zostały pobrane ani uruchomione.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmapa i ograniczenia</h2>
     <h3 data-i18n="8f99072d">Dzisiejsze ograniczenia</h3>
     <ul>
-      <li data-i18n="a22aeefd">Testowano ręcznie na <strong>jednym komputerze z Windows 10</strong>; Linux i macOS tylko w CI, z wcześniejszą wersją (0.4.0 nie była tam jeszcze uruchamiana).</li>
+      <li data-i18n="355678f1">Przetestowane ręcznie na <strong>jednym komputerze z Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon działały tylko na maszynach wirtualnych CI (jedna runda na współdzielonych runnerach: bez deklaracji szybkości, głównie małe modele, bez prawdziwego GPU, bez użycia przez człowieka).</li>
       <li data-i18n="cfcb7821">Obsługę GPU zmierzono tylko na jednej karcie klasy podstawowej.</li>
       <li data-i18n="43250925">Na razie brak gotowych binariów, instalatora i podpisywania kodu.</li>
       <li data-i18n="afda00a3">Modele MLX (tylko macOS) zbudowano i przetestowano na Windows na plikach testowych i emulowanym NEON; nigdy nie uruchomiono ich na Macu i nie załadowano żadnego prawdziwego modelu MLX.</li>

@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">要使用你已有的模型，只需让 Buriti 指向 <code>.gguf</code> 的路径。文件就在原处使用：<strong>不会上传，也不会复制</strong>。</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>状态：</strong>正在积极开发中。已在 Windows 10 x64 上测试。较早的版本在 Linux 和 macOS 上通过了 CI 测试；<strong>0.4.0 版本尚未在那里运行过</strong>，也没有人在那里手动运行过该应用。暂无二进制文件。</div>
+    <div data-i18n="51ebe233" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上的首轮 CI(2026-12-06)中,该程序还在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上完成构建并运行:首次运行和配置文件夹、通过代理和 TLS 下载、一个视觉模型以及文档搜索均在那里通过,范围以下方所列限制为准。没有人在这些系统上手动使用过该应用,且 Windows 不在 CI 中。暂无二进制文件。</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>助手、文件夹、编辑与重新生成</strong>：可将系统提示词和设置保存为有名称的助手，把对话归入文件夹，编辑已发送的消息，或重新生成最后一条回答。所有内容与历史记录一起加密保存。已通过测试和在一台机器上的脚本化浏览器运行进行检查，未使用屏幕阅读器检查。</li>
       <li data-i18n="62139e84"><strong>自动保持最新的文档索引</strong>（可选，按索引设置）：Buriti 会不时重新读取文件夹，只对有变化的文件重新做 embedding；当有聊天正在进行或笔记本电脑使用电池时会等待（Windows 和 Linux）。可以选择 EmbeddingGemma 和 BGE-M3 作为 embedding 模型；在一个小型测试语料上，它们找到正确段落的频率与默认模型大致相当。</li>
       <li data-i18n="36a4a415"><strong>报告此问题</strong>：出现故障时，应用会提供一个预填好的 GitHub issue。路径、密钥、电子邮件地址和你的聊天文本会先被删除；你阅读文本、打开链接，并用你自己的 GitHub 账号发送。Buriti 不会发送任何内容。</li>
-      <li data-i18n="852e22e1"><strong>公司网络</strong>：设置中可为下载配置代理和额外证书；当某个网站被屏蔽时，提示信息会指出需要请 IT 部门放行的网站，并提供可下载的清单，列出每个文件、大小、SHA-256 和地址，便于把模型手动复制到没有互联网的电脑上。</li>
+      <li data-i18n="b4b1502a"><strong>公司网络</strong>:设置中可为下载配置代理和额外证书(设置中未配置代理时,在一次测试中下载使用了环境变量 <code>HTTP_PROXY</code> 中的代理;操作系统自带的代理设置不会被读取,因此请在“设置”中填写代理,或设置该环境变量);当某个网站被屏蔽时,提示会指出需要请 IT 放行的网站,并提供可下载的清单,列出每个文件、大小、SHA-256 和地址,便于将模型手动复制到无法上网的电脑。</li>
       <li data-i18n="5354f1c8"><strong>在 API 中按名称选择模型</strong>：<code>model</code> 的 <code>/v1</code> 字段可以指定已安装的模型，Buriti 会先切换到它（一次一个）；未知的名称会被拒绝，而不是由当前已加载的任意模型来回答。每个模型在空闲时保持加载的时长可以按模型分别设置。</li>
       <li data-i18n="f922e454"><strong>llama.cpp 扩展功能</strong>：通过 llama.cpp 使用 SmolVLM 处理图片、针对超出显存的 mixture-of-experts 模型的选项，以及目录中的分片模型文件。仅在极小的模型上检查过；目录中非常大的条目从未下载或运行过。</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">路线图与局限</h2>
     <h3 data-i18n="8f99072d">目前的局限</h3>
     <ul>
-      <li data-i18n="a22aeefd">已在<strong>一台 Windows 10 电脑</strong>上手动测试；Linux 和 macOS 仅在 CI 中测试，使用的是较早的版本（0.4.0 尚未在那里运行过）。</li>
+      <li data-i18n="355678f1">已在<strong>一台 Windows 10 电脑</strong>上手动测试。Linux x86-64、Linux ARM64 和 macOS Apple Silicon 仅在 CI 虚拟机中运行过(共享运行器上的一轮测试:不作速度承诺,多为小模型,没有真实 GPU,没有人实际使用)。</li>
       <li data-i18n="cfcb7821">GPU 支持只在一块入门级显卡上测量过。</li>
       <li data-i18n="43250925">目前还没有预编译的二进制文件、安装程序和代码签名。</li>
       <li data-i18n="afda00a3">MLX 模型（仅限 macOS）在 Windows 上用测试文件和模拟的 NEON 构建和测试；从未在 Mac 上运行，也没有加载过任何真实的 MLX 模型。</li>

@@ -202,3 +202,41 @@ fn simultaneous_edits_do_not_lose_each_other() {
     assert_eq!(OrganizeStore::new(&h).load().unwrap().folders.len(), 40);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `threads` handles over the SAME folder (as two instances would have), each adding `per` folders. Returns (adds that reported
+/// success, folders found in the file at the end).
+fn race(tag: &str, threads: usize, per: usize, locked: bool) -> (usize, usize) {
+    let (h, dir) = temp(tag);
+    let handles: Vec<_> = (0..threads)
+        .map(|t| {
+            let (dir, locked) = (dir.clone(), locked);
+            std::thread::spawn(move || {
+                // an own history store and organize store per thread: nothing shared in memory but the folder
+                let h = HistoryStore::open(dir.clone(), &dir.join("key.bin")).unwrap();
+                let mut s = OrganizeStore::new(&h);
+                s.unlocked = !locked;
+                let mut ok = 0;
+                for i in 0..per {
+                    if s.edit(|o| o.add_folder(&format!("f{t}-{i}")).map(|_| ())).is_ok() {
+                        ok += 1;
+                    }
+                }
+                ok
+            })
+        })
+        .collect();
+    let ok: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+    let n = OrganizeStore::new(&h).load().unwrap().folders.len();
+    let _ = std::fs::remove_dir_all(dir);
+    (ok, n)
+}
+
+#[test]
+fn concurrent_edits_from_several_handles_lose_nothing_with_the_lock_and_do_without_it() {
+    // planted run: the lock is switched off, updates are lost (the test has teeth)
+    let (ok, n) = race("race-off", 4, 20, false);
+    assert!(n < ok, "without the lock nothing was lost ({n} folders for {ok} successful edits): the test proves nothing");
+    // real run
+    let (ok, n) = race("race-on", 4, 20, true);
+    assert_eq!((ok, n), (80, 80), "with the lock every edit must be kept");
+}

@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 
 use crate::{
     engine::BAD_REQUEST,
-    native::model::{Model, Session},
+    native::model::{encoder::{Encoder, Output}, Model, Session},
     server::{active, Shared},
 };
 
@@ -68,8 +68,8 @@ impl Pooling {
             Some(1) => Ok((Pooling::Mean, true)),
             Some(2) => Ok((Pooling::Cls, true)),
             Some(3) => Ok((Pooling::Last, true)),
-            Some(4) => Err(format!("{BAD_REQUEST} este modelo é de reclassificação (pooling `rank`), não de embeddings; o motor próprio não o suporta.")),
-            Some(n) => Err(format!("{BAD_REQUEST} `pooling_type` {n} do modelo não é suportado para embeddings.")),
+            Some(4) => Err(format!("{BAD_REQUEST} this model is a reranker (pooling `rank`), not an embeddings model; the own engine does not support it.")),
+            Some(n) => Err(format!("{BAD_REQUEST} the model `pooling_type` {n} is not supported for embeddings.")),
         }
     }
 }
@@ -91,7 +91,7 @@ impl Pooler {
     }
 
     pub fn push(&mut self, rows: &[f32]) {
-        assert!(self.dim > 0 && rows.len() % self.dim == 0, "linhas incompletas");
+        assert!(self.dim > 0 && rows.len() % self.dim == 0, "incomplete rows");
         for row in rows.chunks_exact(self.dim) {
             match self.kind {
                 Pooling::Mean => self.sum.iter_mut().zip(row).for_each(|(s, x)| *s += *x as f64),
@@ -125,7 +125,7 @@ impl Pooler {
 /// Normaliza para norma L2 = 1 (conta em f64). Vetor nulo fica como está; valor não finito é erro.
 pub fn l2_normalize(v: &mut [f32]) -> Result<(), String> {
     if v.iter().any(|x| !x.is_finite()) {
-        return Err("o modelo produziu valores não finitos (estouro numérico); tente outro modelo ou uma quantização maior.".into());
+        return Err("the model produced non-finite values (numeric overflow); try another model or a larger quantization.".into());
     }
     let norm = v.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
     if norm > 0.0 {
@@ -188,46 +188,46 @@ pub struct EmbedRequest {
 pub fn parse_request(v: &Value) -> Result<EmbedRequest, String> {
     let inputs: Vec<String> = match v.get("input") {
         Some(Value::String(s)) => vec![s.clone()],
-        Some(Value::Array(a)) if a.is_empty() => return Err("`input` vazio: envie um texto ou uma lista de textos.".into()),
+        Some(Value::Array(a)) if a.is_empty() => return Err("`input` is empty: send a text or a list of texts.".into()),
         Some(Value::Array(a)) => {
             let mut out = Vec::with_capacity(a.len());
             for (i, x) in a.iter().enumerate() {
                 match x {
                     Value::String(s) => out.push(s.clone()),
                     Value::Number(_) | Value::Array(_) => {
-                        return Err(format!("`input[{i}]`: listas de tokens (ids) não são suportadas, envie texto. (No LangChain use `check_embedding_ctx_length=False`; no cliente da OpenAI, strings.)"))
+                        return Err(format!("`input[{i}]`: lists of tokens (ids) are not supported, send text. (In LangChain use `check_embedding_ctx_length=False`; in the OpenAI client, strings.)"))
                     }
-                    _ => return Err(format!("`input[{i}]` deve ser um texto.")),
+                    _ => return Err(format!("`input[{i}]` must be a text.")),
                 }
             }
             out
         }
-        Some(_) => return Err("`input` deve ser um texto ou uma lista de textos.".into()),
-        None => return Err("`input` ausente.".into()),
+        Some(_) => return Err("`input` must be a text or a list of texts.".into()),
+        None => return Err("`input` is missing.".into()),
     };
     if inputs.len() > MAX_INPUTS {
-        return Err(format!("`input` tem {} textos; o máximo por pedido é {MAX_INPUTS} (divida em pedidos menores).", inputs.len()));
+        return Err(format!("`input` has {} texts; the maximum per request is {MAX_INPUTS} (split it into smaller requests).", inputs.len()));
     }
     if let Some(i) = inputs.iter().position(|s| s.is_empty()) {
-        return Err(format!("`input[{i}]` está vazio: textos vazios não têm embedding."));
+        return Err(format!("`input[{i}]` is empty: empty texts have no embedding."));
     }
     let base64 = match v.get("encoding_format") {
         None | Some(Value::Null) => false,
         Some(Value::String(s)) if s == "float" => false,
         Some(Value::String(s)) if s == "base64" => true,
-        Some(_) => return Err("`encoding_format` deve ser \"float\" ou \"base64\".".into()),
+        Some(_) => return Err("`encoding_format` must be \"float\" or \"base64\".".into()),
     };
     let dimensions = match v.get("dimensions") {
         None | Some(Value::Null) => None,
         Some(d) => match d.as_u64().filter(|d| *d > 0) {
             Some(d) => Some(d as usize),
-            None => return Err("`dimensions` deve ser um inteiro positivo.".into()),
+            None => return Err("`dimensions` must be a positive integer.".into()),
         },
     };
     let normalize = match v.get("normalize") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(b)) => *b,
-        Some(_) => return Err("`normalize` (extensão do Buriti) deve ser verdadeiro ou falso.".into()),
+        Some(_) => return Err("`normalize` (a Buriti extension) must be true or false.".into()),
     };
     let model = v.get("model").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     Ok(EmbedRequest { inputs, model, base64, dimensions, normalize })
@@ -288,7 +288,7 @@ pub fn embed_job(model: &Model, job: &EmbedJob) -> Result<EmbedOutput, String> {
     let dim = model.cfg.n_embd;
     if let Some(d) = job.dimensions {
         if d != dim {
-            return Err(format!("{BAD_REQUEST} `dimensions` = {d}: este modelo produz vetores de {dim} dimensões e o Buriti não trunca vetores (omita `dimensions` ou use {dim})."));
+            return Err(format!("{BAD_REQUEST} `dimensions` = {d}: this model produces vectors of {dim} dimensions and Buriti does not truncate vectors (omit `dimensions` or use {dim})."));
         }
     }
     let cap = effective_max_tokens(model, job);
@@ -299,7 +299,7 @@ pub fn embed_job(model: &Model, job: &EmbedJob) -> Result<EmbedOutput, String> {
         let ids = tokenize(model, t, eos);
         if ids.len() > cap {
             return Err(format!(
-                "{BAD_REQUEST} `input[{i}]` tem {} tokens; o limite nesta máquina e com este modelo é {cap} (política de memória, contexto de treino {}). Divida o texto em partes menores.",
+                "{BAD_REQUEST} `input[{i}]` has {} tokens; the limit on this machine and with this model is {cap} (memory policy, training context {}). Split the text into smaller parts.",
                 ids.len(),
                 model.cfg.n_ctx_train
             ));
@@ -327,11 +327,11 @@ pub fn embed_job(model: &Model, job: &EmbedJob) -> Result<EmbedOutput, String> {
             pooler.push(&hidden);
             pos += chunk.len();
         }
-        let mut v = pooler.finish().ok_or("texto sem tokens")?;
+        let mut v = pooler.finish().ok_or("text without tokens")?;
         if job.normalize {
             l2_normalize(&mut v)?;
         } else if v.iter().any(|x| !x.is_finite()) {
-            return Err("o modelo produziu valores não finitos (estouro numérico).".into());
+            return Err("the model produced non-finite values (numeric overflow).".into());
         }
         vectors.push(v);
     }
@@ -443,34 +443,34 @@ pub fn plan(i: &PlanInput) -> Plan {
             // sem modelo dedicado: usa o do chat; recomenda instalar um se a máquina comportar
             let r = REFERENCE_EMBED_BYTES;
             let (code, rec) = if free >= resident_need(r) {
-                ("install_dedicated", format!("Instale um modelo de embeddings pequeno (cerca de {}): cabe residente ao lado do modelo do chat e dá vetores de melhor qualidade.", gb(r as f64 / MIB)))
+                ("install_dedicated", format!("Install a small embeddings model (about {}): it fits resident next to the chat model and gives better-quality vectors.", gb(r as f64 / MIB)))
             } else if free >= on_demand_need(r) {
-                ("install_dedicated_on_demand", format!("Um modelo de embeddings pequeno (cerca de {}) caberia, mas só carregado durante o pedido (mais lento no primeiro uso). Se a velocidade importar, mantenha o modelo do chat.", gb(r as f64 / MIB)))
+                ("install_dedicated_on_demand", format!("A small embeddings model (about {}) would fit, but only loaded during the request (slower on first use). If speed matters, keep the chat model.", gb(r as f64 / MIB)))
             } else {
-                ("keep_chat_model", "Nesta máquina, mantenha o modelo do chat para embeddings: não sobra memória para um segundo modelo.".to_string())
+                ("keep_chat_model", "On this machine, keep the chat model for embeddings: there is no memory left for a second model.".to_string())
             };
-            (Mode::Shared, "no_dedicated_model", "Nenhum modelo de embeddings dedicado foi escolhido: os vetores saem do modelo do chat (qualidade menor que a de um modelo treinado para isso).".to_string(), code, rec)
+            (Mode::Shared, "no_dedicated_model", "No dedicated embeddings model was chosen: the vectors come from the chat model (lower quality than a model trained for this).".to_string(), code, rec)
         }
         Some(b) if free >= resident_need(b) => (
             Mode::Dedicated,
             "fits_resident",
-            format!("O modelo de embeddings ({}) cabe ao lado do modelo do chat com folga (sobram cerca de {} de RAM): fica residente.", gb(b as f64 / MIB), gb(free)),
+            format!("The embeddings model ({}) fits next to the chat model with room to spare (about {} of RAM left): it stays resident.", gb(b as f64 / MIB), gb(free)),
             "use_dedicated",
-            "Use o modelo de embeddings dedicado (residente).".to_string(),
+            "Use the dedicated embeddings model (resident).".to_string(),
         ),
         Some(b) if free >= on_demand_need(b) => (
             Mode::OnDemand,
             "fits_on_demand",
-            format!("O modelo de embeddings ({}) cabe, mas sem folga para ficar residente (sobram cerca de {} de RAM): é carregado durante o pedido e descartado.", gb(b as f64 / MIB), gb(free)),
+            format!("The embeddings model ({}) fits, but without room to stay resident (about {} of RAM left): it is loaded during the request and dropped.", gb(b as f64 / MIB), gb(free)),
             "use_dedicated_on_demand",
-            "Use o modelo dedicado sob demanda; o primeiro pedido de cada lote é mais lento (carga do modelo). Para vetores mais rápidos, feche outros programas ou use um modelo de chat menor.".to_string(),
+            "Use the dedicated model on demand; the first request of each batch is slower (model load). For faster vectors, close other programs or use a smaller chat model.".to_string(),
         ),
         Some(b) => (
             Mode::Shared,
             "does_not_fit",
-            format!("O modelo de embeddings ({}) não cabe junto do modelo do chat (sobram cerca de {} de RAM); os vetores saem do modelo do chat.", gb(b as f64 / MIB), gb(free.max(0.0))),
+            format!("The embeddings model ({}) does not fit together with the chat model (about {} of RAM left); the vectors come from the chat model.", gb(b as f64 / MIB), gb(free.max(0.0))),
             "keep_chat_model",
-            "Mantenha o modelo do chat para embeddings, ou troque por um modelo de chat menor para liberar memória.".to_string(),
+            "Keep the chat model for embeddings, or switch to a smaller chat model to free memory.".to_string(),
         ),
     };
     Plan { mode, reason_code, reason, recommendation_code, recommendation, free_mb, max_tokens, kv_budget_bytes }
@@ -501,8 +501,78 @@ pub fn measure_ram() -> (u64, Option<u64>) {
 
 /// Modelo de embeddings dedicado, com o seu pool de threads.
 pub struct Embedder {
-    model: Model,
+    model: EmbedModel,
     pool: rayon::ThreadPool,
+}
+
+/// A model that computes embeddings in the own engine: a decoder (Qwen3-Embedding...) or an encoder (bge-m3, EmbeddingGemma).
+pub enum EmbedModel {
+    Dec(Box<Model>),
+    Enc(Box<Encoder>),
+}
+
+impl EmbedModel {
+    /// Loads the file with the right engine (the architecture decides). `repack`: faster kernels, more memory.
+    pub fn load(path: &Path, repack: bool) -> Result<EmbedModel, String> {
+        let g = crate::native::gguf::Gguf::open(path)?;
+        if crate::native::model::encoder::supports(&g).is_ok() {
+            drop(g);
+            return Ok(EmbedModel::Enc(Box::new(Encoder::load(path, repack)?)));
+        }
+        drop(g);
+        Ok(EmbedModel::Dec(Box::new(if repack { Model::load(path)? } else { Model::load_with(path, false)? })))
+    }
+
+    pub fn embed(&self, job: &EmbedJob) -> Result<EmbedOutput, String> {
+        match self {
+            EmbedModel::Dec(m) => embed_job(m, job),
+            EmbedModel::Enc(e) => embed_encoder(e, job),
+        }
+    }
+}
+
+/// Activation memory of an encoder pass per token (bytes): about 8 vectors of the model width plus the feed-forward one.
+fn encoder_bytes_per_token(e: &Encoder) -> u64 {
+    ((8 * e.cfg.n_embd + e.cfg.n_ff) * 4) as u64
+}
+
+/// `/v1/embeddings` for the encoder models: each text is one bidirectional pass (no KV cache), pooled as the file says (CLS for
+/// bge-m3, mean plus the two dense layers for EmbeddingGemma) and normalised like the llama.cpp server does.
+pub fn embed_encoder(enc: &Encoder, job: &EmbedJob) -> Result<EmbedOutput, String> {
+    let Output::Pooled(pooling) = enc.output else {
+        return Err(format!("{BAD_REQUEST} this model is a reranker, not an embeddings model; use /v1/rerank."));
+    };
+    let dim = enc.cfg.n_embd;
+    if let Some(d) = job.dimensions {
+        if d != dim {
+            return Err(format!("{BAD_REQUEST} `dimensions` = {d}: this model produces vectors of {dim} dimensions and Buriti does not truncate vectors (omit `dimensions` or use {dim})."));
+        }
+    }
+    let by_mem = (job.kv_budget_bytes / encoder_bytes_per_token(enc).max(1)) as usize;
+    let cap = job.max_tokens.min(enc.cfg.n_ctx_train).min(by_mem).max(16);
+    let mut all = Vec::with_capacity(job.inputs.len());
+    for (i, t) in job.inputs.iter().enumerate() {
+        let ids = enc.encode(t);
+        if ids.len() > cap {
+            return Err(format!(
+                "{BAD_REQUEST} `input[{i}]` has {} tokens; the limit on this machine and with this model is {cap} (memory policy, training context {}). Split the text into smaller parts.",
+                ids.len(),
+                enc.cfg.n_ctx_train
+            ));
+        }
+        all.push(ids);
+    }
+    let mut vectors = Vec::with_capacity(all.len());
+    let mut prompt_tokens = 0;
+    for ids in &all {
+        prompt_tokens += ids.len();
+        let mut v = enc.embed_ids(ids, crate::native::model::encoder::DEFAULT_CHUNK)?;
+        if job.normalize {
+            l2_normalize(&mut v)?;
+        }
+        vectors.push(v);
+    }
+    Ok(EmbedOutput { vectors, prompt_tokens, pooling, pooling_from_file: true, normalized: job.normalize })
 }
 
 struct Resident {
@@ -525,10 +595,18 @@ pub fn check_embedder_file(path: &Path) -> Result<(), String> {
     if RUNNABLE_ARCHS.contains(&arch.as_str()) {
         return Ok(());
     }
-    if matches!(arch.as_str(), "bert" | "nomic-bert" | "modern-bert" | "jina-bert-v2" | "xlm-roberta" | "roberta") {
-        return Err(format!("{BAD_REQUEST} a arquitetura `{arch}` (modelo de embeddings de codificação, tipo BERT) ainda não é suportada pelo motor próprio. Use um modelo de embeddings baseado em decoder (por exemplo Qwen3-Embedding), ou omita `model` para usar o modelo do chat."));
+    // encoder models (bge-m3, EmbeddingGemma): only the files the own engine has been validated for (or BURITI_ENCODER=1)
+    let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if crate::native::model::encoder::supports(&g).is_ok() && crate::native::model::encoder::enabled_for(&file) {
+        if g.tensors.contains_key("cls.output.weight") {
+            return Err(format!("{BAD_REQUEST} this model is a reranker (it has a classifier head), not an embeddings model; use /v1/rerank."));
+        }
+        return Ok(());
     }
-    Err(format!("{BAD_REQUEST} a arquitetura `{arch}` não é suportada pelo motor próprio para embeddings."))
+    if matches!(arch.as_str(), "bert" | "nomic-bert" | "modern-bert" | "jina-bert-v2" | "xlm-roberta" | "roberta") {
+        return Err(format!("{BAD_REQUEST} the architecture `{arch}` (encoder embeddings model, BERT type) is not supported by the own engine yet. Use a decoder-based embeddings model (for example Qwen3-Embedding), or omit `model` to use the chat model."));
+    }
+    Err(format!("{BAD_REQUEST} the architecture `{arch}` is not supported by the own engine for embeddings."))
 }
 
 fn threads() -> usize {
@@ -537,15 +615,15 @@ fn threads() -> usize {
 
 fn load_embedder(path: &Path, repack: bool) -> Result<Embedder, String> {
     check_embedder_file(path)?;
-    let model = if repack { Model::load(path)? } else { Model::load_with(path, false)? };
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads()).build().map_err(|e| format!("pool de threads: {e}"))?;
+    let model = EmbedModel::load(path, repack)?;
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads()).build().map_err(|e| format!("thread pool: {e}"))?;
     Ok(Embedder { model, pool })
 }
 
 /// Calcula com um modelo dedicado: `Dedicated` o deixa residente (descartado após `RESIDENT_IDLE` parado); `OnDemand`
 /// o carrega para este pedido e o descarta ao fim. Qualquer outro modo é erro de uso.
 pub async fn run_dedicated(path: PathBuf, mode: Mode, job: EmbedJob) -> Result<EmbedOutput, String> {
-    assert!(mode != Mode::Shared, "run_dedicated só vale para modelo dedicado");
+    assert!(mode != Mode::Shared, "run_dedicated only applies to a dedicated model");
     let _gate = GATE.lock().await;
     let keep = mode == Mode::Dedicated;
     let cached = {
@@ -566,7 +644,7 @@ pub async fn run_dedicated(path: PathBuf, mode: Mode, job: EmbedJob) -> Result<E
             // `Dedicated` reempacota os pesos (prefill mais rápido); `OnDemand` não, para gastar menos memória e tempo de carga
             let t0 = Instant::now();
             let e = Arc::new(tokio::task::spawn_blocking(move || load_embedder(&p, keep)).await.map_err(|e| format!("embeddings: {e}"))??);
-            eprintln!("[embeddings] modelo dedicado carregado em {:.1}s ({}, modo {})", t0.elapsed().as_secs_f32(), path.display(), mode.name());
+            eprintln!("[embeddings] dedicated model loaded in {:.1}s ({}, mode {})", t0.elapsed().as_secs_f32(), path.display(), mode.name());
             e
         }
     };
@@ -576,9 +654,9 @@ pub async fn run_dedicated(path: PathBuf, mode: Mode, job: EmbedJob) -> Result<E
         tokio::spawn(reap_when_idle(path.clone()));
     }
     let e2 = emb.clone();
-    let out = tokio::task::spawn_blocking(move || e2.pool.install(|| embed_job(&e2.model, &job))).await.map_err(|e| format!("embeddings: {e}"))?;
+    let out = tokio::task::spawn_blocking(move || e2.pool.install(|| e2.model.embed(&job))).await.map_err(|e| format!("embeddings: {e}"))?;
     if !keep {
-        eprintln!("[embeddings] modelo dedicado descartado (sob demanda)");
+        eprintln!("[embeddings] dedicated model dropped (on demand)");
     }
     out
 }
@@ -592,7 +670,7 @@ async fn reap_when_idle(path: PathBuf) {
             Some(x) if x.path == path => {
                 if x.last_used.elapsed() >= RESIDENT_IDLE {
                     *r = None;
-                    eprintln!("[embeddings] modelo dedicado descartado (ocioso)");
+                    eprintln!("[embeddings] dedicated model dropped (idle)");
                     return;
                 }
             }
@@ -650,7 +728,7 @@ fn resolve_target(requested: Option<&str>, chat_id: &str, models: &Path) -> Resu
         Some(r) if r == chat_id => Ok(Target::Chat),
         Some(r) if r.to_ascii_lowercase().ends_with(".gguf") => match models_dir_file(models, r) {
             Some(path) => Ok(Target::Dedicated { name: r.to_string(), path, explicit: true }),
-            None => Err(format!("Modelo de embeddings `{r}` não encontrado na pasta de modelos ({}). Coloque o .gguf lá, ou omita `model` para usar o modelo do chat.", models.display())),
+            None => Err(format!("Embeddings model `{r}` not found in the models folder ({}). Put the .gguf there, or omit `model` to use the chat model.", models.display())),
         },
         // outros nomes (`text-embedding-3-small`, `default`...) são apelidos que os clientes mandam: valem como "o padrão do Buriti"
         _ => Ok(match default_embed_model(models).and_then(|n| models_dir_file(models, &n).map(|p| (n, p))) {
@@ -664,8 +742,8 @@ fn resolve_target(requested: Option<&str>, chat_id: &str, models: &Path) -> Resu
 pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     let body = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "O corpo deve ser um objeto JSON."),
-        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("JSON inválido: {e}")),
+        Ok(_) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "The body must be a JSON object."),
+        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("Invalid JSON: {e}")),
     };
     let req = match parse_request(&body) {
         Ok(r) => r,
@@ -682,7 +760,7 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     };
     let eng = active(&st).await;
     let status = eng.status().await;
-    let chat_on_gpu = status.message.as_deref().is_some_and(|m| m.starts_with("Calculando na GPU"));
+    let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
     let (ram_total_mb, ram_available_mb) = measure_ram();
     let chat_bytes = chat_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
     let embed_bytes = match &target {
@@ -697,7 +775,7 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
         Target::Chat => (Mode::Shared, chat_id.clone(), None, false),
         Target::Dedicated { name, path, explicit } => match p.mode {
             Mode::Shared if *explicit => {
-                return api_err(StatusCode::CONFLICT, "insufficient_memory", format!("O modelo de embeddings `{name}` não cabe na memória agora. {} {}", p.reason, p.recommendation));
+                return api_err(StatusCode::CONFLICT, "insufficient_memory", format!("The embeddings model `{name}` does not fit in memory right now. {} {}", p.reason, p.recommendation));
             }
             // padrão do Buriti que não cabe: usa o modelo do chat e avisa (`fallback`); o nome do modelo na resposta diz qual foi usado
             Mode::Shared => (Mode::Shared, chat_id.clone(), None, true),
@@ -714,7 +792,7 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
                 return failure(e);
             }
             if eng.status().await.state != "ready" {
-                return api_err(StatusCode::CONFLICT, "model_not_ready", "Nenhum modelo carregado e pronto. Abra o Buriti, escolha o modelo e inicie o motor (ou nomeie um modelo de embeddings dedicado em `model`).");
+                return api_err(StatusCode::CONFLICT, "model_not_ready", "No model is loaded and ready. Open Buriti, choose the model and start the engine (or name a dedicated embeddings model in `model`).");
             }
             eng.embed(job).await
         }
@@ -725,13 +803,13 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     };
     let dim = out.vectors.first().map(Vec::len).unwrap_or(0);
     eprintln!(
-        "[embeddings] {} texto(s), {} tokens, {dim} dimensões, modo {} ({}) em {:.1}s{}",
+        "[embeddings] {} text(s), {} tokens, {dim} dimensions, mode {} ({}) in {:.1}s{}",
         out.vectors.len(),
         out.prompt_tokens,
         mode.name(),
-        if mode == Mode::Shared { "modelo do chat, qualidade menor" } else { "modelo dedicado" },
+        if mode == Mode::Shared { "chat model, lower quality" } else { "dedicated model" },
         t0.elapsed().as_secs_f32(),
-        if fallback { " [o modelo dedicado padrão não coube: usado o do chat]" } else { "" }
+        if fallback { " [the default dedicated model did not fit: the chat one was used]" } else { "" }
     );
     let meta = json!({
         "mode": mode.name(),
@@ -755,7 +833,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Response {
         (id, s.model_file(&st.paths).ok())
     };
     let status = active(&st).await.status().await;
-    let chat_on_gpu = status.message.as_deref().is_some_and(|m| m.starts_with("Calculando na GPU"));
+    let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
     let (ram_total_mb, ram_available_mb) = measure_ram();
     let chat_bytes = chat_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
     let vram_mb = crate::fim::read_vram_mb(crate::fim::gpu_name_from_status(status.message.as_deref()).as_deref()).await; // D78
@@ -971,7 +1049,7 @@ mod tests {
         }
         assert_eq!(parse_request(&json!({ "input": "a", "dimensions": 256 })).unwrap().dimensions, Some(256));
         let many: Vec<String> = (0..MAX_INPUTS + 1).map(|i| format!("t{i}")).collect();
-        assert!(parse_request(&json!({ "input": many })).unwrap_err().contains("máximo"));
+        assert!(parse_request(&json!({ "input": many })).unwrap_err().contains("maximum"));
         let msg = parse_request(&json!({ "input": [[1]] })).unwrap_err();
         assert!(msg.contains("tokens"), "{msg}");
     }
@@ -995,7 +1073,7 @@ mod tests {
         assert_eq!(Pooling::from_gguf(Some(1)).unwrap(), (Pooling::Mean, true));
         assert_eq!(Pooling::from_gguf(Some(2)).unwrap(), (Pooling::Cls, true));
         assert_eq!(Pooling::from_gguf(Some(3)).unwrap(), (Pooling::Last, true));
-        assert!(Pooling::from_gguf(Some(4)).unwrap_err().contains("reclassificação"));
+        assert!(Pooling::from_gguf(Some(4)).unwrap_err().contains("reranker"));
         assert!(Pooling::from_gguf(Some(9)).is_err());
     }
 
@@ -1150,11 +1228,11 @@ mod tests {
         assert!(embed_job(&m, &EmbedJob { max_tokens: n, ..job(&[&long]) }).is_ok());
         // o orçamento de KV também limita (1 MiB de KV não comporta o texto longo)
         let e = embed_job(&m, &EmbedJob { kv_budget_bytes: 1 << 20, ..job(&[&long]) }).unwrap_err();
-        assert!(e.contains("limite"), "{e}");
+        assert!(e.contains("limit"), "{e}");
         // dimensions só vale se igual à do modelo
         assert!(embed_job(&m, &EmbedJob { dimensions: Some(m.cfg.n_embd), ..job(&["a"]) }).is_ok());
         let e = embed_job(&m, &EmbedJob { dimensions: Some(256), ..job(&["a"]) }).unwrap_err();
-        assert!(e.starts_with(BAD_REQUEST) && e.contains("dimensões"), "{e}");
+        assert!(e.starts_with(BAD_REQUEST) && e.contains("dimensions"), "{e}");
     }
 
     #[test]

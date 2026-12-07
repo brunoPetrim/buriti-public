@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Pa usa un model ku bo tin kaba, wak Buriti pa e path di <code>.gguf</code>. Archivonan ta wòrdu usá unda nan ta: <strong>nada no ta wòrdu upload òf kopiá</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Estado:</strong> den desaroyo aktivo. Probá riba Windows 10 x64. Un vershon anterior a pasa e tests di CI riba Linux i macOS; <strong>vershon 0.4.0 no a coriho énan ainda</strong>, i niun hende no a usa e app ayá ku man. Ainda no tin binario.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Estado:</strong> den desaroyo aktivo. Prueba ku man riba Windows 10 x64. Den un promé ronda di CI riba mákinanan virtual (2026-12-06), e programa a kompilá i kore tambe riba <strong>Linux x86-64, Linux ARM64 i macOS Apple Silicon</strong>: promé koridá i e mapa di perfil, deskarga via un proxy i via TLS, un modelo di vishon i bùskeda den dokumentu a pasa eynan, dento di e limitenan listá abou. Niun hende no a usa e aplikashon ku man riba e sistemanan ei, i Windows no ta den CI. Ainda no tin binario.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Asistentenan, folder, edit i regenerá</strong>: warda un system prompt i ahustenan komo un asistente ku nòmber, grupa konversashonnan den folder, edita un mensahe ku bo a manda kaba of regenerá e último repuesta. Tur kos ta wardá kifrá huntu ku e historia. Verifiká ku tèst i un koridá di browser ku skript riba un mákina, no ku un lector di pantaya.</li>
       <li data-i18n="62139e84"><strong>Indèks di dokumentu ku ta mantené su mes aktualisá</strong> (opshonal, pa indèks): Buriti ta lesa e folder di nobo di bes en kuando i ta embed di nobo solamente e archivonan ku a kambia, warda miéntras un chat ta kore òf e laptop ta riba bateria (Windows i Linux). Por skohe EmbeddingGemma i BGE-M3 komo model di embedding; riba un korpus chikitu di tèst nan a hañe e pasahenan korekto mas of menos mes bes ku e model standard.</li>
       <li data-i18n="36a4a415"><strong>Raportá e problema aki</strong>: ora algu faya, e app ta ofresé un issue di GitHub yená di antemano. Pa promé ta kita rutanan, yabénan, adres di e-mail i bo teksto di chat; bo ta lesa e teksto, habri e link i manda ku bo mes kuenta di GitHub. Buriti no ta manda nada.</li>
-      <li data-i18n="852e22e1"><strong>Rednan di kompania</strong>: Settings ta aksepta un proxy i sertifikado ekstra pa download; ora un sitio ta blokeá, e mensahe ta nombra e sitio ku mester pidi IT pa permití, i un lista deskargabel di kada archivo, tamaño, SHA-256 i adres ta pèrmití pa kopia e modelnan ku man pa un kompiuter sin internet.</li>
+      <li data-i18n="b4b1502a"><strong>Redes di kompania</strong>: Konfigurashon ta aseptá un proxy i sertifikado adishonal pa deskarganan (sin proxy den Konfigurashon, den un prueba e deskarganan a usa un proxy den e variabel di ambiente <code>HTTP_PROXY</code>; e konfigurashon di proxy di e sistema operativo mes no ta wòrdu lesa, pues skirbi e proxy den Konfigurashon òf definí e variabel); ora un sitio ta blokeá, e mensahe ta bisa kua sitio pa pidi IT permití, i un lista deskargabel ku kada archivo, tamaño, SHA-256 i adrès ta pèrmití kopia e modelonan ku man pa un komputadora sin internet.</li>
       <li data-i18n="5354f1c8"><strong>Skohe e model pa nòmber den API</strong>: e kampo <code>model</code> di <code>/v1</code> por nombra un model instalá i Buriti ta kambia pa e un promé (un pa bes); un nòmber desconosí ta wòrdu rechasá en vez di wòrdu kontestá pa kualkier model ku ta kargá. Kuantu tempu kada model ta keda kargá ora e ta sin uso por wòrdu setá pa kada model.</li>
       <li data-i18n="f922e454"><strong>Ekstra di llama.cpp</strong>: potrèt ku SmolVLM via llama.cpp, opshonnan pa model di mixture-of-experts mas grandi ku e memoria di video, i archivonan di model dividí den e katálogo. Verifiká riba model chikitu so; e entradanan masha grandi di e katálogo nunka a wòrdu download òf kore.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmap i limitashonnan</h2>
     <h3 data-i18n="8f99072d">Limitashonnan awor</h3>
     <ul>
-      <li data-i18n="a22aeefd">Probá ku man riba <strong>un kompiuter Windows 10</strong>; Linux i macOS so den CI, ku un vershon anterior (0.4.0 no a coriho énan ainda).</li>
+      <li data-i18n="355678f1">Prueba ku man riba <strong>un komputadora Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon a kore so den mákinanan virtual di CI (un ronda riba runners kompartí: sin pretenshon di velosidat, mayoria modelo chikí, sin GPU real, sin uso pa un persona).</li>
       <li data-i18n="cfcb7821">Sosten di GPU a wordu midí riba un solo karchi simpel.</li>
       <li data-i18n="43250925">Ainda no tin binario kaba, installer ni firma di kódigo.</li>
       <li data-i18n="afda00a3">Modelnan MLX (macOS so) a wòrdu traha i prueba riba Windows ku archivo di prueba i NEON emulá; nunka nan a kore riba un Mac i ningun model MLX real a wòrdu karga.</li>

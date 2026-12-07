@@ -208,7 +208,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         .map(|t| t == st.token)
         .unwrap_or(false);
     if !host_ok || !token_ok {
-        return (StatusCode::UNAUTHORIZED, "não autorizado").into_response();
+        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
     next.run(req).await
 }
@@ -405,7 +405,7 @@ fn fs_list_blocking(path: &str, docs: bool) -> Result<Value, String> {
 /// O que o motor ativo faz com imagens (`null` = nada); a interface só deixa preparar a imagem se houver visão.
 async fn vision_caps(State(st): State<Shared>) -> Json<Value> {
     match active(&st).await.vision() {
-        Some(c) => Json(json!({ "tile": c.tile, "per_tile": c.per_tile, "max_grid": c.max_grid,
+        Some(c) => Json(json!({ "tile": c.tile, "per_tile": c.per_tile, "max_grid": c.max_grid, "longest_edge": c.longest_edge,
             "fit": c.fit.map(|f| json!({ "factor": f.factor, "min_pixels": f.min_pixels, "max_pixels": f.max_pixels })) })),
         None => Json(Value::Null),
     }
@@ -460,7 +460,7 @@ struct BackendBody {
 }
 
 async fn catalog_download(State(st): State<Shared>, Json(b): Json<IdBody>) -> Result<Json<Value>, ApiErr> {
-    let entry = catalog::find(&b.id).ok_or((StatusCode::NOT_FOUND, "modelo desconhecido".to_string()))?;
+    let entry = catalog::find(&b.id).ok_or((StatusCode::NOT_FOUND, "unknown model".to_string()))?;
     st.downloads.start_model(st.paths.clone(), entry).map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -732,7 +732,7 @@ async fn attach_pdf(body: Body) -> Result<Json<Value>, ApiErr> {
     // a extração é pesada em CPU: fora do executor assíncrono
     let r = tokio::task::spawn_blocking(move || attach::process_pdf(&bytes))
         .await
-        .map_err(|_| err500("Não foi possível ler o PDF: falha interna na extração"))?;
+        .map_err(|_| err500("Could not read the PDF: internal failure in the extraction"))?;
     r.map(|t| Json(json!(t))).map_err(err400)
 }
 

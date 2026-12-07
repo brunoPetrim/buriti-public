@@ -434,6 +434,7 @@
       <p class="hint" data-i18n="net_intro"></p>
       <label for="net-proxy" data-i18n="net_proxy_label"></label>
       <input id="net-proxy" type="text" dir="ltr" placeholder="http://proxy.example:3128" spellcheck="false" autocomplete="off">
+      <p class="hint" data-i18n="net_env_hint"></p>
       <label for="net-user" data-i18n="net_user_label"></label>
       <input id="net-user" type="text" dir="ltr" spellcheck="false" autocomplete="off">
       <label for="net-pass" data-i18n="net_pass_label"></label>
@@ -871,7 +872,7 @@ const SERVER_MSGS = [
   [/^O arquivo não parece ser um PDF\.$/, "err_attach_notpdf"],
   [/^O PDF não tem texto selecionável \(talvez seja digitalizado\); não há OCR nesta versão\.$/, "err_attach_nopdftext"],
   [/^PDF indisponível nesta build\.$/, "err_attach_nopdf"],
-  [/^Não foi possível ler o PDF: ([\s\S]*)$/, "err_attach_pdf"],
+  [/^Could not read the PDF: ([\s\S]*)$/, "err_attach_pdf"],
   [/^O PDF está protegido por senha ou criptografado; não é possível ler\.$/, "err_attach_encrypted"],
   [/^A leitura do PDF demorou demais \(mais de (\d+) s\) e foi cancelada\.$/, "err_attach_timeout"],
   [/^O leitor de PDF falhou ao processar este arquivo \(ele pode estar corrompido ou ser complexo demais\)\.$/, "err_attach_crash"],
@@ -929,7 +930,7 @@ $("theme").onclick = () => { THEME = THEME === "dark" ? "light" : "dark"; try { 
 
 // ---------- estado
 let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, CHATS = [], CUR = null;
-let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid} do motor ativo, ou null (não enxerga imagens)
+let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid, longest_edge, fit} do motor ativo, ou null (não enxerga imagens)
 let THINK = false; // D173: the loaded model has a thinking on/off switch (Qwen3.5); its checkbox shows only then
 function thinkBody(b) { if (THINK && !$("think-on").checked) b.enable_thinking = false; return b; } // only "off" is sent: the default is thinking
 try { if (localStorage.getItem("buriti-think") === "0") $("think-on").checked = false; } catch {}
@@ -2340,6 +2341,20 @@ async function prepareImage(f) {
       const [fw, fh] = fitSize(V.fit, w, hh);
       const [, x] = mk(fw, fh); x.drawImage(bmp, 0, 0, w, hh, 0, 0, fw, fh);
       return { size: [fw, fh], rgb: rgbOf(x, fw, fh), tokens: (fw / V.fit.factor) * (fh / V.fit.factor) + 8, rule };
+    }
+    if (V.longest_edge > 0) {
+      // Idefics3 rule (Granite Docling, D180), the same as the server (native/vision/lanczos.rs refined_size): the longest side becomes longest_edge keeping the ratio
+      // (the other side rounded up to an even number), then it is stretched to whole tiles; slices row by row, the overview (the whole refined image at tile x tile) last.
+      // The browser canvas does not use the Lanczos filter of the server, so only the /v1 route is pixel-exact.
+      const L = V.longest_edge, aspect = w / hh;
+      let rw, rh;
+      if (w >= hh) { rw = L; rh = Math.floor(L / aspect); rh += rh % 2; } else { rh = L; rw = Math.floor(L * aspect); rw += rw % 2; }
+      const gx2 = Math.min(G, Math.ceil(rw / T)), gy2 = Math.min(G, Math.ceil(rh / T));
+      const [rc, rx] = mk(gx2 * T, gy2 * T); rx.drawImage(bmp, 0, 0, w, hh, 0, 0, gx2 * T, gy2 * T);
+      const tiles2 = [];
+      for (let y = 0; y < gy2; y++) for (let x = 0; x < gx2; x++) { const [, tx] = mk(T, T); tx.drawImage(rc, x * T, y * T, T, T, 0, 0, T, T); tiles2.push(rgbOf(tx, T, T)); }
+      const [, ox2] = mk(T, T); ox2.drawImage(rc, 0, 0, gx2 * T, gy2 * T, 0, 0, T, T); tiles2.push(rgbOf(ox2, T, T));
+      return { grid: [gx2, gy2], tiles: tiles2, tokens: tiles2.length * V.per_tile + 8, rule };
     }
     // grade de fatias: só se a imagem passa de um bloco (como o llama.cpp: ceil(lado/512), no máximo G por lado)
     const gx = Math.max(w, hh) > T ? Math.min(G, Math.ceil(w / T)) : 0, gy = Math.max(w, hh) > T ? Math.min(G, Math.ceil(hh / T)) : 0;

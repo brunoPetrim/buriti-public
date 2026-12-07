@@ -231,7 +231,7 @@ struct Rd<'a> {
 
 impl<'a> Rd<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let end = self.p.checked_add(n).filter(|e| *e <= self.b.len()).ok_or("GGUF truncado ou corrompido")?;
+        let end = self.p.checked_add(n).filter(|e| *e <= self.b.len()).ok_or("GGUF truncated or corrupted")?;
         let s = &self.b[self.p..end];
         self.p = end;
         Ok(s)
@@ -251,7 +251,7 @@ impl<'a> Rd<'a> {
     fn string(&mut self) -> Result<String, String> {
         let n = self.u64()? as usize;
         if n > 1 << 28 {
-            return Err("string enorme no GGUF".into());
+            return Err("huge string in the GGUF".into());
         }
         Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
     }
@@ -269,12 +269,12 @@ impl<'a> Rd<'a> {
             8 => Value::S(self.string()?),
             9 => {
                 if depth > 2 {
-                    return Err("arrays aninhados demais no GGUF".into());
+                    return Err("arrays nested too deep in the GGUF".into());
                 }
                 let et = self.u32()?;
                 let n = self.u64()? as usize;
                 if n > 50_000_000 {
-                    return Err("array enorme no GGUF".into());
+                    return Err("huge array in the GGUF".into());
                 }
                 let mut v = Vec::with_capacity(n.min(1 << 20));
                 for _ in 0..n {
@@ -285,7 +285,7 @@ impl<'a> Rd<'a> {
             10 => Value::U(self.u64()?),
             11 => Value::I(self.u64()? as i64),
             12 => Value::F(f64::from_bits(self.u64()?)),
-            _ => return Err(format!("tipo de metadado GGUF desconhecido: {ty}")),
+            _ => return Err(format!("unknown GGUF metadata type: {ty}")),
         })
     }
 }
@@ -295,7 +295,7 @@ impl Gguf {
         let file = File::open(path).map_err(|e| crate::errcode::coded("err_open_model", &[&e.to_string()], format!("could not open the model: {e}")))?;
         // SAFETY: o arquivo é só lido; se outro processo o truncar durante o uso, o SO pode
         // gerar um erro de acesso — risco aceito (mesmo comportamento do llama.cpp).
-        let mmap = unsafe { Mmap::map(&file) }.map_err(|e| format!("mmap falhou: {e}"))?;
+        let mmap = unsafe { Mmap::map(&file) }.map_err(|e| format!("mmap failed: {e}"))?;
 
         let (meta, tensors) = {
             let mut r = Rd { b: &mmap, p: 0 };
@@ -309,7 +309,7 @@ impl Gguf {
             let n_tensors = r.u64()? as usize;
             let n_kv = r.u64()? as usize;
             if n_tensors > 1_000_000 || n_kv > 1_000_000 {
-                return Err("cabeçalho GGUF inválido".into());
+                return Err("invalid GGUF header".into());
             }
 
             let mut meta = HashMap::new();
@@ -328,7 +328,7 @@ impl Gguf {
                 let name = r.string()?;
                 let nd = r.u32()? as usize;
                 if nd == 0 || nd > 4 {
-                    return Err("tensor com dimensões inválidas".into());
+                    return Err("tensor with invalid dimensions".into());
                 }
                 let mut dims = Vec::with_capacity(nd);
                 for _ in 0..nd {
@@ -359,7 +359,7 @@ impl Gguf {
     }
 
     pub fn u64(&self, key: &str) -> Result<u64, String> {
-        self.meta.get(key).and_then(Value::as_u64).ok_or_else(|| format!("metadado ausente: {key}"))
+        self.meta.get(key).and_then(Value::as_u64).ok_or_else(|| format!("missing metadata: {key}"))
     }
     pub fn f64(&self, key: &str) -> Option<f64> {
         self.meta.get(key).and_then(Value::as_f64)

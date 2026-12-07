@@ -39,7 +39,7 @@ mod tokenizer;
 pub(crate) use tokenizer::Tokenizer;
 mod ucat;
 mod gptoss;
-mod vision;
+pub(crate) mod vision;
 pub(crate) mod vmath;
 
 use std::{
@@ -192,7 +192,7 @@ fn finish_fim_load(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, j
     let name = file_label(&job.path);
     match res {
         Ok(l) => {
-            eprintln!("[native] modelo de autocompletar dedicado carregado em {:.1}s: {name}", t0.elapsed().as_secs_f32());
+            eprintln!("[native] dedicated autocomplete model loaded in {:.1}s: {name}", t0.elapsed().as_secs_f32());
             *slot.last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = FimState::Ready(Arc::new(l));
             crate::fim::set_live(Some(crate::fim::Live { state: "ready", model: name, plan: job.plan.clone(), ..Default::default() }));
@@ -209,6 +209,7 @@ fn finish_fim_load(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, j
                         *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = FimState::Idle(FimJob { path: job.path.clone(), threads: job.threads, ctx: job.ctx, plan: job.plan.clone() });
                         crate::fim::set_live(Some(crate::fim::Live { state: "idle", model: file_label(&job.path), plan: job.plan.clone(), ..Default::default() }));
                         eprintln!("[native] autocomplete model dropped after being idle");
+                        release_heap_after_unload();
                         return;
                     }
                 });
@@ -222,6 +223,58 @@ fn finish_fim_load(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, j
     }
 }
 
+/// `BURITI_NO_TRIM=1` turns the heap trim after an unload off (environment only, never from the web).
+fn trim_disabled(var: Option<&str>) -> bool {
+    var == Some("1")
+}
+
+/// Asks glibc to give the free heap pages back to the system (`malloc_trim(0)` walks every arena). glibc keeps freed memory
+/// in its arenas and returns it to the system only from the top of a heap, so after a model is dropped the process can stay
+/// large. `malloc_trim` lives in the libc that std already links: no dependency is added.
+/// Returns whether glibc released anything; always false off Linux/glibc.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn malloc_trim_now() -> bool {
+    extern "C" {
+        fn malloc_trim(pad: usize) -> core::ffi::c_int;
+    }
+    // SAFETY: malloc_trim has no preconditions; it takes the arena locks itself.
+    unsafe { malloc_trim(0) != 0 }
+}
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn malloc_trim_now() -> bool {
+    false
+}
+
+/// Value in kB of a `Key:   123 kB` line of /proc/self/status.
+fn status_kb(text: &str, key: &str) -> Option<u64> {
+    text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')?.trim().strip_suffix("kB")?.trim().parse().ok())
+}
+
+/// (RssAnon, RssFile) in MiB; None off Linux or when /proc is not readable.
+#[cfg(target_os = "linux")]
+fn resident_split_mib() -> Option<(u64, u64)> {
+    let t = std::fs::read_to_string("/proc/self/status").ok()?;
+    Some((status_kb(&t, "RssAnon")? / 1024, status_kb(&t, "RssFile")? / 1024))
+}
+#[cfg(not(target_os = "linux"))]
+fn resident_split_mib() -> Option<(u64, u64)> {
+    None
+}
+
+/// Called after a model is unloaded (stop, idle unload, swap): hands the free heap back to the system and, with
+/// `BURITI_DIAG=1`, logs the resident memory split before and after.
+fn release_heap_after_unload() {
+    let diag = std::env::var_os("BURITI_DIAG").is_some();
+    let before = if diag { resident_split_mib() } else { None };
+    let off = trim_disabled(std::env::var("BURITI_NO_TRIM").ok().as_deref());
+    let trimmed = !off && malloc_trim_now();
+    if diag {
+        let fmt = |r: Option<(u64, u64)>| r.map_or("n/a".to_string(), |(a, f)| format!("anon {a} MiB + file {f} MiB"));
+        let how = if off { "off by BURITI_NO_TRIM" } else if trimmed { "released memory" } else { "nothing released or not available" };
+        eprintln!("[native] resident after unload: {} -> {} (malloc_trim: {how})", fmt(before), fmt(resident_split_mib()));
+    }
+}
+
 /// Aviso, com código (D83), de que o autocompletar ficou no modelo do chat; `why` pode ser um erro com código e é traduzido por dentro.
 fn fim_fallback_note(why: &str) -> String {
     let en = crate::errcode::english(why);
@@ -232,7 +285,7 @@ fn fim_fallback_note(why: &str) -> String {
 fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let model = Model::load(&job.path)?;
     if !model.tok.has_fim() {
-        return Err("este modelo não tem tokens de preenchimento (FIM); escolha um modelo de código como o Qwen2.5-Coder".into());
+        return Err("this model has no fill-in-the-middle (FIM) tokens; choose a code model such as Qwen2.5-Coder".into());
     }
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Mutex::new(model.new_session(ctx));
@@ -267,7 +320,7 @@ fn setup_fim(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, chat: &
         enabled,
     };
     let plan = fim_plan(&input);
-    eprintln!("[native] plano do autocompletar: {} ({}), sobram {} MiB", plan.mode.name(), plan.reason_code, plan.free_mb);
+    eprintln!("[native] autocomplete plan: {} ({}), {} MiB left", plan.mode.name(), plan.reason_code, plan.free_mb);
     let pj = Some(plan.to_json());
     let model = path.as_ref().map(|p| file_label(p)).unwrap_or_default();
     let Some(path) = path.filter(|_| plan.mode != FimMode::Shared) else {
@@ -320,7 +373,7 @@ impl NativeEngine {
 #[async_trait]
 impl Engine for NativeEngine {
     fn name(&self) -> &'static str {
-        "Buriti (motor próprio, experimental)"
+        "Buriti (own engine, experimental)"
     }
 
     fn supports_constraint(&self) -> bool {
@@ -425,7 +478,7 @@ impl Engine for NativeEngine {
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
-                    eprintln!("[native] modelo carregado em {:.1}s ({threads} threads)", t0.elapsed().as_secs_f32());
+                    eprintln!("[native] model loaded in {:.1}s ({threads} threads)", t0.elapsed().as_secs_f32());
                 }
                 match res {
                     Ok(l) => {
@@ -453,6 +506,8 @@ impl Engine for NativeEngine {
         crate::fim::set_live(None);
         crate::parallel::clear_live("native");
         lora::set_live(None);
+        // the weights, the repacked copies and the KV caches have just been dropped (unless a request still holds the model)
+        release_heap_after_unload();
     }
 
     async fn status(&self) -> EngineStatus {
@@ -483,7 +538,7 @@ impl Engine for NativeEngine {
     fn tool_support(&self) -> crate::tools::ToolSupport {
         match &*self.state.lock().unwrap() {
             State::Ready(l) => l.model.tok.tool_support(),
-            _ => crate::tools::ToolSupport::No("Nenhum modelo carregado no motor próprio.".into()),
+            _ => crate::tools::ToolSupport::No("No model is loaded in the own engine.".into()),
         }
     }
 
@@ -524,7 +579,7 @@ impl Engine for NativeEngine {
         // pedido FIM (com `suffix`): vai para o modelo dedicado, com sessão e KV cache próprios, se ele estiver pronto (D78)
         let loaded = self.route(&main, req.suffix.is_some());
         if req.suffix.is_some() && !loaded.model.tok.has_fim() {
-            return Err(format!("{} este modelo não tem tokens de preenchimento (FIM); use um modelo de código como o Qwen2.5-Coder, ou envie o pedido sem `suffix`.", engine::BAD_REQUEST));
+            return Err(format!("{} this model has no fill-in-the-middle (FIM) tokens; use a code model such as Qwen2.5-Coder, or send the request without `suffix`.", engine::BAD_REQUEST));
         }
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         tokio::task::spawn_blocking(move || {
@@ -584,7 +639,7 @@ fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, d
             // a verificação roda num processo filho: o driver da Intel HD 620 em Vulkan, por exemplo, derruba o processo ao abrir o dispositivo (D64)
             let probe = tokio::runtime::Handle::current().block_on(crate::gpu::probe_isolated(&index.to_string(), std::time::Duration::from_secs(45)));
             if let Err(e) = probe {
-                eprintln!("[native] GPU {name}: a verificação falhou: {e}");
+                eprintln!("[native] GPU {name}: the check failed: {e}");
                 return (None, off(&e));
             }
             let opened = crate::gpu::model::GpuModel::open(model, &crate::gpu::select::AdapterSelector::Index(index), ctx).and_then(|mut g| {
@@ -593,11 +648,11 @@ fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, d
             });
             match opened {
                 Ok(g) => {
-                    eprintln!("[native] calculando na GPU: {name} ({:.0} MiB de pesos)", g.weight_bytes as f64 / 1048576.0);
+                    eprintln!("[native] computing on the GPU: {name} ({:.0} MiB of weights)", g.weight_bytes as f64 / 1048576.0);
                     (Some(g), crate::errcode::coded("err_gpu_on", &[&name], format!("Computing on the GPU: {name}.")))
                 }
                 Err(e) => {
-                    eprintln!("[native] GPU {name}: falhou ao carregar o modelo: {e}");
+                    eprintln!("[native] GPU {name}: failed to load the model: {e}");
                     (None, off(&e))
                 }
             }
@@ -740,7 +795,7 @@ const VISION_MAX_GRID: usize = 3;
 fn vision_caps(t: &vision::Tower) -> crate::image::VisionCaps {
     match t {
         vision::Tower::Smol(m) => vision::prompt::caps(m, VISION_MAX_GRID),
-        vision::Tower::Qwen(_, rule) => crate::image::VisionCaps { tile: rule.factor, per_tile: 1, max_grid: 0, fit: Some(*rule) },
+        vision::Tower::Qwen(_, rule) | vision::Tower::Glm(_, rule) => crate::image::VisionCaps { tile: rule.factor, per_tile: 1, max_grid: 0, longest_edge: 0, fit: Some(*rule) },
     }
 }
 
@@ -778,7 +833,14 @@ fn load_vision(model_path: &std::path::Path, model: &Model, ctx: usize, threads:
     let opened = gguf::Gguf::open(&p).and_then(|g| {
         // the projector must produce what this language model takes: same width and, for Qwen3-VL, the same DeepStack parts
         let mismatch = || "the projection does not match the model".to_string();
-        if vision::qwen3vl::is_qwen3vl(&g) {
+        if vision::glm4v::is_glm4v(&g) {
+            let m = vision::glm4v::GlmMmproj::from_gguf(g)?;
+            if !model.is_mrope() || m.out_dim() != model.image_input_dim() {
+                return Err(mismatch());
+            }
+            let rule = m.fit_rule(ctx, threads, max);
+            Ok(vision::Tower::Glm(m, rule))
+        } else if vision::qwen3vl::is_qwen3vl(&g) {
             let m = vision::qwen3vl::QwenMmproj::from_gguf(g)?;
             if !model.is_mrope() || m.hp.proj_dim != model.cfg.n_embd || m.out_dim() != model.image_input_dim() {
                 return Err(mismatch());
@@ -796,7 +858,7 @@ fn load_vision(model_path: &std::path::Path, model: &Model, ctx: usize, threads:
     match opened {
         Ok(t) => Some(t),
         Err(e) => {
-            eprintln!("[native] mmproj ignorado ({}): {e}", p.display());
+            eprintln!("[native] mmproj ignored ({}): {e}", p.display());
             None
         }
     }
@@ -883,6 +945,8 @@ enum Media<'a> {
     Audio(&'a audio::AudioPrompt, &'a audio::AudioMmproj),
     /// Qwen3-VL (D105): also carries the 3D positions of the image
     Qwen(&'a vision::qwen3vl::QwenPrompt, &'a vision::qwen3vl::QwenMmproj),
+    /// GLM-OCR: the same prompt structure (one block of image vectors with a token grid), another tower
+    Glm(&'a vision::qwen3vl::QwenPrompt, &'a vision::glm4v::GlmMmproj),
 }
 
 impl Media<'_> {
@@ -891,14 +955,14 @@ impl Media<'_> {
         match self {
             Media::Image(p, _) => p.key,
             Media::Audio(p, _) => p.key,
-            Media::Qwen(p, _) => p.key,
+            Media::Qwen(p, _) | Media::Glm(p, _) => p.key,
         }
     }
     fn slots(&self) -> &[usize] {
         match self {
             Media::Image(p, _) => &p.slots,
             Media::Audio(p, _) => &p.slots,
-            Media::Qwen(p, _) => &p.slots,
+            Media::Qwen(p, _) | Media::Glm(p, _) => &p.slots,
         }
     }
     fn dim(&self) -> usize {
@@ -906,6 +970,7 @@ impl Media<'_> {
             Media::Image(_, m) => m.hp.proj_dim,
             Media::Audio(_, m) => m.hp.proj_dim,
             Media::Qwen(_, m) => m.out_dim(),
+            Media::Glm(_, m) => m.out_dim(),
         }
     }
     fn embeddings(&self, cancel: &(dyn Fn() -> bool + Sync)) -> Result<Vec<f32>, String> {
@@ -913,11 +978,22 @@ impl Media<'_> {
             Media::Image(p, m) => p.embeddings(m),
             Media::Audio(p, m) => p.embeddings(m, Some(cancel)),
             Media::Qwen(p, m) => p.embeddings(m, Some(cancel)),
+            Media::Glm(p, m) => {
+                let mut out = Vec::with_capacity(p.slots.len() * m.out_dim());
+                for im in &p.images {
+                    let (w, h) = im.size.ok_or("the image has no size")?;
+                    out.extend(vision::glm4v::encode(m, &im.tiles[0], w, h, Some(cancel))?);
+                }
+                if out.len() != p.slots.len() * m.out_dim() {
+                    return Err("the tower returned an unexpected number of vectors".into());
+                }
+                Ok(out)
+            }
         }
     }
     fn spans(&self) -> &[model::ImageSpan] {
         match self {
-            Media::Qwen(p, _) => &p.spans,
+            Media::Qwen(p, _) | Media::Glm(p, _) => &p.spans,
             _ => &[],
         }
     }
@@ -937,7 +1013,8 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
         };
         let mm = match mm {
             vision::Tower::Smol(m) => m,
-            vision::Tower::Qwen(m, _) => return generate_qwen_image(model, m, gpu, sess, req, tx, constraint, sampling),
+            vision::Tower::Qwen(m, _) => return generate_qwen_image(model, MrTower::Qwen(m), gpu, sess, req, tx, constraint, sampling),
+            vision::Tower::Glm(m, _) => return generate_qwen_image(model, MrTower::Glm(m), gpu, sess, req, tx, constraint, sampling),
         };
         match vision::prompt::build_prompt(&model.tok, mm.hp.n_tokens(), &req.messages, &req.images) {
             Ok((prompt, ip)) if prompt.len() + max_new < ctx => {
@@ -968,16 +1045,41 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
     run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, None, gpu, constraint);
 }
 
+/// The towers that feed one image of any size with a token grid to an M-RoPE language model: Qwen3-VL and GLM-OCR.
+#[derive(Clone, Copy)]
+enum MrTower<'t> {
+    Qwen(&'t vision::qwen3vl::QwenMmproj),
+    Glm(&'t vision::glm4v::GlmMmproj),
+}
+
+impl<'t> MrTower<'t> {
+    fn factor(&self) -> usize {
+        match self {
+            MrTower::Qwen(m) => m.factor(),
+            MrTower::Glm(m) => m.factor(),
+        }
+    }
+    fn media<'a>(&self, qp: &'a vision::qwen3vl::QwenPrompt) -> Media<'a>
+    where
+        't: 'a,
+    {
+        match *self {
+            MrTower::Qwen(m) => Media::Qwen(qp, m),
+            MrTower::Glm(m) => Media::Glm(qp, m),
+        }
+    }
+}
+
 /// Chat with an image on Qwen3-VL (D105). An image is large next to a small context (up to half of it), so instead of
 /// reserving the whole answer length up front, the answer gets what is left, as long as that is at least 256 tokens.
 #[allow(clippy::too_many_arguments)]
-fn generate_qwen_image(model: &Model, mm: &vision::qwen3vl::QwenMmproj, gpu: Option<&Gpu>, sess: &mut Session, req: &ChatRequest, tx: &mpsc::Sender<Bytes>, constraint: Option<crate::grammar::Constraint>, sampling: Sampling) {
+fn generate_qwen_image(model: &Model, tower: MrTower, gpu: Option<&Gpu>, sess: &mut Session, req: &ChatRequest, tx: &mpsc::Sender<Bytes>, constraint: Option<crate::grammar::Constraint>, sampling: Sampling) {
     let ctx = sess.ctx();
     let want = (req.max_tokens.unwrap_or(1024) as usize).clamp(1, ctx / 2);
-    match vision::qwen3vl::build_prompt(&model.tok, mm.factor(), &req.messages, &req.images) {
+    match vision::qwen3vl::build_prompt(&model.tok, tower.factor(), &req.messages, &req.images) {
         Ok((prompt, qp)) if prompt.len() + want.min(256) < ctx => {
             let max_new = want.min(ctx - prompt.len() - 1);
-            run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, Some(Media::Qwen(&qp, mm)), gpu, constraint);
+            run(model, sess, prompt, max_new, sampling, &Stops { texts: &req.stop, ids: &[], suffix: None }, Kind::Chat, tx, Some(tower.media(&qp)), gpu, constraint);
         }
         Ok((prompt, _)) => {
             let _ = tx.blocking_send(sse_error(Kind::Chat, "err_img_ctx_over", &[], "The message with the image is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
@@ -1113,14 +1215,20 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     if let Some(m) = &media {
         if m.slots().last().is_some_and(|&p| p >= common) {
             sess.img_key = 0; // o KV das posições de imagem vai ser reescrito
-            match m.embeddings(&|| tx.is_closed()) {
+            let t_tower = Instant::now();
+            let tower = m.embeddings(&|| tx.is_closed());
+            if std::env::var_os("BURITI_DIAG").is_some() {
+                // the tower runs BEFORE the prefill clock starts, so the "prompt: N tokens in Xs" line never includes it
+                eprintln!("[native] diag media tower: {} vector(s) in {:.2}s ({})", m.slots().len(), t_tower.elapsed().as_secs_f32(), if tower.is_ok() { "ok" } else { "error" });
+            }
+            match tower {
                 Ok(e) => embd = e,
                 Err(e) => {
                     if tx.is_closed() {
                         return;
                     }
                     let (code, what) = match m {
-                        Media::Image(..) | Media::Qwen(..) => ("err_img_process", "image"),
+                        Media::Image(..) | Media::Qwen(..) | Media::Glm(..) => ("err_img_process", "image"),
                         Media::Audio(..) => ("err_audio_invalid", "audio"),
                     };
                     let _ = tx.blocking_send(sse_error(kind, code, &[&e], &format!("Failed to process the {what}: {e}"), Some("stop"), Some((0, 0))));
@@ -1192,7 +1300,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     if std::env::var_os("BURITI_DIAG").is_some() {
         let mv: f64 = model::MV_NS.iter().map(|p| p.load(Ordering::Relaxed) as f64 / 1e9).sum();
         let ph: Vec<f64> = model::PH_NS.iter().map(|p| p.swap(0, Ordering::Relaxed) as f64 / 1e9).collect();
-        eprintln!("[native] diag prefill {prefill:.2}s: multiplicações {mv:.2}s (dentro: quantizar ativação {:.2}s, transpor {:.2}s) | atenção {:.2}s | silu {:.2}s | resto {:.2}s", ph[4], ph[5], ph[1], ph[2], prefill as f64 - mv - ph[1] - ph[2]);
+        eprintln!("[native] diag prefill {prefill:.2}s: multiplications {mv:.2}s (inside: quantize activation {:.2}s, transpose {:.2}s) | attention {:.2}s | silu {:.2}s | rest {:.2}s", ph[4], ph[5], ph[1], ph[2], prefill as f64 - mv - ph[1] - ph[2]);
     }
     let n_prefill = prompt.len() - common;
 
@@ -1319,12 +1427,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         let ns = model::MV_NS[i].swap(0, Ordering::Relaxed);
         let by = model::MV_BYTES[i].swap(0, Ordering::Relaxed);
         if diag && ns > 0 {
-            eprintln!("[native] diag: {name}: {:.2}s, {:.2} GB de pesos, {:.2} GB/s", ns as f64 / 1e9, by as f64 / 1e9, by as f64 / ns as f64);
+            eprintln!("[native] diag: {name}: {:.2}s, {:.2} GB of weights, {:.2} GB/s", ns as f64 / 1e9, by as f64 / 1e9, by as f64 / ns as f64);
         }
     }
     let ph: Vec<f64> = model::PH_NS.iter().map(|p| p.swap(0, Ordering::Relaxed) as f64 / 1e9).collect();
     if diag {
-        eprintln!("[native] diag: fora das multiplicações: quantizar ativação {:.2}s, atenção {:.2}s, silu {:.2}s, amostragem {:.2}s", ph[0], ph[1], ph[2], ph[3]);
+        eprintln!("[native] diag: outside the multiplications: quantize activation {:.2}s, attention {:.2}s, silu {:.2}s, sampling {:.2}s", ph[0], ph[1], ph[2], ph[3]);
     }
     if finish != "cancelled" {
         // sobra do texto segurado: não era parada (se parou por um padrão, o `Stopper` já a descartou)
@@ -1337,7 +1445,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         let _ = tx.blocking_send(sse_logprobs(kind, "", Some(finish), Some((prompt.len(), generated)), lp));
     }
     eprintln!(
-        "[native] prompt: {n_prefill} tokens novos ({} reaproveitados) em {prefill:.1}s | geração: {generated} tokens em {gen:.1}s ({:.2} tok/s)",
+        "[native] prompt: {n_prefill} new tokens ({} reused) in {prefill:.1}s | generation: {generated} tokens in {gen:.1}s ({:.2} tok/s)",
         common,
         generated as f32 / gen.max(0.001)
     );
@@ -1558,5 +1666,50 @@ mod sampling_tests {
         assert_eq!(v["usage"], json!({ "prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17 }));
         assert_eq!(v["choices"][0]["finish_reason"], "stop");
         assert!(parse(sse(Kind::Text, "x", None)).get("usage").is_none());
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::*;
+
+    const STATUS: &str = "Name:\tburiti\nVmRSS:\t  300000 kB\nRssAnon:\t  204800 kB\nRssFile:\t   51200 kB\nRssShmem:\t       0 kB\n";
+
+    #[test]
+    fn status_lines_are_read_by_exact_key() {
+        assert_eq!(status_kb(STATUS, "RssAnon"), Some(200 * 1024));
+        assert_eq!(status_kb(STATUS, "RssFile"), Some(50 * 1024));
+        assert_eq!(status_kb(STATUS, "VmRSS"), Some(300000));
+        // a key that is only a prefix of another one must not match, and a missing key is None
+        assert_eq!(status_kb(STATUS, "Rss"), None);
+        assert_eq!(status_kb(STATUS, "RssHuge"), None);
+        assert_eq!(status_kb("RssAnon:\tabc kB\n", "RssAnon"), None);
+        assert_eq!(status_kb("RssAnon:\t12\n", "RssAnon"), None, "a line without the kB unit is not trusted");
+    }
+
+    #[test]
+    fn only_the_value_one_disables_the_trim() {
+        assert!(trim_disabled(Some("1")));
+        assert!(!trim_disabled(None));
+        assert!(!trim_disabled(Some("0")));
+        assert!(!trim_disabled(Some("")));
+    }
+
+    #[test]
+    fn trim_after_unload_is_harmless_and_noop_off_linux_gnu() {
+        // free a big block first so that, on Linux/glibc, there is something to give back; the call must never panic
+        drop(vec![1u8; 64 << 20]);
+        let r = malloc_trim_now();
+        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+        assert!(!r);
+        let _ = r;
+        release_heap_after_unload();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resident_split_is_readable_on_linux() {
+        let (anon, file) = resident_split_mib().expect("/proc/self/status");
+        assert!(anon > 0 && file > 0);
     }
 }

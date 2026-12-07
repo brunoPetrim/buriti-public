@@ -315,7 +315,7 @@ fn neon_ok() -> bool {
         }
         let ok = neon::self_test();
         if !ok {
-            eprintln!("[native] aviso: os kernels NEON falharam no autoteste; usando o caminho genérico (mais lento)");
+            eprintln!("[native] warning: the NEON kernels failed the self-test; using the generic path (slower)");
         }
         ok
     })
@@ -775,7 +775,7 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
                     Dtype::Q5_1 => x86::dot_q5_1_x4(row, a),
                     Dtype::Q5K => x86::dot_q5k::<4>(row, a),
                     d if d.is_ik() => super::quant_ik::dot::<4>(d, row, a),
-                    _ => unreachable!("formatos float usam o caminho em float"),
+                    _ => unreachable!("float formats use the float path"),
                 }
             };
         }
@@ -1057,7 +1057,7 @@ pub(crate) fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
             }
         }
         d if d.is_ik() => acc = super::quant_ik::dot::<1>(d, row, [a])[0],
-        _ => unreachable!("formatos float usam o caminho em float"),
+        _ => unreachable!("float formats use the float path"),
     }
     acc
 }

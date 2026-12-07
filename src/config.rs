@@ -17,18 +17,9 @@ pub fn write_private(file: &Path, data: &[u8]) -> std::io::Result<()> {
         #[cfg(not(unix))]
         let _ = existed;
     }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
-        let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
-        f.write_all(data)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(file, data)
-    }
+    // Atomic: a temp file in the same folder (0600 from the start on Unix) renamed over the target, so another instance
+    // that reads the key while it is being replaced never sees a half-written one. The renamed file keeps the 0600 mode.
+    crate::fsafe::write_atomic_with(file, data, true)
 }
 
 /// Configurações editáveis pela interface web.
@@ -406,18 +397,19 @@ impl Paths {
     /// Devolve também um aviso a mostrar quando a porta preferida estava ocupada.
     pub async fn bind_web(&self) -> Result<(tokio::net::TcpListener, u16, Option<String>), String> {
         if let Ok(v) = std::env::var("BURITI_PORT") {
-            let port: u16 = v.trim().parse().map_err(|_| format!("BURITI_PORT inválida: \"{v}\" (use um número de 1024 a 65535)"))?;
+            let port: u16 = v.trim().parse().map_err(|_| format!("BURITI_PORT is invalid: \"{v}\" (use a number from 1024 to 65535)"))?;
             let l = tokio::net::TcpListener::bind(("127.0.0.1", port))
                 .await
-                .map_err(|e| format!("A porta {port} (BURITI_PORT) não está disponível: {e}. Escolha outra ou remova a variável."))?;
+                .map_err(|e| format!("Port {port} (BURITI_PORT) is not available: {e}. Choose another one or remove the variable."))?;
             return Ok((l, port, None));
         }
         let saved = std::fs::read_to_string(self.port_file()).ok().and_then(|s| s.trim().parse::<u16>().ok()).filter(|p| *p >= 1024);
         let preferred = saved.unwrap_or(DEFAULT_WEB_PORT);
         let (l, port) = bind_from(preferred).await?;
-        let note = (port != preferred).then(|| format!("A porta {preferred} está ocupada; o Buriti usa a {port}. Se algum editor estava configurado com a URL antiga da API, atualize-a."));
+        let note = (port != preferred).then(|| format!("Port {preferred} is busy; Buriti uses {port}. If an editor was set up with the old API URL, update it."));
         if saved != Some(port) {
-            let _ = std::fs::write(self.port_file(), port.to_string());
+            // the port of the LAST instance started (editors keep their API URL); atomic so a reader never sees half a number
+            let _ = crate::fsafe::write_atomic(&self.port_file(), port.to_string().as_bytes());
         }
         Ok((l, port, note))
     }
@@ -431,11 +423,14 @@ impl Paths {
     /// Lê a chave da API ou cria uma nova (32 bytes aleatórios em hexadecimal, prefixo `buriti-`).
     pub fn load_or_create_api_key(&self) -> Result<String, String> {
         let file = self.api_key_file();
-        if let Ok(s) = std::fs::read_to_string(&file) {
-            let s = s.trim().to_string();
-            if s.len() >= 32 && s.is_ascii() {
-                return Ok(s);
-            }
+        let valid = |file: &Path| std::fs::read_to_string(file).ok().map(|s| s.trim().to_string()).filter(|s| s.len() >= 32 && s.is_ascii());
+        if let Some(s) = valid(&file) {
+            return Ok(s);
+        }
+        // two instances starting together must not each create a different key: create under the lock, after looking again
+        let _g = crate::fsafe::lock(&file)?;
+        if let Some(s) = valid(&file) {
+            return Ok(s);
         }
         self.new_api_key()
     }
@@ -443,7 +438,7 @@ impl Paths {
     /// Gera e grava uma chave nova (a antiga deixa de valer).
     pub fn new_api_key(&self) -> Result<String, String> {
         let mut raw = [0u8; 32];
-        getrandom::fill(&mut raw).map_err(|e| format!("sem fonte de aleatoriedade: {e}"))?;
+        getrandom::fill(&mut raw).map_err(|e| format!("no source of randomness: {e}"))?;
         let key = format!("buriti-{}", raw.iter().map(|b| format!("{b:02x}")).collect::<String>());
         let file = self.api_key_file();
         write_private(&file, key.as_bytes()).map_err(|e| crate::errcode::coded("err_key_write", &[&e.to_string()], format!("could not write the API key: {e}")))?;
@@ -525,7 +520,8 @@ impl Paths {
 
     pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
-        std::fs::write(&self.settings_file, json)
+        // a whole-file replace (the caller holds the complete Settings, nothing is read back first): atomic, last writer wins
+        crate::fsafe::write_atomic(&self.settings_file, json.as_bytes())
     }
 }
 

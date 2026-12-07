@@ -551,6 +551,7 @@ function buildReport(dir, env = process.env) {
     network: require("./ci-network.js").readNetwork(dir, phases), // D162
     firstrun: require("./ci-firstrun.js").readFirstrun(dir, phases), // D162
     models: require("./ci-models.js").buildModelsSection(dir, phases), // D161
+    ...require("./ci-targets.js").section(dir), // D177: the `targets` section (validate-targets wrote it since D163 but it was never put in the report)
     ...require("./ci-visiondocs.js").section(dir), // D163: the `vision_docs` section (it was written by validate-vision-docs but never put in the report)
     browsers: { status: browsersFound.length ? "measured" : "not run", note: "From tools/browser-check.js, run only by the manual validate-browsers workflow, with the browsers PRE-INSTALLED on the GitHub-hosted runner (owner exception, D158). Screenshots are not part of the report: only their names and SHA-256. D159: a11y = accessibility suite (arrow keys, dialogs, light and dark theme, contrast of text and field borders, with a planted-bug proof); report = the report-a-problem suite (no secret in the dialog, the link or the copied text; clipboard and link length per browser).", results: browsersFound.map((b) => { const { a11y_detail, report_detail, ...rest } = b; void a11y_detail; void report_detail; return rest; }), a11y: suiteDigest(browsersFound, "a11y"), report: suiteDigest(browsersFound, "report") },
     not_covered: comparison.status === "measured" ? comparison.not_covered : realRuns.length || browsersFound.length || appSmoke.status !== "not run" ? NOT_COVERED_REAL : NOT_COVERED,
@@ -612,6 +613,7 @@ function renderMd(r) {
   require("./ci-firstrun.js").renderMd(L, r.firstrun); // D162
   require("./ci-models.js").renderModelsMd(L, r.models); // D161
   require("./ci-visiondocs.js").render(L, r); // D163
+  require("./ci-targets.js").render(L, r); // D177
   L.push("## NOT covered by CI");
   for (const n of r.not_covered) L.push(`- ${n}`);
   return L.join("\n") + "\n";

@@ -47,7 +47,7 @@ fn refuses_what_it_does_not_implement_naming_the_field() {
         assert!(e.contains(field), "{field}: {e}");
     }
     let bad: Vec<(Value, &str)> = vec![
-        (json!([]), "objeto"),
+        (json!([]), "object"),
         (json!({ "documents": ["a"] }), "query"),
         (json!({ "query": "  ", "documents": ["a"] }), "query"),
         (json!({ "query": 5, "documents": ["a"] }), "query"),

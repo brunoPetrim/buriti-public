@@ -19,25 +19,25 @@ use crate::native::{f16::f32_to_f16, gguf::Gguf};
 
 // ------------------------------------------------------------------ gerador de números e GGUF sintético
 
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 impl Rng {
-    fn next(&mut self) -> f32 {
+    pub(super) fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0 // [-1, 1)
     }
-    fn vec(&mut self, n: usize, scale: f32) -> Vec<f32> {
+    pub(super) fn vec(&mut self, n: usize, scale: f32) -> Vec<f32> {
         (0..n).map(|_| self.next() * scale).collect()
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Wt {
+pub(super) enum Wt {
     F32,
     F16,
     Q8,
 }
 
-fn enc_f32(v: &[f32]) -> Vec<u8> {
+pub(super) fn enc_f32(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 fn enc_f16(v: &[f32]) -> Vec<u8> {
@@ -54,7 +54,7 @@ fn enc_q8(v: &[f32]) -> Vec<u8> {
     }
     out
 }
-fn enc(v: &[f32], w: Wt) -> (u32, Vec<u8>) {
+pub(super) fn enc(v: &[f32], w: Wt) -> (u32, Vec<u8>) {
     match w {
         Wt::F32 => (0, enc_f32(v)),
         Wt::F16 => (1, enc_f16(v)),
@@ -62,7 +62,7 @@ fn enc(v: &[f32], w: Wt) -> (u32, Vec<u8>) {
     }
 }
 
-enum Kv {
+pub(super) enum Kv {
     U32(u32),
     F32(f32),
     B(bool),
@@ -70,9 +70,9 @@ enum Kv {
     Arr3(f32),
 }
 
-struct Builder {
-    kvs: Vec<(String, Kv)>,
-    tensors: Vec<(String, Vec<usize>, u32, Vec<u8>)>,
+pub(super) struct Builder {
+    pub(super) kvs: Vec<(String, Kv)>,
+    pub(super) tensors: Vec<(String, Vec<usize>, u32, Vec<u8>)>,
 }
 
 fn put_str(o: &mut Vec<u8>, s: &str) {
@@ -81,7 +81,7 @@ fn put_str(o: &mut Vec<u8>, s: &str) {
 }
 
 impl Builder {
-    fn build(&self) -> Vec<u8> {
+    pub(super) fn build(&self) -> Vec<u8> {
         let mut o = Vec::new();
         o.extend_from_slice(b"GGUF");
         o.extend_from_slice(&3u32.to_le_bytes());
@@ -221,7 +221,7 @@ fn tiny(spec: &Spec, seed: u64) -> Builder {
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
-fn tmp_file(bytes: &[u8]) -> PathBuf {
+pub(super) fn tmp_file(bytes: &[u8]) -> PathBuf {
     let p = std::env::temp_dir().join(format!("buriti-vision-test-{}-{}.gguf", std::process::id(), COUNTER.fetch_add(1, Ordering::SeqCst)));
     std::fs::write(&p, bytes).unwrap();
     p
@@ -1065,4 +1065,101 @@ fn server_chat_with_image_and_cache() {
     assert_eq!(a, b, "mesma imagem e mesmo prompt têm de dar a mesma resposta (guloso)");
     assert!(t2 < t1 / 2.0, "a 2ª chamada devia reaproveitar o KV e pular a torre ({t1:.1}s -> {t2:.1}s)");
     assert!(!c.to_lowercase().contains("red"), "com outra imagem a resposta não pode herdar o KV da anterior: {c:?}");
+}
+
+// ------------------------------------------------------------------- Granite Docling (Idefics3 with a longest edge)
+
+/// `clip.vision.preproc_image_size` (2048 in Granite Docling, absent in SmolVLM) turns on the longest-edge rule: the caps tell
+/// the grid is as large as the longest edge allows; without the key nothing changes for SmolVLM.
+#[test]
+fn preproc_image_size_sets_the_longest_edge_caps() {
+    let plain = load(&tiny(&Spec::default(), 1)).unwrap();
+    assert_eq!(plain.hp.preproc_image_size, 0);
+    let c = prompt::caps(&plain, 3);
+    assert_eq!((c.tile, c.max_grid, c.longest_edge, c.per_tile), (IMG, 3, 0, 4), "SmolVLM files keep the old rule");
+    let mut b = tiny(&Spec::default(), 1);
+    b.kvs.push(("clip.vision.preproc_image_size".into(), Kv::U32(128)));
+    let m = load(&b).unwrap();
+    assert_eq!(m.hp.preproc_image_size, 128);
+    let c = prompt::caps(&m, 3);
+    assert_eq!((c.tile, c.max_grid, c.longest_edge, c.per_tile), (IMG, 4, 128, 4), "128 / 32 = 4 tiles on the longest side");
+    // absurd values are refused, never allocated
+    let mut b = tiny(&Spec::default(), 1);
+    b.kvs.push(("clip.vision.preproc_image_size".into(), Kv::U32(1_000_000)));
+    assert!(load(&b).is_err());
+}
+
+/// Granite Docling end to end on the real files, with the PNG/JPEG decoder and the mtmd tiling of this repository
+/// (`BURITI_TEST_IMGFILE`: any PNG/JPEG; `BURITI_TEST_MMPROJ`, `BURITI_TEST_LM`; `BURITI_TEST_Q`; `BURITI_TEST_OUT`: a folder for
+/// `emb.bin` (f32 little endian, rows of `proj_dim`, in prompt order) and `tile_k.rgb`; `BURITI_TEST_GREEDY`: tokens to generate).
+/// Prints `GRID`, `NTOK`, `IMGPOS`, `IDS`, `EMBSTAT`, `TOP <id> <logprob>` and `GREEDY` lines. Used by `tools/compare-docling.ps1`.
+#[test]
+#[ignore]
+fn dump_docling() {
+    use crate::engine::ChatMsg;
+    use crate::native::{model::Model, tokenizer::IMAGE_MARKER};
+    let mm = Mmproj::open(std::path::Path::new(&std::env::var("BURITI_TEST_MMPROJ").expect("BURITI_TEST_MMPROJ"))).unwrap();
+    let lm = Model::load(std::path::Path::new(&std::env::var("BURITI_TEST_LM").expect("BURITI_TEST_LM"))).unwrap();
+    let q = std::env::var("BURITI_TEST_Q").unwrap_or_else(|_| "Convert this page to docling.".into());
+    let hp = mm.hp.clone();
+    assert_eq!(hp.proj_dim, lm.cfg.n_embd);
+    let file = std::fs::read(std::env::var("BURITI_TEST_IMGFILE").expect("BURITI_TEST_IMGFILE")).unwrap();
+    let img = crate::v1_images::decode(&file).unwrap();
+    let ((gx, gy), tiles) = super::lanczos::idefics3_tiles(&img.data, img.w, img.h, hp.image_size, hp.preproc_image_size.max(hp.image_size)).unwrap();
+    println!("IMAGE {}x{}", img.w, img.h);
+    println!("GRID {gx} {gy} tiles {}", tiles.len());
+    let out_dir = std::env::var("BURITI_TEST_OUT").ok().map(PathBuf::from);
+    let per = hp.n_tokens();
+    let mut emb: Vec<f32> = Vec::new();
+    for (k, t) in tiles.iter().enumerate() {
+        let t0 = std::time::Instant::now();
+        let e = tower::encode(&mm, &tower::normalize_u8(t, hp.mean, hp.std), EncodeOpts::default(), None).unwrap();
+        let norm: f64 = e.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
+        println!("EMBSTAT tile {k} norm {norm:.4} first {:.5} {:.5} {:.5} ({:.1?})", e[0], e[1], e[2], t0.elapsed());
+        if let Some(d) = &out_dir {
+            std::fs::write(d.join(format!("tile_{k}.rgb")), t).unwrap();
+        }
+        emb.extend(e);
+    }
+    if let Some(d) = &out_dir {
+        std::fs::write(d.join("emb.bin"), emb.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    }
+    let msg = |c: String| ChatMsg { role: "user".into(), content: c };
+    println!("TEMPLATE {}", serde_json::to_string(&lm.tok.render_all(&lm.tok.chat_prompt(&[msg(format!("{IMAGE_MARKER}{q}"))]))).unwrap());
+    let ids = lm.tok.chat_prompt_images(&[msg(format!("{IMAGE_MARKER}{q}"))], Some(&|_| lm.tok.idefics3_image_ids(gx, gy, per).unwrap()));
+    let slot = lm.tok.image_slot_id().unwrap();
+    let slots: Vec<usize> = ids.iter().enumerate().filter(|(_, &t)| t == slot).map(|(i, _)| i).collect();
+    assert_eq!(slots.len(), tiles.len() * per);
+    println!("NTOK {}", ids.len());
+    println!("NIMG {}", slots.len());
+    println!("IDS {}", ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+    let n_greedy: usize = std::env::var("BURITI_TEST_GREEDY").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut s = lm.new_session(ids.len() + n_greedy + 16);
+    let mut i = 0;
+    while i < ids.len() {
+        let end = (i + 32).min(ids.len());
+        let e: Vec<(usize, &[f32])> = slots.iter().enumerate().filter(|(_, &p)| p >= i && p < end).map(|(k, &p)| (p - i, &emb[k * hp.proj_dim..(k + 1) * hp.proj_dim])).collect();
+        lm.forward_batch_embd(&mut s, &ids[i..end], &e, i, end == ids.len());
+        i = end;
+    }
+    let max = s.logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let lse = max + s.logits.iter().map(|&l| (l - max).exp()).sum::<f32>().ln();
+    let mut idx: Vec<usize> = (0..s.logits.len()).collect();
+    idx.sort_by(|&a, &b| s.logits[b].total_cmp(&s.logits[a]));
+    for &t in idx.iter().take(20) {
+        println!("TOP {t} {:.5}", s.logits[t] - lse);
+    }
+    let (mut gen, mut text, mut pos) = (Vec::new(), Vec::new(), ids.len());
+    for _ in 0..n_greedy {
+        let next = s.logits.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0 as u32;
+        gen.push(next.to_string());
+        if lm.tok.eos.contains(&next) {
+            break;
+        }
+        text.extend(lm.tok.token_bytes(next));
+        lm.forward(&mut s, next, pos, true);
+        pos += 1;
+    }
+    println!("GREEDY_IDS {}", gen.join(","));
+    println!("GREEDY_TEXT {}", serde_json::to_string(&String::from_utf8_lossy(&text)).unwrap());
 }

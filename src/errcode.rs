@@ -50,6 +50,13 @@ pub fn code_of(s: &str) -> Option<String> {
     parse(s).map(|(c, _, _)| c)
 }
 
+/// The engine status message says that the chat model computes on the GPU (`err_gpu_on`, D69): the processor choice of the embedder,
+/// the reranker, the translation and the search reads it. It was a text match on a Portuguese sentence that the engine stopped
+/// writing, so it never matched.
+pub fn is_gpu_on(msg: &str) -> bool {
+    code_of(msg).as_deref() == Some("err_gpu_on")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

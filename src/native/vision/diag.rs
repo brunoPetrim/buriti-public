@@ -90,7 +90,7 @@ pub fn synthetic_image(kind: &str, n: usize) -> Result<Vec<f32>, String> {
                 }
             }
         }
-        _ => return Err(format!("imagem sintética desconhecida: {kind}")),
+        _ => return Err(format!("unknown synthetic image: {kind}")),
     }
     Ok(img)
 }

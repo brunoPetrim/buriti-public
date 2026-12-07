@@ -46,10 +46,10 @@ pub fn encode(m: &Mmproj, pixels: &[f32], opts: EncodeOpts, mut sink: Option<Sin
     let (n, side, p) = (hp.n_embd, hp.side(), hp.patch_size);
     let np = hp.n_patches();
     if pixels.len() != hp.image_size * hp.image_size * 3 {
-        return Err(format!("imagem com {} valores; esperado {}×{}×3 = {}", pixels.len(), hp.image_size, hp.image_size, hp.image_size * hp.image_size * 3));
+        return Err(format!("image with {} values; expected {}×{}×3 = {}", pixels.len(), hp.image_size, hp.image_size, hp.image_size * hp.image_size * 3));
     }
     if pixels.iter().any(|v| !v.is_finite()) {
-        return Err("imagem com valores não finitos".into());
+        return Err("image with non-finite values".into());
     }
     let has_sink = sink.is_some();
     let mut emit = |name: &str, d: &[f32]| {
@@ -157,7 +157,7 @@ pub fn encode(m: &Mmproj, pixels: &[f32], opts: EncodeOpts, mut sink: Option<Sin
     ops::linear(m.bytes(&m.fc), m.fc.dtype, hp.proj_dim, n * s * s, &shuffled, nt, None, &mut out);
     emit("mm_out", &out);
     if out.iter().any(|v| !v.is_finite()) {
-        return Err("a torre de visão produziu valores não finitos".into());
+        return Err("the vision tower produced non-finite values".into());
     }
     Ok(out)
 }

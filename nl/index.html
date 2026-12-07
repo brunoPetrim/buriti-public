@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Om een model te gebruiken dat je al hebt, wijs je Buriti naar het pad van de <code>.gguf</code>. Bestanden worden gebruikt waar ze staan: <strong>er wordt niets geüpload of gekopieerd</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Status:</strong> in actieve ontwikkeling. Getest op Windows 10 x64. Een eerdere versie slaagde voor de CI-tests op Linux en macOS; <strong>versie 0.4.0 is daar nog niet uitgevoerd</strong>, en niemand heeft de app daar met de hand gebruikt. Nog geen binaire bestanden.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> in actieve ontwikkeling. Handmatig getest op Windows 10 x64. In een eerste CI-ronde op virtuele machines (2026-12-06) werd het programma ook gebouwd en uitgevoerd op <strong>Linux x86-64, Linux ARM64 en macOS Apple Silicon</strong>: de eerste start en de profielmap, downloads via een proxy en via TLS, één visiemodel en zoeken in documenten slaagden daar, binnen de hieronder genoemde grenzen. Niemand heeft de app op die systemen met de hand gebruikt, en Windows zit niet in de CI. Nog geen binaire bestanden.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Assistenten, mappen, bewerken en opnieuw genereren</strong>: sla een systeemprompt en instellingen op als een benoemde assistent, groepeer gesprekken in mappen, bewerk een bericht dat je al hebt verstuurd of genereer het laatste antwoord opnieuw. Alles wordt samen met de geschiedenis versleuteld opgeslagen. Gecontroleerd met tests en een gescripte browserrun op één machine, niet met een schermlezer.</li>
       <li data-i18n="62139e84"><strong>Documentindex die zichzelf bijwerkt</strong> (optioneel, per index): Buriti leest de map af en toe opnieuw in en embedt alleen de bestanden die zijn gewijzigd, en wacht zolang er een chat loopt of de laptop op de accu werkt (Windows en Linux). EmbeddingGemma en BGE-M3 kunnen als embeddingmodel worden gekozen; op een klein testcorpus vonden ze de juiste passages ongeveer even vaak als het standaardmodel.</li>
       <li data-i18n="36a4a415"><strong>Meld dit probleem</strong>: als er iets misgaat, biedt de app een vooraf ingevulde GitHub-issue aan. Paden, sleutels, e-mailadressen en je chattekst worden eerst verwijderd; je leest de tekst, opent de link en verstuurt hem met je eigen GitHub-account. Buriti verstuurt niets.</li>
-      <li data-i18n="852e22e1"><strong>Bedrijfsnetwerken</strong>: Instellingen accepteert een proxy en extra certificaten voor downloads; als een site is geblokkeerd, noemt de melding de site die je door IT moet laten toestaan, en met een downloadbare lijst van elk bestand, de grootte, SHA-256 en het adres kunnen de modellen handmatig worden gekopieerd naar een computer zonder internet.</li>
+      <li data-i18n="b4b1502a"><strong>Bedrijfsnetwerken</strong>: Instellingen accepteert een proxy en extra certificaten voor downloads (zonder proxy in Instellingen gebruikten downloads in een test een proxy uit de omgevingsvariabele <code>HTTP_PROXY</code>; de eigen proxy-instellingen van het besturingssysteem worden niet gelezen, dus typ de proxy in Instellingen of stel de variabele in); als een site is geblokkeerd, noemt het bericht de site die je de IT-afdeling moet laten toestaan, en met een downloadbare lijst van elk bestand, de grootte, SHA-256 en het adres kunnen de modellen met de hand worden gekopieerd naar een computer zonder internet.</li>
       <li data-i18n="5354f1c8"><strong>Kies het model op naam in de API</strong>: het veld <code>model</code> van <code>/v1</code> mag een geïnstalleerd model noemen en Buriti wisselt er eerst naartoe (één tegelijk); een onbekende naam wordt geweigerd in plaats van beantwoord door het model dat toevallig geladen is. Hoe lang elk model in de wachtstand geladen blijft, kan per model worden ingesteld.</li>
       <li data-i18n="f922e454"><strong>Extra's voor llama.cpp</strong>: afbeeldingen met SmolVLM via llama.cpp, opties voor mixture-of-experts-modellen die groter zijn dan het videogeheugen, en gesplitste modelbestanden in de catalogus. Alleen gecontroleerd op piepkleine modellen; de zeer grote catalogusitems zijn nooit gedownload of uitgevoerd.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmap en beperkingen</h2>
     <h3 data-i18n="8f99072d">Beperkingen op dit moment</h3>
     <ul>
-      <li data-i18n="a22aeefd">Met de hand getest op <strong>één Windows 10-computer</strong>; Linux en macOS alleen in CI, met een eerdere versie (0.4.0 is daar nog niet uitgevoerd).</li>
+      <li data-i18n="355678f1">Handmatig getest op <strong>één Windows 10-computer</strong>. Linux x86-64, Linux ARM64 en macOS Apple Silicon draaiden alleen in virtuele CI-machines (één ronde op gedeelde runners: geen snelheidsclaims, vooral kleine modellen, geen echte GPU, geen gebruik door een persoon).</li>
       <li data-i18n="cfcb7821">De GPU-ondersteuning is op slechts één instapkaart gemeten.</li>
       <li data-i18n="43250925">Nog geen voorgecompileerde binaries, installer of codeondertekening.</li>
       <li data-i18n="afda00a3">MLX-modellen (alleen macOS) zijn gebouwd en getest op Windows met testbestanden en geëmuleerde NEON; ze zijn nooit op een Mac uitgevoerd en er is geen echt MLX-model geladen.</li>

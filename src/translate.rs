@@ -257,7 +257,7 @@ pub async fn handler(State(st): State<Shared>, Json(body): Json<Value>) -> Resul
         let status = chat_eng.status().await;
         let chat_holds = matches!(status.state, "ready" | "starting");
         let chat_bytes = if chat_holds { chat_settings.model_file(&st.paths).ok().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()) } else { 0 };
-        let chat_on_gpu = status.message.as_deref().is_some_and(|m| m.starts_with("Calculando na GPU"));
+        let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
         let vram_mb = crate::fim::read_vram_mb(crate::fim::gpu_name_from_status(status.message.as_deref()).as_deref()).await;
         let (ram_total_mb, ram_available_mb) = measure_ram();
         memory_mode(&PlanInput { ram_total_mb, ram_available_mb, vram_mb, chat_on_gpu, chat_bytes, embed_bytes: Some(tm.size) }, &tm.name, tm.size).map_err(|e| (StatusCode::CONFLICT, e))?

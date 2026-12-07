@@ -10,6 +10,8 @@
 
 pub mod diag;
 pub mod gemm;
+pub mod glm4v;
+pub mod lanczos;
 pub mod mmproj;
 pub mod ops;
 pub mod prompt;
@@ -20,10 +22,15 @@ pub mod tower;
 pub enum Tower {
     Smol(mmproj::Mmproj),
     Qwen(qwen3vl::QwenMmproj, crate::image::FitRule),
+    /// GLM-OCR (glm4v projector): one resized image, no DeepStack, plain M-RoPE text model
+    Glm(glm4v::GlmMmproj, crate::image::FitRule),
 }
 
 #[cfg(test)]
 mod qwen3vl_tests;
+
+#[cfg(test)]
+mod glm4v_tests;
 
 #[cfg(test)]
 mod reference;

@@ -68,8 +68,11 @@ pub struct Arch {
     /// longest context the model was trained for
     pub ctx_train: u32,
     pub moe: bool,
-    /// bytes of recurrent state one sequence keeps whatever the context (Gated DeltaNet of Qwen3.5, D167); 0 for the others
+    /// bytes of recurrent state one sequence keeps whatever the context (Gated DeltaNet of Qwen3.5, Qwen3.5 MoE and Qwen3-Next, D167); 0 for the others
     pub state_bytes: u64,
+    /// Encoder-only models of the own engine (`bert`, `gemma-embedding`): f32 elements of the working buffers one input token takes in
+    /// the whole forward pass (they keep no KV cache). 0 for every other model.
+    pub act_per_token: u64,
     /// why the cache cannot be estimated (`mla`), if so
     pub unsupported: Option<&'static str>,
     /// `header` (read from the file) or `table` (published layout of a model that is not downloaded)
@@ -79,7 +82,7 @@ pub struct Arch {
 impl Arch {
     /// Dense layout: every layer has `kv_heads` heads of `head_dim` for K and for V.
     pub fn dense(name: &str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32) -> Arch {
-        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, unsupported: None, source: "table" }
+        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, unsupported: None, source: "table" }
     }
 
     /// `local_layers` of the `layers` use a sliding window of `window` tokens.
@@ -230,6 +233,8 @@ pub fn usable_ram_mb(m: &Machine) -> f64 {
 pub fn kv_bytes(a: &Arch, ctx: u32, engine: EngineKind) -> u64 {
     let ctx = ctx as u64;
     match engine {
+        // an encoder of the own engine has no cache: the working buffers of one pass over `ctx` tokens (f32), nothing else grows
+        EngineKind::Native if a.act_per_token > 0 => a.act_per_token * ctx * 4,
         // the own engine keeps the live state and one checkpoint of it per session (D167), llama.cpp one copy
         EngineKind::Native => (a.kv_full + a.kv_local) * ctx * 2 + a.state_bytes * 2,
         EngineKind::Llama { .. } => {
@@ -254,9 +259,10 @@ fn native_on_gpu(proc_: Processor, gpu: &GpuPick, need_mb: f64) -> bool {
     }
 }
 
-/// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL and Gemma 2.
+/// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
+/// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    a.moe || a.name == "gemma2" || a.name == "qwen3vl" || a.name == "qwen35"
+    a.moe || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -451,13 +457,17 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let name = g.meta.get("general.architecture")?.as_str()?.to_string();
     let key = |k: &str| format!("{name}.{k}");
     let get = |k: &str| g.meta.get(&key(k));
-    let layers = get("block_count")?.as_u64()? as usize;
+    let mut layers = get("block_count")?.as_u64()? as usize;
+    // GLM-OCR: the last `nextn_predict_layers` blocks are the multi-token-prediction head; neither engine runs them or gives them a cache
+    if name == "glm4" {
+        layers = layers.saturating_sub(get("nextn_predict_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize);
+    }
     if layers == 0 || layers > 1000 {
         return None;
     }
     let ctx_train = get("context_length").and_then(|v| v.as_u64()).unwrap_or(4096).min(u32::MAX as u64) as u32;
     let experts = get("expert_count").and_then(|v| v.as_u64()).unwrap_or(0);
-    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, unsupported: None, source: "header" };
+    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, unsupported: None, source: "header" };
     if get("attention.kv_lora_rank").is_some() {
         arch.unsupported = Some("mla");
         return Some(arch);
@@ -470,7 +480,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     // which layers slide: Gemma 2 and 3 and gpt-oss (the same rule the own engine uses)
     let window = get("attention.sliding_window").and_then(|v| v.as_u64()).unwrap_or(0);
     let pattern = get("attention.sliding_window_pattern").and_then(|v| v.as_u64()).unwrap_or(match name.as_str() {
-        "gemma3" => 6,
+        "gemma3" | "gemma-embedding" => 6,
         "gemma2" | "gpt-oss" => 2,
         _ => 0,
     }) as usize;
@@ -480,8 +490,9 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         }
         i % pattern < pattern - 1
     };
-    // Qwen3.5 (D167): Gated DeltaNet layers keep a recurrent state instead of a KV cache; every `full_attention_interval`-th layer is attention
-    let interval = if name == "qwen35" { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
+    // Qwen3.5, Qwen3.5 MoE and Qwen3-Next (D167): Gated DeltaNet layers keep a recurrent state instead of a KV cache; every
+    // `full_attention_interval`-th layer is attention (4 when the file does not say, as in the own engine: the Qwen3-Next header has no key)
+    let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
     let mut lin_layers = 0u64;
     for i in 0..layers {
         if interval > 0 && (i + 1) % interval != 0 {
@@ -505,6 +516,19 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         let (conv_k, s, h_k, h_v) = (get("ssm.conv_kernel")?.as_u64()?, get("ssm.state_size")?.as_u64()?, get("ssm.group_count")?.as_u64()?, get("ssm.time_step_rank")?.as_u64()?);
         let conv_dim = 2 * s * h_k + s * h_v;
         arch.state_bytes = lin_layers * (h_v * s * s + conv_dim * conv_k.saturating_sub(1)) * 4;
+    }
+    // encoders of the own engine (`native::encoder`): the working buffers of one forward pass, in f32, as the code allocates them
+    // (bert: x, y, q, k, v, ctx, o of d plus the feed-forward h; gemma-embedding: x, xn, o, out of d, q and ctx of heads*head_dim, k and v of
+    // kv_heads*head_dim, gate and up of n_ff). The attention scores are one row per head and are not counted.
+    if matches!(name.as_str(), "bert" | "gemma-embedding") {
+        let d = emb?;
+        let ff = get("feed_forward_length")?.as_u64()?;
+        arch.act_per_token = if name == "bert" {
+            7 * d + ff
+        } else {
+            let (nh, nkv, hd) = (heads[0], kv_heads[0], klen?);
+            4 * d + 2 * nh * hd + 2 * nkv * hd + 2 * ff
+        };
     }
     Some(arch)
 }

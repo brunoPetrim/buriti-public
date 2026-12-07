@@ -42,8 +42,8 @@ impl LlamaServerEngine {
             audio: std::sync::Mutex::new(None),
             voxtral: std::sync::atomic::AtomicBool::new(false),
             vision: std::sync::Mutex::new(None),
-            http: reqwest::Client::builder().timeout(Duration::from_millis(800)).build().expect("cliente http"),
-            stream_http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).build().expect("cliente http"),
+            http: reqwest::Client::builder().timeout(Duration::from_millis(800)).build().expect("http client"),
+            stream_http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).build().expect("http client"),
         }
     }
 
@@ -88,7 +88,7 @@ impl Engine for LlamaServerEngine {
         // porta interna: se a configurada estiver ocupada, usa outra livre (só este programa a usa)
         let engine_port = crate::config::free_local_port(s.engine_port);
         if engine_port != s.engine_port {
-            eprintln!("[llama] porta {} ocupada; o llama-server usa a {engine_port}", s.engine_port);
+            eprintln!("[llama] port {} is busy; llama-server uses {engine_port}", s.engine_port);
         }
         let mut cmd = Command::new(&bin);
         // requests at the same time (D92): same plan as the own engine, before the model takes its share of the RAM
@@ -425,7 +425,7 @@ fn command_args(s: &Settings, port: u16, model: &std::path::Path, slots: usize, 
 /// What a vision model's image looks like to the page when llama-server reads it (D140): the whole picture, both sides a multiple
 /// of 32, 32x32 to 1024x1024 pixels. llama.cpp does its own resize and tiling; this only bounds what the browser sends (a BMP of
 /// at most 3 MB) and gives the page its token estimate (one vector per 32x32 square: an upper-ish guess, not the real count).
-const LLAMA_VISION: crate::image::VisionCaps = crate::image::VisionCaps { tile: 32, per_tile: 1, max_grid: 0, fit: Some(crate::image::FitRule { factor: 32, min_pixels: 32 * 32, max_pixels: 1024 * 1024 }) };
+const LLAMA_VISION: crate::image::VisionCaps = crate::image::VisionCaps { tile: 32, per_tile: 1, max_grid: 0, longest_edge: 0, fit: Some(crate::image::FitRule { factor: 32, min_pixels: 32 * 32, max_pixels: 1024 * 1024 }) };
 
 /// The image projector next to the model (`<name>.mmproj.gguf`), if the file has a vision encoder. Only its metadata is read.
 fn vision_projector(model: &std::path::Path) -> Option<std::path::PathBuf> {

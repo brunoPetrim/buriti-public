@@ -181,6 +181,28 @@ async function run(opts) {
         } finally { await closeApp(a); }
       });
 
+      // D184: the other usual variables, observed the same way (the library reads ALL_PROXY, HTTPS_PROXY, HTTP_PROXY and NO_PROXY, upper or lower case)
+      await rec.step("OBSERVED: ALL_PROXY in the environment (no setting) is used by the download", async () => {
+        const a = await start({ env: { BURITI_HF_BASE: hf.base, ALL_PROXY: px.url, all_proxy: px.url } });
+        try {
+          px.reset();
+          const j = await a.json("POST", "/api/hf/lookup", { input: "user/p6" });
+          const used = px.stats.requests > 0;
+          R.sections.proxy.facts.env_all_proxy_used = used;
+          return `lookup status ${j.status}; the proxy ${used ? "WAS" : "was NOT"} used (informational)`;
+        } finally { await closeApp(a); }
+      });
+      await rec.step("OBSERVED: NO_PROXY in the environment (with HTTP_PROXY set) keeps 127.0.0.1 away from the proxy", async () => {
+        const a = await start({ env: { BURITI_HF_BASE: hf.base, HTTP_PROXY: px.url, http_proxy: px.url, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" } });
+        try {
+          px.reset();
+          const j = await a.json("POST", "/api/hf/lookup", { input: "user/p6" });
+          const bypassed = px.stats.requests === 0;
+          R.sections.proxy.facts.env_no_proxy_bypassed = bypassed;
+          return `lookup status ${j.status}; the proxy ${bypassed ? "saw nothing (NO_PROXY honoured)" : "STILL saw " + px.stats.requests + " request(s) (NO_PROXY of the environment not honoured)"} (informational)`;
+        } finally { await closeApp(a); }
+      });
+
       // HTTPS through CONNECT, with a private CA
       const pkiDir = mk("net-pki");
       let pki = null;
@@ -213,6 +235,21 @@ async function run(opts) {
             need(px.stats.tunnels === 0 && px.log.length === 0, "the proxy saw " + px.log.length + " requests");
           });
         } finally { await closeApp(a); }
+        // D184: HTTPS_PROXY of the environment (no setting), observed
+        const tfiles2 = { "user/s3": { files: [{ path: "s3-Q4.gguf", data: L.makeData(2 << 20, 23) }] } };
+        const tl2 = own(await L.fakeHf(tfiles2, { tls: pki.server }));
+        const a2 = await start({ env: { BURITI_HF_BASE: tl2.base, BURITI_CA_FILE: pki.caFile, HTTPS_PROXY: px.url, https_proxy: px.url } });
+        try {
+          await rec.step("OBSERVED: HTTPS_PROXY in the environment (no setting) carries the HTTPS download through a CONNECT tunnel", async () => {
+            px.reset();
+            const j = await a2.json("POST", "/api/hf/download", { input: "user/s3", file: "s3-Q4.gguf" });
+            if (j.status !== 200) return "refused: " + (L.codeOf(j.text) || redact(j.text).slice(0, 100)) + " (informational)";
+            const p = await L.waitDownload(a2, j.j.id, { timeoutMs: 120000 });
+            const tunnel = px.stats.tunnels >= 1;
+            R.sections.proxy.facts.env_https_proxy_used = tunnel;
+            return `state ${p.state}; the proxy ${tunnel ? "WAS" : "was NOT"} used for the CONNECT (informational)`;
+          });
+        } finally { await closeApp(a2); }
 
         // the connection test button (POST /api/network/test): the targets are the real sites, the failure is made by OUR proxy
         const refusing = own(await L.proxy({ mode: "refuse-connect" }));

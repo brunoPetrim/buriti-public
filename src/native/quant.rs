@@ -144,7 +144,7 @@ pub fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
             }
         }
         d if d.is_ik() => super::quant_ik::dequant_ref(d, blk, out),
-        _ => unreachable!("F32/F16/BF16 não usam blocos"),
+        _ => unreachable!("F32/F16/BF16 do not use blocks"),
     }
 }
 

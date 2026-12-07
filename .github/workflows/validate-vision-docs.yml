@@ -29,6 +29,10 @@ on:
         description: "Which checks to run (comma separated: vision,docs,watcher)"
         type: string
         default: "vision,docs,watcher"
+      diag_image:
+        description: "Diagnostic: print how long the PNG decoder child and the image tower take for each image (sets BURITI_DIAG=1 for the program; run it with parts = vision to keep the run short)"
+        type: boolean
+        default: false
       watch_wait_min:
         description: "Longest wait, in minutes, for the real background loop of the documents watcher (the loop runs every 10 to 20 minutes on these machines; it is skipped when the interval does not fit)"
         type: string
@@ -102,12 +106,13 @@ jobs:
           BURITI_BIN: target/debug/buriti
           PARTS: ${{ inputs.parts }}
           WATCH_WAIT_MIN: ${{ inputs.watch_wait_min }}
+          DIAG_IMAGE: ${{ inputs.diag_image && '--diag-image' || '' }}
         run: |
           if [ ! -f target/debug/buriti ]; then echo "SKIPPED: there is no executable (the build failed)."; exit 0; fi
           free_gb="$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')"
           echo "free disk: $free_gb GB"
           if [ "$free_gb" -lt 4 ]; then echo "SKIPPED: needs about 4 GB of free disk for the two models, only $free_gb GB are free."; exit 0; fi
-          node tools/ci-report.js run vision_docs -- node tools/ci-visiondocs.js --out ci-out --parts "${PARTS:-vision,docs,watcher}" --watch-wait-min "${WATCH_WAIT_MIN:-25}"
+          node tools/ci-report.js run vision_docs -- node tools/ci-visiondocs.js --out ci-out --parts "${PARTS:-vision,docs,watcher}" --watch-wait-min "${WATCH_WAIT_MIN:-25}" $DIAG_IMAGE
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

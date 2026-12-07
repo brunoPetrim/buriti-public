@@ -21,18 +21,23 @@ pub struct Row {
     /// hybrid models (Qwen3.5): layers that keep a KV cache (0 = all) and the recurrent state bytes of one sequence
     pub kv_layers: u32,
     pub state_bytes: u64,
+    /// encoder-only models of the own engine: f32 elements of the working buffers per input token (no KV cache); 0 = a decoder
+    pub act_per_token: u64,
     /// `header` or `config`
     pub src: &'static str,
 }
 
 const fn r(id: &'static str, arch: &'static str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32, src: &'static str) -> Row {
-    Row { id, arch, layers, kv_heads, head_dim, local_layers: 0, window: 0, ctx_train, moe: false, kv_layers: 0, state_bytes: 0, src }
+    Row { id, arch, layers, kv_heads, head_dim, local_layers: 0, window: 0, ctx_train, moe: false, kv_layers: 0, state_bytes: 0, act_per_token: 0, src }
 }
 const fn swa(row: Row, local_layers: u32, window: u32) -> Row {
     Row { local_layers, window, ..row }
 }
 const fn hybrid(row: Row, kv_layers: u32, state_bytes: u64) -> Row {
     Row { kv_layers, state_bytes, ..row }
+}
+const fn encoder(row: Row, act_per_token: u64) -> Row {
+    Row { act_per_token, ..row }
 }
 const fn moe(row: Row) -> Row {
     Row { moe: true, ..row }
@@ -77,15 +82,19 @@ pub const ROWS: &[Row] = &[
     r("mistral-small-24b", "llama", 40, 8, 128, 32768, "config"),
     r("starcoder2-7b", "starcoder2", 32, 4, 128, 16384, "config"),
     swa(moe(r("gpt-oss-20b", "gpt-oss", 24, 8, 64, 131072, "config")), 12, 128),
-    r("bge-m3", "bert", 24, 16, 64, 8192, "config"),
-    swa(r("embeddinggemma-300m", "gemma-embedding", 24, 1, 256, 2048, "config"), 20, 512),
+    // read from the GGUF headers of the Q8_0 files on 2026-12-06 (same layout as the other quantizations); `act` is 7 x 1024 + 4096 for the
+    // BERT-style encoder (d = 1024, n_ff = 4096) and 4 x 768 + 2 x 3 x 256 + 2 x 1 x 256 + 2 x 1152 for the Gemma encoder (see fit.rs)
+    encoder(r("bge-m3", "bert", 24, 16, 64, 8192, "header"), 11_264),
+    encoder(r("bge-reranker-v2-m3", "bert", 24, 16, 64, 8192, "header"), 11_264),
+    encoder(swa(r("embeddinggemma-300m", "gemma-embedding", 24, 1, 256, 2048, "header"), 20, 512), 7_424),
     // TranslateGemma 4B is documented as Gemma 3 4B; the layout is the one read from the Gemma 3 4B header
     swa(r("translategemma-4b", "gemma3", 34, 4, 256, 131072, "config"), 29, 1024),
     r("qwen3vl-2b", "qwen3vl", 28, 8, 128, 262144, "config"),
     r("smolvlm-500m", "llama", 32, 5, 64, 8192, "config"),
     r("voxtral-mini-3b", "llama", 30, 8, 128, 131072, "config"),
-    r("granite-docling-258m", "llama", 30, 3, 64, 8192, "config"),
-    r("glm-ocr", "glm4", 16, 8, 128, 131072, "config"),
+    r("granite-docling-258m", "llama", 30, 3, 64, 8192, "header"),
+    // 17 blocks in the file, the last one is the multi-token-prediction head that nothing runs: 16 layers
+    r("glm-ocr", "glm4", 16, 8, 128, 131072, "header"),
 ];
 
 pub fn row_for(id: &str) -> Option<Arch> {
@@ -98,5 +107,6 @@ pub fn row_for(id: &str) -> Option<Arch> {
     if r.local_layers > 0 {
         a = a.with_swa(r.local_layers, r.window);
     }
+    a.act_per_token = r.act_per_token;
     Some(if r.moe { a.moe() } else { a })
 }

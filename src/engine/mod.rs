@@ -267,7 +267,7 @@ pub trait Engine: Send + Sync {
     }
     /// Embeddings (`/v1/embeddings`) com o modelo carregado. Só o motor próprio os calcula (D77); o llama.cpp recusa.
     async fn embed(&self, _job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {
-        Err(format!("{} embeddings só estão disponíveis no motor próprio do Buriti (Configurações, Motor); com o llama.cpp esta rota não é usada.", BAD_REQUEST))
+        Err(format!("{} embeddings are only available in Buriti's own engine (Settings, Engine); with llama.cpp this route is not used.", BAD_REQUEST))
     }
 }
 

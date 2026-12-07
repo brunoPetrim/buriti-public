@@ -38,17 +38,17 @@ pub enum ToolSupport {
     No(String),
 }
 
-const RECOMMEND: &str = "Use um modelo Instruct com ferramentas: Qwen2.5 ou Qwen3 (família Qwen) ou Llama 3.1/3.2. Modelos pequenos (abaixo de 3B) erram o formato com frequência; para agentes prefira 7B/8B ou mais.";
+const RECOMMEND: &str = "Use an Instruct model with tools: Qwen2.5 or Qwen3 (Qwen family) or Llama 3.1/3.2. Small models (under 3B) often get the format wrong; for agents prefer 7B/8B or more.";
 
 impl ToolSupport {
     pub fn no_template(arch: &str) -> ToolSupport {
-        ToolSupport::No(format!("Este modelo (arquitetura '{arch}') não tem chamada de funções no template de chat do arquivo. {RECOMMEND}"))
+        ToolSupport::No(format!("This model (architecture '{arch}') has no function calling in the chat template of the file. {RECOMMEND}"))
     }
     pub fn not_implemented(what: &str) -> ToolSupport {
-        ToolSupport::No(format!("O template deste modelo ({what}) tem ferramentas, mas esse formato ainda não está implementado no motor próprio do Buriti. {RECOMMEND}"))
+        ToolSupport::No(format!("The template of this model ({what}) has tools, but that format is not implemented yet in Buriti's own engine. {RECOMMEND}"))
     }
     pub fn llama_cpp() -> ToolSupport {
-        ToolSupport::No(format!("Chamada de funções só funciona no motor próprio do Buriti (o llama-server é iniciado sem `--jinja`). Troque o motor em Configurações. {RECOMMEND}"))
+        ToolSupport::No(format!("Function calling only works in Buriti's own engine (llama-server is started without `--jinja`). Change the engine in Settings. {RECOMMEND}"))
     }
 
     /// Resumo para `GET /v1/models` (extensão do Buriti, campo `buriti_tools`).
@@ -103,7 +103,7 @@ impl<'a> P<'a> {
         }
     }
     fn err<T>(&self, m: &str) -> Result<T, String> {
-        Err(format!("JSON inválido (posição {}): {m}", self.i))
+        Err(format!("Invalid JSON (position {}): {m}", self.i))
     }
     fn peek(&self) -> Option<u8> {
         self.b.get(self.i).copied()
@@ -114,7 +114,7 @@ impl<'a> P<'a> {
         self.i += 1;
         loop {
             match self.b.get(self.i) {
-                None => return self.err("texto não terminado"),
+                None => return self.err("unterminated text"),
                 Some(b'\\') => self.i += 2,
                 Some(b'"') => {
                     self.i += 1;
@@ -125,9 +125,9 @@ impl<'a> P<'a> {
         }
         let lit = &self.s[start..self.i];
         if build {
-            serde_json::from_str::<String>(lit).map_err(|e| format!("JSON inválido: {e}"))
+            serde_json::from_str::<String>(lit).map_err(|e| format!("Invalid JSON: {e}"))
         } else {
-            serde_json::from_str::<serde::de::IgnoredAny>(lit).map(|_| String::new()).map_err(|e| format!("JSON inválido: {e}"))
+            serde_json::from_str::<serde::de::IgnoredAny>(lit).map(|_| String::new()).map_err(|e| format!("Invalid JSON: {e}"))
         }
     }
     fn object(&mut self, build: bool, keep: Option<&[&str]>, depth: usize) -> Result<J, String> {
@@ -141,12 +141,12 @@ impl<'a> P<'a> {
         loop {
             self.ws();
             if self.peek() != Some(b'"') {
-                return self.err("esperava o nome de uma chave");
+                return self.err("expected a key name");
             }
             let k = self.string(true)?;
             self.ws();
             if self.peek() != Some(b':') {
-                return self.err("esperava ':'");
+                return self.err("expected ':'");
             }
             self.i += 1;
             let keep_it = build && keep.map_or(true, |ks| ks.contains(&k.as_str()));
@@ -161,18 +161,18 @@ impl<'a> P<'a> {
                     self.i += 1;
                     break;
                 }
-                _ => return self.err("esperava ',' ou '}'"),
+                _ => return self.err("expected ',' or '}'"),
             }
         }
         Ok(if build { J::Obj(v) } else { J::Null })
     }
     fn value(&mut self, build: bool, depth: usize) -> Result<J, String> {
         if depth > MAX_DEPTH {
-            return self.err("aninhamento profundo demais");
+            return self.err("nesting too deep");
         }
         self.ws();
         match self.peek() {
-            None => self.err("fim inesperado"),
+            None => self.err("unexpected end"),
             Some(b'{') => self.object(build, None, depth),
             Some(b'[') => {
                 self.i += 1;
@@ -194,7 +194,7 @@ impl<'a> P<'a> {
                             self.i += 1;
                             break;
                         }
-                        _ => return self.err("esperava ',' ou ']'"),
+                        _ => return self.err("expected ',' or ']'"),
                     }
                 }
                 Ok(if build { J::Arr(v) } else { J::Null })
@@ -221,10 +221,10 @@ impl<'a> P<'a> {
                     self.i += 1;
                 }
                 let lit = &self.s[start..self.i];
-                serde_json::from_str::<serde::de::IgnoredAny>(lit).map_err(|_| format!("JSON inválido: número `{lit}`"))?;
+                serde_json::from_str::<serde::de::IgnoredAny>(lit).map_err(|_| format!("Invalid JSON: number `{lit}`"))?;
                 Ok(if build { J::Num(lit.to_string()) } else { J::Null })
             }
-            Some(_) => self.err("valor inesperado"),
+            Some(_) => self.err("unexpected value"),
         }
     }
 }
@@ -236,7 +236,7 @@ impl J {
         let v = p.value(true, 0)?;
         p.ws();
         if p.i != p.b.len() {
-            return p.err("texto depois do JSON");
+            return p.err("text after the JSON");
         }
         Ok(v)
     }
@@ -247,12 +247,12 @@ impl J {
         let mut p = P { b: s.as_bytes(), s, i: 0 };
         p.ws();
         if p.peek() != Some(b'{') {
-            return p.err("o corpo deve ser um objeto");
+            return p.err("the body must be an object");
         }
         let v = p.object(true, Some(keys), 0)?;
         p.ws();
         if p.i != p.b.len() {
-            return p.err("texto depois do JSON");
+            return p.err("text after the JSON");
         }
         match v {
             J::Obj(m) => Ok(m),
@@ -351,28 +351,28 @@ pub fn parse_tools(raw: &str) -> Result<Vec<Tool>, String> {
     let items = match members.iter().rev().find(|(k, _)| k == "tools") {
         Some((_, J::Arr(a))) => a,
         Some((_, J::Null)) | None => return Ok(vec![]),
-        _ => return Err("`tools` deve ser uma lista.".into()),
+        _ => return Err("`tools` must be a list.".into()),
     };
     if items.len() > MAX_TOOLS {
-        return Err(format!("`tools` tem {} itens; o máximo é {MAX_TOOLS}.", items.len()));
+        return Err(format!("`tools` has {} items; the maximum is {MAX_TOOLS}.", items.len()));
     }
     let mut out: Vec<Tool> = Vec::new();
     for (i, t) in items.iter().enumerate() {
         if t.get("type").and_then(J::as_str) != Some("function") {
-            return Err(format!("tools[{i}]: só `type: \"function\"` é suportado."));
+            return Err(format!("tools[{i}]: only `type: \"function\"` is supported."));
         }
-        let Some(f @ J::Obj(_)) = t.get("function") else { return Err(format!("tools[{i}]: falta o objeto `function`.")) };
+        let Some(f @ J::Obj(_)) = t.get("function") else { return Err(format!("tools[{i}]: the `function` object is missing.")) };
         let name = f.get("name").and_then(J::as_str).unwrap_or("");
         if !valid_name(name) {
-            return Err(format!("tools[{i}]: `function.name` inválido (use letras, números, `_`, `-` ou `.`, até 64 caracteres)."));
+            return Err(format!("tools[{i}]: invalid `function.name` (use letters, numbers, `_`, `-` or `.`, up to 64 characters)."));
         }
         if let Some(p) = f.get("parameters") {
             if !matches!(p, J::Obj(_) | J::Null) {
-                return Err(format!("tools[{i}]: `function.parameters` deve ser um objeto (JSON Schema)."));
+                return Err(format!("tools[{i}]: `function.parameters` must be an object (JSON Schema)."));
             }
         }
         if out.iter().any(|x| x.name == name) {
-            return Err(format!("tools[{i}]: o nome `{name}` está repetido."));
+            return Err(format!("tools[{i}]: the name `{name}` is repeated."));
         }
         out.push(Tool { name: name.to_string(), json: t.clone() });
     }
@@ -394,13 +394,13 @@ pub fn parse_choice(v: Option<&Value>) -> Result<ToolChoice, String> {
             "auto" => Ok(ToolChoice::Auto),
             "none" => Ok(ToolChoice::None),
             "required" => Ok(ToolChoice::Required),
-            other => Err(format!("`tool_choice` desconhecido: `{other}` (use auto, none, required ou {{\"type\":\"function\",\"function\":{{\"name\":...}}}}).")),
+            other => Err(format!("unknown `tool_choice`: `{other}` (use auto, none, required or {{\"type\":\"function\",\"function\":{{\"name\":...}}}}).")),
         },
         Some(o) if o.get("type").and_then(Value::as_str) == Some("function") => match o.pointer("/function/name").and_then(Value::as_str) {
             Some(n) if !n.is_empty() => Ok(ToolChoice::Named(n.to_string())),
-            _ => Err("`tool_choice` com `type: function` precisa de `function.name`.".into()),
+            _ => Err("`tool_choice` with `type: function` needs `function.name`.".into()),
         },
-        Some(_) => Err("`tool_choice` inválido.".into()),
+        Some(_) => Err("Invalid `tool_choice`.".into()),
     }
 }
 
@@ -440,14 +440,14 @@ pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, Str
     };
     let choice = parse_choice(body.get("tool_choice"))?;
     let has_tools = body.get("tools").is_some_and(|t| !t.is_null() && t.as_array().map(|a| !a.is_empty()).unwrap_or(true));
-    let mut tools = if has_tools { parse_tools(std::str::from_utf8(raw).map_err(|_| "corpo não é UTF-8.".to_string())?)? } else { vec![] };
+    let mut tools = if has_tools { parse_tools(std::str::from_utf8(raw).map_err(|_| "the body is not UTF-8.".to_string())?)? } else { vec![] };
     match &choice {
         ToolChoice::None => tools.clear(), // o modelo nem vê as ferramentas
-        ToolChoice::Required if tools.is_empty() => return Err("`tool_choice: required` precisa de `tools`.".into()),
+        ToolChoice::Required if tools.is_empty() => return Err("`tool_choice: required` needs `tools`.".into()),
         ToolChoice::Named(n) => {
             tools.retain(|t| &t.name == n);
             if tools.is_empty() {
-                return Err(format!("`tool_choice` pede a função `{n}`, que não está em `tools`."));
+                return Err(format!("`tool_choice` asks for the function `{n}`, which is not in `tools`."));
             }
         }
         _ => {}
@@ -472,7 +472,7 @@ struct RCall {
 }
 
 fn normalize(messages: &Value) -> Result<Vec<M>, String> {
-    let arr = messages.as_array().ok_or("`messages` ausente.")?;
+    let arr = messages.as_array().ok_or("`messages` is missing.")?;
     let mut out = Vec::new();
     for m in arr {
         let content = crate::openai::content_text(m.get("content").unwrap_or(&Value::Null))?;
@@ -483,8 +483,8 @@ fn normalize(messages: &Value) -> Result<Vec<M>, String> {
             "assistant" => {
                 let mut calls = Vec::new();
                 for c in m.get("tool_calls").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
-                    let f = c.get("function").ok_or("`tool_calls[].function` ausente.")?;
-                    let name = f.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).ok_or("`tool_calls[].function.name` ausente.")?;
+                    let f = c.get("function").ok_or("`tool_calls[].function` is missing.")?;
+                    let name = f.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).ok_or("`tool_calls[].function.name` is missing.")?;
                     let args = match f.get("arguments") {
                         None | Some(Value::Null) => "{}".to_string(),
                         Some(Value::String(s)) => s.clone(),
@@ -494,7 +494,7 @@ fn normalize(messages: &Value) -> Result<Vec<M>, String> {
                 }
                 M::Asst(content, calls)
             }
-            other => return Err(format!("papel `{other}` não é suportado (use system, user, assistant ou tool).")),
+            other => return Err(format!("role `{other}` is not supported (use system, user, assistant or tool).")),
         });
     }
     if out.is_empty() {
@@ -513,7 +513,7 @@ fn args_spaced(args: &str, call: &str) -> Result<String, String> {
     if a.is_empty() {
         return Ok("{}".into());
     }
-    J::parse(a).map(|j| j.render(Style::Spaced)).map_err(|e| format!("`arguments` da chamada `{call}` não é JSON válido: {e}"))
+    J::parse(a).map(|j| j.render(Style::Spaced)).map_err(|e| format!("`arguments` of the call `{call}` is not valid JSON: {e}"))
 }
 
 /// Escreve as mensagens como o template do modelo. Com `tools` vazio, só o histórico (sem o bloco de ferramentas).
@@ -618,7 +618,7 @@ fn render_llama3(msgs: &[M], tools: &[Tool]) -> Result<Vec<ChatMsg>, String> {
             M::Asst(c, calls) if calls.is_empty() => out.push(msg("assistant", c.clone())),
             M::Asst(_, calls) => {
                 if calls.len() != 1 {
-                    return Err("O template do Llama 3 só aceita UMA chamada de função por mensagem do assistente no histórico.".into());
+                    return Err("The Llama 3 template only accepts ONE function call per assistant message in the history.".into());
                 }
                 let c = &calls[0];
                 out.push(msg("assistant", format!("{{\"name\": \"{}\", \"parameters\": {}}}", c.name, args_spaced(&c.args, &c.name)?)));
@@ -664,22 +664,22 @@ const PYTHON_TAG: &str = "<|python_tag|>";
 
 /// Uma chamada em JSON: `{"name": ..., "arguments"|"parameters": {...}}`. Confere o nome e que os argumentos são um objeto.
 fn one_call(seg: &str, offered: &[String], new_id: &mut dyn FnMut() -> String) -> Result<Call, String> {
-    let j = J::parse(seg).map_err(|e| format!("a chamada não é JSON válido ({e})"))?;
+    let j = J::parse(seg).map_err(|e| format!("the call is not valid JSON ({e})"))?;
     if !matches!(j, J::Obj(_)) {
-        return Err("a chamada não é um objeto JSON".into());
+        return Err("the call is not a JSON object".into());
     }
-    let name = j.get("name").and_then(J::as_str).ok_or("a chamada não tem `name`")?;
+    let name = j.get("name").and_then(J::as_str).ok_or("the call has no `name`")?;
     if !offered.iter().any(|o| o == name) {
-        return Err(format!("a função `{name}` não está em `tools`"));
+        return Err(format!("the function `{name}` is not in `tools`"));
     }
     let arguments = match j.get("arguments").or_else(|| j.get("parameters")) {
         None | Some(J::Null) => "{}".to_string(),
         Some(a @ J::Obj(_)) => a.render(Style::Compact),
         Some(J::Str(s)) => match J::parse(s) {
             Ok(a @ J::Obj(_)) => a.render(Style::Compact),
-            _ => return Err(format!("`arguments` de `{name}` não é um objeto JSON válido")),
+            _ => return Err(format!("`arguments` of `{name}` is not a valid JSON object")),
         },
-        Some(_) => return Err(format!("`arguments` de `{name}` deve ser um objeto JSON")),
+        Some(_) => return Err(format!("`arguments` of `{name}` must be a JSON object")),
     };
     Ok(Call { id: new_id(), name: name.to_string(), arguments })
 }
@@ -729,10 +729,10 @@ fn parse_llama3(text: &str, offered: &[String], new_id: &mut dyn FnMut() -> Stri
         t = t.strip_suffix(end).unwrap_or(t).trim_end();
     }
     if !t.starts_with('{') {
-        return if tagged { Outcome::invalid(text, "depois de `<|python_tag|>` não veio um objeto JSON (ferramentas embutidas do Llama não são suportadas)".into()) } else { Outcome::plain(text) };
+        return if tagged { Outcome::invalid(text, "no JSON object came after `<|python_tag|>` (the built-in Llama tools are not supported)".into()) } else { Outcome::plain(text) };
     }
     match J::parse(t) {
-        Err(e) => Outcome::invalid(text, format!("a chamada não é JSON válido ({e})")),
+        Err(e) => Outcome::invalid(text, format!("the call is not valid JSON ({e})")),
         // JSON válido sem `name`: é só texto (por exemplo, o usuário pediu JSON)
         Ok(j) if !tagged && j.get("name").is_none() => Outcome::plain(text),
         Ok(_) => match one_call(t, offered, new_id) {
@@ -941,7 +941,7 @@ mod tests {
             assert!(J::parse(bad).is_err(), "devia recusar {bad:?}");
         }
         let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
-        assert!(J::parse(&deep).is_err(), "aninhamento profundo demais");
+        assert!(J::parse(&deep).is_err(), "nesting too deep");
         // `parse_members` guarda só o que pediu, mas confere o resto
         let m = J::parse_members(r#"{"messages":[{"content":"é"}],"tools":[1],"n":2}"#, &["tools"]).unwrap();
         assert_eq!(m.len(), 1);
@@ -1027,7 +1027,7 @@ mod tests {
         let e = plan(&b, raw.as_bytes(), &ToolSupport::no_template("gemma3")).unwrap_err();
         assert!(e.contains("gemma3") && e.contains("Qwen2.5") && e.contains("Llama 3"), "{e}");
         let e = plan(&b, raw.as_bytes(), &ToolSupport::llama_cpp()).unwrap_err();
-        assert!(e.contains("motor próprio") && e.contains("Qwen2.5"), "{e}");
+        assert!(e.contains("own engine") && e.contains("Qwen2.5"), "{e}");
         assert!(ToolSupport::not_implemented("Mistral").describe()["supported"] == false);
         assert_eq!(ToolSupport::Yes(ToolFormat::Llama3).describe()["valid_json_guaranteed"], false);
     }
@@ -1191,15 +1191,15 @@ mod tests {
     fn hermes_never_invents_a_call() {
         let f = hermes(false, true);
         let cases = [
-            ("<tool_call>\n{\"name\": \"a\", \"arguments\": {\"city\": \n</tool_call>", "JSON inválido"),
-            ("<tool_call>\n{\"name\": \"a\", \"arguments\": {\"city\": \"Pa", "JSON inválido"), // cortado (max_tokens)
-            ("<tool_call>\n{\"name\": \"outra\", \"arguments\": {}}\n</tool_call>", "não está em `tools`"),
+            ("<tool_call>\n{\"name\": \"a\", \"arguments\": {\"city\": \n</tool_call>", "Invalid JSON"),
+            ("<tool_call>\n{\"name\": \"a\", \"arguments\": {\"city\": \"Pa", "Invalid JSON"), // cortado (max_tokens)
+            ("<tool_call>\n{\"name\": \"outra\", \"arguments\": {}}\n</tool_call>", "is not in `tools`"),
             ("<tool_call>\n{\"arguments\": {}}\n</tool_call>", "name"),
-            ("<tool_call>\n{\"name\": \"a\", \"arguments\": [1]}\n</tool_call>", "objeto"),
-            ("<tool_call>\n{\"name\": \"a\", \"arguments\": \"nao json\"}\n</tool_call>", "objeto JSON válido"),
-            ("<tool_call>\n[1]\n</tool_call>", "objeto"),
+            ("<tool_call>\n{\"name\": \"a\", \"arguments\": [1]}\n</tool_call>", "object"),
+            ("<tool_call>\n{\"name\": \"a\", \"arguments\": \"nao json\"}\n</tool_call>", "valid JSON object"),
+            ("<tool_call>\n[1]\n</tool_call>", "object"),
             // uma boa e uma ruim: tudo ou nada
-            ("<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call><tool_call>{ruim}</tool_call>", "JSON inválido"),
+            ("<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call><tool_call>{ruim}</tool_call>", "Invalid JSON"),
         ];
         for (text, why) in cases {
             let o = parse(&f, text, &["a"]);

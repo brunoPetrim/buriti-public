@@ -205,7 +205,7 @@ function makeBackend(browser, could) {
     const cands = [process.env.BURITI_GECKODRIVER, process.env.GECKOWEBDRIVER && path.join(process.env.GECKOWEBDRIVER, "geckodriver"), "/usr/local/share/gecko_driver/geckodriver", "/opt/homebrew/bin/geckodriver", "/usr/local/bin/geckodriver", which("geckodriver")].filter(Boolean);
     const exe = cands.find(exists);
     if (!exe) { could.push("Firefox: no geckodriver found in the known places of the runner images (set BURITI_GECKODRIVER)."); return null; }
-    return new WebDriver("firefox", exe, { browserName: "firefox", "moz:firefoxOptions": { args: ["-headless"] } });
+    return new WebDriver("firefox", exe, { browserName: "firefox", "moz:firefoxOptions": { args: ["-headless"], prefs: { "focusmanager.testmode": true } } });
   }
   if (browser === "safari") {
     const exe = [process.env.BURITI_SAFARIDRIVER, "/usr/bin/safaridriver"].filter(Boolean).find(exists);
@@ -406,7 +406,26 @@ async function suiteKbd(be, app, lang, R, check) {
   } catch (e) { check("kbd", "report dialog: ran", false, e.message); }
 }
 
+// Safari's driver does not load file:// pages (every site screenshot was the same blank page), so it gets the site over a local http server
 async function suiteSite(be, R, check, saveShot) {
+  if (be.name !== "safari") return suiteSiteRun(be, R, check, saveShot, null);
+  const root = process.cwd();
+  const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".xml": "application/xml", ".txt": "text/plain", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+  const srv = http.createServer((req, res) => {
+    let p = "/";
+    try { p = decodeURIComponent((req.url || "/").split("?")[0].split("#")[0]); } catch (_) {}
+    if (p.endsWith("/")) p += "index.html";
+    const f = path.resolve(root, "." + p);
+    if (!f.startsWith(path.resolve(root) + path.sep) || !exists(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "Content-Type": TYPES[path.extname(f)] || "application/octet-stream" });
+    fs.createReadStream(f).pipe(res);
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const base = "http://127.0.0.1:" + srv.address().port + "/";
+  try { await suiteSiteRun(be, R, check, saveShot, (p) => base + (p ? p + "/" : "")); } finally { srv.close(); }
+}
+
+async function suiteSiteRun(be, R, check, saveShot, urlFor) {
   const root = process.cwd();
   // `web` matches the language-folder pattern but it is the PROGRAM's own page (served by the program, with its scripts from routes that do not
   // exist on file://), not a page of the site: opening it from disk always fails (I18N is not defined, no logo), so it is left out
@@ -416,7 +435,7 @@ async function suiteSite(be, R, check, saveShot) {
   const pages = ["", ...langDirs];
   const VPS = [["desktop", 1280, 900], ["phone", 390, 800]];
   const RTL = new Set(["ar", "ur"]);
-  const toUrl = (p) => "file://" + (process.platform === "win32" ? "/" : "") + path.join(root, p, "index.html").replace(/\\/g, "/");
+  const toUrl = urlFor || ((p) => "file://" + (process.platform === "win32" ? "/" : "") + path.join(root, p, "index.html").replace(/\\/g, "/"));
   let bad = 0;
   for (const [vp, w, h] of VPS) {
     await be.viewport(w, h, vp === "phone");

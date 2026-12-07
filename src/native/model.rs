@@ -14,6 +14,10 @@ pub(crate) mod starcoder2;
 #[path = "qwen35.rs"]
 pub(crate) mod qwen35;
 
+// Encoder-only models (XLM-RoBERTa bge-m3 and its reranker, EmbeddingGemma): bidirectional attention, own file tree.
+#[path = "encoder/mod.rs"]
+pub(crate) mod encoder;
+
 // gpt-oss (D171): forward pass, loader pieces and tests in their own file, same pattern as StarCoder2 and Qwen3.5.
 #[path = "gptoss/oss.rs"]
 pub(crate) mod oss;
@@ -22,6 +26,11 @@ pub(crate) mod oss;
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
+
+/// GLM-OCR text model against a naive f64 reference on a synthetic model.
+#[cfg(test)]
+#[path = "glm_text_tests.rs"]
+mod glm_text_tests;
 
 /// LoRA adapters (D127): tests on synthetic models and adapters.
 #[cfg(test)]
@@ -173,7 +182,7 @@ impl Tensor {
     /// Fatia de `count` linhas a partir da linha `start` (as linhas são contíguas): Q/K/V e gate/up
     /// fundidos (Phi-3) viram tensores independentes sem copiar nada.
     fn slice_rows(&self, start: usize, count: usize) -> Tensor {
-        debug_assert!(self.rep.is_none(), "fatiar antes de reempacotar");
+        debug_assert!(self.rep.is_none(), "slice before repacking");
         Tensor { dtype: self.dtype, rows: count, cols: self.cols, off: self.off + start * self.row_bytes, row_bytes: self.row_bytes, rep: None }
     }
 
@@ -266,6 +275,8 @@ pub struct Model {
 struct Mrope {
     /// how many rotary pairs follow the temporal, row and column position (`rope.dimension_sections`)
     sections: [usize; 3],
+    /// Qwen3-VL turns the pairs in an interleaved pattern (imrope); GLM-OCR uses plain sections (t, then h, then w)
+    interleaved: bool,
     /// the first layers that receive DeepStack image features after their output
     n_deepstack: usize,
 }
@@ -302,7 +313,12 @@ pub fn mrope_position(spans: &[ImageSpan], i: usize) -> [usize; 3] {
 
 /// Which position turns rotary pair `j` in the interleaved M-RoPE: 0 temporal, 1 row, 2 column, 3 the unused 4th one
 /// (always 0 for this model). Same choice as `ggml_mrope_cache_init` with `is_imrope`.
-fn mrope_axis(j: usize, s: [usize; 3]) -> usize {
+fn mrope_axis(j: usize, s: [usize; 3], interleaved: bool) -> usize {
+    if !interleaved {
+        // plain M-RoPE (`ggml_mrope_cache_init` without `is_imrope`): the pairs are cut into the temporal, row and column sections
+        // in this order; whatever is left over uses the 4th (always 0) position
+        return if j < s[0] { 0 } else if j < s[0] + s[1] { 1 } else if j < s[0] + s[1] + s[2] { 2 } else { 3 };
+    }
     if j % 3 == 1 && j < 3 * s[1] {
         1
     } else if j % 3 == 2 && j < 3 * s[2] {
@@ -315,9 +331,9 @@ fn mrope_axis(j: usize, s: [usize; 3]) -> usize {
 }
 
 /// `(sin, cos)` of every rotary pair of a token at `[t, h, w]`.
-fn mrope_cs(out: &mut [(f32, f32)], pos: [usize; 3], inv_freq: &[f32], sections: [usize; 3], mscale: f32) {
+fn mrope_cs(out: &mut [(f32, f32)], pos: [usize; 3], inv_freq: &[f32], sections: [usize; 3], interleaved: bool, mscale: f32) {
     for (j, o) in out.iter_mut().enumerate() {
-        let axis = mrope_axis(j, sections);
+        let axis = mrope_axis(j, sections, interleaved);
         let p = if axis < 3 { pos[axis] } else { 0 };
         let (sin, cos) = rope_sin_cos(p as f32 * inv_freq[j]);
         *o = (sin * mscale, cos * mscale);
@@ -389,8 +405,8 @@ impl Model {
         if arch == "starcoder2" {
             return starcoder2::load(g, repack);
         }
-        if arch == "qwen35" {
-            return qwen35::load(g, repack);
+        if arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" {
+            return qwen35::load(g, repack, &arch);
         }
         // Qwen2: RoPE "NeoX" (pares i, i+hd/2), com viés em Q/K/V. Llama 3.x: RoPE de pares adjacentes
         // (os pesos Q/K do GGUF já vêm permutados para isso), sem viés, com fatores de frequência.
@@ -398,6 +414,8 @@ impl Model {
         // `head_dim` explícito no arquivo (pode diferir de n_embd / n_head).
         let rope_norm = match arch.as_str() {
             "qwen2" | "qwen3" | "qwen3vl" | "gemma2" | "gemma3" | "phi3" => false,
+            // GLM-OCR (D-draft): M-RoPE with NeoX pairing (`LLAMA_ROPE_TYPE_MROPE`: `rotate_pairs` with offset n_dims/2)
+            "glm4" => false,
             "llama" => true,
             // MoE: OLMoE e Qwen3-MoE usam o RoPE "NeoX" e o Granite-MoE o de pares adjacentes (conferido no llama.cpp b12606)
             "olmoe" | "qwen3moe" => false,
@@ -408,12 +426,14 @@ impl Model {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35, llama / Llama 3.x, gemma2/gemma3, phi3, starcoder2, olmoe, granitemoe, qwen3moe and gpt-oss). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next, llama / Llama 3.x, gemma2/gemma3, phi3, starcoder2, olmoe, granitemoe, qwen3moe and gpt-oss). Use the llama.cpp engine."),
                 ))
             }
         };
         let key = |k: &str| format!("{arch}.{k}");
         let n_layer = g.u64(&key("block_count"))? as usize;
+        // GLM-OCR: the last `nextn_predict_layers` blocks are the multi-token-prediction head, not part of the forward pass (llama.cpp skips them)
+        let n_layer = if arch == "glm4" { n_layer.saturating_sub(g.u64(&key("nextn_predict_layers")).unwrap_or(0) as usize) } else { n_layer };
         let n_embd = g.u64(&key("embedding_length"))? as usize;
         let mut n_ff = g.u64(&key("feed_forward_length"))? as usize;
         let n_head = g.u64(&key("attention.head_count"))? as usize;
@@ -422,24 +442,24 @@ impl Model {
         let eps = g.f64(&key("attention.layer_norm_rms_epsilon")).unwrap_or(1e-6) as f32;
         let theta = g.f64(&key("rope.freq_base")).unwrap_or(10000.0) as f32;
         if n_head == 0 || n_kv == 0 || n_head % n_kv != 0 {
-            return Err("hiperparâmetros inconsistentes no modelo".into());
+            return Err("inconsistent hyperparameters in the model".into());
         }
         // head_dim: o valor explícito do arquivo (Qwen3, Gemma) ou n_embd / n_head
         let head_dim = match g.u64(&key("attention.key_length")) {
             Ok(k) => k as usize,
             Err(_) => {
                 if n_embd % n_head != 0 {
-                    return Err("hiperparâmetros inconsistentes no modelo (n_embd não divisível por n_head)".into());
+                    return Err("inconsistent hyperparameters in the model (n_embd not divisible by n_head)".into());
                 }
                 n_embd / n_head
             }
         };
         if head_dim == 0 || head_dim % 2 != 0 {
-            return Err("head_dim ímpar não suportado".into());
+            return Err("odd head_dim is not supported".into());
         }
         if let Ok(x) = g.u64(&key("attention.value_length")) {
             if x as usize != head_dim {
-                return Err(format!("{arch}.attention.value_length = {x} difere de head_dim = {head_dim}: não suportado pelo motor próprio"));
+                return Err(format!("{arch}.attention.value_length = {x} differs from head_dim = {head_dim}: not supported by the own engine"));
             }
         }
         // RoPE parcial (Phi-4-mini): só as primeiras `n_rot` dimensões de cada cabeça giram; o resto passa direto
@@ -448,7 +468,7 @@ impl Model {
             Err(_) => head_dim,
         };
         if n_rot == 0 || n_rot % 2 != 0 || n_rot > head_dim {
-            return Err(format!("{arch}.rope.dimension_count = {n_rot} inválido para head_dim = {head_dim}"));
+            return Err(format!("{arch}.rope.dimension_count = {n_rot} is invalid for head_dim = {head_dim}"));
         }
 
         let tok = Tokenizer::from_gguf(&g)?;
@@ -494,7 +514,7 @@ impl Model {
         let moe_arch = granite || qwen_moe || is_oss || arch == "olmoe";
         let (n_expert, n_expert_used) = if moe_arch { (g.u64(&key("expert_count"))? as usize, g.u64(&key("expert_used_count"))? as usize) } else { (0, 0) };
         if moe_arch && (n_expert == 0 || n_expert_used == 0 || n_expert_used > n_expert) {
-            return Err("hiperparâmetros inconsistentes no modelo (especialistas)".into());
+            return Err("inconsistent hyperparameters in the model (experts)".into());
         }
         // Qwen3-MoE: cada especialista tem `expert_feed_forward_length` (ou, sem a chave, n_ff / usados, como o llama.cpp);
         // nos outros MoE o `feed_forward_length` já é o do especialista
@@ -506,7 +526,7 @@ impl Model {
         }
 
         // Qwen3-VL: the sections of the 3D rotary embedding and the DeepStack layer count, checked against head_dim
-        let mrope = if arch == "qwen3vl" {
+        let mrope = if arch == "qwen3vl" || arch == "glm4" {
             let bad = || "inconsistent hyperparameters in the model (rope.dimension_sections / n_deepstack_layers)".to_string();
             let list: Vec<usize> = g
                 .meta
@@ -524,7 +544,7 @@ impl Model {
             if n_deepstack > n_layer {
                 return Err(bad());
             }
-            Some(Mrope { sections: [list[0], list[1], list[2]], n_deepstack })
+            Some(Mrope { sections: [list[0], list[1], list[2]], interleaved: arch == "qwen3vl", n_deepstack })
         } else {
             None
         };
@@ -540,7 +560,7 @@ impl Model {
             Err(_) => t("token_embd.weight")?, // embeddings compartilhados
         };
         if embd.cols != n_embd || embd.rows < n_vocab || output.cols != n_embd {
-            return Err("formato de token_embd/output inesperado".into());
+            return Err("unexpected shape of token_embd/output".into());
         }
 
         // Phi-3: janela deslizante em TODAS as camadas (`sliding_window`, 2047 no mini-4k). O RoPE com
@@ -557,7 +577,7 @@ impl Model {
             // (`ffn_up` com 2·n_ff linhas: [gate | up]). As linhas são contíguas, então são "fatias".
             let (wq, wk, wv) = match t(&p("attn_qkv.weight")) {
                 Ok(qkv) if qkv.rows == q_dim + 2 * kv_dim => (qkv.slice_rows(0, q_dim), qkv.slice_rows(q_dim, kv_dim), qkv.slice_rows(q_dim + kv_dim, kv_dim)),
-                Ok(_) => return Err(format!("attn_qkv com formato inesperado na camada {i}")),
+                Ok(_) => return Err(format!("attn_qkv has an unexpected shape in layer {i}")),
                 Err(_) => (t(&p("attn_q.weight"))?, t(&p("attn_k.weight"))?, t(&p("attn_v.weight"))?),
             };
             let (w_gate, w_up, w_down, moe) = if moe_arch {
@@ -578,7 +598,7 @@ impl Model {
                     || up.cols != n_embd || up.rows != n_expert * n_ff
                     || down.cols != n_ff || down.rows != n_expert * n_embd
                 {
-                    return Err(format!("formato inesperado dos especialistas na camada {i}"));
+                    return Err(format!("unexpected expert shapes in layer {i}"));
                 }
                 let experts = (0..n_expert)
                     .map(|e| Expert { gate: gate.slice_rows(e * n_ff, n_ff), up: up.slice_rows(e * n_ff, n_ff), down: down.slice_rows(e * n_embd, n_embd) })
@@ -589,7 +609,7 @@ impl Model {
             } else {
                 let gu = t(&p("ffn_up.weight"))?;
                 if gu.rows != 2 * n_ff {
-                    return Err(format!("ffn_up com formato inesperado na camada {i}"));
+                    return Err(format!("ffn_up has an unexpected shape in layer {i}"));
                 }
                 (gu.slice_rows(0, n_ff), gu.slice_rows(n_ff, n_ff), t(&p("ffn_down.weight"))?, None)
             };
@@ -636,7 +656,7 @@ impl Model {
                 && (l.post_attn_norm.is_empty() || l.post_attn_norm.len() == n_embd)
                 && (l.post_ffn_norm.is_empty() || l.post_ffn_norm.len() == n_embd);
             if !ok {
-                return Err(format!("formato inesperado de tensores na camada {i}"));
+                return Err(format!("unexpected tensor shapes in layer {i}"));
             }
             layers.push(l);
         }
@@ -664,9 +684,9 @@ impl Model {
             // continuam mapeadas e legíveis, apenas saem da RAM do processo até alguém tocá-las de novo).
             let freed: usize = if g.mmap.is_map() { released.iter().map(|&(o, n)| release_pages(&g.mmap, o, n)).sum() } else { 0 };
             if n_rep > 0 && std::env::var_os("BURITI_DIAG").is_some() {
-                eprintln!("[native] páginas do mmap liberadas do conjunto de trabalho: {:.1} MB", freed as f64 / 1e6);
+                eprintln!("[native] mmap pages released from the working set: {:.1} MB", freed as f64 / 1e6);
                 let kinds: Vec<String> = by_dtype.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| format!("{n} {}", Dtype::NAMES[i])).collect();
-                eprintln!("[native] reempacotados {n_rep} tensores ({}): {:.1} MB -> {:.1} MB em {:.2} s", kinds.join(", "), rep_src as f64 / 1e6, rep_dst as f64 / 1e6, t0.elapsed().as_secs_f64());
+                eprintln!("[native] repacked {n_rep} tensors ({}): {:.1} MB -> {:.1} MB in {:.2} s", kinds.join(", "), rep_src as f64 / 1e6, rep_dst as f64 / 1e6, t0.elapsed().as_secs_f64());
             }
         }
 
@@ -676,7 +696,7 @@ impl Model {
         // longos); a frequência efetiva é theta^(-2i/n) / fator. Sem o tensor, fator 1.
         let factors = if g.tensors.contains_key("rope_freqs.weight") { v("rope_freqs.weight")? } else { vec![1.0; half] };
         if factors.len() != half {
-            return Err(format!("rope_freqs.weight com {} valores; esperado {half}", factors.len()));
+            return Err(format!("rope_freqs.weight has {} values; expected {half}", factors.len()));
         }
         // Phi-3.5 / Phi-4-mini ("longrope"): dois conjuntos de fatores, `short` (contexto configurado até o
         // original) e `long` (acima dele), escolhidos como no llama.cpp pelo contexto configurado.
@@ -686,7 +706,7 @@ impl Model {
             }
             let f = load_vec(&g, name)?;
             if f.len() != half {
-                return Err(format!("{name} com {} valores; esperado {half}", f.len()));
+                return Err(format!("{name} has {} values; expected {half}", f.len()));
             }
             Ok(Some(f))
         };
@@ -851,7 +871,7 @@ impl Model {
         let t0 = std::time::Instant::now();
         if let Some(rp) = &t.rep {
             // Q4_K reempacotado: grupos de 8 linhas, uma ativação (mesmas contas do x4/x8 do matmat)
-            let a = act.expect("tensor reempacotado exige ativação int8");
+            let a = act.expect("a repacked tensor needs an int8 activation");
             assert_eq!(out.len(), t.rows);
             out.par_chunks_mut(16).enumerate().for_each(|(ci, chunk)| {
                 for (gi, o8) in chunk.chunks_exact_mut(8).enumerate() {
@@ -883,123 +903,7 @@ impl Model {
     /// Cada linha de pesos é lida uma vez e usada para os `n` vetores: o prefill deixa de ser
     /// limitado pela banda da RAM.
     fn matmat(&self, t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
-        let xr;
-        let xs = if matches!(t.dtype, Dtype::BF16) && super::quant::bf16_act() {
-            xr = super::quant::round_bf16(xs);
-            &xr[..]
-        } else {
-            xs
-        };
-        let cols = t.cols;
-        debug_assert_eq!(xs.len(), n * cols);
-        debug_assert_eq!(out.len(), n * rows_out);
-        debug_assert!(rows_out <= t.rows);
-        let mm = &self.gguf.mmap[..];
-        let t0 = std::time::Instant::now();
-        let acts: Vec<Option<Act>> = (0..n).into_par_iter().map(|i| Act::new(t.dtype, &xs[i * cols..(i + 1) * cols])).collect();
-        PH_NS[4].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-        let quantized = acts.iter().all(Option::is_some);
-        if let Some(rp) = &t.rep {
-            assert!(quantized && rows_out == t.rows, "tensor reempacotado exige ativação int8 e todas as linhas");
-            // Tarefas por conjunto de grupos de 8 linhas (~8 KB de pesos por tarefa, como no caminho antigo),
-            // lote de 8, 4 e 1 ativações: o mesmo resultado, bit a bit, para cada ativação em qualquer variante.
-            let (mm_bytes, _) = matmat_blocking();
-            let gpt = (mm_bytes / (8 * t.row_bytes.max(1))).max(1);
-            let ngroups = rows_out / 8;
-            let optr = SyncPtr(out.as_mut_ptr());
-            (0..ngroups.div_ceil(gpt)).into_par_iter().for_each(|ci| {
-                let a = |i: usize| acts[i].as_ref().unwrap();
-                for g in ci * gpt..(ci * gpt + gpt).min(ngroups) {
-                    // SAFETY: `out` tem n·rows_out elementos, exclusivo desta chamada; cada tarefa só escreve
-                    // nas colunas 8g..8g+8 dos seus grupos (disjuntos entre tarefas).
-                    let put = |tok: usize, r: &[f32; 8]| unsafe { std::ptr::copy_nonoverlapping(r.as_ptr(), optr.ptr().add(tok * rows_out + g * 8), 8) };
-                    let mut i = 0;
-                    while i + 8 <= n {
-                        let mut r = [[0f32; 8]; 8];
-                        rp.gemm::<8>(g, std::array::from_fn(|k| a(i + k)), &mut r);
-                        for k in 0..8 {
-                            put(i + k, &r[k]);
-                        }
-                        i += 8;
-                    }
-                    while i + 4 <= n {
-                        let mut r = [[0f32; 8]; 4];
-                        rp.gemm::<4>(g, std::array::from_fn(|k| a(i + k)), &mut r);
-                        for k in 0..4 {
-                            put(i + k, &r[k]);
-                        }
-                        i += 4;
-                    }
-                    while i < n {
-                        let mut r = [[0f32; 8]; 1];
-                        rp.gemm::<1>(g, [a(i)], &mut r);
-                        put(i, &r[0]);
-                        i += 1;
-                    }
-                }
-            });
-            let di = t.dtype as usize;
-            MV_NS[di].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-            MV_BYTES[di].fetch_add(rp.size_bytes() as u64, std::sync::atomic::Ordering::Relaxed);
-            return;
-        }
-        // Blocagem para o cache L1: um punhado de linhas de pesos (~8 KB) fica quente enquanto
-        // percorremos os tokens de 8 em 8; as ativações do grupo (8 × cols bytes) também cabem.
-        let (mm_bytes, mm_rows) = matmat_blocking();
-        let rpc = (mm_bytes / t.row_bytes.max(1)).clamp(1, mm_rows);
-        let ntasks = rows_out.div_ceil(rpc);
-        // Cada tarefa é dona de um conjunto de LINHAS (de pesos) e escreve direto no destino na ordem
-        // [token][linha]: sem buffer intermediário nem transposição.
-        let optr = SyncPtr(out.as_mut_ptr());
-        (0..ntasks).into_par_iter().for_each(|ci| {
-            let r0 = ci * rpc;
-            let nr = rpc.min(rows_out - r0);
-            let row_of = |j: usize| t.row(mm, r0 + j);
-            // SAFETY: `out` tem n·rows_out elementos e é exclusivo desta chamada; esta tarefa só
-            // escreve nas colunas r0..r0+nr de cada token, e as tarefas têm intervalos de linhas disjuntos.
-            let put = |tok: usize, j: usize, v: f32| unsafe { *optr.ptr().add(tok * rows_out + r0 + j) = v };
-            if !quantized {
-                for j in 0..nr {
-                    for i in 0..n {
-                        put(i, j, dot_row(t.dtype, row_of(j), &xs[i * cols..(i + 1) * cols]));
-                    }
-                }
-                return;
-            }
-            let a = |i: usize| acts[i].as_ref().unwrap();
-            let mut i = 0;
-            while i + 8 <= n {
-                // 8 tokens por passada (formatos K: os pesos são desempacotados uma vez para os 8)
-                let g = [a(i), a(i + 1), a(i + 2), a(i + 3), a(i + 4), a(i + 5), a(i + 6), a(i + 7)];
-                for j in 0..nr {
-                    let r = dot_row_q_x8(t.dtype, row_of(j), g);
-                    for k in 0..8 {
-                        put(i + k, j, r[k]);
-                    }
-                }
-                i += 8;
-            }
-            while i + 4 <= n {
-                // 4 tokens por passada: os pesos são desempacotados uma vez só
-                let g = [a(i), a(i + 1), a(i + 2), a(i + 3)];
-                for j in 0..nr {
-                    let r = dot_row_q_x4(t.dtype, row_of(j), g);
-                    for k in 0..4 {
-                        put(i + k, j, r[k]);
-                    }
-                }
-                i += 4;
-            }
-            while i < n {
-                for j in 0..nr {
-                    put(i, j, dot_row_q(t.dtype, row_of(j), a(i)));
-                }
-                i += 1;
-            }
-        });
-        let di = t.dtype as usize;
-        MV_NS[di].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-        MV_BYTES[di].fetch_add((t.rows * t.row_bytes) as u64, std::sync::atomic::Ordering::Relaxed);
+        matmat_mm(&self.gguf.mmap[..], t, xs, n, rows_out, out)
     }
 
     /// Processa `tokens` (posições `start..start+n`) de uma vez — usado no prefill. Escreve o KV
@@ -1026,7 +930,7 @@ impl Model {
     /// A passagem é a mesma de `forward_batch` (mesmas contas, mesmo KV). StarCoder2 não é suportado.
     pub fn forward_hidden(&self, s: &mut Session, tokens: &[u32], start: usize, out: &mut Vec<f32>) -> Result<(), String> {
         if self.sc2.is_some() {
-            return Err("embeddings não são suportados para o StarCoder2 no motor próprio".into());
+            return Err("embeddings are not supported for StarCoder2 in the own engine".into());
         }
         if self.q35.is_some() {
             return Err("embeddings are not supported for Qwen3.5 in the own engine".into());
@@ -1049,7 +953,7 @@ impl Model {
             return;
         }
         if let Some(sc) = &self.sc2 {
-            assert!(embds.is_empty(), "entrada por embedding não suportada no StarCoder2");
+            assert!(embds.is_empty(), "embedding input is not supported in StarCoder2");
             return self.forward_batch_sc2(sc, s, tokens, start, want_logits);
         }
         if let Some(q) = &self.q35 {
@@ -1061,7 +965,7 @@ impl Model {
             return self.forward_batch_oss(o, s, tokens, start, want_logits);
         }
         let full = self.image_input_dim();
-        assert!(embds.iter().all(|(i, v)| *i < n && (v.len() == self.cfg.n_embd || v.len() == full)), "embedding de imagem com índice ou tamanho inválido");
+        assert!(embds.iter().all(|(i, v)| *i < n && (v.len() == self.cfg.n_embd || v.len() == full)), "image embedding with an invalid index or size");
         let c = &self.cfg;
         let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
         let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
@@ -1099,7 +1003,7 @@ impl Model {
         let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }]; // camadas locais (Gemma 3)
         for i in 0..n {
             if let Some(mr) = &self.mrope {
-                mrope_cs(&mut cs[i * half..(i + 1) * half], mrope_position(&s.spans, start + i), inv_g, mr.sections, m);
+                mrope_cs(&mut cs[i * half..(i + 1) * half], mrope_position(&s.spans, start + i), inv_g, mr.sections, mr.interleaved, m);
                 continue;
             }
             for j in 0..half {
@@ -1333,7 +1237,7 @@ impl Model {
         // Qwen3-VL: 3D positions (after an image the position is behind the sequence index)
         let mrope = self.mrope.as_ref().map(|mr| {
             let mut cs = vec![(0f32, 0f32); c.n_rot / 2];
-            mrope_cs(&mut cs, mrope_position(&s.spans, pos), self.inv_global(ctx_cfg), mr.sections, c.rope_mscale);
+            mrope_cs(&mut cs, mrope_position(&s.spans, pos), self.inv_global(ctx_cfg), mr.sections, mr.interleaved, c.rope_mscale);
             cs
         });
 
@@ -1517,19 +1421,19 @@ pub(crate) fn rope(v: &mut [f32], pos: usize, inv_freq: &[f32], norm: bool, msca
 }
 
 pub(super) fn load_tensor(g: &Gguf, name: &str) -> Result<Tensor, String> {
-    let info = g.tensors.get(name).ok_or_else(|| format!("tensor ausente: {name}"))?;
+    let info = g.tensors.get(name).ok_or_else(|| format!("missing tensor: {name}"))?;
     let dtype = Gguf::dtype_of(info).ok_or_else(|| crate::errcode::coded("err_quant", &[name, &info.ggml_type.to_string()], format!("tensor {name}: quantization type {} is not supported by the own engine yet", info.ggml_type)))?;
     let cols = info.dims[0];
     // dimensões absurdas (arquivo malformado) saturam e caem nas checagens abaixo, sem estouro
     let rows: usize = info.dims[1..].iter().fold(1, |n, &d| n.saturating_mul(d));
     let (be, bb) = dtype.block();
     if cols % be != 0 {
-        return Err(format!("tensor {name}: {cols} colunas não é múltiplo do bloco {be}"));
+        return Err(format!("tensor {name}: {cols} columns is not a multiple of the block size {be}"));
     }
     let row_bytes = (cols / be).saturating_mul(bb);
     let end = rows.checked_mul(row_bytes).and_then(|n| n.checked_add(info.offset));
     if end.is_none_or(|e| e > g.mmap.len()) {
-        return Err(format!("tensor {name} ultrapassa o tamanho do arquivo"));
+        return Err(format!("tensor {name} goes past the end of the file"));
     }
     Ok(Tensor { dtype, rows, cols, off: info.offset, row_bytes, rep: None })
 }
@@ -2232,6 +2136,126 @@ mod tests {
             println!("3 regiões com join: {:.1} µs por grupo", t0.elapsed().as_secs_f64() * 1e6 / n as f64);
         });
     }
+}
+
+/// `out = W · xs` for `n` vectors over the mapped weights `mm` (the body of `Model::matmat`, free so that the encoder models can use it).
+pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
+    let xr;
+    let xs = if matches!(t.dtype, Dtype::BF16) && super::quant::bf16_act() {
+        xr = super::quant::round_bf16(xs);
+        &xr[..]
+    } else {
+        xs
+    };
+    let cols = t.cols;
+    debug_assert_eq!(xs.len(), n * cols);
+    debug_assert_eq!(out.len(), n * rows_out);
+    debug_assert!(rows_out <= t.rows);
+    let t0 = std::time::Instant::now();
+    let acts: Vec<Option<Act>> = (0..n).into_par_iter().map(|i| Act::new(t.dtype, &xs[i * cols..(i + 1) * cols])).collect();
+    PH_NS[4].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    let quantized = acts.iter().all(Option::is_some);
+    if let Some(rp) = &t.rep {
+        assert!(quantized && rows_out == t.rows, "a repacked tensor needs an int8 activation and all the rows");
+        // Tarefas por conjunto de grupos de 8 linhas (~8 KB de pesos por tarefa, como no caminho antigo),
+        // lote de 8, 4 e 1 ativações: o mesmo resultado, bit a bit, para cada ativação em qualquer variante.
+        let (mm_bytes, _) = matmat_blocking();
+        let gpt = (mm_bytes / (8 * t.row_bytes.max(1))).max(1);
+        let ngroups = rows_out / 8;
+        let optr = SyncPtr(out.as_mut_ptr());
+        (0..ngroups.div_ceil(gpt)).into_par_iter().for_each(|ci| {
+            let a = |i: usize| acts[i].as_ref().unwrap();
+            for g in ci * gpt..(ci * gpt + gpt).min(ngroups) {
+                // SAFETY: `out` tem n·rows_out elementos, exclusivo desta chamada; cada tarefa só escreve
+                // nas colunas 8g..8g+8 dos seus grupos (disjuntos entre tarefas).
+                let put = |tok: usize, r: &[f32; 8]| unsafe { std::ptr::copy_nonoverlapping(r.as_ptr(), optr.ptr().add(tok * rows_out + g * 8), 8) };
+                let mut i = 0;
+                while i + 8 <= n {
+                    let mut r = [[0f32; 8]; 8];
+                    rp.gemm::<8>(g, std::array::from_fn(|k| a(i + k)), &mut r);
+                    for k in 0..8 {
+                        put(i + k, &r[k]);
+                    }
+                    i += 8;
+                }
+                while i + 4 <= n {
+                    let mut r = [[0f32; 8]; 4];
+                    rp.gemm::<4>(g, std::array::from_fn(|k| a(i + k)), &mut r);
+                    for k in 0..4 {
+                        put(i + k, &r[k]);
+                    }
+                    i += 4;
+                }
+                while i < n {
+                    let mut r = [[0f32; 8]; 1];
+                    rp.gemm::<1>(g, [a(i)], &mut r);
+                    put(i, &r[0]);
+                    i += 1;
+                }
+            }
+        });
+        let di = t.dtype as usize;
+        MV_NS[di].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        MV_BYTES[di].fetch_add(rp.size_bytes() as u64, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    // Blocagem para o cache L1: um punhado de linhas de pesos (~8 KB) fica quente enquanto
+    // percorremos os tokens de 8 em 8; as ativações do grupo (8 × cols bytes) também cabem.
+    let (mm_bytes, mm_rows) = matmat_blocking();
+    let rpc = (mm_bytes / t.row_bytes.max(1)).clamp(1, mm_rows);
+    let ntasks = rows_out.div_ceil(rpc);
+    // Cada tarefa é dona de um conjunto de LINHAS (de pesos) e escreve direto no destino na ordem
+    // [token][linha]: sem buffer intermediário nem transposição.
+    let optr = SyncPtr(out.as_mut_ptr());
+    (0..ntasks).into_par_iter().for_each(|ci| {
+        let r0 = ci * rpc;
+        let nr = rpc.min(rows_out - r0);
+        let row_of = |j: usize| t.row(mm, r0 + j);
+        // SAFETY: `out` tem n·rows_out elementos e é exclusivo desta chamada; esta tarefa só
+        // escreve nas colunas r0..r0+nr de cada token, e as tarefas têm intervalos de linhas disjuntos.
+        let put = |tok: usize, j: usize, v: f32| unsafe { *optr.ptr().add(tok * rows_out + r0 + j) = v };
+        if !quantized {
+            for j in 0..nr {
+                for i in 0..n {
+                    put(i, j, dot_row(t.dtype, row_of(j), &xs[i * cols..(i + 1) * cols]));
+                }
+            }
+            return;
+        }
+        let a = |i: usize| acts[i].as_ref().unwrap();
+        let mut i = 0;
+        while i + 8 <= n {
+            // 8 tokens por passada (formatos K: os pesos são desempacotados uma vez para os 8)
+            let g = [a(i), a(i + 1), a(i + 2), a(i + 3), a(i + 4), a(i + 5), a(i + 6), a(i + 7)];
+            for j in 0..nr {
+                let r = dot_row_q_x8(t.dtype, row_of(j), g);
+                for k in 0..8 {
+                    put(i + k, j, r[k]);
+                }
+            }
+            i += 8;
+        }
+        while i + 4 <= n {
+            // 4 tokens por passada: os pesos são desempacotados uma vez só
+            let g = [a(i), a(i + 1), a(i + 2), a(i + 3)];
+            for j in 0..nr {
+                let r = dot_row_q_x4(t.dtype, row_of(j), g);
+                for k in 0..4 {
+                    put(i + k, j, r[k]);
+                }
+            }
+            i += 4;
+        }
+        while i < n {
+            for j in 0..nr {
+                put(i, j, dot_row_q(t.dtype, row_of(j), a(i)));
+            }
+            i += 1;
+        }
+    });
+    let di = t.dtype as usize;
+    MV_NS[di].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    MV_BYTES[di].fetch_add((t.rows * t.row_bytes) as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// (bytes de pesos por tarefa, máximo de linhas por tarefa) do `matmat`. Padrão 8192 e 16; `BURITI_MM_BYTES` e

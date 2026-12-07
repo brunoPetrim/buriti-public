@@ -93,7 +93,7 @@ impl Engine for Fake {
         self.setup.audio.then(|| AudioCaps { chunk_seconds: 30, tokens_per_chunk: 187, languages: vec![] })
     }
     fn vision(&self) -> Option<VisionCaps> {
-        self.setup.vision.then_some(VisionCaps { tile: 8, per_tile: 4, max_grid: 2, fit: None })
+        self.setup.vision.then_some(VisionCaps { tile: 8, per_tile: 4, max_grid: 2, longest_edge: 0, fit: None })
     }
 }
 

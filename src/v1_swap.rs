@@ -160,23 +160,23 @@ impl SwapErr {
     pub fn response(&self) -> Response {
         let code = self.code();
         match self {
-            SwapErr::Unknown(n) => api_err(StatusCode::NOT_FOUND, "model_not_found", code, format!("O modelo `{n}` não existe. Use um dos nomes de GET /v1/models.")),
-            SwapErr::NotInstalled(n) => api_err(StatusCode::NOT_FOUND, "model_not_found", code, format!("O modelo `{n}` não está instalado. Baixe-o na aba Modelos do Buriti.")),
+            SwapErr::Unknown(n) => api_err(StatusCode::NOT_FOUND, "model_not_found", code, format!("The model `{n}` does not exist. Use one of the names from GET /v1/models.")),
+            SwapErr::NotInstalled(n) => api_err(StatusCode::NOT_FOUND, "model_not_found", code, format!("The model `{n}` is not installed. Download it in the Models tab of Buriti.")),
             SwapErr::NotChat(n) => {
                 let rerank = catalog::CATALOG.iter().any(|e| e.rerank && (e.id == n || e.file == n));
-                let msg = if rerank { format!("`{n}` é um modelo de reranking, não de conversa. Use-o em /v1/rerank.") } else { format!("`{n}` é um modelo de embeddings, não de conversa. Use-o em /v1/embeddings.") };
+                let msg = if rerank { format!("`{n}` is a reranking model, not a chat model. Use it in /v1/rerank.") } else { format!("`{n}` is an embeddings model, not a chat model. Use it in /v1/embeddings.") };
                 api_err(StatusCode::BAD_REQUEST, "invalid_request_error", code, msg)
             }
-            SwapErr::MlxPlatform => api_err(StatusCode::BAD_REQUEST, "invalid_request_error", code, "Modelos MLX só funcionam no macOS.".into()),
+            SwapErr::MlxPlatform => api_err(StatusCode::BAD_REQUEST, "invalid_request_error", code, "MLX models only work on macOS.".into()),
             SwapErr::EngineMismatch(n) => api_err(
                 StatusCode::CONFLICT,
                 "invalid_request_error",
                 code,
-                format!("O modelo `{n}` precisa do motor próprio do Buriti, mas o motor escolhido em Configurações é o llama.cpp. Troque o motor em Configurações."),
+                format!("The model `{n}` needs Buriti's own engine, but the engine chosen in Settings is llama.cpp. Change the engine in Settings."),
             ),
-            SwapErr::NoFit(why) => api_err(StatusCode::CONFLICT, "insufficient_memory", code, format!("O modelo pedido não cabe na memória deste computador. {why}")),
-            SwapErr::Busy => api_err(StatusCode::TOO_MANY_REQUESTS, "server_busy", code, format!("Já há {MAX_WAITING} pedidos esperando a troca de modelo. Tente de novo em instantes.")),
-            SwapErr::Load(e) => api_err(StatusCode::BAD_GATEWAY, "engine_error", code, format!("Não foi possível carregar o modelo pedido (o anterior foi restaurado): {}", crate::errcode::english(e))),
+            SwapErr::NoFit(why) => api_err(StatusCode::CONFLICT, "insufficient_memory", code, format!("The requested model does not fit in this computer's memory. {why}")),
+            SwapErr::Busy => api_err(StatusCode::TOO_MANY_REQUESTS, "server_busy", code, format!("There are already {MAX_WAITING} requests waiting for the model swap. Try again in a moment.")),
+            SwapErr::Load(e) => api_err(StatusCode::BAD_GATEWAY, "engine_error", code, format!("Could not load the requested model (the previous one was restored): {}", crate::errcode::english(e))),
         }
     }
 }

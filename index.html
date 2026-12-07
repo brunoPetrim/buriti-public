@@ -124,7 +124,7 @@
         <p data-i18n="2b1a517f">To use a model you already have, point Buriti at the <code>.gguf</code> path. Files are used where they are: <strong>nothing is uploaded or copied</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Status:</strong> in active development. Tested on Windows 10 x64. An earlier version passed the CI tests on Linux and macOS; <strong>version 0.4.0 has not been run there yet</strong>, and nobody has run the app by hand there. No binaries yet.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> in active development. Tested by hand on Windows 10 x64. In a first CI round on virtual machines (2026-12-06) the program also built and ran on <strong>Linux x86-64, Linux ARM64 and macOS Apple Silicon</strong>: first run and profile folder, downloads through a proxy and over TLS, one vision model and document search passed there, within the limits listed below. Nobody has used the app by hand on those systems, and Windows is not in CI. No binaries yet.</div>
   </div>
 </section>
 
@@ -158,7 +158,7 @@
       <li data-i18n="c996b43f"><strong>Assistants, folders, edit and regenerate</strong>: save a system prompt and settings as a named assistant, group conversations into folders, edit a message you already sent or regenerate the last answer. All stored encrypted with the history. Checked by tests and a scripted browser run on one machine, not with a screen reader.</li>
       <li data-i18n="62139e84"><strong>Document index that keeps itself up to date</strong> (optional, per index): Buriti re-reads the folder now and then and re-embeds only the files that changed, waiting while a chat is running or the laptop is on battery (Windows and Linux). EmbeddingGemma and BGE-M3 can be chosen as the embedding model; on a small test corpus they found the right passages about as often as the default one.</li>
       <li data-i18n="36a4a415"><strong>Report this problem</strong>: when something fails, the app offers a prefilled GitHub issue. Paths, keys, e-mail addresses and your chat text are removed first; you read the text, open the link and send it with your own GitHub account. Nothing is sent by Buriti.</li>
-      <li data-i18n="852e22e1"><strong>Company networks</strong>: Settings accepts a proxy and extra certificates for downloads; when a site is blocked the message names the site to ask IT to allow, and a downloadable list of every file, size, SHA-256 and address allows the models to be copied in by hand for a computer with no internet.</li>
+      <li data-i18n="b4b1502a"><strong>Company networks</strong>: Settings accepts a proxy and extra certificates for downloads (with no proxy in Settings, a proxy in the <code>HTTP_PROXY</code> environment variable was used by downloads in a test; the operating system's own proxy settings are not read, so type the proxy in Settings or set the variable); when a site is blocked the message names the site to ask IT to allow, and a downloadable list of every file, size, SHA-256 and address allows the models to be copied in by hand for a computer with no internet.</li>
       <li data-i18n="5354f1c8"><strong>Choose the model by name in the API</strong>: the <code>model</code> field of <code>/v1</code> may name an installed model and Buriti swaps to it first (one at a time); an unknown name is refused instead of being answered by whatever is loaded. How long each model stays loaded when idle can be set per model.</li>
       <li data-i18n="f922e454"><strong>llama.cpp extras</strong>: pictures with SmolVLM through llama.cpp, options for mixture-of-experts models larger than the video memory, and split model files in the catalog. Checked on tiny models only; the very large catalog entries were never downloaded or run.</li>
     </ul>
@@ -605,7 +605,7 @@
     <h2 data-i18n="78c2424e">Roadmap and limitations</h2>
     <h3 data-i18n="8f99072d">Limitations today</h3>
     <ul>
-      <li data-i18n="a22aeefd">Tested by hand on <strong>one Windows 10 machine</strong>; Linux and macOS only in CI, with an earlier version (0.4.0 has not been run there yet).</li>
+      <li data-i18n="355678f1">Tested by hand on <strong>one Windows 10 machine</strong>. Linux x86-64, Linux ARM64 and macOS Apple Silicon ran only in CI virtual machines (one round on shared runners: no speed claims, mostly small models, no real GPU, no use by a person).</li>
       <li data-i18n="cfcb7821">GPU support was measured on one low-end card only.</li>
       <li data-i18n="43250925">No pre-built binaries, installer or code signing yet.</li>
       <li data-i18n="afda00a3">MLX models (macOS only) were built and tested on Windows with test files and emulated NEON; they have never been run on a Mac and no real MLX model has been loaded.</li>

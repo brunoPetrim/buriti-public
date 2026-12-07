@@ -34,7 +34,6 @@ use crate::{
     attach,
     embeddings::{self, EmbedJob, Mode},
     errcode::coded,
-    native::model::Model,
     server::{active, Shared},
 };
 use llama_embed::Backend;
@@ -131,7 +130,7 @@ async fn memory_plan(st: &Shared, size: u64) -> embeddings::Plan {
         s.model_file(&st.paths).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0)
     };
     let status = active(st).await.status().await;
-    let chat_on_gpu = status.message.as_deref().is_some_and(|m| m.starts_with("Calculando na GPU"));
+    let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
     let (ram_total_mb, ram_available_mb) = embeddings::measure_ram();
     embeddings::plan(&embeddings::PlanInput { ram_total_mb, ram_available_mb, vram_mb: None, chat_on_gpu, chat_bytes, embed_bytes: Some(size) })
 }
@@ -152,7 +151,7 @@ fn job_of(inputs: Vec<String>, plan: &embeddings::Plan) -> EmbedJob {
 struct ModelVec {
     file: EmbedFile,
     plan: embeddings::Plan,
-    loaded: Option<(Model, rayon::ThreadPool)>,
+    loaded: Option<(embeddings::EmbedModel, rayon::ThreadPool)>,
     /// (llama-server, log file) of a model that runs there (D142)
     llama: Option<(PathBuf, PathBuf)>,
 }
@@ -183,14 +182,14 @@ impl VecModel for ModelVec {
         }
         if self.loaded.is_none() {
             embeddings::drop_resident(); // never two copies of the model
-            let model = Model::load_with(&self.file.path, self.plan.mode == Mode::Dedicated).map_err(embed_failed)?;
+            let model = embeddings::EmbedModel::load(&self.file.path, self.plan.mode == Mode::Dedicated).map_err(embed_failed)?;
             let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| embed_failed(e.to_string()))?;
             self.loaded = Some((model, pool));
         }
         let (model, pool) = self.loaded.as_ref().expect("just loaded");
         let job = job_of(texts, &self.plan);
-        pool.install(|| embeddings::embed_job(model, &job)).map(|o| o.vectors).map_err(embed_failed)
+        pool.install(|| model.embed(&job)).map(|o| o.vectors).map_err(embed_failed)
     }
 }
 

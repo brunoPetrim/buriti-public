@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Để dùng một mô hình bạn đã có, chỉ cần trỏ Buriti tới đường dẫn <code>.gguf</code>. Tệp được dùng ngay tại chỗ: <strong>không tải lên, không sao chép</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Trạng thái:</strong> đang được phát triển tích cực. Đã thử nghiệm trên Windows 10 x64. Một phiên bản trước đã qua các bài kiểm tra CI trên Linux và macOS; <strong>phiên bản 0.4.0 chưa được chạy ở đó</strong>, và chưa ai chạy ứng dụng thủ công ở đó. Chưa có tệp nhị phân.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Trạng thái:</strong> đang được phát triển tích cực. Đã kiểm thử thủ công trên Windows 10 x64. Trong vòng CI đầu tiên trên máy ảo (2026-12-06), chương trình cũng đã biên dịch và chạy trên <strong>Linux x86-64, Linux ARM64 và macOS Apple Silicon</strong>: lần chạy đầu và thư mục hồ sơ, tải xuống qua proxy và qua TLS, một mô hình thị giác và tìm kiếm tài liệu đều đạt ở đó, trong các giới hạn nêu bên dưới. Chưa ai dùng thủ công ứng dụng trên các hệ thống đó, và Windows không có trong CI. Chưa có tệp nhị phân.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Trợ lý, thư mục, chỉnh sửa và tạo lại</strong>: lưu system prompt và cài đặt thành một trợ lý có tên, gom các cuộc trò chuyện vào thư mục, chỉnh sửa tin nhắn đã gửi hoặc tạo lại câu trả lời cuối. Tất cả được lưu mã hóa cùng với lịch sử. Đã kiểm tra bằng các bài test và một lần chạy trình duyệt theo kịch bản trên một máy, không kiểm tra với trình đọc màn hình.</li>
       <li data-i18n="62139e84"><strong>Chỉ mục tài liệu tự cập nhật</strong> (tùy chọn, theo từng chỉ mục): Buriti thỉnh thoảng đọc lại thư mục và chỉ tạo lại embedding cho các tệp đã thay đổi, chờ khi đang có cuộc trò chuyện hoặc laptop đang dùng pin (Windows và Linux). Có thể chọn EmbeddingGemma và BGE-M3 làm mô hình embedding; trên một bộ dữ liệu thử nhỏ, chúng tìm đúng đoạn văn với tần suất gần bằng mô hình mặc định.</li>
       <li data-i18n="36a4a415"><strong>Báo cáo sự cố này</strong>: khi có lỗi, ứng dụng đề xuất một GitHub issue điền sẵn. Đường dẫn, khóa, địa chỉ e-mail và nội dung chat của bạn được xóa trước; bạn đọc nội dung, mở liên kết và gửi bằng tài khoản GitHub của chính mình. Buriti không gửi gì cả.</li>
-      <li data-i18n="852e22e1"><strong>Mạng công ty</strong>: Cài đặt chấp nhận proxy và chứng chỉ bổ sung cho việc tải xuống; khi một trang bị chặn, thông báo nêu tên trang cần nhờ bộ phận IT cho phép, và một danh sách tải về gồm mọi tệp, kích thước, SHA-256 và địa chỉ cho phép sao chép mô hình thủ công sang máy tính không có internet.</li>
+      <li data-i18n="b4b1502a"><strong>Mạng công ty</strong>: Cài đặt chấp nhận proxy và chứng chỉ bổ sung cho việc tải xuống (khi Cài đặt không có proxy, trong một lần thử, việc tải xuống đã dùng proxy trong biến môi trường <code>HTTP_PROXY</code>; cài đặt proxy riêng của hệ điều hành không được đọc, vì vậy hãy nhập proxy trong Cài đặt hoặc đặt biến này); khi một trang bị chặn, thông báo nêu trang cần nhờ bộ phận IT cho phép, và danh sách tải về gồm từng tệp, dung lượng, SHA-256 và địa chỉ cho phép sao chép mô hình thủ công sang máy tính không có internet.</li>
       <li data-i18n="5354f1c8"><strong>Chọn mô hình theo tên trong API</strong>: trường <code>model</code> của <code>/v1</code> có thể nêu tên một mô hình đã cài và Buriti sẽ chuyển sang mô hình đó trước (mỗi lần một mô hình); tên không xác định sẽ bị từ chối thay vì được trả lời bởi mô hình nào đang nạp. Thời gian mỗi mô hình được giữ trong bộ nhớ khi nhàn rỗi có thể đặt riêng cho từng mô hình.</li>
       <li data-i18n="f922e454"><strong>Bổ sung cho llama.cpp</strong>: hình ảnh với SmolVLM qua llama.cpp, tùy chọn cho các mô hình mixture-of-experts lớn hơn bộ nhớ video, và các tệp mô hình chia nhỏ trong danh mục. Chỉ được kiểm tra trên các mô hình rất nhỏ; các mục rất lớn trong danh mục chưa từng được tải xuống hay chạy.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Lộ trình và hạn chế</h2>
     <h3 data-i18n="8f99072d">Hạn chế hiện tại</h3>
     <ul>
-      <li data-i18n="a22aeefd">Đã thử thủ công trên <strong>một máy Windows 10</strong>; Linux và macOS chỉ trong CI, với một phiên bản trước (0.4.0 chưa được chạy ở đó).</li>
+      <li data-i18n="355678f1">Đã kiểm thử thủ công trên <strong>một máy Windows 10</strong>. Linux x86-64, Linux ARM64 và macOS Apple Silicon chỉ chạy trong máy ảo CI (một vòng trên runner dùng chung: không tuyên bố về tốc độ, phần lớn là mô hình nhỏ, không có GPU thật, không có người dùng).</li>
       <li data-i18n="cfcb7821">Hỗ trợ GPU mới được đo trên một card phổ thông.</li>
       <li data-i18n="43250925">Chưa có bản nhị phân dựng sẵn, trình cài đặt hay chữ ký mã.</li>
       <li data-i18n="afda00a3">Các mô hình MLX (chỉ macOS) được xây dựng và thử trên Windows bằng tệp thử nghiệm và NEON giả lập; chúng chưa từng chạy trên Mac và chưa có mô hình MLX thật nào được nạp.</li>

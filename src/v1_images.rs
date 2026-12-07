@@ -348,8 +348,33 @@ pub fn child_run(input: &[u8]) -> Result<Vec<u8>, String> {
     if tile == 0 || tile > MAX_TILE || max_grid > MAX_GRID {
         return Err("unsupported tile size or grid".into());
     }
+    let t_dec = std::time::Instant::now();
     let img = decode(&input[HEADER..])?;
-    let ((gx, gy), tiles) = make_tiles(&img, tile, max_grid, overview_only);
+    let dec_s = t_dec.elapsed().as_secs_f32();
+    let t_tile = std::time::Instant::now();
+    // factor == 0: the slot of `min_pixels` carries `longest_edge` (0 = none), so the header and the old callers do not change
+    let longest_edge = at(16);
+    let ((gx, gy), tiles) = if longest_edge > 0 {
+        if longest_edge < tile || longest_edge > MAX_TILE * 4 {
+            return Err("unsupported longest edge".into());
+        }
+        let ((gx, gy), mut t) = crate::native::vision::lanczos::idefics3_tiles(&img.data, img.w, img.h, tile, longest_edge)?;
+        if gx > max_grid || gy > max_grid {
+            return Err("unsupported tile grid".into());
+        }
+        if overview_only {
+            t = vec![t.pop().unwrap_or_default()];
+            ((0, 0), t)
+        } else {
+            ((gx, gy), t)
+        }
+    } else {
+        make_tiles(&img, tile, max_grid, overview_only)
+    };
+    if std::env::var_os("BURITI_DIAG").is_some() {
+        // the parent prints the child's stderr when it exits normally (the child's own start-up is in the parent's round trip)
+        eprintln!("decode {dec_s:.3}s ({}x{}), tiles {:.3}s", img.w, img.h, t_tile.elapsed().as_secs_f32());
+    }
     let mut out = Vec::with_capacity(8 + tiles.len() * tile * tile * 3);
     out.extend_from_slice(&(gx as u32).to_le_bytes());
     out.extend_from_slice(&(gy as u32).to_le_bytes());
@@ -395,7 +420,14 @@ fn run_decoder(input: &[u8], out_cap: usize) -> Result<Vec<u8>, String> {
     }
     const FAILED: &str = "the image decoder failed (the file may be corrupted or too complex)";
     let exe = std::env::current_exe().map_err(|e| format!("cannot find the executable: {e}"))?;
-    match crate::pdf::run_isolated_capped(&exe, IMAGE_CHILD_ARG, input, crate::pdf::timeout_from_env(), out_cap)? {
+    let t_child = std::time::Instant::now();
+    let ended = crate::pdf::run_isolated_capped(&exe, IMAGE_CHILD_ARG, input, crate::pdf::timeout_from_env(), out_cap)?;
+    if std::env::var_os("BURITI_DIAG").is_some() {
+        if let ChildEnd::Exited { code: Some(0), err, .. } = &ended {
+            eprintln!("[v1] diag image child: round trip {:.2}s, inside the child: {}", t_child.elapsed().as_secs_f32(), String::from_utf8_lossy(err).trim());
+        }
+    }
+    match ended {
         ChildEnd::Exited { code: Some(0), out, .. } => Ok(out),
         ChildEnd::Exited { code: Some(EXIT_FAILED), err, .. } => Err(String::from_utf8_lossy(&err).trim().chars().take(300).collect()),
         ChildEnd::Exited { .. } | ChildEnd::Capped(_) => Err(FAILED.into()),
@@ -410,7 +442,7 @@ pub fn to_chat_image(raw: &RawImage, caps: VisionCaps) -> Result<ChatImage, Stri
         Some(r) => 8 + r.max_pixels * 3,
         None => 8 + (caps.max_grid * caps.max_grid + 1) * size,
     };
-    let rule = caps.fit.map_or([0; 3], |r| [r.factor, r.min_pixels, r.max_pixels]);
+    let rule = caps.fit.map_or([0, caps.longest_edge, 0], |r| [r.factor, r.min_pixels, r.max_pixels]);
     let mut input = Vec::with_capacity(HEADER + raw.data.len());
     for v in [caps.tile, caps.max_grid, raw.overview_only as usize].into_iter().chain(rule) {
         input.extend_from_slice(&(v as u32).to_le_bytes());
@@ -643,12 +675,12 @@ pub(crate) mod tests {
         // the same through the child's byte protocol and the engine contract
         let png = png_bytes(12, 5, png::ColorType::Rgb, png::BitDepth::Eight, &img.data);
         let rule = FitRule { factor: 4, min_pixels: 16, max_pixels: 64 };
-        let fit = to_chat_image(&RawImage { msg: 1, data: png.clone(), overview_only: false }, VisionCaps { tile: 4, per_tile: 1, max_grid: 0, fit: Some(rule) }).unwrap();
+        let fit = to_chat_image(&RawImage { msg: 1, data: png.clone(), overview_only: false }, VisionCaps { tile: 4, per_tile: 1, max_grid: 0, longest_edge: 0, fit: Some(rule) }).unwrap();
         let (w, h) = fit.size.unwrap();
         assert!(rule.accepts(w, h), "{w}x{h}");
         assert_eq!((fit.msg, fit.grid, fit.tiles.len(), fit.tiles[0].len()), (1, (0, 0), 1, w * h * 3));
-        let c = to_chat_image(&RawImage { msg: 2, data: png, overview_only: false }, VisionCaps { tile: 4, per_tile: 1, max_grid: 3, fit: None }).unwrap();
+        let c = to_chat_image(&RawImage { msg: 2, data: png, overview_only: false }, VisionCaps { tile: 4, per_tile: 1, max_grid: 3, longest_edge: 0, fit: None }).unwrap();
         assert_eq!((c.msg, c.grid, c.tiles), (2, (3, 2), t));
-        assert!(to_chat_image(&RawImage { msg: 0, data: b"junk".to_vec(), overview_only: false }, VisionCaps { tile: 4, per_tile: 1, max_grid: 3, fit: None }).unwrap_err().contains("Cannot read"));
+        assert!(to_chat_image(&RawImage { msg: 0, data: b"junk".to_vec(), overview_only: false }, VisionCaps { tile: 4, per_tile: 1, max_grid: 3, longest_edge: 0, fit: None }).unwrap_err().contains("Cannot read"));
     }
 }

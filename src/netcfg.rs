@@ -451,7 +451,7 @@ pub fn save(paths: &Paths, body: &Value) -> Result<(), String> {
     let io = |e: std::io::Error| coded("err_net_save", &[&e.to_string()], format!("Could not save the network settings: {e}"));
     std::fs::create_dir_all(&paths.home).map_err(io)?;
     write_secret(&secret_file(paths), &password)?;
-    std::fs::write(settings_file(paths), serde_json::to_vec_pretty(&settings).unwrap_or_default()).map_err(io)?;
+    crate::fsafe::write_atomic(&settings_file(paths), &serde_json::to_vec_pretty(&settings).unwrap_or_default()).map_err(io)?;
     init(paths);
     Ok(())
 }

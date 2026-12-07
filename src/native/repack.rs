@@ -478,11 +478,11 @@ impl Repacked {
         let gb = self.nb * if self.q6 { BB6 } else if self.q5 { BB5 } else { BB };
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo
         for x in &a {
-            assert!(x.q.len() >= self.nb * QK && x.d.len() >= self.nb, "ativação curta demais");
+            assert!(x.q.len() >= self.nb * QK && x.d.len() >= self.nb, "activation too short");
             if self.q6 {
-                assert!(x.bsums.len() >= self.nb * 16, "ativação sem as somas de 16 (bsums)");
+                assert!(x.bsums.len() >= self.nb * 16, "activation without the sums of 16 (bsums)");
             } else {
-                assert!(x.bp.len() >= self.nb * 4, "ativação sem as somas pareadas (bp)");
+                assert!(x.bp.len() >= self.nb * 4, "activation without the paired sums (bp)");
             }
         }
         #[cfg(target_arch = "x86_64")]
@@ -500,7 +500,7 @@ impl Repacked {
         #[cfg(not(target_arch = "x86_64"))]
         {
             let _ = (w, out);
-            unreachable!("Repacked não existe fora do x86-64")
+            unreachable!("Repacked does not exist outside x86-64")
         }
     }
 }
@@ -512,9 +512,9 @@ impl Repacked {
         let gb = kind.group_bytes(self.nb);
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo
         for x in &a {
-            assert!(x.q.len() >= self.nb * 32 && x.d.len() >= self.nb, "ativação curta demais");
+            assert!(x.q.len() >= self.nb * 32 && x.d.len() >= self.nb, "activation too short");
             if kind != Kind32::Q8_0 {
-                assert!(x.bsums.len() >= self.nb * 2, "ativação sem as somas de 16 (bsums)");
+                assert!(x.bsums.len() >= self.nb * 2, "activation without the sums of 16 (bsums)");
             }
         }
         #[cfg(target_arch = "x86_64")]
@@ -530,7 +530,7 @@ impl Repacked {
         #[cfg(not(target_arch = "x86_64"))]
         {
             let _ = (w, out);
-            unreachable!("Repacked não existe fora do x86-64")
+            unreachable!("Repacked does not exist outside x86-64")
         }
     }
 }

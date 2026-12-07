@@ -29,11 +29,23 @@ struct Spec {
     h_v: usize,
     conv_k: usize,
     interval: usize,
+    /// 0 = dense Qwen3.5, 1 = Qwen3.5-MoE (`qwen35moe`), 2 = Qwen3-Next (`qwen3next`: MoE, fused `ssm_ba`, interleaved key heads)
+    kind: u8,
+    /// routed experts, experts used per token, routed expert width, shared expert width (kinds 1 and 2)
+    ne: usize,
+    nu: usize,
+    fe: usize,
+    fsh: usize,
 }
 /// Layers L A L A; 4 query heads for 2 key heads and 2 value heads per key head (the `h % H_k` broadcast matters).
-const SMALL: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 16, n_rot: 8, n_ff: 96, s: 8, h_k: 2, h_v: 4, conv_k: 4, interval: 2 };
+const SMALL: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 16, n_rot: 8, n_ff: 96, s: 8, h_k: 2, h_v: 4, conv_k: 4, interval: 2, kind: 0, ne: 0, nu: 0, fe: 0, fsh: 0 };
 /// Layers L L L A L (the last one recurrent again), GQA 6:1, rotation on every dimension, equal head counts.
-const OTHER: Spec = Spec { n_layer: 5, n_embd: 48, n_head: 6, n_kv: 1, hd: 8, n_rot: 8, n_ff: 64, s: 16, h_k: 2, h_v: 2, conv_k: 4, interval: 4 };
+const OTHER: Spec = Spec { n_layer: 5, n_embd: 48, n_head: 6, n_kv: 1, hd: 8, n_rot: 8, n_ff: 64, s: 16, h_k: 2, h_v: 2, conv_k: 4, interval: 4, kind: 0, ne: 0, nu: 0, fe: 0, fsh: 0 };
+/// Qwen3.5-MoE: layers L A L A, 6 experts of which 3 are used, a shared expert of another width, 2 value heads per key head.
+const MOE35: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 16, n_rot: 8, n_ff: 0, s: 8, h_k: 2, h_v: 4, conv_k: 4, interval: 2, kind: 1, ne: 6, nu: 3, fe: 40, fsh: 24 };
+/// Qwen3-Next: layers L L A L L A, 3 value heads per key head (so the interleaved mapping differs from `h % H_k` and the grouped
+/// `ssm_ba` layout from the flat one), 8 experts of which 2 are used.
+const NEXT: Spec = Spec { n_layer: 6, n_embd: 48, n_head: 4, n_kv: 2, hd: 16, n_rot: 8, n_ff: 80, s: 8, h_k: 2, h_v: 6, conv_k: 4, interval: 3, kind: 2, ne: 8, nu: 2, fe: 32, fsh: 16 };
 const THETA: f32 = 10000.0;
 const EPS: f32 = 1e-6;
 
@@ -92,8 +104,12 @@ fn make_weights(sp: Spec, seed: u64) -> Vec<T> {
         if is_lin(sp, i) {
             mat(p("attn_qkv.weight"), conv_dim, sp.n_embd, &mut out, &mut s);
             mat(p("attn_gate.weight"), value_dim, sp.n_embd, &mut out, &mut s);
-            mat(p("ssm_beta.weight"), sp.h_v, sp.n_embd, &mut out, &mut s);
-            mat(p("ssm_alpha.weight"), sp.h_v, sp.n_embd, &mut out, &mut s);
+            if sp.kind == 2 {
+                mat(p("ssm_ba.weight"), 2 * sp.h_v, sp.n_embd, &mut out, &mut s);
+            } else {
+                mat(p("ssm_beta.weight"), sp.h_v, sp.n_embd, &mut out, &mut s);
+                mat(p("ssm_alpha.weight"), sp.h_v, sp.n_embd, &mut out, &mut s);
+            }
             out.push(T { name: p("ssm_conv1d.weight"), dims: vec![sp.conv_k, conv_dim], data: (0..conv_dim * sp.conv_k).map(|_| lcg(&mut s) * 0.7).collect() });
             vecf(p("ssm_dt.bias"), sp.h_v, 0.0, 1.0, &mut out, &mut s);
             // -exp(A_log): negative, between about -0.4 and -2.7
@@ -108,9 +124,24 @@ fn make_weights(sp: Spec, seed: u64) -> Vec<T> {
             vecf(p("attn_q_norm.weight"), sp.hd, 1.0, 0.3, &mut out, &mut s);
             vecf(p("attn_k_norm.weight"), sp.hd, 1.0, 0.3, &mut out, &mut s);
         }
-        mat(p("ffn_gate.weight"), sp.n_ff, sp.n_embd, &mut out, &mut s);
-        mat(p("ffn_up.weight"), sp.n_ff, sp.n_embd, &mut out, &mut s);
-        mat(p("ffn_down.weight"), sp.n_embd, sp.n_ff, &mut out, &mut s);
+        if sp.kind == 0 {
+            mat(p("ffn_gate.weight"), sp.n_ff, sp.n_embd, &mut out, &mut s);
+            mat(p("ffn_up.weight"), sp.n_ff, sp.n_embd, &mut out, &mut s);
+            mat(p("ffn_down.weight"), sp.n_embd, sp.n_ff, &mut out, &mut s);
+        } else {
+            mat(p("ffn_gate_inp.weight"), sp.ne, sp.n_embd, &mut out, &mut s);
+            // 3D expert tensors: dims [cols, rows, n_expert] = rows * n_expert flat rows
+            let k = 1.5 / (sp.n_embd as f32).sqrt();
+            for nm in ["ffn_gate_exps.weight", "ffn_up_exps.weight"] {
+                out.push(T { name: p(nm), dims: vec![sp.n_embd, sp.fe, sp.ne], data: (0..sp.ne * sp.fe * sp.n_embd).map(|_| lcg(&mut s) * k * 1.7).collect() });
+            }
+            let kd = 1.5 / (sp.fe as f32).sqrt();
+            out.push(T { name: p("ffn_down_exps.weight"), dims: vec![sp.fe, sp.n_embd, sp.ne], data: (0..sp.ne * sp.n_embd * sp.fe).map(|_| lcg(&mut s) * kd * 1.7).collect() });
+            mat(p("ffn_gate_shexp.weight"), sp.fsh, sp.n_embd, &mut out, &mut s);
+            mat(p("ffn_up_shexp.weight"), sp.fsh, sp.n_embd, &mut out, &mut s);
+            mat(p("ffn_down_shexp.weight"), sp.n_embd, sp.fsh, &mut out, &mut s);
+            out.push(T { name: p("ffn_gate_inp_shexp.weight"), dims: vec![sp.n_embd], data: (0..sp.n_embd).map(|_| lcg(&mut s) * 0.5).collect() });
+        }
     }
     out
 }
@@ -177,27 +208,38 @@ fn write_gguf(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32]) {
         *t = 3;
     }
     let mut body = W(Vec::new(), 0);
-    body.kv_str("general.architecture", "qwen35");
-    body.kv_u32("qwen35.block_count", sp.n_layer as u32);
-    body.kv_u32("qwen35.context_length", 4096);
-    body.kv_u32("qwen35.embedding_length", sp.n_embd as u32);
-    body.kv_u32("qwen35.feed_forward_length", sp.n_ff as u32);
-    body.kv_u32("qwen35.attention.head_count", sp.n_head as u32);
-    body.kv_u32("qwen35.attention.head_count_kv", sp.n_kv as u32);
-    body.kv_u32("qwen35.attention.key_length", sp.hd as u32);
-    body.kv_u32("qwen35.attention.value_length", sp.hd as u32);
-    body.kv_u32("qwen35.rope.dimension_count", sp.n_rot as u32);
-    body.kv_i32s("qwen35.rope.dimension_sections", sections);
-    body.kv_f32("qwen35.rope.freq_base", THETA);
-    body.kv_f32("qwen35.attention.layer_norm_rms_epsilon", EPS);
-    body.kv_u32("qwen35.ssm.conv_kernel", sp.conv_k as u32);
-    body.kv_u32("qwen35.ssm.state_size", sp.s as u32);
-    body.kv_u32("qwen35.ssm.group_count", sp.h_k as u32);
-    body.kv_u32("qwen35.ssm.time_step_rank", sp.h_v as u32);
-    body.kv_u32("qwen35.ssm.inner_size", (sp.s * sp.h_v) as u32);
-    body.kv_u32("qwen35.full_attention_interval", sp.interval as u32);
+    let arch = ["qwen35", "qwen35moe", "qwen3next"][sp.kind as usize];
+    body.kv_str("general.architecture", arch);
+    body.kv_u32(&format!("{arch}.block_count"), sp.n_layer as u32);
+    body.kv_u32(&format!("{arch}.context_length"), 4096);
+    body.kv_u32(&format!("{arch}.embedding_length"), sp.n_embd as u32);
+    if sp.kind != 1 {
+        body.kv_u32(&format!("{arch}.feed_forward_length"), sp.n_ff as u32);
+    }
+    if sp.kind != 0 {
+        body.kv_u32(&format!("{arch}.expert_count"), sp.ne as u32);
+        body.kv_u32(&format!("{arch}.expert_used_count"), sp.nu as u32);
+        body.kv_u32(&format!("{arch}.expert_feed_forward_length"), sp.fe as u32);
+        body.kv_u32(&format!("{arch}.expert_shared_feed_forward_length"), sp.fsh as u32);
+    }
+    body.kv_u32(&format!("{arch}.attention.head_count"), sp.n_head as u32);
+    body.kv_u32(&format!("{arch}.attention.head_count_kv"), sp.n_kv as u32);
+    body.kv_u32(&format!("{arch}.attention.key_length"), sp.hd as u32);
+    body.kv_u32(&format!("{arch}.attention.value_length"), sp.hd as u32);
+    body.kv_u32(&format!("{arch}.rope.dimension_count"), sp.n_rot as u32);
+    if sp.kind != 2 {
+        body.kv_i32s(&format!("{arch}.rope.dimension_sections"), sections);
+    }
+    body.kv_f32(&format!("{arch}.rope.freq_base"), THETA);
+    body.kv_f32(&format!("{arch}.attention.layer_norm_rms_epsilon"), EPS);
+    body.kv_u32(&format!("{arch}.ssm.conv_kernel"), sp.conv_k as u32);
+    body.kv_u32(&format!("{arch}.ssm.state_size"), sp.s as u32);
+    body.kv_u32(&format!("{arch}.ssm.group_count"), sp.h_k as u32);
+    body.kv_u32(&format!("{arch}.ssm.time_step_rank"), sp.h_v as u32);
+    body.kv_u32(&format!("{arch}.ssm.inner_size"), (sp.s * sp.h_v) as u32);
+    body.kv_u32(&format!("{arch}.full_attention_interval"), sp.interval as u32);
     body.kv_str("tokenizer.ggml.model", "gpt2");
-    body.kv_str("tokenizer.ggml.pre", "qwen35");
+    body.kv_str("tokenizer.ggml.pre", if sp.kind == 2 { "qwen2" } else { "qwen35" });
     body.kv_strs("tokenizer.ggml.tokens", &tokens);
     body.kv_strs("tokenizer.ggml.merges", &merges);
     body.kv_i32s("tokenizer.ggml.token_type", &types);
@@ -302,8 +344,22 @@ fn ref_logits(sp: Spec, w: &[T], tokens: &[u32]) -> Vec<f64> {
             let mixed: Vec<f64> = if is_lin(sp, li) {
                 let qkv = lin(&xn, p("attn_qkv.weight"), conv_dim);
                 let z = lin(&xn, p("attn_gate.weight"), value_dim);
-                let braw = lin(&xn, p("ssm_beta.weight"), sp.h_v);
-                let araw = lin(&xn, p("ssm_alpha.weight"), sp.h_v);
+                let (braw, araw) = if sp.kind == 2 {
+                    // fused: per key head g, 2r values: r betas then r alphas (value heads g*r .. g*r + r)
+                    let ba = lin(&xn, p("ssm_ba.weight"), 2 * sp.h_v);
+                    let r = sp.h_v / sp.h_k;
+                    let mut b = vec![0f64; sp.h_v];
+                    let mut a = vec![0f64; sp.h_v];
+                    for g in 0..sp.h_k {
+                        for j in 0..r {
+                            b[g * r + j] = ba[g * 2 * r + j];
+                            a[g * r + j] = ba[g * 2 * r + r + j];
+                        }
+                    }
+                    (b, a)
+                } else {
+                    (lin(&xn, p("ssm_beta.weight"), sp.h_v), lin(&xn, p("ssm_alpha.weight"), sp.h_v))
+                };
                 hist[li].push(qkv);
                 let conv_w = p("ssm_conv1d.weight");
                 let ck = sp.conv_k;
@@ -325,7 +381,8 @@ fn ref_logits(sp: Spec, w: &[T], tokens: &[u32]) -> Vec<f64> {
                 };
                 let mut core = vec![0f64; value_dim];
                 for h in 0..sp.h_v {
-                    let kh = h % sp.h_k;
+                    // Qwen3.5: the ggml broadcast (h % H_k); Qwen3-Next: q and k repeated "interleaved" (h / r)
+                    let kh = if sp.kind == 2 { h / (sp.h_v / sp.h_k) } else { h % sp.h_k };
                     let q = l2(&c[kh * s..(kh + 1) * s]);
                     let k = l2(&c[key_dim + kh * s..key_dim + (kh + 1) * s]);
                     let v = &c[2 * key_dim + h * s..2 * key_dim + (h + 1) * s];
@@ -401,10 +458,36 @@ fn ref_logits(sp: Spec, w: &[T], tokens: &[u32]) -> Vec<f64> {
                 x[i] += mixed[i];
             }
             let xn = rms_ref(&x, p("post_attention_norm.weight"));
-            let g = lin(&xn, p("ffn_gate.weight"), sp.n_ff);
-            let u = lin(&xn, p("ffn_up.weight"), sp.n_ff);
-            let hid: Vec<f64> = g.iter().zip(&u).map(|(a, b)| silu_ref(*a) * b).collect();
-            let down = lin(&hid, p("ffn_down.weight"), sp.n_embd);
+            let swiglu = |wg: &[f32], wu: &[f32], wd: &[f32], width: usize| -> Vec<f64> {
+                let g = lin(&xn, wg, width);
+                let u = lin(&xn, wu, width);
+                let hid: Vec<f64> = g.iter().zip(&u).map(|(a, b)| silu_ref(*a) * b).collect();
+                lin(&hid, wd, sp.n_embd)
+            };
+            let down: Vec<f64> = if sp.kind == 0 {
+                swiglu(p("ffn_gate.weight"), p("ffn_up.weight"), p("ffn_down.weight"), sp.n_ff)
+            } else {
+                // softmax over all experts, the top nu (ties: lower index), renormalised, then the sigmoid-gated shared expert
+                let logits = lin(&xn, p("ffn_gate_inp.weight"), sp.ne);
+                let mx = logits.iter().cloned().fold(f64::MIN, f64::max);
+                let e: Vec<f64> = logits.iter().map(|l| (l - mx).exp()).collect();
+                let z: f64 = e.iter().sum();
+                let mut order: Vec<usize> = (0..sp.ne).collect();
+                order.sort_by(|&a, &b| e[b].partial_cmp(&e[a]).unwrap().then(a.cmp(&b)));
+                let chosen = &order[..sp.nu];
+                let wsum: f64 = chosen.iter().map(|&i| e[i] / z).sum();
+                let (ge, ue, de) = (p("ffn_gate_exps.weight"), p("ffn_up_exps.weight"), p("ffn_down_exps.weight"));
+                let mut acc = vec![0f64; sp.n_embd];
+                for &ex in chosen {
+                    let o = swiglu(&ge[ex * sp.fe * sp.n_embd..(ex + 1) * sp.fe * sp.n_embd], &ue[ex * sp.fe * sp.n_embd..(ex + 1) * sp.fe * sp.n_embd], &de[ex * sp.n_embd * sp.fe..(ex + 1) * sp.n_embd * sp.fe], sp.fe);
+                    for i in 0..sp.n_embd {
+                        acc[i] += e[ex] / z / wsum * o[i];
+                    }
+                }
+                let sh = swiglu(p("ffn_gate_shexp.weight"), p("ffn_up_shexp.weight"), p("ffn_down_shexp.weight"), sp.fsh);
+                let gate = sig(p("ffn_gate_inp_shexp.weight").iter().zip(&xn).map(|(a, b)| *a as f64 * b).sum::<f64>());
+                (0..sp.n_embd).map(|i| acc[i] + sh[i] * gate).collect()
+            };
             for i in 0..sp.n_embd {
                 x[i] += down[i];
             }
@@ -453,7 +536,7 @@ fn tol(scale: f64) -> f64 {
 #[test]
 fn matches_naive_f64_reference() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for (sp, seed) in [(SMALL, 7u64), (OTHER, 9)] {
+    for (sp, seed) in [(SMALL, 7u64), (OTHER, 9), (MOE35, 13), (NEXT, 17)] {
         let (d1, d2, scale) = engine_vs_ref(sp, seed, 14, 0);
         eprintln!("layers={} h_k={} h_v={}: token by token {d1:.2e}, batch {d2:.2e} (largest logit {scale:.2})", sp.n_layer, sp.h_k, sp.h_v);
         assert!(d1 < tol(scale), "token by token is far from the reference: {d1} (tol {})", tol(scale));
@@ -490,6 +573,62 @@ fn planted_bugs_are_caught() {
     }
 }
 
+/// Defects planted in the pieces only the MoE and Qwen3-Next variants have (principle 3).
+#[test]
+fn planted_bugs_are_caught_moe_and_next() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (sp, id, what) in [
+        (MOE35, 41, "shared expert not scaled by its sigmoid gate"),
+        (NEXT, 41, "shared expert not scaled by its sigmoid gate (Qwen3-Next)"),
+        (NEXT, 40, "ssm_ba read as [all beta | all alpha] instead of grouped per key head"),
+        (NEXT, 9, "Qwen3-Next key head h % H_k (the Qwen3.5 mapping) instead of h / r"),
+        (MOE35, 9, "Qwen3.5-MoE key head h / r (the Next mapping) instead of h % H_k"),
+    ] {
+        let (d1, _d2, scale) = engine_vs_ref(sp, 17, 14, id);
+        eprintln!("defect {id} ({what}): diff {d1:.3e} (tol {:.1e})", tol(scale));
+        assert!(d1 > 3.0 * tol(scale), "the defect '{what}' was NOT detected (diff {d1})");
+    }
+    // routing weights not renormalised (a flag of the shared MoE code): flip it on a loaded model
+    for sp in [MOE35, NEXT] {
+        let (mut m, w, path) = load_model(sp, 17, "moenorm");
+        let tk = toks(14, 17);
+        let want = ref_logits(sp, &w, &tk);
+        let scale = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+        m.cfg.moe_norm = false;
+        let mut a = m.new_session(64);
+        for (i, &t) in tk.iter().enumerate() {
+            m.forward(&mut a, t, i, i == tk.len() - 1);
+        }
+        let d = a.logits.iter().zip(&want).map(|(a, b)| (*a as f64 - b).abs()).fold(0f64, f64::max);
+        eprintln!("moe_norm=false: diff {d:.3e} (tol {:.1e})", tol(scale));
+        assert!(d > 3.0 * tol(scale), "routing weights without renormalisation were NOT detected");
+        drop(m);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// The loader refuses what it cannot run: a scale of the routing weights, a missing shared expert, a wrong expert shape.
+#[test]
+fn moe_loader_refusals() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = tmp_path("moe-bad");
+    let mut w = make_weights(MOE35, 3);
+    w.retain(|t| t.name != "blk.1.ffn_gate_inp_shexp.weight");
+    write_gguf(MOE35, &w, &path, &sections_of(MOE35));
+    assert!(Model::load_with(&path, false).is_err(), "a missing shared-expert gate must be an error");
+    let mut w = make_weights(MOE35, 3);
+    w.iter_mut().find(|t| t.name == "blk.0.ffn_down_exps.weight").unwrap().dims = vec![MOE35.fe, MOE35.n_embd, MOE35.ne - 1];
+    w.iter_mut().find(|t| t.name == "blk.0.ffn_down_exps.weight").unwrap().data.truncate(MOE35.fe * MOE35.n_embd * (MOE35.ne - 1));
+    write_gguf(MOE35, &w, &path, &sections_of(MOE35));
+    assert!(Model::load_with(&path, false).is_err(), "a wrong expert count must be an error");
+    // Qwen3-Next without the fused tensor
+    let mut w = make_weights(NEXT, 3);
+    w.retain(|t| t.name != "blk.0.ssm_ba.weight");
+    write_gguf(NEXT, &w, &path, &sections_of(NEXT));
+    assert!(Model::load_with(&path, false).is_err());
+    let _ = std::fs::remove_file(&path);
+}
+
 /// Principle 1: the batch prefill is identical to token by token: logits, KV bytes and the state bytes.
 fn strict_batch_check(sp: Spec, ntok: usize) -> (bool, bool, bool) {
     let (m, _w, path) = load_model(sp, 21, "batch");
@@ -516,7 +655,7 @@ fn strict_batch_check(sp: Spec, ntok: usize) -> (bool, bool, bool) {
 #[test]
 fn batch_equals_sequential_strict() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for sp in [SMALL, OTHER] {
+    for sp in [SMALL, OTHER, MOE35, NEXT] {
         let (l, kv, st) = strict_batch_check(sp, 21);
         assert!(l, "batch logits differ (bit by bit) from token by token");
         assert!(kv, "batch KV bytes differ from token by token");
@@ -667,7 +806,7 @@ fn check_case_ctx(m: &Model, name: &str, prev: &[u32], next: &[u32], ctx: usize)
 #[test]
 fn reuse_equals_full_prefill() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for sp in [SMALL, OTHER] {
+    for sp in [SMALL, OTHER, MOE35, NEXT] {
         let (m, _w, path) = load_model(sp, 11, "reuse");
         let a = toks(30, 5);
         let mut append = a.clone();
@@ -755,12 +894,27 @@ fn bf16_rounding_is_nearest_even() {
 #[ignore]
 fn real_file_recurrence_and_reuse() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
-    let m = Model::load(std::path::Path::new(&path)).expect("load");
+    // several files may be given, separated by ';' (e.g. the layer-sliced files of the big models, one after the other)
+    for path in std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL").split(';') {
+        real_file_check(path);
+    }
+}
+
+fn real_file_check(path: &str) {
+    println!("=== {path}");
+    let m = Model::load(std::path::Path::new(path)).expect("load");
     let text = "The quick brown fox jumps over the lazy dog near the river bank while the sun sets slowly behind the distant mountains. Once upon a time, in a small village near the sea, a baker kneaded dough at dawn and 12345 divided by 5 is 2469.";
     let tk = m.tok.encode_plain(text);
     let n = tk.len();
     assert!(n > 50, "need a longer text, got {n}");
+    // sanity: the last logits are finite and the top-1 is a real token (a sliced model gives no sensible text, only finite numbers)
+    {
+        let mut z = m.new_session(256);
+        m.forward_batch(&mut z, &tk, 0, true);
+        assert!(z.logits.iter().all(|x| x.is_finite()), "non-finite logits");
+        let top = z.logits.iter().cloned().fold(f32::MIN, f32::max);
+        println!("real file: {} layers, {n} tokens, logits finite, largest {top:.3}", m.cfg.n_layer);
+    }
     // 1. token by token against batches: 7 + 32 + rest, and one single batch of 32 + rest
     let mut a = m.new_session(256);
     for (i, &t) in tk.iter().enumerate() {

@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Kushandisa modeli yauinayo kare, ratidza Buriti nzira ye<code>.gguf</code>. Mafaira anoshandiswa pawakaaisa: <strong>hapana chinoiswa pa-internet kana kukopwa</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Mamiriro:</strong> iri kuvandudzwa zvakasimba. Rakaedzwa paWindows 10 x64. Vhezheni yekare yakapasa bvunzo dzeCI paLinux nemacOS; <strong>vhezheni 0.4.0 haisati yamhanywa ipapo</strong>, uye hapana akamhanyisa app iyi nemaoko ipapo. Hapana mabinari parizvino.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Mamiriro:</strong> zviri kushandiswa zvakasimba. Yakaedzwa nemaoko paWindows 10 x64. Muchikamu chekutanga che CI pamichina inoitirwa (2026-12-06), chirongwa chakavakwawo uye chakashanda pa<strong>Linux x86-64, Linux ARM64 ne macOS Apple Silicon</strong>: kutanga kushanda nefoldha yeprofile, kudhawunirodha kuburikidza neproxy uye neTLS, modhero imwe yekuona nekutsvaga zvinyorwa zvakapfuura ikoko, mukati memiganhu yakanyorwa pazasi. Hapana akashandisa app nemaoko pamasystem iwayo, uye Windows haiti mu CI. Hapasati paine mafaera ebinary.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Vabatsiri, mafolda, kugadzirisa nekugadzira patsva</strong>: chengetedza system prompt nezvigadziriso sevabatsiri vane zita, kokorodza hurukuro mumafolda, gadzirisa meseji yawatotuma kana kugadzira patsva mhinduro yekupedzisira. Zvese zvinochengetwa zvakavharwa pamwe chete nenhoroondo. Zvakaongororwa nemiedzo uye nekumhanyisa brauza nescript pamushini mumwe chete, kwete nescreen reader.</li>
       <li data-i18n="62139e84"><strong>Index yemagwaro inozvigadziridza</strong> (sarudzo, paindex imwe neimwe): Buriti inoverenga folda zvakare nguva nenguva uye inoita embedding patsva mafaera akachinja chete, ichimirira kana chat ichimhanya kana laptop ichishandisa batiri (Windows neLinux). EmbeddingGemma neBGE-M3 zvinogona kusarudzwa semodel yembedding; pakoputi diki yekuyedza, zvakawana zvikamu zvakarurama pakaenzana nemodel yepakutanga.</li>
       <li data-i18n="36a4a415"><strong>Ziva dambudziko iri</strong>: kana chimwe chinhu chikatadza, app inopa GitHub issue yakazadzwa kare. Nzira dzemafaera, makiyi, kero dze-e-mail netsamba dzako dzechat zvinobviswa kutanga; unoverenga zvakanyorwa, ovhura link ugoitumira neakaundi yako yeGitHub. Buriti haitumire chinhu.</li>
-      <li data-i18n="852e22e1"><strong>Network dzekambani</strong>: Settings inogamuchira proxy nezvitupa zvekuwedzera zvekudhawunirodha; kana saiti yavharirwa meseji inotaura saiti yekukumbira IT kuti iibvumire, uye rondedzero inodhawunirodhwa yemafaera ese, saizi, SHA-256 nekero inobvumira kukopa mamodel nemaoko pakombiyuta isina internet.</li>
+      <li data-i18n="b4b1502a"><strong>Network dzemakambani</strong>: Settings inogamuchira proxy nezvitupa zvekuwedzera zvekudhawunirodha (kana pasina proxy muSettings, muuyo mumwe kudhawunirodha kwakashandisa proxy iri muchinjika chenzvimbo <code>HTTP_PROXY</code>; masettings eproxy eoperating system pachayo haaverengwi, naizvozvo nyora proxy muSettings kana kuseta chinjika ichi); kana saiti yavharwa, meseji inotaura saiti yekukumbira IT kuti ibvumire, uye rondedzero inodhawunirodhwa yefaera rimwe nerimwe, saizi, SHA-256 neadhiresi inobvumira kukopa modhero nemaoko kuenda kukomputa isina internet.</li>
       <li data-i18n="5354f1c8"><strong>Sarudza model nezita muAPI</strong>: munda we<code>model</code> we<code>/v1</code> unogona kutumidza model yakaiswa uye Buriti inotanga yachinjira kwairi (imwe panguva); zita risingazivikanwi rinoramba, kwete kupindurwa nemodel yakatakurwa panguva iyoyo. Nguva yamodel imwe neimwe inogara yakatakurwa isingashandiswi inogona kuiswa pamodel imwe neimwe.</li>
       <li data-i18n="f922e454"><strong>Zvekuwedzera zvellama.cpp</strong>: mifananidzo neSmolVLM kuburikidza nellama.cpp, sarudzo dzemodel dzemixture-of-experts dzakakura kupfuura video memory, nemafaera emodel akakamurwa mukatalog. Zvakaongororwa pamodel diki chete; zvikuru zvemukatalog hazvina kumbodhawunirodhwa kana kumhanyiswa.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmap nemiganhu</h2>
     <h3 data-i18n="8f99072d">Miganhu yazvino</h3>
     <ul>
-      <li data-i18n="a22aeefd">Rakaedzwa nemaoko pa<strong>kombiyuta imwe yeWindows 10</strong>; Linux nemacOS muCI chete, nevhezheni yekare (0.4.0 haisati yamhanywa ipapo).</li>
+      <li data-i18n="355678f1">Yakaedzwa nemaoko pa<strong>komputa imwe yeWindows 10</strong>. Linux x86-64, Linux ARM64 ne macOS Apple Silicon zvakashanda chete mumichina inoitirwa ye CI (chikamu chimwe pamarunner anogoverwa: pasina zvirevo zvekumhanya, kazhinji modhero diki, pasina GPU chaiyo, pasina kushandiswa nemunhu).</li>
       <li data-i18n="cfcb7821">Rutsigiro rweGPU rwakayerwa pakadhi rimwe repasi chete.</li>
       <li data-i18n="43250925">Hapana binaries dzakagadzirirwa, installer kana code signing parizvino.</li>
       <li data-i18n="afda00a3">Mamodhero eMLX (macOS chete) akavakirwa nekuyedzwa paWindows nemafaira ekuyedza neNEON yakatevedzerwa; haana kumbomhanya paMac uye hapana modhero yeMLX chaiyo yakatorwa.</li>

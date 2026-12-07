@@ -130,51 +130,54 @@ pub fn fim_plan(i: &FimInput) -> FimPlan {
     let done = |mode, reason_code, reason: String, recommendation_code, recommendation: String| FimPlan { mode, reason_code, reason, recommendation_code, recommendation, free_mb, gpu_would_fit };
 
     if !i.enabled {
-        return done(FimMode::Shared, "disabled", "O modelo dedicado de autocompletar está desligado nas configurações: o modelo do chat atende aos dois.".into(), "none", "Nenhuma ação necessária.".into());
+        return done(FimMode::Shared, "disabled", "The dedicated autocomplete model is turned off in the settings: the chat model serves both.".into(), "none", "No action needed.".into());
     }
     match i.fim_bytes {
         None => {
             let (code, rec) = if free >= resident_need_mb(REF_FIM_CATALOG_BYTES, i.ctx) {
-                ("install_fim_model", format!("Instale um modelo de código pequeno (por exemplo o Qwen2.5-Coder 1.5B do catálogo, cerca de {}): cabe residente ao lado do chat e o autocompletar para de apagar o cache da conversa.", gb(REF_FIM_CATALOG_BYTES as f64 / MIB)))
+                ("install_fim_model", format!("Install a small code model (for example the Qwen2.5-Coder 1.5B from the catalog, about {}): it fits resident next to the chat and autocomplete stops erasing the conversation cache.", gb(REF_FIM_CATALOG_BYTES as f64 / MIB)))
             } else if free >= resident_need_mb(REF_FIM_SMALL_BYTES, i.ctx) {
-                ("install_small_fim_model", format!("Instale um modelo de código bem pequeno (0,5B, cerca de {}, por exemplo um Qwen2.5-Coder 0,5B): o de 1,5B não caberia com folga nesta máquina.", gb(REF_FIM_SMALL_BYTES as f64 / MIB)))
+                ("install_small_fim_model", format!("Install a very small code model (0.5B, about {}, for example a Qwen2.5-Coder 0.5B): the 1.5B one would not fit with room to spare on this machine.", gb(REF_FIM_SMALL_BYTES as f64 / MIB)))
             } else if free >= on_demand_need_mb(REF_FIM_SMALL_BYTES, i.ctx) {
-                ("install_small_fim_model", format!("Um modelo de código de 0,5B (cerca de {}) só caberia carregado sob demanda (o primeiro autocompletar depois de uma pausa é lento).", gb(REF_FIM_SMALL_BYTES as f64 / MIB)))
+                ("install_small_fim_model", format!("A 0.5B code model (about {}) would only fit loaded on demand (the first autocomplete after a pause is slow).", gb(REF_FIM_SMALL_BYTES as f64 / MIB)))
             } else {
-                ("keep_shared", "Nesta máquina um único modelo atende ao chat e ao autocompletar. Para o autocompletar funcionar, esse modelo precisa ter tokens FIM (um modelo de código, como o Qwen2.5-Coder 0,5B a 1,5B); alternar entre conversa e autocompletar recalcula o contexto.".to_string())
+                ("keep_shared", "On this machine a single model serves both the chat and autocomplete. For autocomplete to work, that model needs FIM tokens (a code model, such as Qwen2.5-Coder 0.5B to 1.5B); switching between chat and autocomplete recomputes the context.".to_string())
             };
-            done(FimMode::Shared, "no_fim_model", "Nenhum modelo de autocompletar dedicado foi escolhido: o modelo do chat atende aos dois e cada um apaga o cache do outro.".into(), code, rec)
+            done(FimMode::Shared, "no_fim_model", "No dedicated autocomplete model was chosen: the chat model serves both and each one erases the other's cache.".into(), code, rec)
         }
         Some(b) if free >= resident_need_mb(b, i.ctx) => done(
             FimMode::Dedicated,
             "fits_resident",
-            format!("O modelo de autocompletar ({}) cabe ao lado do modelo do chat com folga (sobram cerca de {} de RAM): fica residente, com sessão e cache próprios.", gb(b as f64 / MIB), gb(free)),
+            format!("The autocomplete model ({}) fits next to the chat model with room to spare (about {} of RAM left): it stays resident, with its own session and cache.", gb(b as f64 / MIB), gb(free)),
             "use_dedicated",
-            "Use o modelo de autocompletar dedicado (residente).".into(),
+            "Use the dedicated autocomplete model (resident).".into(),
         ),
         Some(b) if free >= on_demand_need_mb(b, i.ctx) => done(
             FimMode::DedicatedOnDemand,
             "fits_on_demand",
-            format!("O modelo de autocompletar ({}) cabe, mas sem folga para ficar residente (sobram cerca de {} de RAM): é carregado no primeiro pedido e descartado após 10 minutos sem uso. Enquanto carrega, o modelo do chat atende.", gb(b as f64 / MIB), gb(free)),
+            format!("The autocomplete model ({}) fits, but without room to stay resident (about {} of RAM left): it is loaded on the first request and dropped after 10 minutes without use. While it loads, the chat model serves.", gb(b as f64 / MIB), gb(free)),
             "use_dedicated_on_demand",
-            "Use o modelo dedicado sob demanda; para mantê-lo residente, feche outros programas ou use um modelo de chat menor.".into(),
+            "Use the dedicated model on demand; to keep it resident, close other programs or use a smaller chat model.".into(),
         ),
         Some(b) => done(
             FimMode::Shared,
             "does_not_fit",
-            format!("O modelo de autocompletar ({}) não cabe ao lado do modelo do chat (sobram cerca de {} de RAM): o modelo do chat atende aos dois.", gb(b as f64 / MIB), gb(free)),
+            format!("The autocomplete model ({}) does not fit next to the chat model (about {} of RAM left): the chat model serves both.", gb(b as f64 / MIB), gb(free)),
             "keep_shared",
-            "Escolha um modelo de código menor (0,5B a 1,5B) ou um modelo de chat menor; enquanto isso, o autocompletar usa o modelo do chat e apaga o cache da conversa.".into(),
+            "Choose a smaller code model (0.5B to 1.5B) or a smaller chat model; meanwhile, autocomplete uses the chat model and erases the conversation cache.".into(),
         ),
     }
 }
 
 // ------------------------------------------------------------------ memória de vídeo
 
-/// Nome da GPU que o motor informou em "Calculando na GPU: <nome>." (a mesma fonte que a escolha do processador, D69).
+/// Name of the GPU that the engine reported in its coded status `err_gpu_on` (first argument; the same source as the processor choice, D69).
 pub fn gpu_name_from_status(msg: Option<&str>) -> Option<String> {
-    let rest = msg?.strip_prefix("Calculando na GPU")?;
-    let name = rest.trim_start_matches(':').trim().trim_end_matches('.').trim();
+    let (code, args, _) = crate::errcode::parse(msg?)?;
+    if code != "err_gpu_on" {
+        return None;
+    }
+    let name = args.first()?.trim();
     (!name.is_empty()).then(|| name.to_string())
 }
 
@@ -287,7 +290,7 @@ mod tests {
         // sem modelo FIM: honesto sobre o que fazer
         let n = p(4, CHAT_1_5B, None);
         assert_eq!((n.mode, n.reason_code, n.recommendation_code), (FimMode::Shared, "no_fim_model", "keep_shared"));
-        assert!(n.recommendation.contains("tokens FIM"));
+        assert!(n.recommendation.contains("FIM tokens"));
     }
 
     #[test]
@@ -357,8 +360,12 @@ mod tests {
 
     #[test]
     fn gpu_name_comes_from_the_engine_status() {
-        assert_eq!(gpu_name_from_status(Some("Calculando na GPU: NVIDIA GeForce 940MX.")).as_deref(), Some("NVIDIA GeForce 940MX"));
-        assert_eq!(gpu_name_from_status(Some("O modelo não cabe na memória da GPU; calculando na CPU.")), None);
+        // the real status message of the engine (src/native/mod.rs), not a hand-written sentence
+        let on = crate::errcode::coded("err_gpu_on", &["NVIDIA GeForce 940MX"], "Computing on the GPU: NVIDIA GeForce 940MX.");
+        assert_eq!(gpu_name_from_status(Some(&on)).as_deref(), Some("NVIDIA GeForce 940MX"));
+        assert!(crate::errcode::is_gpu_on(&on));
+        assert!(!crate::errcode::is_gpu_on("The model does not fit in GPU memory; computing on the CPU."));
+        assert_eq!(gpu_name_from_status(Some("The model does not fit in GPU memory; computing on the CPU.")), None);
         assert_eq!(gpu_name_from_status(None), None);
     }
 }

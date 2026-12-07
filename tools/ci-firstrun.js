@@ -58,9 +58,9 @@ function renderMd(L, f) {
     if (sk.rss_samples.length) {
       L.push("");
       L.push("### Soak: RSS (MiB) of the program");
-      L.push("| point | requests | RSS MiB |");
-      L.push("|---|---|---|");
-      for (const r of sk.rss_samples) L.push(`| ${r.label} | ${r.requests} | ${r.rss_mib === null ? "?" : r.rss_mib} |`);
+      L.push("| point | requests | RSS MiB | anon or private MiB | file MiB |");
+      L.push("|---|---|---|---|---|");
+      for (const r of sk.rss_samples) L.push(`| ${r.label} | ${r.requests} | ${r.rss_mib === null ? "?" : r.rss_mib} | ${r.anon_mib ?? r.private_mib ?? ""} | ${r.file_mib ?? ""} |`);
       const j = sk.rss_judgement;
       if (j) {
         L.push("");
@@ -71,9 +71,9 @@ function renderMd(L, f) {
     if (sk.swaps.length) {
       L.push("");
       L.push("### Soak: swaps by name through /v1");
-      L.push("| model | HTTP | seconds (noisy) | RSS MiB |");
-      L.push("|---|---|---|---|");
-      for (const s of sk.swaps) L.push(`| ${s.model} | ${s.status} | ${s.seconds_noisy} | ${s.rss_mib === null ? "?" : s.rss_mib} |`);
+      L.push("| model | HTTP | seconds (noisy) | RSS MiB | anon or private MiB | file MiB |");
+      L.push("|---|---|---|---|---|---|");
+      for (const s of sk.swaps) L.push(`| ${s.model} | ${s.status} | ${s.seconds_noisy} | ${s.rss_mib === null ? "?" : s.rss_mib} | ${s.anon_mib ?? s.private_mib ?? ""} | ${s.file_mib ?? ""} |`);
     }
     if (sk.idle) L.push("\nIdle unload: " + JSON.stringify(sk.idle));
     if (f.findings.length) {

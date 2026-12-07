@@ -29,6 +29,9 @@ pub struct VisionCaps {
     pub per_tile: usize,
     /// maior grade de fatias por lado (a visão geral vem a mais)
     pub max_grid: usize,
+    /// Idefics3 "longest edge" rule (Granite Docling): 0 = none (tiles of the stretched image as in SmolVLM); else the image is scaled
+    /// to this longest side keeping its ratio, then to whole tiles (`native::vision::lanczos`); `max_grid` is `longest_edge / tile`
+    pub longest_edge: usize,
     /// `None` = square tiles (SmolVLM); `Some` = one image resized to a size the model accepts (Qwen3-VL)
     pub fit: Option<FitRule>,
 }
@@ -116,30 +119,30 @@ fn b64_val(c: u8) -> Option<u8> {
 pub fn b64_decode_exact(s: &str, expect_len: usize) -> Result<Vec<u8>, String> {
     let b = s.as_bytes();
     if b.len() != expect_len.div_ceil(3) * 4 {
-        return Err("tamanho do base64 não confere".into());
+        return Err("the base64 length does not match".into());
     }
     let mut out = Vec::with_capacity(expect_len);
     for (ci, chunk) in b.chunks(4).enumerate() {
         let last = ci == b.len() / 4 - 1;
         let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
         if pad > 2 || (pad > 0 && !last) {
-            return Err("preenchimento inválido no base64".into());
+            return Err("invalid base64 padding".into());
         }
         let mut v = [0u8; 4];
         for (i, &c) in chunk[..4 - pad].iter().enumerate() {
-            v[i] = b64_val(c).ok_or("caractere inválido no base64")?;
+            v[i] = b64_val(c).ok_or("invalid base64 character")?;
         }
         let n = ((v[0] as u32) << 18) | ((v[1] as u32) << 12) | ((v[2] as u32) << 6) | v[3] as u32;
         let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
         let take = 3 - pad;
         // bits que sobram no último grupo têm de ser zero (forma canônica)
         if pad > 0 && bytes[take..].iter().any(|&x| x != 0) {
-            return Err("bits finais do base64 não são zero".into());
+            return Err("the trailing base64 bits are not zero".into());
         }
         out.extend_from_slice(&bytes[..take]);
     }
     if out.len() != expect_len {
-        return Err("tamanho decodificado não confere".into());
+        return Err("the decoded length does not match".into());
     }
     Ok(out)
 }
@@ -246,7 +249,7 @@ mod tests {
     }
 
     fn caps() -> VisionCaps {
-        VisionCaps { tile: 4, per_tile: 1, max_grid: 3, fit: None }
+        VisionCaps { tile: 4, per_tile: 1, max_grid: 3, longest_edge: 0, fit: None }
     }
 
     #[test]
@@ -277,7 +280,7 @@ mod tests {
     #[test]
     fn parse_fitted_images() {
         let rule = FitRule { factor: 4, min_pixels: 16, max_pixels: 64 };
-        let caps = Some(VisionCaps { tile: 4, per_tile: 1, max_grid: 0, fit: Some(rule) });
+        let caps = Some(VisionCaps { tile: 4, per_tile: 1, max_grid: 0, longest_edge: 0, fit: Some(rule) });
         let rgb = b64(&[9u8; 8 * 4 * 3]);
         let one = |im: Value| json!([{"role":"user","content":"x","images":[im]}]);
         let ok = one(json!({"size":[8,4],"rgb":rgb}));
@@ -292,7 +295,7 @@ mod tests {
         assert!(err(one(json!({"size":[8,4]}))).contains("rgb"));
         // the tile form is not accepted by a fit model, and the fit form is not accepted by a tile model
         assert!(err(one(json!({"grid":[0,0],"tiles":[tile_b64()]}))).contains("size"));
-        assert!(parse_request_images(&ok, Some(VisionCaps { tile: 4, per_tile: 1, max_grid: 3, fit: None })).is_err());
+        assert!(parse_request_images(&ok, Some(VisionCaps { tile: 4, per_tile: 1, max_grid: 3, longest_edge: 0, fit: None })).is_err());
     }
     fn tile_b64() -> String {
         b64(&vec![7u8; 4 * 4 * 3])

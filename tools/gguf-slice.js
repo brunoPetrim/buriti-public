@@ -1,100 +1,85 @@
-#!/usr/bin/env node
-// Cuts the first N transformer layers (plus the embedding, the output head and the output norm) out of a LOCAL gpt-oss GGUF
-// file and rewrites `gpt-oss.block_count`, so that both engines can load a small real-weights model in seconds. Data only: it
-// reads and writes bytes, it never runs anything from the file. The vocabulary, the merges and the chat template are copied
-// untouched (the metadata block is copied byte for byte; only the 4 bytes of block_count change).
-//
-//   node tools/gguf-slice.js SRC.gguf OUT.gguf --layers 2
-//
-// Sizes per type: F32 4 bytes, F16 2, Q8_0 34 per 32, MXFP4 17 per 32 (the only types of the gpt-oss file).
+// Layer slicer: builds a GGUF with the first N layers (plus embeddings, output norm and head) of a real model, from a
+// local file or from a Hugging Face URL by HTTP Range requests (data download only). block_count is rewritten to N;
+// nothing else in the metadata changes. llama.cpp and the own engine can both load the result if N holds one layer of each kind.
+// Usage: node gguf-slice.js <src file or URL> <out.gguf> <N> [--header-bytes 33554432]
 'use strict';
 const fs = require('fs');
-const [src, out] = process.argv.slice(2);
-const li = process.argv.indexOf('--layers');
-const keep = li < 0 ? 2 : Number(process.argv[li + 1]);
-if (!src || !out || !(keep >= 1)) { console.error('usage: node tools/gguf-slice.js SRC.gguf OUT.gguf --layers N'); process.exit(2); }
+const cp = require('child_process');
+const path = require('path');
+const { parse } = require('./gguf-hdr.js');
 
-const fd = fs.openSync(src, 'r');
-const HEAD = 20 * 1024 * 1024;
-const buf = Buffer.alloc(HEAD);
-const got = fs.readSync(fd, buf, 0, HEAD, 0);
-let p = 0;
-const need = k => { if (p + k > got) throw new Error('header longer than the 20 MB read; raise HEAD'); };
-const u32 = () => { need(4); const v = buf.readUInt32LE(p); p += 4; return v; };
-const u64 = () => { need(8); const v = Number(buf.readBigUInt64LE(p)); p += 8; return v; };
-const str = () => { const l = u64(); need(l); const s = buf.toString('utf8', p, p + l); p += l; return s; };
-const sizeOf = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
-const skip = t => {
-  if (t === 8) { str(); return; }
-  if (t === 9) { const et = u32(), c = u64(); for (let i = 0; i < c; i++) skip(et); return; }
-  need(sizeOf[t]); p += sizeOf[t];
-};
-if (buf.toString('latin1', 0, 4) !== 'GGUF') throw new Error('not a GGUF file');
-p = 4;
-const version = u32(), nTensors = u64(), nKv = u64();
-if (version !== 3) throw new Error('GGUF version ' + version + ' not handled');
-const kvStart = p;
-let blockCountPos = -1;
-let arch = '';
-for (let i = 0; i < nKv; i++) {
-  const k = str(); const t = u32();
-  if (k === 'general.architecture') { const q = p; arch = str(); p = q; }
-  if (k === 'gpt-oss.block_count') { if (t !== 4) throw new Error('block_count is not u32'); blockCountPos = p; }
-  skip(t);
-}
-const kvEnd = p;
-if (arch !== 'gpt-oss' || blockCountPos < 0) throw new Error('not a gpt-oss file');
-const infos = [];
-for (let i = 0; i < nTensors; i++) {
-  const name = str(); const nd = u32(); const dims = []; for (let d = 0; d < nd; d++) dims.push(u64());
-  const type = u32(); const offset = u64();
-  infos.push({ name, dims, type, offset });
-}
-const infoEnd = p;
-const dataStart = Math.ceil(infoEnd / 32) * 32; // general.alignment is absent: 32
-const blk = { 0: [1, 4], 1: [1, 2], 8: [32, 34], 39: [32, 17] };
-const nbytes = t => { const b = blk[t.type]; if (!b) throw new Error('type ' + t.type + ' not handled'); const n = t.dims.reduce((a, c) => a * c, 1); if (n % b[0]) throw new Error('not whole blocks: ' + t.name); return n / b[0] * b[1]; };
-const wanted = t => /^(token_embd|output|output_norm)\./.test(t.name) || (/^blk\.(\d+)\./.test(t.name) && Number(t.name.match(/^blk\.(\d+)\./)[1]) < keep);
-const kept = infos.filter(wanted);
-const total = kept.reduce((a, t) => a + Math.ceil(nbytes(t) / 32) * 32, 0);
-console.error(`keeping ${kept.length} of ${nTensors} tensors, ${(total / 1e9).toFixed(2)} GB of data`);
+const [src, out, nArg] = process.argv.slice(2);
+const N = parseInt(nArg, 10);
+if (!src || !out || !N) { console.error('usage: node gguf-slice.js <src> <out.gguf> <N>'); process.exit(2); }
+const isUrl = /^https?:/.test(src);
+const hb = process.argv.includes('--header-bytes') ? parseInt(process.argv[process.argv.indexOf('--header-bytes') + 1], 10) : 33554432;
 
-const head = [];
-const hdr = Buffer.alloc(24); hdr.write('GGUF', 0, 'latin1'); hdr.writeUInt32LE(3, 4); hdr.writeBigUInt64LE(BigInt(kept.length), 8); hdr.writeBigUInt64LE(BigInt(nKv), 16);
-const kv = Buffer.from(buf.subarray(kvStart, kvEnd));
-kv.writeUInt32LE(keep, blockCountPos - kvStart);
-head.push(hdr, kv);
-let off = 0;
-const tb = [];
-for (const t of kept) {
-  const nb = Buffer.alloc(8 + Buffer.byteLength(t.name) + 4 + 8 * t.dims.length + 4 + 8);
-  let q = 0;
-  nb.writeBigUInt64LE(BigInt(Buffer.byteLength(t.name)), q); q += 8; q += nb.write(t.name, q, 'utf8');
-  nb.writeUInt32LE(t.dims.length, q); q += 4;
-  for (const d of t.dims) { nb.writeBigUInt64LE(BigInt(d), q); q += 8; }
-  nb.writeUInt32LE(t.type, q); q += 4;
-  nb.writeBigUInt64LE(BigInt(off), q);
-  tb.push(nb);
-  off += Math.ceil(nbytes(t) / 32) * 32;
-}
-head.push(...tb);
-let hb = Buffer.concat(head);
-hb = Buffer.concat([hb, Buffer.alloc(Math.ceil(hb.length / 32) * 32 - hb.length)]);
-const o = fs.openSync(out, 'w');
-fs.writeSync(o, hb);
-const CH = 8 * 1024 * 1024;
-const chunk = Buffer.alloc(CH);
-for (const t of kept) {
-  const n = nbytes(t); let done = 0;
-  while (done < n) {
-    const k = Math.min(CH, n - done);
-    const r = fs.readSync(fd, chunk, 0, k, dataStart + t.offset + done);
-    if (r !== k) throw new Error('short read for ' + t.name);
-    fs.writeSync(o, chunk, 0, k);
-    done += k;
+function fetchRange(a, b, dest) { // inclusive range [a, b]
+  if (!isUrl) {
+    const fd = fs.openSync(src, 'r'); const buf = Buffer.alloc(b - a + 1); fs.readSync(fd, buf, 0, buf.length, a); fs.closeSync(fd); fs.writeFileSync(dest, buf); return;
   }
-  const pad = Math.ceil(n / 32) * 32 - n;
-  if (pad) fs.writeSync(o, Buffer.alloc(pad));
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const r = cp.spawnSync('curl', ['-sL', '--fail', '-m', '3000', '-r', `${a}-${b}`, '-o', dest, src], { stdio: 'inherit' });
+    if (r.status === 0 && fs.existsSync(dest) && fs.statSync(dest).size === b - a + 1) return;
+    console.error('retry range', a, b);
+  }
+  throw new Error('range failed');
 }
-fs.closeSync(o); fs.closeSync(fd);
-console.error('wrote ' + out);
+
+const tmp = out + '.hdrpart';
+fetchRange(0, hb - 1, tmp);
+const hbuf = fs.readFileSync(tmp); fs.unlinkSync(tmp);
+const h = parse(hbuf);
+const arch = h.kv.find((e) => e.k === 'general.architecture').v;
+const bc = h.kv.find((e) => e.k === `${arch}.block_count`);
+const keep = (name) => { const m = /^blk\.(\d+)\./.exec(name); return !m || parseInt(m[1], 10) < N; };
+const sorted = [...h.tensors].sort((x, y) => x.off - y.off);
+// total size of the source data: unknown for the last tensor -> only needed if it is kept; compute from dims for the last one
+const BLK = { 0: [1, 4], 1: [1, 2], 2: [32, 18], 3: [32, 20], 6: [32, 22], 7: [32, 24], 8: [32, 34], 10: [256, 84], 11: [256, 110], 12: [256, 144], 13: [256, 176], 14: [256, 210], 15: [256, 292], 30: [1, 2] };
+function exact(t) { const b = BLK[t.type]; if (!b) throw new Error('size of type ' + t.type); const n = t.dims.reduce((p, q) => p * q, 1); return n / b[0] * b[1]; }
+const sel = sorted.filter((t) => keep(t.name));
+// patch block_count
+if (bc.t === 4) { hbuf.writeUInt32LE(N, bc.start); } else if (bc.t === 10) { hbuf.writeBigUInt64LE(BigInt(N), bc.start); } else throw new Error('block_count type');
+// find where tensor infos begin: parse again and compute from the position after the kv section = infoEnd - size of infos; simpler to re-serialise infos
+// the kv section end: re-walk (tensor info start = position right after the last kv). parse() does not keep it, so recompute.
+let infoStart;
+{
+  // cheap re-walk using parse on a copy with tensor count 0 is not possible; instead serialise: infoStart = infoEnd - sum(info sizes)
+  let sz = 0; for (const t of h.tensors) sz += 8 + Buffer.byteLength(t.name) + 4 + 8 * t.dims.length + 4 + 8;
+  infoStart = h.infoEnd - sz;
+}
+const A = h.align;
+const ceil = (x) => Math.ceil(x / A) * A;
+let pos = 0; const newOff = new Map();
+for (const t of sel) { pos = ceil(pos); newOff.set(t.name, pos); pos += exact(t); }
+const dataLen = pos;
+const infos = [];
+for (const t of sel) {
+  const nb = Buffer.byteLength(t.name);
+  const b = Buffer.alloc(8 + nb + 4 + 8 * t.dims.length + 4 + 8);
+  let p = 0; b.writeBigUInt64LE(BigInt(nb), p); p += 8; b.write(t.name, p); p += nb; b.writeUInt32LE(t.dims.length, p); p += 4;
+  for (const d of t.dims) { b.writeBigUInt64LE(BigInt(d), p); p += 8; }
+  b.writeUInt32LE(t.type, p); p += 4; b.writeBigUInt64LE(BigInt(newOff.get(t.name)), p);
+  infos.push(b);
+}
+const head = Buffer.from(hbuf.subarray(0, infoStart));
+head.writeBigUInt64LE(BigInt(sel.length), 8);
+const infoBuf = Buffer.concat(infos);
+const dataStart = ceil(head.length + infoBuf.length);
+const fd = fs.openSync(out, 'w');
+fs.writeSync(fd, head); fs.writeSync(fd, infoBuf);
+fs.writeSync(fd, Buffer.alloc(dataStart - head.length - infoBuf.length));
+// copy tensors in source order, coalescing neighbours into big ranges (<= 256 MB per request)
+let i = 0; const part = out + '.part';
+while (i < sel.length) {
+  let j = i; let start = h.dataStart + sel[i].off; let end = start + exact(sel[i]);
+  while (j + 1 < sel.length && h.dataStart + sel[j + 1].off - end < 64 && end - start < 256 * 1024 * 1024) { j++; end = h.dataStart + sel[j].off + exact(sel[j]); }
+  fetchRange(start, end - 1, part);
+  const buf = fs.readFileSync(part);
+  for (let k = i; k <= j; k++) { const o = h.dataStart + sel[k].off - start; fs.writeSync(fd, buf, o, exact(sel[k]), dataStart + newOff.get(sel[k].name)); }
+  console.log(`tensors ${i}..${j} of ${sel.length}: ${((end - start) / 1048576).toFixed(0)} MB`);
+  i = j + 1;
+}
+fs.closeSync(fd); try { fs.unlinkSync(part); } catch (e) { }
+fs.truncateSync(out, dataStart + dataLen);
+console.log('wrote', out, (dataStart + dataLen), 'bytes,', sel.length, 'tensors, block_count', N);

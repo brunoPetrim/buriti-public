@@ -119,19 +119,19 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     let eps = g.f64(&key("attention.layer_norm_epsilon")).unwrap_or(1e-5) as f32;
     let theta = g.f64(&key("rope.freq_base")).unwrap_or(10000.0) as f32;
     if n_layer == 0 || n_head == 0 || n_kv == 0 || n_head % n_kv != 0 || n_embd % n_head != 0 {
-        return Err("hiperparâmetros inconsistentes no modelo".into());
+        return Err("inconsistent hyperparameters in the model".into());
     }
     let head_dim = match g.u64(&key("attention.key_length")) {
         Ok(k) => k as usize,
         Err(_) => n_embd / n_head,
     };
     if head_dim == 0 || head_dim % 2 != 0 || head_dim > 256 {
-        return Err("head_dim não suportado".into());
+        return Err("unsupported head_dim".into());
     }
     // o llama.cpp exige n_rot == head_dim no StarCoder2 (rotação em todas as dimensões)
     if let Ok(r) = g.u64(&key("rope.dimension_count")) {
         if r as usize != head_dim {
-            return Err(format!("starcoder2.rope.dimension_count = {r} difere de head_dim = {head_dim}: não suportado"));
+            return Err(format!("starcoder2.rope.dimension_count = {r} differs from head_dim = {head_dim}: not supported"));
         }
     }
     let tok = Tokenizer::from_gguf(&g)?;
@@ -147,7 +147,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         Err(_) => t("token_embd.weight")?, // embeddings compartilhados (3B)
     };
     if embd.cols != n_embd || embd.rows < n_vocab || output.cols != n_embd || output.rows < n_vocab {
-        return Err("formato de token_embd/output inesperado".into());
+        return Err("unexpected shape of token_embd/output".into());
     }
     let (q_dim, kv_dim) = (n_head * head_dim, n_kv * head_dim);
     let mut layers = Vec::with_capacity(n_layer);
@@ -186,14 +186,14 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             && (l.b_up.is_empty() || l.b_up.len() == n_ff)
             && (l.b_down.is_empty() || l.b_down.len() == n_embd);
         if !ok {
-            return Err(format!("formato inesperado de tensores na camada {i}"));
+            return Err(format!("unexpected tensor shapes in layer {i}"));
         }
         layers.push(l);
     }
     let out_norm = v("output_norm.weight")?;
     let out_norm_b = v("output_norm.bias")?;
     if out_norm.len() != n_embd || out_norm_b.len() != n_embd {
-        return Err("formato inesperado de output_norm".into());
+        return Err("unexpected shape of output_norm".into());
     }
 
     // mesmo reempacotamento Q4_K das outras arquiteturas (só os pesos das camadas; ver `Tensor::rep`)

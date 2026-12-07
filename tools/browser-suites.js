@@ -271,11 +271,16 @@ async function suiteReport(be, app, R, check) {
   rep.facts.dialog_lengths = { error: f.error.length, stack: f.stack.length, events: f.events.length, link: f.href.length };
   // 4. edit the description, untick the stack, a unicode round trip
   await be.ev(`(() => { const w = document.getElementById('rp-what'); w.value = ${JSON.stringify(UNICODE_TEXT)}; w.dispatchEvent(new Event('input')); document.getElementById('rp-i-stack').click(); return 1; })()`);
-  await sleep(900);
-  const href2 = await be.ev("document.getElementById('rp-open').href");
-  let q2 = null;
-  try { q2 = new URL(href2).searchParams; } catch (_) {}
-  const gotWhat = q2 ? q2.get("what") : null;
+  // the link is rebuilt after the input event; a loaded runner can take longer than a fixed wait (seen once on macOS Chrome), so poll
+  let href2 = null, q2 = null, gotWhat = null;
+  for (let i = 0; i < 12; i++) {
+    await sleep(i === 0 ? 900 : 500);
+    href2 = await be.ev("document.getElementById('rp-open').href");
+    q2 = null;
+    try { q2 = new URL(href2).searchParams; } catch (_) {}
+    gotWhat = q2 ? q2.get("what") : null;
+    if (gotWhat === UNICODE_TEXT) break;
+  }
   // the detail names what came back (escaped, so that an invisible difference such as a normalisation or a dropped character shows up)
   rc("a description with accents, Japanese, an emoji and reserved characters round trips through the link", !!q2 && gotWhat === UNICODE_TEXT,
     gotWhat === UNICODE_TEXT ? "" : "got " + JSON.stringify(gotWhat) + " (" + (gotWhat === null ? 0 : [...gotWhat].length) + " code points), expected " + [...UNICODE_TEXT].length + "; link length " + String(href2 || "").length);

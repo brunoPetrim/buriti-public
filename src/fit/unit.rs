@@ -353,3 +353,127 @@ fn catalog_entries_without_data_are_unknown_not_guessed() {
     }
     eprintln!("catalog entries without a layout row: {missing:?}");
 }
+
+// ------------------------------------------------------------------------------------------------ models added to the own engine on 2026-12-06
+// The metadata below are the REAL header numbers read (data only) from the GGUF files: Qwen3.5-27B, Qwen3.5-35B-A3B and Qwen3-Next-80B-A3B
+// (unsloth Q4_K_M headers, a local folder of header files), GLM-OCR Q8_0, bge-m3 Q8_0 and EmbeddingGemma 300M Q8_0 (a local models folder).
+
+fn header(arch: &str, kvs: &[(&str, u64)]) -> Arch {
+    use crate::native::gguf::{Gguf, Value};
+    let mut meta = std::collections::HashMap::new();
+    meta.insert("general.architecture".to_string(), Value::S(arch.to_string()));
+    for (k, v) in kvs {
+        meta.insert(format!("{arch}.{k}"), Value::U(*v));
+    }
+    let g = Gguf::from_parts(meta, Default::default(), Vec::new());
+    arch_from_gguf(&g).expect("layout")
+}
+
+fn q35_moe_35b() -> Arch {
+    header("qwen35moe", &[("block_count", 40), ("context_length", 262144), ("embedding_length", 2048), ("attention.head_count", 16), ("attention.head_count_kv", 2), ("attention.key_length", 256), ("attention.value_length", 256), ("expert_count", 256), ("expert_used_count", 8), ("expert_feed_forward_length", 512), ("expert_shared_feed_forward_length", 512), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 32), ("ssm.inner_size", 4096), ("full_attention_interval", 4)])
+}
+
+#[test]
+fn qwen35_moe_35b_a3b_keeps_a_kv_cache_in_one_layer_of_four_and_a_state_in_the_rest() {
+    let a = q35_moe_35b();
+    assert_eq!((a.name.as_str(), a.layers, a.moe, a.ctx_train, a.source), ("qwen35moe", 40, true, 262144, "header"));
+    // 10 layers with full attention (layers 3, 7, ..., 39) x 2 kv heads x (256 + 256)
+    assert_eq!(a.kv_full, 10 * 2 * 512);
+    assert_eq!(a.kv_local, 0);
+    // 30 Gated DeltaNet layers x (32 x 128 x 128 + conv_dim 8192 x 3) f32; conv_dim = 2 x 128 x 16 + 128 x 32
+    assert_eq!(a.state_bytes, 30 * (32 * 128 * 128 + 8192 * 3) * 4);
+    assert_eq!(a.state_bytes, 65_863_680);
+    // the own engine: f16 cache of 10240 elements per token + the live state and one checkpoint of it (D167)
+    assert_eq!(kv_bytes(&a, 4096, NATIVE), 10240 * 4096 * 2 + 2 * 65_863_680);
+    // llama.cpp: one copy of the state
+    assert_eq!(kv_bytes(&a, 4096, LLAMA), 10240 * 4096 * 2 + 65_863_680);
+    // it is a mixture of experts: the hint says so, and the own engine keeps it off the GPU
+    let f = fit(&spec(22 * GB, Some(a)), 4096, &Machine { gpu: Some(mx940()), ..pc(64) }, NATIVE, Processor::Auto);
+    assert!(has(&f, "err_fit_hint_moe") && has(&f, "err_fit_hint_gpu_unsupported"), "{:?}", f.hints);
+    assert_eq!(f.memory, "ram");
+}
+
+#[test]
+fn qwen3_next_80b_a3b_has_no_interval_key_and_uses_four_like_the_engine() {
+    // the real Qwen3-Next header has no `full_attention_interval` (nor `rope.dimension_sections`); the engine reads 4 then
+    let a = header("qwen3next", &[("block_count", 48), ("context_length", 262144), ("embedding_length", 2048), ("feed_forward_length", 5120), ("attention.head_count", 16), ("attention.head_count_kv", 2), ("attention.key_length", 256), ("attention.value_length", 256), ("expert_count", 512), ("expert_used_count", 10), ("expert_feed_forward_length", 512), ("expert_shared_feed_forward_length", 512), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 32), ("ssm.inner_size", 4096)]);
+    assert_eq!((a.layers, a.moe), (48, true));
+    assert_eq!(a.kv_full, 12 * 2 * 512, "12 of the 48 layers use attention");
+    assert_eq!(a.state_bytes, 36 * (32 * 128 * 128 + 8192 * 3) * 4);
+    assert_eq!(a.state_bytes, 79_036_416);
+    // 4 GiB context in the own engine: 12288 x 4096 x 2 bytes + two copies of the state
+    assert_eq!(kv_bytes(&a, 4096, NATIVE), 12288 * 4096 * 2 + 2 * 79_036_416);
+    // a 45 GB file does not fit a 16 GB computer, with the hint about reading from disk
+    let f = fit(&spec(45 * GB, Some(a)), 4096, &pc(16), NATIVE, Processor::Cpu);
+    assert_eq!(f.verdict, Verdict::NoFit);
+    assert!(has(&f, "err_fit_hint_mmap"), "{:?}", f.hints);
+}
+
+#[test]
+fn qwen35_dense_27b_keeps_its_state_estimate() {
+    // 64 layers, 48 value heads: 16 attention layers x 4 kv heads x 512, 48 recurrent layers x (48 x 128 x 128 + 10240 x 3) f32
+    let a = header("qwen35", &[("block_count", 64), ("context_length", 262144), ("embedding_length", 5120), ("feed_forward_length", 17408), ("attention.head_count", 24), ("attention.head_count_kv", 4), ("attention.key_length", 256), ("attention.value_length", 256), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 48), ("ssm.inner_size", 6144), ("full_attention_interval", 4)]);
+    assert_eq!((a.kv_full, a.moe), (16 * 4 * 512, false));
+    assert_eq!(a.state_bytes, 48 * (48 * 128 * 128 + 10240 * 3) * 4);
+    assert_eq!(a.state_bytes, 156_893_184);
+}
+
+#[test]
+fn glm_ocr_does_not_count_the_prediction_head_block() {
+    // 17 blocks in the file, `nextn_predict_layers = 1`: the engine runs 16 and gives the last one no cache
+    let a = header("glm4", &[("block_count", 17), ("context_length", 131072), ("embedding_length", 1536), ("feed_forward_length", 4608), ("attention.head_count", 16), ("attention.head_count_kv", 8), ("attention.key_length", 128), ("attention.value_length", 128), ("nextn_predict_layers", 1)]);
+    assert_eq!((a.layers, a.kv_full, a.act_per_token), (16, 16 * 8 * 256, 0));
+    // the same figures as the table row (so the estimate does not change when the file is downloaded)
+    let row = crate::fit_data::row_for("glm-ocr").unwrap();
+    assert_eq!((row.layers, row.kv_full, row.ctx_train), (a.layers, a.kv_full, a.ctx_train));
+    // a file without the key is counted as it is
+    assert_eq!(header("glm4", &[("block_count", 17), ("embedding_length", 1536), ("attention.head_count", 16), ("attention.head_count_kv", 8), ("attention.key_length", 128)]).layers, 17);
+    // GLM-OCR has 3D rotary positions: the own GPU path refuses it, so the estimate is for the processor
+    let f = fit(&spec(GB, Some(a)), 2048, &Machine { gpu: Some(mx940()), ..pc(16) }, NATIVE, Processor::Auto);
+    assert!(has(&f, "err_fit_hint_gpu_unsupported"), "{:?}", f.hints);
+}
+
+fn bge_m3() -> Arch {
+    header("bert", &[("block_count", 24), ("context_length", 8192), ("embedding_length", 1024), ("feed_forward_length", 4096), ("attention.head_count", 16)])
+}
+fn embedding_gemma() -> Arch {
+    header("gemma-embedding", &[("block_count", 24), ("context_length", 2048), ("embedding_length", 768), ("feed_forward_length", 1152), ("attention.head_count", 3), ("attention.head_count_kv", 1), ("attention.key_length", 256), ("attention.value_length", 256), ("attention.sliding_window", 512)])
+}
+
+#[test]
+fn encoders_of_the_own_engine_cost_their_working_buffers_not_a_cache() {
+    // bert: x, y, q, k, v, ctx, o (7 x 1024) + the feed-forward h (4096) f32 per token
+    let b = bge_m3();
+    assert_eq!(b.act_per_token, 7 * 1024 + 4096);
+    assert_eq!(kv_bytes(&b, 8192, NATIVE), 11264 * 8192 * 4);
+    // it grows with the length of the input only, never with generation: half the length, half the memory
+    assert_eq!(kv_bytes(&b, 4096, NATIVE) * 2, kv_bytes(&b, 8192, NATIVE));
+    // llama.cpp keeps the estimate of a cache (24 x 16 x 128 elements per token): not claimed to be smaller there
+    assert_eq!(kv_bytes(&b, 8192, LLAMA), 24 * 16 * 128 * 8192 * 2);
+    // gemma-embedding: x, xn, o, out (4 x 768) + q, ctx (2 x 3 x 256) + k, v (2 x 1 x 256) + gate, up (2 x 1152)
+    let g = embedding_gemma();
+    assert_eq!(g.act_per_token, 4 * 768 + 2 * 3 * 256 + 2 * 256 + 2 * 1152);
+    assert_eq!(g.act_per_token, 7424);
+    // layers 5, 11, 17, 23 are global, 20 slide with a window of 512 (pattern 6, as the engine)
+    assert_eq!((g.kv_full, g.kv_local, g.window), (4 * 512, 20 * 512, 512));
+    // the own engine never goes beyond the 2048 the model was trained for
+    let f = fit(&spec(320 * MB, Some(g.clone())), 8192, &pc(8), NATIVE, Processor::Cpu);
+    assert_eq!(f.kv_mb, (7424u64 * 2048 * 4).div_ceil(MB));
+    assert_eq!(f.verdict, Verdict::Fits);
+    // an encoder is never offered the GPU of the own engine
+    let f = fit(&spec(320 * MB, Some(g)), 2048, &Machine { gpu: Some(mx940()), ..pc(16) }, NATIVE, Processor::Auto);
+    assert!(has(&f, "err_fit_hint_gpu_unsupported") && f.memory == "ram", "{:?}", f.hints);
+}
+
+#[test]
+fn table_rows_of_the_new_models_equal_what_their_headers_give() {
+    for (id, h) in [("bge-m3", bge_m3()), ("bge-reranker-v2-m3", bge_m3()), ("embeddinggemma-300m", embedding_gemma())] {
+        let row = crate::fit_data::row_for(id).unwrap_or_else(|| panic!("no row for {id}"));
+        assert_eq!((row.layers, row.kv_full, row.kv_local, row.window, row.ctx_train, row.act_per_token, row.moe), (h.layers, h.kv_full, h.kv_local, h.window, h.ctx_train, h.act_per_token, h.moe), "{id}");
+        assert_eq!(kv_bytes(&row, 2048, NATIVE), kv_bytes(&h, 2048, NATIVE), "{id}");
+    }
+    // Qwen3.5 2B (hybrid, in the table since D172) against its real header
+    let a = header("qwen35", &[("block_count", 24), ("context_length", 262144), ("embedding_length", 2048), ("attention.head_count", 8), ("attention.head_count_kv", 2), ("attention.key_length", 256), ("attention.value_length", 256), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 16), ("ssm.inner_size", 2048), ("full_attention_interval", 4)]);
+    let row = crate::fit_data::row_for("qwen3.5-2b").unwrap();
+    assert_eq!((row.kv_full, row.state_bytes, row.ctx_train), (a.kv_full, a.state_bytes, a.ctx_train));
+}

@@ -600,6 +600,7 @@ async function runMain(a) {
     conditions: { threads, rounds, cool_seconds: cool, own_build: "development profile (opt-level 3, no LTO): `cargo build --locked`", summary: `both engines ${threads} threads, CPU only; llama-bench -p 512 -n 64 -r 1; own engine through /v1/completions (prompt of about 560 tokens, 64 tokens); ${rounds} interleaved rounds ${cool} s apart; medians; own engine = development build` },
     models: [], skipped: [], notes: [],
   };
+  if (process.env.BURITI_ROPE_F64 === "1") comp.notes.push("DIAGNOSTIC (D176): the own engine ran with BURITI_ROPE_F64=1 (RoPE sine and cosine computed in f64 and rounded to f32). This is NOT the default route of the program; compare these numbers with a run without it.");
   const o = { formats: arg(a, "formats", ""), extended: flag(a, "extended"), float: flag(a, "float", true), speed: !flag(a, "no-speed") };
   if (spec.kind === "chat") comp.models.push(await runChatModel(ctx, id, spec, o));
   else if (spec.kind === "embed") comp.embed = await runEmbed(ctx, id, spec);

@@ -24,7 +24,12 @@ pub struct ImagePrompt {
 
 /// Capacidade que o motor anuncia à interface para este mmproj.
 pub fn caps(mm: &Mmproj, max_grid: usize) -> VisionCaps {
-    VisionCaps { tile: mm.hp.image_size, per_tile: mm.hp.n_tokens(), max_grid, fit: None }
+    // Idefics3 files that carry `preproc_image_size` (Granite Docling) use the longest-edge rule: the grid is as large as it allows
+    let le = mm.hp.preproc_image_size;
+    if le >= mm.hp.image_size && mm.hp.image_size > 0 {
+        return VisionCaps { tile: mm.hp.image_size, per_tile: mm.hp.n_tokens(), max_grid: le / mm.hp.image_size, longest_edge: le, fit: None };
+    }
+    VisionCaps { tile: mm.hp.image_size, per_tile: mm.hp.n_tokens(), max_grid, longest_edge: 0, fit: None }
 }
 
 /// Chave (64 bits do SHA-256) do conteúdo: grade e bytes de todos os blocos, em ordem.
@@ -43,7 +48,7 @@ pub fn image_key(images: &[ChatImage]) -> u64 {
 /// Monta os ids do prompt. A imagem vai ANTES do texto da mensagem (como a interface do llama.cpp); qualquer `<__media__>`
 /// digitado pelo usuário é removido (não pode criar posições de imagem sem embedding).
 pub fn build_prompt(tok: &Tokenizer, per_tile: usize, msgs: &[ChatMsg], images: &[ChatImage]) -> Result<(Vec<u32>, ImagePrompt), String> {
-    let slot = tok.image_slot_id().ok_or("este modelo não tem formato de imagem")?;
+    let slot = tok.image_slot_id().ok_or("this model has no image format")?;
     if images.iter().any(|im| im.size.is_some()) {
         return Err("this model takes the image as tiles".into());
     }

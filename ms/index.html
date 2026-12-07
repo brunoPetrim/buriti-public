@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Untuk menggunakan model yang sudah anda ada, tunjukkan Buriti kepada laluan <code>.gguf</code>. Fail digunakan di tempat asalnya: <strong>tiada apa-apa dimuat naik atau disalin</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Status:</strong> dalam pembangunan aktif. Diuji pada Windows 10 x64. Versi terdahulu lulus ujian CI di Linux dan macOS; <strong>versi 0.4.0 belum dijalankan di sana</strong>, dan tiada sesiapa yang menjalankan aplikasi ini secara manual di sana. Belum ada binari.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> dalam pembangunan aktif. Diuji secara manual pada Windows 10 x64. Dalam pusingan CI pertama pada mesin maya (2026-12-06), program ini juga berjaya dibina dan dijalankan pada <strong>Linux x86-64, Linux ARM64 dan macOS Apple Silicon</strong>: larian pertama dan folder profil, muat turun melalui proksi dan melalui TLS, satu model penglihatan dan carian dokumen lulus di sana, dalam had yang disenaraikan di bawah. Tiada sesiapa menggunakan aplikasi ini secara manual pada sistem tersebut, dan Windows tiada dalam CI. Belum ada fail binari.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Pembantu, folder, sunting dan jana semula</strong>: simpan arahan sistem dan tetapan sebagai pembantu bernama, kumpulkan perbualan dalam folder, sunting mesej yang sudah dihantar atau jana semula jawapan terakhir. Semuanya disimpan dengan penyulitan bersama sejarah. Diperiksa melalui ujian dan larian pelayar berskrip pada satu mesin, bukan dengan pembaca skrin.</li>
       <li data-i18n="62139e84"><strong>Indeks dokumen yang mengemas kini dirinya</strong> (pilihan, bagi setiap indeks): Buriti membaca semula folder dari semasa ke semasa dan membenamkan semula hanya fail yang berubah, dengan menunggu semasa sembang sedang berjalan atau komputer riba menggunakan bateri (Windows dan Linux). EmbeddingGemma dan BGE-M3 boleh dipilih sebagai model pembenaman; pada korpus ujian kecil, kedua-duanya menemui petikan yang betul sama kerap seperti model lalai.</li>
       <li data-i18n="36a4a415"><strong>Laporkan masalah ini</strong>: apabila sesuatu gagal, aplikasi menawarkan isu GitHub yang telah diisi siap. Laluan, kunci, alamat e-mel dan teks sembang anda dibuang dahulu; anda membaca teks itu, membuka pautan dan menghantarnya dengan akaun GitHub anda sendiri. Tiada apa-apa dihantar oleh Buriti.</li>
-      <li data-i18n="852e22e1"><strong>Rangkaian syarikat</strong>: Tetapan menerima proksi dan sijil tambahan untuk muat turun; apabila sesuatu tapak disekat, mesej menyebut tapak yang perlu diminta kebenarannya daripada IT, dan senarai yang boleh dimuat turun bagi setiap fail, saiz, SHA-256 dan alamat membolehkan model disalin secara manual ke komputer tanpa internet.</li>
+      <li data-i18n="b4b1502a"><strong>Rangkaian syarikat</strong>: Tetapan menerima proksi dan sijil tambahan untuk muat turun (tanpa proksi dalam Tetapan, dalam satu ujian muat turun menggunakan proksi dalam pemboleh ubah persekitaran <code>HTTP_PROXY</code>; tetapan proksi sistem pengendalian sendiri tidak dibaca, jadi taip proksi dalam Tetapan atau tetapkan pemboleh ubah itu); apabila sesuatu laman disekat, mesej menyebut laman yang perlu diminta IT benarkan, dan senarai yang boleh dimuat turun bagi setiap fail, saiz, SHA-256 dan alamat membolehkan model disalin secara manual ke komputer tanpa internet.</li>
       <li data-i18n="5354f1c8"><strong>Pilih model mengikut nama dalam API</strong>: medan <code>model</code> bagi <code>/v1</code> boleh menamakan model yang dipasang dan Buriti bertukar kepadanya dahulu (satu pada satu masa); nama yang tidak dikenali ditolak dan bukannya dijawab oleh model yang sedang dimuatkan. Tempoh setiap model kekal dimuatkan semasa melahu boleh ditetapkan bagi setiap model.</li>
       <li data-i18n="f922e454"><strong>Tambahan llama.cpp</strong>: gambar dengan SmolVLM melalui llama.cpp, pilihan untuk model campuran pakar yang lebih besar daripada memori video, dan fail model berpecah dalam katalog. Diperiksa pada model kecil sahaja; entri katalog yang sangat besar tidak pernah dimuat turun atau dijalankan.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmap dan had</h2>
     <h3 data-i18n="8f99072d">Had pada hari ini</h3>
     <ul>
-      <li data-i18n="a22aeefd">Diuji secara manual pada <strong>satu mesin Windows 10</strong>; Linux dan macOS hanya dalam CI, dengan versi terdahulu (0.4.0 belum dijalankan di sana).</li>
+      <li data-i18n="355678f1">Diuji secara manual pada <strong>satu komputer Windows 10</strong>. Linux x86-64, Linux ARM64 dan macOS Apple Silicon hanya dijalankan dalam mesin maya CI (satu pusingan pada runner kongsi: tiada dakwaan kelajuan, kebanyakannya model kecil, tiada GPU sebenar, tiada penggunaan oleh manusia).</li>
       <li data-i18n="cfcb7821">Sokongan GPU hanya diukur pada satu kad kelas rendah.</li>
       <li data-i18n="43250925">Belum ada binari siap guna, pemasang atau penandatanganan kod.</li>
       <li data-i18n="afda00a3">Model MLX (macOS sahaja) dibina dan diuji pada Windows dengan fail ujian dan NEON yang diemulasi; ia belum pernah dijalankan pada Mac dan tiada model MLX sebenar yang telah dimuatkan.</li>

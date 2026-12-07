@@ -10,7 +10,7 @@
 //! (`Preset::prompt`); the web page puts that text as the first message of each `/api/chat` request and sends the
 //! temperature, so a preset is never written into the conversation itself.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use chacha20poly1305::{
     aead::{Aead, Payload},
@@ -28,9 +28,6 @@ pub const MAX_NAME: usize = 60;
 pub const MAX_SYSTEM: usize = 8000;
 pub const MAX_LANGUAGE: usize = 40;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
-
-/// Read-modify-write of the file is one step at a time (two requests must not lose each other's change).
-static LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Preset {
@@ -234,11 +231,14 @@ impl Organize {
 pub struct OrganizeStore {
     path: PathBuf,
     cipher: ChaCha20Poly1305,
+    /// Tests only: skip the lock, to prove that without it updates are lost.
+    #[cfg(test)]
+    pub(crate) unlocked: bool,
 }
 
 impl OrganizeStore {
     pub fn new(history: &HistoryStore) -> Self {
-        Self { path: history.dir().join("organize.bin"), cipher: history.cipher() }
+        Self { path: history.dir().join("organize.bin"), cipher: history.cipher(), #[cfg(test)] unlocked: false }
     }
 
     /// A missing file is an empty set; a file that does not decrypt (another key, or changed) is an error, never silently emptied.
@@ -274,14 +274,17 @@ impl OrganizeStore {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+        crate::fsafe::write_atomic(&self.path, &out).map_err(|e| e.to_string())
     }
 
-    /// Load, change, save: one at a time. The closure's value is returned when the save worked.
+    /// Load, change, save: one at a time, across threads AND across Buriti instances that share the data folder (a lock on
+    /// `organize.bin.lock`, held only for this step). The closure's value is returned when the save worked.
     pub fn edit<T>(&self, f: impl FnOnce(&mut Organize) -> Result<T, String>) -> Result<T, String> {
-        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        let on = !self.unlocked;
+        #[cfg(not(test))]
+        let on = true;
+        let _g = crate::fsafe::lock_if(on, &self.path)?;
         let mut o = self.load()?;
         let v = f(&mut o)?;
         self.save(&o)?;

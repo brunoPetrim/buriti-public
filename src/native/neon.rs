@@ -233,7 +233,7 @@ pub unsafe fn dot_ik_n<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -
     match dtype {
         Dtype::Q2K => dot_q2k_n::<N>(row, a),
         Dtype::Q3K => dot_q3k_n::<N>(row, a),
-        _ => unreachable!("sem kernel NEON para {dtype:?}"),
+        _ => unreachable!("no NEON kernel for {dtype:?}"),
     }
 }
 
@@ -332,7 +332,7 @@ pub unsafe fn dot(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
         Dtype::Q6K => dot_q6k(row, a),
         Dtype::Q4_1 => dot_q4_1_n::<1>(row, [a])[0],
         Dtype::MXFP4 => dot_mxfp4_n::<1>(row, [a])[0],
-        _ => unreachable!("sem kernel NEON para {dtype:?}"),
+        _ => unreachable!("no NEON kernel for {dtype:?}"),
     }
 }
 
@@ -367,7 +367,7 @@ fn sample(dtype: Dtype, nblocks: usize, seed: u64) -> (Vec<u8>, Act, Vec<f32>) {
         }
     }
     let x: Vec<f32> = (0..nblocks * be).map(|_| (next() % 20001) as f32 / 10000.0 - 1.0).collect();
-    let act = Act::new(dtype, &x).expect("formato quantizado");
+    let act = Act::new(dtype, &x).expect("quantized format");
     (row, act, x)
 }
 

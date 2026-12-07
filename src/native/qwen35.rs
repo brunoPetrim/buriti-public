@@ -45,11 +45,17 @@ fn planted(_id: u32) -> bool {
     false
 }
 
+/// The two per-head gate projections: separate tensors (Qwen3.5) or one fused `ssm_ba` (Qwen3-Next), whose rows are grouped
+/// per key head: `[beta of its r value heads | alpha of its r value heads]`, `r = H_v / H_k`.
+pub(super) enum Ba {
+    Split { beta: Tensor, alpha: Tensor },
+    Fused(Tensor),
+}
+
 pub(super) struct LinLayer {
     wqkv: Tensor,
     wz: Tensor,
-    w_beta: Tensor,
-    w_alpha: Tensor,
+    ba: Ba,
     /// `conv_dim` rows of `conv_k` taps (tap `conv_k - 1` multiplies the newest input)
     conv: Vec<f32>,
     dt_bias: Vec<f32>,
@@ -73,13 +79,26 @@ pub(super) enum Mixer {
     Lin(LinLayer),
 }
 
+/// The FFN of a layer: a plain SwiGLU (Qwen3.5 dense) or routed experts plus a gated shared expert (Qwen3.5-MoE, Qwen3-Next).
+pub(super) enum Ffn {
+    Dense { w_gate: Tensor, w_up: Tensor, w_down: Tensor },
+    Moe(MoeFfn),
+}
+
+pub(super) struct MoeFfn {
+    moe: Moe,
+    sh_gate: Tensor,
+    sh_up: Tensor,
+    sh_down: Tensor,
+    /// `ffn_gate_inp_shexp`: one vector of `n_embd`; `sigmoid(dot(x, v))` scales the shared expert's output
+    sh_inp: Vec<f32>,
+}
+
 pub(super) struct Q35Layer {
     attn_norm: Vec<f32>,
     post_norm: Vec<f32>,
     mixer: Mixer,
-    w_gate: Tensor,
-    w_up: Tensor,
-    w_down: Tensor,
+    ffn: Ffn,
 }
 
 pub(super) struct Q35 {
@@ -94,6 +113,11 @@ pub(super) struct Q35 {
     value_dim: usize,
     /// RoPE frequencies of the `n_rot / 2` rotary pairs
     inv_freq: Vec<f32>,
+    /// value head `h` reads key head `h / (H_v / H_k)` (Qwen3-Next: llama.cpp repeats q and k "interleaved") instead of `h % H_k`
+    /// (Qwen3.5: the ggml broadcast; its converter already reordered the value heads)
+    interleave: bool,
+    /// width of the FFN scratch: the dense FFN size, or the shared expert's
+    ff_scratch: usize,
 }
 
 impl Q35 {
@@ -282,8 +306,12 @@ fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[
     }
 }
 
-pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
-    let key = |k: &str| format!("qwen35.{k}");
+/// `arch`: `qwen35` (dense), `qwen35moe` (routed + shared experts, same recurrence) or `qwen3next` (the same plus fused `ssm_ba`,
+/// interleaved key-head mapping and no multi-axis RoPE sections).
+pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
+    let key = |k: &str| format!("{arch}.{k}");
+    let is_moe = arch != "qwen35";
+    let interleave = arch == "qwen3next";
     let bad = |what: &str| format!("inconsistent hyperparameters in the model ({what})");
     let n_layer_all = g.u64(&key("block_count"))? as usize;
     // multi-token-prediction blocks come after the trunk and are not used
@@ -293,7 +321,30 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     }
     let n_layer = n_layer_all - n_next;
     let n_embd = g.u64(&key("embedding_length"))? as usize;
-    let n_ff = g.u64(&key("feed_forward_length"))? as usize;
+    // dense: the FFN width. MoE: the width of ONE routed expert (`cfg.n_ff` is what `moe_token` uses); the dense key may be absent
+    let (n_expert, n_expert_used, n_ff, n_ff_sh) = if is_moe {
+        let ne = g.u64(&key("expert_count"))? as usize;
+        let nu = g.u64(&key("expert_used_count"))? as usize;
+        if ne == 0 || nu == 0 || nu > ne || ne > 4096 {
+            return Err(bad("expert_count"));
+        }
+        let dense = g.u64(&key("feed_forward_length")).map(|x| x as usize).unwrap_or(0);
+        let fe = g.u64(&key("expert_feed_forward_length")).map(|x| x as usize).unwrap_or(if dense > 0 { dense / nu } else { 0 });
+        let fs = g.u64(&key("expert_shared_feed_forward_length")).map(|x| x as usize).unwrap_or(dense);
+        if fe == 0 || fs == 0 {
+            return Err(bad("expert_feed_forward_length"));
+        }
+        // a scale of the routing weights other than 1 is not implemented: refuse rather than compute wrong numbers
+        if let Some(sc) = g.f64(&key("expert_weights_scale")) {
+            if sc != 0.0 && sc != 1.0 {
+                return Err(format!("{arch}.expert_weights_scale = {sc}: not supported by the own engine"));
+            }
+        }
+        (ne, nu, fe, fs)
+    } else {
+        let n_ff = g.u64(&key("feed_forward_length"))? as usize;
+        (0, 0, n_ff, n_ff)
+    };
     let n_head = g.u64(&key("attention.head_count"))? as usize;
     let n_kv = g.u64(&key("attention.head_count_kv"))? as usize;
     let head_dim = g.u64(&key("attention.key_length"))? as usize;
@@ -351,8 +402,11 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             let l = LinLayer {
                 wqkv: t(&p("attn_qkv.weight"))?,
                 wz: t(&p("attn_gate.weight"))?,
-                w_beta: t(&p("ssm_beta.weight"))?,
-                w_alpha: t(&p("ssm_alpha.weight"))?,
+                ba: if interleave {
+                    Ba::Fused(t(&p("ssm_ba.weight")).or_else(|_| t(&p("ssm_beta_alpha.weight")))?)
+                } else {
+                    Ba::Split { beta: t(&p("ssm_beta.weight"))?, alpha: t(&p("ssm_alpha.weight"))? }
+                },
                 conv: v(&p("ssm_conv1d.weight"))?,
                 dt_bias: v(&p("ssm_dt.bias"))?,
                 a: v(&p("ssm_a"))?,
@@ -361,8 +415,10 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             };
             let ok = l.wqkv.cols == n_embd && l.wqkv.rows == conv_dim
                 && l.wz.cols == n_embd && l.wz.rows == value_dim
-                && l.w_beta.cols == n_embd && l.w_beta.rows == h_v
-                && l.w_alpha.cols == n_embd && l.w_alpha.rows == h_v
+                && match &l.ba {
+                    Ba::Split { beta, alpha } => beta.cols == n_embd && beta.rows == h_v && alpha.cols == n_embd && alpha.rows == h_v,
+                    Ba::Fused(ba) => ba.cols == n_embd && ba.rows == 2 * h_v,
+                }
                 && l.conv.len() == conv_dim * conv_k
                 && l.dt_bias.len() == h_v && l.a.len() == h_v && l.norm.len() == s
                 && l.wout.cols == value_dim && l.wout.rows == n_embd;
@@ -382,12 +438,37 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             }
             Mixer::Attn(l)
         };
-        let l = Q35Layer { attn_norm: v(&p("attn_norm.weight"))?, post_norm: v(&p("post_attention_norm.weight"))?, mixer, w_gate: t(&p("ffn_gate.weight"))?, w_up: t(&p("ffn_up.weight"))?, w_down: t(&p("ffn_down.weight"))? };
-        let ok = l.attn_norm.len() == n_embd && l.post_norm.len() == n_embd
-            && l.w_gate.cols == n_embd && l.w_gate.rows == n_ff
-            && l.w_up.cols == n_embd && l.w_up.rows == n_ff
-            && l.w_down.cols == n_ff && l.w_down.rows == n_embd;
-        if !ok {
+        let ffn = if is_moe {
+            let gate_inp = v(&p("ffn_gate_inp.weight"))?;
+            let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
+            if gate_inp.len() != n_expert * n_embd
+                || gate.cols != n_embd || gate.rows != n_expert * n_ff
+                || up.cols != n_embd || up.rows != n_expert * n_ff
+                || down.cols != n_ff || down.rows != n_expert * n_embd
+            {
+                return Err(format!("unexpected expert shapes in layer {i}"));
+            }
+            let experts = (0..n_expert).map(|e| Expert { gate: gate.slice_rows(e * n_ff, n_ff), up: up.slice_rows(e * n_ff, n_ff), down: down.slice_rows(e * n_embd, n_embd) }).collect();
+            let m = MoeFfn { moe: Moe { gate_inp, experts, oss: None }, sh_gate: t(&p("ffn_gate_shexp.weight"))?, sh_up: t(&p("ffn_up_shexp.weight"))?, sh_down: t(&p("ffn_down_shexp.weight"))?, sh_inp: v(&p("ffn_gate_inp_shexp.weight"))? };
+            if m.sh_inp.len() != n_embd
+                || m.sh_gate.cols != n_embd || m.sh_gate.rows != n_ff_sh
+                || m.sh_up.cols != n_embd || m.sh_up.rows != n_ff_sh
+                || m.sh_down.cols != n_ff_sh || m.sh_down.rows != n_embd
+            {
+                return Err(format!("unexpected shared-expert shapes in layer {i}"));
+            }
+            Ffn::Moe(m)
+        } else {
+            let f = Ffn::Dense { w_gate: t(&p("ffn_gate.weight"))?, w_up: t(&p("ffn_up.weight"))?, w_down: t(&p("ffn_down.weight"))? };
+            if let Ffn::Dense { w_gate, w_up, w_down } = &f {
+                if !(w_gate.cols == n_embd && w_gate.rows == n_ff && w_up.cols == n_embd && w_up.rows == n_ff && w_down.cols == n_ff && w_down.rows == n_embd) {
+                    return Err(format!("unexpected tensor shapes in layer {i}"));
+                }
+            }
+            f
+        };
+        let l = Q35Layer { attn_norm: v(&p("attn_norm.weight"))?, post_norm: v(&p("post_attention_norm.weight"))?, mixer, ffn };
+        if l.attn_norm.len() != n_embd || l.post_norm.len() != n_embd {
             return Err(format!("unexpected tensor shapes in layer {i}"));
         }
         layers.push(l);
@@ -401,10 +482,25 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     if repack {
         let mut released: Vec<(usize, usize)> = Vec::new();
         for l in layers.iter_mut() {
-            let mut ts: Vec<&mut Tensor> = vec![&mut l.w_gate, &mut l.w_up, &mut l.w_down];
+            let mut ts: Vec<&mut Tensor> = Vec::new();
+            match &mut l.ffn {
+                Ffn::Dense { w_gate, w_up, w_down } => ts.extend([w_gate, w_up, w_down]),
+                Ffn::Moe(m) => {
+                    ts.extend([&mut m.sh_gate, &mut m.sh_up, &mut m.sh_down]);
+                    for e in m.moe.experts.iter_mut() {
+                        ts.extend([&mut e.gate, &mut e.up, &mut e.down]);
+                    }
+                }
+            }
             match &mut l.mixer {
                 Mixer::Attn(a) => ts.extend([&mut a.wq, &mut a.wk, &mut a.wv, &mut a.wo]),
-                Mixer::Lin(a) => ts.extend([&mut a.wqkv, &mut a.wz, &mut a.w_beta, &mut a.w_alpha, &mut a.wout]),
+                Mixer::Lin(a) => {
+                    ts.extend([&mut a.wqkv, &mut a.wz, &mut a.wout]);
+                    match &mut a.ba {
+                        Ba::Split { beta, alpha } => ts.extend([beta, alpha]),
+                        Ba::Fused(ba) => ts.push(ba),
+                    }
+                }
             }
             for t in ts {
                 let b = t.try_repack(&g.mmap);
@@ -421,9 +517,9 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     }
 
     let inv_freq: Vec<f32> = (0..n_rot / 2).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
-    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone() };
+    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh };
     Ok(Model {
-        cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert: 0, n_expert_used: 0, moe_norm: false, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
+        cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: is_moe, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
         gguf: g,
         layers: Vec::new(),
@@ -466,7 +562,8 @@ impl Model {
     fn forward_core(&self, q: &Q35, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
         let n = tokens.len();
         let c = &self.cfg;
-        let (hd, n_head, n_kv, n_embd, n_ff) = (c.head_dim, c.n_head, c.n_kv, c.n_embd, c.n_ff);
+        let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
+        let n_ff = q.ff_scratch;
         let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
         let group = n_head / n_kv;
         let mm = &self.gguf.mmap[..];
@@ -496,6 +593,8 @@ impl Model {
         let mut z = vec![0.0f32; n * value_dim];
         let mut braw = vec![0.0f32; n * h_v];
         let mut araw = vec![0.0f32; n * h_v];
+        let mut ba = vec![0.0f32; n * 2 * h_v];
+        let rep_h = h_v / h_k;
         let mut core = vec![0.0f32; n * value_dim];
         let ctx = s.ctx;
         let half = c.n_rot / 2;
@@ -570,8 +669,30 @@ impl Model {
                 Mixer::Lin(a) => {
                     self.mm35(&a.wqkv, &xn, n, &mut qkv, &mut ac);
                     self.mm35(&a.wz, &xn, n, &mut z, &mut ac);
-                    self.mm35(&a.w_beta, &xn, n, &mut braw, &mut ac);
-                    self.mm35(&a.w_alpha, &xn, n, &mut araw, &mut ac);
+                    match &a.ba {
+                        Ba::Split { beta, alpha } => {
+                            self.mm35(beta, &xn, n, &mut braw, &mut ac);
+                            self.mm35(alpha, &xn, n, &mut araw, &mut ac);
+                        }
+                        Ba::Fused(w) => {
+                            self.mm35(w, &xn, n, &mut ba, &mut ac);
+                            // rows are grouped per key head: [beta of its r value heads | alpha of its r value heads]
+                            for t in 0..n {
+                                for h in 0..h_v {
+                                    let (grp, r) = (h / rep_h, h % rep_h);
+                                    let base = t * 2 * h_v + grp * 2 * rep_h;
+                                    if planted(40) {
+                                        // planted defect: the two halves are read as [all beta | all alpha]
+                                        braw[t * h_v + h] = ba[t * 2 * h_v + h];
+                                        araw[t * h_v + h] = ba[t * 2 * h_v + h_v + h];
+                                    } else {
+                                        braw[t * h_v + h] = ba[base + r];
+                                        araw[t * h_v + h] = ba[base + rep_h + r];
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let st = &mut rec.cur.st[li];
                     let cst = &mut rec.cur.conv[li];
                     // causal depthwise convolution, token by token: the window is the conv state (oldest first) then the input
@@ -622,7 +743,7 @@ impl Model {
                         .par_chunks_mut(sd * sd)
                         .enumerate()
                         .map(|(h, m)| {
-                            let kh = if planted(9) { h / (h_v / h_k) } else { h % h_k };
+                            let kh = if planted(9) != q.interleave { h / (h_v / h_k) } else { h % h_k };
                             let (g1, b1): (Vec<f32>, Vec<f32>) = (0..n).map(|t| (gv[t * h_v + h], bv[t * h_v + h])).unzip();
                             let mut o = vec![0.0f32; n * sd];
                             gdn_head(sd, n, m, &conv_out[h_off(0, kh, sd)..], conv_dim, &conv_out[h_off(key_dim, kh, sd)..], conv_dim, &conv_out[h_off(2 * key_dim, h, sd)..], conv_dim, &g1, &b1, &mut o);
@@ -658,13 +779,40 @@ impl Model {
                 }
             }
             ac.clear();
-            self.mm35(&l.w_gate, &xn, n, &mut gate, &mut ac);
-            self.mm35(&l.w_up, &xn, n, &mut up, &mut ac);
-            for i in 0..n {
-                silu_mul(&mut gate[i * n_ff..(i + 1) * n_ff], &up[i * n_ff..(i + 1) * n_ff]);
+            match &l.ffn {
+                Ffn::Dense { w_gate, w_up, w_down } => {
+                    self.mm35(w_gate, &xn, n, &mut gate, &mut ac);
+                    self.mm35(w_up, &xn, n, &mut up, &mut ac);
+                    for i in 0..n {
+                        silu_mul(&mut gate[i * n_ff..(i + 1) * n_ff], &up[i * n_ff..(i + 1) * n_ff]);
+                    }
+                    ac.clear();
+                    self.mm35(w_down, &gate, n, &mut tmp, &mut ac);
+                }
+                Ffn::Moe(m) => {
+                    // routed experts (softmax over all, top-k, weights renormalised: `moe_norm`), then the shared expert scaled by
+                    // sigmoid(dot(x, ffn_gate_inp_shexp)); the sum is routed + shared, as llama.cpp's `build_layer_ffn`
+                    let mut routed = vec![0.0f32; n * n_embd];
+                    if n == 1 {
+                        self.moe_token(&m.moe, &xn[..n_embd], &mut routed);
+                    } else {
+                        self.moe_batch(&m.moe, &xn, n, &mut routed);
+                    }
+                    self.mm35(&m.sh_gate, &xn, n, &mut gate, &mut ac);
+                    self.mm35(&m.sh_up, &xn, n, &mut up, &mut ac);
+                    for i in 0..n {
+                        silu_mul(&mut gate[i * n_ff..(i + 1) * n_ff], &up[i * n_ff..(i + 1) * n_ff]);
+                    }
+                    ac.clear();
+                    self.mm35(&m.sh_down, &gate, n, &mut tmp, &mut ac);
+                    for i in 0..n {
+                        let sg = if planted(41) { 1.0 } else { sigmoid(dot8(&m.sh_inp, &xn[i * n_embd..(i + 1) * n_embd])) };
+                        for (t, r) in tmp[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&routed[i * n_embd..(i + 1) * n_embd]) {
+                            *t = r + *t * sg;
+                        }
+                    }
+                }
             }
-            ac.clear();
-            self.mm35(&l.w_down, &gate, n, &mut tmp, &mut ac);
             for (a, d) in x.iter_mut().zip(&tmp) {
                 *a += d;
             }

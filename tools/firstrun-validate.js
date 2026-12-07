@@ -43,6 +43,24 @@ function rssBytes(pid) {
   } catch (_) { return null; }
 }
 
+// D185: where the resident memory is. Linux: RssAnon (heap, repacked weights, buffers) against RssFile (pages of the mapped model file);
+// Windows: private bytes (the heap) next to the working set. A model that is dropped but whose memory stays shows up as ANON that does not fall.
+function memSplit(pid) {
+  const mib = (b) => Math.round(b / 104857.6) / 10;
+  try {
+    if (process.platform === "linux") {
+      const t = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+      const kb = (k) => { const m = new RegExp(k + ":\s+(\d+) kB").exec(t); return m ? mib(+m[1] * 1024) : null; };
+      return { anon_mib: kb("RssAnon"), file_mib: kb("RssFile") };
+    }
+    if (process.platform === "win32") {
+      const t = String(execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid}).PrivateMemorySize64`], { encoding: "utf8", timeout: 20000 })).trim();
+      return /^d+$/.test(t) ? { private_mib: mib(+t) } : {};
+    }
+  } catch (_) { /* unreadable: no split */ }
+  return {};
+}
+
 // least squares slope of y over x; null with fewer than 3 points
 function slope(xs, ys) {
   const n = xs.length;
@@ -402,7 +420,7 @@ async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
     if (!ready) { rec.skip("requests, swaps, idle", "the engine did not start"); return; }
     const sample = (label, requests, into) => {
       const b = rssBytes(a.pid);
-      const row = { label, requests, rss_mib: b === null ? null : Math.round(b / 104857.6) / 10 };
+      const row = { label, requests, rss_mib: b === null ? null : Math.round(b / 104857.6) / 10, ...memSplit(a.pid) };
       into.push(row);
       return row;
     };
@@ -467,6 +485,7 @@ async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
         const row = { model: m.id, status: r.status, seconds_noisy: sec, answer_chars: msg ? String((msg.content || "") + (msg.reasoning_content || "")).length : 0 };
         const x = rssBytes(a.pid);
         row.rss_mib = x === null ? null : Math.round(x / 104857.6) / 10;
+        Object.assign(row, memSplit(a.pid));
         swaps.push(row);
         need(r.status === 200 && row.answer_chars > 0, `${m.id}: status ${r.status} ${r.j && r.j.error ? r.j.error.code : ""}`);
       }
@@ -494,17 +513,19 @@ async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
       await a.json("POST", "/api/engine/start");
       need((await waitState("ready", 300000)) === "ready", "the engine did not come back");
       const before = rssBytes(a.pid);
+      const splitBefore = memSplit(a.pid);
       const t0 = Date.now();
       const s = await waitState("sleeping", 180000);
       need(s === "sleeping", "state after " + Math.round((Date.now() - t0) / 1000) + " s: " + s);
       await sleep(2000);
       const after = rssBytes(a.pid);
+      const splitAsleep = memSplit(a.pid);
       const w0 = Date.now();
       const r = await oneRequest(7);
       need(r.ok, "the request after sleeping failed: " + r.why);
       const back = (await a.json("GET", "/api/engine/status")).j.state;
       need(back === "ready", "state after waking: " + back);
-      F.idle = { slept_after_seconds_noisy: Math.round((Date.now() - t0) / 1000), rss_mib_before: before === null ? null : Math.round(before / 104857.6) / 10, rss_mib_asleep: after === null ? null : Math.round(after / 104857.6) / 10, wake_and_answer_seconds_noisy: Math.round((Date.now() - w0) / 100) / 10 };
+      F.idle = { split_before: splitBefore, split_asleep: splitAsleep, slept_after_seconds_noisy: Math.round((Date.now() - t0) / 1000), rss_mib_before: before === null ? null : Math.round(before / 104857.6) / 10, rss_mib_asleep: after === null ? null : Math.round(after / 104857.6) / 10, wake_and_answer_seconds_noisy: Math.round((Date.now() - w0) / 100) / 10 };
       return `slept after ~${F.idle.slept_after_seconds_noisy} s; RSS ${F.idle.rss_mib_before} -> ${F.idle.rss_mib_asleep} MiB asleep; woke and answered in ${F.idle.wake_and_answer_seconds_noisy} s`;
     });
     await rec.step("a model with its own keep-loaded time `never` (idle_models, D146) is NOT unloaded while the global limit is 1 minute", async () => {

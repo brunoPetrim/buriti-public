@@ -30,7 +30,7 @@ use crate::{
     catalog,
     embeddings::{measure_ram, plan, Mode, PlanInput},
     engine::BAD_REQUEST,
-    native::model::Model,
+    native::model::{encoder::Encoder, Model},
     search::llama_embed,
     server::{active, Shared},
 };
@@ -68,32 +68,32 @@ const KNOWN: [&str; 6] = ["model", "query", "documents", "top_n", "return_docume
 
 /// Reads and validates the body. What is not implemented is refused with the name of the field, never ignored.
 pub fn parse_request(v: &Value) -> Result<RerankRequest, String> {
-    let obj = v.as_object().ok_or("O corpo deve ser um objeto JSON.")?;
+    let obj = v.as_object().ok_or("The body must be a JSON object.")?;
     if let Some(k) = obj.keys().find(|k| !KNOWN.contains(&k.as_str())) {
         return Err(match k.as_str() {
             "max_chunks_per_doc" | "max_tokens_per_doc" | "rank_fields" | "truncate" | "normalized" | "return_text" => {
-                format!("`{k}` não é suportado: o Buriti reordena os textos inteiros (e recusa os que passam do limite) em vez de cortá-los em pedaços.")
+                format!("`{k}` is not supported: Buriti reranks whole texts (and refuses those over the limit) instead of cutting them into pieces.")
             }
-            _ => format!("Campo não suportado em /v1/rerank: `{k}`. Aceitos: model, query, documents, top_n, return_documents e instruction (extensão do Buriti)."),
+            _ => format!("Unsupported field in /v1/rerank: `{k}`. Accepted: model, query, documents, top_n, return_documents and instruction (a Buriti extension)."),
         });
     }
     let query = match obj.get("query") {
         Some(Value::String(s)) if !s.trim().is_empty() => s.clone(),
-        Some(Value::String(_)) => return Err("`query` está vazio.".into()),
-        Some(_) => return Err("`query` deve ser um texto.".into()),
-        None => return Err("`query` ausente.".into()),
+        Some(Value::String(_)) => return Err("`query` is empty.".into()),
+        Some(_) => return Err("`query` must be a text.".into()),
+        None => return Err("`query` is missing.".into()),
     };
     if query.chars().count() > MAX_QUERY_CHARS {
-        return Err(format!("`query` tem mais de {MAX_QUERY_CHARS} caracteres."));
+        return Err(format!("`query` has more than {MAX_QUERY_CHARS} characters."));
     }
     let arr = match obj.get("documents") {
-        Some(Value::Array(a)) if a.is_empty() => return Err("`documents` está vazio: envie ao menos um texto.".into()),
+        Some(Value::Array(a)) if a.is_empty() => return Err("`documents` is empty: send at least one text.".into()),
         Some(Value::Array(a)) => a,
-        Some(_) => return Err("`documents` deve ser uma lista de textos.".into()),
-        None => return Err("`documents` ausente.".into()),
+        Some(_) => return Err("`documents` must be a list of texts.".into()),
+        None => return Err("`documents` is missing.".into()),
     };
     if arr.len() > MAX_DOCS {
-        return Err(format!("`documents` tem {} textos; o máximo por pedido é {MAX_DOCS} (divida em pedidos menores).", arr.len()));
+        return Err(format!("`documents` has {} texts; the maximum per request is {MAX_DOCS} (split it into smaller requests).", arr.len()));
     }
     let mut docs = Vec::with_capacity(arr.len());
     for (i, d) in arr.iter().enumerate() {
@@ -101,20 +101,20 @@ pub fn parse_request(v: &Value) -> Result<RerankRequest, String> {
             Value::String(s) => s.clone(),
             Value::Object(o) => {
                 if let Some(k) = o.keys().find(|k| k.as_str() != "text") {
-                    return Err(format!("`documents[{i}].{k}` não é suportado: um documento é um texto ou {{\"text\": \"...\"}}."));
+                    return Err(format!("`documents[{i}].{k}` is not supported: a document is a text or {{\"text\": \"...\"}}."));
                 }
                 match o.get("text") {
                     Some(Value::String(s)) => s.clone(),
-                    _ => return Err(format!("`documents[{i}].text` deve ser um texto.")),
+                    _ => return Err(format!("`documents[{i}].text` must be a text.")),
                 }
             }
-            _ => return Err(format!("`documents[{i}]` deve ser um texto ou {{\"text\": \"...\"}}.")),
+            _ => return Err(format!("`documents[{i}]` must be a text or {{\"text\": \"...\"}}.")),
         };
         if text.trim().is_empty() {
-            return Err(format!("`documents[{i}]` está vazio."));
+            return Err(format!("`documents[{i}]` is empty."));
         }
         if text.chars().count() > MAX_DOC_CHARS {
-            return Err(format!("`documents[{i}]` tem mais de {MAX_DOC_CHARS} caracteres; divida o texto em partes menores."));
+            return Err(format!("`documents[{i}]` has more than {MAX_DOC_CHARS} characters; split the text into smaller parts."));
         }
         docs.push(text);
     }
@@ -122,24 +122,24 @@ pub fn parse_request(v: &Value) -> Result<RerankRequest, String> {
         None | Some(Value::Null) => docs.len(),
         Some(n) => match n.as_u64().filter(|n| *n > 0) {
             Some(n) => (n as usize).min(docs.len()),
-            None => return Err("`top_n` deve ser um inteiro positivo.".into()),
+            None => return Err("`top_n` must be a positive integer.".into()),
         },
     };
     let return_documents = match obj.get("return_documents") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
-        Some(_) => return Err("`return_documents` deve ser verdadeiro ou falso.".into()),
+        Some(_) => return Err("`return_documents` must be true or false.".into()),
     };
     let instruction = match obj.get("instruction") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.trim().is_empty() => None,
-        Some(Value::String(s)) if s.chars().count() > MAX_INSTRUCTION_CHARS => return Err(format!("`instruction` tem mais de {MAX_INSTRUCTION_CHARS} caracteres.")),
+        Some(Value::String(s)) if s.chars().count() > MAX_INSTRUCTION_CHARS => return Err(format!("`instruction` has more than {MAX_INSTRUCTION_CHARS} characters.")),
         Some(Value::String(s)) => Some(s.trim().to_string()),
-        Some(_) => return Err("`instruction` (extensão do Buriti) deve ser um texto.".into()),
+        Some(_) => return Err("`instruction` (a Buriti extension) must be a text.".into()),
     };
     let model = obj.get("model").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     if obj.get("model").is_some_and(|m| !m.is_null() && !m.is_string()) {
-        return Err("`model` deve ser um texto.".into());
+        return Err("`model` must be a text.".into());
     }
     Ok(RerankRequest { model, query, docs, top_n, return_documents, instruction })
 }
@@ -188,7 +188,7 @@ pub struct Template {
 /// control tokens are encoded on their own); the question and the passage are always plain text and never become control tokens.
 pub fn template(model: &Model) -> Result<Template, String> {
     let tok = &model.tok;
-    let need = |s: &str| tok.lookup_text(s).ok_or_else(|| format!("{BAD_REQUEST} o arquivo não é um Qwen3-Reranker (falta o token `{s}`)."));
+    let need = |s: &str| tok.lookup_text(s).ok_or_else(|| format!("{BAD_REQUEST} the file is not a Qwen3-Reranker (the token `{s}` is missing)."));
     let (im_start, im_end, think, end_think) = (need("<|im_start|>")?, need("<|im_end|>")?, need("<think>")?, need("</think>")?);
     let (no, yes) = (need("no")?, need("yes")?);
     let mut prefix = vec![im_start];
@@ -238,11 +238,11 @@ const CHUNK: usize = 32;
 /// document never depends on the others in the request. Everything is checked before the first forward pass.
 pub fn rerank_job(model: &Model, job: &RerankJob) -> Result<RerankOutput, String> {
     if model.gguf_meta().get("general.architecture").and_then(|v| v.as_str()) != Some("qwen3") {
-        return Err(format!("{BAD_REQUEST} o motor próprio só roda o Qwen3-Reranker; use o motor llama.cpp para este arquivo."));
+        return Err(format!("{BAD_REQUEST} the own engine only runs the Qwen3-Reranker; use the llama.cpp engine for this file."));
     }
     let t = template(model)?;
     if t.yes as usize >= model.cfg.n_vocab || t.no as usize >= model.cfg.n_vocab {
-        return Err(format!("{BAD_REQUEST} os ids de `yes` e `no` estão fora do vocabulário do modelo."));
+        return Err(format!("{BAD_REQUEST} the ids of `yes` and `no` are outside the model vocabulary."));
     }
     let instruction = job.instruction.as_deref().unwrap_or(DEFAULT_INSTRUCTION);
     let kv_per_token = (model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 2 * 2) as u64;
@@ -252,7 +252,7 @@ pub fn rerank_job(model: &Model, job: &RerankJob) -> Result<RerankOutput, String
         let ids = pair_ids(model, &t, instruction, &job.query, d);
         if ids.len() > cap {
             return Err(format!(
-                "{BAD_REQUEST} `documents[{i}]` com a pergunta tem {} tokens; o limite nesta máquina e com este modelo é {cap}. Divida o texto em partes menores.",
+                "{BAD_REQUEST} `documents[{i}]` with the query has {} tokens; the limit on this machine and with this model is {cap}. Split the text into smaller parts.",
                 ids.len()
             ));
         }
@@ -276,15 +276,21 @@ pub fn rerank_job(model: &Model, job: &RerankJob) -> Result<RerankOutput, String
         }
         let (no, yes) = (s.logits[t.no as usize], s.logits[t.yes as usize]);
         if !no.is_finite() || !yes.is_finite() {
-            return Err("o modelo produziu valores não finitos (estouro numérico).".into());
+            return Err("the model produced non-finite values (numeric overflow).".into());
         }
         scores.push(yes_no_score(no, yes));
     }
     Ok(RerankOutput { scores, prompt_tokens })
 }
 
+/// What the own engine holds for reranking: the Qwen3 decoder (yes/no logits) or a cross-encoder (bge-reranker-v2-m3).
+enum RerankModel {
+    Dec(Box<Model>),
+    Enc(Box<Encoder>),
+}
+
 struct Loaded {
-    model: Model,
+    model: RerankModel,
     pool: rayon::ThreadPool,
 }
 
@@ -303,7 +309,14 @@ fn threads() -> usize {
 }
 
 fn load(path: &Path, repack: bool) -> Result<Loaded, String> {
-    let model = if repack { Model::load(path)? } else { Model::load_with(path, false)? };
+    let g = crate::native::gguf::Gguf::open(path)?;
+    let encoder = crate::native::model::encoder::supports(&g).is_ok();
+    drop(g);
+    let model = if encoder {
+        RerankModel::Enc(Box::new(Encoder::load(path, repack)?))
+    } else {
+        RerankModel::Dec(Box::new(if repack { Model::load(path)? } else { Model::load_with(path, false)? }))
+    };
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads()).build().map_err(|e| format!("thread pool: {e}"))?;
     Ok(Loaded { model, pool })
 }
@@ -334,7 +347,10 @@ pub async fn run_own(path: PathBuf, keep: bool, job: RerankJob) -> Result<Rerank
         tokio::spawn(reap_when_idle(path.clone()));
     }
     let m2 = m.clone();
-    tokio::task::spawn_blocking(move || m2.pool.install(|| rerank_job(&m2.model, &job))).await.map_err(|e| format!("rerank: {e}"))?
+    tokio::task::spawn_blocking(move || m2.pool.install(|| match &m2.model {
+        RerankModel::Dec(m) => rerank_job(m, &job),
+        RerankModel::Enc(e) => rerank_encoder(e, &job),
+    })).await.map_err(|e| format!("rerank: {e}"))?
 }
 
 async fn reap_when_idle(path: PathBuf) {
@@ -352,6 +368,39 @@ async fn reap_when_idle(path: PathBuf) {
             _ => return,
         }
     }
+}
+
+/// Scores every document with a cross-encoder (bge-reranker-v2-m3 in the own engine): one bidirectional pass per pair of the
+/// ids `<s> query </s> [</s>] document </s>` (the flags of the file decide, as in the llama.cpp server), the logit of the head,
+/// then a sigmoid so that clients get 0..1 like with the other rerankers. Everything is checked before the first pass.
+pub fn rerank_encoder(enc: &Encoder, job: &RerankJob) -> Result<RerankOutput, String> {
+    if !enc.is_reranker() {
+        return Err(format!("{BAD_REQUEST} this model is not a cross-encoder reranker."));
+    }
+    if job.instruction.is_some() {
+        return Err(format!("{BAD_REQUEST} `instruction` only applies to the Qwen3-Reranker in the own engine."));
+    }
+    let per_token = ((8 * enc.cfg.n_embd + enc.cfg.n_ff) * 4) as u64;
+    let cap = job.max_tokens.min(MAX_PAIR_TOKENS).min(enc.cfg.n_ctx_train).min((job.kv_budget_bytes / per_token.max(1)) as usize).max(64);
+    let mut all = Vec::with_capacity(job.docs.len());
+    for (i, d) in job.docs.iter().enumerate() {
+        let ids = enc.encode_pair(&job.query, d)?;
+        if ids.len() > cap {
+            return Err(format!(
+                "{BAD_REQUEST} `documents[{i}]` with the query has {} tokens; the limit on this machine and with this model is {cap}. Split the text into smaller parts.",
+                ids.len()
+            ));
+        }
+        all.push(ids);
+    }
+    let mut scores = Vec::with_capacity(all.len());
+    let mut prompt_tokens = 0;
+    for ids in &all {
+        prompt_tokens += ids.len();
+        let logit = enc.rank_ids(ids, crate::native::model::encoder::DEFAULT_CHUNK)?;
+        scores.push((1.0 / (1.0 + (-f64::from(logit)).exp())) as f32);
+    }
+    Ok(RerankOutput { scores, prompt_tokens })
 }
 
 /// Drops the resident model now.
@@ -391,6 +440,8 @@ pub fn classify(path: &Path) -> Result<Backend, String> {
     }
     match arch.as_str() {
         "qwen3" => Ok(Backend::Own),
+        // the cross-encoder runs in the own engine once it is validated against llama.cpp (catalog `native`, or BURITI_ENCODER=1)
+        "bert" if crate::native::model::encoder::supports(&g).is_ok() && crate::native::model::encoder::enabled_for(&file) => Ok(Backend::Own),
         "bert" | "xlm-roberta" | "roberta" | "modern-bert" | "jina-bert-v2" | "nomic-bert" | "neo-bert" => Ok(Backend::Llama),
         other => Err(format!("unsupported:{other}")),
     }
@@ -400,14 +451,14 @@ pub fn classify(path: &Path) -> Result<Backend, String> {
 /// catalog id of a reranker; no `model` (or an empty one) means the first installed catalog reranker, the own engine's first.
 /// `Err((status, code, message))`.
 pub fn resolve_model(models: &Path, requested: Option<&str>) -> Result<(String, PathBuf), (StatusCode, &'static str, String)> {
-    let not_installed = |n: &str| (StatusCode::NOT_FOUND, "model_not_installed", format!("O modelo `{n}` não está instalado. Baixe-o na aba Modelos do Buriti."));
+    let not_installed = |n: &str| (StatusCode::NOT_FOUND, "model_not_installed", format!("The model `{n}` is not installed. Download it in the Models tab of Buriti."));
     match requested {
         None => {
             let mut c: Vec<&catalog::CatalogEntry> = catalog::CATALOG.iter().filter(|e| e.rerank && catalog::is_installed(models, e)).collect();
             c.sort_by_key(|e| !e.native);
             match c.first() {
                 Some(e) => Ok((e.file.to_string(), models.join(e.file))),
-                None => Err((StatusCode::NOT_FOUND, "model_not_installed", "Nenhum modelo de reranking está instalado. Baixe o Qwen 3 Reranker 0.6B na aba Modelos do Buriti, ou nomeie um arquivo em `model`.".into())),
+                None => Err((StatusCode::NOT_FOUND, "model_not_installed", "No reranking model is installed. Download Qwen 3 Reranker 0.6B in the Models tab of Buriti, or name a file in `model`.".into())),
             }
         }
         Some(name) => {
@@ -415,11 +466,11 @@ pub fn resolve_model(models: &Path, requested: Option<&str>) -> Result<(String, 
                 name.to_string()
             } else if let Some(e) = catalog::find(name) {
                 if !e.rerank {
-                    return Err((StatusCode::BAD_REQUEST, "model_not_reranker", format!("`{name}` não é um modelo de reranking. Use-o em /v1/chat/completions ou /v1/embeddings.")));
+                    return Err((StatusCode::BAD_REQUEST, "model_not_reranker", format!("`{name}` is not a reranking model. Use it in /v1/chat/completions or /v1/embeddings.")));
                 }
                 e.file.to_string()
             } else {
-                return Err((StatusCode::NOT_FOUND, "model_unknown", format!("O modelo `{name}` não existe. Use o nome de um arquivo .gguf de reranking da pasta de modelos ou o id de um reranker do catálogo (qwen3-reranker-0.6b, bge-reranker-v2-m3).")));
+                return Err((StatusCode::NOT_FOUND, "model_unknown", format!("The model `{name}` does not exist. Use the name of a reranking .gguf file from the models folder or the id of a reranker from the catalog (qwen3-reranker-0.6b, bge-reranker-v2-m3).")));
             };
             // the exact name as listed: a case-insensitive file system would also open "A.GGUF" for "a.gguf"
             let listed = std::fs::read_dir(models).is_ok_and(|rd| rd.filter_map(|e| e.ok()).any(|e| e.file_name().to_str() == Some(file.as_str())));
@@ -464,10 +515,10 @@ pub async fn score(sc: &Scorer, backend: Backend, path: &Path, query: &str, docs
         }
         Backend::Llama => {
             if instruction.is_some() {
-                return Err(format!("{BAD_REQUEST} `instruction` só vale para o Qwen3-Reranker no motor próprio."));
+                return Err(format!("{BAD_REQUEST} `instruction` only applies to the Qwen3-Reranker in the own engine."));
             }
             if !sc.llama_bin.is_file() {
-                return Err("o motor llama.cpp não está instalado: instale-o na interface do Buriti (este reranker precisa dele).".into());
+                return Err("the llama.cpp engine is not installed: install it in the Buriti interface (this reranker needs it).".into());
             }
             let (raw, tokens) = llama_embed::run_rerank(&sc.llama_bin, path, &sc.llama_log, query, docs, keep).await?;
             // the cross-encoder answers a raw logit; Jina and Cohere clients expect 0..1
@@ -480,8 +531,8 @@ pub async fn score(sc: &Scorer, backend: Backend, path: &Path, query: &str, docs
 pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     let body = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", "O corpo deve ser um objeto JSON."),
-        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", format!("JSON inválido: {e}")),
+        Ok(_) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", "The body must be a JSON object."),
+        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", format!("Invalid JSON: {e}")),
     };
     let req = match parse_request(&body) {
         Ok(r) => r,
@@ -493,19 +544,19 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     };
     let backend = match classify(&path) {
         Ok(b) => b,
-        Err(e) if e == "not_reranker" => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "model_not_reranker", format!("`{name}` não é um modelo de reranking (o arquivo não declara pooling de ranking). Use-o em /v1/chat/completions ou /v1/embeddings.")),
-        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "model_unsupported", format!("O Buriti não roda este reranker ({e}).")),
+        Err(e) if e == "not_reranker" => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "model_not_reranker", format!("`{name}` is not a reranking model (the file does not declare ranking pooling). Use it in /v1/chat/completions ou /v1/embeddings.")),
+        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "model_unsupported", format!("Buriti does not run this reranker ({e}).")),
     };
     // the same memory plan as a dedicated embedding model; "does not fit" is an error (no chat model fallback here)
     let chat_id_file = st.settings.read().await.model_file(&st.paths).ok();
     let status = active(&st).await.status().await;
-    let chat_on_gpu = status.message.as_deref().is_some_and(|m| m.starts_with("Calculando na GPU"));
+    let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
     let (ram_total_mb, ram_available_mb) = measure_ram();
     let chat_bytes = chat_id_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
     let vram_mb = crate::fim::read_vram_mb(crate::fim::gpu_name_from_status(status.message.as_deref()).as_deref()).await;
     let p = plan(&PlanInput { ram_total_mb, ram_available_mb, vram_mb, chat_on_gpu, chat_bytes, embed_bytes: std::fs::metadata(&path).ok().map(|m| m.len()) });
     if p.mode == Mode::Shared {
-        return api_err(StatusCode::CONFLICT, "insufficient_memory", "insufficient_memory", format!("O modelo de reranking `{name}` não cabe na memória agora. {} {}", p.reason, p.recommendation));
+        return api_err(StatusCode::CONFLICT, "insufficient_memory", "insufficient_memory", format!("The reranking model `{name}` does not fit in memory right now. {} {}", p.reason, p.recommendation));
     }
     let sc = Scorer { models: st.paths.models.clone(), llama_bin: st.paths.engine_binary(), llama_log: st.paths.home.join("rerank-engine.log") };
     let t0 = Instant::now();

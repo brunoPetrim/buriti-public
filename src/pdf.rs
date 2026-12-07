@@ -106,7 +106,7 @@ pub fn load_checked(bytes: &[u8], max_pages: usize) -> Result<(lopdf::Document, 
         return Err(CoreErr::TooManyPages(pages.len()));
     }
     if pages.is_empty() {
-        return Err(CoreErr::Failed("o PDF não tem páginas".into()));
+        return Err(CoreErr::Failed("the PDF has no pages".into()));
     }
     Ok((doc, pages))
 }
@@ -136,7 +136,7 @@ pub fn reader_child_setup() -> Option<i32> {
             thread::sleep(Duration::from_secs(3600));
         },
         Ok("abort") => std::process::abort(),
-        Ok("panic") => panic!("pânico simulado"),
+        Ok("panic") => panic!("simulated panic"),
         Ok("spam") => {
             let chunk = vec![b'a'; 64 * 1024];
             let mut out = std::io::stdout().lock();
@@ -156,7 +156,7 @@ pub fn child_main() -> i32 {
     let mut buf = Vec::new();
     let max = child_max_bytes();
     if std::io::stdin().lock().take(max as u64 + 1).read_to_end(&mut buf).is_err() || buf.is_empty() || buf.len() > max {
-        eprintln!("entrada inválida");
+        eprintln!("invalid input");
         return EXIT_BAD_INPUT;
     }
     match extract_in_process(&buf) {
@@ -169,7 +169,7 @@ pub fn child_main() -> i32 {
         }
         Err(CoreErr::Encrypted) => EXIT_ENCRYPTED,
         Err(CoreErr::TooManyPages(n)) => {
-            eprintln!("{n} páginas");
+            eprintln!("{n} pages");
             EXIT_TOO_MANY_PAGES
         }
         Err(CoreErr::Failed(m)) => {
@@ -190,7 +190,7 @@ pub fn timeout_from_env() -> Duration {
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn extract_via_child(bytes: &[u8]) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("não foi possível localizar o executável: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("could not locate the executable: {e}"))?;
     run_child(&exe, bytes, timeout_from_env())
 }
 
@@ -250,11 +250,11 @@ fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration,
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = Reaper(cmd.spawn().map_err(|e| format!("não foi possível iniciar o leitor de arquivos: {e}"))?);
+    let mut child = Reaper(cmd.spawn().map_err(|e| format!("could not start the file reader: {e}"))?);
     let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("não foi possível abrir os canais do leitor de arquivos".into());
+        return Err("could not open the channels of the file reader".into());
     };
     let data = bytes.to_vec();
     // três threads: escrever a entrada, ler a saída (com teto) e ler o erro (curto); nenhuma bloqueia o laço do tempo limite
@@ -314,7 +314,7 @@ fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration,
 
 /// Like `extract_via_child`, for document search: files up to `INDEX_MAX_BYTES`.
 pub fn extract_large_via_child(bytes: &[u8]) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("não foi possível localizar o executável: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("could not locate the executable: {e}"))?;
     let (max, timeout) = (INDEX_MAX_BYTES.to_string(), timeout_from_env());
     outcome(run_isolated_with(&exe, &[PDF_CHILD_ARG, &max], bytes, timeout)?, timeout)
 }

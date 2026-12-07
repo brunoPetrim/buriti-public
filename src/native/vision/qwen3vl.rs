@@ -318,7 +318,7 @@ pub fn resize_positions(table: &[f32], side: usize, n: usize, gw: usize, gh: usi
 
 /// `(sin, cos)` of the vision rotary embedding for each patch (in tower order): `d / 2` pairs per patch, the first half
 /// of them turned by the row and the second half by the column.
-fn rope_table(order: &[(usize, usize)], d: usize) -> Vec<(f32, f32)> {
+pub(super) fn rope_table(order: &[(usize, usize)], d: usize) -> Vec<(f32, f32)> {
     let (half, quarter) = (d / 2, d / 4);
     let freq: Vec<f32> = (0..quarter).map(|m| ROPE_THETA.powf(-(m as f32) / quarter as f32)).collect();
     let mut out = Vec::with_capacity(order.len() * half);
@@ -331,7 +331,7 @@ fn rope_table(order: &[(usize, usize)], d: usize) -> Vec<(f32, f32)> {
 }
 
 /// Rotates the pairs `(i, i + d/2)` of every head of every patch.
-fn rotate(v: &mut [f32], table: &[(f32, f32)], d: usize) {
+pub(super) fn rotate(v: &mut [f32], table: &[(f32, f32)], d: usize) {
     let half = d / 2;
     let np = table.len() / half;
     let dim = v.len() / np;
@@ -465,7 +465,7 @@ pub struct QwenPrompt {
     pub spans: Vec<ImageSpan>,
     /// identifies the images (content and size) for the KV cache; never 0
     pub key: u64,
-    images: Vec<ChatImage>,
+    pub images: Vec<ChatImage>,
 }
 
 /// 64 bits of the SHA-256 of each image's message, size and pixels, in order.

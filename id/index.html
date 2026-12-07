@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Untuk memakai model yang sudah Anda punya, arahkan Buriti ke path <code>.gguf</code>. File dipakai di tempatnya: <strong>tidak ada yang diunggah atau disalin</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Status:</strong> dalam pengembangan aktif. Diuji di Windows 10 x64. Versi sebelumnya lulus uji CI di Linux dan macOS; <strong>versi 0.4.0 belum dijalankan di sana</strong>, dan belum ada yang menjalankan aplikasi ini secara manual di sana. Belum ada biner.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> dalam pengembangan aktif. Diuji manual di Windows 10 x64. Pada putaran CI pertama di mesin virtual (2026-12-06), program ini juga berhasil dibangun dan dijalankan di <strong>Linux x86-64, Linux ARM64, dan macOS Apple Silicon</strong>: menjalankan pertama kali dan folder profil, unduhan melalui proxy dan lewat TLS, satu model visi, dan pencarian dokumen lolos di sana, dalam batas yang tercantum di bawah. Belum ada yang memakai aplikasi ini secara manual di sistem tersebut, dan Windows tidak ada di CI. Belum ada berkas biner.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Asisten, folder, edit, dan buat ulang</strong>: simpan prompt sistem dan pengaturan sebagai asisten bernama, kelompokkan percakapan ke dalam folder, edit pesan yang sudah dikirim atau buat ulang jawaban terakhir. Semuanya disimpan terenkripsi bersama riwayat. Diperiksa dengan pengujian dan eksekusi peramban berskrip di satu mesin, bukan dengan pembaca layar.</li>
       <li data-i18n="62139e84"><strong>Indeks dokumen yang memperbarui dirinya sendiri</strong> (opsional, per indeks): Buriti membaca ulang folder sesekali dan hanya menyematkan ulang berkas yang berubah, menunggu saat obrolan sedang berjalan atau laptop memakai baterai (Windows dan Linux). EmbeddingGemma dan BGE-M3 dapat dipilih sebagai model embedding; pada korpus uji kecil, keduanya menemukan bagian yang tepat dengan frekuensi yang kurang lebih sama dengan model bawaan.</li>
       <li data-i18n="36a4a415"><strong>Laporkan masalah ini</strong>: saat sesuatu gagal, aplikasi menawarkan issue GitHub yang sudah terisi. Jalur berkas, kunci, alamat e-mail, dan teks obrolan Anda dihapus lebih dulu; Anda membaca teksnya, membuka tautan, dan mengirimnya dengan akun GitHub Anda sendiri. Buriti tidak mengirim apa pun.</li>
-      <li data-i18n="852e22e1"><strong>Jaringan perusahaan</strong>: Pengaturan menerima proxy dan sertifikat tambahan untuk unduhan; saat sebuah situs diblokir, pesan menyebutkan nama situs yang perlu diminta izinnya ke bagian IT, dan daftar yang dapat diunduh berisi setiap berkas, ukuran, SHA-256, dan alamatnya sehingga model dapat disalin secara manual ke komputer tanpa internet.</li>
+      <li data-i18n="b4b1502a"><strong>Jaringan perusahaan</strong>: Pengaturan menerima proxy dan sertifikat tambahan untuk unduhan (tanpa proxy di Pengaturan, dalam satu pengujian unduhan memakai proxy dari variabel lingkungan <code>HTTP_PROXY</code>; pengaturan proxy bawaan sistem operasi tidak dibaca, jadi ketik proxy di Pengaturan atau atur variabelnya); saat situs diblokir, pesan menyebutkan situs yang perlu diminta izinnya ke tim IT, dan daftar yang dapat diunduh berisi setiap berkas, ukuran, SHA-256, dan alamat memungkinkan model disalin manual ke komputer tanpa internet.</li>
       <li data-i18n="5354f1c8"><strong>Pilih model berdasarkan nama di API</strong>: kolom <code>model</code> pada <code>/v1</code> dapat menyebut nama model yang terpasang dan Buriti beralih ke model itu lebih dulu (satu per satu); nama yang tidak dikenal ditolak, bukan dijawab oleh model apa pun yang sedang dimuat. Berapa lama setiap model tetap dimuat saat menganggur dapat diatur per model.</li>
       <li data-i18n="f922e454"><strong>Tambahan llama.cpp</strong>: gambar dengan SmolVLM melalui llama.cpp, opsi untuk model mixture-of-experts yang lebih besar dari memori video, dan berkas model terpecah di katalog. Hanya diperiksa pada model kecil; entri katalog yang sangat besar tidak pernah diunduh atau dijalankan.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmap dan keterbatasan</h2>
     <h3 data-i18n="8f99072d">Keterbatasan saat ini</h3>
     <ul>
-      <li data-i18n="a22aeefd">Diuji secara manual di <strong>satu komputer Windows 10</strong>; Linux dan macOS hanya di CI, dengan versi sebelumnya (0.4.0 belum dijalankan di sana).</li>
+      <li data-i18n="355678f1">Diuji manual di <strong>satu komputer Windows 10</strong>. Linux x86-64, Linux ARM64, dan macOS Apple Silicon hanya dijalankan di mesin virtual CI (satu putaran di runner bersama: tanpa klaim kecepatan, kebanyakan model kecil, tanpa GPU sungguhan, tanpa pemakaian oleh manusia).</li>
       <li data-i18n="cfcb7821">Dukungan GPU baru diukur pada satu kartu kelas bawah.</li>
       <li data-i18n="43250925">Belum ada binary siap pakai, installer, atau penandatanganan kode.</li>
       <li data-i18n="afda00a3">Model MLX (hanya macOS) dibangun dan diuji di Windows dengan file uji dan NEON yang diemulasikan; belum pernah dijalankan di Mac dan belum ada model MLX nyata yang dimuat.</li>

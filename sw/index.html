@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Ili kutumia modeli uliyo nayo tayari, elekeza Buriti kwenye njia ya <code>.gguf</code>. Faili hutumika zilipo: <strong>hakuna kinachopakiwa wala kunakiliwa</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Hali:</strong> inaendelea kutengenezwa kikamilifu. Imejaribiwa kwenye Windows 10 x64. Toleo la awali lilipita majaribio ya CI kwenye Linux na macOS; <strong>toleo la 0.4.0 bado halijaendeshwa huko</strong>, na hakuna aliyeendesha programu hiyo kwa mkono huko. Bado hakuna faili za binary.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Hali:</strong> inaendelezwa kikamilifu. Imejaribiwa kwa mkono kwenye Windows 10 x64. Katika raundi ya kwanza ya CI kwenye mashine pepe (2026-12-06), programu pia ilijengwa na kuendeshwa kwenye <strong>Linux x86-64, Linux ARM64 na macOS Apple Silicon</strong>: uendeshaji wa kwanza na folda ya wasifu, upakuaji kupitia proksi na kupitia TLS, modeli moja ya kuona na utafutaji wa nyaraka vilifaulu huko, ndani ya mipaka iliyoorodheshwa hapa chini. Hakuna aliyetumia programu kwa mkono kwenye mifumo hiyo, na Windows haimo kwenye CI. Bado hakuna faili za binary.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Wasaidizi, folda, kuhariri na kutengeneza upya</strong>: hifadhi system prompt na mipangilio kama msaidizi mwenye jina, kusanya mazungumzo katika folda, hariri ujumbe uliokwisha tuma au tengeneza upya jibu la mwisho. Vyote huhifadhiwa kwa usimbaji fiche pamoja na historia. Imekaguliwa kwa majaribio na uendeshaji wa kivinjari kwa script kwenye kompyuta moja, si kwa kisoma skrini.</li>
       <li data-i18n="62139e84"><strong>Faharasa ya hati inayojisasisha yenyewe</strong> (hiari, kwa kila faharasa): Buriti husoma folda tena mara kwa mara na kutengeneza embedding upya kwa faili zilizobadilika tu, ikisubiri wakati gumzo linaendelea au kompyuta mpakato inatumia betri (Windows na Linux). EmbeddingGemma na BGE-M3 zinaweza kuchaguliwa kama modeli ya embedding; kwenye mkusanyiko mdogo wa majaribio zilipata vifungu sahihi karibu mara nyingi kama ile ya msingi.</li>
       <li data-i18n="36a4a415"><strong>Ripoti tatizo hili</strong>: kitu kikishindwa, programu hutoa GitHub issue iliyojazwa tayari. Njia za faili, funguo, anwani za barua pepe na maandishi ya gumzo lako huondolewa kwanza; unasoma maandishi, unafungua kiungo na kuyatuma kwa akaunti yako ya GitHub. Buriti haitumi chochote.</li>
-      <li data-i18n="852e22e1"><strong>Mitandao ya kampuni</strong>: Settings hukubali proksi na vyeti vya ziada kwa upakuaji; tovuti ikizuiwa ujumbe hutaja tovuti ya kumwomba IT iruhusu, na orodha inayopakuliwa ya kila faili, ukubwa, SHA-256 na anwani inaruhusu modeli kunakiliwa kwa mkono kwenye kompyuta isiyo na intaneti.</li>
+      <li data-i18n="b4b1502a"><strong>Mitandao ya kampuni</strong>: Mipangilio inakubali proksi na vyeti vya ziada kwa upakuaji (bila proksi kwenye Mipangilio, katika jaribio moja upakuaji ulitumia proksi iliyo kwenye kigezo cha mazingira <code>HTTP_PROXY</code>; mipangilio ya proksi ya mfumo wa uendeshaji wenyewe haisomwi, kwa hivyo andika proksi katika Mipangilio au weka kigezo hicho); tovuti ikizuiwa, ujumbe unataja tovuti ya kuomba IT iruhusu, na orodha inayopakuliwa ya kila faili, ukubwa, SHA-256 na anwani inawezesha kunakili modeli kwa mkono kwenda kwenye kompyuta isiyo na intaneti.</li>
       <li data-i18n="5354f1c8"><strong>Chagua modeli kwa jina katika API</strong>: sehemu ya <code>model</code> ya <code>/v1</code> inaweza kutaja modeli iliyosakinishwa na Buriti hubadilisha kwenda kwake kwanza (moja kwa wakati); jina lisilojulikana hukataliwa badala ya kujibiwa na modeli yoyote iliyopakiwa. Muda ambao kila modeli hubaki imepakiwa isipotumika unaweza kuwekwa kwa kila modeli.</li>
       <li data-i18n="f922e454"><strong>Nyongeza za llama.cpp</strong>: picha kwa SmolVLM kupitia llama.cpp, chaguo za modeli za mixture-of-experts kubwa kuliko kumbukumbu ya video, na faili za modeli zilizogawanywa katika katalogi. Imekaguliwa kwa modeli ndogo sana tu; vipengee vikubwa sana vya katalogi havikupakuliwa wala kuendeshwa kamwe.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Ramani ya njia na mapungufu</h2>
     <h3 data-i18n="8f99072d">Mapungufu ya leo</h3>
     <ul>
-      <li data-i18n="a22aeefd">Imejaribiwa kwa mkono kwenye <strong>kompyuta moja ya Windows 10</strong>; Linux na macOS kwenye CI pekee, kwa toleo la awali (0.4.0 bado haijaendeshwa huko).</li>
+      <li data-i18n="355678f1">Imejaribiwa kwa mkono kwenye <strong>kompyuta moja ya Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon ziliendeshwa tu kwenye mashine pepe za CI (raundi moja kwenye runner za kushirikiwa: bila madai ya kasi, nyingi ni modeli ndogo, bila GPU halisi, bila matumizi ya mtu).</li>
       <li data-i18n="cfcb7821">Usaidizi wa GPU umepimwa kwenye kadi moja ya kiwango cha chini tu.</li>
       <li data-i18n="43250925">Bado hakuna faili zilizojengwa tayari, kisakinishi wala utiaji saini wa msimbo.</li>
       <li data-i18n="afda00a3">Modeli za MLX (macOS pekee) zilijengwa na kujaribiwa kwenye Windows kwa faili za majaribio na NEON iliyoigwa; hazijawahi kuendeshwa kwenye Mac na hakuna modeli halisi ya MLX iliyopakiwa.</li>

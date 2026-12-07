@@ -74,7 +74,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         })
         .unwrap_or(false);
     if !host_ok {
-        return oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", "Host inválido: use http://127.0.0.1:<porta>/v1");
+        return oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", "Invalid Host: use http://127.0.0.1:<port>/v1");
     }
     let given = req
         .headers()
@@ -86,7 +86,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         .unwrap_or("");
     let key = st.api_key.read().await.clone();
     if given.is_empty() || !ct_eq(given, &key) {
-        return oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", "Chave de API ausente ou incorreta. Copie a chave na tela \"API\" do Buriti e envie `Authorization: Bearer <chave>`.");
+        return oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", "API key missing or incorrect. Copy the key from the \"API\" screen of Buriti and send `Authorization: Bearer <key>`.");
     }
     next.run(req).await
 }
@@ -284,14 +284,14 @@ fn superseded_reply(stream: bool, mk: &dyn Fn(Vec<Value>, Option<Value>) -> Valu
 /// `tools` só existe no chat (D79); `functions` (o formato antigo) e `tools` em `/v1/completions` continuam recusados.
 fn unsupported(v: &Value, chat: bool) -> Option<&'static str> {
     if v.get("n").and_then(Value::as_u64).is_some_and(|n| n != 1) {
-        return Some("`n` diferente de 1 não é suportado.");
+        return Some("`n` other than 1 is not supported.");
     }
     let nonempty = |k: &str| v.get(k).is_some_and(|x| !x.is_null() && x.as_array().map(|a| !a.is_empty()).unwrap_or(true));
     if nonempty("functions") {
-        return Some("`functions` (formato antigo da OpenAI) não é suportado; envie `tools`.");
+        return Some("`functions` (the old OpenAI format) is not supported; send `tools`.");
     }
     if !chat && nonempty("tools") {
-        return Some("Chamada de funções (`tools`) só existe em /v1/chat/completions.");
+        return Some("Function calling (`tools`) only exists in /v1/chat/completions.");
     }
     None
 }
@@ -306,24 +306,24 @@ pub(crate) fn content_text(c: &Value) -> Result<String, String> {
             for p in parts {
                 match p.get("type").and_then(Value::as_str) {
                     Some("text") | None => out.push_str(p.get("text").and_then(Value::as_str).unwrap_or("")),
-                    Some(other) => return Err(format!("conteúdo do tipo `{other}` não é suportado (só texto).")),
+                    Some(other) => return Err(format!("content of type `{other}` is not supported (text only).")),
                 }
             }
             Ok(out)
         }
-        _ => Err("`content` inválido.".into()),
+        _ => Err("Invalid `content`.".into()),
     }
 }
 
 fn parse_messages(v: &Value) -> Result<Vec<ChatMsg>, String> {
-    let arr = v.get("messages").and_then(Value::as_array).ok_or("`messages` ausente.")?;
+    let arr = v.get("messages").and_then(Value::as_array).ok_or("`messages` is missing.")?;
     let mut out = Vec::new();
     for m in arr {
         let role = match m.get("role").and_then(Value::as_str).unwrap_or("") {
             "system" | "developer" => "system",
             "user" => "user",
             "assistant" => "assistant",
-            other => return Err(format!("papel `{other}` não é suportado (use system, user ou assistant).")),
+            other => return Err(format!("role `{other}` is not supported (use system, user or assistant).")),
         };
         out.push(ChatMsg { role: role.to_string(), content: content_text(m.get("content").unwrap_or(&Value::Null))? });
     }
@@ -358,7 +358,7 @@ pub(crate) async fn ready_engine(st: &Shared) -> Result<std::sync::Arc<dyn engin
     let e = active(st).await;
     e.wake().await.map_err(engine_failure)?;
     if e.status().await.state != "ready" {
-        return Err(oai_err(StatusCode::CONFLICT, "model_not_ready", "Nenhum modelo carregado e pronto. Abra o Buriti, escolha o modelo e inicie o motor."));
+        return Err(oai_err(StatusCode::CONFLICT, "model_not_ready", "No model is loaded and ready. Open Buriti, choose the model and start the engine."));
     }
     Ok(e)
 }
@@ -452,8 +452,8 @@ fn stream_chunks(v: &Value, chat: bool, include_usage: bool, mk: &dyn Fn(Vec<Val
 fn parse_body(raw: &[u8]) -> Result<Value, Response> {
     match serde_json::from_slice::<Value>(raw) {
         Ok(v) if v.is_object() => Ok(v),
-        Ok(_) => Err(oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", "O corpo deve ser um objeto JSON.")),
-        Err(e) => Err(oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("JSON inválido: {e}"))),
+        Ok(_) => Err(oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", "The body must be a JSON object.")),
+        Err(e) => Err(oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("Invalid JSON: {e}"))),
     }
 }
 
@@ -763,7 +763,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     let prompt = match body.get("prompt") {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Array(a)) if a.first().is_some_and(Value::is_string) => a[0].as_str().unwrap_or("").to_string(),
-        _ => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", "`prompt` deve ser um texto."),
+        _ => return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", "`prompt` must be a text."),
     };
     let suffix = body.get("suffix").and_then(Value::as_str).map(str::to_string);
     let has_suffix = suffix.is_some();

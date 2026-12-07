@@ -16,6 +16,7 @@ mod fit;
 mod fit_api;
 mod fit_data;
 mod forced;
+mod fsafe;
 mod gpu;
 mod grammar;
 mod hf;
@@ -119,7 +120,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Token de sessão aleatório: só quem abre a URL impressa aqui acessa a API.
     let mut raw = [0u8; 24];
-    getrandom::fill(&mut raw).map_err(|e| format!("sem fonte de aleatoriedade: {e}"))?;
+    getrandom::fill(&mut raw).map_err(|e| format!("no source of randomness: {e}"))?;
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
 
     let api_key = paths.load_or_create_api_key()?;
@@ -138,7 +139,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if can_start && settings.has_model() {
         let engine: Arc<dyn Engine> = engines.get(&settings.engine_kind);
         if let Err(e) = engine.start(&settings).await {
-            eprintln!("Aviso: não foi possível iniciar o motor automaticamente: {e}");
+            eprintln!("Warning: could not start the engine automatically: {e}");
         }
     }
 
@@ -157,10 +158,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let url = format!("http://127.0.0.1:{port}/#token={token}");
     if let Some(n) = &port_note {
-        println!("Aviso: {n}\n");
+        println!("Warning: {n}\n");
     }
-    println!("Buriti rodando. Dados em: {}\nAbra no navegador (abrindo automaticamente):\n\n  {url}\n", paths.home.display());
-    println!("Buriti Code - API compativel com a OpenAI: http://127.0.0.1:{port}/v1  (chave em {})\n", paths.api_key_file().display());
+    println!("Buriti is running. Data in: {}\nOpen in the browser (opening automatically):\n\n  {url}\n", paths.home.display());
+    println!("Buriti Code - OpenAI-compatible API: http://127.0.0.1:{port}/v1  (key in {})\n", paths.api_key_file().display());
     if std::env::var_os("BURITI_NO_BROWSER").is_none() {
         open_browser(&url);
     }
@@ -191,6 +192,6 @@ fn open_browser(url: &str) {
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(url).spawn();
     if let Err(e) = r {
-        eprintln!("Não foi possível abrir o navegador automaticamente: {e}");
+        eprintln!("Could not open the browser automatically: {e}");
     }
 }

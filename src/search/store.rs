@@ -618,14 +618,17 @@ impl Store {
         out.extend_from_slice(&(meta.len() as u32).to_le_bytes());
         out.extend_from_slice(&meta);
         out.extend_from_slice(&body);
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        crate::fsafe::write_atomic(&path, &out).map_err(|e| e.to_string())
     }
 
     /// Turns "keep updated" on or off by sealing the meta part again; the body (passages, vectors) is copied as it is.
     pub fn set_watch(&self, id: &str, on: bool) -> Result<(), String> {
         let path = self.path(id)?;
+        // read-modify-write of one index file: one instance at a time (the lock file is `<id>.idx.lock`, not an index)
+        if !path.is_file() {
+            return Err(missing());
+        }
+        let _lock = crate::fsafe::lock(&path)?;
         let mut f = std::fs::File::open(&path).map_err(|_| missing())?;
         let (mut meta, _) = self.read_meta(&mut f, id)?;
         if meta.watch == on {
@@ -641,9 +644,7 @@ impl Store {
         out.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
         out.extend_from_slice(&sealed);
         out.extend_from_slice(&rest);
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        crate::fsafe::write_atomic(&path, &out).map_err(|e| e.to_string())
     }
 
     /// The sealed meta part, reading only the start of the file.

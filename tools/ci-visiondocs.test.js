@@ -97,3 +97,17 @@ test("the report section round-trips vision-docs.json and renders the hit-rate t
   assert.match(text, /\| words_only \(words\) \| 8 \/ 30 \| 19 \/ 15 \| 23 \/ 22 \| 25 \/ 23 \| F02 \|/);
   assert.match(text, /FAIL: s -- d/);
 });
+
+test("the diag_image lines reach the human summary only when the diagnostic ran (planted-bug check)", () => {
+  const mk = (extra) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vd-"));
+    fs.writeFileSync(path.join(dir, "vision-docs.json"), JSON.stringify({ schema: V.SCHEMA, platform: "linux", arch: "arm64", summary: { passed: 1, failed: 0, skipped: 0 }, steps: [], parts: { vision: { routes: {} } }, ...extra }));
+    const L = [];
+    V.render(L, V.section(dir));
+    return L.join("\n");
+  };
+  const on = mk({ diag_image: ["[v1] diag image child: round trip 1.20s, inside the child: decode 0.010s (512x512), tiles 0.020s", "[native] diag media tower: 64 vector(s) in 14.50s (ok)"] });
+  assert.match(on, /diag media tower: 64 vector\(s\) in 14\.50s/);
+  assert.match(on, /diag image child: round trip 1\.20s/);
+  assert.doesNotMatch(mk({}), /diag_image|diag media tower/);
+});

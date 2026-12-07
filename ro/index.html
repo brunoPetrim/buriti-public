@@ -122,7 +122,7 @@
         <p data-i18n="2b1a517f">Ca să folosești un model pe care îl ai deja, indică-i lui Buriti calea către <code>.gguf</code>. Fișierele sunt folosite pe loc: <strong>nimic nu este încărcat sau copiat</strong>.</p>
       </div>
     </div>
-    <div data-i18n="a5a6c5d6" class="note"><strong>Stare:</strong> în dezvoltare activă. Testat pe Windows 10 x64. O versiune anterioară a trecut testele CI pe Linux și macOS; <strong>versiunea 0.4.0 nu a fost rulată încă acolo</strong>, iar nimeni nu a folosit aplicația manual acolo. Încă fără binare.</div>
+    <div data-i18n="51ebe233" class="note"><strong>Stare:</strong> în dezvoltare activă. Testat manual pe Windows 10 x64. Într-o primă rundă de CI pe mașini virtuale (2026-12-06), programul a fost compilat și a rulat și pe <strong>Linux x86-64, Linux ARM64 și macOS Apple Silicon</strong>: prima rulare și dosarul de profil, descărcările printr-un proxy și prin TLS, un model de viziune și căutarea în documente au trecut acolo, în limitele enumerate mai jos. Nimeni nu a folosit aplicația manual pe aceste sisteme, iar Windows nu este în CI. Încă nu există fișiere binare.</div>
   </div>
 </section>
 
@@ -156,7 +156,7 @@
       <li data-i18n="c996b43f"><strong>Asistenți, dosare, editare și regenerare</strong>: salvează un prompt de sistem și setările ca asistent cu nume, grupează conversațiile în dosare, editează un mesaj deja trimis sau regenerează ultimul răspuns. Totul este stocat criptat împreună cu istoricul. Verificat prin teste și o rulare scriptată a browserului pe un singur computer, nu cu un cititor de ecran.</li>
       <li data-i18n="62139e84"><strong>Index de documente care se actualizează singur</strong> (opțional, pentru fiecare index): Buriti recitește din când în când dosarul și reface embeddingurile doar pentru fișierele modificate, așteptând cât timp rulează un chat sau laptopul funcționează pe baterie (Windows și Linux). EmbeddingGemma și BGE-M3 pot fi alese ca model de embeddinguri; pe un corpus mic de test au găsit pasajele corecte aproximativ la fel de des ca modelul implicit.</li>
       <li data-i18n="36a4a415"><strong>Raportează această problemă</strong>: când ceva eșuează, aplicația oferă un issue GitHub precompletat. Căile, cheile, adresele de e-mail și textul conversației tale sunt eliminate mai întâi; citești textul, deschizi linkul și îl trimiți cu propriul cont GitHub. Buriti nu trimite nimic.</li>
-      <li data-i18n="852e22e1"><strong>Rețele de companie</strong>: Setările acceptă un proxy și certificate suplimentare pentru descărcări; când un site este blocat, mesajul numește site-ul pe care trebuie să ceri departamentului IT să-l permită, iar o listă descărcabilă cu fiecare fișier, dimensiune, SHA-256 și adresă permite copierea manuală a modelelor pe un computer fără internet.</li>
+      <li data-i18n="b4b1502a"><strong>Rețele de companie</strong>: Setările acceptă un proxy și certificate suplimentare pentru descărcări (fără proxy în Setări, într-un test descărcările au folosit un proxy din variabila de mediu <code>HTTP_PROXY</code>; setările de proxy ale sistemului de operare nu sunt citite, așa că introdu proxy-ul în Setări sau setează variabila); când un site este blocat, mesajul numește site-ul pe care trebuie să-l ceri departamentului IT să îl permită, iar o listă descărcabilă cu fiecare fișier, dimensiune, SHA-256 și adresă permite copierea manuală a modelelor pe un calculator fără internet.</li>
       <li data-i18n="5354f1c8"><strong>Alege modelul după nume în API</strong>: câmpul <code>model</code> din <code>/v1</code> poate indica un model instalat, iar Buriti trece mai întâi la el (câte unul pe rând); un nume necunoscut este refuzat, în loc să primească răspuns de la ce este încărcat în acel moment. Cât timp rămâne încărcat fiecare model când este inactiv poate fi setat pentru fiecare model în parte.</li>
       <li data-i18n="f922e454"><strong>Extra pentru llama.cpp</strong>: imagini cu SmolVLM prin llama.cpp, opțiuni pentru modele mixture-of-experts mai mari decât memoria video și fișiere de model împărțite în catalog. Verificat doar pe modele foarte mici; intrările foarte mari din catalog nu au fost niciodată descărcate sau rulate.</li>
     </ul>
@@ -603,7 +603,7 @@
     <h2 data-i18n="78c2424e">Roadmap și limitări</h2>
     <h3 data-i18n="8f99072d">Limitări actuale</h3>
     <ul>
-      <li data-i18n="a22aeefd">Testat manual pe <strong>un singur calculator cu Windows 10</strong>; Linux și macOS doar în CI, cu o versiune anterioară (0.4.0 nu a fost rulată încă acolo).</li>
+      <li data-i18n="355678f1">Testat manual pe <strong>un singur calculator cu Windows 10</strong>. Linux x86-64, Linux ARM64 și macOS Apple Silicon au rulat doar în mașini virtuale CI (o rundă pe runnere partajate: fără afirmații despre viteză, mai ales modele mici, fără GPU real, fără utilizare de către o persoană).</li>
       <li data-i18n="cfcb7821">Suportul GPU a fost măsurat pe o singură placă entry-level.</li>
       <li data-i18n="43250925">Încă nu există binare precompilate, program de instalare sau semnare a codului.</li>
       <li data-i18n="afda00a3">Modelele MLX (doar macOS) au fost construite și testate pe Windows cu fișiere de test și NEON emulat; nu au rulat niciodată pe un Mac și niciun model MLX real nu a fost încărcat.</li>

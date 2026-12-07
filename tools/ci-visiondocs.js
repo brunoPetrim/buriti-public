@@ -13,7 +13,7 @@
 // The program downloads both models itself through `POST /api/catalog/download` (it checks the SHA-256; this script checks the
 // size and, against src/catalog.rs, the hash again). Own program only: nothing third-party is started. Manual workflow only.
 //
-//   node tools/ci-visiondocs.js [--bin target/debug/buriti] [--out ci-out] [--parts vision,docs,watcher] [--catalog-src src/catalog.rs]
+//   node tools/ci-visiondocs.js [--bin target/debug/buriti] [--out ci-out] [--parts vision,docs,watcher] [--catalog-src src/catalog.rs] [--diag-image]
 //        [--watch-wait-min 25] [--download-timeout-min 25] [--home <folder> --allow-installed]   (the last two: local dry runs only)
 // Output: <out>/vision-docs.json (report section `vision_docs`). Exit code 0 when every step passed, 1 otherwise.
 "use strict";
@@ -147,7 +147,7 @@ async function run(opts) {
     if (!exists(opts.exe)) { R.steps.push({ name: "the program executable exists", ok: false, detail: path.basename(opts.exe) + " not found: the build did not produce it" }); return finish(R, out, home, work, ownHome, null, redact, secrets); }
     const st = fs.statSync(opts.exe);
     R.binary = { file: path.basename(opts.exe), mib: Math.round((st.size / 1048576) * 100) / 100 };
-    app = await smoke.launch({ exe: opts.exe, env: { BURITI_HOME: home, BURITI_PORT: String(opts.port || (await freePort())), BURITI_NO_BROWSER: "1", BURITI_KEY_FILE: path.join(home, "key.bin") }, timeoutMs: 60000 });
+    app = await smoke.launch({ exe: opts.exe, env: { BURITI_HOME: home, BURITI_PORT: String(opts.port || (await freePort())), BURITI_NO_BROWSER: "1", BURITI_KEY_FILE: path.join(home, "key.bin"), ...(opts.diagImage ? { BURITI_DIAG: "1" } : {}) }, timeoutMs: 60000 });
     R.startup_ms = app.startup_ms;
     if (!app.ok) { R.steps.push({ name: "the program starts and prints its address", ok: false, detail: redact(app.log().slice(0, 300)).replace(/\s+/g, " ") }); return finish(R, out, home, work, ownHome, app, redact, secrets); }
     secrets.push(app.token, home, work);
@@ -437,6 +437,8 @@ const freePort = () => new Promise((res, rej) => { const s = require("net").crea
 async function finish(R, out, home, work, ownHome, app, redact, secrets) {
   if (app) {
     const log = app.log();
+    // D177: with --diag-image the program prints how long the PNG child and the image tower took (the "prompt" line of the engine does not include the tower)
+    if (opts.diagImage) R.diag_image = log.split(/\r?\n/).filter((l) => /diag image child|diag media tower/.test(l)).slice(0, 12).map((l) => redact(l).slice(0, 220));
     R.engine_log = log.split(/\r?\n/).filter((l) => /\[native\]|neon|avx2|self-?test|panic|panicked/i.test(l)).slice(0, 12).map((l) => redact(l).slice(0, 220));
     const ex = await app.stop();
     R.steps.push({ name: "the program ends when asked (no crash)", ok: !/panic/i.test(log), detail: redact(JSON.stringify(ex)) });
@@ -466,6 +468,7 @@ function render(L, r) {
   if (v) {
     L.push(`- vision (SmolVLM 500M, own engine): caps ${JSON.stringify(v.caps || null)}; image ${v.images ? v.images.size_px + " px, red PNG " + v.images.red_square_png_bytes + " bytes" : "?"}`);
     for (const [k, t] of Object.entries(v.routes || {})) L.push(`  - ${k}: says red ${t.says_red}, ${t.error ? "ERROR " + t.error : "answer " + JSON.stringify(t.answer_excerpt)}`);
+    if (Array.isArray(x.diag_image) && x.diag_image.length) { L.push("- diagnostic (diag_image): where the time of an image goes (one run, noisy)"); for (const l of x.diag_image) L.push("  - " + l); }
     if (v.control) L.push(`  - control (green square): /v1 ${JSON.stringify(v.control.v1_png_excerpt)}, /api/chat ${JSON.stringify(v.control.api_chat_excerpt)}`);
   }
   const d = x.parts && x.parts.docs;
@@ -495,7 +498,7 @@ module.exports = { run, makeImage, encodePng, decodePng, toTile, crc32, parseBlo
 if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
   const srcPath = arg("catalog-src", path.join("src", "catalog.rs"));
-  run({ exe: arg("bin", process.env.BURITI_BIN || path.join("target", "debug", process.platform === "win32" ? "buriti.exe" : "buriti")), out: arg("out", process.env.BURITI_CI_OUT || "ci-out"), parts: arg("parts", "vision,docs,watcher"), catalogSrc: exists(srcPath) ? fs.readFileSync(srcPath, "utf8") : null, downloadTimeoutMin: +arg("download-timeout-min", "25"), watchWaitMin: +arg("watch-wait-min", "25"), home: arg("home", ""), allowInstalled: process.argv.includes("--allow-installed") })
+  run({ exe: arg("bin", process.env.BURITI_BIN || path.join("target", "debug", process.platform === "win32" ? "buriti.exe" : "buriti")), out: arg("out", process.env.BURITI_CI_OUT || "ci-out"), parts: arg("parts", "vision,docs,watcher"), catalogSrc: exists(srcPath) ? fs.readFileSync(srcPath, "utf8") : null, downloadTimeoutMin: +arg("download-timeout-min", "25"), watchWaitMin: +arg("watch-wait-min", "25"), home: arg("home", ""), allowInstalled: process.argv.includes("--allow-installed"), diagImage: process.argv.includes("--diag-image") })
     .then((R) => {
       console.log(JSON.stringify({ binary: R.binary, startup_ms: R.startup_ms, summary: R.summary }));
       for (const s of R.steps) console.log((s.ok === true ? "PASS " : s.ok === false ? "FAIL " : "SKIP ") + s.name + (s.detail ? "  " + s.detail : ""));

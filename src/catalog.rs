@@ -949,7 +949,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "glm-ocr",
         name: "GLM-OCR (Q8_0, reads documents)",
-        desc: "Small OCR model: turns scans and photos of documents, tables and formulas into text. Needs the llama.cpp engine; downloads the image encoder (mmproj) too.",
+        desc: "Small OCR model: turns scans and photos of documents, tables and formulas into text. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default); downloads the image encoder (mmproj) too.",
         file: "GLM-OCR-Q8_0.gguf",
         url: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/main/GLM-OCR-Q8_0.gguf",
         size: 950_433_408,
@@ -1032,7 +1032,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "embeddinggemma-300m",
         name: "EmbeddingGemma 300M (Q8_0)",
-        desc: "Turns text into numbers for search and similarity (embeddings), in over 100 languages. Not for chat. Needs the llama.cpp engine.",
+        desc: "Turns text into numbers for search and similarity (embeddings), in over 100 languages. Not for chat. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default).",
         file: "embeddinggemma-300M-Q8_0.gguf",
         url: "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf",
         size: 333_590_944,
@@ -1058,7 +1058,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "bge-m3",
         name: "BGE-M3 (Q8_0)",
-        desc: "Multilingual embeddings for search and similarity, with long inputs (8K tokens). Not for chat. Needs the llama.cpp engine.",
+        desc: "Multilingual embeddings for search and similarity, with long inputs (8K tokens). Not for chat. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default).",
         file: "bge-m3-q8_0.gguf",
         url: "https://huggingface.co/ggml-org/bge-m3-Q8_0-GGUF/resolve/main/bge-m3-q8_0.gguf",
         size: 634_553_760,
@@ -1108,7 +1108,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "bge-reranker-v2-m3",
         name: "BGE Reranker v2 M3 (Q8_0)",
-        desc: "Multilingual reranker: sorts passages by how well they answer a question (/v1/rerank). Not for chat. Needs the llama.cpp engine.",
+        desc: "Multilingual reranker: sorts passages by how well they answer a question (/v1/rerank). Not for chat. Runs through llama.cpp and also runs experimentally in Buriti's own engine (not validated enough to be the default).",
         file: "bge-reranker-v2-m3-Q8_0.gguf",
         url: "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf",
         size: 635_676_416,

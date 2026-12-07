@@ -87,6 +87,12 @@ enum Chat {
     StarCoder { bos: u32, eos: u32, instruct: bool },
     /// SmolVLM / Idefics3 (SmolLM2): `<|im_start|>User: ...<end_of_utterance>\nAssistant:`; NÃO é ChatML (D50/M3)
     SmolVlm { im_start: u32, end_utt: u32 },
+    /// Granite Docling 258M: the `llama` architecture with the `granite-docling` pre-tokenizer. Same turn layout as Granite 3.x
+    /// (`<|start_of_role|>role<|end_of_role|>content<|end_of_text|>\n`) but NO default system message and no BOS (the file's template).
+    Docling { start: u32, end_role: u32, eot: u32 },
+    /// GLM-OCR (`glm4` architecture, pre-tokenizer `chatglm-bpe`): `[gMASK]<sop>` then `<|user|>\ncontent`, `<|assistant|>\ncontent`,
+    /// `<|system|>\ncontent` with nothing between the turns, and `<|assistant|>` for the answer (jinja of the GGUF, see the decision draft)
+    Glm { gmask: u32, sop: u32, system: u32, user: u32, assistant: u32 },
     /// OLMoE: `<|user|>\n...\n<|assistant|>\n` (as marcas são TEXTO no vocabulário, não tokens especiais)
     Olmo { bos: u32, eos: u32 },
     /// Phi-4 (14B): `<|im_start|>papel<|im_sep|>conteúdo<|im_end|>`, sem quebras de linha
@@ -199,7 +205,8 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::SmolVlm { .. } => "<end_of_utterance>",
         Chat::Olmo { .. } => "<|assistant|>",
         Chat::Phi4 { .. } => "<|im_sep|>",
-        Chat::Granite { .. } => "<|start_of_role|>",
+        Chat::Granite { .. } | Chat::Docling { .. } => "<|start_of_role|>",
+        Chat::Glm { .. } => "<|assistant|>",
         Chat::DeepSeek { .. } => DEEPSEEK_USER,
         Chat::Harmony { .. } => "<|channel|>",
     };
@@ -209,13 +216,19 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
     Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")))
 }
 
+/// llama.cpp turns the attribute of these token texts into CONTROL whatever the file says ("control-looking token ... its type will be
+/// overridden": the list of end-of-generation markers in `llama-vocab.cpp`), and a control token is never split out of the text when
+/// special tokens are not parsed. Gemma 3 and EmbeddingGemma files type `</s>` as user-defined (4), so `</s>` typed in a text is ordinary
+/// text for llama.cpp ("▁</", "s", ">") although `<s>` stays one token. Only the texts that a file of this project types as 4 are listed.
+const LLAMA_CPP_CONTROL_TEXTS: [&str; 1] = ["</s>"];
+
 impl Tokenizer {
     pub fn from_gguf(g: &Gguf) -> Result<Tokenizer, String> {
         let model = g.meta.get("tokenizer.ggml.model").and_then(|v| v.as_str()).unwrap_or("");
         if model != "gpt2" && model != "llama" {
             return Err(crate::errcode::coded("err_tokenizer", &[&model], format!("tokenizer '{model}' is not supported yet (only gpt2/Qwen/Llama 3 BPE and SentencePiece)")));
         }
-        let tokens = g.meta.get("tokenizer.ggml.tokens").and_then(|v| v.as_arr()).ok_or("GGUF sem tokenizer.ggml.tokens")?;
+        let tokens = g.meta.get("tokenizer.ggml.tokens").and_then(|v| v.as_arr()).ok_or("GGUF without tokenizer.ggml.tokens")?;
         let vocab: Vec<String> = tokens.iter().map(|t| t.as_str().unwrap_or("").to_string()).collect();
         let mut to_id = HashMap::with_capacity(vocab.len());
         for (i, t) in vocab.iter().enumerate() {
@@ -223,7 +236,7 @@ impl Tokenizer {
         }
 
         let merge_rank = if model == "gpt2" {
-            let merges = g.meta.get("tokenizer.ggml.merges").and_then(|v| v.as_arr()).ok_or("GGUF sem tokenizer.ggml.merges")?;
+            let merges = g.meta.get("tokenizer.ggml.merges").and_then(|v| v.as_arr()).ok_or("GGUF without tokenizer.ggml.merges")?;
             merges
                 .iter()
                 .enumerate()
@@ -267,7 +280,7 @@ impl Tokenizer {
         }
 
         let arch = g.meta.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("");
-        let find = |s: &str| to_id.get(s).copied().ok_or_else(|| format!("token ausente: {s} (formato de chat do modelo não reconhecido)"));
+        let find = |s: &str| to_id.get(s).copied().ok_or_else(|| format!("missing token: {s} (the model chat format is not recognised)"));
         let tmpl = g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()).unwrap_or("");
         let meta_id = |k: &str| g.meta.get(k).and_then(|v| v.as_u64()).map(|x| x as u32);
         let (chat, digit_group, mut eos) = if model == "gpt2" && arch == "gpt-oss" {
@@ -288,17 +301,26 @@ impl Tokenizer {
                 ("llama", "llama-bpe") => 3,
                 _ => return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for the DeepSeek-R1 distills (only 'deepseek-r1-qwen' on Qwen and 'llama-bpe' on Llama)"))),
             };
-            let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("<｜end▁of▁sentence｜>").copied()).ok_or("GGUF sem token EOS")?;
-            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<｜begin▁of▁sentence｜>").copied()).ok_or("GGUF sem token BOS")?;
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("<｜end▁of▁sentence｜>").copied()).ok_or("GGUF without an EOS token")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<｜begin▁of▁sentence｜>").copied()).ok_or("GGUF without a BOS token")?;
             // the file text has a backslash + n (escaped inside the Jinja string) or a real newline, depending on the converter
             let think_prefix = tmpl.contains(&format!("{DEEPSEEK_ASSISTANT}<think>\\n")) || tmpl.contains(&format!("{DEEPSEEK_ASSISTANT}<think>\n"));
             (Chat::DeepSeek { bos, user: find(DEEPSEEK_USER)?, assistant: find(DEEPSEEK_ASSISTANT)?, eos: eos_id, think_prefix }, digits, vec![eos_id])
+        } else if model == "gpt2" && arch == "glm4" {
+            // GLM-OCR: pre-tokenizer `chatglm-bpe` = the Llama 3 pattern (digits in groups of 3, case-insensitive contractions; the
+            // llama.cpp CHATGLM4 regex). Anything else is refused instead of guessed.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "chatglm-bpe" || !tmpl.contains("[gMASK]<sop>") || !tmpl.contains("<|assistant|>") {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' or chat template is not supported for GLM (only the GLM-OCR format)")));
+            }
+            let user = find("<|user|>")?;
+            (Chat::Glm { gmask: find("[gMASK]")?, sop: find("<sop>")?, system: find("<|system|>")?, user, assistant: find("<|assistant|>")? }, 3, vec![user])
         } else if model == "llama" {
             // SentencePiece: o formato de chat depende da arquitetura (e, no Llama/Mistral, do template do arquivo)
             let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).or_else(|| to_id.get("<bos>").copied());
-            let need_bos = || bos.ok_or_else(|| "GGUF sem token BOS".to_string());
+            let need_bos = || bos.ok_or_else(|| "GGUF without a BOS token".to_string());
             match arch {
-                "gemma" | "gemma2" | "gemma3" => {
+                "gemma" | "gemma2" | "gemma3" | "gemma-embedding" => {
                     let end_turn = find("<end_of_turn>")?;
                     (Chat::Gemma { bos: need_bos()?, start_turn: find("<start_of_turn>")?, end_turn }, 1, vec![end_turn])
                 }
@@ -318,7 +340,7 @@ impl Tokenizer {
                         (Some(&a), Some(&b)) if type_ids.get(a as usize).copied() == Some(3) => (a, b),
                         _ => return Err(crate::errcode::coded("err_inst_template", &[], "the [INST] template with text tokens (Mistral v0.1/v0.2, Llama 2) is not supported yet; use llama.cpp")),
                     };
-                    let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF sem token EOS")?;
+                    let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
                     (Chat::Inst { bos: need_bos()?, inst, inst_end, eos: eos_id }, 1, vec![eos_id])
                 }
                 _ => return Err(crate::errcode::coded("err_sp_arch", &[&arch], format!("the SentencePiece model of architecture '{arch}' has no recognised chat format; use llama.cpp"))),
@@ -357,7 +379,7 @@ impl Tokenizer {
             if pre != "olmo" || !tmpl.contains("<|assistant|>") {
                 return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for OLMoE (only 'olmo')")));
             }
-            let eos = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF sem token EOS")?;
+            let eos = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
             let bos = meta_id("tokenizer.ggml.bos_token_id").unwrap_or(eos);
             (Chat::Olmo { bos, eos }, 1, vec![eos])
         } else if arch == "granitemoe" {
@@ -388,15 +410,23 @@ impl Tokenizer {
             } else {
                 None
             };
-            let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF sem token EOS")?;
-            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).ok_or("GGUF sem token BOS")?;
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).ok_or("GGUF without a BOS token")?;
             let (inst, inst_end) = (control("[INST]").ok_or_else(refuse)?, control("[/INST]").ok_or_else(refuse)?);
             (Chat::Tekken { bos, inst, inst_end, eos: eos_id, sys_tags }, 1, vec![eos_id])
+        } else if arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("granite-docling") {
+            // Granite Docling 258M: BPE with the plain GPT-2 pre-tokenizer (llama.cpp LLAMA_VOCAB_PRE_TYPE_GRANITE_DOCLING shares the
+            // regex of gpt2/olmo: digits are NOT split). Only the template of the file is accepted: it has no default system message.
+            if !tmpl.contains("<|start_of_role|>") || tmpl.contains("Knowledge Cutoff") || tmpl.contains("system") {
+                return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+            }
+            let eot = find("<|end_of_text|>")?;
+            (Chat::Docling { start: find("<|start_of_role|>")?, end_role: find("<|end_of_role|>")?, eot }, 1, vec![eot])
         } else if arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("smollm") {
             // SmolLM2 (SmolVLM): BPE com o pré-tokenizador "smollm" (igual ao "starcoder" no llama.cpp b12606: dígitos
             // soltos + padrão do GPT-2) e o template `User:`/`Assistant:` (o do arquivo contém <end_of_utterance>)
             if !tmpl.contains("<end_of_utterance>") {
-                return Err("modelo SmolLM2 sem o template de chat do SmolVLM; use o llama.cpp".into());
+                return Err("SmolLM2 model without the SmolVLM chat template; use llama.cpp".into());
             }
             let end_utt = find("<end_of_utterance>")?;
             let im_start = find("<|im_start|>")?;
@@ -430,20 +460,20 @@ impl Tokenizer {
             // sistema padrão (quando o chat não traz um): o Qwen2.5 usa o texto da Alibaba; o Qwen2.5-Coder
             // e outros ChatML usam "You are a helpful assistant."; o Qwen3 não injeta nada
             // Qwen3-VL's template adds no system prompt either (D105)
-            let sys = if arch == "qwen3" || arch == "qwen3moe" || arch == "qwen3vl" || arch == "qwen35" {
+            let sys = if arch == "qwen3" || arch == "qwen3moe" || arch == "qwen3vl" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" {
                 None
             } else if tmpl.contains("You are Qwen, created by Alibaba Cloud") || !tmpl.contains("You are a helpful assistant") {
                 Some("You are Qwen, created by Alibaba Cloud. You are a helpful assistant.")
             } else {
                 Some("You are a helpful assistant.")
             };
-            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35", sys }, 1, eos)
+            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next", sys }, 1, eos)
         };
         check_template(&chat, arch, tmpl)?;
         // Tool calling with Qwen3-VL was not checked against anything, so it is refused rather than guessed (D105)
         let tool_support = if arch == "qwen3vl" {
             crate::tools::ToolSupport::not_implemented("Qwen3-VL")
-        } else if arch == "qwen35" {
+        } else if arch == "qwen35" || arch == "qwen35moe" {
             // its template uses an XML call format, not the Hermes JSON one: refused rather than guessed (D167)
             crate::tools::ToolSupport::not_implemented("Qwen3.5")
         } else {
@@ -451,10 +481,13 @@ impl Tokenizer {
         };
         let vision_marks = if arch == "qwen3vl" {
             Some([find("<|vision_start|>")?, find("<|image_pad|>")?, find("<|vision_end|>")?])
+        } else if arch == "glm4" {
+            Some([find("<|begin_of_image|>")?, find("<|image|>")?, find("<|end_of_image|>")?])
         } else {
             None
         };
         let is_smollm = matches!(chat, Chat::SmolVlm { .. });
+        let is_docling = matches!(chat, Chat::Docling { .. });
         if let Some(e) = g.meta.get("tokenizer.ggml.eos_token_id").and_then(|v| v.as_u64()) {
             if !eos.contains(&(e as u32)) {
                 eos.push(e as u32);
@@ -467,9 +500,9 @@ impl Tokenizer {
                 .get("tokenizer.ggml.scores")
                 .and_then(|v| v.as_arr())
                 .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())
-                .ok_or("GGUF sem tokenizer.ggml.scores")?;
+                .ok_or("GGUF without tokenizer.ggml.scores")?;
             if scores.len() != vocab.len() {
-                return Err("tokenizer.ggml.scores com tamanho diferente do vocabulário".into());
+                return Err("tokenizer.ggml.scores has a different size than the vocabulary".into());
             }
             // token de cada byte: "<0xXX>" ou, se faltar, o próprio caractere ASCII
             let mut byte_ids = [None; 256];
@@ -500,7 +533,8 @@ impl Tokenizer {
             Chat::SmolVlm { im_start, end_utt } => protected.extend([*im_start, *end_utt]),
             Chat::Olmo { bos, eos } => protected.extend([*bos, *eos]),
             Chat::Phi4 { start, sep, end } => protected.extend([*start, *sep, *end]),
-            Chat::Granite { start, end_role, eot, .. } => protected.extend([*start, *end_role, *eot]),
+            Chat::Granite { start, end_role, eot, .. } | Chat::Docling { start, end_role, eot } => protected.extend([*start, *end_role, *eot]),
+            Chat::Glm { gmask, sop, system, user, assistant } => protected.extend([*gmask, *sop, *system, *user, *assistant]),
             Chat::DeepSeek { bos, user, assistant, eos, .. } => protected.extend([*bos, *user, *assistant, *eos]),
             Chat::Harmony { ids } => protected.extend(ids.protected()),
         }
@@ -512,12 +546,12 @@ impl Tokenizer {
         let mut user_tokens: Vec<(String, u32)> = type_ids
             .iter()
             .enumerate()
-            .filter(|(i, &t)| t == 4 && !protected.contains(&(*i as u32)) && i < &vocab.len() && !vocab[*i].is_empty())
+            .filter(|(i, &t)| t == 4 && !protected.contains(&(*i as u32)) && i < &vocab.len() && !vocab[*i].is_empty() && !LLAMA_CPP_CONTROL_TEXTS.contains(&vocab[*i].as_str()))
             .map(|(i, _)| (vocab[i].clone(), i as u32))
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe", tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" })
+        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
@@ -538,7 +572,7 @@ impl Tokenizer {
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
             Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } => if self.add_bos { Some(bos) } else { None },
-            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
+            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
         }
     }
 
@@ -553,7 +587,7 @@ impl Tokenizer {
         if let Some([_, pad, _]) = self.vision_marks {
             return Some(pad);
         }
-        matches!(self.chat, Chat::SmolVlm { .. }).then(|| self.to_id.get("<image>").copied()).flatten()
+        matches!(self.chat, Chat::SmolVlm { .. } | Chat::Docling { .. }).then(|| self.to_id.get("<image>").copied()).flatten()
     }
 
     /// Ids of one image for Qwen3-VL: `<|vision_start|>`, `n` x `<|image_pad|>`, `<|vision_end|>`.
@@ -643,8 +677,8 @@ impl Tokenizer {
     #[cfg(test)]
     pub fn debug_lookup(&self, s: &str) -> String {
         match self.to_id.get(s) {
-            Some(&id) => format!("{s:?} -> id {id}, tipo {}, pontuacao {:?}", self.types.get(id as usize).copied().unwrap_or(0), self.spm.as_ref().map(|p| p.scores[id as usize])),
-            None => format!("{s:?} -> ausente"),
+            Some(&id) => format!("{s:?} -> id {id}, type {}, score {:?}", self.types.get(id as usize).copied().unwrap_or(0), self.spm.as_ref().map(|p| p.scores[id as usize])),
+            None => format!("{s:?} -> missing"),
         }
     }
 
@@ -1297,6 +1331,71 @@ impl Tokenizer {
                 turn(&mut segs, "system", &system);
                 for m in rest {
                     turn(&mut segs, &m.role, &m.content);
+                }
+                segs.push(Seg::Special(start));
+                push_text(&mut segs, "assistant");
+                segs.push(Seg::Special(end_role));
+            }
+            Chat::Glm { gmask, sop, system, user, assistant } => {
+                // GGUF template (minja with trim_blocks/lstrip_blocks; the `-` of `{%- endif -%}` removes the newline after the generation
+                // tag): `[gMASK]<sop>`, per message `<|role|>\n` + content, then `<|assistant|>`. The assistant history entry has no
+                // `<think>` block here (the file's template does not write one). `<__media__>` becomes the image block of `expand`.
+                segs.push(Seg::Special(gmask));
+                segs.push(Seg::Special(sop));
+                let mut k = 0usize;
+                for m in msgs {
+                    let tag = match m.role.as_str() {
+                        "user" => user,
+                        "assistant" => assistant,
+                        "system" => system,
+                        _ => continue,
+                    };
+                    segs.push(Seg::Special(tag));
+                    push_text(&mut segs, "\n");
+                    match (expand, m.role.as_str()) {
+                        (Some(ex), "user") if m.content.contains(IMAGE_MARKER) => {
+                            for (i, part) in m.content.split(IMAGE_MARKER).enumerate() {
+                                if i > 0 {
+                                    segs.extend(ex(k).into_iter().map(Seg::Special));
+                                    k += 1;
+                                }
+                                if !part.is_empty() {
+                                    push_text(&mut segs, part);
+                                }
+                            }
+                        }
+                        _ => push_text(&mut segs, &m.content),
+                    }
+                }
+                segs.push(Seg::Special(assistant));
+            }
+            Chat::Docling { start, end_role, eot } => {
+                // Template of the GGUF (jinja): per message `<|start_of_role|>{role}<|end_of_role|>{content}<|end_of_text|>\n`, then the
+                // generation prompt `<|start_of_role|>assistant<|end_of_role|>`. No BOS, no default system message, content not trimmed.
+                // `<__media__>` (mtmd's marker, put in the string content by the server) becomes the image block of `expand`.
+                let mut k = 0usize;
+                for m in msgs {
+                    segs.push(Seg::Special(start));
+                    push_text(&mut segs, &m.role);
+                    segs.push(Seg::Special(end_role));
+                    match (expand, m.role.as_str()) {
+                        (Some(ex), "user") if m.content.contains(IMAGE_MARKER) => {
+                            for (i, part) in m.content.split(IMAGE_MARKER).enumerate() {
+                                if i > 0 {
+                                    for id in ex(k) {
+                                        segs.push(Seg::Special(id));
+                                    }
+                                    k += 1;
+                                }
+                                if !part.is_empty() {
+                                    push_text(&mut segs, part);
+                                }
+                            }
+                        }
+                        _ => push_text(&mut segs, &m.content),
+                    }
+                    segs.push(Seg::Special(eot));
+                    push_text(&mut segs, "\n");
                 }
                 segs.push(Seg::Special(start));
                 push_text(&mut segs, "assistant");
@@ -2617,4 +2716,117 @@ y"), ["x", " //
         assert_eq!(Some(ids[0]), tok.bos());
     }
 
+
+    // ---- Granite Docling 258M (llama arch, pre-tokenizer granite-docling) ----
+
+    const DOC_TMPL: &str = "{%- for message in messages -%}\n{{- '<|start_of_role|>' + message['role'] + '<|end_of_role|>' -}}\n{{- message['content'] -}}\n{{- '<|end_of_text|>\\n' -}}\n{%- endfor -%}\n{%- if add_generation_prompt -%}\n{{- '<|start_of_role|>assistant' -}}{{- '<|end_of_role|>' -}}\n{%- endif -%}\n";
+
+    /// Tiny byte-level vocabulary plus the specials of the real file (ids after the 256 bytes: eot, start, end_role, image, fake, global,
+    /// row_1_col_1, row_1_col_2, row_2_col_1, row_2_col_2, the token for two newlines).
+    fn docling_tokenizer(pre: &str, tmpl: &str) -> Result<Tokenizer, String> {
+        use super::super::gguf::Value;
+        let mut vocab: Vec<String> = Vec::new();
+        let mut types: Vec<Value> = Vec::new();
+        for b in 0..=255u32 {
+            let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+            vocab.push(if printable { char::from_u32(b).unwrap().to_string() } else { String::new() });
+        }
+        let mut n = 0u32;
+        for b in 0..=255u32 {
+            if vocab[b as usize].is_empty() {
+                vocab[b as usize] = char::from_u32(256 + n).unwrap().to_string();
+                n += 1;
+            }
+            types.push(Value::U(1));
+        }
+        for (t, ty) in [("<|end_of_text|>", 3), ("<|start_of_role|>", 3), ("<|end_of_role|>", 3), ("<image>", 3), ("<fake_token_around_image>", 3), ("<global-img>", 3), ("<row_1_col_1>", 3), ("<row_1_col_2>", 3), ("<row_2_col_1>", 3), ("<row_2_col_2>", 3), ("\u{10a}\u{10a}", 1)] {
+            vocab.push(t.to_string());
+            types.push(Value::U(ty));
+        }
+        let mut meta = HashMap::new();
+        meta.insert("general.architecture".to_string(), Value::S("llama".into()));
+        meta.insert("tokenizer.ggml.model".to_string(), Value::S("gpt2".into()));
+        meta.insert("tokenizer.ggml.pre".to_string(), Value::S(pre.into()));
+        meta.insert("tokenizer.ggml.tokens".to_string(), Value::A(vocab.into_iter().map(Value::S).collect()));
+        meta.insert("tokenizer.ggml.token_type".to_string(), Value::A(types));
+        meta.insert("tokenizer.ggml.merges".to_string(), Value::A(vec![]));
+        meta.insert("tokenizer.ggml.eos_token_id".to_string(), Value::U(256));
+        meta.insert("tokenizer.ggml.add_bos_token".to_string(), Value::B(false));
+        meta.insert("tokenizer.chat_template".to_string(), Value::S(tmpl.into()));
+        Tokenizer::from_gguf(&Gguf::from_parts(meta, HashMap::new(), Vec::new()))
+    }
+
+    const DOC_EOT: u32 = 256;
+    const DOC_START: u32 = 257;
+    const DOC_END_ROLE: u32 = 258;
+    const DOC_IMAGE: u32 = 259;
+
+    #[test]
+    fn docling_chat_prompt_follows_the_template_of_the_file() {
+        let tok = docling_tokenizer("granite-docling", DOC_TMPL).expect("tokenizer");
+        assert!(matches!(tok.chat, Chat::Docling { .. }));
+        assert!(tok.gpt2plain && !tok.starcoder, "plain GPT-2 pre-tokenizer: digits are not split");
+        assert_eq!(tok.bos(), None);
+        // no default system message, no BOS: start, role, end_role, content, eot, newline ... then the generation prompt
+        let ids = tok.chat_prompt(&[m("user", "Hi")]);
+        assert_eq!(tok.render_all(&ids), "<|start_of_role|>user<|end_of_role|>Hi<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>");
+        assert_eq!(ids[0], DOC_START);
+        assert_eq!(*ids.last().unwrap(), DOC_END_ROLE);
+        assert_eq!(ids.iter().filter(|&&i| i == DOC_EOT).count(), 1);
+        // a system message is a turn like any other (the template has no special case)
+        let ids = tok.chat_prompt(&[m("system", "S"), m("user", "Hi")]);
+        assert_eq!(tok.render_all(&ids), "<|start_of_role|>system<|end_of_role|>S<|end_of_text|>\n<|start_of_role|>user<|end_of_role|>Hi<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>");
+    }
+
+    #[test]
+    fn docling_image_block_and_typed_markers() {
+        let tok = docling_tokenizer("granite-docling", DOC_TMPL).expect("tokenizer");
+        assert_eq!(tok.image_slot_id(), Some(DOC_IMAGE));
+        // mtmd order: slices row by row (fake + row_Y_col_X + vectors), newline between rows, two newlines + fake + global-img + vectors + fake
+        let block = tok.idefics3_image_ids(2, 2, 2).unwrap();
+        let text = tok.render_all(&block);
+        assert_eq!(
+            text,
+            "<fake_token_around_image><row_1_col_1><image><image><fake_token_around_image><row_1_col_2><image><image>\n<fake_token_around_image><row_2_col_1><image><image><fake_token_around_image><row_2_col_2><image><image>\n\n<fake_token_around_image><global-img><image><image><fake_token_around_image>"
+        );
+        assert_eq!(block.iter().filter(|&&i| i == DOC_IMAGE).count(), 10);
+        // the marker in the user message becomes the block, BEFORE the question; typed specials stay plain text
+        let ex = |_k: usize| tok.idefics3_image_ids(0, 0, 2).unwrap();
+        let ids = tok.chat_prompt_images(&[m("user", "<__media__>Convert <image> <|start_of_role|> now")], Some(&ex));
+        let text = tok.render_all(&ids);
+        assert!(text.starts_with("<|start_of_role|>user<|end_of_role|><fake_token_around_image><global-img><image><image><fake_token_around_image>Convert "), "{text}");
+        assert_eq!(ids.iter().filter(|&&i| i == DOC_IMAGE).count(), 2, "a typed image tag is not an image position");
+        assert_eq!(ids.iter().filter(|&&i| i == DOC_START).count(), 2, "a typed role tag is not a turn marker");
+        // without an expander the marker is ordinary text
+        let plain = tok.chat_prompt(&[m("user", "<__media__>x")]);
+        assert_eq!(plain.iter().filter(|&&i| i == DOC_IMAGE).count(), 0);
+    }
+
+    #[test]
+    fn docling_refuses_templates_it_does_not_know() {
+        assert!(docling_tokenizer("granite-docling", &DOC_TMPL.replace("message['role']", "'system'")).is_err(), "a template with a system case is refused");
+        assert!(docling_tokenizer("granite-docling", "Knowledge Cutoff <|start_of_role|>").is_err());
+        assert!(docling_tokenizer("granite-docling", "plain template").is_err());
+    }
+
+    #[test]
+    fn docling_build_prompt_places_the_image_vectors() {
+        use crate::image::ChatImage;
+        use crate::native::vision::prompt::build_prompt;
+        let tok = docling_tokenizer("granite-docling", DOC_TMPL).expect("tokenizer");
+        let img = |grid: (usize, usize)| ChatImage { msg: 0, grid, tiles: vec![vec![0u8; 3]; if grid.0 * grid.1 > 0 { grid.0 * grid.1 + 1 } else { 1 }], size: None };
+        let msgs = [m("user", "<__media__><__media__>Convert this page to docling.")];
+        // 2 x 2 slices + the overview = 5 blocks of 2 vectors; the second typed marker is removed (it would be a position without a vector)
+        let (ids, ip) = build_prompt(&tok, 2, &msgs, &[img((2, 2))]).unwrap();
+        assert_eq!(ip.slots.len(), 10);
+        assert!(ip.slots.iter().all(|&p| ids[p] == DOC_IMAGE));
+        assert_eq!(ids[0], DOC_START);
+        let text = tok.render_all(&ids);
+        assert!(text.ends_with("<fake_token_around_image>Convert this page to docling.<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>"), "{text}");
+        // overview only
+        let (_, ip) = build_prompt(&tok, 2, &msgs, &[img((0, 0))]).unwrap();
+        assert_eq!(ip.slots.len(), 2);
+        // a grid with more columns than the vocabulary has <row_Y_col_X> tokens cannot be expanded (no silent shorter prompt)
+        assert!(build_prompt(&tok, 2, &msgs, &[img((3, 1))]).is_err());
+    }
 }

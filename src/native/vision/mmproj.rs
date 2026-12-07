@@ -39,6 +39,9 @@ pub struct VisionHparams {
     pub scale_factor: usize,
     pub mean: [f32; 3],
     pub std: [f32; 3],
+    /// `clip.vision.preproc_image_size` (0 = absent): the longest edge llama.cpp scales the image to before tiling (Idefics3, 2048 in
+    /// Granite Docling); SmolVLM files do not carry it
+    pub preproc_image_size: usize,
 }
 
 impl VisionHparams {
@@ -108,7 +111,7 @@ pub struct Mmproj {
 
 impl std::fmt::Debug for Mmproj {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Mmproj({:?}, {} camadas)", self.hp, self.layers.len())
+        write!(f, "Mmproj({:?}, {} layers)", self.hp, self.layers.len())
     }
 }
 
@@ -126,14 +129,14 @@ impl Mmproj {
     pub fn from_gguf(g: Gguf) -> Result<Mmproj, String> {
         let hp = read_hparams(&g)?;
         if hp.projector != Projector::Idefics3 {
-            return Err("conector 'gemma3' ainda não implementado no motor de visão (só 'idefics3', SmolVLM)".into());
+            return Err("connector 'gemma3' is not implemented yet in the vision engine (only 'idefics3', SmolVLM)".into());
         }
         let (n, ff) = (hp.n_embd, hp.n_ff);
         let p = hp.patch_size;
 
         let patch_w = mat_raw(&g, "v.patch_embd.weight", &[p, p, 3, n], n, 3 * p * p)?;
         if !matches!(patch_w.dtype, Dtype::F32 | Dtype::F16) {
-            return Err("v.patch_embd.weight deve ser F32 ou F16".into());
+            return Err("v.patch_embd.weight must be F32 or F16".into());
         }
         let patch_b = vec_f32(&g, "v.patch_embd.bias", n)?;
         let pos = vec_f32(&g, "v.position_embd.weight", hp.n_patches() * n)?;
@@ -154,14 +157,14 @@ impl Mmproj {
             let (a, b) = (g.tensors.get(&t("ffn_up.weight")), g.tensors.get(&t("ffn_down.weight")));
             let (a, b) = match (a, b) {
                 (Some(a), Some(b)) => (a, b),
-                _ => return Err(format!("tensores ffn_up/ffn_down ausentes na camada {il}")),
+                _ => return Err(format!("ffn_up/ffn_down tensors missing in layer {il}")),
             };
             let swapped = if a.dims == [n, ff] && b.dims == [ff, n] {
                 false
             } else if a.dims == [ff, n] && b.dims == [n, ff] {
                 true
             } else {
-                return Err(format!("formas inesperadas de ffn_up/ffn_down na camada {il}: {:?} e {:?}", a.dims, b.dims));
+                return Err(format!("unexpected shapes of ffn_up/ffn_down in layer {il}: {:?} and {:?}", a.dims, b.dims));
             };
             let (up_name, down_name) = if swapped { ("ffn_down", "ffn_up") } else { ("ffn_up", "ffn_down") };
             layers.push(Layer {
@@ -188,40 +191,40 @@ impl Mmproj {
 
 pub(super) fn get_u(g: &Gguf, key: &str) -> Result<usize, String> {
     let v = g.u64(key)?;
-    usize::try_from(v).map_err(|_| format!("valor enorme em {key}"))
+    usize::try_from(v).map_err(|_| format!("huge value in {key}"))
 }
 
 fn read_hparams(g: &Gguf) -> Result<VisionHparams, String> {
     if g.meta.get("general.architecture").and_then(Value::as_str) != Some("clip") {
-        return Err("não é um arquivo mmproj (general.architecture != clip)".into());
+        return Err("not an mmproj file (general.architecture != clip)".into());
     }
     if g.meta.get("clip.has_vision_encoder").and_then(Value::as_bool) != Some(true) {
-        return Err("o mmproj não tem codificador de visão".into());
+        return Err("the mmproj has no vision encoder".into());
     }
     let projector = match g.meta.get("clip.projector_type").and_then(Value::as_str) {
         Some("idefics3") => Projector::Idefics3,
         Some("gemma3") => Projector::Gemma3,
-        Some(o) => return Err(format!("conector de visão '{o}' não suportado")),
-        None => return Err("metadado ausente: clip.projector_type".into()),
+        Some(o) => return Err(format!("vision connector '{o}' is not supported")),
+        None => return Err("missing metadata: clip.projector_type".into()),
     };
     // O llama.cpp usa GELU "quick" quando nenhuma das duas chaves existe; aqui só o GELU de tangente
     // hiperbólica (SigLIP) existe, então recusamos o resto em vez de calcular errado.
     if g.meta.get("clip.use_gelu").and_then(Value::as_bool) != Some(true) {
-        return Err("ativação da torre de visão não suportada (só GELU de tangente hiperbólica, clip.use_gelu)".into());
+        return Err("vision tower activation not supported (only tanh GELU, clip.use_gelu)".into());
     }
     let scale_factor = match g.meta.get("clip.vision.projector.scale_factor").and_then(Value::as_u64) {
         Some(v) => v as usize,
         None if projector == Projector::Gemma3 => 4, // padrão do llama.cpp para todo o Gemma 3
-        None => return Err("metadado ausente: clip.vision.projector.scale_factor".into()),
+        None => return Err("missing metadata: clip.vision.projector.scale_factor".into()),
     };
     let rgb = |key: &str| -> Result<[f32; 3], String> {
-        let a = g.meta.get(key).and_then(Value::as_arr).ok_or_else(|| format!("metadado ausente: {key}"))?;
+        let a = g.meta.get(key).and_then(Value::as_arr).ok_or_else(|| format!("missing metadata: {key}"))?;
         if a.len() < 3 {
-            return Err(format!("{key} precisa de 3 valores"));
+            return Err(format!("{key} needs 3 values"));
         }
         let mut o = [0f32; 3];
         for (i, v) in a.iter().take(3).enumerate() {
-            o[i] = v.as_f64().ok_or_else(|| format!("{key} inválido"))? as f32;
+            o[i] = v.as_f64().ok_or_else(|| format!("{key} is invalid"))? as f32;
         }
         Ok(o)
     };
@@ -234,10 +237,11 @@ fn read_hparams(g: &Gguf) -> Result<VisionHparams, String> {
         n_layer: get_u(g, "clip.vision.block_count")?,
         n_head: get_u(g, "clip.vision.attention.head_count")?,
         proj_dim: get_u(g, "clip.vision.projection_dim")?,
-        eps: g.f64("clip.vision.attention.layer_norm_epsilon").ok_or("metadado ausente: clip.vision.attention.layer_norm_epsilon")? as f32,
+        eps: g.f64("clip.vision.attention.layer_norm_epsilon").ok_or("missing metadata: clip.vision.attention.layer_norm_epsilon")? as f32,
         scale_factor,
         mean: rgb("clip.vision.image_mean")?,
         std: rgb("clip.vision.image_std")?,
+        preproc_image_size: g.meta.get("clip.vision.preproc_image_size").and_then(Value::as_u64).unwrap_or(0) as usize,
     };
     // limites que evitam alocação absurda e divisões por zero num arquivo malformado
     let ok = (1..=2048).contains(&hp.image_size)
@@ -252,9 +256,10 @@ fn read_hparams(g: &Gguf) -> Result<VisionHparams, String> {
         && (1..=16).contains(&hp.scale_factor)
         && hp.side() % hp.scale_factor == 0
         && hp.eps > 0.0
+        && hp.preproc_image_size <= 16384
         && hp.std.iter().all(|s| *s > 0.0);
     if !ok {
-        return Err("hiperparâmetros da torre de visão inválidos ou fora dos limites".into());
+        return Err("vision tower hyperparameters are invalid or out of range".into());
     }
     Ok(hp)
 }
@@ -262,19 +267,19 @@ fn read_hparams(g: &Gguf) -> Result<VisionHparams, String> {
 /// Localiza o tensor, confere `dims` e que os bytes cabem no arquivo; devolve a matriz
 /// `rows × cols` (linhas contíguas, `cols` múltiplo do bloco da quantização).
 pub(super) fn mat_raw(g: &Gguf, name: &str, dims: &[usize], rows: usize, cols: usize) -> Result<Mat, String> {
-    let info = g.tensors.get(name).ok_or_else(|| format!("tensor ausente no mmproj: {name}"))?;
+    let info = g.tensors.get(name).ok_or_else(|| format!("missing tensor in the mmproj: {name}"))?;
     if info.dims != dims {
-        return Err(format!("forma inesperada de {name}: {:?} (esperado {:?})", info.dims, dims));
+        return Err(format!("unexpected shape of {name}: {:?} (expected {:?})", info.dims, dims));
     }
-    let dtype = Gguf::dtype_of(info).ok_or_else(|| format!("tipo de tensor não suportado em {name} (ggml {})", info.ggml_type))?;
+    let dtype = Gguf::dtype_of(info).ok_or_else(|| format!("unsupported tensor type in {name} (ggml {})", info.ggml_type))?;
     let (be, bb) = dtype.block();
     if cols % be != 0 {
-        return Err(format!("{name}: {cols} colunas não é múltiplo do bloco {be}"));
+        return Err(format!("{name}: {cols} columns is not a multiple of the block size {be}"));
     }
-    let bytes = rows.checked_mul(cols / be * bb).ok_or("tensor enorme")?;
+    let bytes = rows.checked_mul(cols / be * bb).ok_or("huge tensor")?;
     match info.offset.checked_add(bytes) {
         Some(end) if end <= g.mmap.len() => {}
-        _ => return Err(format!("tensor {name} fora do arquivo (truncado?)")),
+        _ => return Err(format!("tensor {name} is outside the file (truncated?)")),
     }
     Ok(Mat { off: info.offset, dtype, rows, cols })
 }
@@ -285,23 +290,23 @@ pub(super) fn mat(g: &Gguf, name: &str, rows: usize, cols: usize) -> Result<Mat,
 
 /// Lê um vetor pequeno (F32/F16/BF16) como `f32`, conferindo o tamanho.
 pub(super) fn vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Vec<f32>, String> {
-    opt_vec_f32(g, name, len)?.ok_or_else(|| format!("tensor ausente no mmproj: {name}"))
+    opt_vec_f32(g, name, len)?.ok_or_else(|| format!("missing tensor in the mmproj: {name}"))
 }
 
-fn opt_vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Option<Vec<f32>>, String> {
+pub(super) fn opt_vec_f32(g: &Gguf, name: &str, len: usize) -> Result<Option<Vec<f32>>, String> {
     let Some(info) = g.tensors.get(name) else { return Ok(None) };
     let total: usize = info.dims.iter().product();
     if total != len {
-        return Err(format!("tamanho inesperado de {name}: {total} (esperado {len})"));
+        return Err(format!("unexpected size of {name}: {total} (expected {len})"));
     }
-    let dtype = Gguf::dtype_of(info).ok_or_else(|| format!("tipo de tensor não suportado em {name}"))?;
+    let dtype = Gguf::dtype_of(info).ok_or_else(|| format!("unsupported tensor type in {name}"))?;
     if !matches!(dtype, Dtype::F32 | Dtype::F16 | Dtype::BF16) {
-        return Err(format!("{name} deve ser F32, F16 ou BF16"));
+        return Err(format!("{name} must be F32, F16 or BF16"));
     }
     let bytes = len * dtype.block().1;
     match info.offset.checked_add(bytes) {
         Some(end) if end <= g.mmap.len() => {}
-        _ => return Err(format!("tensor {name} fora do arquivo (truncado?)")),
+        _ => return Err(format!("tensor {name} is outside the file (truncated?)")),
     }
     let mut out = vec![0f32; len];
     dequant_row(dtype, &g.mmap[info.offset..info.offset + bytes], &mut out);

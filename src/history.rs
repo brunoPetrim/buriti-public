@@ -114,7 +114,7 @@ impl HistoryStore {
 
     pub fn new_id() -> String {
         let mut b = [0u8; 8];
-        getrandom::fill(&mut b).expect("aleatoriedade");
+        getrandom::fill(&mut b).expect("randomness");
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
@@ -140,9 +140,8 @@ impl HistoryStore {
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ct);
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        // a whole-file replace: atomic, with a temp name no other instance shares
+        crate::fsafe::write_atomic(&path, &out).map_err(|e| e.to_string())
     }
 
     pub fn load(&self, id: &str) -> Result<Chat, String> {
@@ -180,11 +179,17 @@ impl HistoryStore {
 
 fn load_or_create_key(path: &Path) -> Result<[u8; 32], String> {
     if let Ok(bytes) = std::fs::read(path) {
-        return <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("chave inválida em {}", path.display()));
+        return <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("invalid key in {}", path.display()));
+    }
+    // Two instances starting for the first time must not each create a different key (the second would make the first one's
+    // chats unreadable): create it under the lock and look again once it is held.
+    let _g = crate::fsafe::lock(path)?;
+    if let Ok(bytes) = std::fs::read(path) {
+        return <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("invalid key in {}", path.display()));
     }
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).map_err(|e| e.to_string())?;
-    crate::config::write_private(path, &key).map_err(|e| format!("não foi possível gravar a chave: {e}"))?;
+    crate::config::write_private(path, &key).map_err(|e| format!("could not write the key: {e}"))?;
     Ok(key)
 }
 
