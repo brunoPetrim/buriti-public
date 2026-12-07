@@ -61,8 +61,16 @@ pub struct Extra {
     pub sdt: StDtype,
     /// MLX: Hugging Face prefixes of linear modules that stay float (a module without `.scales`)
     pub float_linears: Vec<String>,
-    /// MLX: bits of the quantized modules (4 or 8; D154)
+    /// MLX: bits of the quantized modules (2, 3, 4, 5, 6 or 8)
     pub bits: u32,
+    /// MLX: modules (Hugging Face prefix, without `.weight`) quantized with another width than `bits` (a mixed folder)
+    pub alt_bits: Vec<(String, u32)>,
+}
+
+/// The width of the module whose weight is `hf`.
+fn bits_of(x: &Extra, hf: &str) -> u32 {
+    let p = hf.trim_end_matches(".weight");
+    x.alt_bits.iter().find(|(s, _)| s == p).map_or(x.bits, |a| a.1)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,7 +82,7 @@ pub enum TinyRope {
 
 impl Default for Extra {
     fn default() -> Self {
-        Extra { dtype: StDtype::BF16, rope: TinyRope::None, theta: 10000.0, sdt: StDtype::F16, float_linears: Vec::new(), bits: 4 }
+        Extra { dtype: StDtype::BF16, rope: TinyRope::None, theta: 10000.0, sdt: StDtype::F16, float_linears: Vec::new(), bits: 4, alt_bits: Vec::new() }
     }
 }
 
@@ -275,7 +283,7 @@ fn quantize_all(ts: &[T], group: usize, x: &Extra) -> Result<QuantSet, String> {
         if x.float_linears.iter().any(|f| f == prefix) {
             continue;
         }
-        q.push((t.hf.clone(), quantize_ref(&t.vals, t.shape[0], t.shape[1], x.bits, group, x.sdt)?));
+        q.push((t.hf.clone(), quantize_ref(&t.vals, t.shape[0], t.shape[1], bits_of(x, &t.hf), group, x.sdt)?));
     }
     Ok(QuantSet { group, bits: x.bits, q })
 }
@@ -293,7 +301,7 @@ fn mlx_raws(spec: &TinySpec, seed: u64, x: &Extra, qs: &QuantSet) -> Vec<RawT> {
         if let Some((_, q)) = qs.q.iter().find(|(n, _)| *n == t.hf) {
             let p = t.hf.trim_end_matches(".weight");
             let (rows, cols) = (t.shape[0], t.shape[1]);
-            raws.push(RawT { name: t.hf.clone(), dtype: StDtype::U32, shape: vec![rows, cols * qs.bits as usize / 32], data: q.packed.clone() });
+            raws.push(RawT { name: t.hf.clone(), dtype: StDtype::U32, shape: vec![rows, cols * bits_of(x, &t.hf) as usize / 32], data: q.packed.clone() });
             raws.push(RawT { name: format!("{p}.scales"), dtype: x.sdt, shape: vec![rows, cols / qs.group], data: q.scales.clone() });
             raws.push(RawT { name: format!("{p}.biases"), dtype: x.sdt, shape: vec![rows, cols / qs.group], data: q.biases.clone() });
         } else {
@@ -512,6 +520,35 @@ fn q4_1_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDt
     out
 }
 
+/// Q5_1 bytes (`d f16 | m f16 | qh u32 | 16 bytes`) from the SAME codes, scales and biases: element e (0..32) has its fifth bit at
+/// bit e of `qh`; its low four bits sit in the low nibble of byte e (e < 16) or the high nibble of byte e - 16.
+fn q5_1_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDtype, perm: Option<&[usize]>) -> Vec<u8> {
+    let gcols = cols / group;
+    let half = |bytes: &[u8], i: usize| -> u16 {
+        let raw = u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]);
+        match sdt {
+            StDtype::F16 => raw,
+            _ => crate::native::f16::f32_to_f16(f32::from_bits((raw as u32) << 16)),
+        }
+    };
+    let mut out = Vec::new();
+    for r_out in 0..rows {
+        let r = perm.map_or(r_out, |p| p[r_out]);
+        for blk in 0..cols / 32 {
+            let gi = blk * 32 / group;
+            out.extend(half(&q.scales, r * gcols + gi).to_le_bytes());
+            out.extend(half(&q.biases, r * gcols + gi).to_le_bytes());
+            let code = |e: usize| q.q[r * cols + blk * 32 + e];
+            let qh: u32 = (0..32).map(|e| (((code(e) >> 4) & 1) as u32) << e).sum();
+            out.extend(qh.to_le_bytes());
+            for byte in 0..16 {
+                out.push((code(byte) & 15) | ((code(byte + 16) & 15) << 4));
+            }
+        }
+    }
+    out
+}
+
 /// Q8_0 bytes (`d f16 | 32 x i8`) of the dequantized values `scale * q + bias` (f64 product, cast to f32), written plainly and
 /// independent of `mlx::requantize_q8_0`: amax / 127, `round(x / d)`; `perm[r_out] = r_in` moves rows.
 fn q8_0_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDtype, perm: Option<&[usize]>) -> Vec<u8> {
@@ -549,10 +586,10 @@ pub fn write_mlx_twin(spec: &TinySpec, seed: u64, group: usize, path: &Path, x: 
     for t in &ts {
         let perm = role_perm(spec, t);
         if let Some((_, q)) = qs.q.iter().find(|(n, _)| *n == t.hf) {
-            let (ty, bytes) = if x.bits == 8 {
-                (8, q8_0_twin(q, t.shape[0], t.shape[1], qs.group, x.sdt, perm.as_deref()))
-            } else {
-                (3, q4_1_twin(q, t.shape[0], t.shape[1], qs.group, x.sdt, perm.as_deref()))
+            let (ty, bytes) = match bits_of(x, &t.hf) {
+                6 | 8 => (8, q8_0_twin(q, t.shape[0], t.shape[1], qs.group, x.sdt, perm.as_deref())),
+                5 => (7, q5_1_twin(q, t.shape[0], t.shape[1], qs.group, x.sdt, perm.as_deref())),
+                _ => (3, q4_1_twin(q, t.shape[0], t.shape[1], qs.group, x.sdt, perm.as_deref())),
             };
             out.push((t.gguf.clone(), vec![t.shape[1], t.shape[0]], ty, bytes));
             continue;
@@ -1246,18 +1283,22 @@ mod tests {
         assert_eq!(build(none, &|r| r.retain(|t| t.name != "model.layers.0.mlp.up_proj.biases")).as_deref(), Some("err_hf_config"));
         // the weight is not U32
         assert_eq!(build(none, &|r| r.iter_mut().filter(|t| t.name == "model.layers.0.mlp.up_proj.weight").for_each(|t| t.dtype = StDtype::F32)).as_deref(), Some("err_st_dtype"));
-        // 6-bit tensors (packed width 3/2 of the 4-bit one: [rows, cols * 6 / 32]) are refused, not misread
-        assert_eq!(
-            build(none, &|r| r.iter_mut().filter(|t| t.name == "model.layers.0.mlp.up_proj.weight").for_each(|t| {
-                let (rows, w) = (t.shape[0], t.shape[1]);
-                assert_eq!(w % 2, 0, "the fixture width has to allow 6 bits");
-                t.shape = vec![rows, w * 3 / 2];
-                t.data = vec![0; rows * (w * 3 / 2) * 4];
-            }))
-            .as_deref(),
-            Some("err_mlx_bits")
-        );
-        // scales and biases with twice the groups: group 32 against the declared 64 (the config default) must not be accepted silently
+        // 7-bit tensors (packed width 7/4 of the 4-bit one: [rows, cols * 7 / 32]) are refused, not misread; so is 1 bit (w / 4)
+        for (num, den, what) in [(7usize, 4usize, "7-bit"), (1, 4, "1-bit")] {
+            assert_eq!(
+                build(none, &|r| r.iter_mut().filter(|t| t.name == "model.layers.0.mlp.up_proj.weight").for_each(|t| {
+                    let (rows, w) = (t.shape[0], t.shape[1]);
+                    assert_eq!(w % den, 0, "the fixture width has to allow {what}");
+                    t.shape = vec![rows, w * num / den];
+                    t.data = vec![0; rows * (w * num / den) * 4];
+                }))
+                .as_deref(),
+                Some("err_mlx_bits"),
+                "{what}"
+            );
+        }
+        // scales and biases with twice the groups: the width is decided by the shapes (4-bit with group 32 here), not by the
+        // config default (group 64), so a tensor with another group than the default is read as what it is
         let c = build(none, &|r| {
             r.iter_mut().filter(|t| t.name == "model.layers.0.mlp.up_proj.scales" || t.name == "model.layers.0.mlp.up_proj.biases").for_each(|t| {
                 let rows = t.shape[0];
@@ -1265,7 +1306,88 @@ mod tests {
                 t.data = vec![0; t.data.len() * 2];
             })
         });
-        assert!(matches!(c.as_deref(), Some("err_hf_config") | Some("err_mlx_group") | Some("err_mlx_bits")), "{c:?}");
+        assert_eq!(c, None, "a 4-bit group-32 tensor in a group-64 folder is valid");
+        // a group count that fits no group size (3x the groups: group 21.33...) is refused
+        let c = build(none, &|r| {
+            r.iter_mut().filter(|t| t.name == "model.layers.0.mlp.up_proj.scales" || t.name == "model.layers.0.mlp.up_proj.biases").for_each(|t| {
+                let rows = t.shape[0];
+                t.shape = vec![rows, t.shape[1] * 3];
+                t.data = vec![0; t.data.len() * 3];
+            })
+        });
+        assert!(matches!(c.as_deref(), Some("err_hf_config") | Some("err_mlx_group")), "{c:?}");
+    }
+
+    /// 2, 3, 5 and 6 bits: a folder equals a GGUF written by the twin (Q4_1 for 2 and 3, Q5_1 for 5, Q8_0 for 6) from the same
+    /// codes, byte by byte, and the engine gives identical logits and KV bytes for both, batch and token by token.
+    #[test]
+    fn mlx_wide_bit_folders_equal_their_twin() {
+        for bits in [2u32, 3, 5, 6] {
+            for spec in all_specs() {
+                for group in [32usize, 64] {
+                    let x = Extra { sdt: StDtype::F16, bits, ..Extra::default() };
+                    check_mlx(&spec, group, &x, false).unwrap_or_else(|e| panic!("{bits}-bit {spec:?} g{group}: {e}"));
+                }
+            }
+            let x = Extra { sdt: StDtype::BF16, bits, ..Extra::default() };
+            check_mlx(&spec_llama(), 64, &x, true).unwrap_or_else(|e| panic!("{bits}-bit bf16 repack: {e}"));
+            check_mlx(&spec_qwen2(), 32, &x, false).unwrap_or_else(|e| panic!("{bits}-bit bf16: {e}"));
+        }
+    }
+
+    /// A mixed folder (4-bit default with a 2-, a 3-, a 5-, a 6- and an 8-bit module, the way mlx-lm's mixed recipes look): the
+    /// width of each tensor comes from its own shapes.
+    #[test]
+    fn mlx_mixed_widths_in_one_folder() {
+        let alt: Vec<(String, u32)> = [
+            ("model.layers.0.mlp.up_proj", 2),
+            ("model.layers.0.mlp.down_proj", 3),
+            ("model.layers.1.mlp.up_proj", 5),
+            ("model.layers.1.self_attn.q_proj", 6),
+            ("model.layers.1.mlp.down_proj", 8),
+        ]
+        .iter()
+        .map(|(n, b)| (n.to_string(), *b))
+        .collect();
+        for spec in [spec_qwen2(), spec_llama()] {
+            let x = Extra { alt_bits: alt.clone(), ..Extra::default() };
+            check_mlx(&spec, 64, &x, false).unwrap_or_else(|e| panic!("mixed {spec:?}: {e}"));
+            let d = mlx_dir_with(&spec, 17, 64, &x, &|_| {}, &|_| {}).unwrap();
+            let g = build_virtual_gguf(&d.path, &opts(&spec, None)).unwrap();
+            let ty = |n: &str| g.tensors[n].ggml_type;
+            assert_eq!(ty("blk.0.ffn_up.weight"), Dtype::Q4_1.ggml_id());
+            assert_eq!(ty("blk.1.ffn_up.weight"), Dtype::Q5_1.ggml_id());
+            assert_eq!(ty("blk.1.attn_q.weight"), Dtype::Q8_0.ggml_id());
+            assert_eq!(ty("blk.1.ffn_down.weight"), Dtype::Q8_0.ggml_id());
+            assert_eq!(ty("blk.0.attn_q.weight"), Dtype::Q4_1.ggml_id());
+        }
+    }
+
+    #[test]
+    fn mlx_wide_bit_tensor_types() {
+        let spec = spec_qwen2();
+        for (bits, want) in [(2u32, Dtype::Q4_1), (3, Dtype::Q4_1), (5, Dtype::Q5_1), (6, Dtype::Q8_0)] {
+            let x = Extra { bits, ..Extra::default() };
+            let d = mlx_dir_with(&spec, 17, 64, &x, &|_| {}, &|_| {}).unwrap();
+            let g = build_virtual_gguf(&d.path, &opts(&spec, None)).unwrap();
+            assert_eq!(g.tensors["token_embd.weight"].ggml_type, want.ggml_id(), "{bits}-bit embedding");
+            assert_eq!(g.tensors["blk.0.attn_q.weight"].ggml_type, want.ggml_id(), "{bits}-bit attn_q");
+            assert_eq!(g.tensors["blk.0.attn_q.bias"].ggml_type, Dtype::F32.ggml_id());
+        }
+    }
+
+    /// Teeth (faults 13 and 14): a 5-bit load that drops the fifth bit and a load that does not read the byte after a code
+    /// that straddles two bytes are both caught by the twin comparison.
+    #[test]
+    fn teeth_wide_bits_faults_are_caught() {
+        let run = |bits: u32| check_mlx(&spec_qwen2(), 64, &Extra { bits, ..Extra::default() }, false);
+        for (fault, bits) in [(13u8, 5u32), (14, 3), (14, 5), (14, 6)] {
+            run(bits).unwrap_or_else(|e| panic!("the unplanted {bits}-bit run passes: {e}"));
+            crate::hfmodel::arch::FAULT.with(|f| f.set(fault));
+            let r = run(bits);
+            crate::hfmodel::arch::FAULT.with(|f| f.set(0));
+            assert!(r.is_err(), "planted fault {fault} on {bits} bits must make the twin comparison fail");
+        }
     }
 
     #[test]

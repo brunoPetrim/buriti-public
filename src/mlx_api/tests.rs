@@ -281,3 +281,144 @@ async fn an_installed_catalog_model_is_reported_installed() {
     assert_eq!(v["entries"][0]["installed"], json!(true));
     assert_eq!(v["entries"][1]["installed"], json!(false));
 }
+
+// ------------------------------------------------------------------------------------------------ import of a local folder
+
+mod import {
+    use super::*;
+    use crate::hfmodel::{
+        testkit::{tmp_dir, write_text, TmpDir},
+        testkit_model::{mlx_dir_with, spec_qwen3, Extra, TinySpec},
+        testkit_tok::toy_tokenizer_json,
+    };
+
+    fn folder(bits: u32) -> TmpDir {
+        let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+        let d = mlx_dir_with(&spec, 3, 32, &Extra { bits, ..Default::default() }, &|_| {}, &|_| {}).unwrap();
+        write_text(&d.path, "tokenizer.json", &toy_tokenizer_json(44, &[("<|endoftext|>", true), ("<|im_start|>", true), ("<|im_end|>", true)]));
+        d
+    }
+
+    fn p(d: &TmpDir) -> String {
+        d.path.display().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_good_folder_is_inspected_and_nothing_is_copied_or_changed() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = Switch::set(Some("1"));
+        let r = rig().await;
+        let d = folder(4);
+        let before: Vec<_> = std::fs::read_dir(&d.path).unwrap().flatten().map(|e| e.file_name()).collect();
+        let (st, body) = r.post("/mlx/inspect", &json!({ "path": p(&d) })).await;
+        assert_eq!(st, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((v["arch"].clone(), v["quant"].clone(), v["layers"].clone()), (json!("qwen3"), json!("4bit"), json!(2)));
+        assert!(v["size"].as_u64().unwrap() > 0 && v["memory"].as_u64().unwrap() > 0 && v["fit"].is_object(), "{v}");
+        assert_eq!(v["path"], json!(p(&d)));
+        // inspecting selects nothing and writes nothing: no setting, no copy into the models folder
+        assert!(r.state.settings.read().await.model_path.is_empty());
+        assert!(!r.dir.join("settings.json").exists());
+        assert_eq!(std::fs::read_dir(&r.models).unwrap().count(), 0);
+        let after: Vec<_> = std::fs::read_dir(&d.path).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(before.len(), after.len());
+        // quotes and spaces around a pasted path are tolerated, as for a GGUF path
+        let (st, _) = r.post("/mlx/inspect", &json!({ "path": format!("  \"{}\"  ", p(&d)) })).await;
+        assert_eq!(st, 200);
+    }
+
+    #[tokio::test]
+    async fn the_import_uses_the_folder_in_place_and_switches_to_the_own_engine() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = Switch::set(Some("1"));
+        let r = rig().await;
+        r.state.settings.write().await.engine_kind = "llama".into();
+        let d = folder(8);
+        let (st, body) = r.post("/mlx/import", &json!({ "path": p(&d) })).await;
+        assert_eq!(st, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["info"]["quant"], json!("8bit"));
+        let s = r.state.settings.read().await.clone();
+        assert_eq!(s.model_path, p(&d), "the folder is pointed at, not copied");
+        assert_eq!((s.model.as_str(), s.engine_kind.as_str()), ("", "native"));
+        assert_eq!(std::fs::read_dir(&r.models).unwrap().count(), 0, "nothing was copied into the models folder");
+        assert!(r.dir.join("settings.json").is_file(), "the choice is saved");
+    }
+
+    #[tokio::test]
+    async fn every_refusal_is_coded_and_leaves_the_settings_untouched() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = Switch::set(Some("1"));
+        let r = rig().await;
+        let none = tmp_dir("imp-none");
+        let file = none.path.join("model.gguf");
+        std::fs::write(&file, b"GGUF").unwrap();
+        let no_tok = folder(4);
+        std::fs::remove_file(no_tok.path.join("tokenizer.json")).unwrap();
+        let bits7 = {
+            let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+            let d = mlx_dir_with(&spec, 3, 32, &Extra::default(), &|c| c["quantization"] = json!({"group_size": 32, "bits": 7}), &|_| {}).unwrap();
+            write_text(&d.path, "tokenizer.json", &toy_tokenizer_json(44, &[("<|endoftext|>", true), ("<|im_start|>", true), ("<|im_end|>", true)]));
+            d
+        };
+        let vision = {
+            let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+            let d = mlx_dir_with(&spec, 3, 32, &Extra::default(), &|c| c["vision_config"] = json!({"depth": 1}), &|_| {}).unwrap();
+            write_text(&d.path, "tokenizer.json", &toy_tokenizer_json(44, &[("<|endoftext|>", true)]));
+            d
+        };
+        let moe = {
+            let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+            let d = mlx_dir_with(&spec, 3, 32, &Extra::default(), &|c| c["num_experts"] = json!(8), &|_| {}).unwrap();
+            write_text(&d.path, "tokenizer.json", &toy_tokenizer_json(44, &[("<|endoftext|>", true)]));
+            d
+        };
+        let mxfp = {
+            let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+            let d = mlx_dir_with(&spec, 3, 32, &Extra::default(), &|c| c["quantization"] = json!({"group_size": 32, "bits": 4, "mode": "mxfp4"}), &|_| {}).unwrap();
+            write_text(&d.path, "tokenizer.json", &toy_tokenizer_json(44, &[("<|endoftext|>", true)]));
+            d
+        };
+        let cases: Vec<(String, &str)> = vec![
+            (String::new(), "err_mlx_dir_invalid"),
+            ("relative/dir".into(), "err_mlx_dir_invalid"),
+            (format!("{}-nope", p(&none)), "err_mlx_dir_invalid"),
+            (file.display().to_string(), "err_mlx_dir_invalid"),
+            (p(&none), "err_mlx_incomplete"),
+            (p(&no_tok), "err_mlx_no_tokenizer"),
+            (p(&bits7), "err_mlx_bits"),
+            (p(&vision), "err_mlx_vision"),
+            (p(&moe), "err_mlx_moe"),
+            (p(&mxfp), "err_mlx_mode"),
+        ];
+        let before = r.state.settings.read().await.clone();
+        for (path, want) in cases {
+            for route in ["/mlx/inspect", "/mlx/import"] {
+                let (st, body) = r.post(route, &json!({ "path": path })).await;
+                assert_eq!((st, code(&body).as_deref()), (400, Some(want)), "{route} {path:?}: {body}");
+            }
+        }
+        let after = r.state.settings.read().await.clone();
+        assert_eq!((after.model_path.as_str(), after.model.as_str(), after.engine_kind.as_str()), (before.model_path.as_str(), before.model.as_str(), before.engine_kind.as_str()));
+        assert!(!r.dir.join("settings.json").exists(), "a refused import saves nothing");
+    }
+
+    #[tokio::test]
+    async fn the_macos_gate_decides_before_the_folder_is_even_looked_at() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let _s = Switch::set(None);
+        let r = rig().await;
+        let d = folder(4);
+        for route in ["/mlx/inspect", "/mlx/import"] {
+            let (st, body) = r.post(route, &json!({ "path": p(&d) })).await;
+            assert_eq!((st, code(&body).as_deref()), (400, Some("err_mlx_platform")), "{route}: {body}");
+            // even a path that does not exist gets the platform answer, not a folder answer
+            let (_, body) = r.post(route, &json!({ "path": "/no/such" })).await;
+            assert_eq!(code(&body).as_deref(), Some("err_mlx_platform"));
+        }
+        assert!(r.state.settings.read().await.model_path.is_empty());
+    }
+}

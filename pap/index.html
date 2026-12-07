@@ -171,15 +171,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Dos motor</h2>
-    <p data-i18n="8a6dcd69" class="kicker">Bo ta skohe e motor ku ta kore e model. E motor propio ta un alternativa pa llama.cpp, no un reemplaso.</p>
+    <p data-i18n="bf246613" class="kicker">Bo ta skohe e motor ku ta kore e model. E motor propio ta e prinsipal i e rekomendá; llama.cpp ta e alternativa.</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, download ku kontrol di SHA-256 i kore komo proseso yiu. E opshon mas kompatibel, ku un vershon Vulkan pa GPU.</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Motor propio di Buriti</h3>
         <p data-i18n="20159260">Rust puro, inkorporá den e file ehekutabel. E ta kore riba CPU i, opshonal, riba un GPU (<code>wgpu</code>). Mira <a href="#performance">Rendimento</a>.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, download ku kontrol di SHA-256 i kore komo proseso yiu. E opshon mas kompatibel, ku un vershon Vulkan pa GPU.</p>
       </div>
     </div>
 
@@ -226,8 +226,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Ta kore riba CPU</td><td data-i18n="fb360f9c" class="yes">si</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ku AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">si (kernels eksplísito; fallback henerikó pa otro CPU)</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ku NEON</td><td data-i18n="fdba1d92">implementá; validá solamente pa medio di emulashon, kompilashon krusá i un autotest na runtime. Velosidat no midí</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
-          <tr><td data-i18n="53a4c8fc">Folder di model MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS so; traha i prueba riba Windows ku archivo di prueba, nunka kore riba un Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ku NEON</td><td data-i18n="5a2b1e9d">implementá; validá ku emulashon, kompilashon kruzá, un outoprueba durante ehekushon i, for di 2026-12-06, ku mákinanan ARM64 real den CI (Linux ARM64 i un Apple M1 virtual). Mas lento ku llama.cpp ei (Linux ARM64, un koridi: mas o menos 21 te 43% pa lesa prompt i 48 te 53% pa generá); riba ARM llama.cpp ta e mihó opshon pa velosidat</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
+          <tr><td data-i18n="53a4c8fc">Folder di model MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS so; prueba riba Windows ku archivonan di prueba i, den CI, ku modelonan Qwen3 real riba un runner di macOS; nunka usa ku man riba un Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">opshonal; purbá riba un GPU</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">rechasá ku un mensahe kla</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="09e871c9">Potrèt</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">no</td></tr>
@@ -236,9 +236,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">Model MLX (macOS so, no prueba riba un Mac)</h3>
-    <p data-i18n="224d31c9">Riba macOS e motor propio por lesa tambe folder di model <strong>MLX</strong> di Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> i safetensors), promé pa Qwen 2 / 2.5, Qwen 3 i Llama 3.x, ku pisu di 4-bit i float. Llama.cpp no ta wòrdu usá pa nan i no tin konvertidor: e folder ta wòrdu lesa direkto i e pisunan di 4-bit ta wòrdu empaketá di nobo den e blòknan <code>Q4_1</code> di e motor. E tab MLX di e página Models ta visibel riba tur sistema, ma download i uso di e modelnan akí ta aktivá riba macOS so; na otro lugá su boton ta apagá i ta bisa dikon. Download ta bin di un lista skohé i kada archivo ta wòrdu verifiká ku SHA-256.</p>
-    <div data-i18n="d2bffd19" class="note"><strong>Estado honesto:</strong> esaki a wòrdu traha i prueba riba Windows so, ku archivo di prueba i NEON emulá. Nunka a kore dje riba un Mac, i ningun model MLX real a wòrdu karga ni a wòrdu pregunta algu. Velosidat, preshishon (un model MLX di 4-bit por ta menos preshis ku e mesun model komo <code>Q4_K_M</code>), uso di memoria i e chat template di modelnan real no a wòrdu verifiká. CPU so; MLX 8-bit i Mistral, Gemma i Phi for di folder MLX ainda no ta sostené.</div>
+    <h3 data-i18n="c5813ce2">Modelonan MLX (macOS so, prueba den CI so)</h3>
+    <p data-i18n="ac9aaad0">Riba macOS e motor propio por lesa tambe fólders di modelo <strong>MLX</strong> di Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> i safetensors), promé pa Qwen 2 / 2.5, Qwen 3 i Llama 3.x, ku pisonan di 2, 3, 4, 5, 6 i 8-bit i float (2 te 5 bit ta wòrdu empaketá di nobo eksaktamente; 6 i 8 bit ta wòrdu rekuantisá pa 8-bit). Llama.cpp no ta wòrdu usa pa nan i no tin ningun konvertidor: e fólder ta wòrdu lesa diretamente i e pisonan ta wòrdu empaketá di nobo den blokinan propio di e motor (<code>Q4_1</code> pa 2 te 4 bit). Bo por señalá tambe un fólder ku ya ta riba disko of plak un adrès di Hugging Face (prueba ku fólders i servidónan sintétiko so). E tab MLX di e página Modelonan ta visibel riba tur sistema, pero deskarga i uso di e modelonan aki ta habilitá riba macOS so; na otro lugá su botonnan ta stagá i ta bisa kuré. Deskargas ta bin di un lista skohé i kada archivo ta verifiká ku SHA-256.</p>
+    <div data-i18n="18836390" class="note"><strong>Estado honesto:</strong> construí i prueba riba Windows ku archivonan di prueba. Den CI, riba un runner di macOS Apple Silicon, modelonan MLX real di Qwen3 (4-bit i 8-bit) a wòrdu kargá i a kontestá un pregunta; niun hende no a usa esaki ku man riba un Mac, i e anchonan di 2, 3, 5 i 6-bit ensemble ku importashon di fólder i di adrès no a kore ainda riba un Mac real. Velosidat ta varia riba runners kompartí, i e preshishon (un modelo MLX di 4-bit por ta menos preshis ku e mesun modelo komo <code>Q4_K_M</code>) ta depend di e modelo. CPU so; Phi i modelonan fuera di e famianan ariba no ta soportá ainda.</div>
     <p data-i18n="a68818a8" class="muted">No kubrí pa validashon: Gemma 3 12B i mas, i konteksto di mas ku mas o ménos 8 mil token den e modelnan Phi ku longrope.</p>
   </div>
 </section>
@@ -606,14 +606,14 @@
       <li data-i18n="355678f1">Prueba ku man riba <strong>un komputadora Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon a kore so den mákinanan virtual di CI (un ronda riba runners kompartí: sin pretenshon di velosidat, mayoria modelo chikí, sin GPU real, sin uso pa un persona).</li>
       <li data-i18n="cfcb7821">Sosten di GPU a wordu midí riba un solo karchi simpel.</li>
       <li data-i18n="43250925">Ainda no tin binario kaba, installer ni firma di kódigo.</li>
-      <li data-i18n="afda00a3">Modelnan MLX (macOS so) a wòrdu traha i prueba riba Windows ku archivo di prueba i NEON emulá; nunka nan a kore riba un Mac i ningun model MLX real a wòrdu karga.</li>
-      <li data-i18n="0803f385">Riba ARM64 e kernelnan NEON ta validá pa emulashon, kompilashon krusá i un autotest (no tabatin ningun mákina ARM disponibel), pues nan velosidat no ta midí.</li>
+      <li data-i18n="91936da2">Modelonan MLX (macOS so) a wòrdu konstruí i prueba riba Windows ku archivonan di prueba; modelonan Qwen3 MLX real a kore den CI riba un runner di macOS, pero niun hende no a usa nan ku man riba un Mac.</li>
+      <li data-i18n="c86b71c7">Riba ARM64 e motor propio ta korekto (validá ku emulashon, kompilashon kruzá, un outoprueba i runners di CI) pero klaramente mas lento ku llama.cpp: no a prueba riba ningun telefòn, Raspberry Pi of mákina Windows ARM real, i e sifranan di velosidat ta bin di runners di CI kompartí.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planeá</h3>
     <ul>
       <li data-i18n="1d985d98">Velosidat di prefill pa modelnan 1B pa 3B: kernels ku mas poko instrukshon pa multiply-accumulate, AVX-VNNI, un release build ku LTO i midi Llama 3.2 3B di nobo.</li>
-      <li data-i18n="52a7d453">NEON: midi riba ARM real (Apple Silicon, Raspberry Pi 5); usa <code>sdot</code>.</li>
-      <li data-i18n="2c3a815c">MLX: un promé prueba real riba un Mac (model chikitu, logits kontra e model float, chat, velosidat); despues MLX 8-bit i mas famia di model.</li>
+      <li data-i18n="6df87f42">NEON: midi e kernels nobo di <code>sdot</code> riba ARM real, i ariba di esei trese e velosidat mas serka di llama.cpp (pisonan empaketá di nobo, <code>i8mm</code>).</li>
+      <li data-i18n="d09a9f11">MLX: un promé prueba real ku man riba un Mac (modelonan chikí, logits kontra e modelo float, chat, velosidat); despues mas famianan di modelo.</li>
       <li data-i18n="800bc2d7">API: mas model ku tool calling; tèst editornan real.</li>
       <li data-i18n="3639d5b2">Distribushon: binarionan hasí pa CI (MSVC riba Windows), master password opshonal òf OS keystore pa e yave di historia, un katálogo aktualisabel.</li>
     </ul>

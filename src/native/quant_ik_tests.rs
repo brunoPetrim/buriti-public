@@ -595,3 +595,11 @@ fn bench_ik_pair() {
         );
     }
 }
+
+/// The single-lookup sign table equals the two lookups it replaced, for every 7-bit index.
+#[test]
+fn sign7_table_equals_ksigns_then_bits64() {
+    for i in 0..128usize {
+        assert_eq!(SIGN7[i], BITS64[KSIGNS_IQ2XS[i] as usize], "index {i}");
+    }
+}

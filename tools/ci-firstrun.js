@@ -15,7 +15,7 @@ const NOT_COVERED = [
   "Only the tiny catalog models (about 0.4 to 0.8 GB) and answers of at most 12 tokens: a big model, a long context, vision, audio and the llama.cpp engine are not in the soak (llama.cpp is never downloaded in this workflow).",
   "300 requests are a short soak: a leak of a few KB per request is below what RSS on a shared runner can show; hours of use, many conversations and the history growing are not covered.",
   "The Windows profile (APPDATA) and its ACLs were not exercised on the runners (only Linux and macOS); Unix modes are read as the code sets them, no other user account was tried, and the macOS Keychain is not used by the program.",
-  "Two instances were started on one data folder to see the ports and tokens; simultaneous writes to the same history folder were NOT tested (the code has no lock that was found).",
+  "Two instances were started on one data folder to see the ports and tokens; simultaneous writes to the same history folder were NOT tested (since 0.5.0 the code takes a file lock and writes atomically, D186, but only unit tests with threads cover it; no second process wrote at the same time).",
   "A GUI, a browser, the page itself (see validate-browsers) and a real first-run click path are not part of this workflow.",
 ];
 

@@ -67,6 +67,30 @@ test("compareTokens: same, first divergence, early stop, rank and gap, near-tie"
   assert.strictEqual(M.compareTokens({ tokens: gt }, { tokens: rt }).near_tie, false, "both distributions agree the gap is large");
 });
 
+test("compareTokens: a negative gap is a sampler adjustment (repeat penalty), not a near-tie (C7)", () => {
+  // The golden emitted "t2" although its RAW distribution had "Y" 0.3 above it (the sampler penalised "Y"); the run emitted "Y".
+  const gt = seq(6);
+  gt[2] = tk("t2", -1.0, [["Y", -0.7], ["t2", -1.0]]);
+  const rt = seq(6);
+  rt[2] = tk("Y", -0.7, [["Y", -0.7], ["t2", -1.0]]);
+  const c = M.compareTokens({ tokens: gt }, { tokens: rt });
+  assert.strictEqual(c.first_divergence, 2);
+  assert.strictEqual(c.golden_gap_top1_to_run_token, -0.3, "the measure keeps the sign: the run token is ABOVE the emitted one in the raw logprobs");
+  assert.strictEqual(c.tie_gap, -0.3);
+  assert.strictEqual(c.sampler_adjusted, true);
+  assert.strictEqual(c.near_tie, false, "a negative gap must not be reported as a float near-tie");
+  // a plain near-tie is not flagged
+  gt[2] = tk("t2", -0.5, [["t2", -0.5], ["Y", -0.51]]);
+  rt[2] = tk("Y", -0.5, [["Y", -0.5], ["t2", -0.52]]);
+  const n = M.compareTokens({ tokens: gt }, { tokens: rt });
+  assert.deepStrictEqual([n.sampler_adjusted, n.near_tie], [false, true]);
+  // the run side alone being negative is caught too (the gap is the minimum of the two)
+  rt[2] = tk("Y", -1.0, [["t2", -0.6], ["Y", -1.0]]);
+  const r = M.compareTokens({ tokens: gt }, { tokens: rt });
+  assert.strictEqual(r.sampler_adjusted, true);
+  assert.strictEqual(r.near_tie, false);
+});
+
 test("compareRun verdicts: same / diverges late / diverges early / no golden / could not compare, and the drift note", () => {
   const g = golden(seq(24));
   assert.strictEqual(M.compareRun(g, run(seq(24))).verdict, "same");

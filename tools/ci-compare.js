@@ -260,6 +260,13 @@ function renderComparisonMd(c) {
         for (const [k, s] of [["prefill", sp.prefill], ["generation", sp.generation]]) if (s && s.n) L.push(`  - ${k}: ${s.ratio_of_medians_pct}% of llama.cpp (median of ${s.n} rounds; rounds ${s.ratio_min_pct} to ${s.ratio_max_pct}%, spread ${s.spread_pct}%); llama.cpp ${s.llama_median_tok_s_noise} / own ${s.own_median_tok_s_noise} tok/s (noise)`);
         if (sp.prompt_tokens) L.push(`  - prompt tokens: own engine ${sp.prompt_tokens.own}, llama-bench ${sp.prompt_tokens.llama}; generated ${sp.gen_tokens}`);
       } else if (sp) L.push(`  - speed: ${sp.status}${sp.why ? " (" + sp.why + ")" : ""}`);
+      if (v.neon_kernels) L.push(`  - own engine: ${v.neon_kernels}`);
+      if (Array.isArray(v.own_engine_diag) && v.own_engine_diag.length) {
+        L.push(`  - own engine per-phase lines (BURITI_DIAG=1, the last ${v.own_engine_diag.length}; the counters cost a little speed):`);
+        L.push("    ```");
+        for (const d of v.own_engine_diag) L.push("    " + d);
+        L.push("    ```");
+      }
       for (const s of v.skipped || []) L.push(`  - skipped: ${s}`);
     }
   }

@@ -22,3 +22,46 @@ test("the check has teeth: a workflow without the env line or the input is refus
   assert.strictEqual(has(good.replace("BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}", "")).env, false);
   assert.strictEqual(has(good.replace("type: boolean", "type: string")).input, false);
 });
+
+// ---- the ARM64 kernel diagnostics: neon_legacy (BURITI_NEON_MODE=legacy) and diag_phases (BURITI_DIAG=1) ----
+const hasDiag = (text) => ({
+  neonInput: /\n {6}neon_legacy:\n {8}description: "[^\n]*BURITI_NEON_MODE=legacy[^\n]*"\n {8}type: boolean\n {8}default: false\n/.test(text),
+  neonEnv: /\n {10}BURITI_NEON_MODE: \$\{\{ inputs\.neon_legacy && 'legacy' \|\| '' \}\}\n/.test(text),
+  diagInput: /\n {6}diag_phases:\n {8}description: "[^\n]*BURITI_DIAG=1[^\n]*"\n {8}type: boolean\n {8}default: false\n/.test(text),
+  diagEnv: /\n {10}BURITI_DIAG: \$\{\{ inputs\.diag_phases && '1' \|\| '' \}\}\n/.test(text),
+});
+for (const n of names) {
+  test(`${n}: the neon_legacy and diag_phases inputs exist and reach the program`, () => {
+    const p = path.join(dir, n + ".yml");
+    if (!fs.existsSync(p)) return;
+    const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    assert.deepStrictEqual(hasDiag(t), { neonInput: true, neonEnv: true, diagInput: true, diagEnv: true });
+  });
+}
+test("the diagnostic-switch check has teeth", () => {
+  const good = "\n      neon_legacy:\n        description: \"x BURITI_NEON_MODE=legacy y\"\n        type: boolean\n        default: false\n      diag_phases:\n        description: \"x BURITI_DIAG=1 y\"\n        type: boolean\n        default: false\n\n          BURITI_NEON_MODE: ${{ inputs.neon_legacy && 'legacy' || '' }}\n          BURITI_DIAG: ${{ inputs.diag_phases && '1' || '' }}\n";
+  assert.deepStrictEqual(hasDiag(good), { neonInput: true, neonEnv: true, diagInput: true, diagEnv: true });
+  assert.strictEqual(hasDiag(good.replace("&& 'legacy'", "&& 'dotprod'")).neonEnv, false);
+  assert.strictEqual(hasDiag(good.replace("inputs.diag_phases && '1'", "inputs.diag_phases && '0'")).diagEnv, false);
+  assert.strictEqual(hasDiag(good.replace("diag_phases:", "diag_phase:")).diagInput, false);
+});
+
+// ---- the ARM64 legacy benchmark steps (ci.yml and validate-real.yml): the same two cargo tests with BURITI_NEON_MODE=legacy, ARM64 only ----
+for (const f of ["ci.yml", "validate-real.yml"]) {
+  test(`${f}: the legacy kernel benchmarks run on ARM64 with BURITI_NEON_MODE=legacy and their own phase names`, () => {
+    const p = path.join(dir, f);
+    if (!fs.existsSync(p)) return;
+    const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    const i = t.indexOf("run bench_kernels_legacy --");
+    assert.ok(i > 0, "bench_kernels_legacy step");
+    const stepStart = t.lastIndexOf("      - name:", i);
+    const step = t.slice(stepStart, t.indexOf("\n      - name:", i + 1) > 0 ? t.indexOf("\n      - name:", i + 1) : t.length);
+    assert.match(step, /if: always\(\) && runner\.arch == 'ARM64'/);
+    assert.match(step, /\n {10}BURITI_NEON_MODE: legacy\n/);
+    assert.match(step, /run bench_kernels_legacy -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture/);
+    assert.match(step, /run bench_kernels_mt_legacy -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture/);
+    // the unforced run stays without the variable
+    const firstBench = t.indexOf("run bench_kernels -- ");
+    assert.ok(firstBench > 0 && !/BURITI_NEON_MODE/.test(t.slice(t.lastIndexOf("      - name:", firstBench), firstBench)));
+  });
+}

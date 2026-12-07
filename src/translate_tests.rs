@@ -418,7 +418,29 @@ fn tbody(model: &str) -> Value {
     json!({ "model": model, "source": "en", "target": "pt-BR", "text": "How are you?", "max_tokens": 64 })
 }
 
+/// Sets the fixed test RAM (16 GiB) while the translate route tests run and puts the real measurement back afterwards.
+/// Reference-counted: several route tests run in parallel and the last one out restores the real measurement.
+static RAM_USERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct RamGuard;
+impl RamGuard {
+    fn roomy() -> RamGuard {
+        use std::sync::atomic::Ordering::SeqCst;
+        RAM_USERS.fetch_add(1, SeqCst);
+        crate::embeddings::TEST_RAM_MB.store(16_384, SeqCst);
+        RamGuard
+    }
+}
+impl Drop for RamGuard {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if RAM_USERS.fetch_sub(1, SeqCst) == 1 {
+            crate::embeddings::TEST_RAM_MB.store(0, SeqCst);
+        }
+    }
+}
+
 async fn check_translate_route(skip_busy: bool) -> Result<(), String> {
+    let _ram = RamGuard::roomy();
     let r = rig(Bug::None).await;
     let tf = translator_fake(&r, false);
     let before = snapshot(&r.dir.join("history"));

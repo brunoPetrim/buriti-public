@@ -1,8 +1,11 @@
 //! Kernels NEON (ARM64) do produto linha de pesos × ativação int8.
 //!
 //! Cobrem os formatos do catálogo: Q8_0, Q4_0, Q5_0, Q4_K e Q6_K (os demais seguem no caminho
-//! genérico). Usam só NEON básico (`vmull_s8` + `vpadalq_s16`), presente em todo ARMv8; a
-//! instrução `sdot` (dotprod) ainda não é usada.
+//! genérico). Dois caminhos para o produto int8: o "legacy" usa só NEON básico (`vmull_s8` +
+//! `vpadalq_s16`), presente em todo ARMv8; o "dotprod" usa `sdot` (`vdotq_s32`), escolhido em tempo de
+//! execução quando a CPU tem dotprod (ver `active_mode`, `BURITI_NEON_MODE`). Os kernels são escritos
+//! uma vez, com um parâmetro constante `DP`, e compilados duas vezes (o dotprod com
+//! `#[target_feature(enable = "dotprod")]`).
 //!
 //! **Como foi validado sem hardware ARM:** em testes fora do ARM, as instruções vêm de
 //! `neon_emu.rs` (emulação em software), então a lógica daqui (índices, deslocamentos, ordem das
@@ -17,33 +20,43 @@ use super::neon_emu::*;
 
 use super::{f16_at, scale_min_k4, Act, Dtype};
 
-/// 16 produtos int8 × int8 somados em 4 acumuladores int32.
+/// 16 produtos int8 × int8 somados em 4 acumuladores int32. `DP = false`: `vmull_s8` + `vpadalq_s16`
+/// (a lane i soma os elementos 2i, 2i+1, 8+2i, 9+2i); `DP = true`: `sdot` (a lane i soma os elementos 4i..4i+3).
+/// A soma das 4 lanes é a mesma (inteiros exatos); só a distribuição entre as lanes muda.
 #[inline(always)]
-unsafe fn dot16(acc: int32x4_t, a: int8x16_t, b: int8x16_t) -> int32x4_t {
-    let lo = vmull_s8(vget_low_s8(a), vget_low_s8(b));
-    let hi = vmull_high_s8(a, b);
-    vpadalq_s16(vpadalq_s16(acc, lo), hi)
+unsafe fn dot16<const DP: bool>(acc: int32x4_t, a: int8x16_t, b: int8x16_t) -> int32x4_t {
+    if DP {
+        // SAFETY (caller): DP = true only inside the `_dp` wrappers below, which are compiled with the `dotprod`
+        // feature and which `active_mode` selects only after detecting that feature at run time.
+        vdotq_s32(acc, a, b)
+    } else {
+        let lo = vmull_s8(vget_low_s8(a), vget_low_s8(b));
+        let hi = vmull_high_s8(a, b);
+        vpadalq_s16(vpadalq_s16(acc, lo), hi)
+    }
 }
 
 /// Produto de 32 pesos (2 vetores de 16, já int8) por 32 ativações.
 #[inline(always)]
-unsafe fn dot32(w0: int8x16_t, w1: int8x16_t, x: *const i8) -> int32x4_t {
-    dot16(dot16(vdupq_n_s32(0), w0, vld1q_s8(x)), w1, vld1q_s8(x.add(16)))
+unsafe fn dot32<const DP: bool>(w0: int8x16_t, w1: int8x16_t, x: *const i8) -> int32x4_t {
+    dot16::<DP>(dot16::<DP>(vdupq_n_s32(0), w0, vld1q_s8(x)), w1, vld1q_s8(x.add(16)))
 }
 
-pub unsafe fn dot_q8_0(row: &[u8], a: &Act) -> f32 {
+#[inline(always)]
+unsafe fn dot_q8_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
     let nb = row.len() / 34;
     assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
     let mut acc = vdupq_n_f32(0.0);
     for (i, blk) in row.chunks_exact(34).enumerate() {
         let p = blk.as_ptr().add(2) as *const i8;
-        let s = dot32(vld1q_s8(p), vld1q_s8(p.add(16)), a.q.as_ptr().add(i * 32));
+        let s = dot32::<DP>(vld1q_s8(p), vld1q_s8(p.add(16)), a.q.as_ptr().add(i * 32));
         acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
     }
     vaddvq_f32(acc)
 }
 
-pub unsafe fn dot_q4_0(row: &[u8], a: &Act) -> f32 {
+#[inline(always)]
+unsafe fn dot_q4_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
     let nb = row.len() / 18;
     assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
     let (m, eight) = (vdupq_n_u8(0x0F), vdupq_n_s8(8));
@@ -53,7 +66,7 @@ pub unsafe fn dot_q4_0(row: &[u8], a: &Act) -> f32 {
         // pesos 0..15 = nibbles baixos, 16..31 = nibbles altos (menos 8)
         let lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(qs, m)), eight);
         let hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8::<4>(qs)), eight);
-        let s = dot32(lo, hi, a.q.as_ptr().add(i * 32));
+        let s = dot32::<DP>(lo, hi, a.q.as_ptr().add(i * 32));
         acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
     }
     vaddvq_f32(acc)
@@ -66,7 +79,8 @@ unsafe fn bits16(b0: u8, b1: u8) -> uint8x16_t {
     vtstq_u8(vcombine_u8(vdup_n_u8(b0), vdup_n_u8(b1)), vld1q_u8(MASK.as_ptr()))
 }
 
-pub unsafe fn dot_q5_0(row: &[u8], a: &Act) -> f32 {
+#[inline(always)]
+unsafe fn dot_q5_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
     let nb = row.len() / 22;
     assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
     let (m, ten, sixteen) = (vdupq_n_u8(0x0F), vdupq_n_u8(0x10), vdupq_n_s8(16));
@@ -78,7 +92,7 @@ pub unsafe fn dot_q5_0(row: &[u8], a: &Act) -> f32 {
         let h1 = vandq_u8(bits16(blk[4], blk[5]), ten);
         let lo = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vandq_u8(qs, m), h0)), sixteen);
         let hi = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(qs), h1)), sixteen);
-        let s = dot32(lo, hi, a.q.as_ptr().add(i * 32));
+        let s = dot32::<DP>(lo, hi, a.q.as_ptr().add(i * 32));
         acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
     }
     vaddvq_f32(acc)
@@ -90,7 +104,8 @@ pub unsafe fn dot_q5_0(row: &[u8], a: &Act) -> f32 {
 /// multiply-add per block) and the min term `(m*dx)*sum(x)` into a separate scalar accumulator
 /// that is added at the very end, in the same order as the AVX2 macro `kernel32m!`. Every
 /// activation follows exactly the same operations whatever N is, so x1/x4/x8 are bit-identical.
-pub unsafe fn dot_q4_1_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+#[inline(always)]
+unsafe fn dot_q4_1_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 20;
     for k in 0..N {
         assert!(a[k].q.len() >= nb * 32 && a[k].d.len() >= nb && a[k].bsums.len() >= nb * 2);
@@ -105,7 +120,7 @@ pub unsafe fn dot_q4_1_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
         let hi = vreinterpretq_s8_u8(vshrq_n_u8::<4>(qs));
         let (dw, mw) = (f16_at(blk, 0), f16_at(blk, 2));
         for k in 0..N {
-            let s = dot32(lo, hi, a[k].q.as_ptr().add(i * 32));
+            let s = dot32::<DP>(lo, hi, a[k].q.as_ptr().add(i * 32));
             acc[k] = vfmaq_n_f32(acc[k], vcvtq_f32_s32(s), dw * a[k].d[i]);
             acc_m[k] += (mw * a[k].d[i]) * (a[k].bsums[2 * i] as i32 + a[k].bsums[2 * i + 1] as i32) as f32;
         }
@@ -120,7 +135,8 @@ pub unsafe fn dot_q4_1_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
 /// MXFP4 (17 bytes per block: E8M0 scale, 16 bytes of E2M1 nibbles) for N activations at once (N = 1, 4, 8), the same
 /// shape as `dot_q4_1_n`: weights unpacked once per block through a 16-entry byte table (`vqtbl1q_s8`), the same
 /// operations per activation whatever N is, so x1/x4/x8 are bit-identical.
-pub unsafe fn dot_mxfp4_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+#[inline(always)]
+unsafe fn dot_mxfp4_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 17;
     for k in 0..N {
         assert!(a[k].q.len() >= nb * 32 && a[k].d.len() >= nb);
@@ -134,7 +150,7 @@ pub unsafe fn dot_mxfp4_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] 
         let hi = vqtbl1q_s8(table, vshrq_n_u8::<4>(qs));
         let dw = crate::native::mxfp4::e8m0_half(blk[0]);
         for k in 0..N {
-            let s = dot32(lo, hi, a[k].q.as_ptr().add(i * 32));
+            let s = dot32::<DP>(lo, hi, a[k].q.as_ptr().add(i * 32));
             acc[k] = vfmaq_n_f32(acc[k], vcvtq_f32_s32(s), dw * a[k].d[i]);
         }
     }
@@ -149,7 +165,8 @@ pub unsafe fn dot_mxfp4_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] 
 /// once (N = 1, 4, 8). The 16 groups of 16 weights are unpacked once per block and reused by the N activations. The
 /// integer sums are exact and the float step is the one of the scalar kernel (`quant_ik::dot_scalar`), so the result is
 /// bit-identical to it for any N (the self-test and the tests require `==`).
-pub unsafe fn dot_q2k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+#[inline(always)]
+unsafe fn dot_q2k_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 84;
     for k in 0..N {
         assert!(a[k].q.len() >= nb * 256 && a[k].d.len() >= nb && a[k].bsums.len() >= nb * 16);
@@ -176,7 +193,7 @@ pub unsafe fn dot_q2k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
             let mut sumi = vdupq_n_s32(0);
             let mut summ = 0i32;
             for g in 0..16 {
-                let s = dot16(vdupq_n_s32(0), w[g], vld1q_s8(xq.add(16 * g)));
+                let s = dot16::<DP>(vdupq_n_s32(0), w[g], vld1q_s8(xq.add(16 * g)));
                 sumi = vmlaq_n_s32(sumi, s, (blk[g] & 0xF) as i32);
                 summ += (blk[g] >> 4) as i32 * bs[g] as i32;
             }
@@ -189,7 +206,8 @@ pub unsafe fn dot_q2k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
 /// Q3_K (110 bytes: 32 bytes of high bits, 64 bytes of 2-bit weights, 12 bytes of scales, `d` f16 at 108) for N
 /// activations at once; same structure and the same bit-identity requirement as `dot_q2k_n`. The weight is
 /// `low2 + 4 * highbit - 4`.
-pub unsafe fn dot_q3k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+#[inline(always)]
+unsafe fn dot_q3k_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 110;
     for k in 0..N {
         assert!(a[k].q.len() >= nb * 256 && a[k].d.len() >= nb);
@@ -218,7 +236,7 @@ pub unsafe fn dot_q3k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
             let xq = a[k].q.as_ptr().add(i * 256);
             let mut sumi = vdupq_n_s32(0);
             for g in 0..16 {
-                let s = dot16(vdupq_n_s32(0), w[g], vld1q_s8(xq.add(16 * g)));
+                let s = dot16::<DP>(vdupq_n_s32(0), w[g], vld1q_s8(xq.add(16 * g)));
                 sumi = vmlaq_n_s32(sumi, s, sc[g] as i32);
             }
             // the scalar kernel computes `d * sum - 0.0 * 0` here; `x - 0.0 == x` for every float, so it is `d * sum`
@@ -228,16 +246,8 @@ pub unsafe fn dot_q3k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     acc
 }
 
-/// Q2_K / Q3_K batch dispatcher (N = 1, 4, 8).
-pub unsafe fn dot_ik_n<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
-    match dtype {
-        Dtype::Q2K => dot_q2k_n::<N>(row, a),
-        Dtype::Q3K => dot_q3k_n::<N>(row, a),
-        _ => unreachable!("no NEON kernel for {dtype:?}"),
-    }
-}
-
-pub unsafe fn dot_q4k(row: &[u8], a: &Act) -> f32 {
+#[inline(always)]
+unsafe fn dot_q4k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
     let nb = row.len() / 144;
     assert!(a.q.len() >= nb * 256 && a.d.len() >= nb && a.bsums.len() >= nb * 16);
     let m4 = vdupq_n_u8(0x0F);
@@ -259,7 +269,7 @@ pub unsafe fn dot_q4k(row: &[u8], a: &Act) -> f32 {
             } else {
                 (vshrq_n_u8::<4>(q0), vshrq_n_u8::<4>(q1))
             };
-            let s = dot32(vreinterpretq_s8_u8(w0), vreinterpretq_s8_u8(w1), xq.add(g * 32));
+            let s = dot32::<DP>(vreinterpretq_s8_u8(w0), vreinterpretq_s8_u8(w1), xq.add(g * 32));
             let (sc, mn) = scale_min_k4(g, scales);
             sumi = vmlaq_n_s32(sumi, s, sc);
             sum_m += mn * (bs[2 * g] as i32 + bs[2 * g + 1] as i32);
@@ -269,7 +279,8 @@ pub unsafe fn dot_q4k(row: &[u8], a: &Act) -> f32 {
     acc
 }
 
-pub unsafe fn dot_q6k(row: &[u8], a: &Act) -> f32 {
+#[inline(always)]
+unsafe fn dot_q6k_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
     let nb = row.len() / 210;
     assert!(a.q.len() >= nb * 256 && a.d.len() >= nb);
     let (m4, m3, c32) = (vdupq_n_u8(0x0F), vdupq_n_u8(0x03), vdupq_n_s8(32));
@@ -293,10 +304,10 @@ pub unsafe fn dot_q6k(row: &[u8], a: &Act) -> f32 {
                 let q3 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(ql_a), hi2(vshrq_n_u8::<4>(qhv)))), c32);
                 let q4 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(ql_b), hi2(vshrq_n_u8::<6>(qhv)))), c32);
                 let xo = x.add(half * 16);
-                let s0 = dot16(vdupq_n_s32(0), q1, vld1q_s8(xo));
-                let s1 = dot16(vdupq_n_s32(0), q2, vld1q_s8(xo.add(32)));
-                let s2 = dot16(vdupq_n_s32(0), q3, vld1q_s8(xo.add(64)));
-                let s3 = dot16(vdupq_n_s32(0), q4, vld1q_s8(xo.add(96)));
+                let s0 = dot16::<DP>(vdupq_n_s32(0), q1, vld1q_s8(xo));
+                let s1 = dot16::<DP>(vdupq_n_s32(0), q2, vld1q_s8(xo.add(32)));
+                let s2 = dot16::<DP>(vdupq_n_s32(0), q3, vld1q_s8(xo.add(64)));
+                let s3 = dot16::<DP>(vdupq_n_s32(0), q4, vld1q_s8(xo.add(96)));
                 sumi = vmlaq_n_s32(sumi, s0, sc[half] as i8 as i32);
                 sumi = vmlaq_n_s32(sumi, s1, sc[half + 2] as i8 as i32);
                 sumi = vmlaq_n_s32(sumi, s2, sc[half + 4] as i8 as i32);
@@ -308,30 +319,206 @@ pub unsafe fn dot_q6k(row: &[u8], a: &Act) -> f32 {
     acc
 }
 
+
+// ---- Entry points: one `legacy` (vmull/vpadal, every ARMv8) and one `_dp` (sdot, needs dotprod) per kernel ----
+// The `_dp` functions carry `#[target_feature(enable = "dotprod")]` on aarch64 (off ARM they are the emulated version).
+// Calling one is only sound after `cpu_has_dotprod()`; `dot_mode`/`dot_n_mode`/`dot_ik_n_mode` below are the only callers.
+
+pub unsafe fn dot_q8_0(row: &[u8], a: &Act) -> f32 {
+    dot_q8_0_g::<false>(row, a)
+}
+pub unsafe fn dot_q4_0(row: &[u8], a: &Act) -> f32 {
+    dot_q4_0_g::<false>(row, a)
+}
+pub unsafe fn dot_q5_0(row: &[u8], a: &Act) -> f32 {
+    dot_q5_0_g::<false>(row, a)
+}
+pub unsafe fn dot_q4k(row: &[u8], a: &Act) -> f32 {
+    dot_q4k_g::<false>(row, a)
+}
+pub unsafe fn dot_q6k(row: &[u8], a: &Act) -> f32 {
+    dot_q6k_g::<false>(row, a)
+}
+pub unsafe fn dot_q4_1_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q4_1_n_g::<false, N>(row, a)
+}
+pub unsafe fn dot_mxfp4_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_mxfp4_n_g::<false, N>(row, a)
+}
+pub unsafe fn dot_q2k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q2k_n_g::<false, N>(row, a)
+}
+pub unsafe fn dot_q3k_n<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q3k_n_g::<false, N>(row, a)
+}
+
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q8_0_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q8_0_g::<true>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q4_0_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q4_0_g::<true>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q5_0_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q5_0_g::<true>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q4k_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q4k_g::<true>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q6k_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q6k_g::<true>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q4_1_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q4_1_n_g::<true, N>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_mxfp4_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_mxfp4_n_g::<true, N>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q2k_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q2k_n_g::<true, N>(row, a)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub unsafe fn dot_q3k_n_dp<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_q3k_n_g::<true, N>(row, a)
+}
+
+/// Which int8 dot-product instructions the kernels use.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// `vmull_s8` + `vpadalq_s16`: plain NEON, every ARMv8.
+    Legacy,
+    /// `sdot` (`vdotq_s32`): needs the `dotprod` feature (ARMv8.2-A and later).
+    Dotprod,
+}
+
+/// What `BURITI_NEON_MODE` asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Want {
+    Auto,
+    Legacy,
+    Dotprod,
+}
+
+/// Parses the value of `BURITI_NEON_MODE` (`legacy`, `dotprod`; anything else, or unset, means the best available).
+pub fn parse_want(v: Option<&str>) -> Want {
+    match v.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("legacy") => Want::Legacy,
+        Some("dotprod") => Want::Dotprod,
+        _ => Want::Auto,
+    }
+}
+
+/// Pure decision: the dotprod kernels run only if the CPU has the feature, they passed the self-test (against the generic path
+/// and against the legacy kernels), and the diagnostic switch does not force `legacy`. Never falls to the generic path from here:
+/// the legacy NEON kernels are the fallback (the generic one is decided by `neon_ok`).
+pub fn choose_mode(want: Want, cpu_has_dotprod: bool, selftest_ok: bool) -> Mode {
+    if want != Want::Legacy && cpu_has_dotprod && selftest_ok {
+        Mode::Dotprod
+    } else {
+        Mode::Legacy
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn cpu_has_dotprod() -> bool {
+    std::arch::is_aarch64_feature_detected!("dotprod")
+}
+#[cfg(not(target_arch = "aarch64"))]
+fn cpu_has_dotprod() -> bool {
+    false // off ARM (tests) the kernels are emulated and the tests pick the mode explicitly
+}
+
+/// The mode in use, decided once per process (`BURITI_NEON_MODE` is read here; environment only, never the web interface).
+pub fn active_mode() -> Mode {
+    static M: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
+    *M.get_or_init(|| {
+        let want = parse_want(std::env::var("BURITI_NEON_MODE").ok().as_deref());
+        let has = cpu_has_dotprod();
+        let ok = want != Want::Legacy && has && self_test_mode(Mode::Dotprod) && dotprod_matches_legacy(|_, v| v);
+        let mode = choose_mode(want, has, ok);
+        #[cfg(target_arch = "aarch64")]
+        {
+            let why = if want == Want::Legacy {
+                "forced by BURITI_NEON_MODE=legacy"
+            } else if !has {
+                if want == Want::Dotprod { "BURITI_NEON_MODE=dotprod ignored: this CPU has no dotprod" } else { "no dotprod on this CPU" }
+            } else if !ok {
+                "warning: the dotprod kernels failed the self-test, using the legacy NEON kernels (slower)"
+            } else {
+                "dotprod detected, self-test passed"
+            };
+            eprintln!("[native] NEON kernels: {} ({why})", if mode == Mode::Dotprod { "dotprod (sdot)" } else { "legacy (vmull)" });
+        }
+        mode
+    })
+}
+
 /// Formatos que têm kernel NEON.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub fn supports(dtype: Dtype) -> bool {
     matches!(dtype, Dtype::Q8_0 | Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q4K | Dtype::Q6K | Dtype::Q4_1 | Dtype::MXFP4)
 }
 
-/// Batched (N = 1, 4, 8) kernel of the formats that have one: Q4_1 and MXFP4.
+/// Batched (N = 1, 4, 8) kernel of the formats that have one (Q4_1 and MXFP4), in the mode in use.
 pub unsafe fn dot_n<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
-    match dtype {
-        Dtype::MXFP4 => dot_mxfp4_n::<N>(row, a),
-        _ => dot_q4_1_n::<N>(row, a),
+    dot_n_mode::<N>(active_mode(), dtype, row, a)
+}
+
+/// Same as `dot_n` in an explicit mode (`Mode::Dotprod` only after `cpu_has_dotprod()`, or off ARM where it is emulated).
+pub unsafe fn dot_n_mode<const N: usize>(mode: Mode, dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    match (mode, dtype) {
+        (Mode::Legacy, Dtype::MXFP4) => dot_mxfp4_n::<N>(row, a),
+        (Mode::Legacy, _) => dot_q4_1_n::<N>(row, a),
+        (Mode::Dotprod, Dtype::MXFP4) => dot_mxfp4_n_dp::<N>(row, a),
+        (Mode::Dotprod, _) => dot_q4_1_n_dp::<N>(row, a),
     }
 }
 
-/// Despacha para o kernel NEON do formato (só chamar se `supports(dtype)`).
+/// Q2_K / Q3_K batch dispatcher (N = 1, 4, 8), in the mode in use.
+pub unsafe fn dot_ik_n<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    dot_ik_n_mode::<N>(active_mode(), dtype, row, a)
+}
+
+/// Same as `dot_ik_n` in an explicit mode.
+pub unsafe fn dot_ik_n_mode<const N: usize>(mode: Mode, dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    match (mode, dtype) {
+        (Mode::Legacy, Dtype::Q2K) => dot_q2k_n::<N>(row, a),
+        (Mode::Legacy, Dtype::Q3K) => dot_q3k_n::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q2K) => dot_q2k_n_dp::<N>(row, a),
+        (Mode::Dotprod, Dtype::Q3K) => dot_q3k_n_dp::<N>(row, a),
+        _ => unreachable!("no NEON kernel for {dtype:?}"),
+    }
+}
+
+/// Despacha para o kernel NEON do formato (só chamar se `supports(dtype)`), no modo em uso.
 pub unsafe fn dot(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
-    match dtype {
-        Dtype::Q8_0 => dot_q8_0(row, a),
-        Dtype::Q4_0 => dot_q4_0(row, a),
-        Dtype::Q5_0 => dot_q5_0(row, a),
-        Dtype::Q4K => dot_q4k(row, a),
-        Dtype::Q6K => dot_q6k(row, a),
-        Dtype::Q4_1 => dot_q4_1_n::<1>(row, [a])[0],
-        Dtype::MXFP4 => dot_mxfp4_n::<1>(row, [a])[0],
+    dot_mode(active_mode(), dtype, row, a)
+}
+
+/// Igual a `dot`, num modo explícito.
+pub unsafe fn dot_mode(mode: Mode, dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    match (mode, dtype) {
+        (Mode::Legacy, Dtype::Q8_0) => dot_q8_0(row, a),
+        (Mode::Legacy, Dtype::Q4_0) => dot_q4_0(row, a),
+        (Mode::Legacy, Dtype::Q5_0) => dot_q5_0(row, a),
+        (Mode::Legacy, Dtype::Q4K) => dot_q4k(row, a),
+        (Mode::Legacy, Dtype::Q6K) => dot_q6k(row, a),
+        (Mode::Legacy, Dtype::Q4_1) => dot_q4_1_n::<1>(row, [a])[0],
+        (Mode::Legacy, Dtype::MXFP4) => dot_mxfp4_n::<1>(row, [a])[0],
+        (Mode::Dotprod, Dtype::Q8_0) => dot_q8_0_dp(row, a),
+        (Mode::Dotprod, Dtype::Q4_0) => dot_q4_0_dp(row, a),
+        (Mode::Dotprod, Dtype::Q5_0) => dot_q5_0_dp(row, a),
+        (Mode::Dotprod, Dtype::Q4K) => dot_q4k_dp(row, a),
+        (Mode::Dotprod, Dtype::Q6K) => dot_q6k_dp(row, a),
+        (Mode::Dotprod, Dtype::Q4_1) => dot_q4_1_n_dp::<1>(row, [a])[0],
+        (Mode::Dotprod, Dtype::MXFP4) => dot_mxfp4_n_dp::<1>(row, [a])[0],
         _ => unreachable!("no NEON kernel for {dtype:?}"),
     }
 }
@@ -373,20 +560,32 @@ fn sample(dtype: Dtype, nblocks: usize, seed: u64) -> (Vec<u8>, Act, Vec<f32>) {
 
 /// Compara cada kernel NEON com o caminho genérico em dados aleatórios. Em ARM, roda uma vez no
 /// primeiro uso: se algum divergir, o motor usa o caminho genérico em vez do NEON.
+/// This checks the legacy (vmull) kernels, which every ARM64 CPU runs; the dotprod kernels have their own check
+/// (`self_test_mode(Mode::Dotprod)` plus `dotprod_matches_legacy`, run by `active_mode`), and a failure there falls back to the
+/// legacy kernels, not to the generic path.
 pub fn self_test() -> bool {
     self_test_with(|_, v| v)
+}
+
+/// The self-test of the kernels of one mode, against the generic path.
+pub fn self_test_mode(mode: Mode) -> bool {
+    self_test_mode_with(mode, |_, v| v)
 }
 
 /// `self_test` with a hook applied to every NEON result (tests use it to simulate a broken
 /// kernel and prove that the self-test notices; production passes the identity).
 fn self_test_with(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
+    self_test_mode_with(Mode::Legacy, tamper)
+}
+
+fn self_test_mode_with(mode: Mode, tamper: impl Fn(Dtype, f32) -> f32) -> bool {
     use crate::native::quant::dequant_row;
     for dtype in [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q4K, Dtype::Q6K, Dtype::Q4_1, Dtype::MXFP4] {
         for seed in 1..=4u64 {
             let (row, act, x) = sample(dtype, 6, seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let want = super::dot_row_q_impl(dtype, &row, &act);
             // SAFETY: ARM64 sempre tem NEON; em testes fora do ARM as instruções são emuladas.
-            let got = tamper(dtype, unsafe { dot(dtype, &row, &act) });
+            let got = tamper(dtype, unsafe { dot_mode(mode, dtype, &row, &act) });
             let mut w = vec![0f32; x.len()];
             dequant_row(dtype, &row, &mut w);
             let scale: f32 = w.iter().zip(&x).map(|(a, b)| (a * b).abs()).sum();
@@ -403,9 +602,9 @@ fn self_test_with(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
         let r8 = [&acts[0], &acts[1], &acts[2], &acts[3], &acts[4], &acts[5], &acts[6], &acts[7]];
         let r4 = [r8[0], r8[1], r8[2], r8[3]];
         // SAFETY: as above.
-        let (g4, g8, g1) = unsafe { (dot_n::<4>(bdt, &row, r4), dot_n::<8>(bdt, &row, r8), dot_n::<1>(bdt, &row, [&a0])) };
+        let (g4, g8, g1) = unsafe { (dot_n_mode::<4>(mode, bdt, &row, r4), dot_n_mode::<8>(mode, bdt, &row, r8), dot_n_mode::<1>(mode, bdt, &row, [&a0])) };
         for k in 0..8 {
-            let single = unsafe { dot_n::<1>(bdt, &row, [r8[k]]) }[0];
+            let single = unsafe { dot_n_mode::<1>(mode, bdt, &row, [r8[k]]) }[0];
             if g8[k] != single || (k < 4 && g4[k] != single) || !single.is_finite() {
                 return false;
             }
@@ -423,15 +622,97 @@ fn self_test_with(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
         let r4 = [r8[0], r8[1], r8[2], r8[3]];
         let want = crate::native::quant_ik::dot_generic::<8>(dt, &row, r8);
         // SAFETY: as above.
-        let (g4, g8) = unsafe { (dot_ik_n::<4>(dt, &row, r4), dot_ik_n::<8>(dt, &row, r8)) };
+        let (g4, g8) = unsafe { (dot_ik_n_mode::<4>(mode, dt, &row, r4), dot_ik_n_mode::<8>(mode, dt, &row, r8)) };
         for k in 0..8 {
-            let g1 = tamper(dt, unsafe { dot_ik_n::<1>(dt, &row, [r8[k]]) }[0]);
+            let g1 = tamper(dt, unsafe { dot_ik_n_mode::<1>(mode, dt, &row, [r8[k]]) }[0]);
             if g1.to_bits() != want[k].to_bits() || g8[k].to_bits() != want[k].to_bits() || (k < 4 && g4[k].to_bits() != want[k].to_bits()) {
                 return false;
             }
         }
     }
     true
+}
+
+/// Formats whose kernel reduces the int32 lanes to a scalar integer before any float step (Q4_K, Q6_K, Q2_K, Q3_K): the lane
+/// layout of `sdot` differs from the legacy one, but the integer total is exact, so dotprod and legacy are bit-identical.
+/// The other formats (Q8_0, Q4_0, Q5_0, Q4_1, MXFP4) convert each lane to float and accumulate per lane, so the float rounding
+/// order differs between the layouts: equal within float rounding only (see DECISION-DRAFT).
+fn lanes_reduced_to_integer(dtype: Dtype) -> bool {
+    matches!(dtype, Dtype::Q4K | Dtype::Q6K | Dtype::Q2K | Dtype::Q3K)
+}
+
+/// Cross-check of the dotprod kernels against the legacy ones on the same data, for 1, 4 and 8 activations: strict equality
+/// where the formats allow it, a tight float tolerance elsewhere. `tamper` is applied to the dotprod result (tests only).
+pub fn dotprod_matches_legacy(tamper: impl Fn(Dtype, f32) -> f32) -> bool {
+    let close = |dtype: Dtype, got: f32, want: f32, scale: f32| {
+        if !got.is_finite() || !want.is_finite() {
+            return false;
+        }
+        if lanes_reduced_to_integer(dtype) {
+            got.to_bits() == want.to_bits()
+        } else {
+            (got - want).abs() <= 1e-5 * scale + 1e-7
+        }
+    };
+    for dtype in [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q4K, Dtype::Q6K, Dtype::Q4_1, Dtype::MXFP4, Dtype::Q2K, Dtype::Q3K] {
+        for seed in 1..=3u64 {
+            let seed = seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            let (row, _, x0) = sample(dtype, 6, seed);
+            let acts: Vec<Act> = (0..8).map(|k| sample(dtype, 6, seed ^ (k + 1)).1).collect();
+            let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+            let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+            let mut w = vec![0f32; x0.len()];
+            crate::native::quant::dequant_row(dtype, &row, &mut w);
+            let scale: f32 = w.iter().zip(&x0).map(|(a, b)| (a * b).abs()).sum();
+            // SAFETY: the caller only runs this where dotprod exists or is emulated (tests).
+            unsafe {
+                let (l8, l4, d8, d4) = if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
+                    (
+                        dot_ik_n_mode::<8>(Mode::Legacy, dtype, &row, r8),
+                        dot_ik_n_mode::<4>(Mode::Legacy, dtype, &row, r4),
+                        dot_ik_n_mode::<8>(Mode::Dotprod, dtype, &row, r8),
+                        dot_ik_n_mode::<4>(Mode::Dotprod, dtype, &row, r4),
+                    )
+                } else if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) {
+                    (
+                        dot_n_mode::<8>(Mode::Legacy, dtype, &row, r8),
+                        dot_n_mode::<4>(Mode::Legacy, dtype, &row, r4),
+                        dot_n_mode::<8>(Mode::Dotprod, dtype, &row, r8),
+                        dot_n_mode::<4>(Mode::Dotprod, dtype, &row, r4),
+                    )
+                } else {
+                    (
+                        std::array::from_fn(|k| dot_mode(Mode::Legacy, dtype, &row, r8[k])),
+                        std::array::from_fn(|k| dot_mode(Mode::Legacy, dtype, &row, r4[k])),
+                        std::array::from_fn(|k| dot_mode(Mode::Dotprod, dtype, &row, r8[k])),
+                        std::array::from_fn(|k| dot_mode(Mode::Dotprod, dtype, &row, r4[k])),
+                    )
+                };
+                for k in 0..8 {
+                    let single = tamper(dtype, dot_mode_any(Mode::Dotprod, dtype, &row, r8[k]));
+                    if !close(dtype, single, l8[k], scale) || !close(dtype, tamper(dtype, d8[k]), l8[k], scale) {
+                        return false;
+                    }
+                    // the dotprod batch kernels equal the dotprod single-activation kernel strictly
+                    if d8[k].to_bits() != dot_mode_any(Mode::Dotprod, dtype, &row, r8[k]).to_bits() {
+                        return false;
+                    }
+                    if k < 4 && (!close(dtype, tamper(dtype, d4[k]), l4[k], scale) || d4[k].to_bits() != d8[k].to_bits()) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Single-activation result for any NEON format in an explicit mode (the K-quants of the ik family go through their batch kernel).
+unsafe fn dot_mode_any(mode: Mode, dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    match dtype {
+        Dtype::Q2K | Dtype::Q3K => dot_ik_n_mode::<1>(mode, dtype, row, [a])[0],
+        _ => dot_mode(mode, dtype, row, a),
+    }
 }
 
 #[cfg(test)]
@@ -571,6 +852,227 @@ mod tests {
         assert!(!self_test_with(|d, v| if d == Dtype::Q8_0 { v + 100.0 } else { v }));
     }
 
+    // ---------------------------------------------------------------------------------------------------------------
+    // dotprod (sdot) kernels: emulated off ARM by `vdotq_s32` of neon_emu.rs; on ARM the same tests run the real instruction.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// Semantics of `vdotq_s32` on a hand-computed example: lane i sums the 4 consecutive products 4i..4i+3.
+    #[cfg(not(target_arch = "aarch64"))]
+    #[test]
+    fn vdotq_s32_semantics_by_hand() {
+        use super::super::neon_emu::*;
+        let a: [i8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let b: [i8; 16] = [1, -1, 1, -1, 2, 2, 2, 2, -3, 0, 3, 0, 127, -128, 127, -128];
+        // lane0 = 1-2+3-4 = -2; lane1 = 2*(5+6+7+8) = 52; lane2 = -27+0+33+0 = 6;
+        // lane3 = 127*13 - 128*14 + 127*15 - 128*16 = 1651 - 1792 + 1905 - 2048 = -284
+        assert_eq!(vdotq_s32([10, 20, 30, 40], a, b), [8, 72, 36, -244]);
+        assert_eq!(vdotq_s32([0; 4], a, b), [-2, 52, 6, -284]);
+        // a lane-order bug (what a wrong emulation would do: the pairs of the vmull layout) gives a different answer
+        let wrong = |acc: [i32; 4], a: [i8; 16], b: [i8; 16]| {
+            let mut r = acc;
+            for i in 0..4 {
+                for j in [2 * i, 2 * i + 1, 8 + 2 * i, 9 + 2 * i] {
+                    r[i] += a[j] as i32 * b[j] as i32;
+                }
+            }
+            r
+        };
+        assert_ne!(wrong([0; 4], a, b), [-2, 52, 6, -284], "the planted wrong lane order must not match the by-hand values");
+        // extremes do not overflow: 4 * (-128 * -128) per lane
+        assert_eq!(vdotq_s32([0; 4], [-128; 16], [-128; 16]), [65536; 4]);
+        assert_eq!(vdotq_s32([0; 4], [-128; 16], [127; 16]), [-65024; 4]);
+    }
+
+    /// The dot16 of the two modes: the total over the 4 lanes is the same integer (exact), also for the extreme values.
+    #[test]
+    fn dot16_modes_have_the_same_total() {
+        let mut s = 0x1234_5678_9ABC_DEF1u64;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        let mut cases: Vec<([i8; 16], [i8; 16])> = vec![([-128; 16], [-128; 16]), ([127; 16], [-128; 16]), ([-128; 16], [127; 16]), ([127; 16], [127; 16])];
+        for _ in 0..500 {
+            let mut a = [0i8; 16];
+            let mut b = [0i8; 16];
+            for i in 0..16 {
+                a[i] = (next() & 0xFF) as u8 as i8;
+                b[i] = match next() % 5 {
+                    0 => -128,
+                    1 => 127,
+                    _ => (next() & 0xFF) as u8 as i8,
+                };
+            }
+            cases.push((a, b));
+        }
+        for (a, b) in cases {
+            let want: i32 = a.iter().zip(&b).map(|(&x, &y)| x as i32 * y as i32).sum();
+            unsafe {
+                let acc = [7, -9, 100, 3];
+                let l = dot16::<false>(acc, a, b);
+                let d = dot16::<true>(acc, a, b);
+                assert_eq!(vaddvq_s32(l), want + 101);
+                assert_eq!(vaddvq_s32(d), want + 101);
+                assert_eq!(vaddvq_s32(dot32::<true>(a, b, [3i8; 32].as_ptr())), vaddvq_s32(dot32::<false>(a, b, [3i8; 32].as_ptr())));
+            }
+        }
+    }
+
+    /// Every kernel and every N: dotprod equals legacy (strictly for the formats that reduce the lanes to an integer; the
+    /// other formats within float rounding), the dotprod batch kernels equal the dotprod single kernel strictly, on random data.
+    #[test]
+    fn dotprod_matches_legacy_random() {
+        assert!(dotprod_matches_legacy(|_, v| v));
+        assert!(self_test_mode(Mode::Dotprod));
+        assert!(self_test_mode(Mode::Legacy));
+    }
+
+    /// Strict equality, with teeth: for the integer-reduced formats (Q4_K, Q6_K, Q2_K, Q3_K) the result bits are the same in both
+    /// modes, for 1, 4 and 8 activations, on random rows and on extreme rows (weights and activations at -128/127).
+    #[test]
+    fn dotprod_bit_identical_to_legacy_integer_formats() {
+        for dt in [Dtype::Q4K, Dtype::Q6K, Dtype::Q2K, Dtype::Q3K] {
+            for (nblocks, seed) in [(1usize, 3u64), (2, 5), (6, 7), (7, 11), (13, 17)] {
+                for extreme in [false, true] {
+                    let (mut row, _, _) = sample(dt, nblocks, seed);
+                    let mut acts: Vec<Act> = (0..8u64).map(|k| sample(dt, nblocks, seed.wrapping_mul(31).wrapping_add(k * 977)).1).collect();
+                    if extreme {
+                        // all weight bits set (max quant values) and activations at the int8 extremes
+                        let (_, bb) = dt.block();
+                        for (i, v) in row.iter_mut().enumerate() {
+                            let off = i % bb;
+                            let is_scale = match dt {
+                                Dtype::Q4K => off < 4,
+                                Dtype::Q6K => off >= 208,
+                                Dtype::Q2K => off >= 80,
+                                _ => off >= 108,
+                            };
+                            if !is_scale && (seed + i as u64) % 3 != 0 {
+                                *v = 0xFF;
+                            }
+                        }
+                        for (k, a) in acts.iter_mut().enumerate() {
+                            for (j, q) in a.q.iter_mut().enumerate() {
+                                *q = if (j + k) % 2 == 0 { -128 } else { 127 };
+                            }
+                            // keep the bsums consistent with q (they feed the min terms of Q4_K / Q2_K)
+                            let n = a.bsums.len();
+                            for g in 0..n {
+                                a.bsums[g] = a.q[g * 16..g * 16 + 16].iter().map(|&v| v as i16).sum();
+                            }
+                        }
+                    }
+                    let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+                    let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+                    unsafe {
+                        for k in 0..8 {
+                            let (l1, d1) = if matches!(dt, Dtype::Q2K | Dtype::Q3K) {
+                                (dot_ik_n_mode::<1>(Mode::Legacy, dt, &row, [r8[k]])[0], dot_ik_n_mode::<1>(Mode::Dotprod, dt, &row, [r8[k]])[0])
+                            } else {
+                                (dot_mode(Mode::Legacy, dt, &row, r8[k]), dot_mode(Mode::Dotprod, dt, &row, r8[k]))
+                            };
+                            assert!(l1.to_bits() == d1.to_bits(), "{dt:?} extreme={extreme} blocks={nblocks} act {k}: legacy {l1} vs dotprod {d1}");
+                        }
+                        if matches!(dt, Dtype::Q2K | Dtype::Q3K) {
+                            let (l8, d8) = (dot_ik_n_mode::<8>(Mode::Legacy, dt, &row, r8), dot_ik_n_mode::<8>(Mode::Dotprod, dt, &row, r8));
+                            let (l4, d4) = (dot_ik_n_mode::<4>(Mode::Legacy, dt, &row, r4), dot_ik_n_mode::<4>(Mode::Dotprod, dt, &row, r4));
+                            for k in 0..8 {
+                                assert!(l8[k].to_bits() == d8[k].to_bits(), "{dt:?} x8 act {k}");
+                                if k < 4 {
+                                    assert!(l4[k].to_bits() == d4[k].to_bits(), "{dt:?} x4 act {k}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Q8_0, Q4_0, Q5_0, Q4_1 and MXFP4 convert each int32 lane to float, so the two lane layouts round differently: the
+    /// dotprod result stays within float rounding of the legacy one (1e-5 of the sum of absolute terms) also on the extreme
+    /// values, and the dotprod batch kernels equal the dotprod single kernel strictly.
+    #[test]
+    fn dotprod_close_to_legacy_lane_float_formats() {
+        for dt in [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q4_1, Dtype::MXFP4] {
+            for (nblocks, seed) in [(1usize, 3u64), (2, 5), (6, 7), (13, 17)] {
+                for extreme in [false, true] {
+                    let (row, _, x0) = sample(dt, nblocks, seed);
+                    let mut acts: Vec<Act> = (0..8u64).map(|k| sample(dt, nblocks, seed.wrapping_mul(31).wrapping_add(k * 977)).1).collect();
+                    if extreme {
+                        for (k, a) in acts.iter_mut().enumerate() {
+                            for (j, q) in a.q.iter_mut().enumerate() {
+                                *q = if (j + k) % 2 == 0 { -128 } else { 127 };
+                            }
+                            for g in 0..a.bsums.len() {
+                                a.bsums[g] = a.q[g * 16..g * 16 + 16].iter().map(|&v| v as i16).sum();
+                            }
+                        }
+                    }
+                    let mut w = vec![0f32; x0.len()];
+                    dequant_row(dt, &row, &mut w);
+                    let scale: f32 = w.iter().map(|a| a.abs() * 1.01).sum::<f32>().max(1e-3);
+                    let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+                    unsafe {
+                        for k in 0..8 {
+                            let l = dot_mode(Mode::Legacy, dt, &row, r8[k]);
+                            let d = dot_mode(Mode::Dotprod, dt, &row, r8[k]);
+                            assert!((l - d).abs() <= 1e-5 * scale, "{dt:?} extreme={extreme} act {k}: legacy {l} dotprod {d}");
+                        }
+                        if matches!(dt, Dtype::Q4_1 | Dtype::MXFP4) {
+                            let d8 = dot_n_mode::<8>(Mode::Dotprod, dt, &row, r8);
+                            let d4 = dot_n_mode::<4>(Mode::Dotprod, dt, &row, std::array::from_fn(|k| r8[k]));
+                            for k in 0..8 {
+                                let single = dot_n_mode::<1>(Mode::Dotprod, dt, &row, [r8[k]])[0];
+                                assert!(d8[k].to_bits() == single.to_bits(), "{dt:?} dotprod x8 act {k}");
+                                if k < 4 {
+                                    assert!(d4[k].to_bits() == single.to_bits(), "{dt:?} dotprod x4 act {k}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The dotprod self-test and the cross-check have teeth: a broken dotprod kernel is noticed (one ulp for the strict
+    /// formats, a large error for the others, NaN), and the legacy self-test is not affected by the dotprod hook.
+    #[test]
+    fn dotprod_self_test_detects_broken_kernels() {
+        assert!(dotprod_matches_legacy(|_, v| v));
+        for dt in [Dtype::Q4K, Dtype::Q6K, Dtype::Q2K, Dtype::Q3K] {
+            assert!(!dotprod_matches_legacy(|d, v| if d == dt { f32::from_bits(v.to_bits() ^ 1) } else { v }), "{dt:?}: one ulp must be seen");
+        }
+        for dt in [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q4_1, Dtype::MXFP4] {
+            assert!(!dotprod_matches_legacy(|d, v| if d == dt { v * 1.001 + 0.01 } else { v }), "{dt:?}: a 0.1% error must be seen");
+            assert!(!dotprod_matches_legacy(|d, v| if d == dt { f32::NAN } else { v }));
+        }
+        assert!(!self_test_mode_with(Mode::Dotprod, |d, v| if d == Dtype::Q8_0 { v + 100.0 } else { v }));
+    }
+
+    /// Mode selection: the diagnostic switch, the CPU feature and the self-test verdict. A failed dotprod falls to legacy
+    /// (never to the generic path from here), `legacy` forces legacy, and dotprod needs the CPU feature.
+    #[test]
+    fn mode_choice_and_env_parsing() {
+        assert_eq!(parse_want(None), Want::Auto);
+        assert_eq!(parse_want(Some("legacy")), Want::Legacy);
+        assert_eq!(parse_want(Some(" DotProd ")), Want::Dotprod);
+        assert_eq!(parse_want(Some("")), Want::Auto);
+        assert_eq!(parse_want(Some("sve")), Want::Auto);
+        assert_eq!(choose_mode(Want::Auto, true, true), Mode::Dotprod);
+        assert_eq!(choose_mode(Want::Dotprod, true, true), Mode::Dotprod);
+        assert_eq!(choose_mode(Want::Legacy, true, true), Mode::Legacy);
+        assert_eq!(choose_mode(Want::Auto, true, false), Mode::Legacy, "self-test failed: legacy kernels");
+        assert_eq!(choose_mode(Want::Dotprod, false, true), Mode::Legacy, "no dotprod on the CPU");
+        assert_eq!(choose_mode(Want::Auto, false, false), Mode::Legacy);
+        // off ARM the process mode is always legacy (the dotprod kernels run only when a test asks for them)
+        #[cfg(not(target_arch = "aarch64"))]
+        assert_eq!(active_mode(), Mode::Legacy);
+    }
+
     /// O emulador segue a definição das instruções (conferido em casos pequenos à mão).
     #[cfg(not(target_arch = "aarch64"))]
     #[test]
@@ -580,7 +1082,7 @@ mod tests {
             let a: [i8; 16] = [1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16];
             let b: [i8; 16] = [2; 16];
             // dot16 sobre zero = soma de a[i]*2
-            let s = vaddvq_s32(dot16(vdupq_n_s32(0), a, b));
+            let s = vaddvq_s32(dot16::<false>(vdupq_n_s32(0), a, b));
             assert_eq!(s, a.iter().map(|&v| v as i32 * 2).sum::<i32>());
             // vtst: bit 3 de 0b1000 e de 0b0111
             let t = vtstq_u8(vcombine_u8(vdup_n_u8(0b1000), vdup_n_u8(0b0111)), vdupq_n_u8(0b1000));

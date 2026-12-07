@@ -48,6 +48,14 @@ on:
         description: "Diagnostic (D176): run the own engine with BURITI_ROPE_F64=1 (the sine and cosine of RoPE in f64, the same on every platform) so that the two routes can be compared with llama.cpp; the default route is the platform's f32 call. Run the job twice, with and without it"
         type: boolean
         default: false
+      neon_legacy:
+        description: "Diagnostic (ARM64): run the own engine with BURITI_NEON_MODE=legacy (the vmull NEON kernels, not the sdot/dotprod ones) so that the two kernels can be compared on the same kind of machine; the default is the best available (dotprod where the CPU has it). Run the job twice, with and without it. No effect on x86-64"
+        type: boolean
+        default: false
+      diag_phases:
+        description: "Diagnostic: run the own engine with BURITI_DIAG=1 and copy its per-phase timing lines (multiplications by format, quantization, attention, silu, prefill detail) into the comparison section. The timing counters cost a little speed: do not use the speed ratios of a run with this switch as the headline figure"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -129,6 +137,8 @@ jobs:
         env:
           BURITI_BIN: target/debug/buriti
           BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}
+          BURITI_NEON_MODE: ${{ inputs.neon_legacy && 'legacy' || '' }}
+          BURITI_DIAG: ${{ inputs.diag_phases && '1' || '' }}
           MODEL: ${{ matrix.model }}
           FORMATS: ${{ matrix.formats }}
           EXTENDED: ${{ matrix.extended }}

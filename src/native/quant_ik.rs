@@ -396,6 +396,26 @@ static BITS64: [u64; 256] = {
     t
 };
 
+/// `BITS64[KSIGNS_IQ2XS[i]]` for every 7-bit sign index: the sign byte of IQ2_XXS/IQ2_XS/IQ3_XXS is the index with an
+/// even-parity bit on top; a test checks this table against the two lookups it replaces.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+static SIGN7: [u64; 128] = {
+    let mut t = [0u64; 128];
+    let mut i = 0usize;
+    while i < 128 {
+        let s = i | (((i as u32).count_ones() & 1) as usize) << 7;
+        let mut j = 0;
+        while j < 8 {
+            if s & (1 << j) != 0 {
+                t[i] |= 0xff << (8 * j);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    t
+};
+
 /// IQ1_M: the four grid indices and the four delta signs (true = negative) of 32 weights.
 #[inline(always)]
 fn iq1m_group(blk: &[u8], ib: usize) -> ([usize; 4], [bool; 4]) {
@@ -560,13 +580,14 @@ mod x86 {
     /// Four groups of 8 grid bytes with their sign bytes.
     #[inline(always)]
     unsafe fn grid_signed(g: [u64; 4], s: [u8; 4]) -> __m256i {
+        grid_masked(g, [BITS64[s[0] as usize], BITS64[s[1] as usize], BITS64[s[2] as usize], BITS64[s[3] as usize]])
+    }
+
+    /// Four groups of 8 grid bytes with their sign MASKS (0xFF in the bytes to negate).
+    #[inline(always)]
+    unsafe fn grid_masked(g: [u64; 4], m: [u64; 4]) -> __m256i {
         let w = _mm256_set_epi64x(g[3] as i64, g[2] as i64, g[1] as i64, g[0] as i64);
-        let m = _mm256_set_epi64x(
-            BITS64[s[3] as usize] as i64,
-            BITS64[s[2] as usize] as i64,
-            BITS64[s[1] as usize] as i64,
-            BITS64[s[0] as usize] as i64,
-        );
+        let m = _mm256_set_epi64x(m[3] as i64, m[2] as i64, m[1] as i64, m[0] as i64);
         _mm256_sub_epi8(_mm256_xor_si256(w, m), m)
     }
 
@@ -583,7 +604,15 @@ mod x86 {
 
     /// The 32 weights of chunk `c` as int8, in element order (same values as `decode_chunk`).
     #[inline(always)]
-    unsafe fn chunk<const T: u8>(blk: &[u8], c: usize) -> __m256i {
+    unsafe fn chunk<const T: u8, const NEW: bool>(blk: &[u8], c: usize) -> __m256i {
+        // sign mask of a 7-bit sign index: one lookup (NEW) instead of `BITS64[KSIGNS_IQ2XS[i]]` (two dependent ones)
+        let mask7 = |i: u32| -> u64 {
+            if NEW {
+                SIGN7[(i & 127) as usize]
+            } else {
+                BITS64[KSIGNS_IQ2XS[(i & 127) as usize] as usize]
+            }
+        };
         match T {
             T_Q2K => {
                 let v = load32(&blk[16 + 32 * (c / 4)..]);
@@ -608,26 +637,23 @@ mod x86 {
             }
             T_IQ3XXS | T_IQ3S => {
                 let q = &blk[2 + 8 * c..2 + 8 * c + 8];
-                let (idx, s): ([usize; 8], [u8; 4]) = if T == T_IQ3XXS {
+                let (idx, m): ([usize; 8], [u64; 4]) = if T == T_IQ3XXS {
                     let aux = u32_at(blk, 66 + 4 * c);
-                    (std::array::from_fn(|k| q[k] as usize), std::array::from_fn(|l| KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize]))
+                    (std::array::from_fn(|k| q[k] as usize), std::array::from_fn(|l| mask7(aux >> (7 * l))))
                 } else {
                     let h = blk[66 + c] as usize;
-                    (std::array::from_fn(|k| q[k] as usize | (((h >> k) & 1) << 8)), std::array::from_fn(|l| blk[74 + 4 * c + l]))
+                    (std::array::from_fn(|k| q[k] as usize | (((h >> k) & 1) << 8)), std::array::from_fn(|l| BITS64[blk[74 + 4 * c + l] as usize]))
                 };
                 let g = |k: usize| if T == T_IQ3XXS { IQ3XXS_GRID[idx[k]] as u64 } else { IQ3S_GRID[idx[k]] as u64 };
-                grid_signed(std::array::from_fn(|l| g(2 * l) | (g(2 * l + 1) << 32)), s)
+                grid_masked(std::array::from_fn(|l| g(2 * l) | (g(2 * l + 1) << 32)), m)
             }
             T_IQ2XXS => {
                 let aux = u32_at(blk, 2 + 8 * c + 4);
-                grid_signed(
-                    std::array::from_fn(|l| IQ2XXS_GRID[blk[2 + 8 * c + l] as usize]),
-                    std::array::from_fn(|l| KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize]),
-                )
+                grid_masked(std::array::from_fn(|l| IQ2XXS_GRID[blk[2 + 8 * c + l] as usize]), std::array::from_fn(|l| mask7(aux >> (7 * l))))
             }
             T_IQ2XS => {
                 let v: [u16; 4] = std::array::from_fn(|l| u16_at(blk, 2 + 8 * c + 2 * l));
-                grid_signed(std::array::from_fn(|l| IQ2XS_GRID[(v[l] & 511) as usize]), std::array::from_fn(|l| KSIGNS_IQ2XS[(v[l] >> 9) as usize]))
+                grid_masked(std::array::from_fn(|l| IQ2XS_GRID[(v[l] & 511) as usize]), std::array::from_fn(|l| mask7((v[l] >> 9) as u32)))
             }
             T_IQ2S => {
                 let h = blk[66 + c] as usize;
@@ -777,7 +803,7 @@ mod x86 {
                 let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
                 (d, dmin) = scales::<T>(blk, &mut sc, &mut min);
                 for c in 0..C {
-                    let w = chunk::<T>(blk, c);
+                    let w = chunk::<T, true>(blk, c);
                     let abs = _mm256_abs_epi8(w);
                     let scv = _mm256_set_m128i(_mm_set1_epi16(sc[2 * c + 1]), _mm_set1_epi16(sc[2 * c]));
                     for n in 0..N {
@@ -855,7 +881,7 @@ mod x86 {
             let mut abs = [_mm256_setzero_si256(); C];
             let mut scv = [_mm256_setzero_si256(); C];
             for c in 0..C {
-                w[c] = chunk::<T>(blk, c);
+                w[c] = chunk::<T, false>(blk, c);
                 abs[c] = _mm256_abs_epi8(w[c]);
                 scv[c] = _mm256_set_m128i(_mm_set1_epi16(sc[2 * c + 1]), _mm_set1_epi16(sc[2 * c]));
             }

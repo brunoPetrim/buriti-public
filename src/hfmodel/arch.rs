@@ -44,7 +44,7 @@ thread_local! {
 
 /// Fault numbers: 1 inverse Q/K permutation, 2 untied head dropped, 3 tied head written, 4 no vocab padding,
 /// 5 wrong `rope_freqs` smooth band, 6 forgotten bias permutation, 10 8-bit bias dropped (D154), 11 Gemma norm without +1,
-/// 12 SentencePiece scores in the wrong order.
+/// 12 SentencePiece scores in the wrong order, 13 MLX 5-bit fifth bit dropped, 14 MLX unaligned bit stream read without the next byte. 16 vision/MoE check of `check_config` off, 17 bit-width check off, 18 tokenizer-file check of `inspect` off.
 #[cfg(test)]
 pub(crate) fn fault(n: u8) -> bool {
     FAULT.with(|f| f.get() == n)
@@ -467,7 +467,7 @@ fn fill_rows(src: &[u8], sdt: StDtype, rows: usize, cols: usize, perm: Option<&[
 enum Kind {
     /// 2-D or 1-D float tensor copied (and converted) row by row; `perm` reorders rows
     Float { t: StTensor, rows: usize, cols: usize, perm: Option<Vec<u32>> },
-    /// MLX affine triple: 4-bit repacked into Q4_1 (exact), 8-bit requantized into Q8_0 (D154; `bits` says which)
+    /// MLX affine triple: 2/3/4-bit repacked into Q4_1 and 5-bit into Q5_1 (exact), 6/8-bit requantized into Q8_0 (`mlx::target_dtype`)
     Quant { w: StTensor, s: StTensor, b: StTensor, rows: usize, cols: usize, bits: u32, group: usize, perm: Option<Vec<u32>> },
     /// computed here (`rope_freqs.weight`)
     Gen(Vec<f32>),
@@ -531,16 +531,17 @@ impl Planner<'_> {
             if w.shape.len() != 2 || s.shape.len() != 2 || b.shape != s.shape || w.shape[0] != rows || s.shape[0] != rows {
                 return Err(bad_cfg(&format!("{prefix}: quantized shapes do not match [{rows}, {cols}]")));
             }
-            // the shapes alone can be ambiguous (4-bit g128 vs 8-bit g64): the config default breaks the tie, then `cols` (known
-            // here) is checked below
-            let spec = mlx::spec_of(&w.shape, &s.shape, self.qdef)?;
+            // the shapes alone are ambiguous (4-bit g128, 8-bit g64 and 2-bit g32 share them): `cols` is known here, so bits and
+            // group follow from it exactly and the config default is only a cross-check (it never decides)
+            let _ = self.qdef;
+            let spec = mlx::spec_with_cols(&w.shape, &s.shape, cols)?;
             if spec.group == 0 || s.shape[1].checked_mul(spec.group) != Some(cols) || w.shape[1].checked_mul(32) != cols.checked_mul(spec.bits as usize) {
                 return Err(bad_cfg(&format!("{prefix}: quantization does not match the {cols} input columns")));
             }
             self.items.push(Item {
                 name: gname.to_string(),
                 dims: vec![cols, rows],
-                dtype: if spec.bits == 8 { Dtype::Q8_0 } else { Dtype::Q4_1 },
+                dtype: mlx::target_dtype(spec.bits)?,
                 kind: Kind::Quant { w, s: s.clone(), b: b.clone(), rows, cols, bits: spec.bits, group: spec.group, perm: perm.map(<[u32]>::to_vec) },
             });
             return Ok(());
@@ -796,11 +797,7 @@ pub fn build_virtual_gguf(dir: &Path, opts: &BuildOpts) -> Result<Gguf, String> 
             }
             Kind::Quant { w, s, b: bias, rows, cols, bits, group, perm } => {
                 let (wb, sb, bb) = (st.bytes(w), st.bytes(s), st.bytes(bias));
-                if *bits == 8 {
-                    b.add_tensor_with(&it.name, &it.dims, Dtype::Q8_0, &mut |out| mlx::requantize_q8_0(wb, sb, s.dtype, bb, bias.dtype, *rows, *cols, *group, perm.as_deref(), out).map(|_| ()))?;
-                } else {
-                    b.add_tensor_with(&it.name, &it.dims, Dtype::Q4_1, &mut |out| mlx::repack_q4_1(wb, sb, s.dtype, bb, bias.dtype, *rows, *cols, *group, perm.as_deref(), out).map(|_| ()))?;
-                }
+                b.add_tensor_with(&it.name, &it.dims, it.dtype, &mut |out| mlx::convert_tensor(*bits, wb, sb, s.dtype, bb, bias.dtype, *rows, *cols, *group, perm.as_deref(), out).map(|_| ()))?;
             }
             Kind::Gen(v) => {
                 let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -809,6 +806,140 @@ pub fn build_virtual_gguf(dir: &Path, opts: &BuildOpts) -> Result<Gguf, String> 
         }
     }
     Ok(b.finish())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// inspection: "can the engine run this folder?", answered WITHOUT reading a weight (MLX import, local folder and HF address)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// What the checks of `config.json` alone established (the repository of a Hugging Face address is judged on this before any
+/// large file is downloaded).
+#[derive(Debug, Clone)]
+pub struct ConfigFacts {
+    pub arch: &'static str,
+    pub layers: usize,
+    pub ctx: usize,
+    /// The bit width the config declares (`None` = float weights, or a config that does not say).
+    pub bits: Option<u32>,
+    /// The config has a `quantization` section (the weights are MLX-quantized).
+    pub quantized: bool,
+}
+
+/// What a whole folder turned out to hold.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    pub arch: &'static str,
+    pub layers: usize,
+    pub ctx: usize,
+    /// number of 2-D weight matrices per kind (4-bit, 8-bit, float); the 1-D vectors are not counted
+    pub q4: usize,
+    pub q8: usize,
+    pub float: usize,
+    /// bytes the engine holds in memory for this model (the virtual GGUF), and the bytes of the safetensors files
+    pub engine_bytes: u64,
+    pub shard_bytes: u64,
+}
+
+impl Facts {
+    /// `"4bit"`, `"8bit"`, `"float"` or `"mixed"`.
+    pub fn quant(&self) -> &'static str {
+        match (self.q4 > 0, self.q8 > 0, self.float > 0) {
+            (true, false, _) => "4bit",
+            (false, true, _) => "8bit",
+            (false, false, _) => "float",
+            _ => "mixed",
+        }
+    }
+}
+
+fn contains_any(s: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| s.contains(w))
+}
+
+/// Vision, audio and mixture-of-experts models have their own coded refusals, so the user is told the REAL reason instead of
+/// "architecture not supported". The check reads names and keys only.
+fn refuse_unsupported_kind(cfg: &J) -> Result<(), String> {
+    let ty = cfg.get("model_type").and_then(J::as_str).unwrap_or("");
+    let arch = cfg.get("architectures").and_then(J::as_array).and_then(|a| a.first()).and_then(J::as_str).unwrap_or("");
+    let name = if arch.is_empty() { if ty.is_empty() { "?" } else { ty } } else { arch };
+    let (tl, al) = (ty.to_ascii_lowercase(), arch.to_ascii_lowercase());
+    let present = |k: &str| cfg.get(k).is_some_and(|v| !v.is_null());
+    if present("vision_config") || present("audio_config") || present("visual") || contains_any(&tl, &["_vl", "vision", "omni", "audio"]) || contains_any(&al, &["vl", "vision", "omni"]) {
+        return Err(coded("err_mlx_vision", &[name], format!("{name} reads images or audio; Buriti runs only the text-only MLX models")));
+    }
+    if ["num_experts", "num_local_experts", "n_routed_experts", "moe_intermediate_size"].iter().any(|k| present(k)) || contains_any(&tl, &["moe"]) || contains_any(&al, &["moe"]) {
+        return Err(coded("err_mlx_moe", &[name], format!("{name} is a mixture-of-experts model; MLX folders of that kind are not supported")));
+    }
+    Ok(())
+}
+
+/// Checks `config.json` alone: vision/MoE, the architecture and its hyper-parameters, RoPE scaling, the quantization `mode`,
+/// and the declared bit width and group size (also in the per-layer overrides that newer mlx-lm writes). Coded errors.
+pub fn check_config(cfg: &J) -> Result<ConfigFacts, String> {
+    if !cfg.is_object() {
+        return Err(bad_cfg("config.json is not an object"));
+    }
+    if !fault(16) {
+        refuse_unsupported_kind(cfg)?;
+    }
+    let hp = parse_hp(cfg)?;
+    quant_default(cfg)?;
+    let q = ["quantization", "quantization_config"].iter().filter_map(|k| cfg.get(*k)).find(|v| v.is_object());
+    let mut bits = None;
+    if let Some(q) = q.and_then(J::as_object) {
+        let group_ok = |g: usize| matches!(g, 32 | 64 | 128);
+        for (k, v) in q {
+            // the top level (`bits`, `group_size`) and the per-layer overrides (`"model.layers.0.mlp": {"bits": 8, ...}`)
+            let o = if k == "bits" || k == "group_size" { Some(q) } else { v.as_object() };
+            let Some(o) = o else { continue };
+            if let Some(b) = o.get("bits").and_then(as_count) {
+                if !fault(17) {
+                    mlx::check_bits(u32::try_from(b).unwrap_or(u32::MAX))?;
+                }
+                bits.get_or_insert(b as u32);
+            }
+            if let Some(g) = o.get("group_size").and_then(as_count) {
+                if !group_ok(g) {
+                    return Err(coded("err_mlx_group", &[], "MLX weight and scales shapes are inconsistent or the group size is not 32, 64 or 128"));
+                }
+            }
+        }
+    }
+    Ok(ConfigFacts { arch: hp.arch, layers: hp.layers, ctx: hp.ctx, bits, quantized: q.is_some() })
+}
+
+/// The `err_mlx_no_tokenizer` of a folder (or repository) `what` without `tokenizer.json`.
+pub fn no_tokenizer(what: &str) -> String {
+    coded("err_mlx_no_tokenizer", &[what], format!("{what} has no tokenizer.json, which Buriti needs to read the text"))
+}
+
+/// Everything a load needs, validated up front without reading a weight: `config.json`, the tokenizer file (read and checked
+/// like the loader does), every tensor name, shape and data type of every shard (headers only; the files are memory-mapped
+/// and no weight byte is touched). Nothing in the folder is executed. Coded errors, never a panic.
+pub fn inspect(dir: &Path) -> Result<Facts, String> {
+    let cfg = read_config(dir)?;
+    let facts = check_config(&cfg)?;
+    if !dir.join("tokenizer.json").is_file() && !fault(18) {
+        return Err(no_tokenizer(&dir.display().to_string()));
+    }
+    let hp = parse_hp(&cfg)?;
+    let qdef = quant_default(&cfg)?;
+    let st = StDir::open(dir)?;
+    let items = plan(&hp, &st, qdef, None)?;
+    let (mut q4, mut q8, mut float, mut engine_bytes) = (0usize, 0usize, 0usize, 0u64);
+    for it in &items {
+        engine_bytes = engine_bytes.saturating_add(it.bytes()? as u64 + 32);
+        if it.dims.len() == 2 {
+            match it.dtype {
+                Dtype::Q4_1 => q4 += 1,
+                Dtype::Q8_0 => q8 += 1,
+                _ => float += 1,
+            }
+        }
+    }
+    let mut tk = super::tokenizer::tokenizer_meta(dir, hp.arch, hp.vocab)?;
+    pad_vocab(&mut tk, hp.vocab)?;
+    Ok(Facts { arch: facts.arch, layers: facts.layers, ctx: facts.ctx, q4, q8, float, engine_bytes, shard_bytes: st.total_bytes() })
 }
 
 #[cfg(test)]

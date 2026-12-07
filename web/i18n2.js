@@ -3,7 +3,7 @@
 // Aviso: traduções geradas por IA; revisão por falantes nativos é bem-vinda.
 const I18N2 = {
 en: {
-  tab_models: "Models", setup_title: "Let's get started", step1: "1. Get the engine", step2: "2. Choose a model", step3: "3. Start and chat",
+  tab_models: "Models", setup_title: "Let's get started", step1: "1. Select the engine", step2: "2. Choose a model", step3: "3. Start and chat",
   engine_dl_cpu: "Download engine (CPU)", engine_dl_gpu: "Download engine (GPU, Vulkan)", engine_ok: "Engine installed",
   cat_title: "Model catalog", cat_note: "A basic list that changes over time. Files come from Hugging Face and are checked with SHA-256 before use.",
   cat_dl: "Download", cat_have: "Installed", cat_rec: "Recommended for your PC", cat_ram: "Min. RAM", cat_use: "Use this model", cancel: "Cancel",
@@ -21,7 +21,7 @@ en: {
   help2: "Pick a model in the Models tab (one is recommended for your PC) or point to a .gguf you already have. Files are never uploaded or copied.",
 },
 pt: {
-  tab_models: "Modelos", setup_title: "Vamos começar", step1: "1. Obter o motor", step2: "2. Escolher um modelo", step3: "3. Iniciar e conversar",
+  tab_models: "Modelos", setup_title: "Vamos começar", step1: "1. Selecionar o motor", step2: "2. Escolher um modelo", step3: "3. Iniciar e conversar",
   engine_dl_cpu: "Baixar motor (CPU)", engine_dl_gpu: "Baixar motor (GPU, Vulkan)", engine_ok: "Motor instalado",
   cat_title: "Catálogo de modelos", cat_note: "Uma lista básica que muda com o tempo. Os arquivos vêm do Hugging Face e são conferidos com SHA-256 antes do uso.",
   cat_dl: "Baixar", cat_have: "Instalado", cat_rec: "Recomendado para o seu PC", cat_ram: "RAM mín.", cat_use: "Usar este modelo", cancel: "Cancelar",
@@ -39,7 +39,7 @@ pt: {
   help2: "Escolha um modelo na aba Modelos (um é recomendado para o seu PC) ou aponte para um .gguf que você já tem. Os arquivos nunca são enviados nem copiados.",
 },
 es: {
-  tab_models: "Modelos", setup_title: "Empecemos", step1: "1. Obtener el motor", step2: "2. Elegir un modelo", step3: "3. Iniciar y chatear",
+  tab_models: "Modelos", setup_title: "Empecemos", step1: "1. Seleccionar el motor", step2: "2. Elegir un modelo", step3: "3. Iniciar y chatear",
   engine_dl_cpu: "Descargar motor (CPU)", engine_dl_gpu: "Descargar motor (GPU, Vulkan)", engine_ok: "Motor instalado",
   cat_title: "Catálogo de modelos", cat_note: "Una lista básica que cambia con el tiempo. Los archivos vienen de Hugging Face y se verifican con SHA-256 antes de usarlos.",
   cat_dl: "Descargar", cat_have: "Instalado", cat_rec: "Recomendado para tu PC", cat_ram: "RAM mín.", cat_use: "Usar este modelo", cancel: "Cancelar",
@@ -57,7 +57,7 @@ es: {
   help2: "Elige un modelo en la pestaña Modelos (hay uno recomendado para tu PC) o indica un .gguf que ya tengas. Los archivos nunca se suben ni se copian.",
 },
 zh: {
-  tab_models: "模型", setup_title: "开始使用", step1: "1. 获取引擎", step2: "2. 选择模型", step3: "3. 启动并聊天",
+  tab_models: "模型", setup_title: "开始使用", step1: "1. 选择引擎", step2: "2. 选择模型", step3: "3. 启动并聊天",
   engine_dl_cpu: "下载引擎（CPU）", engine_dl_gpu: "下载引擎（GPU，Vulkan）", engine_ok: "引擎已安装",
   cat_title: "模型目录", cat_note: "这是一份会不断更新的基础列表。文件来自 Hugging Face，使用前会用 SHA-256 校验。",
   cat_dl: "下载", cat_have: "已安装", cat_rec: "适合您的电脑", cat_ram: "最低内存", cat_use: "使用此模型", cancel: "取消",
@@ -75,7 +75,7 @@ zh: {
   help2: "在“模型”标签中选择模型（会为您的电脑推荐一个），或指定已有的 .gguf 文件。文件不会被上传或复制。",
 },
 ru: {
-  tab_models: "Модели", setup_title: "Начнём", step1: "1. Получить движок", step2: "2. Выбрать модель", step3: "3. Запустить и общаться",
+  tab_models: "Модели", setup_title: "Начнём", step1: "1. Выбрать движок", step2: "2. Выбрать модель", step3: "3. Запустить и общаться",
   engine_dl_cpu: "Скачать движок (CPU)", engine_dl_gpu: "Скачать движок (GPU, Vulkan)", engine_ok: "Движок установлен",
   cat_title: "Каталог моделей", cat_note: "Базовый список, который со временем меняется. Файлы загружаются с Hugging Face и проверяются по SHA-256 перед использованием.",
   cat_dl: "Скачать", cat_have: "Установлено", cat_rec: "Рекомендуется для вашего ПК", cat_ram: "Мин. ОЗУ", cat_use: "Использовать эту модель", cancel: "Отмена",
@@ -93,7 +93,7 @@ ru: {
   help2: "Выберите модель на вкладке «Модели» (одна рекомендована для вашего ПК) или укажите уже имеющийся .gguf. Файлы не загружаются и не копируются.",
 },
 ja: {
-  tab_models: "モデル", setup_title: "はじめましょう", step1: "1. エンジンを入手", step2: "2. モデルを選ぶ", step3: "3. 起動してチャット",
+  tab_models: "モデル", setup_title: "はじめましょう", step1: "1. エンジンを選ぶ", step2: "2. モデルを選ぶ", step3: "3. 起動してチャット",
   engine_dl_cpu: "エンジンをダウンロード（CPU）", engine_dl_gpu: "エンジンをダウンロード（GPU、Vulkan）", engine_ok: "エンジンはインストール済み",
   cat_title: "モデルカタログ", cat_note: "時間とともに変わる基本的な一覧です。ファイルは Hugging Face から取得し、使用前に SHA-256 で検証します。",
   cat_dl: "ダウンロード", cat_have: "インストール済み", cat_rec: "お使いのPCにおすすめ", cat_ram: "必要RAM", cat_use: "このモデルを使う", cancel: "キャンセル",
@@ -111,7 +111,7 @@ ja: {
   help2: "モデルタブでモデルを選ぶか（お使いのPC向けに1つおすすめ表示）、すでにある .gguf を指定します。ファイルはアップロードもコピーもされません。",
 },
 ko: {
-  tab_models: "모델", setup_title: "시작하기", step1: "1. 엔진 받기", step2: "2. 모델 선택", step3: "3. 시작하고 대화하기",
+  tab_models: "모델", setup_title: "시작하기", step1: "1. 엔진 선택", step2: "2. 모델 선택", step3: "3. 시작하고 대화하기",
   engine_dl_cpu: "엔진 다운로드 (CPU)", engine_dl_gpu: "엔진 다운로드 (GPU, Vulkan)", engine_ok: "엔진 설치됨",
   cat_title: "모델 카탈로그", cat_note: "시간이 지나며 바뀌는 기본 목록입니다. 파일은 Hugging Face에서 받으며 사용 전에 SHA-256으로 검증합니다.",
   cat_dl: "다운로드", cat_have: "설치됨", cat_rec: "내 PC에 추천", cat_ram: "최소 RAM", cat_use: "이 모델 사용", cancel: "취소",
@@ -129,7 +129,7 @@ ko: {
   help2: "모델 탭에서 모델을 고르거나(내 PC에 맞는 모델이 추천됨) 이미 있는 .gguf를 지정하세요. 파일은 업로드되거나 복사되지 않습니다.",
 },
 ar: {
-  tab_models: "النماذج", setup_title: "لنبدأ", step1: "١. احصل على المحرك", step2: "٢. اختر نموذجًا", step3: "٣. شغّل وتحدّث",
+  tab_models: "النماذج", setup_title: "لنبدأ", step1: "١. اختر المحرك", step2: "٢. اختر نموذجًا", step3: "٣. شغّل وتحدّث",
   engine_dl_cpu: "تنزيل المحرك (المعالج)", engine_dl_gpu: "تنزيل المحرك (GPU، Vulkan)", engine_ok: "المحرك مثبّت",
   cat_title: "فهرس النماذج", cat_note: "قائمة أساسية تتغير مع الوقت. تأتي الملفات من Hugging Face ويجري التحقق منها بـ SHA-256 قبل الاستخدام.",
   cat_dl: "تنزيل", cat_have: "مثبّت", cat_rec: "موصى به لجهازك", cat_ram: "الحد الأدنى للذاكرة", cat_use: "استخدم هذا النموذج", cancel: "إلغاء",
@@ -147,7 +147,7 @@ ar: {
   help2: "اختر نموذجًا من تبويب النماذج (يُوصى بنموذج لجهازك) أو حدّد ملف .gguf لديك. لا تُرفع الملفات ولا تُنسخ أبدًا.",
 },
 de: {
-  tab_models: "Modelle", setup_title: "Los geht’s", step1: "1. Engine besorgen", step2: "2. Modell wählen", step3: "3. Starten und chatten",
+  tab_models: "Modelle", setup_title: "Los geht’s", step1: "1. Engine auswählen", step2: "2. Modell wählen", step3: "3. Starten und chatten",
   engine_dl_cpu: "Engine herunterladen (CPU)", engine_dl_gpu: "Engine herunterladen (GPU, Vulkan)", engine_ok: "Engine installiert",
   cat_title: "Modellkatalog", cat_note: "Eine einfache Liste, die sich mit der Zeit ändert. Die Dateien stammen von Hugging Face und werden vor der Nutzung per SHA-256 geprüft.",
   cat_dl: "Herunterladen", cat_have: "Installiert", cat_rec: "Empfohlen für deinen PC", cat_ram: "Min. RAM", cat_use: "Dieses Modell verwenden", cancel: "Abbrechen",
@@ -165,7 +165,7 @@ de: {
   help2: "Wähle im Tab „Modelle“ ein Modell (eines wird für deinen PC empfohlen) oder verweise auf eine vorhandene .gguf-Datei. Dateien werden nie hochgeladen oder kopiert.",
 },
 fr: {
-  tab_models: "Modèles", setup_title: "Commençons", step1: "1. Obtenir le moteur", step2: "2. Choisir un modèle", step3: "3. Démarrer et discuter",
+  tab_models: "Modèles", setup_title: "Commençons", step1: "1. Sélectionner le moteur", step2: "2. Choisir un modèle", step3: "3. Démarrer et discuter",
   engine_dl_cpu: "Télécharger le moteur (CPU)", engine_dl_gpu: "Télécharger le moteur (GPU, Vulkan)", engine_ok: "Moteur installé",
   cat_title: "Catalogue de modèles", cat_note: "Une liste de base qui évolue avec le temps. Les fichiers viennent de Hugging Face et sont vérifiés par SHA-256 avant usage.",
   cat_dl: "Télécharger", cat_have: "Installé", cat_rec: "Recommandé pour votre PC", cat_ram: "RAM min.", cat_use: "Utiliser ce modèle", cancel: "Annuler",
@@ -183,7 +183,7 @@ fr: {
   help2: "Choisissez un modèle dans l’onglet Modèles (un est recommandé pour votre PC) ou indiquez un .gguf que vous avez déjà. Les fichiers ne sont jamais envoyés ni copiés.",
 },
 sw: {
-  tab_models: "Modeli", setup_title: "Tuanze", step1: "1. Pata injini", step2: "2. Chagua modeli", step3: "3. Anza na uzungumze",
+  tab_models: "Modeli", setup_title: "Tuanze", step1: "1. Chagua injini", step2: "2. Chagua modeli", step3: "3. Anza na uzungumze",
   engine_dl_cpu: "Pakua injini (CPU)", engine_dl_gpu: "Pakua injini (GPU, Vulkan)", engine_ok: "Injini imesakinishwa",
   cat_title: "Orodha ya modeli", cat_note: "Orodha ya msingi inayobadilika kadri muda unavyopita. Faili zinatoka Hugging Face na hukaguliwa kwa SHA-256 kabla ya kutumika.",
   cat_dl: "Pakua", cat_have: "Imesakinishwa", cat_rec: "Inapendekezwa kwa PC yako", cat_ram: "RAM ya chini", cat_use: "Tumia modeli hii", cancel: "Ghairi",
@@ -201,7 +201,7 @@ sw: {
   help2: "Chagua modeli kwenye kichupo cha Modeli (moja inapendekezwa kwa PC yako) au elekeza kwenye .gguf uliyonayo. Faili hazipakiwi wala hazinakiliwi kamwe.",
 },
 it: {
-  tab_models: "Modelli", setup_title: "Iniziamo", step1: "1. Ottieni il motore", step2: "2. Scegli un modello", step3: "3. Avvia e chatta",
+  tab_models: "Modelli", setup_title: "Iniziamo", step1: "1. Seleziona il motore", step2: "2. Scegli un modello", step3: "3. Avvia e chatta",
   engine_dl_cpu: "Scarica il motore (CPU)", engine_dl_gpu: "Scarica il motore (GPU, Vulkan)", engine_ok: "Motore installato",
   cat_title: "Catalogo dei modelli", cat_note: "Un elenco di base che cambia nel tempo. I file arrivano da Hugging Face e vengono verificati con SHA-256 prima dell’uso.",
   cat_dl: "Scarica", cat_have: "Installato", cat_rec: "Consigliato per il tuo PC", cat_ram: "RAM min.", cat_use: "Usa questo modello", cancel: "Annulla",
@@ -219,7 +219,7 @@ it: {
   help2: "Scegli un modello nella scheda Modelli (uno è consigliato per il tuo PC) o indica un .gguf che hai già. I file non vengono mai caricati né copiati.",
 },
 id: {
-  tab_models: "Model", setup_title: "Mari mulai", step1: "1. Dapatkan mesin", step2: "2. Pilih model", step3: "3. Mulai dan mengobrol",
+  tab_models: "Model", setup_title: "Mari mulai", step1: "1. Pilih mesin", step2: "2. Pilih model", step3: "3. Mulai dan mengobrol",
   engine_dl_cpu: "Unduh mesin (CPU)", engine_dl_gpu: "Unduh mesin (GPU, Vulkan)", engine_ok: "Mesin terpasang",
   cat_title: "Katalog model", cat_note: "Daftar dasar yang berubah seiring waktu. File berasal dari Hugging Face dan diperiksa dengan SHA-256 sebelum dipakai.",
   cat_dl: "Unduh", cat_have: "Terpasang", cat_rec: "Disarankan untuk PC Anda", cat_ram: "RAM min.", cat_use: "Pakai model ini", cancel: "Batal",
@@ -237,7 +237,7 @@ id: {
   help2: "Pilih model di tab Model (satu disarankan untuk PC Anda) atau arahkan ke .gguf yang sudah Anda punya. File tidak pernah diunggah atau disalin.",
 },
 fil: {
-  tab_models: "Mga Model", setup_title: "Magsimula tayo", step1: "1. Kunin ang engine", step2: "2. Pumili ng model", step3: "3. Simulan at mag-chat",
+  tab_models: "Mga Model", setup_title: "Magsimula tayo", step1: "1. Piliin ang engine", step2: "2. Pumili ng model", step3: "3. Simulan at mag-chat",
   engine_dl_cpu: "I-download ang engine (CPU)", engine_dl_gpu: "I-download ang engine (GPU, Vulkan)", engine_ok: "Naka-install na ang engine",
   cat_title: "Katalogo ng mga model", cat_note: "Isang pangunahing listahan na nagbabago sa paglipas ng panahon. Galing sa Hugging Face ang mga file at sinusuri gamit ang SHA-256 bago gamitin.",
   cat_dl: "I-download", cat_have: "Naka-install", cat_rec: "Inirerekomenda para sa PC mo", cat_ram: "Min. RAM", cat_use: "Gamitin ang model na ito", cancel: "Kanselahin",
@@ -255,7 +255,7 @@ fil: {
   help2: "Pumili ng model sa tab na Mga Model (may isang inirerekomenda para sa PC mo) o ituro ang .gguf na mayroon ka na. Hindi kailanman ina-upload o kinokopya ang mga file.",
 },
 hi: {
-  tab_models: "मॉडल", setup_title: "चलिए शुरू करें", step1: "1. इंजन प्राप्त करें", step2: "2. मॉडल चुनें", step3: "3. शुरू करें और चैट करें",
+  tab_models: "मॉडल", setup_title: "चलिए शुरू करें", step1: "1. इंजन चुनें", step2: "2. मॉडल चुनें", step3: "3. शुरू करें और चैट करें",
   engine_dl_cpu: "इंजन डाउनलोड करें (CPU)", engine_dl_gpu: "इंजन डाउनलोड करें (GPU, Vulkan)", engine_ok: "इंजन इंस्टॉल है",
   cat_title: "मॉडल सूची", cat_note: "यह एक बुनियादी सूची है जो समय के साथ बदलती है। फ़ाइलें Hugging Face से आती हैं और उपयोग से पहले SHA-256 से जाँची जाती हैं।",
   cat_dl: "डाउनलोड", cat_have: "इंस्टॉल है", cat_rec: "आपके PC के लिए अनुशंसित", cat_ram: "न्यूनतम RAM", cat_use: "यह मॉडल इस्तेमाल करें", cancel: "रद्द करें",
@@ -273,7 +273,7 @@ hi: {
   help2: "मॉडल टैब में मॉडल चुनें (आपके PC के लिए एक अनुशंसित है) या पहले से मौजूद .gguf की जगह बताएँ। फ़ाइलें कभी अपलोड या कॉपी नहीं होतीं।",
 },
 th: {
-  tab_models: "โมเดล", setup_title: "เริ่มต้นกันเลย", step1: "1. รับเอนจิน", step2: "2. เลือกโมเดล", step3: "3. เริ่มและแชต",
+  tab_models: "โมเดล", setup_title: "เริ่มต้นกันเลย", step1: "1. เลือกเอนจิน", step2: "2. เลือกโมเดล", step3: "3. เริ่มและแชต",
   engine_dl_cpu: "ดาวน์โหลดเอนจิน (CPU)", engine_dl_gpu: "ดาวน์โหลดเอนจิน (GPU, Vulkan)", engine_ok: "ติดตั้งเอนจินแล้ว",
   cat_title: "แคตตาล็อกโมเดล", cat_note: "รายการพื้นฐานที่เปลี่ยนแปลงไปตามเวลา ไฟล์มาจาก Hugging Face และตรวจด้วย SHA-256 ก่อนใช้งาน",
   cat_dl: "ดาวน์โหลด", cat_have: "ติดตั้งแล้ว", cat_rec: "แนะนำสำหรับเครื่องของคุณ", cat_ram: "RAM ขั้นต่ำ", cat_use: "ใช้โมเดลนี้", cancel: "ยกเลิก",
@@ -291,7 +291,7 @@ th: {
   help2: "เลือกโมเดลในแท็บโมเดล (มีหนึ่งรายการแนะนำสำหรับเครื่องของคุณ) หรือชี้ไปที่ไฟล์ .gguf ที่มีอยู่ ไฟล์จะไม่ถูกอัปโหลดหรือคัดลอกเลย",
 },
 vi: {
-  tab_models: "Mô hình", setup_title: "Bắt đầu nào", step1: "1. Lấy engine", step2: "2. Chọn mô hình", step3: "3. Khởi động và trò chuyện",
+  tab_models: "Mô hình", setup_title: "Bắt đầu nào", step1: "1. Chọn engine", step2: "2. Chọn mô hình", step3: "3. Khởi động và trò chuyện",
   engine_dl_cpu: "Tải engine (CPU)", engine_dl_gpu: "Tải engine (GPU, Vulkan)", engine_ok: "Đã cài engine",
   cat_title: "Danh mục mô hình", cat_note: "Một danh sách cơ bản thay đổi theo thời gian. Tệp lấy từ Hugging Face và được kiểm tra bằng SHA-256 trước khi dùng.",
   cat_dl: "Tải xuống", cat_have: "Đã cài", cat_rec: "Khuyên dùng cho máy bạn", cat_ram: "RAM tối thiểu", cat_use: "Dùng mô hình này", cancel: "Hủy",
@@ -309,7 +309,7 @@ vi: {
   help2: "Chọn mô hình ở tab Mô hình (có một mô hình được khuyên dùng cho máy bạn) hoặc trỏ tới tệp .gguf bạn đã có. Tệp không bao giờ bị tải lên hay sao chép.",
 },
 km: {
-  tab_models: "ម៉ូដែល", setup_title: "តោះចាប់ផ្តើម", step1: "១. យកម៉ាស៊ីន", step2: "២. ជ្រើសរើសម៉ូដែល", step3: "៣. ចាប់ផ្តើម និងជជែក",
+  tab_models: "ម៉ូដែល", setup_title: "តោះចាប់ផ្តើម", step1: "១. ជ្រើសរើសម៉ាស៊ីន", step2: "២. ជ្រើសរើសម៉ូដែល", step3: "៣. ចាប់ផ្តើម និងជជែក",
   engine_dl_cpu: "ទាញយកម៉ាស៊ីន (CPU)", engine_dl_gpu: "ទាញយកម៉ាស៊ីន (GPU, Vulkan)", engine_ok: "បានដំឡើងម៉ាស៊ីន",
   cat_title: "កាតាឡុកម៉ូដែល", cat_note: "បញ្ជីមូលដ្ឋានដែលផ្លាស់ប្តូរតាមពេលវេលា។ ឯកសារមកពី Hugging Face ហើយត្រូវបានពិនិត្យដោយ SHA-256 មុនប្រើ។",
   cat_dl: "ទាញយក", cat_have: "បានដំឡើង", cat_rec: "ណែនាំសម្រាប់កុំព្យូទ័ររបស់អ្នក", cat_ram: "RAM អប្បបរមា", cat_use: "ប្រើម៉ូដែលនេះ", cancel: "បោះបង់",
@@ -327,7 +327,7 @@ km: {
   help2: "ជ្រើសម៉ូដែលក្នុងផ្ទាំងម៉ូដែល (មានមួយត្រូវបានណែនាំសម្រាប់កុំព្យូទ័ររបស់អ្នក) ឬចង្អុលទៅ .gguf ដែលមានស្រាប់។ ឯកសារមិនដែលត្រូវបានផ្ទុកឡើង ឬចម្លងទេ។",
 },
 yo: {
-  tab_models: "Àwọn àwòṣe", setup_title: "Ẹ jẹ́ kí a bẹ̀rẹ̀", step1: "1. Gba ẹ̀rọ", step2: "2. Yan àwòṣe", step3: "3. Bẹ̀rẹ̀ kí o sì sọ̀rọ̀",
+  tab_models: "Àwọn àwòṣe", setup_title: "Ẹ jẹ́ kí a bẹ̀rẹ̀", step1: "1. Yan ẹ̀rọ", step2: "2. Yan àwòṣe", step3: "3. Bẹ̀rẹ̀ kí o sì sọ̀rọ̀",
   engine_dl_cpu: "Gba ẹ̀rọ sílẹ̀ (CPU)", engine_dl_gpu: "Gba ẹ̀rọ sílẹ̀ (GPU, Vulkan)", engine_ok: "A ti fi ẹ̀rọ sórí kọ̀ǹpútà",
   cat_title: "Àtòjọ àwọn àwòṣe", cat_note: "Àtòjọ ìpìlẹ̀ tó ń yí padà pẹ̀lú àkókò. Àwọn fáìlì wá láti Hugging Face, a sì ń wò wọ́n pẹ̀lú SHA-256 kí a tó lò wọ́n.",
   cat_dl: "Gbà sílẹ̀", cat_have: "A ti fi sórí kọ̀ǹpútà", cat_rec: "A dámọ̀ràn fún kọ̀ǹpútà rẹ", cat_ram: "RAM tó kéré jù", cat_use: "Lo àwòṣe yìí", cancel: "Fagilé",
@@ -345,7 +345,7 @@ yo: {
   help2: "Yan àwòṣe nínú táàbù Àwọn àwòṣe (ọ̀kan wà tí a dámọ̀ràn fún kọ̀ǹpútà rẹ) tàbí tọ́ka sí .gguf tí o ti ní. A kò ní gbé fáìlì sókè tàbí ṣe ẹ̀dà rẹ̀ láé.",
 },
 am: {
-  tab_models: "ሞዴሎች", setup_title: "እንጀምር", step1: "1. ሞተሩን ያግኙ", step2: "2. ሞዴል ይምረጡ", step3: "3. ጀምረው ይወያዩ",
+  tab_models: "ሞዴሎች", setup_title: "እንጀምር", step1: "1. ሞተሩን ይምረጡ", step2: "2. ሞዴል ይምረጡ", step3: "3. ጀምረው ይወያዩ",
   engine_dl_cpu: "ሞተሩን አውርድ (CPU)", engine_dl_gpu: "ሞተሩን አውርድ (GPU፣ Vulkan)", engine_ok: "ሞተሩ ተጭኗል",
   cat_title: "የሞዴሎች ዝርዝር", cat_note: "በጊዜ ሂደት የሚቀየር መሠረታዊ ዝርዝር። ፋይሎቹ ከ Hugging Face የሚመጡ ሲሆን ከመጠቀማቸው በፊት በ SHA-256 ይረጋገጣሉ።",
   cat_dl: "አውርድ", cat_have: "ተጭኗል", cat_rec: "ለኮምፒውተርዎ የሚመከር", cat_ram: "ዝቅተኛ RAM", cat_use: "ይህን ሞዴል ተጠቀም", cancel: "ሰርዝ",
@@ -363,7 +363,7 @@ am: {
   help2: "በሞዴሎች ትር ውስጥ ሞዴል ይምረጡ (አንዱ ለኮምፒውተርዎ ይመከራል) ወይም ያለዎትን .gguf ይጠቁሙ። ፋይሎች በፍጹም አይጫኑም አይገለበጡም።",
 },
 om: {
-  tab_models: "Moodeelota", setup_title: "Haa jalqabnu", step1: "1. Muuxannoo argadhu", step2: "2. Moodeela fili", step3: "3. Eegali fi haasa'i",
+  tab_models: "Moodeelota", setup_title: "Haa jalqabnu", step1: "1. Muuxannoo filadhu", step2: "2. Moodeela fili", step3: "3. Eegali fi haasa'i",
   engine_dl_cpu: "Muuxannoo buusi (CPU)", engine_dl_gpu: "Muuxannoo buusi (GPU, Vulkan)", engine_ok: "Muuxannoon install ta'eera",
   cat_title: "Kaataloogii moodeelotaa", cat_note: "Tarreeffama bu'uuraa yeroo dabarsuun jijjiiramu. Faayilonni Hugging Face irraa dhufu, fayyadamuun duratti SHA-256'n ni mirkaneeffamu.",
   cat_dl: "Buusi", cat_have: "Install ta'eera", cat_rec: "PC keetiif ni gorfama", cat_ram: "RAM xiqqaa", cat_use: "Moodeela kana fayyadami", cancel: "Haqi",
@@ -381,7 +381,7 @@ om: {
   help2: "Gabatee Moodeelota keessaa moodeela fili (tokko PC keetiif ni gorfama) ykn .gguf kan qabdu agarsiisi. Faayilonni gonkumaa hin fe'aman, hin garagalfaman.",
 },
 ha: {
-  tab_models: "Samfura", setup_title: "Mu fara", step1: "1. Samo injin", step2: "2. Zaɓi samfuri", step3: "3. Fara kuma yi hira",
+  tab_models: "Samfura", setup_title: "Mu fara", step1: "1. Zaɓi injin", step2: "2. Zaɓi samfuri", step3: "3. Fara kuma yi hira",
   engine_dl_cpu: "Zazzage injin (CPU)", engine_dl_gpu: "Zazzage injin (GPU, Vulkan)", engine_ok: "An shigar da injin",
   cat_title: "Jerin samfura", cat_note: "Jerin tushe wanda ke canzawa da lokaci. Fayilolin suna zuwa daga Hugging Face kuma ana duba su da SHA-256 kafin amfani.",
   cat_dl: "Zazzage", cat_have: "An shigar", cat_rec: "An ba da shawara don PC ɗinka", cat_ram: "Mafi ƙarancin RAM", cat_use: "Yi amfani da wannan samfurin", cancel: "Soke",
@@ -399,7 +399,7 @@ ha: {
   help2: "Zaɓi samfuri a shafin Samfura (ɗaya ana ba da shawara don PC ɗinka) ko nuna .gguf da kake da shi. Ba a taɓa loda ko kwafi fayiloli ba.",
 },
 zu: {
-  tab_models: "Amamodeli", setup_title: "Asiqale", step1: "1. Thola injini", step2: "2. Khetha imodeli", step3: "3. Qala bese uxoxa",
+  tab_models: "Amamodeli", setup_title: "Asiqale", step1: "1. Khetha injini", step2: "2. Khetha imodeli", step3: "3. Qala bese uxoxa",
   engine_dl_cpu: "Landa injini (CPU)", engine_dl_gpu: "Landa injini (GPU, Vulkan)", engine_ok: "Injini ifakiwe",
   cat_title: "Ikhathalogi yamamodeli", cat_note: "Uhlu oluyisisekelo oluguquka ngokuhamba kwesikhathi. Amafayela avela ku-Hugging Face futhi ahlolwa nge-SHA-256 ngaphambi kokusetshenziswa.",
   cat_dl: "Landa", cat_have: "Ifakiwe", cat_rec: "Iyaphakanyiswa kwi-PC yakho", cat_ram: "I-RAM encane", cat_use: "Sebenzisa le modeli", cancel: "Khansela",
@@ -417,7 +417,7 @@ zu: {
   help2: "Khetha imodeli kuthebhu Yamamodeli (eyodwa iyaphakanyiswa kwi-PC yakho) noma khomba i-.gguf onayo. Amafayela awalayishwa noma akopishwe nanini.",
 },
 ig: {
-  tab_models: "Nlereanya", setup_title: "Ka anyị malite", step1: "1. Nweta injin", step2: "2. Họrọ nlereanya", step3: "3. Malite ma kparịta ụka",
+  tab_models: "Nlereanya", setup_title: "Ka anyị malite", step1: "1. Họrọ injin", step2: "2. Họrọ nlereanya", step3: "3. Malite ma kparịta ụka",
   engine_dl_cpu: "Budata injin (CPU)", engine_dl_gpu: "Budata injin (GPU, Vulkan)", engine_ok: "Etinyela injin",
   cat_title: "Nchịkọta nlereanya", cat_note: "Ndepụta ntọala na-agbanwe ka oge na-aga. Faịlụ si na Hugging Face bịa, a na-enyochakwa ha site na SHA-256 tupu e jiri ha.",
   cat_dl: "Budata", cat_have: "Etinyere", cat_rec: "A na-akwado maka PC gị", cat_ram: "RAM kacha nta", cat_use: "Jiri nlereanya a", cancel: "Kagbuo",
@@ -435,7 +435,7 @@ ig: {
   help2: "Họrọ nlereanya n'ime taabụ Nlereanya (a na-akwado otu maka PC gị) ma ọ bụ gosi .gguf ị nweburu. A naghị ebugo ma ọ bụ depụta faịlụ ọ bụla.",
 },
 sn: {
-  tab_models: "Mamodhi", setup_title: "Titangei", step1: "1. Wana injini", step2: "2. Sarudza modhi", step3: "3. Tanga uye taura",
+  tab_models: "Mamodhi", setup_title: "Titangei", step1: "1. Sarudza injini", step2: "2. Sarudza modhi", step3: "3. Tanga uye taura",
   engine_dl_cpu: "Dhawunirodha injini (CPU)", engine_dl_gpu: "Dhawunirodha injini (GPU, Vulkan)", engine_ok: "Injini yaiswa",
   cat_title: "Katarogu yemamodhi", cat_note: "Rondedzero yepasi inoshanduka nenguva. Mafaira anobva kuHugging Face uye anoongororwa neSHA-256 asati ashandiswa.",
   cat_dl: "Dhawunirodha", cat_have: "Yaiswa", cat_rec: "Inokurudzirwa kuPC yako", cat_ram: "RAM shoma", cat_use: "Shandisa modhi iyi", cancel: "Kanzura",
@@ -453,7 +453,7 @@ sn: {
   help2: "Sarudza modhi mutabhu yeMamodhi (imwe inokurudzirwa kuPC yako) kana taridza .gguf yaunayo. Mafaira haatumirwi kana kukopiwa chaizvo.",
 },
 bn: {
-  tab_models: "মডেল", setup_title: "শুরু করা যাক", step1: "১. ইঞ্জিন সংগ্রহ করুন", step2: "২. মডেল বেছে নিন", step3: "৩. চালু করে চ্যাট করুন",
+  tab_models: "মডেল", setup_title: "শুরু করা যাক", step1: "১. ইঞ্জিন বেছে নিন", step2: "২. মডেল বেছে নিন", step3: "৩. চালু করে চ্যাট করুন",
   engine_dl_cpu: "ইঞ্জিন ডাউনলোড করুন (CPU)", engine_dl_gpu: "ইঞ্জিন ডাউনলোড করুন (GPU, Vulkan)", engine_ok: "ইঞ্জিন ইনস্টল করা আছে",
   cat_title: "মডেল তালিকা", cat_note: "সময়ের সঙ্গে বদলায় এমন একটি মৌলিক তালিকা। ফাইলগুলো Hugging Face থেকে আসে এবং ব্যবহারের আগে SHA-256 দিয়ে যাচাই হয়।",
   cat_dl: "ডাউনলোড", cat_have: "ইনস্টল করা", cat_rec: "আপনার PC-র জন্য প্রস্তাবিত", cat_ram: "ন্যূনতম RAM", cat_use: "এই মডেল ব্যবহার করুন", cancel: "বাতিল",
@@ -471,7 +471,7 @@ bn: {
   help2: "মডেল ট্যাবে মডেল বেছে নিন (আপনার PC-র জন্য একটি প্রস্তাবিত) অথবা আপনার কাছে থাকা .gguf-এর জায়গা দেখিয়ে দিন। ফাইল কখনও আপলোড বা কপি হয় না।",
 },
 ms: {
-  tab_models: "Model", setup_title: "Jom mulakan", step1: "1. Dapatkan enjin", step2: "2. Pilih model", step3: "3. Mula dan bersembang",
+  tab_models: "Model", setup_title: "Jom mulakan", step1: "1. Pilih enjin", step2: "2. Pilih model", step3: "3. Mula dan bersembang",
   engine_dl_cpu: "Muat turun enjin (CPU)", engine_dl_gpu: "Muat turun enjin (GPU, Vulkan)", engine_ok: "Enjin dipasang",
   cat_title: "Katalog model", cat_note: "Senarai asas yang berubah dari semasa ke semasa. Fail datang daripada Hugging Face dan disemak dengan SHA-256 sebelum digunakan.",
   cat_dl: "Muat turun", cat_have: "Dipasang", cat_rec: "Disyorkan untuk PC anda", cat_ram: "RAM min.", cat_use: "Guna model ini", cancel: "Batal",
@@ -489,7 +489,7 @@ ms: {
   help2: "Pilih model dalam tab Model (satu disyorkan untuk PC anda) atau tunjuk .gguf yang sudah ada. Fail tidak pernah dimuat naik atau disalin.",
 },
 ur: {
-  tab_models: "ماڈلز", setup_title: "آئیے شروع کریں", step1: "۱۔ انجن حاصل کریں", step2: "۲۔ ماڈل منتخب کریں", step3: "۳۔ شروع کریں اور بات کریں",
+  tab_models: "ماڈلز", setup_title: "آئیے شروع کریں", step1: "۱۔ انجن منتخب کریں", step2: "۲۔ ماڈل منتخب کریں", step3: "۳۔ شروع کریں اور بات کریں",
   engine_dl_cpu: "انجن ڈاؤن لوڈ کریں (CPU)", engine_dl_gpu: "انجن ڈاؤن لوڈ کریں (GPU، Vulkan)", engine_ok: "انجن انسٹال ہے",
   cat_title: "ماڈلز کی فہرست", cat_note: "ایک بنیادی فہرست جو وقت کے ساتھ بدلتی ہے۔ فائلیں Hugging Face سے آتی ہیں اور استعمال سے پہلے SHA-256 سے جانچی جاتی ہیں۔",
   cat_dl: "ڈاؤن لوڈ", cat_have: "انسٹال ہے", cat_rec: "آپ کے PC کے لیے تجویز کردہ", cat_ram: "کم از کم RAM", cat_use: "یہ ماڈل استعمال کریں", cancel: "منسوخ",
@@ -507,7 +507,7 @@ ur: {
   help2: "ماڈلز ٹیب میں ماڈل چنیں (آپ کے PC کے لیے ایک تجویز کیا گیا ہے) یا اپنے پاس موجود .gguf کی طرف اشارہ کریں۔ فائلیں کبھی اپ لوڈ یا کاپی نہیں ہوتیں۔",
 },
 pa: {
-  tab_models: "ਮਾਡਲ", setup_title: "ਆਓ ਸ਼ੁਰੂ ਕਰੀਏ", step1: "1. ਇੰਜਣ ਲਓ", step2: "2. ਮਾਡਲ ਚੁਣੋ", step3: "3. ਸ਼ੁਰੂ ਕਰੋ ਤੇ ਗੱਲ ਕਰੋ",
+  tab_models: "ਮਾਡਲ", setup_title: "ਆਓ ਸ਼ੁਰੂ ਕਰੀਏ", step1: "1. ਇੰਜਣ ਚੁਣੋ", step2: "2. ਮਾਡਲ ਚੁਣੋ", step3: "3. ਸ਼ੁਰੂ ਕਰੋ ਤੇ ਗੱਲ ਕਰੋ",
   engine_dl_cpu: "ਇੰਜਣ ਡਾਊਨਲੋਡ ਕਰੋ (CPU)", engine_dl_gpu: "ਇੰਜਣ ਡਾਊਨਲੋਡ ਕਰੋ (GPU, Vulkan)", engine_ok: "ਇੰਜਣ ਇੰਸਟਾਲ ਹੈ",
   cat_title: "ਮਾਡਲ ਸੂਚੀ", cat_note: "ਇੱਕ ਮੁੱਢਲੀ ਸੂਚੀ ਜੋ ਸਮੇਂ ਨਾਲ ਬਦਲਦੀ ਹੈ। ਫਾਈਲਾਂ Hugging Face ਤੋਂ ਆਉਂਦੀਆਂ ਹਨ ਅਤੇ ਵਰਤਣ ਤੋਂ ਪਹਿਲਾਂ SHA-256 ਨਾਲ ਜਾਂਚੀਆਂ ਜਾਂਦੀਆਂ ਹਨ।",
   cat_dl: "ਡਾਊਨਲੋਡ", cat_have: "ਇੰਸਟਾਲ ਹੈ", cat_rec: "ਤੁਹਾਡੇ PC ਲਈ ਸਿਫ਼ਾਰਸ਼ੀ", cat_ram: "ਘੱਟੋ-ਘੱਟ RAM", cat_use: "ਇਹ ਮਾਡਲ ਵਰਤੋ", cancel: "ਰੱਦ ਕਰੋ",
@@ -525,7 +525,7 @@ pa: {
   help2: "ਮਾਡਲ ਟੈਬ ਵਿੱਚ ਮਾਡਲ ਚੁਣੋ (ਤੁਹਾਡੇ PC ਲਈ ਇੱਕ ਸਿਫ਼ਾਰਸ਼ੀ ਹੈ) ਜਾਂ ਆਪਣੇ ਕੋਲ ਮੌਜੂਦ .gguf ਵੱਲ ਇਸ਼ਾਰਾ ਕਰੋ। ਫਾਈਲਾਂ ਕਦੇ ਅੱਪਲੋਡ ਜਾਂ ਕਾਪੀ ਨਹੀਂ ਹੁੰਦੀਆਂ।",
 },
 ht: {
-  tab_models: "Modèl yo", setup_title: "Ann kòmanse", step1: "1. Jwenn motè a", step2: "2. Chwazi yon modèl", step3: "3. Kòmanse epi pale",
+  tab_models: "Modèl yo", setup_title: "Ann kòmanse", step1: "1. Chwazi motè a", step2: "2. Chwazi yon modèl", step3: "3. Kòmanse epi pale",
   engine_dl_cpu: "Telechaje motè a (CPU)", engine_dl_gpu: "Telechaje motè a (GPU, Vulkan)", engine_ok: "Motè a enstale",
   cat_title: "Katalòg modèl", cat_note: "Yon lis debaz ki chanje avèk tan. Fichye yo soti sou Hugging Face epi yo verifye ak SHA-256 anvan yo itilize.",
   cat_dl: "Telechaje", cat_have: "Enstale", cat_rec: "Rekòmande pou PC ou", cat_ram: "RAM minimòm", cat_use: "Itilize modèl sa a", cancel: "Anile",
@@ -543,7 +543,7 @@ ht: {
   help2: "Chwazi yon modèl nan onglè Modèl yo (youn rekòmande pou PC ou) oswa montre yon .gguf ou deja genyen. Fichye yo pa janm voye ni kopye.",
 },
 pap: {
-  tab_models: "Modelonan", setup_title: "Ban kuminsá", step1: "1. Haña e motor", step2: "2. Skohe un modelo", step3: "3. Prinsipia i papia",
+  tab_models: "Modelonan", setup_title: "Ban kuminsá", step1: "1. Skohe e motor", step2: "2. Skohe un modelo", step3: "3. Prinsipia i papia",
   engine_dl_cpu: "Download motor (CPU)", engine_dl_gpu: "Download motor (GPU, Vulkan)", engine_ok: "Motor instalá",
   cat_title: "Katálogo di modelonan", cat_note: "Un lista básiko ku ta kambia ku tempu. Archivonan ta bin di Hugging Face i ta wòrdu verifiká ku SHA-256 promé ku usa nan.",
   cat_dl: "Download", cat_have: "Instalá", cat_rec: "Rekomendá pa bo PC", cat_ram: "RAM mínimo", cat_use: "Usa e modelo aki", cancel: "Kanselá",
@@ -561,7 +561,7 @@ pap: {
   help2: "Skohe un modelo den e tab Modelonan (un ta rekomendá pa bo PC) òf wanta un .gguf ku bo kaba tin. Archivonan no ta wòrdu karga ni kopia nunka.",
 },
 pl: {
-  tab_models: "Modele", setup_title: "Zaczynajmy", step1: "1. Pobierz silnik", step2: "2. Wybierz model", step3: "3. Uruchom i rozmawiaj",
+  tab_models: "Modele", setup_title: "Zaczynajmy", step1: "1. Wybierz silnik", step2: "2. Wybierz model", step3: "3. Uruchom i rozmawiaj",
   engine_dl_cpu: "Pobierz silnik (CPU)", engine_dl_gpu: "Pobierz silnik (GPU, Vulkan)", engine_ok: "Silnik zainstalowany",
   cat_title: "Katalog modeli", cat_note: "Podstawowa lista, która zmienia się z czasem. Pliki pochodzą z Hugging Face i są sprawdzane SHA-256 przed użyciem.",
   cat_dl: "Pobierz", cat_have: "Zainstalowany", cat_rec: "Zalecany dla Twojego komputera", cat_ram: "Min. RAM", cat_use: "Użyj tego modelu", cancel: "Anuluj",
@@ -579,7 +579,7 @@ pl: {
   help2: "Wybierz model na karcie Modele (jeden jest zalecany dla Twojego komputera) lub wskaż posiadany plik .gguf. Pliki nigdy nie są wysyłane ani kopiowane.",
 },
 ro: {
-  tab_models: "Modele", setup_title: "Să începem", step1: "1. Obține motorul", step2: "2. Alege un model", step3: "3. Pornește și discută",
+  tab_models: "Modele", setup_title: "Să începem", step1: "1. Selectează motorul", step2: "2. Alege un model", step3: "3. Pornește și discută",
   engine_dl_cpu: "Descarcă motorul (CPU)", engine_dl_gpu: "Descarcă motorul (GPU, Vulkan)", engine_ok: "Motor instalat",
   cat_title: "Catalog de modele", cat_note: "O listă de bază care se schimbă în timp. Fișierele vin de la Hugging Face și sunt verificate cu SHA-256 înainte de utilizare.",
   cat_dl: "Descarcă", cat_have: "Instalat", cat_rec: "Recomandat pentru PC-ul tău", cat_ram: "RAM min.", cat_use: "Folosește acest model", cancel: "Anulează",
@@ -597,7 +597,7 @@ ro: {
   help2: "Alege un model în fila Modele (unul este recomandat pentru PC-ul tău) sau indică un .gguf pe care îl ai deja. Fișierele nu sunt niciodată încărcate sau copiate.",
 },
 nl: {
-  tab_models: "Modellen", setup_title: "Aan de slag", step1: "1. Haal de engine op", step2: "2. Kies een model", step3: "3. Start en chat",
+  tab_models: "Modellen", setup_title: "Aan de slag", step1: "1. Kies de engine", step2: "2. Kies een model", step3: "3. Start en chat",
   engine_dl_cpu: "Engine downloaden (CPU)", engine_dl_gpu: "Engine downloaden (GPU, Vulkan)", engine_ok: "Engine geïnstalleerd",
   cat_title: "Modelcatalogus", cat_note: "Een basislijst die in de loop van de tijd verandert. Bestanden komen van Hugging Face en worden vóór gebruik met SHA-256 gecontroleerd.",
   cat_dl: "Downloaden", cat_have: "Geïnstalleerd", cat_rec: "Aanbevolen voor jouw pc", cat_ram: "Min. RAM", cat_use: "Dit model gebruiken", cancel: "Annuleren",

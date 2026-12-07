@@ -21,6 +21,13 @@ use crate::engine::ChatMsg;
 use crate::native::model::Model;
 
 /// Label of the MLX model and of the GGUF in the report lines (the 8-bit and Gemma runs set them; D154).
+/// Multiplier of the two SANITY bounds on the mean |dlogprob| and the KL (default 1). The bounds were set for Qwen3 0.6B; a model whose 4-bit file
+/// is intrinsically worse (Gemma 3 1B 4-bit, D154: 2.1 against 1.5 on three platforms, the same ratio to Q4_K_M as Qwen) gets a larger scale from the
+/// workflow, which still fails on a repack bug (that gives several nats). Set `BURITI_TEST_MLX_BOUND_SCALE`, e.g. 2.
+fn bound_scale() -> f64 {
+    std::env::var("BURITI_TEST_MLX_BOUND_SCALE").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v >= 1.0 && *v <= 4.0).unwrap_or(1.0)
+}
+
 fn label(var: &str, default: &str) -> String {
     std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
@@ -277,8 +284,8 @@ fn mlx_real_model_matches_float_reference() {
     // 4. SANITY bounds on positions >= 1 (set from the first real run with a wide margin; NOT a quality claim). A repack bug
     //    (nibble order, skipped bias, Q/K permutation) gives errors of several nats and fails them.
     let n = tot_q.n as f64;
-    assert!(tot_q.mean_abs() < 1.5, "mean |dlogprob| {:.4} >= 1.5", tot_q.mean_abs());
-    assert!(tot_q.mean_kl() < 0.5, "mean KL {:.4} >= 0.5", tot_q.mean_kl());
+    assert!(tot_q.mean_abs() < 1.5 * bound_scale(), "mean |dlogprob| {:.4} >= {}", tot_q.mean_abs(), 1.5 * bound_scale());
+    assert!(tot_q.mean_kl() < 0.5 * bound_scale(), "mean KL {:.4} >= {}", tot_q.mean_kl(), 0.5 * bound_scale());
     assert!(tot_q.top1_agree as f64 / n >= 0.7, "top-1 agreement {}/{} < 70%", tot_q.top1_agree, tot_q.n);
 }
 
@@ -312,7 +319,7 @@ fn mlx_real_model_direct_against_gguf() {
     }
     println!("TOKEN IDS vs GGUF tokenizer: {ids_ok} prompts equal");
     println!("{}", direct.line(&format!("{lm} vs {lg} (direct, no float) [TOTAL pos>=1]")));
-    assert!(direct.mean_abs() < 1.5 && direct.top1_agree as f64 / direct.n as f64 >= 0.6, "direct difference too large: {}", direct.line("direct"));
+    assert!(direct.mean_abs() < 1.5 * bound_scale() && direct.top1_agree as f64 / direct.n as f64 >= 0.6, "direct difference too large: {}", direct.line("direct"));
 }
 
 /// Resident memory of this process now, bytes.

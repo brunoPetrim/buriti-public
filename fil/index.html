@@ -171,15 +171,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Dalawang engine</h2>
-    <p data-i18n="8a6dcd69" class="kicker">Ikaw ang pipili ng engine na magpapatakbo ng model. Ang sariling engine ay alternatibo sa llama.cpp, hindi kapalit nito.</p>
+    <p data-i18n="bf246613" class="kicker">Ikaw ang pipili ng engine na magpapatakbo ng model. Ang sariling engine ang pangunahin at inirerekomenda; ang llama.cpp ang alternatibo.</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, dina-download na may pagsusuri ng SHA-256 at pinapatakbo bilang child process. Ang pinakakatugmang opsyon, may Vulkan build para sa GPU.</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Sariling engine ng Buriti</h3>
         <p data-i18n="20159260">Purong Rust, nakapaloob sa executable. Tumatakbo sa CPU at, kung gusto, sa GPU (<code>wgpu</code>). Tingnan ang <a href="#performance">Performance</a>.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, dina-download na may pagsusuri ng SHA-256 at pinapatakbo bilang child process. Ang pinakakatugmang opsyon, may Vulkan build para sa GPU.</p>
       </div>
     </div>
 
@@ -226,8 +226,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Tumatakbo sa CPU</td><td data-i18n="fb360f9c" class="yes">oo</td><td data-i18n="fb360f9c" class="yes">oo</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 na may AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">oo (tahasang mga kernel; generic na fallback para sa ibang CPU)</td><td data-i18n="fb360f9c" class="yes">oo</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 na may NEON</td><td data-i18n="fdba1d92">naipatupad; na-validate lang sa pamamagitan ng emulation, cross-compilation, at runtime self-test. Hindi pa nasusukat ang bilis</td><td data-i18n="fb360f9c" class="yes">oo</td></tr>
-          <tr><td data-i18n="53a4c8fc">Mga folder ng modelong MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS lang; binuo at sinubok sa Windows gamit ang mga test file, hindi pa napatakbo sa Mac</td><td data-i18n="fd128635" class="no">hindi</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 na may NEON</td><td data-i18n="5a2b1e9d">naipatupad; napatunayan sa pamamagitan ng emulation, cross-compilation, isang runtime self-test at, mula 2026-12-06, sa totoong ARM64 na makina sa CI (Linux ARM64 at isang virtual na Apple M1). Mas mabagal kaysa llama.cpp doon (Linux ARM64, isang takbo: humigit-kumulang 21 hanggang 43% sa pagbasa ng prompt at 48 hanggang 53% sa pagbuo); sa ARM, ang llama.cpp ang mas mainam na pagpipilian para sa bilis</td><td data-i18n="fb360f9c" class="yes">oo</td></tr>
+          <tr><td data-i18n="53a4c8fc">Mga folder ng modelong MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS lang; sinubukan sa Windows gamit ang mga test file at, sa CI, gamit ang totoong Qwen3 models sa isang macOS runner; hindi pa nagamit nang mano-mano sa Mac</td><td data-i18n="fd128635" class="no">hindi</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">opsyonal; nasubukan sa isang GPU</td><td data-i18n="4a6856d2">ayon sa llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">tinatanggihan na may malinaw na mensahe</td><td data-i18n="fb360f9c" class="yes">oo</td></tr>
           <tr><td data-i18n="09e871c9">Mga larawan</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">hindi</td></tr>
@@ -236,9 +236,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">Mga modelong MLX (macOS lang, hindi pa nasubok sa Mac)</h3>
-    <p data-i18n="224d31c9">Sa macOS, mababasa rin ng sariling engine ang mga folder ng modelong <strong>MLX</strong> mula sa Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> at safetensors), unang-una para sa Qwen 2 / 2.5, Qwen 3 at Llama 3.x, sa 4-bit at float na weights. Hindi ginagamit ang llama.cpp para sa mga ito at walang converter: direktang binabasa ang folder at ang 4-bit na weights ay muling pini-pack sa mga <code>Q4_1</code> block ng engine. Nakikita ang tab na MLX ng pahinang Models sa lahat ng system, pero sa macOS lang pinapagana ang pag-download at paggamit ng mga modelong ito; sa iba, naka-off ang mga button nito at sinasabi kung bakit. Galing sa piniling listahan ang mga download at bawat file ay sinusuri laban sa SHA-256.</p>
-    <div data-i18n="d2bffd19" class="note"><strong>Tapat na kalagayan:</strong> binuo at sinubok ito sa Windows lang, gamit ang mga test file at emulated na NEON. Hindi pa ito napatakbo sa Mac, at wala pang totoong modelong MLX na na-load o natanong. Hindi pa napatutunayan ang bilis, katumpakan (maaaring mas hindi tumpak ang 4-bit na modelong MLX kaysa sa parehong modelo bilang <code>Q4_K_M</code>), paggamit ng memorya at ang chat template ng mga totoong modelo. CPU lang; hindi pa sinusuportahan ang MLX 8-bit at ang Mistral, Gemma at Phi mula sa mga folder ng MLX.</div>
+    <h3 data-i18n="c5813ce2">Mga MLX model (macOS lang, sa CI lang sinubukan)</h3>
+    <p data-i18n="ac9aaad0">Sa macOS, mababasa rin ng sariling engine ang mga folder ng <strong>MLX</strong> model mula sa Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> at safetensors), una para sa Qwen 2 / 2.5, Qwen 3 at Llama 3.x, sa 2, 3, 4, 5, 6 at 8-bit at float na weights (ang 2 hanggang 5 bits ay eksaktong ire-repack; ang 6 at 8 bits ay ire-requantize sa 8-bit). Hindi ginagamit ang llama.cpp para sa mga ito at walang converter na kasangkot: direktang binabasa ang folder at ire-repack ang mga weight sa sariling mga block ng engine (<code>Q4_1</code> para sa 2 hanggang 4 bits). Maaari ka ring magturo sa folder na nasa disk na o mag-paste ng Hugging Face address (sinubukan lang gamit ang mga synthetic na folder at server). Nakikita ang MLX tab ng pahina ng Mga Model sa lahat ng system, ngunit ang pag-download at paggamit ng mga model na ito ay naka-enable lang sa macOS; sa iba, naka-off ang mga button nito at sinasabi kung bakit. Galing ang mga download sa piniling listahan at bawat file ay sinusuri laban sa isang SHA-256.</p>
+    <div data-i18n="18836390" class="note"><strong>Tapat na kalagayan:</strong> binuo at sinubukan sa Windows gamit ang mga test file. Sa CI, sa isang macOS Apple Silicon runner, nag-load ang totoong Qwen3 MLX models (4-bit at 8-bit) at sumagot ng isang tanong; wala pang gumamit nito nang mano-mano sa Mac, at ang 2, 3, 5 at 6-bit na lapad at ang pag-import ng folder at address ay hindi pa tumakbo sa totoong Mac. Pabago-bago ang bilis sa mga shared runner, at ang katumpakan (ang 4-bit na MLX model ay maaaring mas hindi tumpak kaysa sa parehong model bilang <code>Q4_K_M</code>) ay nakadepende sa model. CPU lang; ang Phi at mga model na wala sa mga pamilyang nasa itaas ay hindi pa suportado.</div>
     <p data-i18n="a68818a8" class="muted">Hindi saklaw ng pagpapatunay: Gemma 3 12B pataas, at mga kontekstong lampas sa humigit-kumulang 8 libong token sa mga Phi longrope na model.</p>
   </div>
 </section>
@@ -606,14 +606,14 @@
       <li data-i18n="355678f1">Manu-manong sinubukan sa <strong>isang Windows 10 na makina</strong>. Ang Linux x86-64, Linux ARM64 at macOS Apple Silicon ay tumakbo lamang sa mga virtual machine ng CI (isang round sa pinagsasaluhang mga runner: walang pahayag tungkol sa bilis, karamihan maliliit na model, walang tunay na GPU, walang paggamit ng tao).</li>
       <li data-i18n="cfcb7821">Nasukat ang suporta sa GPU sa isang mababang uri ng card lang.</li>
       <li data-i18n="43250925">Wala pang pre-built na binary, installer, o code signing.</li>
-      <li data-i18n="afda00a3">Ang mga modelong MLX (macOS lang) ay binuo at sinubok sa Windows gamit ang mga test file at emulated na NEON; hindi pa napatakbo sa Mac at wala pang totoong modelong MLX na na-load.</li>
-      <li data-i18n="0803f385">Sa ARM64, ang mga NEON kernel ay na-validate sa pamamagitan ng emulation, cross-compilation, at self-test (walang available na ARM na makina), kaya hindi pa nasusukat ang bilis nila.</li>
+      <li data-i18n="91936da2">Ang mga MLX model (macOS lang) ay binuo at sinubukan sa Windows gamit ang mga test file; tumakbo ang totoong Qwen3 MLX models sa CI sa isang macOS runner, ngunit wala pang gumamit sa mga ito nang mano-mano sa Mac.</li>
+      <li data-i18n="c86b71c7">Sa ARM64, tama ang sariling engine (napatunayan sa pamamagitan ng emulation, cross-compilation, isang self-test at mga CI runner) ngunit malinaw na mas mabagal kaysa llama.cpp: walang totoong telepono, Raspberry Pi o Windows ARM na makinang sinubukan, at ang mga numero ng bilis ay galing sa mga shared CI runner.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Nakaplano</h3>
     <ul>
       <li data-i18n="1d985d98">Bilis ng prefill para sa mga 1B hanggang 3B na model: mga kernel na mas kaunti ang instruction bawat multiply-accumulate, AVX-VNNI, isang LTO release build, at muling pagsukat ng Llama 3.2 3B.</li>
-      <li data-i18n="52a7d453">NEON: sukatin sa totoong ARM (Apple Silicon, Raspberry Pi 5); gamitin ang <code>sdot</code>.</li>
-      <li data-i18n="2c3a815c">MLX: unang totoong pagsubok sa Mac (maliliit na modelo, logits laban sa float na modelo, chat, bilis); pagkatapos ay MLX 8-bit at mas maraming pamilya ng modelo.</li>
+      <li data-i18n="6df87f42">NEON: sukatin ang bagong <code>sdot</code> kernels sa totoong ARM, saka ilapit ang bilis sa llama.cpp (mga na-repack na weight, <code>i8mm</code>).</li>
+      <li data-i18n="d09a9f11">MLX: unang totoong pagsubok nang mano-mano sa Mac (maliliit na model, logits laban sa float model, chat, bilis); pagkatapos ay mas maraming pamilya ng model.</li>
       <li data-i18n="800bc2d7">API: mas maraming model na may tool calling; subukan sa totoong mga editor.</li>
       <li data-i18n="3639d5b2">Distribusyon: mga binary na ginawa ng CI (MSVC sa Windows), opsyonal na master password o OS keystore para sa history key, isang katalogong naa-update.</li>
     </ul>

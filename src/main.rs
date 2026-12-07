@@ -29,6 +29,7 @@ mod llama_opts;
 mod lora_api;
 mod logprobs;
 mod mlx_api;
+mod mlx_hf;
 mod netcfg;
 mod netfail;
 mod native;

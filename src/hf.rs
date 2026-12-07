@@ -167,6 +167,16 @@ fn bad_input() -> String {
 /// Reads what the user typed. Accepts `https://huggingface.co/<user>/<repo>[/tree/<rev>]`, `<user>/<repo>`,
 /// `huggingface.co/<user>/<repo>` and file links (`/blob/<rev>/<file>.gguf`, `/resolve/<rev>/<file>.gguf`).
 pub fn parse_input(input: &str) -> Result<Target, String> {
+    parse_target(input, true)
+}
+
+/// The address of a whole repository (MLX folders): like `parse_input`, but a file link may point at any file (the file is ignored,
+/// the repository and the revision are kept).
+pub fn parse_repo_input(input: &str) -> Result<Target, String> {
+    parse_target(input, false)
+}
+
+fn parse_target(input: &str, gguf_only: bool) -> Result<Target, String> {
     let s = input.trim().trim_matches(|c| c == '"' || c == '\'').trim();
     if s.is_empty() || s.len() > 600 || s.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(bad_input());
@@ -204,11 +214,13 @@ pub fn parse_input(input: &str) -> Result<Target, String> {
         }
         Some("blob" | "resolve") => {
             rev = segs.get(3).cloned().ok_or_else(bad_input)?;
-            let f = segs[4..].join("/");
-            if !valid_repo_path(&f) {
-                return Err(coded("err_hf_not_gguf", &[], "Only .gguf files can be added."));
+            if gguf_only {
+                let f = segs[4..].join("/");
+                if !valid_repo_path(&f) {
+                    return Err(coded("err_hf_not_gguf", &[], "Only .gguf files can be added."));
+                }
+                file = Some(f);
             }
-            file = Some(f);
         }
         _ => {}
     }
@@ -226,6 +238,8 @@ pub struct HfFile {
     pub size: u64,
     /// `lfs.sha256`; `None` = the repository publishes no SHA-256 for this file (it is then refused)
     pub sha256: Option<String>,
+    /// `blobId`: the git blob id (SHA-1) the listing publishes for every file; the only proof of a file that is not in LFS (MLX folders)
+    pub blob_id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -250,6 +264,11 @@ fn not_found(repo: &str) -> String {
 
 /// What the API said about a repository. Gated repositories are refused here (they need an account and a token).
 pub fn parse_listing(repo: &str, v: &Value) -> Result<Listing, String> {
+    parse_listing_with(repo, v, &valid_repo_path)
+}
+
+/// `parse_listing` keeping the files `keep` accepts (the `.gguf` rule for models, the top-level files of an MLX folder).
+pub fn parse_listing_with(repo: &str, v: &Value, keep: &dyn Fn(&str) -> bool) -> Result<Listing, String> {
     if v["private"].as_bool() == Some(true) || v["disabled"].as_bool() == Some(true) {
         return Err(not_found(repo));
     }
@@ -272,10 +291,11 @@ pub fn parse_listing(repo: &str, v: &Value) -> Result<Listing, String> {
         .filter(|l| !l.is_empty());
     let mut files = Vec::new();
     for s in v["siblings"].as_array().into_iter().flatten().take(100_000) {
-        let Some(path) = s["rfilename"].as_str().filter(|p| valid_repo_path(p)) else { continue };
+        let Some(path) = s["rfilename"].as_str().filter(|p| keep(p)) else { continue };
         let size = s["lfs"]["size"].as_u64().or_else(|| s["size"].as_u64()).unwrap_or(0);
         let sha256 = s["lfs"]["sha256"].as_str().filter(|h| is_hex(h, 64)).map(str::to_ascii_lowercase);
-        files.push(HfFile { path: path.to_string(), size, sha256 });
+        let blob_id = s["blobId"].as_str().filter(|h| is_hex(h, 40)).map(str::to_ascii_lowercase);
+        files.push(HfFile { path: path.to_string(), size, sha256, blob_id });
     }
     let sha = v["sha"].as_str().filter(|h| is_hex(h, 40)).map(str::to_ascii_lowercase);
     Ok(Listing { sha, license, tags, files })
@@ -283,6 +303,11 @@ pub fn parse_listing(repo: &str, v: &Value) -> Result<Listing, String> {
 
 /// Reads the public listing of `t.repo` (an API GET, no credentials).
 pub async fn fetch_listing(t: &Target) -> Result<Listing, String> {
+    fetch_listing_with(t, &valid_repo_path).await
+}
+
+/// `fetch_listing` keeping the files `keep` accepts.
+pub async fn fetch_listing_with(t: &Target, keep: &(dyn Fn(&str) -> bool + Sync)) -> Result<Listing, String> {
     let base = base();
     let url = if t.rev == "main" { format!("{base}/api/models/{}?blobs=true", t.repo) } else { format!("{base}/api/models/{}/revision/{}?blobs=true", t.repo, t.rev) };
     let reply = |why: &str| coded("err_hf_reply", &[why], format!("Hugging Face sent an answer that could not be read ({why})."));
@@ -304,7 +329,7 @@ pub async fn fetch_listing(t: &Target) -> Result<Listing, String> {
         }
     }
     let v: Value = serde_json::from_slice(&body).map_err(|_| reply("not JSON"))?;
-    parse_listing(&t.repo, &v)
+    parse_listing_with(&t.repo, &v, keep)
 }
 
 // ------------------------------------------------------------------------------------------------------ the choices

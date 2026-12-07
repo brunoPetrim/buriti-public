@@ -40,6 +40,12 @@ impl Downloads {
     /// and the free disk space (for what is still missing) are checked BEFORE anything is written. Progress through the
     /// existing downloads route with `kind: "mlx"`. An installed folder of that name is refused (remove it first).
     pub fn start_folder(self: &Arc<Self>, paths: Paths, id: String, folder: String, files: Vec<PartSpec>) -> Result<(), String> {
+        self.start_folder_with(paths, id, folder, files, None)
+    }
+
+    /// `start_folder` with a `check` that judges the finished folder (inside `<folder>.partdir`, every file under its final name)
+    /// before the folder is renamed into place; when it fails the download is deleted and the error is the job's error.
+    pub fn start_folder_with(self: &Arc<Self>, paths: Paths, id: String, folder: String, files: Vec<PartSpec>, check: Option<super::FolderCheck>) -> Result<(), String> {
         if !plain_folder_id(&folder) || files.is_empty() || files.len() > 200 {
             return Err(plan_err());
         }
@@ -73,7 +79,7 @@ impl Downloads {
         let cancel = self.begin(&id, "mlx", total)?;
         let this = self.clone();
         tokio::spawn(async move {
-            let res = this.folder_job(&id, &part_dir, &final_dir, &files, &cancel).await;
+            let res = this.folder_job(&id, &part_dir, &final_dir, &files, &cancel, check).await;
             if let Err(e) = &res {
                 if crate::errcode::code_of(e).as_deref() == Some("err_cancelled") {
                     let _ = tokio::fs::remove_dir_all(&part_dir).await;
@@ -84,7 +90,7 @@ impl Downloads {
         Ok(())
     }
 
-    async fn folder_job(&self, id: &str, part_dir: &Path, final_dir: &Path, files: &[PartSpec], cancel: &AtomicBool) -> Result<(), String> {
+    async fn folder_job(&self, id: &str, part_dir: &Path, final_dir: &Path, files: &[PartSpec], cancel: &AtomicBool, check: Option<super::FolderCheck>) -> Result<(), String> {
         tokio::fs::create_dir_all(part_dir).await.map_err(io_err)?;
         let n = files.len();
         let mut before = 0u64;
@@ -104,6 +110,14 @@ impl Downloads {
                 return Err(io_err(e));
             }
             done.push(f);
+        }
+        if let Some(check) = check {
+            let dir = part_dir.to_path_buf();
+            let verdict = tokio::task::spawn_blocking(move || check(&dir)).await.map_err(|e| coded("err_dl_io", &[&e.to_string()], format!("Could not read or write the file: {e}")));
+            if let Err(e) = verdict.and_then(|v| v) {
+                let _ = tokio::fs::remove_dir_all(part_dir).await;
+                return Err(e);
+            }
         }
         if final_dir.exists() {
             return Err(coded("err_dl_plan", &[], "This model is already installed; remove it first."));

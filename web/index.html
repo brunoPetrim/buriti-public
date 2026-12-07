@@ -193,7 +193,7 @@
   .mylist li:first-child { border-top:0; }
   .mylist .nm { flex:1 1 16ch; overflow-wrap:anywhere; direction:ltr; text-align:start; }
   /* MLX-T7: sub-tabs of Models and the MLX cards; an action that is not available stays focusable and says why */
-  .subtabs { display:flex; gap:4px; margin:8px 0 4px; border-bottom:1px solid var(--line); }
+  .subtabs { display:flex; gap:4px; margin:8px 0 16px; border-bottom:1px solid var(--line); }
   .subtab { font:inherit; background:none; color:var(--muted); border:1px solid transparent; border-bottom:0; border-radius:8px 8px 0 0; padding:6px 16px; cursor:pointer; margin-bottom:-1px; }
   .subtab[aria-selected=true] { background:var(--card); color:var(--fg); border-color:var(--line); font-weight:600; }
   .mlx-list { list-style:none; margin:0; padding:0; }
@@ -367,14 +367,49 @@
     </div>
     <!-- MLX-T7 panel -->
     <div id="mp-mlx" role="tabpanel" aria-labelledby="mt-mlx" hidden>
-      <h3 id="mlx-h" data-i18n="mlx_title"></h3>
+      <h3 id="mlx-h" class="sr" data-i18n="mlx_title"></h3>
       <p class="hint" data-i18n="mlx_intro"></p>
       <p class="hint" data-i18n="cat_license_note"></p>
       <span id="mlx-why" class="sr"></span>
       <div id="mlx-banner" class="card warn" hidden></div>
       <p class="hint" id="mlx-msg" hidden></p>
       <p class="hint" id="mlx-empty" data-i18n="mlx_empty" hidden></p>
+      <!-- same order as the GGUF tab: the filter, the models, then the cards that add your own -->
+      <div id="mlxfilter" class="catfilter" role="group"></div>
+      <p class="hint" id="mlxnone" data-i18n="flt_none" hidden></p>
       <ul id="mlx-list" class="mlx-list" aria-labelledby="mlx-h"></ul>
+      <!-- use a model folder that is already on this computer (the app's file browser; never copied or uploaded) -->
+      <div class="card" id="mlxl-card">
+        <h4 id="mlxl-h" data-i18n="mlxl_title"></h4>
+        <p class="hint" data-i18n="mlxl_intro"></p>
+        <div class="row"><button class="btn sec mlx-btn" type="button" id="mlxl-pick" data-i18n="mlxl_pick"></button></div>
+        <p class="hint" id="mlxl-msg" hidden></p>
+        <div id="mlxl-res" hidden>
+          <div class="cat-title"><strong id="mlxl-name"></strong></div>
+          <div class="row" id="mlxl-chips" style="margin-top:6px"></div>
+          <div id="mlxl-fit"></div>
+          <div class="hint" id="mlxl-where"></div>
+          <div class="row"><button class="btn mlx-btn" type="button" id="mlxl-use" data-i18n="mlxl_use"></button></div>
+        </div>
+      </div>
+      <!-- add an MLX repository by Hugging Face address (public listing, pinned commit, every file checked) -->
+      <div class="card" id="mlxh-card">
+        <h4 id="mlxh-h" data-i18n="mlxh_title"></h4>
+        <p class="hint" data-i18n="mlxh_intro"></p>
+        <form id="mlxh-form" class="row" novalidate>
+          <label for="mlxh-input" class="sr" data-i18n="mlxh_label"></label>
+          <input id="mlxh-input" type="text" autocomplete="off" spellcheck="false" inputmode="url" data-i18n-ph="mlxh_ph" style="flex:1 1 18em">
+          <button class="btn sec" type="submit" id="mlxh-look" data-i18n="hf_look"></button>
+        </form>
+        <p class="hint" id="mlxh-msg" hidden></p>
+        <div id="mlxh-res" hidden>
+          <div class="cat-title"><strong id="mlxh-name"></strong></div>
+          <div class="row" id="mlxh-chips" style="margin-top:6px"></div>
+          <div class="hint" id="mlxh-verify"></div>
+          <div class="row" id="mlxh-act"></div>
+        </div>
+        <ul id="mlxh-jobs" class="mylist" aria-labelledby="mlxh-h"></ul>
+      </div>
     </div>
   </section>
 
@@ -385,8 +420,8 @@
 
     <label for="enginekind" data-i18n="engine_kind_label"></label>
     <select id="enginekind">
-      <option value="llama" data-i18n="engine_llama"></option>
       <option value="native" data-i18n="engine_native"></option>
+      <option value="llama" data-i18n="engine_llama"></option>
     </select>
     <p class="hint" data-i18n="native_hint"></p>
     <div id="procbox" hidden>
@@ -1018,9 +1053,10 @@ function renderSetup() {
   const eng = DL.engine;
   const engineBtns = hasEngine ? h("span", { class: "hint" }, t(native ? "engine_native" : "engine_ok")) :
     (eng && eng.state === "running") ? dlBox("engine") :
-    h("span", {}, h("button", { class: "btn sm", onclick: () => post("/engine/download", { backend: "cpu" }).then(pollDownloads).catch((e) => alert(tm(e.message))) }, t("engine_dl_cpu")), " ",
+    // the built-in engine first and highlighted (D193); the llama.cpp downloads are the alternative
+    h("span", {}, h("button", { class: "btn sm", onclick: useNative }, t("engine_native")), " ",
+      h("button", { class: "btn sec sm", onclick: () => post("/engine/download", { backend: "cpu" }).then(pollDownloads).catch((e) => alert(tm(e.message))) }, t("engine_dl_cpu")), " ",
       SYS.os === "macos" ? null : h("button", { class: "btn sec sm", onclick: () => post("/engine/download", { backend: "vulkan" }).then(pollDownloads).catch((e) => alert(tm(e.message))) }, t("engine_dl_gpu")),
-      " ", h("button", { class: "btn sec sm", onclick: useNative }, t("engine_native")),
       eng && eng.state === "error" ? dlBox("engine") : null);
   el.append(h("div", { class: "card" },
     h("strong", {}, t("setup_title")),
@@ -1221,14 +1257,16 @@ setInterval(pollDownloads, 1000);
 const dlg = $("dlg");
 let PICK_DOCS = null; // set while the browser chooses documents (D104) instead of a model
 let PICK_GGUF = null; // set while the browser chooses a .gguf for something else than the model (a LoRA adapter, D127)
+let PICK_DIR = null; // set while the browser chooses a model FOLDER (MLX): only folders are listed and "Use this folder" picks the open one
 async function browse(path) {
   try {
     const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=docs" : ""))).json();
-    $("fsuse").hidden = !PICK_DOCS || !r.path; $("fsuse").onclick = () => { dlg.close(); PICK_DOCS(r.path); };
+    $("fsuse").hidden = !(PICK_DOCS || PICK_DIR) || !r.path; $("fsuse").onclick = () => { dlg.close(); (PICK_DOCS || PICK_DIR)(r.path); };
     $("fspath").textContent = r.path || t("browse_pc");
     $("fsup").disabled = !r.path; $("fsup").onclick = () => browse(r.parent || "");
     const list = $("fslist"); list.innerHTML = "";
     for (const e of r.entries) {
+      if (PICK_DIR && !e.dir) continue;
       list.append(h("button", { type: "button", class: "fsrow", onclick: () => (e.dir ? browse(e.path) : PICK_GGUF ? (dlg.close(), PICK_GGUF(e.path)) : PICK_DOCS ? (dlg.close(), PICK_DOCS(e.path)) : chooseFile(e.path)) },
         ico(e.dir ? "folder" : "file", 18), h("span", {}, e.name), e.size ? h("span", { class: "sz" }, PICK_DOCS || PICK_GGUF ? fmtSize(e.size) : fmtGB(e.size)) : null));
     }
@@ -1236,9 +1274,10 @@ async function browse(path) {
     if (dlg.open) { const a = document.activeElement; if (!a || a === document.body || a.disabled || !dlg.contains(a)) (list.querySelector(".fsrow") || $("fsclose")).focus(); }
   } catch (e) { $("fslist").textContent = t("error") + ": " + tm(e.message); }
 }
-async function openBrowse() { PICK_DOCS = null; PICK_GGUF = null; dlg.showModal(); await browse(""); }
-async function browseDocs(pick) { PICK_DOCS = pick; PICK_GGUF = null; dlg.showModal(); await browse(""); }
-async function pickGguf(pick) { PICK_DOCS = null; PICK_GGUF = pick; dlg.showModal(); await browse(""); }
+async function openBrowse() { PICK_DOCS = null; PICK_GGUF = null; PICK_DIR = null; dlg.showModal(); await browse(""); }
+async function browseDocs(pick) { PICK_DOCS = pick; PICK_GGUF = null; PICK_DIR = null; dlg.showModal(); await browse(""); }
+async function pickGguf(pick) { PICK_DOCS = null; PICK_GGUF = pick; PICK_DIR = null; dlg.showModal(); await browse(""); }
+async function pickDir(pick) { PICK_DOCS = null; PICK_GGUF = null; PICK_DIR = pick; dlg.showModal(); await browse(""); }
 async function chooseFile(p) {
   dlg.close();
   try {
@@ -3038,7 +3077,8 @@ function applyLang() {
 
 // ---------- MLX tab (Hugging Face folders in the MLX format). Always browsable; the actions that need macOS are real buttons that
 // stay focusable with aria-disabled="true", say why (tooltip + hidden text read through aria-describedby) and do nothing on click.
-let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {};
+let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {}, MLXL = null, MLXH = null, MLXH_BUSY = false, MLXH_SIG = "";
+const MLXH_GONE = new Set();
 function mlxSub(name, focus) {
   MLX_SUB = name === "mlx" ? "mlx" : "gguf";
   for (const n of ["gguf", "mlx"]) {
@@ -3072,21 +3112,61 @@ async function loadMlx() {
   renderMlx();
 }
 function mlxJob(id) { return DL["mlx:" + id]; }
+// filter by use, like the GGUF tab: the MLX engine reads only text, so the uses here are conversation and code
+// (not remembered: the page always opens with everything)
+const MLX_USES = ["chat", "code"];
+const mlxUseOn = new Set(MLX_USES);
+const mlxIsCoder = (e) => /coder/i.test(e.id);
+const mlxUsesOf = (e) => [mlxIsCoder(e) ? "code" : "chat"];
+const mlxShows = (e) => mlxUseOn.size === MLX_USES.length || mlxUsesOf(e).some((u) => mlxUseOn.has(u));
+function renderMlxFilter() {
+  const el = $("mlxfilter");
+  el.setAttribute("aria-label", t("flt_label"));
+  if (!el.firstChild) {
+    for (const id of ["all", ...MLX_USES]) {
+      el.append(h("button", { type: "button", class: "fbadge", "data-use": id, onclick: () => {
+        if (id === "all") { const full = mlxUseOn.size === MLX_USES.length; mlxUseOn.clear(); if (!full) MLX_USES.forEach((u) => mlxUseOn.add(u)); }
+        else if (!mlxUseOn.delete(id)) mlxUseOn.add(id);
+        renderMlx(true);
+      } }, ""));
+    }
+  }
+  for (const b of el.children) {
+    const id = b.dataset.use;
+    b.textContent = t("flt_" + id);
+    b.setAttribute("aria-pressed", String(id === "all" ? mlxUseOn.size === MLX_USES.length : mlxUseOn.has(id)));
+  }
+  $("mlxnone").hidden = mlxUseOn.size > 0;
+}
+// the model suggested for this computer: same rule as the GGUF catalog (threads cap the size; where the server says a model
+// does not fit it is not suggested and one with room comes first); a coder model is never suggested on its own
+function mlxRecommended() {
+  if (!SYS || !MLX || !MLX.entries.length) return null;
+  const th = SYS.cpu_threads, maxSize = th <= 4 ? 1.2e9 : th <= 8 ? 2.2e9 : 1e13;
+  const ok = MLX.entries.filter((e) => !mlxIsCoder(e) && e.size <= maxSize);
+  const verdictOf = (e) => (e.fit && e.fit.verdict) || "unknown";
+  const fits = ok.filter((e) => verdictOf(e) !== "no_fit"), roomy = fits.filter((e) => verdictOf(e) !== "tight");
+  const base = roomy.length ? roomy : fits.length ? fits : ok;
+  return base.length ? base.reduce((a, b) => (b.size > a.size ? b : a)).id : null;
+}
 function renderMlx(force) {
   if (!MLX) return;
   const running = MLX.entries.filter((e) => { const p = mlxJob(e.id); return p ? p.state === "running" : e.installing; }).map((e) => e.id);
-  const sig = JSON.stringify([LANG, MLX, running]);
+  const sig = JSON.stringify([LANG, MLX, running, [...mlxUseOn], SYS && [SYS.ram_mb, SYS.cpu_threads]]);
   if (force || sig !== MLX_SIG) {
     MLX_SIG = sig;
     const off = !MLX.supported, why = t("mlx_only_macos");
     $("mlx-why").textContent = off ? why : "";
     const bn = $("mlx-banner"); bn.hidden = !off; bn.textContent = off ? t("mlx_browse_only") : "";
     $("mlx-empty").hidden = MLX.entries.length > 0;
-    $("mlx-list").replaceChildren(...MLX.entries.map(mlxCard));
+    renderMlxFilter();
+    const rec = mlxRecommended();
+    $("mlx-list").replaceChildren(...MLX.entries.filter(mlxShows).map((e) => mlxCard(e, e.id === rec)), ...(MLX.added || []).map(mlxAddedCard));
+    mlxlGate(); mlxhRender();
   }
   mlxProgress();
 }
-function mlxCard(e) {
+function mlxCard(e, isRec) {
   const running = running_(e), name = e.name || e.id;
   const prog = h("span", { class: "mlx-prog", "data-id": e.id });
   const actions = [];
@@ -3100,7 +3180,7 @@ function mlxCard(e) {
   }
   const lic = e.license ? (e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
   return h("li", { class: "card", id: "mlx-" + e.id },
-    h("div", { class: "cat-title" }, h("strong", {}, name), e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
+    h("div", { class: "cat-title" }, h("strong", {}, name), isRec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
     h("div", { class: "row", style: "margin-top:6px" },
       chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip("", fmt(t("mlx_quant"), { bits: e.bits, group: e.group })),
       chip(t("cat_ctx"), String(e.ctx)), chip(t("cat_license"), lic)),
@@ -3113,7 +3193,7 @@ function mlxCard(e) {
 function running_(e) { const p = mlxJob(e.id); return p ? p.state === "running" : !!e.installing; }
 // progress and errors are updated in place (rebuilding the card every second would drop the keyboard focus)
 function mlxProgress() {
-  for (const el of $("mlx-list").querySelectorAll(".mlx-prog")) {
+  for (const el of document.querySelectorAll("#mlx-list .mlx-prog, #mlxh-jobs .mlx-prog")) {
     const id = el.dataset.id, p = mlxJob(id);
     let bar = el.querySelector("progress"), txt = el.querySelector(".pt"), cancel = el.querySelector("button");
     if (p && p.state === "running") {
@@ -3146,7 +3226,111 @@ async function mlxRemove(e) {
     mlxMsg(fmt(t("mlx_removed"), { name }));
   } catch (x) { mlxMsg(tm(x.message)); }
 }
-function mlxRelang() { renderMlx(true); }
+function mlxRelang() { renderMlx(true); mlxlRender(); mlxhRender(true); }
+// ---------- MLX: add a repository by Hugging Face address (public listing, one pinned commit, every file checked; no account)
+function mlxhMsg(text, bad) {
+  const m = $("mlxh-msg"); m.hidden = !text; m.textContent = text || ""; m.style.color = bad ? "var(--err)" : "";
+  if (text) announce(text);
+}
+$("mlxh-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (MLXH_BUSY) return;
+  const input = $("mlxh-input").value.trim();
+  if (!input) { mlxhMsg(t("hf_empty"), true); $("mlxh-input").focus(); return; }
+  MLXH_BUSY = true; $("mlxh-look").setAttribute("aria-disabled", "true");
+  mlxhMsg(t("hf_looking"));
+  try {
+    const res = await (await post("/mlx/hf/lookup", { input })).json();
+    MLXH = { input, res };
+    mlxhMsg(fmt(t("mlxh_found"), { repo: res.repo }), false);
+  } catch (e) { MLXH = null; mlxhMsg(fmt(t("mlxh_refused"), { reason: tm(e.message) }), true); }
+  MLXH_BUSY = false; $("mlxh-look").removeAttribute("aria-disabled");
+  mlxhRender(true);
+};
+function mlxhRender(force) {
+  const r = MLXH && MLXH.res, jobs = Object.values(DL).filter((p) => p.kind === "mlx" && !(MLX && MLX.entries.some((e) => "mlx:" + e.id === p.id)) && p.state !== "done" && !(p.state !== "running" && MLXH_GONE.has(p.id + ":" + p.state)));
+  const sig = JSON.stringify([LANG, !!(MLX && MLX.supported), r && [MLXH.input, r.repo, r.installed], jobs.map((p) => [p.id, p.state])]);
+  if (force || sig !== MLXH_SIG) {
+    MLXH_SIG = sig;
+    $("mlxh-res").hidden = !r;
+    if (r) {
+      $("mlxh-name").textContent = r.repo;
+      const lic = r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown");
+      $("mlxh-chips").replaceChildren(chip(t("mlxl_arch"), r.arch), chip("", r.quant === "unknown" ? t("mlxh_q_unknown") : t("mlxl_q_" + r.quant)), chip("", fmt(t("mlxl_layers"), { n: r.layers })), chip(t("cat_ctx"), String(r.ctx)),
+        chip("", fmtGB(r.size)), chip("", lic), h("a", { href: r.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
+      $("mlxh-verify").textContent = r.installed ? t("mlxh_installed") : t("mlxh_verify");
+      $("mlxh-act").replaceChildren(...(r.installed ? [] : [mlxBtn(t("hf_dl"), fmt(t("hf_dl_for"), { name: r.repo }), mlxhDownload)]));
+    }
+    $("mlxh-jobs").replaceChildren(...jobs.map((p) => {
+      const name = p.id.slice(4), li = h("li", {}, h("span", { class: "nm" }, name), h("span", { class: "mlx-prog", "data-id": name }));
+      if (p.state === "error") li.append(h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("hf_dismiss_for"), { name }), onclick: () => { MLXH_GONE.add(p.id + ":error"); mlxhRender(true); $("mlxh-input").focus(); } }, t("hf_dismiss")));
+      return li;
+    }));
+  }
+  mlxProgress();
+}
+async function mlxhDownload() {
+  if (!MLXH) return;
+  try {
+    const a = await (await post("/mlx/hf/download", { input: MLXH.input })).json();
+    announce(fmt(t("hf_started"), { name: a.id })); MLXH_GONE.delete("mlx:" + a.id + ":error"); await pollDownloads(); mlxhRender(true);
+  } catch (e) { mlxhMsg(fmt(t("mlxh_refused"), { reason: tm(e.message) }), true); }
+}
+// a folder that is not a catalog model (added by address, or put into the models folder by hand)
+function mlxAddedCard(a) {
+  const src = a.source || {}, name = src.repo || a.id;
+  const lic = src.license ? fmt(t("hf_license"), { license: src.license }) : null;
+  return h("li", { class: "card", id: "mlx-" + a.id },
+    h("div", { class: "cat-title" }, h("strong", {}, name), h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have"))),
+    h("div", { class: "row", style: "margin-top:6px" }, lic ? chip("", lic) : null, src.revision ? chip("", String(src.revision).slice(0, 8)) : null,
+      src.page ? h("a", { href: src.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
+    a.fit ? fitBlock(a.fit, "mlxa:" + a.id) : null,
+    h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
+    h("div", { class: "hint" }, t("mlx_native_note")),
+    h("div", { class: "row" }, mlxBtn(t("mlx_use"), fmt(t("mlx_use_for"), { name }), () => mlxUse({ id: a.id })),
+      h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("mlx_remove_for"), { name }), onclick: () => mlxRemove({ id: a.id, name }) }, t("mlx_remove"))));
+}
+// ---------- MLX: use a model folder that is already on this computer (the app's file browser; nothing is copied or uploaded)
+// MLXL: what the server said about the folder picked last (declared with MLX above)
+function mlxlMsg(txt, err) { const m = $("mlxl-msg"); m.textContent = txt || ""; m.hidden = !txt; m.style.color = err ? "var(--err)" : ""; if (txt) announce(txt); }
+// outside macOS the buttons stay focusable with aria-disabled and say why (same pattern as the catalog buttons)
+function mlxlGate() {
+  const off = !mlxOn();
+  for (const id of ["mlxl-pick", "mlxl-use"]) {
+    const b = $(id);
+    if (off) { b.setAttribute("aria-disabled", "true"); b.dataset.tip = t("mlx_only_macos"); b.setAttribute("aria-describedby", "mlx-why"); }
+    else { b.removeAttribute("aria-disabled"); delete b.dataset.tip; b.removeAttribute("aria-describedby"); }
+  }
+}
+function mlxlRender() {
+  const i = MLXL; $("mlxl-res").hidden = !i;
+  if (!i) return;
+  $("mlxl-name").textContent = i.name;
+  $("mlxl-chips").replaceChildren(chip(t("mlxl_arch"), i.arch), chip("", t("mlxl_q_" + i.quant)), chip("", fmt(t("mlxl_layers"), { n: i.layers })), chip(t("cat_ctx"), String(i.ctx)),
+    chip("", fmt(t("mlxl_size"), { size: fmtGB(i.size) })), chip("", fmt(t("mlxl_memory"), { size: fmtGB(i.memory) })));
+  $("mlxl-fit").replaceChildren(...[i.fit ? fitBlock(i.fit, "mlxl") : null].filter(Boolean));
+  $("mlxl-where").textContent = fmt(t("mlxl_where"), { path: i.path });
+  $("mlxl-use").setAttribute("aria-label", fmt(t("mlxl_use_for"), { name: i.name }));
+}
+async function mlxlCheck(path) {
+  MLXL = null; mlxlRender(); mlxlMsg(t("mlxl_checking"));
+  try {
+    MLXL = await (await post("/mlx/inspect", { path })).json();
+    mlxlMsg(""); mlxlRender(); announce(fmt(t("mlxl_ok"), { name: MLXL.name }));
+  } catch (e) { mlxlMsg(fmt(t("mlxl_refused"), { reason: tm(e.message) }), true); }
+}
+$("mlxl-pick").onclick = () => { if ($("mlxl-pick").getAttribute("aria-disabled") === "true") { announce(t("mlx_only_macos")); return; } pickDir(mlxlCheck); };
+$("mlxl-use").onclick = async () => {
+  if ($("mlxl-use").getAttribute("aria-disabled") === "true") { announce(t("mlx_only_macos")); return; }
+  if (!MLXL) return;
+  const before = currentModel();
+  try {
+    await post("/mlx/import", { path: MLXL.path });
+    await loadConfig(); onModelChosen(before);
+    await post("/engine/start").catch(() => {});
+    tab("chat"); refreshStatus(); showModelInfo();
+  } catch (e) { mlxlMsg(fmt(t("mlxl_refused"), { reason: tm(e.message) }), true); }
+};
 // download jobs (kind "mlx") come from the shared /api/downloads polling: react to each change of state once
 setInterval(() => {
   let reload = false;
@@ -3158,7 +3342,7 @@ setInterval(() => {
     if (p.state === "done") { reload = true; announce(fmt(t("mlx_done"), { name })); }
     else if (p.state === "error") { reload = true; let cd = ""; try { cd = JSON.parse(p.message).code; } catch {} if (cd !== "err_cancelled") announce(fmt(t("mlx_failed"), { name, reason: tm(p.message) })); }
   }
-  if (reload) loadMlx().then(() => typeof loadConfig === "function" && loadConfig()).catch(() => {}); else renderMlx();
+  if (reload) loadMlx().then(() => typeof loadConfig === "function" && loadConfig()).catch(() => {}); else { renderMlx(); mlxhRender(); }
 }, 1000);
 loadMlx();
 

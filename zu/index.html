@@ -171,15 +171,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Izinjini ezimbili</h2>
-    <p data-i18n="8a6dcd69" class="kicker">Wena ukhetha injini esebenzisa imodeli. Injini ye-Buriti iyindlela enye esikhundleni se-llama.cpp, hhayi okuyithathelayo indawo.</p>
+    <p data-i18n="bf246613" class="kicker">Wena ukhetha injini esebenzisa imodeli. Injini ye-Buriti iyinhloko futhi iyancomeka; i-llama.cpp iyindlela enye.</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, ilandwa ngokuhlolwa kwe-SHA-256 isebenze njengenqubo eyingane. Inketho ehambisana kakhulu, enohlobo lwe-Vulkan lwama-GPU.</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Injini ye-Buriti uqobo</h3>
         <p data-i18n="20159260">I-Rust ecwengekile, eyakhelwe ngaphakathi kwefayela lohlelo. Isebenza ku-CPU, futhi uma ufuna naku-GPU (<code>wgpu</code>). Bona <a href="#performance">Ukusebenza</a>.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, ilandwa ngokuhlolwa kwe-SHA-256 isebenze njengenqubo eyingane. Inketho ehambisana kakhulu, enohlobo lwe-Vulkan lwama-GPU.</p>
       </div>
     </div>
 
@@ -226,8 +226,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Isebenza ku-CPU</td><td data-i18n="fb360f9c" class="yes">yebo</td><td data-i18n="fb360f9c" class="yes">yebo</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ene-AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">yebo (ama-kernel acacile; indlela evamile esikhundleni yamanye ama-CPU)</td><td data-i18n="fb360f9c" class="yes">yebo</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ene-NEON</td><td data-i18n="fdba1d92">isetshenzisiwe; iqinisekiswe kuphela ngokulingisa (emulation), ukwakha ngokuphambene nokuhlolwa kwayo ngokwayo ngesikhathi sokusebenza. Isivinini asikalinganiswa</td><td data-i18n="fb360f9c" class="yes">yebo</td></tr>
-          <tr><td data-i18n="53a4c8fc">Amafolda amamodeli e-MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">i-macOS kuphela; yakhiwe yahlolwa ku-Windows ngamafayela okuhlola, ayikaze iqhutshwe ku-Mac</td><td data-i18n="fd128635" class="no">cha</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ene-NEON</td><td data-i18n="5a2b1e9d">isetshenzisiwe; iqinisekiswe ngokulingisa, ukwakha ngokuphambene, ukuhlolwa kwayo ngokwayo ngesikhathi sokusebenza futhi, kusukela ngo-2026-12-06, emishinini yangempela ye-ARM64 ku-CI (i-Linux ARM64 ne-Apple M1 ebonakalayo). Ihamba kancane kune-llama.cpp lapho (Linux ARM64, ukusebenza kanye: cishe u-21 kuya ku-43% ekufundeni i-prompt no-48 kuya ku-53% ekukhiqizeni); i-llama.cpp iyona ekhethwa kangcono ku-ARM ngokwesivinini</td><td data-i18n="fb360f9c" class="yes">yebo</td></tr>
+          <tr><td data-i18n="53a4c8fc">Amafolda amamodeli e-MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">i-macOS kuphela; ihlolwe ku-Windows ngamafayela okuhlola futhi, ku-CI, ngamamodeli e-Qwen3 angempela ku-runner ye-macOS; ayikaze isetshenziswe ngesandla ku-Mac</td><td data-i18n="fd128635" class="no">cha</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">ngokuzikhethela; kuzanywe ku-GPU eyodwa</td><td data-i18n="4a6856d2">ngokwe-llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">ziyenqatshwa ngomyalezo ocacile</td><td data-i18n="fb360f9c" class="yes">yebo</td></tr>
           <tr><td data-i18n="09e871c9">Izithombe</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">cha</td></tr>
@@ -236,9 +236,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">Amamodeli e-MLX (i-macOS kuphela, awahlolwanga ku-Mac)</h3>
-    <p data-i18n="224d31c9">Ku-macOS injini yayo ingafunda namafolda amamodeli e-<strong>MLX</strong> avela ku-Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ne-safetensors), kuqala nge-Qwen 2 / 2.5, i-Qwen 3 ne-Llama 3.x, ngamaweights e-4-bit nawe-float. I-llama.cpp ayisetshenziswa kuwo futhi akukho sishintshi: ifolda ifundwa ngqo namaweights e-4-bit aphinde ahlanganiswe emabhlokhini e-<code>Q4_1</code> enjini. Ithebhu ye-MLX yekhasi lamaMamodeli ibonakala kuzo zonke izinhlelo, kodwa ukulanda nokusebenzisa lawa mamodeli kunikwe amandla ku-macOS kuphela; kwenye indawo izinkinobho zayo zivaliwe futhi zichaza isizathu. Ukulanda kuvela ohlwini olukhethiwe futhi ifayela ngalinye liyahlolwa nge-SHA-256.</p>
-    <div data-i18n="d2bffd19" class="note"><strong>Isimo sangempela:</strong> lokhu kwakhiwe futhi kwahlolwa ku-Windows kuphela, ngamafayela okuhlola ne-NEON elingiswayo. Akukaze kuqhutshwe ku-Mac, futhi alikho imodeli ye-MLX yangempela eselayishiwe noma ebuzwe umbuzo. Isivinini, ukunemba (imodeli ye-MLX ye-4-bit ingase inganembi kakhulu kunemodeli efanayo ngendlela ye-<code>Q4_K_M</code>), ukusetshenziswa kwememori nesifanekiso sengxoxo (chat template) samamodeli angempela akukaqinisekiswa. I-CPU kuphela; i-MLX ye-8-bit ne-Mistral, i-Gemma ne-Phi ezivela emafolda e-MLX akusekelwa okwamanje.</div>
+    <h3 data-i18n="c5813ce2">Amamodeli e-MLX (i-macOS kuphela, ahlolwe ku-CI kuphela)</h3>
+    <p data-i18n="ac9aaad0">Ku-macOS injini yayo ingafunda nezifolda zamamodeli e-<strong>MLX</strong> ezivela ku-Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ne-safetensors), kuqala ku-Qwen 2 / 2.5, Qwen 3 ne-Llama 3.x, ngamaphawundi angu-2, 3, 4, 5, 6 no-8 bit ne-float (angu-2 kuya ku-5 bit apakishwa kabusha ngokuqondile; angu-6 no-8 bit enziwa kabusha i-quantized abe ngu-8-bit). I-llama.cpp ayisetshenziswa kuwo futhi akukho sishintshi esibandakanyekile: ifolda ifundwa ngqo futhi amaphawundi apakishwa kabusha emabhulokini enjini uqobo (<code>Q4_1</code> ye-2 kuya ku-4 bit). Ungakwazi futhi ukukhomba ifolda esevele ise-disk noma unamathisele ikheli le-Hugging Face (kuhlolwe ngezifolda namaseva okulingisa kuphela). Ithebhu ye-MLX yekhasi lamaModeli iyabonakala kuzo zonke izinhlelo, kodwa ukudawunilodwa nokusebenzisa lawa mamodeli kunikwe amandla ku-macOS kuphela; kwezinye izinkinobho zivaliwe futhi zitshele isizathu. Okudawunilodwayo kuvela ohlwini olukhethiwe futhi ifayela ngalinye liqinisekiswa nge-SHA-256.</p>
+    <div data-i18n="18836390" class="note"><strong>Isimo sangempela:</strong> yakhiwe futhi yahlolwa ku-Windows ngamafayela okuhlola. Ku-CI, ku-runner ye-macOS ene-Apple Silicon, amamodeli e-MLX Qwen3 angempela (ama-bit angu-4 nangu-8) alayishwa futhi aphendula umbuzo; akekho owake wayisebenzisa ngesandla ku-Mac, futhi ububanzi bama-bit angu-2, 3, 5 no-6 kanye nokungenisa ngefolda nangekheli akukaze kusebenze ku-Mac yangempela. Isivinini siyashintshashintsha kuma-runner abelwanayo, futhi ukunemba (imodeli ye-MLX ye-4-bit ingase ibe nganembile kakhulu kunemodeli efanayo njenge-<code>Q4_K_M</code>) kuncike kumodeli. I-CPU kuphela; i-Phi namamodeli angaphandle kwemindeni engenhla ayikasekelwa.</div>
     <p data-i18n="a68818a8" class="muted">Okungahlanganiswanga ukuqinisekiswa: i-Gemma 3 12B nangaphezulu, nomongo ongaphezu kwama-token acishe abe yizi-8000 kumamodeli e-Phi ane-longrope.</p>
   </div>
 </section>
@@ -606,14 +606,14 @@
       <li data-i18n="355678f1">Kuhloliwe ngesandla ku-<strong>khompyutha eyodwa ye-Windows 10</strong>. I-Linux x86-64, i-Linux ARM64 ne-macOS Apple Silicon zisebenze kuphela emishinini ebonakalayo ye-CI (umjikelezo owodwa kuma-runner abelwanayo: akukho izimangalo zejubane, kuningi amamodeli amancane, akukho GPU yangempela, akukho ukusetshenziswa umuntu).</li>
       <li data-i18n="cfcb7821">Ukwesekwa kwe-GPU kukalwe ekhadini elilodwa eliphansi kuphela.</li>
       <li data-i18n="43250925">Akukabikho amafayela akhiwe kusengaphambili, isifaki noma ukusayina ikhodi.</li>
-      <li data-i18n="afda00a3">Amamodeli e-MLX (i-macOS kuphela) akhiwe futhi ahlolwa ku-Windows ngamafayela okuhlola ne-NEON elingiswayo; awakaze aqhutshwe ku-Mac futhi alikho imodeli ye-MLX yangempela eselayishiwe.</li>
-      <li data-i18n="0803f385">Ku-ARM64 ama-kernel e-NEON aqinisekiswe ngokulingisa, ukwakha ngokuphambene nokuhlolwa kwawo ngokwawo (bekungekho mshini we-ARM), ngakho isivinini sawo asikalinganiswa.</li>
+      <li data-i18n="91936da2">Amamodeli e-MLX (i-macOS kuphela) akhiwe futhi ahlolwa ku-Windows ngamafayela okuhlola; amamodeli e-Qwen3 MLX angempela asebenze ku-CI ku-runner ye-macOS, kodwa akekho owake wawasebenzisa ngesandla ku-Mac.</li>
+      <li data-i18n="c86b71c7">Ku-ARM64 injini yayo ilungile (iqinisekiswe ngokulingisa, ukwakha ngokuphambene, ukuhlolwa kwayo ngokwayo nama-runner e-CI) kodwa ihamba kancane ngokusobala kune-llama.cpp: akukho ucingo lwangempela, i-Raspberry Pi noma umshini we-Windows ARM ohloliwe, futhi amanani esivinini avela kuma-runner e-CI abelwanayo.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Okuhleliwe</h3>
     <ul>
       <li data-i18n="1d985d98">Isivinini se-prefill samamodeli e-1B kuya ku-3B: ama-kernel anemiyalelo emincane ku-multiply-accumulate ngayinye, i-AVX-VNNI, ukwakhiwa kwe-release ye-LTO nokuphinda kulinganiswe i-Llama 3.2 3B.</li>
-      <li data-i18n="52a7d453">NEON: linganisa ku-ARM yangempela (Apple Silicon, Raspberry Pi 5); sebenzisa i-<code>sdot</code>.</li>
-      <li data-i18n="2c3a815c">I-MLX: ukuhlola kokuqala kwangempela ku-Mac (amamodeli amancane, ama-logits uma kuqhathaniswa nemodeli ye-float, ingxoxo, isivinini); kuzolandelwa i-MLX ye-8-bit nemindeni eminye yamamodeli.</li>
+      <li data-i18n="6df87f42">I-NEON: linganisa ama-kernel amasha e-<code>sdot</code> ku-ARM yangempela, bese usondeza isivinini ku-llama.cpp (amaphawundi apakishwe kabusha, <code>i8mm</code>).</li>
+      <li data-i18n="d09a9f11">I-MLX: ukuhlola kokuqala kwangempela ngesandla ku-Mac (amamodeli amancane, ama-logits ngokuqhathaniswa nemodeli ye-float, ingxoxo, isivinini); bese kuba nemindeni eminingi yamamodeli.</li>
       <li data-i18n="800bc2d7">I-API: amamodeli amaningi ane-tool calling; ukuhlola abahleli bangempela.</li>
       <li data-i18n="3639d5b2">Ukusatshalaliswa: amafayela akhiwe yi-CI (MSVC ku-Windows), iphasiwedi enkulu noma i-keystore ye-OS yesihluthulelo somlando (okuyikhetho), ikhathalogi ebuyekezekayo.</li>
     </ul>

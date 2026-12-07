@@ -111,3 +111,16 @@ test("the diag_image lines reach the human summary only when the diagnostic ran 
   assert.match(on, /diag image child: round trip 1\.20s/);
   assert.doesNotMatch(mk({}), /diag_image|diag media tower/);
 });
+
+test("finish(): the diag_image lines are read through the options it receives (regression: `opts is not defined` on a real runner)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vd-finish-"));
+  try {
+    const mk = () => ({ steps: [], notes: [] });
+    const app = { token: "t", log: () => "[v1] diag image child: round trip 1.20s\n[native] diag media tower: 64 vector(s) in 14.50s\nother line", stop: async () => ({ code: 0 }) };
+    const redact = (s) => s;
+    const on = await V.finish(mk(), dir, path.join(dir, "home"), path.join(dir, "work"), false, app, redact, [], { diagImage: true });
+    assert.equal(on.diag_image.length, 2);
+    const off = await V.finish(mk(), dir, path.join(dir, "home"), path.join(dir, "work"), false, app, redact, [], {});
+    assert.equal(off.diag_image, undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

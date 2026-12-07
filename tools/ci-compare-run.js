@@ -88,6 +88,30 @@ function planMatrix(models, o) {
   return { include };
 }
 
+// ---------------------------------------------------------------- diagnostic switches of the own engine (environment only)
+const DIAG_KEEP = 24;
+// An empty value counts as "set" for BURITI_DIAG in the program (it tests presence), and a workflow input that is off arrives as an empty
+// string: remove the empty ones so that "off" really is off. Returns the names it removed.
+function normalizeDiagEnv(env = process.env) {
+  const removed = [];
+  for (const k of ["BURITI_DIAG", "BURITI_NEON_MODE"]) if (env[k] === "") { delete env[k]; removed.push(k); }
+  return removed;
+}
+// The per-phase timing lines the own engine prints with BURITI_DIAG=1 (src/native/mod.rs: "[native] diag prefill ...", "[native] diag: <format>: ...",
+// "[native] diag: outside the multiplications: ..."): only those, the LAST n of them, at most 220 characters each, and never a line that holds a
+// path (a Windows drive, a home folder or a temp folder).
+const DIAG_RE = /^\[native\] diag\b/;
+const PATH_RE = /(?:[A-Za-z]:[\/]|\/(?:home|Users|tmp|var|private|runner|opt|usr)\/|\\)/;
+function diagLines(text, n = DIAG_KEEP) {
+  const out = String(text || "").split(/\r?\n/).map((l) => l.replace(/^\s*\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, "")).filter((l) => DIAG_RE.test(l) && !PATH_RE.test(l)).map((l) => l.slice(0, 220));
+  return n > 0 ? out.slice(-n) : [];
+}
+// the line the program prints once, naming the NEON kernels it chose ("[native] NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)")
+function neonModeLine(text) {
+  const l = String(text || "").split(/\r?\n/).find((x) => /^\[native\] NEON kernels:/.test(x));
+  return l ? l.slice(0, 200) : null;
+}
+
 // ---------------------------------------------------------------- the own engine, driven over its HTTP API
 class OwnApp {
   constructor({ exe, home, threads, port }) { this.exe = exe; this.home = home; this.threads = threads; this.port = port; this.app = null; this.key = ""; }
@@ -172,6 +196,8 @@ class OwnApp {
   }
   async embeddings(model, input) { const j = await this.v1("POST", "/v1/embeddings", { model, input }, { timeoutMs: 600000 }); return j.data.slice().sort((a, b) => a.index - b.index).map((d) => d.embedding); }
   async rerank(model, query, documents) { const j = await this.v1("POST", "/v1/rerank", { model, query, documents, return_documents: false }, { timeoutMs: 600000 }); const s = new Array(documents.length).fill(null); for (const r of j.results) s[r.index] = r.relevance_score; return s; }
+  // the per-phase lines of BURITI_DIAG=1 (diag_phases input of the workflows): the last N, English, no paths (see diagLines)
+  diagLines(n = DIAG_KEEP) { return this.app ? diagLines(this.app.log(), n) : []; }
   logLines() { return this.app ? this.app.log().split(/\r?\n/).filter((l) => /\[native\]|neon|avx2|self-?test|panic|panicked/i.test(l)).slice(0, 12).map((l) => l.slice(0, 200)) : []; }
   async stop() { if (this.app) { try { await this.api("POST", "/api/engine/stop", undefined, { timeoutMs: 15000 }); } catch (_) {} const x = await this.app.stop(); this.app = null; return x; } return null; }
 }
@@ -365,6 +391,9 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
     else if (speed) v.speed = { status: "skipped", why: "the llama.cpp side did not run" };
     else v.speed = { status: "skipped", why: "not measured for this file (float reference or not requested)" };
     v.own_engine_log = app.logLines();
+    if (process.env.BURITI_DIAG === "1") v.own_engine_diag = app.diagLines();
+    const nm = app.app ? neonModeLine(app.app.log()) : null;
+    if (nm) v.neon_kernels = nm;
   } catch (e) {
     v.skipped.push("own engine side failed: " + e.message.slice(0, 240));
     log("own engine side failed:", e.message);
@@ -568,6 +597,7 @@ async function runConvert(ctx, id, spec, o) {
 
 // ---------------------------------------------------------------- main
 async function runMain(a) {
+  normalizeDiagEnv();
   const id = arg(a, "model");
   const models = loadModels().models;
   if (!id || !models[id]) throw new Error("usage: run --model <id>; known: " + Object.keys(models).join(", "));
@@ -600,6 +630,8 @@ async function runMain(a) {
     conditions: { threads, rounds, cool_seconds: cool, own_build: "development profile (opt-level 3, no LTO): `cargo build --locked`", summary: `both engines ${threads} threads, CPU only; llama-bench -p 512 -n 64 -r 1; own engine through /v1/completions (prompt of about 560 tokens, 64 tokens); ${rounds} interleaved rounds ${cool} s apart; medians; own engine = development build` },
     models: [], skipped: [], notes: [],
   };
+  if (process.env.BURITI_NEON_MODE === "legacy") comp.notes.push("DIAGNOSTIC (ARM64): the own engine ran with BURITI_NEON_MODE=legacy (the vmull NEON kernels, not the sdot/dotprod ones). This is NOT the default route of the program on a CPU that has dotprod; compare these numbers with a run without it. It has no effect on x86-64.");
+  if (process.env.BURITI_DIAG === "1") comp.notes.push("DIAGNOSTIC: the own engine ran with BURITI_DIAG=1 (per-phase timing counters; the lines are copied under each file). The counters cost a little speed: do NOT use the speed ratios of this run as the headline figure; compare them with a run without it.");
   if (process.env.BURITI_ROPE_F64 === "1") comp.notes.push("DIAGNOSTIC (D176): the own engine ran with BURITI_ROPE_F64=1 (RoPE sine and cosine computed in f64 and rounded to f32). This is NOT the default route of the program; compare these numbers with a run without it.");
   const o = { formats: arg(a, "formats", ""), extended: flag(a, "extended"), float: flag(a, "float", true), speed: !flag(a, "no-speed") };
   if (spec.kind === "chat") comp.models.push(await runChatModel(ctx, id, spec, o));
@@ -612,7 +644,7 @@ async function runMain(a) {
   return comp;
 }
 
-module.exports = { arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
+module.exports = { normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

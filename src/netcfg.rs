@@ -272,8 +272,23 @@ pub fn apply(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 
 /// Builds a downloading client from `make` with the network options; if that cannot be built (for example the system store
 /// could not be read), the plain client is used and the reason is logged: a download is never made impossible by this.
+/// In the unit tests every `#[tokio::test]` has its own runtime while the clients are cached for the whole process: a pooled connection
+/// that was opened in a test whose runtime has already ended is dead, and the next test that reuses it fails with `error sending request
+/// ... client error (SendRequest)` (seen once in CI, Linux x86-64, `the_lookup_offers_choices_with_split_models_counted_once`). No idle
+/// connection is kept in tests. The program has one runtime, so nothing changes there.
+fn test_pool(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    #[cfg(test)]
+    {
+        b.pool_max_idle_per_host(0)
+    }
+    #[cfg(not(test))]
+    {
+        b
+    }
+}
+
 pub fn client(make: impl Fn() -> reqwest::ClientBuilder) -> reqwest::Client {
-    match apply(make()).build() {
+    match test_pool(apply(make())).build() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[net] the network options could not be applied ({e}); using the plain client");

@@ -173,15 +173,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Two engines</h2>
-    <p data-i18n="8a6dcd69" class="kicker">You pick the engine that runs the model. The own engine is an alternative to llama.cpp, not a replacement.</p>
+    <p data-i18n="bf246613" class="kicker">You pick the engine that runs the model. The own engine is the main one and the recommended one; llama.cpp is the alternative.</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, downloaded with a SHA-256 check and run as a child process. The most compatible option, with a Vulkan build for GPUs.</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Buriti's own engine</h3>
         <p data-i18n="20159260">Pure Rust, built into the executable. Runs on the CPU and, optionally, on a GPU (<code>wgpu</code>). See <a href="#performance">Performance</a>.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, downloaded with a SHA-256 check and run as a child process. The most compatible option, with a Vulkan build for GPUs.</p>
       </div>
     </div>
 
@@ -228,8 +228,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Runs on CPU</td><td data-i18n="fb360f9c" class="yes">yes</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 with AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">yes (explicit kernels; generic fallback for other CPUs)</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 with NEON</td><td data-i18n="fdba1d92">implemented; validated only by emulation, cross-compilation and a runtime self-test. Speed unmeasured</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
-          <tr><td data-i18n="53a4c8fc">MLX model folders (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS only; built and tested on Windows with test files, never run on a Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 with NEON</td><td data-i18n="5a2b1e9d">implemented; validated by emulation, cross-compilation, a runtime self-test and, since 2026-12-06, real ARM64 machines in CI (Linux ARM64 and a virtual Apple M1). Slower than llama.cpp there (Linux ARM64, one run: about 21 to 43% on prompt reading and 48 to 53% on generation); llama.cpp is the better choice on ARM for speed</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
+          <tr><td data-i18n="53a4c8fc">MLX model folders (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS only; tested on Windows with test files and, in CI, with real Qwen3 models on a macOS runner; never used by hand on a Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">optional; tried on one GPU</td><td data-i18n="4a6856d2">per llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">refused with a clear message</td><td data-i18n="fb360f9c" class="yes">yes</td></tr>
           <tr><td data-i18n="09e871c9">Images</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">no</td></tr>
@@ -238,9 +238,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">MLX models (macOS only, not tested on a Mac)</h3>
-    <p data-i18n="224d31c9">On macOS the own engine can also read <strong>MLX</strong> model folders from Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> and safetensors), first for Qwen 2 / 2.5, Qwen 3 and Llama 3.x, in 4-bit and float weights. llama.cpp is not used for them and no converter is involved: the folder is read directly and the 4-bit weights are re-packed into the engine's <code>Q4_1</code> blocks. The MLX tab of the Models page is visible on every system, but downloading and using these models is enabled only on macOS; elsewhere its buttons are turned off and say why. Downloads come from a curated list and every file is checked against a SHA-256.</p>
-    <div data-i18n="d2bffd19" class="note"><strong>Honest status:</strong> this was built and tested on Windows only, with test files and emulated NEON. It has never been run on a Mac, and no real MLX model has been loaded or asked a question. Speed, accuracy (a 4-bit MLX model may be less accurate than the same model as <code>Q4_K_M</code>), memory use and the chat template of real models are unverified. CPU only; MLX 8-bit and Mistral, Gemma and Phi from MLX folders are not supported yet.</div>
+    <h3 data-i18n="c5813ce2">MLX models (macOS only, tested only in CI)</h3>
+    <p data-i18n="ac9aaad0">On macOS the own engine can also read <strong>MLX</strong> model folders from Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> and safetensors), first for Qwen 2 / 2.5, Qwen 3 and Llama 3.x, in 2, 3, 4, 5, 6 and 8-bit and float weights (2 to 5 bits are re-packed exactly; 6 and 8 bits are requantized to 8-bit). llama.cpp is not used for them and no converter is involved: the folder is read directly and the weights are re-packed into the engine's own blocks (<code>Q4_1</code> for 2 to 4 bits). You can also point at a folder already on disk or paste a Hugging Face address (tested with synthetic folders and servers only). The MLX tab of the Models page is visible on every system, but downloading and using these models is enabled only on macOS; elsewhere its buttons are turned off and say why. Downloads come from a curated list and every file is checked against a SHA-256.</p>
+    <div data-i18n="18836390" class="note"><strong>Honest status:</strong> built and tested on Windows with test files. In CI, on a macOS Apple Silicon runner, real Qwen3 MLX models (4-bit and 8-bit) were loaded and answered a question; nobody has used it by hand on a Mac, and the 2, 3, 5 and 6-bit widths and the folder and address import have not run on a real Mac. Speed is noisy on shared runners, and accuracy (a 4-bit MLX model may be less accurate than the same model as <code>Q4_K_M</code>) depends on the model. CPU only; Phi and models outside the families above are not supported yet.</div>
     <p data-i18n="a68818a8" class="muted">Not covered by validation: Gemma 3 12B and up, and contexts beyond about 8 thousand tokens on the Phi longrope models.</p>
   </div>
 </section>
@@ -608,14 +608,14 @@
       <li data-i18n="355678f1">Tested by hand on <strong>one Windows 10 machine</strong>. Linux x86-64, Linux ARM64 and macOS Apple Silicon ran only in CI virtual machines (one round on shared runners: no speed claims, mostly small models, no real GPU, no use by a person).</li>
       <li data-i18n="cfcb7821">GPU support was measured on one low-end card only.</li>
       <li data-i18n="43250925">No pre-built binaries, installer or code signing yet.</li>
-      <li data-i18n="afda00a3">MLX models (macOS only) were built and tested on Windows with test files and emulated NEON; they have never been run on a Mac and no real MLX model has been loaded.</li>
-      <li data-i18n="0803f385">On ARM64 the NEON kernels are validated by emulation, cross-compilation and a self-test (no ARM machine was available), so their speed is unmeasured.</li>
+      <li data-i18n="91936da2">MLX models (macOS only) were built and tested on Windows with test files; real Qwen3 MLX models ran in CI on a macOS runner, but nobody has used them by hand on a Mac.</li>
+      <li data-i18n="c86b71c7">On ARM64 the own engine is correct (validated by emulation, cross-compilation, a self-test and CI runners) but clearly slower than llama.cpp: no real phone, Raspberry Pi or Windows ARM machine was tested, and the speed numbers come from shared CI runners.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planned</h3>
     <ul>
       <li data-i18n="1d985d98">Prefill speed for 1B to 3B models: kernels with fewer instructions per multiply-accumulate, AVX-VNNI, an LTO release build and re-measuring Llama 3.2 3B.</li>
-      <li data-i18n="52a7d453">NEON: measure on real ARM (Apple Silicon, Raspberry Pi 5); use <code>sdot</code>.</li>
-      <li data-i18n="2c3a815c">MLX: a first real test on a Mac (small models, logits against the float model, chat, speed); then MLX 8-bit and more model families.</li>
+      <li data-i18n="6df87f42">NEON: measure the new <code>sdot</code> kernels on real ARM, then bring the speed close to llama.cpp (repacked weights, <code>i8mm</code>).</li>
+      <li data-i18n="d09a9f11">MLX: a first real test by hand on a Mac (small models, logits against the float model, chat, speed); then more model families.</li>
       <li data-i18n="800bc2d7">API: more tool-calling models; test real editors.</li>
       <li data-i18n="3639d5b2">Distribution: CI-built binaries (MSVC on Windows), optional master password or OS keystore for the history key, an updatable catalog.</li>
     </ul>

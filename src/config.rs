@@ -98,7 +98,8 @@ impl Default for Settings {
             threads: 0,
             ctx_size: 2048,
             engine_port: 8081,
-            engine_kind: "llama".into(),
+            // the own engine is the main one and starts selected (D193); llama.cpp is the alternative the user can pick
+            engine_kind: "native".into(),
             processor: "auto".into(),
             gpu_device: "best".into(),
             fim_model: String::new(),
@@ -615,6 +616,13 @@ mod tests {
         assert_eq!(ok("auto", &"x".repeat(500)).gpu_device.len(), 100);
         let d = Settings::default();
         assert_eq!((d.processor.as_str(), d.gpu_device.as_str()), ("auto", "best"));
+    }
+
+    #[test]
+    fn a_new_install_starts_with_the_own_engine_and_a_saved_choice_is_kept() {
+        assert_eq!(Settings::default().engine_kind, "native", "D193: the own engine is selected by default");
+        let kept: Settings = serde_json::from_str(r#"{"engine_kind":"llama"}"#).unwrap();
+        assert_eq!(kept.engine_kind, "llama", "a user who chose llama.cpp keeps it");
     }
 
     #[test]

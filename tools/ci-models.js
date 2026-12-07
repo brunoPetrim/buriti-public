@@ -143,7 +143,7 @@ function compareTokens(g, r) {
     if (ge && re) {
       const top = ge.top || [];
       const rank = top.findIndex((t) => t[0] === re.k);
-      out.top1_differs = true; // greedy: the chosen token is the top-1 of its own distribution
+      out.top1_differs = true; // greedy, but NOT necessarily the raw top-1: the sampler penalties run before the pick (see sampler_adjusted)
       out.run_token_rank_in_golden_top = rank >= 0 ? rank + 1 : null;
       out.golden_gap_top1_to_run_token = rank >= 0 ? r4(ge.lp - top[rank][1]) : null;
       const rtop = re.top || [];
@@ -151,7 +151,12 @@ function compareTokens(g, r) {
       out.golden_token_rank_in_run_top = rrank >= 0 ? rrank + 1 : null;
       out.run_gap_top1_to_golden_token = rrank >= 0 ? r4(re.lp - rtop[rrank][1]) : null;
       const gap = Math.min(...[out.golden_gap_top1_to_run_token, out.run_gap_top1_to_golden_token].filter((x) => x !== null));
-      out.near_tie = Number.isFinite(gap) && gap < NEAR_TIE;
+      // The reported log-probabilities are RAW (before the sampler: repeat penalty etc., D91), but the token each side emitted was chosen
+      // AFTER the sampler (the chat default has a repeat penalty of 1.05 even at temperature 0). A negative gap therefore means that one
+      // side emitted a token that is NOT the top of its own raw distribution: a sampler decision, not a float near-tie and not a
+      // sign error of this measure. Such a case is flagged and never counted as a near-tie.
+      out.sampler_adjusted = Number.isFinite(gap) && gap < 0;
+      out.near_tie = Number.isFinite(gap) && gap >= 0 && gap < NEAR_TIE;
       out.tie_gap = Number.isFinite(gap) ? r4(gap) : null;
     }
   }
@@ -297,7 +302,7 @@ function renderModelsMd(L, m) {
       for (const p of c.prompts) {
         if (p.error) { L.push(`  - ${p.prompt_id}: ${p.error}`); continue; }
         if (p.same) { L.push(`  - ${p.prompt_id}: same ${p.run_tokens} tokens, max |dlogprob| ${p.max_abs_dlogprob_before}`); continue; }
-        L.push(`  - ${p.prompt_id}: diverges at position ${p.first_divergence} of ${p.golden_tokens}/${p.run_tokens}; top-1 ${p.top1_differs ? "differs" : "n/a"}; the run's token was rank ${p.run_token_rank_in_golden_top === null || p.run_token_rank_in_golden_top === undefined ? "outside the top 5" : p.run_token_rank_in_golden_top} in the golden (gap ${p.golden_gap_top1_to_run_token}); ${p.near_tie ? "NEAR-TIE (gap " + p.tie_gap + ")" : "not a near-tie" + (p.tie_gap != null ? " (gap " + p.tie_gap + ")" : "")}; max |dlogprob| before ${p.max_abs_dlogprob_before}`);
+        L.push(`  - ${p.prompt_id}: diverges at position ${p.first_divergence} of ${p.golden_tokens}/${p.run_tokens}; top-1 ${p.top1_differs ? "differs" : "n/a"}; the run's token was rank ${p.run_token_rank_in_golden_top === null || p.run_token_rank_in_golden_top === undefined ? "outside the top 5" : p.run_token_rank_in_golden_top} in the golden (gap ${p.golden_gap_top1_to_run_token}); ${p.sampler_adjusted ? "SAMPLER-ADJUSTED (negative gap " + p.tie_gap + ": an emitted token is not the raw top-1)" : p.near_tie ? "NEAR-TIE (gap " + p.tie_gap + ")" : "not a near-tie" + (p.tie_gap != null ? " (gap " + p.tie_gap + ")" : "")}; max |dlogprob| before ${p.max_abs_dlogprob_before}`);
       }
     }
     L.push("- token digests (compare these between jobs): " + (r.digests || []).map((d) => `${d.prompt_id} ${d.digest} (${d.tokens} tokens, ${d.finish || "?"}, ${JSON.stringify(d.excerpt_40 || "")})`).join("; "));

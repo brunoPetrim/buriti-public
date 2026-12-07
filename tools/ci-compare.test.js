@@ -346,3 +346,52 @@ test("the runner boxes choose the platforms of the plan (default of the workflow
   const moeMac = R.planMatrix(models, { suite: "moe-code", models: "olmoe-1b-7b", oses: "macos-15" }).include;
   assert.ok(moeMac.every((x) => x.os !== "macos-15" || (models[x.model].platforms || ["macos-15"]).includes("macos-15")));
 });
+
+// ---------- diagnostic switches of the own engine (neon_legacy, diag_phases)
+test("diagLines keeps only the program's per-phase lines, the last N, without paths, English, short", () => {
+  const log = [
+    "[native] model loaded in 3.0s (4 threads)",
+    "[native] NEON kernels: dotprod (sdot) (dotprod detected, self-test passed)",
+    "[native] diag prefill 1.20s: multiplications 0.90s (inside: quantize activation 0.05s, transpose 0.01s) | attention 0.10s | silu 0.05s | rest 0.15s",
+    "2026-12-07T10:00:01.1234567Z [native] diag: Q4_K: 0.50s, 1.20 GB of weights, 2.40 GB/s",
+    "[native] diag: Q6_K: 0.20s, 0.40 GB of weights, 2.00 GB/s",
+    "[native] diag: loaded /" + "home/runner/work/x/model.gguf in 1s",
+    "[native] diag: path C:\\" + "Users\\x\\model.gguf",
+    "[native] diag: outside the multiplications: quantize activation 0.01s, attention 0.02s, silu 0.01s, sampling 0.00s",
+    "[native] prompt: 560 new tokens in 1.2s | generation: 64 tokens in 3.0s (21.33 tok/s)",
+    "[native] diag: " + "x".repeat(400),
+  ].join("\n");
+  const all = R.diagLines(log, 100);
+  assert.strictEqual(all.length, 5, "prefill, Q4_K, Q6_K, outside, the long one; the two path lines and the other lines are dropped");
+  assert.ok(all.every((l) => l.startsWith("[native] diag") && l.length <= 220));
+  assert.ok(all.every((l) => !/home|Users|C:/.test(l)));
+  assert.ok(all.some((l) => l.startsWith("[native] diag: Q4_K")), "the timestamp prefix of the CI log is removed");
+  assert.strictEqual(R.diagLines(log, 2).length, 2);
+  assert.ok(R.diagLines(log, 2)[1].startsWith("[native] diag: xxxx"), "the LAST lines are kept");
+  assert.deepStrictEqual(R.diagLines("", 5), []);
+  assert.deepStrictEqual(R.diagLines(log, 0), []);
+  assert.match(R.neonModeLine(log), /^\[native\] NEON kernels: dotprod/);
+  assert.strictEqual(R.neonModeLine("nothing"), null);
+});
+
+test("an empty BURITI_DIAG / BURITI_NEON_MODE (a workflow input that is off) is removed: the program tests presence, not the value", () => {
+  const env = { BURITI_DIAG: "", BURITI_NEON_MODE: "", BURITI_ROPE_F64: "", KEEP: "1" };
+  assert.deepStrictEqual(R.normalizeDiagEnv(env), ["BURITI_DIAG", "BURITI_NEON_MODE"]);
+  assert.deepStrictEqual(env, { BURITI_ROPE_F64: "", KEEP: "1" });
+  const on = { BURITI_DIAG: "1", BURITI_NEON_MODE: "legacy" };
+  assert.deepStrictEqual(R.normalizeDiagEnv(on), []);
+  assert.deepStrictEqual(on, { BURITI_DIAG: "1", BURITI_NEON_MODE: "legacy" });
+});
+
+test("renderComparisonMd shows the NEON kernel line and the per-phase lines of a variant, and nothing when they are absent", () => {
+  const base = { status: "measured", suite: "dense", llama_cpp: { tag: "b1" }, machine: {}, conditions: {}, models: [{ id: "m", title: "M", variants: [{ label: "Q4_K_M", file: "f.gguf", verdicts: {}, skipped: [] }] }], notes: [] };
+  const plain = C.renderComparisonMd(base).join("\n");
+  assert.ok(!/per-phase/.test(plain) && !/NEON kernels/.test(plain));
+  const v = base.models[0].variants[0];
+  v.neon_kernels = "[native] NEON kernels: legacy (vmull) (forced by BURITI_NEON_MODE=legacy)";
+  v.own_engine_diag = ["[native] diag: Q4_K: 0.50s, 1.20 GB of weights, 2.40 GB/s", "[native] diag prefill 1.20s: multiplications 0.90s"];
+  const md = C.renderComparisonMd(base).join("\n");
+  assert.match(md, /own engine: \[native\] NEON kernels: legacy \(vmull\)/);
+  assert.match(md, /own engine per-phase lines \(BURITI_DIAG=1, the last 2/);
+  assert.match(md, /\[native\] diag: Q4_K: 0\.50s/);
+});

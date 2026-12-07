@@ -27,7 +27,7 @@ const SCHEMA = "buriti-ci-report/1";
 const BEGIN = "=== BURITI-CI-REPORT v1 BEGIN ===";
 const SEP = "--- HUMAN SUMMARY (not part of the checksum) ---";
 const END_RE = /^=== BURITI-CI-REPORT v1 END sha256=([0-9a-f]{64}) bytes=(\d+) ===$/;
-const PHASES = ["build", "test", "neon", "machine", "gpu", "bench_kernels", "bench_kernels_mt"];
+const PHASES = ["build", "test", "neon", "machine", "gpu", "bench_kernels", "bench_kernels_mt", "bench_kernels_legacy", "bench_kernels_mt_legacy"];
 const REQUIRED = ["build", "test"];
 // phases of validate-real that read a real model or file (what each one is, for the report)
 const REAL_PHASES = {
@@ -189,18 +189,20 @@ function validations(tests, aborted) {
 }
 
 // ---------- the benchmarks, as printed by bench_kernels and bench_kernels_mt
-function parseBench(text) {
+// `suffix` is "" for the default kernels and "_legacy" for the run with BURITI_NEON_MODE=legacy (ARM64): the rows carry the test name
+// `bench_kernels<suffix>` / `bench_kernels_mt<suffix>`, so the two sets never mix.
+function parseBench(text, suffix = "") {
   const rows = [];
   for (const l of stripAnsi(text).split(/\r?\n/)) {
     let m;
     if ((m = /^(\w+): ([\d.]+) Gelem\/s, ([\d.]+) GB\/s \(1 thread\)/.exec(l))) {
-      rows.push({ test: "bench_kernels", format: m[1], variant: "1 activation", threads: 1, value: +m[2], unit: "Gelem/s" });
-      rows.push({ test: "bench_kernels", format: m[1], variant: "1 activation", threads: 1, value: +m[3], unit: "GB/s of weights" });
+      rows.push({ test: "bench_kernels" + suffix, format: m[1], variant: "1 activation", threads: 1, value: +m[2], unit: "Gelem/s" });
+      rows.push({ test: "bench_kernels" + suffix, format: m[1], variant: "1 activation", threads: 1, value: +m[3], unit: "GB/s of weights" });
     } else if ((m = /^(\w+) x(\d+): ([\d.]+) Gmac\/s \(1 thread\)/.exec(l))) {
-      rows.push({ test: "bench_kernels", format: m[1], variant: `${m[2]} activations`, threads: 1, value: +m[3], unit: "Gmac/s" });
+      rows.push({ test: "bench_kernels" + suffix, format: m[1], variant: `${m[2]} activations`, threads: 1, value: +m[3], unit: "Gmac/s" });
     } else if ((m = /^(\w+) x(\d+) com (\d+) thread\(s\): ([\d.]+) GMAC\/s no total \(([\d.]+) por thread\)/.exec(l))) {
-      rows.push({ test: "bench_kernels_mt", format: m[1], variant: `${m[2]} activations`, threads: +m[3], value: +m[4], unit: "Gmac/s total" });
-      rows.push({ test: "bench_kernels_mt", format: m[1], variant: `${m[2]} activations`, threads: +m[3], value: +m[5], unit: "Gmac/s per thread" });
+      rows.push({ test: "bench_kernels_mt" + suffix, format: m[1], variant: `${m[2]} activations`, threads: +m[3], value: +m[4], unit: "Gmac/s total" });
+      rows.push({ test: "bench_kernels_mt" + suffix, format: m[1], variant: `${m[2]} activations`, threads: +m[3], value: +m[5], unit: "Gmac/s per thread" });
     }
   }
   return rows;
@@ -430,9 +432,9 @@ function buildReport(dir, env = process.env) {
   const val = validations(vtests, aborted);
 
   const bench = [];
-  for (const [phase, f] of [["bench_kernels", "bench_kernels.log"], ["bench_kernels_mt", "bench_kernels_mt.log"]]) {
+  for (const [suffix, f] of [["", "bench_kernels.log"], ["", "bench_kernels_mt.log"], ["_legacy", "bench_kernels_legacy.log"], ["_legacy", "bench_kernels_mt_legacy.log"]]) {
     const t = readOpt(dir, f);
-    if (t != null) bench.push(...parseBench(t));
+    if (t != null) bench.push(...parseBench(t, suffix));
   }
 
   // ---- real models, data downloads, platform probes (only when the extra phases ran)

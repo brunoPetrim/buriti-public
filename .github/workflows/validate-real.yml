@@ -234,6 +234,16 @@ jobs:
         run: |
           node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: Kernel micro-benchmarks again with BURITI_NEON_MODE=legacy (the vmull kernels; ARM64 only, same VM, to compare with the run above)
+        if: always() && runner.arch == 'ARM64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          BURITI_NEON_MODE: legacy
+        run: |
+          node tools/ci-report.js run bench_kernels_legacy -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
+          node tools/ci-report.js run bench_kernels_mt_legacy -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
       # ================= the release build and a smoke test of the real program (D159). Our own program only.
       - name: Release build (cargo build --release; the wall time is a phase of the report; skips when the disk is too small)
         if: always()
@@ -493,6 +503,7 @@ jobs:
           if [ ! -f "$REAL_DATA/g4.ok" ] || [ ! -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then echo "SKIPPED: needs the verified 4-bit folder AND the verified GGUF."; exit 0; fi
           export BURITI_TEST_MLX_DIR="$REAL_DATA/g4"
           export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
+          export BURITI_TEST_MLX_BOUND_SCALE=2   # Gemma 3 1B 4-bit is worse than the Qwen3 the bounds were set for (D154: same ratio to Q4_K_M)
           node tools/ci-report.js run gemma4_direct -- cargo test --locked hfmodel::real_tests::mlx_real_model_direct_against_gguf -- --ignored --exact --nocapture --test-threads=1
       - name: Real Gemma 3 1B, MLX 8-bit against the GGUF, direct (D154)
         if: always()
@@ -521,7 +532,7 @@ jobs:
           if [ -f "$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"; fi
           export BURITI_TEST_MLX_GGUF_LABEL="Gemma-Q4_K_M"
           if [ -f "$REAL_DATA/g4.ok" ]; then
-            BURITI_TEST_MLX_DIR="$REAL_DATA/g4" BURITI_TEST_MLX_LABEL="Gemma-MLX4" node tools/ci-report.js run gemma4_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
+            BURITI_TEST_MLX_DIR="$REAL_DATA/g4" BURITI_TEST_MLX_LABEL="Gemma-MLX4" BURITI_TEST_MLX_BOUND_SCALE=2 node tools/ci-report.js run gemma4_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
           fi
           if [ -f "$REAL_DATA/g8.ok" ]; then
             BURITI_TEST_MLX_DIR="$REAL_DATA/g8" BURITI_TEST_MLX_LABEL="Gemma-MLX8" node tools/ci-report.js run gemma8_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1

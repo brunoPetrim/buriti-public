@@ -24,6 +24,8 @@ pub mod testkit_model;
 #[cfg(test)]
 pub mod testkit_tok;
 #[cfg(test)]
+mod inspect_tests; // synthetic folders: the import checks
+#[cfg(test)]
 mod real_tests; // ignored real-model validation (agent V), needs downloaded folders
 
 /// Opens a model folder as a GGUF held in memory (everything owned, no mmap kept). Used by `Model::load_with` when the path is a directory.

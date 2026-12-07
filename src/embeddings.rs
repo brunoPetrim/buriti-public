@@ -489,8 +489,20 @@ impl Plan {
     }
 }
 
+/// Only for tests: a fixed (total MiB, available = three quarters) instead of the machine's RAM, so that a test of a route that plans memory
+/// does not depend on the runner (a 7 GB macOS runner refuses the 2.3 GB translator on purpose). 0 = the real measurement.
+#[cfg(test)]
+pub(crate) static TEST_RAM_MB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// RAM medida agora: (total, disponível) em MiB.
 pub fn measure_ram() -> (u64, Option<u64>) {
+    #[cfg(test)]
+    {
+        let t = TEST_RAM_MB.load(std::sync::atomic::Ordering::Relaxed);
+        if t > 0 {
+            return (t, Some(t / 4 * 3));
+        }
+    }
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let avail = sys.available_memory();

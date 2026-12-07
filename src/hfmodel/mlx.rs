@@ -184,13 +184,177 @@ pub fn spec_of(weight_shape: &[usize], scales_shape: &[usize], cfg_default: Opti
     Ok(spec)
 }
 
-/// 4 bits (Q4_1, exact) and 8 bits (Q8_0, requantized, D154) are supported; 2, 3, 5 and 6 are `err_mlx_bits`.
-pub fn check_bits(bits: u32) -> Result<(), String> {
-    if matches!(bits, 4 | 8) {
-        Ok(())
-    } else {
-        Err(coded("err_mlx_bits", &[&bits.to_string()], format!("{bits}-bit MLX models are not supported (4 and 8 are)")))
+/// The engine block format a tensor of `bits` bits is loaded as (D137, D154 and the wider table of this task):
+/// 2, 3 and 4 bits -> `Q4_1` (codes 0..15 hold the 0..3, 0..7 or 0..15 codes unchanged: EXACT, but 2 and 3 bits are widened
+/// to 4, 5 bits per weight), 5 bits -> `Q5_1` (EXACT, 6 bits per weight), 6 and 8 bits -> `Q8_0` (requantized: the engine has
+/// no 8-bit or 6-bit format with a bias; NOT exact, see `requantize_q8_0_bits`). Anything else is `err_mlx_bits`.
+pub fn target_dtype(bits: u32) -> Result<Dtype, String> {
+    match bits {
+        2..=4 => Ok(Dtype::Q4_1),
+        5 => Ok(Dtype::Q5_1),
+        6 | 8 => Ok(Dtype::Q8_0),
+        _ => Err(coded("err_mlx_bits", &[&bits.to_string()], format!("{bits}-bit MLX models are not supported (2, 3, 4, 5, 6 and 8 are)"))),
     }
+}
+
+/// 2, 3, 4, 5, 6 and 8 bits are supported (`target_dtype`); anything else (1, 7, ...) is `err_mlx_bits`.
+pub fn check_bits(bits: u32) -> Result<(), String> {
+    target_dtype(bits).map(|_| ())
+}
+
+/// One MLX tensor into the engine format of `target_dtype(bits)`: the single entry the loader calls.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_tensor(
+    bits: u32,
+    packed: &[u8],
+    scales: &[u8],
+    scale_dtype: StDtype,
+    biases: &[u8],
+    bias_dtype: StDtype,
+    rows: usize,
+    cols: usize,
+    group: usize,
+    row_perm: Option<&[u32]>,
+    out: &mut [u8],
+) -> Result<RepackReport, String> {
+    match target_dtype(bits)? {
+        Dtype::Q8_0 => requantize_q8_0_bits(bits, packed, scales, scale_dtype, biases, bias_dtype, rows, cols, group, row_perm, out),
+        _ if bits == 4 => repack_q4_1(packed, scales, scale_dtype, biases, bias_dtype, rows, cols, group, row_perm, out),
+        _ => repack_affine(bits, packed, scales, scale_dtype, biases, bias_dtype, rows, cols, group, row_perm, out),
+    }
+}
+
+/// The codes of one row from MLX's little-endian bit stream: element `c` owns stream bits `[c*bits, (c+1)*bits)`, LSB first,
+/// stream bit `p` = bit `p % 8` of byte `p / 8` (the u32 words in file order are little-endian, so words and bytes agree).
+/// 2, 4 and 8 bits never straddle a byte; 3, 5 and 6 do (3-bit: 8 values in 3 bytes; 5-bit: 8 in 5 bytes; 6-bit: 4 in 3
+/// bytes), so a code is read through a 16-bit window. `wrow` has `out.len() * bits / 8` bytes (checked by the callers).
+fn unpack_codes(wrow: &[u8], bits: u32, out: &mut [u8]) {
+    let bits = bits as usize;
+    if bits == 8 {
+        out.copy_from_slice(&wrow[..out.len()]);
+        return;
+    }
+    let mask = (1u32 << bits) - 1;
+    for (c, o) in out.iter_mut().enumerate() {
+        let p = c * bits;
+        let (byte, sh) = (p / 8, p % 8);
+        let lo = wrow[byte] as u32;
+        // test fault 14: the byte after a straddling code is not read (the planted bug for the unaligned widths)
+        let hi = if sh + bits > 8 && !super::arch::fault(14) { wrow[byte + 1] as u32 } else { 0 };
+        *o = (((lo | (hi << 8)) >> sh) & mask) as u8;
+    }
+}
+
+/// Shared argument checks of the packers: returns (groups per row, scale size, bias size).
+#[allow(clippy::too_many_arguments)]
+fn check_args(
+    bits: u32,
+    packed: &[u8],
+    scales: &[u8],
+    scale_dtype: StDtype,
+    biases: &[u8],
+    bias_dtype: StDtype,
+    rows: usize,
+    cols: usize,
+    group: usize,
+    row_perm: Option<&[u32]>,
+    out_len: usize,
+    out_row_bytes: usize,
+) -> Result<(usize, usize, usize), String> {
+    if !matches!(group, 32 | 64 | 128) || cols == 0 || cols % group != 0 {
+        return Err(coded("err_mlx_group", &[&group.to_string(), &cols.to_string()], "unsupported MLX group size"));
+    }
+    let gpr = cols / group;
+    let (ssz, bsz) = (dtype_size(scale_dtype)?, dtype_size(bias_dtype)?);
+    let n_groups = rows.checked_mul(gpr).ok_or_else(|| bad_size("groups"))?;
+    let in_row = cols.checked_mul(bits as usize).ok_or_else(|| bad_size("weight"))? / 8;
+    if packed.len() != rows.checked_mul(in_row).ok_or_else(|| bad_size("weight"))?
+        || scales.len() != n_groups.checked_mul(ssz).ok_or_else(|| bad_size("scales"))?
+        || biases.len() != n_groups.checked_mul(bsz).ok_or_else(|| bad_size("biases"))?
+        || out_len != rows.checked_mul(out_row_bytes).ok_or_else(|| bad_size("output"))?
+    {
+        return Err(bad_size("weight/scales/biases/output length"));
+    }
+    if let Some(p) = row_perm {
+        if p.len() != rows || p.iter().any(|&r| r as usize >= rows) {
+            return Err(bad_size("row permutation"));
+        }
+    }
+    Ok((gpr, ssz, bsz))
+}
+
+/// MLX 2-, 3-, 4- and 5-bit affine -> Q4_1 rows (`bits <= 4`, 20 bytes per 32 values) or Q5_1 rows (`bits == 5`, 24 bytes:
+/// `d f16 | m f16 | qh u32 | 16 bytes`, low nibble = low 4 bits of element j, high nibble = those of element j + 16, bit j of
+/// `qh` = bit 4 of element j and bit j + 16 that of element j + 16; value `d * q + m`). The mapping is EXACT: the codes are
+/// copied (they fit the format) and d, m are the group's scale and bias; the only lossy step is bf16 -> f16 for the scale and
+/// bias (counted in the report, as for 4 bits). The price of 2 and 3 bits is size: they take 5 bits per weight (Q4_1),
+/// not 2 or 3. A group of 64 or 128 becomes 2 or 4 blocks with the same d and m. Rows may be permuted like `repack_q4_1`.
+#[allow(clippy::too_many_arguments)]
+pub fn repack_affine(
+    bits: u32,
+    packed: &[u8],
+    scales: &[u8],
+    scale_dtype: StDtype,
+    biases: &[u8],
+    bias_dtype: StDtype,
+    rows: usize,
+    cols: usize,
+    group: usize,
+    row_perm: Option<&[u32]>,
+    out: &mut [u8],
+) -> Result<RepackReport, String> {
+    if !(2..=5).contains(&bits) {
+        return Err(coded("err_mlx_bits", &[&bits.to_string()], format!("repack_affine takes 2 to 5 bits, not {bits}")));
+    }
+    let blk_bytes = if bits == 5 { 24 } else { 20 };
+    let blocks_per_row = cols / 32;
+    let (gpr, _, _) = check_args(bits, packed, scales, scale_dtype, biases, bias_dtype, rows, cols, group, row_perm, out.len(), blocks_per_row * blk_bytes)?;
+    let mut rep = RepackReport::default();
+    let mut note = |r: (u16, bool, f32)| -> u16 {
+        if r.1 {
+            rep.scales_rounded += 1;
+        }
+        if r.2 > rep.max_rel_error {
+            rep.max_rel_error = r.2;
+        }
+        r.0
+    };
+    let in_row = cols * bits as usize / 8;
+    let blocks_per_group = group / 32;
+    let mut codes = vec![0u8; cols];
+    for r_out in 0..rows {
+        let r = row_perm.map_or(r_out, |p| p[r_out] as usize);
+        unpack_codes(&packed[r * in_row..(r + 1) * in_row], bits, &mut codes);
+        let orow = &mut out[r_out * blocks_per_row * blk_bytes..(r_out + 1) * blocks_per_row * blk_bytes];
+        for g in 0..gpr {
+            let gi = r * gpr + g;
+            let d = note(to_f16_checked(half_at(scales, gi, scale_dtype)?, "scale")?);
+            let m = note(to_f16_checked(half_at(biases, gi, bias_dtype)?, "bias")?);
+            for bk in 0..blocks_per_group {
+                let b = g * blocks_per_group + bk;
+                let blk = &mut orow[b * blk_bytes..(b + 1) * blk_bytes];
+                blk[0..2].copy_from_slice(&d.to_le_bytes());
+                blk[2..4].copy_from_slice(&m.to_le_bytes());
+                let c = &codes[b * 32..b * 32 + 32];
+                if bits == 5 {
+                    let mut qh = 0u32;
+                    for j in 0..16 {
+                        blk[8 + j] = (c[j] & 15) | ((c[j + 16] & 15) << 4);
+                        qh |= (((c[j] >> 4) & 1) as u32) << j | (((c[j + 16] >> 4) & 1) as u32) << (j + 16);
+                    }
+                    if super::arch::fault(13) {
+                        qh = 0; // test fault 13: the fifth bit is dropped (the planted bug of the Q5_1 mapping)
+                    }
+                    blk[4..8].copy_from_slice(&qh.to_le_bytes());
+                } else {
+                    for j in 0..16 {
+                        blk[4 + j] = c[j] | (c[j + 16] << 4);
+                    }
+                }
+            }
+        }
+    }
+    Ok(rep)
 }
 
 /// Exact form of `spec_of` for a caller that knows `cols` (the input width from the architecture): no ambiguity.
@@ -217,7 +381,8 @@ pub fn spec_with_cols(weight_shape: &[usize], scales_shape: &[usize], cols: usiz
     Ok(QuantSpec { bits, group })
 }
 
-/// MLX 8-bit affine -> Q8_0 rows (34 bytes per 32 values), rows optionally permuted like `repack_q4_1` (D154).
+/// MLX 8-bit affine -> Q8_0 rows (34 bytes per 32 values), rows optionally permuted like `repack_q4_1` (D154). The 8-bit
+/// case of `requantize_q8_0_bits`.
 ///
 /// This is NOT exact: an MLX group stores `scale * q + bias` (uint8 codes with a per-group bias) and Q8_0 has int8 codes with
 /// a scale only, so no mapping keeps the values. Every 32-block is dequantized (in f64, cast to f32, the same as
@@ -239,30 +404,39 @@ pub fn requantize_q8_0(
     row_perm: Option<&[u32]>,
     out: &mut [u8],
 ) -> Result<RepackReport, String> {
-    if !matches!(group, 32 | 64 | 128) || cols == 0 || cols % group != 0 {
-        return Err(coded("err_mlx_group", &[&group.to_string(), &cols.to_string()], "unsupported MLX group size"));
+    requantize_q8_0_bits(8, packed, scales, scale_dtype, biases, bias_dtype, rows, cols, group, row_perm, out)
+}
+
+/// MLX 6- or 8-bit affine -> Q8_0 (the same requantization, for any width up to 8; `packed` is the bit stream of
+/// `rows * cols * bits / 8` bytes). For 6 bits the extra error is smaller than for 8: the source step is range / 63 and the
+/// new one at most range / 127, so each value moves by at most about a quarter of the source step to a half; the size
+/// is 8.5 bits per weight against the file's 6.5.
+#[allow(clippy::too_many_arguments)]
+pub fn requantize_q8_0_bits(
+    bits: u32,
+    packed: &[u8],
+    scales: &[u8],
+    scale_dtype: StDtype,
+    biases: &[u8],
+    bias_dtype: StDtype,
+    rows: usize,
+    cols: usize,
+    group: usize,
+    row_perm: Option<&[u32]>,
+    out: &mut [u8],
+) -> Result<RepackReport, String> {
+    if !matches!(bits, 6 | 8) {
+        return Err(coded("err_mlx_bits", &[&bits.to_string()], format!("requantize_q8_0_bits takes 6 or 8 bits, not {bits}")));
     }
-    let gpr = cols / group;
-    let (ssz, bsz) = (dtype_size(scale_dtype)?, dtype_size(bias_dtype)?);
-    let n_groups = rows.checked_mul(gpr).ok_or_else(|| bad_size("groups"))?;
-    if packed.len() != rows.checked_mul(cols).ok_or_else(|| bad_size("weight"))?
-        || scales.len() != n_groups.checked_mul(ssz).ok_or_else(|| bad_size("scales"))?
-        || biases.len() != n_groups.checked_mul(bsz).ok_or_else(|| bad_size("biases"))?
-        || out.len() != rows.checked_mul(cols / 32 * 34).ok_or_else(|| bad_size("output"))?
-    {
-        return Err(bad_size("weight/scales/biases/output length"));
-    }
-    if let Some(p) = row_perm {
-        if p.len() != rows || p.iter().any(|&r| r as usize >= rows) {
-            return Err(bad_size("row permutation"));
-        }
-    }
-    let mut rep = RepackReport::default();
     let blocks_per_row = cols / 32;
+    let (gpr, _, _) = check_args(bits, packed, scales, scale_dtype, biases, bias_dtype, rows, cols, group, row_perm, out.len(), blocks_per_row * 34)?;
+    let mut rep = RepackReport::default();
+    let in_row = cols * bits as usize / 8;
+    let mut codes = vec![0u8; cols];
     let mut vals = [0f32; 32];
     for r_out in 0..rows {
         let r = row_perm.map_or(r_out, |p| p[r_out] as usize);
-        let wrow = &packed[r * cols..(r + 1) * cols];
+        unpack_codes(&packed[r * in_row..(r + 1) * in_row], bits, &mut codes);
         let orow = &mut out[r_out * blocks_per_row * 34..(r_out + 1) * blocks_per_row * 34];
         for b in 0..blocks_per_row {
             let gi = r * gpr + (b * 32) / group; // scales and biases follow the weight row
@@ -273,7 +447,7 @@ pub fn requantize_q8_0(
             let bi = if super::arch::fault(10) { 0.0 } else { bi }; // test fault 10: the planted bug (bias dropped)
             let mut amax = 0f32;
             for (j, v) in vals.iter_mut().enumerate() {
-                *v = (s * wrow[b * 32 + j] as f64 + bi) as f32;
+                *v = (s * codes[b * 32 + j] as f64 + bi) as f32;
                 if !v.is_finite() {
                     return Err(scale_range("dequantized value"));
                 }
@@ -761,17 +935,24 @@ mod tests {
         assert_eq!(spec_with_cols(&[10, 112], &[10, 14], 896), Ok(ok));
         assert_eq!(spec_with_cols(&[10, 112], &[10, 7], 896), Ok(QuantSpec { bits: 4, group: 128 }));
         assert_eq!(spec_with_cols(&[10, 224], &[10, 14], 896), Ok(QuantSpec { bits: 8, group: 64 }));
-        assert_eq!(code(&spec_with_cols(&[10, 168], &[10, 14], 896).unwrap_err()), "err_mlx_bits");
+        // the other widths of this task: 6-bit (168 words), 3-bit (84), 2-bit (56), 5-bit (140) of the same 896 columns
+        for (pc, bits) in [(168usize, 6u32), (84, 3), (56, 2), (140, 5)] {
+            assert_eq!(spec_with_cols(&[10, pc], &[10, 14], 896), Ok(QuantSpec { bits, group: 64 }), "pc {pc}");
+        }
+        // 7 bits (196 words) and 1 bit (28 words) have no format: refused with the width
+        for (pc, bits) in [(196usize, "7"), (28, "1")] {
+            let e = spec_with_cols(&[10, pc], &[10, 14], 896).unwrap_err();
+            let (c, args, _) = crate::errcode::parse(&e).unwrap();
+            assert_eq!((c.as_str(), args.as_slice()), ("err_mlx_bits", &[bits.to_string()][..]), "pc {pc}");
+        }
         assert_eq!(code(&spec_with_cols(&[10, 112], &[10, 56], 896).unwrap_err()), "err_mlx_group");
         assert_eq!(code(&spec_with_cols(&[10, 113], &[10, 14], 896).unwrap_err()), "err_mlx_group");
         // 8-bit (896 cols, g64) is supported since D154 (the config default is 4-bit g64: same group wins)
         assert_eq!(spec_of(&[10, 224], &[10, 14], d), Ok(QuantSpec { bits: 8, group: 64 }));
         assert_eq!(spec_of(&[10, 224], &[10, 14], Some(QuantSpec { bits: 8, group: 64 })), Ok(QuantSpec { bits: 8, group: 64 }));
-        // 6-bit and 3-bit, 2-bit, 5-bit overrides: refused with the bits
-        for (pc, bits) in [(168usize, "6"), (84, "3"), (56, "2"), (140, "5")] {
-            let e = spec_of(&[10, pc], &[10, 14], d).unwrap_err();
-            let (c, args, _) = crate::errcode::parse(&e).unwrap();
-            assert_eq!((c.as_str(), args.as_slice()), ("err_mlx_bits", &[bits.to_string()][..]), "pc {pc}");
+        // the same shapes through spec_of (no cols; the config default 4-bit g64 picks the group 64 candidate)
+        for (pc, bits) in [(168usize, 6u32), (84, 3), (56, 2), (140, 5)] {
+            assert_eq!(spec_of(&[10, pc], &[10, 14], d), Ok(QuantSpec { bits, group: 64 }), "pc {pc}");
         }
         // inconsistent shapes: rank, rows, no (bits, group) fits
         for (w, s) in [(&[10usize, 112][..], &[10usize, 5][..]), (&[10, 112], &[11, 14]), (&[10, 112, 1], &[10, 14]), (&[10], &[10, 14]), (&[10, 0], &[10, 14]), (&[10, 112], &[10, 0])] {
@@ -794,13 +975,18 @@ mod tests {
     }
 
     fn check_q8(rows: usize, cols: usize, group: usize, dtype: StDtype, amp: f32, seed: u64, perm: Option<&[u32]>) -> RepackReport {
+        check_q8_bits(8, rows, cols, group, dtype, amp, seed, perm)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_q8_bits(bits: u32, rows: usize, cols: usize, group: usize, dtype: StDtype, amp: f32, seed: u64, perm: Option<&[u32]>) -> RepackReport {
         let w = rand_f32(seed, rows * cols, amp);
-        let r = quantize_ref(&w, rows, cols, 8, group, dtype).unwrap();
+        let r = quantize_ref(&w, rows, cols, bits, group, dtype).unwrap();
         let mut out = vec![0u8; rows * cols / 32 * 34];
-        let rep = requantize_q8_0(&r.packed, &r.scales, dtype, &r.biases, dtype, rows, cols, group, perm, &mut out).unwrap();
+        let rep = requantize_q8_0_bits(bits, &r.packed, &r.scales, dtype, &r.biases, dtype, rows, cols, group, perm, &mut out).unwrap();
         // the independent decoder of the MLX layout gives the values the folder means
         let mut deq = vec![0f32; rows * cols];
-        dequant_ref(&r.packed, &r.scales, dtype, &r.biases, dtype, rows, cols, 8, group, &mut deq).unwrap();
+        dequant_ref(&r.packed, &r.scales, dtype, &r.biases, dtype, rows, cols, bits, group, &mut deq).unwrap();
         let bpr = cols / 32;
         for r_out in 0..rows {
             let src = perm.map_or(r_out, |p| p[r_out] as usize);
@@ -935,5 +1121,275 @@ mod tests {
             let r = dequant_ref(&[0u8; 28], &f16_bytes(&[1.0]), StDtype::F16, &f16_bytes(&[0.0]), StDtype::F16, 1, 32, bits, 32, &mut o);
             assert_eq!(r.is_ok(), ok, "bits {bits}: {r:?}");
         }
+    }
+
+    // ---- 2, 3, 5 and 6 bits (this task) ----
+
+    /// Hand-derived layouts of the widths that straddle bytes: codes written as the stream they make, LSB first.
+    #[test]
+    fn unpack_codes_hand_layouts() {
+        let un = |bytes: &[u8], bits: u32, n: usize| {
+            let mut o = vec![0u8; n];
+            unpack_codes(bytes, bits, &mut o);
+            o
+        };
+        // 3 bits: codes 0..7 = 0 | 1<<3 | 2<<6 | ... | 7<<21 = 0xFAC688 -> bytes 88 C6 FA (three bytes for eight codes)
+        assert_eq!(un(&[0x88, 0xC6, 0xFA], 3, 8), [0, 1, 2, 3, 4, 5, 6, 7]);
+        // 6 bits: codes 1,2,3,4 = 1 | 2<<6 | 3<<12 | 4<<18 = 0x103081 -> bytes 81 30 10 (three bytes for four codes)
+        assert_eq!(un(&[0x81, 0x30, 0x10], 6, 4), [1, 2, 3, 4]);
+        // 5 bits: codes 1..8 in five bytes 41 0C 52 CC 41; and 31,0,17,2,9,30,1,16 in 1F 44 91 7C 80
+        assert_eq!(un(&[0x41, 0x0C, 0x52, 0xCC, 0x41], 5, 8), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(un(&[0x1F, 0x44, 0x91, 0x7C, 0x80], 5, 8), [31, 0, 17, 2, 9, 30, 1, 16]);
+        // 2 bits (4 codes per byte, LSB first): 0b11_10_01_00 = 0xE4
+        assert_eq!(un(&[0xE4], 2, 4), [0, 1, 2, 3]);
+        // the aligned widths: 4 bits (low nibble first) and 8 bits
+        assert_eq!(un(&[0x21, 0x43], 4, 4), [1, 2, 3, 4]);
+        assert_eq!(un(&[9, 200], 8, 2), [9, 200]);
+    }
+
+    /// The unpacker against the independent quantizer's codes for every width, row length and many rows (rows do not share
+    /// bytes: a row has `cols * bits / 8` bytes).
+    #[test]
+    fn unpack_codes_equals_the_reference_codes() {
+        for bits in [2u32, 3, 4, 5, 6, 8] {
+            for cols in [32usize, 64, 96, 160] {
+                let (rows, group) = (3, 32);
+                let w = rand_f32(100 + bits as u64 + cols as u64, rows * cols, 1.0);
+                let r = quantize_ref(&w, rows, cols, bits, group, StDtype::F16).unwrap();
+                let row_bytes = cols * bits as usize / 8;
+                for row in 0..rows {
+                    let mut got = vec![0u8; cols];
+                    unpack_codes(&r.packed[row * row_bytes..(row + 1) * row_bytes], bits, &mut got);
+                    assert_eq!(&got[..], &r.q[row * cols..(row + 1) * cols], "{bits} bits, {cols} cols, row {row}");
+                }
+            }
+        }
+    }
+
+    fn deq_blocks(dtype: Dtype, out: &[u8], n: usize) -> Vec<f32> {
+        let mut v = vec![0f32; n];
+        crate::native::quant::dequant_row(dtype, out, &mut v);
+        v
+    }
+
+    /// The exact mappings (2, 3, 4 -> Q4_1; 5 -> Q5_1): codes and f16 scales equal the reference's, and the engine's own
+    /// decoder returns `d * q + m` of those; for f16 scales also equal to the independent `dequant_ref` of the file.
+    #[allow(clippy::too_many_arguments)]
+    fn check_exact(bits: u32, rows: usize, cols: usize, group: usize, dtype: StDtype, amp: f32, seed: u64, perm: Option<&[u32]>) {
+        let w = rand_f32(seed, rows * cols, amp);
+        let r = quantize_ref(&w, rows, cols, bits, group, dtype).unwrap();
+        let (target, blk) = if bits == 5 { (Dtype::Q5_1, 24) } else { (Dtype::Q4_1, 20) };
+        assert_eq!(target_dtype(bits).unwrap(), target);
+        let mut out = vec![0u8; rows * cols / 32 * blk];
+        let rep = repack_affine(bits, &r.packed, &r.scales, dtype, &r.biases, dtype, rows, cols, group, perm, &mut out).unwrap();
+        let deq = deq_blocks(target, &out, rows * cols);
+        let (gpr, bpr) = (cols / group, cols / 32);
+        let mut dr = vec![0f32; rows * cols];
+        dequant_ref(&r.packed, &r.scales, dtype, &r.biases, dtype, rows, cols, bits, group, &mut dr).unwrap();
+        for r_out in 0..rows {
+            let src = perm.map_or(r_out, |p| p[r_out] as usize);
+            for c in 0..cols {
+                let b = &out[(r_out * bpr + c / 32) * blk..][..blk];
+                let (d, m) = (ref_value(&b[0..2], 0, StDtype::F16).unwrap(), ref_value(&b[2..4], 0, StDtype::F16).unwrap());
+                let q = r.q[src * cols + c] as f64;
+                assert_eq!(deq[r_out * cols + c], (d * q + m) as f32, "{bits}-bit decode row {r_out} col {c}");
+                let gi = src * gpr + c / group;
+                let (s0, b0) = (ref_value(&r.scales, gi, dtype).unwrap(), ref_value(&r.biases, gi, dtype).unwrap());
+                // within the f16 rounding of the original scale and bias (zero when they are f16)
+                let tol = (d - s0).abs() * q + (m - b0).abs() + 1e-6;
+                assert!((deq[r_out * cols + c] as f64 - (s0 * q + b0)).abs() <= tol, "{bits}-bit row {r_out} col {c}");
+                if dtype == StDtype::F16 {
+                    assert_eq!(deq[r_out * cols + c], dr[src * cols + c], "{bits}-bit vs dequant_ref, row {r_out} col {c}");
+                }
+            }
+        }
+        if dtype == StDtype::F16 {
+            assert_eq!(rep, RepackReport::default());
+        }
+    }
+
+    #[test]
+    fn two_three_five_bit_are_exact_against_the_float_reference() {
+        for bits in [2u32, 3, 5] {
+            for (i, group) in [32usize, 64, 128].into_iter().enumerate() {
+                for dtype in [StDtype::F16, StDtype::BF16, StDtype::F32] {
+                    check_exact(bits, 5, 256, group, dtype, 0.7, 200 + i as u64 + bits as u64, None);
+                }
+            }
+            check_exact(bits, 3, 32, 32, StDtype::F16, 3.0, 277, None);
+            check_exact(bits, 2, 640, 64, StDtype::BF16, 0.02, 278, None);
+            check_exact(bits, 2, 640, 128, StDtype::F16, 5.0, 279, None);
+            check_exact(bits, 6, 128, 64, StDtype::F16, 1.0, 280, Some(&[3, 0, 5, 1, 4, 2]));
+            check_exact(bits, 6, 128, 32, StDtype::BF16, 1.0, 281, Some(&[3, 0, 5, 1, 4, 2]));
+        }
+        // the generic packer at 4 bits equals the dedicated one byte for byte
+        let r = quantize_ref(&rand_f32(7, 4 * 128, 1.0), 4, 128, 4, 64, StDtype::F16).unwrap();
+        let (mut a, mut b) = (vec![0u8; 4 * 128 / 32 * 20], vec![0u8; 4 * 128 / 32 * 20]);
+        repack_q4_1(&r.packed, &r.scales, StDtype::F16, &r.biases, StDtype::F16, 4, 128, 64, Some(&[2, 0, 3, 1]), &mut a).unwrap();
+        repack_affine(4, &r.packed, &r.scales, StDtype::F16, &r.biases, StDtype::F16, 4, 128, 64, Some(&[2, 0, 3, 1]), &mut b).unwrap();
+        assert_eq!(a, b);
+    }
+
+    /// Hand-built Q5_1 block: codes 0..31 in one group of 32 (scale 0.5, bias -8): the bytes follow the layout of the engine.
+    #[test]
+    fn q5_1_block_by_hand() {
+        let codes: Vec<u8> = (0..32).collect();
+        // pack as MLX 5-bit: the stream of 32 codes, 160 bits = 20 bytes
+        let mut packed = vec![0u8; 20];
+        for (c, q) in codes.iter().enumerate() {
+            for k in 0..5 {
+                if (q >> k) & 1 == 1 {
+                    packed[(c * 5 + k) / 8] |= 1 << ((c * 5 + k) % 8);
+                }
+            }
+        }
+        let mut out = vec![0u8; 24];
+        repack_affine(5, &packed, &f16_bytes(&[0.5]), StDtype::F16, &f16_bytes(&[-8.0]), StDtype::F16, 1, 32, 32, None, &mut out).unwrap();
+        assert_eq!(&out[0..4], &[0x00, 0x38, 0x00, 0xC8], "d = 0.5 and m = -8 in f16");
+        // elements 16..31 have the fifth bit set: bits 16..31 of qh
+        assert_eq!(&out[4..8], &[0x00, 0x00, 0xFF, 0xFF]);
+        // byte j: low nibble = (j & 15) of element j, high nibble = (j + 16) & 15 = j
+        for j in 0..16u8 {
+            assert_eq!(out[8 + j as usize], j | (j << 4), "byte {j}");
+        }
+        let d = deq_blocks(Dtype::Q5_1, &out, 32);
+        for (i, v) in d.iter().enumerate() {
+            assert_eq!(*v, 0.5 * i as f32 - 8.0);
+        }
+    }
+
+    /// 6 bits through Q8_0: the same twin comparison as 8 bits (dequantize, requantize) and the half-step bound.
+    #[test]
+    fn six_bit_requantizes_into_q8_0_like_the_plain_reference() {
+        for (i, group) in [32usize, 64, 128].into_iter().enumerate() {
+            for dtype in [StDtype::F16, StDtype::BF16, StDtype::F32] {
+                check_q8_bits(6, 5, 256, group, dtype, 0.7, 300 + i as u64, None);
+            }
+        }
+        check_q8_bits(6, 3, 32, 32, StDtype::F16, 3.0, 391, None);
+        check_q8_bits(6, 6, 128, 64, StDtype::BF16, 1.0, 392, Some(&[3, 0, 5, 1, 4, 2]));
+        // the dedicated 8-bit entry and the generic one agree
+        let r = quantize_ref(&rand_f32(8, 2 * 64, 1.0), 2, 64, 8, 64, StDtype::F16).unwrap();
+        let (mut a, mut b) = (vec![0u8; 2 * 68], vec![0u8; 2 * 68]);
+        requantize_q8_0(&r.packed, &r.scales, StDtype::F16, &r.biases, StDtype::F16, 2, 64, 64, None, &mut a).unwrap();
+        requantize_q8_0_bits(8, &r.packed, &r.scales, StDtype::F16, &r.biases, StDtype::F16, 2, 64, 64, None, &mut b).unwrap();
+        assert_eq!(a, b);
+        // other widths are refused here
+        let e = requantize_q8_0_bits(5, &[0u8; 40], &f16_bytes(&[1.0]), StDtype::F16, &f16_bytes(&[0.0]), StDtype::F16, 1, 64, 64, None, &mut [0u8; 68]).unwrap_err();
+        assert_eq!(code(&e), "err_mlx_bits");
+    }
+
+    #[test]
+    fn convert_tensor_picks_the_format_and_refuses_the_rest() {
+        let (w, s, b) = (vec![0u8; 8 * 64 * 6 / 8], f16_bytes(&[1.0; 8 * 1]), f16_bytes(&[0.0; 8 * 1]));
+        // one row of 64 columns, group 64 (one scale each), for each width
+        for (bits, blk, ty) in [(2u32, 20usize, Dtype::Q4_1), (3, 20, Dtype::Q4_1), (4, 20, Dtype::Q4_1), (5, 24, Dtype::Q5_1), (6, 34, Dtype::Q8_0), (8, 34, Dtype::Q8_0)] {
+            let mut out = vec![0u8; 2 * blk];
+            let packed = &w[..64 * bits as usize / 8];
+            convert_tensor(bits, packed, &s[..2], StDtype::F16, &b[..2], StDtype::F16, 1, 64, 64, None, &mut out).unwrap();
+            assert_eq!(target_dtype(bits).unwrap(), ty);
+        }
+        for bits in [0u32, 1, 7, 9, 16] {
+            let e = convert_tensor(bits, &[], &[], StDtype::F16, &[], StDtype::F16, 0, 64, 64, None, &mut []).unwrap_err();
+            let (c, args, _) = crate::errcode::parse(&e).unwrap();
+            assert_eq!((c.as_str(), args.as_slice()), ("err_mlx_bits", &[bits.to_string()][..]));
+        }
+        // bad sizes of the new packers never panic
+        let (s2, b2) = (f16_bytes(&[1.0, 1.0]), f16_bytes(&[0.0, 0.0]));
+        let mut out = vec![0u8; 4 * 24];
+        for bits in [2u32, 3, 5] {
+            let n = 128 * bits as usize / 8;
+            let run = |p: &[u8], s: &[u8], o: &mut [u8]| code(&repack_affine(bits, p, s, StDtype::F16, &b2, StDtype::F16, 1, 128, 64, None, o).unwrap_err());
+            let ok_len = 128 / 32 * if bits == 5 { 24 } else { 20 };
+            assert_eq!(run(&vec![0u8; n - 1], &s2, &mut out[..ok_len]), "err_st_bounds");
+            assert_eq!(run(&vec![0u8; n], &s2[2..], &mut out[..ok_len]), "err_st_bounds");
+            assert_eq!(run(&vec![0u8; n], &s2, &mut out[..ok_len - 1]), "err_st_bounds");
+            assert!(repack_affine(bits, &vec![0u8; n], &s2, StDtype::F16, &b2, StDtype::F16, 1, 128, 64, None, &mut out[..ok_len]).is_ok());
+            let huge = repack_affine(bits, &[], &[], StDtype::F16, &[], StDtype::F16, usize::MAX, 64, 64, None, &mut []);
+            assert_eq!(code(&huge.unwrap_err()), "err_st_bounds");
+        }
+        assert_eq!(code(&repack_affine(6, &[], &[], StDtype::F16, &[], StDtype::F16, 0, 64, 64, None, &mut []).unwrap_err()), "err_mlx_bits");
+    }
+
+    /// Teeth for the unpacker (fault 14) at this level: the planted bug changes the codes of every straddling width.
+    #[test]
+    fn unpack_fault_is_visible_on_straddling_widths_only() {
+        for (bits, straddles) in [(2u32, false), (3, true), (4, false), (5, true), (6, true), (8, false)] {
+            let w = rand_f32(55 + bits as u64, 64, 1.0);
+            let r = quantize_ref(&w, 1, 64, bits, 32, StDtype::F16).unwrap();
+            let mut got = vec![0u8; 64];
+            crate::hfmodel::arch::FAULT.with(|f| f.set(14));
+            unpack_codes(&r.packed, bits, &mut got);
+            crate::hfmodel::arch::FAULT.with(|f| f.set(0));
+            assert_eq!(got != r.q, straddles, "{bits} bits");
+        }
+    }
+
+    // ---- measured error of the mappings on synthetic weights (the numbers of the decision) ----
+
+    /// Gaussian weights (Box-Muller over the test generator), rows x cols.
+    fn gauss(seed: u64, n: usize, sd: f32) -> Vec<f32> {
+        let (a, b) = (rand_f32(seed, n, 1.0), rand_f32(seed ^ 0x9E37_79B9, n, 1.0));
+        a.iter().zip(&b).map(|(u, v)| {
+            let (u, v) = (((u + 1.0) / 2.0).max(1e-6), (v + 1.0) / 2.0);
+            sd * (-2.0 * u.ln()).sqrt() * (2.0 * std::f32::consts::PI * v).cos()
+        }).collect()
+    }
+
+    fn rms(a: &[f32], b: &[f32]) -> f64 {
+        (a.iter().zip(b).map(|(x, y)| ((x - y) as f64).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
+    }
+
+    /// For each width: the error of the MLX file against the float original (what the format already costs), and the error that
+    /// LOADING adds (loaded against the dequantized file). The exact mappings add nothing; 6 and 8 bits through Q8_0 add a
+    /// bounded amount. Also the alternatives considered for 6 bits (Q6_K, Q5_1) to justify the choice.
+    #[test]
+    fn measured_reconstruction_error_of_the_mappings() {
+        let (rows, cols, group) = (64usize, 1024usize, 64usize);
+        let w = gauss(4242, rows * cols, 0.02);
+        let n = rows * cols;
+        let wrms = (w.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / n as f64).sqrt();
+        eprintln!("MEASURE gaussian weights {rows}x{cols}, group {group}, bf16 scales; errors are rms as a percentage of the weight rms");
+        eprintln!("MEASURE bits  target  bytes/32w  file-vs-float%  load-vs-file%  load-vs-float%");
+        let mut rows_out = Vec::new();
+        for bits in [2u32, 3, 4, 5, 6, 8] {
+            let r = quantize_ref(&w, rows, cols, bits, group, StDtype::BF16).unwrap();
+            let mut deq = vec![0f32; n];
+            dequant_ref(&r.packed, &r.scales, StDtype::BF16, &r.biases, StDtype::BF16, rows, cols, bits, group, &mut deq).unwrap();
+            let target = target_dtype(bits).unwrap();
+            let blk = target.block().1;
+            let mut out = vec![0u8; n / 32 * blk];
+            convert_tensor(bits, &r.packed, &r.scales, StDtype::BF16, &r.biases, StDtype::BF16, rows, cols, group, None, &mut out).unwrap();
+            let loaded = deq_blocks(target, &out, n);
+            let (e_file, e_load, e_tot) = (rms(&deq, &w) / wrms * 100.0, rms(&loaded, &deq) / wrms * 100.0, rms(&loaded, &w) / wrms * 100.0);
+            eprintln!("MEASURE {bits:>4}  {target:?}  {blk:>9}  {e_file:>14.3}  {e_load:>13.4}  {e_tot:>14.3}");
+            rows_out.push((bits, e_file, e_load, e_tot));
+        }
+        for (bits, e_file, e_load, e_tot) in &rows_out {
+            if matches!(bits, 2 | 3 | 4 | 5) {
+                // only the bf16 -> f16 rounding of scale and bias: far below the format's own error
+                assert!(*e_load < e_file * 0.01 + 0.05, "{bits}-bit: loading added {e_load}% on top of {e_file}%");
+            } else {
+                // Q8_0 requantization: a bounded share of the file's own error
+                assert!(*e_load < e_file * 1.0 + 0.1, "{bits}-bit: loading added {e_load}% on top of {e_file}%");
+                assert!(*e_tot < e_file * 1.5, "{bits}-bit total {e_tot}% against the file {e_file}%");
+            }
+        }
+        // the alternatives for 6 bits, from the same dequantized file values
+        let r = quantize_ref(&w, rows, cols, 6, group, StDtype::BF16).unwrap();
+        let mut deq = vec![0f32; n];
+        dequant_ref(&r.packed, &r.scales, StDtype::BF16, &r.biases, StDtype::BF16, rows, cols, 6, group, &mut deq).unwrap();
+        let e_file = rms(&deq, &w) / wrms * 100.0;
+        let mut alt = Vec::new();
+        for (name, ty) in [("Q8_0", Dtype::Q8_0), ("Q6_K", Dtype::Q6K), ("Q5_1", Dtype::Q5_1)] {
+            let (be, bb) = ty.block();
+            let mut out = vec![0u8; n / be * bb];
+            crate::quantize::kernels::quantize_row(ty, &deq, &mut out);
+            let l = deq_blocks(ty, &out, n);
+            let (e_add, e_tot) = (rms(&l, &deq) / wrms * 100.0, rms(&l, &w) / wrms * 100.0);
+            eprintln!("MEASURE 6-bit alternative {name}: {:.2} bits/weight, adds {e_add:.4}% (file {e_file:.3}%), total {e_tot:.3}%", bb as f64 * 8.0 / be as f64);
+            alt.push((name, e_add));
+        }
+        assert!(alt[0].1 < alt[1].1 && alt[0].1 < alt[2].1, "Q8_0 must add the least error: {alt:?}");
     }
 }

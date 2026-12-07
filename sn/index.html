@@ -171,15 +171,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Maengine maviri</h2>
-    <p data-i18n="8a6dcd69" class="kicker">Iwe unosarudza engine inomhanyisa modeli. Engine yeBuriti pachayo i-imwe nzira panzvimbo yellama.cpp, kwete mutsivi.</p>
+    <p data-i18n="bf246613" class="kicker">Iwe unosarudza engine inomhanyisa modeli. Engine yeBuriti pachayo ndiyo huru uye inokurudzirwa; llama.cpp ndiyo imwe nzira.</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, inodhawunirodhwa neongororo yeSHA-256 yoshanda semwana weprocess. Sarudzo inowirirana zvikuru, ine vhezheni yeVulkan yemaGPU.</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Engine yeBuriti pachayo</h3>
         <p data-i18n="20159260">Rust chete, yakavakirwa mufaira repurogiramu. Inoshanda paCPU, uye kana uchida paGPU (<code>wgpu</code>). Ona <a href="#performance">Mashandiro</a>.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, inodhawunirodhwa neongororo yeSHA-256 yoshanda semwana weprocess. Sarudzo inowirirana zvikuru, ine vhezheni yeVulkan yemaGPU.</p>
       </div>
     </div>
 
@@ -226,8 +226,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Inomhanya paCPU</td><td data-i18n="fb360f9c" class="yes">hongu</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ine AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">hongu (ma-kernel akatsaurwa; nzira yakajairika yema-CPU mamwe)</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ine NEON</td><td data-i18n="fdba1d92">yakagadzirwa; yakasimbiswa chete neemulation, cross-compilation uye self-test panguva yekumhanya. Kumhanya hakuna kuyerwa</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
-          <tr><td data-i18n="53a4c8fc">Mafoodha emamodhero eMLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS chete; yakavakirwa nekuyedzwa paWindows nemafaira ekuyedza, haina kumbomhanya paMac</td><td data-i18n="fd128635" class="no">kwete</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ine NEON</td><td data-i18n="5a2b1e9d">yakagadzirwa; yakasimbiswa neemulation, cross-compilation, self-test panguva yekumhanya uye, kubva 2026-12-06, pamichina chaiyo yeARM64 muCI (Linux ARM64 neApple M1 yepavhetuari). Inononoka kupfuura llama.cpp ipapo (Linux ARM64, kumhanya kumwe: anenge 21 kusvika 43% pakuverenga prompt uye 48 kusvika 53% pakugadzira); llama.cpp ndiyo sarudzo iri nani paARM pakumhanya</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
+          <tr><td data-i18n="53a4c8fc">Mafoodha emamodhero eMLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS chete; yakaedzwa paWindows nemafaera ekuyedza uye, muCI, nemamodhi chaiwo eQwen3 paranner yemacOS; haina kumboshandiswa nemaoko paMac</td><td data-i18n="fd128635" class="no">kwete</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">sarudzo; yakaedzwa paGPU imwe</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">inoramba ichipa mashoko akajeka</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
           <tr><td data-i18n="09e871c9">Mifananidzo</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">kwete</td></tr>
@@ -236,9 +236,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">Mamodhero eMLX (macOS chete, haasati ayedzwa paMac)</h3>
-    <p data-i18n="224d31c9">PamacOS kenjini yega inogonawo kuverenga mafoodha emamodhero e<strong>MLX</strong> kubva paHugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ne safetensors), kutanga neQwen 2 / 2.5, Qwen 3 neLlama 3.x, mu4-bit nemaweights efloat. llama.cpp haishandiswi pamamodhero aya uye hapana converter: foodha rinoverengwa zvakananga uye maweights e4-bit anoiswa patsva mumabhuroko e<code>Q4_1</code> ekenjini. Tab yeMLX yepeji yeMamodhero inoonekwa pasystem dzose, asi kudhawunirodha nekushandisa mamodhero aya zvinogoneswa pamacOS chete; kune dzimwe nzvimbo mabhatani aro akadzimwa uye anotaura chikonzero. Madhawunirodho anobva pandandanda yakasarudzwa uye faira rimwe nerimwe rinoongororwa neSHA-256.</p>
-    <div data-i18n="d2bffd19" class="note"><strong>Mamiriro chaiwo:</strong> izvi zvakavakirwa nekuyedzwa paWindows chete, nemafaira ekuyedza uye NEON yakatevedzerwa. Hazvisati zvamboshandiswa paMac, uye hapana modhero yeMLX chaiyo yakatorwa kana kubvunzwa mubvunzo. Kumhanya, kururama (modhero yeMLX ye4-bit inogona kuva isingaruramisi semodhero imwe cheteyo ye<code>Q4_K_M</code>), kushandiswa kwememory netemplate yechat yemamodhero chaiwo hazvisati zvaongororwa. CPU chete; MLX 8-bit neMistral, Gemma nePhi kubva mumafoodha eMLX hazvisati zvatsigirwa.</div>
+    <h3 data-i18n="c5813ce2">Mamodhi eMLX (macOS chete, akaedzwa muCI chete)</h3>
+    <p data-i18n="ac9aaad0">PamacOS injini yega inogona zvakare kuverenga mafoodha emamodhi e<strong>MLX</strong> kubva paHugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ne safetensors), kutanga neQwen 2 / 2.5, Qwen 3 neLlama 3.x, nezviyero zve2, 3, 4, 5, 6 ne8-bit uye float (2 kusvika 5 bits dzinogadzirwazve zvakanyatsonaka; 6 ne8 bits dzinoitwa requantized kuita 8-bit). llama.cpp haishandiswi kwavari uye hapana converter inobatanidzwa: foodha inoverengwa zvakananga uye zviyero zvinogadzirwazve kuita mabhuroko injini yega (<code>Q4_1</code> ye2 kusvika 4 bits). Unogona zvakare kuratidza foodha riri kudhisiki kana kunamira address yeHugging Face (yakaedzwa nemafoodha neserver dzekuyedza chete). Tabhu yeMLX papeji yeMamodhi inoonekwa pasystem dzose, asi kudhawunirodha nekushandisa mamodhi aya kunokwanisiwa paMacOS chete; kune dzimwe, mabhatani akadzimwa uye anotaura chikonzero. Madhawunirodha anobva muchinyorwa chakasarudzwa uye faera rimwe nerimwe rinotarirwa neSHA-256.</p>
+    <div data-i18n="18836390" class="note"><strong>Mamiriro chaiwo:</strong> yakavakwa uye yakaedzwa paWindows nemafaera ekuyedza. MuCI, paranner yemacOS ine Apple Silicon, mamodhi chaiwo eMLX eQwen3 (4-bit ne8-bit) akaiswa ndokupindura mubvunzo; hapana akambozvishandisa nemaoko paMac, uye hupamhi hwe2, 3, 5 ne6-bit pamwe nekupinza nefoodha neneaddress hazvisati zvamhanya paMac chaiyo. Kumhanya hakugadzikani pamarunner anogoverwa, uye kurongeka (modhi yeMLX ye4-bit inogona kuva isingarongeki sezvakaita modhi imwe cheteyo se<code>Q4_K_M</code>) kunoenderana nemodhi. CPU chete; Phi nemamodhi ari kunze kwemhuri dziri pamusoro hazvisati zvatsigirwa.</div>
     <p data-i18n="a68818a8" class="muted">Zvisina kuongororwa: Gemma 3 12B zvichikwira, uye context inodarika ma-token angangoita zviuru zvisere pamamodhi ePhi ane longrope.</p>
   </div>
 </section>
@@ -606,14 +606,14 @@
       <li data-i18n="355678f1">Yakaedzwa nemaoko pa<strong>komputa imwe yeWindows 10</strong>. Linux x86-64, Linux ARM64 ne macOS Apple Silicon zvakashanda chete mumichina inoitirwa ye CI (chikamu chimwe pamarunner anogoverwa: pasina zvirevo zvekumhanya, kazhinji modhero diki, pasina GPU chaiyo, pasina kushandiswa nemunhu).</li>
       <li data-i18n="cfcb7821">Rutsigiro rweGPU rwakayerwa pakadhi rimwe repasi chete.</li>
       <li data-i18n="43250925">Hapana binaries dzakagadzirirwa, installer kana code signing parizvino.</li>
-      <li data-i18n="afda00a3">Mamodhero eMLX (macOS chete) akavakirwa nekuyedzwa paWindows nemafaira ekuyedza neNEON yakatevedzerwa; haana kumbomhanya paMac uye hapana modhero yeMLX chaiyo yakatorwa.</li>
-      <li data-i18n="0803f385">PaARM64 ma-kernel eNEON akasimbiswa neemulation, cross-compilation uye self-test (hapana mushini weARM wakawanikwa), saka kumhanya kwawo hakuna kuyerwa.</li>
+      <li data-i18n="91936da2">Mamodhi eMLX (macOS chete) akavakwa uye akaedzwa paWindows nemafaera ekuyedza; mamodhi chaiwo eQwen3 MLX akamhanya muCI paranner yemacOS, asi hapana akamboashandisa nemaoko paMac.</li>
+      <li data-i18n="c86b71c7">PaARM64 injini yega yakarurama (yakasimbiswa neemulation, cross-compilation, self-test nemarunner eCI) asi inononoka zvakajeka kupfuura llama.cpp: hapana runhare chaiwo, Raspberry Pi kana muchina weWindows ARM wakaedzwa, uye nhamba dzekumhanya dzinobva pamarunner eCI anogoverwa.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Zvakarongwa</h3>
     <ul>
       <li data-i18n="1d985d98">Kumhanya kweprefill kwemamodeli e1B kusvika 3B: ma-kernel ane mirairo mishoma pamultiply-accumulate imwe neimwe, AVX-VNNI, LTO release build nekuyerazve Llama 3.2 3B.</li>
-      <li data-i18n="52a7d453">NEON: yera paARM chaiyo (Apple Silicon, Raspberry Pi 5); shandisa <code>sdot</code>.</li>
-      <li data-i18n="2c3a815c">MLX: bvunzo yekutanga chaiyo paMac (mamodhero madiki, logits pamwe nemodhero yefloat, chat, kumhanya); tozoteverwa neMLX 8-bit nemhuri dzemamodhero dzakawanda.</li>
+      <li data-i18n="6df87f42">NEON: yera ma-kernel matsva e<code>sdot</code> paARM chaiyo, wobva wasvitsa kumhanya padyo nellama.cpp (zviyero zvakagadzirwazve, <code>i8mm</code>).</li>
+      <li data-i18n="d09a9f11">MLX: bvunzo yekutanga chaiyo nemaoko paMac (mamodhi madiki, logits dzichienzaniswa nemodhi yefloat, chat, kumhanya); wobva wawedzera mhuri dzemamodhi.</li>
       <li data-i18n="800bc2d7">API: mamwe mamodhi ane tool calling; kuedza maeditor chaiwo.</li>
       <li data-i18n="3639d5b2">Kugovera: binaries dzinogadzirwa neCI (MSVC paWindows), master password kana OS keystore yekiyi yehistori (sarudzo), katarogu inovandudzika.</li>
     </ul>

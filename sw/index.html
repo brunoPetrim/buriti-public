@@ -171,15 +171,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Injini mbili</h2>
-    <p data-i18n="8a6dcd69" class="kicker">Wewe ndiye unayechagua injini inayoendesha modeli. Injini ya Buriti yenyewe ni mbadala wa llama.cpp, si mbadala unaoichukua nafasi.</p>
+    <p data-i18n="bf246613" class="kicker">Wewe ndiye unayechagua injini inayoendesha modeli. Injini ya Buriti yenyewe ndiyo kuu na inayopendekezwa; llama.cpp ni mbadala.</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, hupakuliwa kwa ukaguzi wa SHA-256 na kuendeshwa kama mchakato mtoto. Chaguo linaloendana zaidi, lenye toleo la Vulkan kwa GPU.</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Injini ya Buriti yenyewe</h3>
         <p data-i18n="20159260">Rust tupu, imejengwa ndani ya faili ya programu. Inaendeshwa kwenye CPU na, kwa hiari, kwenye GPU (<code>wgpu</code>). Tazama <a href="#performance">Utendaji</a>.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code>, hupakuliwa kwa ukaguzi wa SHA-256 na kuendeshwa kama mchakato mtoto. Chaguo linaloendana zaidi, lenye toleo la Vulkan kwa GPU.</p>
       </div>
     </div>
 
@@ -226,8 +226,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Huendeshwa kwenye CPU</td><td data-i18n="fb360f9c" class="yes">ndiyo</td><td data-i18n="fb360f9c" class="yes">ndiyo</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 yenye AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">ndiyo (kernels dhahiri; njia ya jumla mbadala kwa CPU nyingine)</td><td data-i18n="fb360f9c" class="yes">ndiyo</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 yenye NEON</td><td data-i18n="fdba1d92">imetekelezwa; imethibitishwa kwa uigaji (emulation), ujenzi mtambuka na jaribio la ndani wakati wa kuendesha pekee. Kasi haijapimwa</td><td data-i18n="fb360f9c" class="yes">ndiyo</td></tr>
-          <tr><td data-i18n="53a4c8fc">Folda za modeli za MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS pekee; imejengwa na kujaribiwa kwenye Windows kwa faili za majaribio, haijawahi kuendeshwa kwenye Mac</td><td data-i18n="fd128635" class="no">hapana</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 yenye NEON</td><td data-i18n="5a2b1e9d">imetekelezwa; imethibitishwa kwa uigaji, ujenzi mtambuka, jaribio la ndani wakati wa kuendesha na, tangu 2026-12-06, kwenye mashine halisi za ARM64 kwenye CI (Linux ARM64 na Apple M1 pepe). Ni polepole kuliko llama.cpp huko (Linux ARM64, uendeshaji mmoja: takriban 21 hadi 43% kwenye kusoma prompt na 48 hadi 53% kwenye uzalishaji); llama.cpp ndiyo chaguo bora kwenye ARM kwa kasi</td><td data-i18n="fb360f9c" class="yes">ndiyo</td></tr>
+          <tr><td data-i18n="53a4c8fc">Folda za modeli za MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS pekee; imejaribiwa kwenye Windows kwa faili za majaribio na, kwenye CI, kwa miundo halisi ya Qwen3 kwenye runner ya macOS; haijawahi kutumiwa kwa mkono kwenye Mac</td><td data-i18n="fd128635" class="no">hapana</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">si lazima; imejaribiwa kwenye GPU moja</td><td data-i18n="4a6856d2">kulingana na llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">hukataliwa kwa ujumbe ulio wazi</td><td data-i18n="fb360f9c" class="yes">ndiyo</td></tr>
           <tr><td data-i18n="09e871c9">Picha</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">hapana</td></tr>
@@ -236,9 +236,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">Modeli za MLX (macOS pekee, hazijajaribiwa kwenye Mac)</h3>
-    <p data-i18n="224d31c9">Kwenye macOS injini yenyewe inaweza pia kusoma folda za modeli za <strong>MLX</strong> kutoka Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> na safetensors), kwanza kwa Qwen 2 / 2.5, Qwen 3 na Llama 3.x, kwa uzito wa biti 4 na float. llama.cpp haitumiki kwa hizo na hakuna kigeuzi: folda husomwa moja kwa moja na uzito wa biti 4 hufungashwa upya katika vitalu vya <code>Q4_1</code> vya injini. Kichupo cha MLX cha ukurasa wa Modeli kinaonekana kwenye kila mfumo, lakini kupakua na kutumia modeli hizi kumewezeshwa kwenye macOS pekee; kwingineko vitufe vyake vimezimwa na vinaeleza sababu. Upakuaji hutoka kwenye orodha iliyochaguliwa na kila faili hukaguliwa kwa SHA-256.</p>
-    <div data-i18n="d2bffd19" class="note"><strong>Hali halisi:</strong> hii ilijengwa na kujaribiwa kwenye Windows pekee, kwa faili za majaribio na NEON iliyoigwa. Haijawahi kuendeshwa kwenye Mac, na hakuna modeli halisi ya MLX iliyopakiwa wala kuulizwa swali. Kasi, usahihi (modeli ya MLX ya biti 4 inaweza kuwa na usahihi mdogo kuliko modeli ile ile kama <code>Q4_K_M</code>), matumizi ya kumbukumbu na kiolezo cha gumzo cha modeli halisi havijathibitishwa. CPU pekee; MLX ya biti 8 na Mistral, Gemma na Phi kutoka folda za MLX bado hazitumiki.</div>
+    <h3 data-i18n="c5813ce2">Miundo ya MLX (macOS pekee, imejaribiwa kwenye CI tu)</h3>
+    <p data-i18n="ac9aaad0">Kwenye macOS injini yenyewe inaweza pia kusoma folda za miundo ya <strong>MLX</strong> kutoka Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> na safetensors), kwanza kwa Qwen 2 / 2.5, Qwen 3 na Llama 3.x, kwa uzito wa biti 2, 3, 4, 5, 6 na 8 na float (biti 2 hadi 5 hupakiwa upya kwa usahihi kamili; biti 6 na 8 hukwantishwa upya hadi biti 8). llama.cpp haitumiki kwa hizo na hakuna kigeuzi kinachohusika: folda inasomwa moja kwa moja na uzito hupakiwa upya kwenye vizuizi vya injini yenyewe (<code>Q4_1</code> kwa biti 2 hadi 4). Unaweza pia kuelekeza folda iliyo tayari kwenye diski au kubandika anwani ya Hugging Face (imejaribiwa kwa folda na seva bandia pekee). Kichupo cha MLX kwenye ukurasa wa Miundo kinaonekana kwenye kila mfumo, lakini kupakua na kutumia miundo hii kumewezeshwa kwenye macOS pekee; kwingineko vitufe vimezimwa na vinaeleza sababu. Upakuaji unatoka kwenye orodha iliyochaguliwa na kila faili hukaguliwa dhidi ya SHA-256.</p>
+    <div data-i18n="18836390" class="note"><strong>Hali halisi:</strong> imejengwa na kujaribiwa kwenye Windows kwa faili za majaribio. Kwenye CI, kwenye runner ya macOS yenye Apple Silicon, miundo halisi ya MLX ya Qwen3 (biti 4 na biti 8) ilipakiwa na kujibu swali; hakuna aliyeitumia kwa mkono kwenye Mac, na upana wa biti 2, 3, 5 na 6 pamoja na uagizaji wa folda na anwani haujaendeshwa kwenye Mac halisi. Kasi hubadilika-badilika kwenye runner zinazoshirikiwa, na usahihi (muundo wa MLX wa biti 4 unaweza kuwa na usahihi mdogo kuliko muundo huo huo kama <code>Q4_K_M</code>) hutegemea muundo. CPU pekee; Phi na miundo nje ya familia zilizo hapo juu bado haitumiki.</div>
     <p data-i18n="a68818a8" class="muted">Haijashughulikiwa na uthibitishaji: Gemma 3 12B na zaidi, na muktadha unaozidi takriban tokeni elfu 8 kwenye miundo ya Phi yenye longrope.</p>
   </div>
 </section>
@@ -606,14 +606,14 @@
       <li data-i18n="355678f1">Imejaribiwa kwa mkono kwenye <strong>kompyuta moja ya Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon ziliendeshwa tu kwenye mashine pepe za CI (raundi moja kwenye runner za kushirikiwa: bila madai ya kasi, nyingi ni modeli ndogo, bila GPU halisi, bila matumizi ya mtu).</li>
       <li data-i18n="cfcb7821">Usaidizi wa GPU umepimwa kwenye kadi moja ya kiwango cha chini tu.</li>
       <li data-i18n="43250925">Bado hakuna faili zilizojengwa tayari, kisakinishi wala utiaji saini wa msimbo.</li>
-      <li data-i18n="afda00a3">Modeli za MLX (macOS pekee) zilijengwa na kujaribiwa kwenye Windows kwa faili za majaribio na NEON iliyoigwa; hazijawahi kuendeshwa kwenye Mac na hakuna modeli halisi ya MLX iliyopakiwa.</li>
-      <li data-i18n="0803f385">Kwenye ARM64 kernels za NEON zimethibitishwa kwa uigaji, ujenzi mtambuka na jaribio la ndani (hakukuwa na mashine ya ARM), kwa hiyo kasi yake haijapimwa.</li>
+      <li data-i18n="91936da2">Miundo ya MLX (macOS pekee) ilijengwa na kujaribiwa kwenye Windows kwa faili za majaribio; miundo halisi ya Qwen3 MLX iliendeshwa kwenye CI kwenye runner ya macOS, lakini hakuna aliyeitumia kwa mkono kwenye Mac.</li>
+      <li data-i18n="c86b71c7">Kwenye ARM64 injini yenyewe ni sahihi (imethibitishwa kwa uigaji, ujenzi mtambuka, jaribio la ndani na runner za CI) lakini ni polepole wazi kuliko llama.cpp: hakuna simu halisi, Raspberry Pi wala mashine ya Windows ARM iliyojaribiwa, na namba za kasi zinatoka kwenye runner za CI zinazoshirikiwa.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Iliyopangwa</h3>
     <ul>
       <li data-i18n="1d985d98">Kasi ya prefill kwa miundo ya 1B hadi 3B: kernels zenye maagizo machache kwa kila multiply-accumulate, AVX-VNNI, ujenzi wa release wa LTO na kupima upya Llama 3.2 3B.</li>
-      <li data-i18n="52a7d453">NEON: kupima kwenye ARM halisi (Apple Silicon, Raspberry Pi 5); kutumia <code>sdot</code>.</li>
-      <li data-i18n="2c3a815c">MLX: jaribio la kwanza halisi kwenye Mac (modeli ndogo, logits dhidi ya modeli ya float, gumzo, kasi); kisha MLX ya biti 8 na familia zaidi za modeli.</li>
+      <li data-i18n="6df87f42">NEON: kupima kernels mpya za <code>sdot</code> kwenye ARM halisi, kisha kuleta kasi karibu na llama.cpp (uzito uliopakiwa upya, <code>i8mm</code>).</li>
+      <li data-i18n="d09a9f11">MLX: jaribio la kwanza halisi kwa mkono kwenye Mac (miundo midogo, logits dhidi ya muundo wa float, gumzo, kasi); kisha familia zaidi za miundo.</li>
       <li data-i18n="800bc2d7">API: miundo zaidi yenye tool calling; kujaribu vihariri halisi.</li>
       <li data-i18n="3639d5b2">Usambazaji: faili zilizojengwa na CI (MSVC kwenye Windows), nenosiri kuu la hiari au keystore ya OS kwa ufunguo wa historia, katalogi inayoweza kusasishwa.</li>
     </ul>

@@ -144,12 +144,12 @@ async function run(opts) {
   const need = (c, msg) => { if (!c) throw new Error(msg); };
   let app = null;
   try {
-    if (!exists(opts.exe)) { R.steps.push({ name: "the program executable exists", ok: false, detail: path.basename(opts.exe) + " not found: the build did not produce it" }); return finish(R, out, home, work, ownHome, null, redact, secrets); }
+    if (!exists(opts.exe)) { R.steps.push({ name: "the program executable exists", ok: false, detail: path.basename(opts.exe) + " not found: the build did not produce it" }); return finish(R, out, home, work, ownHome, null, redact, secrets, opts); }
     const st = fs.statSync(opts.exe);
     R.binary = { file: path.basename(opts.exe), mib: Math.round((st.size / 1048576) * 100) / 100 };
     app = await smoke.launch({ exe: opts.exe, env: { BURITI_HOME: home, BURITI_PORT: String(opts.port || (await freePort())), BURITI_NO_BROWSER: "1", BURITI_KEY_FILE: path.join(home, "key.bin"), ...(opts.diagImage ? { BURITI_DIAG: "1" } : {}) }, timeoutMs: 60000 });
     R.startup_ms = app.startup_ms;
-    if (!app.ok) { R.steps.push({ name: "the program starts and prints its address", ok: false, detail: redact(app.log().slice(0, 300)).replace(/\s+/g, " ") }); return finish(R, out, home, work, ownHome, app, redact, secrets); }
+    if (!app.ok) { R.steps.push({ name: "the program starts and prints its address", ok: false, detail: redact(app.log().slice(0, 300)).replace(/\s+/g, " ") }); return finish(R, out, home, work, ownHome, app, redact, secrets, opts); }
     secrets.push(app.token, home, work);
     redact = smoke.makeRedactor(secrets);
     const base = `http://127.0.0.1:${app.port}`;
@@ -430,11 +430,11 @@ async function run(opts) {
   } catch (e) {
     R.steps.push({ name: "unexpected error", ok: false, detail: redact(String((e && e.stack) || e)).slice(0, 500) });
   }
-  return finish(R, out, home, work, ownHome, app, redact, secrets);
+  return finish(R, out, home, work, ownHome, app, redact, secrets, opts);
 }
 const freePort = () => new Promise((res, rej) => { const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); s.on("error", rej); });
 
-async function finish(R, out, home, work, ownHome, app, redact, secrets) {
+async function finish(R, out, home, work, ownHome, app, redact, secrets, opts) {
   if (app) {
     const log = app.log();
     // D177: with --diag-image the program prints how long the PNG child and the image tower took (the "prompt" line of the engine does not include the tower)
@@ -493,7 +493,7 @@ function render(L, r) {
   L.push("");
 }
 
-module.exports = { run, makeImage, encodePng, decodePng, toTile, crc32, parseBlocks, scoreAt, tally, mmprojSha, section, render, WINDOWS_D142, SCHEMA };
+module.exports = { run, finish, makeImage, encodePng, decodePng, toTile, crc32, parseBlocks, scoreAt, tally, mmprojSha, section, render, WINDOWS_D142, SCHEMA };
 
 if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };

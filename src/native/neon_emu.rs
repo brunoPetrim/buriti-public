@@ -155,6 +155,18 @@ pub fn vpadalq_s16(acc: int32x4_t, b: int16x8_t) -> int32x4_t {
     r
 }
 
+/// `vdotq_s32(acc, a, b)` (`sdot`, FEAT_DotProd): lane i = acc[i] + a[4i]*b[4i] + a[4i+1]*b[4i+1] + a[4i+2]*b[4i+2] + a[4i+3]*b[4i+3],
+/// int8 x int8 products widened to int32 (wrapping add, like the instruction).
+pub fn vdotq_s32(acc: int32x4_t, a: int8x16_t, b: int8x16_t) -> int32x4_t {
+    let mut r = acc;
+    for i in 0..4 {
+        for j in 0..4 {
+            r[i] = r[i].wrapping_add(a[4 * i + j] as i32 * b[4 * i + j] as i32);
+        }
+    }
+    r
+}
+
 /// `vmlaq_n_s32(a, b, n)`: a[i] + b[i] * n.
 pub fn vmlaq_n_s32(a: int32x4_t, b: int32x4_t, n: i32) -> int32x4_t {
     let mut r = [0i32; 4];

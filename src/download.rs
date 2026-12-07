@@ -464,6 +464,9 @@ pub mod cuda;
 // models of several files: split GGUF and Hugging Face addresses (D131)
 pub mod parts;
 pub use parts::PartSpec;
+/// A judgement of a downloaded model folder (`hfmodel::arch::inspect`) run on the folder BEFORE it is renamed into place: an error
+/// deletes the download.
+pub type FolderCheck = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 #[cfg(test)]
 mod parts_tests;
 

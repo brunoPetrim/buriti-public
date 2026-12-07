@@ -171,15 +171,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Engine ពីរ</h2>
-    <p data-i18n="8a6dcd69" class="kicker">អ្នកជ្រើសរើស engine ដែលដំណើរការម៉ូដែល។ engine ផ្ទាល់ខ្លួនគឺជាជម្រើសជំនួសសម្រាប់ llama.cpp មិនមែនជាអ្នកជំនួសទេ។</p>
+    <p data-i18n="bf246613" class="kicker">អ្នកជ្រើសរើស engine ដែលដំណើរការម៉ូដែល។ engine ផ្ទាល់ខ្លួនគឺជា engine ចម្បង និងជាអ្វីដែលណែនាំ ហើយ llama.cpp គឺជាជម្រើសជំនួស។</p>
     <div class="grid">
-      <div class="card">
-        <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code> ទាញយកដោយផ្ទៀងផ្ទាត់ SHA-256 ហើយដំណើរការជាដំណើរការកូន។ ជម្រើសដែលត្រូវគ្នាបំផុត មានកំណែ Vulkan សម្រាប់ GPU។</p>
-      </div>
       <div class="card">
         <h3 data-i18n="d504185d">Engine ផ្ទាល់ខ្លួនរបស់ Buriti</h3>
         <p data-i18n="20159260">Rust សុទ្ធ បញ្ចូលក្នុងឯកសារប្រតិបត្តិ។ ដំណើរការលើ CPU ហើយអាចជ្រើស GPU (<code>wgpu</code>)។ មើល <a href="#performance">ប្រសិទ្ធភាព</a>។</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="5c58ce00">llama.cpp</h3>
+        <p data-i18n="80d9ae3e"><code>llama-server</code> ទាញយកដោយផ្ទៀងផ្ទាត់ SHA-256 ហើយដំណើរការជាដំណើរការកូន។ ជម្រើសដែលត្រូវគ្នាបំផុត មានកំណែ Vulkan សម្រាប់ GPU។</p>
       </div>
     </div>
 
@@ -226,8 +226,8 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">ដំណើរការលើ CPU</td><td data-i18n="fb360f9c" class="yes">បាទ/ចាស</td><td data-i18n="fb360f9c" class="yes">បាទ/ចាស</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ជាមួយ AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">បាទ/ចាស (kernel ច្បាស់លាស់; fallback ទូទៅសម្រាប់ CPU ផ្សេង)</td><td data-i18n="fb360f9c" class="yes">បាទ/ចាស</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ជាមួយ NEON</td><td data-i18n="fdba1d92">បានអនុវត្ត; បានផ្ទៀងផ្ទាត់តែតាមរយៈ emulation, cross-compilation និង self-test ពេល runtime។ ល្បឿនមិនទាន់បានវាស់</td><td data-i18n="fb360f9c" class="yes">បាទ/ចាស</td></tr>
-          <tr><td data-i18n="53a4c8fc">ថតម៉ូដែល MLX (Hugging Face)</td><td data-i18n="88db1791" class="no">macOS តែប៉ុណ្ណោះ។ បានសាងសង់ និងសាកល្បងលើ Windows ជាមួយឯកសារសាកល្បង មិនដែលដំណើរការលើ Mac ឡើយ</td><td data-i18n="fd128635" class="no">ទេ</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ជាមួយ NEON</td><td data-i18n="5a2b1e9d">បានអនុវត្ត; ត្រូវបានផ្ទៀងផ្ទាត់ដោយការក្លែងធ្វើ (emulation) ការចងក្រងឆ្លង (cross-compilation) ការសាកល្បងខ្លួនឯងពេលដំណើរការ ហើយចាប់ពី 2026-12-06 ដោយម៉ាស៊ីន ARM64 ពិតប្រាកដក្នុង CI (Linux ARM64 និង Apple M1 និម្មិត)។ នៅទីនោះយឺតជាង llama.cpp (Linux ARM64 ដំណើរការមួយដង៖ ប្រហែល 21 ដល់ 43% លើការអានប្រអប់បញ្ចូល និង 48 ដល់ 53% លើការបង្កើត); លើ ARM llama.cpp ជាជម្រើសល្អជាងសម្រាប់ល្បឿន</td><td data-i18n="fb360f9c" class="yes">បាទ/ចាស</td></tr>
+          <tr><td data-i18n="53a4c8fc">ថតម៉ូដែល MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS ប៉ុណ្ណោះ; បានសាកល្បងលើ Windows ដោយប្រើឯកសារសាកល្បង ហើយក្នុង CI ដោយប្រើគំរូ Qwen3 ពិតប្រាកដលើ runner macOS; មិនដែលប្រើដោយដៃលើ Mac ទេ</td><td data-i18n="fd128635" class="no">ទេ</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">ជាជម្រើស; បានសាកលើ GPU មួយ</td><td data-i18n="4a6856d2">តាម llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">បដិសេធដោយមានសារច្បាស់លាស់</td><td data-i18n="fb360f9c" class="yes">បាទ/ចាស</td></tr>
           <tr><td data-i18n="09e871c9">រូបភាព</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">ទេ</td></tr>
@@ -236,9 +236,9 @@
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="34e2f37a">ម៉ូដែល MLX (macOS តែប៉ុណ្ណោះ មិនបានសាកលើ Mac)</h3>
-    <p data-i18n="224d31c9">នៅលើ macOS ម៉ាស៊ីនផ្ទាល់ខ្លួនក៏អាចអានថតម៉ូដែល <strong>MLX</strong> ពី Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> និង safetensors) ដំបូងសម្រាប់ Qwen 2 / 2.5, Qwen 3 និង Llama 3.x ជាមួយទម្ងន់ 4-bit និង float។ មិនប្រើ llama.cpp សម្រាប់ពួកវាទេ ហើយក៏គ្មានកម្មវិធីបម្លែងដែរ៖ ថតត្រូវបានអានដោយផ្ទាល់ ហើយទម្ងន់ 4-bit ត្រូវបានវេចខ្ចប់ឡើងវិញជាប្លុក <code>Q4_1</code> របស់ម៉ាស៊ីន។ ផ្ទាំង MLX នៃទំព័រ Models អាចមើលឃើញលើគ្រប់ប្រព័ន្ធ ប៉ុន្តែការទាញយក និងការប្រើម៉ូដែលទាំងនេះបើកតែលើ macOS ប៉ុណ្ណោះ។ កន្លែងផ្សេង ប៊ូតុងរបស់វាត្រូវបានបិទ ហើយប្រាប់មូលហេតុ។ ការទាញយកមកពីបញ្ជីដែលបានជ្រើសរើស ហើយឯកសារនីមួយៗត្រូវបានពិនិត្យជាមួយ SHA-256។</p>
-    <div data-i18n="d2bffd19" class="note"><strong>ស្ថានភាពដោយស្មោះត្រង់៖</strong> នេះត្រូវបានសាងសង់ និងសាកល្បងលើ Windows តែប៉ុណ្ណោះ ជាមួយឯកសារសាកល្បង និង NEON ដែលត្រូវបានក្លែងធ្វើ។ មិនដែលដំណើរការលើ Mac ឡើយ ហើយក៏មិនទាន់មានម៉ូដែល MLX ពិតប្រាកដណាមួយត្រូវបានផ្ទុក ឬសួរសំណួរដែរ។ល្បឿន ភាពត្រឹមត្រូវ (ម៉ូដែល MLX 4-bit អាចត្រឹមត្រូវតិចជាងម៉ូដែលដដែលក្នុង <code>Q4_K_M</code>) ការប្រើអង្គចងចាំ និងគំរូជជែកនៃម៉ូដែលពិតប្រាកដ មិនទាន់ត្រូវបានផ្ទៀងផ្ទាត់ទេ។ CPU តែប៉ុណ្ណោះ។ MLX 8-bit និង Mistral, Gemma និង Phi ពីថត MLX មិនទាន់ត្រូវបានគាំទ្រនៅឡើយទេ។</div>
+    <h3 data-i18n="c5813ce2">គំរូ MLX (macOS ប៉ុណ្ណោះ សាកល្បងតែក្នុង CI)</h3>
+    <p data-i18n="ac9aaad0">លើ macOS ម៉ាស៊ីនផ្ទាល់ខ្លួនក៏អាចអានថតគំរូ <strong>MLX</strong> ពី Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> និង safetensors) ដំបូងសម្រាប់ Qwen 2 / 2.5, Qwen 3 និង Llama 3.x ជាមួយទម្ងន់ 2, 3, 4, 5, 6 និង 8-bit និង float (2 ដល់ 5 bit ត្រូវបានវេចខ្ចប់ឡើងវិញយ៉ាងត្រឹមត្រូវ; 6 និង 8 bit ត្រូវបាន requantize ទៅ 8-bit)។ llama.cpp មិនត្រូវបានប្រើសម្រាប់វាទេ ហើយក៏គ្មានកម្មវិធីបម្លែងដែរ៖ ថតត្រូវបានអានដោយផ្ទាល់ ហើយទម្ងន់ត្រូវបានវេចខ្ចប់ឡើងវិញក្នុងប្លុកផ្ទាល់ខ្លួនរបស់ម៉ាស៊ីន (<code>Q4_1</code> សម្រាប់ 2 ដល់ 4 bit)។ អ្នកក៏អាចចង្អុលទៅថតដែលមានរួចហើយលើថាស ឬបិទភ្ជាប់អាសយដ្ឋាន Hugging Face (សាកល្បងតែជាមួយថត និងម៉ាស៊ីនមេសិប្បនិម្មិតប៉ុណ្ណោះ)។ ផ្ទាំង MLX នៃទំព័រគំរូ មើលឃើញលើគ្រប់ប្រព័ន្ធ ប៉ុន្តែការទាញយក និងការប្រើគំរូទាំងនេះបើកតែលើ macOS ប៉ុណ្ណោះ; កន្លែងផ្សេងប៊ូតុងរបស់វាត្រូវបានបិទ ហើយប្រាប់មូលហេតុ។ ការទាញយកមកពីបញ្ជីដែលបានជ្រើសរើស ហើយគ្រប់ឯកសារត្រូវបានពិនិត្យជាមួយ SHA-256។</p>
+    <div data-i18n="18836390" class="note"><strong>ស្ថានភាពដោយស្មោះត្រង់៖</strong> បានបង្កើត និងសាកល្បងលើ Windows ដោយប្រើឯកសារសាកល្បង។ ក្នុង CI លើ runner macOS Apple Silicon គំរូ Qwen3 MLX ពិតប្រាកដ (4-bit និង 8-bit) ត្រូវបានផ្ទុក ហើយបានឆ្លើយសំណួរមួយ។ មិនទាន់មាននរណាប្រើវាដោយដៃលើ Mac ទេ ហើយទទឹង 2, 3, 5 និង 6-bit ព្រមទាំងការនាំចូលថតឯកសារ និងអាសយដ្ឋាន មិនទាន់បានដំណើរការលើ Mac ពិតប្រាកដទេ។ ល្បឿនប្រែប្រួលលើ runner ដែលចែករំលែក ហើយភាពត្រឹមត្រូវ (គំរូ MLX 4-bit អាចមិនសូវត្រឹមត្រូវជាងគំរូដដែលក្នុងទម្រង់ <code>Q4_K_M</code>) អាស្រ័យលើគំរូ។ CPU ប៉ុណ្ណោះ; Phi និងគំរូក្រៅពីក្រុមខាងលើ មិនទាន់ត្រូវបានគាំទ្រនៅឡើយទេ។</div>
     <p data-i18n="a68818a8" class="muted">មិនបានផ្ទៀងផ្ទាត់៖ Gemma 3 12B ឡើងទៅ និងបរិបទលើសប្រហែល ៨ ពាន់ token លើម៉ូដែល Phi longrope។</p>
   </div>
 </section>
@@ -606,14 +606,14 @@
       <li data-i18n="355678f1">បានសាកល្បងដោយដៃលើ<strong>កុំព្យូទ័រ Windows 10 មួយគ្រឿង</strong>។ Linux x86-64, Linux ARM64 និង macOS Apple Silicon បានដំណើរការតែក្នុងម៉ាស៊ីននិម្មិត CI ប៉ុណ្ណោះ (មួយជុំលើ runner ចែករំលែក៖ គ្មានការអះអាងអំពីល្បឿន ភាគច្រើនជាម៉ូដែលតូច គ្មាន GPU ពិត គ្មានមនុស្សប្រើ)។</li>
       <li data-i18n="cfcb7821">ការគាំទ្រ GPU ត្រូវបានវាស់តែលើកាតកម្រិតទាបមួយ។</li>
       <li data-i18n="43250925">មិនទាន់មាន binary ដែលបានបង្កើតរួច កម្មវិធីតម្លើង ឬការចុះហត្ថលេខាកូដនៅឡើយទេ។</li>
-      <li data-i18n="afda00a3">ម៉ូដែល MLX (macOS តែប៉ុណ្ណោះ) ត្រូវបានសាងសង់ និងសាកល្បងលើ Windows ជាមួយឯកសារសាកល្បង និង NEON ដែលត្រូវបានក្លែងធ្វើ។ មិនដែលដំណើរការលើ Mac ឡើយ ហើយក៏មិនទាន់មានម៉ូដែល MLX ពិតប្រាកដណាមួយត្រូវបានផ្ទុកដែរ។</li>
-      <li data-i18n="0803f385">លើ ARM64 NEON kernel ត្រូវបានផ្ទៀងផ្ទាត់តាម emulation, cross-compilation និង self-test (គ្មានម៉ាស៊ីន ARM) ដូច្នេះល្បឿនរបស់វាមិនទាន់បានវាស់។</li>
+      <li data-i18n="91936da2">គំរូ MLX (macOS ប៉ុណ្ណោះ) ត្រូវបានបង្កើត និងសាកល្បងលើ Windows ដោយប្រើឯកសារសាកល្បង; គំរូ Qwen3 MLX ពិតប្រាកដបានដំណើរការក្នុង CI លើ runner macOS ប៉ុន្តែមិនទាន់មាននរណាប្រើវាដោយដៃលើ Mac ទេ។</li>
+      <li data-i18n="c86b71c7">លើ ARM64 ម៉ាស៊ីនផ្ទាល់ខ្លួនដំណើរការត្រឹមត្រូវ (ផ្ទៀងផ្ទាត់ដោយការក្លែងធ្វើ ការចងក្រងឆ្លង ការសាកល្បងខ្លួនឯង និង runner CI) ប៉ុន្តែយឺតជាង llama.cpp ច្បាស់លាស់៖ មិនបានសាកល្បងលើទូរស័ព្ទ Raspberry Pi ឬម៉ាស៊ីន Windows ARM ពិតប្រាកដទេ ហើយលេខល្បឿនមកពី runner CI ដែលចែករំលែក។</li>
     </ul>
     <h3 data-i18n="9cbe42aa">ដែលបានគ្រោងទុក</h3>
     <ul>
       <li data-i18n="1d985d98">ល្បឿន prefill សម្រាប់ម៉ូដែល 1B ដល់ 3B៖ kernel ដែលមានការណែនាំតិចជាងក្នុងមួយ multiply-accumulate, AVX-VNNI, LTO release build និងការវាស់ Llama 3.2 3B ឡើងវិញ។</li>
-      <li data-i18n="52a7d453">NEON៖ វាស់លើ ARM ពិតប្រាកដ (Apple Silicon, Raspberry Pi 5); ប្រើ <code>sdot</code>។</li>
-      <li data-i18n="2c3a815c">MLX៖ ការសាកល្បងពិតប្រាកដលើកដំបូងលើ Mac (ម៉ូដែលតូចៗ logits ធៀបនឹងម៉ូដែល float ការជជែក ល្បឿន)។ បន្ទាប់មក MLX 8-bit និងគ្រួសារម៉ូដែលបន្ថែមទៀត។</li>
+      <li data-i18n="6df87f42">NEON៖ វាស់ kernel <code>sdot</code> ថ្មីលើ ARM ពិតប្រាកដ បន្ទាប់មកធ្វើឱ្យល្បឿនកាន់តែជិត llama.cpp (ទម្ងន់ដែលវេចខ្ចប់ឡើងវិញ, <code>i8mm</code>)។</li>
+      <li data-i18n="d09a9f11">MLX៖ ការសាកល្បងពិតប្រាកដដំបូងដោយដៃលើ Mac (គំរូតូច logit ធៀបនឹងគំរូ float ការជជែក ល្បឿន); បន្ទាប់មកមានក្រុមគំរូច្រើនទៀត។</li>
       <li data-i18n="800bc2d7">API៖ ម៉ូដែល tool calling បន្ថែម; សាកល្បងកម្មវិធីកែសម្រួលពិត។</li>
       <li data-i18n="3639d5b2">ការចែកចាយ៖ binary ដែលបង្កើតដោយ CI (MSVC លើ Windows) master password ជាជម្រើស ឬ OS keystore សម្រាប់សោប្រវត្តិ កាតាឡុកដែលអាចធ្វើបច្ចុប្បន្នភាពបាន។</li>
     </ul>

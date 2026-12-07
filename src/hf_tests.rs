@@ -140,7 +140,7 @@ fn l(files: Vec<(&str, u64, bool)>) -> Listing {
         sha: Some("a".repeat(40)),
         license: Some("apache-2.0".into()),
         tags: vec![],
-        files: files.into_iter().map(|(p, s, h)| HfFile { path: p.into(), size: s, sha256: h.then(|| "b".repeat(64)) }).collect(),
+        files: files.into_iter().map(|(p, s, h)| HfFile { path: p.into(), size: s, sha256: h.then(|| "b".repeat(64)), blob_id: None }).collect(),
     }
 }
 
@@ -346,6 +346,8 @@ async fn api(AxPath((user, repo)): AxPath<(String, String)>) -> Response {
         ("test", "nohash") => base(json!(false), vec![sibling("nohash.gguf", false)]),
         ("test", "redir") => base(json!(false), vec![sibling("redir.gguf", true)]),
         ("test", "evil") => base(json!(false), vec![sibling("../evil.gguf", true), sibling("tiny-Q8_0.gguf", true)]),
+        ("mlxtest", "gated") => base(json!("manual"), vec![]),
+        ("mlxtest", n) if mlx_repos().contains_key(n) => base(json!(false), mlx_siblings(&mlx_repos()[n])),
         _ => return (StatusCode::UNAUTHORIZED, "Invalid username or password.").into_response(),
     };
     Json(v).into_response()
@@ -356,6 +358,12 @@ async fn resolve(AxPath((user, repo, rev, path)): AxPath<(String, String, String
     if repo == "redir" {
         // an address that is not Hugging Face's: the client must refuse to follow it
         return (StatusCode::FOUND, [(header::LOCATION, "http://127.0.0.1:9/elsewhere.gguf")]).into_response();
+    }
+    if user == "mlxtest" {
+        return match mlx_repos().get(&repo).and_then(|r| r.files.get(&path)) {
+            Some(d) => d.clone().into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
     }
     match files().get(&path) {
         Some(d) => d.clone().into_response(),
@@ -652,4 +660,366 @@ fn the_reader_of_the_own_engine_refuses_a_split_model_with_a_clear_message() {
     std::fs::write(dir.join("m.gguf.source.json"), r#"{"source":"other"}"#).unwrap();
     assert!(read_source(&dir, "m.gguf").is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ------------------------------------------------------------------------------------ MLX repositories by address (phase 2)
+//
+// The same fake Hugging Face as above, with a few tiny MLX repositories under the user `mlxtest`. Each test of this part takes
+// `planted::LOCK`: the planted-bug test switches a check off for the whole process.
+
+use crate::hfmodel::{
+    gate::testenv::{Switch, ENV},
+    testkit_model::{mlx_dir_with, spec_qwen3, Extra, TinySpec},
+    testkit_tok::toy_tokenizer_json,
+};
+use crate::mlx_hf::{self, git_blob_id, planted};
+
+type RepoFiles = HashMap<String, Vec<u8>>;
+
+struct MlxRepo {
+    files: RepoFiles,
+    /// files that the listing says are in LFS (with a SHA-256); the others only have the git blob id
+    lfs: Vec<&'static str>,
+    wrong_blob: Vec<&'static str>,
+    wrong_sha: Vec<&'static str>,
+}
+
+fn mlx_repos() -> &'static HashMap<String, MlxRepo> {
+    static R: OnceLock<HashMap<String, MlxRepo>> = OnceLock::new();
+    R.get_or_init(|| {
+        let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+        let tok = toy_tokenizer_json(44, &[("<|endoftext|>", true), ("<|im_start|>", true), ("<|im_end|>", true)]);
+        let make = |edit: &dyn Fn(&mut Value)| -> RepoFiles {
+            let d = mlx_dir_with(&spec, 3, 32, &Extra::default(), edit, &|_| {}).unwrap();
+            let mut f = RepoFiles::new();
+            f.insert("config.json".into(), std::fs::read(d.path.join("config.json")).unwrap());
+            f.insert("model.safetensors".into(), std::fs::read(d.path.join("model.safetensors")).unwrap());
+            f.insert("tokenizer.json".into(), tok.clone().into_bytes());
+            f.insert("tokenizer_config.json".into(), b"{}".to_vec());
+            f
+        };
+        let mut m: HashMap<String, MlxRepo> = HashMap::new();
+        fn mk(files: RepoFiles, lfs: &[&'static str]) -> MlxRepo {
+            MlxRepo { files, lfs: lfs.to_vec(), wrong_blob: vec![], wrong_sha: vec![] }
+        }
+        let st = ["model.safetensors"];
+        m.insert("good".into(), mk(make(&|_| {}), &st));
+        m.insert("lfstok".into(), mk(make(&|_| {}), &["model.safetensors", "tokenizer.json"]));
+        m.insert("vision".into(), mk(make(&|c| c["vision_config"] = json!({ "depth": 1 })), &st));
+        m.insert("moe".into(), mk(make(&|c| c["num_experts"] = json!(8)), &st));
+        m.insert("bits7".into(), mk(make(&|c| c["quantization"] = json!({ "group_size": 32, "bits": 7 })), &st));
+        m.insert("mxfp4".into(), mk(make(&|c| c["quantization"] = json!({ "group_size": 32, "bits": 4, "mode": "mxfp4" })), &st));
+        m.insert("phi".into(), mk(make(&|c| { c["model_type"] = json!("phi3"); c["architectures"] = json!(["Phi3ForCausalLM"]); }), &st));
+        let mut notok = make(&|_| {});
+        notok.remove("tokenizer.json");
+        m.insert("notok".into(), mk(notok, &st));
+        let mut nost = make(&|_| {});
+        nost.remove("model.safetensors");
+        m.insert("nost".into(), mk(nost, &[]));
+        m.insert("badblob".into(), mk(make(&|_| {}), &st));
+        m.get_mut("badblob").unwrap().wrong_blob.push("config.json");
+        m.insert("badsha".into(), mk(make(&|_| {}), &st));
+        m.get_mut("badsha").unwrap().wrong_sha.push("model.safetensors");
+        let mut garbage = make(&|_| {});
+        garbage.insert("model.safetensors".into(), vec![0xFFu8; 64]);
+        m.insert("badweights".into(), mk(garbage, &st));
+        // an index plus a second copy of the weights: only the shard the index names may be downloaded
+        let d = mlx_dir_with(&spec, 3, 32, &Extra::default(), &|_| {}, &|_| {}).unwrap();
+        let names: Vec<String> = crate::hfmodel::safetensors::StDir::open(&d.path).unwrap().names().map(str::to_string).collect();
+        let wm: serde_json::Map<String, Value> = names.into_iter().map(|n| (n, json!("model.safetensors"))).collect();
+        let mut ix = make(&|_| {});
+        ix.insert("model.safetensors.index.json".into(), json!({ "metadata": {}, "weight_map": wm }).to_string().into_bytes());
+        let copy = ix["model.safetensors"].clone();
+        ix.insert("consolidated.safetensors".into(), copy);
+        m.insert("index".into(), mk(ix, &["model.safetensors", "consolidated.safetensors"]));
+        m
+    })
+}
+
+fn mlx_siblings(r: &MlxRepo) -> Vec<Value> {
+    let mut names: Vec<&String> = r.files.keys().collect();
+    names.sort();
+    let mut v: Vec<Value> = names
+        .into_iter()
+        .map(|p| {
+            let d = &r.files[p];
+            let blob = if r.wrong_blob.contains(&p.as_str()) { "0".repeat(40) } else { git_blob_id(d) };
+            if r.lfs.contains(&p.as_str()) {
+                let sha = if r.wrong_sha.contains(&p.as_str()) { sha_of(b"something else") } else { sha_of(d) };
+                json!({ "rfilename": p, "blobId": blob, "size": d.len(), "lfs": { "sha256": sha, "size": d.len() } })
+            } else {
+                json!({ "rfilename": p, "blobId": blob, "size": d.len() })
+            }
+        })
+        .collect();
+    // things a real repository has that an MLX folder does not need (and one in a sub-folder)
+    v.push(json!({ "rfilename": "README.md", "blobId": "1".repeat(40), "size": 10 }));
+    v.push(json!({ "rfilename": "sub/model.safetensors", "blobId": "2".repeat(40), "size": 10 }));
+    v
+}
+
+/// The requests of the MLX fixtures since `n0` (the GGUF tests share the fake server and run at the same time).
+fn seen_since(n0: usize) -> Vec<String> {
+    requests().lock().unwrap()[n0..].iter().filter(|l| l.contains("mlxtest/")).cloned().collect()
+}
+
+fn n_requests() -> usize {
+    requests().lock().unwrap().len()
+}
+
+fn fetched(log: &[String], repo: &str, file: &str) -> bool {
+    log.iter().any(|l| l.starts_with(&format!("get mlxtest/{repo}@")) && l.ends_with(&format!(" {file}")))
+}
+
+fn mlx_dir_of(r: &Rig, id: &str) -> PathBuf {
+    r.models.join("mlx").join(id)
+}
+
+#[test]
+fn which_files_make_the_folder_is_decided_from_the_listing_alone() {
+    use crate::mlx_hf::{wanted, Wanted};
+    let f = |p: &str, size: u64, sha: bool, blob: bool| HfFile { path: p.into(), size, sha256: sha.then(|| "a".repeat(64)), blob_id: blob.then(|| "b".repeat(40)) };
+    let l = |files: Vec<HfFile>| Listing { sha: None, license: None, tags: vec![], files };
+    let base = || vec![f("config.json", 900, false, true), f("tokenizer.json", 5000, false, true), f("model.safetensors", 1 << 30, true, true)];
+    let ok = wanted("u/r", &l(base())).unwrap();
+    assert_eq!(ok.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["config.json", "tokenizer.json", "model.safetensors"]);
+    assert_eq!(ok[2], Wanted { name: "model.safetensors".into(), size: 1 << 30, sha256: Some("a".repeat(64)), blob_id: Some("b".repeat(40)) });
+    let code = |r: Result<Vec<Wanted>, String>| errcode::code_of(&r.unwrap_err()).unwrap();
+    // missing pieces, each with its own reason
+    assert_eq!(code(wanted("u/r", &l(base()[1..].to_vec()))), "err_mlx_hf_missing");
+    let mut b = base();
+    b.remove(1);
+    assert_eq!(code(wanted("u/r", &l(b))), "err_mlx_no_tokenizer");
+    assert_eq!(code(wanted("u/r", &l(base()[..2].to_vec()))), "err_mlx_hf_missing");
+    // a weight without any proof, a small file without a blob id, a huge file stored outside LFS
+    let mut b = base();
+    b[2] = f("model.safetensors", 100, false, false);
+    assert_eq!(code(wanted("u/r", &l(b))), "err_hf_no_sha");
+    let mut b = base();
+    b[0] = f("config.json", 900, false, false);
+    assert_eq!(code(wanted("u/r", &l(b))), "err_hf_no_sha");
+    let mut b = base();
+    b[2] = f("model.safetensors", 200 << 20, false, true);
+    assert_eq!(code(wanted("u/r", &l(b))), "err_hf_no_sha");
+    // an empty file, odd names, other files and sub-folders are never taken
+    let mut b = base();
+    b[0] = f("config.json", 0, false, true);
+    assert_eq!(code(wanted("u/r", &l(b))), "err_dl_plan");
+    let mut b = base();
+    for n in ["README.md", ".gitattributes", "x.bin", "a/b.safetensors", "..\\evil.safetensors", "c:x.safetensors", "w.safetensors.part", "tokenizer.model"] {
+        b.push(f(n, 10, true, true));
+    }
+    assert_eq!(wanted("u/r", &l(b)).unwrap().len(), 3);
+    // names with capital letters in the extension still count as weights
+    let mut b = base();
+    b.push(f("model-2.SAFETENSORS", 10, true, true));
+    assert_eq!(wanted("u/r", &l(b)).unwrap().len(), 4);
+}
+
+#[test]
+fn a_repository_address_keeps_the_revision_and_ignores_a_file() {
+    for (input, repo, rev) in [
+        ("mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3-0.6B-4bit", "main"),
+        ("https://huggingface.co/mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3-0.6B-4bit", "main"),
+        ("https://huggingface.co/mlx-community/Qwen3-0.6B-4bit/tree/abc123", "mlx-community/Qwen3-0.6B-4bit", "abc123"),
+        ("https://huggingface.co/mlx-community/Qwen3-0.6B-4bit/blob/main/config.json", "mlx-community/Qwen3-0.6B-4bit", "main"),
+        ("hf.co/u/r/resolve/v1/model.safetensors", "u/r", "v1"),
+    ] {
+        let t = parse_repo_input(input).unwrap();
+        assert_eq!((t.repo.as_str(), t.rev.as_str(), t.file.is_none()), (repo, rev, true), "{input}");
+    }
+    // the same links stay refused for the GGUF version, and the host rules are the same for both
+    assert_eq!(errcode::code_of(&parse_input("https://huggingface.co/u/r/blob/main/config.json").unwrap_err()).unwrap(), "err_hf_not_gguf");
+    let userinfo = format!("https://user{}huggingface.co/u/r", '@'); // built, so the source has no e-mail-looking text
+    for bad in ["", "http://huggingface.co/u/r", "https://evil.example/u/r", "https://huggingface.co/u", userinfo.as_str(), "u/r/extra/more/segments?x"] {
+        assert!(parse_repo_input(bad).is_err(), "{bad}");
+    }
+    assert_eq!(mlx_hf::folder_id("mlx-community/Qwen3-0.6B-4bit").unwrap(), "mlx-community--Qwen3-0.6B-4bit");
+    assert!(mlx_hf::folder_id(&format!("{}/{}", "a".repeat(60), "b".repeat(60))).is_err(), "longer than 100 characters");
+}
+
+#[tokio::test]
+async fn the_lookup_judges_the_config_and_reads_nothing_else() {
+    let _l = planted::LOCK.lock().await;
+    let r = rig().await;
+    let n0 = n_requests();
+    let v = r.ok("/mlx/hf/lookup", &json!({ "input": "mlxtest/good" })).await;
+    assert_eq!((v["repo"].clone(), v["arch"].clone(), v["quant"].clone(), v["id"].clone()), (json!("mlxtest/good"), json!("qwen3"), json!("4bit"), json!("mlxtest--good")));
+    assert_eq!((v["files"].clone(), v["installed"].clone()), (json!(4), json!(false)), "{v}");
+    assert_eq!(v["revision"], json!(COMMIT));
+    let log = seen_since(n0);
+    assert!(fetched(&log, "good", "config.json"), "{log:?}");
+    assert!(!fetched(&log, "good", "model.safetensors") && !fetched(&log, "good", "tokenizer.json"), "a lookup downloads no weight and no tokenizer: {log:?}");
+    assert!(log.iter().all(|l| l.contains(&format!("@{COMMIT} ")) || l.starts_with("api ")), "every file is read from the commit of the listing: {log:?}");
+    // a tokenizer in LFS is just as good
+    r.ok("/mlx/hf/lookup", &json!({ "input": "https://huggingface.co/mlxtest/lfstok/tree/main" })).await;
+    assert!(r.files().is_empty(), "a lookup writes nothing: {:?}", r.files());
+}
+
+#[tokio::test]
+async fn most_repositories_are_refused_in_seconds_with_the_reason_before_any_weight() {
+    let _l = planted::LOCK.lock().await;
+    let r = rig().await;
+    for (repo, want) in [
+        ("vision", "err_mlx_vision"),
+        ("moe", "err_mlx_moe"),
+        ("bits7", "err_mlx_bits"),
+        ("mxfp4", "err_mlx_mode"),
+        ("phi", "err_hf_arch"),
+        ("notok", "err_mlx_no_tokenizer"),
+        ("nost", "err_mlx_hf_missing"),
+        ("badblob", "err_mlx_hf_blob"),
+        ("gated", "err_hf_gated"),
+        ("unknown", "err_hf_not_found"),
+    ] {
+        let n0 = n_requests();
+        let (st, body) = r.post("/mlx/hf/lookup", &json!({ "input": format!("mlxtest/{repo}") })).await;
+        assert_eq!((st, errcode::code_of(&body).as_deref()), (400, Some(want)), "{repo}: {body}");
+        let log = seen_since(n0);
+        assert!(!fetched(&log, repo, "model.safetensors"), "{repo}: no weight was requested: {log:?}");
+    }
+    // addresses that are not repositories never reach the network
+    let n0 = n_requests();
+    for bad in ["", "not a repo", "https://example.com/u/r", "http://huggingface.co/u/r"] {
+        let (st, _) = r.post("/mlx/hf/lookup", &json!({ "input": bad })).await;
+        assert_eq!(st, 400, "{bad}");
+    }
+    assert!(seen_since(n0).is_empty());
+}
+
+#[tokio::test]
+async fn a_good_repository_is_downloaded_from_the_pinned_commit_checked_and_listed() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(Some("1"));
+    let r = rig().await;
+    let n0 = n_requests();
+    let v = r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/good" })).await;
+    assert_eq!((v["job"].clone(), v["id"].clone()), (json!("mlx:mlxtest--good"), json!("mlxtest--good")));
+    let j = r.finished("mlx:mlxtest--good").await;
+    assert_eq!(j["state"], "done", "{j}");
+    let dir = mlx_dir_of(&r, "mlxtest--good");
+    for (name, data) in &mlx_repos()["good"].files {
+        assert_eq!(&std::fs::read(dir.join(name)).unwrap(), data, "{name}");
+    }
+    assert!(!dir.join("README.md").exists() && !dir.join("sub").exists(), "only the files of the folder are taken");
+    let log = seen_since(n0);
+    assert!(log.iter().filter(|l| l.starts_with("get ")).all(|l| l.contains(&format!("@{COMMIT} "))), "{log:?}");
+    assert!(!r.models.join("mlx").join("mlxtest--good.partdir").exists());
+    // the whole folder passes the same judgement as a folder picked on disk
+    assert!(crate::hfmodel::arch::inspect(&dir).is_ok());
+    // listed beside the catalog, with where it came from
+    let cat = r.json("/mlx/catalog").await;
+    let added = cat["added"].as_array().unwrap();
+    assert_eq!(added.len(), 1, "{cat}");
+    assert_eq!((added[0]["id"].clone(), added[0]["source"]["repo"].clone(), added[0]["source"]["revision"].clone()), (json!("mlxtest--good"), json!("mlxtest/good"), json!(COMMIT)));
+    // a second try is refused and nothing is requested for it
+    let n1 = n_requests();
+    let (st, body) = r.post("/mlx/hf/download", &json!({ "input": "mlxtest/good" })).await;
+    assert_eq!((st, code(&body).as_str()), (400, "err_hf_exists"));
+    assert!(seen_since(n1).is_empty());
+    // removing it takes the note too
+    let (st, _) = r.post("/mlx/remove", &json!({ "id": "mlxtest--good" })).await;
+    assert_eq!(st, 200);
+    assert!(!dir.exists() && !mlx_hf::note_path(&r.models, "mlxtest--good").exists());
+    assert!(r.json("/mlx/catalog").await["added"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_macos_gate_stops_the_download_before_any_request() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let _s = Switch::set(None);
+    let r = rig().await;
+    let n0 = n_requests();
+    let (st, body) = r.post("/mlx/hf/download", &json!({ "input": "mlxtest/good" })).await;
+    assert_eq!((st, code(&body).as_str()), (400, "err_mlx_platform"));
+    assert!(seen_since(n0).is_empty(), "nothing was requested");
+    assert!(!r.models.join("mlx").exists());
+    // the lookup is data only and works everywhere
+    r.ok("/mlx/hf/lookup", &json!({ "input": "mlxtest/good" })).await;
+}
+
+#[tokio::test]
+async fn a_tampered_or_damaged_download_leaves_nothing_behind() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(Some("1"));
+    let r = rig().await;
+    // the listing promises another SHA-256 than the weights have
+    r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/badsha" })).await;
+    let j = r.finished("mlx:mlxtest--badsha").await;
+    assert_eq!((j["state"].clone(), errcode::code_of(j["message"].as_str().unwrap()).unwrap()), (json!("error"), "err_sha".to_string()), "{j}");
+    assert!(!mlx_dir_of(&r, "mlxtest--badsha").exists());
+    // a small file whose bytes do not match the published blob id is refused before the job exists
+    let n0 = n_requests();
+    let (st, body) = r.post("/mlx/hf/download", &json!({ "input": "mlxtest/badblob" })).await;
+    assert_eq!((st, code(&body).as_str()), (400, "err_mlx_hf_blob"));
+    assert!(!fetched(&seen_since(n0), "badblob", "model.safetensors"));
+    assert!(!mlx_dir_of(&r, "mlxtest--badblob").exists() && !mlx_hf::note_path(&r.models, "mlxtest--badblob").exists());
+    // the weights are the published bytes but not a model: judged before the folder appears, then deleted
+    r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/badweights" })).await;
+    let j = r.finished("mlx:mlxtest--badweights").await;
+    assert_eq!(j["state"], "error", "{j}");
+    let c = errcode::code_of(j["message"].as_str().unwrap()).unwrap();
+    assert!(c.starts_with("err_st_"), "{c}");
+    assert!(!mlx_dir_of(&r, "mlxtest--badweights").exists() && !r.models.join("mlx").join("mlxtest--badweights.partdir").exists());
+    // a repository the config check refuses never starts a job
+    let (st, body) = r.post("/mlx/hf/download", &json!({ "input": "mlxtest/vision" })).await;
+    assert_eq!((st, code(&body).as_str()), (400, "err_mlx_vision"));
+    assert!(r.json("/downloads").await.as_array().unwrap().iter().all(|p| p["id"] != "mlx:mlxtest--vision"));
+}
+
+#[tokio::test]
+async fn an_index_decides_which_shards_are_downloaded() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(Some("1"));
+    let r = rig().await;
+    let n0 = n_requests();
+    r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/index" })).await;
+    assert_eq!(r.finished("mlx:mlxtest--index").await["state"], "done");
+    let log = seen_since(n0);
+    assert!(fetched(&log, "index", "model.safetensors") && !fetched(&log, "index", "consolidated.safetensors"), "{log:?}");
+    let dir = mlx_dir_of(&r, "mlxtest--index");
+    assert!(dir.join("model.safetensors.index.json").is_file() && !dir.join("consolidated.safetensors").exists());
+    assert!(crate::hfmodel::arch::inspect(&dir).is_ok());
+}
+
+/// CLAUDE.md rule 3: each check above must be able to fail. With one check switched off the same repository gets through.
+#[tokio::test]
+async fn planted_bugs_let_the_bad_repositories_through() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(Some("1"));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            planted::BUG.store(0, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _reset = Reset;
+    let r = rig().await;
+    let bug = |n: u8| planted::BUG.store(n, std::sync::atomic::Ordering::SeqCst);
+    // 1: the blob id is not compared
+    assert_eq!(code(&r.post("/mlx/hf/lookup", &json!({ "input": "mlxtest/badblob" })).await.1), "err_mlx_hf_blob");
+    bug(1);
+    let (st, body) = r.post("/mlx/hf/lookup", &json!({ "input": "mlxtest/badblob" })).await;
+    assert_eq!(st, 200, "without the blob check the tampered config would be accepted: {body}");
+    // 2: the config checks are skipped
+    bug(2);
+    for repo in ["vision", "bits7", "moe"] {
+        let (st, body) = r.post("/mlx/hf/lookup", &json!({ "input": format!("mlxtest/{repo}") })).await;
+        assert_eq!(st, 200, "{repo}: {body}");
+    }
+    // 3: the folder is not judged after the download: the garbage weights are installed
+    bug(3);
+    r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/badweights" })).await;
+    assert_eq!(r.finished("mlx:mlxtest--badweights").await["state"], "done");
+    assert!(mlx_dir_of(&r, "mlxtest--badweights").is_dir());
+    bug(0);
+    assert!(crate::hfmodel::arch::inspect(&mlx_dir_of(&r, "mlxtest--badweights")).is_err(), "and the judgement of the folder does see the damage");
 }
