@@ -216,6 +216,29 @@ pub(super) fn new_rec(q: &Q35) -> RecSlot {
     RecSlot { cur, ckpt: None }
 }
 
+// ------------------------------------------------------------------ BURITI_DIAG phase timing (time per phase of the forward)
+
+/// Phases of `forward_core` timed with `BURITI_DIAG=1` (nanoseconds, summed over all calls of the process).
+pub(super) const PH_NAMES: [&str; 11] = ["lin matmuls in", "conv+silu", "l2 norm q/k", "gates", "delta rule (gdn)", "gated norm", "lin matmul out", "attention", "ffn", "lm head", "other"];
+pub(super) static PH: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+
+fn diag_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("BURITI_DIAG").is_some())
+}
+
+#[inline(always)]
+fn ph_start() -> Option<std::time::Instant> {
+    if diag_on() { Some(std::time::Instant::now()) } else { None }
+}
+
+#[inline(always)]
+fn ph_end(t: Option<std::time::Instant>, i: usize) {
+    if let Some(t) = t {
+        PH[i].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 // ------------------------------------------------------------------ small math, one definition for every path
 
 #[inline(always)]
@@ -278,6 +301,98 @@ fn l2_norm_head(v: &mut [f32], eps: f32) {
 /// and its tokens are processed in order, so only the order of the operations inside decides the result.
 #[allow(clippy::too_many_arguments)]
 fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], beta: &[f32], out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if gdn_avx2_enabled() && !(planted(20) && n > 1) {
+            assert!(m.len() >= s * s && out.len() >= n * s);
+            if n > 0 {
+                assert!(q.len() >= (n - 1) * q_stride + s && k.len() >= (n - 1) * k_stride + s && v.len() >= (n - 1) * v_stride + s && g.len() >= n && beta.len() >= n);
+            }
+            // SAFETY: AVX2 was detected at run time; the bounds the kernel reads and writes were asserted above.
+            return unsafe { gdn_head_avx2(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, beta, out) };
+        }
+    }
+    gdn_head_generic(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, beta, out)
+}
+
+/// AVX2 (no FMA, on purpose) takes the path when the CPU has it and `BURITI_FORCE_GENERIC` is not set. In tests the
+/// switch `GDN_GENERIC` can force the generic function inside one process, to compare the two interleaved.
+#[cfg(target_arch = "x86_64")]
+fn gdn_avx2_enabled() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    #[cfg(test)]
+    if GDN_GENERIC.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    *OK.get_or_init(|| !crate::native::force_generic() && std::is_x86_feature_detected!("avx2"))
+}
+
+#[cfg(test)]
+pub(super) static GDN_GENERIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The delta rule on AVX2. It computes EXACTLY the same float operations as `gdn_head_generic` (one multiply and one add per
+/// product, never an FMA; the 8 lanes of the accumulator are the 8 accumulators of `dot8`, reduced in the same order), so the
+/// result is bit-identical to the generic path; what changes is the memory traffic: the rows of `M` are independent (row `j`
+/// only needs `delta[j]`, which only depends on row `j`), so each row is read once per token and, in a batch, kept in L1
+/// while all the tokens go through it, instead of two passes over the whole `S x S` matrix per token.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn gdn_head_avx2(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], beta: &[f32], out: &mut [f32]) {
+    use std::arch::x86_64::*;
+    let scale = if planted(8) { 1.0 } else { 1.0 / (s as f32).sqrt() };
+    let nv = s / 8;
+    let tail_from = nv * 8;
+    // `dot8`'s final reduction: ((a0+a4)+(a1+a5)) + ((a2+a6)+(a3+a7)), then `+ tail`
+    #[inline(always)]
+    unsafe fn red(acc: __m256) -> f32 {
+        let h = _mm_add_ps(_mm256_castps256_ps128(acc), _mm256_extractf128_ps(acc, 1)); // [a0+a4, a1+a5, a2+a6, a3+a7]
+        let p = _mm_add_ps(h, _mm_shuffle_ps(h, h, 0b10_11_00_01)); // [h0+h1, h1+h0, h2+h3, h3+h2]
+        _mm_cvtss_f32(_mm_add_ss(p, _mm_movehl_ps(p, p)))
+    }
+    let eg: Vec<f32> = (0..n).map(|t| if planted(16) { 1.0 } else { g[t].exp() }).collect();
+    for j in 0..s {
+        let row = m.as_mut_ptr().add(j * s);
+        for t in 0..n {
+            let kt = k.as_ptr().add(t * k_stride);
+            let qt = q.as_ptr().add(t * q_stride);
+            let egv = _mm256_set1_ps(if planted(50) && j % 2 == 1 { 1.0 } else { eg[t] });
+            // decay and `M k`
+            let mut acc = _mm256_setzero_ps();
+            for c in 0..nv {
+                let r = _mm256_mul_ps(_mm256_loadu_ps(row.add(c * 8)), egv);
+                _mm256_storeu_ps(row.add(c * 8), r);
+                acc = _mm256_add_ps(acc, _mm256_mul_ps(r, _mm256_loadu_ps(kt.add(c * 8))));
+            }
+            let mut tail = 0f32;
+            for i in tail_from..s {
+                let r = *row.add(i) * eg[t];
+                *row.add(i) = r;
+                tail += r * *kt.add(i);
+            }
+            let dot = red(acc) + tail;
+            let d = (*v.get_unchecked(t * v_stride + j) - dot) * beta[t];
+            // `M += d k^T` and `M q`
+            let dv = _mm256_set1_ps(d);
+            let mut acc = _mm256_setzero_ps();
+            for c in 0..nv {
+                let r = _mm256_add_ps(_mm256_loadu_ps(row.add(c * 8)), _mm256_mul_ps(dv, _mm256_loadu_ps(kt.add(c * 8))));
+                _mm256_storeu_ps(row.add(c * 8), r);
+                acc = _mm256_add_ps(acc, _mm256_mul_ps(r, _mm256_loadu_ps(qt.add(c * 8))));
+            }
+            let mut tail = 0f32;
+            for i in tail_from..s {
+                let r = *row.add(i) + d * *kt.add(i);
+                *row.add(i) = r;
+                tail += r * *qt.add(i);
+            }
+            *out.get_unchecked_mut(t * s + j) = (red(acc) + tail) * scale;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gdn_head_generic(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], beta: &[f32], out: &mut [f32]) {
     let scale = if planted(8) { 1.0 } else { 1.0 / (s as f32).sqrt() };
     let mut delta = vec![0f32; s];
     for t in 0..n {
@@ -535,6 +650,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         mrope: None,
         lora: None,
         oss: None,
+        kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
 
@@ -614,6 +730,7 @@ impl Model {
             ac.clear();
             match &l.mixer {
                 Mixer::Attn(a) => {
+                    let t0 = ph_start();
                     self.mm35(&a.wq, &xn, n, &mut qf, &mut ac);
                     self.mm35(&a.wk, &xn, n, &mut kk, &mut ac);
                     self.mm35(&a.wv, &xn, n, &mut vv, &mut ac);
@@ -665,8 +782,10 @@ impl Model {
                     }
                     ac.clear();
                     self.mm35(&a.wo, &att, n, &mut tmp, &mut ac);
+                    ph_end(t0, 7);
                 }
                 Mixer::Lin(a) => {
+                    let t0 = ph_start();
                     self.mm35(&a.wqkv, &xn, n, &mut qkv, &mut ac);
                     self.mm35(&a.wz, &xn, n, &mut z, &mut ac);
                     match &a.ba {
@@ -693,6 +812,8 @@ impl Model {
                             }
                         }
                     }
+                    ph_end(t0, 0);
+                    let t0 = ph_start();
                     let st = &mut rec.cur.st[li];
                     let cst = &mut rec.cur.conv[li];
                     // causal depthwise convolution, token by token: the window is the conv state (oldest first) then the input
@@ -720,6 +841,8 @@ impl Model {
                             }
                         }
                     }
+                    ph_end(t0, 1);
+                    let t0 = ph_start();
                     // q and k: L2 norm per head
                     for t in 0..n {
                         let row = &mut conv_out[t * conv_dim..(t + 1) * conv_dim];
@@ -728,6 +851,8 @@ impl Model {
                             l2_norm_head(&mut row[key_dim + h * sd..key_dim + (h + 1) * sd], c.eps);
                         }
                     }
+                    ph_end(t0, 2);
+                    let t0 = ph_start();
                     // gate and beta per (token, head)
                     let mut gv = vec![0.0f32; n * h_v];
                     let mut bv = vec![0.0f32; n * h_v];
@@ -738,6 +863,8 @@ impl Model {
                             bv[t * h_v + h] = if planted(2) { braw[t * h_v + h] } else { sigmoid(braw[t * h_v + h]) };
                         }
                     }
+                    ph_end(t0, 3);
+                    let t0 = ph_start();
                     // the delta rule: one task per value head (heads are independent; tokens in order inside)
                     let heads: Vec<Vec<f32>> = st
                         .par_chunks_mut(sd * sd)
@@ -750,6 +877,8 @@ impl Model {
                             o
                         })
                         .collect();
+                    ph_end(t0, 4);
+                    let t0 = ph_start();
                     // gated RMSNorm per head: rmsnorm(out, ssm_norm) * silu(z)
                     for t in 0..n {
                         for (h, o) in heads.iter().enumerate() {
@@ -762,8 +891,11 @@ impl Model {
                             }
                         }
                     }
+                    ph_end(t0, 5);
+                    let t0 = ph_start();
                     ac.clear();
                     self.mm35(&a.wout, &core, n, &mut tmp, &mut ac);
+                    ph_end(t0, 6);
                 }
             }
             for (a, d) in x.iter_mut().zip(&tmp) {
@@ -771,6 +903,7 @@ impl Model {
             }
 
             // FFN (SwiGLU) after the post-attention norm
+            let t_ffn = ph_start();
             for i in 0..n {
                 if planted(14) {
                     xn[i * n_embd..(i + 1) * n_embd].copy_from_slice(&x[i * n_embd..(i + 1) * n_embd]);
@@ -816,13 +949,16 @@ impl Model {
             for (a, d) in x.iter_mut().zip(&tmp) {
                 *a += d;
             }
+            ph_end(t_ffn, 8);
         }
         rec.cur.len = start + n;
         s.rec = Some(rec);
 
         if want_logits {
+            let t0 = ph_start();
             rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+            ph_end(t0, 9);
         }
     }
 }

@@ -350,7 +350,7 @@ async function run(opts) {
       let id = null;
       const ask = async (text) => { const r = await json("POST", "/api/search/" + id + "/query", { question: text, used_tokens: 20, passages: 6 }); need(r.status === 200 && r.j, "query: status " + r.status); return r.j; };
       const state = async () => (await json("GET", "/api/search")).j || {};
-      const jobDone = async () => { for (let i = 0; i < 240; i++) { const s = await state(); if (!s.job || s.job.id !== id || s.job.state !== "running") return s; await sleep(500); } throw new Error("the job did not finish"); };
+      const jobDone = () => waitIndexJob(state, () => id, sleep);
       await step("watcher: index a folder of 3 files by words, then switch the watch on", async () => {
         const mk = await json("POST", "/api/search/index", { path: wd, words_only: true });
         need(mk.status === 200 && mk.j && mk.j.id, "index: status " + mk.status + " " + mk.text.slice(0, 160));
@@ -493,7 +493,24 @@ function render(L, r) {
   L.push("");
 }
 
-module.exports = { run, finish, makeImage, encodePng, decodePng, toTile, crc32, parseBlocks, scoreAt, tally, mmprojSha, section, render, WINDOWS_D142, SCHEMA };
+
+// Waits until the index `id` is LISTED and its job is not running. The old test ("no job, or the job of another id, or not
+// running") returned at once when the state still showed the previous job: a words-only index of three files finishes in
+// milliseconds, the new index was not in the list yet and the next step read `files: undefined` (Linux ARM64, 2026-12-07).
+async function waitIndexJob(state, getId, sleepFn, tries = 240) {
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    const s = await state(); last = s;
+    const id = getId();
+    const listed = (s.indexes || []).some((x) => x.id === id);
+    const running = !!(s.job && s.job.id === id && s.job.state === "running");
+    if (listed && !running) return s;
+    await sleepFn(500);
+  }
+  throw new Error("the index did not appear or its job did not finish (job " + JSON.stringify(last && last.job) + ", " + ((last && last.indexes) || []).length + " index(es) listed)");
+}
+
+module.exports = { waitIndexJob, run, finish, makeImage, encodePng, decodePng, toTile, crc32, parseBlocks, scoreAt, tally, mmprojSha, section, render, WINDOWS_D142, SCHEMA };
 
 if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };

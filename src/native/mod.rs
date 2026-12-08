@@ -6,6 +6,7 @@
 
 mod audio;
 pub(crate) mod f16;
+pub(crate) mod kvq8;
 mod ggml_tables;
 pub(crate) mod gguf;
 mod kernels;
@@ -15,7 +16,9 @@ mod quant_ik;
 pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
+mod repack_ik;
 mod slots;
+mod spec;
 #[cfg(test)]
 mod slots_tests;
 #[cfg(test)]
@@ -410,6 +413,8 @@ impl Engine for NativeEngine {
         // requests at the same time (D92): the pure plan decides, once the model says what its KV cache costs
         let (parallel, fim_reserve) = (s.parallel.clone(), crate::parallel::fim_reserve_mb(s, &self.paths));
         let audio_detail = s.audio_detail.clone();
+        let kv_type = s.kv_type.clone();
+        spec::set_enabled(spec::setting_is_on(&s.speculative));
         let plan = if mode == "cpu" { None } else { Some(gpu_plan().await) };
         let my_epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         *self.state.lock().unwrap() = State::Loading;
@@ -455,6 +460,12 @@ impl Engine for NativeEngine {
                 // the audio encoder feeds the CPU forward pass too (D100)
                 let pooling = audio_pooling(&audio_detail, ctx, ram_total_mb);
                 let audio = if gpu.is_some() { None } else { load_audio(&path, &model).map(|(m, languages)| (m, languages, pooling)) };
+                // KV cache type (Settings `kv_type`): the main model's sessions only (the FIM, embedding and rerank models keep f16)
+                if model.set_kv_type(&kv_type) {
+                    eprintln!("[native] KV cache: 8-bit blocks (q8_0)");
+                } else if kvq8::is_q8(&kv_type) {
+                    eprintln!("[native] KV cache: this model cannot use q8_0; keeping f16");
+                }
                 let session = Mutex::new(model.new_session(ctx));
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
@@ -1322,6 +1333,10 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let hids = if kind == Kind::Chat { model.tok.harmony_ids() } else { None };
     let mut harmony = hids.map(gptoss::harmony::Splitter::new);
     let mut tracker = if harmony.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
+    // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
+    let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported();
+    let mut gov = spec::Governor::default();
+    let mut pend: Option<spec::Pending> = None;
 
     while generated < max_new && sess.tokens.len() < ctx {
         if tx.is_closed() {
@@ -1403,6 +1418,41 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             break;
         }
         let pos = sess.tokens.len();
+        // speculative decoding: the sampled token is the next token of a draft that was verified in a batch (its KV is already
+        // written): take it without a forward pass; the logits of the next row come from the stored hidden state
+        if let Some(p) = pend.as_mut() {
+            if p.matches(next) {
+                sess.tokens.push(next);
+                p.a += 1;
+                let n_embd = model.cfg.n_embd;
+                model.logits_from_hidden(sess, &p.rows[p.a * n_embd..(p.a + 1) * n_embd]);
+                continue;
+            }
+            // wrong guess (or the draft ran out): this token is the one the plain loop would have, forward it normally
+            gov.outcome(p.draft.len(), p.a);
+            pend = None;
+        }
+        // look for a draft in the text so far (the prompt and what was generated), verify it in ONE batched pass
+        if spec_on && gov.want_draft() {
+            let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated));
+            if room > 0 {
+                let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
+                seq.extend_from_slice(&sess.tokens);
+                seq.push(next);
+                let draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
+                if !draft.is_empty() {
+                    let mut batch = Vec::with_capacity(draft.len() + 1);
+                    batch.push(next);
+                    batch.extend_from_slice(&draft);
+                    let mut rows = Vec::with_capacity(batch.len() * model.cfg.n_embd);
+                    model.forward_hidden(sess, &batch, pos, &mut rows).expect("speculative pass");
+                    sess.tokens.push(next);
+                    model.logits_from_hidden(sess, &rows[..model.cfg.n_embd]);
+                    pend = Some(spec::Pending { draft, rows, a: 0 });
+                    continue;
+                }
+            }
+        }
         #[cfg(feature = "gpu")]
         if let Some(g) = gpu {
             match g.forward(next, pos) {
@@ -1419,6 +1469,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         }
         model.forward(sess, next, pos, true);
         sess.tokens.push(next);
+    }
+    if let Some(p) = pend.take() {
+        gov.outcome(p.draft.len(), p.a); // the request ended inside a draft: positions past `sess.tokens` are simply not valid
     }
     let gen = t1.elapsed().as_secs_f32();
     // Diagnóstico por tipo de quantização (só com BURITI_DIAG=1); sempre zera os contadores.
@@ -1449,6 +1502,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         common,
         generated as f32 / gen.max(0.001)
     );
+    #[cfg(test)]
+    spec::record(&gov, gen, generated);
+    if gov.drafts > 0 {
+        eprintln!("[native] speculative: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", gov.drafts, gov.proposed, gov.accepted, 100.0 * gov.accepted as f32 / gov.proposed.max(1) as f32);
+    }
 }
 
 // ---------------------------------------------------------------- amostragem

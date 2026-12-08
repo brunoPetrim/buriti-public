@@ -180,3 +180,15 @@ test("slope and the RSS judgement: a straight line, noise, and a growth that is 
   assert.match(FR.judgeRss([row(0, 1)]).verdict, /not enough/);
   assert.ok(/noise/.test(j.label));
 });
+
+test("portBusyWarning reads the start-up warning the program prints (English since 2026-12-06) and the old Portuguese one", () => {
+  const real = "Buriti is running. Data in: x\nOpen in the browser (opening automatically):\n  http://127.0.0.1:8422/#token=abc\n\nWarning: Port 8421 is busy; Buriti uses 8422. If an editor was set up with the old API URL, update it.\n\n";
+  assert.equal(FR.portBusyWarning(real, 8421), true);
+  assert.equal(FR.portBusyWarning("Aviso: a porta 8421 esta ocupada; usando 8422.\n", 8421), true, "the old wording still counts");
+  // teeth: no warning at all, a warning about another port, and the URL line alone must not count
+  assert.equal(FR.portBusyWarning("Buriti is running.\n  http://127.0.0.1:8421/#token=abc\n", 8421), false);
+  assert.equal(FR.portBusyWarning("Warning: Port 8422 is busy; Buriti uses 8423.\n", 8421), false);
+  assert.equal(FR.portBusyWarning("", 8421), false);
+  // the check that failed on the three platforms of the 0.5.2 run looked for "Aviso" only
+  assert.equal(/Aviso/.test(real), false, "the old check could not see this line");
+});

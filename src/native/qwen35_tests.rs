@@ -950,3 +950,194 @@ fn real_file_check(path: &str) {
     assert_eq!(check_case_ctx(&m, "shorter", &a_ids, &shorter, 256), 0);
     println!("real file: reuse through run() equals a fresh prefill (text, tokens, logits, KV, state): append 39, identical 39, edit 0, shorter 0");
 }
+
+/// Where the time goes in a Qwen3.5 forward (ignored: needs `BURITI_TEST_MODEL=<Qwen3.5 GGUF>` and `BURITI_DIAG=1`):
+/// prefill in batches of 32 and single-token generation, per-phase milliseconds of `forward_core`.
+///   BURITI_TEST_MODEL=... BURITI_DIAG=1 cargo test --bin buriti bench_phases_real -- --ignored --nocapture
+#[test]
+#[ignore]
+fn bench_phases_real() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let m = Model::load(std::path::Path::new(&path)).expect("load");
+    let text = "The quick brown fox jumps over the lazy dog near the river bank while the sun sets slowly behind the distant mountains. Once upon a time, in a small village near the sea, a baker kneaded dough at dawn and 12345 divided by 5 is 2469. ";
+    let mut tk = m.tok.encode_plain(&text.repeat(4));
+    tk.truncate(256);
+    let n = tk.len();
+    let reset = || {
+        for p in super::PH.iter() {
+            p.store(0, Relaxed);
+        }
+    };
+    let show = |what: &str, toks: usize, wall: std::time::Duration| {
+        let tot: f64 = wall.as_secs_f64() * 1e3;
+        println!("--- {what}: {toks} tokens, wall {tot:.1} ms ({:.2} tok/s)", toks as f64 / wall.as_secs_f64());
+        for (i, nm) in super::PH_NAMES.iter().enumerate() {
+            let ms = super::PH[i].load(Relaxed) as f64 / 1e6;
+            println!("    {nm:<20} {ms:9.1} ms {:5.1}%", 100.0 * ms / tot);
+        }
+    };
+    // logits of the real 2B model: generic vs AVX2 over the same prompt (token by token and in batches)
+    {
+        let mut res = Vec::new();
+        for gg in [true, false] {
+            super::GDN_GENERIC.store(gg, Relaxed);
+            let mut a = m.new_session(512);
+            for (i, &t) in tk.iter().enumerate().take(64) {
+                m.forward(&mut a, t, i, i == 63);
+            }
+            let mut b = m.new_session(512);
+            m.forward_batch(&mut b, &tk[..64], 0, true);
+            res.push((a.logits.clone(), b.logits.clone(), a.rec.as_ref().unwrap().bytes() == b.rec.as_ref().unwrap().bytes()));
+        }
+        let top = |l: &[f32]| l.iter().enumerate().fold((0, f32::MIN), |m, (i, &v)| if v > m.1 { (i, v) } else { m }).0;
+        let d = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        let scale = res[0].0.iter().fold(1f32, |m, v| m.max(v.abs()));
+        println!("REAL 2B logits (64 tokens, largest logit {scale:.2}): generic vs AVX2 delta rule: token by token max diff {:.2e}, batch {:.2e}, top1 same {}", d(&res[0].0, &res[1].0), d(&res[0].1, &res[1].1), top(&res[0].0) == top(&res[1].0));
+        println!("REAL 2B AVX2: batch logits == token by token (bits): {}, state bytes equal: {} {}", res[1].0.iter().zip(&res[1].1).all(|(x, y)| x.to_bits() == y.to_bits()), res[0].2, res[1].2);
+    }
+    let rounds: usize = std::env::var("BURITI_BENCH_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    for round in 0..rounds {
+        let generic = round % 2 == 0;
+        super::GDN_GENERIC.store(generic, Relaxed);
+        let lbl = if generic { "generic" } else { "avx2" };
+        reset();
+        let mut s = m.new_session(512);
+        let t0 = std::time::Instant::now();
+        let mut i = 0;
+        while i < n {
+            let c = (n - i).min(32);
+            m.forward_batch(&mut s, &tk[i..i + c], i, i + c == n);
+            i += c;
+        }
+        show(&format!("round {round} {lbl} prefill batch 32"), n, t0.elapsed());
+        reset();
+        let t0 = std::time::Instant::now();
+        for j in 0..48 {
+            m.forward(&mut s, tk[j], n + j, true);
+        }
+        show(&format!("round {round} {lbl} generation"), 48, t0.elapsed());
+    }
+    super::GDN_GENERIC.store(false, Relaxed);
+}
+
+// ------------------------------------------------------------------ item 11: AVX2 kernel of the delta rule
+
+fn rand_vec(seed: &mut u64, n: usize, amp: f32) -> Vec<f32> {
+    (0..n).map(|_| lcg(seed) * amp).collect()
+}
+
+/// Runs `gdn_head` over `n` tokens of random data in chunks of `chunk` tokens; returns (state, out).
+fn gdn_run(s: usize, n: usize, chunk: usize, seed: u64, generic: bool) -> (Vec<f32>, Vec<f32>) {
+    let mut sd = seed;
+    let stride = s + 8; // a stride different from S: the rows are views into a wider buffer, as in the model
+    let q = rand_vec(&mut sd, n * stride, 1.0);
+    let k = rand_vec(&mut sd, n * stride, 1.0);
+    let v = rand_vec(&mut sd, n * stride, 2.0);
+    let g: Vec<f32> = rand_vec(&mut sd, n, 0.5).iter().map(|x| -x.abs()).collect();
+    let b: Vec<f32> = rand_vec(&mut sd, n, 0.5).iter().map(|x| 0.5 + x).collect();
+    let mut m = rand_vec(&mut sd, s * s, 0.7);
+    let mut out = vec![0f32; n * s];
+    super::GDN_GENERIC.store(generic, Relaxed);
+    let mut t = 0;
+    while t < n {
+        let c = chunk.min(n - t);
+        super::gdn_head(s, c, &mut m, &q[t * stride..], stride, &k[t * stride..], stride, &v[t * stride..], stride, &g[t..t + c], &b[t..t + c], &mut out[t * s..(t + c) * s]);
+        t += c;
+    }
+    super::GDN_GENERIC.store(false, Relaxed);
+    (m, out)
+}
+
+fn bits(v: &[f32]) -> Vec<u32> {
+    v.iter().map(|x| x.to_bits()).collect()
+}
+
+/// The AVX2 kernel is bit-identical to the generic function (state after N steps and the output), for 1, 4, 8 and odd
+/// chunk sizes, and 1 vs 4 vs 8 vs all tokens at once give the same bytes.
+fn avx2_vs_generic_report() -> bool {
+    let mut all_eq = true;
+    for s in [8usize, 16, 64, 128] {
+        let n = 21;
+        let (m_ref, o_ref) = gdn_run(s, n, 1, 5 + s as u64, true);
+        for chunk in [1usize, 4, 8, 13, n] {
+            let (m, o) = gdn_run(s, n, chunk, 5 + s as u64, false);
+            let eq = bits(&m) == bits(&m_ref) && bits(&o) == bits(&o_ref);
+            all_eq &= eq;
+        }
+    }
+    all_eq
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn gdn_avx2_is_bit_identical_to_generic() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !std::is_x86_feature_detected!("avx2") || crate::native::force_generic() {
+        eprintln!("skipped: no AVX2 or BURITI_FORCE_GENERIC");
+        return;
+    }
+    assert!(avx2_vs_generic_report(), "the AVX2 delta rule differs from the generic one");
+}
+
+/// Principle 3: a defect planted in the AVX2 kernel (the decay skipped on odd rows) must be caught by the test above.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn gdn_avx2_planted_bug_is_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !std::is_x86_feature_detected!("avx2") || crate::native::force_generic() {
+        return;
+    }
+    for id in [50u32, 8, 16] {
+        PLANT.store(id, Relaxed);
+        // the generic reference carries the planted defect 8/16 too, so only 50 (AVX2 only) can differ; 8/16 must still agree
+        let ok = avx2_vs_generic_report();
+        PLANT.store(0, Relaxed);
+        if id == 50 {
+            assert!(!ok, "the planted AVX2 defect was NOT detected");
+        } else {
+            assert!(ok, "planted {id} is shared by both paths and must keep them equal");
+        }
+    }
+}
+
+/// Whole synthetic models: logits, KV and state bytes with the AVX2 delta rule equal the generic one bit by bit, token by
+/// token and in batches.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn gdn_avx2_whole_model_equals_generic() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !std::is_x86_feature_detected!("avx2") || crate::native::force_generic() {
+        return;
+    }
+    for sp in [SMALL, OTHER, MOE35, NEXT] {
+        let (m, _w, path) = load_model(sp, 23, "gdnavx");
+        let tk = toks(21, 5);
+        let mut res = Vec::new();
+        for generic in [true, false] {
+            super::GDN_GENERIC.store(generic, Relaxed);
+            let mut a = m.new_session(64);
+            for (i, &t) in tk.iter().enumerate() {
+                m.forward(&mut a, t, i, i == tk.len() - 1);
+            }
+            let mut b = m.new_session(64);
+            let mut i = 0;
+            for chunk in [8usize, 3, 10] {
+                m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+                i += chunk;
+            }
+            res.push((a.logits.clone(), a.rec.as_ref().unwrap().bytes(), b.logits.clone(), b.rec.as_ref().unwrap().bytes()));
+        }
+        super::GDN_GENERIC.store(false, Relaxed);
+        let (g, a) = (&res[0], &res[1]);
+        // the AVX2 delta rule is bit-identical to the generic one (same operations, no FMA): the whole model too
+        assert_eq!(bits(&g.0), bits(&a.0), "token-by-token logits differ generic vs AVX2");
+        assert_eq!(g.1, a.1, "token-by-token state differs generic vs AVX2");
+        assert_eq!(bits(&g.2), bits(&a.2), "batch logits differ generic vs AVX2");
+        assert_eq!(g.3, a.3, "batch state differs generic vs AVX2");
+        assert_eq!(bits(&a.0), bits(&a.2), "AVX2: batch != token by token");
+        drop(m);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+

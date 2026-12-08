@@ -61,6 +61,9 @@ pub struct Settings {
     /// Detail of the audio the model receives (D114): "auto", "normal" (187 tokens per 30 s, as llama.cpp) or "high" (375).
     /// Own engine only.
     pub audio_detail: String,
+    /// Own engine, speculative decoding without a second model (prompt lookup): "auto" (on where the output is provably identical
+    /// to normal decoding) or "off".
+    pub speculative: String,
     /// Who transcribes `/v1/audio/transcriptions` (D122): "auto" (as before: the loaded audio model), "voxtral" (the same,
     /// said explicitly) or "whisper" (whisper.cpp, its own package and model).
     pub transcribe_engine: String,
@@ -73,6 +76,9 @@ pub struct Settings {
     pub lora: Vec<LoraEntry>,
     /// llama.cpp options for models bigger than the video memory (D140): experts in RAM, KV cache type, flash attention, load mode.
     pub llama_opts: crate::llama_opts::LlamaOpts,
+    /// Own engine, CPU: how the KV cache is stored. "f16" (default, exact as always) or "q8_0" (8-bit blocks, about half the
+    /// memory, a small approximation). A model that cannot use it (head size not a multiple of 32, Qwen3.5, gpt-oss) stays on f16.
+    pub kv_type: String,
 }
 
 /// One LoRA adapter of the settings.
@@ -109,11 +115,13 @@ impl Default for Settings {
             idle_models: Default::default(),
             parallel: "auto".into(),
             audio_detail: "auto".into(),
+            speculative: "auto".into(),
             transcribe_engine: "auto".into(),
             whisper_model: String::new(),
             cuda_version: "auto".into(),
             lora: Vec::new(),
             llama_opts: Default::default(),
+            kv_type: "f16".into(),
         }
     }
 }
@@ -178,6 +186,10 @@ impl Settings {
         if self.audio_detail != "normal" && self.audio_detail != "high" {
             self.audio_detail = "auto".into();
         }
+        self.speculative = self.speculative.trim().to_ascii_lowercase();
+        if self.speculative != "off" {
+            self.speculative = "auto".into();
+        }
         // transcription engine and Whisper model (D122): unknown values fall back to the default, never to an error
         self.transcribe_engine = self.transcribe_engine.trim().to_ascii_lowercase();
         if self.transcribe_engine != "voxtral" && self.transcribe_engine != "whisper" {
@@ -193,6 +205,11 @@ impl Settings {
             self.cuda_version = "auto".into();
         }
         self.llama_opts = self.llama_opts.sanitize()?; // D140
+        // KV cache type of the own engine: unknown values fall back to the exact default, never to an error
+        self.kv_type = self.kv_type.trim().to_ascii_lowercase();
+        if self.kv_type != "q8_0" {
+            self.kv_type = "f16".into();
+        }
         // LoRA adapters (D127): absolute .gguf paths, scale 0 to 2, no repeats, a bounded number
         let mut seen: Vec<String> = Vec::new();
         for e in self.lora.iter_mut() {
@@ -586,6 +603,18 @@ mod tests {
         let ok = |p: &str| Settings { parallel: p.into(), ..Settings::default() }.sanitize().unwrap().parallel;
         assert_eq!((ok("1"), ok(" 4 "), ok("AUTO")), ("1".to_string(), "4".to_string(), "auto".to_string()));
         assert_eq!((ok("0"), ok("100"), ok("lots")), ("auto".to_string(), "auto".to_string(), "auto".to_string()));
+    }
+
+    #[test]
+    fn kv_type_defaults_to_f16_and_is_validated() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.kv_type, "f16", "a settings file from before kv_type still loads, with today's behavior");
+        assert_eq!(Settings::default().kv_type, "f16");
+        let ok = |v: &str| Settings { kv_type: v.into(), ..Settings::default() }.sanitize().unwrap().kv_type;
+        assert_eq!((ok("q8_0"), ok(" Q8_0 "), ok("f16")), ("q8_0".to_string(), "q8_0".to_string(), "f16".to_string()));
+        for bad in ["", "q4_0", "q8", "q8_0;x", "auto"] {
+            assert_eq!(ok(bad), "f16", "{bad}");
+        }
     }
 
     #[test]

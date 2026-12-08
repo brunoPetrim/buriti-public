@@ -376,6 +376,12 @@ function readBrowsers(dir) {
 }
 
 // ---------- the report
+// the last non-empty lines of a log, at most 240 characters each, with the home folders removed and any session token or API key redacted
+function failureTail(text, n = 8) {
+  if (!text) return [];
+  return stripAnsi(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-n)
+    .map((l) => scrub(l).replace(/(token=|X-Buriti-Token:?\s*|Bearer\s+|api[-_]?key[=:]\s*)[A-Za-z0-9._~+\/=-]{8,}/gi, "$1<redacted>").slice(0, 240));
+}
 const readOpt = (dir, f) => { try { return fs.readFileSync(path.join(dir, f), "utf8"); } catch (_) { return null; } };
 
 function readPhases(dir) {
@@ -395,6 +401,9 @@ function buildReport(dir, env = process.env) {
   for (const p of Object.keys(phases)) if (!known.has(p)) known.add(p); // extra phases of validate-real, in order of appearance
   const phaseOrder = [...PHASES, ...[...known].filter((p) => !PHASES.includes(p))];
   for (const p of phaseOrder) phaseStatus[p] = phases[p] ? { status: phases[p].exit_code === 0 ? "ok" : "failed", ...phases[p] } : { status: "not run" };
+  // why a phase failed: the last lines of its own log (paths of the user removed, tokens redacted). Without this the report said only
+  // "failed, exit 1" for a compare job that died after one second and the cause needed another round (2026-12-07).
+  for (const p of phaseOrder) if (phases[p] && phases[p].exit_code !== 0 && phases[p].exit_code != null) { const t = failureTail(readOpt(dir, p + ".log")); if (t.length) phaseStatus[p].log_tail = t; }
   for (const p of phaseOrder) if (!PHASES.includes(p) && phases[p]) phaseStatus[p].what = REAL_PHASES[p] || EXTRA_PHASE_NAMES[p] || require("./ci-models.js").phaseWhat(p) || "(extra phase)";
 
   const testLog = readOpt(dir, "test.log");
@@ -583,6 +592,11 @@ function renderMd(r) {
   L.push("|---|---|---|---|");
   for (const k of Object.keys(r.phases)) { const x = r.phases[k]; L.push(`| ${k} | ${x.status} | ${x.exit_code ?? ""} | ${x.seconds ?? ""} |`); }
   L.push("");
+  const withTail = Object.keys(r.phases).filter((k) => r.phases[k].log_tail && r.phases[k].log_tail.length);
+  if (withTail.length) {
+    L.push("## Why a phase failed (the last lines of its own log)");
+    for (const k of withTail) { L.push("**" + k + "** (exit " + r.phases[k].exit_code + ", " + r.phases[k].seconds + " s):"); for (const l of r.phases[k].log_tail) L.push("    " + l); L.push(""); }
+  }
   L.push("## Tests (`cargo test`)");
   if (r.tests.totals) {
     const t = r.tests.totals;

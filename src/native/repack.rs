@@ -55,6 +55,8 @@ pub struct Repacked {
     q5: bool,
     /// formatos de bloco de 32 (D81): `Some` = Q8_0/Q4_0/Q5_0 reempacotado (`nb` = blocos de 32); `q6` fica falso
     k32: Option<Kind32>,
+    /// Q2_K / Q3_K (task k10, `repack_ik.rs`): results bit-identical to the original layout
+    ik: Option<super::repack_ik::IkKind>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -168,12 +170,29 @@ pub fn q6_enabled() -> bool {
 // acumuladores e soma horizontal), então o tensor usa este layout em todos os caminhos ou em nenhum.
 // ---------------------------------------------------------------------------------------------
 
+/// Test-only: switches the Q2_K / Q3_K repacking off at run time (the `BURITI_NO_REPACK_*` variables are read once per
+/// process), so that one process can load the same model with and without it and compare them interleaved.
+#[cfg(test)]
+pub(crate) static TEST_NEW_REPACK_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Test-only: forces the (opt-in) IQ4_NL repacking on, so that the tests can load a model with and without it in one process.
+#[cfg(test)]
+pub(crate) static TEST_IQ4NL_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only: makes the IQ4_NL repacked kernel decode the high nibbles wrongly (a planted bug the tests must catch).
+    static PLANT_IQ4NL_KERNEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Qual formato de bloco de 32 está reempacotado.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind32 {
     Q8_0,
     Q4_0,
     Q5_0,
+    /// IQ4_NL (task k10): the Q4_0 layout; the nibbles are table indices (signed weights, no offset)
+    Iq4Nl,
 }
 
 impl Kind32 {
@@ -181,7 +200,7 @@ impl Kind32 {
     fn src_block(self) -> usize {
         match self {
             Kind32::Q8_0 => 34,
-            Kind32::Q4_0 => 18,
+            Kind32::Q4_0 | Kind32::Iq4Nl => 18,
             Kind32::Q5_0 => 22,
         }
     }
@@ -189,7 +208,7 @@ impl Kind32 {
     fn qbytes(self) -> usize {
         match self {
             Kind32::Q8_0 => 256,
-            Kind32::Q4_0 => 128,
+            Kind32::Q4_0 | Kind32::Iq4Nl => 128,
             Kind32::Q5_0 => 160,
         }
     }
@@ -206,15 +225,26 @@ impl Kind32 {
 /// (Q4_0 desde a D89, medido em arquivos reais); `BURITI_NO_REPACK_Q8_0`, `BURITI_NO_REPACK_Q5_0` e `BURITI_NO_REPACK_Q4_0`
 /// desligam um formato (chaves de DIAGNÓSTICO para comparar ligado/desligado no mesmo binário).
 pub fn enabled32(k: Kind32) -> bool {
-    static V: std::sync::OnceLock<[bool; 3]> = std::sync::OnceLock::new();
+    // IQ4_NL (task k10) is OFF by default: its summation order differs from the old kernel (like Q4_0 in D81), so its results are
+    // not bit-identical to the original layout. `BURITI_REPACK_IQ4NL=1` turns it on (opt-in); tests use `TEST_IQ4NL_ON`.
+    if k == Kind32::Iq4Nl {
+        #[cfg(test)]
+        if TEST_IQ4NL_ON.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return *ON.get_or_init(|| std::env::var_os("BURITI_REPACK_IQ4NL").is_some_and(|v| v != "0" && !v.is_empty()));
+    }
+    static V: std::sync::OnceLock<[bool; 4]> = std::sync::OnceLock::new();
     let v = V.get_or_init(|| {
         let set = |n: &str| std::env::var_os(n).is_some_and(|v| v != "0" && !v.is_empty());
-        [!set("BURITI_NO_REPACK_Q8_0"), !set("BURITI_NO_REPACK_Q5_0"), !set("BURITI_NO_REPACK_Q4_0")]
+        [!set("BURITI_NO_REPACK_Q8_0"), !set("BURITI_NO_REPACK_Q5_0"), !set("BURITI_NO_REPACK_Q4_0"), !set("BURITI_NO_REPACK_IQ4NL")]
     });
     match k {
         Kind32::Q8_0 => v[0],
         Kind32::Q5_0 => v[1],
         Kind32::Q4_0 => v[2],
+        Kind32::Iq4Nl => v[3],
     }
 }
 
@@ -237,8 +267,8 @@ fn repack_group32(kind: Kind32, rows: [&[u8]; 8], nb: usize, out: &mut [u8]) {
                     }
                 }
             }
-            Kind32::Q4_0 | Kind32::Q5_0 => {
-                let qs0 = if kind == Kind32::Q4_0 { 2 } else { 6 };
+            Kind32::Q4_0 | Kind32::Q5_0 | Kind32::Iq4Nl => {
+                let qs0 = if kind == Kind32::Q5_0 { 6 } else { 2 };
                 for c in 0..4 {
                     for r in 0..8 {
                         o[c * 32 + r * 4..c * 32 + r * 4 + 4].copy_from_slice(&blks[r][qs0 + 4 * c..qs0 + 4 * c + 4]);
@@ -388,7 +418,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None })
     }
 
     /// Como `new`, para linhas Q5_K (176 bytes por bloco de 256). Mesma elegibilidade (D84).
@@ -407,7 +437,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group_k::<true>(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: true, k32: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: true, k32: None, ik: None })
     }
 
     /// Como `new`, para linhas Q6_K (210 bytes por bloco de 256). Mesma elegibilidade.
@@ -426,7 +456,35 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group6(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: true, q5: false, k32: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: true, q5: false, k32: None, ik: None })
+    }
+
+    /// Q2_K or Q3_K rows (`data` = the original rows, contiguous) repacked into groups of 8 rows (`repack_ik.rs`). `None` if the
+    /// CPU lacks AVX2/FMA/F16C or the shape is not eligible (rows a multiple of 8, columns a multiple of 256). Does not read the
+    /// environment variables (that is `repack_ik::enabled_ik`).
+    pub fn new_ik(kind: super::repack_ik::IkKind, data: &[u8], rows: usize, cols: usize) -> Option<Repacked> {
+        if !cpu_ok() || !Self::eligible(rows, cols) {
+            return None;
+        }
+        let nb = cols / QK;
+        let row_bytes = nb * kind.src_block();
+        assert!(data.len() >= rows * row_bytes);
+        let gb = nb * kind.bb(); // a multiple of 32
+        let mut buf = vec![Chunk([0; 32]); rows / 8 * gb / 32];
+        // SAFETY: same as `new`.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, buf.len() * 32) };
+        bytes.par_chunks_mut(gb).enumerate().for_each(|(g, out)| {
+            let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
+            super::repack_ik::repack_group_ik(kind, rws, nb, out);
+        });
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: Some(kind) })
+    }
+
+    /// Test-only view of the repacked bytes, to plant defects.
+    #[cfg(test)]
+    pub(super) fn raw_bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: byte view of the own vector (see `new`).
+        unsafe { std::slice::from_raw_parts_mut(self.buf.as_mut_ptr() as *mut u8, self.buf.len() * 32) }
     }
 
     /// A forma é elegível para os formatos de bloco de 32? Linhas múltiplas de 8 e colunas múltiplas de 32.
@@ -451,7 +509,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group32(kind, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: Some(kind) })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: Some(kind), ik: None })
     }
 
     pub fn rows(&self) -> usize {
@@ -475,11 +533,11 @@ impl Repacked {
         if let Some(k) = self.k32 {
             return self.gemm32::<N>(k, g, a, out);
         }
-        let gb = self.nb * if self.q6 { BB6 } else if self.q5 { BB5 } else { BB };
+        let gb = self.nb * if let Some(k) = self.ik { k.bb() } else if self.q6 { BB6 } else if self.q5 { BB5 } else { BB };
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo
         for x in &a {
             assert!(x.q.len() >= self.nb * QK && x.d.len() >= self.nb, "activation too short");
-            if self.q6 {
+            if self.q6 || self.ik.is_some() {
                 assert!(x.bsums.len() >= self.nb * 16, "activation without the sums of 16 (bsums)");
             } else {
                 assert!(x.bp.len() >= self.nb * 4, "activation without the paired sums (bp)");
@@ -489,7 +547,12 @@ impl Repacked {
         // SAFETY: um `Repacked` só existe se a CPU tem AVX2/FMA/F16C (`new`/`new_q6`); `w` tem `nb` blocos e as
         // ativações têm, no mínimo, `nb` blocos de q, d e bp (Q4_K) ou bsums (Q6_K) (conferido acima).
         unsafe {
-            if self.q6 {
+            if let Some(k) = self.ik {
+                match k {
+                    super::repack_ik::IkKind::Q2K => super::repack_ik::x86::gemm_ik::<N, false>(w.as_ptr(), self.nb, &a, out),
+                    super::repack_ik::IkKind::Q3K => super::repack_ik::x86::gemm_ik::<N, true>(w.as_ptr(), self.nb, &a, out),
+                }
+            } else if self.q6 {
                 x86::gemm6::<N>(w.as_ptr(), self.nb, &a, out)
             } else if self.q5 {
                 x86::gemm::<N, true>(w.as_ptr(), self.nb, &a, out)
@@ -513,7 +576,7 @@ impl Repacked {
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo
         for x in &a {
             assert!(x.q.len() >= self.nb * 32 && x.d.len() >= self.nb, "activation too short");
-            if kind != Kind32::Q8_0 {
+            if matches!(kind, Kind32::Q4_0 | Kind32::Q5_0) {
                 assert!(x.bsums.len() >= self.nb * 2, "activation without the sums of 16 (bsums)");
             }
         }
@@ -525,6 +588,7 @@ impl Repacked {
                 Kind32::Q8_0 => x86::gemm32::<N, 0>(w.as_ptr(), self.nb, &a, out),
                 Kind32::Q4_0 => x86::gemm32::<N, 1>(w.as_ptr(), self.nb, &a, out),
                 Kind32::Q5_0 => x86::gemm32::<N, 2>(w.as_ptr(), self.nb, &a, out),
+                Kind32::Iq4Nl => x86::gemm32::<N, 3>(w.as_ptr(), self.nb, &a, out),
             }
         }
         #[cfg(not(target_arch = "x86_64"))]
@@ -555,8 +619,11 @@ mod x86 {
     /// arquivo). Cada saída (linha, ativação) faz as mesmas contas na mesma ordem em qualquer `N`.
     #[target_feature(enable = "avx2,fma,f16c")]
     pub unsafe fn gemm32<const N: usize, const K: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+        // test-only planted defect, read ONCE per call (a thread-local read in the loop is slow on windows-gnu: emulated TLS)
+        #[cfg(test)]
+        let plant_iq4nl = super::PLANT_IQ4NL_KERNEL.with(|p| p.get());
         let dsec = Kind32::dsec(nb);
-        let qbytes = [256usize, 128, 160][K];
+        let qbytes = [256usize, 128, 160, 128][K];
         let ones = _mm256_set1_epi16(1);
         let m4 = _mm256_set1_epi8(0x0F);
         let qp: [*const i8; N] = std::array::from_fn(|k| a[k].q.as_ptr());
@@ -575,6 +642,26 @@ mod x86 {
                         let x = _mm256_set1_epi32((qp[k].add(i * 32 + 4 * j) as *const i32).read_unaligned());
                         let sx = _mm256_sign_epi8(x, wv);
                         s[k] = _mm256_add_epi32(s[k], _mm256_madd_epi16(_mm256_maddubs_epi16(aw, sx), ones));
+                    }
+                }
+            } else if K == 3 {
+                // IQ4_NL: the nibbles index the 16 signed values of `kvalues_iq4nl` (|w| <= 127). Like Q8_0: |w| times x with
+                // the sign of w; each `maddubs` holds 2 products (<= 2*127*127 = 32258 < 32767) and goes to i32 at once.
+                let tab = _mm256_broadcastsi128_si256(_mm_loadu_si128(crate::native::ggml_tables::KVALUES_IQ4NL.as_ptr() as *const __m128i));
+                for c in 0..4 {
+                    let v = _mm256_loadu_si256(qb.add(32 * c) as *const __m256i);
+                    let wlo = _mm256_shuffle_epi8(tab, _mm256_and_si256(v, m4)); // piece c
+                    let whi = _mm256_shuffle_epi8(tab, _mm256_and_si256(_mm256_srli_epi16(v, 4), m4)); // piece c + 4
+                    // test-only planted defect (CLAUDE.md principle 3): the high nibbles decoded as the low ones
+                    #[cfg(test)]
+                    let whi = if plant_iq4nl { wlo } else { whi };
+                    let alo = _mm256_sign_epi8(wlo, wlo);
+                    let ahi = _mm256_sign_epi8(whi, whi);
+                    for k in 0..N {
+                        let xl = _mm256_set1_epi32((qp[k].add(i * 32 + 4 * c) as *const i32).read_unaligned());
+                        let xh = _mm256_set1_epi32((qp[k].add(i * 32 + 4 * (c + 4)) as *const i32).read_unaligned());
+                        s[k] = _mm256_add_epi32(s[k], _mm256_madd_epi16(_mm256_maddubs_epi16(alo, _mm256_sign_epi8(xl, wlo)), ones));
+                        s[k] = _mm256_add_epi32(s[k], _mm256_madd_epi16(_mm256_maddubs_epi16(ahi, _mm256_sign_epi8(xh, whi)), ones));
                     }
                 }
             } else {
@@ -1391,13 +1478,14 @@ mod tests {
 
     // ------------------------------------------------------------------ Q8_0 / Q4_0 / Q5_0 (D81)
 
-    const KINDS32: [Kind32; 3] = [Kind32::Q8_0, Kind32::Q4_0, Kind32::Q5_0];
+    const KINDS32: [Kind32; 4] = [Kind32::Q8_0, Kind32::Q4_0, Kind32::Q5_0, Kind32::Iq4Nl];
 
     fn dt32(kind: Kind32) -> Dtype {
         match kind {
             Kind32::Q8_0 => Dtype::Q8_0,
             Kind32::Q4_0 => Dtype::Q4_0,
             Kind32::Q5_0 => Dtype::Q5_0,
+            Kind32::Iq4Nl => Dtype::IQ4NL,
         }
     }
 
@@ -1438,6 +1526,10 @@ mod tests {
                     Kind32::Q4_0 => {
                         let b = blk[2 + e % 16];
                         (if e < 16 { b & 15 } else { b >> 4 }) as i64 - 8
+                    }
+                    Kind32::Iq4Nl => {
+                        let b = blk[2 + e % 16];
+                        crate::native::ggml_tables::KVALUES_IQ4NL[(if e < 16 { b & 15 } else { b >> 4 }) as usize] as i64
                     }
                     Kind32::Q5_0 => {
                         let qh = u32::from_le_bytes([blk[2], blk[3], blk[4], blk[5]]);
@@ -1581,6 +1673,11 @@ mod tests {
                     if x != -128 {
                         cases.extend([(0x7F, 0, 127, x), (0x80, 0, -128, x), (0x00, 0, 0, x), (0x81, 0, -127, x)]);
                     }
+                } else if kind == Kind32::Iq4Nl {
+                    // table values: index 0 = -127 (the largest |w|), 15 = 113, 8 = 1; x = -128 is never produced (and the sign trick needs |x| <= 127)
+                    if x != -128 {
+                        cases.extend([(0x00, 0, -127, x), (0xFF, 0, 113, x), (0x88, 0, 1, x), (0x77, 0, -10, x)]);
+                    }
                 } else if kind == Kind32::Q4_0 {
                     cases.extend([(0xFF, 0, 15 - 8, x), (0x00, 0, -8, x), (0x88, 0, 0, x)]);
                 } else {
@@ -1617,6 +1714,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Defaults: IQ4_NL repacking is opt-in (its results are not bit-identical to the old kernel); Q2_K and Q3_K are on.
+    #[test]
+    fn iq4nl_repack_is_opt_in_and_q2k_q3k_are_on_by_default() {
+        use std::sync::atomic::Ordering::Relaxed;
+        if TEST_IQ4NL_ON.load(Relaxed) || TEST_NEW_REPACK_OFF.load(Relaxed) || std::env::var_os("BURITI_REPACK_IQ4NL").is_some() {
+            return; // another (ignored, model-level) test or the environment changed the state on purpose
+        }
+        assert!(!enabled32(Kind32::Iq4Nl));
+        if std::env::var_os("BURITI_NO_REPACK_Q2K").is_none() {
+            assert!(super::super::repack_ik::enabled_ik(super::super::repack_ik::IkKind::Q2K));
+        }
+        if std::env::var_os("BURITI_NO_REPACK_Q3K").is_none() {
+            assert!(super::super::repack_ik::enabled_ik(super::super::repack_ik::IkKind::Q3K));
+        }
+    }
+
+    /// IQ4_NL kernel (not the layout): with the high nibbles decoded as the low ones the exact comparison with the old kernel fails.
+    #[test]
+    fn b32_iq4nl_planted_kernel_bug_is_caught() {
+        if !cpu_ok() {
+            return;
+        }
+        let kind = Kind32::Iq4Nl;
+        let mut rng = Rng(0x14E4_5EED_0000_0001);
+        let nb = 3;
+        let data = random_rows32(&mut rng, kind, 8, nb);
+        let xs: Vec<Vec<f32>> = (0..9).map(|_| dyadic_x32(&mut rng, nb * 32)).collect();
+        let ac = acts32(kind, &xs);
+        let rb = nb * kind.src_block();
+        let rp = Repacked::new32(kind, &data, 8, nb * 32).unwrap();
+        let equal_old = || {
+            let got = gemm_all(&rp, 0, &ac);
+            (0..8).all(|r| (0..9).all(|k| got[k][r].to_bits() == dot_row_q(dt32(kind), &data[r * rb..(r + 1) * rb], &ac[k]).to_bits()))
+        };
+        assert!(equal_old(), "control without the defect");
+        PLANT_IQ4NL_KERNEL.with(|p| p.set(true));
+        let caught = !equal_old();
+        PLANT_IQ4NL_KERNEL.with(|p| p.set(false));
+        assert!(caught, "the planted kernel defect was NOT detected");
+        assert!(equal_old(), "control after removing the defect");
     }
 
     /// Testes com dentes: cada defeito plantado no repacker TEM de reprovar a comparação exata com o kernel antigo.

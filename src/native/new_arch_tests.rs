@@ -639,3 +639,181 @@ fn dump_typed_default_case() {
     let ids = tok.chat_prompt(&[msg("user", body["messages"][0]["content"].as_str().unwrap())]);
     println!("DEFAULTIDS {}", ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
 }
+
+// ------------------------------------------------------------------ 8-bit KV cache (`kv_type = "q8_0"`, `kvq8.rs`)
+
+mod kv_q8 {
+    use super::*;
+    use crate::native::kvq8::Q8Blk;
+
+    /// Like `SMALL` (four layers: local, global, local, global; GQA 2:1; window of 5; attention and final soft caps) but with a
+    /// head size of 32, the smallest the 8-bit cache accepts.
+    const SPEC32: Spec = Spec { n_layer: 4, n_embd: 64, n_head: 4, n_kv: 2, hd: 32, n_ff: 96, window: 5 };
+
+    fn load(seed: u64, tag: &str) -> (Model, std::path::PathBuf) {
+        let w = weights(SPEC32, seed);
+        let path = tmp_path(tag);
+        write_model(SPEC32, &w, &path);
+        (Model::load_with(&path, false).expect("load the synthetic Gemma 2"), path)
+    }
+
+    /// Token by token and in batches (chunks longer than the window), both on the 8-bit cache.
+    fn both(m: &Model, tk: &[u32], q8: bool) -> (Session, Session) {
+        let mut a = m.new_session_kv(64, q8);
+        for (i, &t) in tk.iter().enumerate() {
+            m.forward(&mut a, t, i, i == tk.len() - 1);
+        }
+        let mut b = m.new_session_kv(64, q8);
+        let mut i = 0;
+        for chunk in [8usize, 3, tk.len() - 11] {
+            m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+            i += chunk;
+        }
+        (a, b)
+    }
+
+    /// Principle 1 on the 8-bit cache: batched prefill is bit-identical to token by token, logits AND the cache blocks
+    /// (sliding window, soft cap and GQA included), and so is the default f16 cache (the bytes of today).
+    #[test]
+    fn kv_q8_batch_equals_sequential_strict() {
+        let (m, path) = load(33, "kvq8-batch");
+        let _ = std::fs::remove_file(&path);
+        let tk = toks(23);
+        let (a, b) = both(&m, &tk, true);
+        assert!(a.kv_is_q8() && b.kv_is_q8() && a.k.iter().all(|l| l.is_empty()), "the session is not on the 8-bit cache");
+        assert!(a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "q8 batch logits differ from token by token");
+        let n = tk.len() * SPEC32.n_kv * SPEC32.hd / crate::native::kvq8::QB;
+        let (ak, av) = a.kv_q8();
+        let (bk, bv) = b.kv_q8();
+        for l in 0..SPEC32.n_layer {
+            assert!(ak[l][..n] == bk[l][..n] && av[l][..n] == bv[l][..n], "q8 KV blocks differ in layer {l}");
+        }
+        let (a, b) = both(&m, &tk, false);
+        assert!(!a.kv_is_q8() && a.kq.iter().all(|l| l.is_empty()));
+        assert!(a.logits.iter().zip(&b.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "f16 batch logits differ from token by token");
+        let n = tk.len() * SPEC32.n_kv * SPEC32.hd;
+        for l in 0..SPEC32.n_layer {
+            assert!(a.k[l][..n] == b.k[l][..n] && a.v[l][..n] == b.v[l][..n], "f16 KV differs in layer {l}");
+        }
+    }
+
+    /// The default (`new_session`) is the f16 cache; the 8-bit one is chosen only by `set_kv_type("q8_0")`, answers within a
+    /// small distance of f16 (it is NOT identical: that would mean the cache is not in use), and holds ~53% of the bytes.
+    #[test]
+    fn kv_q8_is_opt_in_close_to_f16_and_smaller() {
+        let (m, path) = load(5, "kvq8-close");
+        let _ = std::fs::remove_file(&path);
+        let tk = toks(23);
+        assert!(!m.new_session(64).kv_is_q8(), "the default must stay f16");
+        assert!(!m.set_kv_type("f16") && !m.new_session(64).kv_is_q8());
+        assert!(!m.set_kv_type("q4_0") && !m.new_session(64).kv_is_q8(), "unknown values mean f16");
+        assert!(m.set_kv_type("q8_0") && m.new_session(64).kv_is_q8());
+        m.set_kv_type("f16");
+        let (f, _) = both(&m, &tk, false);
+        let (q, _) = both(&m, &tk, true);
+        let scale = f.logits.iter().fold(0f32, |a, v| a.max(v.abs()));
+        let d = f.logits.iter().zip(&q.logits).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        eprintln!("synthetic Gemma 2: max |logit f16 - logit q8_0| = {d:.3e} (largest logit {scale:.2})");
+        assert!(d > 0.0, "q8 and f16 give the very same logits: the 8-bit cache is not being used");
+        assert!(d < 0.05 * scale.max(1.0), "q8_0 is too far from f16: {d}");
+        let (fb, qb) = (f.kv_bytes(), q.kv_bytes());
+        eprintln!("KV bytes for ctx 64: f16 {fb}, q8_0 {qb} ({:.1}%)", 100.0 * qb as f64 / fb as f64);
+        assert_eq!(fb, 4 * 2 * 64 * 64 * 2, "f16: layers x (K+V) x ctx x kv_dim x 2 bytes");
+        assert_eq!(qb * 64, fb * 34, "q8_0: 34 bytes per 32 values instead of 64");
+    }
+
+    /// Teeth: damage one block scale of the cache and the logits move far more than q8_0's own error, so the comparison above
+    /// really measures the cache.
+    #[test]
+    fn kv_q8_a_damaged_cache_is_detected() {
+        let (m, path) = load(5, "kvq8-teeth");
+        let _ = std::fs::remove_file(&path);
+        let tk = toks(23);
+        let (clean, _) = both(&m, &tk, true);
+        // same run, but the K scale of position 2, layer 1 is doubled before the last token reads it
+        let mut s = m.new_session_kv(64, true);
+        for (i, &t) in tk[..tk.len() - 1].iter().enumerate() {
+            m.forward(&mut s, t, i, false);
+        }
+        let blk: &mut Q8Blk = &mut s.kq[1][2 * SPEC32.n_kv * SPEC32.hd / 32];
+        blk.d = crate::native::f16::f32_to_f16(crate::native::quant::f16_to_f32(blk.d) * 8.0);
+        m.forward(&mut s, tk[tk.len() - 1], tk.len() - 1, true);
+        let d = clean.logits.iter().zip(&s.logits).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        eprintln!("damaged scale: max |dlogit| = {d:.3e}");
+        assert!(d > 1e-3, "a damaged cache block does not change the logits");
+    }
+
+    /// Real model: how far the 8-bit cache is from the f16 cache, teacher forced on several prompts (one long), the logits taken
+    /// after every 32 tokens of the prefill. `BURITI_TEST_MODEL=<file.gguf> [BURITI_KV_LONG=<tokens>] cargo test --bin buriti kv_q8_real -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn kv_q8_real() {
+        for path in std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL (several: separated by ;)").split(';').filter(|p| !p.is_empty()) {
+            kv_q8_real_one(path);
+        }
+    }
+
+    fn kv_q8_real_one(path: &str) {
+        eprintln!("=== {path}");
+        let long_n: usize = std::env::var("BURITI_KV_LONG").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
+        let m = Model::load(std::path::Path::new(&path)).expect("load the model");
+        assert!(m.supports_kv_q8(), "this model cannot use the 8-bit cache (head_dim {})", m.cfg.head_dim);
+        let para = "The history of computing is a long story of people building machines that follow instructions. In the 1940s, rooms full of vacuum tubes \
+solved ballistic tables; by the 1970s a whole computer fit on a desk; today a phone in a pocket runs models that read and write text. \
+Along the way, memory was always the scarce resource: programmers counted bytes, then kilobytes, then megabytes, and the habit never quite went away. ";
+        let mut prompts: Vec<(String, String)> = vec![
+            ("short-en".into(), "The capital of France is Paris, and the capital of Germany is".into()),
+            ("code".into(), "def fibonacci(n):\n    if n < 2:\n        return n\n    return fibonacci(n - 1) + fibonacci(n - 2)\n\nfor i in range(10):\n    print(".into()),
+            ("pt".into(), "O Brasil é um país de dimensões continentais, com grande diversidade cultural. A cidade de São Paulo é a maior do país e".into()),
+            ("numbers".into(), "Let's count: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,".into()),
+        ];
+        let mut long = String::new();
+        while m.tok.encode_plain(&long).len() < long_n {
+            long.push_str(para);
+        }
+        prompts.push((format!("long-{long_n}"), long));
+        let lsm = |l: &[f32]| -> Vec<f32> {
+            let mx = l.iter().cloned().fold(f32::MIN, f32::max);
+            let z: f32 = l.iter().map(|x| (x - mx).exp()).sum();
+            l.iter().map(|x| x - mx - z.ln()).collect()
+        };
+        let (mut all_pts, mut all_agree, mut all_sum, mut all_max, mut all_kl) = (0usize, 0usize, 0f64, 0f64, 0f64);
+        for (name, text) in &prompts {
+            let mut ids = m.tok.encode_plain(text);
+            if let Some(b) = m.tok.bos() {
+                ids.insert(0, b);
+            }
+            ids.truncate(long_n.max(64));
+            let ctx = ids.len() + 16;
+            let (mut sf, mut sq) = (m.new_session_kv(ctx, false), m.new_session_kv(ctx, true));
+            assert!(sq.kv_is_q8() && !sf.kv_is_q8());
+            let (mut pts, mut agree, mut sum, mut mx, mut kl) = (0usize, 0usize, 0f64, 0f64, 0f64);
+            let mut i = 0;
+            while i < ids.len() {
+                let end = (i + 32).min(ids.len());
+                m.forward_batch(&mut sf, &ids[i..end], i, true);
+                m.forward_batch(&mut sq, &ids[i..end], i, true);
+                let (lf, lq) = (lsm(&sf.logits), lsm(&sq.logits));
+                let mut idx: Vec<usize> = (0..lf.len()).collect();
+                idx.sort_by(|&a, &b| lf[b].total_cmp(&lf[a]));
+                let top1_q = lq.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+                pts += 1;
+                agree += (top1_q == idx[0]) as usize;
+                for &t in idx.iter().take(5) {
+                    let d = (lf[t] - lq[t]).abs() as f64;
+                    sum += d;
+                    mx = mx.max(d);
+                }
+                kl += lf.iter().zip(&lq).map(|(a, b)| (a.exp() as f64) * (*a as f64 - *b as f64)).sum::<f64>();
+                i = end;
+            }
+            eprintln!("{name:>10}: {} tokens, {pts} points, top-1 agree {agree}/{pts}, mean |dlogprob| (f16 top-5) {:.4}, max {:.4}, mean KL {:.5}, KV f16 {} B, q8_0 {} B", ids.len(), sum / (pts * 5) as f64, mx, kl / pts as f64, sf.kv_bytes(), sq.kv_bytes());
+            all_pts += pts;
+            all_agree += agree;
+            all_sum += sum;
+            all_max = all_max.max(mx);
+            all_kl += kl;
+        }
+        eprintln!("ALL: {all_pts} points, top-1 agree {all_agree}/{all_pts} ({:.1}%), mean |dlogprob| {:.4}, max {:.4}, mean KL {:.5}", 100.0 * all_agree as f64 / all_pts as f64, all_sum / (all_pts * 5) as f64, all_max, all_kl / all_pts as f64);
+    }
+}

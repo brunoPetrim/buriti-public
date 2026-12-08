@@ -274,7 +274,7 @@ async function run(opts) {
       const kd = mk("fr-pk");
       const home = mk("fr-ph");
       const busy = await occupy(8421);
-      const warnLine = (a) => /8421/.test(a.log()) && /Aviso/.test(a.log());
+      const warnLine = (a) => portBusyWarning(a.log(), 8421);
       let first = null;
       // when something else already holds 8421 (a developer machine with other copies running) that is a real busy port too: the steps run,
       // only the ones that need 8421 to be free again are skipped
@@ -301,7 +301,7 @@ async function run(opts) {
                 const cross = await fetch(`http://127.0.0.1:${second.port}/api/settings`, { headers: { "X-Buriti-Token": first.token }, signal: AbortSignal.timeout(15000) });
                 need(cross.status === 401, "the first instance's token worked on the second: " + cross.status);
                 const saved = fs.readFileSync(path.join(home, "port.txt"), "utf8").trim();
-                R.sections.port.facts.second_instance = { first: first.port, second: second.port, port_txt_after: saved, note: "port.txt now holds the port of the LAST instance that started; nothing stops two instances from writing the same history folder (no lock was found in the code; not tested under load)" };
+                R.sections.port.facts.second_instance = { first: first.port, second: second.port, port_txt_after: saved, note: "port.txt now holds the port of the LAST instance that started; since 0.5.0 the history, settings and index writes take a file lock and are atomic (D186), but this step starts no concurrent writers: the lock is covered only by unit tests with threads" };
                 return `ports ${first.port} and ${second.port}; port.txt = ${saved} (the last one started); tokens are per instance`;
               } finally { await second.stop(); }
             });
@@ -567,4 +567,13 @@ async function main() {
 }
 
 if (require.main === module) main().catch((e) => { console.error("firstrun-validate failed: " + e.message); process.exit(1); });
-module.exports = { run, rssBytes, slope, judgeRss, SCHEMA };
+
+// The start-up output says, when the preferred port is busy: "Warning: Port 8421 is busy; Buriti uses 8422. ..." (English since
+// 2026-12-06; before that "Aviso: ..."). The check used to look only for the Portuguese word and failed on all three platforms of
+// the 0.5.2 run (D195 round) although the program was right. Both wordings are accepted, and the port must be the one asked about.
+function portBusyWarning(log, port) {
+  const text = String(log || "");
+  return new RegExp(String.raw`(^|\n)\s*(Warning|Aviso)\b[^\n]*\b${port}\b`).test(text);
+}
+
+module.exports = { portBusyWarning, run, rssBytes, slope, judgeRss, SCHEMA };

@@ -39,6 +39,9 @@ pub(crate) mod lora_tests;
 
 /// No-change guard of the GGUF load path (MLX/HF project): recorded hashes on tiny synthetic models.
 #[cfg(test)]
+#[path = "spec_tests.rs"]
+mod spec_tests;
+#[cfg(test)]
 #[path = "golden_tests.rs"]
 pub(crate) mod golden_tests;
 #[cfg(test)]
@@ -50,8 +53,10 @@ use super::{
     kernels::{dot_row_q, dot_row_q_x4, dot_row_q_x8, Act, ActCache},
     lora::{self, LoraSet},
     repack::{Kind32, Repacked},
+    repack_ik::IkKind,
     f16::store_f16,
-    vmath::{attend_group, attend_group_capped, gelu_mul, silu_mul},
+    kvq8::{self, quantize_row, KvView, Q8Blk, BLOCK_BYTES},
+    vmath::{attend_group, gelu_mul, silu_mul},
     quant::{dequant_row, dot_f32, dot_row, f16_to_f32},
     tokenizer::Tokenizer,
 };
@@ -202,6 +207,11 @@ impl Tensor {
             Dtype::Q8_0 if super::repack::enabled32(Kind32::Q8_0) => Repacked::new32(Kind32::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols),
             Dtype::Q5_0 if super::repack::enabled32(Kind32::Q5_0) => Repacked::new32(Kind32::Q5_0, &mm[self.off..self.off + n], self.rows, self.cols),
             Dtype::Q4_0 if super::repack::enabled32(Kind32::Q4_0) => Repacked::new32(Kind32::Q4_0, &mm[self.off..self.off + n], self.rows, self.cols),
+            // Q2_K / Q3_K (k10): bit-identical to the original kernels; switches BURITI_NO_REPACK_Q2K / _Q3K
+            Dtype::Q2K if super::repack_ik::enabled_ik(IkKind::Q2K) => Repacked::new_ik(IkKind::Q2K, &mm[self.off..self.off + n], self.rows, self.cols),
+            Dtype::Q3K if super::repack_ik::enabled_ik(IkKind::Q3K) => Repacked::new_ik(IkKind::Q3K, &mm[self.off..self.off + n], self.rows, self.cols),
+            // IQ4_NL (k10): the Q4_0 layout with the table kernel; switch BURITI_NO_REPACK_IQ4NL
+            Dtype::IQ4NL if super::repack::enabled32(Kind32::Iq4Nl) => Repacked::new32(Kind32::Iq4Nl, &mm[self.off..self.off + n], self.rows, self.cols),
             _ => None,
         };
         if self.rep.is_some() { n } else { 0 }
@@ -269,6 +279,8 @@ pub struct Model {
     lora: Option<LoraSet>,
     /// gpt-oss (D171): YaRN RoPE parameters; `Some` switches `forward*` to `gptoss/oss.rs`
     oss: Option<oss::Oss>,
+    /// `kv_type = "q8_0"` was asked for (set once after loading, read by `new_session`): see `kvq8.rs` and `set_kv_type`
+    kv_q8: std::sync::atomic::AtomicBool,
 }
 
 /// Qwen3-VL text model (llama.cpp b12606, `src/models/qwen3vl.cpp` and the interleaved M-RoPE of `ggml`, MIT).
@@ -356,8 +368,12 @@ pub struct Session {
     /// recurrent state of a Qwen3.5 session (D167); `None` for every other model. It cannot be cut like the KV cache: see `qwen35.rs`.
     pub(crate) rec: Option<qwen35::RecSlot>,
     ctx: usize,
-    k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória)
+    k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória); empty per layer when `q8`
     v: Vec<Vec<u16>>,
+    /// 8-bit KV cache (`kv_type = "q8_0"`, `kvq8.rs`): used instead of `k`/`v` when `q8`; empty per layer otherwise
+    kq: Vec<Vec<Q8Blk>>,
+    vq: Vec<Vec<Q8Blk>>,
+    q8: bool,
     x: Vec<f32>,
     xn: Vec<f32>,
     tmp: Vec<f32>,
@@ -374,6 +390,32 @@ pub struct Session {
 impl Session {
     pub fn ctx(&self) -> usize {
         self.ctx
+    }
+
+    /// Does this session keep the KV cache as 8-bit blocks?
+    pub fn kv_is_q8(&self) -> bool {
+        self.q8
+    }
+
+    /// Bytes the KV cache of this session occupies (both K and V, every layer that keeps one).
+    pub fn kv_bytes(&self) -> usize {
+        self.k.iter().chain(&self.v).map(|l| l.len() * 2).sum::<usize>() + self.kq.iter().chain(&self.vq).map(|l| l.len() * BLOCK_BYTES).sum::<usize>()
+    }
+
+    /// The K/V rows of layer `li` as the attention reads them.
+    #[inline]
+    fn kv_view(&self, li: usize) -> KvView<'_> {
+        if self.q8 {
+            KvView::Q8 { k: &self.kq[li], v: &self.vq[li] }
+        } else {
+            KvView::F16 { k: &self.k[li], v: &self.v[li] }
+        }
+    }
+
+    /// The 8-bit cache of the layer (tests), K and V.
+    #[cfg(test)]
+    pub(crate) fn kv_q8(&self) -> (&[Vec<Q8Blk>], &[Vec<Q8Blk>]) {
+        (&self.kq, &self.vq)
     }
 
     /// O KV cache da CPU (K e V por camada), para os testes compararem byte a byte (D76).
@@ -753,6 +795,7 @@ impl Model {
             mrope,
             lora: None,
             oss,
+            kv_q8: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -822,9 +865,31 @@ impl Model {
         self.q35.as_ref().is_none_or(|q| q.has_kv(i))
     }
 
+    /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
+    /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
+    pub fn supports_kv_q8(&self) -> bool {
+        self.cfg.head_dim % kvq8::QB == 0 && self.cfg.head_dim <= super::vmath::MAX_HEAD_DIM && self.q35.is_none() && self.oss.is_none()
+    }
+
+    /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
+    /// Returns whether the 8-bit cache is in effect (a model that does not support it stays on f16).
+    pub fn set_kv_type(&self, kv_type: &str) -> bool {
+        let on = kvq8::is_q8(kv_type) && self.supports_kv_q8();
+        self.kv_q8.store(on, std::sync::atomic::Ordering::Relaxed);
+        on
+    }
+
     pub fn new_session(&self, ctx: usize) -> Session {
+        self.new_session_kv(ctx, self.kv_q8.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// `new_session` with the cache type given (`q8`: 8-bit blocks; ignored, f16, when the model does not support it).
+    pub fn new_session_kv(&self, ctx: usize, q8: bool) -> Session {
+        let q8 = q8 && self.supports_kv_q8();
         let c = &self.cfg;
         let kv_dim = c.n_kv * c.head_dim;
+        let f16_len = |i: usize| if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
+        let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
             tokens: Vec::new(),
             img_key: 0,
@@ -834,8 +899,11 @@ impl Model {
             rec: self.q35.as_ref().map(qwen35::new_rec),
             ctx,
             // Qwen3.5: only the full-attention layers keep a KV cache
-            k: (0..c.n_layer).map(|i| vec![0u16; if self.has_kv(i) { ctx * kv_dim } else { 0 }]).collect(),
-            v: (0..c.n_layer).map(|i| vec![0u16; if self.has_kv(i) { ctx * kv_dim } else { 0 }]).collect(),
+            k: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),
+            v: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),
+            kq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
+            vq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
+            q8,
             x: vec![0.0; c.n_embd],
             xn: vec![0.0; c.n_embd],
             tmp: vec![0.0; c.n_embd],
@@ -1055,12 +1123,17 @@ impl Model {
                 for h in 0..n_kv {
                     rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
-                store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-                store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                if s.q8 {
+                    quantize_row(ki, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                    quantize_row(vi, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                } else {
+                    store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                    store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                }
             }
             // máscara causal: o token i só enxerga as posições 0..=start+i, então escrever o KV
             // do lote inteiro antes não muda nada
-            let (kc, vc) = (&s.k[li], &s.v[li]);
+            let kvv = s.kv_view(li);
             let t_att = std::time::Instant::now();
             // uma tarefa por (token, cabeça de KV): atende as `group` cabeças de consulta que a
             // compartilham, lendo cada K e V uma vez só
@@ -1073,7 +1146,7 @@ impl Model {
                     // início da janela e a posição relativa
                     let pos = start + i;
                     let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
-                    attend_group_capped(qg, &kc[t0 * kv_dim..], &vc[t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
+                    kvv.attend(qg, t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
                 },
             );
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1281,8 +1354,13 @@ impl Model {
                     None => rope(v, pos, inv, c.rope_norm, c.rope_mscale),
                 }
             }
-            store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-            store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+            if s.q8 {
+                quantize_row(&s.kk, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                quantize_row(&s.vv, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+            } else {
+                store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+            }
 
             let scale = if c.att_scale > 0.0 { c.att_scale } else { 1.0 / (hd as f32).sqrt() };
             let t_att = std::time::Instant::now();
@@ -1291,7 +1369,8 @@ impl Model {
             for g in 0..n_kv {
                 // as mesmas contas do lote (`attend_group`): o resultado é idêntico
                 let (a, b) = (g * group * hd, (g + 1) * group * hd);
-                attend_group_capped(&s.q[a..b], &s.k[li][t0 * kv_dim..], &s.v[li][t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
+                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[li], v: &s.vq[li] } } else { KvView::F16 { k: &s.k[li], v: &s.v[li] } };
+                kvv.attend(&s.q[a..b], t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             ac.clear();
@@ -1997,6 +2076,211 @@ mod tests {
         }
     }
 
+    /// End-to-end speed and time per weight format (own engine only): prefill of ~256 tokens in batches of 32, then 24
+    /// generation steps. The model is loaded with the IQ4_NL / Q2_K / Q3_K repacking ON and OFF, alternating (ON, OFF, ON, OFF,
+    /// ...) inside this one process, `BURITI_TEST_ROUNDS` times each (default 3); the best of each configuration is printed.
+    /// `BURITI_TEST_MODEL=... cargo test --bin buriti bench_model_formats -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_model_formats() {
+        let paths = std::env::var("BURITI_TEST_MODELS").or_else(|_| std::env::var("BURITI_TEST_MODEL")).expect("set BURITI_TEST_MODEL (or BURITI_TEST_MODELS, separated by `;`)");
+        for path in paths.split(';').filter(|p| !p.is_empty()) {
+            println!("=== {path}");
+            bench_model_formats_one(path);
+        }
+    }
+
+    fn bench_model_formats_one(path: &str) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let rounds: usize = std::env::var("BURITI_TEST_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        let n_gen = 24usize;
+        type Run = (f64, f64, Vec<(usize, f64, f64)>, usize);
+        let mut best: [Option<Run>; 2] = [None, None];
+        for round in 0..rounds {
+            // alternate which configuration goes first, so that an order effect cancels
+            let order = if round % 2 == 0 { [true, false] } else { [false, true] };
+            for on in order {
+                let ci = if on { 0 } else { 1 };
+                super::super::repack::TEST_NEW_REPACK_OFF.store(!on, Relaxed);
+                super::super::repack::TEST_IQ4NL_ON.store(on, Relaxed);
+                let m = Model::load(Path::new(path)).expect("load model");
+                let text = "The capital of France is Paris. It is known for the Eiffel Tower, the Louvre and its many cafes. ".repeat(24);
+                let mut ids = m.tok.encode_plain(&text);
+                if let Some(b) = m.tok.bos() {
+                    ids.insert(0, b);
+                }
+                ids.truncate(256);
+                let mut s = m.new_session(ids.len() + n_gen + 16);
+                for c in MV_NS.iter() {
+                    c.store(0, Relaxed);
+                }
+                let t0 = std::time::Instant::now();
+                let mut i = 0;
+                while i < ids.len() {
+                    let end = (i + 32).min(ids.len());
+                    m.forward_batch(&mut s, &ids[i..end], i, end == ids.len());
+                    i = end;
+                }
+                let pre = t0.elapsed().as_secs_f64();
+                let pre_ns: Vec<f64> = MV_NS.iter().map(|c| c.swap(0, Relaxed) as f64 / 1e9).collect();
+                let t1 = std::time::Instant::now();
+                for k in 0..n_gen {
+                    m.forward(&mut s, 1000 + k as u32, ids.len() + k, true);
+                }
+                let gen = t1.elapsed().as_secs_f64();
+                let gen_ns: Vec<f64> = MV_NS.iter().map(|c| c.swap(0, Relaxed) as f64 / 1e9).collect();
+                let per: Vec<(usize, f64, f64)> = (0..Dtype::COUNT).filter(|&d| pre_ns[d] > 0.0 || gen_ns[d] > 0.0).map(|d| (d, pre_ns[d], gen_ns[d])).collect();
+                println!("round {round} repack {}: prefill {:.1} tok/s ({pre:.2}s), generation {:.2} tok/s ({gen:.2}s)", if on { "ON " } else { "OFF" }, ids.len() as f64 / pre, n_gen as f64 / gen);
+                if best[ci].as_ref().map_or(true, |b| pre + gen < b.0 + b.1) {
+                    best[ci] = Some((pre, gen, per, ids.len()));
+                }
+            }
+        }
+        super::super::repack::TEST_NEW_REPACK_OFF.store(false, Relaxed);
+        super::super::repack::TEST_IQ4NL_ON.store(false, Relaxed);
+        for (ci, name) in ["ON", "OFF"].into_iter().enumerate() {
+            let (pre, gen, per, n) = best[ci].take().unwrap();
+            println!("BEST {name}: prefill {:.1} tok/s, generation {:.2} tok/s ({n} prompt tokens)", n as f64 / pre, n_gen as f64 / gen);
+            for (d, p, g) in per {
+                println!("  {name} {:8} prefill {:.3}s ({:.0}% of {pre:.2}s)  generation {:.3}s ({:.0}% of {gen:.2}s)", Dtype::NAMES[d], p, 100.0 * p / pre, g, 100.0 * g / gen);
+            }
+        }
+    }
+
+    /// Logits with the IQ4_NL / Q2_K / Q3_K repacking ON and OFF on a real file (own engine only): (1) with it ON, the batched
+    /// prefill (batches of 32) must equal the token-by-token pass bit for bit (CLAUDE.md principle 1: this FAILS the test);
+    /// (2) ON against OFF: Q2_K and Q3_K are expected to be bit-identical to the original kernels (a path matching `BURITI_TEST_EXPECT_IDENTICAL`
+    /// makes a difference fail the test); IQ4_NL changes the float summation order (like Q4_0 did in D81), so for it only the size
+    /// of the difference and the top-1 token are reported. `BURITI_TEST_MODELS=a.gguf;b.gguf` (or `BURITI_TEST_MODEL`).
+    #[test]
+    #[ignore]
+    fn repack_model_logits_check() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let paths = std::env::var("BURITI_TEST_MODELS").or_else(|_| std::env::var("BURITI_TEST_MODEL")).expect("set BURITI_TEST_MODEL (or BURITI_TEST_MODELS, separated by `;`)");
+        let expect = std::env::var("BURITI_TEST_EXPECT_IDENTICAL").unwrap_or_default();
+        for path in paths.split(';').filter(|p| !p.is_empty()) {
+            // models whose path contains one of the `;`-separated substrings of BURITI_TEST_EXPECT_IDENTICAL must show no difference
+            let expect_identical = expect.split(';').any(|s| !s.is_empty() && path.contains(s));
+            let run = |off: bool, seq: bool| -> Vec<f32> {
+                super::super::repack::TEST_NEW_REPACK_OFF.store(off, Relaxed);
+                super::super::repack::TEST_IQ4NL_ON.store(!off, Relaxed);
+                let m = Model::load(Path::new(path)).expect("load model");
+                let text = "The capital of France is Paris. It is known for the Eiffel Tower, the Louvre and its many cafes. ".repeat(8);
+                let mut ids = m.tok.encode_plain(&text);
+                if let Some(b) = m.tok.bos() {
+                    ids.insert(0, b);
+                }
+                ids.truncate(96);
+                let mut s = m.new_session(ids.len() + 16);
+                if seq {
+                    for (i, &t) in ids.iter().enumerate() {
+                        m.forward(&mut s, t, i, i + 1 == ids.len());
+                    }
+                } else {
+                    let mut i = 0;
+                    while i < ids.len() {
+                        let end = (i + 32).min(ids.len());
+                        m.forward_batch(&mut s, &ids[i..end], i, end == ids.len());
+                        i = end;
+                    }
+                }
+                s.logits.clone()
+            };
+            let on_batch = run(false, false);
+            let on_seq = run(false, true);
+            let off_batch = run(true, false);
+            super::super::repack::TEST_NEW_REPACK_OFF.store(false, Relaxed);
+        super::super::repack::TEST_IQ4NL_ON.store(false, Relaxed);
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let top = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i).unwrap();
+            let ndiff = on_batch.iter().zip(&off_batch).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+            let maxdiff = on_batch.iter().zip(&off_batch).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+            println!(
+                "{path}: ON batched == ON token-by-token: {}; ON vs OFF: {ndiff} of {} logits differ, max |diff| {maxdiff:e}, top-1 {} (ON {}, OFF {})",
+                bits(&on_batch) == bits(&on_seq),
+                on_batch.len(),
+                if top(&on_batch) == top(&off_batch) { "same" } else { "DIFFERENT" },
+                top(&on_batch),
+                top(&off_batch)
+            );
+            assert_eq!(bits(&on_batch), bits(&on_seq), "{path}: batched prefill differs from token by token with the repacking ON");
+            if expect_identical {
+                assert_eq!(ndiff, 0, "{path}: Q2_K/Q3_K repacking must not change any logit");
+            }
+        }
+    }
+
+    /// How the IQ4_NL / Q2_K / Q3_K repacking changes the distance to the FLOAT file of the same model (own engine only):
+    /// `BURITI_TEST_REF=<float.gguf> BURITI_TEST_MODEL=<quantized.gguf> cargo test --bin buriti repack_error_vs_reference -- --ignored --nocapture`.
+    /// The same token ids go through the float model and through the quantized model loaded with the repacking OFF and ON, one
+    /// position at a time; per configuration the mean KL(float || quantized) over all positions, the agreement of the best token with
+    /// the float model and the largest |difference of logprob| among the float model's 5 best tokens; and the same between OFF and ON.
+    /// If the repacking only reorders float sums, OFF and ON must be equally far from the float model (ratio near 1).
+    #[test]
+    #[ignore]
+    fn repack_error_vs_reference() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let rp = std::env::var("BURITI_TEST_REF").expect("set BURITI_TEST_REF (the float file)");
+        let qp = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL (the quantized file)");
+        let repack = super::super::repack::TEST_NEW_REPACK_OFF.load(Relaxed);
+        assert!(!repack);
+        let load = |off: bool, path: &str| {
+            super::super::repack::TEST_NEW_REPACK_OFF.store(off, Relaxed);
+            super::super::repack::TEST_IQ4NL_ON.store(!off, Relaxed);
+            Model::load(Path::new(path)).expect("load model")
+        };
+        let rm = load(true, &rp);
+        let qoff = load(true, &qp);
+        let qon = load(false, &qp);
+        super::super::repack::TEST_NEW_REPACK_OFF.store(false, Relaxed);
+        super::super::repack::TEST_IQ4NL_ON.store(false, Relaxed);
+        let texts: [(&str, &str); 3] = [
+            ("en", "The capital of France is Paris. It is known for the Eiffel Tower, the Louvre and its many cafes. Millions of people visit the city every year to walk along the river Seine and to taste fresh bread."),
+            ("pt", "Bom dia! A capital do Brasil e Brasilia, uma cidade planejada que foi inaugurada em 1960. O projeto urbanistico foi de Lucio Costa e os edificios foram desenhados por Oscar Niemeyer."),
+            ("code", "def fibonacci(n):\n    if n < 2:\n        return n\n    a, b = 0, 1\n    for _ in range(n - 1):\n        a, b = b, a + b\n    return b\n\nprint([fibonacci(i) for i in range(10)])"),
+        ];
+        let logp = |logits: &[f32]| -> Vec<f64> {
+            let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+            let lse = max + logits.iter().map(|&l| (l as f64 - max).exp()).sum::<f64>().ln();
+            logits.iter().map(|&l| l as f64 - lse).collect()
+        };
+        let kl = |p: &[f64], q: &[f64]| -> f64 { p.iter().zip(q).map(|(a, b)| a.exp() * (a - b)).sum() };
+        let argmax = |v: &[f64]| (0..v.len()).max_by(|&a, &b| v[a].total_cmp(&v[b])).unwrap();
+        // [off vs float, on vs float, off vs on]: (sum of KL, max KL, positions with the same best token, sum of d5, max d5)
+        let mut acc = [(0f64, 0f64, 0usize, 0f64, 0f64); 3];
+        let mut n = 0usize;
+        for (_name, text) in texts {
+            let mut ids = rm.tok.encode_plain(text);
+            if let Some(b) = rm.tok.bos() {
+                ids.insert(0, b);
+            }
+            let mut sessions = [rm.new_session(ids.len() + 16), qoff.new_session(ids.len() + 16), qon.new_session(ids.len() + 16)];
+            for i in 0..ids.len() {
+                rm.forward_batch(&mut sessions[0], &ids[i..i + 1], i, true);
+                qoff.forward_batch(&mut sessions[1], &ids[i..i + 1], i, true);
+                qon.forward_batch(&mut sessions[2], &ids[i..i + 1], i, true);
+                let (lr, lo, ln) = (logp(&sessions[0].logits), logp(&sessions[1].logits), logp(&sessions[2].logits));
+                for (k, (a, b)) in [(&lr, &lo), (&lr, &ln), (&lo, &ln)].into_iter().enumerate() {
+                    let d = kl(a, b);
+                    let mut idx: Vec<usize> = (0..a.len()).collect();
+                    idx.sort_by(|&x, &y| a[y].total_cmp(&a[x]));
+                    let d5 = idx.iter().take(5).map(|&t| (a[t] - b[t]).abs()).fold(0f64, f64::max);
+                    acc[k].0 += d;
+                    acc[k].1 = acc[k].1.max(d);
+                    acc[k].2 += (argmax(a) == argmax(b)) as usize;
+                    acc[k].3 += d5;
+                    acc[k].4 = acc[k].4.max(d5);
+                }
+                n += 1;
+            }
+        }
+        for (k, name) in ["OFF vs float", "ON  vs float", "OFF vs ON   "].into_iter().enumerate() {
+            let a = acc[k];
+            println!("REPACKERR {name}: n={n} kl_mean={:.6} kl_max={:.6} top1_agree={}/{n} d5_mean={:.5} d5_max={:.5}", a.0 / n as f64, a.1, a.2, a.3 / n as f64, a.4);
+        }
+        println!("REPACKERR ratio of mean KL to the float model, ON / OFF = {:.3}", acc[1].0 / acc[0].0);
+    }
+
     /// How far a quantized file is from the float file of the SAME model, on THIS machine (own engine only, no third-party binary):
     /// the same token ids go through both models one position at a time (teacher forced), and at every position the whole next-token
     /// distribution of the quantized model is compared with the float one: KL(float || quantized), whether the best token is the same,
@@ -2505,5 +2789,25 @@ mod owned_backing_tests {
         std::fs::write(d.path.join("model.safetensors"), [0xffu8; 40]).unwrap();
         assert!(code(Model::load_with(&d.path, true)).starts_with("err_"));
         assert!(Model::load_with(&d.path.join("missing"), false).is_err());
+    }
+}
+
+// ---------------------------------------------------------------- speculative decoding support (D-draft: prompt lookup)
+
+impl Model {
+    /// Can the generation loop verify a draft of several tokens in ONE batched pass and roll the rest back by cutting `s.tokens`?
+    /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
+    /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
+    pub(crate) fn spec_supported(&self) -> bool {
+        self.sc2.is_none() && self.q35.is_none() && self.oss.is_none()
+    }
+
+    /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a
+    /// batch token). The same three steps the last-token logits of `forward_batch_core` and of `forward` do (output matrix
+    /// by ONE activation, then the scale/softcap), so the numbers are bit-identical to the token-by-token path.
+    pub(crate) fn logits_from_hidden(&self, s: &mut Session, row: &[f32]) {
+        s.xn.copy_from_slice(row);
+        self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());
+        self.scale_logits(&mut s.logits);
     }
 }

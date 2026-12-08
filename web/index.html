@@ -533,6 +533,20 @@
       <option value="high" data-i18n="ad_high"></option>
     </select>
     <p class="hint" id="adhint" data-i18n="ad_hint"></p>
+    <!-- KV cache type of the own engine (kv_type) -->
+    <label for="kvtype" data-i18n="kv_label" data-i18n-title="kv_hint"></label>
+    <select id="kvtype" data-i18n-title="kv_hint" aria-describedby="kvhint">
+      <option value="f16" data-i18n="kv_f16"></option>
+      <option value="q8_0" data-i18n="kv_q8"></option>
+    </select>
+    <p class="hint" id="kvhint" data-i18n="kv_hint"></p>
+    <!-- Speculative decoding by prompt lookup (own engine) -->
+    <label id="splabel" for="speculative" data-i18n="sp_label" data-i18n-title="sp_hint"></label>
+    <select id="speculative" data-i18n-title="sp_hint" aria-describedby="sphint">
+      <option value="auto" data-i18n="sp_auto"></option>
+      <option value="off" data-i18n="sp_off"></option>
+    </select>
+    <p class="hint" id="sphint" data-i18n="sp_hint"></p>
     <!-- Whisper (whisper.cpp) as an alternative transcription engine (D122) -->
     <label for="txeng" data-i18n="wh_label"></label>
     <select id="txeng" aria-describedby="whhint">
@@ -1995,6 +2009,8 @@ async function loadConfig() {
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
+  $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16";
+  $("speculative").value = s.speculative || "auto";
   $("txeng").value = s.transcribe_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
@@ -2003,7 +2019,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", speculative: $("speculative").value || "auto", transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();

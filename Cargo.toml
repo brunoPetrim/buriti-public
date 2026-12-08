@@ -1,6 +1,6 @@
 [package]
 name = "buriti"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 description = "Interface web local e leve para rodar modelos de IA open source"
 license = "Apache-2.0"

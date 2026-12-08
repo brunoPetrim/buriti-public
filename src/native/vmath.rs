@@ -379,6 +379,128 @@ unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: us
     }
 }
 
+// ------------------------------------------------------------------ attention on the 8-bit KV cache (`kvq8.rs`)
+
+use super::kvq8::{Q8Blk, QB};
+
+/// Like `attend_group_capped`, but K and V are Q8 blocks (`kv_type = "q8_0"`): `kc`/`vc` hold `kv_dim / 32` blocks per position and
+/// the head `g` starts at block `(t * kv_dim + g * hd) / 32`. Each block is expanded to f32 (`scale * q`, one multiply) and the
+/// rest is the same arithmetic as the f16 path. One implementation serves batch and single token, so they agree bit for bit.
+#[allow(clippy::too_many_arguments)]
+pub fn attend_group_q8_capped(q: &[f32], kc: &[Q8Blk], vc: &[Q8Blk], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
+    assert!(hd <= MAX_HEAD_DIM && hd % QB == 0 && kv_dim % QB == 0);
+    assert!(q.len() >= group * hd && out.len() >= group * hd && scores.len() >= group * (pos + 1));
+    assert!(kc.len() >= (pos * kv_dim + (g + 1) * hd) / QB && vc.len() >= (pos * kv_dim + (g + 1) * hd) / QB);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() {
+            // SAFETY: AVX2, FMA and F16C were confirmed; the bounds were checked above.
+            return unsafe { attend_group_q8_avx2(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
+        }
+    }
+    attend_group_q8_generic(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out)
+}
+
+#[inline]
+fn expand_q8(blks: &[Q8Blk], dst: &mut [f32]) {
+    for (b, o) in blks.iter().zip(dst.chunks_exact_mut(QB)) {
+        let d = f16_to_f32(b.d);
+        for (x, &qv) in o.iter_mut().zip(&b.q) {
+            *x = d * qv as f32;
+        }
+    }
+}
+
+/// The generic path (also the reference of the tests): same three passes as `attend_group_scalar`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attend_group_q8_generic(q: &[f32], kc: &[Q8Blk], vc: &[Q8Blk], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
+    let np = pos + 1;
+    let nb = hd / QB;
+    let mut buf = [0f32; MAX_HEAD_DIM];
+    for t in 0..np {
+        let b0 = (t * kv_dim + g * hd) / QB;
+        expand_q8(&kc[b0..b0 + nb], &mut buf[..hd]);
+        for j in 0..group {
+            let mut s = 0.0;
+            for (a, b) in q[j * hd..(j + 1) * hd].iter().zip(&buf[..hd]) {
+                s += a * b;
+            }
+            scores[j * np + t] = s * scale;
+        }
+    }
+    soft_cap(&mut scores[..group * np], cap);
+    for j in 0..group {
+        softmax_scalar(&mut scores[j * np..(j + 1) * np]);
+    }
+    out[..group * hd].fill(0.0);
+    for t in 0..np {
+        let b0 = (t * kv_dim + g * hd) / QB;
+        expand_q8(&vc[b0..b0 + nb], &mut buf[..hd]);
+        for j in 0..group {
+            let p = scores[j * np + t];
+            for (o, b) in out[j * hd..(j + 1) * hd].iter_mut().zip(&buf[..hd]) {
+                *o += p * b;
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn attend_group_q8_avx2(q: &[f32], kc: &[Q8Blk], vc: &[Q8Blk], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
+    use std::arch::x86_64::*;
+    let np = pos + 1;
+    let nb = hd / QB;
+    let mut buf = [0f32; MAX_HEAD_DIM];
+    // expands the `nb` blocks of one head into `buf`: 8 signed bytes -> 8 floats, times the block scale (one multiply, as in `expand_q8`)
+    let load = |src: *const Q8Blk, dst: &mut [f32; MAX_HEAD_DIM]| {
+        for b in 0..nb {
+            let blk = &*src.add(b);
+            let d = _mm256_set1_ps(f16_to_f32(blk.d));
+            for c in 0..4 {
+                let bytes = _mm_loadl_epi64(blk.q.as_ptr().add(c * 8) as *const __m128i);
+                let f = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(bytes));
+                _mm256_storeu_ps(dst.as_mut_ptr().add(b * QB + c * 8), _mm256_mul_ps(d, f));
+            }
+        }
+    };
+    for t in 0..np {
+        load(kc.as_ptr().add((t * kv_dim + g * hd) / QB), &mut buf);
+        for j in 0..group {
+            let qj = q.as_ptr().add(j * hd);
+            let (mut a0, mut a1) = (_mm256_setzero_ps(), _mm256_setzero_ps());
+            let mut c = 0;
+            while c + 16 <= hd {
+                a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(buf.as_ptr().add(c)), a0);
+                a1 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c + 8)), _mm256_loadu_ps(buf.as_ptr().add(c + 8)), a1);
+                c += 16;
+            }
+            if c < hd {
+                a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(buf.as_ptr().add(c)), a0);
+            }
+            *scores.get_unchecked_mut(j * np + t) = hsum(_mm256_add_ps(a0, a1)) * scale;
+        }
+    }
+    soft_cap(&mut scores[..group * np], cap);
+    for j in 0..group {
+        softmax_avx2(&mut scores[j * np..(j + 1) * np]);
+    }
+    out[..group * hd].fill(0.0);
+    for t in 0..np {
+        load(vc.as_ptr().add((t * kv_dim + g * hd) / QB), &mut buf);
+        for j in 0..group {
+            let p = _mm256_set1_ps(*scores.get_unchecked(j * np + t));
+            let o = out.as_mut_ptr().add(j * hd);
+            let mut c = 0;
+            while c < hd {
+                _mm256_storeu_ps(o.add(c), _mm256_fmadd_ps(p, _mm256_loadu_ps(buf.as_ptr().add(c)), _mm256_loadu_ps(o.add(c))));
+                c += 8;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +577,159 @@ mod tests {
                 for (a, b) in o1.iter().zip(&o2) {
                     assert!((a - b).abs() <= 2e-5 * (1.0 + b.abs()), "grupo={group} hd={hd} pos={pos} cap={cap}: {a} vs {b}");
                 }
+            }
+        }
+    }
+
+    // ---- candidate: blockwise attention with an online softmax (flash-attention style). TEST/BENCH ONLY: it is not wired into the
+    // engine because it changes the order of the float sums (the default f16 path must stay bit-identical) and the bench below
+    // showed no gain; kept to reproduce the measurement.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma,f16c")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn attend_blockwise(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, bs: usize, scores: &mut [f32], out: &mut [f32]) {
+        use std::arch::x86_64::*;
+        let np = pos + 1;
+        let mut buf = [0f32; MAX_HEAD_DIM];
+        let load = |src: *const u16, dst: &mut [f32; MAX_HEAD_DIM]| {
+            let mut c = 0;
+            while c < hd {
+                _mm256_storeu_ps(dst.as_mut_ptr().add(c), _mm256_cvtph_ps(_mm_loadu_si128(src.add(c) as *const __m128i)));
+                c += 8;
+            }
+        };
+        let mut m = [f32::NEG_INFINITY; 16];
+        let mut l = [0f32; 16];
+        out[..group * hd].fill(0.0);
+        let mut t0 = 0;
+        while t0 < np {
+            let n = bs.min(np - t0);
+            for t in 0..n {
+                load(kc.as_ptr().add((t0 + t) * kv_dim + g * hd), &mut buf);
+                for j in 0..group {
+                    let qj = q.as_ptr().add(j * hd);
+                    let (mut a0, mut a1) = (_mm256_setzero_ps(), _mm256_setzero_ps());
+                    let mut c = 0;
+                    while c + 16 <= hd {
+                        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(buf.as_ptr().add(c)), a0);
+                        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c + 8)), _mm256_loadu_ps(buf.as_ptr().add(c + 8)), a1);
+                        c += 16;
+                    }
+                    *scores.get_unchecked_mut(j * bs + t) = hsum(_mm256_add_ps(a0, a1)) * scale;
+                }
+            }
+            for j in 0..group {
+                let sc = &mut scores[j * bs..j * bs + n];
+                let bmax = sc.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let mn = m[j].max(bmax);
+                let corr = if m[j] == f32::NEG_INFINITY { 0.0 } else { (m[j] - mn).exp() };
+                let o = &mut out[j * hd..(j + 1) * hd];
+                if corr != 1.0 {
+                    o.iter_mut().for_each(|x| *x *= corr);
+                }
+                l[j] *= corr;
+                m[j] = mn;
+                let mut sum = 0.0;
+                for x in sc.iter_mut() {
+                    *x = (*x - mn).exp();
+                    sum += *x;
+                }
+                l[j] += sum;
+            }
+            for t in 0..n {
+                load(vc.as_ptr().add((t0 + t) * kv_dim + g * hd), &mut buf);
+                for j in 0..group {
+                    let p = _mm256_set1_ps(*scores.get_unchecked(j * bs + t));
+                    let o = out.as_mut_ptr().add(j * hd);
+                    let mut c = 0;
+                    while c < hd {
+                        _mm256_storeu_ps(o.add(c), _mm256_fmadd_ps(p, _mm256_loadu_ps(buf.as_ptr().add(c)), _mm256_loadu_ps(o.add(c))));
+                        c += 8;
+                    }
+                }
+            }
+            t0 += n;
+        }
+        for j in 0..group {
+            let inv = 1.0 / l[j];
+            out[j * hd..(j + 1) * hd].iter_mut().for_each(|x| *x *= inv);
+        }
+    }
+
+    /// The blockwise candidate agrees with the production attention (to float rounding), then times both at long contexts.
+    /// `cargo test --bin buriti blockwise_attention_bench -- --ignored --nocapture` (cold machine, nothing else running)
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore]
+    fn blockwise_attention_bench() {
+        if !has_avx2() {
+            return;
+        }
+        let (group, hd, n_kv, g) = (4usize, 64usize, 2usize, 1usize);
+        let kv_dim = n_kv * hd;
+        let mut s = 77u64;
+        for np in [2048usize, 8192, 32768] {
+            let pos = np - 1;
+            let kc: Vec<u16> = (0..np * kv_dim).map(|_| f32_to_f16(lcg(&mut s) * 2.0)).collect();
+            let vc: Vec<u16> = (0..np * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+            let q: Vec<f32> = (0..group * hd).map(|_| lcg(&mut s)).collect();
+            let scale = 1.0 / (hd as f32).sqrt();
+            let mut sc = vec![0f32; group * np];
+            let (mut o1, mut o2) = (vec![0f32; group * hd], vec![0f32; group * hd]);
+            attend_group_capped(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o1);
+            unsafe { attend_blockwise(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 256, &mut sc, &mut o2) };
+            for (a, b) in o1.iter().zip(&o2) {
+                assert!((a - b).abs() <= 1e-4 * (1.0 + b.abs()), "np={np}: {a} vs {b}");
+            }
+            let reps = (200_000_000 / (np * hd)).max(5);
+            let time = |f: &mut dyn FnMut()| {
+                (0..7).map(|_| { let t = std::time::Instant::now(); for _ in 0..reps { f(); } t.elapsed().as_secs_f64() / reps as f64 }).fold(f64::MAX, f64::min)
+            };
+            for bs in [128usize, 256, 1024] {
+                // interleaved: production, blockwise, production, blockwise
+                let (mut p, mut b) = (f64::MAX, f64::MAX);
+                for _ in 0..3 {
+                    p = p.min(time(&mut || attend_group_capped(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o1)));
+                    b = b.min(time(&mut || unsafe { attend_blockwise(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, bs, &mut sc, &mut o2) }));
+                }
+                eprintln!("np={np:>6} block={bs:>5}: production {:.1} us, blockwise {:.1} us ({:+.1}%)", p * 1e6, b * 1e6, 100.0 * (b / p - 1.0));
+            }
+        }
+    }
+
+    /// Speed of the attention on the 8-bit cache against the f16 cache, interleaved, best of 7 x 3 (one thread, one KV head group).
+    /// `cargo test --bin buriti q8_attention_bench -- --ignored --nocapture` (cold machine, nothing else running)
+    #[test]
+    #[ignore]
+    fn q8_attention_bench() {
+        use crate::native::kvq8::quantize_row;
+        let (group, n_kv, g) = (4usize, 2usize, 1usize);
+        let mut s = 91u64;
+        for hd in [64usize, 128] {
+            let kv_dim = n_kv * hd;
+            for np in [2048usize, 8192, 32768] {
+                let pos = np - 1;
+                let kx: Vec<f32> = (0..np * kv_dim).map(|_| lcg(&mut s) * 2.0).collect();
+                let vx: Vec<f32> = (0..np * kv_dim).map(|_| lcg(&mut s)).collect();
+                let kc: Vec<u16> = kx.iter().map(|&v| f32_to_f16(v)).collect();
+                let vc: Vec<u16> = vx.iter().map(|&v| f32_to_f16(v)).collect();
+                let (mut kq, mut vq) = (vec![Q8Blk::ZERO; np * kv_dim / QB], vec![Q8Blk::ZERO; np * kv_dim / QB]);
+                quantize_row(&kx, &mut kq);
+                quantize_row(&vx, &mut vq);
+                let q: Vec<f32> = (0..group * hd).map(|_| lcg(&mut s)).collect();
+                let scale = 1.0 / (hd as f32).sqrt();
+                let mut sc = vec![0f32; group * np];
+                let mut o = vec![0f32; group * hd];
+                let reps = (200_000_000 / (np * hd)).max(5);
+                let time = |f: &mut dyn FnMut()| {
+                    (0..7).map(|_| { let t = std::time::Instant::now(); for _ in 0..reps { f(); } t.elapsed().as_secs_f64() / reps as f64 }).fold(f64::MAX, f64::min)
+                };
+                let (mut p, mut b) = (f64::MAX, f64::MAX);
+                for _ in 0..3 {
+                    p = p.min(time(&mut || attend_group_capped(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o)));
+                    b = b.min(time(&mut || attend_group_q8_capped(&q, &kq, &vq, pos, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o)));
+                }
+                eprintln!("hd={hd:>3} np={np:>6}: f16 {:.1} us, q8_0 {:.1} us ({:+.1}%)", p * 1e6, b * 1e6, 100.0 * (b / p - 1.0));
             }
         }
     }

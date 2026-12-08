@@ -883,6 +883,23 @@ mod tests {
         assert_eq!(vdotq_s32([0; 4], [-128; 16], [127; 16]), [-65024; 4]);
     }
 
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn lv32(x: [i32; 4]) -> int32x4_t {
+        vld1q_s32(x.as_ptr())
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn lv8(x: [i8; 16]) -> int8x16_t {
+        vld1q_s8(x.as_ptr())
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    unsafe fn lv32(x: [i32; 4]) -> [i32; 4] {
+        x
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    unsafe fn lv8(x: [i8; 16]) -> [i8; 16] {
+        x
+    }
+
     /// The dot16 of the two modes: the total over the 4 lanes is the same integer (exact), also for the extreme values.
     #[test]
     fn dot16_modes_have_the_same_total() {
@@ -910,12 +927,14 @@ mod tests {
         for (a, b) in cases {
             let want: i32 = a.iter().zip(&b).map(|(&x, &y)| x as i32 * y as i32).sum();
             unsafe {
-                let acc = [7, -9, 100, 3];
-                let l = dot16::<false>(acc, a, b);
-                let d = dot16::<true>(acc, a, b);
+                // the emulator (x86) takes plain arrays, the real intrinsics (ARM64) take vector types: `lv32`/`lv8` build either one
+                let acc = lv32([7, -9, 100, 3]);
+                let (va, vb) = (lv8(a), lv8(b));
+                let l = dot16::<false>(acc, va, vb);
+                let d = dot16::<true>(acc, va, vb);
                 assert_eq!(vaddvq_s32(l), want + 101);
                 assert_eq!(vaddvq_s32(d), want + 101);
-                assert_eq!(vaddvq_s32(dot32::<true>(a, b, [3i8; 32].as_ptr())), vaddvq_s32(dot32::<false>(a, b, [3i8; 32].as_ptr())));
+                assert_eq!(vaddvq_s32(dot32::<true>(va, vb, [3i8; 32].as_ptr())), vaddvq_s32(dot32::<false>(va, vb, [3i8; 32].as_ptr())));
             }
         }
     }

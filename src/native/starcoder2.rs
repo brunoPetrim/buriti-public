@@ -233,6 +233,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         mrope: None,
         lora: None,
         oss: None,
+        kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
 
@@ -265,12 +266,18 @@ impl Model {
             for h in 0..n_kv {
                 rope(&mut s.kk[h * hd..(h + 1) * hd], pos, &self.inv_freq, rope_norm_flag(), 1.0);
             }
-            store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-            store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+            if s.q8 {
+                quantize_row(&s.kk, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                quantize_row(&s.vv, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+            } else {
+                store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+            }
             let t_att = std::time::Instant::now();
             for g in 0..n_kv {
                 let (a, b) = (g * group * hd, (g + 1) * group * hd);
-                attend_group(&s.q[a..b], &s.k[li], &s.v[li], pos, g, group, hd, kv_dim, scale, &mut s.scores, &mut s.att[a..b]);
+                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[li], v: &s.vq[li] } } else { KvView::F16 { k: &s.k[li], v: &s.v[li] } };
+                kvv.attend(&s.q[a..b], 0, pos, g, group, hd, kv_dim, scale, 0.0, &mut s.scores, &mut s.att[a..b]);
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             ac.clear();
@@ -357,18 +364,23 @@ impl Model {
                 for h in 0..n_kv {
                     rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, rope_norm_flag());
                 }
-                store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-                store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                if s.q8 {
+                    quantize_row(ki, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                    quantize_row(vi, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                } else {
+                    store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                    store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                }
             }
             // máscara causal: o token i só enxerga 0..=start+i, então gravar o KV do lote inteiro antes não muda nada
-            let (kc, vc) = (&s.k[li], &s.v[li]);
+            let kvv = s.kv_view(li);
             let t_att = std::time::Instant::now();
             att.par_chunks_mut(group * hd).enumerate().for_each_init(
                 || vec![0.0f32; group * ctx],
                 |sc_buf, (idx, out)| {
                     let (i, g) = (idx / n_kv, idx % n_kv);
                     let qg = &q[i * q_dim + g * group * hd..i * q_dim + (g + 1) * group * hd];
-                    attend_group(qg, kc, vc, start + i, g, group, hd, kv_dim, scale, sc_buf, out);
+                    kvv.attend(qg, 0, start + i, g, group, hd, kv_dim, scale, 0.0, sc_buf, out);
                 },
             );
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);

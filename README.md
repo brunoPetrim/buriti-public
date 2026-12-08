@@ -211,7 +211,7 @@ cargo build --release      # optimized binary with LTO: target/release/buriti
 - **Linux:** a C linker is enough (`build-essential` on Debian/Ubuntu). No OpenSSL or other system libraries are needed.
 - **macOS:** Xcode command line tools.
 
-The first release build takes a few minutes (about 9 to 10 minutes on a 2-core laptop, because of LTO; 10 min 22 s measured on 2026-12-02) and produces a **~16 MB executable** (16.7 MB measured on the Windows release build of 2026-12-02) that runs from any folder: the web UI and images are embedded in it.
+The first release build takes a few minutes (about 9 to 10 minutes on a 2-core laptop, because of LTO; 10 min 22 s measured on 2026-12-02) and produces an executable of **about 16 to 20 MB** (release build, lto, stripped, measured on 2026-12-07 in CI: 16.3 MiB on macOS ARM64, 17.6 MiB on Linux ARM64, 19.6 MiB on Linux x86-64; 16.7 MB on Windows on 2026-12-02) that runs from any folder: the web UI and images are embedded in it.
 
 `cargo build` (without `--release`) is also optimized (`opt-level = 3`), because the engine is about 20 times slower without optimization. It builds faster; release adds LTO and stripping.
 

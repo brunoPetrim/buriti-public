@@ -124,3 +124,25 @@ test("finish(): the diag_image lines are read through the options it receives (r
     assert.equal(off.diag_image, undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("waitIndexJob waits for the new index to be listed, not only for a job that is not running (ARM64 race)", async () => {
+  // the state still shows the PREVIOUS job (another id, finished) and no new index for 2 polls, then the index appears
+  const seq = [
+    { job: { id: "old", state: "done" }, indexes: [{ id: "old", files: 8 }] },
+    { job: { id: "old", state: "done" }, indexes: [{ id: "old", files: 8 }] },
+    { job: { id: "new", state: "running" }, indexes: [{ id: "old", files: 8 }] },
+    { job: { id: "new", state: "done" }, indexes: [{ id: "old", files: 8 }, { id: "new", files: 3 }] },
+  ];
+  let k = 0, sleeps = 0;
+  const s = await V.waitIndexJob(async () => seq[Math.min(k++, seq.length - 1)], () => "new", async () => { sleeps++; });
+  assert.equal((s.indexes.find((x) => x.id === "new") || {}).files, 3, "it must return the state that lists the new index");
+  assert.equal(sleeps, 3, "it polled 3 times before the index was listed and finished");
+});
+
+test("waitIndexJob gives a reason when the index never appears (and the old logic would have returned at once)", async () => {
+  const stale = { job: { id: "old", state: "done" }, indexes: [{ id: "old", files: 8 }] };
+  await assert.rejects(V.waitIndexJob(async () => stale, () => "new", async () => {}, 5), /did not appear.*"old".*1 index/);
+  // teeth: the old condition returned this stale state at once, which is the bug
+  const oldLogic = (s, id) => !s.job || s.job.id !== id || s.job.state !== "running";
+  assert.equal(oldLogic(stale, "new"), true);
+});
