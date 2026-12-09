@@ -221,7 +221,8 @@ fn live() -> Option<Live> {
 /// `GET /api/parallel`: the recommendation for the saved settings (what `auto` does on this computer) and, while a model is
 /// loaded, the plan the engine actually applied.
 pub async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
-    let s = st.settings.read().await.clone();
+    // the engine that really serves (the automatic fall back may have llama.cpp running a model the built-in engine refused)
+    let s = crate::fallback::effective(&st.engines, &*st.settings.read().await);
     let state = active(&st).await.status().await.state;
     let running = matches!(state, "ready" | "starting");
     let kind = if s.engine_kind == "native" { "native" } else { "llama" };

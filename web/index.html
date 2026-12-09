@@ -640,6 +640,7 @@
       <p class="hint" data-i18n="wh_license"></p>
     </div>
     <p class="hint" id="mem"></p>
+    <p class="hint" id="loadedline"></p>
 
     <!-- llama.cpp options for models bigger than the video memory (D140) -->
     <details id="lo-box" class="card">
@@ -785,6 +786,19 @@
       </ul>
       <p class="hint" data-i18n="oll_notaff"></p>
     </div>
+
+    <!-- developer panel (ROADMAP 42): loaded model with the time left, speed of the last answers, last server log lines -->
+    <details id="dev-box" class="card">
+      <summary data-i18n="dev_title" style="cursor:pointer;font-weight:600"></summary>
+      <p class="hint" data-i18n="dev_intro"></p>
+      <h3 data-i18n="dev_loaded"></h3>
+      <p id="dev-loaded"></p>
+      <h3 data-i18n="dev_speed"></h3>
+      <pre class="code" id="dev-speed" tabindex="0" data-i18n-aria="dev_speed"></pre>
+      <h3 data-i18n="dev_log"></h3>
+      <pre class="code" id="dev-log" tabindex="0" data-i18n-aria="dev_log"></pre>
+      <button class="btn sec sm" type="button" id="dev-refresh" data-i18n="dev_refresh"></button>
+    </details>
   </section>
 
   <!-- BURITI CLI -->
@@ -2029,7 +2043,7 @@ function renderIdle() {
   sel.dataset.sig = sig;
   const after = (n) => fmt(t("rs_idle_after"), { n });
   sel.replaceChildren(new Option(fmt(t("rs_idle_auto"), { what: auto ? after(auto) : t("rs_idle_keep") }), "auto"),
-    new Option(t("rs_idle_never"), "never"), ...["5", "15", "60"].map((n) => new Option(after(n), n)));
+    new Option(t("rs_idle_never"), "never"), new Option(t("ka_now"), "now"), ...["5", "15", "60"].map((n) => new Option(after(n), n)));
   if (![...sel.options].some((o) => o.value === want)) sel.add(new Option(after(want), want));
   sel.value = want;
 }
@@ -2043,7 +2057,7 @@ function renderIdleModel() {
   if (sel.dataset.sig === sig) return;
   sel.dataset.sig = sig;
   const after = (n) => fmt(t("rs_idle_after"), { n });
-  sel.replaceChildren(new Option(t("rs_idlem_default"), ""), new Option(t("rs_idle_never"), "never"), ...["5", "15", "60"].map((n) => new Option(after(n), n)));
+  sel.replaceChildren(new Option(t("rs_idlem_default"), ""), new Option(t("rs_idle_never"), "never"), new Option(t("ka_now"), "now"), ...["5", "15", "60"].map((n) => new Option(after(n), n)));
   if (want && ![...sel.options].some((o) => o.value === want)) sel.add(new Option(after(want), want));
   sel.value = want;
   sel.disabled = !key;
@@ -2057,7 +2071,41 @@ async function loadResources() {
   const s = fmt(t("rs_mem"), { used: gb(RES.ram_used_mb), total: gb(RES.ram_total_mb), app: gb(RES.app_mb) });
   if ($("mem").textContent !== s) $("mem").textContent = s;
   if (document.activeElement !== $("idle") && $("idle").value === (SETTINGS.idle_unload || "auto")) renderIdle();
+  try { // the loaded model and the time left; the text only changes when the minutes do
+    const s2 = loadedLine(await (await api("/loaded")).json());
+    if ($("loadedline").textContent !== s2) $("loadedline").textContent = s2;
+  } catch { /* the line keeps its last text */ }
 }
+// loaded model with the time left before it unloads (keep_alive, ROADMAP 40); also used by the developer panel
+const keepLeft = (s) => (s == null ? "" : s < 60 ? t("ka_left_soon") : fmt(t("ka_left_min"), { n: Math.ceil(s / 60) }));
+function loadedLine(j) {
+  const m = ((j && j.models) || [])[0];
+  if (!m) return t("ka_none");
+  const p = { model: m.name, size: (m.size_bytes / 1073741824).toLocaleString(LANG, { maximumFractionDigits: 1 }) };
+  if (m.state === "sleeping") return fmt(t("ka_sleeping"), p);
+  if (m.state !== "ready") return fmt(t("ka_starting"), p);
+  const k = m.keep_alive || {};
+  if (k.in_use) return fmt(t("ka_busy"), p);
+  if (k.forever || !k.known) return fmt(t("ka_forever"), p);
+  return fmt(t("ka_timed"), { ...p, left: keepLeft(k.left_seconds) });
+}
+// developer panel: refreshed every 3 s only while it is open on the visible API tab, and only rewritten when the text changes
+let DEV_SIG = "";
+async function loadDev(force) {
+  if (!$("dev-box").open || (!force && (document.hidden || !$("s-api").classList.contains("on")))) return;
+  try {
+    const [a, b] = await Promise.all([api("/loaded").then((r) => r.json()), api("/devlog").then((r) => r.json())]);
+    const when = (ts) => new Date(ts * 1000).toLocaleTimeString(LANG);
+    const speed = (b.answers || []).slice().reverse().map((x) => when(x.ts) + "  " + fmt(t("rs_speed"), { tps: x.tps.toLocaleString(LANG, { maximumFractionDigits: 1 }), n: x.tokens }) + "  " + x.model).join("\n") || t("dev_empty");
+    const log = (b.lines || []).slice().reverse().map((x) => when(x.ts) + "  " + x.text).join("\n") || t("dev_empty");
+    const loaded = loadedLine(a), sig = loaded + "\u0001" + speed + "\u0001" + log;
+    if (sig === DEV_SIG) return;
+    DEV_SIG = sig; $("dev-loaded").textContent = loaded; $("dev-speed").textContent = speed; $("dev-log").textContent = log;
+  } catch (e) { $("dev-loaded").textContent = t("error") + ": " + tm(e.message); }
+}
+$("dev-box").addEventListener("toggle", () => { DEV_SIG = ""; loadDev(true); });
+$("dev-refresh").onclick = async () => { DEV_SIG = ""; await loadDev(true); announce(t("dev_refreshed")); };
+setInterval(loadDev, 3000);
 setInterval(() => { if ($("s-cfg").classList.contains("on") && !document.hidden) loadResources(); }, 3000);
 $("t-cfg").addEventListener("click", loadResources);
 

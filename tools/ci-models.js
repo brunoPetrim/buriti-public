@@ -154,6 +154,10 @@ function compareTokens(g, r) {
       out.sampler_adjusted = Number.isFinite(gap) && gap < 0;
       out.near_tie = Number.isFinite(gap) && gap >= 0 && gap < NEAR_TIE;
       out.tie_gap = Number.isFinite(gap) ? r4(gap) : null;
+      // Three honest classes (2026-12-09). The gap is read from RAW logprobs, but the token that was emitted was chosen AFTER the sampler
+      // (repeat penalty), so when the sampler changed the pick (sampler_adjusted) the raw gap says nothing about whether the two engines
+      // were close in the distribution that was really used: that is "unknown", NOT "not a near-tie" (a negative gap is no proof of a large one).
+      out.tie_class = out.sampler_adjusted ? "unknown (gap on raw logits)" : out.near_tie ? "near-tie" : "not a near-tie";
     }
   }
   return out;
@@ -184,6 +188,7 @@ function compareRun(golden, run, nTokens = 24) {
     verdict = first >= Math.ceil(len / 2) ? "diverges late" : "diverges early";
   }
   const ties = diverged.filter((p) => p.near_tie).length;
+  const unknownTies = diverged.filter((p) => p.sampler_adjusted).length;
   return {
     status: "compared",
     verdict,
@@ -191,10 +196,37 @@ function compareRun(golden, run, nTokens = 24) {
     prompts_total: prompts.length,
     first_divergence: diverged.length ? Math.min(...diverged.map((p) => p.first_divergence)) : null,
     diverged_at_a_near_tie: ties,
+    diverged_tie_unknown_sampler_adjusted: unknownTies,
     drift_prompts: drift.length,
     max_abs_dlogprob_before: r4(Math.max(0, ...prompts.map((p) => p.max_abs_dlogprob_before || 0))),
     prompts,
   };
+}
+
+// Which families of FAMILIES have a golden, per golden set (2026-12-09). Two sets exist: tools/fixtures/models (default route, f32 RoPE) and
+// tools/fixtures/models-ropef64 (BURITI_ROPE_F64=1, the rope_f64 input of validate-models). A family counts as covered when a golden file of the
+// set carries the SHA-256 of the catalog file of that family. Mistral 7B is a family too (Linux only). `root` is the repository.
+const GOLDEN_SETS = [
+  { id: "default", name: "default route (f32 RoPE)", dir: "tools/fixtures/models" },
+  { id: "rope_f64", name: "BURITI_ROPE_F64=1 (rope_f64 input)", dir: "tools/fixtures/models-ropef64" },
+];
+function goldenCoverage(root = path.join(__dirname, "..")) {
+  let cat = [];
+  try { cat = catalogEntries(fs.readFileSync(path.join(root, "src", "catalog.rs"), "utf8")); } catch (_) { return { status: "unknown", why: "src/catalog.rs not readable" }; }
+  const sets = [];
+  for (const gs of GOLDEN_SETS) {
+    const have = new Set();
+    let files = [];
+    try { files = fs.readdirSync(path.join(root, gs.dir)).filter((x) => x.startsWith("golden-") && x.endsWith(".json")); } catch (_) {}
+    for (const f of files) { const j = optJson(path.join(root, gs.dir, f)); if (j && j.schema === SCHEMA_GOLDEN && j.model && j.model.sha256) have.add(j.model.sha256); }
+    const covered = [], missing = [];
+    for (const fam of FAMILIES) {
+      const e = cat.find((x) => x.id === fam.id);
+      (e && have.has(e.sha256) ? covered : missing).push(fam.id);
+    }
+    sets.push({ id: gs.id, name: gs.name, dir: gs.dir, goldens_in_dir: files.length, families_with_golden: covered, families_without_golden: missing });
+  }
+  return { status: "measured", sets };
 }
 
 function findGolden(dir, sha) {
@@ -237,7 +269,9 @@ function buildModelsSection(dir, phases = {}) {
     convert: [],
     disk_notes: [],
     batch_checks: [],
+    golden_coverage: goldenCoverage(),
   };
+  out.golden_set_used = runs.some((j) => (j.notes || []).some((n) => /BURITI_ROPE_F64=1/.test(String(n)))) ? "rope_f64" : "default";
   for (const j of runs) {
     if (j.schema === "unreadable") { out.runs.push({ label: j.file, status: "unreadable" }); continue; }
     out.runs.push({
@@ -286,6 +320,13 @@ function renderModelsMd(L, m) {
   if (m.status !== "measured") { L.push("- " + m.status); L.push(""); return; }
   const s = m.summary;
   L.push(`- runs ${s.runs}: same ${s.same}, diverges late ${s.diverges_late}, diverges early ${s.diverges_early}, no golden ${s.no_golden}, could not run ${s.failed}`);
+  const gc = m.golden_coverage;
+  if (gc && gc.status === "measured") {
+    for (const gs of gc.sets) {
+      const used = m.golden_set_used === gs.id ? " (the set these runs were compared with)" : "";
+      L.push(`- golden set ${gs.name}${used}: ${gs.families_with_golden.length} of ${gs.families_with_golden.length + gs.families_without_golden.length} families have a golden; WITHOUT a golden: ${gs.families_without_golden.length ? gs.families_without_golden.join(", ") : "none"}`);
+    }
+  } else if (gc) L.push("- golden coverage: unknown (" + (gc.why || gc.status) + ")");
   for (const r of m.runs) {
     L.push("");
     L.push(`### ${r.kind || "?"} ${r.label}${r.variant && r.variant !== "default" ? " [" + r.variant + "]" : ""}: ${r.verdict}${r.status && r.status !== "ok" ? " (" + r.status + ")" : ""}`);
@@ -294,11 +335,11 @@ function renderModelsMd(L, m) {
     for (const l of r.cpu_path || []) L.push("- engine log: " + l);
     const c = r.comparison;
     if (c && c.status === "compared") {
-      L.push(`- prompts same ${c.prompts_same} of ${c.prompts_total}; first divergence ${c.first_divergence === null ? "none" : "position " + c.first_divergence}; max |dlogprob| before it ${c.max_abs_dlogprob_before}; diverged at a near-tie ${c.diverged_at_a_near_tie}; drift prompts ${c.drift_prompts}`);
+      L.push(`- prompts same ${c.prompts_same} of ${c.prompts_total}; first divergence ${c.first_divergence === null ? "none" : "position " + c.first_divergence}; max |dlogprob| before it ${c.max_abs_dlogprob_before}; diverged at a near-tie ${c.diverged_at_a_near_tie}${c.diverged_tie_unknown_sampler_adjusted ? ", tie unknown (sampler-adjusted, gap on raw logits) " + c.diverged_tie_unknown_sampler_adjusted : ""}; drift prompts ${c.drift_prompts}`);
       for (const p of c.prompts) {
         if (p.error) { L.push(`  - ${p.prompt_id}: ${p.error}`); continue; }
         if (p.same) { L.push(`  - ${p.prompt_id}: same ${p.run_tokens} tokens, max |dlogprob| ${p.max_abs_dlogprob_before}`); continue; }
-        L.push(`  - ${p.prompt_id}: diverges at position ${p.first_divergence} of ${p.golden_tokens}/${p.run_tokens}; top-1 ${p.top1_differs ? "differs" : "n/a"}; the run's token was rank ${p.run_token_rank_in_golden_top === null || p.run_token_rank_in_golden_top === undefined ? "outside the top 5" : p.run_token_rank_in_golden_top} in the golden (gap ${p.golden_gap_top1_to_run_token}); ${p.sampler_adjusted ? "SAMPLER-ADJUSTED (negative gap " + p.tie_gap + ": an emitted token is not the raw top-1)" : p.near_tie ? "NEAR-TIE (gap " + p.tie_gap + ")" : "not a near-tie" + (p.tie_gap != null ? " (gap " + p.tie_gap + ")" : "")}; max |dlogprob| before ${p.max_abs_dlogprob_before}`);
+        L.push(`  - ${p.prompt_id}: diverges at position ${p.first_divergence} of ${p.golden_tokens}/${p.run_tokens}; top-1 ${p.top1_differs ? "differs" : "n/a"}; the run's token was rank ${p.run_token_rank_in_golden_top === null || p.run_token_rank_in_golden_top === undefined ? "outside the top 5" : p.run_token_rank_in_golden_top} in the golden (gap ${p.golden_gap_top1_to_run_token}); ${p.sampler_adjusted ? "tie: unknown (gap on raw logits; SAMPLER-ADJUSTED, gap " + p.tie_gap + ": an emitted token is not the raw top-1, so the raw gap cannot tell a tie from a real difference)" : p.near_tie ? "NEAR-TIE (gap " + p.tie_gap + ")" : "not a near-tie" + (p.tie_gap != null ? " (gap " + p.tie_gap + ")" : "")}; max |dlogprob| before ${p.max_abs_dlogprob_before}`);
       }
     }
     L.push("- token digests (compare these between jobs): " + (r.digests || []).map((d) => `${d.prompt_id} ${d.digest} (${d.tokens} tokens, ${d.finish || "?"}, ${JSON.stringify(d.excerpt_40 || "")})`).join("; "));
@@ -349,9 +390,11 @@ function checkAll(root = path.join(__dirname, "..")) {
     if (!/^[A-Za-z0-9_]+$/.test(f.label || "")) problems.push(`format ${f.label}: unsafe label`);
   }
   for (const l of DEFAULT_FORMATS) if (!fm.some((f) => f.label === l)) problems.push(`default format ${l} is not in formats.json`);
-  const gdir = path.join(root, "tools", "fixtures", "models");
   let goldens = 0;
-  for (const f of fs.existsSync(gdir) ? fs.readdirSync(gdir).filter((x) => x.startsWith("golden-")) : []) {
+  // both golden sets are checked the same way (the f64 set was not checked before 2026-12-09)
+  const gfiles = [];
+  for (const d of ["models", "models-ropef64"]) { const dir = path.join(root, "tools", "fixtures", d); for (const x of fs.existsSync(dir) ? fs.readdirSync(dir).filter((y) => y.startsWith("golden-")) : []) gfiles.push([dir, x]); }
+  for (const [gdir, f] of gfiles) {
     const g = optJson(path.join(gdir, f));
     goldens++;
     if (!g || g.schema !== SCHEMA_GOLDEN) { problems.push(`${f}: not a golden file`); continue; }
@@ -427,6 +470,8 @@ function cli(argv) {
   if (cmd === "check") {
     const r = checkAll();
     console.log(`${r.families} families, ${r.formats} formats, ${r.goldens} goldens checked`);
+    const gc = goldenCoverage();
+    if (gc.status === "measured") for (const gs of gc.sets) console.log(`golden set ${gs.id} (${gs.dir}): families WITHOUT a golden: ${gs.families_without_golden.length ? gs.families_without_golden.join(", ") : "none"}`);
     for (const p of r.problems) console.log("PROBLEM " + p);
     return r.problems.length ? 1 : 0;
   }
@@ -462,5 +507,5 @@ if (require.main === module) process.exitCode = cli(process.argv.slice(2));
 module.exports = {
   FAMILIES, DEFAULT_FORMATS, OSES, SCHEMA_GOLDEN, SCHEMA_RUN, SCHEMA_CONVERT, FIXTURES, NEAR_TIE, DRIFT,
   planMatrix, keyOf, tokensOfChoice, digestOf, compareTokens, compareRun, findGolden, catalogEntries, loadCatalog, loadFormats, loadPrompts,
-  buildModelsSection, renderModelsMd, phaseWhat, checkAll, checkWorkflow, NOT_COVERED_MODELS,
+  goldenCoverage, GOLDEN_SETS, buildModelsSection, renderModelsMd, phaseWhat, checkAll, checkWorkflow, NOT_COVERED_MODELS,
 };

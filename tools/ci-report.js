@@ -21,7 +21,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
+const MACHINE = require("./ci-machine.js");
 
 const SCHEMA = "buriti-ci-report/1";
 const BEGIN = "=== BURITI-CI-REPORT v1 BEGIN ===";
@@ -58,6 +59,8 @@ const EXTRA_PHASE_NAMES = {
   syscerts_build: "cargo build --features system-certs (the operating-system certificate store)",
   syscerts_netcfg: "cargo test --features system-certs netcfg",
   node_selftest: "node tools/ci-report.js --self-test",
+  cli_selftest: "python3 tools/ci-cli-pty.py --self-test: the pty driver against a fake line editor (m31: validate-cli)",
+  cli_validate: "the release CLI driven through a pseudo-terminal with one tiny model (tools/ci-cli-pty.py; the result is the section cli)",
   node_tests: "node --test on the tools/*.test.js files present in this checkout",
   // D164: the llama.cpp comparison workflows (tools/ci-compare-run.js writes compare.json)
   compare: "own engine against llama.cpp b12606 (tokens, logits, interleaved speed); the result is the section comparison",
@@ -394,7 +397,14 @@ function readPhases(dir) {
   return res;
 }
 
-function buildReport(dir, env = process.env) {
+// The readers of the machine facts (ci-machine.js); `deps` lets a test hand in fake ones.
+function machineNow() {
+  const readFile = (p) => { try { return fs.readFileSync(p, "utf8"); } catch (_) { return null; } };
+  const run = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }); } catch (_) { return null; } };
+  return { platform: process.platform, arch: process.arch, cpus: os.cpus() || [], totalmem: os.totalmem(), readFile, run };
+}
+
+function buildReport(dir, env = process.env, machineDeps = machineNow()) {
   const phases = readPhases(dir);
   const phaseStatus = {};
   const known = new Set(PHASES);
@@ -496,7 +506,9 @@ function buildReport(dir, env = process.env) {
   const gt = readOpt(dir, "gpu.log");
   const ver = readOpt(dir, "versions.txt") || "";
   const verLine = (re) => { const m = re.exec(ver); return m ? m[1].trim() : null; };
-  const cpus = os.cpus() || [];
+  const cpus = machineDeps.cpus || [];
+  const mach = MACHINE.collectMachine(machineDeps);
+  const progMachine = mt != null ? markerJson(mt, "BURITI-CI-MACHINE") : null;
   const e = env;
   const inActions = e.GITHUB_ACTIONS === "true";
   const server = e.GITHUB_SERVER_URL || "https://github.com";
@@ -521,9 +533,15 @@ function buildReport(dir, env = process.env) {
     runner: { os: e.RUNNER_OS || null, arch: e.RUNNER_ARCH || null, image_os: e.ImageOS || null, image_version: e.ImageVersion || null },
     machine: {
       status: "measured",
-      cpu_model: cpus[0] ? cpus[0].model.trim() : null,
+      cpu_model: mach.cpu_model,
+      cpu_model_source: mach.cpu_model_source,
+      cpu_arch_family: mach.cpu_arch_family,
+      cpu_extensions: mach.cpu_extensions,
+      cpu_extensions_from_program: mach.cpu_extensions == null && progMachine && progMachine.features ? Object.entries(progMachine.features).filter(([, v]) => v === true).map(([k]) => k) : null,
+      sve_vector_length_bits: mach.sve_vector_length_bits,
+      cpu_note: "cpu_extensions: null = this platform gives the OS readers of the report no list (Windows); [] = known, none of the listed ones. sve_vector_length_bits comes from /proc/sys/abi/sve_default_vector_length (the DEFAULT length the kernel gives a process, at most the hardware maximum); null = unknown or no SVE.",
       logical_cores_node: cpus.length,
-      ram_total_bytes_node: os.totalmem(),
+      ram_total_bytes_node: machineDeps.totalmem,
       os_platform: os.platform(),
       os_release: os.release(),
       os_version: typeof os.version === "function" ? os.version() : null,
@@ -561,6 +579,7 @@ function buildReport(dir, env = process.env) {
     comparison, // D164
     network: require("./ci-network.js").readNetwork(dir, phases), // D162
     firstrun: require("./ci-firstrun.js").readFirstrun(dir, phases), // D162
+    cli: require("./ci-cli.js").readCli(dir, phases), // m31: validate-cli
     models: require("./ci-models.js").buildModelsSection(dir, phases), // D161
     ...require("./ci-targets.js").section(dir), // D177: the `targets` section (validate-targets wrote it since D163 but it was never put in the report)
     ...require("./ci-visiondocs.js").section(dir), // D163: the `vision_docs` section (it was written by validate-vision-docs but never put in the report)
@@ -578,6 +597,7 @@ function renderMd(r) {
   L.push("");
   L.push(`Commit \`${p.commit || "?"}\`, ref \`${p.ref || "?"}\`, event \`${p.event || "?"}\`, run ${p.run_id || "?"} attempt ${p.run_attempt || "?"}, job \`${p.job || "?"}\` ${p.matrix_name ? "(" + p.matrix_name + ")" : ""}`);
   L.push(`Runner: ${r.runner.os || "?"} ${r.runner.arch || "?"}, image ${r.runner.image_os || "?"} ${r.runner.image_version || "?"}`);
+  L.push(MACHINE.summaryLine({ cpu_model: r.machine.cpu_model, cpu_extensions: r.machine.cpu_extensions, sve_vector_length_bits: r.machine.sve_vector_length_bits }, r.machine.cpu_extensions == null && r.machine.cpu_extensions_from_program ? Object.fromEntries(r.machine.cpu_extensions_from_program.map((k) => [k, true])) : null));
   L.push("");
   const m = r.machine, s = m.seen_by_the_program || {};
   L.push("## Machine");
@@ -627,6 +647,7 @@ function renderMd(r) {
   try { L.push(...require("./ci-compare.js").renderComparisonMd(r.comparison)); } catch (_) {} // D164 hook
   require("./ci-network.js").renderMd(L, r.network); // D162
   require("./ci-firstrun.js").renderMd(L, r.firstrun); // D162
+  require("./ci-cli.js").renderMd(L, r.cli); // m31: validate-cli
   require("./ci-models.js").renderModelsMd(L, r.models); // D161
   require("./ci-visiondocs.js").render(L, r); // D163
   require("./ci-targets.js").render(L, r); // D177

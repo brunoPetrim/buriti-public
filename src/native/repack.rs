@@ -67,6 +67,8 @@ pub struct Repacked {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ArmKind {
     Q4K,
+    /// Q5_K: the Q4_K layout plus the 5th bits, f16 scales (1440 bytes per block of 8 rows)
+    Q5K,
     Q6K,
     /// 32-column blocks (rows interleaved 8 by 8, f16 scales kept as f16): Q8_0, Q4_0, Q5_0
     Q8_0,
@@ -79,6 +81,7 @@ impl ArmKind {
     pub const fn bb(self) -> usize {
         match self {
             ArmKind::Q4K => 1216,
+            ArmKind::Q5K => 1440,
             ArmKind::Q6K => 1696,
             ArmKind::Q8_0 => 272, // 8 x 34, the size of the original rows
             ArmKind::Q4_0 => 144, // 8 x 18
@@ -88,7 +91,7 @@ impl ArmKind {
     /// columns of one block
     pub const fn block_elems(self) -> usize {
         match self {
-            ArmKind::Q4K | ArmKind::Q6K => 256,
+            ArmKind::Q4K | ArmKind::Q5K | ArmKind::Q6K => 256,
             _ => 32,
         }
     }
@@ -96,6 +99,7 @@ impl ArmKind {
     pub const fn src_block(self) -> usize {
         match self {
             ArmKind::Q4K => 144,
+            ArmKind::Q5K => 176,
             ArmKind::Q6K => 210,
             ArmKind::Q8_0 => 34,
             ArmKind::Q4_0 => 18,
@@ -458,6 +462,86 @@ fn repack_group6(rows: [&[u8]; 8], nb: usize, out: &mut [u8]) {
     }
 }
 
+/// Drops the whole pages inside `mm[off..off + n]` from the process's resident memory after the tensor that lived there was
+/// repacked (the original bytes are never read again: every matmul dispatches on `Tensor::rep`). Returns the bytes advised (0 when
+/// the platform has no way, or the call failed).
+///  * Windows: `VirtualUnlock` on pages that are not locked removes them from the working set (the content stays readable).
+///  * Linux/Android: `madvise(MADV_DONTNEED)`. On a file mapping the pages are re-read from the file if touched again; on an
+///    anonymous buffer (`anon`, the in-memory GGUF of an MLX / Hugging Face folder, `Backing::Owned`) the pages are FREED and read
+///    back as zeros, which is fine only because the original bytes of a repacked tensor are dead. Item 35: without this the
+///    repacked copy and the original were both resident (Q8_0 of an MLX 8-bit model: RSS 3265 MiB against 1843 MiB).
+///  * macOS: `madvise(MADV_FREE)` for anonymous buffers, `MADV_DONTNEED` for a file mapping.
+/// Only pages entirely inside the range are touched, so a neighbouring tensor is never affected.
+/// Diagnostic only (environment variable, never the web): `BURITI_KEEP_ORIGINAL_PAGES=1` keeps the dead original pages resident, the behaviour before item 35.
+fn keep_original_pages() -> bool {
+    static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *K.get_or_init(|| std::env::var_os("BURITI_KEEP_ORIGINAL_PAGES").is_some())
+}
+
+/// Lead decision (2026-12-09): on Linux, Android and macOS the pages of an ANONYMOUS buffer (the in-memory GGUF of an MLX / Hugging Face
+/// folder) are released only when this opt-in is set: `madvise` zero-fills them, the release was never run on those systems and the
+/// Windows tests cannot see a read of released bytes. File mappings are always released there (their pages come back from the file).
+/// Turn it on with `BURITI_RELEASE_OWNED_PAGES=1` after the Linux CI (`validate-real`, `validate-models`) has shown identical output.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+fn release_owned_pages_opt_in() -> bool {
+    static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *K.get_or_init(|| std::env::var_os("BURITI_RELEASE_OWNED_PAGES").is_some())
+}
+
+#[cfg(windows)]
+pub(crate) fn release_pages_os(mm: &[u8], off: usize, n: usize, _anon: bool) -> usize {
+    extern "system" {
+        fn VirtualUnlock(addr: *mut core::ffi::c_void, size: usize) -> i32;
+    }
+    const PAGE: usize = 4096;
+    if keep_original_pages() || off.checked_add(n).is_none_or(|e| e > mm.len()) {
+        return 0;
+    }
+    let base = mm.as_ptr() as usize;
+    let start = (base + off).next_multiple_of(PAGE);
+    let end = (base + off + n) / PAGE * PAGE;
+    if end <= start {
+        return 0;
+    }
+    // SAFETY: range inside the mapping / buffer; VirtualUnlock changes neither content nor protection.
+    unsafe { VirtualUnlock(start as *mut core::ffi::c_void, end - start) };
+    end - start
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+pub(crate) fn release_pages_os(mm: &[u8], off: usize, n: usize, anon: bool) -> usize {
+    extern "C" {
+        fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: core::ffi::c_int) -> core::ffi::c_int;
+        fn getpagesize() -> core::ffi::c_int;
+    }
+    if anon && !release_owned_pages_opt_in() {
+        return 0;
+    }
+    // SAFETY: getpagesize has no preconditions.
+    let page = (unsafe { getpagesize() }).max(4096) as usize;
+    let advice = if cfg!(target_os = "macos") && anon { 5 } else { 4 }; // MADV_FREE (macOS, anonymous) / MADV_DONTNEED
+    if keep_original_pages() || off.checked_add(n).is_none_or(|e| e > mm.len()) {
+        return 0;
+    }
+    let base = mm.as_ptr() as usize;
+    let start = (base + off).next_multiple_of(page);
+    let end = (base + off + n) / page * page;
+    if end <= start {
+        return 0;
+    }
+    // SAFETY: the range is inside `mm` (checked above) and made of whole pages; the caller guarantees the bytes are dead.
+    if unsafe { madvise(start as *mut core::ffi::c_void, end - start, advice) } == 0 {
+        end - start
+    } else {
+        0
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
+pub(crate) fn release_pages_os(_mm: &[u8], _off: usize, _n: usize, _anon: bool) -> usize {
+    0
+}
+
 impl Repacked {
     /// A forma é elegível? Linhas múltiplas de 8 e colunas múltiplas de 256 (bloco K).
     pub fn eligible(rows: usize, cols: usize) -> bool {
@@ -553,6 +637,9 @@ impl Repacked {
         {
             let fl = super::kernels::neon_repack::flavor()?;
             if kind.block_elems() == 32 && !super::kernels::neon_repack::b32_ok() {
+                return None;
+            }
+            if kind == ArmKind::Q5K && !super::kernels::neon_repack::q5k_ok() {
                 return None;
             }
             Self::from_arm(kind, fl, data, rows, cols)
@@ -1038,7 +1125,7 @@ mod tests {
     #[test]
     fn arm_repacked_through_the_type() {
         use crate::native::kernels::neon_repack as nr;
-        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0] {
+        for kind in [ArmKind::Q4K, ArmKind::Q5K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0] {
             let (rows_n, cols) = (24usize, 512usize);
             let nb = cols / kind.block_elems();
             let mut rng = nr::Rng(99);
@@ -2427,6 +2514,148 @@ mod tests {
                 let good = Repacked::new_q5(&data, rows, cols).unwrap();
                 let (gb, gg) = (gemm_all(&bad, 0, &ac), gemm_all(&good, 0, &ac));
                 assert_ne!(bits(&gb), bits(&gg), "{name}: defeito plantado ({what}) nao foi detectado no tensor real");
+            }
+        }
+    }
+}
+
+/// Item 32 (x4 against x8 on x86) and item 35 (resident memory after the repack of an in-memory GGUF): diagnostics and tests.
+#[cfg(test)]
+mod release_bench_tests {
+    use super::*;
+    use crate::native::gguf::{Dtype, Gguf};
+    use crate::native::kernels::{dot_row_q_x4, dot_row_q_x8};
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    /// The pages inside the range are dropped, the neighbours are not touched (Linux: the dropped pages read as zeros).
+    #[test]
+    fn release_pages_os_touches_only_whole_pages_inside_the_range() {
+        let mut v = vec![0xABu8; 64 * 4096];
+        // make sure the buffer is really backed by pages we own: touch all of it
+        for (i, b) in v.iter_mut().enumerate() {
+            *b = (i % 251) as u8 + 1;
+        }
+        let want = v.clone();
+        let (off, n) = (5 * 4096 + 100, 20 * 4096);
+        let freed = release_pages_os(&v, off, n, true);
+        #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+        assert!(freed >= 18 * 4096 && freed <= 20 * 4096, "advised {freed} bytes");
+        let _ = freed;
+        // outside the range: always identical (the pages that straddle its edges are never touched)
+        assert!(v[..off] == want[..off], "bytes before the range changed");
+        assert!(v[off + n..] == want[off + n..], "bytes after the range changed");
+        // a range shorter than a page, or out of bounds, is a no-op
+        assert_eq!(release_pages_os(&v, 10, 100, true), 0);
+        assert_eq!(release_pages_os(&v, 10, usize::MAX, true), 0);
+        assert!(v[..off] == want[..off]);
+    }
+
+    /// Diagnostic for item 35: `cargo test --bin buriti owned_q8_resident -- --ignored --nocapture` with
+    /// `BURITI_TEST_MODEL=<q8_0.gguf>`; prints the working set (Windows) or VmRSS (Linux) at each step. `BURITI_KEEP_ORIGINAL_PAGES=1` is the "before".
+    #[test]
+    #[ignore]
+    fn owned_q8_resident() {
+        let Some(path) = std::env::var_os("BURITI_TEST_MODEL") else { return };
+        let g = Gguf::open(std::path::Path::new(&path)).unwrap();
+        let (meta, tensors) = (g.meta.clone(), g.tensors.clone());
+        drop(g);
+        let data = std::fs::read(&path).unwrap();
+        let mb = |x: usize| x as f64 / 1048576.0;
+        println!("RESIDENT file bytes in memory: {:.0} MiB; resident {:.0} MiB", mb(data.len()), mb(resident_bytes()));
+        let t0 = std::time::Instant::now();
+        let m = crate::native::model::Model::from_gguf(Gguf::from_parts(meta, tensors, data), true).unwrap();
+        println!("RESIDENT after the load+repack ({:.1} s): {:.0} MiB (keep_original_pages={})", t0.elapsed().as_secs_f64(), mb(resident_bytes()), std::env::var_os("BURITI_KEEP_ORIGINAL_PAGES").is_some());
+        // use the model so that the repacked copy is read, then measure again
+        let mut s = m.new_session(256);
+        let toks: Vec<u32> = (1..9).collect();
+        let t = std::time::Instant::now();
+        m.forward_batch(&mut s, &toks, 0, true);
+        println!("RESIDENT after a batch of 8 ({:.1} s): {:.0} MiB; logit[0..3] = {:?}", t.elapsed().as_secs_f64(), mb(resident_bytes()), &s.logits[..3]);
+    }
+
+    #[cfg(windows)]
+    fn resident_bytes() -> usize {
+        #[repr(C)]
+        struct Pmc {
+            cb: u32,
+            page_fault_count: u32,
+            peak_ws: usize,
+            ws: usize,
+            rest: [usize; 6],
+        }
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32GetProcessMemoryInfo(h: isize, p: *mut Pmc, cb: u32) -> i32;
+        }
+        let mut p = Pmc { cb: std::mem::size_of::<Pmc>() as u32, page_fault_count: 0, peak_ws: 0, ws: 0, rest: [0; 6] };
+        // SAFETY: plain FFI call with a correctly sized, initialised struct.
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut p, p.cb) };
+        p.ws
+    }
+    #[cfg(not(windows))]
+    fn resident_bytes() -> usize {
+        std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<usize>().ok())).unwrap_or(0) * 1024
+    }
+
+    /// Item 32. Same process, interleaved rounds, best of 7: the original-layout kernels (`dot_row_q`, x4, x8) and the repacked
+    /// kernels (`Repacked::gemm` 1, 4, 8) for Q4_K and Q6_K, in Gmac/s on one thread.
+    /// `cargo test --bin buriti bench_x4_x8 -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_x4_x8() {
+        if !cpu_ok() {
+            return;
+        }
+        for dtype in [Dtype::Q4K, Dtype::Q6K] {
+            let (rows, cols) = (2048usize, 2048usize);
+            let nb = cols / QK;
+            let rb = nb * dtype.block().1;
+            let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+            let mut data: Vec<u8> = (0..rows * rb).map(|_| (rng.next() & 0xFF) as u8).collect();
+            let bsz = dtype.block().1;
+            for b in 0..rows * nb {
+                let o = if dtype == Dtype::Q6K { 208 } else { 0 };
+                data[b * bsz + o] = 0;
+                data[b * bsz + o + 1] = 0x28;
+                if dtype == Dtype::Q4K {
+                    data[b * bsz + 2] = 0;
+                    data[b * bsz + 3] = 0x28;
+                }
+            }
+            let rp = if dtype == Dtype::Q6K { Repacked::new_q6(&data, rows, cols) } else { Repacked::new(&data, rows, cols) }.unwrap();
+            let acts: Vec<Act> = (0..8).map(|_| Act::new(dtype, &(0..cols).map(|_| (rng.next() % 2001) as f32 / 1000.0 - 1.0).collect::<Vec<_>>()).unwrap()).collect();
+            let a8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+            let a4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+            let mut sink = 0f32;
+            let names = ["old x4", "old x8", "repacked x1", "repacked x4", "repacked x8"];
+            let mut best = [f64::MAX; 5];
+            for _round in 0..7 {
+                for (ci, _) in names.iter().enumerate() {
+                    let t0 = std::time::Instant::now();
+                    for _ in 0..3 {
+                        match ci {
+                            0 => (0..rows).for_each(|r| sink += dot_row_q_x4(dtype, &data[r * rb..(r + 1) * rb], a4)[0]),
+                            1 => (0..rows).for_each(|r| sink += dot_row_q_x8(dtype, &data[r * rb..(r + 1) * rb], a8)[0]),
+                            2 => (0..rows / 8).for_each(|g| { let mut o = [[0f32; 8]; 1]; rp.gemm::<1>(g, [a8[0]], &mut o); sink += o[0][0]; }),
+                            3 => (0..rows / 8).for_each(|g| { let mut o = [[0f32; 8]; 4]; rp.gemm::<4>(g, a4, &mut o); sink += o[0][0]; }),
+                            _ => (0..rows / 8).for_each(|g| { let mut o = [[0f32; 8]; 8]; rp.gemm::<8>(g, a8, &mut o); sink += o[0][0]; }),
+                        }
+                    }
+                    best[ci] = best[ci].min(t0.elapsed().as_secs_f64());
+                }
+            }
+            let acts_n = [4.0, 8.0, 1.0, 4.0, 8.0];
+            for ci in 0..5 {
+                println!("BENCH {dtype:?} {:<12}: {:.2} Gmac/s (1 thread, best of 7 interleaved) [{sink}]", names[ci], acts_n[ci] * 3.0 * rows as f64 * cols as f64 / best[ci] / 1e9);
             }
         }
     }

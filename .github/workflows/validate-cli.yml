@@ -1,0 +1,134 @@
+# Buriti "validate-cli": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# What it adds (m31, D222 draft): the interactive CLI (`buriti --cli`, the same prompt that `buriti` shows in a terminal) and its line editor
+# (src/cli/lineedit.rs, src/cli/termraw.rs: Unix tcgetattr/cfmakeraw/tcsetattr through FFI) driven through a REAL pseudo-terminal on Linux
+# x86-64, Linux ARM64 and macOS Apple Silicon, by our own Python script (tools/ci-cli-pty.py, standard library only: pty, os, select, termios):
+#   - `buriti pull` of ONE tiny catalog model through the CLI (the program checks the SHA-256; the script checks it again)
+#   - the keys: typing, Left/Right/Home/End/Backspace/Delete, Up/Down through a history with the typed draft kept, Ctrl+A/E/U/K/W, UTF-8 cut
+#     in the middle, other encodings of Home/End/Up, Ctrl+Right ignored, a multi-line paste in one write (LF, CR LF), Ctrl+D (deletes a
+#     character, or exits on an empty line), Ctrl+C on a partly typed line (the code restores the terminal and raises SIGINT)
+#   - what is stored in cli-history.txt: bounded at 500 lines, mode 0600, never a line with the API key, a bearer token, a leading space or a
+#     secret `config set`; off with BURITI_CLI_HISTORY=off and with `history --off`; `history --clear`
+#   - `chat <model>` with the tiny model: /set, one short question, a non-empty answer that is not an error (its wording is NEVER checked),
+#     Up recalls the question, and the question is not in the history file
+#   Every step prints what was sent, what the terminal showed as printable text and what was expected; a failure also prints the last 2 KB of
+#   the terminal output. The result is the section `cli` of the CI report (the block between the BURITI-CI-REPORT markers, one per job).
+#
+# WINDOWS IS NOT IN THE MATRIX ON PURPOSE: a runner has no interactive console (no ConPTY is attached to a step), Python has no `pty` module there,
+# and the Windows console-mode code (GetConsoleMode/SetConsoleMode) cannot be exercised without a real console. Nothing is faked: it is listed as
+# not covered in the report.
+#
+# Security (same rules as ci.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by commit hash (copied from
+# validate-firstrun.yml), NO actions/cache, NO artifact upload, timeouts on the job and on every long step. NOTHING third-party is executed: the program
+# is built from this repository, the driver is a Python script of this repository (Python is preinstalled on the runner images: nothing is
+# installed with pip). llama.cpp is NOT downloaded or run (the chat uses the program's own engine). The only download is one tiny GGUF DATA file
+# (about 0.5 GB) from huggingface.co, fetched by the program itself and checked against the SHA-256 of its catalog.
+# Disk: 14 GB on every runner: about 5 GB for the release build and 0.5 GB for the model (deleted with the job).
+name: validate-cli
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Catalog id of the tiny own-engine chat model to pull and chat with (default: qwen2.5-0.5b, Qwen 2.5 0.5B Instruct Q4_K_M, about 0.5 GB)"
+        type: string
+        default: "qwen2.5-0.5b"
+      chat_timeout:
+        description: "Seconds to wait for the model to load and for the answer (a number, 120 to 3600)"
+        type: string
+        default: "900"
+      skip_chat:
+        description: "Skip the chat with the model (everything else still runs)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-cli-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  cli:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64 (CLI, pty)", os: ubuntu-latest }
+          - { name: "Linux ARM64 (CLI, pty)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (CLI, pty)", os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the machine
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; node --version; python3 --version; df -Pk . | tail -1; id -u; uname -a; } | tee ci-out/versions.txt
+      - name: Node tests of the scenarios, of the editor port and of the report section (no program needed)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run node_lab_tests -- node --test tools/ci-cli.test.js tools/ci-workflows.test.js
+      - name: Build the RELEASE program (the one under test)
+        if: always()
+        timeout-minutes: 60
+        shell: bash
+        run: node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: Self test of the pty driver (pure functions, then a fake line editor in Python; the program is not involved)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: node tools/ci-report.js run cli_selftest -- python3 tools/ci-cli-pty.py --self-test
+      - name: Drive the release CLI through a pseudo-terminal (see the header of tools/ci-cli-pty.py)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 90
+        shell: bash
+        env:
+          MODEL: ${{ inputs.model }}
+          CHAT_TIMEOUT: ${{ inputs.chat_timeout }}
+          SKIP_CHAT: ${{ inputs.skip_chat && '1' || '' }}
+        run: |
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable (the build failed)."; exit 0; fi
+          # the inputs are text: only a plain catalog id and a plain number reach the command line
+          case "$MODEL" in ''|*[!A-Za-z0-9._-]*) MODEL=qwen2.5-0.5b ;; esac
+          case "$CHAT_TIMEOUT" in ''|*[!0-9]*) CHAT_TIMEOUT=900 ;; esac
+          if [ "$CHAT_TIMEOUT" -lt 120 ] || [ "$CHAT_TIMEOUT" -gt 3600 ]; then CHAT_TIMEOUT=900; fi
+          EXTRA=""
+          if [ -n "$SKIP_CHAT" ]; then EXTRA="--skip-chat"; fi
+          df -Pk . | tail -1
+          node tools/ci-report.js run cli_validate -- python3 tools/ci-cli-pty.py --bin target/release/buriti --out ci-out --port 8461 --model "$MODEL" --chat-timeout "$CHAT_TIMEOUT" $EXTRA
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
+      - name: Fail the job only if the build or the lab's own tests failed (a failed step of the validation is a finding and is in the report)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build_release,node_lab_tests
+        run: node tools/ci-report.js gate

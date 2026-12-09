@@ -756,3 +756,47 @@ async fn real_model_ollama() {
     assert_eq!(s.last().unwrap()["done"], true);
     assert!(s.len() > 2);
 }
+
+/// `keep_alive` end to end: the value of a request moves `expires_at` of `/api/ps`, -1 pushes it centuries away, and an empty call
+/// with 0 (what `ollama stop` sends) unloads the model, which then is not listed.
+#[tokio::test]
+async fn keep_alive_moves_expires_at_and_zero_unloads() {
+    let fake = Arc::new(Fake { mode: Mutex::new(Mode::Plain), seen: Mutex::new(Seen { chat: vec![], completions: vec![], embeds: vec![] }) });
+    let home = std::env::temp_dir().join(format!("buriti-ollama-keep-{}", std::process::id()));
+    let paths = Paths { models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json"), home };
+    let s = Settings { engine_kind: "native".into(), model: "fake.gguf".into(), ctx_size: 4096, ..Settings::default() };
+    let idle = Arc::new(crate::idle::IdleEngine::new(fake.clone(), paths));
+    idle.start(&s).await.unwrap();
+    let r = rig_with(idle, s, fake).await;
+    let expires = |p: &Value| p["models"][0]["expires_at"].as_str().unwrap_or("").to_string();
+    let year = |t: &str| t[..4].parse::<u32>().unwrap_or(0);
+    let secs_from_now = |t: &str| {
+        // "YYYY-MM-DDTHH:MM:SS" of today to seconds: compare with the same formatter instead of parsing
+        let now = crate::devpanel::now_secs();
+        (0..=900).find(|d| crate::ollama::rfc3339(now + d, 0)[..19] == t[..19]).unwrap_or(-1)
+    };
+
+    let reply = post(r.port, "/api/chat", chat_body(json!({ "stream": false, "keep_alive": "10m" }))).await;
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let near = expires(&one(&get(r.port, "/api/ps").await));
+    let d = secs_from_now(&near);
+    assert!((595..=601).contains(&d), "expires_at is {near}, {d} s from now, not about 10 minutes");
+
+    let reply = post(r.port, "/api/chat", chat_body(json!({ "stream": false, "keep_alive": -1 }))).await;
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let far = expires(&one(&get(r.port, "/api/ps").await));
+    assert!(year(&far) > 2300, "keep_alive -1: {far}");
+
+    let reply = post(r.port, "/api/chat", chat_body(json!({ "stream": false, "keep_alive": "soon" }))).await;
+    assert_eq!(reply.status, 400, "{}", reply.text);
+
+    let reply = post(r.port, "/api/chat", json!({ "model": "fake.gguf", "keep_alive": 0 })).await;
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(one(&reply)["done_reason"], "unload");
+    assert_eq!(one(&get(r.port, "/api/ps").await), json!({ "models": [] }), "an unloaded model is still listed");
+    // the next request loads it again
+    let reply = post(r.port, "/api/chat", chat_body(json!({ "stream": false }))).await;
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(one(&get(r.port, "/api/ps").await)["models"][0]["name"], "fake.gguf");
+    let _ = std::fs::remove_dir_all(&r.dir);
+}

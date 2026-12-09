@@ -40,7 +40,9 @@ pub struct Overrides {
 
 /// Measures the machine for the saved settings (with the overrides applied).
 pub async fn context(st: &Shared, o: &Overrides) -> FitContext {
-    let mut s = st.settings.read().await.clone();
+    // the engine that really serves (llama.cpp while the automatic fall back is in force, D203), not the saved kind; an `engine` override
+    // below still wins (the form previews a change)
+    let mut s = crate::fallback::effective(&st.engines, &*st.settings.read().await);
     if let Some(e) = o.engine.as_deref().filter(|e| ["native", "llama"].contains(e)) {
         s.engine_kind = e.to_string();
     }

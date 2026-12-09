@@ -211,7 +211,7 @@ impl Tensor {
             // ARM64: `new` is x86-only (None there), `new_arm` is ARM64-only (None on x86): bit-identical to the NEON kernels of neon.rs
             Dtype::Q4K => Repacked::new(&mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q4K, &mm[self.off..self.off + n], self.rows, self.cols)),
             // Q5_K (D84): chave de diagnostico BURITI_NO_REPACK_Q5K
-            Dtype::Q5K if super::repack::q5k_enabled() => Repacked::new_q5(&mm[self.off..self.off + n], self.rows, self.cols),
+            Dtype::Q5K if super::repack::q5k_enabled() => Repacked::new_q5(&mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q5K, &mm[self.off..self.off + n], self.rows, self.cols)),
             Dtype::Q6K if super::repack::q6_enabled() => Repacked::new_q6(&mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q6K, &mm[self.off..self.off + n], self.rows, self.cols)),
             // formatos de bloco de 32 (D81); cada um tem a sua chave de diagnóstico BURITI_NO_REPACK_<formato>
             Dtype::Q8_0 if super::repack::enabled32(Kind32::Q8_0) => Repacked::new32(Kind32::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols)),
@@ -734,7 +734,9 @@ impl Model {
             }
             // As páginas originais desses tensores não serão mais lidas: tira do conjunto de trabalho (só Windows;
             // continuam mapeadas e legíveis, apenas saem da RAM do processo até alguém tocá-las de novo).
-            let freed: usize = if g.mmap.is_map() { released.iter().map(|&(o, n)| release_pages(&g.mmap, o, n)).sum() } else { 0 };
+            // Item 35: an in-memory GGUF (MLX / HF folder, `Backing::Owned`) drops them too (Windows, Linux, macOS).
+            let anon = !g.mmap.is_map();
+            let freed: usize = released.iter().map(|&(o, n)| super::repack::release_pages_os(&g.mmap, o, n, anon)).sum();
             if n_rep > 0 && std::env::var_os("BURITI_DIAG").is_some() {
                 eprintln!("[native] mmap pages released from the working set: {:.1} MB", freed as f64 / 1e6);
                 let kinds: Vec<String> = by_dtype.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| format!("{n} {}", Dtype::NAMES[i])).collect();
@@ -1532,23 +1534,8 @@ pub(super) fn load_tensor(g: &Gguf, name: &str) -> Result<Tensor, String> {
 /// esperado). É só um conselho: o conteúdo continua acessível (relido do arquivo se preciso). Devolve os
 /// bytes dispensados (0 fora do Windows ou se falhar).
 fn release_pages(mm: &[u8], off: usize, n: usize) -> usize {
-    #[cfg(windows)]
-    {
-        extern "system" {
-            fn VirtualUnlock(addr: *mut core::ffi::c_void, size: usize) -> i32;
-        }
-        const PAGE: usize = 4096;
-        let base = mm.as_ptr() as usize;
-        let start = (base + off).next_multiple_of(PAGE);
-        let end = (base + off + n) / PAGE * PAGE;
-        if end > start {
-            // SAFETY: intervalo dentro do mapeamento; VirtualUnlock não altera conteúdo nem proteção.
-            unsafe { VirtualUnlock(start as *mut core::ffi::c_void, end - start) };
-            return end - start;
-        }
-    }
-    let _ = (mm, off, n);
-    0
+    // file mappings only (callers check `is_map`); the OS variants (Windows, Linux, macOS) live in `repack.rs` (item 35)
+    super::repack::release_pages_os(mm, off, n, false)
 }
 
 /// Vetor f32 (normas e vieses) — F32 ou F16.

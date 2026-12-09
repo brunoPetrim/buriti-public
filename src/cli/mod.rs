@@ -20,12 +20,20 @@ pub mod boot;
 pub mod client;
 pub mod common;
 pub mod ctx;
+pub mod hfsearch;
+pub mod lineedit;
 pub mod models;
 pub mod prompt;
 pub mod registry;
+pub mod sigint;
 pub mod talk;
+pub mod termraw;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_m27;
+#[cfg(test)]
+mod tests_m32;
 
 use args::Args;
 use ctx::{CliError, CliResult, Ctx};
@@ -87,6 +95,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
         ("config", h!(admin::config)),
         ("key", h!(admin::key)),
         ("engine", h!(admin::engine)),
+        ("history", h!(admin::history)),
         ("doctor", h!(admin::doctor)),
         ("exit", h!(prompt_only)),
         ("shutdown", h!(prompt_only)),
@@ -132,6 +141,9 @@ pub fn main(args: Vec<String>) -> i32 {
             }
         };
         ctx.finish().await;
+        if code == ctx::EXIT_OK && lineedit::quit_requested() {
+            return ctx::EXIT_INTERRUPT; // Ctrl+C twice in the prompt of `buriti`: the server was stopped normally first
+        }
         code
     })
 }

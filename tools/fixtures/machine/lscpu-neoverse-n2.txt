@@ -1,0 +1,5 @@
+Architecture:                         aarch64
+CPU(s):                               4
+Vendor ID:                            ARM
+Model name:                           Neoverse-N2
+Thread(s) per core:                   1

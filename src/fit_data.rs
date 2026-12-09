@@ -110,3 +110,17 @@ pub fn row_for(id: &str) -> Option<Arch> {
     a.act_per_token = r.act_per_token;
     Some(if r.moe { a.moe() } else { a })
 }
+
+/// The Safetensors tab (D206) offers the same models as GGUF catalog entries, with other ids (`qwen3-0.6b-bf16`): the attention layout
+/// is the one of that GGUF row. Without this a catalog model that is not downloaded had NO layout and its verdict was always
+/// "unknown" (m25, ROADMAP item 13: the cause of the "unknown in the first call", before anything was installed).
+pub fn row_for_st(id: &str) -> Option<Arch> {
+    let gguf = match id {
+        "qwen3-0.6b-bf16" => "qwen3-0.6b",
+        "gemma-3-1b-it-bf16" => "gemma3-1b",
+        "qwen2.5-0.5b-instruct-bf16" => "qwen2.5-0.5b",
+        "llama-3.2-1b-instruct-bf16" => "llama3.2-1b",
+        _ => return None,
+    };
+    row_for(gguf)
+}

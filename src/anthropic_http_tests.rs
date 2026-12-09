@@ -589,6 +589,61 @@ async fn count_tokens_uses_the_prompt_the_model_would_get() {
     assert_eq!(r.status().as_u16(), 401);
 }
 
+/// m25 (ROADMAP item 11): `message_start.usage.input_tokens` was always 0. It is now the count of `count_tokens` for the same request,
+/// made before the stream starts; the output count stays 0 there and the final one stays in `message_delta`.
+#[tokio::test]
+async fn the_stream_announces_the_prompt_tokens_the_count_route_returns() {
+    let (port, fake) = rig(Setup::default()).await;
+    let bodies = [
+        req(json!({ "stream": true })),
+        req(json!({ "stream": true, "system": "Sys", "messages": [{ "role": "user", "content": "hello" }, { "role": "assistant", "content": "ok" }, { "role": "user", "content": "more" }] })),
+        req(json!({ "stream": true, "tools": [weather_tool()] })),
+        req(json!({ "stream": true, "thinking": { "type": "disabled" } })),
+    ];
+    for body in bodies {
+        let mut count_body = body.clone();
+        let o = count_body.as_object_mut().unwrap();
+        o.remove("max_tokens");
+        o.remove("stream");
+        let (status, text) = post_json(port, COUNT, &count_body).await;
+        assert_eq!(status, 200, "{text}");
+        let counted = parsed(&text)["input_tokens"].as_u64().unwrap();
+        assert!(counted > 0);
+        let (status, sse) = post_json(port, MSGS, &body).await;
+        assert_eq!(status, 200, "{sse}");
+        let ev = events(&sse);
+        let usage = &ev[0].1["message"]["usage"];
+        assert_eq!(usage["input_tokens"].as_u64(), Some(counted), "message_start must agree with count_tokens: {sse}");
+        assert_eq!(usage["output_tokens"], 0, "the output count is not known at the start");
+        // the engine's own final count (the fake reports 7 and 2) stays in message_delta
+        assert_eq!(ev[ev.len() - 2].1["usage"], json!({ "input_tokens": 7, "output_tokens": 2 }));
+    }
+    assert_eq!(fake.asked.lock().unwrap().len(), 4, "counting never generates: one chat per streamed request");
+    // a non-streamed answer has no message_start: its usage is the engine's, and nothing is counted for it
+    let before = fake.counted.lock().unwrap().len();
+    let (_, text) = post_json(port, MSGS, &req(json!({}))).await;
+    assert_eq!(parsed(&text)["usage"], json!({ "input_tokens": 7, "output_tokens": 2 }));
+    assert_eq!(fake.counted.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn the_announced_prompt_count_is_zero_when_the_engine_cannot_count_or_an_image_is_sent() {
+    // llama.cpp cannot count: the stream still works and `message_start` keeps 0
+    let (port, _) = rig(Setup { counts: false, ..Default::default() }).await;
+    let (status, sse) = post_json(port, MSGS, &req(json!({ "stream": true }))).await;
+    assert_eq!(status, 200, "{sse}");
+    assert_eq!(events(&sse)[0].1["message"]["usage"], json!({ "input_tokens": 0, "output_tokens": 0 }));
+    // an image cannot be counted (count_tokens refuses it too)
+    let (port, _) = rig(Setup::default()).await;
+    let png = png_bytes(4, 4, png::ColorType::Rgb, png::BitDepth::Eight, &[9; 48]);
+    let url = data_url("image/png", &png);
+    let b64 = url.split("base64,").nth(1).unwrap();
+    let body = req(json!({ "stream": true, "messages": [{ "role": "user", "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } }] }] }));
+    let (status, sse) = post_json(port, MSGS, &body).await;
+    assert_eq!(status, 200, "{sse}");
+    assert_eq!(events(&sse)[0].1["message"]["usage"]["input_tokens"], 0);
+}
+
 #[tokio::test]
 async fn models_keep_the_openai_shape_and_take_the_anthropic_one_on_request() {
     let (port, _) = rig(Setup::default()).await;

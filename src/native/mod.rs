@@ -496,6 +496,7 @@ impl Engine for NativeEngine {
                     gpu: if gpu.is_some() { crate::parallel::Gpu::Own } else { crate::parallel::Gpu::None },
                     reserved_mb: fim_reserve + model.lora_memory_bytes().div_ceil(1 << 20),
                 });
+                model::qwen35::set_parallel_hint(plan.slots as usize);
                 let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });

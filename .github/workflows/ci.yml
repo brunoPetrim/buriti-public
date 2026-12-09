@@ -1,8 +1,10 @@
 # Buriti continuous integration. It runs ONLY in a public repository (every job checks it): standard machines are free
 # there. In a private repository the jobs are skipped and use no minutes.
 #
-# - On every push to main and on pull requests that change code: Linux x86-64 only.
-# - By hand (Actions > CI > Run workflow) you choose where it runs: tick or untick "linux", "windows" and "macos".
+# - On every push to main and on pull requests that change code: Linux x86-64, Linux ARM64 and macOS Apple Silicon (ARM64), in parallel
+#   (three jobs of the same `test` matrix; the repository is public, so the machines are free; macOS is the slowest, about 10x the Linux minutes).
+# - By hand (Actions > CI > Run workflow) you choose where it runs: "linux" = that standard set of three, "windows" = Windows x86-64,
+#   "macos" = macOS Intel x86-64 only (the Apple Silicon run is already part of the standard set).
 #
 # Security: minimal permissions (read only), only official GitHub actions pinned by commit hash (the tag stays in the
 # comment), Rust through the `rustup` that already ships on the machine, and NOTHING from third parties is executed:
@@ -25,6 +27,7 @@ on:
       - "build.rs"
       - "buriti.rc"
       - "tools/ci-report.js"
+      - "tools/ci-machine.js"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -36,11 +39,12 @@ on:
       - "build.rs"
       - "buriti.rc"
       - "tools/ci-report.js"
+      - "tools/ci-machine.js"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
       linux:
-        description: "Run on Linux x86-64 (ticked by default; untick it to run only Windows and/or macOS)"
+        description: "Run the standard set: Linux x86-64, Linux ARM64 and macOS Apple Silicon (ticked by default; untick it to run only Windows and/or macOS Intel)"
         type: boolean
         default: true
       windows:
@@ -48,7 +52,7 @@ on:
         type: boolean
         default: false
       macos:
-        description: "Run on macOS (Apple Silicon and Intel; about 10x the Linux minutes)"
+        description: "Run on macOS Intel x86-64 (the Apple Silicon run is part of the standard set; about 10x the Linux minutes)"
         type: boolean
         default: false
 
@@ -75,6 +79,8 @@ jobs:
       matrix:
         include:
           - { name: "Linux x86-64", os: ubuntu-latest }
+          - { name: "Linux ARM64 (NEON)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (ARM64, NEON)", os: macos-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cargo registry cache (dependency sources only, not target, to stay under the 10 GB limit)
@@ -84,8 +90,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Stable Rust (rustup already ships on the image)
         shell: bash
         run: |
@@ -103,8 +109,8 @@ jobs:
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
       # D163: every dependency license must be permissive (cargo metadata --locked; nothing is built). A violation fails the job; the result is
       # also the section `licenses` of the report. By hand: node tools/check-licenses.js
-      - name: Dependency licenses (permissive allowlist; fails on GPL, AGPL, LGPL, SSPL, MPL-2.0 or an unknown license)
-        if: always()
+      - name: Dependency licenses (permissive allowlist; fails on GPL, AGPL, LGPL, SSPL, MPL-2.0 or an unknown license; the same on every platform, so only Linux x86-64 runs it)
+        if: always() && runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: node tools/check-licenses.js --out ci-out
       - name: Build the tests
@@ -146,6 +152,16 @@ jobs:
         run: |
           node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: Kernel micro-benchmarks again with BURITI_NEON_MODE=legacy (the vmull kernels; ARM64 only, same VM, to compare with the run above)
+        if: always() && runner.arch == 'ARM64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          BURITI_NEON_MODE: legacy
+        run: |
+          node tools/ci-report.js run bench_kernels_legacy -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
+          node tools/ci-report.js run bench_kernels_mt_legacy -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash
@@ -208,7 +224,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "macOS Apple Silicon (ARM64, tests the real NEON)", os: macos-latest }
           - { name: "macOS Intel x86-64", os: macos-15-intel }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

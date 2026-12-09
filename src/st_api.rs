@@ -94,7 +94,7 @@ async fn catalog(State(st): State<Shared>) -> Json<Value> {
         .iter()
         .map(|e| {
             let installed = is_installed(&st.paths.models, e);
-            let spec = if installed { ModelSpec::of_file(&folder_of(&st.paths.models, e.id)) } else { ModelSpec { weights_bytes: e.weights_size(), companion_bytes: 0, arch: None } };
+            let spec = if installed { ModelSpec::of_file(&folder_of(&st.paths.models, e.id)) } else { ModelSpec { weights_bytes: e.weights_size(), companion_bytes: 0, arch: crate::fit_data::row_for_st(e.id) } };
             json!({
                 "id": e.id, "name": e.name, "family": e.family, "arch": e.arch, "params_b": e.params_b, "dtype": e.dtype,
                 "size": e.total_size(), "weights": e.weights_size(), "ram": e.ram_bytes(), "license": e.license, "license_url": e.license_url,

@@ -274,6 +274,14 @@ pub trait Engine: Send + Sync {
     fn idle_remaining(&self) -> Option<std::time::Duration> {
         None
     }
+    /// What the idle layer knows about the loaded model (keep-alive, time left); `None` = no idle layer or nothing loaded.
+    fn keep_info(&self) -> Option<crate::idle::KeepInfo> {
+        None
+    }
+    /// The `keep_alive` of the request about to be served (`None` = the setting applies); the next request that starts takes it.
+    fn set_keep_alive(&self, _keep: Option<crate::idle::KeepAlive>) {}
+    /// A `keep_alive` with no request to serve (Ollama's empty call): counts at once, and zero unloads the model now.
+    async fn apply_keep_alive(&self, _keep: Option<crate::idle::KeepAlive>) {}
     /// Embeddings (`/v1/embeddings`) com o modelo carregado. Só o motor próprio os calcula (D77); o llama.cpp recusa.
     async fn embed(&self, _job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {
         Err(format!("{} embeddings are only available in Buriti's own engine (Settings, Engine); with llama.cpp this route is not used.", BAD_REQUEST))

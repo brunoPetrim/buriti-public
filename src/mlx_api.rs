@@ -53,9 +53,9 @@ struct PathBody {
 pub async fn inspect_path(st: &Shared, path: &str) -> Result<(PathBuf, Value), String> {
     let s = crate::config::Settings { model_path: path.trim().trim_matches('"').to_string(), ..Default::default() };
     // outside macOS only a FLOAT folder (Safetensors tab) passes; the answer for anything else, also for a path that does not
-    // exist, is still the platform one
+    // exist or is not a model folder, gets `err_mlx_no_model`; a real quantized folder keeps the macOS message
     if !hfmodel::gate::mlx_supported() && !hfmodel::folder::resolve(&st.paths, &s).is_ok_and(|d| hfmodel::gate::folder_is_float(&d)) {
-        return Err(coded("err_mlx_platform", &[], "MLX models run only on macOS"));
+        return Err(hfmodel::gate::refusal_for(&s, hfmodel::folder::resolve(&st.paths, &s).is_ok()));
     }
     let dir = hfmodel::folder::resolve(&st.paths, &s)?;
     let d2 = dir.clone();

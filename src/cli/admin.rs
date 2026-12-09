@@ -7,6 +7,7 @@ use super::{
     client::{candidate_ports, Client},
     common::{human, table, wait_download},
     ctx::{CliError, CliResult, Ctx},
+    lineedit,
     registry::{self, Instance},
 };
 
@@ -360,5 +361,53 @@ pub async fn version(ctx: &mut Ctx, a: Args) -> CliResult {
     } else {
         ctx.say(&format!("buriti {}", env!("CARGO_PKG_VERSION")));
     }
+    Ok(())
+}
+
+// ------------------------------------------------------------------------------------------------ history
+
+pub async fn history(ctx: &mut Ctx, a: Args) -> CliResult {
+    const U: &str = "buriti history [--clear | --on | --off]";
+    a.max(0, U)?;
+    if ["clear", "on", "off"].iter().filter(|f| a.has(f)).count() > 1 {
+        return Err(CliError::usage(format!("choose one of --clear, --on, --off. Usage: {U}")));
+    }
+    let home = ctx.paths.home.clone();
+    if a.has("clear") {
+        lineedit::clear(&home).map_err(|e| CliError::fail(format!("could not delete the history: {e}")))?;
+        if ctx.json {
+            ctx.say_json(&json!({ "cleared": true }));
+        } else {
+            ctx.say("History deleted.");
+        }
+        return Ok(());
+    }
+    if a.has("on") || a.has("off") {
+        lineedit::set_enabled(&home, a.has("on")).map_err(|e| CliError::fail(format!("could not change the history setting: {e}")))?;
+        let on = lineedit::enabled(&home);
+        if ctx.json {
+            ctx.say_json(&json!({ "enabled": on }));
+        } else if on {
+            ctx.say("The prompt remembers the commands you type.");
+        } else if a.has("on") {
+            ctx.say("The history stays off for this run because BURITI_CLI_HISTORY says so.");
+        } else {
+            ctx.say("The prompt does not remember commands any more (the stored ones stay until `buriti history --clear`).");
+        }
+        return Ok(());
+    }
+    let entries = lineedit::load(&home);
+    let on = lineedit::enabled(&home);
+    if ctx.json {
+        ctx.say_json(&json!({ "enabled": on, "file": lineedit::history_path(&home).display().to_string(), "entries": entries }));
+        return Ok(());
+    }
+    for (i, e) in entries.iter().enumerate() {
+        ctx.say(&format!("{:>4}  {e}", i + 1));
+    }
+    if entries.is_empty() {
+        ctx.say("No commands stored yet.");
+    }
+    ctx.say(&format!("History is {}.", if on { "on" } else { "off" }));
     Ok(())
 }

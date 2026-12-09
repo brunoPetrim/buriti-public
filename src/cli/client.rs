@@ -75,6 +75,8 @@ pub struct Client {
 pub struct ChatOutcome {
     pub text: String,
     pub usage: Option<Value>,
+    /// the answer was stopped by Ctrl+C (`text` is what had arrived)
+    pub cancelled: bool,
 }
 
 /// The message of an error body: the English text of a coded error, the `error.message` of an OpenAI-shaped one, or the text.
@@ -179,12 +181,45 @@ impl Client {
     }
 
     /// `POST /api/chat`: streams the answer; `on_text` gets each piece as it arrives.
-    pub async fn stream_chat(&self, body: &Value, mut on_text: impl FnMut(&str)) -> Result<ChatOutcome, CliError> {
-        let r = self.send(self.http.post(self.url("/api/chat")).json(body)).await?;
+    pub async fn stream_chat(&self, body: &Value, on_text: impl FnMut(&str)) -> Result<ChatOutcome, CliError> {
+        self.stream_chat_cancellable(body, on_text, || false).await
+    }
+
+    /// Same, and `cancel` is asked every 40 ms (also while the request has no answer yet): when it says true the request is dropped
+    /// (the connection closes, so the instance stops generating) and what arrived so far is returned with `cancelled` set.
+    pub async fn stream_chat_cancellable(&self, body: &Value, mut on_text: impl FnMut(&str), cancel: impl Fn() -> bool) -> Result<ChatOutcome, CliError> {
+        let mut tick = tokio::time::interval(Duration::from_millis(40));
+        let cancelled = |text: String, usage: Option<Value>| -> Result<ChatOutcome, CliError> { Ok(ChatOutcome { text, usage, cancelled: true }) };
+        let send = self.send(self.http.post(self.url("/api/chat")).json(body));
+        tokio::pin!(send);
+        let r = loop {
+            tokio::select! {
+                biased;
+                r = &mut send => break r?,
+                _ = tick.tick() => {
+                    if cancel() && !super::lineedit::planted(7) {
+                        return cancelled(String::new(), None);
+                    }
+                }
+            }
+        };
         let mut stream = r.bytes_stream();
         let (mut buf, mut text, mut usage) = (String::new(), String::new(), None);
         let mut done = false;
-        while let Some(chunk) = stream.next().await {
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                c = stream.next() => match c {
+                    Some(c) => c,
+                    None => break,
+                },
+                _ = tick.tick() => {
+                    if cancel() && !super::lineedit::planted(7) {
+                        return cancelled(text, usage);
+                    }
+                    continue;
+                }
+            };
             let chunk = chunk.map_err(|e| CliError::fail(format!("the answer was cut: {e}")))?;
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(p) = buf.find('\n') {
@@ -204,7 +239,7 @@ impl Client {
                 text.push_str(&piece);
             }
         }
-        Ok(ChatOutcome { text, usage })
+        Ok(ChatOutcome { text, usage, cancelled: false })
     }
 }
 

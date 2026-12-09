@@ -287,20 +287,6 @@ pub fn refuses(v: Verdict) -> bool {
 
 // ------------------------------------------------------------------------------------------ swap
 
-/// Waits until the engine is no longer "starting"; `Ok` when it is ready.
-async fn wait_ready(eng: &Arc<dyn crate::engine::Engine>) -> Result<(), String> {
-    let t0 = std::time::Instant::now();
-    loop {
-        let s = eng.status().await;
-        match s.state {
-            "starting" if t0.elapsed() < LOAD_LIMIT => tokio::time::sleep(Duration::from_millis(50)).await,
-            "ready" | "sleeping" => return Ok(()),
-            "starting" => return Err("the model took too long to load".into()),
-            _ => return Err(s.message.unwrap_or_else(|| format!("engine state: {}", s.state))),
-        }
-    }
-}
-
 async fn put(st: &Shared, s: &Settings) {
     let _ = st.paths.save_settings(s);
     *st.settings.write().await = s.clone();
@@ -309,9 +295,10 @@ async fn put(st: &Shared, s: &Settings) {
 /// Replaces the loaded model with `target`. The caller holds the exclusive side of the gate.
 async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Result<(), SwapErr> {
     // memory (the project premise: adapt to the machine). One model is resident, so the loaded one is given back before the new
-    // one starts; `fit_api::context` counts what the running engine holds as available for exactly that reason.
+    // one starts; `fit_api::context` counts what the running engine holds as available for exactly that reason. The new model starts
+    // on the SAVED engine (the built-in one may refuse it and fall back to llama.cpp, D203), so that is the engine judged here.
     if !target.mlx {
-        let fc = crate::fit_api::context(st, &Default::default()).await;
+        let fc = crate::fit_api::context(st, &crate::fit_api::Overrides { engine: Some(cur.engine_kind.clone()), ..Default::default() }).await;
         let r = fc.eval(&ModelSpec::of_file(&target.path), &st.paths);
         if refuses(r.verdict) {
             return Err(SwapErr::NoFit(crate::errcode::english(&r.reason)));
@@ -320,28 +307,32 @@ async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Resu
     let mut new = cur.clone();
     (new.model, new.model_path) = (target.model, String::new());
     let new = new.sanitize().map_err(SwapErr::Load)?;
+    // the engine that serves now may be llama.cpp through the automatic fall back
     let was_running = {
-        let s = st.engines.get(&cur.engine_kind).status().await.state;
+        let s = st.engines.get(&crate::fallback::active_kind(&st.engines, &cur.engine_kind, &cur)).status().await.state;
         matches!(s, "ready" | "starting" | "sleeping")
     };
-    let eng = st.engines.get(&new.engine_kind);
-    let other = if new.engine_kind == "native" { &st.engines.llama } else { &st.engines.native };
-    other.stop().await;
-    eng.stop().await; // unload first, then load
+    // unload first, then load: both engines are stopped (only one model is resident at a time)
+    st.engines.llama.stop().await;
+    st.engines.native.stop().await;
     put(st, &new).await;
-    let loaded = match eng.start(&new).await {
-        Ok(()) => wait_ready(&eng).await,
+    // the same start as the Settings page and the engine button: the built-in engine falls back to llama.cpp, visibly, for a model it
+    // cannot run, and the wait follows the engine that really serves
+    let loaded = match crate::fallback::start(&st.engines, &st.paths, &new).await {
+        Ok(()) => crate::fallback::wait_ready(&st.engines, &st.paths, &new, LOAD_LIMIT).await,
         Err(e) => Err(e),
     };
     let Err(e) = loaded else { return Ok(()) };
     // restore: never leave the engine half started with the new model
-    eng.stop().await;
+    st.engines.llama.stop().await;
+    st.engines.native.stop().await;
+    crate::fallback::clear(&st.engines);
     if !restore {
         return Err(SwapErr::Load(e));
     }
     put(st, &cur).await;
-    if was_running && cur.has_model() && eng.start(&cur).await.is_ok() {
-        let _ = wait_ready(&eng).await;
+    if was_running && cur.has_model() && crate::fallback::start(&st.engines, &st.paths, &cur).await.is_ok() {
+        let _ = crate::fallback::wait_ready(&st.engines, &st.paths, &cur, LOAD_LIMIT).await;
     }
     Err(SwapErr::Load(e))
 }
@@ -391,3 +382,7 @@ pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Resp
 #[cfg(test)]
 #[path = "v1_swap_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "v1_swap_fb_tests.rs"]
+mod fb_tests;

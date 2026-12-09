@@ -454,3 +454,42 @@ async fn a_missing_visual_cpp_runtime_gets_its_own_error() {
     assert!(english(&e).contains("Visual C++"));
     let _ = std::fs::remove_dir_all(&paths.home);
 }
+
+/// m25 (ROADMAP item 12): the silence tags are dropped in every position, the sound-describing ones and ordinary words stay.
+#[test]
+fn silence_tags_are_dropped_everywhere_and_other_text_is_kept() {
+    for (input, want) in [
+        ("[BLANK_AUDIO]", ""),
+        ("  [BLANK_AUDIO]  ", ""),
+        ("[ Silence ]", ""),
+        ("[SILENCE]", ""),
+        ("[silence]", ""),
+        ("(silence)", ""),
+        ("(Silence)", ""),
+        ("[BLANK_AUDIO] [BLANK_AUDIO] [ Silence ]", ""),
+        ("[BLANK_AUDIO]hello", "hello"),
+        ("hello [BLANK_AUDIO]", "hello"),
+        ("hello [BLANK_AUDIO] world", "hello world"),
+        ("hello[BLANK_AUDIO]world", "hello world"),
+        ("[BLANK_AUDIO] hello [ Silence ] world [BLANK_AUDIO]", "hello world"),
+        // kept: sounds are information, other brackets are text, a word is not a tag
+        ("[MUSIC] hello", "[MUSIC] hello"),
+        ("[Applause] [ Inaudible ] (laughs)", "[Applause] [ Inaudible ] (laughs)"),
+        ("[blank_audio] [BLANK_AUDIO_2] [BLANK AUDIO]", "[blank_audio] [BLANK_AUDIO_2] [BLANK AUDIO]"),
+        ("Silence is golden", "Silence is golden"),
+        ("the silence [of the lambs] and BLANK_AUDIO", "the silence [of the lambs] and BLANK_AUDIO"),
+        ("[silencer] (silent) [ silence now ]", "[silencer] (silent) [ silence now ]"),
+        ("a [ unclosed silence", "a [ unclosed silence"),
+        ("array[0] f(x) [Silence", "array[0] f(x) [Silence"),
+        ("[[BLANK_AUDIO]]", "[ ]"),
+        ("Olá [BLANK_AUDIO] não é", "Olá não é"),
+    ] {
+        assert_eq!(strip_blank(input), want, "{input:?}");
+    }
+    // a pure-silence clip: empty text; speech with a silent part loses only the tag (several lines, one segment each)
+    let t = map_response(false, br#"{"text":" [BLANK_AUDIO]\n [ Silence ]\n"}"#).unwrap();
+    assert_eq!(t.text, "");
+    let t = map_response(true, br#"{"language":"en","segments":[{"start":0,"end":1,"text":" [ Silence ]"},{"start":1,"end":2,"text":" Hello [BLANK_AUDIO]"},{"start":2,"end":3,"text":" [BLANK_AUDIO]"}]}"#).unwrap();
+    assert_eq!((t.text.as_str(), t.segments.len()), ("Hello", 1));
+    assert_eq!(strip_blank_keep_lines("[BLANK_AUDIO]\nHello [ Silence ]\n\n[MUSIC]\n"), "Hello\n[MUSIC]");
+}

@@ -46,6 +46,37 @@ test("the diagnostic-switch check has teeth", () => {
   assert.strictEqual(hasDiag(good.replace("diag_phases:", "diag_phase:")).diagInput, false);
 });
 
+// ---- validate-cli.yml (m31): the rules of the manual workflows hold, and every file it runs exists ----
+test("validate-cli.yml: manual only, read-only, no secret, no cache, no upload, pinned actions, timeouts, three Unix runners and no Windows job", () => {
+  const p = path.join(dir, "validate-cli.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const code = t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.match(code, /\non:\n  workflow_dispatch:\n/);
+  assert.ok(!/\n  (push|pull_request|pull_request_target|schedule|workflow_run):/.test(code), "no automatic trigger");
+  assert.match(code, /\npermissions:\n  contents: read\n/);
+  assert.ok(!/secrets\.|actions\/cache|upload-artifact|download-artifact|GITHUB_TOKEN/.test(code), "no secret, cache or artifact");
+  assert.match(code, /if: github\.event\.repository\.private == false/);
+  const uses = [...code.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+  assert.ok(uses.length >= 1);
+  for (const u of uses) assert.match(u, /^actions\/[a-z-]+@[0-9a-f]{40}$/, "pinned official action: " + u);
+  assert.match(code, /timeout-minutes: 120\n/);
+  assert.ok(!/pip |pip3 |apt-get|brew |npm install|curl |wget /.test(code), "nothing is installed or downloaded by the workflow itself");
+  const os_ = [...code.matchAll(/os: (\S+) \}/g)].map((m) => m[1]);
+  assert.deepStrictEqual(os_.sort(), ["macos-15", "ubuntu-24.04-arm", "ubuntu-latest"]);
+  assert.ok(!/windows/i.test(code), "Windows has no interactive console on the runner: no Windows job");
+  // every command line step that runs something of ours names a file that exists in the repository
+  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)/g) || []) assert.ok(fs.existsSync(path.join(dir, "..", "..", f)), f + " exists");
+  assert.match(code, /BURITI_CI_REQUIRED: build_release,node_lab_tests/);
+  assert.match(code, /run cli_validate -- python3 tools\/ci-cli-pty\.py/);
+});
+test("validate-cli.yml check has teeth: an added push trigger or a cache step is refused", () => {
+  const bad = (s) => /\n  (push|pull_request):/.test(s) || /actions\/cache/.test(s);
+  assert.strictEqual(bad("\non:\n  workflow_dispatch:\n"), false);
+  assert.strictEqual(bad("\non:\n  push:\n"), true);
+  assert.strictEqual(bad("uses: actions/cache@abc"), true);
+});
+
 // ---- the ARM64 legacy benchmark steps (ci.yml and validate-real.yml): the same two cargo tests with BURITI_NEON_MODE=legacy, ARM64 only ----
 for (const f of ["ci.yml", "validate-real.yml"]) {
   test(`${f}: the legacy kernel benchmarks run on ARM64 with BURITI_NEON_MODE=legacy and their own phase names`, () => {

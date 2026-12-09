@@ -103,7 +103,7 @@ async fn engine_ready(st: &Shared) -> bool {
 }
 
 async fn state(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
-    let s = st.settings.read().await.clone();
+    let s = crate::fallback::effective(&st.engines, &*st.settings.read().await); // the engine that really serves (D203 fall back)
     let ready = engine_ready(&st).await;
     let paths = st.paths.clone();
     tokio::task::spawn_blocking(move || describe(&s, &paths, ready)).await.map(Json).map_err(|e| err400(e))
@@ -117,7 +117,7 @@ struct PathBody {
 }
 
 async fn validate(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<Json<Value>, ApiErr> {
-    let s = st.settings.read().await.clone();
+    let s = crate::fallback::effective(&st.engines, &*st.settings.read().await);
     let paths = st.paths.clone();
     let path = b.path.trim().trim_matches('"').to_string();
     tokio::task::spawn_blocking(move || check(&s, &paths, &path))
@@ -152,7 +152,7 @@ async fn add(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<Json<V
         return Err(err400(coded("err_lora_too_many", &[&n], format!("At most {n} adapters can be active."))));
     }
     let paths = st.paths.clone();
-    let (s2, p2) = (s.clone(), path.clone());
+    let (s2, p2) = (crate::fallback::effective(&st.engines, &s), path.clone());
     // an adapter that does not fit the current model is refused here, with the reason, and nothing is saved
     let info = tokio::task::spawn_blocking(move || check(&s2, &paths, &p2)).await.map_err(err400)?.map_err(err400)?;
     let mut list = s.lora.clone();

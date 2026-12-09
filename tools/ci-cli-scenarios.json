@@ -1,0 +1,970 @@
+{
+ "schema": "buriti-cli-scenarios/1",
+ "prompt": "buriti> ",
+ "key_placeholder": "{API_KEY}",
+ "max_entries": 500,
+ "exit_hint": "(press Ctrl+C again, or Ctrl+D, to exit)",
+ "quit_status": 130,
+ "scenarios": [
+  {
+   "id": "typing",
+   "what": "typed text appears and is stored on Enter",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e1 hello"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e1 hello"
+     ],
+     "send": [
+      "65312068656c6c6f"
+     ],
+     "screen": {
+      "text": "e1 hello",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "left-bksp-del-right",
+   "what": "Left, Left, Backspace, Delete, Right then typing edits in the middle",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e2 adX"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e2 abcd",
+      "Left",
+      "Left",
+      "Backspace",
+      "Delete",
+      "Right",
+      "t:X"
+     ],
+     "send": [
+      "65322061626364",
+      "1b5b44",
+      "1b5b44",
+      "7f",
+      "1b5b337e",
+      "1b5b43",
+      "58"
+     ],
+     "screen": {
+      "text": "e2 adX",
+      "cursor": 6
+     }
+    }
+   ]
+  },
+  {
+   "id": "home-end",
+   "what": "Home and End (ESC [ H and ESC [ F)",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "Ae3 midZ"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e3 mid",
+      "Home",
+      "t:A",
+      "End",
+      "t:Z"
+     ],
+     "send": [
+      "6533206d6964",
+      "1b5b48",
+      "41",
+      "1b5b46",
+      "5a"
+     ],
+     "screen": {
+      "text": "Ae3 midZ",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "ctrl-a-e",
+   "what": "Ctrl+A and Ctrl+E",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "Be4 xY"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e4 x",
+      "C-a",
+      "t:B",
+      "C-e",
+      "t:Y"
+     ],
+     "send": [
+      "65342078",
+      "01",
+      "42",
+      "05",
+      "59"
+     ],
+     "screen": {
+      "text": "Be4 xY",
+      "cursor": 6
+     }
+    }
+   ]
+  },
+  {
+   "id": "ctrl-u",
+   "what": "Ctrl+U kills from the cursor to the start",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e5 two"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e5 one two",
+      "Left",
+      "Left",
+      "Left",
+      "C-u"
+     ],
+     "send": [
+      "6535206f6e652074776f",
+      "1b5b44",
+      "1b5b44",
+      "1b5b44",
+      "15"
+     ],
+     "screen": {
+      "text": "two",
+      "cursor": 0
+     }
+    },
+    {
+     "tokens": [
+      "t:e5 "
+     ],
+     "send": [
+      "653520"
+     ],
+     "screen": {
+      "text": "e5 two",
+      "cursor": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": "ctrl-k",
+   "what": "Ctrl+K kills from the cursor to the end",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e6 keep"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e6 keep gone",
+      "Left",
+      "Left",
+      "Left",
+      "Left",
+      "Left",
+      "C-k"
+     ],
+     "send": [
+      "6536206b65657020676f6e65",
+      "1b5b44",
+      "1b5b44",
+      "1b5b44",
+      "1b5b44",
+      "1b5b44",
+      "0b"
+     ],
+     "screen": {
+      "text": "e6 keep",
+      "cursor": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "ctrl-w",
+   "what": "Ctrl+W kills the word before the cursor (twice, then typing)",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e7 aa z"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e7 aa bb cc",
+      "C-w"
+     ],
+     "send": [
+      "6537206161206262206363",
+      "17"
+     ],
+     "screen": {
+      "text": "e7 aa bb ",
+      "cursor": 9
+     }
+    },
+    {
+     "tokens": [
+      "C-w"
+     ],
+     "send": [
+      "17"
+     ],
+     "screen": {
+      "text": "e7 aa ",
+      "cursor": 6
+     }
+    },
+    {
+     "tokens": [
+      "t:z"
+     ],
+     "send": [
+      "7a"
+     ],
+     "screen": {
+      "text": "e7 aa z",
+      "cursor": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "alt-encodings",
+   "what": "Home as ESC [ 1 ~ and End as ESC [ 4 ~ (VT220 encodings)",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "<e8 abc>"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e8 abc",
+      "Home1",
+      "t:<",
+      "End4",
+      "t:>"
+     ],
+     "send": [
+      "653820616263",
+      "1b5b317e",
+      "3c",
+      "1b5b347e",
+      "3e"
+     ],
+     "screen": {
+      "text": "<e8 abc>",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "ctrl-d-delete",
+   "what": "Ctrl+D on a line that is not empty deletes the character under the cursor (it does not exit)",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e9 a"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e9 ab",
+      "Left",
+      "C-d"
+     ],
+     "send": [
+      "6539206162",
+      "1b5b44",
+      "04"
+     ],
+     "screen": {
+      "text": "e9 a",
+      "cursor": 4
+     }
+    }
+   ]
+  },
+  {
+   "id": "ctrl-right-ignored",
+   "what": "Ctrl+Right (ESC [ 1 ; 5 C) is not an arrow of the editor: it is ignored, the cursor does not move",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e10 aXb"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e10 ab",
+      "Left",
+      "raw:1b5b313b3543",
+      "t:X"
+     ],
+     "send": [
+      "653130206162",
+      "1b5b44",
+      "1b5b313b3543",
+      "58"
+     ],
+     "screen": {
+      "text": "e10 aXb",
+      "cursor": 6
+     }
+    }
+   ]
+  },
+  {
+   "id": "utf8-split",
+   "what": "a UTF-8 character sent in two writes (C3 then A7) arrives as one character",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e11 aço"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e11 a",
+      "raw:c3",
+      "raw:a7",
+      "t:o"
+     ],
+     "send": [
+      "6531312061",
+      "c3",
+      "a7",
+      "6f"
+     ],
+     "screen": {
+      "text": "e11 aço",
+      "cursor": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "history-draft",
+   "what": "Up twice, Down twice walks the history and brings the typed draft back",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e12 draft"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e12 draft"
+     ],
+     "send": [
+      "653132206472616674"
+     ],
+     "screen": {
+      "text": "e12 draft",
+      "cursor": 9
+     }
+    },
+    {
+     "tokens": [
+      "Up"
+     ],
+     "send": [
+      "1b5b41"
+     ],
+     "screen": {
+      "text": "e11 aço",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "Up"
+     ],
+     "send": [
+      "1b5b41"
+     ],
+     "screen": {
+      "text": "e10 aXb",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "Down"
+     ],
+     "send": [
+      "1b5b42"
+     ],
+     "screen": {
+      "text": "e11 aço",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "Down"
+     ],
+     "send": [
+      "1b5b42"
+     ],
+     "screen": {
+      "text": "e12 draft",
+      "cursor": 9
+     }
+    }
+   ]
+  },
+  {
+   "id": "history-recall",
+   "what": "Up (as ESC O A) and Up recall older lines; Enter runs the recalled line again",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e11 aço"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "UpSS3"
+     ],
+     "send": [
+      "1b4f41"
+     ],
+     "screen": {
+      "text": "e12 draft",
+      "cursor": 9
+     }
+    },
+    {
+     "tokens": [
+      "Up"
+     ],
+     "send": [
+      "1b5b41"
+     ],
+     "screen": {
+      "text": "e11 aço",
+      "cursor": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "history-edit",
+   "what": "a recalled line can be edited before it is run",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e11 aço!"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "Up",
+      "t:!"
+     ],
+     "send": [
+      "1b5b41",
+      "21"
+     ],
+     "screen": {
+      "text": "e11 aço!",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "paste-2-lines",
+   "what": "a paste of two lines in ONE write runs both lines, in order",
+   "enter": false,
+   "submits": 2,
+   "stored": [
+    "e15 a",
+    "e15 b"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "paste:e15 a\re15 b\r"
+     ],
+     "send": [
+      "65313520610d65313520620d"
+     ],
+     "screen": null
+    }
+   ]
+  },
+  {
+   "id": "paste-4-lines-crlf",
+   "what": "a paste of four lines (CR LF, LF and CR LF endings, more than 64 bytes: the reader fills its buffer more than once) runs the four lines, no empty line in between",
+   "enter": false,
+   "submits": 4,
+   "stored": [
+    "e16 one",
+    "e16 two",
+    "e16 three 0123456789 0123456789 0123456789",
+    "e16 four 0123456789 0123456789 0123456789 0123456789"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "paste:e16 one\r\ne16 two\ne16 three 0123456789 0123456789 0123456789\r\ne16 four 0123456789 0123456789 0123456789 0123456789\r\n"
+     ],
+     "send": [
+      "653136206f6e650d0a6531362074776f0a6531362074687265652030313233343536373839203031323334353637383920303132333435363738390d0a65313620666f757220303132333435363738392030313233343536373839203031323334353637383920303132333435363738390d0a"
+     ],
+     "screen": null
+    }
+   ]
+  },
+  {
+   "id": "space-not-stored",
+   "what": "a line that starts with a space is run but not stored",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t: e17 hidden"
+     ],
+     "send": [
+      "206531372068696464656e"
+     ],
+     "screen": {
+      "text": " e17 hidden",
+      "cursor": 11
+     }
+    }
+   ]
+  },
+  {
+   "id": "api-key-not-stored",
+   "what": "a line that contains the API key is run but never stored (the key is replaced at run time and never printed in the log)",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e18 {API_KEY}"
+     ],
+     "send": [
+      "653138207b4150495f4b45597d"
+     ],
+     "screen": null
+    }
+   ]
+  },
+  {
+   "id": "bearer-not-stored",
+   "what": "a line with a bearer token is not stored",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e19 Bearer abc123def456"
+     ],
+     "send": [
+      "6531392042656172657220616263313233646566343536"
+     ],
+     "screen": {
+      "text": "e19 Bearer abc123def456",
+      "cursor": 23
+     }
+    }
+   ]
+  },
+  {
+   "id": "config-secret-not-stored",
+   "what": "`config set <something secret>` is not stored (the setting does not exist: nothing is changed)",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:config set secret_probe zz"
+     ],
+     "send": [
+      "636f6e66696720736574207365637265745f70726f6265207a7a"
+     ],
+     "screen": {
+      "text": "config set secret_probe zz",
+      "cursor": 26
+     }
+    }
+   ]
+  },
+  {
+   "id": "dup-first",
+   "what": "a line is stored",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e23 same"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e23 same"
+     ],
+     "send": [
+      "6532332073616d65"
+     ],
+     "screen": {
+      "text": "e23 same",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "dup-second",
+   "what": "the same line again right after is not stored twice",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e23 same"
+     ],
+     "send": [
+      "6532332073616d65"
+     ],
+     "screen": {
+      "text": "e23 same",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "history-command",
+   "what": "the `history` command lists what was stored (the printed text is checked) and is stored itself",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "history"
+   ],
+   "output_contains": [
+    "e1 hello",
+    "e2 adX",
+    "History is on."
+   ],
+   "steps": [
+    {
+     "tokens": [
+      "t:history"
+     ],
+     "send": [
+      "686973746f7279"
+     ],
+     "screen": {
+      "text": "history",
+      "cursor": 7
+     }
+    }
+   ]
+  }
+ ],
+ "ctrl_c": [
+  {
+   "id": "ctrl-c-draft",
+   "what": "Ctrl+C on a partly typed line shows ^C, drops the line, shows a fresh prompt, prints no hint, and the process lives",
+   "steps": [
+    {
+     "tokens": [
+      "t:e24 partial"
+     ],
+     "send": [
+      "653234207061727469616c"
+     ],
+     "screen": {
+      "text": "e24 partial",
+      "cursor": 11
+     },
+     "hints": 0,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 0,
+     "ends": false,
+     "shows_c": true
+    }
+   ]
+  },
+  {
+   "id": "ctrl-c-empty",
+   "what": "Ctrl+C on an empty line prints the hint once, shows a fresh prompt, and the process lives",
+   "steps": [
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 1,
+     "ends": false,
+     "shows_c": true
+    }
+   ]
+  },
+  {
+   "id": "ctrl-c-twice",
+   "what": "a second Ctrl+C in a row on an empty line leaves with status 130 (the hint was printed once)",
+   "steps": [
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": null,
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": null,
+     "hints": 1,
+     "ends": true,
+     "shows_c": false
+    }
+   ]
+  },
+  {
+   "id": "ctrl-c-key-between",
+   "what": "Ctrl+C, a key, Backspace, Ctrl+C are two separate empty-line hints: the process lives",
+   "steps": [
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": null,
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "t:x"
+     ],
+     "send": [
+      "78"
+     ],
+     "screen": {
+      "text": "x",
+      "cursor": 1
+     },
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "Backspace"
+     ],
+     "send": [
+      "7f"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 2,
+     "ends": false,
+     "shows_c": false
+    }
+   ]
+  },
+  {
+   "id": "ctrl-c-line-between",
+   "what": "Ctrl+C, Enter on the empty line, Ctrl+C are two separate hints: the process lives",
+   "steps": [
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": null,
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "Enter"
+     ],
+     "send": [
+      "0d"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 2,
+     "ends": false,
+     "shows_c": false
+    }
+   ]
+  },
+  {
+   "id": "ctrl-c-draft-then-twice",
+   "what": "text, Ctrl+C (dropped), Ctrl+C (hint), Ctrl+C (leaves with status 130): the dropped line does not count",
+   "steps": [
+    {
+     "tokens": [
+      "t:abc",
+      "C-c"
+     ],
+     "send": [
+      "616263",
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     },
+     "hints": 0,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": null,
+     "hints": 1,
+     "ends": false,
+     "shows_c": false
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": null,
+     "hints": 1,
+     "ends": true,
+     "shows_c": false
+    }
+   ]
+  }
+ ]
+}

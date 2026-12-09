@@ -268,8 +268,8 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
     // Q2_K and Q3_K have NEON kernels (bit-identical to the scalar path of quant_ik.rs, self-tested at first use)
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
-            if let Some(r) = neon_ik_batch::<1>(dtype, row, [a], neon_ok()) {
+        if matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+            if let Some(r) = neon_ik_batch::<1>(dtype, row, [a], neon_ready(dtype)) {
                 return r[0];
             }
         }
@@ -301,12 +301,19 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if neon::supports(dtype) && neon_ok() {
+        if neon::supports(dtype) && neon_ready(dtype) {
             // SAFETY: NEON faz parte do ARMv8 (aarch64).
             return unsafe { neon::dot(dtype, row, a) };
         }
     }
     dot_row_q_impl(dtype, row, a)
+}
+
+/// May the NEON kernel of `dtype` run? The older formats need the first self-test (`neon_ok`); Q5_1, IQ4_NL and Q5_K have their own
+/// (`neon::new_formats_ok`), so a failure of one of them sends only those formats to the generic path.
+#[cfg(target_arch = "aarch64")]
+fn neon_ready(dtype: Dtype) -> bool {
+    neon_ok() && (!neon::is_new_format(dtype) || neon::new_formats_ok())
 }
 
 /// Autoteste dos kernels NEON no primeiro uso: se divergirem do caminho genérico, não são usados.
@@ -786,8 +793,8 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
-            if let Some(r) = neon_ik_batch::<4>(dtype, row, a, neon_ok()) {
+        if matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+            if let Some(r) = neon_ik_batch::<4>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
         }
@@ -797,8 +804,8 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) {
-            if let Some(r) = neon_q4_1_batch::<4>(dtype, row, a, neon_ok()) {
+        if matches!(dtype, Dtype::Q4_1 | Dtype::Q5_1 | Dtype::MXFP4) {
+            if let Some(r) = neon_q4_1_batch::<4>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
         }
@@ -811,8 +818,8 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
 pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
-            if let Some(r) = neon_ik_batch::<8>(dtype, row, a, neon_ok()) {
+        if matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+            if let Some(r) = neon_ik_batch::<8>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
         }
@@ -836,8 +843,8 @@ pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q4_1 | Dtype::MXFP4) {
-            if let Some(r) = neon_q4_1_batch::<8>(dtype, row, a, neon_ok()) {
+        if matches!(dtype, Dtype::Q4_1 | Dtype::Q5_1 | Dtype::MXFP4) {
+            if let Some(r) = neon_q4_1_batch::<8>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
         }
@@ -864,7 +871,7 @@ fn neon_q4_1_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_
 #[cfg(any(target_arch = "aarch64", test))]
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 fn neon_ik_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_ready: bool) -> Option<[f32; N]> {
-    if !neon_ready || !matches!(dtype, Dtype::Q2K | Dtype::Q3K) {
+    if !neon_ready || !matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
         return None;
     }
     // SAFETY: NEON is part of ARMv8 (aarch64); outside ARM (tests only) the instructions are emulated.
@@ -1572,6 +1579,45 @@ mod tests {
     }
     /// Q2_K / Q3_K NEON routing: a failed self-test (or another format) means `None`; otherwise the result is bit-identical
     /// to the scalar path of quant_ik.rs for 1, 4 and 8 activations (NEON emulated here).
+    /// Q5_1 and IQ4_NL (ROADMAP item 33): the batch routes reach the NEON kernels, are off when the verdict says so, and give exactly the
+    /// bits of the generic path for 1, 4 and 8 activations.
+    #[test]
+    fn neon_q5_1_and_iq4nl_routing_and_exactness() {
+        for (dtype, offs) in [(Dtype::Q5_1, &[0usize, 2][..]), (Dtype::IQ4NL, &[0][..])] {
+            let (be, bb) = dtype.block();
+            let nblocks = 5;
+            let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+            let mut row: Vec<u8> = (0..nblocks * bb).map(|_| (rng.next() & 0xFF) as u8).collect();
+            for b in 0..nblocks {
+                for &off in offs {
+                    row[b * bb + off] = 0x00;
+                    row[b * bb + off + 1] = 0x28;
+                }
+            }
+            let acts: Vec<Act> = (0..8).map(|_| Act::new(dtype, &(0..nblocks * be).map(|_| rng.f()).collect::<Vec<f32>>()).unwrap()).collect();
+            let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+            let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+            let route = |n: usize| -> Option<Vec<f32>> {
+                match (dtype, n) {
+                    (Dtype::IQ4NL, 1) => neon_ik_batch::<1>(dtype, &row, [r8[0]], true).map(|v| v.to_vec()),
+                    (Dtype::IQ4NL, 4) => neon_ik_batch::<4>(dtype, &row, r4, true).map(|v| v.to_vec()),
+                    (Dtype::IQ4NL, _) => neon_ik_batch::<8>(dtype, &row, r8, true).map(|v| v.to_vec()),
+                    (_, 1) => neon_q4_1_batch::<1>(dtype, &row, [r8[0]], true).map(|v| v.to_vec()),
+                    (_, 4) => neon_q4_1_batch::<4>(dtype, &row, r4, true).map(|v| v.to_vec()),
+                    (_, _) => neon_q4_1_batch::<8>(dtype, &row, r8, true).map(|v| v.to_vec()),
+                }
+            };
+            assert!(neon_ik_batch::<4>(dtype, &row, r4, false).is_none() && neon_q4_1_batch::<4>(dtype, &row, r4, false).is_none());
+            for n in [1usize, 4, 8] {
+                let got = route(n).expect("routed");
+                for k in 0..n {
+                    let want = dot_row_q_impl(dtype, &row, &acts[k]);
+                    assert_eq!(got[k].to_bits(), want.to_bits(), "{dtype:?} x{n} act {k}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn neon_ik_routing_and_fallback() {
         for (dtype, offs) in [(Dtype::Q2K, &[80usize, 82][..]), (Dtype::Q3K, &[108][..])] {

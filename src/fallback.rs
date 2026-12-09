@@ -296,5 +296,49 @@ async fn take_over(engines: &Engines, s: &Settings, d: Decision, gen: u64) -> Re
     engines.llama.start(s).await
 }
 
+/// The saved settings with `engine_kind` replaced by the engine that really serves (llama.cpp while a fall back is in force for this
+/// model). The memory plans, the slots plan and the LoRA checks describe THIS engine, not the saved one (m25, D203 follow-up); the
+/// saved settings themselves are never written from this copy.
+pub fn effective(e: &Engines, s: &Settings) -> Settings {
+    let mut x = s.clone();
+    x.engine_kind = active_kind(e, &s.engine_kind, s);
+    x
+}
+
+/// Waits until the engine that serves `s` after `start` is ready, following a fall back: a refusal of the built-in engine is not an
+/// error while the fall back takes over (the watcher of `start` acts within about 200 ms), and `need_install` is the answer when
+/// llama.cpp is missing. `Err` carries the text to show. Used by the `/v1` model switch.
+pub async fn wait_ready(engines: &Engines, paths: &Paths, s: &Settings, limit: Duration) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
+    let mut waiting_for_takeover: Option<std::time::Instant> = None;
+    loop {
+        if let Some(n) = with_slot(engines, |sl| sl.note.clone()).filter(|n| n.need_install && n.key == model_key(s)) {
+            return Err(n.message);
+        }
+        let kind = active_kind(engines, &s.engine_kind, s);
+        let st = engines.get(&kind).status().await;
+        match st.state {
+            "starting" if t0.elapsed() < limit => tokio::time::sleep(Duration::from_millis(50)).await,
+            "ready" | "sleeping" => return Ok(()),
+            "starting" => return Err("the model took too long to load".into()),
+            _ => {
+                let msg = st.message.unwrap_or_else(|| format!("engine state: {}", st.state));
+                // the built-in engine refused the model and llama.cpp is about to start, or llama.cpp was chosen a moment ago and has not
+                // reported "starting" yet: give the watcher a few seconds before calling it a failure
+                let mut buf = String::new();
+                let refused = kind == "native" && s.engine_kind == "native" && decide(&facts(paths, s, Some(msg.as_str()), &mut buf)) != Decision::Configured;
+                if refused || kind != s.engine_kind {
+                    let since = *waiting_for_takeover.get_or_insert_with(std::time::Instant::now);
+                    if since.elapsed() < Duration::from_secs(5) {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                }
+                return Err(msg);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

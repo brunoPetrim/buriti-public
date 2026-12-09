@@ -362,3 +362,29 @@ async fn no_id_of_this_catalog_shows_up_in_the_mlx_tab_as_an_added_folder() {
     assert!(r.get("/mlx/catalog").await["added"].as_array().unwrap().is_empty());
     assert!(r.get("/st/catalog").await["added"].as_array().unwrap().is_empty(), "a catalog id is listed as the catalog entry, not as an added folder");
 }
+
+/// m25 (ROADMAP item 13): a catalog model that is not downloaded had no attention layout, so its `fit` verdict was always `unknown`
+/// (seen as "unknown in the first call", before anything was installed). Fails without `fit_data::row_for_st`.
+#[tokio::test]
+async fn a_catalog_model_that_is_not_downloaded_has_a_verdict_not_unknown() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(None);
+    let r = rig().await;
+    let v = r.get("/st/catalog").await;
+    for e in v["entries"].as_array().unwrap() {
+        assert_eq!(e["installed"], json!(false));
+        let reason = e["fit"]["reason"].to_string();
+        // the verdict depends on the machine (fits, tight or no_fit) but a layout is always known; RAM that cannot be read is the
+        // only other way to get `unknown`
+        if !reason.contains("err_fit_unknown_ram") {
+            assert_ne!(e["fit"]["verdict"], json!("unknown"), "{}: {}", e["id"], e["fit"]);
+            assert!(e["fit"]["kv_mb"].as_u64().unwrap() > 0, "{}: the KV cache comes from the table: {}", e["id"], e["fit"]);
+        }
+    }
+    // every catalog entry has a row of the same architecture and trained context as the card says
+    for e in catalog_st::ST_CATALOG {
+        let a = crate::fit_data::row_for_st(e.id).unwrap_or_else(|| panic!("{} has no layout row", e.id));
+        assert_eq!((a.name.as_str(), a.ctx_train), (e.arch, e.ctx), "{}", e.id);
+    }
+    assert!(crate::fit_data::row_for_st("not-in-the-catalog").is_none());
+}

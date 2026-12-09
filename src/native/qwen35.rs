@@ -168,7 +168,7 @@ pub(crate) struct RecSlot {
     max_slots: usize,
 }
 
-/// Memory rule of the ring: `budget` bytes (default 256 MiB, `BURITI_Q35_RING_MB` overrides it for experiments) hold at most
+/// Memory rule of the ring: `budget` bytes (from `ring_budget_for`, derived from the free RAM; `BURITI_Q35_RING_MB` overrides it) hold at most
 /// 32 snapshots of `state_bytes` each; the stride spreads them over the whole context (`ceil(ctx / slots)` rounded up to a
 /// multiple of 64, at least 64), so a session never keeps more than `ctx / stride <= slots` snapshots. A model whose state
 /// does not fit twice in the budget (the 27B: hundreds of MB) gets no ring (0, 0), the behaviour of before.
@@ -183,9 +183,56 @@ pub(super) fn ring_plan(state_bytes: usize, ctx: usize, budget: usize) -> (usize
     (stride, (ctx / stride).min(slots))
 }
 
+/// Environment override of the ring budget in MiB (`0` switches the ring off). There is no web setting for it.
+fn ring_override_mb() -> Option<usize> {
+    static V: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_Q35_RING_MB").ok().and_then(|s| s.trim().parse::<usize>().ok()))
+}
+
+/// Requests at once the server plans for this model (`parallel::slots_plan`); the ring budget is shared between them. Set by
+/// `native/mod.rs` once the plan is known (the first session is created before it and counts as 1).
+static PARALLEL_HINT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+pub(crate) fn set_parallel_hint(slots: usize) {
+    PARALLEL_HINT.store(slots.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Ring budget of ONE session, derived from the machine (the "adapt to the hardware" premise). Pure: the memory figures are
+/// arguments, so the tests inject them. `total_mb` / `avail_mb` are the RAM of the machine and what is free NOW (the weights
+/// and the KV caches already created are not free any more, so they are not counted twice).
+/// - `override_mb` (the env variable) wins, whatever the machine;
+/// - headroom = what the plans of `fit.rs` may still use (total minus the system margin, capped by the free RAM minus
+///   512 MiB); under 256 MiB of headroom there is no ring (budget 0: the behaviour of before the ring);
+/// - otherwise 20% of the headroom shared by the `parallel` slots (each slot has its own ring), at least 32 MiB and at
+///   most 256 MiB (the fixed value of before: weak machines get less, roomy machines keep exactly what they had; a higher
+///   ceiling was not measured).
+pub(super) fn ring_budget_for(total_mb: u64, avail_mb: Option<u64>, parallel: usize, override_mb: Option<usize>) -> usize {
+    if let Some(mb) = override_mb {
+        return mb << 20;
+    }
+    let mut headroom = total_mb as f64 - crate::fit::system_margin_mb(total_mb as f64);
+    if let Some(a) = avail_mb {
+        headroom = headroom.min(a as f64 - 512.0);
+    }
+    if headroom < 256.0 {
+        return 0;
+    }
+    let parallel = if planted(70) { 1 } else { parallel }; // planted: the slots are ignored
+    let share = (headroom * 0.2 / parallel.max(1) as f64) as usize;
+    share.clamp(32, 256) << 20
+}
+
 fn ring_budget() -> usize {
-    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("BURITI_Q35_RING_MB").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(256) << 20)
+    #[cfg(test)]
+    {
+        // the tests must not depend on the machine they run on: the old fixed budget unless the environment sets one
+        ring_override_mb().map_or(256 << 20, |mb| mb << 20)
+    }
+    #[cfg(not(test))]
+    {
+        let (total, avail) = crate::embeddings::measure_ram();
+        ring_budget_for(total, avail, PARALLEL_HINT.load(std::sync::atomic::Ordering::Relaxed), ring_override_mb())
+    }
 }
 
 impl RecSlot {
@@ -300,7 +347,22 @@ pub(super) fn new_rec(q: &Q35, ctx: usize) -> RecSlot {
         conv: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.conv_dim * (q.conv_k - 1)] } else { Vec::new() }).collect(),
         len: 0,
     };
-    let (stride, max_slots) = ring_plan(q.state_bytes(), ctx, ring_budget());
+    let budget = ring_budget();
+    let (stride, max_slots) = ring_plan(q.state_bytes(), ctx, budget);
+    // one line per distinct plan (every slot of a model creates a session with the same numbers)
+    static LAST: std::sync::Mutex<Option<(usize, usize, usize, usize)>> = std::sync::Mutex::new(None);
+    let sig = (budget, stride, max_slots, q.state_bytes());
+    if !cfg!(test) && LAST.lock().map(|mut l| l.replace(sig) != Some(sig)).unwrap_or(false) {
+        eprintln!(
+            "[native] Qwen3.5 checkpoint ring: budget {} MiB per session ({}), state {:.1} MiB, {} snapshots every {} tokens (context {})",
+            budget >> 20,
+            if ring_override_mb().is_some() { "BURITI_Q35_RING_MB" } else { "from free RAM" },
+            q.state_bytes() as f64 / 1048576.0,
+            max_slots,
+            stride,
+            ctx
+        );
+    }
     RecSlot { cur, ckpt: None, ring: Vec::new(), stride: stride.max(1), max_slots }
 }
 
@@ -1175,6 +1237,10 @@ impl Model {
 fn h_off(base: usize, h: usize, s: usize) -> usize {
     base + h * s
 }
+
+/// Kimi Delta Attention as a whole mixer layer on plain weights (D206): synthetic only, no loader uses it.
+#[path = "qwen35_kda.rs"]
+pub(super) mod kda;
 
 #[cfg(test)]
 #[path = "qwen35_tests.rs"]

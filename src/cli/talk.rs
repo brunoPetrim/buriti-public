@@ -8,7 +8,9 @@ use super::{
     args::Args,
     common::{ensure_ready, select_model},
     ctx::{write_raw, CliError, CliResult, Ctx},
+    lineedit::Hist,
     registry::Instance,
+    sigint,
 };
 
 /// The parameters and the conversation of a chat.
@@ -195,10 +197,7 @@ async fn chat_loop(ctx: &mut Ctx, c: &super::client::Client, mut st: ChatState, 
         ctx.say(&format!("Chat with {model}. /bye leaves, /help lists the commands."));
     }
     loop {
-        if interactive {
-            ctx.raw(">>> ");
-        }
-        let Some(line) = ctx.lines().next().await else { break };
+        let Some(line) = ctx.ask(if interactive { ">>> " } else { "" }, Hist::Session).await else { break };
         let line = line.trim().to_string();
         if line.is_empty() {
             continue;
@@ -215,14 +214,32 @@ async fn chat_loop(ctx: &mut Ctx, c: &super::client::Client, mut st: ChatState, 
         let json = ctx.json;
         let res = {
             let out = ctx.out.clone();
-            c.stream_chat(&st.body(), |t| {
-                if !json {
-                    write_raw(&out, t);
-                }
-            })
-            .await
+            // Ctrl+C stops the answer (not the program) while it is generated; with no guard (not a terminal, or the platform
+            // refuses) the system acts as before
+            let guard = if interactive { sigint::Guard::install() } else { None };
+            let r = c
+                .stream_chat_cancellable(
+                    &st.body(),
+                    |t| {
+                        if !json {
+                            write_raw(&out, t);
+                        }
+                    },
+                    || guard.is_some() && sigint::requested(),
+                )
+                .await;
+            drop(guard);
+            r
         };
         match res {
+            Ok(o) if o.cancelled => {
+                ctx.say("\n(answer stopped)");
+                if o.text.is_empty() {
+                    st.history.pop(); // nothing arrived: the question is not part of the conversation
+                } else {
+                    st.history.push(("assistant".into(), o.text)); // what arrived stays in the conversation
+                }
+            }
             Ok(o) => {
                 if json {
                     ctx.say_json(&json!({ "role": "assistant", "text": o.text }));

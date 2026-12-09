@@ -173,59 +173,8 @@ function scoreScale(scores) {
 }
 
 // ---------------------------------------------------------------- machine facts (CPU model, the flags that matter, threads)
-const X86_FLAGS = { avx2: "avx2", fma: "fma", f16c: "f16c", avx512f: "avx512f", avx512bw: "avx512bw", avx512_vnni: "avx512_vnni", avx_vnni: "avx_vnni", amx_tile: "amx_tile" };
-const ARM_FLAGS = { neon: "asimd", dotprod: "asimddp", fp16: "asimdhp", i8mm: "i8mm", bf16: "bf16", sve: "sve", sve2: "sve2" };
-function parseCpuInfo(text) {
-  const t = String(text || "");
-  const model = (/^model name\s*:\s*(.+)$/m.exec(t) || [])[1] || null;
-  const flagsLine = (/^flags\s*:\s*(.+)$/m.exec(t) || [])[1];
-  const featLine = (/^Features\s*:\s*(.+)$/m.exec(t) || [])[1];
-  const set = new Set((flagsLine || featLine || "").trim().split(/\s+/).filter(Boolean));
-  const arch = flagsLine ? "x86" : featLine ? "arm" : null;
-  const table = arch === "x86" ? X86_FLAGS : arch === "arm" ? ARM_FLAGS : {};
-  const flags = {};
-  for (const [k, f] of Object.entries(table)) flags[k] = set.has(f);
-  return { model: model ? model.trim() : null, arch, flags };
-}
-// `lscpu` prints "Model name:  Neoverse-N2" on ARM Linux, where /proc/cpuinfo has no model name
-function parseLscpuModel(text) { const m = /^Model name:\s*(.+)$/m.exec(String(text || "")); return m ? m[1].trim() : null; }
-// macOS: lines "key: value" of `sysctl` for the few keys read
-function parseSysctl(text) {
-  const kv = {};
-  for (const l of String(text || "").split(/\r?\n/)) { const m = /^([\w.]+):\s*(.*)$/.exec(l.trim()); if (m) kv[m[1]] = m[2]; }
-  const on = (k) => kv[k] === "1";
-  return {
-    model: kv["machdep.cpu.brand_string"] || null,
-    arch: "arm",
-    flags: { neon: on("hw.optional.neon") || on("hw.optional.AdvSIMD"), dotprod: on("hw.optional.arm.FEAT_DotProd"), fp16: on("hw.optional.arm.FEAT_FP16"), i8mm: on("hw.optional.arm.FEAT_I8MM"), bf16: on("hw.optional.arm.FEAT_BF16"), sve: false, sve2: false },
-    ncpu: kv["hw.ncpu"] ? +kv["hw.ncpu"] : null,
-    memsize: kv["hw.memsize"] ? +kv["hw.memsize"] : null,
-  };
-}
-// deps: { platform, arch, cpus (os.cpus()), totalmem, readFile(p)->string|null, run(cmd,args)->string|null }
-function collectMachine(deps) {
-  const { platform, arch, cpus, totalmem } = deps;
-  let info = { model: null, arch: null, flags: {} };
-  if (platform === "linux") {
-    info = parseCpuInfo(deps.readFile("/proc/cpuinfo"));
-    if (!info.model) info.model = parseLscpuModel(deps.run("lscpu", [])) || (cpus[0] && cpus[0].model.trim()) || null;
-  } else if (platform === "darwin") {
-    const keys = ["machdep.cpu.brand_string", "hw.ncpu", "hw.memsize", "hw.optional.neon", "hw.optional.AdvSIMD", "hw.optional.arm.FEAT_DotProd", "hw.optional.arm.FEAT_FP16", "hw.optional.arm.FEAT_I8MM", "hw.optional.arm.FEAT_BF16"];
-    const lines = keys.map((k) => { const v = deps.run("sysctl", ["-n", k]); return v === null ? "" : `${k}: ${String(v).trim()}`; }).join("\n");
-    info = parseSysctl(lines);
-  }
-  if (!info.model && cpus[0]) info.model = cpus[0].model.trim();
-  const on = Object.entries(info.flags).filter(([, v]) => v).map(([k]) => k.toUpperCase());
-  return {
-    platform, arch,
-    cpu_model: info.model,
-    logical_cores: cpus.length,
-    ram_gib: round(totalmem / 2 ** 30, 1),
-    cpu_flags: info.flags,
-    cpu_flags_present: on,
-    note: "The CPU of a GitHub-hosted runner varies between runs (different generations are in the same pool): read the model and the flags of each run.",
-  };
-}
+// The functions live in tools/ci-machine.js (ONE helper, also used by the top of every CI report); re-exported here for the old callers.
+const { parseCpuInfo, parseLscpuModel, parseSysctl, collectMachine } = require("./ci-machine.js");
 
 // ---------------------------------------------------------------- the report section
 const NOT_COVERED_COMPARE = [

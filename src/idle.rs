@@ -48,14 +48,125 @@ pub fn setting_for(s: &Settings) -> &str {
     s.idle_models.get(&crate::openai::model_id(s)).map(String::as_str).unwrap_or(&s.idle_unload)
 }
 
+/// The idle limit a setting means: `None` = keep the model loaded, `Some(0)` = unload right after each answer (`now`).
+pub fn idle_limit(setting: &str, ram_total_mb: u64, model_bytes: u64) -> Option<Duration> {
+    if setting == "now" {
+        return Some(Duration::ZERO);
+    }
+    match idle_minutes(setting, ram_total_mb, model_bytes) {
+        0 => None,
+        m => Some(Duration::from_secs(m * 60)),
+    }
+}
+
 /// The limit for the machine and model of these settings.
 fn machine_limit(s: &Settings, paths: &Paths) -> Option<Duration> {
     let model_bytes = s.model_file(paths).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
-    match idle_minutes(setting_for(s), sys.total_memory() / 1_048_576, model_bytes) {
-        0 => None,
-        m => Some(Duration::from_secs(m * 60)),
+    idle_limit(setting_for(s), sys.total_memory() / 1_048_576, model_bytes)
+}
+
+/// How long the model stays loaded after a request, as the `keep_alive` field of the API calls says (Ollama's meaning).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepAlive {
+    /// -1 or any negative value: never unload (until another request says otherwise)
+    Forever,
+    /// a time after the last answer; zero = unload right after the answer
+    For(Duration),
+}
+
+const KEEP_ALIVE_HELP: &str = "`keep_alive` must be a number of seconds (-1 = keep loaded, 0 = unload after the answer) or a duration string such as \"5m\" or \"1h30m\".";
+/// Anything above this many seconds counts as "forever" (also keeps `Duration` arithmetic far from overflow).
+const KEEP_ALIVE_MAX_SECS: f64 = 100.0 * 365.0 * 86_400.0;
+
+fn keep_from_secs(secs: f64) -> KeepAlive {
+    if secs < 0.0 || secs >= KEEP_ALIVE_MAX_SECS {
+        KeepAlive::Forever
+    } else {
+        KeepAlive::For(Duration::from_secs_f64(secs))
+    }
+}
+
+/// A Go-style duration (`300ms`, `5m`, `1h30m`, `-1h`, `1.5h`), or a bare number of seconds. Returns seconds (may be negative).
+fn parse_duration_secs(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let (neg, mut rest) = match s.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    let mut total = 0.0f64;
+    let mut parts = 0;
+    while !rest.is_empty() {
+        let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+        let (num, tail) = rest.split_at(end);
+        if num.is_empty() || num.matches('.').count() > 1 || num == "." {
+            return None;
+        }
+        let n: f64 = num.parse().ok()?;
+        let unit_end = tail.find(|c: char| c.is_ascii_digit() || c == '.').unwrap_or(tail.len());
+        let (unit, next) = tail.split_at(unit_end);
+        let mult = match unit {
+            "ns" => 1e-9,
+            "us" | "\u{b5}s" | "\u{3bc}s" => 1e-6,
+            "ms" => 1e-3,
+            "s" => 1.0,
+            "m" => 60.0,
+            "h" => 3600.0,
+            "" if parts == 0 && next.is_empty() => 1.0, // a bare number: seconds
+            _ => return None,
+        };
+        total += n * mult;
+        parts += 1;
+        rest = next;
+    }
+    Some(if neg { -total } else { total })
+}
+
+/// Reads the `keep_alive` field of a request body: `Ok(None)` when absent or null (the setting applies).
+pub fn parse_keep_alive(body: &serde_json::Value) -> Result<Option<KeepAlive>, String> {
+    use serde_json::Value;
+    match body.get("keep_alive") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()).map(|x| Some(keep_from_secs(x))).ok_or_else(|| KEEP_ALIVE_HELP.to_string()),
+        Some(Value::String(s)) => parse_duration_secs(s).filter(|x| x.is_finite()).map(|x| Some(keep_from_secs(x))).ok_or_else(|| KEEP_ALIVE_HELP.to_string()),
+        Some(_) => Err(KEEP_ALIVE_HELP.to_string()),
+    }
+}
+
+/// What the loaded model's idle layer knows (for `/api/loaded`, `/api/ps` and the Settings screen).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeepInfo {
+    /// unloaded for being idle: loads again on the next request
+    pub sleeping: bool,
+    /// a response is being produced
+    pub busy: bool,
+    /// never unloads (setting `never`, `auto` on a roomy machine, or `keep_alive: -1`)
+    pub forever: bool,
+    /// the limit in force
+    pub limit: Option<Duration>,
+    /// time left before the unload (None while busy, sleeping or forever)
+    pub left: Option<Duration>,
+    /// the limit comes from a request's `keep_alive`, not from the setting
+    pub from_request: bool,
+}
+
+/// Time source of the idle timer; tests move it forward instead of sleeping.
+#[derive(Default)]
+struct Clock {
+    skew_ms: std::sync::atomic::AtomicU64,
+}
+
+impl Clock {
+    fn now(&self) -> Instant {
+        Instant::now() + Duration::from_millis(self.skew_ms.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    #[cfg(test)]
+    fn advance(&self, d: Duration) {
+        self.skew_ms.fetch_add(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -68,7 +179,14 @@ struct Cached {
 
 struct St {
     settings: Option<Settings>,
+    /// the limit of the settings (None = keep loaded)
     limit: Option<Duration>,
+    /// `keep_alive` of the request being served or served last (wins over `limit`); cleared by start and stop
+    request_keep: Option<KeepAlive>,
+    /// `keep_alive` announced by the API layer, taken by the next request that starts
+    pending_keep: Option<KeepAlive>,
+    /// at least one request was served since the model was loaded (a limit of zero never unloads a model nobody has used)
+    served: bool,
     last: Instant,
     /// requests being served (from before the wake until the response stream is dropped)
     busy: usize,
@@ -77,7 +195,19 @@ struct St {
     generation: u64,
 }
 
+impl St {
+    /// The limit in force: the request's `keep_alive` when it gave one, else the setting's.
+    fn effective(&self) -> Option<Duration> {
+        match self.request_keep {
+            Some(KeepAlive::Forever) => None,
+            Some(KeepAlive::For(d)) => Some(d),
+            None => self.limit,
+        }
+    }
+}
+
 struct Core {
+    clock: Clock,
     inner: Arc<dyn Engine>,
     st: Mutex<St>,
     /// held while unloading or loading again, so a request never runs against a half-unloaded engine
@@ -94,33 +224,36 @@ impl Core {
         let Ok(_t) = self.transition.try_lock() else { return };
         let (limit, generation) = {
             let s = self.st();
-            let Some(limit) = s.limit else { return };
-            if s.busy > 0 || s.sleeping.is_some() || s.settings.is_none() || s.last.elapsed() < limit {
+            let Some(limit) = s.effective() else { return };
+            if s.busy > 0 || s.sleeping.is_some() || s.settings.is_none() || self.clock.now().saturating_duration_since(s.last) < limit || (limit.is_zero() && !s.served) {
                 return;
             }
             (limit, s.generation)
         };
         if self.inner.status().await.state != "ready" {
-            self.st().last = Instant::now(); // the clock starts when the model is ready, not when it starts loading
+            self.st().last = self.clock.now(); // the clock starts when the model is ready, not when it starts loading
             return;
         }
         let cached = Cached { vision: self.inner.vision(), audio: self.inner.audio(), tools: self.inner.tool_support() };
         {
             let mut s = self.st();
-            if s.busy > 0 || s.generation != generation || s.last.elapsed() < limit {
+            if s.busy > 0 || s.generation != generation || self.clock.now().saturating_duration_since(s.last) < limit {
                 return;
             }
             s.sleeping = Some(cached);
+            s.served = false;
         }
         self.inner.stop().await;
-        eprintln!("[idle] model unloaded after {} s without requests; it loads again on the next one", limit.as_secs());
+        let line = format!("[idle] model unloaded after {} s without requests; it loads again on the next one", limit.as_secs());
+        eprintln!("{line}");
+        crate::devpanel::log(line);
     }
 
     async fn wake_now(&self) -> Result<(), String> {
         let _t = self.transition.lock().await;
         let (settings, generation) = {
             let mut s = self.st();
-            s.last = Instant::now();
+            s.last = self.clock.now();
             if s.sleeping.take().is_none() {
                 return Ok(());
             }
@@ -131,7 +264,7 @@ impl Core {
         while self.st().generation == generation && self.inner.status().await.state == "starting" {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        self.st().last = Instant::now();
+        self.st().last = self.clock.now();
         Ok(())
     }
 }
@@ -151,8 +284,8 @@ impl IdleEngine {
     }
 
     fn with(inner: Arc<dyn Engine>, paths: Paths, tick: Duration, limit_override: Option<Duration>) -> Self {
-        let st = St { settings: None, limit: None, last: Instant::now(), busy: 0, sleeping: None, generation: 0 };
-        let core = Arc::new(Core { inner, st: Mutex::new(st), transition: tokio::sync::Mutex::new(()) });
+        let st = St { settings: None, limit: None, request_keep: None, pending_keep: None, served: false, last: Instant::now(), busy: 0, sleeping: None, generation: 0 };
+        let core = Arc::new(Core { clock: Clock::default(), inner, st: Mutex::new(st), transition: tokio::sync::Mutex::new(()) });
         Self { core, paths, tick, limit_override, watching: std::sync::Once::new() }
     }
 
@@ -169,11 +302,16 @@ impl IdleEngine {
         });
     }
 
+    fn model_name(&self) -> String {
+        self.core.st().settings.as_ref().map(crate::openai::model_id).unwrap_or_default()
+    }
+
     fn busy(&self) -> Busy {
         let mut s = self.core.st();
         s.busy += 1;
         REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        s.last = Instant::now();
+        s.last = self.core.clock.now();
+        s.request_keep = s.pending_keep.take(); // a request that gives no `keep_alive` goes back to the setting
         Busy(self.core.clone())
     }
 }
@@ -192,22 +330,84 @@ struct Busy(Arc<Core>);
 impl Drop for Busy {
     fn drop(&mut self) {
         let _ = REQUESTS.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
-        let mut s = self.0.st();
-        s.busy = s.busy.saturating_sub(1);
-        s.last = Instant::now();
+        let zero = {
+            let mut s = self.0.st();
+            s.busy = s.busy.saturating_sub(1);
+            s.last = self.0.clock.now();
+            s.served = true;
+            s.busy == 0 && s.effective().is_some_and(|l| l.is_zero())
+        };
+        // "unload right after the answer": do not wait for the next tick of the watcher
+        if zero {
+            if let Ok(h) = tokio::runtime::Handle::try_current() {
+                let core = self.0.clone();
+                h.spawn(async move { core.sleep_if_idle().await });
+            }
+        }
     }
+}
+
+/// What the developer panel shows about one answer: measured on the chunks the engine produced, like the chat screen does
+/// (tokens - 1 over the time between the first and the last chunk).
+struct AnswerStats {
+    model: String,
+    first: Option<Instant>,
+    last: Instant,
+    chunks: u64,
+    tokens: u64,
+}
+
+/// The `completion_tokens` an engine reports in its final usage chunk, if this chunk has it.
+fn completion_tokens(bytes: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let at = text.rfind("\"completion_tokens\":")? + "\"completion_tokens\":".len();
+    let digits: String = text[at..].trim_start().chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Tokens and tokens per second of an answer, or None when it was too short to measure.
+fn answer_speed(first: Option<Instant>, last: Instant, chunks: u64, tokens: u64) -> Option<(u64, f64)> {
+    let n = if tokens > 0 { tokens } else { chunks };
+    let secs = last.saturating_duration_since(first?).as_secs_f64();
+    (n >= 2 && secs > 0.0).then(|| (n, (n - 1) as f64 / secs))
 }
 
 /// The response stream keeps the engine busy until it is dropped.
 struct Held {
     inner: ByteStream,
     _busy: Busy,
+    stats: Option<AnswerStats>,
+}
+
+impl Held {
+    fn new(inner: ByteStream, busy: Busy, model: String) -> Self {
+        Self { inner, _busy: busy, stats: Some(AnswerStats { model, first: None, last: Instant::now(), chunks: 0, tokens: 0 }) }
+    }
 }
 
 impl Stream for Held {
     type Item = <ByteStream as Stream>::Item;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.inner.as_mut().poll_next(cx)
+        let r = self.inner.as_mut().poll_next(cx);
+        if let (Poll::Ready(Some(Ok(b))), Some(st)) = (&r, self.stats.as_mut()) {
+            st.last = Instant::now();
+            st.first.get_or_insert(st.last);
+            st.chunks += 1;
+            if let Some(n) = completion_tokens(b) {
+                st.tokens = n;
+            }
+        }
+        r
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(st) = self.stats.take() {
+            if let Some((n, tps)) = answer_speed(st.first, st.last, st.chunks, st.tokens) {
+                crate::devpanel::answer(&st.model, n, tps);
+            }
+        }
     }
 }
 
@@ -227,7 +427,10 @@ impl Engine for IdleEngine {
             s.sleeping = None;
             s.settings = Some(settings.clone());
             s.limit = limit;
-            s.last = Instant::now();
+            s.request_keep = None;
+            s.pending_keep = None;
+            s.served = false;
+            s.last = self.core.clock.now();
         }
         let r = self.core.inner.start(settings).await;
         if r.is_err() {
@@ -243,6 +446,8 @@ impl Engine for IdleEngine {
             s.generation += 1;
             s.sleeping = None;
             s.settings = None;
+            s.request_keep = None;
+            s.pending_keep = None;
         }
         self.core.inner.stop().await;
     }
@@ -268,21 +473,21 @@ impl Engine for IdleEngine {
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.chat(req).await?;
-        Ok(Box::pin(Held { inner, _busy: busy }))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name())))
     }
 
     async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String> {
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.complete(req).await?;
-        Ok(Box::pin(Held { inner, _busy: busy }))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name())))
     }
 
     async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.transcribe(job).await?;
-        Ok(Box::pin(Held { inner, _busy: busy }))
+        Ok(Box::pin(Held { inner, _busy: busy, stats: None }))
     }
 
     async fn embed(&self, job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {
@@ -296,7 +501,38 @@ impl Engine for IdleEngine {
         if s.sleeping.is_some() || s.settings.is_none() || s.busy > 0 {
             return None;
         }
-        s.limit.map(|l| l.saturating_sub(s.last.elapsed()))
+        s.effective().map(|l| l.saturating_sub(self.core.clock.now().saturating_duration_since(s.last)))
+    }
+
+    fn keep_info(&self) -> Option<KeepInfo> {
+        let s = self.core.st();
+        s.settings.as_ref()?;
+        let limit = s.effective();
+        let idle = s.sleeping.is_none() && s.busy == 0;
+        Some(KeepInfo {
+            sleeping: s.sleeping.is_some(),
+            busy: s.busy > 0,
+            forever: limit.is_none(),
+            limit,
+            left: if idle { limit.map(|l| l.saturating_sub(self.core.clock.now().saturating_duration_since(s.last))) } else { None },
+            from_request: s.request_keep.is_some(),
+        })
+    }
+
+    fn set_keep_alive(&self, k: Option<KeepAlive>) {
+        self.core.st().pending_keep = k;
+    }
+
+    /// No request to serve (an empty Ollama call): the value counts at once, and a zero unloads now.
+    async fn apply_keep_alive(&self, k: Option<KeepAlive>) {
+        {
+            let mut s = self.core.st();
+            s.request_keep = k;
+            s.pending_keep = None;
+            s.served = true;
+            s.last = self.core.clock.now();
+        }
+        self.core.sleep_if_idle().await;
     }
 
     fn vision(&self) -> Option<crate::image::VisionCaps> {
@@ -439,6 +675,171 @@ mod tests {
         engine.wake().await.unwrap();
         assert!(!fake.loaded.load(SeqCst), "wake must not start an engine the user stopped");
         assert!(engine.chat(request()).await.is_err());
+    }
+
+    /// An engine whose idle timer only moves when the test moves the clock (the watcher ticks once an hour).
+    fn clocked(limit: Option<Duration>) -> (Arc<Fake>, IdleEngine) {
+        let fake = Arc::new(Fake::default());
+        let home = std::env::temp_dir().join("buriti-idle-test");
+        let paths = Paths { models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json"), home };
+        (fake.clone(), IdleEngine::with(fake, paths, Duration::from_secs(3600), limit))
+    }
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    async fn answer_once(engine: &IdleEngine) {
+        let mut s = engine.chat(request()).await.unwrap();
+        while s.next().await.is_some() {}
+        drop(s);
+    }
+
+    #[tokio::test]
+    async fn the_timer_follows_the_injected_clock() {
+        let (fake, engine) = clocked(Some(30 * MIN));
+        engine.start(&Settings::default()).await.unwrap();
+        engine.core.clock.advance(29 * MIN);
+        engine.core.sleep_if_idle().await;
+        assert!(fake.loaded.load(SeqCst), "unloaded before the limit");
+        let left = engine.keep_info().unwrap().left.unwrap();
+        assert!(left <= MIN && left > Duration::from_secs(55), "{left:?}");
+        assert!(engine.idle_remaining().unwrap() <= MIN);
+        engine.core.clock.advance(2 * MIN);
+        engine.core.sleep_if_idle().await;
+        assert!(!fake.loaded.load(SeqCst), "still loaded after the limit");
+        let i = engine.keep_info().unwrap();
+        assert!(i.sleeping && i.left.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_request_keep_alive_wins_and_the_next_request_goes_back_to_the_setting() {
+        let (fake, engine) = clocked(Some(30 * MIN));
+        engine.start(&Settings::default()).await.unwrap();
+        // 10 s beats the 30 minutes of the setting
+        engine.set_keep_alive(Some(KeepAlive::For(Duration::from_secs(10))));
+        answer_once(&engine).await;
+        let i = engine.keep_info().unwrap();
+        assert!(i.from_request && i.limit == Some(Duration::from_secs(10)), "{i:?}");
+        engine.core.clock.advance(Duration::from_secs(11));
+        engine.core.sleep_if_idle().await;
+        assert!(!fake.loaded.load(SeqCst));
+        // -1 keeps it for ever, however long it waits
+        engine.set_keep_alive(Some(KeepAlive::Forever));
+        answer_once(&engine).await;
+        assert!(fake.loaded.load(SeqCst));
+        engine.core.clock.advance(Duration::from_secs(400 * 86_400));
+        engine.core.sleep_if_idle().await;
+        assert!(fake.loaded.load(SeqCst), "keep_alive -1 unloaded");
+        let i = engine.keep_info().unwrap();
+        assert!(i.forever && i.left.is_none() && engine.idle_remaining().is_none());
+        // a request that says nothing goes back to the 30 minutes
+        answer_once(&engine).await;
+        assert!(!engine.keep_info().unwrap().from_request);
+        engine.core.clock.advance(31 * MIN);
+        engine.core.sleep_if_idle().await;
+        assert!(!fake.loaded.load(SeqCst), "the setting did not apply again");
+    }
+
+    #[tokio::test]
+    async fn keep_alive_zero_unloads_right_after_the_answer() {
+        let (fake, engine) = clocked(Some(60 * MIN));
+        engine.start(&Settings::default()).await.unwrap();
+        engine.set_keep_alive(Some(KeepAlive::For(Duration::ZERO)));
+        let stream = engine.chat(request()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(fake.loaded.load(SeqCst), "unloaded during the answer");
+        drop(stream);
+        for _ in 0..100 {
+            if !fake.loaded.load(SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!fake.loaded.load(SeqCst), "keep_alive 0 did not unload after the answer");
+    }
+
+    #[tokio::test]
+    async fn the_unload_at_once_setting_waits_for_a_first_answer() {
+        let (fake, engine) = clocked(Some(Duration::ZERO));
+        engine.start(&Settings::default()).await.unwrap();
+        engine.core.sleep_if_idle().await;
+        assert!(fake.loaded.load(SeqCst), "a model nobody has used was unloaded");
+        answer_once(&engine).await;
+        for _ in 0..100 {
+            if !fake.loaded.load(SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!fake.loaded.load(SeqCst), "the model stayed after its answer");
+    }
+
+    #[tokio::test]
+    async fn a_call_without_a_request_applies_at_once() {
+        let (fake, engine) = clocked(Some(60 * MIN));
+        engine.start(&Settings::default()).await.unwrap();
+        engine.apply_keep_alive(Some(KeepAlive::Forever)).await;
+        engine.core.clock.advance(2 * 60 * MIN);
+        engine.core.sleep_if_idle().await;
+        assert!(fake.loaded.load(SeqCst));
+        engine.apply_keep_alive(Some(KeepAlive::For(Duration::ZERO))).await;
+        assert!(!fake.loaded.load(SeqCst), "keep_alive 0 with no request did not unload");
+        assert_eq!(engine.status().await.state, "sleeping");
+    }
+
+    #[test]
+    fn keep_alive_spellings() {
+        let p = |v: serde_json::Value| parse_keep_alive(&serde_json::json!({ "keep_alive": v }));
+        let secs = |n: f64| Ok(Some(KeepAlive::For(Duration::from_secs_f64(n))));
+        assert_eq!(parse_keep_alive(&serde_json::json!({})), Ok(None));
+        assert_eq!(p(serde_json::Value::Null), Ok(None));
+        assert_eq!(p(serde_json::json!(0)), secs(0.0));
+        assert_eq!(p(serde_json::json!(300)), secs(300.0));
+        assert_eq!(p(serde_json::json!(1.5)), secs(1.5));
+        assert_eq!(p(serde_json::json!(-1)), Ok(Some(KeepAlive::Forever)));
+        assert_eq!(p(serde_json::json!(-0.5)), Ok(Some(KeepAlive::Forever)));
+        assert_eq!(p(serde_json::json!(1e30)), Ok(Some(KeepAlive::Forever)));
+        assert_eq!(p(serde_json::json!("0")), secs(0.0));
+        assert_eq!(p(serde_json::json!("0s")), secs(0.0));
+        assert_eq!(p(serde_json::json!("5m")), secs(300.0));
+        assert_eq!(p(serde_json::json!("1h30m")), secs(5400.0));
+        assert_eq!(p(serde_json::json!("1.5h")), secs(5400.0));
+        assert_eq!(p(serde_json::json!("90s")), secs(90.0));
+        assert_eq!(p(serde_json::json!("250ms")), secs(0.25));
+        assert_eq!(p(serde_json::json!(" 10m ")), secs(600.0));
+        assert_eq!(p(serde_json::json!("-1")), Ok(Some(KeepAlive::Forever)));
+        assert_eq!(p(serde_json::json!("-1m")), Ok(Some(KeepAlive::Forever)));
+        assert_eq!(p(serde_json::json!("300")), secs(300.0), "a bare number in a string is seconds");
+        for bad in [serde_json::json!(""), serde_json::json!("soon"), serde_json::json!("5x"), serde_json::json!("1h30"), serde_json::json!("m5"), serde_json::json!("1..5s"), serde_json::json!("5 m"), serde_json::json!("--1"), serde_json::json!("."), serde_json::json!([]), serde_json::json!({}), serde_json::json!(true)] {
+            let e = p(bad.clone()).expect_err(&format!("{bad} was accepted"));
+            assert!(e.contains("keep_alive"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_unload_at_once_setting() {
+        assert_eq!(idle_limit("now", 64_000, 1 << 30), Some(Duration::ZERO));
+        assert_eq!(idle_limit("never", 4_000, 1 << 30), None);
+        assert_eq!(idle_limit("30", 64_000, 1 << 30), Some(30 * MIN));
+        let mut s = Settings { idle_unload: " NOW ".into(), ..Settings::default() };
+        s.idle_models.insert("a.gguf".into(), "now".into());
+        let s = s.sanitize().unwrap();
+        assert_eq!(s.idle_unload, "now");
+        assert_eq!(s.idle_models["a.gguf"], "now");
+    }
+
+    #[test]
+    fn answer_speed_from_chunks_and_usage() {
+        let usage = br#"data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens": 11,"total_tokens":20}}"#;
+        assert_eq!(completion_tokens(usage), Some(11));
+        assert_eq!(completion_tokens(br#"data: {"choices":[{"delta":{"content":"hi"}}]}"#), None);
+        assert_eq!(completion_tokens(&[0xff, 0xfe]), None);
+        let t = Instant::now();
+        let later = t + Duration::from_secs(2);
+        assert_eq!(answer_speed(Some(t), later, 5, 0), Some((5, 2.0)));
+        assert_eq!(answer_speed(Some(t), later, 5, 11), Some((11, 5.0)), "the engine's count wins over the chunk count");
+        assert_eq!(answer_speed(Some(t), later, 1, 0), None, "one token cannot be timed");
+        assert_eq!(answer_speed(Some(t), t, 9, 9), None);
+        assert_eq!(answer_speed(None, t, 9, 9), None);
     }
 
     #[test]

@@ -415,9 +415,14 @@ mod import {
         for route in ["/mlx/inspect", "/mlx/import"] {
             let (st, body) = r.post(route, &json!({ "path": p(&d) })).await;
             assert_eq!((st, code(&body).as_deref()), (400, Some("err_mlx_platform")), "{route}: {body}");
-            // even a path that does not exist gets the platform answer, not a folder answer
+            // a path that does not exist (or holds no model) is not a platform problem: it has its own answer
             let (_, body) = r.post(route, &json!({ "path": "/no/such" })).await;
-            assert_eq!(code(&body).as_deref(), Some("err_mlx_platform"));
+            assert_eq!(code(&body).as_deref(), Some("err_mlx_no_model"));
+            let empty = std::env::temp_dir().join("buriti-m25-empty");
+            std::fs::create_dir_all(&empty).unwrap();
+            let (_, body) = r.post(route, &json!({ "path": empty.display().to_string() })).await;
+            assert_eq!(code(&body).as_deref(), Some("err_mlx_no_model"), "{body}");
+            assert!(crate::errcode::english(&body).contains("no model"), "{body}");
         }
         assert!(r.state.settings.read().await.model_path.is_empty());
     }

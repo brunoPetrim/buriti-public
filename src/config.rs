@@ -177,7 +177,7 @@ impl Settings {
         }
         // idle unload (D85): unknown values fall back to the automatic mode
         self.idle_unload = self.idle_unload.trim().to_ascii_lowercase();
-        if self.idle_unload != "never" && !self.idle_unload.parse::<u32>().is_ok_and(|m| (1..=1440).contains(&m)) {
+        if !matches!(self.idle_unload.as_str(), "never" | "now") && !self.idle_unload.parse::<u32>().is_ok_and(|m| (1..=1440).contains(&m)) {
             self.idle_unload = "auto".into();
         }
         self.idle_models = sanitize_idle_models(std::mem::take(&mut self.idle_models))?; // D146
@@ -323,11 +323,11 @@ fn sanitize_idle_models(m: std::collections::BTreeMap<String, String>) -> Result
             return Err(crate::errcode::coded("err_idle_model_key", &[], "Invalid model name in the keep-loaded list (use a .gguf file name from the models folder)."));
         }
         let v = v.trim().to_ascii_lowercase();
-        if v != "never" && !v.parse::<u32>().is_ok_and(|n| (1..=1440).contains(&n)) {
+        if !matches!(v.as_str(), "never" | "now") && !v.parse::<u32>().is_ok_and(|n| (1..=1440).contains(&n)) {
             return Err(crate::errcode::coded("err_idle_model_value", &[], "Invalid keep-loaded time (use never, or 1 to 1440 minutes)."));
         }
         // "007" and "7" are the same time; keep one spelling
-        let v = if v == "never" { v } else { v.parse::<u32>().unwrap_or(0).to_string() };
+        let v = if matches!(v.as_str(), "never" | "now") { v } else { v.parse::<u32>().unwrap_or(0).to_string() };
         out.insert(k, v);
     }
     Ok(out)

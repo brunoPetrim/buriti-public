@@ -167,13 +167,37 @@ fn bad_reply(why: impl AsRef<str>) -> String {
     let why = why.as_ref();
     coded("err_whisper_reply", &[why], format!("whisper-server sent an answer Buriti cannot read: {why}"))
 }
-
-/// Whisper writes this marker for stretches without speech: it is not text the user said, so it is removed (a segment that
-/// only held the marker disappears). Only this exact marker is touched.
-const BLANK_MARKER: &str = "[BLANK_AUDIO]";
+/// Whisper writes tags for stretches without speech. A tag that only says "there is nothing here" is not text the user said, so
+/// it is removed (a segment that only held it disappears): `[BLANK_AUDIO]` (exact case) and `[ Silence ]` / `[SILENCE]` /
+/// `(silence)` (any case, spaces inside the brackets allowed). Tags that DESCRIBE a sound (`[MUSIC]`, `[Applause]`, `[ Inaudible ]`,
+/// `(laughs)`) carry information and are kept, as is any other bracketed text and every word that merely contains these names.
+fn is_silence_tag(inner: &str) -> bool {
+    let t = inner.trim();
+    t == "BLANK_AUDIO" || t.eq_ignore_ascii_case("silence")
+}
 
 fn strip_blank(text: &str) -> String {
-    text.replace(BLANK_MARKER, " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(['[', '(']) {
+        let close = if rest.as_bytes()[i] == b'[' { ']' } else { ')' };
+        let after = &rest[i + 1..];
+        // the tag ends at the first closer, with no other opener in between and a short body (a real tag is a few words)
+        let body_end = after.find([close, '[', '(']).filter(|&j| after[j..].starts_with(close) && j <= 24);
+        match body_end {
+            Some(j) if is_silence_tag(&after[..j]) && (close == ']' || after[..j].trim().eq_ignore_ascii_case("silence")) => {
+                out.push_str(&rest[..i]);
+                out.push(' ');
+                rest = &after[j + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=i]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The same for a text with several lines (one segment per line): the lines are kept, the empty ones dropped.

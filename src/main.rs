@@ -26,6 +26,7 @@ mod grammar;
 mod hf;
 mod hfmodel;
 mod history;
+mod devpanel;
 mod idle;
 mod image;
 mod jsonschema;

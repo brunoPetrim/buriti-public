@@ -152,7 +152,10 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
     if let Some(r) = check(&st, req.headers()).await {
         return r;
     }
-    next.run(req).await
+    let (method, path, t0) = (req.method().to_string(), req.uri().path().to_string(), Instant::now());
+    let r = next.run(req).await;
+    crate::devpanel::log_request(&method, &path, r.status().as_u16(), t0.elapsed().as_millis());
+    r
 }
 
 /// Is this the Ollama `POST /api/chat` (and not the web interface's, which carries the session token)? Called by `server::guard`.
@@ -389,11 +392,16 @@ fn parse_stream(v: &Value) -> Result<bool, String> {
     }
 }
 
-/// `keep_alive` is accepted and has no effect (the feature is not built; models stay loaded as the Settings say).
+/// `keep_alive` (seconds, a duration string such as "5m", 0 = unload after the answer, negative = keep loaded) is checked here and
+/// honoured by `idle.rs`; a bad value is a 400.
 fn check_keep_alive(v: &Value) -> Result<(), String> {
-    match v.get("keep_alive") {
-        None | Some(Value::Null | Value::String(_) | Value::Number(_)) => Ok(()),
-        Some(_) => Err("`keep_alive` must be a duration string or a number.".into()),
+    crate::idle::parse_keep_alive(v).map(|_| ())
+}
+
+/// Copies a valid `keep_alive` into the equivalent chat body, where the shared chat core (`openai::start_chat`) reads it.
+fn carry_keep_alive(v: &Value, chat: &mut Value) {
+    if let Some(k) = v.get("keep_alive").filter(|k| !k.is_null()) {
+        chat["keep_alive"] = k.clone();
     }
 }
 
@@ -488,6 +496,7 @@ fn convert_chat(v: &Value) -> Result<Conv, String> {
     let (mut ignored, mut num_ctx) = (Vec::new(), None);
     apply_options(v.get("options").unwrap_or(&Value::Null), &mut chat, &mut ignored, &mut num_ctx)?;
     apply_format(v, &mut chat)?;
+    carry_keep_alive(v, &mut chat);
     if let Some(t) = think {
         chat["enable_thinking"] = json!(t);
     }
@@ -565,6 +574,7 @@ fn convert_generate(v: &Value) -> Result<Conv, String> {
     let (mut ignored, mut num_ctx) = (Vec::new(), None);
     apply_options(v.get("options").unwrap_or(&Value::Null), &mut chat, &mut ignored, &mut num_ctx)?;
     apply_format(v, &mut chat)?;
+    carry_keep_alive(v, &mut chat);
     if let Some(t) = think {
         chat["enable_thinking"] = json!(t);
     }
@@ -975,14 +985,17 @@ async fn respond(st: &Shared, kind: Kind, mut conv: Conv, raw: &[u8]) -> Respons
 async fn run(st: &Shared, kind: Kind, conv: Conv, raw: &[u8], t0: Instant) -> Response {
     let model_req = conv.model.clone();
     if conv.load_only {
-        // an empty request only loads the model; `keep_alive` is not honoured (it never unloads)
+        // an empty request only loads the model; with `keep_alive` 0 it unloads it again (what `ollama stop` sends)
+        let keep = crate::idle::parse_keep_alive(&conv.chat).ok().flatten();
         return match openai::ready_engine_for(st, model_req.as_deref()).await {
-            Ok((_e, lease)) => {
+            Ok((e, lease)) => {
                 drop(lease);
+                e.apply_keep_alive(keep).await;
+                let unload = keep == Some(crate::idle::KeepAlive::For(std::time::Duration::ZERO));
                 let model = openai::model_id(&*st.settings.read().await);
                 let mut o = frame(kind, &model, "", "", &[]);
                 o["done"] = json!(true);
-                o["done_reason"] = json!("load");
+                o["done_reason"] = json!(if unload { "unload" } else { "load" });
                 Json(o).into_response()
             }
             Err(r) => convert_error(r).await,
@@ -1003,6 +1016,7 @@ async fn run(st: &Shared, kind: Kind, conv: Conv, raw: &[u8], t0: Instant) -> Re
                 Ok(e) => e,
                 Err(r) => return convert_error(r).await,
             };
+            engine.set_keep_alive(crate::idle::parse_keep_alive(&chat).ok().flatten());
             let req = CompletionRequest {
                 prompt: prompt.clone(),
                 suffix: suffix.clone(),
@@ -1300,11 +1314,12 @@ async fn show(State(st): State<Shared>, raw: Bytes) -> Response {
     .into_response()
 }
 
-/// `GET /api/ps`: the loaded model (Ollama's `expires_at` is a keep-alive deadline; there is none here, so it is Go's zero time).
+/// `GET /api/ps`: the loaded model; `expires_at` is when the idle unload takes it out of memory (the same time `/api/loaded` shows).
+/// A model unloaded for being idle is not in memory, so it is not listed.
 async fn ps(State(st): State<Shared>) -> Response {
     let loaded = openai::model_id(&*st.settings.read().await);
     let e = active(&st).await;
-    if loaded.is_empty() || !matches!(e.status().await.state, "ready" | "sleeping") {
+    if loaded.is_empty() || e.status().await.state != "ready" {
         return Json(json!({ "models": [] })).into_response();
     }
     let all = local_models(&st, &loaded);
@@ -1312,7 +1327,7 @@ async fn ps(State(st): State<Shared>) -> Response {
     let l = all.iter().find(|l| l.name == loaded);
     let d = l.map(details).unwrap_or_else(|| json!({ "parent_model": "", "format": "gguf", "family": "", "families": null, "parameter_size": "", "quantization_level": quant_of(&loaded) }));
     let dg = l.map(digest).unwrap_or_default();
-    Json(json!({ "models": [{ "name": loaded, "model": loaded, "size": size, "digest": dg, "details": d, "expires_at": "0001-01-01T00:00:00Z", "size_vram": 0 }] })).into_response()
+    Json(json!({ "models": [{ "name": loaded, "model": loaded, "size": size, "digest": dg, "details": d, "expires_at": crate::devpanel::expires_at(e.keep_info().as_ref(), crate::devpanel::now_secs()), "size_vram": 0 }] })).into_response()
 }
 
 /// `GET /api/version`: Buriti's own version (not an Ollama one).

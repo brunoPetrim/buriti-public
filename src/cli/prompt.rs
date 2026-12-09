@@ -3,6 +3,7 @@
 
 use super::{
     args::split_line,
+    lineedit::Hist,
     ctx::{CliError, CliResult, Ctx},
     dispatch,
 };
@@ -18,8 +19,11 @@ pub fn print_error(ctx: &Ctx, e: &CliError) {
 /// The prompt of `buriti` (the server runs in the same process).
 pub async fn run_embedded(mut ctx: Ctx) {
     ctx.in_prompt = true;
-    println!("Type `help` for the commands, `exit` to close this prompt (the server keeps running; `shutdown` or Ctrl+C stops it).\n");
+    println!("Type `help` for the commands, `exit` to close this prompt (the server keeps running; `shutdown`, or Ctrl+C twice at an empty prompt, stops it).\n");
     repl(&mut ctx).await;
+    if super::lineedit::quit_requested() {
+        return; // Ctrl+C twice: the server is being stopped
+    }
     println!("(prompt closed; the server is still running, Ctrl+C stops it)");
 }
 
@@ -33,8 +37,7 @@ pub async fn run_cli_only(ctx: &mut Ctx) -> CliResult {
 
 async fn repl(ctx: &mut Ctx) {
     loop {
-        ctx.raw("buriti> ");
-        let Some(line) = ctx.lines().next().await else { break };
+        let Some(line) = ctx.ask("buriti> ", Hist::Disk).await else { break };
         let words = match split_line(&line) {
             Ok(w) => w,
             Err(e) => {

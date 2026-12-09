@@ -93,7 +93,11 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
     if given.is_empty() || !ct_eq(given, &key) {
         return deny("API key missing or incorrect. Copy the key from the \"API\" screen of Buriti and send `Authorization: Bearer <key>` (or `x-api-key: <key>`).");
     }
-    next.run(req).await
+    // developer panel: one line per request (method, path, status, time; never a body or a query)
+    let (method, path, t0) = (req.method().to_string(), req.uri().path().to_string(), std::time::Instant::now());
+    let r = next.run(req).await;
+    crate::devpanel::log_request(&method, &path, r.status().as_u16(), t0.elapsed().as_millis());
+    r
 }
 
 pub(crate) fn model_id(s: &crate::config::Settings) -> String {
@@ -561,7 +565,9 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     if constraint.is_some() && uses_tools {
         return Err(bad_request("`response_format` cannot be combined with `tools` in this version."));
     }
+    let keep = crate::idle::parse_keep_alive(&body).map_err(bad_request)?;
     let (engine, lease) = ready_engine_for(st, body.get("model").and_then(Value::as_str)).await?;
+    engine.set_keep_alive(keep);
     // D129: typed translation content becomes the template's instruction, only for a model whose template takes it
     let mut plain = plain;
     if plain.is_some() && engine.typed_translation() && crate::translate_typed::rewrite(&mut body).map_err(|e| bad_request(crate::errcode::english(&e)))? {
@@ -796,10 +802,15 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     };
     let suffix = body.get("suffix").and_then(Value::as_str).map(str::to_string);
     let has_suffix = suffix.is_some();
+    let keep = match crate::idle::parse_keep_alive(&body) {
+        Ok(k) => k,
+        Err(m) => return bad_request(m),
+    };
     let (engine, lease) = match ready_engine_for(&st, body.get("model").and_then(Value::as_str)).await {
         Ok(e) => e,
         Err(r) => return r,
     };
+    engine.set_keep_alive(keep);
     let req = CompletionRequest {
         prompt,
         suffix,

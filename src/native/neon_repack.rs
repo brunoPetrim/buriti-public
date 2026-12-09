@@ -32,6 +32,13 @@
 //! A 16-byte load at row pair `rp` gives rows (2rp, 2rp + 1), 8 bytes each: the operand `smmla` wants (a 2 x 8 matrix), and, with
 //! the 8 activation bytes duplicated, the operand `sdot` wants (lanes [row 2rp: k0..3, row 2rp: k4..7, row 2rp+1: k0..3, ...]).
 //!
+//! Q5_K (ROADMAP item 34a, 1440 bytes, +2.3% over the 8 x 176 of the file; `d` and `dmin` stay f16 and are converted with `fcvtl`):
+//!   [  0..16)   d f16 x 8      [ 16..32)  dmin f16 x 8      [ 32..96)  scales u8 [g 0..8][row 0..8]      [ 96..160)  mins u8 [g][row]
+//!   [160..1184) qs: as Q4_K (chunk k 0..16, row 0..8, 8 bytes)      [1184..1440) qh: [chunk c 0..4][row 0..8][8 bytes] = bytes 8c..8c+8
+//!               of the 32 `qh` bytes of the row; the 5th bit of the elements of sub-block g is bit g of those bytes.
+//! The Q5_K kernel is the Q4_K kernel plus the 5th bit, and it is bit-identical to the scalar path (`dot_row_q_impl`) and to the plain
+//! NEON kernel `neon::dot_q5k`, for the same reason as Q4_K.
+//!
 //! Memory: this is an anonymous copy of the weights (like the x86 repack): Q4_K 1.056x and Q6_K 1.010x the file bytes, while the
 //! original file-backed pages are no longer read (the kernel may drop them; only on Windows does the loader release them
 //! explicitly). On a phone with little RAM `BURITI_NO_REPACK=1` keeps the memory-mapped weights only.
@@ -57,6 +64,14 @@ const Q6_D: usize = 0;
 const Q6_SC: usize = 32;
 const Q6_Q: usize = 160;
 const ROW6: usize = 210;
+const BB5: usize = 1440;
+const Q5_D: usize = 0;
+const Q5_DMIN: usize = 16;
+const Q5_SC: usize = 32;
+const Q5_MN: usize = 96;
+const Q5_Q: usize = 160;
+const Q5_QH: usize = 1184;
+const ROW5: usize = 176;
 
 // Test hook (tests only): a deliberately planted defect in a kernel, to prove that the tests fail on it. Compiles to `false`.
 #[cfg(test)]
@@ -86,6 +101,7 @@ pub fn repack_group(kind: ArmKind, rows: [&[u8]; 8], nb: usize, out: &mut [u8]) 
     match kind {
         ArmKind::Q4K => repack_q4k(rows, nb, out),
         ArmKind::Q6K => repack_q6k(rows, nb, out),
+        ArmKind::Q5K => repack_q5k(rows, nb, out),
         k => repack32(k, rows, nb, out),
     }
 }
@@ -148,6 +164,29 @@ fn repack_q4k(rows: [&[u8]; 8], nb: usize, out: &mut [u8]) {
             }
             for k in 0..16 {
                 o[Q4_Q + k * 64 + r * 8..Q4_Q + k * 64 + r * 8 + 8].copy_from_slice(&blk[16 + k * 8..16 + k * 8 + 8]);
+            }
+        }
+    }
+}
+
+fn repack_q5k(rows: [&[u8]; 8], nb: usize, out: &mut [u8]) {
+    assert_eq!(out.len(), nb * BB5);
+    for i in 0..nb {
+        let o = &mut out[i * BB5..(i + 1) * BB5];
+        for r in 0..8 {
+            let blk = &rows[r][i * ROW5..(i + 1) * ROW5];
+            o[Q5_D + 2 * r..Q5_D + 2 * r + 2].copy_from_slice(&blk[0..2]);
+            o[Q5_DMIN + 2 * r..Q5_DMIN + 2 * r + 2].copy_from_slice(&blk[2..4]);
+            for g in 0..8 {
+                let (sc, mn) = scale_min_k4(g, &blk[4..16]);
+                o[Q5_SC + g * 8 + r] = sc as u8; // 0..63
+                o[Q5_MN + g * 8 + r] = mn as u8; // 0..63
+            }
+            for k in 0..16 {
+                o[Q5_Q + k * 64 + r * 8..Q5_Q + k * 64 + r * 8 + 8].copy_from_slice(&blk[48 + k * 8..48 + k * 8 + 8]);
+            }
+            for c in 0..4 {
+                o[Q5_QH + c * 64 + r * 8..Q5_QH + c * 64 + r * 8 + 8].copy_from_slice(&blk[16 + c * 8..16 + c * 8 + 8]);
             }
         }
     }
@@ -243,30 +282,45 @@ unsafe fn quad_totals<const MM: bool, const N: usize>(isum: &[[int32x4_t; 4]; N]
     }
 }
 
-/// Q4_K: group of 8 rows (`nb` blocks of `BB4` bytes at `w`) times `N` activations. `MM` selects `smmla` (N even) over `sdot`.
-/// Per (row, activation) the float operations are those of `neon::dot_q4k_g`: `acc += a.d * (d * sumi - dmin * summ)`, blocks in order.
+/// Q4_K (`H` = false) or Q5_K (`H` = true: the same plus the 5th bit): group of 8 rows (`nb` blocks of `BB4` / `BB5` bytes at `w`)
+/// times `N` activations. `MM` selects `smmla` (N even) over `sdot`.
+/// Per (row, activation) the float operations are those of `neon::dot_q4k_g` / `dot_q5k_g`: `acc += a.d * (d * sumi - dmin * summ)`, blocks in order.
 #[inline(always)]
-unsafe fn gemm_q4k_g<const MM: bool, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+unsafe fn gemm_q4k_g<const MM: bool, const H: bool, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
     assert!(!MM || N % 2 == 0);
     for x in a.iter() {
         assert!(x.q.len() >= nb * 256 && x.d.len() >= nb && x.bsums.len() >= nb * 16, "activation too short");
     }
-    let m4 = vdupq_n_u8(0x0F);
+    let (m4, ten) = (vdupq_n_u8(0x0F), vdupq_n_u8(0x10));
+    let (bbk, o_sc, o_mn, o_q) = if H { (BB5, Q5_SC, Q5_MN, Q5_Q) } else { (BB4, Q4_SC, Q4_MN, Q4_Q) };
     let mut facc = [[vdupq_n_f32(0.0); 2]; N];
     for i in 0..nb {
-        let b = w.add(i * BB4);
-        let dv = [vld1q_f32(b.add(Q4_D) as *const f32), vld1q_f32(b.add(Q4_D + 16) as *const f32)];
-        let dminv = [vld1q_f32(b.add(Q4_DMIN) as *const f32), vld1q_f32(b.add(Q4_DMIN + 16) as *const f32)];
+        let b = w.add(i * bbk);
+        let (dv, dminv) = if H {
+            ([cvt4(b.add(Q5_D)), cvt4(b.add(Q5_D + 8))], [cvt4(b.add(Q5_DMIN)), cvt4(b.add(Q5_DMIN + 8))])
+        } else {
+            (
+                [vld1q_f32(b.add(Q4_D) as *const f32), vld1q_f32(b.add(Q4_D + 16) as *const f32)],
+                [vld1q_f32(b.add(Q4_DMIN) as *const f32), vld1q_f32(b.add(Q4_DMIN + 16) as *const f32)],
+            )
+        };
         let mut isum = [[vdupq_n_s32(0); 4]; N]; // [activation (or pair)][row pair], duplicated-lane form
         for jp in 0..4 {
-            let scl = dup4(b.add(Q4_SC + 2 * jp * 8) as *const i8);
-            let sch = if plant(2) { scl } else { dup4(b.add(Q4_SC + (2 * jp + 1) * 8) as *const i8) };
+            let scl = dup4(b.add(o_sc + 2 * jp * 8) as *const i8);
+            let sch = if plant(2) { scl } else { dup4(b.add(o_sc + (2 * jp + 1) * 8) as *const i8) };
             for rp in 0..4 {
                 let (mut lo, mut hi) = ([vdupq_n_s8(0); 4], [vdupq_n_s8(0); 4]);
                 for c in 0..4 {
-                    let qv = vld1q_u8(b.add(Q4_Q + (jp * 4 + c) * 64 + rp * 16));
-                    lo[c] = vreinterpretq_s8_u8(vandq_u8(qv, m4));
-                    hi[c] = vreinterpretq_s8_u8(vshrq_n_u8::<4>(qv));
+                    let qv = vld1q_u8(b.add(o_q + (jp * 4 + c) * 64 + rp * 16));
+                    let (mut l, mut h) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
+                    if H {
+                        // 5th bit: bit 2jp of the `qh` bytes for the low nibbles (sub-block 2jp), bit 2jp+1 for the high ones
+                        let qhv = vld1q_u8(b.add(Q5_QH + (if plant(10) { c ^ 1 } else { c }) * 64 + rp * 16));
+                        l = vorrq_u8(l, vandq_u8(vtstq_u8(qhv, vdupq_n_u8(1u8 << (2 * jp))), ten));
+                        h = vorrq_u8(h, vandq_u8(vtstq_u8(qhv, vdupq_n_u8(1u8 << (if plant(9) { 2 * jp } else { 2 * jp + 1 }))), ten));
+                    }
+                    lo[c] = vreinterpretq_s8_u8(l);
+                    hi[c] = vreinterpretq_s8_u8(h);
                 }
                 if MM {
                     for pk in 0..N / 2 {
@@ -295,7 +349,7 @@ unsafe fn gemm_q4k_g<const MM: bool, const N: usize>(w: *const u8, nb: usize, a:
         // the minimum terms: summ[row] = sum over g of mn[g][row] * (bsums[2g] + bsums[2g+1]) (row order, integer)
         let mut summ = [[vdupq_n_s32(0); 2]; N];
         for g in 0..8 {
-            let mq = rows4(b.add(Q4_MN + g * 8) as *const i8);
+            let mq = rows4(b.add(o_mn + g * 8) as *const i8);
             for k in 0..N {
                 let bs = a[k].bsums[i * 16 + 2 * g] as i32 + a[k].bsums[i * 16 + 2 * g + 1] as i32;
                 if !plant(1) {
@@ -499,11 +553,19 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
 // Entry points: `_dp` needs the `dotprod` feature, `_mm` needs `i8mm` (and dotprod). Calling one is sound only after the CPU check.
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 unsafe fn q4k_dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q4k_g::<false, N>(w, nb, a, out)
+    gemm_q4k_g::<false, false, N>(w, nb, a, out)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+unsafe fn q5k_dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q4k_g::<false, true, N>(w, nb, a, out)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
+unsafe fn q5k_mm<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q4k_g::<true, true, N>(w, nb, a, out)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
 unsafe fn q4k_mm<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q4k_g::<true, N>(w, nb, a, out)
+    gemm_q4k_g::<true, false, N>(w, nb, a, out)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 unsafe fn q6k_dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
@@ -541,6 +603,8 @@ pub fn gemm<const N: usize>(kind: ArmKind, fl: ArmFlavor, w: &[u8], nb: usize, a
         match (kind, mm) {
             (ArmKind::Q4K, false) => q4k_dp::<N>(w.as_ptr(), nb, a, out),
             (ArmKind::Q4K, true) => q4k_mm::<N>(w.as_ptr(), nb, a, out),
+            (ArmKind::Q5K, false) => q5k_dp::<N>(w.as_ptr(), nb, a, out),
+            (ArmKind::Q5K, true) => q5k_mm::<N>(w.as_ptr(), nb, a, out),
             (ArmKind::Q6K, false) => q6k_dp::<N>(w.as_ptr(), nb, a, out),
             (ArmKind::Q6K, true) => q6k_mm::<N>(w.as_ptr(), nb, a, out),
             (ArmKind::Q8_0, false) => q8_0_dp::<N>(w.as_ptr(), nb, a, out),
@@ -623,7 +687,7 @@ pub fn random_rows(kind: ArmKind, rng: &mut Rng, nb: usize, extreme: bool) -> Ve
     let sb = kind.src_block();
     let mut v: Vec<u8> = (0..8 * nb * sb).map(|_| (rng.next() & 0xFF) as u8).collect();
     let d_at: &[usize] = match kind {
-        ArmKind::Q4K => &[0, 2],
+        ArmKind::Q4K | ArmKind::Q5K => &[0, 2],
         ArmKind::Q6K => &[208],
         _ => &[0],
     };
@@ -657,6 +721,7 @@ pub fn random_act(kind: ArmKind, rng: &mut Rng, nb: usize, extreme: bool, salt: 
 pub fn dtype_of(kind: ArmKind) -> super::Dtype {
     match kind {
         ArmKind::Q4K => super::Dtype::Q4K,
+        ArmKind::Q5K => super::Dtype::Q5K,
         ArmKind::Q6K => super::Dtype::Q6K,
         ArmKind::Q8_0 => super::Dtype::Q8_0,
         ArmKind::Q4_0 => super::Dtype::Q4_0,
@@ -783,6 +848,34 @@ const B32_KINDS: [ArmKind; 3] = [ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0];
 /// a failure here (for instance the `fcvtl` scale conversion) switches off only these three kinds, not the Q4_K / Q6_K repack.
 pub fn self_test_b32(fl: ArmFlavor) -> bool {
     self_test_kinds(fl, &B32_KINDS, &|v| v)
+}
+
+const Q5K_KINDS: [ArmKind; 1] = [ArmKind::Q5K];
+
+/// Self-test of the Q5_K repack: strict equality with the non-repacked dotprod kernel (itself bit-identical to the scalar path). Kept apart
+/// so that a failure here (for instance the `fcvtl` scale conversion) switches off only Q5_K, not the Q4_K / Q6_K repack.
+pub fn self_test_q5k(fl: ArmFlavor) -> bool {
+    self_test_kinds(fl, &Q5K_KINDS, &|v| v)
+}
+
+/// Is the Q5_K repack usable in this process? (`flavor()` is `Some`, the NEON Q5_K kernels passed their self-test and so did this one; once.)
+pub fn q5k_ok() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *F.get_or_init(|| {
+            let fl = flavor();
+            let ok = fl.is_some_and(|f| super::neon::new_formats_ok() && self_test_q5k(f));
+            match (fl, ok) {
+                (Some(f), true) => eprintln!("[native] ARM64 repacked Q5_K kernels: {} (self-test passed)", if f == ArmFlavor::Mmla { "smmla" } else { "sdot" }),
+                (Some(_), false) => eprintln!("[native] warning: the repacked Q5_K kernels failed the self-test (or the NEON Q5_K kernel did); Q5_K tensors keep the generic path"),
+                _ => {}
+            }
+            ok
+        })
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    false
 }
 
 /// Are the 32-column repacked kinds usable in this process? (`flavor()` is `Some` and their own self-test passed; decided once.)
@@ -1175,6 +1268,115 @@ mod tests {
         // off ARM64 there is no repack
         #[cfg(not(target_arch = "aarch64"))]
         assert_eq!(flavor(), None);
+    }
+
+    /// Q5_K (ROADMAP item 34a): the repacked kernels equal, bit for bit, the scalar path (`dot_row_q_impl`, the strongest reference), the
+    /// plain NEON kernels of both modes and (through `same_bits`) the batch sizes 1, 4, 8 and the 8 + 4 + 1 mix, both flavors, on random and
+    /// extreme data and on several lengths.
+    #[test]
+    fn q5k_repacked_equals_scalar_and_plain_neon_bit_for_bit() {
+        let kind = ArmKind::Q5K;
+        for fl in FLAVORS {
+            for (nb, seed) in [(1usize, 3u64), (2, 5), (3, 7), (5, 11), (9, 13)] {
+                for extreme in [false, true] {
+                    assert!(same_bits(kind, fl, nb, seed, extreme, 13, &[1, 4, 8]), "{fl:?} nb={nb} seed={seed} extreme={extreme}");
+                    // against the scalar path directly
+                    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                    let rows = random_rows(kind, &mut rng, nb, extreme);
+                    let acts: Vec<Act> = (0..9).map(|k| random_act(kind, &mut rng, nb, extreme, k)).collect();
+                    let sb = kind.src_block();
+                    for chunk in [1usize, 4, 8] {
+                        let got = repacked_products(kind, fl, &rows, nb, &acts, chunk, &|v| v);
+                        for (k, g) in got.iter().enumerate() {
+                            for r in 0..8 {
+                                let row = &rows[r * nb * sb..(r + 1) * nb * sb];
+                                let want = super::super::dot_row_q_impl(Dtype::Q5K, row, &acts[k]);
+                                assert_eq!(g[r].to_bits(), want.to_bits(), "{fl:?} nb={nb} extreme={extreme} chunk={chunk} act {k} row {r}: repacked vs scalar");
+                                let legacy = unsafe { super::super::neon::dot_mode(super::super::neon::Mode::Legacy, Dtype::Q5K, row, &acts[k]) };
+                                assert_eq!(legacy.to_bits(), want.to_bits(), "legacy NEON Q5_K vs scalar");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Teeth for Q5_K: the two planted defects of the 5th bit (the high nibbles read the low bit; the qh chunks swapped) and the shared ones
+    /// (no min term, wrong scale, wrong uzp lane) are caught, the unplanted run passes; the Q5_K self-test sees them too.
+    #[test]
+    fn q5k_planted_kernel_bugs_are_caught() {
+        for (n, fl) in [(9u8, ArmFlavor::Sdot), (10, ArmFlavor::Sdot), (9, ArmFlavor::Mmla), (10, ArmFlavor::Mmla), (1, ArmFlavor::Sdot), (2, ArmFlavor::Sdot), (4, ArmFlavor::Mmla)] {
+            assert!(same_bits(ArmKind::Q5K, fl, 3, 9, false, 8, &[8]), "unplanted must pass");
+            assert!(!with_plant(n, || same_bits(ArmKind::Q5K, fl, 3, 9, false, 8, &[8])), "plant {n} (Q5K {fl:?}) was not caught");
+        }
+        assert!(!with_plant(9, || self_test_q5k(ArmFlavor::Sdot)));
+        assert!(!with_plant(10, || self_test_q5k(ArmFlavor::Mmla)));
+        for fl in FLAVORS {
+            assert!(self_test_q5k(fl));
+            assert!(!self_test_kinds(fl, &Q5K_KINDS, &|v| f32::from_bits(v.to_bits() ^ 1)));
+            assert!(!self_test_kinds(fl, &Q5K_KINDS, &|_| f32::NAN));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        assert!(!q5k_ok(), "off ARM64 there is no repack");
+    }
+
+    /// The Q5_K layout is where the module comment says, its size is the stated overhead, and a corrupted buffer is noticed (also in the
+    /// 5th-bit area and in the f16 scales).
+    #[test]
+    fn q5k_layout_decodes_and_corruption_is_caught() {
+        let (nb, kind) = (3usize, ArmKind::Q5K);
+        let mut rng = Rng(23);
+        let rows = random_rows(kind, &mut rng, nb, false);
+        let rws: [&[u8]; 8] = std::array::from_fn(|r| &rows[r * nb * ROW5..(r + 1) * nb * ROW5]);
+        let mut w = vec![0u8; nb * BB5];
+        repack_group(kind, rws, nb, &mut w);
+        for i in 0..nb {
+            for r in 0..8 {
+                let blk = &rows[(r * nb + i) * ROW5..(r * nb + i + 1) * ROW5];
+                let o = i * BB5;
+                assert_eq!(&w[o + Q5_D + 2 * r..o + Q5_D + 2 * r + 2], &blk[0..2]);
+                assert_eq!(&w[o + Q5_DMIN + 2 * r..o + Q5_DMIN + 2 * r + 2], &blk[2..4]);
+                for g in 0..8 {
+                    let (sc, mn) = scale_min_k4(g, &blk[4..16]);
+                    assert_eq!(w[o + Q5_SC + g * 8 + r] as i32, sc);
+                    assert_eq!(w[o + Q5_MN + g * 8 + r] as i32, mn);
+                }
+                for k in 0..16 {
+                    assert_eq!(&w[o + Q5_Q + k * 64 + r * 8..o + Q5_Q + k * 64 + r * 8 + 8], &blk[48 + 8 * k..48 + 8 * k + 8]);
+                }
+                for c in 0..4 {
+                    assert_eq!(&w[o + Q5_QH + c * 64 + r * 8..o + Q5_QH + c * 64 + r * 8 + 8], &blk[16 + 8 * c..16 + 8 * c + 8]);
+                }
+            }
+        }
+        assert_eq!(BB5, Q5_QH + 4 * 64);
+        assert_eq!(ArmKind::Q5K.bb(), BB5);
+        assert_eq!(ArmKind::Q5K.src_block(), ROW5);
+        assert!(BB5 % 32 == 0, "groups must be a whole number of 32-byte chunks (Repacked::buf)");
+        assert!(BB5 as f64 / (8.0 * ROW5 as f64) - 1.0 < 0.0228, "the overhead is 2.3%");
+        let acts: Vec<Act> = (0..4).map(|k| random_act(kind, &mut rng, nb, false, k)).collect();
+        let run = |w: &[u8]| {
+            let mut o = [[0f32; 8]; 4];
+            gemm::<4>(kind, ArmFlavor::Sdot, w, nb, &std::array::from_fn(|k| &acts[k]), &mut o);
+            o
+        };
+        let good = run(&w);
+        let plants: Vec<(&str, Box<dyn Fn(&mut Vec<u8>)>)> = vec![
+            ("swap two rows of the weight stream", Box::new(|w: &mut Vec<u8>| (0..8).for_each(|j| w.swap(Q5_Q + j, Q5_Q + 8 + j)))),
+            ("swap two scales", Box::new(|w: &mut Vec<u8>| w.swap(Q5_SC, Q5_SC + 1))),
+            ("flip a weight byte", Box::new(|w: &mut Vec<u8>| w[Q5_Q + 100] ^= 0x5A)),
+            ("flip a 5th-bit byte", Box::new(|w: &mut Vec<u8>| w[Q5_QH + 70] ^= 0xFF)),
+            ("swap two 5th-bit rows", Box::new(|w: &mut Vec<u8>| (0..8).for_each(|j| w.swap(Q5_QH + j, Q5_QH + 8 + j)))),
+            ("change the f16 d of row 0", Box::new(|w: &mut Vec<u8>| w[1] ^= 0x10)),
+            ("change the f16 dmin of row 3", Box::new(|w: &mut Vec<u8>| w[Q5_DMIN + 7] ^= 0x10)),
+        ];
+        for (name, f) in plants {
+            let mut bad = w.clone();
+            f(&mut bad);
+            let o = run(&bad);
+            assert!(!(0..4).all(|k| (0..8).all(|r| o[k][r].to_bits() == good[k][r].to_bits())), "Q5K: the plant '{name}' was not noticed");
+        }
     }
 
     /// The emulated instructions follow the ARM definitions (small cases worked by hand). Off ARM64 only: on ARM the real

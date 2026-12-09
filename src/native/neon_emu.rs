@@ -320,3 +320,17 @@ pub fn vmulq_n_f32(a: float32x4_t, n: f32) -> float32x4_t {
 pub fn vfmaq_f32(a: float32x4_t, b: float32x4_t, c: float32x4_t) -> float32x4_t {
     [b[0].mul_add(c[0], a[0]), b[1].mul_add(c[1], a[1]), b[2].mul_add(c[2], a[2]), b[3].mul_add(c[3], a[3])]
 }
+
+// ---- Emulation of the instructions used by `neon_attn.rs` (the f16 KV-cache attention). Same rule: plain arrays, lane order as in the manual. ----
+
+#[allow(dead_code)] // used by neon_attn.rs (its own copy of this file); unused in the kernels copy
+/// `vpaddq_f32(a, b)` (`faddp`): pairwise sums, [a0+a1, a2+a3, b0+b1, b2+b3].
+pub fn vpaddq_f32(a: float32x4_t, b: float32x4_t) -> float32x4_t {
+    [a[0] + a[1], a[2] + a[3], b[0] + b[1], b[2] + b[3]]
+}
+
+#[allow(dead_code)]
+/// `vgetq_lane_f32::<L>(a)`: lane L as a scalar.
+pub fn vgetq_lane_f32<const L: i32>(a: float32x4_t) -> f32 {
+    a[L as usize]
+}

@@ -1,0 +1,140 @@
+//! Terminal "raw" mode for the line editor of the prompt, with no crate: a few declarations of functions the platform already has
+//! (`std` links libc on Unix and kernel32 on Windows). This file imports nothing from the rest of the program, so it can be
+//! type-checked alone for any target:
+//! `rustc --edition 2021 --crate-type lib --emit=metadata --target x86_64-unknown-linux-gnu src/cli/termraw.rs`.
+//!
+//! * Unix: `tcgetattr` into an opaque, oversized, aligned buffer (the layout of `struct termios` differs between Linux and macOS and is
+//!   never looked at), `cfmakeraw` on that buffer, `tcsetattr` to apply it, and the saved copy to restore. Raw mode turns off the
+//!   signal keys, so Ctrl+C arrives as the byte 3 and the editor decides what it does (D222: drop the line, a hint, a second one
+//!   leaves; it no longer raises SIGINT).
+//! * Windows: `GetConsoleMode` / `SetConsoleMode` on the input handle (no line input, no echo, no "processed input" so Ctrl+C arrives
+//!   as the byte 3 like on Unix, virtual terminal input so the arrows arrive as escape sequences) and on the output handle (virtual
+//!   terminal processing, so the escape sequences that redraw the line work).
+//! * Any other target, or any call that fails: `enter` gives `None` and the prompt keeps reading whole lines, as before.
+
+/// While this value lives the terminal is in raw mode; dropping it restores the mode that was set before.
+pub struct RawGuard {
+    inner: imp::Saved,
+}
+
+impl RawGuard {
+    pub fn enter() -> Option<RawGuard> {
+        imp::enter().map(|inner| RawGuard { inner })
+    }
+}
+
+impl Drop for RawGuard {
+    fn drop(&mut self) {
+        imp::restore(&self.inner);
+    }
+}
+
+#[cfg(unix)]
+mod imp {
+    use std::os::raw::c_int;
+
+    /// Larger than `struct termios` on every Unix that Rust supports (60 bytes on Linux, 72 on macOS and the BSDs), 8-byte aligned.
+    #[repr(C, align(8))]
+    #[derive(Clone)]
+    pub struct Saved([u8; 512]);
+
+    extern "C" {
+        fn tcgetattr(fd: c_int, t: *mut Saved) -> c_int;
+        fn tcsetattr(fd: c_int, action: c_int, t: *const Saved) -> c_int;
+        fn cfmakeraw(t: *mut Saved);
+    }
+
+    const TCSADRAIN: c_int = 1; // the same value on Linux, macOS and the BSDs
+
+    pub fn enter() -> Option<Saved> {
+        let mut old = Saved([0; 512]);
+        // SAFETY: `old` is bigger than any `struct termios` and suitably aligned; fd 0 is the standard input.
+        if unsafe { tcgetattr(0, &mut old) } != 0 {
+            return None;
+        }
+        let mut raw = old.clone();
+        // SAFETY: same buffer rules; `cfmakeraw` only edits the structure that `tcgetattr` filled.
+        unsafe { cfmakeraw(&mut raw) };
+        // SAFETY: `raw` holds a valid termios.
+        if unsafe { tcsetattr(0, TCSADRAIN, &raw) } != 0 {
+            return None;
+        }
+        Some(old)
+    }
+
+    pub fn restore(s: &Saved) {
+        // SAFETY: `s` is what `tcgetattr` returned.
+        unsafe { tcsetattr(0, TCSADRAIN, s) };
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::os::raw::c_void;
+
+    pub struct Saved {
+        input: (*mut c_void, u32),
+        output: (*mut c_void, u32),
+    }
+
+    extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn GetConsoleMode(h: *mut c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(h: *mut c_void, mode: u32) -> i32;
+    }
+
+    const STD_INPUT: u32 = 0xFFFF_FFF6; // (DWORD)-10
+    const STD_OUTPUT: u32 = 0xFFFF_FFF5; // (DWORD)-11
+    const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
+    const ENABLE_LINE_INPUT: u32 = 0x0002;
+    const ENABLE_ECHO_INPUT: u32 = 0x0004;
+    const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+
+    fn handle(which: u32) -> Option<(*mut c_void, u32)> {
+        // SAFETY: plain kernel32 calls; the handle is only used with the console functions below.
+        unsafe {
+            let h = GetStdHandle(which);
+            if h.is_null() || h as isize == -1 {
+                return None;
+            }
+            let mut mode = 0u32;
+            (GetConsoleMode(h, &mut mode) != 0).then_some((h, mode))
+        }
+    }
+
+    pub fn enter() -> Option<Saved> {
+        let input = handle(STD_INPUT)?;
+        let output = handle(STD_OUTPUT)?;
+        // SAFETY: handles of the console, modes read from it just above.
+        unsafe {
+            if SetConsoleMode(output.0, output.1 | ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0 {
+                return None;
+            }
+            // no "processed input" either: Ctrl+C then arrives as the byte 3 (like the Unix raw mode) and the editor decides what it does
+            let new_in = (input.1 & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
+            if SetConsoleMode(input.0, new_in) == 0 {
+                SetConsoleMode(output.0, output.1);
+                return None;
+            }
+        }
+        Some(Saved { input, output })
+    }
+
+    pub fn restore(s: &Saved) {
+        // SAFETY: the handles and modes saved by `enter`.
+        unsafe {
+            SetConsoleMode(s.input.0, s.input.1);
+            SetConsoleMode(s.output.0, s.output.1);
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+mod imp {
+    pub struct Saved;
+    pub fn enter() -> Option<Saved> {
+        None
+    }
+    pub fn restore(_: &Saved) {}
+}

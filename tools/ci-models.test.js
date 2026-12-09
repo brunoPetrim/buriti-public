@@ -91,6 +91,65 @@ test("compareTokens: a negative gap is a sampler adjustment (repeat penalty), no
   assert.strictEqual(r.near_tie, false);
 });
 
+test("tie class: a sampler-adjusted divergence is 'unknown (gap on raw logits)', never 'not a near-tie' (the real Llama 3.2 1B prompt code of the 0.5.2 reports, gap -0.711)", () => {
+  // golden emitted t4 (raw logprob -1.2) while the run emitted Y whose raw logprob in the golden is -0.489: gap -0.711 (the sampler had changed the pick)
+  const gt = seq(6);
+  gt[4] = tk("t4", -1.2, [["Y", -0.489], ["t4", -1.2]]);
+  const rt = seq(6);
+  rt[4] = tk("Y", -0.489, [["Y", -0.489], ["t4", -1.2]]);
+  const c = M.compareTokens({ tokens: gt }, { tokens: rt });
+  assert.strictEqual(c.tie_gap, -0.711);
+  assert.strictEqual(c.sampler_adjusted, true);
+  assert.strictEqual(c.near_tie, false);
+  assert.strictEqual(c.tie_class, "unknown (gap on raw logits)");
+  // the other two classes keep their names
+  gt[4] = tk("t4", -0.5, [["t4", -0.5], ["Y", -0.51]]);
+  rt[4] = tk("Y", -0.5, [["Y", -0.5], ["t4", -0.52]]);
+  assert.strictEqual(M.compareTokens({ tokens: gt }, { tokens: rt }).tie_class, "near-tie");
+  gt[4] = tk("t4", -0.5, [["t4", -0.5], ["Y", -5.5]]);
+  rt[4] = tk("Y", -0.5, [["Y", -0.5], ["t4", -6.5]]);
+  assert.strictEqual(M.compareTokens({ tokens: gt }, { tokens: rt }).tie_class, "not a near-tie");
+  // the run level counts it, and the human report prints the words
+  const g2 = seq(6); g2[4] = tk("t4", -1.2, [["Y", -0.489], ["t4", -1.2]]);
+  const r2 = seq(6); r2[4] = tk("Y", -0.489, [["Y", -0.489], ["t4", -1.2]]);
+  const cmp = M.compareRun({ prompts: [{ id: "p", tokens: g2 }] }, { runs: [{ prompt_id: "p", ok: true, tokens: r2 }] }, 6);
+  assert.strictEqual(cmp.diverged_at_a_near_tie, 0);
+  assert.strictEqual(cmp.diverged_tie_unknown_sampler_adjusted, 1);
+  const L = [];
+  M.renderModelsMd(L, { status: "measured", note: "", not_covered: [], disk_notes: [], batch_checks: [], convert: [], summary: { runs: 1, same: 0, diverges_late: 1, diverges_early: 0, no_golden: 0, failed: 0 },
+    runs: [{ kind: "family", label: "llama3.2-1b", verdict: "diverges late", status: "ok", file: "f", size: 1, sha256: "a", platform: "linux", arch: "arm64", comparison: cmp, digests: [] }] });
+  const txt = L.join("\n");
+  assert.match(txt, /tie: unknown \(gap on raw logits/);
+  assert.doesNotMatch(txt, /not a near-tie/);
+});
+
+test("golden coverage: the report names the families that have no golden, per golden set", () => {
+  const root = tmp("cm-cov-");
+  fs.mkdirSync(path.join(root, "src"));
+  const entry = (id, sha) => `CatalogEntry { id: "${id}", file: "${id}.gguf", url: "https://huggingface.co/x/${id}.gguf", size: 10, sha256: "${sha}" },`;
+  const shaA = "a".repeat(64), shaB = "b".repeat(64);
+  // catalog.rs: the first split chunk is the struct definition, entries follow
+  fs.writeFileSync(path.join(root, "src", "catalog.rs"), "struct X; CatalogEntry {} \n" + entry("qwen3-0.6b", shaA) + "\n" + entry("llama3.2-1b", shaB));
+  const gdir = (d, shas) => { fs.mkdirSync(path.join(root, d), { recursive: true }); shas.forEach((h, i) => fs.writeFileSync(path.join(root, d, `golden-x${i}-${h.slice(0, 12)}.json`), JSON.stringify({ schema: M.SCHEMA_GOLDEN, model: { sha256: h }, prompts: [] }))); };
+  gdir("tools/fixtures/models", [shaA, shaB]);
+  gdir("tools/fixtures/models-ropef64", [shaA]);
+  const c = M.goldenCoverage(root);
+  assert.strictEqual(c.status, "measured");
+  const [d, f64] = c.sets;
+  assert.deepStrictEqual(d.families_with_golden, ["qwen3-0.6b", "llama3.2-1b"]);
+  assert.ok(d.families_without_golden.includes("gemma3-1b") && !d.families_without_golden.includes("qwen3-0.6b"));
+  assert.deepStrictEqual(f64.families_with_golden, ["qwen3-0.6b"]);
+  assert.ok(f64.families_without_golden.includes("llama3.2-1b"), "a golden in the other set does not count");
+  // the human report lists them and marks the set the runs used
+  const L = [];
+  M.renderModelsMd(L, { status: "measured", note: "", not_covered: [], disk_notes: [], batch_checks: [], convert: [], runs: [], summary: { runs: 0, same: 0, diverges_late: 0, diverges_early: 0, no_golden: 0, failed: 0 }, golden_set_used: "rope_f64", golden_coverage: c });
+  const txt = L.join("\n");
+  assert.match(txt, /golden set BURITI_ROPE_F64=1 \(rope_f64 input\) \(the set these runs were compared with\): 1 of 11 families have a golden; WITHOUT a golden: .*llama3\.2-1b/);
+  assert.match(txt, /golden set default route \(f32 RoPE\): 2 of 11 families have a golden; WITHOUT a golden: .*gemma3-1b/);
+  // an unreadable catalog is "unknown", not "all covered"
+  assert.strictEqual(M.goldenCoverage(tmp("cm-nocat-")).status, "unknown");
+});
+
 test("compareRun verdicts: same / diverges late / diverges early / no golden / could not compare, and the drift note", () => {
   const g = golden(seq(24));
   assert.strictEqual(M.compareRun(g, run(seq(24))).verdict, "same");

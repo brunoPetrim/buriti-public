@@ -126,6 +126,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::organize_api::routes())
         // certificates, proxy and the connection test (D138)
         .merge(crate::netcfg::routes())
+        // loaded models with the time left, server log lines and answer speed (developer panel, keep_alive)
+        .merge(crate::devpanel::routes())
         // "Report this problem": redaction, prefilled GitHub issue link, last crash (D143)
         .merge(crate::report::routes())
         // command reference and `ps` of the Buriti CLI (`src/cli/`)

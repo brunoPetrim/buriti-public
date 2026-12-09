@@ -614,6 +614,8 @@ pub struct Assembler {
     reason: &'static str,
     /// (prompt, completion) tokens as the engine counted them
     usage: Option<(u64, u64)>,
+    /// prompt tokens counted before the stream started
+    announced: Option<u64>,
     chunks: u64,
     tool_error: Option<String>,
     pub error: Option<String>,
@@ -636,6 +638,7 @@ impl Assembler {
             early: false,
             reason: "end_turn",
             usage: None,
+            announced: None,
             chunks: 0,
             tool_error: None,
             error: None,
@@ -647,10 +650,16 @@ impl Assembler {
         json!({ "input_tokens": p, "output_tokens": c })
     }
 
-    /// `message_start`: the usage is not known yet (the engine reports it with its last chunk); `message_delta` carries it.
+    /// The prompt size counted before the stream starts (see `count_prompt`); `None` when it could not be counted.
+    pub fn announce_input_tokens(&mut self, n: Option<u64>) {
+        self.announced = n;
+    }
+
+    /// `message_start`: `input_tokens` is the prompt count made before the stream (0 when it could not be counted); the
+    /// output count is not known yet. `message_delta` carries the engine's final usage.
     pub fn start(&self) -> Vec<Value> {
         let m = json!({ "id": self.id, "type": "message", "role": "assistant", "model": self.model, "content": [], "stop_reason": null, "stop_sequence": null,
-            "usage": { "input_tokens": 0, "output_tokens": 0 } });
+            "usage": { "input_tokens": self.announced.unwrap_or(0), "output_tokens": 0 } });
         vec![ev("message_start", json!({ "message": m }))]
     }
 
@@ -873,12 +882,17 @@ pub async fn messages_handler(State(st): State<Shared>, raw: Bytes) -> Response 
         Err(e) => return bad(e),
     };
     model_for_core(&mut conv.chat, conv.model.as_deref().unwrap_or(""));
+    // a stream announces the prompt size in `message_start` (before any token exists): count it first, with the very path of
+    // `count_tokens`. Best effort: images, an engine that cannot count, or any failure leave 0 there (the request still runs and
+    // its own error, if any, comes from `start_chat` below).
+    let announced = if conv.stream && !conv.has_images { count_prompt(&st, &conv.chat, conv.raw.as_bytes()).await.ok().flatten() } else { None };
     let ChatRun { upstream, tool, .. } = match openai::start_chat(&st, conv.chat, conv.raw.as_bytes()).await {
         Ok(r) => r,
         Err(r) => return convert_error(r).await,
     };
     let model = openai::model_id(&*st.settings.read().await);
     let mut a = Assembler::new(model, conv.thinking, conv.stops, tool);
+    a.announce_input_tokens(announced);
     let events = Box::pin(sse_events(upstream));
     if conv.stream {
         let queue: VecDeque<Bytes> = a.start().iter().map(sse).collect();
@@ -941,31 +955,38 @@ pub async fn count_tokens_handler(State(st): State<Shared>, raw: Bytes) -> Respo
         return bad("Image blocks cannot be counted: the number of tokens of an image depends on the vision model and its tiling.");
     }
     model_for_core(&mut conv.chat, conv.model.as_deref().unwrap_or(""));
-    let (engine, _lease) = match openai::ready_engine_for(&st, conv.chat.get("model").and_then(Value::as_str)).await {
+    match count_prompt(&st, &conv.chat, conv.raw.as_bytes()).await {
+        Ok(Some(n)) => Json(json!({ "input_tokens": n })).into_response(),
+        Ok(None) => bad("The active engine cannot count tokens: use Buriti's own engine (Settings, Engine)."),
+        Err(r) => r,
+    }
+}
+
+/// The prompt tokens of a converted request (the prompt after the chat template, with tools when the request has them): the ONE
+/// counting path of `count_tokens` and of `message_start.usage.input_tokens`, so the two numbers always agree. `Ok(None)`: the
+/// engine in use cannot count (llama.cpp). `Err`: the response to send (a request error, or the engine could not be made ready).
+async fn count_prompt(st: &Shared, chat: &Value, raw: &[u8]) -> Result<Option<u64>, Response> {
+    let (engine, _lease) = match openai::ready_engine_for(st, chat.get("model").and_then(Value::as_str)).await {
         Ok(e) => e,
-        Err(r) => return convert_error(r).await,
+        Err(r) => return Err(convert_error(r).await),
     };
-    let msgs: Vec<ChatMsg> = if tools::wants_tools(&conv.chat) {
-        match tools::plan(&conv.chat, conv.raw.as_bytes(), &engine.tool_support()) {
+    let msgs: Vec<ChatMsg> = if tools::wants_tools(chat) {
+        match tools::plan(chat, raw, &engine.tool_support()) {
             Ok(p) => p.messages,
-            Err(e) => return bad(e),
+            Err(e) => return Err(bad(e)),
         }
     } else {
         let mut v = Vec::new();
-        for m in conv.chat["messages"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        for m in chat["messages"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
             match openai::content_text(&m["content"]) {
                 Ok(content) => v.push(ChatMsg { role: m["role"].as_str().unwrap_or("user").to_string(), content }),
-                Err(e) => return bad(e),
+                Err(e) => return Err(bad(e)),
             }
         }
         v
     };
-    let thinking = conv.chat["enable_thinking"].as_bool().unwrap_or(true);
-    let n = tokio::task::spawn_blocking(move || engine.count_prompt_tokens(&msgs, thinking)).await.ok().flatten();
-    match n {
-        Some(n) => Json(json!({ "input_tokens": n })).into_response(),
-        None => bad("The active engine cannot count tokens: use Buriti's own engine (Settings, Engine)."),
-    }
+    let thinking = chat["enable_thinking"].as_bool().unwrap_or(true);
+    Ok(tokio::task::spawn_blocking(move || engine.count_prompt_tokens(&msgs, thinking)).await.ok().flatten().map(|n| n as u64))
 }
 
 /// `GET /v1/models`: the OpenAI list, or the Anthropic one for a client that sends `anthropic-version`.

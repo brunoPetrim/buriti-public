@@ -1558,3 +1558,296 @@ fn json_surrogates(texts: &[String]) -> String {
     out.push(']');
     out
 }
+
+// ------------------------------------------------------------------ ring budget from the machine (D206)
+
+#[test]
+fn ring_budget_follows_the_machine() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mib = 1usize << 20;
+    let b = |total: u64, avail: Option<u64>, par: usize| super::ring_budget_for(total, avail, par, None);
+    // a big machine with a lot free: the ceiling
+    assert_eq!(b(65536, Some(50000), 1), 256 * mib);
+    // 16 GB, 12 GB free: 20% of the headroom is far above the ceiling
+    assert_eq!(b(16384, Some(12288), 1), 256 * mib);
+    // 8 GB with 3000 MiB free: headroom min(8192 - 2048 margin, 3000 - 512) = 2488 MiB; 20% = 497 MiB; shared by 4 slots: 124
+    assert_eq!(b(8192, Some(3000), 1), 256 * mib); // 20% = 497 MiB, held at the ceiling
+    assert_eq!(b(8192, Some(3000), 4), 124 * mib);
+    // 4 GB machine, 1500 MiB free: headroom min(4096 - 1638, 988) = 988 MiB -> 197 MiB
+    assert_eq!(b(4096, Some(1500), 1), 197 * mib);
+    // many slots: the floor of 32 MiB holds while there is headroom
+    assert_eq!(b(8192, Some(3000), 64), 32 * mib);
+    // almost nothing free: no ring (the behaviour of before the ring)
+    assert_eq!(b(8192, Some(700), 1), 0);
+    assert_eq!(b(4096, Some(100), 1), 0);
+    // no figure for the free RAM: the total minus the margin decides
+    assert_eq!(b(8192, None, 1), 256 * mib);
+    // the override wins, 0 switches the ring off
+    assert_eq!(super::ring_budget_for(8192, Some(700), 1, Some(300)), 300 * mib);
+    assert_eq!(super::ring_budget_for(65536, Some(50000), 1, Some(0)), 0);
+    // never above the ceiling, never between 0 and the floor, monotone in the free RAM and not increasing with the slots
+    let mut prev = 0;
+    for avail in (0..40000u64).step_by(250) {
+        let v = b(16384, Some(avail), 1);
+        assert!(v == 0 || (32 * mib..=256 * mib).contains(&v), "avail {avail}: {v}");
+        assert!(v >= prev, "avail {avail}: budget fell from {prev} to {v}");
+        prev = v;
+        for par in [2usize, 3, 8, 32] {
+            assert!(b(16384, Some(avail), par) <= v, "avail {avail} par {par}");
+        }
+    }
+    // the plan still holds the rule of ring_plan with a derived budget: never more than the budget
+    let st = 52_690_944usize;
+    for budget in [b(8192, Some(3000), 1), b(8192, Some(3000), 4), b(16384, Some(12288), 1)] {
+        let (stride, slots) = super::ring_plan(st, 8192, budget);
+        assert!(slots * st <= budget && (slots == 0 || stride % 64 == 0), "budget {budget}: {slots} slots");
+    }
+}
+
+/// Teeth: a budget that ignores the number of slots would let N sessions hold N times the intended memory.
+#[test]
+fn ring_budget_planted_bug_is_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let good = super::ring_budget_for(8192, Some(3000), 4, None);
+    PLANT.store(70, Relaxed);
+    let bad = super::ring_budget_for(8192, Some(3000), 4, None);
+    PLANT.store(0, Relaxed);
+    assert_ne!(good, bad, "the planted defect (slots ignored) was NOT detected");
+}
+
+/// Snapshot cost on a real Qwen3.5 file (ignored; needs `BURITI_TEST_MODEL=<Qwen3.5 GGUF>`): the time of one state clone (what
+/// `RecSlot::mark` and `checkpoint` do every `stride` tokens), against the time of prefill batches of 32 tokens.
+///   BURITI_TEST_MODEL=... cargo test --bin buriti snapshot_cost_real -- --ignored --nocapture
+#[test]
+#[ignore]
+fn snapshot_cost_real() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let m = Model::load(std::path::Path::new(&path)).expect("load");
+    let text = "The quick brown fox jumps over the lazy dog near the river bank while the sun sets slowly behind the distant mountains. ";
+    let mut tk = m.tok.encode_plain(&text.repeat(8));
+    tk.truncate(128);
+    let mut s = m.new_session(2048);
+    let state = m.q35.as_ref().unwrap().state_bytes();
+    // warm the state with a real prefill, timing the batches of 32
+    let mut batch_ms = Vec::new();
+    let mut pos = 0usize;
+    for c in tk.chunks(32) {
+        let t = std::time::Instant::now();
+        let start = pos;
+        pos += c.len();
+        m.forward_batch(&mut s, c, start, false);
+        batch_ms.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    let rec = s.rec.as_mut().unwrap();
+    let mut clone_ms = Vec::new();
+    for _ in 0..25 {
+        let t = std::time::Instant::now();
+        rec.checkpoint();
+        clone_ms.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    clone_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let mid = clone_ms[clone_ms.len() / 2];
+    println!(
+        "SNAPSHOT state {:.1} MiB; clone (checkpoint) over 25 rounds: min {:.2} ms, median {:.2} ms, max {:.2} ms; prefill batches of 32 tokens: {:?} ms",
+        state as f64 / 1048576.0,
+        clone_ms[0],
+        mid,
+        clone_ms[clone_ms.len() - 1],
+        batch_ms.iter().map(|x| (x * 10.0).round() / 10.0).collect::<Vec<_>>()
+    );
+    println!("SNAPSHOT median clone = {:.1}% of one prefill batch of 32 tokens ({:.1} ms)", 100.0 * mid / batch_ms[batch_ms.len() - 1], batch_ms[batch_ms.len() - 1]);
+}
+
+// ------------------------------------------------------------------ KDA mixer layer (D206): synthetic only
+
+use super::kda::{kda_mixer, KdaLayer, KdaState};
+
+fn kda_layer(seed: u64) -> KdaLayer {
+    let mut sd = seed;
+    let (e, h, s, ck, rank) = (24usize, 3usize, 8usize, 4usize, 6usize);
+    let hs = h * s;
+    let mut r = |n: usize, a: f32| rand_vec(&mut sd, n, a);
+    KdaLayer {
+        e,
+        h,
+        s,
+        conv_k: ck,
+        rank,
+        wq: r(hs * e, 0.4),
+        wk: r(hs * e, 0.4),
+        wv: r(hs * e, 0.4),
+        conv_q: r(hs * ck, 0.7),
+        conv_k_w: r(hs * ck, 0.7),
+        conv_v: r(hs * ck, 0.7),
+        f_a: r(rank * e, 0.4),
+        f_b: r(hs * rank, 0.6),
+        a_log: r(h, 1.0),
+        dt_bias: r(hs, 0.5),
+        wbeta: r(h * e, 0.5),
+        g_a: r(rank * e, 0.4),
+        g_b: r(hs * rank, 0.6),
+        o_norm: r(s, 0.3).iter().map(|x| 1.0 + x).collect(),
+        wo: r(e * hs, 0.4),
+    }
+}
+
+/// The layer in f64, written independently: the whole history in one pass (conv over the zero-padded sequence), the state
+/// stored key-major, the formulas of the module comment.
+fn kda_layer_ref(l: &KdaLayer, x: &[f32], n: usize) -> Vec<f64> {
+    let (e, h, s, ck, hs) = (l.e, l.h, l.s, l.conv_k, l.h * l.s);
+    let f = |v: &[f32]| v.iter().map(|&a| a as f64).collect::<Vec<f64>>();
+    let mat = |w: &[f32], rows: usize, cols: usize, inp: &[f64]| -> Vec<f64> { (0..rows).map(|r| (0..cols).map(|c| w[r * cols + c] as f64 * inp[c]).sum()).collect() };
+    let sg = |a: f64| 1.0 / (1.0 + (-a).exp());
+    let xs: Vec<Vec<f64>> = (0..n).map(|t| f(&x[t * e..(t + 1) * e])).collect();
+    let proj: Vec<Vec<Vec<f64>>> = [&l.wq, &l.wk, &l.wv].iter().map(|w| xs.iter().map(|xt| mat(w, hs, e, xt)).collect()).collect();
+    let taps = [&l.conv_q, &l.conv_k_w, &l.conv_v];
+    let conv = |which: usize| -> Vec<Vec<f64>> {
+        (0..n)
+            .map(|t| {
+                (0..hs)
+                    .map(|c| {
+                        let mut a = 0f64;
+                        for j in 0..ck {
+                            // output t uses inputs t - (ck - 1) + j
+                            let idx = t as i64 - (ck as i64 - 1) + j as i64;
+                            if idx >= 0 {
+                                a += taps[which][c * ck + j] as f64 * proj[which][idx as usize][c];
+                            }
+                        }
+                        a / (1.0 + (-a).exp())
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let (qc, kc, vc) = (conv(0), conv(1), conv(2));
+    let norm = |v: &[f64]| -> Vec<f64> {
+        let inv = 1.0 / (v.iter().map(|a| a * a).sum::<f64>() + 1e-6).sqrt();
+        v.iter().map(|a| a * inv).collect()
+    };
+    let mut st = vec![0f64; h * s * s]; // [head][i key][j value]
+    let mut y = vec![0f64; n * e];
+    for t in 0..n {
+        let fa = mat(&l.f_a, l.rank, e, &xs[t]);
+        let gl = mat(&l.f_b, hs, l.rank, &fa);
+        let beta: Vec<f64> = mat(&l.wbeta, h, e, &xs[t]).into_iter().map(sg).collect();
+        let ga = mat(&l.g_a, l.rank, e, &xs[t]);
+        let og = mat(&l.g_b, hs, l.rank, &ga);
+        let mut o = vec![0f64; hs];
+        for hh in 0..h {
+            let q = norm(&qc[t][hh * s..(hh + 1) * s]);
+            let k = norm(&kc[t][hh * s..(hh + 1) * s]);
+            let v = &vc[t][hh * s..(hh + 1) * s];
+            let sh = &mut st[hh * s * s..(hh + 1) * s * s];
+            for i in 0..s {
+                let c = hh * s + i;
+                let z = gl[c] + l.dt_bias[c] as f64;
+                let sp = if z > 20.0 { z } else { (1.0 + z.exp()).ln() };
+                let decay = (-(l.a_log[hh] as f64).exp() * sp).exp();
+                for j in 0..s {
+                    sh[i * s + j] *= decay;
+                }
+            }
+            let u: Vec<f64> = (0..s).map(|j| (v[j] - (0..s).map(|i| sh[i * s + j] * k[i]).sum::<f64>()) * beta[hh]).collect();
+            for i in 0..s {
+                for j in 0..s {
+                    sh[i * s + j] += k[i] * u[j];
+                }
+            }
+            let oh: Vec<f64> = (0..s).map(|j| (0..s).map(|i| sh[i * s + j] * q[i]).sum::<f64>() / (s as f64).sqrt()).collect();
+            let inv = 1.0 / (oh.iter().map(|a| a * a).sum::<f64>() / s as f64 + 1e-6).sqrt();
+            for j in 0..s {
+                o[hh * s + j] = oh[j] * inv * l.o_norm[j] as f64 * sg(og[hh * s + j]);
+            }
+        }
+        let yt = mat(&l.wo, e, hs, &o);
+        y[t * e..(t + 1) * e].copy_from_slice(&yt);
+    }
+    y
+}
+
+fn kda_layer_run(l: &KdaLayer, x: &[f32], chunks: &[usize], generic: bool) -> (Vec<f32>, KdaState) {
+    let mut st = l.new_state();
+    let mut out = Vec::new();
+    super::GDN_GENERIC.store(generic, Relaxed);
+    let mut t = 0;
+    for &c in chunks {
+        out.extend(kda_mixer(l, &mut st, &x[t * l.e..(t + c) * l.e], c));
+        t += c;
+    }
+    super::GDN_GENERIC.store(false, Relaxed);
+    (out, st)
+}
+
+fn kda_state_bits(st: &KdaState) -> Vec<u32> {
+    st.m.iter().chain(&st.conv[0]).chain(&st.conv[1]).chain(&st.conv[2]).map(|v| v.to_bits()).collect()
+}
+
+fn kda_layer_error(seed: u64, n: usize) -> f64 {
+    let l = kda_layer(seed);
+    let mut sd = seed + 1000;
+    let x = rand_vec(&mut sd, n * l.e, 1.0);
+    let (y, _) = kda_layer_run(&l, &x, &vec![1; n], true);
+    let r = kda_layer_ref(&l, &x, n);
+    let scale = r.iter().fold(0f64, |a, v| a.max(v.abs())).max(1e-6);
+    y.iter().zip(&r).fold(0f64, |a, (p, q)| a.max((*p as f64 - q).abs() / scale))
+}
+
+/// The whole layer equals the independent f64 version (relative to the largest output value), on 3 seeds and 14 tokens
+/// (more than the conv width, so the history matters).
+#[test]
+fn kda_layer_matches_the_f64_reference() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for seed in [3u64, 4, 5] {
+        let e = kda_layer_error(seed, 14);
+        assert!(e < 2e-4, "seed {seed}: relative error {e}");
+    }
+}
+
+/// Any split of the tokens, and AVX2 against generic, give the same output and state bytes.
+#[test]
+fn kda_layer_batch_equals_token_by_token() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let l = kda_layer(8);
+    let mut sd = 99u64;
+    let n = 13;
+    let x = rand_vec(&mut sd, n * l.e, 1.0);
+    let (y1, s1) = kda_layer_run(&l, &x, &vec![1; n], true);
+    for chunks in [vec![13usize], vec![5, 8], vec![4, 4, 4, 1], vec![2, 11], vec![1, 12]] {
+        for generic in [true, false] {
+            let (y, s) = kda_layer_run(&l, &x, &chunks, generic);
+            assert_eq!(bits(&y), bits(&y1), "chunks {chunks:?} generic={generic}: output differs from token by token");
+            assert_eq!(kda_state_bits(&s), kda_state_bits(&s1), "chunks {chunks:?} generic={generic}: state differs");
+        }
+    }
+    // the state a snapshot would copy: its size is what the ring plan has to count per KDA layer
+    assert_eq!(l.state_bytes(), s1.m.len() * 4 + s1.conv.iter().map(|c| c.len() * 4).sum::<usize>());
+}
+
+#[test]
+fn kda_layer_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(kda_layer_error(3, 14) < 2e-4);
+    // 63: no softplus on the gate: the f64 reference sees it
+    PLANT.store(63, Relaxed);
+    let e = kda_layer_error(3, 14);
+    PLANT.store(0, Relaxed);
+    assert!(e > 1e-3, "planted 63 (no softplus) was NOT detected (error {e})");
+    // 60 / 61 (the kernel's gate bugs) through the whole layer
+    for id in [60u32, 61] {
+        PLANT.store(id, Relaxed);
+        let e = kda_layer_error(3, 14);
+        PLANT.store(0, Relaxed);
+        assert!(e > 1e-3, "planted {id} was NOT detected by the layer reference (error {e})");
+    }
+    // 62: the conv history is lost between calls: batch != token by token
+    let l = kda_layer(8);
+    let mut sd = 99u64;
+    let x = rand_vec(&mut sd, 13 * l.e, 1.0);
+    PLANT.store(62, Relaxed);
+    let (ya, _) = kda_layer_run(&l, &x, &vec![1; 13], true);
+    let (yb, _) = kda_layer_run(&l, &x, &[13], true);
+    PLANT.store(0, Relaxed);
+    assert_ne!(bits(&ya), bits(&yb), "planted 62 (conv history dropped) was NOT detected by batch == sequential");
+}

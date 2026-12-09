@@ -1,0 +1,6 @@
+processor	: 0
+Features	: fp asimd
+CPU implementer	: 0x41
+CPU architecture: 8
+CPU part	: 0xfff
+

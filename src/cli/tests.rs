@@ -550,14 +550,14 @@ async fn rm_asks_first_and_deletes_with_yes() {
 #[tokio::test]
 async fn search_pull_and_transcribe_fail_cleanly_without_network() {
     let r = rig(true).await;
-    let (res, out) = cmd(&r, &["search", "qwen", "--json", "--limit", "3"]).await;
+    let (res, out) = cmd(&r, &["search", "qwen", "--json", "--catalog", "--limit", "3"]).await;
     res.unwrap();
     let v: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(v["query"], "qwen");
     let n = v["results"].as_array().unwrap().len();
     assert!((1..=3).contains(&n), "the catalog has Qwen models: {n}");
     assert!(v["results"][0]["id"].is_string() && v["results"][0]["installed"].is_boolean());
-    assert_eq!(cmd(&r, &["search", "zzzz-no-such-model-zzzz"]).await.0.is_ok(), true);
+    assert_eq!(cmd(&r, &["search", "zzzz-no-such-model-zzzz", "--catalog"]).await.0.is_ok(), true);
     // neither a catalog id nor an address: not found, and nothing is downloaded
     assert_eq!(cmd(&r, &["pull", "no-such-id"]).await.0.unwrap_err().code, 4);
     // transcribe: the checks that need no model
