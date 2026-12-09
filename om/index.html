@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - sarvara LLM naannoo salphaa fi salphaatti argamu, Rust'n barreeffame</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti tajaajiltuu naannoo xiqqoo Rust'n barreeffame yoo ta'u, interface weebii afaan 34 qaba. Moodeloota GGUF llama.cpp yookaan injiinii CPU Rust qulqulluu isaa mataa isaatiin hojjechiisa; API OpenAI waliin deemu editoroota koodiif dhiyeessa. Telemetry hin jiru.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti tajaajilaa naannoo xiqqaa Rust'n barreeffame yoota'u, interfeesii weebii afaan 34 qaba. Moodeloota GGUF, MLX fi safetensors injiinii Rust qulqulluu ofii isaa ykn llama.cpp'n hojiirra oolcha, sararri ajaja ijaarame (Buriti CLI) qaba, akkasumas gulaaltota koodii fi meeshaaleef bifa API OpenAI, Anthropic fi Ollama deebisa. Telemetry hin jiru.">
 <link rel="canonical" href="https://buriti.ai/om/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Ijaaruu</a>
       <a data-i18n="b040b417" href="#architecture">Caasaa (Architecture)</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Raawwii</a>
       <a data-i18n="f25ce1b8" href="#security">Nageenya</a>
       <a data-i18n="db07be18" href="#languages">Afaanota</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Mallattoo Buriti: muka buriti firii bakkee qabu, tulluuwwan magariisaa irra, jecha buriti bira" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Mallattoo Buriti: muka buriti firii bakkee qabu, tulluuwwan magariisaa irra, jecha buriti bira" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Meeshaa sirna AI naannoo kompiitara keessanii irratti hojjetu, salphaa fi michuu, nama hundaaf kan argamu, haala kompiitaraa fi diinagdee garaagaraatiif kan ofsaaksu. Sarvara naannoo xiqqaa Rust'n barreeffame, interfeesii weebii afaan 34'n qabu, moodela GGUF hojjechiisu, injiiniiwwan lama filachuuf qaba: <strong>llama.cpp</strong>, ykn <strong>injiinii Rust qulqulluu</strong> kan Buriti mataa isaa.</p>
-    <p data-i18n="edd10ad1" class="sub">Faayilii hojjetamu tokko, MB 16 ta'u. Haasaawwan keessan kompiitara keessan irratti halagaan (encrypted) kuufamu. Telemetry hin jiru: network kan fayyadamu yeroo download tuqxanitti qofa.</p>
+    <p data-i18n="c7264dc2" class="lead">Hojjetaa moodela AI naannoo salphaa fi namatti toltu, nama hundaaf kan ga'u fi haala kompiitaraa fi maallaqaa adda addaatti kan of-sirreessu. Tajaajilaa naannoo xiqqaa Rust'n barreeffame, interfeesii weebii afaan 34 qabu, moodeloota <strong>GGUF</strong>, <strong>MLX</strong> fi <strong>safetensors</strong> hojiirra oolchu, injiinii lama keessaa filachuun kan danda'amu: <strong>injiinii Rust qulqulluu</strong> Buriti ofii isaa (inni ijoo) ykn <strong>llama.cpp</strong> (filannoo biraa). Akkasumas sararri ajaja ijaarame, <strong>Buriti CLI</strong>, qaba, bifa API sadii wal-bira dubbata (OpenAI, Anthropic fi Ollama). 0.6.0 keessatti haaraa: CLI, API Anthropic waliin walsimu fi bifa Ollama fi moodeloota Safetensors.</p>
+    <p data-i18n="3463c83b" class="sub">Faayilii hojjetamu tokko, giddu-galeessaan 16 hanga 20 MB. Haasaawwan kee kompiitara kee irratti iccitiin kuufamu. Telemetry hin jiru: toora'aan kan fayyadamu yeroo buusuu cuqaastu qofa.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Source irraa ijaaruu</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Haala pirojektii">
       <li data-i18n="265f778d">Rust'n barreeffame</li>
-      <li data-i18n="141ded90">moodeloota GGUF</li>
+      <li data-i18n="3159dad6">Moodeloota GGUF, MLX fi safetensors</li>
       <li data-i18n="bd8e2965">afaanota UI 34</li>
-      <li data-i18n="c41a16e6">API OpenAI waliin deemu</li>
+      <li data-i18n="3c80be83">API OpenAI, Anthropic fi Ollama waliin walsimu</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback qofa</li>
       <li data-i18n="41a9ce17">haala: hojjechaa jira, cimsanii guddisaa jiru</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Buriti maali</h2>
-    <p data-i18n="55e5356b" class="kicker">LLM'oota open-source (Qwen, Llama, Gemma, Mistral, Phi) kompiitara keessan irratti, interface biraawzara qulqulluu irraa, akaawuntii cloud malee hojjechiisaa.</p>
+    <p data-i18n="dcc09aed" class="kicker">LLM madda banaa (Qwen, Llama, Gemma, Mistral, Phi fi kan biroo) bifa GGUF, MLX ykn safetensors kompiitara kee irratti, interfeesii biraawzaraa qulqulluu irraa ykn sararra ajajaa irraa, herrega duumessaa malee hojiirra oolchi.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Maaliif akka jiru</h3>
-        <p data-i18n="22f6ccfc">Buriti moodeloota AI <strong>nama hundaaf argamaa</strong> gochuu barbaada, keessumaa warra qabeenya dhabuudhaan yeroo baay'ee dhiisamanii hafaniif: faayila hojjetu xiqqaa tokko kan yaadannoo fi processor qabdu irratti ofsaaksu, wanti hundi interfeesii weebii irraa qindeeffama, akkasumas moodelichi akkamitti akka hojjetu filachuu dandeessa. Ollama kaka'umsaa fi qajeelchaa jalqaba pirojektii kanaa ture.</p>
+        <p data-i18n="449ebe69">Buriti moodeloota AI <strong>nama hundaaf akka ga'an</strong> gochuuf kan kaayyeffate, keessumaa warra qabeenya dhabuudhaan baay'ee irraanfataman: faayilii hojjetamu qubsuma xiqqaan tokko kan yaadannoo fi pirosesara qabdu waliin of-sirreessu, wanti hundi interfeesii weebii irraa qindaa'u, fi moodelichi akkamitti akka hojjetamu filachuun. Injiinii Rust ofii isaa kaayyoo pirojectichaati fi kan dhaamsame; llama.cpp filannoo biraati. Ollama kaka'umsaa fi geggeessaa jalqaba pirojectichaa ture.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Hundi Rust keessatti</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Faayiloonni keessan bakka jiranitti hafu</h3>
-        <p data-i18n="2b1a517f">Moodeela duraan qabdan fayyadamuuf, Buriti daandii <code>.gguf</code> irratti agarsiisaa. Faayiloonni bakka jiranitti fayyadamu: <strong>homtuu hin olkaa'amu yookaan hin waraabamu</strong>.</p>
+        <p data-i18n="8dbd9bd0">Moodela qabdu fayyadamuuf, Buriti gara faayilii <code>.gguf</code> ykn gara foldara MLX ykn safetensors qabsiisi. Faayiliin bakka jirutti fayyadama: <strong>homaatu hin ol-fe'amu ykn hin waraabamu</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Haala:</strong> guddina cimaa keessa jira. Windows 10 x64 irratti harkaan qoratameera. Marsaa CI jalqabaa mishiinoota fakkeenyaa irratti (2026-12-06) keessatti, sagantaan kunis <strong>Linux x86-64, Linux ARM64 fi macOS Apple Silicon</strong> irratti ijaarame, hojjetes: yeroo jalqabaa hojjechuu fi faayila piroofaayilii, buufata proksii fi TLS dhaan, moodela argaa tokko fi barbaacha sanadaa achitti darbaniiru, daangaa armaan gadii keessatti. Sirna kana irratti namni tokko iyyuu appii kana harkaan hin fayyadamne, Windows immoo CI keessa hin jiru. Faayilli binary ammaaf hin jiru.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Amaloota</h2>
     <ul>
       <li data-i18n="42b54377">UI haasaa bargaaffii haasaa darbanii qabu, <strong>yeroo kuufamutti halagaan (encrypted)</strong>.</li>
-      <li data-i18n="f8182990"><strong>Kaataloogii moodeloota</strong> dhiyeessaa, guyyaa maxxansaa, guddina, hayyama, cimina fi yaada "kan filatamaa" qabu, akkasumas yaada "PC keessaniif kan gorfamu". Yookaan <code>.gguf</code> diiskii irra jiru kamiyyuu Buriti irratti agarsiisaa.</li>
+      <li data-i18n="5cdaacbf"><strong>Kaataalogii moodelaa</strong> dhiyeessaa, guyyaa gadi-lakkisaa, guddina, hayyama, jabina fi yaada "kan baay'ee ta'u" waliin, akkasumas yaada "PC keetiif kan gorfamu". Ykn Buriti gara faayilii <code>.gguf</code> kamiyyuu ykn foldara MLX diskii irratti jiru qabsiisi.</li>
       <li data-i18n="86f4992d">Qajeelfama tarkaanfii-tarkaanfiin jalqaba fayyadamaa: injiinii filadhu, moodeela filadhu, haasa'uu jalqabi.</li>
       <li data-i18n="114716be">Qindaa'inoonni UI keessa jiran: injiinii, moodeela, CPU threads, guddina context, GPU layers, port.</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: API OpenAI waliin deemu <code>127.0.0.1</code> irratti, editoroonni moodeela fe'ame haasaaf fi fill-in-the-middle autocomplete fayyadamuu akka danda'aniif. <a href="#code">Bal'inaan gaditti.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: API OpenAI waliin walsimu (<code>/v1</code>) fi, 0.6.0 keessatti haaraa, kan Anthropic waliin walsimu (<code>POST /v1/messages</code>) fi kan bifa Ollama (<code>/api/chat</code>, <code>/api/generate</code> fi kan biroo), hundi isaanii <code>127.0.0.1</code> irratti, sirna tajaajilaa tokko irratti wal-bira, akkasumas gulaaltonni fi meeshaaleen isaan sadan keessaa isa kamiifuu barreeffaman moodela fe'ame haasaa fi guutuu koodii fill-in-the-middle ofiin-guutuuf fayyadamuu danda'u. Furtuun API appii sanaa yeroo hunda barbaachisa. <a href="#code">Bal'inaan gadiitti.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (0.6.0 keessatti haaraa): sagantaan tokkichi sararra ajajaa dha (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> fi kan biroo) bu'aa <code>--json</code> fi koodii ba'uu iskiriiptiif qabu. Durtiidhaan <code>buriti</code> interfeesii weebii eegaltee terminaala tokko keessatti gaaffii agarsiisa (<code>--no-cli</code> dhoksa); <code>buriti --cli</code> gaaffii qofa banuu, biraawzaraa malee; <code>buriti serve --no-web</code> API qofa hojiirra oolcha. Iskiriinii <strong>Buriti CLI</strong> ajajoota hunda tarreessa. <a href="#cli">Bal'inaan gadiitti.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Bifa moodelaa sadii</strong>: <strong>GGUF</strong> (inni ijoo, kaataalogii waliin), foldaroota <strong>MLX</strong> Hugging Face irraa (<code>mlx-community</code>; yeroo ammaaf macOS qofa) fi foldaroota <strong>safetensors</strong> float salphaa (0.6.0 keessatti haaraa: gabatee Safetensors Moodeloota keessatti moodela kaataalogii afur waliin, foldaraan ykn teessoo Hugging Face'n galchuu, fi gara GGUF jijjiiruu; sirna hundarratti hojjeta). Injiinii ofii isaa sadanuu dubbisa; llama.cpp GGUF qofa dubbisa. <a href="#engines">Bal'inaan gadiitti.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Deebii dheeraa injiinii ofii irratti saffisaa</strong> (0.5.3 keessatti haaraa, lamaanuu filannoo): <strong>KV cache 8-bit</strong> (Qindaa'inoota keessatti <code>kv_type</code>; 53% guddina cache f16; kan hin kasaaramne miti: iddoo 54 keessaa tokko ni jijjiire tokeniin isa gaarii moodeloota qorannoo xixiqqoo shan keessaa lamaan keessatti) fi <strong>prompt-lookup speculative decoding</strong> (durtiidhaan banaa; bu'aan decoding salphaa waliin walfakkaata; qorannoo keenyaan yeroo deebiin barreeffama prompt irraa irra deebi'u 1.2 hanga 1.7 si'a saffisaa, haasaa bilisaa keessatti saffisni walitti dhiyaata). Mishiina walqixa fayyadamuu fi ba'aa qabu irratti safarame, moodeloota xixiqqoo qofa. 0.6.0 keessatti haaraa: <strong>continuous batching</strong> tarkaanfii decode, akka gaaffileen yeroo tokko jiran yeroo tokko ulfaatina irra darbuu qooddatan (bu'aan wal-fakkaataa ta'uun mirkanaa'eera; bu'aan gaaffii 4 ykn isaa ol yeroo tokko mishiina ba'aa qabu irratti mul'ateera, gaaffii 2'tti bu'aan hin mirkanoofne).</li>
       <li data-i18n="dac27670">Mijaa'inoota ifaa fi dukkanaa, qajeelfama keessa-ijaarame, akkasumas akeekkachiisa mul'ata (iskiriin) irraa rakkoolee baramoo irratti (PC dadhabaa, RAM xiqqoo, SmartScreen, firewall, furtuu seenaa dhabuu).</li>
       <li data-i18n="d6a1b685">Faayilii hojjetamu tokko: interface weebii binary keessatti ijaarame.</li>
       <li data-i18n="fffd5504">Downloadoonni (moodeloota fi injiinii llama.cpp) yoo SHA-256 isaanii wal simatan qofa fudhatamu.</li>
       <li data-i18n="69a5f3b9">Faayiloota barreeffamaa, koodii, PDF fi Word, sagalee yookiin suuraa maxxansi, yookiin galmee tokko agarsiisii galmeewwan kee gaafadhu: hundi kompiitara kee irratti hafa. Sagaleen (Voxtral Mini) fi suuraan (Qwen3-VL 2B, SmolVLM) yaalii irra jiru.</li>
       <li data-i18n="b5e2d153">Haasaa alatti ergi, token sekondiitti fi itti fayyadama yaadannoo ilaali, yeroo boqonnaa moodeela buusi.</li>
-      <li data-i18n="c02dccc9">Motora ofii: faankishinii waamuu (maatii moodeelaa tokko tokko), embeddings fi ba'ii JSON Schema.</li>
+      <li data-i18n="dff2faa8">Injiinii ofii: function calling (maatii moodelaa tokko tokko), embeddings, rerank fi bu'aa JSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Moodela xiqqeessuu</strong> (kutaa Moodelootaa): moodela qabdu irraa waan xiqqaate ni uuma (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> yookaan <code>Q4_0</code>), quantizer Buriti mataa isaa kan Rust'n barreeffame fayyadamuun, <code>llama-quantize</code> malee. Duraan hamma sirrii agarsiisa, iddoo diskii bilisaa ni mirkaneessa, ni dhaabsisuun ni danda'ama, kan jalqabaas yeroo tokko illee hin jijjiiru. Moodela qorannoo lamaa irratti bifa kanneeniif bu'aan isaa bayitiin bayiti llama.cpp waliin tokkuma ture, hammi sarara moodelichaa yoo eeyyame. Moodela gurguddaa irratti yookaan Windows ala hin qoratamne.</li>
       <li data-i18n="b188c0bc"><strong>Adaaptaroota LoRA</strong>: faayilii xiqqoo (afaan, mata-duree, akkaataa) moodela tokko irratti dabaluu; iddoo jiruttii ni fayyadama, homaatu hin garagalfamu. Injinii mataa isaa keessatti moodelootaa Qwen2, Qwen3 fi Llama waliin ni hojjeta, ulfaatinaan wal hin makamu; llama.cpp waliin akkuma jirutti darbama. Qorannoo adaaptara dhugaa waliin tokkoo keessatti injiniin lameen tokeen duraa irratti walii galan, hammuma wal fakkaatuun jijjiiraman; uumuun harki 8% ni suuta'e, adeemsi promptii %12 hanga %19 ni suuta'e. GPU yoo filatame illee CPU irratti ni herregaa.</li>
       <li data-i18n="f22f098a"><strong>Button Hiikuu</strong> bocaa ergaa biratti: foddaa moodela hiikaa isaa mataa isaa qabu banata, moodelichis achitti filatama (TranslateGemma 4B, tabii Moodelootaa irraa buufamu; yoo hin ijaaramne, foddaan galmee isaa Moodelootaa keessa jiru sitti geessa). Moodela haasaa irraa adda; moodelli haasaa hin tuqamu. Afaan 51 gidduutti hiika, afaan tokkoon tokkoon isaaf immoo barreessitoonni moodelichaa gaarii, gadi aanaa, moo gonkumaa akka hin safarre ni ibsa (madaallii isaan maxxansan). Barreeffamni haasaawwan kee keessatti hin kuufamu.</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> sanadoota gaaffii tokko akka gaariitti deebisanitti tartiiba isaanii qopheessa; Qwen3-Reranker 0.6B injiina mataa isaa irratti, ykn BGE reranker v2 m3 llama.cpp'n fayyadama. Qormaata sanadaa gaaffii 25 keenya keessatti bu'aa homaa hin kennine; kanaaf barbaacha sanadaa kun hin fayyadamu, yoo gaaffiin tokko isa hin gaafatin malee.</li>
-      <li data-i18n="817c2aca"><strong>Kernel K-quant fi IQ saffisaa</strong> injiinii mataa isaa keessatti: baay'ina dot Q2_K fi Q3_K fi bifa IQ deebi'ee barreeffameera, bu'aan isaa bit hundumaan wal fakkaata. Micro-benchmark kernel keessatti bal'ina prefill (token 4 fi 8 yeroo tokko) 12% hanga 73% saffisaan deemeera, uumamni Q2_K fi Q3_K hanga 42% saffisaan deeme; saffisni model guutuu hin safaramne.</li>
-      <li data-i18n="d4afbf98"><strong>Foldaraa Hugging Face gara GGUF jijjiiri</strong> (amma karaa API): model safetensors float gara faayila GGUF (F16, BF16, F32, ykn Q8_0, Q4_0, Q5_0, Q4_K_M ykn Q5_K_M tti quantize godhame) program keessaa osoo hin ba'in ta'a.</li>
+      <li data-i18n="95d635bd"><strong>Kernel K-quant fi IQ saffisaa</strong> injiinii ofii keessatti: baay'ina dot Q2_K fi Q3_K fi bifoonni IQ irra deebi'anii barreeffaman, bu'aan bitii bitiitti jijjiiramuu dhabe. Micro-benchmark kernel keessatti bal'ina prefill (tokenii 4 fi 8 yeroo tokko) 12% hanga 73% saffise, uumuunis Q2_K fi Q3_K irratti hanga 42% saffise. 0.5.3 keessatti Q2_K fi Q3_K akkasumas bulchaa sarara 8 tti irra deebi'anii qabaman (bitii bitiitti wal-fakkaataa): Llama 3.2 1B Q2_K irratti prefill moodela guutuu si'a 1.24 saffise (uumuun sagalee keessa), kernel duraa waliin mishiina ba'aa qabu irratti wal-bira qabameera malee llama.cpp waliin miti, kanaaf dhibbantaan kutaa Raawwii keessa hin haaromsamne. Irra deebi'ee qabuun IQ4_NL ofiin kan banamu dha sababni isaas tartiiba ida'amuu jijjiira.</li>
+      <li data-i18n="84f9c82b"><strong>Foldara Hugging Face gara GGUF jijjiiri</strong> (API'n, fi gabatee Safetensors haaraa 0.6.0 irraa): moodeloonni safetensors float faayilii GGUF ta'u (F16, BF16, F32, ykn gara Q8_0, Q4_0, Q5_0, Q4_K_M ykn Q5_K_M xiqqaatan) sagantaa keessaa ba'uu malee.</li>
       <li data-i18n="43a0630f"><strong>PDF scan godhame</strong>: PDF yeroo sadarkaa barreeffamaa hin qabne, fuulli tokko akka suuraatti model suuraa argu danda'uuf ergama, yeeroo tokko fuula tokko, qabduuwwan fuula gidduu deemuuf wajjin.</li>
       <li data-i18n="a34fa393"><strong>Barreessuu sagalee Whisper'n (injinii lammaffaa filannoo)</strong>: whisper.cpp, SHA-256 mirkaneessuun buufame, <code>127.0.0.1</code> qofa dhaggeeffatu, mallattoo yeroo dhugaa subtitle SRT fi VTT'f ni kenna. macOS irratti hin argamu (binary mirgaa hin jiru). Moodela xiqqaa fi sagalee tolfamaan qofa jalqabaa hanga dhumaatti qoratameera (Ingiliffa sirrii, Poorchugaaliffi moodela sana waliin dadhabaa). Poortiin naannoo isaa jecha icciitii hin qabu: <a href="#security">Nageenya</a> ilaali.</li>
       <li data-i18n="e5b5fa63"><strong>Yaada fi gabaasa rakkoo</strong>: fuulli Gargaarsaa akkamitti akka <a href="https://github.com/brunoPetrim/buriti-public/issues">issues GitHub irratti</a> ergamu ibsa, foormii waan gargaaru (sirna, yaadannoo, moodela, injinii) gaafatan fi daataa dhuunfaa akka hin erginee akeekkachiisan waliin.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Moodela maqaadhaan API keessatti filadhu</strong>: dirreen <code>model</code> kan <code>/v1</code> moodela install godhame maqaa ni kaa'a, Buriti duraan gara isaatti ni jijjiira (tokko tokkoon); maqaan hin beekamne moodelli yeroo sanaa fe'ame deebisuu mannaa ni didama. Yeroo moodelli tokkoon tokkoon isaa ciisee fe'amee turu moodela tokkoon tokkoon qindeessuun ni danda'ama.</li>
       <li data-i18n="f922e454"><strong>Dabalataawwan llama.cpp</strong>: suuraawwan SmolVLM'n llama.cpp'tiin, filannoowwan moodeloota mixture-of-experts kan yaadannoo viidiyoo caalan, fi faayilonni moodela qoodaman kaataloogii keessatti. Moodeloota xixiqqaa qofa irratti mirkanaa'eera; galmeewwan kaataloogii baay'ee gurguddaan gonkumaa buufamanii hin hojjetamne.</li>
     </ul>
-    <p data-i18n="58ce008e">Kaataaloogiin moodeelota Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite fi SmolVLM 0.5B hanga 30B qaba, tokkoon tokkoon isaanii SHA-256n mirkanaa'a (tarreen README keessa). API naannootiif moodeelli embedding illee jira. Daldalaaf osoo hin fayyadin dura heyyama moodeela hundaa ilaali: tokko tokko ni daangessu yookiin dambii mataa isaanii qabu.</p>
+    <p data-i18n="2b463c00">Kaataalogiin moodeloota Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite fi SmolVLM, 0.5B hanga 30B, akkasumas moodela embedding API naannootiif qaba, tokkoon tokkoon isaa SHA-256'n mirkanaa'e (tarree README keessa jira). macOS irratti gabateen MLX moodeloota MLX filatamoo 19 dabala (Qwen3 0.6B hanga 14B, Qwen2.5 fi Qwen2.5-Coder, Llama 3.1 fi 3.2, Mistral 7B v0.3 fi Gemma 3 1B; baay'inaan 4-bit, Qwen3 0.6B fi 1.7B fi Gemma 3 1B'f 8-bit). Fayyadamuu daldalaa duraan hayyama moodela tokkoon tokkoo mirkaneessi: tokko tokko ni daangessu ykn seera mataa isaanii qabu.</p>
     <p data-i18n="39fdb93c">Moodelootni kaataalogii injinii llama.cpp irratti qofa hojjetan: <strong>GLM-OCR</strong> (barreeffama suuraa sanadaa keessa jiru dubbisa, hayyama MIT), <strong>Granite Docling 258M</strong> (fuula tolfamaa tokko irratti qofa mirkanaa'e), <strong>EmbeddingGemma 300M</strong> fi <strong>bge-m3</strong> (embeddings barbaacha'uuf, haasa'uuf miti) fi <strong>gpt-oss 20B</strong> (moodela yaadu 12 GB: kompiitara 16 GB irratti fe'uuf daqiiqaa 11 hanga ni fudhate, qorannoo gabaabaa keessatti sekondii tokkotti tokeena 1 hanga 3 uume).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> injiina Buriti mataa isaa keessattis llama.cpp keessaanis ni hojjeta (llama.cpp waliin ilaalameera: baratti tokenii wal fakkaataa barreeffama 11 keessaa 11tti, fi barreeffama gabaabaa afurittis dogoggorri wabii float hamma wal fakkaataa waliin wal bira qabamee kan llama.cpp waliin wal gita). Jijjiirraa hawaasaati; foddaan hiikaas isa barbaada.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B fi Llama 8B</strong> (model yaada sababaa tag <code>&lt;think&gt;</code> keessatti yaadan) injiinii mataa Buriti keessatti fi karaa llama.cpp ni oolu. 1.5B faayila F16 irratti llama.cpp waliin madaalameera: top-10 wal fakkaata, logits 0.0011 keessatti barreeffamoota gabaabaa afur irratti. 8B faayila Q8_0 fi Q4_K_M isaa irratti madaalameera: id token wal fakkaata, id chat prompt wal fakkaata, top-1 wal fakkaata barreeffamoota afur irratti. Distill 14B karaa llama.cpp qofa ni oola.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Injiinii lama</h2>
-    <p data-i18n="bf246613" class="kicker">Injiinii moodeela hojjechiisu ati filatta. Injiiniin mataa isaa isa ijoo fi isa gorfamu dha; llama.cpp filannoo biraati.</p>
+    <p data-i18n="5ba9f383" class="kicker">Injiinii moodela hojjetu ati filatta. Injiinii ofii isaa inni ijoo fi kan dhaamsame; llama.cpp filannoo biraati, wanta injiiniin ofii isaa amma hin hojjenneef fi akka wal-bira qabuuf wabii ta'ee. Dhaabbii haaraan injiinii ofii filatamee jalqaba.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Injiinii mataa Buriti</h3>
-        <p data-i18n="20159260">Rust qulqulluu, faayilii hojjetu keessatti ijaarame. CPU irratti, filannoodhaan immoo GPU (<code>wgpu</code>) irratti hojjeta. <a href="#performance">Raawwii</a> ilaali.</p>
+        <p data-i18n="50d23bb1">Rust qulqulluu, faayilii hojjetamu keessatti ijaarame: buufannaa fi adeemsa dabalataa hin qabu. Moodeloota <strong>GGUF</strong>, <strong>MLX</strong> fi <strong>safetensors</strong> dubbisa. CPU irratti, fi filannoon GPU (<code>wgpu</code>) irratti hojjeta. <a href="#performance">Raawwii</a> ilaali.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, mirkaneessa SHA-256 waliin buufamee akka adeemsa ijoolleetti hojjeta. Filannoo caalaatti walsimu, GPUf ijaarsa Vulkan qaba.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, mirkaneessa SHA-256 waliin buufamee adeemsa ilma ta'ee hojjetamu. <strong>GGUF</strong> qofa dubbisa. Filannoo baay'ee walsimu (faayilii injiiniin ofii isaa amma hin hojjenne hojjeta) fi har'a ARM64 irratti kan saffisaa, GPU'f ijaarsa Vulkan qaba. Injiiniin kuufame kan ofii yommuu ta'u moodelli tokko achitti hojjechuu hin dandeenye, Buriti (0.6.0 keessatti haaraa) moodela sanaaf ofumaan gara llama.cpp jijjiirama, sababa waliin iskiriinii irratti ni himata, yoo paakiin llama.cpp dhaabbate; yoo hin dhaabbatin, button dhaabbii agarsiisa, ofumaan homaa hin buusu. Hin uwwisne: moodela maqaadhaan API'n jijjiiruu, fi faayilii dhugaa hin deeggaramne waliin homaatu hin yaalamne.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">CPU irratti hojjeta</td><td data-i18n="fb360f9c" class="yes">eeyyee</td><td data-i18n="fb360f9c" class="yes">eeyyee</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 AVX2/F16C waliin</td><td data-i18n="daf7e6f0" class="yes">eeyyee (kernels ifa ta'an; CPU kaan irratti daandii waliigalaa)</td><td data-i18n="fb360f9c" class="yes">eeyyee</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 NEON waliin</td><td data-i18n="5a2b1e9d">hojiirra oolera; emulation, cross-compilation, of-qorannoo yeroo hojii fi, 2026-12-06 irraa eegalee, maashinoota ARM64 dhugaa CI keessatti (Linux ARM64 fi Apple M1 virtual) mirkanaa'eera. Achitti llama.cpp irra suuta (Linux ARM64, fiigicha tokko: dubbisa prompt irratti 21 hanga 43% fi omishuu irratti 48 hanga 53% ta'a); ARM irratti saffisaaf filannoon filatamaan llama.cpp dha</td><td data-i18n="fb360f9c" class="yes">eeyyee</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 NEON waliin</td><td data-i18n="71340b48">raawwatameera; fakkeenyaan, ijaarsa wal-ceesisuun, of-qorannoo yeroo hojii fi, 2026-12-06 irraa eegaluun, mishiinota ARM64 dhugaa CI keessatti (Linux ARM64 fi Apple M1 fakkeenyaa) mirkanaa'eera. Achitti llama.cpp irra suuta (Linux ARM64, yeroo tokko: dubbisa prompt irratti 21 hanga 43% fi uumuu irratti 48 hanga 53%); ARM irratti saffisaaf llama.cpp filannoo wayyaa dha; kernelli irra deebi'anii qabaman 0.6.0 haaraan Q4_K, Q6_K, Q8_0, Q4_0 fi Q5_0 fakkeenyaan qofa sirrii ta'uun mirkanaa'e: meeshaa ARM irratti homaatu hin hojjenne fi saffisni hin himamne</td><td data-i18n="fb360f9c" class="yes">eeyyee</td></tr>
           <tr><td data-i18n="53a4c8fc">Foldaroota moodela MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS qofa; Windows irratti faayilota qorannoo waliin, CI keessattis moodeloota Qwen3 dhugaa runner macOS irratti qoratameera; Mac irratti harkaan yoomiyyuu hin fayyadamamne</td><td data-i18n="fd128635" class="no">hin jiru</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">filannoo; GPU tokko irratti yaalameera</td><td data-i18n="4a6856d2">akka llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">Foldaroota safetensors float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">0.6.0 keessatti haaraa (gabatee Safetensors), sirna hundarratti; moodeloota kaataalogii lama mirkanaa'an jedhamanii mallatteeffamaniiru (llama.cpp waliin wal-bira qabaman), lama kan qorataman qofa</td><td data-i18n="b02fd34c" class="no">lakki (duraan gara GGUF jijjiiri)</td></tr>
+          <tr><td data-i18n="81cc0bef">KV cache 8-bit (filannoo)</td><td data-i18n="5c204c4a" class="yes">eeyyee (0.5.3): 53% cache f16; kan hin kasaaramne miti</td><td data-i18n="4a6856d2">akka llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Prompt-lookup speculative decoding</td><td data-i18n="d8cbefd5" class="yes">eeyyee (0.5.3, durtiidhaan banaa): bu'aan decoding salphaa waliin wal-fakkaata; CPU, barreeffama qofa</td><td data-i18n="4a6856d2">akka llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Continuous batching tarkaanfii decode</td><td data-i18n="df724749" class="yes">0.6.0 keessatti haaraa: moodeloota decoder salphaa CPU irratti (MoE, StarCoder2, Qwen3.5, gpt-oss, fakkii ykn sagalee miti); bu'aan wal-fakkaataa ta'uun mirkanaa'eera; bu'aan kan mul'ate gaaffii 4 ykn isaa ol qofa fi mishiina ba'aa qabu irratti qofa</td><td data-i18n="4a6856d2">akka llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive gaaffii tokkoon tokkoon</td><td data-i18n="96274d34" class="no">amma hin jiru (API bifa Ollama bu'aa malee fudhata)</td><td data-i18n="4a6856d2">akka llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">ergaa ifaan ni didama</td><td data-i18n="fb360f9c" class="yes">eeyyee</td></tr>
           <tr><td data-i18n="09e871c9">Suuraalee</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">hin jiru</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">akka llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Moodeloota MLX (macOS qofa, CI keessatti qofa qoratame)</h3>
-    <p data-i18n="ac9aaad0">macOS irratti injiniin ofii foldara moodela <strong>MLX</strong> Hugging Face irraa jiru dubbisuu danda'a (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> fi safetensors), jalqaba Qwen 2 / 2.5, Qwen 3 fi Llama 3.x tiif, ulfaatina 2, 3, 4, 5, 6 fi 8-bit fi float qabuun (2 hanga 5 bit sirriitti deebi'ee ni qabama; 6 fi 8 bit gara 8-bit tti deebi'ee quantize ni ta'a). llama.cpp isaaniif hin fayyadamu, jijjiiraan tokko illee hin jiru: foldarri kallattiin dubbifama, ulfaatinnis kutaalee injiniicha mataa isaa keessatti (<code>Q4_1</code> 2 hanga 4 bit tiif) deebi'ee qabama. Foldara dhiskii irra jiru agarsiisuu ykn teessoo Hugging Face maxxansuu dhaabas ni dandeessa (foldaraa fi sarvaroota tolfamoo qofaan qoratame). Taabiin MLX fuula Moodeloota irra jiru sirna hundatti ni mul'ata, garuu buufachuu fi fayyadama moodeloota kanaa macOS irratti qofa ni dandeessisa; bakka biraatti qabduuwwan isaa cufamanii sababa isaa ni himu. Buufannoon tarree filatamaa irraa dhufa, faayilli hundinuus SHA-256 tiin ni mirkanaa'a.</p>
-    <div data-i18n="18836390" class="note"><strong>Haala ammayyaa:</strong> Windows irratti faayilota qorannoo waliin hojjetamee qoratameera. CI keessatti, runner macOS Apple Silicon irratti, moodeloonni Qwen3 MLX dhugaa (4-bit fi 8-bit) fe'amanii gaaffii tokko deebisaniiru; namni tokko illee Mac irratti harkaan hin fayyadamne, bal'inni 2, 3, 5 fi 6-bit fi galchi foldaraa fi teessoo Mac dhugaa irratti hin yaalamne. Saffisni runner waloo irratti hin tasgabbaa'u, qulqullinni (moodeliin MLX 4-bit moodeela wal fakkaatu <code>Q4_K_M</code> ta'e irra qulqullina xiqqaa ta'uu danda'a) moodela irratti hundaa'a. CPU qofa; Phi fi moodeloonni maatii armaan olii ala jiran amma hin deeggaramne.</div>
+    <p data-i18n="34fbc998">macOS irratti injiinii ofii isaa foldaroota moodela <strong>MLX</strong> Hugging Face irraa illee dubbisuu danda'a (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> fi safetensors), Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 fi moodela barreeffamaa Gemma 3 1B'f, ulfaatina 2, 3, 4, 5, 6 fi 8-bit fi float keessatti (2 hanga 5 bit sirriitti irra deebi'ee qabama; 6 fi 8 bit gara 8-bit irra deebi'ee xiqqaatu). llama.cpp isaaniif hin fayyadamu, jijjiirtuun tokkollee hin jiru: foldarri kallattiin dubbifama, ulfaatinnis bulchaa injiinii ofii isaa keessatti irra deebi'ee qabama (<code>Q4_1</code> 2 hanga 4 bit'f). Foldara diskii irratti jiru qabsiisuu ykn teessoo Hugging Face maxxansuu dandeessa (foldaroota fi tajaajiltoota fakkeenyaa waliin qofa qoratame). Gabateen MLX fuula Moodeloota sirna hundarratti ni mul'ata, garuu moodeloota kana buusuu fi fayyadamuun macOS irratti qofa banama; bakka biraatti button isaa cufaadha, sababas ni himata. Buufannaan tarree filatamaa irraa dhufa, faayilii hundis SHA-256'n mirkanaa'a.</p>
+    <div data-i18n="d849117e" class="note"><strong>Haala dhugaa:</strong> Windows irratti faayilii qorannoo waliin ijaarameee qoratameera. CI keessatti, mishiina macOS Apple Silicon irratti, moodeloota Qwen3 MLX dhugaa (4-bit fi 8-bit) fe'amanii gaaffii tokko deebisaniiru; namni Mac irratti harkaan hin fayyadamne, fi bal'inni 2, 3, 5 fi 6-bit akkasumas foldara fi teessoo galchuun Mac dhugaa irratti hin hojjenne. Saffisni mishiina CI qooddatamaa irratti ni jijjiirama, sirriinni (moodelli MLX 4-bit moodela wal-fakkaataa <code>Q4_K_M</code> caalaa xiqqoo sirrii ta'uu danda'a) moodela irratti hirkata. CPU qofa; Phi, Gemma 3 4B fi isaa ol, fi moodeloonni maatii armaan olii ala jiran amma hin deeggaraman.</div>
+    <h3 data-i18n="2413dd27">Foldaroota Safetensors (0.6.0 keessatti haaraa)</h3>
+    <p data-i18n="17ead403">Foldaroonni Hugging Face float salphaa (<code>config.json</code>, <code>tokenizer.json</code> fi <code>model*.safetensors</code> bf16, f16 ykn f32) injiinii ofii isaa'n hojjetamuu danda'u. Gabateen <strong>Safetensors</strong> haaraan fuula Moodeloota moodeloota kaataalogii afur qaba (Qwen3 0.6B fi Gemma 3 1B Instruct, <em>validated</em> jedhamanii mallatteeffaman, jechuunis duraan llama.cpp waliin wal-bira qabamaniiru; Qwen2.5 0.5B Instruct fi Llama 3.2 1B Instruct, <em>tested</em> jedhamanii mallatteeffaman, jechuunis hojjetanii qorannoo pirojectichaa ofii isaa darbaniiru garuu llama.cpp waliin wal-bira hin qabamne), foldara diskii kee irraa ykn teessoo Hugging Face galchuu si dandeessisa, akkasumas foldara gara GGUF jijjiira (F16, Q8_0 ykn Q4_K_M, guddinni duraan agarsiifamee). MLX irraa adda, foldaroonni float sirna hundarratti hojjetu; foldarri float ta'uun isaa mataduree faayilii isaa dubbisuun murtaa'a malee maqaa isaatiin miti, foldaroonni MLX'n xiqqaatan macOS qofaaf hafu. Faayiliin jijjiirame mishiina tokko irratti ba'aa jalatti qoratame malee mishiina callisaa irratti miti; hoomaa biroo jijjiirtuu ergaa ifa ta'een ni didama. Hin raawwatamne: foldarri float tarree <code>/v1/models</code> irraa macOS ala amma hin dhiyaatu.</p>
     <p data-i18n="a68818a8" class="muted">Mirkaneessaan hin haguugamne: Gemma 3 12B fi isaa ol, akkasumas naannoo token kuma 8 caalu moodeelota Phi longrope irratti.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3">Icon faayilii hojjetamu yeroo build'itti <code>build.rs</code> tiin ni kaa'ama (MinGW irraa <code>windres</code>, yookaan MSVC waliin <code>rc.exe</code> barbaachisa). Tarkaanfiin icon yoo kufe, build ni milkaa'a, icon malee qofa. Faayiliin hojjetamu ammaaf code-signed waan hin taaneef, Windows SmartScreen yookaan antivirus keessan yeroo jalqabaa akeekkachiisuu danda'a.</p>
 
     <h3 data-i18n="5e112e7d">Linux fi macOS <span class="muted">(hin ilaalamne)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>Hin ilaalamne:</strong> ajajoonni kun meeshaalee Rust idilee hordofu, garuu eegduun hin hojjechiifne. Gabaasni ni simatama.</div>
+    <div data-i18n="24235fc9" class="note"><strong>Harkaan hin yaalamne:</strong> ajajoonni kun meeshaa Rust idilee hordofu. Sagantaan Linux x86-64, Linux ARM64 fi macOS Apple Silicon irratti mishiinota fakkeenyaa CI keessatti ijaaramee hojjeteera (2026-12-06), garuu eegduun ajaja kana sirna sanaa irratti ofii isaa hin hojjetne. Gabaasni ni simatama.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">Kaardii <strong>"Let's get started"</strong> keessatti injiinii filadhu (llama.cpp download godhi, SHA-256'n mirkanaa'e, yookaan kan Buriti mataa isaa fayyadami), achiis moodeela kaataloogii irraa yookaan <code>.gguf</code> diiskii keessan irraa filadhu.</li>
       <li data-i18n="456b2f31">Injiinii jalqabii haasa'i. Al tokko itti aanu injiiniin ofumaan jalqaba.</li>
     </ol>
-    <p data-i18n="fb9634b2">Release build jalqabaa daqiiqaa muraasa fudhata (laaptoopii core 2 irratti daqiiqaa 9 ta'u, LTO irraa kan ka'e) fi faayilii hojjetamu MB 16 ta'u, galmee kamirraayyuu hojjetu kenna. <code>cargo build</code> idilee illee fooyya'eera (<code>opt-level = 3</code>), sababni isaas injiiniin fooyyessuu malee yeroo 20 ta'u suuta. <code>Ctrl+C</code> tiin dhaabaa; injiiniiwwan illee ni dhaabatu.</p>
+    <p data-i18n="df01f58b">Ijaarsi release jalqabaa daqiiqaa muraasa fudhata (laptop core 2 irratti LTO'f daqiiqaa 9 ta'a) faayilii hojjetamu 16 hanga 20 MB ta'u foldara kamirraayyuu hojjetu argamsiisa. <code>cargo build</code> salphaan illee fooyya'eera (<code>opt-level = 3</code>), sababni isaas injiiniin fooyya'insa malee si'a 20 suuta. <code>Ctrl+C</code>'n dhaabi; injiinonnis ni dhaabatu.</p>
 
     <h3 data-i18n="75416485">Qindaa'ina</h3>
     <p data-i18n="cbdff777">Qindaa'inoonni guyyaa guyyaa UI keessa jiru. Environment variables kunneen deployment fi guddisuuf:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Caasaa (Architecture)</h2>
-    <p data-i18n="3159fa91" class="kicker">Tajaajiltuu axum xiqqoo <code>Engine</code> trait raawwii lama qabu dura dhaabate. Interface weebii fi API editor isa kam akka hojjetu beekuun isaan hin barbaachisu.</p>
+    <p data-i18n="51aa368b" class="kicker">Tajaajilaa axum xiqqaan trait <code>Engine</code> dura jiru raawwii lama qabu: injiinii Rust ofii isaa (inni ijoo) fi llama.cpp (filannoo biraa). Interfeesiin weebii, sararri ajajaa fi API gulaaltotaa kamtu hojjechaa akka jiru beekuun isaan hin barbaachisu.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Yaa'iinsa gaaffii Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">Biraawzarri fi editoroonni koodii gaaffii HTTP gara tajaajiltuu Buriti 127.0.0.1 port 8421 irratti ergu. Tajaajiltuun Engine trait raawwii lama qabu fayyadama: child process llama-server llama.cpp 127.0.0.1 port 8081 irratti, yookaan injiinii Rust mataa isaa process keessatti hojjetu. Lamaanuu faayilii moodeela GGUF dubbisu.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">Biraawzariin, Buriti CLI fi gulaaltonni koodii ykn maamiltoonni API biroo tajaajilaa Buriti 127.0.0.1 poortii 8421 irratti qunnamu. Tajaajilaan interfeesii weebii, API OpenAI waliin walsimu fi API Anthropic waliin walsimu dhiyeessa, trait Engine raawwii lama qabu fayyadama: injiinii Rust ofii isaa, adeemsa keessatti hojjetu fi injiinii ijoo, fi llama.cpp, filannoo biraa, adeemsa ilma llama-server 127.0.0.1 poortii 8081 irratti. Injiiniin ofii isaa moodeloota GGUF, MLX fi safetensors dubbisa. llama.cpp moodeloota GGUF qofa dubbisa.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Biraawzara</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">interface weebii (afaan 34)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Biraawzara</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">interface weebii (afaan 34)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Editor koodii</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Editor koodii</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Tajaajiltuu Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">/api session token</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">/v1 API key</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">terminaala (0.6.0 keessatti haaraa)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, child process</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Tajaajiltuu Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">/api session token</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">/v1 API key</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">OpenAI waliin walsimu</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">Anthropic waliin walsimu</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (0.6.0 keessatti haaraa)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">bifa Ollama (0.6.0 keessatti haaraa)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Injiinii mataa isaa</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, process keessatti</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Injiinii mataa isaa</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">injiinii ijoo, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, process keessatti</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU filannoo (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">moodeela</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">injiinii filannoo biraa</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, child process</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">ni waamu</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">foldaroota float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">faayiloota .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Kutaalee</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Web</strong> (<code>web/</code>): HTML/JS idilee binary keessatti ijaarame.</li>
-      <li data-i18n="19a9e41d"><strong>Server</strong> (<code>src/server.rs</code>): daandiiwwan <code>/api</code> middleware duubatti (session token fi ilaalcha <code>Host</code>); daandiiwwan OpenAI waliin deeman <code>/v1</code> jala jiru.</li>
-      <li data-i18n="0c7d8d4d"><strong>Engine</strong> (<code>src/engine/</code>): <code>Engine</code> trait (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) <code>LlamaServerEngine</code> (child process) fi <code>NativeEngine</code> (process keessatti) waliin.</li>
+      <li data-i18n="a47a46e5"><strong>Tajaajilaa</strong> (<code>src/server.rs</code>): karaawwan <code>/api</code> middleware duubatti (tokeenii yeroo fi mirkaneessa <code>Host</code>); karaawwan OpenAI waliin walsimanii fi, 0.6.0 keessatti haaraa, karaa Anthropic waliin walsimu <code>/v1/messages</code> <code>/v1</code> jala jiru, karaawwan bifa Ollama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> fi kan biroo) dura-maxxansa <code>/api</code> karaawwan weebii waliin qooddatu garuu tokeenii yeroo bakka furtuu API barbaadu.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (0.6.0 keessatti haaraa, <code>src/cli/</code>): sararra ajaja Buriti; ajaja tokkoon tokkoon maamila ciccimaa tajaajilaa hojjechaa jiruuti. Akkasumas of-dhaaf eegaluu danda'a (<code>buriti --cli</code>) ykn API qofaan (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Injiinii</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) <code>NativeEngine</code> (adeemsa keessatti, inni ijoo) fi <code>LlamaServerEngine</code> (adeemsa ilma, filannoo biraa) waliin.</li>
+      <li data-i18n="78b3c976"><strong>Foldaroota moodelaa</strong> (<code>src/hfmodel/</code>): foldaroota MLX fi safetensors float kallattiin dubbisa, foldara float gara GGUF jijjiiruu danda'a.</li>
       <li data-i18n="43a4790a"><strong>Download</strong> (<code>src/download.rs</code>): downloadoota streaming SHA-256 mirkaneeffamuun; archives homaa hojjechiisuu malee baafamu.</li>
       <li data-i18n="737ef74e"><strong>History</strong> (<code>src/history.rs</code>): faayilii tokko haasaa tokkoof, ChaCha20-Poly1305'n halagaa ta'e, id haasaa akka associated data.</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Yaadannoo dizaayinii injiinii mataa isaa</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Sirrummaan saffisa dura.</strong> Kernel tokkoon tokkoon isaa qorannoo wal bira qabiinsa float qaba. Kernels activation 1, 4 fi 8 bu'aa wal-fakkaataa guutummaatti kennuu qabu, prefill batched immoo token-token hojjechuu waliin bit-bit wal-fakkaachuu qaba, bytes KV cache dabalatee.</li>
-      <li data-i18n="93395c20">Quantization activation Int8 integer dot products waliin (teekinikii llama.cpp fayyadamu), kernels AVX2 ifa ta'an daandii waliigalaa waliin, KV cache f16 keessatti, prefill garee tokens 32'n.</li>
+      <li data-i18n="1b3767be">Xiqqeessuu activation int8 baay'ina dot lakkoofsa guutuu waliin (tooftaa llama.cpp fayyadamu), kernelli AVX2 ifa ta'e deebii waliigalaa waliin, KV cache f16 (ykn 8-bit filannoo), prefill tokenii 32 gareedhaan.</li>
       <li data-i18n="b758b2de">GGUF <code>mmap</code> tiin dubbifama, bakka hundatti ilaalcha daanga waliin: faayiliin diigame dogoggora kenna, panic gonkumaa hin kennu.</li>
       <li data-i18n="f06bedd0">Koodiin makiinaa guddisuu (ARM) irratti qoruun hin danda'amne kan ergamu qorannoo keessatti emulation, cross-compilation fi self-test yeroo hojjetamu kan gara daandii waliigalaatti deebi'u yoo qabaate qofa.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">API OpenAI waliin deemu, editoroonni koodii moodeela Buriti keessatti fe'ame haasaaf fi inline autocomplete akka fayyadaman. "Buriti Code" maqaa oomishaati.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Bifa API sadii wal-bira tajaajilaa tokko irratti: OpenAI waliin walsimu (<code>/v1</code>), fi, 0.6.0 keessatti haaraa, Anthropic waliin walsimu (<code>/v1/messages</code>) fi bifa Ollama (<code>/api/chat</code> fi kan biroo), akka gulaaltonni koodii fi meeshaaleen isaan kamiifuu barreeffaman moodela Buriti keessatti fe'ame haasaa fi guutuu keessa-sarara ofiin-guutuuf fayyadamuu danda'an. "Buriti Code" maqaa oomishaati.</p>
     <p data-i18n="aa545bdb">API <code>http://127.0.0.1:8421/v1</code> irratti argama (port jalqabaatti maxxanfame fayyadamaa), loopback qofa. Duraan injiinii moodeela waliin jalqabaa: gaaffiin yeroo <code>ready</code> hin taane dhiyaate HTTP 409 argata.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Raw text completion. <code>suffix</code> waliin moodeliin gidduu <code>prompt</code> (koodii cursor duraa) fi <code>suffix</code> (koodii isa duubaa) guuta: fill-in-the-middle, autocomplete inline akkas hojjeta.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Faayilii sagalee WAV gara barreeffamaatti jijjiiruu; moodeela sagalee barbaada.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Kutaa Responses API, haasawa osoo hin kuusin.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">API Messages Anthropic waliin walsimu (0.6.0 keessatti haaraa), gartuu xiqqaa isaa, akka meeshaaleen API sanaaf ijaaraman, akka Claude Code, moodela fe'ame fayyadamuu danda'an. Furtuun <code>x-api-key</code> ykn <code>Authorization: Bearer</code> keessa galta; loopback qofa, akka karaawwan <code>/v1</code> biroo. Filannoon hin raawwatamne maqaadhaan ni didama.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Haasaa fi uumuu bifa Ollama (0.6.0 keessatti haaraa), akka wanta JSON tokko sararaan ykn deebii tokkoon yaa'a. <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> ykn JSON schema), <code>tools</code>, <code>images</code> fi <code>think</code> fudhata, hamma moodelli fi injiiniin fe'amee eeyyamu.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings fi odeeffannoo moodelaa bifa Ollama. <code>/api/version</code> gosa Buriti ofii isaa deebisa malee kan Ollama miti.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Kutaa: moodeloota kaataalogii Buriti qofa (SHA-256'n mirkanaa'an); teessoon Hugging Face ni didama. <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> fi <code>/api/delete</code> maqaadhaan ni didamu, akkasumas Mirostat, <code>template</code> fi <code>context</code>. Filannoon bu'aa malee fudhatamu (fkn <code>num_ctx</code>) mataduree deebii <code>x-buriti-ignored-options</code> keessatti tarreeffameera, <code>keep_alive</code> amma bu'aa hin qabu.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings fi sadarkaa sagantaa galmee irra deebi'ee kennuu injiinii ofii irratti (rerank llama.cpp'n illee BGE reranker v2 m3 waliin).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">API key</h3>
-    <p data-i18n="42009684">Furtuun dhaabbataan yeroo jalqabaa itti fayyadamtanitti uumama; furtuu seenaa (history) bira, piroofaayilii fayyadamaa keessan keessatti ni kuufama (Windows irratti <code>%APPDATA%\Buriti\api-key.txt</code>). Interface weebii fuula <strong>API</strong> irratti agarsiisa; achittis irra deebi'ee uumuu dandeessu. Akkana ergaa: <code>Authorization: Bearer &lt;key&gt;</code>. Mataduree <code>Host</code> <code>127.0.0.1:&lt;port&gt;</code> yookaan <code>localhost:&lt;port&gt;</code> ta'uu qaba. Daandiiwwan <code>/v1</code> mataduree CORS homaa hin ergan; kanaaf fuulli weebii biraawzara keessan irraa isaan waamuu hin danda'u.</p>
+    <p data-i18n="67b48ef1">Furtuun mijataan yeroo jalqabaa hojjetamee, profaayila fayyadamaa kee keessatti furtuu seenaa bira kuufama (Windows irratti <code>%APPDATA%\Buriti\api-key.txt</code>). Interfeesiin weebii fuula <strong>API</strong> irratti agarsiisa, achittis deebi'ee uumuu dandeessa. Akka <code>Authorization: Bearer &lt;key&gt;</code> (ykn <code>x-api-key</code>) ergi. <strong>Furtuun bifa API sadanuu irratti yeroo hunda barbaachisa</strong>, akka Ollama mataa isaa hin taanee: maamilli furtuu erguu hin dandeenye karaawwan bifa Ollama fayyadamuu hin danda'u (laayibrarii Ollama Python waliin, akka mataduree ergi). Matadureen <code>Host</code> <code>127.0.0.1:&lt;port&gt;</code> ykn <code>localhost:&lt;port&gt;</code> ta'uu qaba. Karaawwan <code>/v1</code> matadureewwan CORS hin ergan, kanaaf fuulli weebii biraawzara kee irraa isaan waamuu hin danda'u.</p>
 
     <h3 data-i18n="7ddd66b6">Yaali</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">haasaa (bash quoting; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>Plugin editor tokkollee hanga dhumaatti hin ilaalamne</strong> (Continue, Cline, JetBrains). Wire format sanadoota hordofa; wal-simannaan dhugaa hin mirkanoofne.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema fi suuraan <code>/v1</code> keessaa motora ofii barbaadu. <code>n</code> &gt; 1 ni didama. Gaaffiiwwan hedduun yeroo tokkotti hojjechuu danda'u, yaadannoo dabalataan.</li>
-        <li data-i18n="b65535f5">Yeroo tokkotti gaaffii tokko. Yaadannoon yoo eyyame guutuun ofumaa moodeela lammaffaa fayyadamuu danda'a.</li>
+        <li data-i18n="529b2f6f">Baay'ina gaaffilee yeroo tokko hojjetan qindaa'ina dha (ofumaa, tokko, ykn hanga 8); gaaffiin dabalataa tokkoon tokkoon yaadannoo keessatti KV cache biraa nyaata. Yaadannoon yoo eyyame ofiin-guutuun moodela lammaffaa fayyadamuu danda'a. 0.6.0 keessatti haaraa, gaaffileen moodela tokkoof tarkaanfii decode yeroo tokko ga'an ulfaatina irra darbuu tokko qooddatu (continuous batching; moodeloota decoder salphaa CPU irratti qofa).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle moodeela FIM tokens qabu barbaada; maatiin Qwen2.5-Coder injiinii lamaanuu irratti hojjeta. Gosoonni instruct fuullee booda itti fufuu danda'u, moodeloonni base sirriitti dhaabatu, plugin editoroonnis bu'aa baasan kutuu danda'u. FIM maatii moodeela kaan irratti hin ilaalamne.</li>
         <li data-i18n="df580c4e">Turtii autocomplete CPU keessan irratti hundaa'a. Al tokko safarame, Qwen2.5-Coder 1.5B waliin i7-7500U irratti: tokens 15 hanga 20 'f prefill sekondii 0.3 hanga 0.5 fi generation tokens/s 14 ta'u. Moodeloota xiqqaa waliin qofa hojii irra oola.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code OpenAI, Microsoft/GitHub, JetBrains, Continue yookaan Cline waliin hariiroo hin qabu, isaan hin mirkaneessan, hin deeggaranis. Maqaan kun meeshaalee kam waliin akka hojjetu dubbachuuf qofa fayyadama.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue ykn Cline waliin hariiroo hin qabu, isaan irraa hin mirkanaa'ne ykn hin deeggaramne. Maqaan kun meeshaalee fi bifa API isa kam waliin akka hojjetu himuuf qofa fayyadama. Karaawwan Anthropic waliin walsimuu fi bifa Ollama bifa API ummataa hordofu, qorannoo Buriti mataa isaa qofaan qoratamaniiru: maamilli Anthropic ykn Ollama dhugaa (Claude Code, Open WebUI, laayibrarii Ollama) amma jalqabaa hanga dhumaatti isaan irratti hin qoratamne.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">0.6.0 keessatti haaraa. Sagantaan tokkichi sararra ajajaa dha. Ajajni hundi Buriti hojjechaa jiru waliin moodeloota fi qindaa'ina iskiriinii weebii waliin walfakkaatuun dubbata, bu'aa <code>--json</code> fi koodii ba'uu iskiriiptii, tajaajiltoota fi CI'f qabu.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Bu'aa mishiinaaf:</strong> <code>--json</code> ajaja kamirraayyuu bu'aa mishiinni dubbisu maxxansa (wanta JSON tokko sararaan adeemsaaf); dogoggorri akka JSON gara stderr deema.</li>
+      <li data-i18n="354448cd"><strong>Koodii ba'uu:</strong> 0 ta'eera, 1 dogoggora, 2 fayyadama, 3 fakkeenyi hojjetu hin jiru, 4 hin argamne.</li>
+      <li data-i18n="ad699795"><strong>Fakkeenyi hojjetu hin jiru:</strong> ajajni isa barbaadu yeroo ajajichaa iskiriinii weebii malee fakkeenya yeroo gabaabaa eegalcha; <code>buriti ps</code> fi <code>buriti stop</code> kan hojjetu qofa gabaasu.</li>
+      <li data-i18n="d7b7f418"><strong>Furtuun API</strong> yoo hin gaafatin (<code>buriti key --show</code>) gonkumaa hin maxxanfamu, sararra ajajaa irrattis gonkumaa hin kaa'amu.</li>
+      <li data-i18n="f95db0d9">Iskiriinii <strong>Buriti CLI</strong> haaraan interfeesii weebii keessa jiru ajajoota, filannoo fi fakkeenya hunda tarreessa; barreeffamni wal-fakkaataan <code>buriti help &lt;command&gt;</code> keessa jira.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">Windows x86-64 irratti fi qorannoo ofumaatiin qofa qoratame; ijaarsi Linux fi macOS koodii wal-fakkaataa qaba garuu namni harkaan hin hojjetne. CLI keessatti barbaacha Hugging Face hin jiru (<code>buriti pull owner/repo</code> fayyadami). Ctrl+C gaaffii seenaa keessatti tajaajilaa guutuu dhaaba: haasaa <code>/bye</code>'n ba'i.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">Gabatee lammaffaa kana keessatti Granite 3.1 3B-A800M qofatu llama.cpp duubatti hafa (prefill 92%, maddisiisuu 79%). Marsaawwan OLMoE baay'ee garaagara turan (reeshiyoo prefill 68 hanga 152%), kanaaf tarree sana hin amaninaa. Phi-4 14B, Mistral Small 24B fi Qwen3 30B hin safaramne.</p>
 
-    <p data-i18n="9e1c5607">Injiinii ofii irratti bifoonni Q2_K, Q3_K fi IQ suutadha: moodeloota 0.5B fi 1B irratti saffisa prefill llama.cpp 29 hanga 67% fi saffisa maddisiisuu isaa 52 hanga 86% (2026-12-01). Isaaniif injiinii llama.cpp ykn faayilii Q4_K_M filadhu.</p>
+    <p data-i18n="5c4e7a9b">Injiinii ofii irratti bifoonni Q2_K, Q3_K fi IQ suuta: saffisa prefill llama.cpp 29 hanga 67% fi saffisa uumuu isaa 52 hanga 86% moodeloota 0.5B fi 1B irratti (2026-12-01). Isaaniif injiinii llama.cpp ykn faayilii Q4_K_M filadhu. Kaayyoo sanaa as (0.5.3) Q2_K fi Q3_K irra deebi'anii qabamanii dursa caalaa saffisaan hojjetu (Llama 3.2 1B Q2_K irratti prefill si'a 1.24, kernel keenya duraa bu'uura godhachuun, mishiina ba'aa qabu); dhibbantaan llama.cpp waliin kun irra deebi'ee hin safamne.</p>
+    <h3 data-i18n="9638b0ca">Deebii dheeraa: KV cache 8-bit fi speculative decoding (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Lamaanuu qindaa'inoota filannoo injiinii ofii ti, laptop misooma tokko irratti yeroo qooddatamee ba'aa cimaa qabu safaraman, kanaaf lakkoofsi walitti dhiyeenya qofa kennama, garaagarummaan 10% gadi ta'e sagalee dha. <strong>KV cache 8-bit</strong> baayitii cache f16 53% qaba; kan hin kasaaramne miti (tokeniin isa gaarii iddoo 54 qoratame keessaa tokko ta'ee jijjiirame moodeloota xixiqqoo shan keessaa lamaan irratti, giddugaleessa KL 0.0004 hanga 0.012 nats), attention qofa keessatti haala hanga tokeniin kuma 2 tti suuta, kanaan ol saffisaa, saffisni moodela guutuu hin safamne. <strong>Prompt-lookup speculative decoding</strong> tokenii wal-fakkaataa decoding salphaa waliin argamsiisa (moodeloota fakkeenyaa fi faayilii dhugaa shan hanga 3B irratti mirkanaa'e); yeroo deebiin barreeffama prompt irraa irra deebi'u (sirreessa koodii, irra deebi'ee barreessuu) si'a 1.2 hanga 1.7 saffisaa fi haasaa bilisaa keessatti giddu-galeessaan 1.0 ture. GPU irratti, fakkii fi sagalee, StarCoder2, Qwen3.5 fi gpt-oss irratti cufaadha. Hin safamne: ARM, mishiina callisaa, moodeloota 2.4 GB ol, fi llama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (injiinii mataa keenya, wgpu)</h3>
     <p data-i18n="46ca552d">NVIDIA GeForce 940MX (4 GiB, Vulkan) irratti Qwen 2.5 0.5B Q4_K_M wajjin, injiiniin mataa keenya prefill 202 tok/s ga'e, bu'aan Vulkan llama.cpp 167 tok/s (121%) ture, generation irratti ammoo 22.1 tok/s fi 24.4 (91%): giddugaleessa marsaa 3 walitti aanuun booda boqonnaa sekondii 60. GPU tokko fi moodeela tokko qofa waan ta'eef akka mallattoo qofaatti fudhadhaa.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">Deeggarsi GPU kaardii sadarkaa gadi aanaa tokko qofa irratti safarame.</li>
       <li data-i18n="43250925">Ammaaf binaries dursa hojjetaman, installer, yookaan code signing hin jiru.</li>
       <li data-i18n="91936da2">Moodeloonni MLX (macOS qofa) Windows irratti faayilota qorannoo waliin hojjetamanii qoratamaniiru; moodeloonni Qwen3 MLX dhugaa CI keessatti runner macOS irratti hojjetaniiru, garuu namni tokko illee Mac irratti harkaan hin fayyadamne.</li>
+      <li data-i18n="20cb643f">Gosa sagantaa kana keessatti amma hin jiru: <code>keep_alive</code> gaaffii tokkoon tokkoon (API bifa Ollama bu'aa malee fudhata), speculative decoding moodela qabduu waliin fi moodeloota ofii maqaa qaban. Fuula kana irratti wanti hundi "0.6.0 keessatti haaraa" jedhamee mallatteeffame (Buriti CLI, API Anthropic waliin walsimu fi bifa Ollama, gabatee Safetensors, continuous batching, gara llama.cpp ofumaan deebi'uu) haaraa dha, kan hafe caalaa xiqqoo qoratameera; maamiltoota dhaabbilee sadaffaa dhugaa waliin ykn Mac irratti tokkollee hin qoratamne.</li>
+      <li data-i18n="ccec4ad9">ARM64 irratti kernelli irra deebi'anii qabaman 0.6.0 fakkeenyaan qofa sirrii ta'uun mirkanaa'eera: meeshaa ARM irratti homaatu hin hojjenne, kanaaf saffisni ARM hin beekamu, lakkoofsonni armaan olii amma illee kernelli duraa ibsu.</li>
       <li data-i18n="c86b71c7">ARM64 irratti injiniin ofii sirriidha (emulation, cross-compilation, of-qorannoo fi runner CI'n mirkanaa'e) garuu llama.cpp irra ifatti suuta: bilbila, Raspberry Pi ykn maashina Windows ARM dhugaa tokko illee hin qoratamne, lakkoofsonni saffisaa runner CI waloo irraa dhufani.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Kan karoorfame</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Saffisa prefill moodeloota 1B hanga 3B'f: kernels multiply-accumulate tokkoof ajaja xiqqoo qaban, AVX-VNNI, LTO release build fi Llama 3.2 3B deebi'anii safaruu.</li>
       <li data-i18n="6df87f42">NEON: kernel <code>sdot</code> haaraa ARM dhugaa irratti safaruu, achiis saffisa llama.cpp'tti dhiheessuu (ulfaatina deebi'ee qabame, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: qorannoo jalqabaa dhugaa harkaan Mac irratti (moodeloota xixiqqaa, logit moodela float wajjin, haasawa, saffisa); ergasii maatii moodelaa dabalataa.</li>
-      <li data-i18n="800bc2d7">API: moodeela tool calling dabalataa; gulaaltuu dhugaa qoruu.</li>
+      <li data-i18n="67c9d379">API: moodeloota tool-calling dabalataa; gulaaltota dhugaa fi maamiltoota Anthropic fi Ollama dhugaa qorachuu; teessoo Hugging Face <code>/api/pull</code> bifa Ollama keessatti.</li>
+      <li data-i18n="8e290d26">Injiinii ofii: continuous batching mishiina callisaa irratti safaruu (hanga ammaatti ba'aa qabu irratti qofa), itti aansee <code>keep_alive</code> fi mul'ata moodeloota fe'amanii.</li>
       <li data-i18n="3639d5b2">Raabsa: binaries CI'n ijaaraman (Windows irratti MSVC), furtuu seenaaf master password filannoo yookaan OS keystore, kaataloogii haaromfamuu danda'u.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Saffisa yeroo safartan, hojiiwwan llama.cpp waliin wal-makaa, qabbanaa'aan hojjedhaa, yeroo 3 yookaan isaa ol irra deebi'aa fi haala gabaasaa; sagalee bu'aa hin jedhinaa.</li>
       <li data-i18n="89ee24d6">Koodii fi binaries nama biraa akka hin amanamne fudhadhaa: wanta kamiyyuu hojjechiisuu dura ilaalaa.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Qorannoowwan <code>cargo test</code> tiin hojjechiisaa (300+). Issues, gabaasa qorannoo makiinaalee Linux, macOS fi ARM irraa, fi ilaalcha hiikaa hundi <a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> irratti ni simatama.</p>
+    <p data-i18n="fad65bbb">Qorannoowwan <code>cargo test</code>'n hojiirra oolchi (2026-12-08 gitti qorannoo yuuniitii 1,100 ol). Dhimmoonni, gabaasni qorannoo mishiinota Linux, macOS fi ARM irraa, fi sakatta'iinsi hiikkaa hundi <a href="https://github.com/brunoPetrim/buriti-public">kuusaa GitHub</a> irratti simatama.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti yaadawwanii fi fooramaatii faayilii <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> fi fooramaatii GGUF irratti ijaarame; injiniin isaas llama.cpp wajjin sakatta'ama.</p>
+    <p data-i18n="f2cec70c">Buriti yaadaa fi bifa faayilii <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> fi bifa GGUF irratti ijaarame, bifa MLX Apple'n maxxanfame fi bifa safetensors Hugging Face dubbisa, injiiniin isaas llama.cpp waliin wal-bira qabamee ilaalama. Buriti Apple, Hugging Face, OpenAI, Anthropic, Ollama ykn uumtoota moodeloota hojjechuu danda'u waliin hariiroo hin qabu, isaan irraa hin mirkanaa'ne ykn hin deeggaramne.</p>
     <p data-i18n="c5bcc23b"><strong>Waa'ee buriti</strong></p>
     <p data-i18n="26d4f982">Garaa Cerrado keessatti, bakka aduun lafa ho'isuu fi sararri samii dhuma hin qabne fakkaatu, buriti eegduu callisaa bishaanii ta'ee dhaabata. <strong>Bakka buriti jirutti bishaan jira</strong>; kakuu durii imaltoota, bineensota fi dhaloota veredas irra geggeessudha.</p>
     <p data-i18n="af772d24">Hundeen isaa biyyee jiidhaa hammata; burqaawwan lageen deessan ni eega. Gidduu magariisa gadi fagoo baala isaa bifa fiixaa qabuu fi ibsa warqee muduraa isaa, buriti lafa sana iddoo itti dhoksan, nyaata fi yaadannoo jiraataa sertão taasisa.</p>

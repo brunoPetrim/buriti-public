@@ -117,16 +117,16 @@ pub fn bytes_of(path: &Path) -> u64 {
 pub fn list_installed(paths: &Paths) -> Vec<Value> {
     let Ok(rd) = std::fs::read_dir(paths.models.join("mlx")) else { return Vec::new() };
     let supported = super::gate::mlx_supported();
-    let mut out: Vec<(String, u64)> = rd
+    let mut out: Vec<(String, u64, bool)> = rd
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = format!("{PREFIX}{}", e.file_name().to_str()?);
             let dir = installed_dir(&paths.models, &name)?;
-            (dir.is_dir() && is_hf_dir(&dir)).then(|| (name, weights_bytes(&dir)))
+            (dir.is_dir() && is_hf_dir(&dir)).then(|| (name, weights_bytes(&dir), supported || super::gate::folder_is_float(&dir)))
         })
         .collect();
     out.sort();
-    out.into_iter().map(|(name, size)| json!({ "name": name, "kind": "mlx", "size": size, "supported": supported, "fit": Value::Null, "source": Value::Null })).collect()
+    out.into_iter().map(|(name, size, supported)| json!({ "name": name, "kind": "mlx", "size": size, "supported": supported, "fit": Value::Null, "source": Value::Null })).collect()
 }
 
 /// The layout of a folder as a metadata-only virtual GGUF (config + tokenizer arrays skipped, NO weights read): for `fit.rs`.

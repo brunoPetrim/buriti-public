@@ -39,6 +39,7 @@ pub fn routes() -> Router<Shared> {
         .route("/mlx/inspect", post(inspect_route))
         .route("/mlx/import", post(import_route))
         .merge(crate::mlx_hf::routes())
+        .merge(crate::st_api::routes())
 }
 
 #[derive(Deserialize)]
@@ -50,10 +51,12 @@ struct PathBody {
 /// check of `hfmodel::arch::inspect` (config, tokenizer, tensor names, shapes and data types of every shard; no weight is
 /// read). Returns what the screen shows; the error is a coded string.
 pub async fn inspect_path(st: &Shared, path: &str) -> Result<(PathBuf, Value), String> {
-    if !hfmodel::gate::mlx_supported() {
+    let s = crate::config::Settings { model_path: path.trim().trim_matches('"').to_string(), ..Default::default() };
+    // outside macOS only a FLOAT folder (Safetensors tab) passes; the answer for anything else, also for a path that does not
+    // exist, is still the platform one
+    if !hfmodel::gate::mlx_supported() && !hfmodel::folder::resolve(&st.paths, &s).is_ok_and(|d| hfmodel::gate::folder_is_float(&d)) {
         return Err(coded("err_mlx_platform", &[], "MLX models run only on macOS"));
     }
-    let s = crate::config::Settings { model_path: path.trim().trim_matches('"').to_string(), ..Default::default() };
     let dir = hfmodel::folder::resolve(&st.paths, &s)?;
     let d2 = dir.clone();
     let f = tokio::task::spawn_blocking(move || hfmodel::arch::inspect(&d2)).await.map_err(|e| e.to_string())??;
@@ -153,7 +156,8 @@ async fn catalog(State(st): State<Shared>) -> Json<Value> {
         })
         .collect();
     // folders that are not catalog models: added by Hugging Face address (see `mlx_hf`) or put there by hand
-    let catalog_ids: Vec<&str> = catalog_mlx::MLX_CATALOG.iter().map(|e| e.id).collect();
+    // (the float models of the Safetensors tab live in the same folder and have their own list)
+    let catalog_ids: Vec<&str> = catalog_mlx::MLX_CATALOG.iter().map(|e| e.id).chain(crate::catalog_st::ST_CATALOG.iter().map(|e| e.id)).collect();
     let added: Vec<Value> = hfmodel::folder::list_installed(&st.paths)
         .into_iter()
         .filter_map(|v| {
@@ -183,7 +187,7 @@ pub fn remove_folder(st: &AppState, id: &str) -> Result<bool, String> {
     if !plain_folder_id(id) {
         return Err(coded("err_dl_plan", &[], "The list of files to download is not valid."));
     }
-    let running = st.downloads.list().iter().any(|p| p.id == job_id(id) && p.state == "running");
+    let running = st.downloads.list().iter().any(|p| (p.id == job_id(id) || p.id == crate::st_api::job_id(id)) && p.state == "running");
     if running {
         return Err(coded("err_in_progress", &[], "Already in progress."));
     }

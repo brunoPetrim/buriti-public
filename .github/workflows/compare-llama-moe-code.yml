@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Models to run, comma separated (default: granite-3.1-3b-moe only; the usual four: olmoe-1b-7b,granite-3.1-3b-moe,starcoder2-3b,phi-4-mini; Mistral has its own box)"
+        description: "Models to run, comma separated (default: granite-3.1-3b-moe only; the usual four: olmoe-1b-7b,granite-3.1-3b-moe,starcoder2-3b,phi-4-mini; or: all; Mistral has its own box)"
         type: string
         default: "granite-3.1-3b-moe"
       mistral:

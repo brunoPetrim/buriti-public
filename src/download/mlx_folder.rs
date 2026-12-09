@@ -46,6 +46,11 @@ impl Downloads {
     /// `start_folder` with a `check` that judges the finished folder (inside `<folder>.partdir`, every file under its final name)
     /// before the folder is renamed into place; when it fails the download is deleted and the error is the job's error.
     pub fn start_folder_with(self: &Arc<Self>, paths: Paths, id: String, folder: String, files: Vec<PartSpec>, check: Option<super::FolderCheck>) -> Result<(), String> {
+        self.start_folder_kind("mlx", paths, id, folder, files, check)
+    }
+
+    /// `start_folder_with` with the `kind` of the progress entry (the Safetensors tab uses "st" so the MLX tab never shows its jobs).
+    pub fn start_folder_kind(self: &Arc<Self>, kind: &'static str, paths: Paths, id: String, folder: String, files: Vec<PartSpec>, check: Option<super::FolderCheck>) -> Result<(), String> {
         if !plain_folder_id(&folder) || files.is_empty() || files.len() > 200 {
             return Err(plan_err());
         }
@@ -76,7 +81,7 @@ impl Downloads {
                 ));
             }
         }
-        let cancel = self.begin(&id, "mlx", total)?;
+        let cancel = self.begin(&id, kind, total)?;
         let this = self.clone();
         tokio::spawn(async move {
             let res = this.folder_job(&id, &part_dir, &final_dir, &files, &cancel, check).await;

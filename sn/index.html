@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - sevha yeLLM yepamba isina kurema uye iri nyore kushandisa, yakanyorwa neRust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti i-server diki yepakombuta yako yakanyorwa muRust ine web UI mundimi 34. Inomhanyisa mamodeli eGGUF ne-llama.cpp kana neengine yayo yeCPU yeRust chete, uye inopa API inofambirana neOpenAI yema-code editor. Hapana telemetry.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti iseva diki yepamba yakanyorwa neRust ine webhu yemhando 34 dzemitauro. Inomhanyisa modhi dzeGGUF, MLX nesafetensors neinjini yayo yeRust yega kana nellama.cpp, ine mutsara wemirairo wakabatanidzwa (Buriti CLI) uye inopindura mafomati eAPI eOpenAI, Anthropic neOllama kuvanyori vekodhi nezvishandiso. Hapana telemetry.">
 <link rel="canonical" href="https://buriti.ai/sn/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Build</a>
       <a data-i18n="b040b417" href="#architecture">Architecture</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Kumhanya</a>
       <a data-i18n="f25ce1b8" href="#security">Kuchengetedzeka</a>
       <a data-i18n="db07be18" href="#languages">Mitauro</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Logo yeBuriti: muchindwe weburiti une michero yeorenji pamusoro pezvikomo zvakasvibira, padhuze neizwi rekuti buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo yeBuriti: muchindwe weburiti une michero yeorenji pamusoro pezvikomo zvakasvibira, padhuze neizwi rekuti buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Chishandisi chepamba chemamodhero eAI, chisina kurema uye chine hushamwari, chinowanikwa nemunhu wese uye chinogona kuenderana nemamiriro akasiyana ekombuta nemari. Sevha diki yepamba yakanyorwa neRust ine interface yewebhu mumitauro 34, inomhanyisa mamodhero eGGUF, ine injini mbiri dzokusarudza: <strong>llama.cpp</strong>, kana <strong>injini yeRust chaiyo</strong> yaBuriti pachayo.</p>
-    <p data-i18n="edd10ad1" class="sub">Faira rimwe rinomhanya rinosvika 16 MB. Hurukuro dzako dzinochengetwa dzakavharirwa (encrypted) pakombuta yako. Hapana telemetry: network inoshandiswa chete kana wadzvanya download.</p>
+    <p data-i18n="c7264dc2" class="lead">Mumhanyisi wepamba wemodhi dzeAI wakareruka uye wakadzikama, unowanikwa nemunhu wese uye unoenderana nemamiriro akasiyana ekombuta nemari. Seva diki yepamba yeRust ine webhu yemitauro 34 inomhanyisa modhi dze<strong>GGUF</strong>, <strong>MLX</strong> ne<strong>safetensors</strong>, neinjini mbiri dzekusarudza: <strong>injini yeRust yega</strong> yeBuriti pachayo (huru) kana <strong>llama.cpp</strong> (imwe nzira). Iinewo mutsara wemirairo wakabatanidzwa, <strong>Buriti CLI</strong>, uye inotaura mafomati matatu eAPI pamwe chete (OpenAI, Anthropic neOllama). Itsva mu0.6.0: CLI, maAPI anoenderana neAnthropic neemhando yeOllama, nemodhi dzeSafetensors.</p>
+    <p data-i18n="3463c83b" class="sub">Faira rimwe chete rinomhanya rinosvika 16 kusvika 20 MB. Hurukuro dzako dzinochengetwa dzakavanzwa pakombuta yako. Hapana telemetry: network inoshandiswa chete kana wadzvanya kudhaunirodha.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Gadzira kubva pa-source</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Mamiriro epurojekiti">
       <li data-i18n="265f778d">yakanyorwa muRust</li>
-      <li data-i18n="141ded90">mamodeli eGGUF</li>
+      <li data-i18n="3159dad6">Modhi dzeGGUF, MLX nesafetensors</li>
       <li data-i18n="bd8e2965">mitauro 34 yeUI</li>
-      <li data-i18n="c41a16e6">API inofambirana neOpenAI</li>
+      <li data-i18n="3c80be83">API inoenderana neOpenAI, Anthropic neOllama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback chete</li>
       <li data-i18n="41a9ce17">mamiriro: iri kushanda, iri kuvandudzwa nguva dzose</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Buriti chii</h2>
-    <p data-i18n="55e5356b" class="kicker">Mhanyisa mamodeli eLLM akazaruka (Qwen, Llama, Gemma, Mistral, Phi) pakombuta yako, uchishandisa browser interface yakachena, usina maakaundi ecloud.</p>
+    <p data-i18n="dcc09aed" class="kicker">Mhanyisa maLLM ane kodhi yakavhurika (Qwen, Llama, Gemma, Mistral, Phi nezvimwe) muGGUF, MLX kana safetensors pakombuta yako, uchishandisa browser yakachena kana mutsara wemirairo, pasina maakaundi ekondo.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Zvikonzero zvekuvapo kwayo</h3>
-        <p data-i18n="22f6ccfc">Buriti inoda kuita kuti mamodhero eAI <strong>awanikwe nemunhu wese</strong>, kunyanya vanhu vanowanzosiiwa kumashure nokuda kwokushaikwa kwezvishandiso: faira rimwe diki rekuzvarwa rinozvigadzirisa kuenderana nemeemori uye processor yaunayo, zvose zvinogadziriswa kubva paweb interface, uye unosarudza kuti modhero inomhanyiswa sei. Ollama ndiyo yakapa kurudziro uye muridzi wenzira pakutanga kwebhizimisi iri.</p>
+        <p data-i18n="449ebe69">Buriti inoshuvira kuita kuti modhi dzeAI dzive <strong>dzinowanikwa nemunhu wese</strong>, kunyanya vanhu vanowanzosiiwa nekushaiwa kwezvishandiso: faira diki rimwe chete rekuzvarwa rinozvigadzirisa kumemori nepurosesa yaunayo, zvese zvinogadziriswa kubva kuwebhu, nekusarudza kwekuti modhi inomhanyiswa sei. Injini yayo yeRust ndiyo chinangwa chepurojekiti uye ndiyo inokurudzirwa; llama.cpp ndiyo imwe nzira. Ollama yaive kurudziro nemutungamiri pakutanga kwepurojekiti.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Zvese muRust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Mafaira ako anogara pawakaaisa</h3>
-        <p data-i18n="2b1a517f">Kushandisa modeli yauinayo kare, ratidza Buriti nzira ye<code>.gguf</code>. Mafaira anoshandiswa pawakaaisa: <strong>hapana chinoiswa pa-internet kana kukopwa</strong>.</p>
+        <p data-i18n="8dbd9bd0">Kushandisa modhi yaunayo kare, ratidza Buriti faira re<code>.gguf</code> kana foda yeMLX kana yesafetensors. Mafaira anoshandiswa kwaari: <strong>hapana chinoiswa kana kukopiwa</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Mamiriro:</strong> zviri kushandiswa zvakasimba. Yakaedzwa nemaoko paWindows 10 x64. Muchikamu chekutanga che CI pamichina inoitirwa (2026-12-06), chirongwa chakavakwawo uye chakashanda pa<strong>Linux x86-64, Linux ARM64 ne macOS Apple Silicon</strong>: kutanga kushanda nefoldha yeprofile, kudhawunirodha kuburikidza neproxy uye neTLS, modhero imwe yekuona nekutsvaga zvinyorwa zvakapfuura ikoko, mukati memiganhu yakanyorwa pazasi. Hapana akashandisa app nemaoko pamasystem iwayo, uye Windows haiti mu CI. Hapasati paine mafaera ebinary.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Zvinoita</h2>
     <ul>
       <li data-i18n="42b54377">Chat UI ine sidebar yehurukuro dzakapfuura, <strong>dzakavharirwa (encrypted) pakuchengetwa</strong>.</li>
-      <li data-i18n="f8182990"><strong>Katarogu yemamodeli</strong> ine mugadziri, zuva rekuburitswa, ukuru, rezinesi, simba uye manotsi e"yakanakira", pamwe chete nemazano e"akanakira PC yako". Kana ratidza Buriti <code>.gguf</code> upi zvawo yakatovepo padisk.</li>
+      <li data-i18n="5cdaacbf"><strong>Katarogu yemodhi</strong> ine mupi, zuva rekuburitswa, saizi, rezinesi, simba nezvinyorwa zvekuti "zvakanakira", pamwe nemutaurirwo wekuti "unokurudzirwa nePC yako". Kana ratidza Buriti faira ipi neipi re<code>.gguf</code>, kana foda yeMLX, yatovepo padhisiki.</li>
       <li data-i18n="86f4992d">Gwara rematanho rekutanga kushandisa: sarudza engine, sarudza modeli, tanga kutaura.</li>
       <li data-i18n="114716be">Zvigadziriso muUI: engine, modeli, CPU threads, ukuru hwecontext, GPU layers, port.</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: API inofambirana neOpenAI pa<code>127.0.0.1</code> kuitira kuti maeditor ashandise modeli yakaiswa kuchat uye autocomplete ye-fill-in-the-middle. <a href="#code">Zvakadzama pazasi.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: API inoenderana neye OpenAI (<code>/v1</code>) uye, itsva mu0.6.0, inoenderana neye Anthropic (<code>POST /v1/messages</code>) neimwe yemhando yeOllama (<code>/api/chat</code>, <code>/api/generate</code> nezvimwe), zvese pa<code>127.0.0.1</code>, pamwe chete paseva imwe chete, kuti vanyori vekodhi nezvishandiso zvakanyorerwa chero ipi pane nhatu vashandise modhi yakatakurwa pakutaura nekuzadza kwakangozvimirira pakati. Kiyi yeAPI yeapp inogara ichidiwa. <a href="#code">Zvakadzama pasi apa.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (itsva mu0.6.0): chirongwa chimwe chete ndicho mutsara wemirairo (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> nezvimwe) une zvinobuda ze<code>--json</code> nemakodhi ekubuda emascript. Nekusarudzwa kwakare <code>buriti</code> inotanga webhu ichiratidza prompt muterminal imwe chete (<code>--no-cli</code> inoivanza); <code>buriti --cli</code> inovhura prompt chete, pasina browser; <code>buriti serve --no-web</code> inomhanyisa API chete. Skrini ye<strong>Buriti CLI</strong> inoronga mirairo yose. <a href="#cli">Zvakadzama pasi apa.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Mafomati matatu emodhi</strong>: <strong>GGUF</strong> (huru, ine katarogu), mafoda e<strong>MLX</strong> anobva kuHugging Face (<code>mlx-community</code>; macOS chete parizvino) nemafoda e<strong>safetensors</strong> eflot akareruka (itsva mu0.6.0: tabhu yeSafetensors muModels ine modhi ina dzekatarogu, kuunza nefoda kana kero yeHugging Face, nekushandurira kuGGUF; inoshanda pasystem dzose). Injini yayo inoverenga atatu ese; llama.cpp inoverenga GGUF chete. <a href="#engines">Zvakadzama pasi apa.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Mhinduro refu dzinomhanya nekukurumidza neinjini yayo</strong> (itsva mu0.5.3, dzose mbiri dzinosarudzwa): <strong>KV cache ye8-bit</strong> (<code>kv_type</code> muSettings; 53% yesaizi ye f16 cache; haisi isina kurasikirwa: nzvimbo imwe pa54 yakachinja tokeni yakanakisa mumodhi mbiri pasi mashanu diki dzekuyedza) uye <strong>kufungidzira kusati kwaitika nekutarisa mutauro wekukurudzira</strong> (kunoshanda nekusarudzwa kwakare; zvinobuda zvakafanana nekunyora kwakajairika; 1.2 kusvika 1.7 nekukurumidza mukuyedza kwedu kana mhinduro ichidzokorora zvinyorwa zvekukurudzira, kunenge kuri sekumhanya kwakafanana muhurukuro yakasununguka). Zvakayerwa pamushini wakagoverwa une mutoro, modhi diki chete. Itsva mu0.6.0: <strong>kuita mapoka kunoenderera</strong> kwedanho rekubudisa, kuti zvikumbiro zvakawanda panguva imwe chete zvigovane kupfuura kumwe chete pamasimba (zvinobuda zvakaratidzwa zvakafanana; mubairo wakaonekwa pazvikumbiro 4 kana kupfuura panguva imwe pamushini une mutoro, mubairo pa2 haunyatsoratidzwa).</li>
       <li data-i18n="dac27670">Matheme anopenya nerima, tutorial yakavakirwa mukati, uye yambiro dziri pascreen dzezvinetso zvinowanzoitika (PC isina simba, RAM shoma, SmartScreen, firewall, kurasikirwa nekiyi yehistori).</li>
       <li data-i18n="d6a1b685">Faira rimwe: web UI yakaiswa mukati mebinary.</li>
       <li data-i18n="fffd5504">Madownload (mamodeli neengine yellama.cpp) anogamuchirwa chete kana SHA-256 yawo yaenzana.</li>
       <li data-i18n="69a5f3b9">Namira mafaira ezvinyorwa, kodhi, PDF neWord, ruzha kana mifananidzo, kana kuti ratidza forodha ubvunze magwaro ako: zvose zvinoramba zviri pakombiyuta yako. Ruzha (Voxtral Mini) nemifananidzo (Qwen3-VL 2B, SmolVLM) zvichiri kuedzwa.</li>
       <li data-i18n="b5e2d153">Buritsa hurukuro, ona ma-token pasekondi nekushandiswa kwememory, uye bvisa modhi pasina basa.</li>
-      <li data-i18n="c02dccc9">Injini yedu: kudana mabasa (dzimwe mhuri dzemamodhi), embeddings nezvinobuda zveJSON Schema.</li>
+      <li data-i18n="dff2faa8">Injini yayo: kudaidza mabasa (mhuri dzemodhi dzimwe), embeddings, rerank nezvinobuda zveJSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Dzikisa saizi yemodel</strong> (tab yeMamodel): inogadzira kopi diki yemodel yauinayo kare (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> kana <code>Q4_0</code>) nequantizer yaBuriti pachayo, yakanyorwa muRust, pasina <code>llama-quantize</code>. Inotanga yaratidza saizi chaiyo, inotarisa nzvimbo isina chinhu paedhisiki, inogona kurambidzwa, uye haimbosandure yekutanga. Pamamodel maviri ekuedza, zvakabuda zvakafanana bhaiti nebhaiti nezvellama.cpp pamafomati aya, kwainobvumira saizi yemitsetse yemodel. Haisati yaedzwa pamamodel makuru kana kunze kweWindows.</li>
       <li data-i18n="b188c0bc"><strong>Maadapter eLoRA</strong>: wedzera faera diki (mutauro, musoro wenyaya, maitiro) pamusoro pemodel; inoshandiswa pairi uye hapana chinotsikwa. Muinjini yayo pachayo, inoshanda nemamodel eQwen2, Qwen3 neLlama, isina kusanganiswa nehuremu; nellama.cpp inongopfuudzwa sezvainoenda. Muedzo mumwe neadapter chaiyo, mainjini maviri akabvumirana patokeni yekutanga ndokuchinja zvakafanana; kugadzira kwakanonoka ne8% nekugadzirisa prompt ne12 kusvika ku19%. Inoverenga paCPU kunyange GPU yasarudzwa.</li>
       <li data-i18n="f22f098a"><strong>Bhatani reKushandura</strong> padhuze nebhokisi remharidzo: rinovhura hwindo rine model yaro rekushandura, inosarudzwa ipapo (TranslateGemma 4B, inodhawunirodhwa kubva pagwaro reMamodel; kana isina kuiswa, hwindo rinokutora kuenda kune yayo mukati meMamodel). Yakaparadzaniswa nemodel yekutaura, isingabatwi. Inoshandura pakati pemitauro 51 uye inokuudza, mutauro nemutauro, kana vakagadzira model vakauyera zvakanaka, zvishoma, kana vasina kuuyera zvachose (kuongororwa kwavakaburitsa). Zvakanyorwa hazvichachengetwi mumhurukirano dzako.</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> inoronga zvinyorwa maererano nekuti zvinopindura mubvunzo zvakanaka sei, uchishandisa Qwen3-Reranker 0.6B paengine yega kana BGE reranker v2 m3 kuburikidza ne llama.cpp. Muyedzo yedu wemibvunzo 25 yezvinyorwa haina kupa chikomborero, saka kutsvaga muzvinyorwa hakuishandisi kunze kwekunge chikumbiro chaikumbira.</li>
-      <li data-i18n="817c2aca"><strong>Ma-kernel akukurumidza eK-quant neIQ</strong> mu-injini yedu pachayo: zvigadzirwa zve-dot zveQ2_K neQ3_K nemaformat eIQ zvakanyorwazve, nemhedzisiro isina kushanduka bit nebit. Mu-kernel micro-benchmark, hupamhi hwe-prefill (matokeni mana nemasere panguva imwe) hwakamhanya ne12% kusvika 73%, uye kugadzira kwakamhanya kusvika 42% paQ2_K neQ3_K; kumhanya kwemodel yose hakuna kuyerwa.</li>
-      <li data-i18n="d4afbf98"><strong>Shandura foda yeHugging Face kuita GGUF</strong> (kuburikidza neAPI parizvino): mamodel e-safetensors e-float anova mafaera eGGUF (F16, BF16, F32, kana akaitwa quantized kuita Q8_0, Q4_0, Q5_0, Q4_K_M kana Q5_K_M) usina kubuda muprogiramu.</li>
+      <li data-i18n="95d635bd"><strong>Makernel eK-quant neIQ anomhanya nekukurumidza</strong> muinjini yayo: dot products dzeQ2_K neQ3_K nemafomati eIQ akanyorwazve, nemhedzisiro isina kuchinja bit nebit. Mukuyedza kudiki kwekernel, upamhi hwe-prefill (matokeni 4 na8 panguva imwe) hwakamhanya 12% kusvika 73% nekukurumidza, uye kubudisa kusvika 42% nekukurumidza kweQ2_K neQ3_K. Mu0.5.3 Q2_K neQ3_K dzinoiswawo patsva mumabhuroko emitsetse 8 (bit nebit akafanana): paLlama 3.2 1B Q2_K prefill yemodhi yose yakamhanya 1.24 nekukurumidza (kubudisa mukati mengozi), zvichienzaniswa nemakernel akapfuura pamushini une mutoro kwete nellama.cpp, saka maperesenti ari muchikamu cheKuita haana kuvandudzwa. Kuiswa patsva kweIQ4_NL kunosarudzwa nekuti kunochinja kurongeka kwekuwedzera.</li>
+      <li data-i18n="84f9c82b"><strong>Shandura foda yeHugging Face kuenda kuGGUF</strong> (kuburikidza neAPI, uye kubva patabhu itsva yeSafetensors mu0.6.0): modhi dzesafetensors dzeflot dzinova mafaira eGGUF (F16, BF16, F32, kana akadzvanywa kuita Q8_0, Q4_0, Q5_0, Q4_K_M kana Q5_K_M) pasina kubuda muchirongwa.</li>
       <li data-i18n="43a0630f"><strong>Ma-PDF akasikenwa (scanned)</strong>: kana PDF isina layer yemavara, peji rimwe rinotumirwa semufananidzo kumodel inogona kuona mifananidzo, peji rimwe panguva, nemabhatani ekufamba pakati pemapeji.</li>
       <li data-i18n="a34fa393"><strong>Kunyora izwi neWhisper (injini yechipiri inosarudzwa)</strong>: whisper.cpp, inodhaunirodhwa nekutariswa kweSHA-256 uye inonzwa pa<code>127.0.0.1</code> chete, inopa nguva chaidzo dzemasubtitles eSRT neVTT. Haipo pamacOS (hapana binary yepamutemo). Yakaedzwa kubva pakutanga kusvika pakupera nemodel diki chete uye izwi rakagadzirwa (Chirungu chakarurama, Chiporutugizi chisina kunaka nemodel iyoyo). Port yayo yepanzvimbo haina password: tarisa <a href="#security">Kuchengetedzeka</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Zvikumbiro nemishumo yematambudziko</strong>: peji reRubatsiro rinotsanangura kuti mungazvitumira sei sema<a href="https://github.com/brunoPetrim/buriti-public/issues">issues paGitHub</a>, nemafomu anobvunza zvinobatsira (sisitimu, ndangariro, model, injini) uye anyevera kuti musatumire data yega.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Sarudza model nezita muAPI</strong>: munda we<code>model</code> we<code>/v1</code> unogona kutumidza model yakaiswa uye Buriti inotanga yachinjira kwairi (imwe panguva); zita risingazivikanwi rinoramba, kwete kupindurwa nemodel yakatakurwa panguva iyoyo. Nguva yamodel imwe neimwe inogara yakatakurwa isingashandiswi inogona kuiswa pamodel imwe neimwe.</li>
       <li data-i18n="f922e454"><strong>Zvekuwedzera zvellama.cpp</strong>: mifananidzo neSmolVLM kuburikidza nellama.cpp, sarudzo dzemodel dzemixture-of-experts dzakakura kupfuura video memory, nemafaera emodel akakamurwa mukatalog. Zvakaongororwa pamodel diki chete; zvikuru zvemukatalog hazvina kumbodhawunirodhwa kana kumhanyiswa.</li>
     </ul>
-    <p data-i18n="58ce008e">Katarogu rine mamodhi eQwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite neSmolVLM, kubva pa0.5B kusvika pa30B, imwe neimwe ichiongororwa neSHA-256 (rondedzero muREADME). Panewo modhi yeembedding yeAPI yemuno. Tarisa rezinesi remodhi imwe neimwe usati waishandisa pakutengeserana: mamwe anozvirambidza kana kuva nemitemo yawo.</p>
+    <p data-i18n="2b463c00">Katarogu ine modhi dzeQwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite neSmolVLM, kubva pa0.5B kusvika 30B, pamwe nemodhi yeembedding yeAPI yepamba, imwe neimwe yakaongororwa neSHA-256 (rondedzero muREADME). PamacOS tabhu yeMLX inowedzera modhi dzeMLX dzakasarudzwa 19 (Qwen3 0.6B kusvika 14B, Qwen2.5 neQwen2.5-Coder, Llama 3.1 na3.2, Mistral 7B v0.3 neGemma 3 1B; zhinji dze4-bit, ne8-bit yeQwen3 0.6B na1.7B neGemma 3 1B). Tarisa rezinesi yemodhi imwe neimwe usatiwashandisa kubhizimisi: dzimwe dzinorirambidza kana kuva nemitemo yadzo.</p>
     <p data-i18n="39fdb93c">Mamodel ekatarogu anoshanda paninjini yellama.cpp chete: <strong>GLM-OCR</strong> (inoverenga zvakanyorwa mumifananidzo yemagwaro, rezinesi reMIT), <strong>Granite Docling 258M</strong> (yakatariswa papeji imwe chete yakagadzirwa), <strong>EmbeddingGemma 300M</strong> ne<strong>bge-m3</strong> (embeddings dzekutsvaga, kwete dzekutaura) ne<strong>gpt-oss 20B</strong> (model yekufunga ye12 GB: pakombuta ye16 GB yakatora maminetsi anenge 11 kuita load uye yakagadzira matokeni anenge 1 kusvika ku3 pasekondi muedzo pfupi).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> inoshanda muenjini yeBuriti pachayo uye kuburikidza ne llama.cpp (yakatarwa neya llama.cpp: ma id etoken akafanana pamanyoro 11 pa11 uye, pamanyoro mapfupi mana, kukanganisa pakuenzaniswa nechimiro che float chehukuru hwakafanana kwakaenzana neya llama.cpp). Kushandurwa kwenharaunda, uye hwindo rekushandura rinoida.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B neLlama 8B</strong> (mamodel ekufunga anofunga mukati metag dze<code>&lt;think&gt;</code>) anomhanya mu-injini yeBuriti pachayo uye kuburikidza nellama.cpp. 1.5B yakatarisiwa nellama.cpp pafaera reF16: top-10 imwe chete uye ma-logit mukati me0.0011 pamanyoro mana mapfupi. 8B yakatarisiwa pamafaera ayo eQ8_0 neQ4_K_M: ma-id etokeni akafanana, ma-id eprompt yechat akafanana uye top-1 yakafanana pamanyoro mana. Distill ye14B inomhanya kuburikidza nellama.cpp chete.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Maengine maviri</h2>
-    <p data-i18n="bf246613" class="kicker">Iwe unosarudza engine inomhanyisa modeli. Engine yeBuriti pachayo ndiyo huru uye inokurudzirwa; llama.cpp ndiyo imwe nzira.</p>
+    <p data-i18n="5ba9f383" class="kicker">Iwe unosarudza injini inomhanyisa modhi. Injini yayo ndiyo huru uye inokurudzirwa; llama.cpp ndiyo imwe nzira, yezvinhu injini yayo isati yamhanyisa nekuita sechinoenzaniswa nacho. Kuiswa kutsva kunotanga neinjini yayo yasarudzwa.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Engine yeBuriti pachayo</h3>
-        <p data-i18n="20159260">Rust chete, yakavakirwa mufaira repurogiramu. Inoshanda paCPU, uye kana uchida paGPU (<code>wgpu</code>). Ona <a href="#performance">Mashandiro</a>.</p>
+        <p data-i18n="50d23bb1">Rust yega, yakavakirwa mukati mefaira rinomhanya: hapana kudhaunirodha uye hapana nzira yekuwedzera. Inoverenga modhi dze<strong>GGUF</strong>, <strong>MLX</strong> ne<strong>safetensors</strong>. Inomhanya paCPU uye, kana uchida, paGPU (<code>wgpu</code>). Ona <a href="#performance">Kuita</a>.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, inodhawunirodhwa neongororo yeSHA-256 yoshanda semwana weprocess. Sarudzo inowirirana zvikuru, ine vhezheni yeVulkan yemaGPU.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, inodhaunirodhwa neSHA-256 yakaongororwa uye inomhanyiswa senzira diki. Inoverenga <strong>GGUF</strong> chete. Sarudzo inoenderana zvikuru (inomhanyisa mafaira injini yayo isati yamhanyisa) uye, nhasi, inokurumidza paARM64, ine kuvakwa kweVulkan kwemaGPU. Kana injini yakachengetwa iri yayo uye modhi isingakwanise kumhanya ipapo, Buriti (itsva mu0.6.0) inochinjira kullama.cpp yemodhi iyoyo yoga ichizvitaura pascreen nechikonzero, kana pakeji yellama.cpp yakaiswa; kana isina, inoratidza bhatani rekuisa uye haidhaunirodhi chinhu yega. Hazvisati zvaongororwa: kuchinja modhi nezita kuburikidza neAPI, uye hapana chakaedzwa nefaira chairo risingatsigirwi.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Inomhanya paCPU</td><td data-i18n="fb360f9c" class="yes">hongu</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ine AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">hongu (ma-kernel akatsaurwa; nzira yakajairika yema-CPU mamwe)</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ine NEON</td><td data-i18n="5a2b1e9d">yakagadzirwa; yakasimbiswa neemulation, cross-compilation, self-test panguva yekumhanya uye, kubva 2026-12-06, pamichina chaiyo yeARM64 muCI (Linux ARM64 neApple M1 yepavhetuari). Inononoka kupfuura llama.cpp ipapo (Linux ARM64, kumhanya kumwe: anenge 21 kusvika 43% pakuverenga prompt uye 48 kusvika 53% pakugadzira); llama.cpp ndiyo sarudzo iri nani paARM pakumhanya</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ine NEON</td><td data-i18n="71340b48">yakaitwa; yakasimbiswa nekuenzanisa, kukompaira kune dzimwe nzvimbo, kuzviyedza panguva yekumhanya uye, kubva 2026-12-06, nemichina chaiyo yeARM64 muCI (Linux ARM64 neApple M1 yekufungidzira). Inononoka kupfuura llama.cpp ipapo (Linux ARM64, kumhanya kumwe: 21 kusvika 43% pakuverenga kukurudzira na48 kusvika 53% pakubudisa); llama.cpp ndiyo sarudzo iri nani paARM pakumhanya; makernel matsva e0.6.0 akaiswa patsva eQ4_K, Q6_K, Q8_0, Q4_0 neQ5_0 akaratidzwa kuti akarurama nekuenzanisa chete: hapana chakamhanyiswa pahadhiwari yeARM uye hapana kumhanya kunotaurwa</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
           <tr><td data-i18n="53a4c8fc">Mafoodha emamodhero eMLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS chete; yakaedzwa paWindows nemafaera ekuyedza uye, muCI, nemamodhi chaiwo eQwen3 paranner yemacOS; haina kumboshandiswa nemaoko paMac</td><td data-i18n="fd128635" class="no">kwete</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">sarudzo; yakaedzwa paGPU imwe</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">Mafoda esafetensors eflot (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">itsva mu0.6.0 (tabhu yeSafetensors), pasystem dzose; modhi mbiri dzekatarogu dzakaratidzwa sedzakasimbiswa (dzakaenzaniswa nellama.cpp), mbiri dzakangoedzwa</td><td data-i18n="b02fd34c" class="no">kwete (shandura kuGGUF kutanga)</td></tr>
+          <tr><td data-i18n="81cc0bef">KV cache ye8-bit (inosarudzwa)</td><td data-i18n="5c204c4a" class="yes">hongu (0.5.3): 53% ye f16 cache; haisi isina kurasikirwa</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Kufungidzira kusati kwaitika nekutarisa mutauro wekukurudzira</td><td data-i18n="d8cbefd5" class="yes">hongu (0.5.3, kunoshanda nekusarudzwa kwakare): zvinobuda zvakafanana nekunyora kwakajairika; CPU, mashoko chete</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Kuita mapoka kunoenderera kwedanho rekubudisa</td><td data-i18n="df724749" class="yes">itsva mu0.6.0: modhi dzedecoder dzakajairika paCPU (kwete MoE, StarCoder2, Qwen3.5, gpt-oss, mifananidzo kana odhiyo); zvinobuda zvakafanana zvakaratidzwa; mubairo wakaonekwa chete pazvikumbiro 4 kana kupfuura uye chete pamushini une mutoro</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive yechikumbiro chimwe nechimwe</td><td data-i18n="96274d34" class="no">kwete parizvino (inogamuchirwa neAPI yemhando yeOllama pasina mhedzisiro)</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">inoramba ichipa mashoko akajeka</td><td data-i18n="fb360f9c" class="yes">hongu</td></tr>
           <tr><td data-i18n="09e871c9">Mifananidzo</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">kwete</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">zvinoenderana nellama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Mamodhi eMLX (macOS chete, akaedzwa muCI chete)</h3>
-    <p data-i18n="ac9aaad0">PamacOS injini yega inogona zvakare kuverenga mafoodha emamodhi e<strong>MLX</strong> kubva paHugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ne safetensors), kutanga neQwen 2 / 2.5, Qwen 3 neLlama 3.x, nezviyero zve2, 3, 4, 5, 6 ne8-bit uye float (2 kusvika 5 bits dzinogadzirwazve zvakanyatsonaka; 6 ne8 bits dzinoitwa requantized kuita 8-bit). llama.cpp haishandiswi kwavari uye hapana converter inobatanidzwa: foodha inoverengwa zvakananga uye zviyero zvinogadzirwazve kuita mabhuroko injini yega (<code>Q4_1</code> ye2 kusvika 4 bits). Unogona zvakare kuratidza foodha riri kudhisiki kana kunamira address yeHugging Face (yakaedzwa nemafoodha neserver dzekuyedza chete). Tabhu yeMLX papeji yeMamodhi inoonekwa pasystem dzose, asi kudhawunirodha nekushandisa mamodhi aya kunokwanisiwa paMacOS chete; kune dzimwe, mabhatani akadzimwa uye anotaura chikonzero. Madhawunirodha anobva muchinyorwa chakasarudzwa uye faera rimwe nerimwe rinotarirwa neSHA-256.</p>
-    <div data-i18n="18836390" class="note"><strong>Mamiriro chaiwo:</strong> yakavakwa uye yakaedzwa paWindows nemafaera ekuyedza. MuCI, paranner yemacOS ine Apple Silicon, mamodhi chaiwo eMLX eQwen3 (4-bit ne8-bit) akaiswa ndokupindura mubvunzo; hapana akambozvishandisa nemaoko paMac, uye hupamhi hwe2, 3, 5 ne6-bit pamwe nekupinza nefoodha neneaddress hazvisati zvamhanya paMac chaiyo. Kumhanya hakugadzikani pamarunner anogoverwa, uye kurongeka (modhi yeMLX ye4-bit inogona kuva isingarongeki sezvakaita modhi imwe cheteyo se<code>Q4_K_M</code>) kunoenderana nemodhi. CPU chete; Phi nemamodhi ari kunze kwemhuri dziri pamusoro hazvisati zvatsigirwa.</div>
+    <p data-i18n="34fbc998">PamacOS injini yayo inoverengawo mafoda emodhi e<strong>MLX</strong> anobva kuHugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> nesafetensors), yeQwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 nemodhi yemashoko yeGemma 3 1B, mu2, 3, 4, 5, 6 na8-bit nemasimba eflot (2 kusvika 5 bit dzinoiswa patsva nemazvo; 6 na8 bit dzinoitwazve 8-bit). llama.cpp haishandiswi kwadziri uye hapana mushanduri anobatanidzwa: foda inoverengwa zvakananga uye masimba anoiswa patsva mumabhuroko einjini pachayo (<code>Q4_1</code> ye2 kusvika 4 bit). Unogona zvakare kuratidza foda yatovepo padhisiki kana kunamira kero yeHugging Face (yakaedzwa nemafoda neseva dzekugadzira chete). Tabhu yeMLX yepeji reModels inoonekwa pasystem dzose, asi kudhaunirodha nekushandisa modhi idzi kunogoneswa pamacOS chete; kumwewo mabhatani aro akadzimwa uye anotaura chikonzero. Madhaunirodhi anobva papurogiramu yakasarudzwa uye faira rega rega rinoongororwa neSHA-256.</p>
+    <div data-i18n="d849117e" class="note"><strong>Mamiriro chaiwo:</strong> yakavakwa uye yakaedzwa paWindows nemafaira ekuyedza. MuCI, paranner yemacOS Apple Silicon, modhi chaiko dzeQwen3 MLX (4-bit na8-bit) dzakatakurwa uye dzakapindura mubvunzo; hapana akaishandisa nemaoko paMac, uye upamhi hwe2, 3, 5 na6-bit nekuunza foda nekero hazvisati zvamhanya paMac chaiyo. Kumhanya kunoshanduka pamaranner akagoverwa, uye kurongeka (modhi yeMLX ye4-bit inogona kusanyatsorurama semodhi imwe cheteyo yemhando <code>Q4_K_M</code>) kunoenderana nemodhi. CPU chete; Phi, Gemma 3 4B neakakura, nemodhi dzakabva kunze kwemhuri dziri pamusoro hadzisati dzatsigirwa.</div>
+    <h3 data-i18n="2413dd27">Mafoda esafetensors (itsva mu0.6.0)</h3>
+    <p data-i18n="17ead403">Mafoda eHugging Face eflot akareruka (<code>config.json</code>, <code>tokenizer.json</code> ne<code>model*.safetensors</code> ebf16, f16 kana f32) anogona kumhanyiswa neinjini yayo. <strong>Tabhu yeSafetensors</strong> itsva yepeji reModels ine modhi ina dzekatarogu (Qwen3 0.6B neGemma 3 1B Instruct, dzakaratidzwa <em>validated</em>, zvichireva kuti dzakaenzaniswa nellama.cpp kare; Qwen2.5 0.5B Instruct neLlama 3.2 1B Instruct, dzakaratidzwa <em>tested</em>, zvichireva kuti dzakamhanya uye dzakapfuura kuongororwa kwepurojekiti asi hadzina kuenzaniswa nellama.cpp), inokuendesa kuunza foda kubva padhisiki rako kana kero yeHugging Face, uye inoshandura foda kuenda kuGGUF (F16, Q8_0 kana Q4_K_M, nemasaizi anoratidzwa kutanga). Kusiyana neMLX, mafoda eflot anomhanya pasystem dzose; foda inonzi eflot nekuverenga misoro yemafaira ayo, kwete nezita rayo, uye mafoda eMLX akadzvanywa anoramba ari pamacOS chete. Mafaira akashandurwa akaongororwa pamushini mumwe une mutoro, kwete wakanyarara; zvimwe zvivakwa zvemushanduri zvinoramba nemashoko akajeka. Hazvisati zvaitwa: foda yeflot haipiwi parizvino neruzivo rwe<code>/v1/models</code> kunze kwemacOS.</p>
     <p data-i18n="a68818a8" class="muted">Zvisina kuongororwa: Gemma 3 12B zvichikwira, uye context inodarika ma-token angangoita zviuru zvisere pamamodhi ePhi ane longrope.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3">Icon yefaira rinomhanya inoiswa panguva ye-build ne<code>build.rs</code> (inoda <code>windres</code> kubva kuMinGW, kana <code>rc.exe</code> neMSVC). Kana nhanho yeicon ikatadza, build inobudirira zvakadaro, asi isina icon. Nekuti faira rinomhanya harisati ranyorwa code signature, Windows SmartScreen kana antivirus yako inogona kupa yambiro pakutanga kushanda.</p>
 
     <h3 data-i18n="5e112e7d">Linux ne-macOS <span class="muted">(hazvina kuedzwa)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>Hazvina kuedzwa:</strong> mirairo iyi inotevera zvishandiso zvakajairika zveRust asi haina kumbomhanyiswa nemaintainer. Mishumo inogamuchirwa.</div>
+    <div data-i18n="24235fc9" class="note"><strong>Hazvisati zvaedzwa nemaoko:</strong> mirairo iyi inotevera zvishandiso zvakajairika zveRust. Chirongwa chakavakwa uye chakamhanya paLinux x86-64, Linux ARM64 nemacOS Apple Silicon mumichina yekufungidzira yeCI (2026-12-06), asi muchengeti haasati amhanyisa mirairo iyi pamasystem iwayo. Mishumo inogamuchirwa.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">Mukadhi re<strong>"Let's get started"</strong> sarudza engine (download llama.cpp, yakasimbiswa neSHA-256, kana shandisa yeBuriti pachayo), wozosarudza modeli kubva mukatarogu kana <code>.gguf</code> kubva padisk yako.</li>
       <li data-i18n="456b2f31">Tanga engine uye utaure. Nguva inotevera engine inozvitanga yoga.</li>
     </ol>
-    <p data-i18n="fb9634b2">Release build yekutanga inotora maminetsi akati wandei (anenge 9 maminetsi pa-laptop ye2-core, nekuda kweLTO) uye inobudisa faira rinomhanya rinosvika 16 MB rinoshanda ripi neripi foldara. <code>cargo build</code> yakajairika inovandudzwawo (<code>opt-level = 3</code>), nekuti engine inononoka kanenge ka20 isina optimization. Mira ne<code>Ctrl+C</code>; maengine anomirawo.</p>
+    <p data-i18n="df01f58b">Kuvakwa kwekutanga kwekuburitswa kunotora maminitsi mashoma (anenge 9 palaputopu ye2-core, nekuda kweLTO) uye kunobudisa faira rinomhanya rinosvika 16 kusvika 20 MB rinomhanya kubva kufoda ipi neipi. <code>cargo build</code> yakajairika inogadziridzwawo (<code>opt-level = 3</code>), nekuti injini inononoka anenge ka20 pasina kugadziridza. Mira ne<code>Ctrl+C</code>; injini dzinomirawo.</p>
 
     <h3 data-i18n="75416485">Kugadzirisa</h3>
     <p data-i18n="cbdff777">Zvigadziriso zvezuva nezuva zviri muUI. Environment variables idzi dzeri dzekushandisa (deployment) nekuvandudza:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Architecture</h2>
-    <p data-i18n="3159fa91" class="kicker">Server diki yeaxum iri pamberi pe<code>Engine</code> trait ine kuita kwaviri. Web UI ne-API yema-editor hazvidi kuziva kuti ndeipi iri kushanda.</p>
+    <p data-i18n="51aa368b" class="kicker">Seva diki yeaxum pamberi petrait ye<code>Engine</code> ine kuitwa kuviri: injini yayo yeRust (huru) nellama.cpp (imwe nzira). Webhu, mutsara wemirairo nemaAPI evanyori hazvidi kuziva kuti ipi iri kushanda.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Nzira yezvikumbiro zveBuriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">Browser nema-code editor vanotumira zvikumbiro zveHTTP kuserver yeBuriti pa127.0.0.1 port 8421. Server inoshandisa Engine trait ine kuita kwaviri: child process yellama.cpp llama-server pa127.0.0.1 port 8081, kana engine yeRust pachayo inomhanya mukati meprocess. Zvose zvinotsanangura faira remodeli reGGUF.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">Browser, Buriti CLI nevanyori vekodhi kana vatengi vemaAPI vanosvika kuseva yeBuriti pa127.0.0.1 posvo 8421. Seva inopa webhu, API inoenderana neOpenAI neAPI inoenderana neAnthropic, uye inoshandisa trait yeEngine ine kuitwa kuviri: injini yayo yeRust, inomhanya mukati menzira uye iri injini huru, nellama.cpp, imwe nzira, nzira diki yellama-server pa127.0.0.1 posvo 8081. Injini yayo inoverenga modhi dzeGGUF, MLX nesafetensors. llama.cpp inoverenga modhi dzeGGUF chete.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Browser</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">web UI (mitauro 34)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Browser</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">web UI (mitauro 34)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Code editor</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Code editor</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Server yeBuriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">/api session token</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">/v1 API key</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">terminal (itsva mu0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, child process</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Server yeBuriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">/api session token</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">/v1 API key</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">inoenderana neOpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">inoenderana neAnthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (itsva mu0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">mhando yeOllama (itsva mu0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Engine yeBuriti</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, mukati meprocess</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Engine yeBuriti</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">injini huru, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, mukati meprocess</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU inosarudzwa (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">modeli</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">injini imwe nzira</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, child process</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">inodaidza</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">mafoda eflot</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">mafaira e.gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Zvikamu</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Web</strong> (<code>web/</code>): HTML/JS yakajairika yakaiswa mukati mebinary.</li>
-      <li data-i18n="19a9e41d"><strong>Server</strong> (<code>src/server.rs</code>): mapazi e<code>/api</code> kuseri kwe-middleware (session token nekutarisa <code>Host</code>); mapazi anofambirana neOpenAI ari pasi pe<code>/v1</code>.</li>
-      <li data-i18n="0c7d8d4d"><strong>Engine</strong> (<code>src/engine/</code>): <code>Engine</code> trait (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) ine <code>LlamaServerEngine</code> (child process) ne<code>NativeEngine</code> (mukati meprocess).</li>
+      <li data-i18n="a47a46e5"><strong>Seva</strong> (<code>src/server.rs</code>): nzira dze<code>/api</code> shure kwe middleware (tokeni yesession nekuongorora <code>Host</code>); nzira dzinoenderana neOpenAI uye, itsva mu0.6.0, nzira ye<code>/v1/messages</code> inoenderana neAnthropic dziri pasi pe<code>/v1</code>, uye nzira dzemhando yeOllama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> nedzimwe) dzinogovana prefix ye<code>/api</code> nenzira dzewebhu asi dzinoda kiyi yeAPI panzvimbo petokeni yesession.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (itsva mu0.6.0, <code>src/cli/</code>): mutsara wemirairo weBuriti; murairo mumwe nomumwe mutengi mudiki weseva iri kumhanya. Unogonawo kutanga wega (<code>buriti --cli</code>) kana neAPI chete (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Injini</strong> (<code>src/engine/</code>): trait ye<code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) ne<code>NativeEngine</code> (mukati menzira, huru) ne<code>LlamaServerEngine</code> (nzira diki, imwe nzira).</li>
+      <li data-i18n="78b3c976"><strong>Mafoda emodhi</strong> (<code>src/hfmodel/</code>): inoverenga mafoda eMLX nesafetensors eflot zvakananga uye inogona kushandura foda yeflot kuita GGUF.</li>
       <li data-i18n="43a4790a"><strong>Download</strong> (<code>src/download.rs</code>): madownload e-streaming ane kusimbiswa kweSHA-256; archives dzinobudiswa pasina kumhanyisa chinhu.</li>
       <li data-i18n="737ef74e"><strong>Histori</strong> (<code>src/history.rs</code>): faira rimwe pahurukuro imwe neimwe, rakavharirwa neChaCha20-Poly1305, id yehurukuro iri associated data.</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Manotsi ekugadzira engine yeBuriti pachayo</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Kururama pamberi pekumhanya.</strong> Kernel imwe neimwe ine bvunzo inoienzanisa nereferensi yefloat. Ma-kernel e1, 4 ne8 activations anofanira kupa mhedzisiro yakaenzana chaizvo, uye batched prefill inofanira kuenzana bit-by-bit nekugadzirisa token imwe-imwe, kusanganisira ma-byte eKV cache.</li>
-      <li data-i18n="93395c20">Int8 activation quantization ine integer dot products (nzira yainoshandisa llama.cpp), ma-kernel eAVX2 akatsaurwa ane nzira yakajairika yekudzokera kwairi, KV cache muf16, prefill mumapoka e32 tokens.</li>
+      <li data-i18n="1b3767be">Kudzvanya activation ye-int8 nemadot products enhamba dzakazara (nzira inoshandiswa nellama.cpp), makernel eAVX2 akajeka ane nzira yakajairika, KV cache muf16 (kana ye8-bit inosarudzwa), prefill mumapoka ematokeni 32.</li>
       <li data-i18n="b758b2de">GGUF inoverengwa kuburikidza ne<code>mmap</code> ine kutarisa miganhu kwose kwose: faira rakaremara rinopa kukanganisa (error), hariombopa panic.</li>
       <li data-i18n="f06bedd0">Code isingagoni kuedzwa pamushini wekugadzira (ARM) inoiswa chete ine emulation mubvunzo, cross-compilation uye self-test panguva yekumhanya inodzokera kunzira yakajairika.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">API inofambirana neOpenAI kuitira kuti ma-code editor ashandise modeli yakaiswa muBuriti kuchat uye inline autocomplete. "Buriti Code" izita rechigadzirwa.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Mafomati matatu eAPI pamwe chete paseva imwe: inoenderana neOpenAI (<code>/v1</code>), uye, itsva mu0.6.0, inoenderana neAnthropic (<code>/v1/messages</code>) neyemhando yeOllama (<code>/api/chat</code> nedzimwe), kuti vanyori vekodhi nezvishandiso zvakanyorerwa chero ipi pazviri vashandise modhi yakatakurwa muBuriti pakutaura nekuzadza kwemukati. "Buriti Code" izita rechigadzirwa.</p>
     <p data-i18n="aa545bdb">API iri pa<code>http://127.0.0.1:8421/v1</code> (shandisa port yakaprintwa pakutanga), loopback chete. Tanga engine ine modeli kutanga: zvikumbiro zvinoitwa isati ave <code>ready</code> zvinowana HTTP 409.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Raw text completion. Ine <code>suffix</code> modeli inozadza nzvimbo iri pakati pe<code>prompt</code> (code iri pamberi pecursor) ne<code>suffix</code> (code iri shure kwayo): fill-in-the-middle, ndiyo inoita kuti inline autocomplete ishande.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Kunyora zviri mufaira reruzha reWAV; zvinoda modhi yeruzha.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Chikamu cheResponses API, pasina kuchengeta hurukuro.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">Messages API inoenderana neAnthropic (itsva mu0.6.0), chikamu chayo, kuti zvishandiso zvakavakirwa API iyoyo, senge Claude Code, zvishandise modhi yakatakurwa. Kiyi inoenda ku<code>x-api-key</code> kana <code>Authorization: Bearer</code>; loopback chete, sedzimwe nzira dze<code>/v1</code>. Sarudzo dzayo isingaiti dzinoramba nezita.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Hurukuro nekugadzira kwemhando yeOllama (itsva mu0.6.0), zvinoyerera sechinhu chimwe cheJSON pamutsara wega wega kana mune mhinduro imwe. Inogamuchira <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> kana JSON schema), <code>tools</code>, <code>images</code> ne<code>think</code>, sekuregedza kwemodhi yakatakurwa neinjini.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings neruzivo rwemodhi rwemhando yeOllama. <code>/api/version</code> inodzosa vhezheni yeBuriti pachayo, kwete yeOllama.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Chikamu: modhi dzekatarogu yeBuriti chete (dzakaongororwa neSHA-256); makero eHugging Face anoramba. <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> ne<code>/api/delete</code> dzinoramba nezita, sezvinoita Mirostat, <code>template</code> ne<code>context</code>. Sarudzo dzinogamuchirwa pasina mhedzisiro (semuenzaniso <code>num_ctx</code>) dzinoratidzwa muheader yemhinduro <code>x-buriti-ignored-options</code>, uye <code>keep_alive</code> haina mhedzisiro parizvino.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings nekurongazve zvinyorwa neinjini yayo (rerank zvakare kuburikidza nellama.cpp neBGE reranker v2 m3).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">API key</h3>
-    <p data-i18n="42009684">Kiyi yakagadzikana inogadzirwa pakutanga kushanda uye inochengetwa mu-user profile yako padhuze nekiyi yehistori (paWindows, <code>%APPDATA%\Buriti\api-key.txt</code>). Web UI inoiratidza papeji ye<strong>API</strong>, uko kwaunogona kuigadzirazve. Iitume seizvi: <code>Authorization: Bearer &lt;key&gt;</code>. Musoro we<code>Host</code> unofanira kunge uri <code>127.0.0.1:&lt;port&gt;</code> kana <code>localhost:&lt;port&gt;</code>. Mapazi e<code>/v1</code> haatumi musoro weCORS, saka peji yewebhu haigoni kuadana ichibva mubrowser yako.</p>
+    <p data-i18n="67b48ef1">Kiyi inogara inogadzirwa pakumhanya kwekutanga uye inochengetwa mupurofiri yemushandisi wako padivi pekiyi yenhoroondo (paWindows, <code>%APPDATA%\Buriti\api-key.txt</code>). Webhu inoiratidza papeji ye<strong>API</strong>, uko unogonawo kuigadzira patsva. Itumire se<code>Authorization: Bearer &lt;key&gt;</code> (kana <code>x-api-key</code>). <strong>Kiyi inogara ichidiwa pamafomati ese matatu eAPI</strong>, kusiyana neOllama pachayo: mutengi asingakwanisi kutumira kiyi haakwanise kushandisa nzira dzemhando yeOllama (neraibhurari yeOllama yePython, ipase seheader). Header ye<code>Host</code> inofanira kunge iri <code>127.0.0.1:&lt;port&gt;</code> kana <code>localhost:&lt;port&gt;</code>. Nzira dze<code>/v1</code> hadzitumiri maheader eCORS, saka peji yewebhu haigone kudzidaidza kubva kubrowser yako.</p>
 
     <h3 data-i18n="7ddd66b6">Edza</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">chat (bash quoting; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>Hakuna editor plugin yakaedzwa kubva pakutanga kusvika pakupedzisira</strong> (Continue, Cline, JetBrains). Wire format inotevera zvinyorwa; kufambirana chaiko hakuna kusimbiswa.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema nemifananidzo mu<code>/v1</code> zvinoda injini yedu. <code>n</code> &gt; 1 inorambwa. Zvikumbiro zvakawanda zvinogona kuitika panguva imwe, nememory yakawanda.</li>
-        <li data-i18n="b65535f5">Chikumbiro chimwe panguva. Kupedzisa pachezvako kunogona kushandisa modhi yechipiri kana memory ichibvuma.</li>
+        <li data-i18n="529b2f6f">Zvikumbiro zvingani zvinomhanya panguva imwe chete isetting (otomatiki, imwe, kana kusvika 8); chimwe nechimwe chekuwedzera chinodya KV cache imwe mumemori. Kuzadza kwemukati kunogona kushandisa modhi yechipiri kana memori ichibvumira. Itsva mu0.6.0, zvikumbiro zvemodhi imwe chete zvinosvika padanho rekubudisa pamwe chete zvinogovana kupfuura kumwe chete pamasimba (kuita mapoka kunoenderera; modhi dzedecoder dzakajairika paCPU chete).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle inoda modeli ine FIM tokens; mhuri yeQwen2.5-Coder inoshanda mumaengine ese maviri. Mavariants e-instruct anowanzoramba achigadzira shure kwenzvimbo yacho, mamodeli e-base anomira zvakanaka, uye ma-editor plugin anowanzoparadza zvakabuda. FIM yemamwe mhuri dzemamodeli haina kuedzwa.</li>
         <li data-i18n="df580c4e">Latency ye-autocomplete inoenderana neCPU yako. Yakayerwa kamwe, neQwen2.5-Coder 1.5B pai7-7500U: anenge 0.3 kusvika 0.5 s yeprefill ye15 kusvika 20 tokens uye anenge 14 tokens/s yekugadzira. Inoshanda chete nemamodeli madiki.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code haina hukama, kubvumirwa kana kutsigirwa neOpenAI, Microsoft/GitHub, JetBrains, Continue kana Cline. Mazita iwayo anoshandiswa chete kuti ataure kuti inoshanda nezvishandiso zvipi.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code haisi yakabatana, yakatsigirwa kana yakaitirwa nsonsoro neOpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue kana Cline. Mazita iwayo anoshandiswa chete kutaura kuti inoshanda nezvishandiso nemafomati api eAPI. Nzira dzinoenderana neAnthropic nedzemhando yeOllama dzinotevera mafomati eAPI ekuvanhu uye dzakaedzwa chete nesvikiro rekuyedza reBuriti pachayo: hapana mutengi chaiye weAnthropic kana Ollama (Claude Code, Open WebUI, maraibhurari eOllama) akaedzwa kubva pakutanga kusvika pakupedzisira nadzo.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">Itsva mu0.6.0. Chirongwa chimwe chete ndicho mutsara wemirairo. Murairo mumwe nomumwe unotaura neBuriti iri kumhanya nemodhi nemasetting akafanana nescreen yewebhu, une zvinobuda ze<code>--json</code> nemakodhi ekubuda emascript, maseva neCI.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Zvinobuda zvemushini:</strong> <code>--json</code> pamurairo wose inodhinda zvinobuda zvinoverengwa nemushini (chinhu chimwe cheJSON pamutsara pakufambira mberi); zvikanganiso zvinoenda kustderr seJSON.</li>
+      <li data-i18n="354448cd"><strong>Makodhi ekubuda:</strong> 0 zvakanaka, 1 kukanganisa, 2 kushandiswa, 3 hapana seva iri kumhanya, 4 hazvina kuwanikwa.</li>
+      <li data-i18n="ad699795"><strong>Hapana seva iri kumhanya:</strong> murairo unoda imwe unotanga seva yenguva pfupi pasina screen yewebhu kwenguva yemurairo; <code>buriti ps</code> ne<code>buriti stop</code> dzinoreurura nezve iri kumhanya chete.</li>
+      <li data-i18n="d7b7f418"><strong>Kiyi yeAPI</strong> haidhindwi kunze kwekunge wakumbira (<code>buriti key --show</code>) uye haiiswi pamutsara wemirairo.</li>
+      <li data-i18n="f95db0d9">Screen itsva ye<strong>Buriti CLI</strong> muwebhu inoronga mirairo yose, sarudzo nemienzaniso; mashoko akafanana ari mu<code>buriti help &lt;command&gt;</code>.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">Yakaedzwa paWindows x86-64 chete uye nekuyedza kwakazvimirira; kuvakwa kweLinux nemacOS kune kodhi imwe chete asi hapana akamhanyisa nemaoko. Hapana kutsvaga kweHugging Face muCLI (shandisa <code>buriti pull owner/repo</code>). Ctrl+C muprompt yakabatanidzwa inomisa seva yose: buda muhurukuro ne<code>/bye</code>.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">Mutafura yechipiri iyi Granite 3.1 3B-A800M chete ndiyo iri shure kwellama.cpp (92% paprefill, 79% pakugadzira). Matenderedzwa eOLMoE akasiyana zvakanyanya (reshiyo yeprefill 68 kusvika 152%), saka musavimba nemutsetse iwoyo. Phi-4 14B, Mistral Small 24B neQwen3 30B hazvina kuyerwa.</p>
 
-    <p data-i18n="9e1c5607">Painjini yedu mafomati Q2_K, Q3_K neIQ anononoka: 29 kusvika 67% yekumhanya kweprefill kwellama.cpp uye 52 kusvika 86% yekumhanya kwekugadzira kwayo pamamodheru e0.5B ne1B (2026-12-01). Paari, sarudzai injini yellama.cpp kana faira reQ4_K_M.</p>
+    <p data-i18n="5c4e7a9b">Paninjini yayo mafomati eQ2_K, Q3_K neIQ anononoka: 29 kusvika 67% yekumhanya kwe-prefill kwellama.cpp na52 kusvika 86% yekumhanya kwayo kwekubudisa pamodhi dze0.5B na1B (2026-12-01). Kwadziri, sarudza injini yellama.cpp kana faira reQ4_K_M. Kubva ipapo (0.5.3) Q2_K neQ3_K dzinoiswa patsva uye dzinomhanya nekukurumidza kupfuura kare (ka1.24 mu-prefill paLlama 3.2 1B Q2_K, makernel edu akapfuura sechigadziko, mushini une mutoro); maperesenti aya ekuenzanisa nellama.cpp haana kuyerwazve.</p>
+    <h3 data-i18n="9638b0ca">Mhinduro refu: KV cache ye8-bit nekufungidzira kusati kwaitika (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Dzose mbiri isetting dzinosarudzwa dzeinjini yayo uye dzakayerwa palaputopu imwe chete yekuvandudza ichigovaniswa uye ine mutoro mukuru, saka chete zvikamu zvinopiwa uye misiyano iri pasi pe10% imhere. <strong>KV cache ye8-bit</strong> inochengeta 53% yemabytes e f16 cache; haisi isina kurasikirwa (tokeni yakanakisa yakachinja munzvimbo inenge imwe pa54 dzakaongororwa mumodhi mbiri pasi mashanu diki, KL yepakati 0.0004 kusvika 0.012 nats), yakanonoka pakutarisa chete mumamiriro kusvika pamatokeni anenge zviuru zviviri uye yakakurumidza kupfuura apo, uye kumhanya kwemodhi yose hakuna kuyerwa. <strong>Kufungidzira kusati kwaitika nekutarisa mutauro wekukurudzira</strong> kunobudisa matokeni akafanana chaizvo nekunyora kwakajairika (kwakaongororwa pamodhi dzekugadzira nemafaira mashanu chaiwo kusvika 3B); kwakakurumidza ka1.2 kusvika 1.7 kana mhinduro ichidzokorora zvinyorwa zvekukurudzira (kugadzirisa kodhi, kunyora patsva) uye anenge ka1.0 muhurukuro yakasununguka. Kwakadzimwa paGPU, pamifananidzo neodhiyo, StarCoder2, Qwen3.5 negpt-oss. Hazvina kuyerwa: ARM, mushini wakanyarara, modhi dzinopfuura anenge 2.4 GB, nellama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (injini yedu, wgpu)</h3>
     <p data-i18n="46ca552d">paNVIDIA GeForce 940MX (4 GiB, Vulkan) ne Qwen 2.5 0.5B Q4_K_M, injini yedu yakasvika 202 tok/s ye prefill pachimbo che167 tok/s ye Vulkan build ye llama.cpp (121%), ne22.1 tok/s ye kugadzira pachimbo che24.4 (91%): ma median ematenga 3 anochinjana mushure mekuzorora masekonzi 60. Iri i GPU imwe ne model imwe, saka rione sechiratidzo chete.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">Rutsigiro rweGPU rwakayerwa pakadhi rimwe repasi chete.</li>
       <li data-i18n="43250925">Hapana binaries dzakagadzirirwa, installer kana code signing parizvino.</li>
       <li data-i18n="91936da2">Mamodhi eMLX (macOS chete) akavakwa uye akaedzwa paWindows nemafaera ekuyedza; mamodhi chaiwo eQwen3 MLX akamhanya muCI paranner yemacOS, asi hapana akamboashandisa nemaoko paMac.</li>
+      <li data-i18n="20cb643f">Hazvisipo muvhezheni ino yechirongwa parizvino: <code>keep_alive</code> yechikumbiro chimwe nechimwe (API yemhando yeOllama inoigamuchira isina mhedzisiro), kufungidzira kusati kwaitika nemodhi yedhirafti nemodhi dzakasarudzika dzine mazita. Zvese zvakaratidzwa "itsva mu0.6.0" papeji ino (Buriti CLI, maAPI anoenderana neAnthropic neemhando yeOllama, tabhu yeSafetensors, kuita mapoka kunoenderera, kudzokera kullama.cpp otomatiki) itsva uye dzakaedzwa zvishoma pane zvimwe; hapana chakaedzwa nevatengi chaivo vevatatu kana paMac.</li>
+      <li data-i18n="ccec4ad9">PaARM64 makernel e0.6.0 akaiswa patsva akaratidzwa kuti akarurama nekuenzanisa chete: hapana chakamhanyiswa pahadhiwari yeARM, saka kumhanya kweARM hakuzivikanwe uye nhamba dziri pamusoro dzichiri kutsanangura makernel akapfuura.</li>
       <li data-i18n="c86b71c7">PaARM64 injini yega yakarurama (yakasimbiswa neemulation, cross-compilation, self-test nemarunner eCI) asi inononoka zvakajeka kupfuura llama.cpp: hapana runhare chaiwo, Raspberry Pi kana muchina weWindows ARM wakaedzwa, uye nhamba dzekumhanya dzinobva pamarunner eCI anogoverwa.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Zvakarongwa</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Kumhanya kweprefill kwemamodeli e1B kusvika 3B: ma-kernel ane mirairo mishoma pamultiply-accumulate imwe neimwe, AVX-VNNI, LTO release build nekuyerazve Llama 3.2 3B.</li>
       <li data-i18n="6df87f42">NEON: yera ma-kernel matsva e<code>sdot</code> paARM chaiyo, wobva wasvitsa kumhanya padyo nellama.cpp (zviyero zvakagadzirwazve, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: bvunzo yekutanga chaiyo nemaoko paMac (mamodhi madiki, logits dzichienzaniswa nemodhi yefloat, chat, kumhanya); wobva wawedzera mhuri dzemamodhi.</li>
-      <li data-i18n="800bc2d7">API: mamwe mamodhi ane tool calling; kuedza maeditor chaiwo.</li>
+      <li data-i18n="67c9d379">API: modhi dzakawanda dzinodaidza mabasa; edza vanyori chaivo nevatengi chaivo veAnthropic neOllama; makero eHugging Face mu<code>/api/pull</code> yemhando yeOllama.</li>
+      <li data-i18n="8e290d26">Injini yayo: yera kuita mapoka kunoenderera pamushini wakanyarara (kusvika zvino pamushini une mutoro chete), uyezve <code>keep_alive</code> nekuona modhi dzakatakurwa.</li>
       <li data-i18n="3639d5b2">Kugovera: binaries dzinogadzirwa neCI (MSVC paWindows), master password kana OS keystore yekiyi yehistori (sarudzo), katarogu inovandudzika.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Paunoyera kumhanya, chinjana kumhanya nellama.cpp, mhanya mushini wakatonhorera, dzokorora katatu kana kupfuura uye taura mamiriro; usatumidza ruzha kuti kuwana.</li>
       <li data-i18n="89ee24d6">Tora code nema-binaries emumwe munhu sezvisingatendwi: tarisa usati wamhanyisa chinhu chipi zvacho.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Mhanyisa bvunzo ne<code>cargo test</code> (300+). Issues, mishumo yebvunzo kubva kumashini eLinux, macOS neARM, nekutariswa kwedudziro zvose zvinogamuchirwa pa<a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>.</p>
+    <p data-i18n="fad65bbb">Mhanyisa kuyedza ne<code>cargo test</code> (kuyedza kweyunit kupfuura 1,100 kusvika 2026-12-08). Matambudziko, mishumo yekuyedza kubva kumichina yeLinux, macOS neARM, nekuongororwa kwemashandurirwo zvese zvinogamuchirwa pa<a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti yakavakirwa pamafungiro nemafomati emafaera e<a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> uye fomati yeGGUF, uye injini yayo inoferefetwa pamwe chete nellama.cpp.</p>
+    <p data-i18n="f2cec70c">Buriti yakavakirwa pamifungo nemafomati emafaira e<a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> nefomati yeGGUF, inoverenga fomati yeMLX yakaburitswa neApple nefomati yesafetensors yeHugging Face, uye injini yayo inoongororwa ichienzaniswa nellama.cpp. Buriti haisi yakabatana, yakatsigirwa kana yakaitirwa nsonsoro neApple, Hugging Face, OpenAI, Anthropic, Ollama kana vagadziri vemodhi dzinogona kumhanyisa.</p>
     <p data-i18n="c5bcc23b"><strong>Nezve buriti</strong></p>
     <p data-i18n="26d4f982">Pamwoyo weCerrado, uko zuva rinodziya pasi uye muganhu wedenga uchiita sehusina magumo, buriti inomira semuchengeti anyerere wemvura. <strong>Pane buriti, pana mvura</strong>, chivimbiso chekare chinotungamira vafambi, mhuka nezvizvarwa kuburikidza neveredas.</p>
     <p data-i18n="af772d24">Midzi yayo inakomberedza ivhu rakanyorova uye inodzivirira matsime anobereka nzizi. Pakati pegirini rakadzama remashizha ayo akaita sefeni nokupenya kwegoridhe kwezvibereko zvayo, buriti inoshandura nzvimbo iyi kuita pokuvhara, chikafu uye ndangariro mhenyu yesertão.</p>

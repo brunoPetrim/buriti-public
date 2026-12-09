@@ -57,6 +57,59 @@ pub struct Repacked {
     k32: Option<Kind32>,
     /// Q2_K / Q3_K (task k10, `repack_ik.rs`): results bit-identical to the original layout
     ik: Option<super::repack_ik::IkKind>,
+    /// ARM64 (`kernels/neon_repack.rs`): Q4_K or Q6_K in the 8-row interleaved layout of that file, and the kernel flavor
+    /// (`sdot` or `smmla`) chosen when the tensor was repacked. `None` everywhere on x86-64.
+    #[cfg_attr(not(any(target_arch = "aarch64", test)), allow(dead_code))]
+    arm: Option<(ArmKind, ArmFlavor)>,
+}
+
+/// Which format the ARM64 repacked layout holds (`neon_repack.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ArmKind {
+    Q4K,
+    Q6K,
+    /// 32-column blocks (rows interleaved 8 by 8, f16 scales kept as f16): Q8_0, Q4_0, Q5_0
+    Q8_0,
+    Q4_0,
+    Q5_0,
+}
+
+impl ArmKind {
+    /// bytes of one block of 8 rows in the repacked layout (256 columns)
+    pub const fn bb(self) -> usize {
+        match self {
+            ArmKind::Q4K => 1216,
+            ArmKind::Q6K => 1696,
+            ArmKind::Q8_0 => 272, // 8 x 34, the size of the original rows
+            ArmKind::Q4_0 => 144, // 8 x 18
+            ArmKind::Q5_0 => 176, // 8 x 22
+        }
+    }
+    /// columns of one block
+    pub const fn block_elems(self) -> usize {
+        match self {
+            ArmKind::Q4K | ArmKind::Q6K => 256,
+            _ => 32,
+        }
+    }
+    /// bytes of one block of one row in the original layout
+    pub const fn src_block(self) -> usize {
+        match self {
+            ArmKind::Q4K => 144,
+            ArmKind::Q6K => 210,
+            ArmKind::Q8_0 => 34,
+            ArmKind::Q4_0 => 18,
+            ArmKind::Q5_0 => 22,
+        }
+    }
+}
+
+/// The integer product the ARM64 kernels use: `Sdot` (FEAT_DotProd) or `Mmla` (FEAT_I8MM `smmla`, for 2 or more activations at
+/// once; one activation still goes through the `sdot` kernel). Both give the same integers, so the same float results.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ArmFlavor {
+    Sdot,
+    Mmla,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -306,7 +359,18 @@ fn cpu_ok() -> bool {
 /// `BURITI_FLOAT_ACT` (ativações em float: o kernel reempacotado só existe com ativação int8).
 pub fn enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| cpu_ok() && std::env::var_os("BURITI_NO_REPACK").is_none() && std::env::var_os("BURITI_FLOAT_ACT").is_none())
+    *V.get_or_init(|| std::env::var_os("BURITI_NO_REPACK").is_none() && std::env::var_os("BURITI_FLOAT_ACT").is_none() && (cpu_ok() || arm_ok()))
+}
+
+/// ARM64: the repacked Q4_K/Q6_K kernels exist, passed their self-test and are allowed (`neon_repack::flavor`). Always false
+/// off ARM64. Decided once per process; the order in `enabled` means `BURITI_NO_REPACK` never even runs the self-test.
+fn arm_ok() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        super::kernels::neon_repack::flavor().is_some()
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    false
 }
 
 fn scale_min(j: usize, q: &[u8]) -> (u8, u8) {
@@ -418,7 +482,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, arm: None })
     }
 
     /// Como `new`, para linhas Q5_K (176 bytes por bloco de 256). Mesma elegibilidade (D84).
@@ -437,7 +501,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group_k::<true>(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: true, k32: None, ik: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: true, k32: None, ik: None, arm: None })
     }
 
     /// Como `new`, para linhas Q6_K (210 bytes por bloco de 256). Mesma elegibilidade.
@@ -456,7 +520,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group6(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: true, q5: false, k32: None, ik: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: true, q5: false, k32: None, ik: None, arm: None })
     }
 
     /// Q2_K or Q3_K rows (`data` = the original rows, contiguous) repacked into groups of 8 rows (`repack_ik.rs`). `None` if the
@@ -477,7 +541,69 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             super::repack_ik::repack_group_ik(kind, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: Some(kind) })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: Some(kind), arm: None })
+    }
+
+    /// ARM64: Q4_K or Q6_K rows (`data` = the original rows, contiguous) repacked into groups of 8 rows in the layout of
+    /// `kernels/neon_repack.rs`, with the kernel flavor decided once per process by `neon_repack::flavor`. `None` off ARM64,
+    /// when the CPU/self-test does not allow it, or when the shape is not eligible (rows a multiple of 8, columns of 256).
+    /// Does not read the environment variables (that is `enabled`). Results are bit-identical to the NEON kernels of `neon.rs`.
+    pub fn new_arm(kind: ArmKind, data: &[u8], rows: usize, cols: usize) -> Option<Repacked> {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let fl = super::kernels::neon_repack::flavor()?;
+            if kind.block_elems() == 32 && !super::kernels::neon_repack::b32_ok() {
+                return None;
+            }
+            Self::from_arm(kind, fl, data, rows, cols)
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let _ = (kind, data, rows, cols);
+            None
+        }
+    }
+
+    /// `new_arm` with an explicit kernel flavor (tests; production goes through `new_arm`). On ARM64 it returns `None` when the
+    /// CPU lacks the feature the flavor needs; off ARM64 (tests only) the instructions are emulated.
+    #[cfg(any(target_arch = "aarch64", test))]
+    pub fn from_arm(kind: ArmKind, fl: ArmFlavor, data: &[u8], rows: usize, cols: usize) -> Option<Repacked> {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let has = match fl {
+                ArmFlavor::Sdot => std::arch::is_aarch64_feature_detected!("dotprod"),
+                ArmFlavor::Mmla => std::arch::is_aarch64_feature_detected!("dotprod") && std::arch::is_aarch64_feature_detected!("i8mm"),
+            };
+            if !has {
+                return None;
+            }
+        }
+        let be = kind.block_elems();
+        if rows == 0 || rows % 8 != 0 || cols == 0 || cols % be != 0 {
+            return None;
+        }
+        let nb = cols / be;
+        let row_bytes = nb * kind.src_block();
+        assert!(data.len() >= rows * row_bytes);
+        let gb = nb * kind.bb(); // a multiple of 32 for Q4_K / Q6_K (1216 = 38 * 32, 1696 = 53 * 32); not always for the 32-column kinds
+        let total = rows / 8 * gb;
+        let mut buf = vec![Chunk([0; 32]); total.div_ceil(32)];
+        // SAFETY: same as `new` (the byte view may be up to 31 bytes longer than `total`; only `total` bytes are used).
+        let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, buf.len() * 32) };
+        bytes[..total].par_chunks_mut(gb).enumerate().for_each(|(g, out)| {
+            let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
+            super::kernels::neon_repack::repack_group(kind, rws, nb, out);
+        });
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, arm: Some((kind, fl)) })
+    }
+
+    /// The ARM64 product of group `g` (see `gemm`): same contract, different layout and kernels.
+    #[cfg(any(target_arch = "aarch64", test))]
+    #[inline]
+    fn gemm_arm<const N: usize>(&self, kind: ArmKind, fl: ArmFlavor, g: usize, a: [&Act; N], out: &mut [[f32; 8]; N]) {
+        let gb = self.nb * kind.bb();
+        let w = &self.bytes()[g * gb..(g + 1) * gb]; // checks the group bounds (the last group of a 32-column kind ends inside the buffer)
+        super::kernels::neon_repack::gemm::<N>(kind, fl, w, self.nb, &a, out)
     }
 
     /// Test-only view of the repacked bytes, to plant defects.
@@ -509,7 +635,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group32(kind, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: Some(kind), ik: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: Some(kind), ik: None, arm: None })
     }
 
     pub fn rows(&self) -> usize {
@@ -532,6 +658,10 @@ impl Repacked {
     pub fn gemm<const N: usize>(&self, g: usize, a: [&Act; N], out: &mut [[f32; 8]; N]) {
         if let Some(k) = self.k32 {
             return self.gemm32::<N>(k, g, a, out);
+        }
+        #[cfg(any(target_arch = "aarch64", test))]
+        if let Some((kind, fl)) = self.arm {
+            return self.gemm_arm::<N>(kind, fl, g, a, out);
         }
         let gb = self.nb * if let Some(k) = self.ik { k.bb() } else if self.q6 { BB6 } else if self.q5 { BB5 } else { BB };
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo
@@ -901,6 +1031,88 @@ mod tests {
     use super::*;
     use crate::native::gguf::{Dtype, Gguf};
     use crate::native::kernels::{dot_row_q, dot_row_q_x4, dot_row_q_x8};
+
+    /// ARM64 repack through the `Repacked` type (what the model uses; emulated off ARM64): shape rules, group addressing, memory
+    /// size and results, bit-identical to the non-repacked NEON dotprod kernel, both kernel flavors. The kernel-level tests are
+    /// in `kernels/neon_repack.rs`.
+    #[test]
+    fn arm_repacked_through_the_type() {
+        use crate::native::kernels::neon_repack as nr;
+        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0] {
+            let (rows_n, cols) = (24usize, 512usize);
+            let nb = cols / kind.block_elems();
+            let mut rng = nr::Rng(99);
+            let rows = nr::random_rows(kind, &mut rng, nb * 3, false); // 24 rows of nb blocks
+            assert!(Repacked::from_arm(kind, ArmFlavor::Sdot, &rows, 12, cols).is_none(), "rows must be a multiple of 8");
+            assert!(Repacked::from_arm(kind, ArmFlavor::Sdot, &rows, 8, 300).is_none(), "columns must be a multiple of the block");
+            for fl in [ArmFlavor::Sdot, ArmFlavor::Mmla] {
+                let rp = Repacked::from_arm(kind, fl, &rows, rows_n, cols).expect("eligible");
+                assert_eq!(rp.rows(), rows_n);
+                let want_bytes = rows_n / 8 * nb * kind.bb();
+                assert!(rp.size_bytes() >= want_bytes && rp.size_bytes() < want_bytes + 32, "{kind:?}: {} vs {want_bytes}", rp.size_bytes());
+                let acts: Vec<Act> = (0..8).map(|k| nr::random_act(kind, &mut rng, nb, k == 5, k)).collect();
+                for g in 0..3 {
+                    let mut o = [[0f32; 8]; 8];
+                    rp.gemm::<8>(g, std::array::from_fn(|k| &acts[k]), &mut o);
+                    let mut o4 = [[0f32; 8]; 4];
+                    rp.gemm::<4>(g, std::array::from_fn(|k| &acts[k + 4]), &mut o4);
+                    let mut o1 = [[0f32; 8]; 1];
+                    rp.gemm::<1>(g, [&acts[2]], &mut o1);
+                    for r in 0..8 {
+                        let sb = kind.src_block();
+                        let row = &rows[(g * 8 + r) * nb * sb..(g * 8 + r + 1) * nb * sb];
+                        for k in 0..8 {
+                            let want = nr::neon_reference(kind, row, &acts[k]);
+                            assert_eq!(o[k][r].to_bits(), want.to_bits(), "{kind:?} {fl:?} group {g} row {r} act {k}");
+                            if k >= 4 {
+                                assert_eq!(o4[k - 4][r].to_bits(), want.to_bits(), "{kind:?} {fl:?} x4");
+                            }
+                        }
+                        assert_eq!(o1[0][r].to_bits(), o[2][r].to_bits());
+                    }
+                }
+            }
+        }
+        // the x86 constructors never build the ARM layout, and off ARM64 the production entry returns None
+        #[cfg(not(target_arch = "aarch64"))]
+        assert!(Repacked::new_arm(ArmKind::Q4K, &[0u8; 144 * 8], 8, 256).is_none());
+    }
+
+    /// The ARM64 layout of Q8_0 / Q4_0 / Q5_0 gives, bit for bit, what the x86 repacked kernel of this file gives (both do one fused
+    /// multiply-add `(dw * dx) * sum` per block on exact integer sums), so the results of an ARM64 and an x86-64 machine agree.
+    /// Activations are within +-127 (the x86 sign trick assumes it; the quantizer never makes -128). Skipped without AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn arm_b32_equals_x86_repacked_bit_for_bit() {
+        use crate::native::kernels::neon_repack as nr;
+        if !cpu_ok() {
+            return;
+        }
+        for (kind, k32) in [(ArmKind::Q8_0, Kind32::Q8_0), (ArmKind::Q4_0, Kind32::Q4_0), (ArmKind::Q5_0, Kind32::Q5_0)] {
+            for nb in [1usize, 2, 5, 8] {
+                let cols = nb * 32;
+                let mut rng = nr::Rng(1234 + nb as u64);
+                let data = nr::random_rows(kind, &mut rng, nb, nb == 5);
+                let acts: Vec<Act> = (0..8).map(|k| nr::random_act(kind, &mut rng, nb, false, k)).collect();
+                let x86 = Repacked::new32(k32, &data, 8, cols).expect("x86 repack");
+                let mut want = [[0f32; 8]; 8];
+                x86.gemm::<8>(0, std::array::from_fn(|k| &acts[k]), &mut want);
+                for fl in [ArmFlavor::Sdot, ArmFlavor::Mmla] {
+                    let arm = Repacked::from_arm(kind, fl, &data, 8, cols).expect("arm repack");
+                    let mut got8 = [[0f32; 8]; 8];
+                    arm.gemm::<8>(0, std::array::from_fn(|k| &acts[k]), &mut got8);
+                    let mut got1 = [[0f32; 8]; 1];
+                    arm.gemm::<1>(0, [&acts[3]], &mut got1);
+                    for r in 0..8 {
+                        for k in 0..8 {
+                            assert_eq!(got8[k][r].to_bits(), want[k][r].to_bits(), "{kind:?} {fl:?} nb={nb} row {r} act {k}");
+                        }
+                        assert_eq!(got1[0][r].to_bits(), want[3][r].to_bits(), "{kind:?} {fl:?} x1");
+                    }
+                }
+            }
+        }
+    }
 
     struct Rng(u64);
     impl Rng {

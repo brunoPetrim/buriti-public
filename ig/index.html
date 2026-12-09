@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - sava LLM mpaghara dị ọkụ n'ọbụ ma dị mfe iji, e dere na Rust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti bụ obere sava mpaghara e dere na Rust nwere interfeesị weebụ n'asụsụ 34. Ọ na-agba ụdị GGUF site na llama.cpp ma ọ bụ site na injin CPU nke ya bụ Rust zuru oke, ma na-enye API dabara na OpenAI maka ndị editọ koodu. Enweghị telemetry.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti bụ obere sava mpaghara e dere na Rust nwere interface weebụ n'asụsụ 34. Ọ na-agba model GGUF, MLX na safetensors site na injin Rust dị ọcha nke ya ma ọ bụ site na llama.cpp, nwere ahịrị iwu agbakwunyere (Buriti CLI) ma na-aza n'ụdị API OpenAI, Anthropic na Ollama maka ndị na-edezi koodu na ngwá ọrụ. Enweghị telemetry.">
 <link rel="canonical" href="https://buriti.ai/ig/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Wuo</a>
       <a data-i18n="b040b417" href="#architecture">Nhazi ụlọ</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Arụmọrụ</a>
       <a data-i18n="f25ce1b8" href="#security">Nchekwa</a>
       <a data-i18n="db07be18" href="#languages">Asụsụ</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Akara Buriti: osisi nkwụ buriti nwere mkpụrụ oroma n'elu ugwu akwụkwọ ndụ, n'akụkụ okwu buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Akara Buriti: osisi nkwụ buriti nwere mkpụrụ oroma n'elu ugwu akwụkwọ ndụ, n'akụkụ okwu buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Ihe na-agba ụdị AI n'ime kọmputa gị, dị ọkụ n'ọbụ ma bụrụ enyi, nke onye ọbụla nwere ike iji, ma na-agbanwe ka o kwekọọ n'ọnọdụ kọmputa na ego dị iche iche. Obere sava mpaghara e dere na Rust nwere interfeesị weeb n'asụsụ 34, nke na-agba ụdị GGUF, nwekwa injin abụọ ị ga-ahọrọ: <strong>llama.cpp</strong>, ma ọ bụ <strong>injin Rust zuru ezu</strong> nke Buriti n'onwe ya.</p>
-    <p data-i18n="edd10ad1" class="sub">Otu faịlụ a na-agba nke ruru ihe dị ka 16 MB. A na-echekwa mkparịta ụka gị zoro ezo na kọmputa gị. Enweghị telemetry: a na-eji netwọk naanị mgbe ị pịrị ibudata.</p>
+    <p data-i18n="c7264dc2" class="lead">Ihe na-agba model AI dị mfe, enyi, nke dị n'ime kọmputa gị, nke onye ọ bụla nwere ike iji ma na-agbanwe n'ọnọdụ kọmputa na ego dị iche iche. Obere sava mpaghara e dere na Rust nwere interface weebụ n'asụsụ 34 nke na-agba model <strong>GGUF</strong>, <strong>MLX</strong> na <strong>safetensors</strong>, yana injin abụọ i nwere ike họrọ: <strong>injin Rust dị ọcha</strong> nke Buriti n'onwe ya (nke bụ isi) ma ọ bụ <strong>llama.cpp</strong> (nke ọzọ). Ọ nwekwara ahịrị iwu agbakwunyere, <strong>Buriti CLI</strong>, ma na-asụ ụdị API atọ n'otu oge (OpenAI, Anthropic na Ollama). Ihe ọhụrụ na 0.6.0: CLI ahụ, API dabara na Anthropic na nke ụdị Ollama, na model Safetensors.</p>
+    <p data-i18n="3463c83b" class="sub">Otu faịlụ a na-agba nke dị ihe dịka 16 ruo 20 MB. A na-echekwa mkparịta ụka gị n'ụdị zoro ezo na kọmputa gị. Enweghị telemetry: a na-eji netwọk naanị mgbe i pịrị ibudata.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ebe nchekwa GitHub</a> <a class="btn secondary" href="#build">Wuo site na isi mmalite koodu</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Ọnọdụ ọrụ">
       <li data-i18n="265f778d">e dere ya na Rust</li>
-      <li data-i18n="141ded90">ụdị GGUF</li>
+      <li data-i18n="3159dad6">Model GGUF, MLX na safetensors</li>
       <li data-i18n="bd8e2965">asụsụ interfeesị 34</li>
-      <li data-i18n="c41a16e6">API dabara na OpenAI</li>
+      <li data-i18n="3c80be83">API dabara na OpenAI, Anthropic na Ollama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback naanị</li>
       <li data-i18n="41a9ce17">ọnọdụ: na-arụ ọrụ, a ka na-emepe ya</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Gịnị bụ Buriti</h2>
-    <p data-i18n="55e5356b" class="kicker">Gbaa LLM isi mmalite mepere emepe (Qwen, Llama, Gemma, Mistral, Phi) na kọmputa nke gị, site na interfeesị nchọgharị dị ọcha, na-enweghị akaụntụ cloud.</p>
+    <p data-i18n="dcc09aed" class="kicker">Gbaa LLM isi mepere emepe (Qwen, Llama, Gemma, Mistral, Phi na ndị ọzọ) n'ụdị GGUF, MLX ma ọ bụ safetensors na kọmputa nke gị, site na interface browser dị ọcha ma ọ bụ site na ahịrị iwu, na-enweghị akaụntụ igwe ojii.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Ihe mere ọ ji dị</h3>
-        <p data-i18n="22f6ccfc">Buriti chọrọ ime ka ụdị AI bụrụ <strong>ihe onye ọbụla nwere ike iji</strong>, karịsịa ndị a na-ahapụkarị n'azụ n'ihi enweghị akụrụngwa: otu obere faịlụ na-arụ ọrụ nke na-agbanwe ka o kwekọọ na ebe nchekwa na processor ị nwere, ihe niile enwere ike ịhazi site na interfeesị weeb, na ịhọrọ otú e si agba ụdị ahụ. Ollama bụ mkpali na ntụzịaka n'ọnụ ọgụgụ mbụ nke ọrụ a.</p>
+        <p data-i18n="449ebe69">Buriti na-ezube ime ka model AI bụrụ ihe <strong>onye ọ bụla nwere ike iji</strong>, karịsịa ndị a na-ahapụkarị n'ihi enweghị akụrụngwa: otu obere faịlụ a na-agba nke na-agbanwe n'ebe ncheta na processor ị nwere, ihe niile a na-ahazi site na interface weebụ, na nhọrọ otú e si agba model ahụ. Injin Rust nke ya bụ ebumnuche ọrụ a ma bụrụkwa nke a na-atụ aro; llama.cpp bụ nke ọzọ. Ollama bụ mkpali na onye ntụziaka n'oge mmalite ọrụ a.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Ihe niile na Rust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Faịlụ gị na-anọ ebe ha nọ</h3>
-        <p data-i18n="2b1a517f">Iji jiri ụdị ị nwere ugbu a, zipụ Buriti n'ụzọ <code>.gguf</code>. A na-eji faịlụ ebe ha nọ: <strong>a naghị ebuga ma ọ bụ detuo ihe ọ bụla</strong>.</p>
+        <p data-i18n="8dbd9bd0">Iji jiri model i nwerelarị, gosi Buriti faịlụ <code>.gguf</code> ma ọ bụ folda MLX ma ọ bụ safetensors. A na-eji faịlụ ndị ahụ ebe ha dị: <strong>e nweghị ihe a na-ebuga ma ọ bụ e depụtara</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Ọnọdụ:</strong> a na-emepe ya nke ọma. E nwalela ya aka na Windows 10 x64. Na gburugburu CI mbụ na igwe virtual (2026-12-06), mmemme ahụ wukwara ma gbaa ọsọ na <strong>Linux x86-64, Linux ARM64 na macOS Apple Silicon</strong>: mbido mbụ na folda profaịlụ, nbudata site na proxy na site na TLS, otu ụdị anya na ọchụchọ akwụkwọ gabigara ebe ahụ, n'ime oke ndị edepụtara n'okpuru. Ọ nweghị onye jiri ngwa ahụ aka na sistemụ ndị ahụ, Windows anọghịkwa na CI. Enweghị faịlụ binary ugbu a.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Atụmatụ</h2>
     <ul>
       <li data-i18n="42b54377">Interfeesị mkparịta ụka nwere ogwe akụkụ nke mkparịta ụka gara aga, <strong>zoro ezo mgbe echekwara</strong>.</li>
-      <li data-i18n="f8182990"><strong>Katalọgụ ụdị</strong> nwere onye na-enye, ụbọchị ewepụtara, nha, ikike ojiji, ike na ihe edetu "kacha mma maka", tinyere ntụnye aka "ọ dabara PC gị". Ma ọ bụ zipụ Buriti n'<code>.gguf</code> ọ bụla dị na diski.</li>
+      <li data-i18n="5cdaacbf"><strong>Katalọgụ model</strong> nwere onye na-enye ya, ụbọchị mwepụta, nha, ikikere, ike na ndetu "kacha mma maka", tinyere ntụaka "a na-atụ aro maka PC gị". Ma ọ bụ gosi Buriti ihe ọ bụla <code>.gguf</code>, ma ọ bụ folda MLX, nke dị na diski ugbu a.</li>
       <li data-i18n="86f4992d">Ntụziaka nke mbụ nzọụkwụ n'nzọụkwụ: họrọ injin, họrọ ụdị, malite mkparịta ụka.</li>
       <li data-i18n="114716be">Ntọala n'ime interfeesị: injin, ụdị, eri CPU, nha ọnọdụ okwu (context), akwa GPU, ọdụ ụgbọ mmiri (port).</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: API dabara na OpenAI na <code>127.0.0.1</code> ka ndị editọ nwee ike iji ụdị e bubatara maka mkparịta ụka na nzuzu akpaaka fill-in-the-middle. <a href="#code">Nkọwa n'okpuru.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: API dabara na OpenAI (<code>/v1</code>) na, ihe ọhụrụ na 0.6.0, otu dabara na Anthropic (<code>POST /v1/messages</code>) na otu nke ụdị Ollama (<code>/api/chat</code>, <code>/api/generate</code> na ndị ọzọ), ha niile na <code>127.0.0.1</code>, n'otu sava, ka ndị na-edezi koodu na ngwá ọrụ e deere maka ọ bụla n'ime atọ ahụ nwee ike iji model e mebeere maka mkparịta ụka na ndọtị nke ịjuputa n'etiti. A na-achọ igodo API nke ngwa ahụ mgbe niile. <a href="#code">Nkọwa dị n'okpuru.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (ihe ọhụrụ na 0.6.0): otu mmemme ahụ bụkwa ahịrị iwu (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> na ndị ọzọ) nwere mmepụta <code>--json</code> na koodu ọpụpụ maka script. N'ụzọ ndabara <code>buriti</code> na-amalite interface weebụ ma gosi ọkwa iwu n'otu terminal ahụ (<code>--no-cli</code> na-ezochi ya); <code>buriti --cli</code> na-emepe naanị ọkwa iwu, na-enweghị browser; <code>buriti serve --no-web</code> na-agba naanị API. Ihuenyo <strong>Buriti CLI</strong> na-edepụta iwu niile. <a href="#cli">Nkọwa dị n'okpuru.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Ụdị model atọ</strong>: <strong>GGUF</strong> (nke bụ isi, nwere katalọgụ), folda <strong>MLX</strong> sitere na Hugging Face (<code>mlx-community</code>; macOS naanị ugbu a) na folda <strong>safetensors</strong> float dị mfe (ihe ọhụrụ na 0.6.0: taabụ Safetensors n'ime Models nwere model katalọgụ anọ, mbubata site na folda ma ọ bụ adreesị Hugging Face, na ntụgharị gaa GGUF; ọ na-arụ ọrụ na sistem niile). Injin nke ya na-agụ atọ ahụ niile; llama.cpp na-agụ GGUF naanị. <a href="#engines">Nkọwa dị n'okpuru.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Azịza ogologo ngwa ngwa na injin nke ya</strong> (ihe ọhụrụ na 0.5.3, abụọ ahụ bụ nhọrọ): <strong>KV cache 8-bit</strong> (<code>kv_type</code> na Ntọala; 53% nke nha cache f16; ọ naghị edozi ihe niile: ihe dị ka otu ọnọdụ n'ime 54 gbanwere token kacha mma na abụọ n'ime obere model ule ise) na <strong>nkọwa ọdịnihu site na ilele ihe e dere na ndụmọdụ</strong> (a na-agbanye ya n'ụzọ ndabara; mmepụta bụ otu ihe ahụ dị ka ide nkịtị; 1.2 ruo 1.7 ugboro ngwa ngwa n'ule anyị mgbe azịza ahụ kwughachiri ederede si na ndụmọdụ, ihe fọrọ nke nta ka ọ bụrụ otu ọsọ n'mkparịta ụka n'efu). Atụrụ ya na igwe ekekọrịtara nke ọrụ juru, naanị obere model. Ihe ọhụrụ na 0.6.0: <strong>nhazi ebube nke na-aga n'ihu</strong> nke nzọụkwụ mwepụta, ka ọtụtụ arịrịọ n'otu oge kesaa otu ngafe n'elu ibu (e gosipụtara na mmepụta bụ otu; a hụrụ uru na arịrịọ 4 ma ọ bụ karịa n'otu oge na igwe ọrụ juru, a gosipụtabeghị uru na 2).</li>
       <li data-i18n="dac27670">Isiokwu ìhè na ọchịchịrị, nkuzi etinyere n'ime na ịdọ aka ná ntị na ihuenyo maka nsogbu a na-ahụkarị (PC adịghị ike, RAM pere mpe, SmartScreen, firewall, ọnwụ igodo akụkọ ihe mere).</li>
       <li data-i18n="d6a1b685">Otu faịlụ a na-agba: etinyere interfeesị weebụ n'ime faịlụ ahụ.</li>
       <li data-i18n="fffd5504">A na-anabata ibudata (ụdị na injin llama.cpp) naanị mgbe SHA-256 ha dabara.</li>
       <li data-i18n="69a5f3b9">Tinye faịlụ ederede, koodu, PDF na Word, ụda ma ọ bụ foto, ma ọ bụ tụọ aka na nchekwa wee jụọ akwụkwọ gị ajụjụ: ihe niile na-anọ na kọmputa gị. Ụda (Voxtral Mini) na foto (Qwen3-VL 2B, SmolVLM) ka na-anwale.</li>
       <li data-i18n="b5e2d153">Bupụ mkparịta ụka, hụ token kwa sekọnd na iji ebe nchekwa, ma wepụ ụdị ahụ mgbe ọ nọ nkịtị.</li>
-      <li data-i18n="c02dccc9">Injin anyị: ịkpọ ọrụ (ụfọdụ ezinụlọ ụdị), embeddings na mmepụta JSON Schema.</li>
+      <li data-i18n="dff2faa8">Injin nke ya: ịkpọ ọrụ (ezinụlọ model ụfọdụ), embeddings, rerank na mmepụta JSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Mee model ka ọ dị obere</strong> (taabụ Model): na-eme ibe ya dị obere nke model ị nwere ugbu a (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> ma ọ bụ <code>Q4_0</code>) site na quantizer nke Buriti n'onwe ya, e dere n'asụsụ Rust, na-enweghị <code>llama-quantize</code>. Ọ na-ebu ụzọ egosi nha ziri ezi, na-enyocha oghere diski fọdụrụ, enwere ike ịkagbu ya, ọ naghịkwa agbanwe nke mbụ. N'ime model abụọ e nwara, mmepụta ya yiri nke llama.cpp bayịtị na bayịtị maka ụdị ndị a, ebe nha ahịrị model na-ekwe. Anwaghị ya na model ukwu ma ọ bụ na mpụga Windows.</li>
       <li data-i18n="b188c0bc"><strong>Adapta LoRA</strong>: tinye obere faịlụ (asụsụ, isiokwu, ụdị mkpụrụokwu) n'elu model; a na-eji ya n'ebe ọ nọ, ọ dịghịkwa ihe e depụtara. Na engine nke ya, ọ na-arụ ọrụ na model Qwen2, Qwen3 na Llama, na-ejikọtaghị ya na ibu; na llama.cpp, a na-ebunye ya dị ka ọ dị. N'otu nnwale nwere adapta ezi, engine abụọ kwekọrịtara na token mbụ ma gbanwee n'ọtụtụ yiri ibe ya; mmepụta dara ngwa ihe dị ka 8% na nhazi prompt dara ngwa 12 ruo 19%. Ọ na-agbakọ na CPU ọbụlagodi mgbe a họrọ GPU.</li>
       <li data-i18n="f22f098a"><strong>Bọtịnụ Sụgharịa</strong> n'akụkụ igbe ozi: na-emeghe windo nwere model ntụgharị nke ya, a họrọ n'ebe ahụ (TranslateGemma 4B, e budatara site na taabụ Models; ọ bụrụ na etinyeghị ya, windo ahụ na-eduga gị n'ọdụ ya na Models). Ọ dị iche na model nkata, nke a naghị emetụ aka. Ọ na-asụgharị n'etiti asụsụ 51 ma na-agwa gị, asụsụ ọ bụla, ma ndị mepụtara model ahụ tụrụ ya nke ọma, nke na-erughị nke ọma, ma ọ bụ na ha atụghị ya ma ọlị (nyocha ha bipụtara). A naghị echekwa ederede ahụ n'ime mkparịta ụka gị.</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> na-ahazi akwụkwọ dị ka ha si zaa ajụjụ nke ọma, were Qwen3-Reranker 0.6B na injin nke ya ma ọ bụ BGE reranker v2 m3 site na llama.cpp. N'ule anyị nke ajụjụ 25 gbasara akwụkwọ, o nyeghị uru ọ bụla, ya mere ọchụchọ akwụkwọ anaghị eji ya belụsọ ma arịrịọ rịọrọ ya.</li>
-      <li data-i18n="817c2aca"><strong>Kernel K-quant na IQ ndị ka ọsọ</strong> n'ime injin nke ya: edegharịrị ngwaahịa dot nke Q2_K na Q3_K na usoro IQ, ma nsonaazụ bụ otu bit n'ala bit. Na micro-benchmark nke kernel, obosara prefill (token 4 na 8 n'otu oge) gbara ọsọ site na 12% ruo 73% ka ọsọ, na mmepụta ruo 42% ka ọsọ maka Q2_K na Q3_K; achọpụtaghị ọsọ nke model zuru ezu.</li>
-      <li data-i18n="d4afbf98"><strong>Gbanwee folda Hugging Face ka ọ bụrụ GGUF</strong> (site na API ugbu a): model safetensors float na-aghọ faịlụ GGUF (F16, BF16, F32, ma ọ bụ quantize ya na Q8_0, Q4_0, Q5_0, Q4_K_M ma ọ bụ Q5_K_M) n'ejighị program ahụ hapụ.</li>
+      <li data-i18n="95d635bd"><strong>Kernel K-quant na IQ ka ngwa ngwa</strong> na injin nke ya: e dere ọzọ Q2_K na Q3_K dot products na ụdị IQ, na nsonaazụ anaghị agbanwe bit site na bit. Na obere ule kernel, obosara prefill (token 4 na 8 n'otu oge) gbara 12% ruo 73% ngwa ngwa, ma mmepụta ruo 42% ngwa ngwa maka Q2_K na Q3_K. Na 0.5.3 a na-ekwekọkwa Q2_K na Q3_K n'ime ngọngọ 8-row (bit nye bit otu): na Llama 3.2 1B Q2_K prefill nke model niile gbara 1.24 ugboro ngwa ngwa (mmepụta n'ime mkpọtụ), a tụlere ya na kernel mbụ na igwe ọrụ juru ọ bụghị na llama.cpp, ya mere e megharịghị pasent ndị dị n'ngalaba Arụmọrụ. Nkwakọ IQ4_NL bụ nhọrọ n'ihi na ọ na-agbanwe usoro mgbakọ.</li>
+      <li data-i18n="84f9c82b"><strong>Tụgharịa folda Hugging Face gaa GGUF</strong> (site na API, na site na taabụ Safetensors ọhụrụ na 0.6.0): model safetensors float na-aghọ faịlụ GGUF (F16, BF16, F32, ma ọ bụ e mebiri emebi gaa Q8_0, Q4_0, Q5_0, Q4_K_M ma ọ bụ Q5_K_M) na-apụghị n'ime mmemme ahụ.</li>
       <li data-i18n="43a0630f"><strong>PDF e scan</strong>: mgbe PDF enweghị akwa ederede, a na-ezipu otu peeji dị ka foto na model nke nwere ike ịhụ foto, otu peeji n'otu oge, yana bọtịnụ iji gafee n'etiti peeji.</li>
       <li data-i18n="a34fa393"><strong>Idegara olu site na Whisper (engine nke abụọ nhọrọ)</strong>: whisper.cpp, e budatara na nlele SHA-256 ma na-ege ntị naanị na <code>127.0.0.1</code>, na-enye akara oge ezi maka ntanetị SRT na VTT. Adịghị na macOS (enweghị binary ọrụ). Anwalela ya site na mmalite ruo ọgwụgwụ naanị na model kacha nta na olu e mere emere (Bekee ziri ezi, Portuguese adịghị mma na model ahụ). Ọdụ ụgbọ mmiri mpaghara ya enweghị okwuntughe: lee <a href="#security">Nchekwa</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Echiche na akụkọ nsogbu</strong>: ihuakwụkwọ Enyemaka na-akọwa otu esi eziga ha dị ka <a href="https://github.com/brunoPetrim/buriti-public/issues">issues na GitHub</a>, yana fọm ndị na-ajụ ihe na-enyere aka (sistemụ, ebe nchekwa, model, engine) ma dọọ aka na ntị ka a ghara izipụ data onwe onye.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Họrọ model site n'aha na API</strong>: ubi <code>model</code> nke <code>/v1</code> nwere ike ịkpọ aha model arụnyere na Buriti na-agbanwe na ya nke mbụ (otu n'otu); a na-ajụ aha amaghị ama kama ka model ọ bụla e buru zaa ya. Ogologo oge model ọ bụla na-anọgide n'ime ebe nchekwa mgbe ọ na-adịghị arụ ọrụ, enwere ike ịtọ ya maka model ọ bụla.</li>
       <li data-i18n="f922e454"><strong>Ihe ndị ọzọ llama.cpp</strong>: foto site na SmolVLM site na llama.cpp, nhọrọ maka model mixture-of-experts ndị dị ukwuu karịa video memory, na faịlụ model ekewara ekewa n'ime katalọgụ. A nwalere naanị n'obere model; ndenye katalọgụ ndị buru ibu nke ukwuu abughị ma ọ bụ gbaa ya ọ bụla.</li>
     </ul>
-    <p data-i18n="58ce008e">Katalọgụ ahụ nwere ụdị Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite na SmolVLM, site na 0.5B ruo 30B, a na-eji SHA-256 enyocha nke ọ bụla (ndepụta dị na README). E nwekwara ụdị embedding maka API dị na mpaghara. Lelee ikike ụdị ọ bụla tupu iji ya azụ ahịa: ụfọdụ na-amachibido ya ma ọ bụ nwee usoro nke ha.</p>
+    <p data-i18n="2b463c00">Katalọgụ nwere model Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite na SmolVLM, site na 0.5B ruo 30B, tinyere model embedding maka API mpaghara, nke ọ bụla ka a nwalere site na SHA-256 (ndepụta na README). Na macOS taabụ MLX na-agbakwunye model MLX 19 a họọrọ (Qwen3 0.6B ruo 14B, Qwen2.5 na Qwen2.5-Coder, Llama 3.1 na 3.2, Mistral 7B v0.3 na Gemma 3 1B; ọtụtụ bụ 4-bit, nwere 8-bit maka Qwen3 0.6B na 1.7B na Gemma 3 1B). Lelee ikikere nke model ọ bụla tupu iji ya na azụmahịa: ụfọdụ na-egbochi ya ma ọ bụ nwee ụkpụrụ nke ha.</p>
     <p data-i18n="39fdb93c">Model ndepụta nke na-arụ naanị na engine llama.cpp: <strong>GLM-OCR</strong> (na-agụ ederede n'ime foto akwụkwọ, ikike MIT), <strong>Granite Docling 258M</strong> (a nwalere ya naanị n'otu ibe e mere emere), <strong>EmbeddingGemma 300M</strong> na <strong>bge-m3</strong> (embeddings maka ọchọchọ, ọ bụghị maka mkparịta ụka) na <strong>gpt-oss 20B</strong> (model echiche nke 12 GB: na kọmputa 16 GB, ọ were nkeji 11 ịbụ ibu ma mepụta token 1 ruo 3 n'otu nkeji n'ime obere nnwale).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> na-agba n'ime engine nke Buriti n'onwe ya na site na llama.cpp (a tụlere ya na llama.cpp: id token yiri otu n'ederede 11 n'ime 11 na, n'ederede mkpirikpi anọ, njehie megide ntụaka float nke otu nha ahụ dị ka nke llama.cpp). Ọ bụ ntụgharị obodo, windo ntụgharị chọkwara ya.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B na Llama 8B</strong> (model nchepụta nke na-eche echiche n'ime tag <code>&lt;think&gt;</code>) na-agba ọsọ n'ime injin nke Buriti na site na llama.cpp. A nyochara 1.5B megide llama.cpp na faịlụ F16: otu top-10 na logits n'ime 0.0011 na ederede ndị dị mkpụmkpụ anọ. A nyochara 8B na faịlụ Q8_0 na Q4_K_M ya: otu id token, otu id chat prompt na otu top-1 na ederede anọ. Distill 14B na-agba ọsọ naanị site na llama.cpp.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Injin abụọ</h2>
-    <p data-i18n="bf246613" class="kicker">Ị họrọ injin ga-agba ụdị ahụ. Injin nke Buriti bụ isi ya na nke a na-akwado; llama.cpp bụ nke ọzọ.</p>
+    <p data-i18n="5ba9f383" class="kicker">Ị na-ahọrọ injin na-agba model ahụ. Injin nke ya bụ isi ma bụrụkwa nke a na-atụ aro; llama.cpp bụ nke ọzọ, maka ihe injin nke ya na-agbabeghị na dịka ihe ntụnyere. Nwụnye ọhụrụ na-amalite site na injin nke ya ka a họọrọ.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Injin nke Buriti n'onwe ya</h3>
-        <p data-i18n="20159260">Rust naanị, e wuru ya n'ime faịlụ mmemme. Ọ na-agba na CPU, ma ọ bụ na GPU ma ịchọọ (<code>wgpu</code>). Lee <a href="#performance">Arụmọrụ</a>.</p>
+        <p data-i18n="50d23bb1">Rust dị ọcha, wuru n'ime faịlụ a na-agba: enweghị ibudata na enweghị usoro ọzọ. Na-agụ model <strong>GGUF</strong>, <strong>MLX</strong> na <strong>safetensors</strong>. Na-agba na CPU na, ma ịchọrọ, na GPU (<code>wgpu</code>). Hụ <a href="#performance">Arụmọrụ</a>.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, a na-ebudata ya site na nyocha SHA-256 ma na-agba ya dị ka usoro nwa. Nhọrọ kacha dakọta, nwere ụdị Vulkan maka GPU.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, a na-ebudata ya site na nlele SHA-256 ma na-agba ya dịka usoro nwa. Na-agụ <strong>GGUF</strong> naanị. Nhọrọ kacha dabara (ọ na-agba faịlụ injin nke ya na-agbabeghị) ma, taa, nke ka ngwa ngwa na ARM64, nwere ewuwe Vulkan maka GPU. Mgbe injin echekwara bụ nke ya ma model enweghị ike ịrụ ọrụ n'ebe ahụ, Buriti (ihe ọhụrụ na 0.6.0) na-agbanwe gaa llama.cpp maka model ahụ n'onwe ya ma kwuo ya na ihuenyo yana ihe kpatara, ma ọ bụrụ na e wụnyere ngwugwu llama.cpp; ọ bụrụ na ọ bụghị, ọ na-egosi bọtịnụ nwụnye ma anaghị ebudata ihe n'onwe ya. Ejibeghị: ịgbanwe model site n'aha site na API, ma e nwalebeghị ya na faịlụ n'ezie nke a na-akwadoghị.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Na-agba na CPU</td><td data-i18n="fb360f9c" class="yes">ee</td><td data-i18n="fb360f9c" class="yes">ee</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 nwere AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">ee (kernels doro anya; ụzọ izugbe ọzọ maka CPU ndị ọzọ)</td><td data-i18n="fb360f9c" class="yes">ee</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 nwere NEON</td><td data-i18n="5a2b1e9d">emere ya; e kwenyesiri ya ike site na emulation, cross-compilation, nnwale onwe n'oge ọsọ, na, kemgbe 2026-12-06, igwe ARM64 n'ezie na CI (Linux ARM64 na Apple M1 virtual). Ọ dị nwayọọ karịa llama.cpp ebe ahụ (Linux ARM64, otu ọsọ: ihe dị ka 21 ruo 43% n'ịgụ prompt na 48 ruo 53% n'ịmepụta); na ARM llama.cpp bụ nhọrọka mma maka ọsọ</td><td data-i18n="fb360f9c" class="yes">ee</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 nwere NEON</td><td data-i18n="71340b48">emezuru; a nwalere ya site na emulation, nchikọta n'ọzọ, nnwale onwe n'oge ọrụ na, kemgbe 2026-12-06, igwe ARM64 n'ezie na CI (Linux ARM64 na Apple M1 mebere). Dị nwayọọ karịa llama.cpp n'ebe ahụ (Linux ARM64, otu ọgba: ihe dị ka 21 ruo 43% n'ịgụ ndụmọdụ na 48 ruo 53% n'mmepụta); llama.cpp bụ nhọrọka mma na ARM maka ọsọ; kernel ndị ọhụrụ 0.6.0 e kwekọkwara ọzọ maka Q4_K, Q6_K, Q8_0, Q4_0 na Q5_0 bụ ndị e gosipụtara na ha ziri ezi site na emulation naanị: ọ dịghị ihe gbara na hardware ARM ma ọ dịghị ọsọ a na-ekwu</td><td data-i18n="fb360f9c" class="yes">ee</td></tr>
           <tr><td data-i18n="53a4c8fc">Nchekwa ụdị MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS naanị; nwalere ya na Windows site na faịlụ nnwale na, na CI, site na ezigbo ụdị Qwen3 na runner macOS; ejibeghị ya aka na Mac ọ bụla</td><td data-i18n="fd128635" class="no">mba</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">nhọrọ; anwalere na otu GPU</td><td data-i18n="4a6856d2">dị ka llama.cpp si dị</td></tr>
+          <tr><td data-i18n="e94dc459">Folda safetensors float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">ihe ọhụrụ na 0.6.0 (taabụ Safetensors), na sistem niile; model katalọgụ abụọ e debere dịka akwadoro (e jiri llama.cpp tụnyere), abụọ ọzọ e nwalere naanị</td><td data-i18n="b02fd34c" class="no">mba (tụgharịa gaa GGUF buru ụzọ)</td></tr>
+          <tr><td data-i18n="81cc0bef">KV cache 8-bit (nhọrọ)</td><td data-i18n="5c204c4a" class="yes">ee (0.5.3): 53% nke cache f16; ọ naghị edozi ihe niile</td><td data-i18n="4a6856d2">dị ka llama.cpp si dị</td></tr>
+          <tr><td data-i18n="647c3b87">Nkọwa ọdịnihu site na ilele ihe e dere na ndụmọdụ</td><td data-i18n="d8cbefd5" class="yes">ee (0.5.3, a na-agbanye ya n'ụzọ ndabara): mmepụta bụ otu ihe ahụ dị ka ide nkịtị; CPU, ederede naanị</td><td data-i18n="4a6856d2">dị ka llama.cpp si dị</td></tr>
+          <tr><td data-i18n="4afc136e">Nhazi ebube nke na-aga n'ihu nke nzọụkwụ mwepụta</td><td data-i18n="df724749" class="yes">ihe ọhụrụ na 0.6.0: model decoder dị mfe na CPU (ọ bụghị MoE, StarCoder2, Qwen3.5, gpt-oss, ihe osise ma ọ bụ olu); e gosipụtara mmepụta bụ otu; a hụrụ uru naanị na arịrịọ 4 ma ọ bụ karịa ma naanị na igwe ọrụ juru</td><td data-i18n="4a6856d2">dị ka llama.cpp si dị</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive maka arịrịọ nke ọ bụla</td><td data-i18n="96274d34" class="no">ọ bụghị ugbu a (API ụdị Ollama na-anabata ya na-enweghị mmetụta)</td><td data-i18n="4a6856d2">dị ka llama.cpp si dị</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">a jụrụ ha site na ozi doro anya</td><td data-i18n="fb360f9c" class="yes">ee</td></tr>
           <tr><td data-i18n="09e871c9">Foto</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">mba</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">dị ka llama.cpp si dị</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Ụdị MLX (macOS naanị, e nwalela naanị na CI)</h3>
-    <p data-i18n="ac9aaad0">Na macOS, injin nke aka ya nwekwara ike ịgụ folda ụdị <strong>MLX</strong> si na Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> na safetensors), buru ụzọ maka Qwen 2 / 2.5, Qwen 3 na Llama 3.x, n'ịdị arọ 2, 3, 4, 5, 6 na 8-bit na float (a na-ekechapụ 2 ruo 5 bit ọzọ n'ụzọ ziri ezi; 6 na 8 bit na-abụ requantized ruo 8-bit). A naghị eji llama.cpp maka ha ma ọ nweghị onye na-agbanwe ihe so na ya: a na-agụ folda ahụ ozugbo, a na-ekechapụkwa ịdị arọ ahụ n'ime blọk nke injin ahụ (<code>Q4_1</code> maka 2 ruo 4 bit). Ị nwekwara ike igosi folda dị na diski ma ọ bụ tinye adreesị Hugging Face (e nwalela naanị na folda na sava e mepụtara maka nnwale). Taabụ MLX nke peeji Ụdị a na-ahụ n'usoro ọ bụla, mana ibudata na iji ụdị ndị a na-enwe ike naanị na macOS; ebe ọzọ bọtịnụ ya agbanyụọla ma kọwaa ihe kpatara ya. Ibudata sitere n'ndepụta a họpụtara ahọpụta, a na-enyochakwa faịlụ ọ bụla site na SHA-256.</p>
-    <div data-i18n="18836390" class="note"><strong>Ọnọdụ n'ezi okwu:</strong> e wuru ya ma nwalee ya na Windows site na faịlụ nnwale. Na CI, na runner macOS Apple Silicon, a bubatara ezigbo ụdị Qwen3 MLX (4-bit na 8-bit) ma zaa ajụjụ; ọ nweghị onye ejirila ya aka na Mac, ma obosara 2, 3, 5 na 6-bit yana ibubata site na folda na adreesị abụwo ihe e jebeghị na Mac n'ezie. Ọsọ anaghị edozi n'elu runner ndị a na-ekekọrịta, ma ezi ọnụọgụ (ụdị MLX 4-bit nwere ike ịbụ nke na-adịchaghị ezi karịa otu ụdị ahụ dị ka <code>Q4_K_M</code>) dabere n'ụdị ahụ. CPU naanị; Phi na ụdị ndị na-esiteghị n'ezinụlọ ndị dị n'elu anaghị akwado ha ma.</div>
+    <p data-i18n="34fbc998">Na macOS injin nke ya nwere ike ịgụkwa folda model <strong>MLX</strong> sitere na Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> na safetensors), maka Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 na model ederede nke Gemma 3 1B, n'ịdị arọ 2, 3, 4, 5, 6 na 8-bit na float (a na-ekwekọkwa 2 ruo 5 bit ọzọ n'ụzọ ziri ezi; a na-emegharị 6 na 8 bit gaa 8-bit). A naghị eji llama.cpp maka ha ma enweghị onye na-atụgharị: a na-agụ folda ahụ ozugbo ma a na-ekwekọkwa arọ ọzọ n'ime ngọngọ nke injin n'onwe ya (<code>Q4_1</code> maka 2 ruo 4 bit). Ị nwekwara ike igosi folda dị na diski ma ọ bụ tinye adreesị Hugging Face (e nwalere naanị na folda na sava ndị e mebere). A na-ahụ taabụ MLX nke ibe Models na sistem niile, mana ibudata na iji model ndị a na-enwe ike naanị na macOS; n'ebe ọzọ bọtịnụ ya na-adịghị arụ ọrụ ma kọwaa ihe kpatara. Ibudata sitere na ndepụta a họọrọ ma a na-enyocha faịlụ ọ bụla site na SHA-256.</p>
+    <div data-i18n="d849117e" class="note"><strong>Ọnọdụ n'eziokwu:</strong> e wuru ma nwalee ya na Windows na faịlụ ule. Na CI, na runner macOS Apple Silicon, e buru model MLX Qwen3 n'ezie (4-bit na 8-bit) ma ha zara ajụjụ; ọ dịghị onye ejiriwo ya aka na Mac, ma obosara 2, 3, 5 na 6-bit na mbubata folda na adreesị agbabeghị na Mac n'ezie. Ọsọ na-agbanwe na runner ekekọrịtara, na nkọwa ziri ezi (model MLX 4-bit nwere ike ọ bụghị nke ziri ezi dị ka otu model ahụ n'ụdị <code>Q4_K_M</code>) dabere na model. CPU naanị; a naghị akwado Phi, Gemma 3 4B na ndị buru ibu, na model ndị na-esiteghị n'ezinụlọ dị n'elu.</div>
+    <h3 data-i18n="2413dd27">Folda safetensors (ihe ọhụrụ na 0.6.0)</h3>
+    <p data-i18n="17ead403">Injin nke ya nwere ike ịgba folda Hugging Face float dị mfe (<code>config.json</code>, <code>tokenizer.json</code> na <code>model*.safetensors</code> bf16, f16 ma ọ bụ f32). <strong>Safetensors</strong> taabụ ọhụrụ nke ibe Models nwere model katalọgụ anọ (Qwen3 0.6B na Gemma 3 1B Instruct, e debere <em>validated</em>, nke pụtara e jiri llama.cpp tụnyere ha na mbụ; Qwen2.5 0.5B Instruct na Llama 3.2 1B Instruct, e debere <em>tested</em>, nke pụtara ha gbara ma gafee nlele nke ọrụ a mana e jighị llama.cpp tụnyere ha), na-eme ka ị bubata folda site na diski gị ma ọ bụ adreesị Hugging Face, ma na-atụgharị folda gaa GGUF (F16, Q8_0 ma ọ bụ Q4_K_M, nha ka a na-egosi na mbụ). N'adịghị ka MLX, folda float na-agba na sistem niile; a na-ekpebi na folda bụ float site na ịgụ isi faịlụ ya, ọ bụghị aha ya, ma folda MLX e mebiri emebi na-anọgide na macOS naanị. A nwalere faịlụ e tụgharịrị na otu igwe ọrụ juru, ọ bụghị nke dị jụụ; a na-ajụ ụdị ndị ọzọ nke onye na-atụgharị site na ozi doro anya. E meghị: a naghị enye folda float na ndepụta <code>/v1/models</code> na mpụga macOS ugbu a.</p>
     <p data-i18n="a68818a8" class="muted">Ihe nyocha na-ekpuchighị: Gemma 3 12B gaa n'elu, na gburugburu karịrị ihe dị ka token puku 8 na ụdị Phi longrope.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3"><code>build.rs</code> na-etinye akara faịlụ a na-agba n'oge iwu (chọrọ <code>windres</code> sitere na MinGW, ma ọ bụ <code>rc.exe</code> na MSVC). Ọ bụrụ na nzọụkwụ akara dara, iwu ahụ ka na-aga nke ọma, mana na-enweghị akara. N'ihi na abinyebeghị aka na faịlụ a na-agba, Windows SmartScreen ma ọ bụ antivirus gị nwere ike ịdọ aka ná ntị mgbe izizi ị gbara ya.</p>
 
     <h3 data-i18n="5e112e7d">Linux na macOS <span class="muted">(anwebeghị ule)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>Anwebeghị ule:</strong> iwu ndị a na-eso ngwá ọrụ Rust ọkọlọtọ mana onye na-elekọta ọrụ egbubeghị ha. A na-anabata akụkọ.</div>
+    <div data-i18n="24235fc9" class="note"><strong>E nwalebeghị ya aka:</strong> iwu ndị a na-eso ngwá ọrụ Rust nkịtị. E wuru mmemme ahụ ma gbaa ya na Linux x86-64, Linux ARM64 na macOS Apple Silicon na igwe mebere CI (2026-12-06), mana onye na-elekọta ya agbabeghị iwu ndị a na sistem ndị ahụ. A na-anabata akụkọ.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">Na kaadị <strong>"Let's get started"</strong> họrọ injin (budata llama.cpp, nke e ji SHA-256 lelee, ma ọ bụ jiri nke Buriti), mgbe ahụ họrọ ụdị site na katalọgụ ma ọ bụ <code>.gguf</code> site na diski gị.</li>
       <li data-i18n="456b2f31">Malite injin ahụ ma kparịta ụka. N'oge ọzọ injin ga-amalite n'onwe ya.</li>
     </ol>
-    <p data-i18n="fb9634b2">Iwu release nke mbụ na-ewe nkeji ole na ole (ihe dị ka nkeji 9 na laptọpụ cores 2, n'ihi LTO) ma na-emepụta faịlụ a na-agba nke ruru ihe dị ka 16 MB nke na-agba site na folda ọ bụla. <code>cargo build</code> nkịtị nwekwara nkwalite (<code>opt-level = 3</code>), n'ihi na injin ahụ dị nwayọọ ugboro ihe dị ka 20 na-enweghị nkwalite. Kwụsị ya site na <code>Ctrl+C</code>; injin ndị ahụ na-akwụsịkwa.</p>
+    <p data-i18n="df01f58b">Ewuwe mbụ nke mwepụta na-ewe nkeji ole na ole (ihe dị ka nkeji 9 na laptọọpụ 2-core, n'ihi LTO) ma na-emepụta faịlụ a na-agba nke dị ihe dịka 16 ruo 20 MB nke na-agba site na folda ọ bụla. <code>cargo build</code> nkịtị bụkwa nke emeziri (<code>opt-level = 3</code>), n'ihi na injin ahụ dị nwayọọ ihe dị ka ugboro 20 na-enweghị nkwalite. Kwụsị site na <code>Ctrl+C</code>; injin ndị ahụ na-akwụsịkwa.</p>
 
     <h3 data-i18n="75416485">Nhazi</h3>
     <p data-i18n="cbdff777">Ntọala kwa ụbọchị dị n'ime interfeesị. Environment variables ndị a bụ maka ntinye na mmepe:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Nhazi ụlọ</h2>
-    <p data-i18n="3159fa91" class="kicker">Obere sava axum n'ihu trait <code>Engine</code> nwere mmejuputa abụọ. Interfeesị weebụ na API nke ndị editọ achọghị ịmara nke na-arụ ọrụ.</p>
+    <p data-i18n="51aa368b" class="kicker">Obere sava axum n'ihu trait <code>Engine</code> nwere mmejuputa abụọ: injin Rust nke ya (nke bụ isi) na llama.cpp (nke ọzọ). Interface weebụ, ahịrị iwu na API ndị na-edezi anaghị achọ ịmata nke na-arụ ọrụ.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Ọsọ arịrịọ nke Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">Nchọgharị na ndị editọ koodu na-eziga arịrịọ HTTP na sava Buriti na 127.0.0.1 ọdụ 8421. Sava ahụ na-eji trait Engine nwere mmejuputa abụọ: usoro nwa llama-server nke llama.cpp na 127.0.0.1 ọdụ 8081, ma ọ bụ injin Rust nke ya na-agba n'ime usoro. Ha abụọ na-agụ faịlụ ụdị GGUF.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">Browser, Buriti CLI na ndị na-edezi koodu ma ọ bụ ndị ahịa API ndị ọzọ na-eru sava Buriti na 127.0.0.1 ọnụ ụzọ 8421. Sava na-enye interface weebụ, API dabara na OpenAI na API dabara na Anthropic, ma na-eji trait Engine nwere mmejuputa abụọ: injin Rust nke ya, nke na-agba n'ime usoro ma bụrụ injin bụ isi, na llama.cpp, nke ọzọ, usoro nwa llama-server na 127.0.0.1 ọnụ ụzọ 8081. Injin nke ya na-agụ model GGUF, MLX na safetensors. llama.cpp na-agụ model GGUF naanị.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Nchọgharị</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">interfeesị weebụ (asụsụ 34)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Nchọgharị</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">interfeesị weebụ (asụsụ 34)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Editọ koodu</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Editọ koodu</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Sava Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">token oge /api</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">igodo API /v1</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">terminal (ihe ọhụrụ na 0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, usoro nwa</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Sava Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">token oge /api</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">igodo API /v1</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">dabara na OpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">dabara na Anthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (ihe ọhụrụ na 0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">ụdị Ollama (ihe ọhụrụ na 0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Injin Buriti</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, n'ime usoro</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Injin Buriti</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">injin bụ isi, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, n'ime usoro</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU nhọrọ (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">ụdị</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">injin ọzọ</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, usoro nwa</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">na-akpọ</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">folda float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">faịlụ .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Akụkụ</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Weebụ</strong> (<code>web/</code>): HTML/JS dị mfe etinyere n'ime faịlụ a na-agba.</li>
-      <li data-i18n="19a9e41d"><strong>Sava</strong> (<code>src/server.rs</code>): ụzọ <code>/api</code> n'azụ middleware (token oge na nlele <code>Host</code>); ụzọ dabara na OpenAI dị n'okpuru <code>/v1</code>.</li>
-      <li data-i18n="0c7d8d4d"><strong>Injin</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) nwere <code>LlamaServerEngine</code> (usoro nwa) na <code>NativeEngine</code> (n'ime usoro).</li>
+      <li data-i18n="a47a46e5"><strong>Sava</strong> (<code>src/server.rs</code>): ụzọ <code>/api</code> n'azụ middleware (token oge na nlele <code>Host</code>); ụzọ dabara na OpenAI na, ihe ọhụrụ na 0.6.0, ụzọ <code>/v1/messages</code> dabara na Anthropic nọ n'okpuru <code>/v1</code>, ma ụzọ ụdị Ollama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> na ndị ọzọ) na-ekekọrịta prefix <code>/api</code> na ụzọ weebụ mana ha chọrọ igodo API kama token oge.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (ihe ọhụrụ na 0.6.0, <code>src/cli/</code>): ahịrị iwu Buriti; iwu ọ bụla bụ obere onye ahịa nke sava na-agba. Ọ nwekwara ike ịmalite naanị ya (<code>buriti --cli</code>) ma ọ bụ naanị API (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Injin</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) nwere <code>NativeEngine</code> (n'ime usoro, nke bụ isi) na <code>LlamaServerEngine</code> (usoro nwa, nke ọzọ).</li>
+      <li data-i18n="78b3c976"><strong>Folda model</strong> (<code>src/hfmodel/</code>): na-agụ folda MLX na safetensors float ozugbo ma nwee ike ịtụgharị folda float gaa GGUF.</li>
       <li data-i18n="43a4790a"><strong>Ibudata</strong> (<code>src/download.rs</code>): ibudata n'iyi ụzọ nwere nkwenye SHA-256; a na-emepe nchịkọta faịlụ na-agbaghị ihe ọ bụla.</li>
       <li data-i18n="737ef74e"><strong>Akụkọ ihe mere</strong> (<code>src/history.rs</code>): otu faịlụ maka mkparịta ụka ọ bụla, ezoro ezo na ChaCha20-Poly1305, id mkparịta ụka dị ka data jikọtara (associated data).</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Ihe edetu nhazi injin Buriti</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Ziri ezi tupu ọsọ.</strong> Kernel ọ bụla nwere nnwale megide ntụaka float. Kernels nke activation 1, 4 na 8 aghaghị inye nsonaazụ yiri n'ụzọ zuru oke, prefill n'ìgwè aghaghị ịdị otu bit-bit na nhazi token-token, gụnyere bytes KV cache.</li>
-      <li data-i18n="93395c20">Quantization nke activations ruo Int8 nwere dot products nke ọnụọgụ zuru ezu (usoro llama.cpp na-eji), kernels AVX2 doro anya nwere ụzọ izugbe ọzọ, KV cache na f16, prefill n'ìgwè tokens 32.</li>
+      <li data-i18n="1b3767be">Mmebi activation int8 nwere dot products ọnụ ọgụgụ zuru ezu (usoro llama.cpp na-eji), kernel AVX2 doro anya nwere nhọrọ nkịtị, KV cache na f16 (ma ọ bụ nke 8-bit nhọrọ), prefill n'ìgwè token 32.</li>
       <li data-i18n="b758b2de">A na-agụ GGUF site na <code>mmap</code> na nlele oke ebe niile: faịlụ mebiri emebi na-akpata njehie, ọ bụghị panic ma ọlị.</li>
       <li data-i18n="f06bedd0">Koodu enweghị ike ịnwale na igwe mmepe (ARM) na-apụta naanị na mmegharị n'ime nnwale, iwu n'ọtụtụ ụzọ na nnwale onwe n'oge ịgba nke na-alaghachi n'ụzọ izugbe.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">API dabara na OpenAI ka ndị editọ koodu nwee ike iji ụdị e bubatara na Buriti maka mkparịta ụka na nzuzu akpaaka n'ime ahịrị. "Buriti Code" bụ aha ngwaahịa.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Ụdị API atọ n'otu oge na otu sava: dabara na OpenAI (<code>/v1</code>), na, ihe ọhụrụ na 0.6.0, dabara na Anthropic (<code>/v1/messages</code>) na ụdị Ollama (<code>/api/chat</code> na ndị ọzọ), ka ndị na-edezi koodu na ngwá ọrụ e deere maka ọ bụla n'ime ha nwee ike iji model e mebeere na Buriti maka mkparịta ụka na ndọtị n'ahịrị. "Buriti Code" bụ aha ngwaahịa.</p>
     <p data-i18n="aa545bdb">API dị na <code>http://127.0.0.1:8421/v1</code> (jiri ọdụ ebipụtara n'ọmalite), loopback naanị. Buru ụzọ malite injin na ụdị: arịrịọ e mere mgbe ọ nọghị <code>ready</code> na-enweta HTTP 409.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Mmezu ederede raw. Site na <code>suffix</code> ụdị ahụ na-ejupụta oghere dị n'etiti <code>prompt</code> (koodu tupu cursor) na <code>suffix</code> (koodu mgbe ya gasịrị): fill-in-the-middle, nke bụ otu nzuzu akpaaka n'ime ahịrị si arụ ọrụ.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Idegharị faịlụ ụda WAV; ọ chọrọ ụdị ụda.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Akụkụ nke Responses API, n'echekwaghị mkparịta ụka.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">Messages API dabara na Anthropic (ihe ọhụrụ na 0.6.0), akụkụ ya, ka ngwá ọrụ e wuru maka API ahụ, dị ka Claude Code, nwee ike iji model e mebeere. A na-etinye igodo na <code>x-api-key</code> ma ọ bụ <code>Authorization: Bearer</code>; loopback naanị, dị ka ụzọ <code>/v1</code> ndị ọzọ. A na-ajụ nhọrọ ọ na-emejuputaghị site n'aha.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Mkparịta ụka na mmepụta ụdị Ollama (ihe ọhụrụ na 0.6.0), a na-ebufe ya dị ka otu ihe JSON n'ahịrị ọ bụla ma ọ bụ n'otu azịza. Na-anabata <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> ma ọ bụ JSON schema), <code>tools</code>, <code>images</code> na <code>think</code>, dị ka model e mebeere na injin kwere.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings na ozi model ụdị Ollama. <code>/api/version</code> na-ekwughachi ụdị Buriti n'onwe ya, ọ bụghị nke Ollama.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Akụkụ: naanị model nke katalọgụ Buriti (a nwalere site na SHA-256); a na-ajụ adreesị Hugging Face. <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> na <code>/api/delete</code> ka a na-ajụ site n'aha, dịka Mirostat, <code>template</code> na <code>context</code>. Nhọrọ ndị a na-anabata na-enweghị mmetụta (dịka <code>num_ctx</code>) dị na isi azịza <code>x-buriti-ignored-options</code>, ma <code>keep_alive</code> enweghị mmetụta ugbu a.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings na ịtụgharị akwụkwọ n'usoro na injin nke ya (rerank site na llama.cpp na BGE reranker v2 m3).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">Igodo API</h3>
-    <p data-i18n="42009684">A na-emepụta igodo guzosiri ike mgbe ị na-eme mbụ ma chekwaa ya na profaịlụ onye ọrụ gị n'akụkụ igodo akụkọ ihe mere (na Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Interfeesị weebụ na-egosi ya na peeji <strong>API</strong>, ebe ị nwekwara ike ịmepụta ya ọzọ. Zipu ya dị ka <code>Authorization: Bearer &lt;key&gt;</code>. Isi <code>Host</code> aghaghị ịbụ <code>127.0.0.1:&lt;port&gt;</code> ma ọ bụ <code>localhost:&lt;port&gt;</code>. Ụzọ <code>/v1</code> adịghị ezipụ isi CORS, ya mere peeji weebụ enweghị ike ịkpọ ha site na nchọgharị gị.</p>
+    <p data-i18n="67b48ef1">A na-emepụta igodo guzosiri ike n'ịgba mbụ ma chekwaa ya na profaịlụ onye ọrụ gị n'akụkụ igodo akụkọ ihe mere eme (na Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Interface weebụ na-egosi ya na ibe <strong>API</strong>, ebe ị nwekwara ike imepụta ya ọzọ. Zipu ya dị ka <code>Authorization: Bearer &lt;key&gt;</code> (ma ọ bụ <code>x-api-key</code>). <strong>A na-achọ igodo mgbe niile na ụdị API atọ ahụ niile</strong>, n'adịghị ka Ollama n'onwe ya: onye ahịa enweghị ike izipu igodo enweghị ike iji ụzọ ụdị Ollama (site na ọbá akwụkwọ Ollama maka Python, nyefee ya dị ka isi). Isi <code>Host</code> aghaghị ịbụ <code>127.0.0.1:&lt;port&gt;</code> ma ọ bụ <code>localhost:&lt;port&gt;</code>. Ụzọ <code>/v1</code> anaghị ezipu isi CORS, ya mere ibe weebụ enweghị ike ịkpọ ha site na browser gị.</p>
 
     <h3 data-i18n="7ddd66b6">Nwaa ya</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">mkparịta ụka (nkwuputa bash; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>Anwalebeghị plugin editọ ọ bụla site na mmalite ruo ngwụsị</strong> (Continue, Cline, JetBrains). Usoro nkwurịta okwu na-eso akwụkwọ nkọwa; ndakọrịta n'ezie ekwadoghị.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema na foto dị na <code>/v1</code> chọrọ injin anyị. A na-ajụ <code>n</code> &gt; 1. Ọtụtụ arịrịọ nwere ike ịgba n'otu oge, ma na-eri ebe nchekwa karịa.</li>
-        <li data-i18n="b65535f5">Otu arịrịọ n'otu oge. Mmezu akpaka nwere ike iji ụdị nke abụọ ma ebe nchekwa kwe.</li>
+        <li data-i18n="529b2f6f">Ole arịrịọ na-agba n'otu oge bụ ntọala (akpaaka, otu, ma ọ bụ ruo 8); nke ọzọ ọ bụla na-eri KV cache ọzọ n'ime ncheta. Ndọtị onwe onye nwere ike iji model nke abụọ ma ncheta kwe. Ihe ọhụrụ na 0.6.0, arịrịọ ndị na-aga n'otu model ma na-eru nzọụkwụ mwepụta ọnụ na-ekekọrịta otu ngafe n'elu ibu (nhazi ebube na-aga n'ihu; model decoder dị mfe na CPU naanị).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle chọrọ ụdị nwere tokens FIM; ezinụlọ Qwen2.5-Coder na-arụ ọrụ n'injin abụọ. Ụdị instruct na-aga n'ihu ịmepụta mgbe oghere gasịrị, ụdị ntọala na-akwụsị nke ọma, ma plugins editọ na-egbutụkarị mmepụta. Anwalebeghị FIM maka ezinụlọ ụdị ndị ọzọ.</li>
         <li data-i18n="df580c4e">Igbu oge nke nzuzu akpaaka dabere na CPU gị. A tụrụ ya otu ugboro, site na Qwen2.5-Coder 1.5B na i7-7500U: ihe dị ka sekọndụ 0.3 ruo 0.5 nke prefill maka tokens 15 ruo 20 na mmepụta ihe dị ka tokens 14/s. Ọ dị irè naanị na obere ụdị.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code enweghị njikọ na OpenAI, Microsoft/GitHub, JetBrains, Continue ma ọ bụ Cline, ha akwadoghị ya ma ọ bụ kwado ya. A na-eji aha ndị ahụ naanị iji kwuo ngwá ọrụ ndị ọ na-arụkọ ọrụ.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code adịghị n'ụdị njikọ, nkwado ma ọ bụ onyinye nke OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue ma ọ bụ Cline. A na-eji aha ndị ahụ naanị ikwu ngwá ọrụ na ụdị API ọ na-arụkọ ọrụ. Ụzọ dabara na Anthropic na ụdị Ollama na-eso ụdị API ọha ma e nwalere ha naanị na ngwugwu ule nke Buriti n'onwe ya: e nwebeghị onye ahịa Anthropic ma ọ bụ Ollama n'ezie (Claude Code, Open WebUI, ọbá akwụkwọ Ollama) a nwalere site na mmalite ruo na njedebe megide ha.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">Ihe ọhụrụ na 0.6.0. Otu mmemme ahụ bụ ahịrị iwu. Iwu ọ bụla na-agwa Buriti na-agba okwu na otu model na ntọala dị ka ihuenyo weebụ, nwere mmepụta <code>--json</code> na koodu ọpụpụ maka script, sava na CI.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Mmepụta igwe:</strong> <code>--json</code> na iwu ọ bụla na-ebipụta mmepụta igwe nwere ike ịgụ (otu ihe JSON n'ahịrị maka ọganihu); ahụhụ na-aga na stderr dị ka JSON.</li>
+      <li data-i18n="354448cd"><strong>Koodu ọpụpụ:</strong> 0 ọ dị mma, 1 njehie, 2 ojiji, 3 enweghị sava na-agba, 4 achọtaghị.</li>
+      <li data-i18n="ad699795"><strong>Enweghị sava na-agba:</strong> iwu chọrọ otu na-amalite sava nwa oge na-enweghị ihuenyo weebụ ruo mgbe iwu ahụ gwụrụ; <code>buriti ps</code> na <code>buriti stop</code> na-akọ naanị maka nke na-agba.</li>
+      <li data-i18n="d7b7f418"><strong>Igodo API</strong> adịghị ebipụta ya belụsọ ma ị rịọ (<code>buriti key --show</code>) ma a naghị etinye ya n'ahịrị iwu.</li>
+      <li data-i18n="f95db0d9">Ihuenyo <strong>Buriti CLI</strong> ọhụrụ na interface weebụ na-edepụta iwu niile, nhọrọ na ihe atụ; otu ederede ahụ dị na <code>buriti help &lt;command&gt;</code>.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">E nwalere naanị na Windows x86-64 na site na ule akpaaka; ewuwe Linux na macOS nwere otu koodu ahụ mana ọ dịghị onye gbara ya aka. Enweghị ọchụchọ Hugging Face na CLI (jiri <code>buriti pull owner/repo</code>). Ctrl+C n'ime ọkwa iwu agbakwunyere na-akwụsị sava niile: pụọ na mkparịta ụka site na <code>/bye</code>.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">Na tebụl nke abụọ a, naanị Granite 3.1 3B-A800M nọ n'azụ llama.cpp (92% na prefill, 79% na mmepụta). Okirikiri OLMoE dị iche nke ukwuu (ruru prefill 68 ruo 152%), ya mere ewerela ahịrị ahụ dị ka nke a pụrụ ịtụkwasị obi. Atụghị Phi-4 14B, Mistral Small 24B na Qwen3 30B.</p>
 
-    <p data-i18n="9e1c5607">Na injin nke ya, usoro Q2_K, Q3_K na IQ dị nwayọ: 29 ruo 67% nke ọsọ prefill llama.cpp na 52 ruo 86% nke ọsọ mmepụta ya na ụdị 0.5B na 1B (2026-12-01). Maka ha, họrọ injin llama.cpp ma ọ bụ faịlụ Q4_K_M.</p>
+    <p data-i18n="5c4e7a9b">Na injin nke ya ụdị Q2_K, Q3_K na IQ dị nwayọọ: 29 ruo 67% nke ọsọ prefill llama.cpp na 52 ruo 86% nke ọsọ mmepụta ya na model 0.5B na 1B (2026-12-01). Maka ha, họrọ injin llama.cpp ma ọ bụ faịlụ Q4_K_M. Kemgbe ahụ (0.5.3) a na-ekwekọkwa Q2_K na Q3_K ma ha na-agba ngwa ngwa karịa tupu (1.24 ugboro na prefill na Llama 3.2 1B Q2_K, kernel anyị gara aga dị ka ntọala, igwe ọrụ juru); a tụlebeghị pasent ndị a megide llama.cpp ọzọ.</p>
+    <h3 data-i18n="9638b0ca">Azịza ogologo: KV cache 8-bit na nkọwa ọdịnihu (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Abụọ ahụ bụ ntọala nhọrọ nke injin nke ya ma a tụrụ ha na otu laptọọpụ mmepe mgbe ọ na-ekekọrịta ma na-arụ ọrụ dị arọ, ya mere a na-enye naanị oke ma ọdịiche dị n'okpuru ihe dị ka 10% bụ mkpọtụ. <strong>KV cache 8-bit</strong> na-edebe 53% nke bytes cache f16; ọ naghị edozi ihe niile (token kacha mma gbanwere na ihe dị ka 1 n'ime ọnọdụ 54 a lere na abụọ n'ime obere model ise, KL pasent 0.0004 ruo 0.012 nats), ọ dị nwayọọ na nlebanye anya naanị na ọnọdụ ruo ihe dị ka token puku 2 ma ngwa ngwa karịa nke ahụ, a tụbeghị ọsọ model niile. <strong>Nkọwa ọdịnihu site na ilele ihe e dere na ndụmọdụ</strong> na-emepụta otu token ahụ dị ka ide nkịtị (e lere ya na model sịntetik na faịlụ ise n'ezie ruo 3B); ọ gbara 1.2 ruo 1.7 ugboro ngwa ngwa mgbe azịza kwughachiri ederede si na ndụmọdụ (idozi koodu, ide ọzọ) na ihe dị ka 1.0 ugboro na mkparịta ụka n'efu. A na-emechi ya na GPU, maka ihe osise na olu, StarCoder2, Qwen3.5 na gpt-oss. A tụbeghị: ARM, igwe dị jụụ, model karịrị ihe dị ka 2.4 GB, na llama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (engine anyị, wgpu)</h3>
     <p data-i18n="46ca552d">Na NVIDIA GeForce 940MX (4 GiB, Vulkan) ya na Qwen 2.5 0.5B Q4_K_M, engine anyị ruru 202 tok/s nke prefill megide 167 tok/s nke Vulkan build nke llama.cpp (121%), na 22.1 tok/s nke mmepụta megide 24.4 (91%): median nke rawụnd 3 na-agbanwe agbanwe mgbe izu ike sekọnd 60. Ọ bụ otu GPU na otu model, ya mere were ya dị ka ihe ngosi naanị.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">A tụrụ nkwado GPU naanị na otu kaadị dị ala.</li>
       <li data-i18n="43250925">Enwebeghị faịlụ e wuru tupu oge eruo, ihe nwụnye ma ọ bụ mbinye aka koodu.</li>
       <li data-i18n="91936da2">E wuru ụdị MLX (macOS naanị) ma nwalee ha na Windows site na faịlụ nnwale; ezigbo ụdị Qwen3 MLX gbara ọsọ na CI na runner macOS, mana ọ nweghị onye ejirila ha aka na Mac.</li>
+      <li data-i18n="20cb643f">Ọ dịbeghị na ụdị mmemme a: <code>keep_alive</code> maka arịrịọ nke ọ bụla (API ụdị Ollama na-anabata ya na-enweghị mmetụta), nkọwa ọdịnihu nwere model ntụziaka na model aha e mere n'ụzọ pụrụ iche. Ihe niile e debere "ihe ọhụrụ na 0.6.0" na ibe a (Buriti CLI, API dabara na Anthropic na ụdị Ollama, taabụ Safetensors, nhazi ebube na-aga n'ihu, ịlaghachi akpaaka na llama.cpp) bụ ihe ọhụrụ ma e nwalela ya erughị ka ndị ọzọ; ọ dịghị nke e nwalere na ndị ahịa ndị ọzọ n'ezie ma ọ bụ na Mac.</li>
+      <li data-i18n="ccec4ad9">Na ARM64 kernel ndị 0.6.0 e kwekọkwara ọzọ ka e gosipụtara na ha ziri ezi site na emulation naanị: ọ dịghị ihe gbara na hardware ARM, ya mere amaghị ọsọ ARM ma ọnụ ọgụgụ dị n'elu ka na-akọwa kernel ndị mbụ.</li>
       <li data-i18n="c86b71c7">Na ARM64 injin nke aka ya ziri ezi (e kwenyesiri ya ike site na emulation, cross-compilation, nnwale onwe na runner CI) mana ọ dị nwayọọ nke ukwuu karịa llama.cpp: ọ nweghị ezigbo ekwentị, Raspberry Pi ma ọ bụ igwe Windows ARM e nwalere, ọnụọgụ ọsọ sitere na runner CI a na-ekekọrịta.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">A na-eme atụmatụ</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Ọsọ prefill maka ụdị 1B ruo 3B: kernels nwere ntụziaka dị ntakịrị maka multiply-accumulate ọ bụla, AVX-VNNI, iwu release LTO na itụgharị Llama 3.2 3B.</li>
       <li data-i18n="6df87f42">NEON: tụọ kernel <code>sdot</code> ọhụrụ na ARM n'ezie, wee mee ka ọsọ ya dị nso llama.cpp (ịdị arọ e kechaghachiri, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: nnwale mbụ n'ezie site n'aka na Mac (obere ụdị, logit megide ụdị float, mkparịta ụka, ọsọ); mgbe ahụ ezinụlọ ụdị ndị ọzọ.</li>
-      <li data-i18n="800bc2d7">API: ụdị ndị ọzọ nwere tool calling; ịnwale ndị editọ n'ezie.</li>
+      <li data-i18n="67c9d379">API: ọtụtụ model na-akpọ ọrụ; nwalee ndị na-edezi n'ezie na ndị ahịa Anthropic na Ollama n'ezie; adreesị Hugging Face na <code>/api/pull</code> ụdị Ollama.</li>
+      <li data-i18n="8e290d26">Injin nke ya: tụọ nhazi ebube na-aga n'ihu na igwe dị jụụ (ruo ugbu a naanị na nke ọrụ juru), mgbe ahụ <code>keep_alive</code> na ọhụụ nke model ndị e mebeere.</li>
       <li data-i18n="3639d5b2">Nkesa: faịlụ CI wuru (MSVC na Windows), paswọdụ isi ma ọ bụ keystore OS maka igodo akụkọ ihe mere (nhọrọ), katalọgụ enwere ike ịgbanwe.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Mgbe ị na-atụ ọsọ, gbanwee n'usoro ịgba na llama.cpp, gbaa mgbe ọ dị oyi, megharịa ugboro 3 ma ọ bụ karịa ma kọọ ọnọdụ ahụ; akpọla mkpọtụ uru.</li>
       <li data-i18n="89ee24d6">Lee koodu na faịlụ a na-agba nke ndị ọzọ dị ka ihe a kwenyeghị: lelee tupu ịgba ihe ọ bụla.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Gbaa nnwale ndị ahụ site na <code>cargo test</code> (300+). A na-anabata nsogbu, akụkọ nnwale sitere na igwe Linux, macOS na ARM, na nlebanya ntụgharị na <a href="https://github.com/brunoPetrim/buriti-public">ebe nchekwa GitHub</a>.</p>
+    <p data-i18n="fad65bbb">Gbaa ule site na <code>cargo test</code> (ihe karịrị ule unit 1,100 ruo 2026-12-08). A na-anabata nsogbu, akụkọ ule sitere na igwe Linux, macOS na ARM, na nyocha ntụgharị niile na <a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti wuru n'echiche na ụdị faịlụ nke <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> na ụdị GGUF, a na-enyochakwa injin ya megide llama.cpp.</p>
+    <p data-i18n="f2cec70c">Buriti gbadoro ụkwụ na echiche na ụdị faịlụ nke <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> na ụdị GGUF, na-agụ ụdị MLX nke Apple bipụtara na ụdị safetensors nke Hugging Face, ma a na-enyocha injin ya megide llama.cpp. Buriti adịghị n'ụdị njikọ, nkwado ma ọ bụ onyinye nke Apple, Hugging Face, OpenAI, Anthropic, Ollama ma ọ bụ ndị na-emepụta model ọ nwere ike ịgba.</p>
     <p data-i18n="c5bcc23b"><strong>Banyere buriti</strong></p>
     <p data-i18n="26d4f982">N'obi Cerrado, ebe anyanwụ na-ekpo ala na ókè eluigwe na-adị ka nke na-enweghị njedebe, buriti na-eguzo dị ka onye nche nke mmiri na-agaghị ekwu okwu. <strong>Ebe buriti nọ, mmiri nọ</strong>, nkwa ochie nke na-eduzi ndị njem, anụmanụ na ọgbọ n'akụkụ veredas.</p>
     <p data-i18n="af772d24">Mgbọrọgwụ ya na-ekpuchi ala dị mmiri ma na-echekwa isi iyi nke na-amụ osimiri. N'agbata agba akwụkwọ ndụ miri emi nke akwụkwọ ya ndị yiri ifufe aka na ọkụ ọlaedo nke mkpụrụ ya, buriti na-eme ala ahụ ebe mgbaba, nri na ncheta dị ndụ nke sertão.</p>

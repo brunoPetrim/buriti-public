@@ -1,0 +1,11 @@
+["def fibonacci(n):\n\tif n <= 1:\n\t\treturn n\n\treturn fibonacci(n-1) + fibonacci(n-2)\n",
+ "class VeryLongIdentifierNameForTestingTokenizationBehaviour_v2_FINAL(BaseHTTPRequestHandlerMixin):\n    def handle_GET_request_with_camelCaseAndSnake_case(self, request_id_12345):\n        pass\n",
+ "x = [1, 22, 333, 4444, 55555]  # 3.14159, 1,000,000 and 007 (digits are split one by one)",
+ "int main(int argc, char **argv) {\n    printf(\"%d\\n\", argc);   // call(x) , (a + b) * [c] = {d};\n    return 0;\n}\n",
+ "fn foo<T: Clone>(v: &Vec<T>) -> Option<&T> { v.first() } // don't, can't, we'll, I'M, THEY'RE",
+ "Ol\u00e1, a\u00e7\u00e3o, cora\u00e7\u00e3o, \u00f1and\u00fa, \u00fcber, na\u00efve caf\u00e9. \u65e5\u672c\u8a9e \ud83d\ude00\ud83c\udf89 \u0440\u0443\u0441\u0441\u043a\u0438\u0439 \u0627\u0644\u0639\u0631\u0628\u064a\u0629",
+ "  leading,   multiple    spaces   and trailing   \n\n\n\t\tindented with tabs\r\nCRLF line\r\n\r\nend",
+ "a  b   c\t\td \u00a0 nbsp \u2003 emspace \u200b zwsp",
+ "<fim_prefix>def add(a, b):\n    <fim_suffix>\n    return c<fim_middle>",
+ "<file_sep>src/main.py\nimport os\n<file_sep>src/util.py\nimport sys\n<|endoftext|>",
+ "url=https://example.com/a?b=1&c=2#d; path=C:\\Temp\\x\\file_name.txt; regex=^\\d{3}-\\w+$; tpl={{ name }}"]

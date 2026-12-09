@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Models to run, comma separated (default: qwen3-0.6b only; all four: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b): qwen2.5-0.5b, qwen3-0.6b, llama3.2-1b, gemma3-1b"
+        description: "Models to run, comma separated (default: qwen3-0.6b only; all four: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b; or: all): qwen2.5-0.5b, qwen3-0.6b, llama3.2-1b, gemma3-1b"
         type: string
         default: "qwen3-0.6b"
       float:

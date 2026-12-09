@@ -192,3 +192,31 @@ test("portBusyWarning reads the start-up warning the program prints (English sin
   // the check that failed on the three platforms of the 0.5.2 run looked for "Aviso" only
   assert.equal(/Aviso/.test(real), false, "the old check could not see this line");
 });
+
+// D185 follow-up: the anon/file split of the soak was empty in the CI report of 2026-12-07 because the parser's regex lost its backslashes.
+// These texts are the real shapes of /proc/<pid>/status and /proc/<pid>/smaps_rollup (Linux 5.x/6.x).
+test("memory split: /proc status and smaps_rollup are parsed (teeth: the old string regex matched nothing)", () => {
+  const status = "Name:\tburiti\nVmRSS:\t  712344 kB\nRssAnon:\t  409600 kB\nRssFile:\t  302744 kB\nRssShmem:\t       0 kB\nThreads:\t9\n";
+  assert.deepStrictEqual(FR.parseStatusSplit(status), { anon_mib: 400, file_mib: 295.6 });
+  const roll = "55d0c4a00000-7ffd5f9ff000 ---p 00000000 00:00 0                          [rollup]\nRss:              712344 kB\nPss:              650000 kB\nPss_Dirty:        409000 kB\nPss_Anon:         409600 kB\nPss_File:         240000 kB\nPss_Shmem:             0 kB\nShared_Clean:      60000 kB\nAnonymous:        409600 kB\nSwap:                  0 kB\n";
+  assert.deepStrictEqual(FR.parseSmapsRollup(roll), { smaps_rss_mib: 695.6, smaps_anon_mib: 400, smaps_file_mib: 234.4 });
+  // an older kernel without Pss_Anon: Anonymous is used; without Pss_File the file figure is null (never a subtraction)
+  assert.deepStrictEqual(FR.parseSmapsRollup("Rss:   2048 kB\nAnonymous:   1024 kB\n"), { smaps_rss_mib: 2, smaps_anon_mib: 1, smaps_file_mib: null });
+  // nothing readable: nulls, no crash; a line without the kB unit and a key that only ends the same way are not trusted
+  assert.deepStrictEqual(FR.parseSmapsRollup(""), { smaps_rss_mib: null, smaps_anon_mib: null, smaps_file_mib: null });
+  assert.strictEqual(FR.kbLine("Rss: 12\n", "Rss"), null);
+  assert.strictEqual(FR.kbLine("PrivateRss: 4096 kB\n", "Rss"), null);
+  assert.strictEqual(FR.kbLine("Rss:\t4096 kB\n", "Rss"), 4);
+});
+
+test("memSplit of this process: Linux gives the numbers, macOS records null, nothing throws", () => {
+  const m = FR.memSplit(process.pid);
+  if (process.platform === "linux") {
+    assert.ok(m.anon_mib > 0 && m.file_mib >= 0, JSON.stringify(m));
+    assert.ok(m.smaps_rss_mib === null || m.smaps_rss_mib > 0, JSON.stringify(m)); // null on a kernel without smaps_rollup
+  } else if (process.platform === "darwin") {
+    assert.deepStrictEqual(m, { anon_mib: null, file_mib: null, smaps_rss_mib: null, smaps_anon_mib: null, smaps_file_mib: null });
+  } else {
+    assert.strictEqual(typeof m, "object");
+  }
+});

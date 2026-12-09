@@ -182,6 +182,10 @@
   details.gloss ul { margin:0; padding:0 14px 8px; padding-inline-start:2em; }
   details.gloss li { margin:10px 0; }
   code { font-family:ui-monospace,monospace; font-size:.85rem; word-break:break-all; }
+  /* Buriti CLI screen */
+  details.cli-cmd h4 { margin:14px 0 4px; font-size:.95rem; }
+  details.cli-cmd ul { margin:4px 0; padding-inline-start:1.4em; } details.cli-cmd li { margin:4px 0; }
+  #s-cli ul { margin:6px 0 0; padding-inline-start:1.4em; } #s-cli li { margin:6px 0; }
   dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:12px; width:min(640px,94vw); max-height:80vh; padding:0; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
   #modelinfo .mi { padding:16px 20px; overflow-wrap:anywhere; }
@@ -251,6 +255,7 @@
     <button id="t-models" data-i18n="tab_models"></button>
     <button id="t-cfg" data-i18n="tab_cfg"></button>
     <button id="t-api" data-i18n="tab_api"></button>
+    <button id="t-cli" data-i18n="cli_tab"></button>
     <button id="t-help" data-i18n="tab_help"></button>
   </nav>
   <div class="grow">
@@ -286,6 +291,7 @@
         <div id="attach-meter" class="hint" hidden><span id="attach-meter-ok"></span><span id="attach-meter-t"></span></div>
         <div id="srch-bar" hidden></div>
         <p id="load-hint" class="hint" hidden></p>
+        <div id="fb-note" class="hint" hidden></div>
         <label class="check" id="think-row" hidden><input type="checkbox" id="think-on" checked> <span data-i18n="think_on"></span></label>
         <div class="inputrow">
           <button class="btn sec" id="docs-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg></button>
@@ -309,6 +315,7 @@
     <div class="subtabs" role="tablist" id="mlx-tablist" data-i18n-aria="mlx_tabs_aria">
       <button type="button" role="tab" id="mt-gguf" class="subtab" aria-selected="true" aria-controls="mp-gguf" data-i18n="mlx_tab_gguf"></button>
       <button type="button" role="tab" id="mt-mlx" class="subtab" aria-selected="false" aria-controls="mp-mlx" tabindex="-1" data-i18n="mlx_tab_mlx"></button>
+      <button type="button" role="tab" id="mt-st" class="subtab" aria-selected="false" aria-controls="mp-st" tabindex="-1" data-i18n="st_tab"></button>
     </div>
     <div id="mp-gguf" role="tabpanel" aria-labelledby="mt-gguf">
     <p class="hint" data-i18n="cat_note"></p>
@@ -409,6 +416,47 @@
           <div class="row" id="mlxh-act"></div>
         </div>
         <ul id="mlxh-jobs" class="mylist" aria-labelledby="mlxh-h"></ul>
+      </div>
+    </div>
+    <!-- Safetensors panel: plain float Hugging Face folders (bf16/f16/f32). Same order as the GGUF tab: the filter, the models, then the cards that add your own -->
+    <div id="mp-st" role="tabpanel" aria-labelledby="mt-st" hidden>
+      <h3 id="st-h" class="sr" data-i18n="st_title"></h3>
+      <p class="hint" data-i18n="cat_license_note"></p>
+      <p class="hint" id="st-msg" hidden></p>
+      <div id="stfilter" class="catfilter" role="group"></div>
+      <p class="hint" id="stnone" data-i18n="flt_none" hidden></p>
+      <ul id="st-list" class="mlx-list" aria-labelledby="st-h"></ul>
+      <!-- use a float model folder that is already on this computer (the app's file browser; never copied or uploaded) -->
+      <div class="card" id="stl-card">
+        <h4 id="stl-h" data-i18n="mlxl_title"></h4>
+        <p class="hint" data-i18n="st_local_intro"></p>
+        <div class="row"><button class="btn sec" type="button" id="stl-pick" data-i18n="mlxl_pick"></button></div>
+        <p class="hint" id="stl-msg" hidden></p>
+        <div id="stl-res" hidden>
+          <div class="cat-title"><strong id="stl-name"></strong></div>
+          <div class="row" id="stl-chips" style="margin-top:6px"></div>
+          <div id="stl-fit"></div>
+          <div class="hint" id="stl-where"></div>
+          <div class="row"><button class="btn" type="button" id="stl-use" data-i18n="mlxl_use"></button></div>
+        </div>
+      </div>
+      <!-- add a float repository by Hugging Face address (public listing, pinned commit, every file checked) -->
+      <div class="card" id="sth-card">
+        <h4 id="sth-h" data-i18n="st_hf_title"></h4>
+        <p class="hint" data-i18n="st_hf_intro"></p>
+        <form id="sth-form" class="row" novalidate>
+          <label for="sth-input" class="sr" data-i18n="st_hf_label"></label>
+          <input id="sth-input" type="text" autocomplete="off" spellcheck="false" inputmode="url" data-i18n-ph="st_hf_ph" style="flex:1 1 18em">
+          <button class="btn sec" type="submit" id="sth-look" data-i18n="hf_look"></button>
+        </form>
+        <p class="hint" id="sth-msg" hidden></p>
+        <div id="sth-res" hidden>
+          <div class="cat-title"><strong id="sth-name"></strong></div>
+          <div class="row" id="sth-chips" style="margin-top:6px"></div>
+          <div class="hint" id="sth-verify"></div>
+          <div class="row" id="sth-act"></div>
+        </div>
+        <ul id="sth-jobs" class="mylist" aria-labelledby="sth-h"></ul>
       </div>
     </div>
   </section>
@@ -656,11 +704,100 @@
       <h3 data-i18n="api_models_title"></h3>
       <p data-i18n="api_models_adv"></p>
     </div>
+    <div class="card" id="anth-card">
+      <h3 style="margin-top:0" data-i18n="anth_title"></h3>
+      <p data-i18n="anth_what"></p>
+      <div class="ep"><code>POST /v1/messages</code><span data-i18n="anth_ep_messages"></span></div>
+      <div class="ep"><code>POST /v1/messages/count_tokens</code><span data-i18n="anth_ep_count"></span></div>
+      <div class="ep"><code>GET /v1/models</code><span data-i18n="anth_ep_models"></span></div>
+      <div class="ep"><code>x-api-key: &lt;key&gt;</code><span data-i18n="anth_auth"></span></div>
+      <div class="kv"><strong data-i18n="anth_base"></strong><code id="anth-base"></code><button class="btn sec sm" type="button" id="anth-copy-base"></button></div>
+      <h3 data-i18n="anth_cc_title"></h3>
+      <p data-i18n="anth_cc_desc"></p>
+      <pre class="code" id="anth-env"></pre>
+      <div class="row"><button class="btn sec sm" type="button" id="anth-copy-env"></button></div>
+      <h3 data-i18n="anth_ex"></h3>
+      <pre class="code" id="anth-curl"></pre>
+      <div class="row"><button class="btn sec sm" type="button" id="anth-copy-curl"></button></div>
+      <h3 data-i18n="anth_ok_title"></h3>
+      <ul>
+        <li data-i18n="anth_ok_1"></li><li data-i18n="anth_ok_2"></li><li data-i18n="anth_ok_3"></li>
+        <li data-i18n="anth_ok_4"></li><li data-i18n="anth_ok_5"></li><li data-i18n="anth_ok_6"></li>
+      </ul>
+      <h3 data-i18n="anth_no_title"></h3>
+      <ul>
+        <li data-i18n="anth_no_1"></li><li data-i18n="anth_no_2"></li><li data-i18n="anth_no_3"></li>
+      </ul>
+      <p class="hint" data-i18n="anth_notaff"></p>
+    </div>
     <div class="card warn">
       <h3 style="margin-top:0" data-i18n="api_lim_title"></h3>
       <ul>
         <li data-i18n="api_lim_embed"></li><li data-i18n="api_lim_tools"></li><li data-i18n="api_lim_conc"></li>
         <li data-i18n="api_lim_one"></li><li data-i18n="api_lim_latency"></li><li data-i18n="api_lim_fim"></li>
+      </ul>
+    </div>
+    <div class="card" id="oll-card">
+      <h3 style="margin-top:0" data-i18n="oll_title"></h3>
+      <p data-i18n="oll_what"></p>
+      <div class="ep"><code>POST /api/chat</code><span data-i18n="oll_ep_chat"></span></div>
+      <div class="ep"><code>POST /api/generate</code><span data-i18n="oll_ep_generate"></span></div>
+      <div class="ep"><code>POST /api/embed</code> · <code>POST /api/embeddings</code><span data-i18n="oll_ep_embed"></span></div>
+      <div class="ep"><code>GET /api/tags</code> · <code>POST /api/show</code> · <code>GET /api/ps</code> · <code>GET /api/version</code><span data-i18n="oll_ep_models"></span></div>
+      <div class="ep"><code>POST /api/pull</code><span data-i18n="oll_ep_pull"></span></div>
+      <div class="kv"><strong data-i18n="oll_base"></strong><code id="oll-base"></code><button class="btn sec sm" type="button" id="oll-copy-base"></button></div>
+      <h3 data-i18n="oll_auth_title"></h3>
+      <p data-i18n="oll_auth"></p>
+      <h3 data-i18n="oll_ex_curl"></h3>
+      <pre class="code" id="oll-curl"></pre>
+      <div class="row"><button class="btn sec sm" type="button" id="oll-copy-curl"></button></div>
+      <h3 data-i18n="oll_ex_py"></h3>
+      <pre class="code" id="oll-py"></pre>
+      <div class="row"><button class="btn sec sm" type="button" id="oll-copy-py"></button></div>
+      <h3 data-i18n="oll_ok_title"></h3>
+      <ul>
+        <li data-i18n="oll_ok_1"></li><li data-i18n="oll_ok_2"></li><li data-i18n="oll_ok_3"></li><li data-i18n="oll_ok_4"></li>
+      </ul>
+      <h3 data-i18n="oll_no_title"></h3>
+      <ul>
+        <li data-i18n="oll_no_1"></li><li data-i18n="oll_no_2"></li><li data-i18n="oll_no_3"></li>
+      </ul>
+      <p class="hint" data-i18n="oll_notaff"></p>
+    </div>
+  </section>
+
+  <!-- BURITI CLI -->
+  <section id="s-cli" class="api" aria-labelledby="t-cli">
+    <h2 data-i18n="cli_title"></h2>
+    <p data-i18n="cli_what"></p>
+    <p class="hint" data-i18n="cli_en_note"></p>
+    <p class="hint" id="cli-err" style="color:var(--err)" role="alert"></p>
+    <div class="card">
+      <h3 style="margin-top:0" data-i18n="cli_modes_title"></h3>
+      <div id="cli-modes"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0" data-i18n="cli_cmds_title"></h3>
+      <p class="hint" id="cli-loading" data-i18n="cli_loading"></p>
+      <div id="cli-list"></div>
+      <h3 data-i18n="cli_global_title"></h3>
+      <ul id="cli-global"></ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0" data-i18n="cli_exit_title"></h3>
+      <ul id="cli-exits"></ul>
+      <h3 data-i18n="cli_env_title"></h3>
+      <ul id="cli-env"></ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0" data-i18n="cli_path_title"></h3>
+      <p data-i18n="cli_path_intro"></p>
+      <ul id="cli-path"></ul>
+    </div>
+    <div class="card warn">
+      <h3 style="margin-top:0" data-i18n="cli_sec_title"></h3>
+      <ul>
+        <li data-i18n="cli_sec_local"></li><li data-i18n="cli_sec_key"></li><li data-i18n="cli_sec_session"></li><li data-i18n="cli_sec_third"></li>
       </ul>
     </div>
   </section>
@@ -679,7 +816,7 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
     </ul>
 
     <h2 data-i18n="help_bg_title"></h2>
@@ -1015,7 +1152,7 @@ const post = (p, body) => api(p, { method: "POST", body: JSON.stringify(body || 
 function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
-  for (const n of ["chat", "models", "cfg", "api", "help"]) {
+  for (const n of ["chat", "models", "cfg", "api", "cli", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
@@ -1024,7 +1161,7 @@ function tab(name) {
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "models", "cfg", "api", "help"]) $("t-" + n).onclick = () => tab(n);
+for (const n of ["chat", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
 
 // ---------- "dores" claras em tela
 function renderPains(el) {
@@ -1362,8 +1499,32 @@ function updateLoadHint() {
   if (loading) el.textContent = "⏳ " + t("st_tip_starting");
 }
 function setSend() { updateLoadHint(); updateTrBtn(); trSync(); const off = BUSY || !canSend() || wrongModel(); $("send").setAttribute("aria-disabled", off ? "true" : "false"); if (PENDING.length) updateMeter(); }
+// D193: the automatic fall back to llama.cpp. The server puts it in /engine/status as `fallback` ({kind: "using_llama" | "need_install", message});
+// the line is redrawn only when something it shows changes (keeps keyboard focus) and announced once per message.
+let FB_SIG = "", FB_MSG = "";
+function renderFallback() {
+  const box = $("fb-note"), fb = lastStatus && lastStatus.fallback, msg = fb ? tm(fb.message) : "";
+  const need = !!fb && fb.kind === "need_install", found = !!(SYS && SYS.engine_found), dl = DL.engine;
+  const sig = JSON.stringify([LANG, msg, need, found, dl && [dl.state, dl.total ? Math.round((dl.done / dl.total) * 100) : 0]]);
+  if (sig === FB_SIG) return;
+  FB_SIG = sig;
+  box.hidden = !msg;
+  box.replaceChildren();
+  if (msg) {
+    box.append(h("span", {}, msg));
+    if (need) {
+      box.append(" ");
+      if (found) box.append(h("button", { class: "btn sm", onclick: () => post("/engine/start").then(refreshStatus).catch((e) => announce(tm(e.message))) }, t("fb_start")));
+      else if (dl && dl.state === "running") box.append(dlBox("engine"));
+      else box.append(h("button", { class: "btn sm", onclick: () => post("/engine/download", { backend: "cpu" }).then(pollDownloads).catch((e) => announce(tm(e.message))) }, t("fb_install")));
+    }
+  }
+  if (msg && msg !== FB_MSG) announce(msg);
+  FB_MSG = msg;
+}
 function renderStatus() {
   renderModelBar();
+  renderFallback();
   let txt, tip = "", cls = "warn";
   if (!lastStatus) { txt = t("st_noconn"); tip = t("st_tip_noconn"); }
   else {
@@ -1371,7 +1532,7 @@ function renderStatus() {
     const key = { stopped: "st_stopped", starting: "st_starting", ready: "st_ready", sleeping: "st_ready", error: "st_error" }[st];
     txt = t(key);
     const msg = lastStatus.message ? tm(lastStatus.message) : "";
-    if (st === "ready") { cls = "ok"; tip = msg || t("st_tip_ready"); }
+    if (st === "ready") { cls = "ok"; tip = (lastStatus.fallback ? tm(lastStatus.fallback.message) : "") || msg || t("st_tip_ready"); }
     else if (st === "sleeping") { cls = "ok"; tip = t("rs_tip_sleep"); }
     else if (st === "error") { cls = "bad"; tip = msg; }
     else tip = t(st === "starting" ? "st_tip_starting" : "st_tip_stopped");
@@ -3030,10 +3191,17 @@ function apiTexts(key) {
   const yaml = ["name: Buriti local", "version: 1.0.0", "schema: v1", "models:",
     "  - name: Buriti chat", "    provider: openai", "    model: buriti   # or an id returned by GET /v1/models", "    apiBase: " + base, "    apiKey: " + key, "    roles:", "      - chat", "      - edit", "      - apply",
     "  - name: Buriti autocomplete", "    provider: openai", "    model: buriti", "    apiBase: " + base, "    apiKey: " + key, "    roles:", "      - autocomplete", ""].join("\n");
-  return { chat: L[0].join("\n"), fim: L[1].join("\n"), yaml };
+  // Anthropic Messages API (no /v1 in the base URL: the clients add it)
+  const root = base.replace(/\/v1$/, "");
+  const env = ["# macOS / Linux", "export ANTHROPIC_BASE_URL=" + root, "export ANTHROPIC_AUTH_TOKEN=" + key, "export ANTHROPIC_MODEL=buriti", "export ANTHROPIC_SMALL_FAST_MODEL=buriti", "claude",
+    "", "# Windows (PowerShell)", '$env:ANTHROPIC_BASE_URL = "' + root + '"', '$env:ANTHROPIC_AUTH_TOKEN = "' + key + '"', '$env:ANTHROPIC_MODEL = "buriti"', '$env:ANTHROPIC_SMALL_FAST_MODEL = "buriti"', "claude"].join("\n");
+  const anthCurl = ["curl " + base + "/messages \\", '  -H "x-api-key: ' + key + '" \\', '  -H "anthropic-version: 2023-06-01" \\', '  -H "Content-Type: application/json" \\',
+    "  -d '" + JSON.stringify({ model: "buriti", max_tokens: 200, messages: [{ role: "user", content: "Write a Python function that reverses a string." }] }) + "'"].join("\n");
+  return { chat: L[0].join("\n"), fim: L[1].join("\n"), yaml, env, anthCurl, root };
 }
 function renderApi() {
   if (!$("api-base")) return;
+  renderOllamaCard();
   const base = apiBase();
   $("api-what").textContent = fmt(t("api_what"), { url: base });
   $("api-base").textContent = base;
@@ -3045,6 +3213,30 @@ function renderApi() {
   $("api-regen").textContent = t("api_regen"); $("api-regen").onclick = regenApiKey;
   const tx = apiTexts(APIKEY && APIKEY_SHOW ? APIKEY : "<API_KEY>");
   $("api-curl-chat").textContent = tx.chat; $("api-curl-fim").textContent = tx.fim; $("api-cont-yaml").textContent = tx.yaml;
+  // Anthropic Messages API block: the copies always carry the real key, the screen shows it only when it is revealed
+  const real = apiTexts(APIKEY || "<API_KEY>");
+  $("anth-base").textContent = tx.root;
+  $("anth-copy-base").textContent = t("api_copy"); $("anth-copy-base").setAttribute("aria-label", t("api_copy") + ": " + t("anth_base")); $("anth-copy-base").onclick = (ev) => copyText(tx.root, ev.target);
+  $("anth-env").textContent = tx.env; $("anth-curl").textContent = tx.anthCurl;
+  $("anth-copy-env").textContent = t("api_copy"); $("anth-copy-env").setAttribute("aria-label", t("api_copy") + ": " + t("anth_cc_title")); $("anth-copy-env").onclick = (ev) => copyText(real.env, ev.target);
+  $("anth-copy-curl").textContent = t("api_copy"); $("anth-copy-curl").setAttribute("aria-label", t("api_copy") + ": " + t("anth_ex")); $("anth-copy-curl").onclick = (ev) => copyText(real.anthCurl, ev.target);
+}
+// Ollama-format API card (the key is always required: the copies carry the real key, the screen shows a placeholder)
+function renderOllamaCard() {
+  if (!$("oll-base")) return;
+  const root = apiBase().replace(/\/v1$/, "");
+  const ex = (key) => ({
+    curl: ["curl " + root + "/api/chat \\", '  -H "Authorization: Bearer ' + key + '" \\', '  -H "Content-Type: application/json" \\',
+      "  -d '" + JSON.stringify({ model: "buriti", messages: [{ role: "user", content: "Write a Python function that reverses a string." }], stream: false }) + "'"].join("\n"),
+    py: ["from ollama import Client", "", 'client = Client(host="' + root + '", headers={"Authorization": "Bearer ' + key + '"})',
+      'r = client.chat(model="buriti", messages=[{"role": "user", "content": "Hello"}])', 'print(r["message"]["content"])'].join("\n"),
+  });
+  const shown = ex("<API_KEY>"), real = ex(APIKEY || "<API_KEY>");
+  $("oll-base").textContent = root;
+  $("oll-copy-base").textContent = t("api_copy"); $("oll-copy-base").setAttribute("aria-label", t("api_copy") + ": " + t("oll_base")); $("oll-copy-base").onclick = (ev) => copyText(root, ev.target);
+  $("oll-curl").textContent = shown.curl; $("oll-py").textContent = shown.py;
+  $("oll-copy-curl").textContent = t("api_copy"); $("oll-copy-curl").setAttribute("aria-label", t("api_copy") + ": " + t("oll_ex_curl")); $("oll-copy-curl").onclick = (ev) => copyText(real.curl, ev.target);
+  $("oll-copy-py").textContent = t("api_copy"); $("oll-copy-py").setAttribute("aria-label", t("api_copy") + ": " + t("oll_ex_py")); $("oll-copy-py").onclick = (ev) => copyText(real.py, ev.target);
 }
 async function loadApiKey() {
   try { APIKEY = (await (await api("/apikey")).json()).key; $("api-key-err").textContent = ""; }
@@ -3058,6 +3250,53 @@ async function regenApiKey() {
   renderApi();
 }
 $("t-api").addEventListener("click", () => { if (!APIKEY) loadApiKey(); });
+
+// ---------- Buriti CLI (the command reference comes from the same table as `buriti help`: GET /api/cli/commands)
+// The reference is in English (commands, options and examples are not translated): every piece of it is marked lang="en" and left-to-right.
+let CLI_DATA = null, CLI_LOADING = false;
+const en = (tag, props, ...kids) => h(tag, { ...props, lang: "en", dir: "ltr" }, ...kids);
+function cliCopy(txt, btn) {
+  const done = () => { btn.textContent = t("cli_copied"); announce(t("cli_copied")); setTimeout(() => { btn.textContent = t("cli_copy"); }, 1200); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => {});
+  else { const ta = h("textarea", { style: "position:fixed;opacity:0" }); ta.value = txt; document.body.append(ta); ta.select(); try { document.execCommand("copy"); done(); } catch {} ta.remove(); }
+}
+// a block of code with its own "copy" button; the accessible name says WHAT is copied
+function cliCode(txt) {
+  const b = h("button", { class: "btn sec sm", type: "button" }, t("cli_copy"));
+  b.setAttribute("aria-label", fmt(t("cli_copy_aria"), { text: txt.length > 70 ? txt.slice(0, 70) + "\u2026" : txt }));
+  b.onclick = () => cliCopy(txt, b);
+  return h("div", { class: "kv" }, en("pre", { class: "code", style: "flex:1 1 20em;min-width:0;margin:0" }, txt), b);
+}
+function cliCommand(c) {
+  const kids = [h("summary", {}, en("code", {}, c.name), en("span", {}, " \u2014 " + c.summary))];
+  kids.push(h("h4", {}, t("cli_usage")), cliCode(c.usage), en("p", {}, c.description));
+  kids.push(h("p", { class: "hint" }, t(c.prompt_only ? "cli_prompt_only" : "cli_needs_" + c.instance)));
+  if (c.flags.length) kids.push(h("h4", {}, t("cli_options")), h("ul", {}, ...c.flags.map((f) => en("li", {}, h("code", {}, f.name + (f.arg ? " " + f.arg : "")), " \u2014 " + f.summary))));
+  if (c.examples.length) kids.push(h("h4", {}, t("cli_examples")), ...c.examples.map((e) => h("div", {}, cliCode(e.cmd), e.note ? en("p", { class: "hint", style: "margin:2px 0 8px" }, e.note) : null)));
+  kids.push(h("h4", {}, t("cli_output")), en("p", {}, c.output), h("h4", {}, t("cli_json")), en("p", {}, h("code", {}, c.json)));
+  if (c.exit_codes.length) kids.push(h("h4", {}, t("cli_exits")), h("ul", {}, ...c.exit_codes.map((x) => en("li", {}, h("code", {}, String(x.code)), " \u2014 " + x.text))));
+  return h("details", { class: "gloss cli-cmd", style: "padding:0 14px 8px" }, ...kids);
+}
+function renderCli() {
+  if (!$("cli-list") || !CLI_DATA) return;
+  const d = CLI_DATA;
+  $("cli-loading").hidden = true;
+  const open = new Set([...document.querySelectorAll("#cli-list details[open] summary code")].map((e) => e.textContent));
+  $("cli-modes").replaceChildren(...d.modes.map((m) => h("div", {}, en("p", { style: "margin:10px 0 2px" }, h("code", {}, m.name), " \u2014 " + m.text), cliCode(m.example))));
+  $("cli-list").replaceChildren(...d.commands.map((c) => { const e = cliCommand(c); if (open.has(c.name)) e.open = true; return e; }));
+  $("cli-global").replaceChildren(...d.global_flags.map((f) => en("li", {}, h("code", {}, f.name + (f.arg ? " " + f.arg : "")), " \u2014 " + f.summary)));
+  $("cli-exits").replaceChildren(...d.exit_codes.map((x) => en("li", {}, h("code", {}, String(x.code)), " \u2014 " + x.text)));
+  $("cli-env").replaceChildren(...d.env.map((x) => en("li", {}, h("code", {}, x.name), " \u2014 " + x.text)));
+  $("cli-path").replaceChildren(...d.path.map((x) => en("li", {}, h("strong", {}, x.os + ": "), x.text)));
+}
+async function loadCli() {
+  if (CLI_DATA || CLI_LOADING) return;
+  CLI_LOADING = true;
+  try { CLI_DATA = await (await api("/cli/commands")).json(); $("cli-err").textContent = ""; renderCli(); }
+  catch (e) { $("cli-err").textContent = t("cli_load_err") + " " + tm(e.message); }
+  CLI_LOADING = false;
+}
+$("t-cli").addEventListener("click", loadCli);
 
 // ---------- idioma: reaplica tudo
 // texto traduzido; trechos entre ** ** viram <strong> (montados por DOM, nunca por innerHTML)
@@ -3079,15 +3318,16 @@ function applyLang() {
   renderAttach(); if (!BUSY && history.length) renderLog();
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + $("t-" + (["chat", "models", "cfg", "api", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
+  document.title = "Buriti — " + $("t-" + (["chat", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
   if (typeof renderSearch === "function") renderSearch();
-  renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderMyModels(); qzRelang(); renderLora(); renderChats(); renderApi();
+  renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderMyModels(); qzRelang(); renderLora(); renderChats(); renderApi(); renderCli();
   renderPains($("pains-models")); renderPains($("pains-help"));
   if (typeof hfRelang === "function") hfRelang();
   if (typeof mlxRelang === "function") mlxRelang();
+  if (typeof stRelang === "function") stRelang();
   if (!history.length) $("log").innerHTML = "";
 }
 
@@ -3095,9 +3335,10 @@ function applyLang() {
 // stay focusable with aria-disabled="true", say why (tooltip + hidden text read through aria-describedby) and do nothing on click.
 let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {}, MLXL = null, MLXH = null, MLXH_BUSY = false, MLXH_SIG = "";
 const MLXH_GONE = new Set();
+const MLX_SUBS = ["gguf", "mlx", "st"]; // the sub-tabs in order (Safetensors comes after MLX)
 function mlxSub(name, focus) {
-  MLX_SUB = name === "mlx" ? "mlx" : "gguf";
-  for (const n of ["gguf", "mlx"]) {
+  MLX_SUB = MLX_SUBS.includes(name) ? name : "gguf";
+  for (const n of MLX_SUBS) {
     const on = n === MLX_SUB, b = $("mt-" + n);
     b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; $("mp-" + n).hidden = !on;
     if (on && focus) b.focus();
@@ -3105,11 +3346,12 @@ function mlxSub(name, focus) {
 }
 $("mt-gguf").onclick = () => mlxSub("gguf");
 $("mt-mlx").onclick = () => mlxSub("mlx");
+$("mt-st").onclick = () => mlxSub("st");
 $("mlx-tablist").addEventListener("keydown", (ev) => {
   const k = ev.key, rtl = document.documentElement.dir === "rtl";
   if (k === "Home") mlxSub("gguf", true);
-  else if (k === "End") mlxSub("mlx", true);
-  else if (k === "ArrowRight" || k === "ArrowLeft") mlxSub((k === "ArrowRight") !== rtl ? "mlx" : "gguf", true);
+  else if (k === "End") mlxSub(MLX_SUBS[MLX_SUBS.length - 1], true);
+  else if (k === "ArrowRight" || k === "ArrowLeft") mlxSub(MLX_SUBS[Math.max(0, Math.min(MLX_SUBS.length - 1, MLX_SUBS.indexOf(MLX_SUB) + ((k === "ArrowRight") !== rtl ? 1 : -1)))], true);
   else return;
   ev.preventDefault();
 });
@@ -3361,6 +3603,316 @@ setInterval(() => {
   if (reload) loadMlx().then(() => typeof loadConfig === "function" && loadConfig()).catch(() => {}); else { renderMlx(); mlxhRender(); }
 }, 1000);
 loadMlx();
+// ---------- Safetensors tab: plain FLOAT Hugging Face folders (bf16 / f16 / f32) for the own engine. Works on every system (the server
+// judges each folder; quantized MLX folders stay in the MLX tab). Same cards, filter, "recommended" rule and keyboard model as the MLX tab.
+// The folders live in the models folder as mlx/<id>, so "Use" and "Convert to GGUF" (D151) are the existing routes.
+let ST = null, ST_SIG = "", ST_STATE = {}, STL = null, STH = null, STH_BUSY = false, STH_SIG = "";
+const STH_GONE = new Set(), ST_EST = {}, ST_EST_BUSY = new Set(), ST_CONV = {}, ST_CONV_SEEN = {};
+const stJob = (id) => DL["st:" + id];
+const stConvJob = (id) => DL["convert:" + id];
+function stMsg(txt, err) { const m = $("st-msg"); m.textContent = txt || ""; m.hidden = !txt; m.style.color = err ? "var(--err)" : ""; if (txt) announce(txt); }
+async function loadSt() {
+  try { ST = await (await api("/st/catalog")).json(); if (!Array.isArray(ST.entries)) ST.entries = []; if (!Array.isArray(ST.added)) ST.added = []; stMsg(""); }
+  catch (e) { ST = { entries: [], added: [] }; stMsg(fmt(t("st_load_error"), { reason: tm(e.message) }), true); }
+  renderSt(true);
+}
+// filter by use, like the GGUF and MLX tabs (not remembered: the page always opens with everything)
+const ST_USES = ["chat", "code"];
+const stUseOn = new Set(ST_USES);
+const stShows = (e) => stUseOn.size === ST_USES.length || (e.uses || ["chat"]).some((u) => stUseOn.has(u));
+function renderStFilter() {
+  const el = $("stfilter");
+  el.setAttribute("aria-label", t("flt_label"));
+  if (!el.firstChild) {
+    for (const id of ["all", ...ST_USES]) {
+      el.append(h("button", { type: "button", class: "fbadge", "data-use": id, onclick: () => {
+        if (id === "all") { const full = stUseOn.size === ST_USES.length; stUseOn.clear(); if (!full) ST_USES.forEach((u) => stUseOn.add(u)); }
+        else if (!stUseOn.delete(id)) stUseOn.add(id);
+        renderSt(true);
+      } }, ""));
+    }
+  }
+  for (const b of el.children) {
+    const id = b.dataset.use;
+    b.textContent = t("flt_" + id);
+    b.setAttribute("aria-pressed", String(id === "all" ? stUseOn.size === ST_USES.length : stUseOn.has(id)));
+  }
+  $("stnone").hidden = stUseOn.size > 0;
+}
+// the model suggested for this computer: the same rule as the MLX tab (threads cap the size; where the server says a model does not
+// fit it is not suggested and one with room comes first)
+function stRecommended() {
+  if (!SYS || !ST || !ST.entries.length) return null;
+  const th = SYS.cpu_threads, maxSize = th <= 4 ? 1.2e9 : th <= 8 ? 2.2e9 : 1e13;
+  const ok = ST.entries.filter((e) => e.size <= maxSize);
+  const verdictOf = (e) => (e.fit && e.fit.verdict) || "unknown";
+  const fits = ok.filter((e) => verdictOf(e) !== "no_fit"), roomy = fits.filter((e) => verdictOf(e) !== "tight");
+  const base = roomy.length ? roomy : fits.length ? fits : ok;
+  return base.length ? base.reduce((a, b) => (b.size > a.size ? b : a)).id : null;
+}
+function renderSt(force) {
+  if (!ST) return;
+  const running = ST.entries.filter((e) => { const p = stJob(e.id); return p ? p.state === "running" : e.installing; }).map((e) => e.id);
+  const convs = Object.values(DL).filter((p) => p.kind === "convert").map((p) => [p.id, p.state]);
+  const sig = JSON.stringify([LANG, ST, running, convs, Object.keys(ST_EST), [...stUseOn], SYS && [SYS.ram_mb, SYS.cpu_threads]]);
+  if (force || sig !== ST_SIG) {
+    ST_SIG = sig;
+    $("st-h").textContent = t("st_title");
+    renderStFilter();
+    const rec = stRecommended();
+    $("st-list").replaceChildren(...ST.entries.filter(stShows).map((e) => stCard(e, e.id === rec)), ...ST.added.map(stAddedCard));
+    for (const e of [...ST.entries.filter((x) => x.installed), ...ST.added]) stLoadEst(e.id);
+    stlRender(); sthRender();
+  }
+  stProgress();
+}
+// sizes of the conversion targets of an installed folder (read from the folder by the server; cached until the page is reloaded)
+async function stLoadEst(id) {
+  if (ST_EST[id] || ST_EST_BUSY.has(id)) return;
+  ST_EST_BUSY.add(id);
+  try { ST_EST[id] = await (await api("/convert/estimates?model=" + encodeURIComponent("mlx/" + id))).json(); }
+  catch (e) { ST_EST[id] = { types: [] }; }
+  ST_EST_BUSY.delete(id);
+  renderSt();
+}
+// the evidence tier of a card: a chip with the tier word and, as tooltip and as detail text, what it means (never more than what was run)
+function stEvidence(e) {
+  const lv = e.evidence === "validated" ? "validated" : "tested", label = t("st_ev_" + lv), why = t("st_ev_" + lv + "_tip");
+  const key = "st-ev:" + e.id, open = FITOPEN.has(key);
+  const attrs = { type: "button", class: "fitchip", "data-tip": why, "aria-expanded": String(open), "aria-label": fmt(t("st_ev_aria"), { level: label, why }),
+    onclick: () => { FITOPEN.has(key) ? FITOPEN.delete(key) : FITOPEN.add(key); const d = b.parentNode.querySelector(".fit-detail"); if (d) d.hidden = !FITOPEN.has(key); b.setAttribute("aria-expanded", String(FITOPEN.has(key))); } };
+  if (lv === "validated") attrs["data-v"] = "fits";
+  const b = h("button", attrs, h("span", { "aria-hidden": "true" }, (lv === "validated" ? "✓" : "○") + " "), label);
+  return h("div", { class: "fit-wrap" }, b, h("div", open ? { class: "hint fit-detail" } : { class: "hint fit-detail", hidden: "" }, why));
+}
+// "Convert to GGUF" (D151 API): the target format, the sizes the server computed from the folder, the progress and the cancel button
+function stConvertRow(id, name) {
+  const est = ST_EST[id], types = (est && est.types) || [];
+  const want = ["keep", "F16", "Q8_0", "Q4_K_M"];
+  const opts = want.map((ty) => {
+    const x = types.find((y) => y.type === ty);
+    let label = ty === "keep" ? t("st_conv_keep") : ty;
+    if (x) label = fmt(t(x.exact ? "st_conv_opt" : "st_conv_opt_est"), { type: ty === "keep" ? t("st_conv_keep") : ty, size: fmtGB(x.output_bytes) }) + (x.fits ? "" : " " + t("st_conv_nospace"));
+    const o = h("option", { value: ty }, label);
+    if (x && !x.fits) o.disabled = true;
+    return o;
+  });
+  const sel = h("select", { id: "stc-" + id, "aria-label": fmt(t("st_conv_type"), { name }), onchange: () => { ST_CONV[id] = sel.value; } }, ...opts);
+  sel.value = ST_CONV[id] && !opts.find((o) => o.value === ST_CONV[id]).disabled ? ST_CONV[id] : "keep";
+  const job = stConvJob(id), run = job && job.state === "running";
+  const prog = h("span", { class: "mlx-prog st-conv-prog", "data-id": id });
+  const go = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("st_conv_go_for"), { name }), onclick: () => stConvert(id, name) }, t("st_conv_go"));
+  if (run) go.setAttribute("aria-disabled", "true");
+  return h("div", {}, h("div", { class: "row", style: "margin-top:8px" }, h("strong", {}, t("st_conv")), sel, go, prog), h("div", { class: "hint" }, t("st_conv_hint")));
+}
+async function stConvert(id, name) {
+  const job = stConvJob(id);
+  if (job && job.state === "running") { announce(t("st_conv_running")); return; }
+  const type = ST_CONV[id] || "keep";
+  try { await post("/convert/start", { model: "mlx/" + id, type }); stMsg(fmt(t("st_conv_started"), { name })); await pollDownloads(); renderSt(true); }
+  catch (x) { stMsg(tm(x.message), true); }
+}
+function stActions(id, name, installed, running) {
+  const prog = h("span", { class: "mlx-prog st-prog", "data-id": id, "data-job": "st:" + id });
+  const a = [];
+  if (running) a.push(prog);
+  else {
+    if (installed) {
+      a.push(h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("mlx_use_for"), { name }), onclick: () => stUse(id) }, t("mlx_use")));
+      a.push(h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("mlx_remove_for"), { name }), onclick: () => stRemove(id, name) }, t("mlx_remove")));
+    } else a.push(h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("mlx_dl_for"), { name }), onclick: () => stDownload(id, name) }, t("cat_dl")));
+    a.push(prog);
+  }
+  return a;
+}
+function stCard(e, isRec) {
+  const name = e.name || e.id, job = stJob(e.id), running = job ? job.state === "running" : !!e.installing;
+  const lic = e.license ? (e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
+  return h("li", { class: "card", id: "st-" + e.id },
+    h("div", { class: "cat-title" }, h("strong", {}, name), isRec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
+    h("div", { class: "row", style: "margin-top:6px" },
+      chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip(t("st_weights"), e.dtype), chip(t("cat_ctx"), String(e.ctx)),
+      e.langs ? chip(t("cat_langs"), e.langs) : null, chip(t("cat_license"), lic)),
+    stEvidence(e),
+    e.fit ? fitBlock(e.fit, "st:" + e.id) : null,
+    h("div", { class: "hint", style: "margin-top:8px" }, fmt(t("st_size"), { dl: fmtGB(e.size), ram: fmtGB(e.ram) }) + " · " + fmt(t("mlx_files"), { n: e.files })),
+    e.note_key && I18N.en[e.note_key] ? h("div", { class: "hint" }, t(e.note_key)) : null,
+    h("div", { class: "hint" }, t("mlx_native_note")),
+    h("div", { class: "row" }, ...stActions(e.id, name, e.installed, running)),
+    e.installed && !running ? stConvertRow(e.id, name) : null);
+}
+// a float folder that is not a catalog model (added by address, or put into the models folder by hand)
+function stAddedCard(a) {
+  const src = a.source || {}, name = src.repo || a.id;
+  const lic = src.license ? fmt(t("hf_license"), { license: src.license }) : null;
+  const job = stJob(a.id), running = !!job && job.state === "running";
+  return h("li", { class: "card", id: "st-" + a.id },
+    h("div", { class: "cat-title" }, h("strong", {}, name), h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have"))),
+    h("div", { class: "row", style: "margin-top:6px" }, lic ? chip("", lic) : null, src.revision ? chip("", String(src.revision).slice(0, 8)) : null,
+      src.page ? h("a", { href: src.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
+    a.fit ? fitBlock(a.fit, "sta:" + a.id) : null,
+    h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
+    h("div", { class: "hint" }, t("mlx_native_note")),
+    h("div", { class: "row" }, ...stActions(a.id, name, true, running)),
+    stConvertRow(a.id, name));
+}
+// progress and errors are updated in place (rebuilding the card every second would drop the keyboard focus)
+function stProgress() {
+  for (const el of document.querySelectorAll("#st-list .st-prog, #sth-jobs .st-prog")) {
+    const id = el.dataset.id, p = DL[el.dataset.job];
+    let bar = el.querySelector("progress"), txt = el.querySelector(".pt"), cancel = el.querySelector("button");
+    if (p && p.state === "running") {
+      const pct = p.total ? Math.floor((p.done / p.total) * 100) : 0;
+      if (!bar) {
+        bar = h("progress", { max: 100, "aria-label": t("dl_progress") }); txt = h("span", { class: "pt" });
+        cancel = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("hf_cancel_for"), { name: id }), onclick: () => post("/downloads/cancel", { id: el.dataset.job }) }, t("cancel"));
+        el.replaceChildren(bar, txt, cancel);
+      }
+      bar.value = pct; const s = pct + "%"; if (txt.textContent !== s) txt.textContent = s;
+    } else if (p && p.state === "error") {
+      let cd = ""; try { cd = JSON.parse(p.message).code; } catch {}
+      const s = cd === "err_cancelled" ? "" : t("error") + ": " + tm(p.message);
+      if (el.textContent !== s) { el.textContent = s; el.style.color = "var(--err)"; }
+    } else if (el.firstChild) el.replaceChildren();
+  }
+  for (const el of document.querySelectorAll("#st-list .st-conv-prog")) {
+    const id = el.dataset.id, p = stConvJob(id);
+    let bar = el.querySelector("progress"), txt = el.querySelector(".pt"), cancel = el.querySelector("button");
+    if (p && p.state === "running") {
+      const pct = p.total ? Math.floor((p.done / p.total) * 100) : 0;
+      if (!bar) {
+        bar = h("progress", { max: 100, "aria-label": t("st_conv_progress") }); txt = h("span", { class: "pt" });
+        cancel = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("st_conv_cancel_for"), { name: id }), onclick: () => post("/convert/cancel", {}) }, t("cancel"));
+        el.replaceChildren(bar, txt, cancel);
+      }
+      bar.value = pct; const s = pct + "%"; if (txt.textContent !== s) txt.textContent = s;
+    } else if (p && p.state === "error") {
+      let cd = ""; try { cd = JSON.parse(p.message).code; } catch {}
+      const s = cd === "err_cancelled" ? "" : t("error") + ": " + tm(p.message);
+      if (el.textContent !== s) { el.textContent = s; el.style.color = "var(--err)"; }
+    } else if (p && p.state === "done") {
+      const s = fmt(t("st_conv_done_line"), { file: (p.detail && p.detail.output) || "" });
+      if (el.textContent !== s) el.textContent = s;
+    } else if (el.firstChild) el.replaceChildren();
+  }
+}
+function stDownload(id, name) {
+  post("/st/download", { id }).then(() => { stMsg(fmt(t("mlx_started"), { name })); pollDownloads(); }).catch((x) => stMsg(tm(x.message), true));
+}
+async function stUse(id) {
+  try { await useModel("mlx/" + id); } catch (x) { stMsg(tm(x.message), true); }
+}
+async function stRemove(id, name) {
+  if (!window.confirm(fmt(t("mlx_remove_confirm"), { name }))) return;
+  try {
+    await post("/st/remove", { id });
+    delete ST_EST[id];
+    await loadSt(); if (typeof loadConfig === "function") await loadConfig().catch(() => {});
+    stMsg(fmt(t("mlx_removed"), { name }));
+  } catch (x) { stMsg(tm(x.message), true); }
+}
+function stRelang() { renderSt(true); stlRender(); sthRender(true); }
+// ---------- Safetensors: use a model folder that is already on this computer (the app's file browser; nothing is copied or uploaded)
+function stlMsg(txt, err) { const m = $("stl-msg"); m.textContent = txt || ""; m.hidden = !txt; m.style.color = err ? "var(--err)" : ""; if (txt) announce(txt); }
+function stlRender() {
+  const i = STL; $("stl-res").hidden = !i;
+  if (!i) return;
+  $("stl-name").textContent = i.name;
+  $("stl-chips").replaceChildren(chip(t("mlxl_arch"), i.arch), chip("", t("mlxl_q_float")), chip("", fmt(t("mlxl_layers"), { n: i.layers })), chip(t("cat_ctx"), String(i.ctx)),
+    chip("", fmt(t("mlxl_size"), { size: fmtGB(i.size) })), chip("", fmt(t("mlxl_memory"), { size: fmtGB(i.memory) })));
+  $("stl-fit").replaceChildren(...[i.fit ? fitBlock(i.fit, "stl") : null].filter(Boolean));
+  $("stl-where").textContent = fmt(t("mlxl_where"), { path: i.path });
+  $("stl-use").setAttribute("aria-label", fmt(t("mlxl_use_for"), { name: i.name }));
+}
+async function stlCheck(path) {
+  STL = null; stlRender(); stlMsg(t("mlxl_checking"));
+  try {
+    STL = await (await post("/st/inspect", { path })).json();
+    stlMsg(""); stlRender(); announce(fmt(t("mlxl_ok"), { name: STL.name }));
+  } catch (e) { stlMsg(fmt(t("mlxl_refused"), { reason: tm(e.message) }), true); }
+}
+$("stl-pick").onclick = () => pickDir(stlCheck);
+$("stl-use").onclick = async () => {
+  if (!STL) return;
+  const before = currentModel();
+  try {
+    await post("/st/import", { path: STL.path });
+    await loadConfig(); onModelChosen(before);
+    await post("/engine/start").catch(() => {});
+    tab("chat"); refreshStatus(); showModelInfo();
+  } catch (e) { stlMsg(fmt(t("mlxl_refused"), { reason: tm(e.message) }), true); }
+};
+// ---------- Safetensors: add a float repository by Hugging Face address (the lookup is the MLX one, which says "float" or not)
+function sthMsg(text, bad) {
+  const m = $("sth-msg"); m.hidden = !text; m.textContent = text || ""; m.style.color = bad ? "var(--err)" : "";
+  if (text) announce(text);
+}
+$("sth-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (STH_BUSY) return;
+  const input = $("sth-input").value.trim();
+  if (!input) { sthMsg(t("hf_empty"), true); $("sth-input").focus(); return; }
+  STH_BUSY = true; $("sth-look").setAttribute("aria-disabled", "true");
+  sthMsg(t("hf_looking"));
+  try {
+    const res = await (await post("/mlx/hf/lookup", { input })).json();
+    if (res.quant !== "float") throw new Error(JSON.stringify({ code: "err_st_not_float", args: [res.repo], en: res.repo + " is quantized" }));
+    STH = { input, res };
+    sthMsg(fmt(t("mlxh_found"), { repo: res.repo }), false);
+  } catch (e) { STH = null; sthMsg(fmt(t("mlxh_refused"), { reason: tm(e.message) }), true); }
+  STH_BUSY = false; $("sth-look").removeAttribute("aria-disabled");
+  sthRender(true);
+};
+function sthRender(force) {
+  const r = STH && STH.res, jobs = Object.values(DL).filter((p) => p.kind === "st" && !(ST && ST.entries.some((e) => "st:" + e.id === p.id)) && p.state !== "done" && !(p.state !== "running" && STH_GONE.has(p.id + ":" + p.state)));
+  const sig = JSON.stringify([LANG, r && [STH.input, r.repo, r.installed], jobs.map((p) => [p.id, p.state])]);
+  if (force || sig !== STH_SIG) {
+    STH_SIG = sig;
+    $("sth-res").hidden = !r;
+    if (r) {
+      $("sth-name").textContent = r.repo;
+      const lic = r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown");
+      $("sth-chips").replaceChildren(chip(t("mlxl_arch"), r.arch), chip("", t("mlxl_q_float")), chip("", fmt(t("mlxl_layers"), { n: r.layers })), chip(t("cat_ctx"), String(r.ctx)),
+        chip("", fmtGB(r.size)), chip("", lic), h("a", { href: r.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
+      $("sth-verify").textContent = r.installed ? t("mlxh_installed") : t("mlxh_verify");
+      $("sth-act").replaceChildren(...(r.installed ? [] : [h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("hf_dl_for"), { name: r.repo }), onclick: sthDownload }, t("hf_dl"))]));
+    }
+    $("sth-jobs").replaceChildren(...jobs.map((p) => {
+      const name = p.id.slice(3), li = h("li", {}, h("span", { class: "nm" }, name), h("span", { class: "mlx-prog st-prog", "data-id": name, "data-job": p.id, style: "display:inline-flex;gap:8px;align-items:center" }));
+      if (p.state === "error") li.append(h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("hf_dismiss_for"), { name }), onclick: () => { STH_GONE.add(p.id + ":error"); sthRender(true); $("sth-input").focus(); } }, t("hf_dismiss")));
+      return li;
+    }));
+  }
+  stProgress();
+}
+async function sthDownload() {
+  if (!STH) return;
+  try {
+    const a = await (await post("/st/hf/download", { input: STH.input })).json();
+    announce(fmt(t("hf_started"), { name: a.id })); STH_GONE.delete("st:" + a.id + ":error"); await pollDownloads(); sthRender(true);
+  } catch (e) { sthMsg(fmt(t("mlxh_refused"), { reason: tm(e.message) }), true); }
+}
+// jobs of kind "st" (downloads) and "convert" (D151) come from the shared /api/downloads polling: react to each change of state once
+setInterval(() => {
+  let reload = false;
+  for (const p of Object.values(DL)) {
+    if (p.kind === "st") {
+      const old = ST_STATE[p.id]; ST_STATE[p.id] = p.state;
+      if (!old || old === p.state) continue;
+      const e = ST && ST.entries.find((x) => "st:" + x.id === p.id), name = e ? e.name || e.id : p.id.slice(3);
+      if (p.state === "done") { reload = true; announce(fmt(t("mlx_done"), { name })); }
+      else if (p.state === "error") { reload = true; let cd = ""; try { cd = JSON.parse(p.message).code; } catch {} if (cd !== "err_cancelled") announce(fmt(t("mlx_failed"), { name, reason: tm(p.message) })); }
+    } else if (p.kind === "convert") {
+      const id = p.id.slice(8), known = ST && (ST.entries.some((x) => x.id === id) || ST.added.some((x) => x.id === id));
+      const old = ST_CONV_SEEN[p.id]; ST_CONV_SEEN[p.id] = p.state;
+      if (!known || !old || old === p.state) continue;
+      if (p.state === "done") { reload = true; announce(fmt(t("st_conv_done"), { name: id, file: (p.detail && p.detail.output) || "" })); }
+      else if (p.state === "error") { let cd = ""; try { cd = JSON.parse(p.message).code; } catch {} if (cd !== "err_cancelled") announce(fmt(t("st_conv_failed"), { name: id, reason: tm(p.message) })); }
+    }
+  }
+  if (reload) loadSt().then(() => typeof loadConfig === "function" && loadConfig()).catch(() => {}); else { renderSt(); sthRender(); }
+}, 1000);
+loadSt();
 
 applyLang(); tab("chat");
 (async () => {

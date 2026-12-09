@@ -84,17 +84,26 @@ async function suiteA11y(be, app, R, check) {
       const f1 = await activeId();
       kc(`sub-tabs (${lang}): the "next" arrow selects and focuses the MLX tab`, s1 && f1 === "mt-mlx", `selected ${s1}, focus on #${f1}`);
       pc(`sub-tabs (${lang}): the inactive tab is out of the Tab order (tabindex -1)`, (await be.ev("document.getElementById('mt-gguf').tabIndex")) === -1);
+      // the third sub-tab (Safetensors) follows the MLX one
+      await be.key(next);
+      await sleep(300);
+      const s3 = (await be.ev("document.getElementById('mt-st').getAttribute('aria-selected')")) === "true";
+      const f3 = await activeId();
+      kc(`sub-tabs (${lang}): the "next" arrow goes on to the Safetensors tab`, s3 && f3 === "mt-st", `selected ${s3}, focus on #${f3}`);
+      pc(`sub-tabs (${lang}): the Safetensors panel is the only one visible`, await be.ev("!document.getElementById('mp-st').hidden && document.getElementById('mp-mlx').hidden && document.getElementById('mp-gguf').hidden"));
+      await be.key(prev);
+      await sleep(300);
       await be.key(prev);
       await sleep(300);
       const s2 = (await be.ev("document.getElementById('mt-gguf').getAttribute('aria-selected')")) === "true";
       const f2 = await activeId();
       kc(`sub-tabs (${lang}): the "previous" arrow goes back`, s2 && f2 === "mt-gguf", `selected ${s2}, focus on #${f2}`);
       await be.key("End"); await sleep(200);
-      const endOk = (await activeId()) === "mt-mlx";
+      const endOk = (await activeId()) === "mt-st";
       await be.key("Home"); await sleep(200);
       const homeId = await activeId();
       kc(`sub-tabs (${lang}): End goes to the last tab, Home to the first`, endOk && homeId === "mt-gguf", `End ok ${endOk}, Home focus on #${homeId}`);
-      pc(`sub-tabs (${lang}): the visible panel matches the selected tab`, await be.ev("!document.getElementById('mp-gguf').hidden && document.getElementById('mp-mlx').hidden"));
+      pc(`sub-tabs (${lang}): the visible panel matches the selected tab`, await be.ev("!document.getElementById('mp-gguf').hidden && document.getElementById('mp-mlx').hidden && document.getElementById('mp-st').hidden"));
       A.subtabs.push({ lang, next_arrow: next, selected_after_next: s1, focus_after_next: f1 });
     } catch (e) { pc(`sub-tabs (${lang}): ran`, false, e.message); }
   }
@@ -144,6 +153,16 @@ async function suiteA11y(be, app, R, check) {
         const p = await be.ev(PROBE_CONTRAST);
         for (const [n, ok, d] of contrastChecks(p, theme, applied, tabId)) pc(n, ok, d);
         A.contrast.push({ theme, tab: tabId, text_low_count: p.lowCount, text_low: p.low, border_low: p.lowBorder, examined_text: p.examinedText, examined_fields: p.examinedFields });
+        if (tabId === "t-models") {
+          // the Safetensors sub-tab (cards, evidence chips, the convert row, the import cards)
+          await be.ev("(document.getElementById('mt-st').click(), 1)");
+          await sleep(900);
+          const q = await be.ev(PROBE_CONTRAST);
+          for (const [n, ok, d] of contrastChecks(q, theme, applied, "t-models (Safetensors tab)")) pc(n, ok, d);
+          A.contrast.push({ theme, tab: "t-models/st", text_low_count: q.lowCount, text_low: q.low, border_low: q.lowBorder, examined_text: q.examinedText, examined_fields: q.examinedFields });
+          await be.ev("(document.getElementById('mt-gguf').click(), 1)");
+          await sleep(300);
+        }
       }
     } catch (e) { pc(`${theme} theme: ran`, false, e.message); }
   }

@@ -53,8 +53,9 @@ type ApiErr = (StatusCode, String);
 
 /// Motor ativo no momento.
 pub async fn active(st: &AppState) -> Arc<dyn Engine> {
-    let kind = st.settings.read().await.engine_kind.clone();
-    st.engines.get(&kind)
+    let s = st.settings.read().await;
+    // llama.cpp while the automatic fall back of the built-in engine is in force for this model (fallback.rs); the saved setting is not touched
+    st.engines.get(&crate::fallback::active_kind(&st.engines, &s.engine_kind, &s))
 }
 
 fn err500(e: impl ToString) -> ApiErr {
@@ -65,6 +66,11 @@ fn err400(e: impl ToString) -> ApiErr {
 }
 
 pub fn router(state: Shared) -> Router {
+    router_with(state, true)
+}
+
+/// `web = false` (`buriti serve --no-web`, and the throw-away instance of CLI-only mode): only `/api` and `/v1` answer, no page, script or image.
+pub fn router_with(state: Shared, web: bool) -> Router {
     let api = Router::new()
         .route("/settings", get(get_settings).put(put_settings))
         .route("/models", get(list_models))
@@ -122,9 +128,11 @@ pub fn router(state: Shared) -> Router {
         .merge(crate::netcfg::routes())
         // "Report this problem": redaction, prefilled GitHub issue link, last crash (D143)
         .merge(crate::report::routes())
+        // command reference and `ps` of the Buriti CLI (`src/cli/`)
+        .merge(crate::cli::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
-    Router::new()
+    let app = Router::new()
         .route("/", get(index))
         .route("/i18n.js", get(i18n_js))
         .route("/i18n2.js", get(i18n2_js))
@@ -138,7 +146,24 @@ pub fn router(state: Shared) -> Router {
         .route("/images/{name}", get(image))
         .nest("/api", api)
         .nest("/v1", crate::openai::router(state.clone()))
-        .with_state(state)
+        // the Ollama-format API (full `/api/...` paths, its own key guard; `POST /api/chat` comes through `guard` below)
+        .merge(crate::ollama::router(state.clone()))
+        .with_state(state);
+    if web {
+        app
+    } else {
+        app.layer(middleware::from_fn(api_only))
+    }
+}
+
+/// Without the web UI: only `/api` and `/v1` are answered.
+async fn api_only(req: Request, next: Next) -> Response {
+    let p = req.uri().path();
+    if p == "/api" || p.starts_with("/api/") || p == "/v1" || p.starts_with("/v1/") {
+        next.run(req).await
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 async fn index() -> Html<&'static str> {
@@ -192,6 +217,10 @@ async fn image(Path(name): Path<String>) -> Response {
 /// Protege a API: Host precisa ser localhost (contra DNS rebinding) e o token
 /// de sessão precisa bater (contra outros sites do navegador chamando a API).
 async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
+    // `POST /api/chat` without the session token is the Ollama API's (it checks the Host and the API key itself)
+    if crate::ollama::is_ollama_chat(&req) {
+        return crate::ollama::serve_chat(st, req).await;
+    }
     let host_ok = req
         .headers()
         .get(header::HOST)
@@ -229,18 +258,20 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
 
     // Se o motor estava ativo, reinicia com a nova configuração (trocando de motor, se for o caso).
     let old_engine = st.engines.get(&old.engine_kind);
-    let new_engine = st.engines.get(&new.engine_kind);
-    let was_active = old_engine.status().await.state != "stopped";
+    // the engine that serves now may be llama.cpp through the automatic fall back: it counts as active, and `fallback::start` decides again
+    let was_active = old_engine.status().await.state != "stopped" || crate::fallback::active_kind(&st.engines, &old.engine_kind, &old) == "llama";
     if old.engine_kind != new.engine_kind {
         old_engine.stop().await;
     }
     let mut restarted = false;
     let mut message = None;
     if was_active {
-        match new_engine.start(&new).await {
+        match crate::fallback::start(&st.engines, &st.paths, &new).await {
             Ok(()) => restarted = true,
             Err(e) => message = Some(e),
         }
+    } else {
+        crate::fallback::clear(&st.engines);
     }
     Ok(Json(json!({ "settings": new, "restarted": restarted, "message": message })))
 }
@@ -669,19 +700,19 @@ async fn convert_cancel(State(st): State<Shared>) -> Json<Value> {
 // --------------------------------------------------------------------- motor
 
 async fn engine_status(State(st): State<Shared>) -> Json<Value> {
-    Json(json!(active(&st).await.status().await))
+    let status = active(&st).await.status().await;
+    Json(crate::fallback::merge_status(&st.engines, &*st.settings.read().await, status))
 }
 
 async fn engine_start(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     let s = st.settings.read().await.clone();
-    // libera os recursos do outro motor antes de subir este
-    let other = if s.engine_kind == "native" { &st.engines.llama } else { &st.engines.native };
-    other.stop().await;
-    st.engines.get(&s.engine_kind).start(&s).await.map_err(err400)?;
+    // starts the saved engine (releasing the other one first); the built-in engine falls back to llama.cpp, visibly, for a model it cannot run
+    crate::fallback::start(&st.engines, &st.paths, &s).await.map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
 
 async fn engine_stop(State(st): State<Shared>) -> Json<Value> {
+    crate::fallback::clear(&st.engines);
     st.engines.llama.stop().await;
     st.engines.native.stop().await;
     Json(json!({ "ok": true }))

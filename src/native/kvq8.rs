@@ -9,7 +9,7 @@
 use super::{
     f16::f32_to_f16,
     quant::f16_to_f32,
-    vmath::{attend_group_capped, attend_group_q8_capped},
+    vmath::{attend_group_capped, attend_group_q8_capped, MAX_HEAD_DIM},
 };
 
 /// Values per block.
@@ -33,6 +33,28 @@ pub const BLOCK_BYTES: usize = std::mem::size_of::<Q8Blk>();
 /// Which cache the user asked for. Anything but `"q8_0"` means f16.
 pub fn is_q8(kv_type: &str) -> bool {
     kv_type.trim().eq_ignore_ascii_case("q8_0")
+}
+
+/// The one rule for "can this model keep an 8-bit cache?" (the engine's `Model::supports_kv_q8` and the memory plans use it, so a
+/// plan equals what really happens): `head_dim` a multiple of 32 and within the attention scratch, and not a model with the
+/// recurrent layers of Qwen3.5 (`hybrid`) or gpt-oss.
+pub fn eligible(head_dim: usize, hybrid_or_oss: bool) -> bool {
+    head_dim % QB == 0 && head_dim > 0 && head_dim <= MAX_HEAD_DIM && !hybrid_or_oss
+}
+
+/// `eligible` from what a GGUF header says: the architecture name (`general.architecture`) and the head dimension.
+pub fn eligible_arch(arch: &str, head_dim: u64) -> bool {
+    eligible(usize::try_from(head_dim).unwrap_or(usize::MAX), matches!(arch, "qwen35" | "qwen35moe" | "qwen3next" | "gpt-oss"))
+}
+
+/// Memory plan: the bytes of a KV cache that takes `f16_bytes` as f16, when it is 8-bit blocks instead (34 bytes per 32 values
+/// against 64: 53.1%). Whole blocks only, since `head_dim` is a multiple of 32 whenever this applies.
+pub fn plan_bytes(f16_bytes: u64, q8: bool) -> u64 {
+    if q8 {
+        (f16_bytes as u128 * BLOCK_BYTES as u128 / (QB as u128 * 2)) as u64
+    } else {
+        f16_bytes
+    }
 }
 
 /// Quantizes `src` (a multiple of 32 values) into `dst` (`src.len() / 32` blocks). The scale is rounded to f16 FIRST and the
@@ -92,6 +114,21 @@ mod tests {
     fn lcg(s: &mut u64) -> f32 {
         *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         ((*s >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
+    }
+
+    /// The planner rule: q8 only for a multiple of 32 within the scratch, never for the hybrid models and gpt-oss; the size is
+    /// 34/64 of the f16 one, exactly.
+    #[test]
+    fn plan_rule_and_size() {
+        for (hd, special, want) in [(64usize, false, true), (128, false, true), (256, false, true), (96, false, true), (80, false, false), (64, true, false), (0, false, false), (288, false, false), (50, false, false)] {
+            assert_eq!(eligible(hd, special), want, "head_dim {hd} special {special}");
+        }
+        assert!(eligible_arch("llama", 64) && eligible_arch("gemma3", 256) && eligible_arch("qwen3", 128));
+        assert!(!eligible_arch("qwen35", 256) && !eligible_arch("qwen35moe", 256) && !eligible_arch("qwen3next", 256) && !eligible_arch("gpt-oss", 64));
+        assert_eq!(plan_bytes(64 * 1000, true), 34 * 1000);
+        assert_eq!(plan_bytes(64 * 1000, false), 64 * 1000);
+        assert_eq!(plan_bytes(0, true), 0);
+        assert_eq!(plan_bytes(u64::MAX / 2, true), ((u64::MAX / 2) as u128 * 34 / 64) as u64, "no overflow");
     }
 
     #[test]

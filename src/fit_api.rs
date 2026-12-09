@@ -73,7 +73,9 @@ pub async fn context(st: &Shared, o: &Overrides) -> FitContext {
 impl FitContext {
     pub fn eval(&self, spec: &ModelSpec, paths: &crate::config::Paths) -> fit::FitResult {
         let m = Machine { ram_total_mb: self.ram_total_mb, ram_available_mb: self.ram_available_mb, gpu: self.gpu.clone(), reserved_mb: fit::reserved_mb(&self.settings, paths, spec, self.ctx) };
-        fit::fit(spec, self.ctx, &m, self.engine, self.processor)
+        // the 8-bit KV cache (D198) belongs to the own engine; llama.cpp's plan stays f16
+        let spec = if self.engine == EngineKind::Native { spec.clone().with_kv_type(&self.settings.kv_type) } else { spec.clone() };
+        fit::fit(&spec, self.ctx, &m, self.engine, self.processor)
     }
 
     pub fn catalog_json(&self, e: &catalog::CatalogEntry, paths: &crate::config::Paths) -> Value {

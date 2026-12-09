@@ -170,11 +170,11 @@ class FakePage {
   async key(k) {
     this.keys.push(k);
     if (this.dlg) { if (k === "Escape") { this.dlg = null; this.focus = this.bugs.focusLost ? "" : "docs-btn"; } return; }
-    const tabs = ["gguf", "mlx"];
+    const tabs = ["gguf", "mlx", "st"];
     const i = tabs.indexOf(this.sel);
     const dir = { ArrowRight: this.rtl ? -1 : 1, ArrowLeft: this.rtl ? 1 : -1 }[k];
-    if (dir) { this.sel = tabs[Math.max(0, Math.min(1, i + dir))]; this.focus = "mt-" + this.sel; }
-    if (k === "End") { this.sel = "mlx"; this.focus = "mt-mlx"; }
+    if (dir) { this.sel = tabs[Math.max(0, Math.min(2, i + dir))]; this.focus = "mt-" + this.sel; }
+    if (k === "End") { this.sel = "st"; this.focus = "mt-st"; }
     if (k === "Home") { this.sel = "gguf"; this.focus = "mt-gguf"; }
   }
   probe() {
@@ -205,6 +205,8 @@ class FakePage {
     if ((m = /^\(document\.getElementById\('([\w-]+)'\)\.focus\(\), 1\)$/.exec(x))) { this.focus = m[1]; return 1; }
     if (x === "(document.activeElement && document.activeElement.id) || ''") return this.focus;
     if (/getElementById\('mt-mlx'\)\.getAttribute\('aria-selected'\)/.test(x)) return this.sel === "mlx" ? "true" : "false";
+    if (/getElementById\('mt-st'\)\.getAttribute\('aria-selected'\)/.test(x)) return this.sel === "st" ? "true" : "false";
+    if (/getElementById\('mp-st'\)\.hidden && document\.getElementById\('mp-mlx'\)\.hidden/.test(x)) return this.sel === "st";
     if (/getElementById\('mt-gguf'\)\.getAttribute\('aria-selected'\)/.test(x)) return this.sel === "gguf" ? "true" : "false";
     if (/getElementById\('mt-gguf'\)\.tabIndex/.test(x)) return this.bugs.tabbableInactive ? 0 : this.sel === "gguf" ? 0 : -1;
     if (/getElementById\('mp-gguf'\)\.hidden/.test(x)) return this.sel === "gguf";
@@ -256,7 +258,7 @@ test("a11y suite on a well-behaved fake page: every check passes (arrow keys mir
   assert.deepStrictEqual(failed, []);
   assert.ok(R.checks.length >= 50, "checks: " + R.checks.length);
   assert.ok(R.a11y.planted.text_seen && R.a11y.planted.border_seen);
-  assert.strictEqual(R.a11y.contrast.length, 10);
+  assert.strictEqual(R.a11y.contrast.length, 12, "5 tabs + the Safetensors sub-tab, in two themes");
   assert.strictEqual(R.a11y.subtabs.find((s) => s.lang === "ar").next_arrow, "ArrowLeft");
 });
 

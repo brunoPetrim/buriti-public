@@ -1,0 +1,222 @@
+//! Continuous batching, the model side: ONE decode token for each of several independent sessions in a single forward pass
+//! (every weight matrix is read once for all of them). The coordination of the requests lives in `batch.rs`.
+//!
+//! Child module of `model.rs` (same pattern as `qwen35.rs`) so that it sees the private fields of `Model` and `Session`.
+//!
+//! THE RULE: the logits and the KV rows a session gets here are BIT-IDENTICAL to what `Model::forward` gives it alone. That
+//! holds because every operation is per token (norms, RoPE, activation quantisation, element-wise functions), the matrix
+//! kernels give the same bits for 1, 4 and 8 activations (CLAUDE.md principle 1), and the attention of token i reads only
+//! the KV cache of session i. `multi_tests.rs` asserts it bit for bit.
+
+use super::*;
+
+/// Test-only planted bugs (CLAUDE.md principle 3), applied only to the model whose address is in `PLANT_MODEL`.
+#[cfg(test)]
+pub(crate) static PLANT_MODEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 1 = the attention of token i reads the KV cache of session i + 1; 2 = the logits of session i go to session i + 1;
+/// 3 = RoPE of token i uses the position of token i + 1; 4 = the K/V of token i is stored in session i + 1.
+#[cfg(test)]
+pub(crate) static PLANT_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+impl Model {
+    /// Can the decode tokens of several sessions of this model share one forward pass? The plain decoder only: StarCoder2,
+    /// Qwen3.5 (per-session recurrent state) and gpt-oss have their own passes, and the Mixture-of-Experts models keep the
+    /// one-token path (their identity with `forward` is not covered by a test yet).
+    pub(crate) fn multi_supported(&self) -> bool {
+        self.sc2.is_none() && self.q35.is_none() && self.oss.is_none() && self.layers.iter().all(|l| l.moe.is_none())
+    }
+
+    #[cfg(test)]
+    fn plant(&self, mode: u8) -> bool {
+        PLANT_MODE.load(std::sync::atomic::Ordering::Relaxed) == mode && PLANT_MODEL.load(std::sync::atomic::Ordering::Relaxed) == self as *const Model as usize
+    }
+
+    /// One token for each session: `tokens[i]` at position `pos[i]` of `ss[i]` (the position the session's next token takes).
+    /// Writes the K/V of that position in every session and leaves the logits of the following token in `ss[i].logits`.
+    /// The sessions are independent: different prompts, positions and lengths. They do not change `tokens` (the caller does).
+    pub(crate) fn forward_multi(&self, ss: &mut [&mut Session], tokens: &[u32], pos: &[usize]) {
+        let n = tokens.len();
+        assert!(self.multi_supported(), "forward_multi: unsupported model");
+        assert!(ss.len() == n && pos.len() == n);
+        if n == 0 {
+            return;
+        }
+        let c = &self.cfg;
+        let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
+        let (q_dim, kv_dim) = (n_head * hd, n_kv * hd);
+        let group = n_head / n_kv;
+        let mm = &self.gguf.mmap[..];
+        assert!(tokens.iter().all(|&t| (t as usize) < c.n_vocab) && (0..n).all(|i| pos[i] < ss[i].ctx));
+        let ctx_max = ss.iter().map(|s| s.ctx).max().unwrap_or(0);
+
+        let mut x = vec![0.0f32; n * n_embd];
+        for (i, &tok) in tokens.iter().enumerate() {
+            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
+        }
+        if c.embed_scale != 1.0 {
+            x.iter_mut().for_each(|v| *v *= c.embed_scale);
+        }
+        let mut xn = vec![0.0f32; n * n_embd];
+        let mut q = vec![0.0f32; n * q_dim];
+        let mut kk = vec![0.0f32; n * kv_dim];
+        let mut vv = vec![0.0f32; n * kv_dim];
+        let mut att = vec![0.0f32; n * q_dim];
+        let mut tmp = vec![0.0f32; n * n_embd];
+        let mut gate = vec![0.0f32; n * c.n_ff];
+        let mut up = vec![0.0f32; n * c.n_ff];
+        let scale = if c.att_scale > 0.0 { c.att_scale } else { 1.0 / (hd as f32).sqrt() };
+        let rs = c.residual_scale;
+        let half = c.n_rot / 2;
+        let m = c.rope_mscale;
+        let has_local = self.layers.iter().any(|l| l.local);
+        // sin/cos of every token at its OWN position (and its own session's context for the long-rope factors)
+        let mut cs = vec![(0f32, 0f32); n * half];
+        let mut cs_local = vec![(0f32, 0f32); if has_local { n * half } else { 0 }];
+        for i in 0..n {
+            #[allow(unused_mut)]
+            let mut p = pos[i];
+            #[cfg(test)]
+            if self.plant(3) && n > 1 {
+                p = pos[(i + 1) % n];
+            }
+            let inv_g = self.inv_global(ss[i].ctx);
+            if let Some(mr) = &self.mrope {
+                mrope_cs(&mut cs[i * half..(i + 1) * half], mrope_position(&ss[i].spans, p), inv_g, mr.sections, mr.interleaved, m);
+                continue;
+            }
+            for j in 0..half {
+                let (s1, c1) = rope_sin_cos(p as f32 * inv_g[j]);
+                cs[i * half + j] = (s1 * m, c1 * m);
+                if has_local {
+                    let (s2, c2) = rope_sin_cos(p as f32 * self.inv_freq_local[j]);
+                    cs_local[i * half + j] = (s2 * m, c2 * m);
+                }
+            }
+        }
+
+        for (li, l) in self.layers.iter().enumerate() {
+            for i in 0..n {
+                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
+            }
+            self.matmat(&l.wq, &xn, n, q_dim, &mut q);
+            self.matmat(&l.wk, &xn, n, kv_dim, &mut kk);
+            self.matmat(&l.wv, &xn, n, kv_dim, &mut vv);
+            self.lora_add(li, lora::Q, &xn, n, &mut q);
+            self.lora_add(li, lora::K, &xn, n, &mut kk);
+            self.lora_add(li, lora::V, &xn, n, &mut vv);
+            for i in 0..n {
+                let (qi, ki, vi) = (&mut q[i * q_dim..(i + 1) * q_dim], &mut kk[i * kv_dim..(i + 1) * kv_dim], &mut vv[i * kv_dim..(i + 1) * kv_dim]);
+                for (a, b) in qi.iter_mut().zip(&l.bq) {
+                    *a += b;
+                }
+                for (a, b) in ki.iter_mut().zip(&l.bk) {
+                    *a += b;
+                }
+                for (a, b) in vi.iter_mut().zip(&l.bv) {
+                    *a += b;
+                }
+                if !l.q_norm.is_empty() {
+                    qi.chunks_mut(l.q_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.q_norm, c.eps));
+                }
+                if !l.k_norm.is_empty() {
+                    ki.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
+                }
+                let table = if l.local { &cs_local } else { &cs };
+                let cs_i = &table[i * half..(i + 1) * half];
+                for h in 0..n_head {
+                    rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
+                }
+                for h in 0..n_kv {
+                    rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
+                }
+                #[allow(unused_mut)]
+                let mut dst = i;
+                #[cfg(test)]
+                if self.plant(4) && n > 1 {
+                    dst = (i + 1) % n;
+                }
+                let (s, p) = (&mut *ss[dst], pos[i]);
+                if s.q8 {
+                    quantize_row(ki, &mut s.kq[li][p * kv_dim / kvq8::QB..(p + 1) * kv_dim / kvq8::QB]);
+                    quantize_row(vi, &mut s.vq[li][p * kv_dim / kvq8::QB..(p + 1) * kv_dim / kvq8::QB]);
+                } else {
+                    store_f16(ki, &mut s.k[li][p * kv_dim..(p + 1) * kv_dim]);
+                    store_f16(vi, &mut s.v[li][p * kv_dim..(p + 1) * kv_dim]);
+                }
+            }
+            {
+                let views: Vec<KvView<'_>> = ss.iter().map(|s| s.kv_view(li)).collect();
+                let t_att = std::time::Instant::now();
+                att.par_chunks_mut(group * hd).enumerate().for_each_init(
+                    || vec![0.0f32; group * ctx_max],
+                    |sc, (idx, out)| {
+                        let (i, g) = (idx / n_kv, idx % n_kv);
+                        let qg = &q[i * q_dim + g * group * hd..i * q_dim + (g + 1) * group * hd];
+                        let p = pos[i];
+                        let t0 = if l.swa { (p + 1).saturating_sub(c.window) } else { 0 };
+                        #[allow(unused_mut)]
+                        let mut view = &views[i];
+                        #[cfg(test)]
+                        if self.plant(1) && n > 1 {
+                            view = &views[(i + 1) % n];
+                        }
+                        view.attend(qg, t0, p - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
+                    },
+                );
+                PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.matmat(&l.wo, &att, n, n_embd, &mut tmp);
+            self.lora_add(li, lora::O, &att, n, &mut tmp);
+            if !l.post_attn_norm.is_empty() {
+                for t in tmp.chunks_mut(n_embd) {
+                    rmsnorm_inplace(t, &l.post_attn_norm, c.eps);
+                }
+            }
+            for (a, d) in x.iter_mut().zip(&tmp) {
+                *a += rs * d;
+            }
+
+            for i in 0..n {
+                rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
+            }
+            self.matmat(&l.w_gate, &xn, n, c.n_ff, &mut gate);
+            self.matmat(&l.w_up, &xn, n, c.n_ff, &mut up);
+            self.lora_add(li, lora::GATE, &xn, n, &mut gate);
+            self.lora_add(li, lora::UP, &xn, n, &mut up);
+            if c.gelu {
+                gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
+            } else {
+                gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
+            }
+            self.matmat(&l.w_down, &gate, n, n_embd, &mut tmp);
+            self.lora_add(li, lora::DOWN, &gate, n, &mut tmp);
+            if !l.post_ffn_norm.is_empty() {
+                for t in tmp.chunks_mut(n_embd) {
+                    rmsnorm_inplace(t, &l.post_ffn_norm, c.eps);
+                }
+            }
+            for (a, d) in x.iter_mut().zip(&tmp) {
+                *a += rs * d;
+            }
+        }
+
+        // the logits of ALL rows in one pass over the vocabulary matrix (the biggest matrix of the model)
+        for i in 0..n {
+            rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &self.out_norm, c.eps);
+        }
+        let nv = c.n_vocab;
+        let mut lg = vec![0.0f32; n * nv];
+        self.matmat(&self.output, &xn, n, nv, &mut lg);
+        for i in 0..n {
+            #[allow(unused_mut)]
+            let mut dst = i;
+            #[cfg(test)]
+            if self.plant(2) && n > 1 {
+                dst = (i + 1) % n;
+            }
+            let s = &mut *ss[dst];
+            s.logits.copy_from_slice(&lg[i * nv..(i + 1) * nv]);
+            self.scale_logits(&mut s.logits);
+        }
+    }
+}

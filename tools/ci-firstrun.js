@@ -40,6 +40,9 @@ function readFirstrun(dir, phases = {}) {
   return out;
 }
 
+// the smaps_rollup split (Linux only): a number, "n/a" when the platform cannot give it (recorded as null), empty when the report has none
+const smapsCell = (v) => (v === null ? "n/a" : v ?? "");
+
 function renderMd(L, f) {
   if (!f || f.status === "not run") return;
   L.push("## First run, profile and soak of the release program (validate-firstrun; RSS and timings are NOISE)");
@@ -58,9 +61,9 @@ function renderMd(L, f) {
     if (sk.rss_samples.length) {
       L.push("");
       L.push("### Soak: RSS (MiB) of the program");
-      L.push("| point | requests | RSS MiB | anon or private MiB | file MiB |");
-      L.push("|---|---|---|---|---|");
-      for (const r of sk.rss_samples) L.push(`| ${r.label} | ${r.requests} | ${r.rss_mib === null ? "?" : r.rss_mib} | ${r.anon_mib ?? r.private_mib ?? ""} | ${r.file_mib ?? ""} |`);
+      L.push("| point | requests | RSS MiB | anon or private MiB | file MiB | smaps Pss anon MiB | smaps Pss file MiB |");
+      L.push("|---|---|---|---|---|---|---|");
+      for (const r of sk.rss_samples) L.push(`| ${r.label} | ${r.requests} | ${r.rss_mib === null ? "?" : r.rss_mib} | ${r.anon_mib ?? r.private_mib ?? ""} | ${r.file_mib ?? ""} | ${smapsCell(r.smaps_anon_mib)} | ${smapsCell(r.smaps_file_mib)} |`);
       const j = sk.rss_judgement;
       if (j) {
         L.push("");

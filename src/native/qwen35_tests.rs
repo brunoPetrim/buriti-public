@@ -1141,3 +1141,420 @@ fn gdn_avx2_whole_model_equals_generic() {
     }
 }
 
+
+// ------------------------------------------------------------------ checkpoint ring (D198)
+
+/// Like `check_case_ctx`, with a ring (`stride`, `slots`) in the reusing session and none in the fresh one. Returns the tokens kept.
+fn check_case_ring(m: &Model, name: &str, prev: &[u32], next: &[u32], ctx: usize, stride: usize, slots: usize) -> usize {
+    let mut fresh = m.new_session(ctx);
+    fresh.rec.as_mut().unwrap().set_ring(1, 0);
+    let want = go(m, &mut fresh, next, 4);
+    let mut reused = m.new_session(ctx);
+    reused.rec.as_mut().unwrap().set_ring(stride, slots);
+    go(m, &mut reused, prev, 4);
+    assert!(reused.rec.as_ref().unwrap().ring_lens().len() <= slots, "{name}: more snapshots than the memory rule allows");
+    let kept = reusable_prefix(&mut reused, next, false, None);
+    let got = go(m, &mut reused, next, 4);
+    assert_eq!(got, want, "{name}: the text sent to the client differs with reuse");
+    assert_eq!(reused.tokens, fresh.tokens, "{name}: tokens differ");
+    assert_eq!(reused.logits, fresh.logits, "{name}: logits differ with reuse (strict equality)");
+    assert_eq!(reused.rec.as_ref().unwrap().bytes(), fresh.rec.as_ref().unwrap().bytes(), "{name}: recurrent state differs with reuse");
+    let kv = m.cfg.n_kv * m.cfg.head_dim;
+    let n = reused.tokens.len() * kv;
+    let (rk, rv) = reused.kv();
+    let (fk, fv) = fresh.kv();
+    for l in 0..rk.len() {
+        if !rk[l].is_empty() {
+            assert!(rk[l][..n] == fk[l][..n] && rv[l][..n] == fv[l][..n], "{name}: KV of layer {l} differs with reuse");
+        }
+    }
+    kept
+}
+
+/// What the ring must keep: the newest snapshot not beyond the shared prefix. Snapshots exist at the multiples of `stride`
+/// below the last prompt token (the newest `slots` of them) and at `prev_len - 1` (the last-token checkpoint).
+fn expected_kept(prev_len: usize, common: usize, stride: usize, slots: usize) -> usize {
+    let marks: Vec<usize> = (1..).map(|i| i * stride).take_while(|&p| p < prev_len - 1).collect();
+    let marks = &marks[marks.len().saturating_sub(slots)..];
+    let mut best = marks.iter().copied().filter(|&p| p <= common).max().unwrap_or(0);
+    if prev_len - 1 <= common {
+        best = best.max(prev_len - 1);
+    }
+    best
+}
+
+fn edited(a: &[u32], p: usize, new_len: usize, seed: u32) -> Vec<u32> {
+    let mut v = a[..p.min(a.len())].to_vec();
+    let mut extra = toks(new_len.saturating_sub(v.len()), seed);
+    if let (Some(first), Some(&old)) = (extra.first_mut(), a.get(p)) {
+        if *first == old {
+            *first = (old + 1) % 200 + 3; // the edit must really change the token at `p`
+        }
+    }
+    v.extend(extra);
+    v
+}
+
+#[test]
+fn ring_plan_follows_the_memory_rule() {
+    let mib = 1usize << 20;
+    // Qwen3.5 4B: 52,690,944 bytes per state, 256 MiB budget: 5 slots fit, the stride spreads them over the context
+    let (stride, slots) = ring_plan(52_690_944, 8192, 256 * mib);
+    assert_eq!((stride, slots), (1664, 4));
+    assert!(slots * 52_690_944 <= 256 * mib, "the ring may not exceed the budget");
+    // a state that does not fit twice in the budget (a 27B class model, 150 MB): no ring, the behaviour of before
+    assert_eq!(ring_plan(150 * mib, 8192, 256 * mib), (0, 0));
+    // a tiny context has nothing to spread
+    assert_eq!(ring_plan(20 * mib, 64, 256 * mib), (0, 0));
+    // never more than 32 snapshots, never more than the budget, and the stride is a multiple of 64
+    for state in [1usize << 20, 5 << 20, 20 << 20, 52_690_944, 120 << 20] {
+        for ctx in [128usize, 512, 4096, 8192, 32768, 131072] {
+            let (stride, slots) = ring_plan(state, ctx, 256 * mib);
+            if slots == 0 {
+                assert_eq!(stride, 0);
+                continue;
+            }
+            assert!(slots <= 32 && slots * state <= 256 * mib, "state {state} ctx {ctx}: {slots} slots");
+            assert_eq!(stride % 64, 0);
+            assert!(ctx / stride <= slots, "state {state} ctx {ctx}: {} snapshots would be taken for {slots} slots", ctx / stride);
+            assert!(stride * slots + stride >= ctx.min(stride * (slots + 1)), "the ring covers the context");
+        }
+    }
+}
+
+#[test]
+fn ring_reuse_equals_full_prefill_at_every_edit_position() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 11, "ring");
+    let a = toks(90, 5);
+    let (stride, slots) = (16usize, 8usize);
+    // edits before, on and after the marks (16, 32, 48, 64, 80), at the checkpoint (89) and past it; longer, equal and shorter prompts
+    for p in [0usize, 1, 15, 16, 17, 31, 32, 33, 47, 48, 64, 70, 79, 80, 81, 88, 89, 90] {
+        for new_len in [p + 1, 70, 100] {
+            if new_len < 2 {
+                continue;
+            }
+            let next = edited(&a, p, new_len, 17 + p as u32);
+            let common = lcp(&a, &next).min(next.len() - 1);
+            let want = expected_kept(a.len(), common, stride, slots);
+            let kept = check_case_ring(&m, &format!("edit@{p}/len{new_len}"), &a, &next, 128, stride, slots);
+            assert_eq!(kept, want, "edit at {p}, new length {new_len}: kept {kept}, the nearest snapshot is at {want} (common {common})");
+        }
+    }
+    // the ring is the only thing that gives the partial reuse: an edit at 70 keeps 64 with it and nothing without it
+    let next = edited(&a, 70, 90, 3);
+    assert_eq!(check_case_ring(&m, "with ring", &a, &next, 128, 16, 8), 64);
+    assert_eq!(check_case_ring(&m, "without ring", &a, &next, 128, 16, 0), 0);
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn ring_respects_its_slot_limit_and_keeps_the_newest() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 11, "ring-cap");
+    let a = toks(90, 5);
+    let mut s = m.new_session(128);
+    s.rec.as_mut().unwrap().set_ring(16, 8);
+    go(&m, &mut s, &a, 2);
+    assert_eq!(s.rec.as_ref().unwrap().ring_lens(), vec![16, 32, 48, 64, 80]);
+    let mut s = m.new_session(128);
+    s.rec.as_mut().unwrap().set_ring(16, 3);
+    go(&m, &mut s, &a, 2);
+    assert_eq!(s.rec.as_ref().unwrap().ring_lens(), vec![48, 64, 80], "the oldest snapshots are evicted first");
+    // a restore drops what lies beyond it: after an edit at 40 only the snapshots up to 32 remain, then the replay adds new ones
+    let mut s = m.new_session(128);
+    s.rec.as_mut().unwrap().set_ring(16, 8);
+    go(&m, &mut s, &a, 2);
+    let next = edited(&a, 40, 50, 9);
+    let kept = reusable_prefix(&mut s, &next, false, None);
+    assert_eq!(kept, 32);
+    assert_eq!(s.rec.as_ref().unwrap().ring_lens(), vec![16, 32]);
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Restore the nearest snapshot, then replay the rest TOKEN BY TOKEN: equal to a fresh prefill in ONE batch (logits, KV, state).
+#[test]
+fn ring_restore_then_token_by_token_replay_equals_fresh_batch() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for sp in [SMALL, NEXT] {
+        let (m, _w, path) = load_model(sp, 13, "ring-seq");
+        let a = toks(70, 5);
+        for p in [20usize, 33, 50, 65] {
+            let next = edited(&a, p, 66, 40 + p as u32);
+            let mut fresh = m.new_session(96);
+            fresh.rec.as_mut().unwrap().set_ring(1, 0);
+            m.forward_batch(&mut fresh, &next, 0, true);
+            let mut s = m.new_session(96);
+            s.rec.as_mut().unwrap().set_ring(16, 5);
+            go(&m, &mut s, &a, 3);
+            let kept = reusable_prefix(&mut s, &next, false, None);
+            assert!(kept > 0 && kept <= p, "edit at {p}: kept {kept}");
+            for (i, &t) in next.iter().enumerate().skip(kept) {
+                m.forward(&mut s, t, i, i == next.len() - 1);
+            }
+            assert_eq!(bits(&s.logits), bits(&fresh.logits), "edit at {p}: logits differ from the fresh batch prefill");
+            assert_eq!(s.rec.as_ref().unwrap().bytes(), fresh.rec.as_ref().unwrap().bytes(), "edit at {p}: state differs");
+            let kv = m.cfg.n_kv * m.cfg.head_dim;
+            let n = next.len() * kv;
+            let (sk, sv) = s.kv();
+            let (fk, fv) = fresh.kv();
+            for l in 0..sk.len() {
+                if !sk[l].is_empty() {
+                    assert!(sk[l][..n] == fk[l][..n] && sv[l][..n] == fv[l][..n], "edit at {p}: KV of layer {l} differs");
+                }
+            }
+        }
+        drop(m);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// Principle 3: each planted ring defect must break the checks above.
+#[test]
+fn ring_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, _w, path) = load_model(SMALL, 11, "ring-bug");
+    let a = toks(90, 5);
+    let next = edited(&a, 70, 90, 3);
+    // 32: a snapshot beyond the edit is restored (state of tokens that are no longer there)
+    // 34: a snapshot that is empty but claims its position
+    for (id, what) in [(32u32, "a snapshot beyond the edit is used"), (34, "the snapshot holds a zeroed state")] {
+        PLANT.store(id, Relaxed);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_case_ring(&m, "bug", &a, &next, 128, 16, 8)));
+        PLANT.store(0, Relaxed);
+        assert!(r.is_err(), "the defect '{what}' was NOT detected");
+    }
+    // 33: the ring is ignored: the numbers stay right but nothing is reused, which the expectation of the other test catches
+    PLANT.store(33, Relaxed);
+    let kept = check_case_ring(&m, "ring off", &a, &next, 128, 16, 8);
+    PLANT.store(0, Relaxed);
+    assert_ne!(kept, 64, "with the ring ignored the partial reuse must disappear");
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+}
+
+// ------------------------------------------------------------------ KDA (D198): synthetic data only
+
+struct KdaData {
+    s: usize,
+    n: usize,
+    stride: usize,
+    q: Vec<f32>,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    g: Vec<f32>,
+    b: Vec<f32>,
+    m0: Vec<f32>,
+}
+
+fn kda_data(s: usize, n: usize, seed: u64) -> KdaData {
+    let mut sd = seed;
+    let stride = s + 8;
+    KdaData {
+        s,
+        n,
+        stride,
+        q: rand_vec(&mut sd, n * stride, 1.0),
+        k: rand_vec(&mut sd, n * stride, 1.0),
+        v: rand_vec(&mut sd, n * stride, 2.0),
+        // per-channel log-decay: every channel differs, all <= 0
+        g: rand_vec(&mut sd, n * s, 0.8).iter().map(|x| -x.abs()).collect(),
+        b: rand_vec(&mut sd, n, 0.5).iter().map(|x| 0.5 + x).collect(),
+        m0: rand_vec(&mut sd, s * s, 0.7),
+    }
+}
+
+/// Runs `kda_head` in chunks of `chunk` tokens; returns (state, out).
+fn kda_run(d: &KdaData, chunk: usize, generic: bool) -> (Vec<f32>, Vec<f32>) {
+    let (s, stride) = (d.s, d.stride);
+    let mut m = d.m0.clone();
+    let mut out = vec![0f32; d.n * s];
+    super::GDN_GENERIC.store(generic, Relaxed);
+    let mut t = 0;
+    while t < d.n {
+        let c = chunk.min(d.n - t);
+        super::kda_head(s, c, &mut m, &d.q[t * stride..], stride, &d.k[t * stride..], stride, &d.v[t * stride..], stride, &d.g[t * s..], s, &d.b[t..t + c], &mut out[t * s..(t + c) * s]);
+        t += c;
+    }
+    super::GDN_GENERIC.store(false, Relaxed);
+    (m, out)
+}
+
+/// The recurrence written the way the papers write it, in f64, with the state stored key-major `S[i][j]`, independently of the
+/// kernel: `S = Diag(exp(g)) S`, `S = S + k * beta * (v - S^T k)^T`, `out = S^T q / sqrt(dk)`.
+fn kda_ref(d: &KdaData) -> (Vec<f64>, Vec<f64>) {
+    let s = d.s;
+    let mut st = vec![0f64; s * s]; // st[i * s + j]
+    for j in 0..s {
+        for i in 0..s {
+            st[i * s + j] = d.m0[j * s + i] as f64;
+        }
+    }
+    let mut out = vec![0f64; d.n * s];
+    for t in 0..d.n {
+        let at = |a: &Vec<f32>, i: usize| a[t * d.stride + i] as f64;
+        for i in 0..s {
+            let e = (d.g[t * s + i] as f64).exp();
+            for j in 0..s {
+                st[i * s + j] *= e;
+            }
+        }
+        let mut u = vec![0f64; s];
+        for j in 0..s {
+            let pred: f64 = (0..s).map(|i| st[i * s + j] * at(&d.k, i)).sum();
+            u[j] = (at(&d.v, j) - pred) * d.b[t] as f64;
+        }
+        for i in 0..s {
+            for j in 0..s {
+                st[i * s + j] += at(&d.k, i) * u[j];
+            }
+        }
+        for j in 0..s {
+            out[t * s + j] = (0..s).map(|i| st[i * s + j] * at(&d.q, i)).sum::<f64>() / (s as f64).sqrt();
+        }
+    }
+    let mut m = vec![0f64; s * s];
+    for j in 0..s {
+        for i in 0..s {
+            m[j * s + i] = st[i * s + j];
+        }
+    }
+    (m, out)
+}
+
+/// Largest relative error of the kernel against the f64 reference over state and output.
+fn kda_error(s: usize, n: usize, seed: u64, chunk: usize) -> f64 {
+    let d = kda_data(s, n, seed);
+    let (m, o) = kda_run(&d, chunk, true);
+    let (mr, or) = kda_ref(&d);
+    let scale = mr.iter().chain(&or).fold(0f64, |a, x| a.max(x.abs())).max(1e-6);
+    m.iter().zip(&mr).chain(o.iter().zip(&or)).fold(0f64, |a, (x, y)| a.max((*x as f64 - y).abs() / scale))
+}
+
+#[test]
+fn kda_matches_the_f64_reference() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for s in [8usize, 12, 16, 20, 64] {
+        for chunk in [1usize, 5, 21] {
+            let e = kda_error(s, 21, 70 + s as u64, chunk);
+            assert!(e < 1e-4, "S={s} chunk={chunk}: relative error {e}");
+        }
+    }
+}
+
+/// With the same gate on every key channel KDA is the Gated DeltaNet: the existing kernel and this one must agree bit by bit.
+#[test]
+fn kda_with_a_uniform_gate_is_the_gated_delta_net() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for s in [8usize, 16, 64] {
+        let mut d = kda_data(s, 17, 90 + s as u64);
+        let gs: Vec<f32> = (0..d.n).map(|t| d.g[t * s]).collect();
+        for t in 0..d.n {
+            for i in 0..s {
+                d.g[t * s + i] = gs[t];
+            }
+        }
+        let (mk, ok) = kda_run(&d, 1, true);
+        let mut m = d.m0.clone();
+        let mut out = vec![0f32; d.n * s];
+        super::GDN_GENERIC.store(true, Relaxed);
+        super::gdn_head(s, d.n, &mut m, &d.q, d.stride, &d.k, d.stride, &d.v, d.stride, &gs, &d.b, &mut out);
+        super::GDN_GENERIC.store(false, Relaxed);
+        assert_eq!(bits(&mk), bits(&m), "S={s}: state differs from gdn_head");
+        assert_eq!(bits(&ok), bits(&out), "S={s}: output differs from gdn_head");
+    }
+}
+
+/// Batch (any split) equals token by token, and the AVX2 kernel equals the generic one, bit by bit.
+#[test]
+fn kda_splits_and_kernels_agree_bit_by_bit() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for s in [8usize, 12, 16, 64, 128] {
+        let d = kda_data(s, 21, 110 + s as u64);
+        let (m1, o1) = kda_run(&d, 1, true);
+        for chunk in [4usize, 8, 13, 21] {
+            let (m, o) = kda_run(&d, chunk, true);
+            assert_eq!((bits(&m), bits(&o)), (bits(&m1), bits(&o1)), "S={s}: generic chunk {chunk} != token by token");
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") && !crate::native::force_generic() {
+                let (m, o) = kda_run(&d, chunk, false);
+                assert_eq!((bits(&m), bits(&o)), (bits(&m1), bits(&o1)), "S={s}: AVX2 chunk {chunk} != generic");
+            }
+        }
+    }
+}
+
+#[test]
+fn kda_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (id, what) in [(60u32, "the gate indexed by the value row instead of the key channel"), (61, "one scalar gate for the whole head")] {
+        assert!(kda_error(16, 21, 77, 1) < 1e-4);
+        PLANT.store(id, Relaxed);
+        let e = kda_error(16, 21, 77, 1);
+        PLANT.store(0, Relaxed);
+        assert!(e > 1e-3, "the defect '{what}' was NOT detected by the f64 reference (error {e})");
+    }
+    // the generic kernel with a planted gate also differs from AVX2, which is untouched
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") && !crate::native::force_generic() {
+        let d = kda_data(16, 9, 5);
+        PLANT.store(61, Relaxed);
+        let (mg, _) = kda_run(&d, 1, true);
+        PLANT.store(0, Relaxed);
+        let (ma, _) = kda_run(&d, 1, false);
+        assert_ne!(bits(&mg), bits(&ma), "the planted defect must separate the two kernels");
+    }
+}
+
+// ------------------------------------------------------------------ marks texts for the llama.cpp /tokenize sweep (D198)
+
+/// Writes `BURITI_MARKS_OUT` (default: the temp dir) with one text per contiguous run of combining-mark code points of the
+/// llama.cpp table (`ucat.rs`), each surrounded by letters, digits and punctuation, as a JSON list for
+/// `tools/compare-tokens.ps1 -TextsFile`. Not a test of the engine: it only builds the input of the lead's comparison.
+#[test]
+#[ignore]
+fn dump_marks_texts() {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for cp in 0u32..0x110000 {
+        let Some(c) = char::from_u32(cp) else { continue };
+        if crate::native::ucat::category(c) == crate::native::ucat::MARK {
+            match runs.last_mut() {
+                Some(r) if r.1 + 1 == cp => r.1 = cp,
+                _ => runs.push((cp, cp)),
+            }
+        }
+    }
+    let mut texts: Vec<String> = Vec::new();
+    for (a, b) in &runs {
+        let marks: String = (*a..=(*b).min(*a + 31)).filter_map(char::from_u32).collect();
+        // letter + marks + letter; digit + marks; punctuation + marks + space; a lone run
+        texts.push(format!("ab{marks}cd 7{marks}8 !{marks}? {marks}"));
+    }
+    // characters above the BMP must be written as surrogate pairs in JSON
+    let json = json_surrogates(&texts);
+    let out = std::env::var("BURITI_MARKS_OUT").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join("buriti-marks-texts.json"));
+    std::fs::write(&out, json).unwrap();
+    eprintln!("{} texts for {} mark runs written to {}", texts.len(), runs.len(), out.display());
+}
+
+fn json_surrogates(texts: &[String]) -> String {
+    let mut out = String::from("[");
+    for (i, t) in texts.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        for u in t.encode_utf16() {
+            if (0x20..0x7f).contains(&u) && u != b'"' as u16 && u != b'\\' as u16 {
+                out.push(u as u8 as char);
+            } else {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+        out.push('"');
+    }
+    out.push(']');
+    out
+}

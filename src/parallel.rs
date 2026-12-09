@@ -131,6 +131,11 @@ pub fn slots_plan(i: &SlotsInput) -> SlotsPlan {
 
 /// Bytes of f16 KV cache one token takes (K and V of every layer), from the GGUF metadata alone. `None` if the file cannot be read.
 pub fn kv_bytes_per_token_of(path: &Path) -> Option<u64> {
+    kv_layout_of(path).map(|l| l.0)
+}
+
+/// `(f16 bytes per token, architecture, head dimension)` from the GGUF metadata alone.
+fn kv_layout_of(path: &Path) -> Option<(u64, String, u64)> {
     let g = crate::native::gguf::Gguf::open(path).ok()?;
     let arch = g.meta.get("general.architecture")?.as_str()?.to_string();
     let get = |k: &str| g.meta.get(&format!("{arch}.{k}")).and_then(|v| v.as_u64());
@@ -138,7 +143,20 @@ pub fn kv_bytes_per_token_of(path: &Path) -> Option<u64> {
     let heads = get("attention.head_count")?.max(1);
     let kv_heads = get("attention.head_count_kv").unwrap_or(heads);
     let head_dim = get("attention.key_length").unwrap_or(get("embedding_length")? / heads);
-    Some(layers.saturating_mul(kv_heads).saturating_mul(head_dim).saturating_mul(4))
+    Some((layers.saturating_mul(kv_heads).saturating_mul(head_dim).saturating_mul(4), arch, head_dim))
+}
+
+/// Pure: the KV bytes per token a slot of the ENGINE really takes. The own engine on the processor with `kv_type = "q8_0"` keeps 8-bit
+/// blocks (34/64 of f16) when the model can use them (`kvq8::eligible_arch`, the rule the engine applies); everything else is f16
+/// (llama.cpp, the own engine on the GPU, an unknown or excluded model).
+pub fn kv_plan_bytes(f16_bytes: u64, arch: &str, head_dim: u64, own_engine_on_cpu: bool, kv_type: &str) -> u64 {
+    crate::native::kvq8::plan_bytes(f16_bytes, own_engine_on_cpu && crate::native::kvq8::is_q8(kv_type) && crate::native::kvq8::eligible_arch(arch, head_dim))
+}
+
+/// `kv_bytes_per_token_of` for the saved settings (what `plan_handler` and the plans must use).
+pub fn kv_bytes_per_token_planned(path: &Path, s: &crate::config::Settings, on_gpu: bool) -> Option<u64> {
+    let (f16, arch, head_dim) = kv_layout_of(path)?;
+    Some(kv_plan_bytes(f16, &arch, head_dim, s.engine_kind == "native" && !on_gpu, &s.kv_type))
 }
 
 /// RAM the configured autocomplete model is expected to take next to the chat model (0 if none or turned off).
@@ -219,7 +237,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
     let on_gpu = live.as_ref().is_some_and(|l| l.plan.reason_code == "gpu");
     let recommended = tokio::task::spawn_blocking(move || {
         let path = model_file?;
-        let kv = kv_bytes_per_token_of(&path)?;
+        let kv = kv_bytes_per_token_planned(&path, &s, on_gpu)?;
         let (ram_total_mb, available) = crate::embeddings::measure_ram();
         let model_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let gpu = match s.engine_kind == "native" {
@@ -322,5 +340,34 @@ mod tests {
         assert!(live().is_some_and(|l| l.engine == "test-a"), "another engine's stop erased it");
         clear_live("test-a");
         assert!(live().is_none());
+    }
+
+    /// The KV bytes a slot is planned with (D198): 34/64 only for the own engine on the processor, `q8_0`, and a model that can use it.
+    #[test]
+    fn slot_kv_bytes_follow_the_8_bit_cache_rule() {
+        let f16 = 64 * 1024u64;
+        // (architecture, head_dim, own engine on the CPU, kv_type, expected)
+        let table: [(&str, u64, bool, &str, u64); 12] = [
+            ("llama", 64, true, "f16", f16),
+            ("llama", 64, true, "q8_0", f16 * 34 / 64),
+            ("llama", 64, true, " Q8_0 ", f16 * 34 / 64),
+            ("llama", 64, true, "q4_0", f16),
+            ("llama", 64, false, "q8_0", f16),     // llama.cpp or the GPU
+            ("gemma3", 256, true, "q8_0", f16 * 34 / 64),
+            ("phi3", 80, true, "q8_0", f16),       // not a multiple of 32
+            ("qwen35", 256, true, "q8_0", f16),    // recurrent layers
+            ("qwen3next", 256, true, "q8_0", f16),
+            ("gpt-oss", 64, true, "q8_0", f16),
+            ("llama", 0, true, "q8_0", f16),
+            ("llama", 512, true, "q8_0", f16),     // above the attention scratch
+        ];
+        for (arch, hd, cpu, kv, want) in table {
+            assert_eq!(kv_plan_bytes(f16, arch, hd, cpu, kv), want, "{arch} hd {hd} cpu {cpu} kv_type {kv:?}");
+        }
+        // the slot plan sees the smaller cache: the same machine fits at least as many requests and an extra one costs less
+        let a = SlotsInput { kv_bytes_per_token: 128 * 1024, ctx: 32768, model_bytes: 5 * GB, ..input(16) };
+        let b = SlotsInput { kv_bytes_per_token: kv_plan_bytes(128 * 1024, "llama", 128, true, "q8_0"), ..a };
+        assert!(slots_plan(&b).per_slot_mb < slots_plan(&a).per_slot_mb);
+        assert!(slots_plan(&b).slots >= slots_plan(&a).slots);
     }
 }

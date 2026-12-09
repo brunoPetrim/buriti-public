@@ -148,12 +148,44 @@ impl Rec {
     fn zeroed(&self) -> Rec {
         Rec { st: self.st.iter().map(|v| vec![0.0; v.len()]).collect(), conv: self.conv.iter().map(|v| vec![0.0; v.len()]).collect(), len: 0 }
     }
+
+    /// Only for a planted defect: a zeroed state that claims the position of the live one.
+    #[allow(dead_code)]
+    fn zeroed_keep_len(&self) -> Rec {
+        Rec { len: self.len, ..self.zeroed() }
+    }
 }
 
-/// Live state + the checkpoint of a session (see the module comment).
+/// Live state + the checkpoints of a session (see the module comment).
 pub(crate) struct RecSlot {
     cur: Rec,
+    /// the state right before the last prompt token (taken by `run`), so a repeated or extended prompt restarts from there
     ckpt: Option<Rec>,
+    /// the checkpoint ring (D198): snapshots at every multiple of `stride` positions of the prefill, sorted by `len`; each one
+    /// is valid for the first `len` tokens of the session. At most `max_slots` of them (memory = `max_slots` states).
+    ring: Vec<Rec>,
+    stride: usize,
+    max_slots: usize,
+}
+
+/// Memory rule of the ring: `budget` bytes (default 256 MiB, `BURITI_Q35_RING_MB` overrides it for experiments) hold at most
+/// 32 snapshots of `state_bytes` each; the stride spreads them over the whole context (`ceil(ctx / slots)` rounded up to a
+/// multiple of 64, at least 64), so a session never keeps more than `ctx / stride <= slots` snapshots. A model whose state
+/// does not fit twice in the budget (the 27B: hundreds of MB) gets no ring (0, 0), the behaviour of before.
+/// Returns `(stride, max_slots)`.
+pub(super) fn ring_plan(state_bytes: usize, ctx: usize, budget: usize) -> (usize, usize) {
+    let slots = if state_bytes == 0 { 0 } else { (budget / state_bytes).min(32) };
+    if slots < 2 || ctx < 128 {
+        return (0, 0);
+    }
+    let stride = ctx.div_ceil(slots).div_ceil(64) * 64;
+    let stride = stride.max(64);
+    (stride, (ctx / stride).min(slots))
+}
+
+fn ring_budget() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_Q35_RING_MB").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(256) << 20)
 }
 
 impl RecSlot {
@@ -166,22 +198,76 @@ impl RecSlot {
         self.ckpt = Some(self.cur.clone());
     }
 
+    /// Ring: how far a prefill batch that starts at `start` may go (`end` as asked): not past the next multiple of
+    /// `stride`, so the state can be snapshotted exactly there. Batches are bit-identical however they are split.
+    pub(crate) fn cap_batch(&self, start: usize, end: usize) -> usize {
+        if self.max_slots == 0 {
+            return end;
+        }
+        end.min((start / self.stride + 1) * self.stride)
+    }
+
+    /// Ring: called after a prefill batch; snapshots the live state when it sits on a multiple of `stride` (and is not the
+    /// last-token position, which `checkpoint` keeps).
+    pub(crate) fn mark(&mut self, last_cut: usize) {
+        let at = self.cur.len;
+        if self.max_slots == 0 || at == 0 || at % self.stride != 0 || at == last_cut {
+            return;
+        }
+        let snap = if planted(34) { self.cur.zeroed_keep_len() } else { self.cur.clone() };
+        self.ring.retain(|r| r.len != at);
+        self.ring.push(snap);
+        self.ring.sort_by_key(|r| r.len);
+        while self.ring.len() > self.max_slots {
+            self.ring.remove(0);
+        }
+    }
+
+    /// Snapshots held in the ring, for the tests.
+    #[cfg(test)]
+    pub(crate) fn ring_lens(&self) -> Vec<usize> {
+        self.ring.iter().map(|r| r.len).collect()
+    }
+
+    /// Tests: a ring with a chosen stride and slot count.
+    #[cfg(test)]
+    pub(crate) fn set_ring(&mut self, stride: usize, max_slots: usize) {
+        self.stride = stride.max(1);
+        self.max_slots = max_slots;
+        self.ring.clear();
+    }
+
     /// How many positions of the session may be kept when the new prompt shares `common` leading tokens with it, and the
     /// state afterwards equals the state after exactly that many positions. `common` is already limited to leave at
     /// least the last prompt token to compute.
     /// - the live state already is at `common`: keep it;
-    /// - else the checkpoint, if it is not beyond `common`: restore it;
+    /// - else the newest snapshot (the last-token checkpoint or a ring entry) that is not beyond `common`: restore it;
     /// - else zero the state and start from nothing.
+    /// Snapshots beyond the restored position describe tokens that are about to be replaced: they are dropped.
     pub(crate) fn resume(&mut self, common: usize) -> usize {
         if self.cur.len == common {
             return common;
         }
-        if let Some(c) = &self.ckpt {
-            let usable = c.len <= common && !planted(30);
-            if usable {
-                self.cur = c.clone();
-                return self.cur.len;
+        let lim = if planted(32) { usize::MAX } else { common }; // planted: a snapshot beyond the edit is used
+        let best = if planted(30) {
+            None
+        } else {
+            let from_ring = if planted(33) { None } else { self.ring.iter().filter(|r| r.len <= lim).max_by_key(|r| r.len) };
+            let from_ckpt = self.ckpt.as_ref().filter(|r| r.len <= lim);
+            match (from_ckpt, from_ring) {
+                (Some(a), Some(b)) => Some(if a.len >= b.len { a } else { b }),
+                (a, b) => a.or(b),
             }
+        };
+        if let Some(c) = best {
+            let c = c.clone();
+            let n = c.len;
+            self.cur = c;
+            self.ring.retain(|r| r.len <= n);
+            if self.ckpt.as_ref().is_some_and(|k| k.len > n) {
+                self.ckpt = None;
+            }
+            return n;
         }
         if planted(31) {
             // planted defect: keeps the old state while the cache is cut at 0 (a state not reset between conversations)
@@ -190,6 +276,7 @@ impl RecSlot {
         }
         self.cur = self.cur.zeroed();
         self.ckpt = None;
+        self.ring.clear();
         0
     }
 
@@ -206,14 +293,15 @@ impl RecSlot {
     }
 }
 
-pub(super) fn new_rec(q: &Q35) -> RecSlot {
+pub(super) fn new_rec(q: &Q35, ctx: usize) -> RecSlot {
     let lin = |l: &Q35Layer| matches!(l.mixer, Mixer::Lin(_));
     let cur = Rec {
         st: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.h_v * q.s * q.s] } else { Vec::new() }).collect(),
         conv: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.conv_dim * (q.conv_k - 1)] } else { Vec::new() }).collect(),
         len: 0,
     };
-    RecSlot { cur, ckpt: None }
+    let (stride, max_slots) = ring_plan(q.state_bytes(), ctx, ring_budget());
+    RecSlot { cur, ckpt: None, ring: Vec::new(), stride: stride.max(1), max_slots }
 }
 
 // ------------------------------------------------------------------ BURITI_DIAG phase timing (time per phase of the forward)
@@ -417,6 +505,125 @@ fn gdn_head_generic(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usiz
                 *x += d * kk;
             }
             o[j] = (if planted(20) && n > 1 { dot_reversed(row, qt) } else { dot8(row, qt) }) * scale;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Kimi Delta Attention (D198): SYNTHETIC ONLY
+
+/// One value head of Kimi Delta Attention (KDA) over `n` tokens, state `m` updated in place. It is the Gated DeltaNet of
+/// `gdn_head` with ONE change: the decay gate is a vector over the key channels (`g[t * g_stride + i]`, the log-decay of key
+/// channel `i`, <= 0) instead of one scalar per head. With the state stored as `M[j * S + i]` (`j` = value index, `i` = key
+/// index) the step is `M[j][i] *= exp(g[i])`, `d = (v - M k) * beta`, `M += d k^T`, `out = (M q) / sqrt(S)`: the operations after
+/// the decay are the ones of `gdn_head`, in the same order. Written from the published description of the recurrence
+/// (`S_t = (I - beta k k^T) Diag(alpha_t) S_{t-1} + beta k v^T`); no KDA model file was read or run, there is no loader and no
+/// model uses it: it is tested on synthetic data only, so no model may be marked native because of it.
+#[allow(clippy::too_many_arguments, dead_code)]
+fn kda_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], g_stride: usize, beta: &[f32], out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if gdn_avx2_enabled() {
+            assert!(m.len() >= s * s && out.len() >= n * s);
+            if n > 0 {
+                assert!(q.len() >= (n - 1) * q_stride + s && k.len() >= (n - 1) * k_stride + s && v.len() >= (n - 1) * v_stride + s && g.len() >= (n - 1) * g_stride + s && beta.len() >= n);
+            }
+            // SAFETY: AVX2 was detected at run time; the bounds the kernel reads and writes were asserted above.
+            return unsafe { kda_head_avx2(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, g_stride, beta, out) };
+        }
+    }
+    kda_head_generic(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, g_stride, beta, out)
+}
+
+#[allow(clippy::too_many_arguments, dead_code)]
+fn kda_head_generic(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], g_stride: usize, beta: &[f32], out: &mut [f32]) {
+    let scale = 1.0 / (s as f32).sqrt();
+    let mut delta = vec![0f32; s];
+    let mut eg = vec![0f32; s];
+    for t in 0..n {
+        let (qt, kt, vt) = (&q[t * q_stride..t * q_stride + s], &k[t * k_stride..t * k_stride + s], &v[t * v_stride..t * v_stride + s]);
+        for (i, e) in eg.iter_mut().enumerate() {
+            // planted 61: the gate of channel 0 for every channel (a per-head scalar by mistake)
+            *e = g[t * g_stride + if planted(61) { 0 } else { i }].exp();
+        }
+        let b = beta[t];
+        for j in 0..s {
+            let row = &mut m[j * s..(j + 1) * s];
+            if planted(60) {
+                // planted 60: the gate indexed by the value row instead of the key channel
+                let e = eg[j];
+                for x in row.iter_mut() {
+                    *x *= e;
+                }
+            } else {
+                for (x, e) in row.iter_mut().zip(&eg) {
+                    *x *= e;
+                }
+            }
+            delta[j] = (vt[j] - dot8(row, kt)) * b;
+        }
+        let o = &mut out[t * s..(t + 1) * s];
+        for j in 0..s {
+            let row = &mut m[j * s..(j + 1) * s];
+            let d = delta[j];
+            for (x, kk) in row.iter_mut().zip(kt) {
+                *x += d * kk;
+            }
+            o[j] = dot8(row, qt) * scale;
+        }
+    }
+}
+
+/// AVX2 version of `kda_head_generic` (no FMA, same operations and order, so the bytes are identical): the decay vector is
+/// multiplied lane by lane instead of broadcasting one scalar.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments, dead_code)]
+unsafe fn kda_head_avx2(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], g_stride: usize, beta: &[f32], out: &mut [f32]) {
+    use std::arch::x86_64::*;
+    let scale = 1.0 / (s as f32).sqrt();
+    let nv = s / 8;
+    let tail_from = nv * 8;
+    #[inline(always)]
+    unsafe fn red(acc: __m256) -> f32 {
+        let h = _mm_add_ps(_mm256_castps256_ps128(acc), _mm256_extractf128_ps(acc, 1));
+        let p = _mm_add_ps(h, _mm_shuffle_ps(h, h, 0b10_11_00_01));
+        _mm_cvtss_f32(_mm_add_ss(p, _mm_movehl_ps(p, p)))
+    }
+    let eg: Vec<f32> = (0..n * s).map(|x| g[(x / s) * g_stride + x % s].exp()).collect();
+    for j in 0..s {
+        let row = m.as_mut_ptr().add(j * s);
+        for t in 0..n {
+            let kt = k.as_ptr().add(t * k_stride);
+            let qt = q.as_ptr().add(t * q_stride);
+            let et = eg.as_ptr().add(t * s);
+            let mut acc = _mm256_setzero_ps();
+            for c in 0..nv {
+                let r = _mm256_mul_ps(_mm256_loadu_ps(row.add(c * 8)), _mm256_loadu_ps(et.add(c * 8)));
+                _mm256_storeu_ps(row.add(c * 8), r);
+                acc = _mm256_add_ps(acc, _mm256_mul_ps(r, _mm256_loadu_ps(kt.add(c * 8))));
+            }
+            let mut tail = 0f32;
+            for i in tail_from..s {
+                let r = *row.add(i) * *et.add(i);
+                *row.add(i) = r;
+                tail += r * *kt.add(i);
+            }
+            let dot = red(acc) + tail;
+            let d = (*v.get_unchecked(t * v_stride + j) - dot) * beta[t];
+            let dv = _mm256_set1_ps(d);
+            let mut acc = _mm256_setzero_ps();
+            for c in 0..nv {
+                let r = _mm256_add_ps(_mm256_loadu_ps(row.add(c * 8)), _mm256_mul_ps(dv, _mm256_loadu_ps(kt.add(c * 8))));
+                _mm256_storeu_ps(row.add(c * 8), r);
+                acc = _mm256_add_ps(acc, _mm256_mul_ps(r, _mm256_loadu_ps(qt.add(c * 8))));
+            }
+            let mut tail = 0f32;
+            for i in tail_from..s {
+                let r = *row.add(i) + d * *kt.add(i);
+                *row.add(i) = r;
+                tail += r * *qt.add(i);
+            }
+            *out.get_unchecked_mut(t * s + j) = (red(acc) + tail) * scale;
         }
     }
 }

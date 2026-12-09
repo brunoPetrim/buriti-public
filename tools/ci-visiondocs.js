@@ -23,6 +23,9 @@ const path = require("path");
 const zlib = require("zlib");
 const crypto = require("crypto");
 const smoke = require("./app-smoke");
+const { expandList } = require("./ci-list");
+const ALL_PARTS = ["vision", "docs", "watcher"];
+const resolveParts = (raw) => new Set(expandList(raw || ALL_PARTS.join(","), { all: ALL_PARTS, re: /,/ }).items); // `all` (any case, also inside the list) = every part
 const corpus = require("./ci-docs-corpus");
 
 const SCHEMA = "buriti-vision-docs/1";
@@ -128,7 +131,7 @@ function mmprojSha(src, id) {
 async function run(opts) {
   const out = opts.out || "ci-out";
   fs.mkdirSync(out, { recursive: true });
-  const parts = new Set((opts.parts || "vision,docs,watcher").split(",").map((s) => s.trim()).filter(Boolean));
+  const parts = resolveParts(opts.parts);
   const ownHome = !opts.home;
   const home = opts.home || fs.mkdtempSync(path.join(os.tmpdir(), "buriti-vd-home-"));
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "buriti-vd-work-"));
@@ -510,7 +513,7 @@ async function waitIndexJob(state, getId, sleepFn, tries = 240) {
   throw new Error("the index did not appear or its job did not finish (job " + JSON.stringify(last && last.job) + ", " + ((last && last.indexes) || []).length + " index(es) listed)");
 }
 
-module.exports = { waitIndexJob, run, finish, makeImage, encodePng, decodePng, toTile, crc32, parseBlocks, scoreAt, tally, mmprojSha, section, render, WINDOWS_D142, SCHEMA };
+module.exports = { ALL_PARTS, resolveParts, waitIndexJob, run, finish, makeImage, encodePng, decodePng, toTile, crc32, parseBlocks, scoreAt, tally, mmprojSha, section, render, WINDOWS_D142, SCHEMA };
 
 if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };

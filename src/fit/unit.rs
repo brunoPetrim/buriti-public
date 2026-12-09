@@ -477,3 +477,86 @@ fn table_rows_of_the_new_models_equal_what_their_headers_give() {
     let row = crate::fit_data::row_for("qwen3.5-2b").unwrap();
     assert_eq!((row.kv_full, row.state_bytes, row.ctx_train), (a.kv_full, a.state_bytes, a.ctx_train));
 }
+
+// ------------------------------------------------------------------------------------------------ the 8-bit KV cache (D198)
+
+/// With `kv_type = "q8_0"` the own engine keeps 34 bytes per 32 values instead of 64: the plan must say 34/64 of the f16 cache, for the
+/// own engine only, and the f16 plan must stay exactly what it was.
+#[test]
+fn the_8_bit_kv_cache_is_planned_at_34_over_64() {
+    let (q, l) = (qwen05(), llama1b());
+    for a in [&q, &l] {
+        let f16 = kv_bytes(a, 8192, NATIVE);
+        let q8 = kv_bytes(&a.clone().with_kv_type("q8_0"), 8192, NATIVE);
+        assert_eq!(q8, f16 * 34 / 64, "exactly the block size ratio");
+        assert_eq!(a.clone().with_kv_type("q8_0").kv_bytes_per_token_full(), a.kv_bytes_per_token_full() * 34 / 64);
+        // the default, an unknown value and any other spelling of f16 change nothing
+        for v in ["f16", "", "q4_0", "Q8"] {
+            assert_eq!(kv_bytes(&a.clone().with_kv_type(v), 8192, NATIVE), f16, "kv_type {v:?}");
+        }
+        // llama.cpp has no 8-bit cache here: its plan stays f16 even when the flag is on
+        assert_eq!(kv_bytes(&a.clone().with_kv_type("q8_0"), 8192, LLAMA), kv_bytes(a, 8192, LLAMA));
+    }
+    // the spelling the engine accepts (`kvq8::is_q8`: trimmed, any case)
+    assert!(qwen05().with_kv_type(" Q8_0 ").kv_q8);
+    // Qwen2.5 0.5B at 2048: 24 MiB f16 -> 12.75 MiB
+    assert_eq!(kv_bytes(&qwen05().with_kv_type("q8_0"), 2048, NATIVE), 24 * MB * 34 / 64);
+}
+
+/// The models that cannot use the 8-bit cache stay f16 in the plan: head_dim not a multiple of 32, Qwen3.5 and Qwen3-Next, gpt-oss,
+/// encoders, and a layout whose head dimension is unknown.
+#[test]
+fn models_that_cannot_use_the_8_bit_cache_stay_f16_in_the_plan() {
+    let stays = |a: Arch| {
+        let f16 = kv_bytes(&a, 4096, NATIVE);
+        let p = a.with_kv_type("q8_0");
+        assert!(!p.kv_q8);
+        assert_eq!(kv_bytes(&p, 4096, NATIVE), f16);
+    };
+    stays(Arch::dense("phi3", 32, 8, 80, 4096)); // 80 is not a multiple of 32
+    stays(Arch::dense("qwen35", 8, 2, 256, 262144)); // recurrent layers
+    stays(Arch::dense("qwen35moe", 8, 2, 256, 262144));
+    stays(Arch::dense("qwen3next", 12, 2, 256, 262144));
+    stays(Arch::dense("gpt-oss", 24, 8, 64, 131072));
+    stays(Arch::dense("llama", 16, 8, 320, 4096)); // above the attention scratch
+    stays(Arch { head_dim: 0, ..llama1b() }); // unknown
+    stays(Arch { unsupported: Some("mla"), ..llama1b() });
+    stays(Arch { act_per_token: 1000, ..llama1b() });
+    // a head dimension of 96 or 128 or 256 does use it
+    for hd in [32u32, 96, 128, 256] {
+        assert!(Arch::dense("llama", 16, 8, hd, 4096).with_kv_type("q8_0").kv_q8, "head_dim {hd}");
+    }
+    // header layouts carry the head dimension: Gemma 3 (256) yes, Qwen3.5 header no
+    let g = header("gemma3", &[("block_count", 26), ("context_length", 32768), ("embedding_length", 1152), ("attention.head_count", 4), ("attention.head_count_kv", 1), ("attention.key_length", 256), ("attention.sliding_window", 512)]);
+    assert_eq!(g.head_dim, 256);
+    assert!(g.with_kv_type("q8_0").kv_q8);
+    let q = header("qwen35", &[("block_count", 24), ("context_length", 262144), ("embedding_length", 2048), ("attention.head_count", 8), ("attention.head_count_kv", 2), ("attention.key_length", 256), ("attention.value_length", 256), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 16), ("ssm.inner_size", 2048), ("full_attention_interval", 4)]);
+    assert_eq!(q.head_dim, 256);
+    assert!(!q.with_kv_type("q8_0").kv_q8);
+}
+
+/// The verdict: on the processor the KV figure drops to 34/64 and the other figures do not move; on the GPU (its own f16 cache) the
+/// figure stays; the extra requests cost what the 8-bit slot plan says.
+#[test]
+fn the_verdict_uses_the_8_bit_cache_only_where_it_applies() {
+    let a = llama1b();
+    let f = fit(&spec(GB, Some(a.clone())), 8192, &pc(16), NATIVE, Processor::Cpu);
+    let q = fit(&spec(GB, Some(a.clone()).map(|a| a.with_kv_type("q8_0"))), 8192, &pc(16), NATIVE, Processor::Cpu);
+    assert_eq!((f.kv_mb, q.kv_mb), (256, 136), "256 MiB f16, 136 MiB in 8-bit blocks");
+    assert_eq!((f.weights_mb, f.overhead_mb), (q.weights_mb, q.overhead_mb));
+    assert_eq!(f.needed_mb - q.needed_mb, 120);
+    // llama.cpp is unchanged
+    let l = fit(&spec(GB, Some(a.clone().with_kv_type("q8_0"))), 8192, &pc(16), LLAMA, Processor::Cpu);
+    assert_eq!(l.kv_mb, 256);
+    // on the video memory the own engine keeps its f16 cache
+    let mut m = pc(16);
+    m.gpu = Some(mx940());
+    let g = fit(&spec(800 * MB, Some(a.clone().with_kv_type("q8_0"))), 2048, &m, NATIVE, Processor::Gpu);
+    assert_eq!(g.memory, "vram");
+    assert_eq!(g.kv_mb, fit(&spec(800 * MB, Some(a.clone())), 2048, &m, NATIVE, Processor::Gpu).kv_mb);
+    // extra simultaneous requests: same arithmetic as the slot plan with the 8-bit bytes
+    let a8 = a.clone().with_kv_type("q8_0");
+    let plan = crate::parallel::slots_plan(&crate::parallel::SlotsInput { setting: "4", ram_total_mb: 1 << 20, ram_available_mb: None, model_bytes: GB, kv_bytes_per_token: a8.kv_bytes_per_token_full(), ctx: 4096, cpu_threads: 8, gpu: crate::parallel::Gpu::None, reserved_mb: 0 });
+    assert_eq!(slots_extra_mb("4", &a8, 4096), plan.extra_mb());
+    assert!(slots_extra_mb("4", &a8, 4096) < slots_extra_mb("4", &a, 4096));
+}

@@ -20,11 +20,11 @@ on:
   workflow_dispatch:
     inputs:
       langs:
-        description: "Interface languages to check (comma separated codes)"
+        description: "Interface languages to check (comma separated codes, or: all = every interface language)"
         type: string
         default: "en,ar,ur,ja,th,de"
       suites:
-        description: "Suites to run (comma separated: ui,kbd,site,a11y,report)"
+        description: "Suites to run (comma separated: ui,kbd,site,a11y,report; or: all)"
         type: string
         default: "ui,kbd,site,a11y,report"
 

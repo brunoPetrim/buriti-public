@@ -669,7 +669,7 @@ fn the_reader_of_the_own_engine_refuses_a_split_model_with_a_clear_message() {
 
 use crate::hfmodel::{
     gate::testenv::{Switch, ENV},
-    testkit_model::{mlx_dir_with, spec_qwen3, Extra, TinySpec},
+    testkit_model::{float_dir, mlx_dir_with, spec_qwen3, Extra, TinySpec},
     testkit_tok::toy_tokenizer_json,
 };
 use crate::mlx_hf::{self, git_blob_id, planted};
@@ -716,6 +716,28 @@ fn mlx_repos() -> &'static HashMap<String, MlxRepo> {
         let mut nost = make(&|_| {});
         nost.remove("model.safetensors");
         m.insert("nost".into(), mk(nost, &[]));
+        // float repositories (the Safetensors tab): same files, bf16 weights, no quantization section
+        let fmake = |edit: &dyn Fn(&mut Value)| -> RepoFiles {
+            let d = float_dir(&spec, 3, &Extra::default());
+            let mut c: Value = serde_json::from_slice(&std::fs::read(d.path.join("config.json")).unwrap()).unwrap();
+            edit(&mut c);
+            let mut f = RepoFiles::new();
+            f.insert("config.json".into(), c.to_string().into_bytes());
+            f.insert("model.safetensors".into(), std::fs::read(d.path.join("model.safetensors")).unwrap());
+            f.insert("tokenizer.json".into(), tok.clone().into_bytes());
+            f.insert("tokenizer_config.json".into(), b"{}".to_vec());
+            f
+        };
+        m.insert("fgood".into(), mk(fmake(&|_| {}), &st));
+        m.insert("fbadsha".into(), mk(fmake(&|_| {}), &st));
+        m.get_mut("fbadsha").unwrap().wrong_sha.push("model.safetensors");
+        // a repository whose config.json says "float" but whose weights are the packed MLX ones: only the folder itself can tell
+        let mut liar = make(&|_| {});
+        let mut c: Value = serde_json::from_slice(&liar["config.json"]).unwrap();
+        c.as_object_mut().unwrap().remove("quantization");
+        c.as_object_mut().unwrap().remove("quantization_config");
+        liar.insert("config.json".into(), c.to_string().into_bytes());
+        m.insert("liar".into(), mk(liar, &st));
         m.insert("badblob".into(), mk(make(&|_| {}), &st));
         m.get_mut("badblob").unwrap().wrong_blob.push("config.json");
         m.insert("badsha".into(), mk(make(&|_| {}), &st));
@@ -937,7 +959,10 @@ async fn the_macos_gate_stops_the_download_before_any_request() {
     let n0 = n_requests();
     let (st, body) = r.post("/mlx/hf/download", &json!({ "input": "mlxtest/good" })).await;
     assert_eq!((st, code(&body).as_str()), (400, "err_mlx_platform"));
-    assert!(seen_since(n0).is_empty(), "nothing was requested");
+    // since the Safetensors tab (float folders are allowed everywhere) the answer comes after the listing and config.json of the
+    // pinned commit, never after a weight: no weight, tokenizer or folder is requested
+    let log = seen_since(n0);
+    assert!(!fetched(&log, "good", "model.safetensors") && !fetched(&log, "good", "tokenizer.json"), "{log:?}");
     assert!(!r.models.join("mlx").exists());
     // the lookup is data only and works everywhere
     r.ok("/mlx/hf/lookup", &json!({ "input": "mlxtest/good" })).await;
@@ -1022,4 +1047,83 @@ async fn planted_bugs_let_the_bad_repositories_through() {
     assert!(mlx_dir_of(&r, "mlxtest--badweights").is_dir());
     bug(0);
     assert!(crate::hfmodel::arch::inspect(&mlx_dir_of(&r, "mlxtest--badweights")).is_err(), "and the judgement of the folder does see the damage");
+}
+
+// ------------------------------------------------------------------------------------ Safetensors tab (float repositories)
+
+#[tokio::test]
+async fn a_float_repository_downloads_on_any_platform_through_the_st_route_with_kind_st() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(None);
+    let r = rig().await;
+    let v = r.ok("/st/hf/download", &json!({ "input": "mlxtest/fgood" })).await;
+    assert_eq!((v["job"].clone(), v["id"].clone()), (json!("st:mlxtest--fgood"), json!("mlxtest--fgood")));
+    let j = r.finished("st:mlxtest--fgood").await;
+    assert_eq!((j["state"].clone(), j["kind"].clone()), (json!("done"), json!("st")), "{j}");
+    let dir = mlx_dir_of(&r, "mlxtest--fgood");
+    for (name, data) in &mlx_repos()["fgood"].files {
+        assert_eq!(&std::fs::read(dir.join(name)).unwrap(), data, "{name}");
+    }
+    assert!(crate::hfmodel::gate::folder_is_float(&dir) && crate::hfmodel::arch::inspect(&dir).is_ok());
+    let cat = r.json("/st/catalog").await;
+    let added = cat["added"].as_array().unwrap();
+    assert_eq!((added.len(), added[0]["id"].clone(), added[0]["source"]["repo"].clone()), (1, json!("mlxtest--fgood"), json!("mlxtest/fgood")), "{cat}");
+    // the lookup (data only) says float
+    let l = r.ok("/mlx/hf/lookup", &json!({ "input": "mlxtest/fgood" })).await;
+    assert_eq!(l["quant"], json!("float"));
+}
+
+#[tokio::test]
+async fn the_mlx_route_also_takes_a_float_repository_off_macos_and_still_refuses_a_quantized_one() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let _s = Switch::set(None);
+    let r = rig().await;
+    let n0 = n_requests();
+    let (st, body) = r.post("/mlx/hf/download", &json!({ "input": "mlxtest/good" })).await;
+    assert_eq!((st, code(&body).as_str()), (400, "err_mlx_platform"), "{body}");
+    assert!(!fetched(&seen_since(n0), "good", "model.safetensors"));
+    assert!(!r.models.join("mlx").join("mlxtest--good").exists());
+    let v = r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/fgood" })).await;
+    assert_eq!(v["job"], json!("mlx:mlxtest--fgood"));
+    assert_eq!(r.finished("mlx:mlxtest--fgood").await["state"], "done");
+}
+
+#[tokio::test]
+async fn the_st_route_refuses_a_quantized_repository_before_any_weight_is_requested() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    for sw in [None, Some("1")] {
+        let _s = Switch::set(sw);
+        let r = rig().await;
+        let n0 = n_requests();
+        let (st, body) = r.post("/st/hf/download", &json!({ "input": "mlxtest/good" })).await;
+        assert_eq!((st, code(&body).as_str()), (400, "err_st_not_float"), "{sw:?}: {body}");
+        let log = seen_since(n0);
+        assert!(!fetched(&log, "good", "model.safetensors") && !fetched(&log, "good", "tokenizer.json"), "{log:?}");
+        assert!(!r.models.join("mlx").exists());
+        assert!(r.state.downloads.list().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_float_repository_with_a_wrong_sha256_leaves_no_folder_and_a_lying_config_is_caught_by_the_folder() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(None);
+    let r = rig().await;
+    r.ok("/st/hf/download", &json!({ "input": "mlxtest/fbadsha" })).await;
+    let j = r.finished("st:mlxtest--fbadsha").await;
+    assert_eq!(j["state"], "error", "{j}");
+    assert_eq!(code(j["message"].as_str().unwrap()).as_str(), "err_sha", "{j}");
+    assert!(!mlx_dir_of(&r, "mlxtest--fbadsha").exists());
+    // config says float, the weights are packed: judged again from the folder after the download, then deleted
+    r.ok("/st/hf/download", &json!({ "input": "mlxtest/liar" })).await;
+    let j = r.finished("st:mlxtest--liar").await;
+    assert_eq!(j["state"], "error", "{j}");
+    assert!(!mlx_dir_of(&r, "mlxtest--liar").exists() && !r.models.join("mlx").join("mlxtest--liar.partdir").exists());
 }

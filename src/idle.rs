@@ -291,6 +291,14 @@ impl Engine for IdleEngine {
         self.core.inner.embed(job).await
     }
 
+    fn idle_remaining(&self) -> Option<Duration> {
+        let s = self.core.st();
+        if s.sleeping.is_some() || s.settings.is_none() || s.busy > 0 {
+            return None;
+        }
+        s.limit.map(|l| l.saturating_sub(s.last.elapsed()))
+    }
+
     fn vision(&self) -> Option<crate::image::VisionCaps> {
         if let Some(c) = &self.core.st().sleeping {
             return c.vision;
@@ -314,6 +322,10 @@ impl Engine for IdleEngine {
 
     fn supports_constraint(&self) -> bool {
         self.core.inner.supports_constraint()
+    }
+
+    fn count_prompt_tokens(&self, messages: &[crate::engine::ChatMsg], thinking: bool) -> Option<usize> {
+        self.core.inner.count_prompt_tokens(messages, thinking)
     }
 }
 

@@ -22,6 +22,7 @@ const path = require("path");
 const net = require("net");
 const http = require("http");
 const crypto = require("crypto");
+const { expandList, langsOfInterface } = require("./ci-list.js");
 const { suiteA11y, suiteReport } = require("./browser-suites.js"); // D159: the accessibility and the "report a problem" suites
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -266,10 +267,14 @@ const PROBE_STOP = `(() => {
 })()`;
 
 // ---------------------------------------------------------------- the suites
+// `all` (any case, alone or in the list) = every suite / every interface language of web/i18n.js (tools/ci-list.js); other names are kept as given
+const ALL_SUITES = ["ui", "kbd", "site", "a11y", "report"];
+const resolveSuites = (raw) => expandList(raw, { all: ALL_SUITES, re: /,/ }).items;
+const resolveLangs = (raw) => expandList(raw, { all: langsOfInterface(), re: /,/ }).items;
 async function main() {
   const browser = arg("browser", "chrome");
-  const suites = arg("suites", "ui,kbd,site,a11y,report").split(",");
-  const langs = arg("langs", "en,ar,ur,ja,th,de").split(",");
+  const suites = resolveSuites(arg("suites", "ui,kbd,site,a11y,report"));
+  const langs = resolveLangs(arg("langs", "en,ar,ur,ja,th,de"));
   const outDir = arg("out", process.env.BURITI_CI_OUT || "ci-out");
   const shotDir = path.join(outDir, "shots");
   fs.mkdirSync(shotDir, { recursive: true });
@@ -468,4 +473,4 @@ async function suiteSiteRun(be, R, check, saveShot, urlFor) {
 }
 
 if (require.main === module) main().catch((e) => { console.error("browser-check failed:", e.message); process.exit(0); });
-module.exports = { WebDriver, Chrome, wsConnect, PROBE_UI, PROBE_SITE, PROBE_STOP, startApp, makeBackend, KEYS, VK };
+module.exports = { ALL_SUITES, resolveSuites, resolveLangs, WebDriver, Chrome, wsConnect, PROBE_UI, PROBE_SITE, PROBE_STOP, startApp, makeBackend, KEYS, VK };

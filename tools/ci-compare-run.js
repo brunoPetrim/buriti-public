@@ -12,6 +12,7 @@ const os = require("os");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
 const L = require("./ci-llama.js");
+const { expandList } = require("./ci-list.js");
 const C = require("./ci-compare.js");
 const smoke = require("./app-smoke.js");
 
@@ -67,13 +68,17 @@ function machineNow() {
 function noteData(out, name, status, msg) { try { fs.mkdirSync(out, { recursive: true }); fs.appendFileSync(path.join(out, "data.tsv"), `${name}\t${status}\t${String(msg).replace(/[\t\r\n]+/g, " ")}\n`); } catch (_) {} }
 
 // ---------------------------------------------------------------- plan (the matrix of a workflow)
+// `all` anywhere in the formats list (any case) is handed on as the single word "all"; runChatModel expands it from the files of the model
+const normFormats = (f) => (f && expandList(f).all ? "all" : f || "");
 function planMatrix(models, o) {
   const include = [];
   const oses = o.oses ? String(o.oses).split(",").map((s) => s.trim()).filter(Boolean) : null;
   const badOs = (oses || []).filter((x) => !PLATFORMS[x]);
   if (badOs.length) throw new Error(`unknown runner(s): ${badOs.join(", ")}; known: ${Object.keys(PLATFORMS).join(", ")}`);
-  const wanted = o.models ? o.models.split(",").map((s) => s.trim()).filter(Boolean) : null;
-  const unknown = (wanted || []).filter((w) => !models[w] || models[w].suite !== o.suite);
+  // `all` (any case, alone or inside the list) = every model of the suite (an opt-in model still needs its own input); tools/ci-list.js
+  const wantedList = o.models ? expandList(o.models) : null;
+  const wanted = wantedList && !wantedList.all ? wantedList.items : null;
+  const unknown = (wantedList ? wantedList.items : []).filter((w) => !models[w] || models[w].suite !== o.suite);
   if (unknown.length) throw new Error(`unknown model(s) for suite ${o.suite}: ${unknown.join(", ")}; known: ${Object.keys(models).filter((k) => models[k].suite === o.suite).join(", ")}`);
   for (const [id, m] of Object.entries(models)) {
     if (m.suite !== o.suite) continue;
@@ -82,7 +87,7 @@ function planMatrix(models, o) {
     for (const p of m.platforms || Object.keys(PLATFORMS)) {
       if (oses && !oses.includes(p)) continue; // the runner boxes of the workflow
       if (p === "macos-15" && o.suite === "moe-code" && !o.macos && !oses) continue; // "Linux first" (an explicit runner choice wins)
-      include.push({ model: id, os: p, name: `${m.title.split(" (")[0]} on ${PLATFORMS[p]}`, formats: o.formats || "", extended: !!o.extended });
+      include.push({ model: id, os: p, name: `${m.title.split(" (")[0]} on ${PLATFORMS[p]}`, formats: normFormats(o.formats), extended: !!o.extended });
     }
   }
   return { include };
@@ -415,11 +420,20 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
 }
 
 // ---------------------------------------------------------------- the model kinds
+// The files to run for one model. Empty = the model's default list; `all` (any case, alone or inside the list) = every non-float file of the model
+// (default and extended variants included), from the one table tools/ci-compare-models.json; other names are kept for the caller to validate.
+function variantLabels(formats, spec) {
+  const fx = formats ? expandList(formats) : null; // commas and/or spaces: the workflow description lists the labels with spaces and people paste them as they are (2026-12-08: six jobs died on 'unknown variant')
+  if (!fx || (!fx.all && fx.items.length === 0)) return spec.default_variants || ["Q4_K_M"];
+  if (!fx.all) return fx.items;
+  const fl = spec.float_variant || "F16";
+  return [...new Set([...Object.keys(spec.files).filter((l) => l !== fl), ...fx.items])];
+}
 async function runChatModel(ctx, id, spec, o) {
   const out = { id, title: spec.title, kind: "chat", variants: [] };
   const models = path.join(ctx.home, "models");
   fs.mkdirSync(models, { recursive: true });
-  const labels = (o.formats ? o.formats.split(",").map((s) => s.trim()).filter(Boolean) : null) || spec.default_variants || ["Q4_K_M"];
+  const labels = variantLabels(o.formats, spec);
   let list = labels.slice();
   if (o.extended && spec.extended_variants) list.push(...spec.extended_variants.filter((x) => !list.includes(x)));
   const unknown = list.filter((l) => !spec.files[l]);
@@ -644,7 +658,7 @@ async function runMain(a) {
   return comp;
 }
 
-module.exports = { normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
+module.exports = { variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

@@ -265,6 +265,15 @@ pub trait Engine: Send + Sync {
     fn supports_constraint(&self) -> bool {
         false
     }
+    /// Tokens of the chat prompt the loaded model would get for `messages` (`/v1/messages/count_tokens`). `None` = this engine cannot
+    /// count them (llama.cpp tokenizes inside its own process).
+    fn count_prompt_tokens(&self, _messages: &[ChatMsg], _thinking: bool) -> Option<usize> {
+        None
+    }
+    /// Time left before the idle unload (D85) takes the model out of memory; `None` = never unloads, not loaded, or no idle layer (CLI `ps`).
+    fn idle_remaining(&self) -> Option<std::time::Duration> {
+        None
+    }
     /// Embeddings (`/v1/embeddings`) com o modelo carregado. Só o motor próprio os calcula (D77); o llama.cpp recusa.
     async fn embed(&self, _job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {
         Err(format!("{} embeddings are only available in Buriti's own engine (Settings, Engine); with llama.cpp this route is not used.", BAD_REQUEST))

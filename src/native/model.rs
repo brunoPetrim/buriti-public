@@ -41,6 +41,15 @@ pub(crate) mod lora_tests;
 #[cfg(test)]
 #[path = "spec_tests.rs"]
 mod spec_tests;
+// Continuous batching, model side (`forward_multi`: one decode token for each of several sessions in one pass); see `batch.rs`.
+#[path = "multi.rs"]
+pub(crate) mod multi;
+#[cfg(test)]
+#[path = "multi_tests.rs"]
+mod multi_tests;
+#[cfg(test)]
+#[path = "batch_spike_tests.rs"]
+mod batch_spike_tests;
 #[cfg(test)]
 #[path = "golden_tests.rs"]
 pub(crate) mod golden_tests;
@@ -199,14 +208,15 @@ impl Tensor {
         }
         let n = self.rows * self.row_bytes;
         self.rep = match self.dtype {
-            Dtype::Q4K => Repacked::new(&mm[self.off..self.off + n], self.rows, self.cols),
+            // ARM64: `new` is x86-only (None there), `new_arm` is ARM64-only (None on x86): bit-identical to the NEON kernels of neon.rs
+            Dtype::Q4K => Repacked::new(&mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q4K, &mm[self.off..self.off + n], self.rows, self.cols)),
             // Q5_K (D84): chave de diagnostico BURITI_NO_REPACK_Q5K
             Dtype::Q5K if super::repack::q5k_enabled() => Repacked::new_q5(&mm[self.off..self.off + n], self.rows, self.cols),
-            Dtype::Q6K if super::repack::q6_enabled() => Repacked::new_q6(&mm[self.off..self.off + n], self.rows, self.cols),
+            Dtype::Q6K if super::repack::q6_enabled() => Repacked::new_q6(&mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q6K, &mm[self.off..self.off + n], self.rows, self.cols)),
             // formatos de bloco de 32 (D81); cada um tem a sua chave de diagnóstico BURITI_NO_REPACK_<formato>
-            Dtype::Q8_0 if super::repack::enabled32(Kind32::Q8_0) => Repacked::new32(Kind32::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols),
-            Dtype::Q5_0 if super::repack::enabled32(Kind32::Q5_0) => Repacked::new32(Kind32::Q5_0, &mm[self.off..self.off + n], self.rows, self.cols),
-            Dtype::Q4_0 if super::repack::enabled32(Kind32::Q4_0) => Repacked::new32(Kind32::Q4_0, &mm[self.off..self.off + n], self.rows, self.cols),
+            Dtype::Q8_0 if super::repack::enabled32(Kind32::Q8_0) => Repacked::new32(Kind32::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols)),
+            Dtype::Q5_0 if super::repack::enabled32(Kind32::Q5_0) => Repacked::new32(Kind32::Q5_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q5_0, &mm[self.off..self.off + n], self.rows, self.cols)),
+            Dtype::Q4_0 if super::repack::enabled32(Kind32::Q4_0) => Repacked::new32(Kind32::Q4_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q4_0, &mm[self.off..self.off + n], self.rows, self.cols)),
             // Q2_K / Q3_K (k10): bit-identical to the original kernels; switches BURITI_NO_REPACK_Q2K / _Q3K
             Dtype::Q2K if super::repack_ik::enabled_ik(IkKind::Q2K) => Repacked::new_ik(IkKind::Q2K, &mm[self.off..self.off + n], self.rows, self.cols),
             Dtype::Q3K if super::repack_ik::enabled_ik(IkKind::Q3K) => Repacked::new_ik(IkKind::Q3K, &mm[self.off..self.off + n], self.rows, self.cols),
@@ -868,7 +878,7 @@ impl Model {
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        self.cfg.head_dim % kvq8::QB == 0 && self.cfg.head_dim <= super::vmath::MAX_HEAD_DIM && self.q35.is_none() && self.oss.is_none()
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.oss.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
@@ -896,7 +906,7 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             spans: Vec::new(),
-            rec: self.q35.as_ref().map(qwen35::new_rec),
+            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)),
             ctx,
             // Qwen3.5: only the full-attention layers keep a KV cache
             k: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),

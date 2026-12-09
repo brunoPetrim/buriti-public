@@ -602,3 +602,76 @@ fn mlx_real_model_long_prompt_last_position() {
     st.add(&last[1].1, &last[0].1);
     println!("{}", st.line(&format!("{la} vs {lb} [last position of a {}-token prompt]", last[0].0.len())));
 }
+
+/// Safetensors tab (m6, 2026-12-08): a plain FLOAT folder through the entry the tab uses (`Model::load(folder)` -> `open_dir`), checks that
+/// need no llama.cpp: greedy 32 tokens of the chat prompt (printed, read by a person), and, when a GGUF of the same model is given,
+/// the token ids of 3 texts and of the chat prompt against that GGUF's tokenizer and the logits against it at every position
+/// (teacher forcing, full-vocabulary log-softmax; the reference is the GGUF, so the lines read "folder vs GGUF").
+///   BURITI_TEST_ST_DIR=<float folder>   [BURITI_TEST_ST_GGUF=<F16 or Q8_0 GGUF of the same model>] [BURITI_TEST_ST_GGUF_LABEL=F16]
+/// `cargo test st_real -- --ignored --nocapture --test-threads=1`. One model in memory at a time.
+#[test]
+#[ignore]
+fn st_real_float_folder_greedy_ids_and_logits() {
+    let Some(dir) = dir_or_skip("BURITI_TEST_ST_DIR") else { return };
+    let gguf = env_path("BURITI_TEST_ST_GGUF").filter(|p| p.is_file());
+    st_real_one(&dir, gguf.as_deref(), &label("BURITI_TEST_ST_GGUF_LABEL", "GGUF"));
+}
+
+/// Several models in one run (one cargo invocation): `BURITI_TEST_ST_LIST` = a JSON file `[{"dir","ids_gguf","ref_gguf","label"}]`
+/// (`ids_gguf`: any GGUF of the same model, for the token ids; `ref_gguf`: an F16/Q8_0 GGUF for the logits; both optional).
+/// Per model: `st_real_one`, then the converter check (keep and F16 files bit-identical to the loader, ids against `ids_gguf`).
+/// `BURITI_TEST_ST_SCRATCH` = where the converted files are written (and removed).
+#[test]
+#[ignore]
+fn st_real_all() {
+    let Some(list) = dir_or_skip("BURITI_TEST_ST_LIST") else { return };
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(list).expect("read list")).expect("list json");
+    let scratch = env_path("BURITI_TEST_ST_SCRATCH").unwrap_or_else(std::env::temp_dir);
+    for e in v.as_array().expect("array") {
+        let dir = PathBuf::from(e["dir"].as_str().unwrap());
+        let p = |k: &str| e[k].as_str().map(PathBuf::from).filter(|p| p.is_file());
+        println!("=================== {}", dir.display());
+        st_real_one(&dir, p("ref_gguf").as_deref(), e["label"].as_str().unwrap_or("GGUF"));
+        println!("--- converter check (keep and F16, bit-identical to the loader; ids against the GGUF)");
+        crate::hfmodel::arch::convert::tests::convert_real_check(&dir, p("ids_gguf").or_else(|| p("ref_gguf")), scratch.clone());
+        println!("--- converter check passed for {}", dir.display());
+    }
+}
+
+fn st_real_one(dir: &Path, gguf: Option<&Path>, lg: &str) {
+    let dir = dir.to_path_buf();
+    let t0 = std::time::Instant::now();
+    let m = load(&dir);
+    println!("loaded {} in {:?}", dir.display(), t0.elapsed());
+    let prompts = build_prompts(&m);
+    for p in &prompts {
+        println!("{}: {} ids", p.name, p.ids.len());
+    }
+    let chat = prompts.last().unwrap();
+    let out = greedy(&m, &chat.ids, 32);
+    println!("GREEDY32 {:?}", m.tok.render_all(&out));
+    assert!(out.len() == 32);
+    let folder_lps: Vec<Vec<Vec<f32>>> = prompts.iter().map(|pr| all_logprobs(&m, &pr.ids)).collect();
+    let folder_ids: Vec<Vec<u32>> = prompts.iter().map(|p| p.ids.clone()).collect();
+    drop(m);
+    let Some(g) = gguf else {
+        println!("no GGUF given: ids and logits not compared");
+        return;
+    };
+    let r = load(g);
+    let rp = build_prompts(&r);
+    for (a, b) in folder_ids.iter().zip(&rp) {
+        assert_eq!(a, &b.ids, "token ids differ from the GGUF tokenizer on {}", b.name);
+    }
+    println!("token ids EQUAL to the {lg} GGUF on {} prompts (3 texts + the chat prompt)", rp.len());
+    let mut all = Stats::default();
+    let mut first = Stats::default();
+    for (pi, pr) in rp.iter().enumerate() {
+        let ref_lps = all_logprobs(&r, &pr.ids);
+        for (pos, (rl, fl)) in ref_lps.iter().zip(&folder_lps[pi]).enumerate() {
+            if pos == 0 { first.add(rl, fl) } else { all.add(rl, fl) }
+        }
+    }
+    println!("{}", all.line(&format!("folder vs {lg} [positions >= 1]")));
+    println!("{}", first.line(&format!("folder vs {lg} [position 0 of each prompt]")));
+}

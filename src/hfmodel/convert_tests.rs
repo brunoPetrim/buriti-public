@@ -235,7 +235,13 @@ fn kv_encoding_round_trips_through_the_reader() {
 #[ignore]
 fn convert_real_folder_matches_the_loader_bit_for_bit() {
     let Some(dir) = std::env::var_os("BURITI_TEST_CONVERT_DIR").map(PathBuf::from) else { return };
-    let scratch = std::env::var_os("BURITI_TEST_CONVERT_OUT").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("buriti-convert-real-{}", std::process::id()));
+    convert_real_check(&dir, std::env::var_os("BURITI_TEST_CONVERT_GGUF").map(PathBuf::from), std::env::var_os("BURITI_TEST_CONVERT_OUT").map(PathBuf::from).unwrap_or_else(std::env::temp_dir));
+}
+
+/// The body of the real-folder check (also called by `real_tests::st_real_all`): the converted files (keep and F16) against the loader,
+/// bit for bit, and the token ids against `known` (a GGUF of the same model) when given. Writes into a scratch folder under `out`.
+pub(crate) fn convert_real_check(dir: &std::path::Path, known: Option<PathBuf>, out_root: PathBuf) {
+    let scratch = out_root.join(format!("buriti-convert-real-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
@@ -262,7 +268,7 @@ fn convert_real_folder_matches_the_loader_bit_for_bit() {
             assert_eq!(mf.tok.encode_plain(t), prompts[i], "plain ids of text {i}");
         }
         assert_eq!(mf.tok.chat_prompt(&chat), *prompts.last().unwrap(), "chat template ids");
-        if let Some(g) = std::env::var_os("BURITI_TEST_CONVERT_GGUF").map(PathBuf::from) {
+        if let Some(g) = known.clone() {
             let known = Model::load_with(&g, false).unwrap();
             for (i, t) in texts.iter().enumerate() {
                 assert_eq!(known.tok.encode_plain(t), prompts[i], "ids vs the reference GGUF, text {i}");

@@ -73,7 +73,7 @@ impl Engine for LlamaServerEngine {
     async fn start(&self, s: &Settings) -> Result<(), String> {
         self.stop().await;
         *self.last_error.lock().await = None;
-        crate::hfmodel::gate::check_engine_start(s, "llama")?; // MLX/HF: needs the own engine
+        crate::hfmodel::gate::check_engine_start(s, "llama", &self.paths)?; // MLX/HF: needs the own engine
 
         let bin = self.paths.engine_binary();
         if !bin.is_file() {

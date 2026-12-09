@@ -35,7 +35,9 @@ use crate::{
 
 pub fn router(state: Shared) -> Router<Shared> {
     Router::new()
-        .route("/models", get(models))
+        .route("/models", get(crate::anthropic::models_handler)) // OpenAI shape, or Anthropic's with `anthropic-version`
+        .route("/messages", post(crate::anthropic::messages_handler)) // Anthropic Messages API subset
+        .route("/messages/count_tokens", post(crate::anthropic::count_tokens_handler))
         .route("/chat/completions", post(chat_completions))
         .route("/completions", post(completions))
         .route("/responses", post(crate::responses::handler)) // D103
@@ -64,6 +66,9 @@ pub(crate) fn oai_err(status: StatusCode, kind: &str, msg: impl Into<String>) ->
 
 /// Host de loopback (contra DNS rebinding) e chave da API (contra outros sites e programas locais).
 async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
+    // the Anthropic routes (and clients that send `anthropic-version`) get their error shape
+    let anth = crate::anthropic::wants_anthropic_errors(req.headers(), req.uri().path());
+    let deny = |msg: &str| if anth { crate::anthropic::err(StatusCode::UNAUTHORIZED, "authentication_error", msg) } else { oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", msg) };
     let host_ok = req
         .headers()
         .get(header::HOST)
@@ -74,7 +79,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         })
         .unwrap_or(false);
     if !host_ok {
-        return oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", "Invalid Host: use http://127.0.0.1:<port>/v1");
+        return deny("Invalid Host: use http://127.0.0.1:<port>/v1");
     }
     let given = req
         .headers()
@@ -86,7 +91,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         .unwrap_or("");
     let key = st.api_key.read().await.clone();
     if given.is_empty() || !ct_eq(given, &key) {
-        return oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", "API key missing or incorrect. Copy the key from the \"API\" screen of Buriti and send `Authorization: Bearer <key>`.");
+        return deny("API key missing or incorrect. Copy the key from the \"API\" screen of Buriti and send `Authorization: Bearer <key>` (or `x-api-key: <key>`).");
     }
     next.run(req).await
 }
@@ -99,7 +104,7 @@ pub(crate) fn model_id(s: &crate::config::Settings) -> String {
     }
 }
 
-async fn models(State(st): State<Shared>) -> Json<Value> {
+pub(crate) async fn models(State(st): State<Shared>) -> Json<Value> {
     let id = model_id(&*st.settings.read().await);
     let mut data: Vec<Value> = if id.is_empty() { vec![] } else { vec![json!({ "id": id, "object": "model", "created": 0, "owned_by": "buriti" })] };
     // extensão do Buriti (D79): se o modelo carregado aceita `tools`, em que formato e com que ressalvas (ou o que usar no lugar)
@@ -133,10 +138,34 @@ fn parse_max_tokens(v: &Value) -> Option<u32> {
     v.get("max_tokens").or_else(|| v.get("max_completion_tokens")).and_then(Value::as_u64).map(|n| n.min(u32::MAX as u64) as u32)
 }
 
-/// The thinking switch (D173): `chat_template_kwargs.enable_thinking` (what llama-server and the editors send) wins over a top-level
-/// `enable_thinking`. Anything that is not a boolean counts as absent.
+/// The thinking switch (D173, D198): `chat_template_kwargs.enable_thinking` (what llama-server and the editors send) wins over a
+/// top-level `enable_thinking`, then come the spellings of other APIs: `thinking` (`{"type":"disabled"|"enabled"}` as Anthropic,
+/// DeepSeek and GLM send it, or a plain boolean), `reasoning_effort` (OpenAI: `"none"` = off, `minimal`/`low`/`medium`/`high`/
+/// `xhigh` = on) and `reasoning` (OpenRouter: `{"effort": ...}` or `{"enabled": bool}`). Anything unrecognised counts as absent.
 pub(crate) fn parse_enable_thinking(v: &Value) -> Option<bool> {
-    v.get("chat_template_kwargs").and_then(|k| k.get("enable_thinking")).and_then(Value::as_bool).or_else(|| v.get("enable_thinking").and_then(Value::as_bool))
+    let effort = |e: Option<&str>| match e.map(str::to_ascii_lowercase).as_deref() {
+        Some("none") | Some("off") | Some("disabled") => Some(false),
+        Some("minimal") | Some("low") | Some("medium") | Some("high") | Some("xhigh") => Some(true),
+        _ => None,
+    };
+    v.get("chat_template_kwargs")
+        .and_then(|k| k.get("enable_thinking"))
+        .and_then(Value::as_bool)
+        .or_else(|| v.get("enable_thinking").and_then(Value::as_bool))
+        .or_else(|| match v.get("thinking") {
+            Some(Value::Bool(b)) => Some(*b),
+            Some(t) => match t.get("type").and_then(Value::as_str) {
+                Some("disabled") => Some(false),
+                Some("enabled") | Some("adaptive") => Some(true),
+                _ => None,
+            },
+            None => None,
+        })
+        .or_else(|| effort(v.get("reasoning_effort").and_then(Value::as_str)))
+        .or_else(|| {
+            let r = v.get("reasoning")?;
+            r.get("enabled").and_then(Value::as_bool).or_else(|| effort(r.get("effort").and_then(Value::as_str)))
+        })
 }
 
 /// Parâmetros de amostragem do corpo do pedido. Valores fora da faixa são limitados à faixa válida (não viram erro:
@@ -851,6 +880,31 @@ mod tests {
         assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": { "enable_thinking": "no" }, "enable_thinking": null })), None);
         assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": null })), None);
         assert_eq!(parse_sampling(&json!({ "chat_template_kwargs": { "enable_thinking": false } })).enable_thinking, Some(false));
+    }
+
+    #[test]
+    fn thinking_switch_understands_the_other_api_spellings() {
+        // D198: reasoning_effort / thinking / reasoning; the explicit template kwargs and the plain field keep priority
+        let p = |v: Value| parse_enable_thinking(&v);
+        assert_eq!(p(json!({ "reasoning_effort": "none" })), Some(false));
+        assert_eq!(p(json!({ "reasoning_effort": "None" })), Some(false));
+        for e in ["minimal", "low", "medium", "high", "xhigh"] {
+            assert_eq!(p(json!({ "reasoning_effort": e })), Some(true), "{e}");
+        }
+        assert_eq!(p(json!({ "reasoning_effort": "banana" })), None);
+        assert_eq!(p(json!({ "reasoning_effort": 3 })), None);
+        assert_eq!(p(json!({ "thinking": { "type": "disabled" } })), Some(false));
+        assert_eq!(p(json!({ "thinking": { "type": "enabled", "budget_tokens": 100 } })), Some(true));
+        assert_eq!(p(json!({ "thinking": false })), Some(false));
+        assert_eq!(p(json!({ "thinking": { "type": "other" } })), None);
+        assert_eq!(p(json!({ "reasoning": { "effort": "none" } })), Some(false));
+        assert_eq!(p(json!({ "reasoning": { "enabled": false } })), Some(false));
+        assert_eq!(p(json!({ "reasoning": { "enabled": true, "effort": "none" } })), Some(true));
+        // priority
+        assert_eq!(p(json!({ "reasoning_effort": "none", "chat_template_kwargs": { "enable_thinking": true } })), Some(true));
+        assert_eq!(p(json!({ "reasoning_effort": "high", "enable_thinking": false })), Some(false));
+        assert_eq!(p(json!({ "reasoning_effort": "high", "thinking": { "type": "disabled" } })), Some(false));
+        assert_eq!(parse_sampling(&json!({ "reasoning_effort": "none" })).enable_thinking, Some(false));
     }
 
     #[test]

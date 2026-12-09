@@ -73,6 +73,10 @@ pub struct Arch {
     /// Encoder-only models of the own engine (`bert`, `gemma-embedding`): f32 elements of the working buffers one input token takes in
     /// the whole forward pass (they keep no KV cache). 0 for every other model.
     pub act_per_token: u64,
+    /// attention head dimension (K length; 0 = unknown): decides whether an 8-bit KV cache is possible (`kvq8::eligible_arch`)
+    pub head_dim: u32,
+    /// the plan assumes the 8-bit KV cache (`kv_type = "q8_0"`) of the own engine on the processor; set only by `with_kv_type`
+    pub kv_q8: bool,
     /// why the cache cannot be estimated (`mla`), if so
     pub unsupported: Option<&'static str>,
     /// `header` (read from the file) or `table` (published layout of a model that is not downloaded)
@@ -82,7 +86,7 @@ pub struct Arch {
 impl Arch {
     /// Dense layout: every layer has `kv_heads` heads of `head_dim` for K and for V.
     pub fn dense(name: &str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32) -> Arch {
-        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, unsupported: None, source: "table" }
+        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, unsupported: None, source: "table" }
     }
 
     /// `local_layers` of the `layers` use a sliding window of `window` tokens.
@@ -100,9 +104,19 @@ impl Arch {
         self
     }
 
-    /// Bytes of f16 KV cache one token takes when every layer keeps the whole context (the own engine).
+    /// Bytes of KV cache one token takes when every layer keeps the whole context (the own engine): f16, or 8-bit blocks when
+    /// `kv_q8` (see `with_kv_type`).
     pub fn kv_bytes_per_token_full(&self) -> u64 {
-        (self.kv_full + self.kv_local) * 2
+        crate::native::kvq8::plan_bytes((self.kv_full + self.kv_local) * 2, self.kv_q8)
+    }
+
+    /// The plan for the `kv_type` setting (D198): `kv_q8` is true only for `"q8_0"` AND when the own engine can really use it for
+    /// this model (`kvq8::eligible_arch`: head dimension a multiple of 32 within the scratch, not Qwen3.5/Next, not gpt-oss; an
+    /// encoder has no cache). Anything else stays f16. Only the own engine on the processor uses it: `kv_bytes` and the callers
+    /// apply it to that case alone.
+    pub fn with_kv_type(mut self, kv_type: &str) -> Arch {
+        self.kv_q8 = crate::native::kvq8::is_q8(kv_type) && self.act_per_token == 0 && self.unsupported.is_none() && crate::native::kvq8::eligible_arch(&self.name, self.head_dim as u64);
+        self
     }
 }
 
@@ -236,7 +250,8 @@ pub fn kv_bytes(a: &Arch, ctx: u32, engine: EngineKind) -> u64 {
         // an encoder of the own engine has no cache: the working buffers of one pass over `ctx` tokens (f32), nothing else grows
         EngineKind::Native if a.act_per_token > 0 => a.act_per_token * ctx * 4,
         // the own engine keeps the live state and one checkpoint of it per session (D167), llama.cpp one copy
-        EngineKind::Native => (a.kv_full + a.kv_local) * ctx * 2 + a.state_bytes * 2,
+        // (8-bit blocks when `a.kv_q8`, see `with_kv_type`; the recurrent state stays f32)
+        EngineKind::Native => crate::native::kvq8::plan_bytes((a.kv_full + a.kv_local) * ctx * 2, a.kv_q8) + a.state_bytes * 2,
         EngineKind::Llama { .. } => {
             let local_ctx = if a.window > 0 && a.name.starts_with("gemma") { ctx.min(a.window as u64 + SWA_BATCH) } else { ctx };
             a.kv_full * ctx * 2 + a.kv_local * local_ctx * 2 + a.state_bytes
@@ -333,7 +348,9 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
         hints.push(c("err_fit_hint_moe", &[], "Mixture-of-experts: the whole file must be readable the first time and only some experts work for each word. Its speed is not estimated here.".into()));
     }
 
+    // the plan the settings ask for (8-bit cache of the own engine on the processor) and the f16 one (the GPU keeps its own f16 cache, D198)
     let kv_mb_total = kv_bytes(arch, ctx_eff, engine) as f64 / MIB;
+    let kv_mb_f16 = if arch.kv_q8 { kv_bytes(&Arch { kv_q8: false, ..arch.clone() }, ctx_eff, engine) as f64 / MIB } else { kv_mb_total };
     let ram_usable = usable_ram_mb(m);
 
     // ---- where does it compute?
@@ -382,7 +399,7 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
     let (weights_mb, kv_mb, overhead_mb, available, memory, verdict_basis_gpu) = if on_gpu {
         let (_, avail, frac) = gpu_vram_need.unwrap_or((0.0, 0.0, 1.0));
         let (base, kv_part) = match engine {
-            EngineKind::Native => (OWN_GPU_BASE_MB, kv_mb_total),
+            EngineKind::Native => (OWN_GPU_BASE_MB, kv_mb_f16),
             EngineKind::Llama { .. } => (LLAMA_GPU_BASE_MB, kv_mb_total * frac),
         };
         (w_mb * frac, kv_part, base, avail, "vram", true)
@@ -391,7 +408,7 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
             EngineKind::Native => OWN_BASE_MB,
             EngineKind::Llama { .. } => LLAMA_BASE_MB,
         };
-        (w_mb, kv_mb_total, base, ram_usable, "ram", false)
+        (w_mb * own_repack_factor(engine), kv_mb_total, base, ram_usable, "ram", false)
     };
     let needed = weights_mb + kv_mb + overhead_mb;
     let mut verdict = classify(needed, available);
@@ -467,7 +484,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     }
     let ctx_train = get("context_length").and_then(|v| v.as_u64()).unwrap_or(4096).min(u32::MAX as u64) as u32;
     let experts = get("expert_count").and_then(|v| v.as_u64()).unwrap_or(0);
-    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, unsupported: None, source: "header" };
+    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, unsupported: None, source: "header" };
     if get("attention.kv_lora_rank").is_some() {
         arch.unsupported = Some("mla");
         return Some(arch);
@@ -502,6 +519,9 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         let h = heads[i].max(1);
         let k = klen.or_else(|| emb.map(|e| e / h))?;
         let v = vlen.unwrap_or(k);
+        if arch.head_dim == 0 {
+            arch.head_dim = k.min(u32::MAX as u64) as u32;
+        }
         let el = kv_heads[i] * (k + v);
         if slides(i) {
             arch.kv_local += el;
@@ -552,6 +572,18 @@ pub fn arch_of_file(path: &Path) -> Option<Arc<Arch>> {
     arch
 }
 
+/// ARM64 only: the own engine copies the Q4_K and Q6_K tensors into the interleaved layout of `native/neon_repack.rs`, which is 5.6% (Q4_K) and
+/// 1.0% (Q6_K) larger than the file bytes, and the file-backed pages it replaces are not counted as freed on every system. A Q4_K_M file is mostly
+/// Q4_K, so the weights are counted 4.5% larger (an ESTIMATE from those two ratios, not measured on a device). 1.0 on x86-64 (the x86 repack keeps the
+/// size of the calibration, D132), with `BURITI_NO_REPACK`, and for llama.cpp. The Q8_0/Q4_0/Q5_0 layouts of the same file are exactly the file size.
+fn own_repack_factor(engine: EngineKind) -> f64 {
+    if cfg!(target_arch = "aarch64") && matches!(engine, EngineKind::Native) && std::env::var_os("BURITI_NO_REPACK").is_none() {
+        1.045
+    } else {
+        1.0
+    }
+}
+
 /// Size of a model: the file, or the sum of the parts of a split one (`name-00001-of-00003.gguf`).
 pub fn weights_bytes_of(path: &Path) -> u64 {
     if path.is_dir() {
@@ -580,6 +612,12 @@ fn split_name(name: &str) -> Option<(String, u32)> {
 }
 
 impl ModelSpec {
+    /// The same model planned for the `kv_type` setting (see `Arch::with_kv_type`).
+    pub fn with_kv_type(mut self, kv_type: &str) -> ModelSpec {
+        self.arch = self.arch.map(|a| a.with_kv_type(kv_type));
+        self
+    }
+
     /// An installed file (layout from its header; size = the file or the sum of its parts).
     pub fn of_file(path: &Path) -> ModelSpec {
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -643,7 +681,9 @@ pub fn engine_of(s: &crate::config::Settings) -> EngineKind {
 /// RAM that other parts reserve for these settings: the autocomplete model and the LoRA adapters (the functions the plans use) and the
 /// extra requests when the user fixed a number of them (an automatic number never takes more than a quarter of what is left).
 pub fn reserved_mb(s: &crate::config::Settings, paths: &crate::config::Paths, model: &ModelSpec, ctx: u32) -> u64 {
-    let extra = model.arch.as_ref().map_or(0, |a| slots_extra_mb(&s.parallel, a, ctx));
+    // only the own engine has the 8-bit cache (llama.cpp's slots stay f16 here)
+    let kv_type = if s.engine_kind == "native" { s.kv_type.as_str() } else { "f16" };
+    let extra = model.arch.as_ref().map_or(0, |a| slots_extra_mb(&s.parallel, &a.clone().with_kv_type(kv_type), ctx));
     crate::parallel::fim_reserve_mb(s, paths) + crate::parallel::lora_reserve_mb(s) + extra
 }
 

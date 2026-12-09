@@ -15,6 +15,10 @@ mod neon;
 #[cfg(all(test, not(target_arch = "aarch64")))]
 #[path = "neon_emu.rs"]
 mod neon_emu;
+// ARM64 repacked Q4_K/Q6_K layout and its sdot/smmla kernels (used by repack.rs). Same rule: off ARM only in tests, emulated.
+#[cfg(any(target_arch = "aarch64", test))]
+#[path = "neon_repack.rs"]
+pub(super) mod neon_repack;
 
 /// Ativação quantizada (int8) com escala por bloco.
 pub struct Act {

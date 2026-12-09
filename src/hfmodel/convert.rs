@@ -482,4 +482,4 @@ pub fn approx_quant_bytes(float_total: u64, dir: &Path, q: QType) -> Result<u64,
 
 #[cfg(test)]
 #[path = "convert_tests.rs"]
-mod tests;
+pub(crate) mod tests;

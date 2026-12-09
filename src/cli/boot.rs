@@ -1,0 +1,181 @@
+//! Starting an instance: the full one of `buriti` / `buriti serve` (it used to be `run()` in `main.rs`) and the headless one that a
+//! CLI-only command starts for its own duration (no browser, no web routes, no saved port, no automatic model load, no session file).
+
+use std::sync::Arc;
+
+use tokio::{sync::RwLock, task::JoinHandle};
+
+use super::{
+    client::{self, Client},
+    ctx::{CliError, Ctx, Embedded},
+};
+use crate::{
+    config::Paths,
+    engine::{llama_server::LlamaServerEngine, Engine},
+    history::HistoryStore,
+    server::{self, AppState, Engines, Shared},
+};
+
+/// The options of `serve`.
+#[derive(Clone, Debug, Default)]
+pub struct ServeOpts {
+    pub no_browser: bool,
+    pub no_cli: bool,
+    pub no_web: bool,
+}
+
+pub struct Built {
+    pub state: Shared,
+    pub listener: tokio::net::TcpListener,
+    pub port: u16,
+    pub port_note: Option<String>,
+}
+
+/// Everything `run()` did before it started listening: folders, settings, history, token, API key, engines and the shared state.
+/// `headless`: bind a free port instead of the saved one (and never save it, so editors keep their API URL).
+pub async fn build(headless: bool) -> Result<(Built, Paths), String> {
+    let paths = Paths::from_env();
+    paths.ensure_dirs().map_err(|e| e.to_string())?;
+    let settings = paths.load_settings();
+    crate::netcfg::init(&paths); // BURITI_CA_FILE and the proxy, before any downloading client is built (D138)
+    let history = HistoryStore::open(paths.history.clone(), &paths.key_file())?;
+
+    // random session token: only whoever opens the URL printed at start (or reads the private session file) reaches the API
+    let mut raw = [0u8; 24];
+    getrandom::fill(&mut raw).map_err(|e| format!("no source of randomness: {e}"))?;
+    let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+
+    let api_key = paths.load_or_create_api_key()?;
+    // panic record (redacted, no content) in buriti-data/crash/ for the next start (D143)
+    crate::report::install_panic_hook(&paths.home, vec![token.clone(), api_key.clone()]);
+
+    let (listener, port, port_note) = if headless {
+        let l = tokio::net::TcpListener::bind(("127.0.0.1", 0u16)).await.map_err(|e| format!("could not open a local port: {e}"))?;
+        let p = l.local_addr().map_err(|e| e.to_string())?.port();
+        (l, p, None)
+    } else {
+        // the port is chosen (and opened) before anything else: if the preferred one is busy, the next free one is used
+        paths.bind_web().await?
+    };
+    let engines = Engines {
+        llama: Arc::new(crate::idle::IdleEngine::new(Arc::new(LlamaServerEngine::new(paths.clone(), settings.engine_port)), paths.clone())),
+        native: Arc::new(crate::idle::IdleEngine::new(Arc::new(crate::native::NativeEngine::new(paths.clone())), paths.clone())),
+    };
+    let state = Arc::new(AppState {
+        paths: paths.clone(),
+        settings: RwLock::new(settings),
+        engines,
+        history,
+        downloads: crate::download::Downloads::new(),
+        whisper: crate::whisper::Whisper::new(paths.clone()),
+        token,
+        api_key: RwLock::new(api_key),
+        port,
+    });
+    Ok((Built { state, listener, port, port_note }, paths))
+}
+
+/// Stops everything an instance started (the engines, Whisper, a conversion in progress).
+pub async fn shutdown(state: &Shared) {
+    state.engines.llama.stop().await;
+    state.engines.native.stop().await;
+    state.whisper.stop().await;
+    // a conversion in progress stops and deletes its partial file
+    state.downloads.stop_quantize(std::time::Duration::from_secs(10)).await;
+}
+
+// ------------------------------------------------------------------------------------------------ `buriti` / `buriti serve`
+
+pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
+    let (b, paths) = build(false).await.map_err(CliError::fail)?;
+    let Built { state, listener, port, port_note } = b;
+    let token = state.token.clone();
+
+    // Real life: when an engine and a model are already configured, the engine starts by itself.
+    let settings = state.settings.read().await.clone();
+    let can_start = settings.engine_kind == "native" || paths.engine_binary().is_file();
+    if can_start && settings.has_model() {
+        if let Err(e) = crate::fallback::start(&state.engines, &paths, &settings).await {
+            eprintln!("Warning: could not start the engine automatically: {e}");
+        }
+    }
+    crate::search::spawn_watcher(state.clone()); // keeps the indexes marked "keep updated" current (D148)
+
+    if let Err(e) = client::write_session(&paths, port, &token) {
+        eprintln!("Warning: {e}; `buriti <command>` from another terminal will not find this instance.");
+    }
+
+    let url = format!("http://127.0.0.1:{port}/#token={token}");
+    if let Some(n) = &port_note {
+        println!("Warning: {n}\n");
+    }
+    if opts.no_web {
+        println!("Buriti is running (API only, no web screen). Data in: {}\n", paths.home.display());
+    } else {
+        println!("Buriti is running. Data in: {}\nOpen in the browser (opening automatically):\n\n  {url}\n", paths.home.display());
+    }
+    println!("Buriti Code - OpenAI-compatible API: http://127.0.0.1:{port}/v1  (key in {})\n", paths.api_key_file().display());
+    if !opts.no_browser && !opts.no_web && std::env::var_os("BURITI_NO_BROWSER").is_none() {
+        open_browser(&url);
+    }
+
+    let stop = Arc::new(tokio::sync::Notify::new());
+    use std::io::IsTerminal;
+    if !opts.no_cli && std::io::stdin().is_terminal() {
+        let mut pctx = Ctx::new(paths.clone());
+        pctx.embedded = Some(Embedded { port, token: token.clone(), shutdown: stop.clone() });
+        tokio::spawn(super::prompt::run_embedded(pctx));
+    }
+
+    let stop2 = stop.clone();
+    let served = axum::serve(listener, server::router_with(state.clone(), !opts.no_web)).with_graceful_shutdown(async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = stop2.notified() => {}
+        }
+    });
+    let res = served.await;
+    client::remove_session(&paths, port);
+    shutdown(&state).await;
+    res.map_err(|e| CliError::fail(format!("server error: {e}")))
+}
+
+/// Opens the URL in the default browser (the URL only has hex in the fragment, no shell special characters).
+pub fn open_browser(url: &str) {
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd").args(["/C", "start", "", url]).creation_flags(0x0800_0000).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = r {
+        eprintln!("Could not open the browser automatically: {e}");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ headless
+
+/// An instance that lives inside this process for one command.
+pub struct Headless {
+    state: Shared,
+    task: JoinHandle<()>,
+}
+
+pub async fn start_headless(_paths: &Paths) -> Result<(Client, Headless), String> {
+    let (b, _paths) = build(true).await?;
+    let Built { state, listener, port, .. } = b;
+    let token = state.token.clone();
+    let app = server::router_with(state.clone(), false);
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok((Client::new(port, token), Headless { state, task }))
+}
+
+pub async fn stop_headless(h: Headless) {
+    shutdown(&h.state).await;
+    h.task.abort();
+}

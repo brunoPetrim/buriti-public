@@ -192,3 +192,131 @@ pub fn vfmaq_n_f32(a: float32x4_t, b: float32x4_t, n: f32) -> float32x4_t {
 pub fn vaddvq_f32(a: float32x4_t) -> f32 {
     (a[0] + a[1]) + (a[2] + a[3])
 }
+
+// ---- Emulation of the instructions used by `neon_repack.rs` (ARM64 repacked kernels). Same rule as above: each function
+// follows the definition of the ARM instruction of the same name; plain arrays, lane order as in the manual. ----
+
+pub type int16x4_t = [i16; 4];
+
+pub unsafe fn vld1_s8(p: *const i8) -> int8x8_t {
+    let mut r = [0i8; 8];
+    for i in 0..8 {
+        r[i] = *p.add(i);
+    }
+    r
+}
+
+/// `vcombine_s8(lo, hi)`: the 8 lanes of `lo` followed by the 8 of `hi`.
+pub fn vcombine_s8(lo: int8x8_t, hi: int8x8_t) -> int8x16_t {
+    let mut r = [0i8; 16];
+    r[..8].copy_from_slice(&lo);
+    r[8..].copy_from_slice(&hi);
+    r
+}
+
+/// `vzip1_s8(a, b)` (ZIP1, 8 lanes): a0 b0 a1 b1 a2 b2 a3 b3.
+pub fn vzip1_s8(a: int8x8_t, b: int8x8_t) -> int8x8_t {
+    [a[0], b[0], a[1], b[1], a[2], b[2], a[3], b[3]]
+}
+
+/// `vzip2_s8(a, b)` (ZIP2, 8 lanes): a4 b4 a5 b5 a6 b6 a7 b7.
+pub fn vzip2_s8(a: int8x8_t, b: int8x8_t) -> int8x8_t {
+    [a[4], b[4], a[5], b[5], a[6], b[6], a[7], b[7]]
+}
+
+/// `vmovl_s8` (SXTL): sign-extends 8 lanes to 16 bits.
+pub fn vmovl_s8(a: int8x8_t) -> int16x8_t {
+    let mut r = [0i16; 8];
+    for i in 0..8 {
+        r[i] = a[i] as i16;
+    }
+    r
+}
+
+pub fn vget_low_s16(a: int16x8_t) -> int16x4_t {
+    [a[0], a[1], a[2], a[3]]
+}
+
+/// `vmovl_s16` (SXTL): sign-extends 4 lanes to 32 bits.
+pub fn vmovl_s16(a: int16x4_t) -> int32x4_t {
+    [a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32]
+}
+
+/// `vmovl_high_s16` (SXTL2): sign-extends the 4 high lanes of 8 to 32 bits.
+pub fn vmovl_high_s16(a: int16x8_t) -> int32x4_t {
+    [a[4] as i32, a[5] as i32, a[6] as i32, a[7] as i32]
+}
+
+/// `vmlaq_s32(a, b, c)`: a[i] + b[i] * c[i] (wrapping, like the instruction).
+pub fn vmlaq_s32(a: int32x4_t, b: int32x4_t, c: int32x4_t) -> int32x4_t {
+    let mut r = [0i32; 4];
+    for i in 0..4 {
+        r[i] = a[i].wrapping_add(b[i].wrapping_mul(c[i]));
+    }
+    r
+}
+
+/// `vpaddq_s32(a, b)` (ADDP): [a0 + a1, a2 + a3, b0 + b1, b2 + b3].
+pub fn vpaddq_s32(a: int32x4_t, b: int32x4_t) -> int32x4_t {
+    [a[0].wrapping_add(a[1]), a[2].wrapping_add(a[3]), b[0].wrapping_add(b[1]), b[2].wrapping_add(b[3])]
+}
+
+/// `vuzp1q_s32(a, b)` (UZP1): the even lanes of a then of b: [a0, a2, b0, b2].
+pub fn vuzp1q_s32(a: int32x4_t, b: int32x4_t) -> int32x4_t {
+    [a[0], a[2], b[0], b[2]]
+}
+
+/// `vuzp2q_s32(a, b)` (UZP2): the odd lanes of a then of b: [a1, a3, b1, b3].
+pub fn vuzp2q_s32(a: int32x4_t, b: int32x4_t) -> int32x4_t {
+    [a[1], a[3], b[1], b[3]]
+}
+
+/// `vmmlaq_s32(acc, a, b)` (`smmla`, FEAT_I8MM): `a` is a 2x8 int8 matrix (row 0 = lanes 0..8, row 1 = lanes 8..16), `b` is
+/// the same shape; the result is the 2x2 int32 matrix acc + a * b^T, row-major:
+/// [acc0 + a_row0.b_row0, acc1 + a_row0.b_row1, acc2 + a_row1.b_row0, acc3 + a_row1.b_row1]. Wrapping int32 add.
+pub fn vmmlaq_s32(acc: int32x4_t, a: int8x16_t, b: int8x16_t) -> int32x4_t {
+    let mut r = acc;
+    for i in 0..2 {
+        for j in 0..2 {
+            let mut s = 0i32;
+            for k in 0..8 {
+                s = s.wrapping_add(a[8 * i + k] as i32 * b[8 * j + k] as i32);
+            }
+            r[2 * i + j] = r[2 * i + j].wrapping_add(s);
+        }
+    }
+    r
+}
+
+/// `vld1q_f32`: unaligned load of 4 floats (the instruction has no alignment requirement).
+pub unsafe fn vld1q_f32(p: *const f32) -> float32x4_t {
+    [p.read_unaligned(), p.add(1).read_unaligned(), p.add(2).read_unaligned(), p.add(3).read_unaligned()]
+}
+
+pub unsafe fn vst1q_f32(p: *mut f32, v: float32x4_t) {
+    for i in 0..4 {
+        p.add(i).write_unaligned(v[i]);
+    }
+}
+
+pub fn vmulq_f32(a: float32x4_t, b: float32x4_t) -> float32x4_t {
+    [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]]
+}
+
+pub fn vsubq_f32(a: float32x4_t, b: float32x4_t) -> float32x4_t {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+pub fn vaddq_f32(a: float32x4_t, b: float32x4_t) -> float32x4_t {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+/// `vmulq_n_f32(a, n)`: a[i] * n (an ordinary multiplication, not fused).
+pub fn vmulq_n_f32(a: float32x4_t, n: f32) -> float32x4_t {
+    [a[0] * n, a[1] * n, a[2] * n, a[3] * n]
+}
+
+/// `vfmaq_f32(a, b, c)`: a + b * c, fused (one rounding), lane by lane.
+pub fn vfmaq_f32(a: float32x4_t, b: float32x4_t, c: float32x4_t) -> float32x4_t {
+    [b[0].mul_add(c[0], a[0]), b[1].mul_add(c[1], a[1]), b[2].mul_add(c[2], a[2]), b[3].mul_add(c[3], a[3])]
+}

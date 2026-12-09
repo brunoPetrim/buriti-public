@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "Which checks to run (comma separated: vision,docs,watcher)"
+        description: "Which checks to run (comma separated: vision,docs,watcher; or: all)"
         type: string
         default: "vision,docs,watcher"
       diag_image:

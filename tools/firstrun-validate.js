@@ -43,20 +43,39 @@ function rssBytes(pid) {
   } catch (_) { return null; }
 }
 
-// D185: where the resident memory is. Linux: RssAnon (heap, repacked weights, buffers) against RssFile (pages of the mapped model file);
+// `Key:   123 kB` of /proc text -> MiB with one decimal, null when the line is missing or has no kB unit.
+// (The old regex was a plain string, where backslash-s and backslash-d lose their backslash: nothing matched, which is why the
+// anon/file columns of the soak were empty in the CI report of 2026-12-07. String.raw keeps them.)
+function kbLine(text, key) {
+  const m = new RegExp(String.raw`^${key}:\s+(\d+) kB\s*$`, "m").exec(text);
+  return m ? Math.round(+m[1] / 102.4) / 10 : null;
+}
+// /proc/<pid>/status -> { anon_mib: RssAnon, file_mib: RssFile }
+function parseStatusSplit(text) { return { anon_mib: kbLine(text, "RssAnon"), file_mib: kbLine(text, "RssFile") }; }
+// /proc/<pid>/smaps_rollup (Linux 4.14+) -> proportional sizes: Rss, anonymous (Pss_Anon, else Anonymous) and file-backed (Pss_File). A missing
+// field is null, never a guess: no subtraction, because Shmem and the kernel's own rounding make that a different number.
+function parseSmapsRollup(text) {
+  const anon = kbLine(text, "Pss_Anon");
+  return { smaps_rss_mib: kbLine(text, "Rss"), smaps_anon_mib: anon !== null ? anon : kbLine(text, "Anonymous"), smaps_file_mib: kbLine(text, "Pss_File") };
+}
+const NO_SMAPS = { smaps_rss_mib: null, smaps_anon_mib: null, smaps_file_mib: null };
+
+// D185: where the resident memory is. Linux: RssAnon (heap, repacked weights, buffers) against RssFile (pages of the mapped model file), plus
+// the smaps_rollup split of the same moment (Pss: shared pages counted proportionally); macOS: no equivalent without privileges, recorded as null;
 // Windows: private bytes (the heap) next to the working set. A model that is dropped but whose memory stays shows up as ANON that does not fall.
 function memSplit(pid) {
   const mib = (b) => Math.round(b / 104857.6) / 10;
   try {
     if (process.platform === "linux") {
-      const t = fs.readFileSync(`/proc/${pid}/status`, "utf8");
-      const kb = (k) => { const m = new RegExp(k + ":\s+(\d+) kB").exec(t); return m ? mib(+m[1] * 1024) : null; };
-      return { anon_mib: kb("RssAnon"), file_mib: kb("RssFile") };
+      let smaps = NO_SMAPS;
+      try { smaps = parseSmapsRollup(fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8")); } catch (_) { /* old kernel or no permission: null */ }
+      return { ...parseStatusSplit(fs.readFileSync(`/proc/${pid}/status`, "utf8")), ...smaps };
     }
     if (process.platform === "win32") {
       const t = String(execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid}).PrivateMemorySize64`], { encoding: "utf8", timeout: 20000 })).trim();
-      return /^d+$/.test(t) ? { private_mib: mib(+t) } : {};
+      return /^\d+$/.test(t) ? { private_mib: mib(+t) } : {};
     }
+    if (process.platform === "darwin") return { anon_mib: null, file_mib: null, ...NO_SMAPS };
   } catch (_) { /* unreadable: no split */ }
   return {};
 }
@@ -576,4 +595,4 @@ function portBusyWarning(log, port) {
   return new RegExp(String.raw`(^|\n)\s*(Warning|Aviso)\b[^\n]*\b${port}\b`).test(text);
 }
 
-module.exports = { portBusyWarning, run, rssBytes, slope, judgeRss, SCHEMA };
+module.exports = { portBusyWarning, run, rssBytes, slope, judgeRss, SCHEMA, kbLine, parseStatusSplit, parseSmapsRollup, memSplit };

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - เซิร์ฟเวอร์ LLM ในเครื่องที่เบาและเข้าถึงง่าย เขียนด้วย Rust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti เป็นเซิร์ฟเวอร์ในเครื่องขนาดเล็กที่เขียนด้วย Rust พร้อมเว็บ UI 34 ภาษา รันโมเดล GGUF ได้ด้วย llama.cpp หรือด้วยเอนจิน CPU แบบ Rust ล้วนของตัวเอง และมี API ที่เข้ากันได้กับ OpenAI สำหรับโปรแกรมแก้ไขโค้ด ไม่มี telemetry">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti เป็นเซิร์ฟเวอร์ภายในเครื่องขนาดเล็กที่เขียนด้วย Rust พร้อมหน้าเว็บ 34 ภาษา รันโมเดล GGUF, MLX และ safetensors ด้วยเอนจินแบบ Rust ล้วนของตัวเองหรือด้วย llama.cpp มีบรรทัดคำสั่งในตัว (Buriti CLI) และตอบรับรูปแบบ API ของ OpenAI, Anthropic และ Ollama สำหรับเอดิเตอร์โค้ดและเครื่องมือต่าง ๆ ไม่มีการส่งข้อมูลวัดผล (telemetry)">
 <link rel="canonical" href="https://buriti.ai/th/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">บิลด์</a>
       <a data-i18n="b040b417" href="#architecture">สถาปัตยกรรม</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">ประสิทธิภาพ</a>
       <a data-i18n="f25ce1b8" href="#security">ความปลอดภัย</a>
       <a data-i18n="db07be18" href="#languages">ภาษา</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="โลโก้ Buriti: ต้นปาล์ม buriti ผลสีส้มเหนือเนินเขาสีเขียว อยู่ข้างคำว่า buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="โลโก้ Buriti: ต้นปาล์ม buriti ผลสีส้มเหนือเนินเขาสีเขียว อยู่ข้างคำว่า buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">ตัวรันโมเดล AI ในเครื่องที่เบาและเป็นมิตร ทุกคนเข้าถึงได้ และปรับให้เข้ากับสภาพด้านคอมพิวเตอร์และการเงินที่แตกต่างกันได้ เป็นเซิร์ฟเวอร์ในเครื่องขนาดเล็กที่เขียนด้วย Rust มีเว็บอินเทอร์เฟซ 34 ภาษา รันโมเดล GGUF และมีเอนจินให้เลือกสองแบบ: <strong>llama.cpp</strong> หรือ<strong>เอนจิน Rust ล้วน</strong>ของ Buriti เอง</p>
-    <p data-i18n="edd10ad1" class="sub">ไฟล์ปฏิบัติการไฟล์เดียว ขนาดประมาณ 16 MB บทสนทนาของคุณถูกเก็บแบบเข้ารหัสไว้ในเครื่องของคุณ ไม่มี telemetry: จะใช้เครือข่ายเฉพาะตอนที่คุณกดดาวน์โหลดเท่านั้น</p>
+    <p data-i18n="c7264dc2" class="lead">ตัวรันโมเดล AI ในเครื่องที่เบาและใช้งานง่าย เข้าถึงได้สำหรับทุกคนและปรับให้เข้ากับสภาพการประมวลผลและสถานะการเงินที่แตกต่างกัน เป็นเซิร์ฟเวอร์ภายในเครื่องขนาดเล็กที่เขียนด้วย Rust พร้อมหน้าเว็บ 34 ภาษา รันโมเดล <strong>GGUF</strong>, <strong>MLX</strong> และ <strong>safetensors</strong> โดยมีสองเอนจินให้เลือก: <strong>เอนจิน Rust ล้วน</strong>ของ Buriti เอง (ตัวหลัก) หรือ <strong>llama.cpp</strong> (ตัวเลือกสำรอง) นอกจากนี้ยังมีบรรทัดคำสั่งในตัวคือ <strong>Buriti CLI</strong> และรองรับ API สามรูปแบบคู่กัน (OpenAI, Anthropic และ Ollama) ใหม่ในเวอร์ชัน 0.6.0: CLI, API ที่เข้ากันได้กับ Anthropic และรูปแบบ Ollama และโมเดล Safetensors</p>
+    <p data-i18n="3463c83b" class="sub">ไฟล์ปฏิบัติการเดียวขนาดประมาณ 16 ถึง 20 MB การสนทนาของคุณถูกเก็บแบบเข้ารหัสไว้ในเครื่องของคุณ ไม่มีการส่งข้อมูลวัดผล: ใช้เครือข่ายเฉพาะเมื่อคุณกดดาวน์โหลดเท่านั้น</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">ที่เก็บ GitHub</a> <a class="btn secondary" href="#build">บิลด์จากซอร์สโค้ด</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="สถานะโปรเจกต์">
       <li data-i18n="265f778d">เขียนด้วย Rust</li>
-      <li data-i18n="141ded90">โมเดล GGUF</li>
+      <li data-i18n="3159dad6">โมเดล GGUF, MLX และ safetensors</li>
       <li data-i18n="bd8e2965">UI 34 ภาษา</li>
-      <li data-i18n="c41a16e6">API ที่เข้ากันได้กับ OpenAI</li>
+      <li data-i18n="3c80be83">API ที่เข้ากันได้กับ OpenAI, Anthropic และ Ollama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">เฉพาะ loopback</li>
       <li data-i18n="41a9ce17">สถานะ: ใช้งานได้ อยู่ระหว่างพัฒนาอย่างต่อเนื่อง</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Buriti คืออะไร</h2>
-    <p data-i18n="55e5356b" class="kicker">รัน LLM โอเพนซอร์ส (Qwen, Llama, Gemma, Mistral, Phi) บนคอมพิวเตอร์ของคุณเอง ผ่านอินเทอร์เฟซเบราว์เซอร์ที่เรียบง่าย โดยไม่ต้องมีบัญชีคลาวด์</p>
+    <p data-i18n="dcc09aed" class="kicker">รัน LLM โอเพนซอร์ส (Qwen, Llama, Gemma, Mistral, Phi และอื่น ๆ) ในรูปแบบ GGUF, MLX หรือ safetensors บนคอมพิวเตอร์ของคุณเอง ผ่านหน้าเว็บที่เรียบง่ายหรือจากบรรทัดคำสั่ง โดยไม่ต้องมีบัญชีคลาวด์</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">ทำไมจึงมีโปรเจกต์นี้</h3>
-        <p data-i18n="22f6ccfc">Buriti ต้องการทำให้โมเดล AI <strong>เข้าถึงได้สำหรับทุกคน</strong> โดยเฉพาะผู้ที่มักถูกทิ้งไว้ข้างหลังเพราะขาดทรัพยากร: ไฟล์ปฏิบัติการเนทีฟขนาดเล็กไฟล์เดียวที่ปรับตัวให้เข้ากับหน่วยความจำและโปรเซสเซอร์ที่คุณมี ตั้งค่าทุกอย่างได้จากเว็บอินเทอร์เฟซ และเลือกได้ว่าจะรันโมเดลอย่างไร Ollama เป็นแรงบันดาลใจและเป็นแนวทางให้ในช่วงเริ่มต้นของโครงการ</p>
+        <p data-i18n="449ebe69">Buriti มุ่งทำให้โมเดล AI <strong>เข้าถึงได้สำหรับทุกคน</strong> โดยเฉพาะผู้ที่มักถูกทิ้งไว้ข้างหลังเพราะขาดทรัพยากร: ไฟล์ปฏิบัติการเนทีฟขนาดเล็กไฟล์เดียวที่ปรับตัวตามหน่วยความจำและโปรเซสเซอร์ที่คุณมี ตั้งค่าทุกอย่างได้จากหน้าเว็บ และเลือกได้ว่าจะให้รันโมเดลอย่างไร เอนจิน Rust ของตัวเองคือเป้าหมายของโครงการและเป็นตัวที่แนะนำ ส่วน llama.cpp เป็นตัวเลือกสำรอง Ollama เป็นแรงบันดาลใจและเป็นแนวทางในช่วงเริ่มต้นของโครงการ</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">ทุกอย่างเป็น Rust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">ไฟล์ของคุณอยู่ที่เดิม</h3>
-        <p data-i18n="2b1a517f">หากต้องการใช้โมเดลที่คุณมีอยู่แล้ว เพียงชี้ Buriti ไปที่พาธของ <code>.gguf</code> ไฟล์จะถูกใช้ตรงที่มันอยู่: <strong>ไม่มีการอัปโหลดหรือคัดลอกใด ๆ</strong></p>
+        <p data-i18n="8dbd9bd0">หากต้องการใช้โมเดลที่คุณมีอยู่แล้ว ให้ชี้ Buriti ไปที่ไฟล์ <code>.gguf</code> หรือโฟลเดอร์ MLX หรือ safetensors ไฟล์จะถูกใช้ในที่เดิม: <strong>ไม่มีการอัปโหลดหรือคัดลอกใด ๆ</strong></p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>สถานะ:</strong> อยู่ระหว่างการพัฒนาอย่างต่อเนื่อง ทดสอบด้วยมือบน Windows 10 x64 ในรอบแรกของ CI บนเครื่องเสมือน (2026-12-06) โปรแกรมยังคอมไพล์และรันได้บน <strong>Linux x86-64, Linux ARM64 และ macOS Apple Silicon</strong>: การรันครั้งแรกและโฟลเดอร์โปรไฟล์ การดาวน์โหลดผ่านพร็อกซีและผ่าน TLS โมเดลภาพหนึ่งตัว และการค้นหาเอกสาร ผ่านที่นั่น ภายในข้อจำกัดที่ระบุไว้ด้านล่าง ยังไม่มีใครใช้แอปด้วยมือบนระบบเหล่านั้น และ Windows ไม่ได้อยู่ใน CI ยังไม่มีไฟล์ไบนารี</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">ฟีเจอร์</h2>
     <ul>
       <li data-i18n="42b54377">UI แชตที่มีแถบด้านข้างแสดงบทสนทนาที่ผ่านมา <strong>เข้ารหัสขณะจัดเก็บ</strong></li>
-      <li data-i18n="f8182990"><strong>แคตตาล็อกโมเดล</strong> พร้อมผู้ให้บริการ วันที่เปิดตัว ขนาด ไลเซนส์ จุดเด่น และบันทึก "เหมาะที่สุดสำหรับ" รวมถึงคำแนะนำ "แนะนำสำหรับพีซีของคุณ" หรือจะชี้ Buriti ไปที่ไฟล์ <code>.gguf</code> ใดก็ได้ที่มีอยู่แล้วในดิสก์</li>
+      <li data-i18n="5cdaacbf"><strong>แคตตาล็อกโมเดล</strong> พร้อมผู้พัฒนา วันที่เปิดตัว ขนาด สัญญาอนุญาต จุดเด่น และบันทึก "เหมาะสำหรับ" รวมถึงคำแนะนำ "แนะนำสำหรับพีซีของคุณ" หรือจะชี้ Buriti ไปที่ไฟล์ <code>.gguf</code> หรือโฟลเดอร์ MLX ใด ๆ ที่มีอยู่ในดิสก์แล้วก็ได้</li>
       <li data-i18n="86f4992d">คู่มือรันครั้งแรกทีละขั้น: เลือกเอนจิน เลือกโมเดล แล้วเริ่มแชต</li>
       <li data-i18n="114716be">การตั้งค่าใน UI: เอนจิน โมเดล เธรด CPU ขนาดคอนเท็กซ์ เลเยอร์ GPU พอร์ต</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: API ที่เข้ากันได้กับ OpenAI บน <code>127.0.0.1</code> เพื่อให้โปรแกรมแก้ไขโค้ดใช้โมเดลที่โหลดอยู่สำหรับแชตและการเติมโค้ดอัตโนมัติแบบ fill-in-the-middle <a href="#code">ดูรายละเอียดด้านล่าง</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: API ที่เข้ากันได้กับ OpenAI (<code>/v1</code>) และใหม่ในเวอร์ชัน 0.6.0 คือ API ที่เข้ากันได้กับ Anthropic (<code>POST /v1/messages</code>) และ API รูปแบบ Ollama (<code>/api/chat</code>, <code>/api/generate</code> และอื่น ๆ) ทั้งหมดอยู่บน <code>127.0.0.1</code> ทำงานคู่กันบนเซิร์ฟเวอร์เดียวกัน เอดิเตอร์และเครื่องมือที่เขียนไว้สำหรับรูปแบบใดรูปแบบหนึ่งในสามนี้จึงใช้โมเดลที่โหลดอยู่สำหรับแชตและการเติมโค้ดอัตโนมัติแบบ fill-in-the-middle ได้ ต้องใช้คีย์ API ของแอปเสมอ <a href="#code">รายละเอียดด้านล่าง</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (ใหม่ในเวอร์ชัน 0.6.0): โปรแกรมเดียวกันนี้เป็นบรรทัดคำสั่งได้ด้วย (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> และอื่น ๆ) พร้อมเอาต์พุต <code>--json</code> และรหัสออกสำหรับสคริปต์ โดยค่าเริ่มต้น <code>buriti</code> จะเปิดหน้าเว็บและแสดงพรอมต์ในเทอร์มินัลเดียวกัน (<code>--no-cli</code> ซ่อนพรอมต์) <code>buriti --cli</code> เปิดเฉพาะพรอมต์ โดยไม่เปิดเบราว์เซอร์ <code>buriti serve --no-web</code> รันเฉพาะ API มีหน้า <strong>Buriti CLI</strong> ที่แสดงคำสั่งทั้งหมด <a href="#cli">รายละเอียดด้านล่าง</a></li>
+      <li data-i18n="a7fd07e1"><strong>โมเดลสามรูปแบบ</strong>: <strong>GGUF</strong> (รูปแบบหลัก พร้อมแคตตาล็อก), โฟลเดอร์ <strong>MLX</strong> จาก Hugging Face (<code>mlx-community</code>; ตอนนี้ใช้ได้เฉพาะ macOS) และโฟลเดอร์ <strong>safetensors</strong> แบบ float ธรรมดา (ใหม่ในเวอร์ชัน 0.6.0: แท็บ Safetensors ในหน้าโมเดล มีโมเดลในแคตตาล็อกสี่ตัว นำเข้าด้วยโฟลเดอร์หรือที่อยู่ Hugging Face และแปลงเป็น GGUF ได้ ใช้ได้ทุกระบบ) เอนจินของ Buriti อ่านได้ทั้งสามรูปแบบ ส่วน llama.cpp อ่านได้เฉพาะ GGUF <a href="#engines">รายละเอียดด้านล่าง</a></li>
+      <li data-i18n="d6f75bc3"><strong>คำตอบยาวเร็วขึ้นบนเอนจินของ Buriti</strong> (ใหม่ในเวอร์ชัน 0.5.3 ทั้งสองอย่างเป็นตัวเลือก): <strong>KV cache แบบ 8 บิต</strong> (<code>kv_type</code> ในการตั้งค่า; ขนาด 53% ของ cache แบบ f16; ไม่ใช่แบบไม่สูญเสีย: ประมาณ 1 ตำแหน่งใน 54 ทำให้โทเค็นที่ดีที่สุดเปลี่ยนไปในโมเดลทดสอบขนาดเล็กสองจากห้าตัว) และ <strong>prompt-lookup speculative decoding</strong> (เปิดไว้เป็นค่าเริ่มต้น; ผลลัพธ์เหมือนการถอดรหัสปกติทุกประการ; เร็วขึ้น 1.2 ถึง 1.7 เท่าในการทดสอบของเราเมื่อคำตอบซ้ำข้อความจากพรอมต์ ความเร็วใกล้เคียงเดิมในการแชตอิสระ) วัดบนเครื่องที่ใช้ร่วมกันและมีภาระสูง เฉพาะโมเดลขนาดเล็ก ใหม่ในเวอร์ชัน 0.6.0: <strong>continuous batching</strong> ของขั้นตอน decode ทำให้หลายคำขอพร้อมกันใช้การอ่านน้ำหนักรอบเดียวร่วมกัน (พิสูจน์แล้วว่าผลลัพธ์เหมือนเดิม; พบว่าได้ประโยชน์เมื่อมี 4 คำขอพร้อมกันขึ้นไปบนเครื่องที่มีภาระสูง ส่วนที่ 2 คำขอยังพิสูจน์ไม่ได้ว่าได้ประโยชน์)</li>
       <li data-i18n="dac27670">ธีมสว่างและมืด บทช่วยสอนในตัว และคำเตือนบนหน้าจอสำหรับปัญหาที่พบบ่อย (พีซีสเปกต่ำ RAM น้อย SmartScreen ไฟร์วอลล์ ทำคีย์ประวัติหาย)</li>
       <li data-i18n="d6a1b685">ไฟล์ปฏิบัติการไฟล์เดียว: เว็บ UI ฝังอยู่ในไบนารี</li>
       <li data-i18n="fffd5504">รับไฟล์ที่ดาวน์โหลด (โมเดลและเอนจิน llama.cpp) เฉพาะเมื่อ SHA-256 ตรงกันเท่านั้น</li>
       <li data-i18n="69a5f3b9">แนบไฟล์ข้อความ โค้ด PDF และ Word เสียง หรือรูปภาพ หรือชี้ไปที่โฟลเดอร์แล้วถามเอกสารของคุณเอง ทุกอย่างอยู่ในเครื่องของคุณ เสียง (Voxtral Mini) และรูปภาพ (Qwen3-VL 2B, SmolVLM) ยังเป็นรุ่นทดลอง</li>
       <li data-i18n="b5e2d153">ส่งออกการสนทนา ดูโทเค็นต่อวินาทีและการใช้หน่วยความจำ และถอดโมเดลเมื่อไม่ใช้งาน</li>
-      <li data-i18n="c02dccc9">เอนจินของเรา: การเรียกฟังก์ชัน (บางตระกูลโมเดล) embeddings และผลลัพธ์ตาม JSON Schema</li>
+      <li data-i18n="dff2faa8">เอนจินของ Buriti: function calling (บางตระกูลโมเดล), embeddings, rerank และเอาต์พุตตาม JSON Schema</li>
       <li data-i18n="8e56681c"><strong>ทำให้โมเดลเล็กลง</strong> (แท็บโมเดล): สร้างสำเนาที่เล็กลงของโมเดลที่คุณมีอยู่แล้ว (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> หรือ <code>Q4_0</code>) ด้วยตัวควอนไทซ์ของ Buriti เอง ซึ่งเขียนด้วย Rust โดยไม่ใช้ <code>llama-quantize</code> แสดงขนาดที่แน่นอนก่อน ตรวจพื้นที่ดิสก์ว่าง ยกเลิกได้ และไม่แก้ไขไฟล์ต้นฉบับเลย กับโมเดลทดสอบสองตัว ผลลัพธ์ของรูปแบบเหล่านี้ตรงกับของ llama.cpp ทุกไบต์ ในกรณีที่ขนาดแถวของโมเดลเอื้ออำนวย ยังไม่ได้ทดสอบกับโมเดลขนาดใหญ่หรือนอก Windows</li>
       <li data-i18n="b188c0bc"><strong>อะแดปเตอร์ LoRA</strong>: เพิ่มไฟล์เล็ก ๆ (ภาษา หัวข้อ หรือสไตล์) ลงบนโมเดล ไฟล์ถูกใช้ตรงที่อยู่เดิมและไม่มีการคัดลอกอะไร ในเอนจินของเราเองทำงานกับโมเดล Qwen2, Qwen3 และ Llama โดยไม่รวมเข้ากับน้ำหนัก ส่วน llama.cpp จะส่งต่อให้ตามเดิม ในการทดสอบหนึ่งครั้งกับอะแดปเตอร์จริง เอนจินทั้งสองเห็นตรงกันในโทเค็นอันดับต้นและขยับในระดับใกล้เคียงกัน การสร้างข้อความช้าลงราว 8% และการประมวลผลพรอมต์ช้าลง 12 ถึง 19% คำนวณบน CPU แม้เลือกใช้ GPU</li>
       <li data-i18n="f22f098a"><strong>ปุ่มแปล</strong>ข้างช่องข้อความ: เปิดหน้าต่างที่มีโมเดลแปลภาษาของตัวเอง โดยเลือกได้ในหน้าต่างนั้น (TranslateGemma 4B ดาวน์โหลดจากแท็บโมเดล หากยังไม่ได้ติดตั้ง หน้าต่างจะพาคุณไปยังรายการของโมเดลนั้นในแท็บโมเดล) แยกจากโมเดลแชท ซึ่งไม่ถูกแตะต้อง แปลระหว่าง 51 ภาษา และบอกเป็นรายภาษาว่าผู้สร้างโมเดลวัดภาษานั้นไว้ดี ดีน้อยกว่า หรือไม่ได้วัดเลย (ตามการประเมินที่พวกเขาเผยแพร่) ข้อความจะไม่ถูกบันทึกในการสนทนาของคุณ</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> เรียงลำดับเอกสารตามว่าตอบคำถามได้ดีเพียงใด โดยใช้ Qwen3-Reranker 0.6B บนเอนจินของเราเอง หรือ BGE reranker v2 m3 ผ่าน llama.cpp ในการทดสอบเอกสาร 25 คำถามของเรา ไม่ได้ผลดีขึ้น ดังนั้นการค้นหาเอกสารจึงไม่ใช้ตัวนี้ เว้นแต่คำขอจะร้องขอ</li>
-      <li data-i18n="817c2aca"><strong>เคอร์เนล K-quant และ IQ ที่เร็วขึ้น</strong> ในเอนจินของเราเอง: ผลคูณจุดของ Q2_K และ Q3_K รวมถึงรูปแบบ IQ ถูกเขียนใหม่ โดยผลลัพธ์เหมือนเดิมทุกบิต ในไมโครเบนช์มาร์กของเคอร์เนล ความกว้างของ prefill (ครั้งละ 4 และ 8 โทเคน) เร็วขึ้น 12% ถึง 73% และการสร้างข้อความเร็วขึ้นสูงสุด 42% สำหรับ Q2_K และ Q3_K ส่วนความเร็วของทั้งโมเดลยังไม่ได้วัด</li>
-      <li data-i18n="d4afbf98"><strong>แปลงโฟลเดอร์ Hugging Face เป็น GGUF</strong> (ผ่าน API ไปก่อน): โมเดล safetensors แบบทศนิยมจะกลายเป็นไฟล์ GGUF (F16, BF16, F32 หรือควอนไทซ์เป็น Q8_0, Q4_0, Q5_0, Q4_K_M หรือ Q5_K_M) โดยไม่ต้องออกจากโปรแกรม</li>
+      <li data-i18n="95d635bd"><strong>เคอร์เนล K-quant และ IQ ที่เร็วขึ้น</strong>ในเอนจินของ Buriti: ผลคูณจุด Q2_K และ Q3_K และรูปแบบ IQ ถูกเขียนใหม่ โดยผลลัพธ์ไม่เปลี่ยนแม้แต่บิตเดียว ในไมโครเบนช์มาร์กของเคอร์เนล ความกว้างของ prefill (ครั้งละ 4 และ 8 โทเค็น) เร็วขึ้น 12% ถึง 73% และการสร้างข้อความเร็วขึ้นสูงสุด 42% สำหรับ Q2_K และ Q3_K ในเวอร์ชัน 0.5.3 Q2_K และ Q3_K ยังถูกจัดเรียงใหม่เป็นบล็อก 8 แถว (ผลเหมือนเดิมทุกบิต): บน Llama 3.2 1B Q2_K prefill ทั้งโมเดลเร็วขึ้น 1.24 เท่า (การสร้างข้อความอยู่ในช่วงความคลาดเคลื่อน) เทียบกับเคอร์เนลก่อนหน้าบนเครื่องที่มีภาระสูง ไม่ใช่เทียบกับ llama.cpp ดังนั้นตัวเลขเปอร์เซ็นต์ในส่วนประสิทธิภาพจึงยังไม่ได้อัปเดต การจัดเรียงใหม่ของ IQ4_NL เป็นแบบเลือกเปิดเอง เพราะเปลี่ยนลำดับการรวมค่า</li>
+      <li data-i18n="84f9c82b"><strong>แปลงโฟลเดอร์ Hugging Face เป็น GGUF</strong> (ผ่าน API และจากแท็บ Safetensors ใหม่ในเวอร์ชัน 0.6.0): โมเดล safetensors แบบ float กลายเป็นไฟล์ GGUF (F16, BF16, F32 หรือควอนไทซ์เป็น Q8_0, Q4_0, Q5_0, Q4_K_M หรือ Q5_K_M) โดยไม่ต้องออกจากโปรแกรม</li>
       <li data-i18n="43a0630f"><strong>PDF ที่สแกนมา</strong>: เมื่อ PDF ไม่มีชั้นข้อความ ระบบจะส่งหน้าหนึ่งเป็นรูปภาพไปยังโมเดลที่มองเห็นรูปภาพได้ ทีละหน้า พร้อมปุ่มสำหรับเลื่อนไปมาระหว่างหน้า</li>
       <li data-i18n="a34fa393"><strong>การถอดเสียงด้วย Whisper (เอนจินที่สองแบบไม่บังคับ)</strong>: whisper.cpp ดาวน์โหลดพร้อมตรวจสอบ SHA-256 และรับฟังเฉพาะที่ <code>127.0.0.1</code> ให้ไทม์สแตมป์จริงสำหรับคำบรรยาย SRT และ VTT ไม่มีบน macOS (ไม่มีไบนารีทางการ) ทดสอบตั้งแต่ต้นจนจบเฉพาะกับโมเดลที่เล็กที่สุดและเสียงสังเคราะห์ (อังกฤษถูกต้อง โปรตุเกสไม่ดีกับโมเดลนั้น) พอร์ตภายในเครื่องของมันไม่มีรหัสผ่าน: ดู<a href="#security">ความปลอดภัย</a></li>
       <li data-i18n="e5b5fa63"><strong>ข้อเสนอแนะและการรายงานปัญหา</strong>: หน้าวิธีใช้อธิบายวิธีส่งเป็น <a href="https://github.com/brunoPetrim/buriti-public/issues">issue บน GitHub</a> โดยมีแบบฟอร์มที่ถามข้อมูลที่เป็นประโยชน์ (ระบบ หน่วยความจำ โมเดล เอนจิน) และเตือนไม่ให้ส่งข้อมูลส่วนบุคคล</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>เลือกโมเดลตามชื่อใน API</strong>: ฟิลด์ <code>model</code> ของ <code>/v1</code> ระบุชื่อโมเดลที่ติดตั้งไว้ได้ และ Buriti จะสลับไปใช้โมเดลนั้นก่อน (ทีละตัว) ชื่อที่ไม่รู้จักจะถูกปฏิเสธ แทนที่จะให้โมเดลใดก็ตามที่โหลดอยู่ตอบ ตั้งเวลาที่แต่ละโมเดลค้างอยู่ในหน่วยความจำเมื่อไม่ได้ใช้งานได้แยกตามโมเดล</li>
       <li data-i18n="f922e454"><strong>ส่วนเสริม llama.cpp</strong>: รูปภาพด้วย SmolVLM ผ่าน llama.cpp ตัวเลือกสำหรับโมเดล mixture-of-experts ที่ใหญ่กว่าหน่วยความจำวิดีโอ และไฟล์โมเดลที่แบ่งเป็นส่วน ๆ ในแคตตาล็อก ตรวจสอบกับโมเดลขนาดเล็กมากเท่านั้น รายการขนาดใหญ่มากในแคตตาล็อกไม่เคยถูกดาวน์โหลดหรือรัน</li>
     </ul>
-    <p data-i18n="58ce008e">แคตตาล็อกมีโมเดล Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite และ SmolVLM ตั้งแต่ 0.5B ถึง 30B ทุกตัวตรวจสอบด้วย SHA-256 (ดูรายการใน README) นอกจากนี้ยังมีโมเดล embedding สำหรับ API ในเครื่อง ตรวจสัญญาอนุญาตของแต่ละโมเดลก่อนใช้เชิงพาณิชย์ บางตัวจำกัดการใช้หรือมีเงื่อนไขของตัวเอง</p>
+    <p data-i18n="2b463c00">แคตตาล็อกมีโมเดล Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite และ SmolVLM ตั้งแต่ 0.5B ถึง 30B และโมเดล embedding สำหรับ API ภายในเครื่อง ทุกตัวตรวจสอบด้วย SHA-256 (รายการอยู่ใน README) บน macOS แท็บ MLX เพิ่มโมเดล MLX ที่คัดสรรไว้ 19 ตัว (Qwen3 0.6B ถึง 14B, Qwen2.5 และ Qwen2.5-Coder, Llama 3.1 และ 3.2, Mistral 7B v0.3 และ Gemma 3 1B; ส่วนใหญ่เป็น 4 บิต และ 8 บิตสำหรับ Qwen3 0.6B และ 1.7B และ Gemma 3 1B) โปรดตรวจสอบสัญญาอนุญาตของแต่ละโมเดลก่อนใช้เชิงพาณิชย์: บางตัวมีข้อจำกัดหรือเงื่อนไขของตัวเอง</p>
     <p data-i18n="39fdb93c">โมเดลในแค็ตตาล็อกที่ทำงานได้เฉพาะบนเอนจิน llama.cpp: <strong>GLM-OCR</strong> (อ่านข้อความในภาพเอกสาร ไลเซนส์ MIT), <strong>Granite Docling 258M</strong> (ตรวจกับหน้าสังเคราะห์เท่านั้น), <strong>EmbeddingGemma 300M</strong> และ <strong>bge-m3</strong> (เอ็มเบดดิงสำหรับค้นหา ไม่ใช่สำหรับแชต) และ <strong>gpt-oss 20B</strong> (โมเดลให้เหตุผลขนาด 12 GB: บนคอมพิวเตอร์ 16 GB ใช้เวลาโหลดราว 11 นาที และสร้างได้ราว 1 ถึง 3 โทเค็นต่อวินาทีในการทดสอบสั้น ๆ)</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> ทำงานในเอนจินของ Buriti เองและผ่าน llama.cpp (ตรวจเทียบกับ llama.cpp แล้ว: id ของโทเค็นตรงกันทุกข้อความ 11 จาก 11 ข้อความ และในข้อความสั้นสี่ข้อความ ค่าคลาดเคลื่อนเทียบกับค่าอ้างอิง float ขนาดเดียวกันอยู่ในระดับเท่ากับของ llama.cpp) เป็นโมเดลที่ชุมชนแปลงมา และหน้าต่างแปลต้องใช้โมเดลนี้</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B และ Llama 8B</strong> (โมเดลให้เหตุผลที่คิดภายในแท็ก <code>&lt;think&gt;</code>) ทำงานในเอนจินของ Buriti เองและผ่าน llama.cpp รุ่น 1.5B ถูกตรวจเทียบกับ llama.cpp บนไฟล์ F16: top-10 เหมือนกันและ logit ต่างกันไม่เกิน 0.0011 บนข้อความสั้น 4 ข้อความ รุ่น 8B ถูกตรวจบนไฟล์ Q8_0 และ Q4_K_M: id ของโทเคนเหมือนกัน id ของพรอมต์แชตเหมือนกัน และ top-1 เหมือนกันบน 4 ข้อความ รุ่น distill 14B ทำงานผ่าน llama.cpp เท่านั้น</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">สองเอนจิน</h2>
-    <p data-i18n="bf246613" class="kicker">คุณเลือกเอนจินที่ใช้รันโมเดลได้เอง เอนจินของ Buriti เป็นเอนจินหลักและเป็นตัวที่แนะนำ ส่วน llama.cpp เป็นทางเลือกอีกทางหนึ่ง</p>
+    <p data-i18n="5ba9f383" class="kicker">คุณเลือกเอนจินที่ใช้รันโมเดลได้ เอนจินของ Buriti เองเป็นตัวหลักและเป็นตัวที่แนะนำ ส่วน llama.cpp เป็นตัวเลือกสำรอง ใช้กับสิ่งที่เอนจินของ Buriti ยังไม่รัน และใช้เป็นต้นแบบอ้างอิงสำหรับเปรียบเทียบ การติดตั้งใหม่จะเริ่มด้วยเอนจินของ Buriti เอง</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">เอนจินของ Buriti เอง</h3>
-        <p data-i18n="20159260">เขียนด้วย Rust ล้วนและฝังในไฟล์โปรแกรม ทำงานบน CPU และเลือกใช้ GPU (<code>wgpu</code>) ได้ ดู<a href="#performance">ประสิทธิภาพ</a></p>
+        <p data-i18n="50d23bb1">Rust ล้วน ฝังอยู่ในไฟล์ปฏิบัติการ: ไม่ต้องดาวน์โหลดและไม่มีโปรเซสเพิ่ม อ่านโมเดล <strong>GGUF</strong>, <strong>MLX</strong> และ <strong>safetensors</strong> ทำงานบน CPU และเลือกใช้ GPU ได้ (<code>wgpu</code>) ดู<a href="#performance">ประสิทธิภาพ</a></p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code> ดาวน์โหลดพร้อมตรวจ SHA-256 และรันเป็นโพรเซสลูก ตัวเลือกที่เข้ากันได้มากที่สุด มีรุ่น Vulkan สำหรับ GPU</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code> ดาวน์โหลดพร้อมตรวจ SHA-256 และรันเป็นโปรเซสลูก อ่านเฉพาะ <strong>GGUF</strong> เป็นตัวเลือกที่เข้ากันได้มากที่สุด (รันไฟล์ที่เอนจินของ Buriti ยังรันไม่ได้) และปัจจุบันเร็วกว่าบน ARM64 โดยมีบิลด์ Vulkan สำหรับ GPU เมื่อเอนจินที่บันทึกไว้คือเอนจินของ Buriti และโมเดลไม่สามารถรันที่นั่นได้ Buriti (ใหม่ในเวอร์ชัน 0.6.0) จะสลับไปใช้ llama.cpp สำหรับโมเดลนั้นเอง และแจ้งบนหน้าจอพร้อมเหตุผล หากติดตั้งแพ็กเกจ llama.cpp ไว้แล้ว หากยังไม่ได้ติดตั้งจะแสดงปุ่มติดตั้งและไม่ดาวน์โหลดอะไรเอง ที่ยังไม่ครอบคลุม: การสลับโมเดลตามชื่อผ่าน API และยังไม่เคยทดลองกับไฟล์จริงที่ไม่รองรับ</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">รันบน CPU</td><td data-i18n="fb360f9c" class="yes">ได้</td><td data-i18n="fb360f9c" class="yes">ได้</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ที่มี AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">ได้ (kernel เฉพาะ; มีทางเลือกสำรองแบบทั่วไปสำหรับ CPU อื่น)</td><td data-i18n="fb360f9c" class="yes">ได้</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ที่มี NEON</td><td data-i18n="5a2b1e9d">เขียนไว้แล้ว ตรวจสอบด้วยการจำลอง การคอมไพล์ข้ามแพลตฟอร์ม การทดสอบตัวเองขณะรัน และตั้งแต่ 2026-12-06 บนเครื่อง ARM64 จริงใน CI (Linux ARM64 และ Apple M1 เสมือน) ช้ากว่า llama.cpp ที่นั่น (Linux ARM64 รันหนึ่งครั้ง: ประมาณ 21 ถึง 43% ในการอ่านพรอมต์ และ 48 ถึง 53% ในการสร้างข้อความ) llama.cpp เป็นตัวเลือกที่ดีกว่าบน ARM เรื่องความเร็ว</td><td data-i18n="fb360f9c" class="yes">ได้</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ที่มี NEON</td><td data-i18n="71340b48">พัฒนาแล้ว; ตรวจสอบด้วยการจำลอง การคอมไพล์ข้ามแพลตฟอร์ม การทดสอบตัวเองขณะรัน และตั้งแต่ 2026-12-06 บนเครื่อง ARM64 จริงใน CI (Linux ARM64 และ Apple M1 เสมือน) ช้ากว่า llama.cpp ที่นั่น (Linux ARM64 รันหนึ่งครั้ง: ประมาณ 21 ถึง 43% ในการอ่านพรอมต์ และ 48 ถึง 53% ในการสร้างข้อความ) llama.cpp เป็นตัวเลือกที่ดีกว่าบน ARM ในด้านความเร็ว เคอร์เนลจัดเรียงใหม่ของเวอร์ชัน 0.6.0 สำหรับ Q4_K, Q6_K, Q8_0, Q4_0 และ Q5_0 พิสูจน์ความถูกต้องด้วยการจำลองเท่านั้น: ยังไม่เคยรันบนฮาร์ดแวร์ ARM และไม่อ้างความเร็วใด ๆ</td><td data-i18n="fb360f9c" class="yes">ได้</td></tr>
           <tr><td data-i18n="53a4c8fc">โฟลเดอร์โมเดล MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS เท่านั้น ทดสอบบน Windows ด้วยไฟล์ทดสอบ และใน CI ด้วยโมเดล Qwen3 จริงบน runner macOS ไม่เคยใช้งานด้วยมือบน Mac</td><td data-i18n="fd128635" class="no">ไม่ได้</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">เป็นทางเลือก ลองแล้วบน GPU หนึ่งรุ่น</td><td data-i18n="4a6856d2">ตาม llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">โฟลเดอร์ safetensors แบบ float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">ใหม่ในเวอร์ชัน 0.6.0 (แท็บ Safetensors) ใช้ได้ทุกระบบ; โมเดลในแคตตาล็อกสองตัวทำเครื่องหมายว่าผ่านการตรวจสอบ (เทียบกับ llama.cpp) อีกสองตัวผ่านการทดสอบเท่านั้น</td><td data-i18n="b02fd34c" class="no">ไม่ได้ (แปลงเป็น GGUF ก่อน)</td></tr>
+          <tr><td data-i18n="81cc0bef">KV cache แบบ 8 บิต (ตัวเลือก)</td><td data-i18n="5c204c4a" class="yes">ได้ (0.5.3): 53% ของ cache แบบ f16; ไม่ใช่แบบไม่สูญเสีย</td><td data-i18n="4a6856d2">ตาม llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Prompt-lookup speculative decoding</td><td data-i18n="d8cbefd5" class="yes">ได้ (0.5.3 เปิดเป็นค่าเริ่มต้น): ผลลัพธ์เหมือนการถอดรหัสปกติ; CPU ข้อความเท่านั้น</td><td data-i18n="4a6856d2">ตาม llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Continuous batching ของขั้นตอน decode</td><td data-i18n="df724749" class="yes">ใหม่ในเวอร์ชัน 0.6.0: โมเดล decoder ธรรมดาบน CPU (ไม่รวม MoE, StarCoder2, Qwen3.5, gpt-oss, ภาพหรือเสียง); พิสูจน์แล้วว่าผลลัพธ์เหมือนเดิม; พบประโยชน์เฉพาะเมื่อมี 4 คำขอขึ้นไป และเฉพาะบนเครื่องที่มีภาระสูง</td><td data-i18n="4a6856d2">ตาม llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">keep-alive ต่อคำขอ</td><td data-i18n="96274d34" class="no">ยังไม่รองรับ (API รูปแบบ Ollama รับค่าไว้แต่ไม่มีผล)</td><td data-i18n="4a6856d2">ตาม llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">ปฏิเสธพร้อมข้อความที่ชัดเจน</td><td data-i18n="fb360f9c" class="yes">ได้</td></tr>
           <tr><td data-i18n="09e871c9">รูปภาพ</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">ไม่ได้</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">ตาม llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">โมเดล MLX (macOS เท่านั้น ทดสอบใน CI เท่านั้น)</h3>
-    <p data-i18n="ac9aaad0">บน macOS เอนจินของเราอ่านโฟลเดอร์โมเดล <strong>MLX</strong> จาก Hugging Face ได้ด้วย (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> และ safetensors) เริ่มจาก Qwen 2 / 2.5, Qwen 3 และ Llama 3.x ในน้ำหนัก 2, 3, 4, 5, 6 และ 8 บิต และ float (2 ถึง 5 บิตจัดแพ็กใหม่ได้ตรงเป๊ะ ส่วน 6 และ 8 บิตถูกควอนไทซ์ใหม่เป็น 8 บิต) ไม่ใช้ llama.cpp กับโมเดลเหล่านี้และไม่มีตัวแปลงเกี่ยวข้อง: อ่านโฟลเดอร์โดยตรงแล้วจัดแพ็กน้ำหนักใหม่เป็นบล็อกของเอนจินเอง (<code>Q4_1</code> สำหรับ 2 ถึง 4 บิต) คุณยังชี้ไปยังโฟลเดอร์ที่มีอยู่แล้วในดิสก์ หรือวางที่อยู่ Hugging Face ได้ (ทดสอบด้วยโฟลเดอร์และเซิร์ฟเวอร์จำลองเท่านั้น) แท็บ MLX ในหน้าโมเดลมองเห็นได้ทุกระบบ แต่การดาวน์โหลดและใช้โมเดลเหล่านี้เปิดใช้เฉพาะบน macOS ระบบอื่นปุ่มจะถูกปิดและบอกเหตุผล การดาวน์โหลดมาจากรายการที่คัดเลือกไว้ และทุกไฟล์ถูกตรวจกับ SHA-256</p>
-    <div data-i18n="18836390" class="note"><strong>สถานะตามจริง:</strong> สร้างและทดสอบบน Windows ด้วยไฟล์ทดสอบ ใน CI บน runner macOS ที่เป็น Apple Silicon โมเดล Qwen3 MLX ของจริง (4 บิตและ 8 บิต) ถูกโหลดและตอบคำถามได้ แต่ยังไม่มีใครใช้งานด้วยมือบน Mac และความกว้าง 2, 3, 5 และ 6 บิต รวมถึงการนำเข้าโฟลเดอร์และที่อยู่ ยังไม่เคยรันบน Mac จริง ความเร็วไม่นิ่งบน runner ที่ใช้ร่วมกัน และความแม่นยำ (โมเดล MLX 4 บิตอาจแม่นยำน้อยกว่าโมเดลเดียวกันที่เป็น <code>Q4_K_M</code>) ขึ้นอยู่กับโมเดล ใช้ CPU เท่านั้น Phi และโมเดลนอกตระกูลข้างต้นยังไม่รองรับ</div>
+    <p data-i18n="34fbc998">บน macOS เอนจินของ Buriti อ่านโฟลเดอร์โมเดล <strong>MLX</strong> จาก Hugging Face ได้ด้วย (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> และ safetensors) สำหรับ Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 และโมเดลข้อความของ Gemma 3 1B ในน้ำหนัก 2, 3, 4, 5, 6 และ 8 บิต และ float (2 ถึง 5 บิตจัดเรียงใหม่แบบตรงตัว; 6 และ 8 บิตควอนไทซ์ใหม่เป็น 8 บิต) ไม่ใช้ llama.cpp กับโมเดลเหล่านี้และไม่มีตัวแปลงเข้าเกี่ยวข้อง: อ่านโฟลเดอร์โดยตรงแล้วจัดเรียงน้ำหนักใหม่เป็นบล็อกของเอนจินเอง (<code>Q4_1</code> สำหรับ 2 ถึง 4 บิต) คุณยังชี้ไปที่โฟลเดอร์ที่มีอยู่ในดิสก์ หรือวางที่อยู่ Hugging Face ได้ (ทดสอบกับโฟลเดอร์และเซิร์ฟเวอร์สังเคราะห์เท่านั้น) แท็บ MLX ในหน้าโมเดลมองเห็นได้ทุกระบบ แต่การดาวน์โหลดและใช้โมเดลเหล่านี้เปิดใช้เฉพาะบน macOS ส่วนระบบอื่นปุ่มจะถูกปิดและบอกเหตุผล การดาวน์โหลดมาจากรายการที่คัดสรรไว้ และทุกไฟล์ตรวจสอบด้วย SHA-256</p>
+    <div data-i18n="d849117e" class="note"><strong>สถานะตามจริง:</strong> สร้างและทดสอบบน Windows ด้วยไฟล์ทดสอบ ใน CI บนเครื่อง macOS Apple Silicon โมเดล Qwen3 MLX จริง (4 บิตและ 8 บิต) ถูกโหลดและตอบคำถามได้ แต่ยังไม่มีใครใช้งานด้วยมือบน Mac และความกว้าง 2, 3, 5 และ 6 บิต รวมถึงการนำเข้าโฟลเดอร์และที่อยู่ ยังไม่เคยรันบน Mac จริง ความเร็วแกว่งบนเครื่อง CI ที่ใช้ร่วมกัน และความแม่นยำ (โมเดล MLX 4 บิตอาจแม่นยำน้อยกว่าโมเดลเดียวกันแบบ <code>Q4_K_M</code>) ขึ้นอยู่กับโมเดล CPU เท่านั้น ยังไม่รองรับ Phi, Gemma 3 4B ขึ้นไป และโมเดลนอกตระกูลข้างต้น</div>
+    <h3 data-i18n="2413dd27">โฟลเดอร์ Safetensors (ใหม่ในเวอร์ชัน 0.6.0)</h3>
+    <p data-i18n="17ead403">โฟลเดอร์ Hugging Face แบบ float ธรรมดา (<code>config.json</code>, <code>tokenizer.json</code> และ <code>model*.safetensors</code> แบบ bf16, f16 หรือ f32) รันด้วยเอนจินของ Buriti ได้ แท็บ <strong>Safetensors</strong> ใหม่ในหน้าโมเดลมีโมเดลในแคตตาล็อกสี่ตัว (Qwen3 0.6B และ Gemma 3 1B Instruct ทำเครื่องหมาย <em>validated</em> หมายถึงเคยเทียบกับ llama.cpp แล้ว; Qwen2.5 0.5B Instruct และ Llama 3.2 1B Instruct ทำเครื่องหมาย <em>tested</em> หมายถึงรันได้และผ่านการตรวจสอบของโครงการเอง แต่ยังไม่ได้เทียบกับ llama.cpp) ให้คุณนำเข้าโฟลเดอร์จากดิสก์หรือที่อยู่ Hugging Face และแปลงโฟลเดอร์เป็น GGUF (F16, Q8_0 หรือ Q4_K_M โดยแสดงขนาดให้ดูก่อน) ต่างจาก MLX ตรงที่โฟลเดอร์ float รันได้ทุกระบบ โฟลเดอร์จะถูกตัดสินว่าเป็น float จากการอ่านส่วนหัวของไฟล์ ไม่ใช่จากชื่อ และโฟลเดอร์ที่ควอนไทซ์แบบ MLX ยังใช้ได้เฉพาะ macOS ไฟล์ที่แปลงแล้วตรวจสอบบนเครื่องเดียวขณะมีภาระ ไม่ใช่บนเครื่องที่ว่าง สถาปัตยกรรมอื่นของตัวแปลงจะถูกปฏิเสธพร้อมข้อความที่ชัดเจน ยังไม่ได้ทำ: โฟลเดอร์ float ยังไม่ปรากฏในรายการ <code>/v1/models</code> นอก macOS</p>
     <p data-i18n="a68818a8" class="muted">นอกขอบเขตการตรวจสอบ: Gemma 3 12B ขึ้นไป และบริบทที่ยาวเกินประมาณ 8 พันโทเค็นในโมเดล Phi แบบ longrope</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3">ไอคอนของไฟล์ปฏิบัติการจะถูกฝังตอนบิลด์โดย <code>build.rs</code> (ต้องใช้ <code>windres</code> จาก MinGW หรือ <code>rc.exe</code> กับ MSVC) หากขั้นตอนไอคอนล้มเหลว การบิลด์ก็ยังสำเร็จ เพียงแต่ไม่มีไอคอน เนื่องจากไฟล์ปฏิบัติการยังไม่ได้ลงนามโค้ด Windows SmartScreen หรือโปรแกรมแอนติไวรัสของคุณอาจแจ้งเตือนเมื่อรันครั้งแรก</p>
 
     <h3 data-i18n="5e112e7d">Linux และ macOS <span class="muted">(ยังไม่ได้ทดสอบ)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>ยังไม่ได้ทดสอบ:</strong> คำสั่งเหล่านี้เป็นไปตามเครื่องมือ Rust มาตรฐาน แต่ผู้ดูแลยังไม่ได้รันจริง ยินดีรับรายงาน</div>
+    <div data-i18n="24235fc9" class="note"><strong>ยังไม่เคยลองด้วยมือ:</strong> คำสั่งเหล่านี้เป็นไปตามเครื่องมือมาตรฐานของ Rust โปรแกรมถูกสร้างและรันบน Linux x86-64, Linux ARM64 และ macOS Apple Silicon ในเครื่องเสมือนของ CI (2026-12-06) แต่ผู้ดูแลยังไม่ได้รันคำสั่งเหล่านี้บนระบบเหล่านั้นเอง ยินดีรับรายงาน</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">ในการ์ด <strong>"Let's get started"</strong> เลือกเอนจิน (ดาวน์โหลด llama.cpp ที่ตรวจสอบด้วย SHA-256 หรือใช้เอนจินของ Buriti เอง) จากนั้นเลือกโมเดลจากแคตตาล็อกหรือไฟล์ <code>.gguf</code> จากดิสก์ของคุณ</li>
       <li data-i18n="456b2f31">เริ่มเอนจินแล้วแชตได้เลย ครั้งต่อไปเอนจินจะเริ่มเอง</li>
     </ol>
-    <p data-i18n="fb9634b2">การบิลด์ release ครั้งแรกใช้เวลาไม่กี่นาที (ประมาณ 9 นาทีบนแล็ปท็อป 2 คอร์ เพราะ LTO) และได้ไฟล์ปฏิบัติการประมาณ 16 MB ที่รันได้จากโฟลเดอร์ใดก็ได้ คำสั่ง <code>cargo build</code> ธรรมดาก็ผ่านการปรับแต่งเช่นกัน (<code>opt-level = 3</code>) เพราะถ้าไม่ปรับแต่ง เอนจินจะช้าลงราว 20 เท่า หยุดด้วย <code>Ctrl+C</code> เอนจินก็จะหยุดตามไปด้วย</p>
+    <p data-i18n="df01f58b">การสร้างบิลด์ release ครั้งแรกใช้เวลาไม่กี่นาที (ประมาณ 9 นาทีบนแล็ปท็อป 2 คอร์ เพราะ LTO) และได้ไฟล์ปฏิบัติการขนาดประมาณ 16 ถึง 20 MB ที่รันได้จากโฟลเดอร์ใดก็ได้ <code>cargo build</code> ธรรมดาก็ผ่านการเพิ่มประสิทธิภาพด้วย (<code>opt-level = 3</code>) เพราะเอนจินช้าลงประมาณ 20 เท่าหากไม่เพิ่มประสิทธิภาพ หยุดด้วย <code>Ctrl+C</code>; เอนจินจะหยุดด้วย</p>
 
     <h3 data-i18n="75416485">การตั้งค่า</h3>
     <p data-i18n="cbdff777">การตั้งค่าที่ใช้ประจำอยู่ใน UI ส่วนตัวแปรสภาพแวดล้อมเหล่านี้ใช้สำหรับการดีพลอยและการพัฒนา:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">สถาปัตยกรรม</h2>
-    <p data-i18n="3159fa91" class="kicker">เซิร์ฟเวอร์ axum ขนาดเล็กที่อยู่หน้า trait <code>Engine</code> ซึ่งมีสองการ implement เว็บ UI และ API สำหรับโปรแกรมแก้ไขโค้ดไม่จำเป็นต้องรู้ว่าตัวไหนทำงานอยู่</p>
+    <p data-i18n="51aa368b" class="kicker">เซิร์ฟเวอร์ axum ขนาดเล็กที่อยู่หน้า trait <code>Engine</code> ซึ่งมีสองการใช้งาน: เอนจิน Rust ของตัวเอง (ตัวหลัก) และ llama.cpp (ตัวสำรอง) หน้าเว็บ บรรทัดคำสั่ง และ API สำหรับเอดิเตอร์ไม่ต้องรู้เลยว่าตัวไหนทำงานอยู่</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">ลำดับการประมวลผลคำขอของ Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">เบราว์เซอร์และโปรแกรมแก้ไขโค้ดส่งคำขอ HTTP ไปยังเซิร์ฟเวอร์ Buriti ที่ 127.0.0.1 พอร์ต 8421 เซิร์ฟเวอร์ใช้ trait Engine ที่มีสองการ implement: โปรเซสลูก llama-server ของ llama.cpp ที่ 127.0.0.1 พอร์ต 8081 หรือเอนจิน Rust ของตัวเองที่รันในโปรเซสเดียวกัน ทั้งสองอ่านไฟล์โมเดล GGUF</desc>
+        <desc data-i18n="61d56d42" id="dg-d">เบราว์เซอร์ Buriti CLI และเอดิเตอร์โค้ดหรือไคลเอนต์ API อื่น ๆ เชื่อมต่อกับเซิร์ฟเวอร์ Buriti ที่ 127.0.0.1 พอร์ต 8421 เซิร์ฟเวอร์ให้บริการหน้าเว็บ API ที่เข้ากันได้กับ OpenAI และ API ที่เข้ากันได้กับ Anthropic และใช้ trait Engine ที่มีสองการใช้งาน: เอนจิน Rust ของตัวเองซึ่งรันในโปรเซสเดียวกันและเป็นเอนจินหลัก และ llama.cpp ซึ่งเป็นตัวสำรอง เป็นโปรเซสลูก llama-server ที่ 127.0.0.1 พอร์ต 8081 เอนจินของ Buriti อ่านโมเดล GGUF, MLX และ safetensors ส่วน llama.cpp อ่านเฉพาะโมเดล GGUF</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">เบราว์เซอร์</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">เว็บ UI (34 ภาษา)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">เบราว์เซอร์</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">เว็บ UI (34 ภาษา)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">โปรแกรมแก้ไขโค้ด</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">โปรแกรมแก้ไขโค้ด</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">เซิร์ฟเวอร์ Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">โทเค็นเซสชัน /api</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">คีย์ API /v1</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">เทอร์มินัล (ใหม่ในเวอร์ชัน 0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, โปรเซสลูก</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">เซิร์ฟเวอร์ Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">โทเค็นเซสชัน /api</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">คีย์ API /v1</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">เข้ากันได้กับ OpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">เข้ากันได้กับ Anthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (ใหม่ในเวอร์ชัน 0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">รูปแบบ Ollama (ใหม่ในเวอร์ชัน 0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">เอนจินของ Buriti</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, ในโปรเซสเดียวกัน</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">เอนจินของ Buriti</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">เอนจินหลัก, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, ในโปรเซสเดียวกัน</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU (wgpu) เป็นตัวเลือก</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">โมเดล</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">เอนจินสำรอง</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, โปรเซสลูก</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">เรียก</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 บิต</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">โฟลเดอร์ float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">ไฟล์ .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">ส่วนประกอบ</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Web</strong> (<code>web/</code>): HTML/JS ธรรมดา ฝังอยู่ในไบนารี</li>
-      <li data-i18n="19a9e41d"><strong>เซิร์ฟเวอร์</strong> (<code>src/server.rs</code>): เส้นทาง <code>/api</code> อยู่หลัง middleware (โทเค็นเซสชันและการตรวจ <code>Host</code>); เส้นทางที่เข้ากันได้กับ OpenAI อยู่ภายใต้ <code>/v1</code></li>
-      <li data-i18n="0c7d8d4d"><strong>เอนจิน</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) พร้อม <code>LlamaServerEngine</code> (โปรเซสลูก) และ <code>NativeEngine</code> (ในโปรเซสเดียวกัน)</li>
+      <li data-i18n="a47a46e5"><strong>เซิร์ฟเวอร์</strong> (<code>src/server.rs</code>): เส้นทาง <code>/api</code> อยู่หลัง middleware (โทเค็นเซสชันและการตรวจสอบ <code>Host</code>) เส้นทางที่เข้ากันได้กับ OpenAI และ เส้นทาง <code>/v1/messages</code> ที่เข้ากันได้กับ Anthropic (ใหม่ในเวอร์ชัน 0.6.0) อยู่ภายใต้ <code>/v1</code> ส่วนเส้นทางรูปแบบ Ollama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> และอื่น ๆ) ใช้คำนำหน้า <code>/api</code> ร่วมกับเส้นทางของเว็บ แต่ต้องใช้คีย์ API แทนโทเค็นเซสชัน</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (ใหม่ในเวอร์ชัน 0.6.0, <code>src/cli/</code>): บรรทัดคำสั่งของ Buriti แต่ละคำสั่งเป็นไคลเอนต์บาง ๆ ของเซิร์ฟเวอร์ที่กำลังรัน เริ่มแบบเดี่ยวได้ (<code>buriti --cli</code>) หรือเริ่มเฉพาะ API (<code>buriti serve --no-web</code>)</li>
+      <li data-i18n="8409a067"><strong>เอนจิน</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) พร้อม <code>NativeEngine</code> (ในโปรเซสเดียวกัน ตัวหลัก) และ <code>LlamaServerEngine</code> (โปรเซสลูก ตัวสำรอง)</li>
+      <li data-i18n="78b3c976"><strong>โฟลเดอร์โมเดล</strong> (<code>src/hfmodel/</code>): อ่านโฟลเดอร์ MLX และ safetensors แบบ float โดยตรง และแปลงโฟลเดอร์ float เป็น GGUF ได้</li>
       <li data-i18n="43a4790a"><strong>ดาวน์โหลด</strong> (<code>src/download.rs</code>): ดาวน์โหลดแบบสตรีมพร้อมตรวจสอบ SHA-256; แตกไฟล์บีบอัดโดยไม่รันอะไรเลย</li>
       <li data-i18n="737ef74e"><strong>ประวัติ</strong> (<code>src/history.rs</code>): หนึ่งไฟล์ต่อหนึ่งบทสนทนา เข้ารหัสด้วย ChaCha20-Poly1305 โดยใช้ id ของบทสนทนาเป็น associated data</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">บันทึกการออกแบบเอนจินของ Buriti</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>ความถูกต้องมาก่อนความเร็ว</strong> ทุก kernel มีการทดสอบเทียบกับตัวอ้างอิงที่ใช้ float kernel ที่ประมวลผล activation 1, 4 และ 8 ตัวต้องให้ผลเหมือนกันอย่างเคร่งครัด และ prefill แบบเป็นชุดต้องเหมือนกับการประมวลผลทีละโทเค็นในระดับบิต รวมถึงไบต์ของ KV cache</li>
-      <li data-i18n="93395c20">การ quantize activation แบบ int8 ด้วยดอตโปรดักต์จำนวนเต็ม (เทคนิคที่ llama.cpp ใช้) kernel AVX2 เฉพาะพร้อมทางเลือกสำรองแบบทั่วไป KV cache แบบ f16 และ prefill เป็นชุดละ 32 โทเค็น</li>
+      <li data-i18n="1b3767be">การควอนไทซ์ activation แบบ int8 พร้อมผลคูณจุดจำนวนเต็ม (เทคนิคที่ llama.cpp ใช้) เคอร์เนล AVX2 แบบชัดเจนพร้อมทางสำรองแบบทั่วไป KV cache แบบ f16 (หรือแบบ 8 บิตที่เลือกได้) prefill ครั้งละ 32 โทเค็น</li>
       <li data-i18n="b758b2de">GGUF ถูกอ่านผ่าน <code>mmap</code> พร้อมการตรวจขอบเขตทุกจุด: ไฟล์ที่ผิดรูปแบบจะเกิดข้อผิดพลาด ไม่ใช่ panic</li>
       <li data-i18n="f06bedd0">โค้ดที่ทดสอบบนเครื่องพัฒนาไม่ได้ (ARM) จะถูกปล่อยก็ต่อเมื่อมีการจำลองในการทดสอบ การคอมไพล์ข้ามแพลตฟอร์ม และการทดสอบตัวเองขณะรันที่ถอยกลับไปใช้เส้นทางทั่วไปได้</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">API ที่เข้ากันได้กับ OpenAI เพื่อให้โปรแกรมแก้ไขโค้ดใช้โมเดลที่โหลดอยู่ใน Buriti สำหรับแชตและการเติมโค้ดอัตโนมัติแบบ inline "Buriti Code" เป็นชื่อผลิตภัณฑ์</p>
+    <p data-i18n="5b7c39d4" class="kicker">API สามรูปแบบคู่กันบนเซิร์ฟเวอร์เดียวกัน: เข้ากันได้กับ OpenAI (<code>/v1</code>) และใหม่ในเวอร์ชัน 0.6.0 คือเข้ากันได้กับ Anthropic (<code>/v1/messages</code>) และรูปแบบ Ollama (<code>/api/chat</code> และอื่น ๆ) เอดิเตอร์โค้ดและเครื่องมือที่เขียนไว้สำหรับรูปแบบใดก็ตามจึงใช้โมเดลที่โหลดใน Buriti สำหรับแชตและการเติมโค้ดอัตโนมัติได้ "Buriti Code" เป็นชื่อผลิตภัณฑ์</p>
     <p data-i18n="aa545bdb">API อยู่ที่ <code>http://127.0.0.1:8421/v1</code> (ใช้พอร์ตที่พิมพ์ออกมาตอนเริ่มทำงาน) เฉพาะ loopback ให้เริ่มเอนจินพร้อมโมเดลก่อน: คำขอที่ส่งขณะที่ยังไม่ <code>ready</code> จะได้รับ HTTP 409</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">การเติมข้อความแบบดิบ เมื่อใช้ <code>suffix</code> โมเดลจะเติมช่องว่างระหว่าง <code>prompt</code> (โค้ดก่อนเคอร์เซอร์) กับ <code>suffix</code> (โค้ดหลังเคอร์เซอร์): นี่คือ fill-in-the-middle ซึ่งเป็นวิธีที่การเติมโค้ดอัตโนมัติแบบ inline ทำงาน</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">ถอดเสียงจากไฟล์ WAV ต้องใช้โมเดลเสียง</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">บางส่วนของ Responses API โดยไม่เก็บบทสนทนา</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">Messages API ที่เข้ากันได้กับ Anthropic (ใหม่ในเวอร์ชัน 0.6.0) เป็นเพียงบางส่วนของ API นั้น เครื่องมือที่สร้างสำหรับ API นั้น เช่น Claude Code จึงใช้โมเดลที่โหลดอยู่ได้ คีย์ส่งใน <code>x-api-key</code> หรือ <code>Authorization: Bearer</code> เฉพาะ loopback เหมือนเส้นทาง <code>/v1</code> อื่น ๆ ตัวเลือกที่ยังไม่รองรับจะถูกปฏิเสธโดยระบุชื่อ</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">แชตและการสร้างข้อความรูปแบบ Ollama (ใหม่ในเวอร์ชัน 0.6.0) สตรีมเป็นอ็อบเจกต์ JSON หนึ่งตัวต่อบรรทัดหรือตอบในครั้งเดียว รับ <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> หรือ JSON schema), <code>tools</code>, <code>images</code> และ <code>think</code> เท่าที่โมเดลและเอนจินที่โหลดอยู่รองรับ</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">embeddings และข้อมูลโมเดลรูปแบบ Ollama <code>/api/version</code> ส่งคืนเวอร์ชันของ Buriti เอง ไม่ใช่ของ Ollama</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">บางส่วน: เฉพาะโมเดลในแคตตาล็อกของ Buriti (ตรวจสอบด้วย SHA-256) ที่อยู่ Hugging Face จะถูกปฏิเสธ <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> และ <code>/api/delete</code> ถูกปฏิเสธโดยระบุชื่อ เช่นเดียวกับ Mirostat, <code>template</code> และ <code>context</code> ตัวเลือกที่รับไว้แต่ไม่มีผล (เช่น <code>num_ctx</code>) จะแสดงอยู่ในส่วนหัวการตอบกลับ <code>x-buriti-ignored-options</code> และ <code>keep_alive</code> ยังไม่มีผล</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings และการจัดอันดับเอกสารใหม่ (rerank) บนเอนจินของ Buriti (rerank ผ่าน llama.cpp ได้ด้วย โดยใช้ BGE reranker v2 m3)</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">คีย์ API</h3>
-    <p data-i18n="42009684">คีย์แบบคงที่จะถูกสร้างขึ้นเมื่อรันครั้งแรก และเก็บไว้ในโปรไฟล์ผู้ใช้ของคุณ ข้างคีย์ของประวัติการสนทนา (บน Windows คือ <code>%APPDATA%\Buriti\api-key.txt</code>) เว็บ UI จะแสดงคีย์นี้ในหน้า <strong>API</strong> ซึ่งคุณสร้างคีย์ใหม่ได้ที่นั่นด้วย ให้ส่งในรูปแบบ <code>Authorization: Bearer &lt;key&gt;</code> เฮดเดอร์ <code>Host</code> ต้องเป็น <code>127.0.0.1:&lt;port&gt;</code> หรือ <code>localhost:&lt;port&gt;</code> เส้นทาง <code>/v1</code> ไม่ส่งเฮดเดอร์ CORS ดังนั้นหน้าเว็บจึงเรียกใช้จากเบราว์เซอร์ของคุณไม่ได้</p>
+    <p data-i18n="67b48ef1">คีย์ที่คงที่จะถูกสร้างเมื่อรันครั้งแรกและเก็บในโปรไฟล์ผู้ใช้ของคุณข้างคีย์ประวัติ (บน Windows คือ <code>%APPDATA%\Buriti\api-key.txt</code>) หน้าเว็บแสดงคีย์ในหน้า <strong>API</strong> ซึ่งสร้างคีย์ใหม่ได้ด้วย ส่งเป็น <code>Authorization: Bearer &lt;key&gt;</code> (หรือ <code>x-api-key</code>) <strong>ต้องใช้คีย์เสมอในทั้งสามรูปแบบ API</strong> ต่างจาก Ollama เอง: ไคลเอนต์ที่ส่งคีย์ไม่ได้จะใช้เส้นทางรูปแบบ Ollama ไม่ได้ (กับไลบรารี Ollama สำหรับ Python ให้ส่งเป็นส่วนหัว) ส่วนหัว <code>Host</code> ต้องเป็น <code>127.0.0.1:&lt;port&gt;</code> หรือ <code>localhost:&lt;port&gt;</code> เส้นทาง <code>/v1</code> ไม่ส่งส่วนหัว CORS ดังนั้นหน้าเว็บจึงเรียกจากเบราว์เซอร์ของคุณไม่ได้</p>
 
     <h3 data-i18n="7ddd66b6">ลองใช้</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">แชต (การใส่เครื่องหมายอัญประกาศแบบ bash; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>ยังไม่มีปลั๊กอินโปรแกรมแก้ไขโค้ดตัวใดที่ผ่านการทดสอบแบบครบวงจร</strong> (Continue, Cline, JetBrains) รูปแบบข้อมูลที่ส่งเป็นไปตามเอกสาร แต่การทำงานร่วมกันจริงยังไม่ได้รับการตรวจสอบ</li>
         <li data-i18n="0d06cedf">tool calling, embeddings, JSON Schema และรูปภาพใน <code>/v1</code> ต้องใช้เอนจินของเรา ระบบปฏิเสธ <code>n</code> &gt; 1 หลายคำขอทำงานพร้อมกันได้โดยใช้หน่วยความจำมากขึ้น</li>
-        <li data-i18n="b65535f5">ทำงานทีละคำขอ การเติมโค้ดอัตโนมัติใช้โมเดลที่สองได้ถ้าหน่วยความจำพอ</li>
+        <li data-i18n="529b2f6f">จำนวนคำขอที่รันพร้อมกันเป็นการตั้งค่า (อัตโนมัติ หนึ่ง หรือสูงสุด 8) แต่ละคำขอที่เพิ่มต้องใช้ KV cache เพิ่มในหน่วยความจำ การเติมโค้ดอัตโนมัติใช้โมเดลที่สองได้หากหน่วยความจำพอ ใหม่ในเวอร์ชัน 0.6.0: คำขอไปยังโมเดลเดียวกันที่ถึงขั้นตอน decode พร้อมกันจะใช้การอ่านน้ำหนักรอบเดียวร่วมกัน (continuous batching; เฉพาะโมเดล decoder ธรรมดาบน CPU)</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle ต้องใช้โมเดลที่มีโทเค็น FIM; ตระกูล Qwen2.5-Coder ใช้ได้ในทั้งสองเอนจิน รุ่น Instruct มักสร้างข้อความต่อหลังช่องว่าง ส่วนโมเดล base จะหยุดอย่างสะอาด และปลั๊กอินของโปรแกรมแก้ไขโค้ดมักตัดผลลัพธ์ทิ้ง FIM กับโมเดลตระกูลอื่นยังไม่ได้ทดสอบ</li>
         <li data-i18n="df580c4e">ความหน่วงของการเติมโค้ดอัตโนมัติขึ้นอยู่กับ CPU ของคุณ วัดครั้งเดียว ด้วย Qwen2.5-Coder 1.5B บน i7-7500U: prefill ประมาณ 0.3 ถึง 0.5 วินาทีสำหรับ 15 ถึง 20 โทเค็น และสร้างข้อความได้ประมาณ 14 tokens/s ใช้งานได้จริงเฉพาะกับโมเดลขนาดเล็ก</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code ไม่ได้มีส่วนเกี่ยวข้อง ไม่ได้รับการรับรอง และไม่ได้รับการสนับสนุนจาก OpenAI, Microsoft/GitHub, JetBrains, Continue หรือ Cline ชื่อเหล่านี้ใช้เพียงเพื่อบอกว่ามันทำงานร่วมกับเครื่องมือใดได้</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code ไม่มีส่วนเกี่ยวข้อง ไม่ได้รับการรับรอง และไม่ได้รับการสนับสนุนจาก OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue หรือ Cline ชื่อเหล่านั้นใช้เพื่อบอกว่าทำงานร่วมกับเครื่องมือและรูปแบบ API ใดเท่านั้น เส้นทางที่เข้ากันได้กับ Anthropic และรูปแบบ Ollama เป็นไปตามรูปแบบ API สาธารณะ และทดสอบกับชุดทดสอบของ Buriti เองเท่านั้น: ยังไม่เคยทดสอบไคลเอนต์ Anthropic หรือ Ollama ตัวจริง (Claude Code, Open WebUI, ไลบรารี Ollama) กับเส้นทางเหล่านี้แบบครบวงจร</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">ใหม่ในเวอร์ชัน 0.6.0 โปรแกรมเดียวกันนี้เป็นบรรทัดคำสั่งได้ ทุกคำสั่งคุยกับ Buriti ที่กำลังรันอยู่ โดยใช้โมเดลและการตั้งค่าเดียวกับหน้าเว็บ พร้อมเอาต์พุต <code>--json</code> และรหัสออกสำหรับสคริปต์ เซิร์ฟเวอร์ และ CI</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>เอาต์พุตสำหรับเครื่อง:</strong> <code>--json</code> ในทุกคำสั่งพิมพ์เอาต์พุตที่เครื่องอ่านได้ (อ็อบเจกต์ JSON หนึ่งตัวต่อบรรทัดสำหรับความคืบหน้า) ข้อผิดพลาดไปที่ stderr เป็น JSON</li>
+      <li data-i18n="354448cd"><strong>รหัสออก:</strong> 0 สำเร็จ, 1 ข้อผิดพลาด, 2 วิธีใช้ผิด, 3 ไม่มีอินสแตนซ์ที่รันอยู่, 4 ไม่พบ</li>
+      <li data-i18n="ad699795"><strong>ไม่มีอินสแตนซ์ที่รันอยู่:</strong> คำสั่งที่ต้องใช้อินสแตนซ์จะเริ่มอินสแตนซ์ชั่วคราวโดยไม่มีหน้าเว็บตลอดช่วงที่คำสั่งทำงาน <code>buriti ps</code> และ <code>buriti stop</code> รายงานเฉพาะอินสแตนซ์ที่รันอยู่</li>
+      <li data-i18n="d7b7f418"><strong>คีย์ API</strong> จะไม่ถูกพิมพ์ออกมาเว้นแต่คุณสั่ง (<code>buriti key --show</code>) และจะไม่ถูกใส่ในบรรทัดคำสั่งเด็ดขาด</li>
+      <li data-i18n="f95db0d9">หน้า <strong>Buriti CLI</strong> ใหม่ในหน้าเว็บแสดงคำสั่ง ตัวเลือก และตัวอย่างทั้งหมด ข้อความเดียวกันอยู่ใน <code>buriti help &lt;command&gt;</code></li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">ทดสอบเฉพาะบน Windows x86-64 และด้วยการทดสอบอัตโนมัติ บิลด์ Linux และ macOS มีโค้ดเดียวกันแต่ยังไม่มีใครรันด้วยมือ ใน CLI ไม่มีการค้นหา Hugging Face (ใช้ <code>buriti pull owner/repo</code>) Ctrl+C ในพรอมต์ที่ฝังอยู่จะหยุดเซิร์ฟเวอร์ทั้งหมด: ออกจากแชตด้วย <code>/bye</code></p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">ในตารางที่สองนี้มีเพียง Granite 3.1 3B-A800M ที่ตามหลัง llama.cpp (prefill 92% การสร้างคำตอบ 79%) ผลแต่ละรอบของ OLMoE ต่างกันมาก (อัตราส่วน prefill 68 ถึง 152%) จึงไม่ควรเชื่อถือแถวนั้น ไม่ได้วัด Phi-4 14B, Mistral Small 24B และ Qwen3 30B</p>
 
-    <p data-i18n="9e1c5607">บนเอนจินของเราเอง รูปแบบ Q2_K, Q3_K และ IQ ทำงานช้า คือ 29 ถึง 67% ของความเร็ว prefill และ 52 ถึง 86% ของความเร็วการสร้างคำตอบของ llama.cpp ในโมเดล 0.5B และ 1B (2026-12-01) สำหรับรูปแบบเหล่านี้ ควรใช้เอนจิน llama.cpp หรือไฟล์ Q4_K_M</p>
+    <p data-i18n="5c4e7a9b">บนเอนจินของ Buriti รูปแบบ Q2_K, Q3_K และ IQ ช้า: 29 ถึง 67% ของความเร็ว prefill ของ llama.cpp และ 52 ถึง 86% ของความเร็วการสร้างข้อความ บนโมเดล 0.5B และ 1B (2026-12-01) สำหรับรูปแบบเหล่านี้ ควรใช้เอนจิน llama.cpp หรือไฟล์ Q4_K_M นับจากนั้น (0.5.3) Q2_K และ Q3_K ถูกจัดเรียงใหม่และรันเร็วกว่าเดิม (1.24 เท่าใน prefill บน Llama 3.2 1B Q2_K โดยใช้เคอร์เนลก่อนหน้าของเราเองเป็นฐาน บนเครื่องที่มีภาระสูง) เปอร์เซ็นต์เทียบกับ llama.cpp เหล่านี้ไม่ได้วัดใหม่</p>
+    <h3 data-i18n="9638b0ca">คำตอบยาว: KV cache แบบ 8 บิตและ speculative decoding (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">ทั้งสองเป็นการตั้งค่าเลือกของเอนจินของ Buriti และวัดบนแล็ปท็อปพัฒนาเครื่องเดียวกันขณะที่ใช้ร่วมกันและมีภาระหนัก จึงให้เฉพาะอัตราส่วน และความต่างที่ต่ำกว่าประมาณ 10% ถือเป็นสัญญาณรบกวน <strong>KV cache แบบ 8 บิต</strong>เก็บ 53% ของจำนวนไบต์ของ cache แบบ f16 ไม่ใช่แบบไม่สูญเสีย (โทเค็นที่ดีที่สุดเปลี่ยนในประมาณ 1 จาก 54 ตำแหน่งที่ตรวจในสองจากห้าโมเดลเล็ก, KL เฉลี่ย 0.0004 ถึง 0.012 nats) ช้ากว่าเมื่อดูเฉพาะ attention ที่บริบทไม่เกินประมาณ 2 พันโทเค็น และเร็วกว่าเมื่อเกินจากนั้น และไม่ได้วัดความเร็วของทั้งโมเดล <strong>Prompt-lookup speculative decoding</strong> ให้โทเค็นเหมือนการถอดรหัสปกติทุกประการ (ตรวจกับโมเดลสังเคราะห์และไฟล์จริงห้าไฟล์ขนาดถึง 3B) เร็วขึ้น 1.2 ถึง 1.7 เท่าเมื่อคำตอบซ้ำข้อความจากพรอมต์ (แก้โค้ด เขียนใหม่) และประมาณ 1.0 เท่าในการแชตอิสระ ปิดอยู่บน GPU สำหรับภาพและเสียง StarCoder2, Qwen3.5 และ gpt-oss ยังไม่ได้วัด: ARM เครื่องที่ว่าง โมเดลที่ใหญ่กว่าประมาณ 2.4 GB และ llama.cpp</p>
 
     <h3 data-i18n="ec425b2a">GPU (เอนจินของเรา, wgpu)</h3>
     <p data-i18n="46ca552d">บน NVIDIA GeForce 940MX (4 GiB, Vulkan) กับ Qwen 2.5 0.5B Q4_K_M เอนจินของเราทำ prefill ได้ 202 tok/s เทียบกับ 167 tok/s ของ llama.cpp บิวด์ Vulkan (121%) และการสร้างข้อความได้ 22.1 tok/s เทียบกับ 24.4 (91%): ค่ามัธยฐานของ 3 รอบที่รันสลับกันหลังพัก 60 วินาที เป็น GPU เพียงตัวเดียวและโมเดลเดียว จึงควรถือเป็นเพียงข้อบ่งชี้</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">การรองรับ GPU วัดผลบนการ์ดระดับล่างเพียงใบเดียว</li>
       <li data-i18n="43250925">ยังไม่มีไบนารีที่บิลด์ไว้ล่วงหน้า ตัวติดตั้ง หรือการลงนามโค้ด</li>
       <li data-i18n="91936da2">โมเดล MLX (macOS เท่านั้น) ถูกสร้างและทดสอบบน Windows ด้วยไฟล์ทดสอบ โมเดล Qwen3 MLX จริงรันได้ใน CI บน runner macOS แต่ยังไม่มีใครใช้งานด้วยมือบน Mac</li>
+      <li data-i18n="20cb643f">ยังไม่มีในโปรแกรมเวอร์ชันนี้: <code>keep_alive</code> ต่อคำขอ (API รูปแบบ Ollama รับไว้แต่ไม่มีผล) speculative decoding ด้วยโมเดลร่าง และโมเดลกำหนดเองที่ตั้งชื่อ ทุกอย่างที่ทำเครื่องหมาย "ใหม่ในเวอร์ชัน 0.6.0" ในหน้านี้ (Buriti CLI, API ที่เข้ากันได้กับ Anthropic และรูปแบบ Ollama, แท็บ Safetensors, continuous batching, การสลับไป llama.cpp อัตโนมัติ) เป็นของใหม่และผ่านการทดสอบน้อยกว่าส่วนอื่น ยังไม่เคยลองกับไคลเอนต์ของบุคคลที่สามจริงหรือบน Mac</li>
+      <li data-i18n="ccec4ad9">บน ARM64 เคอร์เนลจัดเรียงใหม่ของเวอร์ชัน 0.6.0 พิสูจน์ความถูกต้องด้วยการจำลองเท่านั้น: ยังไม่เคยรันบนฮาร์ดแวร์ ARM จึงไม่ทราบความเร็วบน ARM และตัวเลขข้างต้นยังอธิบายเคอร์เนลรุ่นก่อนหน้า</li>
       <li data-i18n="c86b71c7">บน ARM64 เอนจินของเราทำงานถูกต้อง (ตรวจสอบด้วยการจำลอง การคอมไพล์ข้ามแพลตฟอร์ม การทดสอบตัวเอง และ runner CI) แต่ช้ากว่า llama.cpp ชัดเจน: ยังไม่ได้ทดสอบบนโทรศัพท์จริง Raspberry Pi หรือเครื่อง Windows ARM จริง และตัวเลขความเร็วมาจาก runner CI ที่ใช้ร่วมกัน</li>
     </ul>
     <h3 data-i18n="9cbe42aa">ที่วางแผนไว้</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">ความเร็ว prefill สำหรับโมเดล 1B ถึง 3B: kernel ที่ใช้คำสั่งต่อหนึ่งการคูณ-สะสมน้อยลง, AVX-VNNI, บิลด์ release แบบ LTO และการวัด Llama 3.2 3B ใหม่</li>
       <li data-i18n="6df87f42">NEON: วัด kernel <code>sdot</code> ใหม่บน ARM จริง แล้วทำให้ความเร็วใกล้เคียง llama.cpp (น้ำหนักที่จัดแพ็กใหม่, <code>i8mm</code>)</li>
       <li data-i18n="d09a9f11">MLX: ทดสอบจริงด้วยมือบน Mac เป็นครั้งแรก (โมเดลเล็ก, logits เทียบกับโมเดล float, แชต, ความเร็ว) จากนั้นเพิ่มตระกูลโมเดลอื่น</li>
-      <li data-i18n="800bc2d7">API: โมเดลที่รองรับ tool calling เพิ่มขึ้น และทดสอบกับตัวแก้ไขจริง</li>
+      <li data-i18n="67c9d379">API: โมเดลที่รองรับ tool calling มากขึ้น ทดสอบกับเอดิเตอร์จริงและไคลเอนต์ Anthropic และ Ollama จริง ที่อยู่ Hugging Face ใน <code>/api/pull</code> รูปแบบ Ollama</li>
+      <li data-i18n="8e290d26">เอนจินของ Buriti: วัด continuous batching บนเครื่องที่ว่าง (จนถึงตอนนี้วัดเฉพาะบนเครื่องที่มีภาระ) จากนั้น <code>keep_alive</code> และมุมมองโมเดลที่โหลดอยู่</li>
       <li data-i18n="3639d5b2">การแจกจ่าย: ไบนารีที่บิลด์ด้วย CI (MSVC บน Windows) รหัสผ่านหลักแบบเลือกได้หรือที่เก็บคีย์ของระบบปฏิบัติการสำหรับคีย์ประวัติ และแคตตาล็อกที่อัปเดตได้</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">เมื่อวัดความเร็ว ให้รันสลับกับ llama.cpp รันตอนเครื่องเย็น ทำซ้ำ 3 ครั้งขึ้นไป และรายงานเงื่อนไข อย่าเรียกสัญญาณรบกวนว่าการปรับปรุง</li>
       <li data-i18n="89ee24d6">ถือว่าโค้ดและไบนารีของบุคคลที่สามไม่น่าเชื่อถือ: ตรวจสอบก่อนรันอะไรก็ตาม</li>
     </ul>
-    <p data-i18n="cb8b64b1">รันการทดสอบด้วย <code>cargo test</code> (300+) ยินดีรับ issue รายงานการทดสอบจากเครื่อง Linux, macOS และ ARM และการตรวจทานคำแปลทั้งหมดที่<a href="https://github.com/brunoPetrim/buriti-public">ที่เก็บ GitHub</a></p>
+    <p data-i18n="fad65bbb">รันการทดสอบด้วย <code>cargo test</code> (มากกว่า 1,100 unit test ณ วันที่ 2026-12-08) ยินดีรับ issue รายงานการทดสอบจากเครื่อง Linux, macOS และ ARM และการตรวจทานคำแปลที่<a href="https://github.com/brunoPetrim/buriti-public">ที่เก็บ GitHub</a></p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti สร้างขึ้นบนแนวคิดและรูปแบบไฟล์ของ <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> รวมถึงรูปแบบ GGUF และเอนจินของมันถูกตรวจสอบเทียบกับ llama.cpp</p>
+    <p data-i18n="f2cec70c">Buriti สร้างบนแนวคิดและรูปแบบไฟล์ของ <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> และรูปแบบ GGUF อ่านรูปแบบ MLX ที่ Apple เผยแพร่และรูปแบบ safetensors ของ Hugging Face และเอนจินของ Buriti ถูกตรวจสอบเทียบกับ llama.cpp Buriti ไม่มีส่วนเกี่ยวข้อง ไม่ได้รับการรับรอง และไม่ได้รับการสนับสนุนจาก Apple, Hugging Face, OpenAI, Anthropic, Ollama หรือผู้สร้างโมเดลที่รันได้</p>
     <p data-i18n="c5bcc23b"><strong>เกี่ยวกับ buriti</strong></p>
     <p data-i18n="26d4f982">ใจกลาง Cerrado ที่ซึ่งดวงอาทิตย์อบอุ่นผืนดินและเส้นขอบฟ้าดูไร้ที่สิ้นสุด buriti ยืนเป็นผู้พิทักษ์สายน้ำอย่างเงียบงัน <strong>ที่ใดมี buriti ที่นั่นมีน้ำ</strong> เป็นคำมั่นสัญญาแต่โบราณที่นำทางผู้เดินทาง สัตว์ และคนหลายชั่วอายุคนไปตาม veredas</p>
     <p data-i18n="af772d24">รากของมันโอบกอดดินชื้นและปกป้องต้นน้ำที่ให้กำเนิดแม่น้ำ ระหว่างสีเขียวเข้มของใบรูปพัดกับประกายทองของผลมัน buriti เปลี่ยนภูมิทัศน์ให้เป็นที่พักพิง อาหาร และความทรงจำที่มีชีวิตของ sertão</p>

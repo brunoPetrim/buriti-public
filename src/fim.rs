@@ -96,6 +96,7 @@ fn chat_resident_mb(i: &FimInput) -> f64 {
     }
 }
 
+/// The FIM (autocomplete) model is its own `Model` and never gets `kv_type = "q8_0"` (D198: the chat model only), so f16 is right here.
 fn kv_mb(ctx: u32) -> f64 {
     ctx as f64 * KV_KIB_PER_TOKEN / 1024.0
 }

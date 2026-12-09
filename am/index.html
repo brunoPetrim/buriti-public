@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - በ Rust የተጻፈ ቀላልና ተደራሽ የአካባቢ LLM አገልጋይ</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti በRust የተጻፈ ትንሽ የአካባቢ አገልጋይ ሲሆን በ34 ቋንቋዎች የድር UI አለው። የGGUF ሞዴሎችን በllama.cpp ወይም በራሱ በንጹህ Rust በተጻፈ የCPU ሞተር ያስኬዳል፤ ለኮድ ኤዲተሮች ከOpenAI ጋር ተኳሃኝ የሆነ API ያቀርባል። ምንም telemetry የለም።">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti በRust የተጻፈ ትንሽ የአካባቢ አገልጋይ ሲሆን በ34 ቋንቋዎች የድር በይነገጽ አለው። GGUF፣ MLX እና safetensors ሞዴሎችን በራሱ ንጹሕ የRust ሞተር ወይም በllama.cpp ያስኬዳል፣ አብሮ የተገነባ የትእዛዝ መስመር (Buriti CLI) አለው፣ እንዲሁም ለኮድ አርታዒዎችና መሣሪያዎች የOpenAI፣ Anthropic እና Ollama API ቅርጸቶችን ይመልሳል። ምንም telemetry የለም።">
 <link rel="canonical" href="https://buriti.ai/am/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">መገንባት</a>
       <a data-i18n="b040b417" href="#architecture">አርክቴክቸር</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">አፈጻጸም</a>
       <a data-i18n="f25ce1b8" href="#security">ደህንነት</a>
       <a data-i18n="db07be18" href="#languages">ቋንቋዎች</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="የBuriti አርማ፦ አረንጓዴ ኮረብታዎች ላይ ብርቱካናማ ፍሬ ያለው የburiti ዘንባባ፣ ከburiti ቃል አጠገብ" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="የBuriti አርማ፦ አረንጓዴ ኮረብታዎች ላይ ብርቱካናማ ፍሬ ያለው የburiti ዘንባባ፣ ከburiti ቃል አጠገብ" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">ቀላልና ወዳጃዊ የሆነ የAI ሞዴሎች አካባቢያዊ አስኪያጅ፣ ለሁሉም ተደራሽ የሆነና ከተለያዩ የኮምፒውተርና የገንዘብ ሁኔታዎች ጋር የሚስማማ። በ Rust የተጻፈ ትንሽ አካባቢያዊ አገልጋይ ሲሆን በ34 ቋንቋዎች የድር በይነገጽ አለው፤ የGGUF ሞዴሎችን ያስኬዳል፤ የሚመረጡ ሁለት ሞተሮችም አሉት፦ <strong>llama.cpp</strong> ወይም የBuriti የራሱ <strong>ንጹህ የRust ሞተር</strong>።</p>
-    <p data-i18n="edd10ad1" class="sub">ወደ 16 MB የሚሆን አንድ executable። ውይይቶችዎ በኮምፒውተርዎ ላይ ተመስጥረው ይቀመጣሉ። ምንም telemetry የለም፤ ኔትወርክ የሚጠቀመው download ሲጫኑ ብቻ ነው።</p>
+    <p data-i18n="c7264dc2" class="lead">ቀላልና ተግባቢ የአካባቢ AI ሞዴል አስኪያጅ፣ ለሁሉም ሰው ተደራሽ እና ከተለያዩ የኮምፒውተርና የገንዘብ ሁኔታዎች ጋር የሚስማማ። በRust የተጻፈ ትንሽ የአካባቢ አገልጋይ በ34 ቋንቋዎች የድር በይነገጽ ያለው፣ <strong>GGUF</strong>፣ <strong>MLX</strong> እና <strong>safetensors</strong> ሞዴሎችን የሚያስኬድ፣ ከሁለት ሞተሮች መምረጥ የሚቻልበት፦ የBuriti የራሱ <strong>ንጹሕ የRust ሞተር</strong> (ዋናው) ወይም <strong>llama.cpp</strong> (አማራጩ)። አብሮ የተገነባ የትእዛዝ መስመር <strong>Buriti CLI</strong> አለው፣ እንዲሁም ሦስት የAPI ቅርጸቶችን (OpenAI፣ Anthropic እና Ollama) ጎን ለጎን ይናገራል። በ0.6.0 አዲስ፦ CLI፣ ከAnthropic ጋር ተኳሃኝ የሆነውና በOllama ቅርጸት ያለው API እና የSafetensors ሞዴሎች።</p>
+    <p data-i18n="3463c83b" class="sub">ወደ 16 እስከ 20 MB የሚሆን አንድ ተፈጻሚ ፋይል። ውይይቶችዎ በኮምፒውተርዎ ላይ ተመስጥረው ይቀመጣሉ። ምንም telemetry የለም፦ አውታረ መረቡ የሚጠቀመው ማውረድን ሲጫኑ ብቻ ነው።</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">ከsource መገንባት</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="የፕሮጀክቱ ሁኔታ">
       <li data-i18n="265f778d">በRust የተጻፈ</li>
-      <li data-i18n="141ded90">የGGUF ሞዴሎች</li>
+      <li data-i18n="3159dad6">GGUF፣ MLX እና safetensors ሞዴሎች</li>
       <li data-i18n="bd8e2965">34 የUI ቋንቋዎች</li>
-      <li data-i18n="c41a16e6">ከOpenAI ጋር ተኳሃኝ API</li>
+      <li data-i18n="3c80be83">ከOpenAI፣ Anthropic እና Ollama ጋር ተኳሃኝ API</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback ብቻ</li>
       <li data-i18n="41a9ce17">ሁኔታ፦ እየሠራ ነው፣ በንቃት እየተሠራበት ነው</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Buriti ምንድን ነው</h2>
-    <p data-i18n="55e5356b" class="kicker">ክፍት ምንጭ LLMዎችን (Qwen፣ Llama፣ Gemma፣ Mistral፣ Phi) በራስዎ ኮምፒውተር ላይ፣ ከንጹህ የአሳሽ በይነገጽ፣ የደመና አካውንት ሳይኖር ያስኬዱ።</p>
+    <p data-i18n="dcc09aed" class="kicker">ክፍት ምንጭ LLMዎችን (Qwen፣ Llama፣ Gemma፣ Mistral፣ Phi እና ሌሎችም) በGGUF፣ MLX ወይም safetensors መልክ በራስዎ ኮምፒውተር ላይ፣ ከንጹሕ የአሳሽ በይነገጽ ወይም ከትእዛዝ መስመር፣ የደመና መለያ ሳያስፈልግ ያስኬዱ።</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">ለምን እንደተሠራ</h3>
-        <p data-i18n="22f6ccfc">Buriti የAI ሞዴሎችን <strong>ለሁሉም ተደራሽ</strong> ማድረግ ይፈልጋል፤ በተለይ በሀብት እጥረት ምክንያት ብዙ ጊዜ ወደ ኋላ ለሚቀሩ ሰዎች፦ ባለህ ማህደረ ትውስታና ፕሮሰሰር የሚስማማ አንድ ትንሽ ቤተኛ የሚሰራ ፋይል፣ ሁሉም ነገር ከድር በይነገጽ የሚስተካከል፣ ሞዴሉ እንዴት እንደሚሰራም የመምረጥ ነጻነት። Ollama ለፕሮጀክቱ መጀመሪያ መነሳሳትና መሪ ነበር።</p>
+        <p data-i18n="449ebe69">Buriti የAI ሞዴሎችን <strong>ለሁሉም ሰው ተደራሽ</strong> ለማድረግ ያለመ ነው፣ በተለይም ሀብት ስለሌላቸው ብዙ ጊዜ ለተተዉ ሰዎች፦ ካለዎት ማህደረ ትውስታና ፕሮሰሰር ጋር የሚስማማ አንድ ትንሽ ቤተኛ ተፈጻሚ ፋይል፣ ሁሉም ነገር ከድር በይነገጽ የሚዋቀር፣ እና ሞዴሉ እንዴት እንደሚሠራ የመምረጥ ምርጫ። የራሱ የRust ሞተር የፕሮጀክቱ ግብና የሚመከረው ነው፤ llama.cpp አማራጩ ነው። Ollama የፕሮጀክቱ መጀመሪያ መነሳሻና መመሪያ ነበር።</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">ሁሉም በRust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">ፋይሎችዎ ባሉበት ይቀራሉ</h3>
-        <p data-i18n="2b1a517f">ቀድሞ ያለዎትን ሞዴል ለመጠቀም Buriti ን ወደ <code>.gguf</code> መንገድ ያመልክቱ። ፋይሎች ባሉበት ቦታ ይጠቀማሉ፦ <strong>ምንም አይጫንም ወይም አይገለበጥም</strong>።</p>
+        <p data-i18n="8dbd9bd0">ቀድሞ ያለዎትን ሞዴል ለመጠቀም Buriti ወደ <code>.gguf</code> ፋይል ወይም ወደ MLX ወይም safetensors አቃፊ ያመልክቱ። ፋይሎቹ ባሉበት ቦታ ይጠቀማሉ፦ <strong>ምንም አይሰቀልም ወይም አይገለበጥም</strong>።</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>ሁኔታ፦</strong> በንቃት በመሠራት ላይ ነው። በ Windows 10 x64 ላይ በእጅ ተፈትኗል። በምናባዊ ማሽኖች ላይ በመጀመሪያው የ CI ዙር (2026-12-06) ፕሮግራሙ በ <strong>Linux x86-64፣ Linux ARM64 እና macOS Apple Silicon</strong> ላይም ተገንብቶ ሠርቷል፦ የመጀመሪያ አሂድና የመገለጫ አቃፊ፣ በ proxy እና በ TLS የሚደረግ ማውረድ፣ አንድ የእይታ ሞዴልና የሰነድ ፍለጋ እዚያ አልፈዋል፣ ከታች በተዘረዘሩት ገደቦች ውስጥ። በእነዚያ ስርዓቶች ላይ ማንም መተግበሪያውን በእጅ አልተጠቀመም፣ Windows ደግሞ በ CI ውስጥ የለም። ገና የ binary ፋይሎች የሉም።</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">ባህሪያት</h2>
     <ul>
       <li data-i18n="42b54377">ያለፉ ውይይቶች የጎን አሞሌ ያለው የውይይት UI፤ <strong>በማከማቻ ላይ የተመሰጠረ</strong>።</li>
-      <li data-i18n="f8182990"><strong>የሞዴል ካታሎግ</strong>፦ አቅራቢ፣ የተለቀቀበት ቀን፣ መጠን፣ ፈቃድ፣ ጠንካራ ጎኖች እና "ለምን ይሻላል" ማስታወሻዎች፣ እንዲሁም "ለፒሲዎ የሚመከር" ጠቋሚ። ወይም ዲስክ ላይ ያለን ማንኛውንም <code>.gguf</code> ያመልክቱ።</li>
+      <li data-i18n="5cdaacbf"><strong>የሞዴል ካታሎግ</strong> ከአቅራቢ፣ ከወጣበት ቀን፣ ከመጠን፣ ከፈቃድ፣ ከጥንካሬዎችና "ለ... ምርጥ" ማስታወሻዎች ጋር፣ እንዲሁም "ለፒሲዎ የሚመከር" ጥቆማ። ወይም Buriti በዲስክ ላይ ወዳለ ማንኛውም <code>.gguf</code> ፋይል ወይም MLX አቃፊ ያመልክቱ።</li>
       <li data-i18n="86f4992d">ደረጃ በደረጃ የመጀመሪያ ሩጫ መመሪያ፦ ሞተር ይምረጡ፣ ሞዴል ይምረጡ፣ ማውራት ይጀምሩ።</li>
       <li data-i18n="114716be">በUI ውስጥ ያሉ ቅንብሮች፦ ሞተር፣ ሞዴል፣ የCPU threads፣ የcontext መጠን፣ የGPU layers፣ port።</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>፦ በ<code>127.0.0.1</code> ላይ ከOpenAI ጋር ተኳሃኝ API፤ ኤዲተሮች የተጫነውን ሞዴል ለውይይት እና ለfill-in-the-middle autocomplete እንዲጠቀሙ። <a href="#code">ዝርዝር ከታች።</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: ከOpenAI ጋር ተኳሃኝ የሆነ API (<code>/v1</code>) እና በ0.6.0 አዲስ ከAnthropic ጋር ተኳሃኝ የሆነ (<code>POST /v1/messages</code>) እና በOllama ቅርጸት ያለ (<code>/api/chat</code>, <code>/api/generate</code> እና ሌሎችም)፣ ሁሉም በ<code>127.0.0.1</code> ላይ፣ በአንድ አገልጋይ ላይ ጎን ለጎን፣ ስለዚህ ለማንኛውም ከሦስቱ የተጻፉ አርታዒዎችና መሣሪያዎች የተጫነውን ሞዴል ለውይይትና ለfill-in-the-middle ራስ-ሙላት መጠቀም ይችላሉ። የመተግበሪያው API ቁልፍ ሁልጊዜ ያስፈልጋል። <a href="#code">ዝርዝሩ ከታች ነው።</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (በ0.6.0 አዲስ)፦ ያው ፕሮግራም የትእዛዝ መስመርም ነው (<code>buriti list</code>፣ <code>pull</code>፣ <code>run</code>፣ <code>chat</code>፣ <code>config</code>፣ <code>doctor</code> እና ሌሎችም) ከ<code>--json</code> ውጤትና ለስክሪፕቶች ከመውጫ ኮዶች ጋር። በነባሪ <code>buriti</code> የድር በይነገጹን ይጀምራል እና በዚያው ተርሚናል ውስጥ ጥያቄ መስጫ ያሳያል (<code>--no-cli</code> ይደብቀዋል)፤ <code>buriti --cli</code> ጥያቄ መስጫውን ብቻ ይከፍታል፣ አሳሽ የለም፤ <code>buriti serve --no-web</code> API ብቻ ያስኬዳል። የ<strong>Buriti CLI</strong> ማያ ገጽ ሁሉንም ትእዛዞች ይዘረዝራል። <a href="#cli">ዝርዝሩ ከታች ነው።</a></li>
+      <li data-i18n="a7fd07e1"><strong>ሦስት የሞዴል ቅርጸቶች</strong>፦ <strong>GGUF</strong> (ዋናው፣ ከካታሎግ ጋር)፣ ከHugging Face የሚመጡ <strong>MLX</strong> አቃፊዎች (<code>mlx-community</code>፤ ለጊዜው macOS ብቻ) እና ተራ float <strong>safetensors</strong> አቃፊዎች (በ0.6.0 አዲስ፦ በሞዴሎች ውስጥ የSafetensors ትር ከአራት የካታሎግ ሞዴሎች ጋር፣ በአቃፊ ወይም በHugging Face አድራሻ ማስገባት፣ እና ወደ GGUF መቀየር፤ በሁሉም ስርዓት ይሠራል)። የራሱ ሞተር ሦስቱንም ያነባል፤ llama.cpp GGUF ብቻ ያነባል። <a href="#engines">ዝርዝሩ ከታች ነው።</a></li>
+      <li data-i18n="d6f75bc3"><strong>በራሱ ሞተር ላይ ፈጣን ረጅም መልሶች</strong> (በ0.5.3 አዲስ፣ ሁለቱም አማራጭ ናቸው)፦ <strong>8-ቢት KV cache</strong> (በቅንብሮች ውስጥ <code>kv_type</code>፤ የf16 cache መጠን 53%፤ ኪሳራ የሌለበት አይደለም፦ ከአምስት ትናንሽ የሙከራ ሞዴሎች በሁለቱ ውስጥ ከ54 ቦታዎች በግምት 1 ምርጡን ቶከን ቀይሯል) እና <strong>prompt-lookup speculative decoding</strong> (በነባሪ በርቷል፤ ውጤቱ ከተራ ዲኮዲንግ ጋር አንድ ነው፤ መልሱ ከprompt ጽሑፍ ሲደግም በሙከራችን 1.2 እስከ 1.7 እጥፍ ፈጣን፣ በነጻ ውይይት ተመሳሳይ ፍጥነት)። የተለካው በተጫነ የጋራ ማሽን ላይ ነው፣ ትናንሽ ሞዴሎች ብቻ። በ0.6.0 አዲስ፦ የdecode እርምጃ <strong>continuous batching</strong>፣ ስለዚህ በአንድ ጊዜ ያሉ በርካታ ጥያቄዎች በክብደቶቹ ላይ አንድ ማለፊያ ይጋራሉ (ውጤቱ አንድ መሆኑ ተረጋግጧል፤ በ4 ወይም ከዚያ በላይ በአንድ ጊዜ ጥያቄዎች ጥቅም በተጫነ ማሽን ላይ ታይቷል፣ በ2 ጥቅም አልተረጋገጠም)።</li>
       <li data-i18n="dac27670">ብርሃን እና ጨለማ ገጽታዎች፣ አብሮ የተሰራ ትምህርት፣ እና ለተለመዱ ችግሮች (ደካማ ፒሲ፣ ትንሽ RAM፣ SmartScreen፣ firewall፣ የታሪክ ቁልፍ መጥፋት) በማያ ገጽ ላይ የሚታዩ ማስጠንቀቂያዎች።</li>
       <li data-i18n="d6a1b685">አንድ executable፦ የድር UI በbinary ውስጥ ተካቷል።</li>
       <li data-i18n="fffd5504">ማውረዶች (ሞዴሎች እና የllama.cpp ሞተር) SHA-256 ሲዛመድ ብቻ ይቀበላሉ።</li>
       <li data-i18n="69a5f3b9">የጽሑፍ፣ የኮድ፣ የPDF እና የWord ፋይሎችን፣ ድምፅ ወይም ምስል ያያይዙ፣ ወይም አቃፊ ጠቁመው የራስዎን ሰነዶች ይጠይቁ፦ ሁሉም በኮምፒውተርዎ ይቀራል። ድምፅ (Voxtral Mini) እና ምስል (Qwen3-VL 2B፣ SmolVLM) በሙከራ ላይ ናቸው።</li>
       <li data-i18n="b5e2d153">ውይይቶችን ይላኩ፣ ቶከን በሰከንድ እና የማህደረ ትውስታ አጠቃቀምን ይመልከቱ፣ ሥራ ሲፈታ ሞዴሉን ያውርዱ።</li>
-      <li data-i18n="c02dccc9">የራሱ ሞተር፦ የተግባር ጥሪ (አንዳንድ የሞዴል ቤተሰቦች)፣ embeddings እና JSON Schema ውጤት።</li>
+      <li data-i18n="dff2faa8">የራሱ ሞተር፦ function calling (አንዳንድ የሞዴል ቤተሰቦች)፣ embeddings፣ rerank እና የJSON Schema ውጤት።</li>
       <li data-i18n="8e56681c"><strong>ሞዴልን ማሳነስ</strong> (የሞዴሎች ትር)፦ ከአሁን በፊት ካለዎት ሞዴል ያነሰ ቅጂ ይፈጥራል (<code>Q8_0</code>፣ <code>Q5_K_M</code>፣ <code>Q4_K_M</code>፣ <code>Q5_0</code> ወይም <code>Q4_0</code>)፣ በRust በተጻፈው የBuriti የራሱ ኳንታይዘር፣ <code>llama-quantize</code> ሳይጠቀም። መጀመሪያ ትክክለኛውን መጠን ያሳያል፣ ያለውን የዲስክ ነፃ ቦታ ይፈትሻል፣ መሰረዝ ይቻላል፣ ዋናውንም በፍጹም አይቀይርም። በሁለት የሙከራ ሞዴሎች ላይ ለእነዚህ ቅርጸቶች ውጤቱ ከllama.cpp ጋር ባይት በባይት ተመሳሳይ ነበር፣ የሞዴሉ የረድፍ መጠኖች በሚፈቅዱበት። በትላልቅ ሞዴሎች ላይ ወይም ከWindows ውጭ አልተሞከረም።</li>
       <li data-i18n="b188c0bc"><strong>የLoRA አስማሚዎች</strong>፦ በሞዴል ላይ ትንሽ ፋይል (ቋንቋ፣ ርዕስ፣ ዘይቤ) ይጨምሩ፤ ባለበት ቦታ ይጠቀማል፣ ምንም አይቀዳም። በራሱ ሞተር ከQwen2፣ Qwen3 እና Llama ሞዴሎች ጋር ይሠራል፣ ከክብደቶቹ ጋር ሳይዋሃድ፤ ከllama.cpp ጋር እንዳለ ይተላለፋል። ከእውነተኛ አስማሚ ጋር በአንድ ሙከራ ሁለቱ ሞተሮች በዋናው ቶከን ተስማሙ እና በተመሳሳይ መጠን ተንቀሳቀሱ፤ ማመንጨቱ በ8% ገደማ ዘገየ፣ የፕሮምፕት ሂደቱም በ12 እስከ 19% ዘገየ። GPU ቢመረጥም በCPU ላይ ያሰላል።</li>
       <li data-i18n="f22f098a"><strong>የትርጉም አዝራር</strong> ከመልእክት ሳጥኑ አጠገብ፦ የራሱ የትርጉም ሞዴል ያለው መስኮት ይከፍታል፤ ሞዴሉም እዚያው ይመረጣል (TranslateGemma 4B፣ ከሞዴሎች ትር የሚወርድ፤ ካልተጫነ መስኮቱ በሞዴሎች ውስጥ ወዳለው ማስገቢያው ይወስድዎታል)። ከውይይት ሞዴሉ የተለየ ነው፤ እሱም አይነካም። በ51 ቋንቋዎች መካከል ይተረጉማል፤ ለእያንዳንዱ ቋንቋም የሞዴሉ ደራሲዎች በደንብ፣ ባነሰ ወይም ጨርሶ እንዳልለኩት ይነግርዎታል (ያሳተሙት ግምገማ)። ጽሑፉ በውይይቶችዎ ውስጥ አይቀመጥም።</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> ሰነዶችን ለጥያቄ ምን ያህል በደንብ እንደሚመልሱ መሠረት አድርጎ ያደራድራል፤ በራሱ ሞተር Qwen3-Reranker 0.6B ወይም በllama.cpp በኩል BGE reranker v2 m3 ይጠቀማል። በ25 ጥያቄዎች የሰነድ ሙከራችን ምንም ጥቅም አልሰጠም፤ ስለዚህ ጥያቄ ካልጠየቀ በስተቀር የሰነድ ፍለጋ አይጠቀምበትም።</li>
-      <li data-i18n="817c2aca"><strong>ፈጣን የK-quant እና IQ kernels</strong> በራሱ ሞተር ውስጥ፦ የQ2_K እና Q3_K dot products እና የIQ ቅርጸቶች እንደገና ተጽፈዋል፤ ውጤቱ በbit ደረጃ አልተለወጠም። በkernel ማይክሮ-ቤንችማርክ የprefill ስፋቶች (በአንድ ጊዜ 4 እና 8 tokens) ከ12% እስከ 73% ፈጥነዋል፣ ለQ2_K እና Q3_K ማመንጨት እስከ 42% ፈጥኗል፤ የሙሉ ሞዴል ፍጥነት አልተለካም።</li>
-      <li data-i18n="d4afbf98"><strong>የHugging Face ፎልደርን ወደ GGUF መቀየር</strong> (ለአሁኑ በAPI በኩል)፦ የfloat safetensors ሞዴሎች ፕሮግራሙን ሳይለቁ ወደ GGUF ፋይሎች ይቀየራሉ (F16፣ BF16፣ F32፣ ወይም ወደ Q8_0፣ Q4_0፣ Q5_0፣ Q4_K_M ወይም Q5_K_M quantized)።</li>
+      <li data-i18n="95d635bd"><strong>በራሱ ሞተር ውስጥ ፈጣን የK-quant እና IQ kernels</strong>፦ የQ2_K እና Q3_K ነጥብ ብዜቶች እና የIQ ቅርጸቶች እንደገና ተጽፈዋል፣ ውጤቱ ቢት ለቢት ሳይቀየር። በkernel micro-benchmark ውስጥ የprefill ስፋቶች (በአንድ ጊዜ 4 እና 8 ቶከኖች) ከ12% እስከ 73% ፈጣን ሆነዋል፣ ማመንጨትም ለQ2_K እና Q3_K እስከ 42% ፈጥኗል። በ0.5.3 Q2_K እና Q3_K ወደ 8-ረድፍ ብሎኮች እንደገና ተጠቅልለዋል (ቢት ለቢት ተመሳሳይ)፦ በLlama 3.2 1B Q2_K ላይ የመላው ሞዴል prefill 1.24 እጥፍ ፈጣን ነበር (ማመንጨት በድምጽ ውስጥ)፣ ከቀድሞዎቹ kernels ጋር በተጫነ ማሽን ላይ የተነጻጸረ እንጂ ከllama.cpp ጋር አይደለም፣ ስለዚህ በአፈጻጸም ክፍል ውስጥ ያሉት መቶኛዎች አልታደሱም። የIQ4_NL እንደገና መጠቅለል በራስዎ የሚያበሩት ነው ምክንያቱም የመደመር ቅደም ተከተልን ይቀይራል።</li>
+      <li data-i18n="84f9c82b"><strong>የHugging Face አቃፊን ወደ GGUF ይቀይሩ</strong> (በAPI በኩል፣ እና በ0.6.0 ካለው አዲሱ የSafetensors ትር)፦ የfloat safetensors ሞዴሎች ፕሮግራሙን ሳይለቁ ወደ GGUF ፋይሎች ይሆናሉ (F16፣ BF16፣ F32፣ ወይም ወደ Q8_0፣ Q4_0፣ Q5_0፣ Q4_K_M ወይም Q5_K_M የተቀነሱ)።</li>
       <li data-i18n="43a0630f"><strong>የተቃኙ PDFs</strong>፦ PDF የጽሑፍ ንብርብር ከሌለው፣ አንድ ገጽ እንደ ምስል ምስሎችን ማየት ለሚችል ሞዴል ይላካል፣ በአንድ ጊዜ አንድ ገጽ፣ በገጾች መካከል ለመሄድ አዝራሮች አሉት።</li>
       <li data-i18n="a34fa393"><strong>በWhisper መገልበጥ (አማራጭ ሁለተኛ ሞተር)</strong>፦ whisper.cpp በSHA-256 ፍተሻ ወርዶ በ<code>127.0.0.1</code> ብቻ እያዳመጠ ለSRT እና VTT ንዑስ ርዕሶች እውነተኛ የጊዜ ማህተሞችን ይሰጣል። በmacOS ላይ አይገኝም (ኦፊሴላዊ ባይነሪ የለም)። ከመጀመሪያ እስከ መጨረሻ የተሞከረው በትንሹ ሞዴል እና በሰው ሠራሽ ድምጽ ብቻ ነው (እንግሊዝኛ ትክክል፣ ፖርቹጋልኛ በዚያ ሞዴል ደካማ)። የአካባቢው ወደቡ የይለፍ ቃል የለውም፦ <a href="#security">ደህንነት</a>ን ይመልከቱ።</li>
       <li data-i18n="e5b5fa63"><strong>ጥቆማዎች እና የችግር ሪፖርቶች</strong>፦ የእገዛ ገጹ እንደ <a href="https://github.com/brunoPetrim/buriti-public/issues">GitHub issues</a> እንዴት መላክ እንደሚቻል ያብራራል፤ የሚረዳውን (ሲስተም፣ ማህደረ ትውስታ፣ ሞዴል፣ ሞተር) የሚጠይቁ ቅጾች አሉት፣ የግል ውሂብ እንዳይላክም ያስጠነቅቃሉ።</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>በኤፒአይ ውስጥ ሞዴሉን በስም ይምረጡ</strong>፦ የ<code>model</code> <code>/v1</code> መስክ የተጫነ ሞዴልን መሰየም ይችላል፣ Buriti መጀመሪያ ወደ እሱ ይቀይራል (አንድ ጊዜ አንድ)፤ ያልታወቀ ስም አሁን የተጫነው ሞዴል እንዲመልስ ከመደረግ ይልቅ ውድቅ ይደረጋል። እያንዳንዱ ሞዴል ስራ ሲፈታ ምን ያህል ጊዜ እንደተጫነ እንደሚቆይ ለእያንዳንዱ ሞዴል ማዘጋጀት ይቻላል።</li>
       <li data-i18n="f922e454"><strong>የllama.cpp ተጨማሪዎች</strong>፦ በllama.cpp በኩል በSmolVLM ምስሎች፣ ከቪዲዮ ማህደረ ትውስታ የሚበልጡ የሚክስቸር-ኦፍ-ኤክስፐርትስ ሞዴሎች አማራጮች፣ እና በካታሎጉ ውስጥ የተከፋፈሉ የሞዴል ፋይሎች። በጣም ትናንሽ ሞዴሎች ላይ ብቻ ተፈትሿል፤ በጣም ትላልቅ የካታሎግ ግቤቶች ፈጽሞ አልወረዱም ወይም አልተሄዱም።</li>
     </ul>
-    <p data-i18n="58ce008e">ካታሎጉ ከ0.5B እስከ 30B ያሉ Qwen፣ Gemma፣ Llama፣ Phi፣ Mistral፣ StarCoder2፣ OLMoE፣ Granite እና SmolVLM ሞዴሎች አሉት፤ እያንዳንዱ በSHA-256 ይረጋገጣል (ዝርዝሩ በREADME)። ለአካባቢው API የembedding ሞዴልም አለ። ለንግድ ከመጠቀምዎ በፊት የእያንዳንዱን ሞዴል ፈቃድ ይመልከቱ፦ አንዳንዶቹ ይገድባሉ ወይም የራሳቸው ውል አላቸው።</p>
+    <p data-i18n="2b463c00">ካታሎጉ የQwen፣ Gemma፣ Llama፣ Phi፣ Mistral፣ StarCoder2፣ OLMoE፣ Granite እና SmolVLM ሞዴሎችን ከ0.5B እስከ 30B፣ እንዲሁም ለአካባቢው API አንድ embedding ሞዴል ይዟል፣ እያንዳንዱም በSHA-256 ተረጋግጧል (ዝርዝሩ በREADME ውስጥ)። በmacOS ላይ የMLX ትር 19 የተመረጡ MLX ሞዴሎችን ይጨምራል (Qwen3 0.6B እስከ 14B፣ Qwen2.5 እና Qwen2.5-Coder፣ Llama 3.1 እና 3.2፣ Mistral 7B v0.3 እና Gemma 3 1B፤ አብዛኛው 4-ቢት፣ ለQwen3 0.6B እና 1.7B እና ለGemma 3 1B 8-ቢት)። ለንግድ ከመጠቀምዎ በፊት የእያንዳንዱን ሞዴል ፈቃድ ያረጋግጡ፦ አንዳንዶቹ ገደብ አላቸው ወይም የራሳቸው ውሎች አሏቸው።</p>
     <p data-i18n="39fdb93c">በllama.cpp ሞተር ላይ ብቻ የሚሠሩ የካታሎግ ሞዴሎች፦ <strong>GLM-OCR</strong> (በሰነድ ምስሎች ውስጥ ያለውን ጽሑፍ ያነባል፣ MIT ፈቃድ)፣ <strong>Granite Docling 258M</strong> (በአንድ ሰው ሠራሽ ገጽ ላይ ብቻ ተፈትሿል)፣ <strong>EmbeddingGemma 300M</strong> እና <strong>bge-m3</strong> (ለፍለጋ embeddings፣ ለውይይት አይደለም) እና <strong>gpt-oss 20B</strong> (12 GB የማመዛዘን ሞዴል፦ በ16 GB ኮምፒውተር ላይ ለመጫን 11 ደቂቃ ያህል ወሰደ፣ በአጭር ሙከራም በሰከንድ 1 እስከ 3 ቶከን አመነጨ)።</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> በBuriti የራሱ ሞተር እና በllama.cpp በኩል ይሠራል (ከllama.cpp ጋር ተነጻጽሯል፦ ከ11 ጽሑፎች 11ዱ ውስጥ ተመሳሳይ የቶክን መታወቂያዎች፣ እና በአራት አጫጭር ጽሑፎች ላይ ከተመሳሳይ መጠን የfloat ማጣቀሻ አንጻር ያለው ስህተት ከllama.cpp ጋር እኩል)። የማኅበረሰብ ልውውጥ ነው፤ የትርጉም መስኮቱም ይፈልገዋል።</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B እና Llama 8B</strong> (በ<code>&lt;think&gt;</code> tags ውስጥ የሚያስቡ የምክንያት ሞዴሎች) በBuriti ራሱ ሞተር እና በllama.cpp በኩል ይሠራሉ። 1.5B በF16 ፋይል ላይ ከllama.cpp ጋር ተነጻጽሯል፦ በአራት አጫጭር ጽሑፎች ላይ ተመሳሳይ top-10 እና logits በ0.0011 ውስጥ። 8B በQ8_0 እና Q4_K_M ፋይሎቹ ላይ ተፈትሿል፦ በአራት ጽሑፎች ላይ ተመሳሳይ token ids፣ ተመሳሳይ chat prompt ids እና ተመሳሳይ top-1። 14B distill በllama.cpp በኩል ብቻ ይሠራል።</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">ሁለት ሞተሮች</h2>
-    <p data-i18n="bf246613" class="kicker">ሞዴሉን የሚያስኬደውን ሞተር እርስዎ ይመርጣሉ። የራሱ ሞተር ዋናው እና የሚመከረው ነው፤ llama.cpp አማራጩ ነው።</p>
+    <p data-i18n="5ba9f383" class="kicker">ሞዴሉን የሚያስኬደውን ሞተር እርስዎ ይመርጣሉ። የራሱ ሞተር ዋናውና የሚመከረው ነው፤ llama.cpp አማራጩ ነው፣ የራሱ ሞተር ገና ላላስኬደው ነገርና ለማነጻጸር እንደ ማጣቀሻ። አዲስ መጫን የሚጀምረው የራሱ ሞተር ተመርጦ ነው።</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">የBuriti ራሱ ሞተር</h3>
-        <p data-i18n="20159260">ንጹህ Rust፣ በፋይሉ ውስጥ የተካተተ። በCPU ይሠራል፤ ከተፈለገ በGPU (<code>wgpu</code>)። <a href="#performance">አፈጻጸም</a>ን ይመልከቱ።</p>
+        <p data-i18n="50d23bb1">ንጹሕ Rust፣ በተፈጻሚ ፋይሉ ውስጥ የተገነባ፦ ማውረድ የለም፣ ተጨማሪ ሂደትም የለም። <strong>GGUF</strong>፣ <strong>MLX</strong> እና <strong>safetensors</strong> ሞዴሎችን ያነባል። በCPU ላይ፣ እና እንደ አማራጭ በGPU (<code>wgpu</code>) ላይ ይሠራል። <a href="#performance">አፈጻጸምን</a> ይመልከቱ።</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code> በSHA-256 ማረጋገጫ ወርዶ እንደ ልጅ ሂደት ይሠራል። በጣም ተኳሃኙ አማራጭ፣ ለGPU የVulkan ስሪት አለው።</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>፣ በSHA-256 ፍተሻ ወርዶ እንደ ልጅ ሂደት የሚሠራ። <strong>GGUF</strong> ብቻ ያነባል። በጣም ተኳሃኝ አማራጭ (የራሱ ሞተር ገና የማያስኬዳቸውን ፋይሎች ያስኬዳል) እና ዛሬ በARM64 ላይ ፈጣኑ ነው፣ ለGPUዎች የVulkan ግንባታ አለው። የተቀመጠው ሞተር የራሱ ሆኖ አንድ ሞዴል እዚያ መሥራት ሳይችል ሲቀር፣ የllama.cpp ጥቅል ከተጫነ Buriti (በ0.6.0 አዲስ) ለዚያ ሞዴል በራሱ ወደ llama.cpp ይቀይራል እና በማያ ገጹ ላይ ከምክንያቱ ጋር ይናገራል፤ ካልተጫነ የመጫኛ አዝራር ያሳያል እና በራሱ ምንም አያወርድም። ገና ያልተሸፈነ፦ በAPI በኩል በስም ሞዴል መቀየር፣ እና ከእውነተኛ ያልተደገፈ ፋይል ጋር ምንም አልተሞከረም።</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">በCPU ላይ ይሠራል</td><td data-i18n="fb360f9c" class="yes">አዎ</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ከAVX2/F16C ጋር</td><td data-i18n="daf7e6f0" class="yes">አዎ (ግልጽ kernels፤ ለሌሎች CPUዎች አጠቃላይ ምትክ መንገድ)</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ከNEON ጋር</td><td data-i18n="5a2b1e9d">ተተግብሯል፤ በማስመሰል፣ በክሮስ-ኮምፓይል፣ በሩጫ ጊዜ ራስ-ሙከራ እና ከ2026-12-06 ጀምሮ በCI ውስጥ በእውነተኛ ARM64 ማሽኖች (Linux ARM64 እና ምናባዊ Apple M1) ተረጋግጧል። እዚያ ከllama.cpp ያነሰ ፍጥነት (Linux ARM64፣ አንድ ሩጫ፦ ጥያቄን በማንበብ ወደ 21 እስከ 43% እና በማመንጨት 48 እስከ 53%)፤ በARM ላይ ለፍጥነት llama.cpp የተሻለ ምርጫ ነው</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ከNEON ጋር</td><td data-i18n="71340b48">ተተግብሯል፤ በማስመሰል፣ በcross-compilation፣ በሩጫ ጊዜ ራስን መፈተሽ እና ከ2026-12-06 ጀምሮ በCI ውስጥ በእውነተኛ ARM64 ማሽኖች (Linux ARM64 እና ምናባዊ Apple M1) ተረጋግጧል። እዚያ ከllama.cpp ይቀርፋል (Linux ARM64፣ አንድ ሩጫ፦ ፕሮምፕት በማንበብ በግምት 21 እስከ 43% እና በማመንጨት 48 እስከ 53%)፤ በARM ላይ ለፍጥነት llama.cpp የተሻለ ምርጫ ነው፤ ለQ4_K፣ Q6_K፣ Q8_0፣ Q4_0 እና Q5_0 የ0.6.0 አዲስ እንደገና የተጠቀለሉ kernels የተረጋገጡት በማስመሰል ብቻ ነው፦ በARM ሃርድዌር ላይ ምንም አልሮጠም እና ምንም ፍጥነት አይነገርም</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
           <tr><td data-i18n="53a4c8fc">የMLX ሞዴል አቃፊዎች (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS ብቻ፤ በWindows ላይ በሙከራ ፋይሎች እና በCI ውስጥ በmacOS runner ላይ በእውነተኛ Qwen3 ሞዴሎች ተሞክሯል፤ በMac ላይ በእጅ ተጠቅሞበት አያውቅም</td><td data-i18n="fd128635" class="no">አይደለም</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">አማራጭ፤ በአንድ GPU ተሞክሯል</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">የfloat safetensors አቃፊዎች (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">በ0.6.0 አዲስ (የSafetensors ትር)፣ በሁሉም ስርዓት፤ ሁለት የካታሎግ ሞዴሎች እንደተረጋገጡ ተመልክተዋል (ከllama.cpp ጋር ተነጻጽረዋል)፣ ሁለቱ የተሞከሩ ብቻ ናቸው</td><td data-i18n="b02fd34c" class="no">አይደግፍም (መጀመሪያ ወደ GGUF ይቀይሩ)</td></tr>
+          <tr><td data-i18n="81cc0bef">8-ቢት KV cache (አማራጭ)</td><td data-i18n="5c204c4a" class="yes">አዎ (0.5.3)፦ የf16 cache 53%፤ ኪሳራ የሌለበት አይደለም</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Prompt-lookup speculative decoding</td><td data-i18n="d8cbefd5" class="yes">አዎ (0.5.3፣ በነባሪ በርቷል)፦ ውጤቱ ከተራ ዲኮዲንግ ጋር አንድ ነው፤ CPU፣ ጽሑፍ ብቻ</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">የdecode እርምጃ Continuous batching</td><td data-i18n="df724749" class="yes">በ0.6.0 አዲስ፦ በCPU ላይ ተራ decoder ሞዴሎች (MoE፣ StarCoder2፣ Qwen3.5፣ gpt-oss፣ ምስሎች ወይም ድምጽ አይደሉም)፤ ተመሳሳይ ውጤት ተረጋግጧል፤ ጥቅሙ የታየው በ4 ወይም ከዚያ በላይ ጥያቄዎች ብቻ እና በተጫነ ማሽን ላይ ብቻ ነው</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">በጥያቄ keep-alive</td><td data-i18n="96274d34" class="no">ገና አይደለም (በOllama ቅርጸት ያለው API ያለ ውጤት ይቀበለዋል)</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">በግልጽ መልዕክት ውድቅ ይደረጋል</td><td data-i18n="fb360f9c" class="yes">አዎ</td></tr>
           <tr><td data-i18n="09e871c9">ምስሎች</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">አይደለም</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">እንደ llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">MLX ሞዴሎች (macOS ብቻ፣ በCI ውስጥ ብቻ የተሞከሩ)</h3>
-    <p data-i18n="ac9aaad0">በmacOS ላይ የራሱ ሞተር ከHugging Face የ<strong>MLX</strong> ሞዴል አቃፊዎችንም ማንበብ ይችላል (<code>mlx-community</code>፦ <code>config.json</code>፣ <code>tokenizer.json</code> እና safetensors)፣ በመጀመሪያ ለQwen 2 / 2.5፣ Qwen 3 እና Llama 3.x፣ በ2፣ 3፣ 4፣ 5፣ 6 እና 8-ቢት እና float ክብደቶች (ከ2 እስከ 5 ቢት በትክክል እንደገና ይታሸጋሉ፤ 6 እና 8 ቢት ወደ 8-ቢት እንደገና ይቀነሳሉ)። ለእነዚህ llama.cpp አይጠቀምም፣ ምንም መቀየሪያም የለም፦ አቃፊው በቀጥታ ይነበባል እና ክብደቶቹ በሞተሩ የራሱ ብሎኮች ውስጥ እንደገና ይታሸጋሉ (ለ2 እስከ 4 ቢት <code>Q4_1</code>)። በዲስክ ላይ ያለ አቃፊን መጠቆም ወይም የHugging Face አድራሻ መለጠፍ ይችላሉ (በሰው ሠራሽ አቃፊዎችና ሰርቨሮች ብቻ ተሞክሯል)። የሞዴሎች ገጽ MLX ትር በሁሉም ሲስተም ይታያል፣ ነገር ግን እነዚህን ሞዴሎች ማውረድና መጠቀም በmacOS ላይ ብቻ ነቅቷል፤ በሌላ ቦታ አዝራሮቹ ጠፍተው ምክንያቱን ይናገራሉ። ማውረዶች ከተመረጠ ዝርዝር ይመጣሉ እና እያንዳንዱ ፋይል በSHA-256 ይረጋገጣል።</p>
-    <div data-i18n="18836390" class="note"><strong>ሐቀኛ ሁኔታ፦</strong> በWindows ላይ በሙከራ ፋይሎች ተገንብቶ ተሞክሯል። በCI ውስጥ፣ በmacOS Apple Silicon runner ላይ፣ እውነተኛ Qwen3 MLX ሞዴሎች (4-ቢት እና 8-ቢት) ተጭነው ጥያቄ መልሰዋል፤ በMac ላይ በእጅ የተጠቀመበት ማንም የለም፣ እንዲሁም የ2፣ 3፣ 5 እና 6-ቢት ስፋቶች እና ከአቃፊና አድራሻ ማስገባት በእውነተኛ Mac ላይ አልተሮጡም። በጋራ runners ላይ ፍጥነት ይወዛወዛል፤ ትክክለኛነትም (4-ቢት MLX ሞዴል ከተመሳሳዩ ሞዴል <code>Q4_K_M</code> ያነሰ ትክክለኛ ሊሆን ይችላል) በሞዴሉ ላይ ይመሰረታል። CPU ብቻ፤ Phi እና ከላይ ከተጠቀሱት ቤተሰቦች ውጪ ያሉ ሞዴሎች ገና አይደገፉም።</div>
+    <p data-i18n="34fbc998">በmacOS ላይ የራሱ ሞተር ከHugging Face የ<strong>MLX</strong> ሞዴል አቃፊዎችንም ማንበብ ይችላል (<code>mlx-community</code>፦ <code>config.json</code>፣ <code>tokenizer.json</code> እና safetensors)፣ ለQwen 2 / 2.5፣ Qwen 3፣ Llama 3.x፣ Mistral 7B v0.3 እና ለGemma 3 1B የጽሑፍ ሞዴል፣ በ2፣ 3፣ 4፣ 5፣ 6 እና 8-ቢት እና float ክብደቶች (2 እስከ 5 ቢት በትክክል እንደገና ይጠቀለላሉ፤ 6 እና 8 ቢት ወደ 8-ቢት እንደገና ይቀነሳሉ)። llama.cpp ለእነሱ አይጠቀምም እና ምንም ቀያሪ አይሳተፍም፦ አቃፊው በቀጥታ ይነበባል እና ክብደቶቹ ወደ ሞተሩ የራሱ ብሎኮች እንደገና ይጠቀለላሉ (ለ2 እስከ 4 ቢት <code>Q4_1</code>)። በዲስክ ላይ ወዳለ አቃፊ ማመልከት ወይም የHugging Face አድራሻ መለጠፍም ይችላሉ (የተሞከረው በሠራሽ አቃፊዎችና አገልጋዮች ብቻ ነው)። የሞዴሎች ገጽ የMLX ትር በሁሉም ስርዓት ይታያል፣ ነገር ግን እነዚህን ሞዴሎች ማውረድና መጠቀም የሚነቃው በmacOS ላይ ብቻ ነው፤ በሌላ ቦታ አዝራሮቹ ጠፍተዋል እና ምክንያቱን ይናገራሉ። ውርዶች ከተመረጠ ዝርዝር ይመጣሉ እና እያንዳንዱ ፋይል በSHA-256 ይረጋገጣል።</p>
+    <div data-i18n="d849117e" class="note"><strong>ሐቀኛ ሁኔታ፦</strong> በWindows ላይ በሙከራ ፋይሎች ተገንብቶ ተሞክሯል። በCI ውስጥ በmacOS Apple Silicon ማሽን ላይ እውነተኛ የQwen3 MLX ሞዴሎች (4-ቢት እና 8-ቢት) ተጭነው ጥያቄ መልሰዋል፤ በMac ላይ በእጅ የተጠቀመ ማንም የለም፣ እና የ2፣ 3፣ 5 እና 6-ቢት ስፋቶች እንዲሁም አቃፊና አድራሻ ማስገባት በእውነተኛ Mac ላይ አልሮጡም። ፍጥነት በጋራ የCI ማሽኖች ላይ ይለዋወጣል፣ ትክክለኛነትም (4-ቢት MLX ሞዴል ከተመሳሳዩ ሞዴል <code>Q4_K_M</code> ያነሰ ትክክለኛ ሊሆን ይችላል) በሞዴሉ ላይ ይወሰናል። CPU ብቻ፤ Phi፣ Gemma 3 4B እና ከዚያ በላይ፣ እና ከላይ ካሉት ቤተሰቦች ውጭ ያሉ ሞዴሎች ገና አይደገፉም።</div>
+    <h3 data-i18n="2413dd27">Safetensors አቃፊዎች (በ0.6.0 አዲስ)</h3>
+    <p data-i18n="17ead403">ተራ የfloat Hugging Face አቃፊዎች (<code>config.json</code>፣ <code>tokenizer.json</code> እና bf16፣ f16 ወይም f32 <code>model*.safetensors</code>) በራሱ ሞተር ሊሠሩ ይችላሉ። የሞዴሎች ገጽ አዲሱ <strong>Safetensors</strong> ትር አራት የካታሎግ ሞዴሎች አሉት (Qwen3 0.6B እና Gemma 3 1B Instruct፣ <em>validated</em> ተብለው የተመለከቱ፣ ማለትም ቀደም ሲል ከllama.cpp ጋር የተነጻጸሩ፤ Qwen2.5 0.5B Instruct እና Llama 3.2 1B Instruct፣ <em>tested</em> ተብለው የተመለከቱ፣ ማለትም ሮጠው የፕሮጀክቱን የራሱ ፍተሻዎች ያለፉ ግን ከllama.cpp ጋር ያልተነጻጸሩ)፣ ከዲስክዎ አቃፊ ወይም የHugging Face አድራሻ እንዲያስገቡ ያስችልዎታል፣ እና አቃፊን ወደ GGUF ይቀይራል (F16፣ Q8_0 ወይም Q4_K_M፣ መጠኖቹ መጀመሪያ ታይተው)። ከMLX በተለየ የfloat አቃፊዎች በሁሉም ስርዓት ይሠራሉ፤ አቃፊ float መሆኑ የሚወሰነው የፋይሎቹን ራስጌዎች በማንበብ እንጂ በስሙ አይደለም፣ እና በMLX የተቀነሱ አቃፊዎች ለmacOS ብቻ ይቀራሉ። የተቀየሩ ፋይሎች የተፈተሹት በአንድ ማሽን ላይ በጭነት ስር ነው፣ ጸጥ ባለ ማሽን ላይ አይደለም፤ የቀያሪው ሌሎች አርክቴክቸሮች በግልጽ መልእክት ውድቅ ይደረጋሉ። ያልተደረገ፦ የfloat አቃፊ ከmacOS ውጭ በ<code>/v1/models</code> ዝርዝር ገና አይቀርብም።</p>
     <p data-i18n="a68818a8" class="muted">በማረጋገጫ ያልተሸፈነ፦ Gemma 3 12B እና ከዚያ በላይ፣ እንዲሁም በPhi longrope ሞዴሎች ከ8 ሺህ ቶከን ገደማ በላይ ያለ አውድ።</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3">የexecutable አዶ በbuild ጊዜ በ<code>build.rs</code> ይካተታል (ከMinGW <code>windres</code> ያስፈልጋል፣ ወይም በMSVC <code>rc.exe</code>)። የአዶ ደረጃው ቢወድቅ build አሁንም ይሳካል፤ አዶ ብቻ አይኖርም። executable እስካሁን code-signed ስላልሆነ በመጀመሪያው ሩጫ Windows SmartScreen ወይም ጸረ-ቫይረስዎ ሊያስጠነቅቅ ይችላል።</p>
 
     <h3 data-i18n="5e112e7d">Linux እና macOS <span class="muted">(አልተፈተኑም)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>አልተፈተነም፦</strong> እነዚህ ትዕዛዞች መደበኛውን የRust መሣሪያ ይከተላሉ፤ ግን በጠባቂው አልተሞከሩም። ሪፖርቶች እንኳን ደህና መጡ።</div>
+    <div data-i18n="24235fc9" class="note"><strong>በእጅ አልተሞከረም፦</strong> እነዚህ ትእዛዞች መደበኛውን የRust መሣሪያ ይከተላሉ። ፕሮግራሙ በLinux x86-64፣ Linux ARM64 እና macOS Apple Silicon ላይ በCI ምናባዊ ማሽኖች (2026-12-06) ተገንብቶ ሮጧል፣ ነገር ግን አስተዳዳሪው እነዚህን ትእዛዞች በእነዚያ ስርዓቶች ላይ አላስኬደም። ሪፖርቶች ይቀበላሉ።</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">በ<strong>"Let's get started"</strong> ካርድ ውስጥ ሞተር ይምረጡ (llama.cpp ያውርዱ፣ በSHA-256 የተረጋገጠ፣ ወይም የBuriti ራሱን ይጠቀሙ)፣ ከዚያ ከካታሎጉ ሞዴል ወይም ከዲስክዎ <code>.gguf</code> ይምረጡ።</li>
       <li data-i18n="456b2f31">ሞተሩን ያስጀምሩና ይወያዩ። በቀጣዩ ጊዜ ሞተሩ በራሱ ይጀምራል።</li>
     </ol>
-    <p data-i18n="fb9634b2">የመጀመሪያ release build ጥቂት ደቂቃዎች ይወስዳል (በ2-core ላፕቶፕ ላይ ወደ 9 ደቂቃ፣ በLTO ምክንያት) እና ከማንኛውም አቃፊ የሚሠራ ወደ 16 MB executable ይሰጣል። ተራ <code>cargo build</code> እንዲሁ የተመቻቸ ነው (<code>opt-level = 3</code>)፤ ምክንያቱም ሞተሩ ያለ ማመቻቸት ወደ 20 እጥፍ ቀርፋፋ ነው። በ<code>Ctrl+C</code> ያቁሙ፤ ሞተሮችም ይቆማሉ።</p>
+    <p data-i18n="df01f58b">የመጀመሪያ release ግንባታ ጥቂት ደቂቃዎች ይወስዳል (በ2-ኮር ላፕቶፕ ላይ በግምት 9 ደቂቃ፣ በLTO ምክንያት) እና ከማንኛውም አቃፊ የሚሠራ ወደ 16 እስከ 20 MB ተፈጻሚ ፋይል ያስገኛል። ተራ <code>cargo build</code> እንዲሁ የተመቻቸ ነው (<code>opt-level = 3</code>)፣ ምክንያቱም ሞተሩ ያለ ማመቻቸት በግምት 20 እጥፍ ይቀርፋል። በ<code>Ctrl+C</code> ያቁሙ፤ ሞተሮቹም ይቆማሉ።</p>
 
     <h3 data-i18n="75416485">ውቅር</h3>
     <p data-i18n="cbdff777">የዕለት ተዕለት ቅንብሮች በUI ውስጥ ናቸው። እነዚህ environment variables ለdeployment እና ለልማት ናቸው፦</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">አርክቴክቸር</h2>
-    <p data-i18n="3159fa91" class="kicker">ሁለት አተገባበሮች ባሉት <code>Engine</code> trait ፊት የቆመ ትንሽ axum አገልጋይ። የድር UI እና የኤዲተር API የትኛው እንደሚሠራ ማወቅ አያስፈልጋቸውም።</p>
+    <p data-i18n="51aa368b" class="kicker">ከ<code>Engine</code> trait ፊት ያለ ትንሽ axum አገልጋይ ሁለት አተገባበሮች ያሉት፦ የራሱ የRust ሞተር (ዋናው) እና llama.cpp (አማራጩ)። የድር በይነገጹ፣ የትእዛዝ መስመሩና የአርታዒ APIዎች የትኛው ንቁ እንደሆነ ማወቅ አያስፈልጋቸውም።</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">የBuriti የጥያቄ ፍሰት</title>
-        <desc data-i18n="b5426ecc" id="dg-d">አሳሹ እና የኮድ ኤዲተሮች HTTP ጥያቄዎችን በ127.0.0.1 port 8421 ወደ Buriti አገልጋይ ይልካሉ። አገልጋዩ ሁለት አተገባበሮች ያሉት Engine trait ይጠቀማል፦ በ127.0.0.1 port 8081 ላይ ያለው የllama.cpp llama-server child process፣ ወይም በprocess ውስጥ የሚሠራው የራሱ Rust ሞተር። ሁለቱም የGGUF ሞዴል ፋይል ያነባሉ።</desc>
+        <desc data-i18n="61d56d42" id="dg-d">አሳሹ፣ Buriti CLI እና የኮድ አርታዒዎች ወይም ሌሎች የAPI ደንበኞች Buriti አገልጋይን በ127.0.0.1 ወደብ 8421 ያገኛሉ። አገልጋዩ የድር በይነገጽ፣ ከOpenAI ጋር ተኳሃኝ API እና ከAnthropic ጋር ተኳሃኝ API ያቀርባል፣ እና ሁለት አተገባበሮች ያሉት Engine trait ይጠቀማል፦ በሂደቱ ውስጥ የሚሠራውና ዋናው ሞተር የሆነው የራሱ የRust ሞተር፣ እና አማራጩ llama.cpp፣ በ127.0.0.1 ወደብ 8081 ላይ የllama-server ልጅ ሂደት። የራሱ ሞተር GGUF፣ MLX እና safetensors ሞዴሎችን ያነባል። llama.cpp GGUF ሞዴሎችን ብቻ ያነባል።</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">አሳሽ</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">የድር UI (34 ቋንቋዎች)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">አሳሽ</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">የድር UI (34 ቋንቋዎች)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">የኮድ ኤዲተር</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">የኮድ ኤዲተር</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Buriti አገልጋይ</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">/api session token</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">/v1 API key</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">ተርሚናል (በ0.6.0 አዲስ)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server፣ child process</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Buriti አገልጋይ</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">/api session token</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">/v1 API key</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">ከOpenAI ጋር ተኳሃኝ</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">ከAnthropic ጋር ተኳሃኝ</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (በ0.6.0 አዲስ)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">የOllama ቅርጸት (በ0.6.0 አዲስ)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">የራሱ ሞተር</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native፣ በprocess ውስጥ</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">የራሱ ሞተር</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">ዋና ሞተር፣ Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native፣ በprocess ውስጥ</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">አማራጭ GPU (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">ሞዴል</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">አማራጭ ሞተር</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server፣ child process</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">ይጠራል</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS፣ 2-8 ቢት</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">float አቃፊዎች</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">.gguf ፋይሎች</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">ክፍሎች</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Web</strong> (<code>web/</code>)፦ በbinary ውስጥ የተካተተ ተራ HTML/JS።</li>
-      <li data-i18n="19a9e41d"><strong>Server</strong> (<code>src/server.rs</code>)፦ ከmiddleware ጀርባ ያሉ <code>/api</code> መንገዶች (session token እና <code>Host</code> ፍተሻ)፤ ከOpenAI ጋር ተኳሃኝ መንገዶች በ<code>/v1</code> ስር ናቸው።</li>
-      <li data-i18n="0c7d8d4d"><strong>Engine</strong> (<code>src/engine/</code>)፦ <code>Engine</code> trait (<code>start</code>፣ <code>stop</code>፣ <code>status</code>፣ <code>chat</code>፣ <code>complete</code>) ከ<code>LlamaServerEngine</code> (child process) እና <code>NativeEngine</code> (በprocess ውስጥ) ጋር።</li>
+      <li data-i18n="a47a46e5"><strong>አገልጋይ</strong> (<code>src/server.rs</code>)፦ <code>/api</code> መንገዶች ከmiddleware ጀርባ (የክፍለ ጊዜ ቶከን እና <code>Host</code> ፍተሻ)፤ ከOpenAI ጋር ተኳሃኝ መንገዶችና፣ በ0.6.0 አዲስ፣ ከAnthropic ጋር ተኳሃኝ <code>/v1/messages</code> መንገድ በ<code>/v1</code> ስር ናቸው፣ የOllama ቅርጸት መንገዶች (<code>/api/chat</code>፣ <code>/api/generate</code>፣ <code>/api/embed</code>፣ <code>/api/tags</code>፣ <code>/api/show</code>፣ <code>/api/ps</code> እና ሌሎችም) ከድር መንገዶች ጋር <code>/api</code> ቅድመ ቅጥያውን ይጋራሉ ነገር ግን ከክፍለ ጊዜ ቶከን ይልቅ የAPI ቁልፍ ያስፈልጋቸዋል።</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (በ0.6.0 አዲስ፣ <code>src/cli/</code>)፦ የBuriti የትእዛዝ መስመር፤ እያንዳንዱ ትእዛዝ እየሠራ ላለው አገልጋይ ቀጭን ደንበኛ ነው። ብቻውንም (<code>buriti --cli</code>) ወይም በAPI ብቻ (<code>buriti serve --no-web</code>) ሊጀምር ይችላል።</li>
+      <li data-i18n="8409a067"><strong>ሞተር</strong> (<code>src/engine/</code>)፦ <code>Engine</code> trait (<code>start</code>፣ <code>stop</code>፣ <code>status</code>፣ <code>chat</code>፣ <code>complete</code>) ከ<code>NativeEngine</code> (በሂደት ውስጥ፣ ዋናው) እና <code>LlamaServerEngine</code> (ልጅ ሂደት፣ አማራጩ) ጋር።</li>
+      <li data-i18n="78b3c976"><strong>የሞዴል አቃፊዎች</strong> (<code>src/hfmodel/</code>)፦ MLX እና float safetensors አቃፊዎችን በቀጥታ ያነባል እና የfloat አቃፊን ወደ GGUF ሊቀይር ይችላል።</li>
       <li data-i18n="43a4790a"><strong>Download</strong> (<code>src/download.rs</code>)፦ በSHA-256 ማረጋገጫ streaming ማውረዶች፤ archives ምንም ሳይሠራ ይወጣሉ።</li>
       <li data-i18n="737ef74e"><strong>History</strong> (<code>src/history.rs</code>)፦ በአንድ ውይይት አንድ ፋይል፣ በChaCha20-Poly1305 የተመሰጠረ፣ የውይይቱ id እንደ associated data።</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">የራሱ ሞተር ንድፍ ማስታወሻዎች</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>ትክክለኛነት ከፍጥነት በፊት።</strong> እያንዳንዱ kernel ከfloat ማጣቀሻ ጋር ፈተና አለው። የ1፣ 4 እና 8 activation kernels በትክክል ተመሳሳይ ውጤት መስጠት አለባቸው፤ batched prefill ደግሞ ከtoken-በ-token ሂደት ጋር bit-ለ-bit ተመሳሳይ መሆን አለበት፣ የKV cache bytes ጨምሮ።</li>
-      <li data-i18n="93395c20">Int8 activation quantization ከinteger dot products ጋር (llama.cpp የሚጠቀምበት ቴክኒክ)፣ ከአጠቃላይ ምትክ ጋር ግልጽ AVX2 kernels፣ በf16 KV cache፣ በ32 tokens ቡድኖች prefill።</li>
+      <li data-i18n="1b3767be">Int8 activation quantization ከኢንቲጀር ነጥብ ብዜቶች ጋር (llama.cpp የሚጠቀምበት ዘዴ)፣ ግልጽ AVX2 kernels ከአጠቃላይ መመለሻ ጋር፣ በf16 KV cache (ወይም አማራጭ 8-ቢት)፣ በ32 ቶከኖች ክፍሎች prefill።</li>
       <li data-i18n="b758b2de">GGUF በ<code>mmap</code> ይነበባል፤ በየቦታው ድንበር ፍተሻዎች አሉ፦ የተበላሸ ፋይል ስህተት ይሰጣል እንጂ panic በፍጹም አይሆንም።</li>
       <li data-i18n="f06bedd0">በልማት ማሽን (ARM) ላይ መሞከር የማይቻል ኮድ የሚላከው በፈተናዎች ውስጥ emulation፣ cross-compilation እና ወደ አጠቃላዩ መንገድ የሚመለስ runtime self-test ሲኖረው ብቻ ነው።</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">የኮድ ኤዲተሮች በBuriti ውስጥ የተጫነውን ሞዴል ለውይይት እና ለinline autocomplete እንዲጠቀሙ ከOpenAI ጋር ተኳሃኝ API። "Buriti Code" የምርት ስም ነው።</p>
+    <p data-i18n="5b7c39d4" class="kicker">በአንድ አገልጋይ ላይ ሦስት የAPI ቅርጸቶች ጎን ለጎን፦ ከOpenAI ጋር ተኳሃኝ (<code>/v1</code>)፣ እና በ0.6.0 አዲስ ከAnthropic ጋር ተኳሃኝ (<code>/v1/messages</code>) እና የOllama ቅርጸት (<code>/api/chat</code> እና ሌሎችም)፣ ስለዚህ ለማንኛውም ከእነሱ የተጻፉ የኮድ አርታዒዎችና መሣሪያዎች በBuriti ውስጥ የተጫነውን ሞዴል ለውይይትና ለውስጠ-መስመር ራስ-ሙላት ሊጠቀሙ ይችላሉ። "Buriti Code" የምርት ስም ነው።</p>
     <p data-i18n="aa545bdb">API በ<code>http://127.0.0.1:8421/v1</code> ላይ ነው (በጅምር የታተመውን port ይጠቀሙ)፣ loopback ብቻ። መጀመሪያ ሞተሩን ከሞዴል ጋር ያስጀምሩ፦ <code>ready</code> ሳይሆን የሚደረጉ ጥያቄዎች HTTP 409 ያገኛሉ።</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">ጥሬ ጽሑፍ completion። ከ<code>suffix</code> ጋር ሞዴሉ በ<code>prompt</code> (ከcursor በፊት ያለ ኮድ) እና በ<code>suffix</code> (ከእሱ በኋላ ያለ ኮድ) መካከል ያለውን ክፍተት ይሞላል፦ fill-in-the-middle፣ inline autocomplete የሚሠራው በዚህ ነው።</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">የWAV ድምፅ ፋይል ወደ ጽሑፍ መለወጥ፤ የድምፅ ሞዴል ያስፈልጋል።</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">የResponses API አካል፣ ውይይቶችን ሳያስቀምጥ።</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">ከAnthropic ጋር ተኳሃኝ የMessages API (በ0.6.0 አዲስ)፣ የእሱ ንዑስ ስብስብ፣ ስለዚህ ለዚያ API የተገነቡ መሣሪያዎች፣ እንደ Claude Code፣ የተጫነውን ሞዴል ሊጠቀሙ ይችላሉ። ቁልፉ በ<code>x-api-key</code> ወይም <code>Authorization: Bearer</code> ውስጥ ይገባል፤ እንደ ሌሎቹ <code>/v1</code> መንገዶች loopback ብቻ። የማይተገብራቸው አማራጮች በስም ውድቅ ይደረጋሉ።</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">የOllama ቅርጸት ውይይትና ማመንጨት (በ0.6.0 አዲስ)፣ በመስመር አንድ JSON ነገር ወይም በአንድ መልስ በዥረት ይላካል። <code>options</code> (temperature፣ top_p፣ top_k፣ min_p፣ repeat_penalty፣ seed፣ num_predict፣ stop)፣ <code>format</code> (<code>json</code> ወይም JSON schema)፣ <code>tools</code>፣ <code>images</code> እና <code>think</code> ይቀበላል፣ የተጫነው ሞዴልና ሞተር እስከሚፈቅደው ድረስ።</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">የOllama ቅርጸት embeddings እና የሞዴል መረጃ። <code>/api/version</code> የBuriti የራሱን ስሪት ይመልሳል እንጂ የOllama አይደለም።</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">ከፊል፦ የBuriti ካታሎግ ሞዴሎች ብቻ (በSHA-256 የተረጋገጡ)፤ የHugging Face አድራሻዎች ውድቅ ይደረጋሉ። <code>/api/create</code>፣ <code>/api/copy</code>፣ <code>/api/push</code>፣ <code>/api/blobs</code> እና <code>/api/delete</code> በስም ውድቅ ይደረጋሉ፣ እንዲሁም Mirostat፣ <code>template</code> እና <code>context</code>። ያለ ውጤት የሚቀበሉ አማራጮች (ለምሳሌ <code>num_ctx</code>) በ<code>x-buriti-ignored-options</code> የምላሽ ራስጌ ውስጥ ተዘርዝረዋል፣ እና <code>keep_alive</code> ገና ውጤት የለውም።</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">በራሱ ሞተር ላይ Embeddings እና ሰነድ እንደገና ደረጃ መስጠት (rerank በllama.cpp ከBGE reranker v2 m3 ጋርም)።</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">API key</h3>
-    <p data-i18n="42009684">ቋሚ ቁልፍ በመጀመሪያው ሩጫ ይፈጠራል፤ ከታሪክ ቁልፍ አጠገብ በተጠቃሚ መገለጫዎ ውስጥ ይቀመጣል (በWindows ላይ <code>%APPDATA%\Buriti\api-key.txt</code>)። የድር UI በ<strong>API</strong> ገጽ ላይ ያሳየዋል፤ እዚያም እንደገና ማመንጨት ይችላሉ። እንዲህ ይላኩት፦ <code>Authorization: Bearer &lt;key&gt;</code>። የ<code>Host</code> ራስጌ <code>127.0.0.1:&lt;port&gt;</code> ወይም <code>localhost:&lt;port&gt;</code> መሆን አለበት። የ<code>/v1</code> መንገዶች ምንም የCORS ራስጌ አይልኩም፤ ስለዚህ የድር ገጽ ከአሳሽዎ ሊጠራቸው አይችልም።</p>
+    <p data-i18n="67b48ef1">የተረጋጋ ቁልፍ በመጀመሪያ ሩጫ ይፈጠራል እና ከታሪክ ቁልፉ ቀጥሎ በተጠቃሚ መገለጫዎ ውስጥ ይቀመጣል (በWindows ላይ <code>%APPDATA%\Buriti\api-key.txt</code>)። የድር በይነገጹ በ<strong>API</strong> ገጽ ላይ ያሳየዋል፣ እዚያም እንደገና ማመንጨት ይችላሉ። እንደ <code>Authorization: Bearer &lt;key&gt;</code> (ወይም <code>x-api-key</code>) ይላኩት። <strong>ቁልፉ በሦስቱም የAPI ቅርጸቶች ሁልጊዜ ያስፈልጋል</strong>፣ ከOllama ራሱ በተለየ፦ ቁልፍ መላክ የማይችል ደንበኛ የOllama ቅርጸት መንገዶችን መጠቀም አይችልም (በPython የOllama ቤተ-መጽሐፍት እንደ ራስጌ ያስተላልፉት)። <code>Host</code> ራስጌ <code>127.0.0.1:&lt;port&gt;</code> ወይም <code>localhost:&lt;port&gt;</code> መሆን አለበት። የ<code>/v1</code> መንገዶች CORS ራስጌዎችን አይልኩም፣ ስለዚህ የድር ገጽ ከአሳሽዎ ሊጠራቸው አይችልም።</p>
 
     <h3 data-i18n="7ddd66b6">ይሞክሩት</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">ውይይት (bash quoting፤ macOS፣ Linux፣ Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>ምንም የኤዲተር ፕለጊን ከጫፍ እስከ ጫፍ አልተፈተነም</strong> (Continue፣ Cline፣ JetBrains)። የwire format ሰነዶቹን ይከተላል፤ እውነተኛ ተኳሃኝነት አልተረጋገጠም።</li>
         <li data-i18n="0d06cedf">tool calling፣ embeddings፣ JSON Schema እና በ<code>/v1</code> ያሉ ምስሎች የራሱን ሞተር ይፈልጋሉ። <code>n</code> &gt; 1 ውድቅ ይሆናል። ብዙ ጥያቄዎች በአንድ ጊዜ ሊሠሩ ይችላሉ፤ ዋጋው ተጨማሪ ማህደረ ትውስታ ነው።</li>
-        <li data-i18n="b65535f5">በአንድ ጊዜ አንድ ጥያቄ። ማህደረ ትውስታ ከፈቀደ ራስ-ሙላ ሁለተኛ ሞዴል ሊጠቀም ይችላል።</li>
+        <li data-i18n="529b2f6f">በአንድ ጊዜ የሚሠሩ ጥያቄዎች ብዛት ቅንብር ነው (ራስ-ሰር፣ አንድ፣ ወይም እስከ 8)፤ እያንዳንዱ ተጨማሪ ጥያቄ በማህደረ ትውስታ ውስጥ ሌላ KV cache ያስከፍላል። ማህደረ ትውስታ ከፈቀደ ራስ-ሙላት ሁለተኛ ሞዴል ሊጠቀም ይችላል። በ0.6.0 አዲስ፣ ወደ ተመሳሳይ ሞዴል ሆነው ወደ decode እርምጃ አብረው የሚደርሱ ጥያቄዎች በክብደቶቹ ላይ አንድ ማለፊያ ይጋራሉ (continuous batching፤ በCPU ላይ ተራ decoder ሞዴሎች ብቻ)።</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle FIM tokens ያለው ሞዴል ይፈልጋል፤ የQwen2.5-Coder ቤተሰብ በሁለቱም ሞተሮች ይሠራል። Instruct ዓይነቶች ክፍተቱ ካለፈ በኋላ መቀጠል ይቀናቸዋል፤ base ሞዴሎች በንጽህና ያቆማሉ፤ የኤዲተር ፕለጊኖችም ብዙውን ጊዜ ውጤቱን ይቆርጣሉ። ለሌሎች የሞዴል ቤተሰቦች FIM አልተፈተነም።</li>
         <li data-i18n="df580c4e">የautocomplete መዘግየት በCPUዎ ይወሰናል። አንድ ጊዜ ተለክቷል፣ በi7-7500U ላይ ከQwen2.5-Coder 1.5B ጋር፦ ለ15 እስከ 20 tokens ከ0.3 እስከ 0.5 ሰከንድ prefill እና ወደ 14 tokens/s ማመንጨት። ትናንሽ ሞዴሎች ላይ ብቻ ተግባራዊ ነው።</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code ከOpenAI፣ Microsoft/GitHub፣ JetBrains፣ Continue ወይም Cline ጋር ግንኙነት የለውም፤ በእነሱ የተደገፈ ወይም የተስፋፋ አይደለም። እነዚህ ስሞች የሚጠቀሙት ከየትኞቹ መሣሪያዎች ጋር እንደሚሠራ ለመናገር ብቻ ነው።</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code ከOpenAI፣ Anthropic፣ Ollama፣ Microsoft/GitHub፣ JetBrains፣ Continue ወይም Cline ጋር ግንኙነት የለውም፣ በእነሱ የተደገፈም ሆነ የተዘጋጀ አይደለም። እነዚህ ስሞች የሚጠቀሙት ከየትኞቹ መሣሪያዎችና የAPI ቅርጸቶች ጋር እንደሚሠራ ለመናገር ብቻ ነው። ከAnthropic ጋር ተኳሃኝ እና የOllama ቅርጸት መንገዶች የሕዝብ API ቅርጸቶችን ይከተላሉ እና የተሞከሩት በBuriti የራሱ የሙከራ ስብስብ ብቻ ነው፦ ምንም እውነተኛ የAnthropic ወይም Ollama ደንበኛ (Claude Code፣ Open WebUI፣ የOllama ቤተ-መጻሕፍት) ገና ከጫፍ እስከ ጫፍ አልተሞከረባቸውም።</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">በ0.6.0 አዲስ። ያው ፕሮግራም የትእዛዝ መስመር ነው። እያንዳንዱ ትእዛዝ እየሠራ ካለው Buriti ጋር ከድር ማያ ገጹ ጋር በተመሳሳይ ሞዴሎችና ቅንብሮች ይነጋገራል፣ ለስክሪፕቶች፣ አገልጋዮችና CI ከ<code>--json</code> ውጤትና ከመውጫ ኮዶች ጋር።</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>የማሽን ውጤት፦</strong> በማንኛውም ትእዛዝ ላይ <code>--json</code> በማሽን የሚነበብ ውጤት ያትማል (ለሂደት በመስመር አንድ JSON ነገር)፤ ስህተቶች እንደ JSON ወደ stderr ይሄዳሉ።</li>
+      <li data-i18n="354448cd"><strong>የመውጫ ኮዶች፦</strong> 0 ሁሉም ጥሩ፣ 1 ስህተት፣ 2 አጠቃቀም፣ 3 የሚሠራ ምሳሌ የለም፣ 4 አልተገኘም።</li>
+      <li data-i18n="ad699795"><strong>የሚሠራ ምሳሌ የለም፦</strong> አንድ የሚያስፈልገው ትእዛዝ ለትእዛዙ ቆይታ ያለ ድር ማያ ገጽ ጊዜያዊ ምሳሌ ይጀምራል፤ <code>buriti ps</code> እና <code>buriti stop</code> ስለሚሠራው ብቻ ሪፖርት ያደርጋሉ።</li>
+      <li data-i18n="d7b7f418"><strong>የAPI ቁልፍ</strong> ካልጠየቁ በስተቀር (<code>buriti key --show</code>) በጭራሽ አይታተምም እና በትእዛዝ መስመር ላይ በጭራሽ አይቀመጥም።</li>
+      <li data-i18n="f95db0d9">በድር በይነገጹ ውስጥ አዲስ የ<strong>Buriti CLI</strong> ማያ ገጽ እያንዳንዱን ትእዛዝ፣ አማራጭና ምሳሌ ይዘረዝራል፤ ያው ጽሑፍ በ<code>buriti help &lt;command&gt;</code> ውስጥ አለ።</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">የተሞከረው በWindows x86-64 ላይ እና በራስ-ሰር ፈተናዎች ብቻ ነው፤ የLinux እና macOS ግንባታዎች ያው ኮድ ይዘዋል ግን ማንም በእጅ አላስኬደውም። በCLI ውስጥ የHugging Face ፍለጋ የለም (<code>buriti pull owner/repo</code> ይጠቀሙ)። በተካተተው ጥያቄ መስጫ ውስጥ Ctrl+C ሙሉውን አገልጋይ ያቆማል፦ ከውይይት በ<code>/bye</code> ይውጡ።</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">በዚህ ሁለተኛ ሰንጠረዥ ከllama.cpp ኋላ የቀረው Granite 3.1 3B-A800M ብቻ ነው (prefill 92%፣ ማመንጨት 79%)። የOLMoE ዙሮች በጣም ተለያይተዋል (የprefill ሬሾ ከ68 እስከ 152%)፤ ስለዚህ ያንን ረድፍ እንደ አስተማማኝ አይውሰዱት። Phi-4 14B, Mistral Small 24B እና Qwen3 30B አልተለኩም።</p>
 
-    <p data-i18n="9e1c5607">በራሱ ሞተር Q2_K፣ Q3_K እና IQ ቅርጸቶች ቀርፋፋ ናቸው፦ በ0.5B እና 1B ሞዴሎች ከllama.cpp prefill ፍጥነት ከ29 እስከ 67% እና ከማመንጨት ፍጥነቱ ከ52 እስከ 86% (2026-12-01)። ለእነሱ llama.cpp ሞተርን ወይም Q4_K_M ፋይልን ይምረጡ።</p>
+    <p data-i18n="5c4e7a9b">በራሱ ሞተር ላይ የQ2_K፣ Q3_K እና IQ ቅርጸቶች ቀርፋፋ ናቸው፦ በ0.5B እና 1B ሞዴሎች ላይ የllama.cpp prefill ፍጥነት 29 እስከ 67% እና የማመንጨት ፍጥነቱ 52 እስከ 86% (2026-12-01)። ለእነሱ የllama.cpp ሞተርን ወይም Q4_K_M ፋይልን ይምረጡ። ከዚያ ወዲህ (0.5.3) Q2_K እና Q3_K እንደገና ተጠቅልለው ከበፊቱ ፈጣን ይሠራሉ (በLlama 3.2 1B Q2_K prefill 1.24 እጥፍ፣ የራሳችንን ቀዳሚ kernels መነሻ አድርገን፣ በተጫነ ማሽን ላይ)፤ እነዚህ ከllama.cpp ጋር ያሉ መቶኛዎች እንደገና አልተለኩም።</p>
+    <h3 data-i18n="9638b0ca">ረጅም መልሶች፦ 8-ቢት KV cache እና speculative decoding (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">ሁለቱም አማራጭ የራሱ ሞተር ቅንብሮች ናቸው እና የተለኩት ተመሳሳይ የልማት ላፕቶፕ ላይ በጋራ ጥቅም ላይ እና በከባድ ጭነት ውስጥ ሳለ ነው፣ ስለዚህ ሬሾዎች ብቻ ተሰጥተዋል እና ከ10% በታች ያሉ ልዩነቶች ድምጽ ናቸው። <strong>8-ቢት KV cache</strong> የf16 cache ባይቶችን 53% ያቆያል፤ ኪሳራ የሌለበት አይደለም (ከአምስት ትናንሽ ሞዴሎች በሁለቱ ላይ ከተፈተሹ 54 ቦታዎች በግምት 1 ምርጡ ቶከን ተቀይሯል፣ አማካይ KL 0.0004 እስከ 0.012 nats)፣ እስከ በግምት 2 ሺህ ቶከኖች ባሉ አውዶች በattention ብቻ ቀርፋፋ ነበር ከዚያ በላይ ደግሞ ፈጣን፣ እና የመላው ሞዴል ፍጥነት አልተለካም። <strong>Prompt-lookup speculative decoding</strong> ልክ እንደ ተራ ዲኮዲንግ ተመሳሳይ ቶከኖችን ያመነጫል (በሠራሽ ሞዴሎችና እስከ 3B ባሉ አምስት እውነተኛ ፋይሎች ተፈትሿል)፤ መልሱ ከprompt ጽሑፍ ሲደግም (የኮድ ማስተካከያ፣ እንደገና መጻፍ) 1.2 እስከ 1.7 እጥፍ ፈጣን እና በነጻ ውይይት በግምት 1.0 እጥፍ ነበር። በGPU ላይ፣ ለምስሎችና ድምጽ፣ StarCoder2፣ Qwen3.5 እና gpt-oss ጠፍቷል። ያልተለካ፦ ARM፣ ጸጥ ያለ ማሽን፣ ከበግምት 2.4 GB በላይ ሞዴሎች፣ እና llama.cpp።</p>
 
     <h3 data-i18n="ec425b2a">GPU (የራስ ሞተር፣ wgpu)</h3>
     <p data-i18n="46ca552d">በNVIDIA GeForce 940MX (4 GiB፣ Vulkan) ላይ ከQwen 2.5 0.5B Q4_K_M ጋር፣ የራስ ሞተሩ በprefill 202 tok/s ደርሷል፣ የllama.cpp Vulkan ግንባታ ደግሞ 167 tok/s (121%) ነበር፣ በማመንጨት ደግሞ 22.1 tok/s ከ24.4 (91%) ጋር፦ ከ60 ሰከንድ እረፍት በኋላ የ3 እየተፈራረቁ ዙሮች መካከለኛ እሴቶች። አንድ GPU እና አንድ ሞዴል ብቻ ስለሆነ እንደ ጠቋሚ ብቻ ይመልከቱት።</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">የGPU ድጋፍ የተለካው በአንድ ዝቅተኛ ደረጃ ካርድ ብቻ ነው።</li>
       <li data-i18n="43250925">እስካሁን ምንም ቀድሞ የተገነቡ binaries፣ installer ወይም code signing የለም።</li>
       <li data-i18n="91936da2">MLX ሞዴሎች (macOS ብቻ) በWindows ላይ በሙከራ ፋይሎች ተገንብተው ተሞክረዋል፤ እውነተኛ Qwen3 MLX ሞዴሎች በCI ውስጥ በmacOS runner ላይ ሮጠዋል፣ ነገር ግን በMac ላይ በእጅ የተጠቀማቸው ማንም የለም።</li>
+      <li data-i18n="20cb643f">በዚህ የፕሮግራሙ ስሪት ገና የሌለ፦ በጥያቄ <code>keep_alive</code> (በOllama ቅርጸት ያለው API ያለ ውጤት ይቀበለዋል)፣ ከረቂቅ ሞዴል ጋር speculative decoding እና ስም የተሰጣቸው ብጁ ሞዴሎች። በዚህ ገጽ ላይ "በ0.6.0 አዲስ" ተብሎ የተመለከተው ሁሉ (Buriti CLI፣ ከAnthropic ጋር ተኳሃኝና የOllama ቅርጸት APIዎች፣ የSafetensors ትር፣ continuous batching፣ ወደ llama.cpp ራስ-ሰር መመለስ) አዲስ ነው እና ከቀሪው ያነሰ ተፈትኗል፤ ከእውነተኛ የሦስተኛ ወገን ደንበኞች ጋር ወይም በMac ላይ አንዳቸውም አልተሞከሩም።</li>
+      <li data-i18n="ccec4ad9">በARM64 ላይ የ0.6.0 እንደገና የተጠቀለሉ kernels የተረጋገጡት በማስመሰል ብቻ ነው፦ በARM ሃርድዌር ላይ ምንም አልሮጠም፣ ስለዚህ የARM ፍጥነት አይታወቅም እና ከላይ ያሉት ቁጥሮች አሁንም የቀደሙትን kernels ይገልጻሉ።</li>
       <li data-i18n="c86b71c7">በARM64 ላይ የራሱ ሞተር ትክክል ነው (በማስመሰል፣ በክሮስ-ኮምፓይል፣ በራስ-ሙከራ እና በCI runners የተረጋገጠ) ግን ከllama.cpp በግልጽ ቀርፋፋ ነው፦ ምንም እውነተኛ ስልክ፣ Raspberry Pi ወይም Windows ARM ማሽን አልተሞከረም፣ የፍጥነት ቁጥሮቹም ከጋራ CI runners የመጡ ናቸው።</li>
     </ul>
     <h3 data-i18n="9cbe42aa">የታቀደ</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">ለ1B እስከ 3B ሞዴሎች የprefill ፍጥነት፦ በአንድ multiply-accumulate ጥቂት መመሪያዎች ያሏቸው kernels፣ AVX-VNNI፣ LTO release build እና Llama 3.2 3B ን እንደገና መለካት።</li>
       <li data-i18n="6df87f42">NEON፦ አዲሶቹን <code>sdot</code> ከርነሎች በእውነተኛ ARM ላይ መለካት፣ ከዚያም ፍጥነቱን ወደ llama.cpp ማቅረብ (እንደገና የታሸጉ ክብደቶች፣ <code>i8mm</code>)።</li>
       <li data-i18n="d09a9f11">MLX፦ በMac ላይ በእጅ የመጀመሪያ እውነተኛ ሙከራ (ትናንሽ ሞዴሎች፣ ከfloat ሞዴል ጋር logits፣ ውይይት፣ ፍጥነት)፤ ከዚያ ተጨማሪ የሞዴል ቤተሰቦች።</li>
-      <li data-i18n="800bc2d7">API፦ ተጨማሪ የtool calling ሞዴሎች፤ እውነተኛ አርታኢዎችን መፈተን።</li>
+      <li data-i18n="67c9d379">API፦ ተጨማሪ tool-calling ሞዴሎች፤ እውነተኛ አርታዒዎችንና እውነተኛ የAnthropic እና Ollama ደንበኞችን መሞከር፤ በOllama ቅርጸት <code>/api/pull</code> ውስጥ የHugging Face አድራሻዎች።</li>
+      <li data-i18n="8e290d26">የራሱ ሞተር፦ continuous batching በጸጥ ባለ ማሽን ላይ መለካት (እስካሁን በተጫነ ላይ ብቻ)፣ ከዚያ <code>keep_alive</code> እና የተጫኑ ሞዴሎች እይታ።</li>
       <li data-i18n="3639d5b2">ስርጭት፦ በCI የተገነቡ binaries (በWindows MSVC)፣ ለታሪክ ቁልፍ አማራጭ master password ወይም የOS keystore፣ ሊዘምን የሚችል ካታሎግ።</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">ፍጥነት ሲለኩ፣ ሩጫዎችን ከllama.cpp ጋር ያጠላልፉ፣ ቀዝቃዛ ሆነው ያሂዱ፣ 3 ወይም ከዚያ በላይ ጊዜ ይድገሙ እና ሁኔታውን ይግለጹ፤ ጫጫታን ትርፍ አይበሉ።</li>
       <li data-i18n="89ee24d6">የሶስተኛ ወገን ኮድ እና binaries ን ያልታመኑ አድርጎ ይያዙ፦ ማንኛውንም ነገር ከማስኬድዎ በፊት ይገምግሙ።</li>
     </ul>
-    <p data-i18n="cb8b64b1">ፈተናዎችን በ<code>cargo test</code> ያሂዱ (300+)። Issues፣ ከLinux፣ macOS እና ARM ማሽኖች የፈተና ሪፖርቶች እና የትርጉም ግምገማዎች ሁሉም በ<a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> ላይ እንኳን ደህና መጡ።</p>
+    <p data-i18n="fad65bbb">ሙከራዎቹን በ<code>cargo test</code> ያስኬዱ (እስከ 2026-12-08 ከ1,100 በላይ የዩኒት ሙከራዎች)። ጉዳዮች፣ ከLinux፣ macOS እና ARM ማሽኖች የሙከራ ሪፖርቶች እና የትርጉም ግምገማዎች በ<a href="https://github.com/brunoPetrim/buriti-public">GitHub ማከማቻ</a> ላይ ሁሉም ይቀበላሉ።</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti በ<a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> ሐሳቦችና የፋይል ቅርጸቶች እንዲሁም በGGUF ቅርጸት ላይ የተመሠረተ ነው፤ ሞተሩም ከllama.cpp ጋር ይፈተሻል።</p>
+    <p data-i18n="f2cec70c">Buriti በ<a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> ሐሳቦችና የፋይል ቅርጸቶች እና በGGUF ቅርጸት ላይ ይገነባል፣ በApple የታተመውን የMLX ቅርጸት እና የHugging Face safetensors ቅርጸትን ያነባል፣ እና ሞተሩ ከllama.cpp ጋር ይፈተሻል። Buriti ከApple፣ Hugging Face፣ OpenAI፣ Anthropic፣ Ollama ወይም ሊያስኬዳቸው ከሚችላቸው ሞዴሎች ፈጣሪዎች ጋር ግንኙነት የለውም፣ በእነሱ የተደገፈም ሆነ የተዘጋጀ አይደለም።</p>
     <p data-i18n="c5bcc23b"><strong>ስለ buriti</strong></p>
     <p data-i18n="26d4f982">በCerrado እምብርት፣ ፀሐይ መሬትን በምታሞቅበትና አድማሱ ማብቂያ የሌለው በሚመስልበት፣ buriti የውሆች ጸጥተኛ ጠባቂ ሆኖ ይቆማል። <strong>buriti ባለበት ውሃ አለ</strong>፤ ይህ ተጓዦችን፣ እንስሳትንና ትውልዶችን በveredas በኩል የሚመራ ጥንታዊ ተስፋ ነው።</p>
     <p data-i18n="af772d24">ሥሮቹ እርጥብ አፈርን ያቅፋሉ፤ ወንዞችን የሚወልዱ ምንጮችንም ይጠብቃሉ። እንደ ማራገቢያ በተዘረጉ ቅጠሎቹ ጥቁር አረንጓዴና በፍሬዎቹ ወርቃማ ብርሃን መካከል፣ buriti መልክዓ ምድሩን ወደ መጠለያ፣ ምግብና የsertão ሕያው ትዝታ ይለውጠዋል።</p>

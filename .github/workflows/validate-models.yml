@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Families to check, comma separated catalog ids (or: all, none). Default: one small model. The safe subset: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b,starcoder2-3b,phi-4-mini,granite-3.1-3b-moe (or: all). Others: olmoe-1b-7b, phi-3.5-mini, gemma2-2b"
+        description: "Families to check, comma separated catalog ids (or: all, none; `all` also works inside the list, any case). Default: one small model. The safe subset: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b,starcoder2-3b,phi-4-mini,granite-3.1-3b-moe (or: all). Others: olmoe-1b-7b, phi-3.5-mini, gemma2-2b"
         type: string
         default: "qwen3-0.6b"
       run_x86:
@@ -51,7 +51,7 @@ on:
         type: boolean
         default: false
       formats:
-        description: "Quantization formats of Llama 3.2 1B to check, comma separated labels (or: all, none). Default: Q4_K_M only. The 14 usual: Q4_0,Q4_1,Q5_0,Q5_1,Q8_0,Q4_K_M,Q5_K_M,Q6_K,Q2_K,Q3_K_M,IQ4_XS,IQ3_XXS,IQ2_XS,IQ1_S; all adds IQ1_M, IQ2_XXS, IQ4_NL, IQ3_S, IQ2_S"
+        description: "Quantization formats of Llama 3.2 1B to check, comma separated labels (or: all, none; `all` also works inside the list, any case). Default: Q4_K_M only. The 14 usual: Q4_0,Q4_1,Q5_0,Q5_1,Q8_0,Q4_K_M,Q5_K_M,Q6_K,Q2_K,Q3_K_M,IQ4_XS,IQ3_XXS,IQ2_XS,IQ1_S; all adds IQ1_M, IQ2_XXS, IQ4_NL, IQ3_S, IQ2_S"
         type: string
         default: "Q4_K_M"
       convert_check:

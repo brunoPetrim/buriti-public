@@ -18,6 +18,7 @@ pub(crate) mod quant;
 mod repack;
 mod repack_ik;
 mod slots;
+mod batch;
 mod spec;
 #[cfg(test)]
 mod slots_tests;
@@ -243,7 +244,19 @@ fn malloc_trim_now() -> bool {
     // SAFETY: malloc_trim has no preconditions; it takes the arena locks itself.
     unsafe { malloc_trim(0) != 0 }
 }
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+/// macOS has no `malloc_trim`: `malloc_zone_pressure_relief(NULL, 0)` (libSystem, already linked) asks every malloc zone to return its
+/// free pages; it answers the bytes released. NOT run on a Mac yet (the first macOS CI run is the test, ROADMAP).
+#[cfg(target_os = "macos")]
+fn malloc_trim_now() -> bool {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut core::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a null zone means "all zones" and 0 means "as much as possible"; the call takes the zone locks itself.
+    let n = unsafe { malloc_zone_pressure_relief(core::ptr::null_mut(), 0) };
+    eprintln!("[native] macOS: malloc_zone_pressure_relief released {} MiB", n >> 20);
+    n > 0
+}
+#[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
 fn malloc_trim_now() -> bool {
     false
 }
@@ -385,7 +398,7 @@ impl Engine for NativeEngine {
 
     async fn start(&self, s: &Settings) -> Result<(), String> {
         self.stop().await;
-        crate::hfmodel::gate::check_engine_start(s, "native")?; // MLX/HF: macOS gate
+        crate::hfmodel::gate::check_engine_start(s, "native", &self.paths)?; // MLX/HF: macOS gate
         let path = s.model_file(&self.paths)?;
         // a split model (`name-00001-of-0000N.gguf`, D131): said before anything is read (the reader itself refuses it too)
         if let Some(n) = crate::split::parts_of_path(&path) {
@@ -461,7 +474,8 @@ impl Engine for NativeEngine {
                 let pooling = audio_pooling(&audio_detail, ctx, ram_total_mb);
                 let audio = if gpu.is_some() { None } else { load_audio(&path, &model).map(|(m, languages)| (m, languages, pooling)) };
                 // KV cache type (Settings `kv_type`): the main model's sessions only (the FIM, embedding and rerank models keep f16)
-                if model.set_kv_type(&kv_type) {
+                let kv_q8_on = model.set_kv_type(&kv_type);
+                if kv_q8_on {
                     eprintln!("[native] KV cache: 8-bit blocks (q8_0)");
                 } else if kvq8::is_q8(&kv_type) {
                     eprintln!("[native] KV cache: this model cannot use q8_0; keeping f16");
@@ -476,7 +490,7 @@ impl Engine for NativeEngine {
                     ram_total_mb,
                     ram_available_mb,
                     model_bytes: crate::hfmodel::folder::bytes_of(&path),
-                    kv_bytes_per_token: (model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 4) as u64,
+                    kv_bytes_per_token: kvq8::plan_bytes((model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 4) as u64, kv_q8_on),
                     ctx: ctx as u32,
                     cpu_threads: threads,
                     gpu: if gpu.is_some() { crate::parallel::Gpu::Own } else { crate::parallel::Gpu::None },
@@ -558,6 +572,14 @@ impl Engine for NativeEngine {
             State::Ready(l) => l.model.tok.typed_translation(),
             _ => false,
         }
+    }
+
+    fn count_prompt_tokens(&self, messages: &[ChatMsg], thinking: bool) -> Option<usize> {
+        let loaded = match &*self.state.lock().unwrap() {
+            State::Ready(l) => l.clone(),
+            _ => return None,
+        };
+        Some(loaded.model.tok.chat_prompt_think(messages, None, thinking).len())
     }
 
     fn thinking_switch(&self) -> bool {
@@ -1288,6 +1310,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         if i < rec_cut && end > rec_cut {
             end = rec_cut;
         }
+        if let Some(r) = sess.rec.as_ref() {
+            end = r.cap_batch(i, end); // D198: stop at the next multiple of the ring stride
+        }
         let ev: Vec<(usize, &[f32])> = match &media {
             Some(m) if !embd.is_empty() => {
                 let d = m.dim();
@@ -1298,8 +1323,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         model.forward_batch_embd(sess, &prompt[i..end], &ev, i, end == prompt.len());
         sess.tokens.extend_from_slice(&prompt[i..end]);
         i = end;
-        if i == rec_cut {
-            if let Some(r) = sess.rec.as_mut() {
+        if let Some(r) = sess.rec.as_mut() {
+            r.mark(rec_cut); // D198: ring snapshot on a multiple of the stride
+            if i == rec_cut {
                 r.checkpoint();
             }
         }
@@ -1337,6 +1363,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported();
     let mut gov = spec::Governor::default();
     let mut pend: Option<spec::Pending> = None;
+    // continuous batching (batch.rs): the plain one-token forward below may be computed together with other requests of this model
+    let mut bt = batch::Member::join(model, gpu.is_none() && media.is_none());
 
     while generated < max_new && sess.tokens.len() < ctx {
         if tx.is_closed() {
@@ -1445,6 +1473,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     batch.push(next);
                     batch.extend_from_slice(&draft);
                     let mut rows = Vec::with_capacity(batch.len() * model.cfg.n_embd);
+                    bt.solo(); // the draft pass is this request's own: the others do not wait for it
                     model.forward_hidden(sess, &batch, pos, &mut rows).expect("speculative pass");
                     sess.tokens.push(next);
                     model.logits_from_hidden(sess, &rows[..model.cfg.n_embd]);
@@ -1467,7 +1496,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             sess.tokens.push(next);
             continue;
         }
-        model.forward(sess, next, pos, true);
+        bt.decode(model, sess, next, pos); // = model.forward(sess, next, pos, true), possibly shared with other requests
         sess.tokens.push(next);
     }
     if let Some(p) = pend.take() {
@@ -1758,7 +1787,7 @@ mod trim_tests {
         // free a big block first so that, on Linux/glibc, there is something to give back; the call must never panic
         drop(vec![1u8; 64 << 20]);
         let r = malloc_trim_now();
-        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+        #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
         assert!(!r);
         let _ = r;
         release_heap_after_unload();

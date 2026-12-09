@@ -340,8 +340,60 @@ unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: us
             c += 8;
         }
     };
-    // 1) pontuações: cada K é convertido uma vez e multiplicado pelas cabeças do grupo
-    for t in 0..np {
+    // 1) scores. Four positions at a time (D212): the four K rows are converted once for the whole group, every query vector is loaded
+    // once per four positions, and the four horizontal sums are done together. Every score keeps EXACTLY the arithmetic of the
+    // one-position loop below (the same two accumulators, the same add of the two halves, the same order of the horizontal sum),
+    // so the result is bit-identical to it (test `attention_blocked_equals_reference_bit_for_bit`).
+    let mut t = 0;
+    if np >= 4 {
+        let mut buf4 = [0f32; 4 * MAX_HEAD_DIM];
+        while t + 4 <= np {
+            for r in 0..4 {
+                let src = kc.as_ptr().add((t + r) * kv_dim + g * hd);
+                let mut c = 0;
+                while c < hd {
+                    _mm256_storeu_ps(buf4.as_mut_ptr().add(r * MAX_HEAD_DIM + c), _mm256_cvtph_ps(_mm_loadu_si128(src.add(c) as *const __m128i)));
+                    c += 8;
+                }
+            }
+            for j in 0..group {
+                let qj = q.as_ptr().add(j * hd);
+                let mut a0 = [_mm256_setzero_ps(); 4];
+                let mut a1 = [_mm256_setzero_ps(); 4];
+                let mut c = 0;
+                while c + 16 <= hd {
+                    let q0 = _mm256_loadu_ps(qj.add(c));
+                    let q1 = _mm256_loadu_ps(qj.add(c + 8));
+                    for r in 0..4 {
+                        let b = buf4.as_ptr().add(r * MAX_HEAD_DIM + c);
+                        a0[r] = _mm256_fmadd_ps(q0, _mm256_loadu_ps(b), a0[r]);
+                        a1[r] = _mm256_fmadd_ps(q1, _mm256_loadu_ps(b.add(8)), a1[r]);
+                    }
+                    c += 16;
+                }
+                if c < hd {
+                    let q0 = _mm256_loadu_ps(qj.add(c));
+                    for r in 0..4 {
+                        a0[r] = _mm256_fmadd_ps(q0, _mm256_loadu_ps(buf4.as_ptr().add(r * MAX_HEAD_DIM + c)), a0[r]);
+                    }
+                }
+                // the same reduction as `hsum`, for four vectors: (lane a + lane c) + (lane b + lane d) of low half + high half
+                let mut m = [_mm_setzero_ps(); 4];
+                for r in 0..4 {
+                    let v = _mm256_add_ps(a0[r], a1[r]);
+                    m[r] = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+                }
+                let t01 = _mm_add_ps(_mm_unpacklo_ps(m[0], m[1]), _mm_unpackhi_ps(m[0], m[1])); // [x0, x1, y0, y1]
+                let t23 = _mm_add_ps(_mm_unpacklo_ps(m[2], m[3]), _mm_unpackhi_ps(m[2], m[3]));
+                let r01 = _mm_add_ps(t01, _mm_movehl_ps(t01, t01)); // [x0 + y0, x1 + y1, ..]
+                let r23 = _mm_add_ps(t23, _mm_movehl_ps(t23, t23));
+                let res = _mm_mul_ps(_mm_movelh_ps(r01, r23), _mm_set1_ps(scale));
+                _mm_storeu_ps(scores.as_mut_ptr().add(j * np + t), res);
+            }
+            t += 4;
+        }
+    }
+    while t < np {
         load(kc.as_ptr().add(t * kv_dim + g * hd), &mut buf);
         for j in 0..group {
             let qj = q.as_ptr().add(j * hd);
@@ -357,24 +409,67 @@ unsafe fn attend_group_avx2(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: us
             }
             *scores.get_unchecked_mut(j * np + t) = hsum(_mm256_add_ps(a0, a1)) * scale;
         }
+        t += 1;
     }
     // 2) soft capping (Gemma 2) e softmax de cada cabeça
     soft_cap(&mut scores[..group * np], cap);
     for j in 0..group {
         softmax_avx2(&mut scores[j * np..(j + 1) * np]);
     }
-    // 3) soma ponderada dos V (cada V convertido uma vez)
-    out[..group * hd].fill(0.0);
-    for t in 0..np {
-        load(vc.as_ptr().add(t * kv_dim + g * hd), &mut buf);
-        for j in 0..group {
-            let p = _mm256_set1_ps(*scores.get_unchecked(j * np + t));
-            let o = out.as_mut_ptr().add(j * hd);
-            let mut c = 0;
-            while c < hd {
-                _mm256_storeu_ps(o.add(c), _mm256_fmadd_ps(p, _mm256_loadu_ps(buf.as_ptr().add(c)), _mm256_loadu_ps(o.add(c))));
-                c += 8;
+    // 3) weighted sum of the V rows (D212). The accumulators stay in registers over all positions instead of being loaded and stored
+    // for every position: each output element still starts at 0 and receives `fma(p_t, v_t, acc)` for t = 0, 1, 2, ... in the same
+    // order as before, so the result is bit-identical. Two heads and up to 32 dimensions per pass.
+    let mut j0 = 0;
+    while j0 < group {
+        let jn = (group - j0).min(2);
+        let mut c = 0;
+        while c < hd {
+            let w = ((hd - c) / 8).min(4);
+            let base = g * hd + c;
+            let sc = scores.as_ptr().add(j0 * np);
+            let o = out.as_mut_ptr().add(j0 * hd + c);
+            match (jn, w) {
+                (2, 4) => pv_pass::<2, 4>(vc, base, kv_dim, sc, np, o, hd),
+                (2, 3) => pv_pass::<2, 3>(vc, base, kv_dim, sc, np, o, hd),
+                (2, 2) => pv_pass::<2, 2>(vc, base, kv_dim, sc, np, o, hd),
+                (2, _) => pv_pass::<2, 1>(vc, base, kv_dim, sc, np, o, hd),
+                (_, 4) => pv_pass::<1, 4>(vc, base, kv_dim, sc, np, o, hd),
+                (_, 3) => pv_pass::<1, 3>(vc, base, kv_dim, sc, np, o, hd),
+                (_, 2) => pv_pass::<1, 2>(vc, base, kv_dim, sc, np, o, hd),
+                _ => pv_pass::<1, 1>(vc, base, kv_dim, sc, np, o, hd),
             }
+            c += w * 8;
+        }
+        j0 += jn;
+    }
+}
+
+/// One pass of the weighted sum of V: `J` heads times `W * 8` dimensions starting at element `base` of every position's row,
+/// accumulated in registers over all `np` positions. `sc` = the softmax weights of the first head (head stride `np`), `o` = its
+/// output (head stride `hd`).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn pv_pass<const J: usize, const W: usize>(vc: &[u16], base: usize, kv_dim: usize, sc: *const f32, np: usize, o: *mut f32, hd: usize) {
+    use std::arch::x86_64::*;
+    let mut acc = [[_mm256_setzero_ps(); W]; J];
+    for t in 0..np {
+        let vp = vc.as_ptr().add(t * kv_dim + base);
+        let mut v = [_mm256_setzero_ps(); W];
+        for w in 0..W {
+            v[w] = _mm256_cvtph_ps(_mm_loadu_si128(vp.add(w * 8) as *const __m128i));
+        }
+        for j in 0..J {
+            let p = _mm256_set1_ps(*sc.add(j * np + t));
+            for w in 0..W {
+                acc[j][w] = _mm256_fmadd_ps(p, v[w], acc[j][w]);
+            }
+        }
+    }
+    for j in 0..J {
+        for w in 0..W {
+            _mm256_storeu_ps(o.add(j * hd + w * 8), acc[j][w]);
         }
     }
 }
@@ -578,6 +673,131 @@ mod tests {
                     assert!((a - b).abs() <= 2e-5 * (1.0 + b.abs()), "grupo={group} hd={hd} pos={pos} cap={cap}: {a} vs {b}");
                 }
             }
+        }
+    }
+
+    /// The attention kernel as it was before D212 (one position at a time, output vector loaded and stored at every position), kept
+    /// only as the reference for the bit-for-bit test below.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma,f16c")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn attend_group_avx2_before_d212(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
+        use std::arch::x86_64::*;
+        let np = pos + 1;
+        let mut buf = [0f32; MAX_HEAD_DIM];
+        let load = |src: *const u16, dst: &mut [f32; MAX_HEAD_DIM]| {
+            let mut c = 0;
+            while c < hd {
+                _mm256_storeu_ps(dst.as_mut_ptr().add(c), _mm256_cvtph_ps(_mm_loadu_si128(src.add(c) as *const __m128i)));
+                c += 8;
+            }
+        };
+        for t in 0..np {
+            load(kc.as_ptr().add(t * kv_dim + g * hd), &mut buf);
+            for j in 0..group {
+                let qj = q.as_ptr().add(j * hd);
+                let (mut a0, mut a1) = (_mm256_setzero_ps(), _mm256_setzero_ps());
+                let mut c = 0;
+                while c + 16 <= hd {
+                    a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(buf.as_ptr().add(c)), a0);
+                    a1 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c + 8)), _mm256_loadu_ps(buf.as_ptr().add(c + 8)), a1);
+                    c += 16;
+                }
+                if c < hd {
+                    a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(buf.as_ptr().add(c)), a0);
+                }
+                *scores.get_unchecked_mut(j * np + t) = hsum(_mm256_add_ps(a0, a1)) * scale;
+            }
+        }
+        soft_cap(&mut scores[..group * np], cap);
+        for j in 0..group {
+            softmax_avx2(&mut scores[j * np..(j + 1) * np]);
+        }
+        out[..group * hd].fill(0.0);
+        for t in 0..np {
+            load(vc.as_ptr().add(t * kv_dim + g * hd), &mut buf);
+            for j in 0..group {
+                let p = _mm256_set1_ps(*scores.get_unchecked(j * np + t));
+                let o = out.as_mut_ptr().add(j * hd);
+                let mut c = 0;
+                while c < hd {
+                    _mm256_storeu_ps(o.add(c), _mm256_fmadd_ps(p, _mm256_loadu_ps(buf.as_ptr().add(c)), _mm256_loadu_ps(o.add(c))));
+                    c += 8;
+                }
+            }
+        }
+    }
+
+    /// D212: the blocked kernel (four positions per pass for the scores, accumulators in registers for the weighted sum of V) gives
+    /// the SAME BITS as the kernel before it, for every group size, head size and number of positions (multiples of four or not).
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn attention_blocked_equals_reference_bit_for_bit() {
+        if !has_avx2() {
+            return;
+        }
+        let mut s = 29u64;
+        let mut checked = 0;
+        for hd in [32usize, 40, 64, 80, 96, 128, 256] {
+            for group in [1usize, 2, 3, 4, 5, 7] {
+                for pos in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 30, 63, 64, 100, 257] {
+                    let (n_kv, g) = (3usize, 2usize);
+                    let kv_dim = n_kv * hd;
+                    let ctx = pos + 2;
+                    let kc: Vec<u16> = (0..ctx * kv_dim).map(|_| f32_to_f16(lcg(&mut s) * 2.0)).collect();
+                    let vc: Vec<u16> = (0..ctx * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+                    let q: Vec<f32> = (0..group * hd).map(|_| lcg(&mut s)).collect();
+                    let scale = 1.0 / (hd as f32).sqrt();
+                    for cap in [0.0f32, 3.0] {
+                        let mut sc1 = vec![0f32; group * (pos + 1)];
+                        let mut sc2 = sc1.clone();
+                        let (mut o1, mut o2) = (vec![7f32; group * hd], vec![9f32; group * hd]);
+                        attend_group_capped(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut sc1, &mut o1);
+                        unsafe { attend_group_avx2_before_d212(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut sc2, &mut o2) };
+                        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(bits(&sc1), bits(&sc2), "scores: hd={hd} group={group} pos={pos} cap={cap}");
+                        assert_eq!(bits(&o1), bits(&o2), "output: hd={hd} group={group} pos={pos} cap={cap}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 500);
+    }
+
+    /// Timing of the kernel before and after D212 (Qwen3 0.6B shape: head size 128, 2 query heads per KV head, 529 positions as in
+    /// the CI prompt). Diagnostic only: `cargo test attention_blocked_bench -- --ignored --nocapture`; same-process, interleaved.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore]
+    fn attention_blocked_bench() {
+        if !has_avx2() {
+            return;
+        }
+        let mut s = 5u64;
+        for (hd, group) in [(128usize, 2usize), (64, 7), (128, 1), (256, 4)] {
+            let (n_kv, g, np) = (8usize, 1usize, 529usize);
+            let kv_dim = n_kv * hd;
+            let kc: Vec<u16> = (0..np * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+            let vc: Vec<u16> = (0..np * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+            let q: Vec<f32> = (0..group * hd).map(|_| lcg(&mut s)).collect();
+            let scale = 1.0 / (hd as f32).sqrt();
+            let mut sc = vec![0f32; group * np];
+            let mut o = vec![0f32; group * hd];
+            let (mut t_old, mut t_new) = (f64::MAX, f64::MAX);
+            for _ in 0..7 {
+                let a = std::time::Instant::now();
+                for pos in (0..np).step_by(3) {
+                    unsafe { attend_group_avx2_before_d212(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o) };
+                }
+                t_old = t_old.min(a.elapsed().as_secs_f64());
+                let b = std::time::Instant::now();
+                for pos in (0..np).step_by(3) {
+                    attend_group_capped(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut o);
+                }
+                t_new = t_new.min(b.elapsed().as_secs_f64());
+            }
+            println!("attention hd={hd} group={group}: before {:.2} ms, after {:.2} ms (best of 7, one thread) -> {:.2}x", t_old * 1e3, t_new * 1e3, t_old / t_new);
         }
     }
 

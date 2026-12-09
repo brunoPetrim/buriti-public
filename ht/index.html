@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - yon sèvè LLM lokal ki lejè e ki fasil pou itilize, ekri an Rust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti se yon ti sèvè lokal ekri an Rust ak yon entèfas wèb nan 34 lang. Li fè modèl GGUF mache ak llama.cpp oswa ak pwòp motè CPU li ki an Rust pur, epi li ofri yon API ki konpatib ak OpenAI pou editè kòd yo. Pa gen telemetry.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti se yon ti sèvè lokal ekri an Rust ak yon entèfas wèb nan 34 lang. Li fè modèl GGUF, MLX ak safetensors mache ak pwòp motè pi Rust li a oswa ak llama.cpp, li gen yon liy kòmand entegre (Buriti CLI) epi li reponn ak fòma API OpenAI, Anthropic ak Ollama pou editè kòd ak zouti. Pa gen telemetri.">
 <link rel="canonical" href="https://buriti.ai/ht/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Konstwi</a>
       <a data-i18n="b040b417" href="#architecture">Achitekti</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Pèfòmans</a>
       <a data-i18n="f25ce1b8" href="#security">Sekirite</a>
       <a data-i18n="db07be18" href="#languages">Lang yo</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Logo Buriti: yon palmis buriti ak fwi zoranj sou kolin vèt, bò mo buriti a" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo Buriti: yon palmis buriti ak fwi zoranj sou kolin vèt, bò mo buriti a" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Yon moun ki fè modèl AI mache lokalman, lejè e zanmitay, ki aksesib pou tout moun e ki ka adapte l ak diferan reyalite enfòmatik ak finansye. Yon ti sèvè lokal an Rust ak yon entèfas wèb nan 34 lang, ki fè modèl GGUF mache, avèk de motè pou chwazi: <strong>llama.cpp</strong>, oswa <strong>motè Rust pi</strong> Buriti li menm.</p>
-    <p data-i18n="edd10ad1" class="sub">Yon sèl egzekitab ki gen anviwon 16 MB. Konvèsasyon w yo estoke chifre sou machin ou. Pa gen telemetry: rezo a itilize sèlman lè w klike sou yon telechajman.</p>
+    <p data-i18n="c7264dc2" class="lead">Yon egzekitè lokal ki lejè e zanmitay pou modèl AI, aksesib pou tout moun epi ki adapte ak diferan reyalite enfòmatik ak finansye. Yon ti sèvè lokal an Rust ak yon entèfas wèb nan 34 lang ki fè modèl <strong>GGUF</strong>, <strong>MLX</strong> ak <strong>safetensors</strong> mache, ak de motè pou chwazi: <strong>motè pi Rust</strong> pwòp Buriti a (prensipal la) oswa <strong>llama.cpp</strong> (altènatif la). Li gen tou yon liy kòmand entegre, <strong>Buriti CLI</strong>, epi li pale twa fòma API youn kote lòt (OpenAI, Anthropic ak Ollama). Nouvo nan 0.6.0: CLI a, API ki konpatib ak Anthropic ak nan fòma Ollama yo ak modèl Safetensors yo.</p>
+    <p data-i18n="3463c83b" class="sub">Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB. Chat ou yo estoke chifre sou machin ou. Pa gen telemetri: rezo a sèvi sèlman lè w klike sou yon telechajman.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Konstwi depi sous</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Eta pwojè a">
       <li data-i18n="265f778d">ekri an Rust</li>
-      <li data-i18n="141ded90">modèl GGUF</li>
+      <li data-i18n="3159dad6">Modèl GGUF, MLX ak safetensors</li>
       <li data-i18n="bd8e2965">34 lang UI</li>
-      <li data-i18n="c41a16e6">API ki konpatib ak OpenAI</li>
+      <li data-i18n="3c80be83">API konpatib ak OpenAI, Anthropic ak Ollama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback sèlman</li>
       <li data-i18n="41a9ce17">eta: li mache, li anba devlopman aktif</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Kisa Buriti ye</h2>
-    <p data-i18n="55e5356b" class="kicker">Fè LLM open-source (Qwen, Llama, Gemma, Mistral, Phi) mache sou pwòp òdinatè w, ak yon entèfas navigatè pwòp, san kont nan nyaj.</p>
+    <p data-i18n="dcc09aed" class="kicker">Fè LLM open-source (Qwen, Llama, Gemma, Mistral, Phi ak lòt ankò) mache nan fòm GGUF, MLX oswa safetensors sou pwòp òdinatè w, nan yon entèfas navigatè pwòp oswa nan liy kòmand, san kont nan nyaj.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Poukisa li egziste</h3>
-        <p data-i18n="22f6ccfc">Buriti vle rann modèl AI yo <strong>aksesib pou tout moun</strong>, sitou pou moun yo souvan kite sou kote paske yo manke resous: yon sèl ti fichye egzekitab natif ki adapte l ak memwa ak processeur ou genyen, tout bagay konfigire nan entèfas wèb la, epi ou chwazi ki jan modèl la egzekite. Ollama se te enspirasyon an ak yon gid pou kòmansman pwojè a.</p>
+        <p data-i18n="449ebe69">Buriti vle fè modèl AI yo <strong>aksesib pou tout moun</strong>, sitou moun yo souvan kite deyò paske yo manke resous: yon sèl ti fichye egzekitab natif ki adapte l ak memwa ak processeur ou genyen, tout bagay konfigirab nan entèfas wèb la, ak yon chwa sou fason modèl la egzekite. Pwòp motè Rust li a se objektif pwojè a epi se li ki rekòmande; llama.cpp se altènatif la. Ollama te enspirasyon an e yon gid nan kòmansman pwojè a.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Tout bagay an Rust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Dosye w yo rete kote yo ye a</h3>
-        <p data-i18n="2b1a517f">Pou itilize yon modèl ou deja genyen, endike Buriti chemen <code>.gguf</code> la. Dosye yo itilize kote yo ye a: <strong>anyen pa voye ni kopye</strong>.</p>
+        <p data-i18n="8dbd9bd0">Pou itilize yon modèl ou deja genyen, endike Buriti fichye <code>.gguf</code> la oswa yon dosye MLX oswa safetensors. Fichye yo itilize kote yo ye a: <strong>anyen pa voye ni kopye</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Estati:</strong> an devlopman aktif. Teste alamen sou Windows 10 x64. Nan yon premye won CI sou machin vityèl (2026-12-06), pwogram nan te konpile e li te mache tou sou <strong>Linux x86-64, Linux ARM64 ak macOS Apple Silicon</strong>: premye egzekisyon an ak dosye pwofil la, telechajman atravè yon pwoksi ak sou TLS, yon modèl vizyon ak rechèch nan dokiman te pase la, andedan limit ki make anba a. Pesonn pa t sèvi ak aplikasyon an alamen sou sistèm sa yo, e Windows pa nan CI. Poko gen fichye binè.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Fonksyonalite yo</h2>
     <ul>
       <li data-i18n="42b54377">Entèfas chat ak yon ba kote pou konvèsasyon anvan yo, <strong>chifre nan estokaj</strong>.</li>
-      <li data-i18n="f8182990"><strong>Katalòg modèl</strong> ak founisè, dat piblikasyon, gwosè, lisans, fòs ak nòt "pi bon pou", plus yon endikasyon "rekòmande pou PC ou". Oswa endike Buriti nenpòt <code>.gguf</code> ki deja sou disk la.</li>
+      <li data-i18n="5cdaacbf"><strong>Katalòg modèl</strong> ak founisè, dat piblikasyon, gwosè, lisans, pwen fò ak nòt "pi bon pou", ak yon endikasyon "rekòmande pou PC ou". Oswa endike Buriti nenpòt fichye <code>.gguf</code> oswa yon dosye MLX ki deja sou disk la.</li>
       <li data-i18n="86f4992d">Gid etap pa etap pou premye itilizasyon: chwazi yon motè, chwazi yon modèl, kòmanse chat.</li>
       <li data-i18n="114716be">Paramèt nan UI a: motè, modèl, CPU threads, gwosè context, GPU layers, port.</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: yon API ki konpatib ak OpenAI sou <code>127.0.0.1</code> pou editè yo ka itilize modèl ki chaje a pou chat ak pou autocomplete fill-in-the-middle. <a href="#code">Detay anba a.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: yon API ki konpatib ak OpenAI (<code>/v1</code>) e, nouvo nan 0.6.0, yon lòt ki konpatib ak Anthropic (<code>POST /v1/messages</code>) ak yon lòt nan fòma Ollama (<code>/api/chat</code>, <code>/api/generate</code> ak lòt ankò), tout sou <code>127.0.0.1</code>, youn kote lòt sou menm sèvè a, konsa editè ak zouti ki ekri pou nenpòt nan twa yo ka itilize modèl ki chaje a pou chat ak konplete otomatik fill-in-the-middle. Kle API aplikasyon an toujou obligatwa. <a href="#code">Detay anba a.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (nouvo nan 0.6.0): menm pwogram nan se yon liy kòmand (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> ak lòt ankò) ak sòti <code>--json</code> ak kòd sòti pou script. Pa default, <code>buriti</code> kòmanse entèfas wèb la epi montre yon prompt nan menm tèminal la (<code>--no-cli</code> kache l); <code>buriti --cli</code> louvri sèlman prompt la, san navigatè; <code>buriti serve --no-web</code> fè sèlman API a mache. Yon ekran <strong>Buriti CLI</strong> endike chak kòmand. <a href="#cli">Detay anba a.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Twa fòma modèl</strong>: <strong>GGUF</strong> (prensipal la, ak katalòg la), dosye <strong>MLX</strong> ki soti sou Hugging Face (<code>mlx-community</code>; sèlman macOS pou kounye a) ak dosye <strong>safetensors</strong> float senp (nouvo nan 0.6.0: yon onglè Safetensors nan Modèl ak kat modèl katalòg, enpòtasyon pa dosye oswa adrès Hugging Face, ak konvèsyon an GGUF; li mache sou tout sistèm). Pwòp motè a li twa yo; llama.cpp li sèlman GGUF. <a href="#engines">Detay anba a.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Repons long pi rapid nan pwòp motè a</strong> (nouvo nan 0.5.3, tou de opsyonèl): yon <strong>kach KV 8-bit</strong> (<code>kv_type</code> nan Paramèt; 53% gwosè kach f16 la; li pa san pèt: anviwon 1 pozisyon sou 54 te chanje pi bon token an nan de sou senk ti modèl tès) ak <strong>dekodaj espekilatif prompt-lookup</strong> (aktive pa default; rezilta a idantik ak dekodaj òdinè; 1,2 a 1,7 fwa pi rapid nan tès nou an lè repons lan repete tèks ki soti nan prompt la, anviwon menm vitès nan chat lib). Mezire sou yon machin pataje ki chaje, sèlman ti modèl. Nouvo nan 0.6.0: <strong>continuous batching</strong> etap dekodaj la, konsa plizyè demand ansanm pataje yon sèl pasaj sou pwa yo (rezilta idantik pwouve; yo te wè yon amelyorasyon nan 4 demand similtane oswa plis sou yon machin ki chaje, men yon amelyorasyon nan 2 pa pwouve).</li>
       <li data-i18n="dac27670">Tèm klè ak fonse, yon tutoryèl entegre ak avètisman sou ekran pou pwoblèm abitirèl yo (PC fèb, ti RAM, SmartScreen, firewall, pèdi kle istwa a).</li>
       <li data-i18n="d6a1b685">Yon sèl egzekitab: entèfas wèb la entegre nan binè a.</li>
       <li data-i18n="fffd5504">Telechajman (modèl ak motè llama.cpp) aksepte sèlman lè SHA-256 yo koresponn.</li>
       <li data-i18n="69a5f3b9">Ajoute fichye tèks, kòd, PDF ak Word, odyo oswa imaj, oswa montre yon dosye epi poze dokiman pa w yo kesyon: tout bagay rete sou òdinatè w. Odyo (Voxtral Mini) ak imaj (Qwen3-VL 2B, SmolVLM) eksperimantal.</li>
       <li data-i18n="b5e2d153">Ekspòte konvèsasyon, wè token pa segonn ak itilizasyon memwa, epi dechaje modèl la lè l pa ap travay.</li>
-      <li data-i18n="c02dccc9">Pwòp motè: apèl fonksyon (kèk fanmi modèl), embeddings ak sòti JSON Schema.</li>
+      <li data-i18n="dff2faa8">Pwòp motè: function calling (kèk fanmi modèl), embeddings, rerank ak sòti JSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Fè yon modèl pi piti</strong> (onglè Modèl): kreye yon kopi pi piti nan yon modèl ou deja genyen (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> oswa <code>Q4_0</code>) ak pwòp kwantizè Buriti a, ekri an Rust, san <code>llama-quantize</code>. Li montre gwosè egzak la anvan, li tcheke espas lib sou disk la, ou ka anile l, e li pa janm chanje orijinal la. Sou de modèl tès, sòti li a te idantik oktè pa oktè ak sa llama.cpp pou fòma sa yo, kote gwosè ranje modèl la pèmèt sa. Pa teste sou gwo modèl oswa deyò Windows.</li>
       <li data-i18n="b188c0bc"><strong>Adaptè LoRA</strong>: ajoute yon ti fichye (yon lang, yon sijè, yon style) sou tèt yon modèl; yo itilize l kote l ye a e yo pa kopye anyen. Nan pwòp motè a, li mache ak modèl Qwen2, Qwen3 ak Llama, san yo pa fusyone l ak pwa yo; ak llama.cpp, yo pase l jan l ye a. Nan yon tès ak yon vrè adaptè, de motè yo te dakò sou token ki pi probab la epi yo te deplase ak kantite ki sanble; jenerasyon an te apeprè 8% pi dousman e trètman prompt la 12 a 19% pi dousman. Li kalkile sou CPU menm lè yo chwazi GPU.</li>
       <li data-i18n="f22f098a"><strong>Bouton Tradui</strong> bò bwat mesaj la: li ouvri yon fenèt ak pwòp modèl tradiksyon li, yo chwazi la a (TranslateGemma 4B, ou telechaje nan onglè Modèl yo; si li pa enstale, fenèt la mennen w nan antre li nan Modèl yo). Li separe de modèl chat la, yo pa manyen l. Li tradui ant 51 lang epi li di w, pou chak lang, si otè modèl la te mezire l byen, mwens byen oswa pa menm yon ti kras (evalyasyon yo te pibliye a). Yo pa anrejistre tèks la nan konvèsasyon ou yo.</li>
       <li data-i18n="3633ce98"><strong>API Rerank</strong>: <code>POST /v1/rerank</code> klase dokiman selon jan yo reponn yon kesyon, avèk Qwen3-Reranker 0.6B sou motè pa nou an oswa BGE reranker v2 m3 atravè llama.cpp. Nan tès dokiman nou an ak 25 kesyon, li pa bay okenn amelyorasyon, konsa rechèch dokiman an pa sèvi avè l sof si yon demann mande l.</li>
-      <li data-i18n="817c2aca"><strong>Nwayo K-quant ak IQ pi rapid</strong> nan motè pwòp la: yo reekri pwodui eskalè Q2_K ak Q3_K yo ak fòma IQ yo, san rezilta yo chanje yon sèl bit. Nan yon mikwo-benchmark nwayo, lajè prefill yo (4 ak 8 token alafwa) te kouri 12% rive 73% pi vit, e jenerasyon an jiska 42% pi vit pou Q2_K ak Q3_K; yo pa mezire vitès yon modèl antye.</li>
-      <li data-i18n="d4afbf98"><strong>Konvèti yon katab Hugging Face an GGUF</strong> (pa API pou kounye a): modèl safetensors an flotan yo vin fichye GGUF (F16, BF16, F32, oswa kwantize an Q8_0, Q4_0, Q5_0, Q4_K_M oswa Q5_K_M) san kite pwogram nan.</li>
+      <li data-i18n="95d635bd"><strong>Nwayo K-quant ak IQ pi rapid</strong> nan pwòp motè a: pwodwi eskalè Q2_K ak Q3_K yo ak fòma IQ yo te reekri, ak rezilta ki pa chanje bit pa bit. Nan yon mikwo-benchmark nwayo, lajè prefill yo (4 ak 8 token alafwa) te mache 12% a 73% pi vit, ak jenerasyon jiska 42% pi vit pou Q2_K ak Q3_K. Nan 0.5.3 Q2_K ak Q3_K yo repakte tou an blòk 8 ranje (bit pa bit idantik): sou Llama 3.2 1B Q2_K prefill tout modèl la te 1,24 fwa pi rapid (jenerasyon nan bwi a), konpare ak ansyen nwayo yo sou yon machin ki chaje e pa ak llama.cpp, kidonk pousantaj nan seksyon Pèfòmans lan pa te mete ajou. Repakaj IQ4_NL se opsyonèl paske li chanje lòd adisyon an.</li>
+      <li data-i18n="84f9c82b"><strong>Konvèti yon dosye Hugging Face an GGUF</strong> (pa API a e, nan 0.6.0, depi nouvo onglè Safetensors la): modèl safetensors float vin fichye GGUF (F16, BF16, F32, oswa kantifye an Q8_0, Q4_0, Q5_0, Q4_K_M oswa Q5_K_M) san kite pwogram nan.</li>
       <li data-i18n="43a0630f"><strong>PDF eskane</strong>: lè yon PDF pa gen kouch tèks, yo voye yon paj kòm imaj bay yon modèl ki kapab wè imaj, yon paj alafwa, ak bouton pou deplase ant paj yo.</li>
       <li data-i18n="a34fa393"><strong>Transkripsyon ak Whisper (dezyèm motè opsyonèl)</strong>: whisper.cpp, telechaje ak verifikasyon SHA-256 e ki koute sèlman sou <code>127.0.0.1</code>, bay vrè makè tan pou soutit SRT ak VTT. Pa disponib sou macOS (pa gen binè ofisyèl). Teste de bout an bout sèlman ak pi piti modèl la ak yon vwa sentetik (anglè kòrèk, pòtigè pòv ak modèl sa a). Pò lokal li a pa gen modpas: gade <a href="#security">Sekirite</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Sijesyon ak rapò pwoblèm</strong>: paj Èd la eksplike ki jan pou voye yo kòm <a href="https://github.com/brunoPetrim/buriti-public/issues">issues sou GitHub</a>, ak fòm ki mande sa ki ede (sistèm, memwa, modèl, motè) epi ki avèti pou pa voye done pèsonèl.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Chwazi modèl la pa non nan API a</strong>: chan <code>model</code> nan <code>/v1</code> ka bay non yon modèl ki enstale epi Buriti chanje sou li anvan (youn alafwa); yon non ki pa konni refize olye yon lòt modèl ki chaje reponn. Ou ka fikse pou chak modèl konbyen tan li rete chaje lè li san aktivite.</li>
       <li data-i18n="f922e454"><strong>Ekstra llama.cpp</strong>: imaj ak SmolVLM atravè llama.cpp, opsyon pou modèl melanj-ekspè ki pi gwo pase memwa videyo a, ak fichye modèl divize nan katalòg la. Teste sèlman sou ti modèl; antre trè gwo nan katalòg la pa janm telechaje ni kouri.</li>
     </ul>
-    <p data-i18n="58ce008e">Katalòg la gen modèl Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite ak SmolVLM, soti 0.5B rive 30B, chak verifye ak SHA-256 (lis la nan README). Gen tou yon modèl embedding pou API lokal la. Tcheke lisans chak modèl anvan itilizasyon komèsyal: gen ki limite l oswa ki gen pwòp kondisyon yo.</p>
+    <p data-i18n="2b463c00">Katalòg la gen modèl Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite ak SmolVLM, depi 0,5B rive 30B, plis yon modèl embedding pou API lokal la, chak youn verifye ak SHA-256 (lis la nan README). Sou macOS, onglè MLX la ajoute 19 modèl MLX seleksyone (Qwen3 0.6B rive 14B, Qwen2.5 ak Qwen2.5-Coder, Llama 3.1 ak 3.2, Mistral 7B v0.3 ak Gemma 3 1B; sitou 4-bit, ak 8-bit pou Qwen3 0.6B ak 1.7B e pou Gemma 3 1B). Verifye lisans chak modèl avan itilizasyon komèsyal: gen kèk ki limite l oswa ki gen pwòp kondisyon yo.</p>
     <p data-i18n="39fdb93c">Modèl katalòg ki mache sèlman sou motè llama.cpp: <strong>GLM-OCR</strong> (li tèks nan imaj dokiman, lisans MIT), <strong>Granite Docling 258M</strong> (verifye sèlman sou yon paj sentetik), <strong>EmbeddingGemma 300M</strong> ak <strong>bge-m3</strong> (embeddings pou rechèch, pa pou chat) ak <strong>gpt-oss 20B</strong> (modèl rezònman 12 GB: sou yon òdinatè 16 GB li pran apeprè 11 minit pou chaje epi li jenere apeprè 1 a 3 token pa segonn nan yon tès kout).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> mache nan pwòp motè Buriti a ak atravè llama.cpp (verifye kont llama.cpp: id token idantik sou 11 tèks sou 11 epi, sou kat tèks kout, yon erè kont yon referans float ki gen menm gwosè a ki egal ak erè llama.cpp la). Se yon konvèsyon kominote a, epi fenèt tradiksyon an bezwen li.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B ak Llama 8B</strong> (modèl rezònman ki panse andedan tag <code>&lt;think&gt;</code>) mache nan motè pwòp Buriti a ak atravè llama.cpp. Yo verifye 1.5B a kont llama.cpp sou fichye F16 a: menm top-10 ak logits nan 0.0011 sou kat tèks kout. Yo verifye 8B a sou fichye Q8_0 ak Q4_K_M li yo: menm id token, menm id prompt chat ak menm top-1 sou kat tèks. Distil 14B a mache sèlman atravè llama.cpp.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">De motè</h2>
-    <p data-i18n="bf246613" class="kicker">Se ou ki chwazi motè ki fè modèl la mache. Pwòp motè a se prensipal la e se li yo rekòmande; llama.cpp se altènativ la.</p>
+    <p data-i18n="5ba9f383" class="kicker">Se ou ki chwazi motè ki fè modèl la mache. Pwòp motè a se prensipal la e se li ki rekòmande; llama.cpp se altènatif la, pou sa pwòp motè a poko fè mache e kòm referans pou konpare. Yon nouvo enstalasyon kòmanse ak pwòp motè a seleksyone.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Pwòp motè Buriti</h3>
-        <p data-i18n="20159260">Rust pi, entegre nan fichye pwogram nan. Li mache sou CPU epi, si w vle, sou yon GPU (<code>wgpu</code>). Gade <a href="#performance">Pèfòmans</a>.</p>
+        <p data-i18n="50d23bb1">Rust pi, entegre nan egzekitab la: pa gen telechajman ni pwosesis anplis. Li li modèl <strong>GGUF</strong>, <strong>MLX</strong> ak <strong>safetensors</strong>. Li mache sou CPU e, opsyonèlman, sou yon GPU (<code>wgpu</code>). Gade <a href="#performance">Pèfòmans</a>.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, telechaje ak verifikasyon SHA-256 epi kouri kòm pwosesis pitit. Opsyon ki pi konpatib la, ak yon vèsyon Vulkan pou GPU.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, telechaje ak yon verifikasyon SHA-256 epi egzekite kòm pwosesis pitit. Li li sèlman <strong>GGUF</strong>. Opsyon ki pi konpatib la (li fè mache fichye pwòp motè a poko fè mache) e, jodi a, pi rapid sou ARM64, ak yon vèsyon Vulkan pou GPU. Lè motè ki sove a se pwòp motè a e yon modèl pa ka mache la, Buriti (nouvo nan 0.6.0) pase pou kont li sou llama.cpp pou modèl sa a epi li di sa sou ekran an ak rezon an, si pakè llama.cpp la enstale; si l pa enstale, li montre yon bouton enstalasyon epi li pa telechaje anyen pou kont li. Poko kouvri: chanje modèl pa non atravè API a, e pa gen anyen ki te eseye ak yon vrè fichye ki pa sipòte.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Mache sou CPU</td><td data-i18n="fb360f9c" class="yes">wi</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ak AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">wi (kernels eksplisit; chemen jenerik pou lòt CPU)</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ak NEON</td><td data-i18n="5a2b1e9d">aplike; valide pa emilasyon, konpilasyon kwaze, yon otomatik tès nan egzekisyon epi, depi 2026-12-06, sou vrè machin ARM64 nan CI (Linux ARM64 ak yon Apple M1 vityèl). Pi dousman pase llama.cpp la a (Linux ARM64, yon sèl egzekisyon: anviwon 21 a 43% nan lekti prompt la ak 48 a 53% nan jenerasyon); sou ARM, llama.cpp se pi bon chwa pou vitès</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ak NEON</td><td data-i18n="71340b48">implemante; valide pa emilasyon, konpilasyon kwaze, yon otomatik tès nan egzekisyon e, depi 2026-12-06, vrè machin ARM64 nan CI (Linux ARM64 ak yon Apple M1 vityèl). Pi dousman pase llama.cpp la (Linux ARM64, yon sèl egzekisyon: anviwon 21 a 43% nan lekti prompt la ak 48 a 53% nan jenerasyon); llama.cpp se pi bon chwa sou ARM pou vitès; nouvo nwayo repakte 0.6.0 yo pou Q4_K, Q6_K, Q8_0, Q4_0 ak Q5_0 pwouve kòrèk sèlman pa emilasyon: anyen pa mache sou materyèl ARM e nou pa deklare okenn vitès</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
           <tr><td data-i18n="53a4c8fc">Dosye modèl MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS sèlman; teste sou Windows ak fichye tès epi, nan CI, ak vrè modèl Qwen3 sou yon runner macOS; pa janm itilize alamen sou yon Mac</td><td data-i18n="fd128635" class="no">non</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">opsyonèl; eseye sou yon sèl GPU</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">Dosye safetensors float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">nouvo nan 0.6.0 (onglè Safetensors), sou tout sistèm; de modèl katalòg make kòm valide (konpare ak llama.cpp), de sèlman teste</td><td data-i18n="b02fd34c" class="no">non (konvèti an GGUF anvan)</td></tr>
+          <tr><td data-i18n="81cc0bef">Kach KV 8-bit (opsyonèl)</td><td data-i18n="5c204c4a" class="yes">wi (0.5.3): 53% kach f16 la; pa san pèt</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Dekodaj espekilatif prompt-lookup</td><td data-i18n="d8cbefd5" class="yes">wi (0.5.3, aktive pa default): rezilta idantik ak dekodaj òdinè; CPU, sèlman tèks</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Continuous batching etap dekodaj la</td><td data-i18n="df724749" class="yes">nouvo nan 0.6.0: modèl dekodè senp sou CPU (pa MoE, StarCoder2, Qwen3.5, gpt-oss, imaj oswa odyo); rezilta idantik pwouve; yo te wè amelyorasyon sèlman nan 4 demand oswa plis e sèlman sou yon machin ki chaje</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive pou chak demand</td><td data-i18n="96274d34" class="no">poko (API nan fòma Ollama aksepte l san efè)</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">refize ak yon mesaj klè</td><td data-i18n="fb360f9c" class="yes">wi</td></tr>
           <tr><td data-i18n="09e871c9">Imaj</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">non</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">selon llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Modèl MLX (macOS sèlman, teste nan CI sèlman)</h3>
-    <p data-i18n="ac9aaad0">Sou macOS, motè pwòp la ka li tou dosye modèl <strong>MLX</strong> ki sòti Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ak safetensors), an premye pou Qwen 2 / 2.5, Qwen 3 ak Llama 3.x, nan pwa 2, 3, 4, 5, 6 ak 8-bit ak float (2 a 5 bit yo re-anbale egzakteman; 6 ak 8 bit yo rekwantize an 8-bit). Yo pa sèvi ak llama.cpp pou yo e okenn konvètisè pa enplike: yo li dosye a dirèkteman epi yo re-anbale pwa yo nan pwòp blòk motè a (<code>Q4_1</code> pou 2 a 4 bit). Ou ka montre tou yon dosye ki deja sou disk la oswa kole yon adrès Hugging Face (teste sèlman ak dosye ak sèvè sentetik). Onglè MLX nan paj Modèl yo vizib sou tout sistèm, men telechajman ak itilizasyon modèl sa yo aktive sèlman sou macOS; lòt kote bouton li yo etenn epi yo di poukisa. Telechajman yo sòti nan yon lis seleksyone epi chak fichye verifye ak yon SHA-256.</p>
-    <div data-i18n="18836390" class="note"><strong>Eta onèt:</strong> bati epi teste sou Windows ak fichye tès. Nan CI, sou yon runner macOS Apple Silicon, vrè modèl Qwen3 MLX (4-bit ak 8-bit) te chaje epi reponn yon kesyon; pèsonn pa janm itilize l alamen sou yon Mac, e lajè 2, 3, 5 ak 6-bit yo ak enpòtasyon dosye ak adrès yo poko woule sou yon vrè Mac. Vitès la varye anpil sou runners pataje yo, e presizyon an (yon modèl MLX 4-bit ka mwens egzat pase menm modèl la an <code>Q4_K_M</code>) depann de modèl la. CPU sèlman; Phi ak modèl ki pa nan fanmi ki anlè yo poko sipòte.</div>
+    <p data-i18n="34fbc998">Sou macOS pwòp motè a ka li tou dosye modèl <strong>MLX</strong> ki soti sou Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> ak safetensors), pou Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 ak modèl tèks Gemma 3 1B, nan pwa 2, 3, 4, 5, 6 ak 8-bit ak float (2 a 5 bit repakte egzakteman; 6 ak 8 bit rekantifye an 8-bit). llama.cpp pa itilize pou yo e pa gen konvètisè ki enplike: dosye a li dirèkteman epi pwa yo repakte nan pwòp blòk motè a (<code>Q4_1</code> pou 2 a 4 bit). Ou ka tou endike yon dosye ki deja sou disk la oswa kole yon adrès Hugging Face (teste sèlman ak dosye ak sèvè sentetik). Onglè MLX paj Modèl la vizib sou tout sistèm, men telechaje ak itilize modèl sa yo aktive sèlman sou macOS; lòt kote, bouton li yo dezaktive epi yo di poukisa. Telechajman yo soti nan yon lis seleksyone e chak fichye verifye ak yon SHA-256.</p>
+    <div data-i18n="d849117e" class="note"><strong>Eta onèt:</strong> konstwi e teste sou Windows ak fichye tès. Nan CI, sou yon runner macOS Apple Silicon, vrè modèl Qwen3 MLX (4-bit ak 8-bit) te chaje e te reponn yon kesyon; pèsonn pa itilize l alamen sou yon Mac, e lajè 2, 3, 5 ak 6 bit yo ak enpòtasyon dosye ak adrès yo pa janm mache sou yon vrè Mac. Vitès la bwayan sou runner pataje, e presizyon an (yon modèl MLX 4-bit ka mwens egzat pase menm modèl la an <code>Q4_K_M</code>) depann de modèl la. CPU sèlman; Phi, Gemma 3 4B ak pi gwo, ak modèl ki pa nan fanmi ki anwo yo poko sipòte.</div>
+    <h3 data-i18n="2413dd27">Dosye Safetensors (nouvo nan 0.6.0)</h3>
+    <p data-i18n="17ead403">Dosye Hugging Face float senp (<code>config.json</code>, <code>tokenizer.json</code> ak <code>model*.safetensors</code> bf16, f16 oswa f32) ka egzekite pa pwòp motè a. Nouvo onglè <strong>Safetensors</strong> nan paj Modèl la gen kat modèl katalòg (Qwen3 0.6B ak Gemma 3 1B Instruct, make <em>valide</em>, sa vle di konpare avèk llama.cpp deja; Qwen2.5 0.5B Instruct ak Llama 3.2 1B Instruct, make <em>teste</em>, sa vle di yo te mache e yo te pase pwòp verifikasyon pwojè a men yo pa t konpare ak llama.cpp), li pèmèt ou enpòte yon dosye ki sou disk ou oswa yon adrès Hugging Face, epi li konvèti yon dosye an GGUF (F16, Q8_0 oswa Q4_K_M, ak gwosè yo montre anvan). Kontrèman ak MLX, dosye float yo mache sou tout sistèm; yo jije yon dosye kòm float pa lekti antèt fichye li yo, pa pa non li, e dosye MLX kantifye yo rete sèlman macOS. Fichye konvèti yo te verifye sou yon sèl machin anba chaj, pa sou yon machin trankil; lòt achitekti konvètisè a refize ak yon mesaj klè. Pa fèt: yon dosye float poko ofri nan lis <code>/v1/models</code> deyò macOS.</p>
     <p data-i18n="a68818a8" class="muted">Verifikasyon an pa kouvri: Gemma 3 12B ak pi wo, ak kontèks ki depase anviwon 8 mil token sou modèl Phi longrope yo.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3">Ikòn egzekitab la entegre pandan konstriksyon pa <code>build.rs</code> (li bezwen <code>windres</code> soti nan MinGW, oswa <code>rc.exe</code> ak MSVC). Si etap ikòn nan echwe, konstriksyon an reyisi kanmenm, sèlman san ikòn. Paske egzekitab la poko siyen ak yon siyati kòd, Windows SmartScreen oswa antivirus ou ka avèti ou nan premye egzekisyon an.</p>
 
     <h3 data-i18n="5e112e7d">Linux ak macOS <span class="muted">(pa teste)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>Pa teste:</strong> kòmand sa yo swiv zouti estanda Rust yo men responsab pwojè a pa t janm egzekite yo. Rapò yo byenveni.</div>
+    <div data-i18n="24235fc9" class="note"><strong>Pa eseye alamen:</strong> kòmand sa yo swiv zouti estanda Rust. Pwogram nan te konstwi e te mache sou Linux x86-64, Linux ARM64 ak macOS Apple Silicon nan machin vityèl CI (2026-12-06), men antretnè a pa egzekite kòmand sa yo sou sistèm sa yo. Rapò byenveni.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">Nan kat <strong>"Let's get started"</strong> la, chwazi yon motè (telechaje llama.cpp, verifye ak SHA-256, oswa itilize pwòp motè Buriti a), answit yon modèl nan katalòg la oswa yon <code>.gguf</code> sou disk ou.</li>
       <li data-i18n="456b2f31">Lanse motè a epi chat. Pwochen fwa a motè a kòmanse poukont li.</li>
     </ol>
-    <p data-i18n="fb9634b2">Yon premye release build pran kèk minit (anviwon 9 minit sou yon laptop 2-core, akòz LTO) epi bay yon egzekitab ki gen anviwon 16 MB ki mache depi nenpòt dosye. Yon <code>cargo build</code> senp optimize tou (<code>opt-level = 3</code>), paske motè a anviwon 20 fwa pi dousman san optimizasyon. Rete ak <code>Ctrl+C</code>; motè yo rete tou.</p>
+    <p data-i18n="df01f58b">Yon premye konstriksyon release pran kèk minit (anviwon 9 minit sou yon laptop 2 nwayo, akoz LTO) epi bay yon egzekitab anviwon 16 a 20 MB ki mache depi nenpòt dosye. Yon <code>cargo build</code> senp optimize tou (<code>opt-level = 3</code>), paske san optimizasyon motè a anviwon 20 fwa pi dousman. Sispann ak <code>Ctrl+C</code>; motè yo sispann tou.</p>
 
     <h3 data-i18n="75416485">Konfigirasyon</h3>
     <p data-i18n="cbdff777">Paramèt chak jou yo nan UI a. Varyab anviwònman sa yo se pou deplwaman ak devlopman:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Achitekti</h2>
-    <p data-i18n="3159fa91" class="kicker">Yon ti sèvè axum devan yon trait <code>Engine</code> ki gen de enplemantasyon. Entèfas wèb la ak API editè a pa bezwen konnen ki sa ki aktif.</p>
+    <p data-i18n="51aa368b" class="kicker">Yon ti sèvè axum devan yon trait <code>Engine</code> ak de enplemantasyon: pwòp motè Rust la (prensipal la) ak llama.cpp (altènatif la). Entèfas wèb la, liy kòmand la ak API editè yo pa janm bezwen konnen kilès ki aktif.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Koule demann Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">Navigatè a ak editè kòd yo voye demann HTTP bay sèvè Buriti a sou 127.0.0.1 port 8421. Sèvè a itilize yon trait Engine ak de enplemantasyon: child process llama-server llama.cpp la sou 127.0.0.1 port 8081, oswa pwòp motè Rust la ki egzekite nan pwosesis la. De a li yon dosye modèl GGUF.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">Navigatè a, Buriti CLI ak editè kòd oswa lòt kliyan API rive sou sèvè Buriti a sou 127.0.0.1 pò 8421. Sèvè a ofri entèfas wèb la, yon API konpatib ak OpenAI ak yon API konpatib ak Anthropic, epi li itilize yon trait Engine ak de enplemantasyon: pwòp motè Rust la, ki mache andedan pwosesis la e ki se motè prensipal la, ak llama.cpp, altènatif la, yon pwosesis pitit llama-server sou 127.0.0.1 pò 8081. Pwòp motè a li modèl GGUF, MLX ak safetensors. llama.cpp li sèlman modèl GGUF.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Navigatè</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">entèfas wèb (34 lang)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Navigatè</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">entèfas wèb (34 lang)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Editè kòd</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Editè kòd</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Sèvè Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">/api session token</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">/v1 API key</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">tèminal (nouvo nan 0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, child process</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Sèvè Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">/api session token</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">/v1 API key</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">konpatib ak OpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">konpatib ak Anthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (nouvo nan 0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">fòma Ollama (nouvo nan 0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Pwòp motè a</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, nan pwosesis la</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Pwòp motè a</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">motè prensipal, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, nan pwosesis la</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU opsyonèl (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">modèl</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">motè altènatif</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, child process</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">rele</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">dosye float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">fichye .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Konpozan yo</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Web</strong> (<code>web/</code>): HTML/JS senp entegre nan binè a.</li>
-      <li data-i18n="19a9e41d"><strong>Server</strong> (<code>src/server.rs</code>): wout <code>/api</code> dèyè middleware (session token ak verifikasyon <code>Host</code>); wout ki konpatib ak OpenAI yo anba <code>/v1</code>.</li>
-      <li data-i18n="0c7d8d4d"><strong>Engine</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) ak <code>LlamaServerEngine</code> (child process) ak <code>NativeEngine</code> (nan pwosesis la).</li>
+      <li data-i18n="a47a46e5"><strong>Sèvè</strong> (<code>src/server.rs</code>): wout <code>/api</code> dèyè middleware (token sesyon ak verifikasyon <code>Host</code>); wout konpatib ak OpenAI yo e, nouvo nan 0.6.0, wout <code>/v1/messages</code> konpatib ak Anthropic la anba <code>/v1</code>, e wout fòma Ollama yo (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> ak lòt ankò) pataje prefiks <code>/api</code> ak wout wèb yo men yo bezwen kle API a olye de token sesyon an.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (nouvo nan 0.6.0, <code>src/cli/</code>): liy kòmand Buriti a; chak kòmand se yon kliyan mens sèvè k ap mache a. Li ka tou kòmanse poukont li (<code>buriti --cli</code>) oswa ak sèlman API a (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Motè</strong> (<code>src/engine/</code>): trait <code>Engine</code> la (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) ak <code>NativeEngine</code> (andedan pwosesis la, prensipal la) ak <code>LlamaServerEngine</code> (pwosesis pitit, altènatif la).</li>
+      <li data-i18n="78b3c976"><strong>Dosye modèl</strong> (<code>src/hfmodel/</code>): li dirèkteman dosye MLX ak safetensors float epi li ka konvèti yon dosye float an GGUF.</li>
       <li data-i18n="43a4790a"><strong>Download</strong> (<code>src/download.rs</code>): telechajman streaming ak verifikasyon SHA-256; achiv yo ekstrè san egzekite anyen.</li>
       <li data-i18n="737ef74e"><strong>History</strong> (<code>src/history.rs</code>): yon dosye pou chak konvèsasyon, chifre ak ChaCha20-Poly1305, id konvèsasyon an kòm associated data.</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Nòt konsepsyon pwòp motè a</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Presizyon anvan vitès.</strong> Chak kernel gen yon tès kont yon referans float. Kernels 1, 4 ak 8 activations yo dwe bay rezilta strikteman idantik, epi prefill an lo a dwe idantik bit pa bit ak tretman token pa token, ansanm ak bytes KV cache yo.</li>
-      <li data-i18n="93395c20">Quantization activation Int8 ak pwodui eskalè antye (teknik llama.cpp itilize a), kernels AVX2 eksplisit ak yon chemen jenerik kòm solisyon, KV cache an f16, prefill pa lo 32 tokens.</li>
+      <li data-i18n="1b3767be">Kantifikasyon int8 aktivasyon yo ak pwodwi eskalè antye (teknik llama.cpp itilize a), nwayo AVX2 eksplisit ak yon repli jenerik, kach KV an f16 (oswa yon 8-bit opsyonèl), prefill nan lo 32 token.</li>
       <li data-i18n="b758b2de">GGUF li atravè <code>mmap</code> ak verifikasyon limit toupatou: yon dosye ki malfòme bay yon erè, jamè yon panic.</li>
       <li data-i18n="f06bedd0">Kòd ki pa ka teste sou machin devlopman an (ARM) pa livre sof si l gen emulation nan tès yo, kwa-konpilasyon ak yon self-test pandan egzekisyon ki retounen nan chemen jenerik la.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">Yon API ki konpatib ak OpenAI pou editè kòd yo ka itilize modèl ki chaje nan Buriti a pou chat ak pou autocomplete inline. "Buriti Code" se yon non pwodwi.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Twa fòma API youn kote lòt sou menm sèvè a: konpatib ak OpenAI (<code>/v1</code>) e, nouvo nan 0.6.0, konpatib ak Anthropic (<code>/v1/messages</code>) ak fòma Ollama (<code>/api/chat</code> ak lòt ankò), konsa editè kòd ak zouti ki ekri pou nenpòt nan yo ka itilize modèl ki chaje nan Buriti pou chat ak konplete otomatik nan liy. "Buriti Code" se yon non pwodwi.</p>
     <p data-i18n="aa545bdb">API a se sou <code>http://127.0.0.1:8421/v1</code> (itilize port ki afiche nan kòmansman an), loopback sèlman. Kòmanse motè a ak yon modèl anvan: demann yo fè pandan li pa <code>ready</code> jwenn HTTP 409.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Konplesyon tèks brit. Ak <code>suffix</code>, modèl la ranpli vid ki ant <code>prompt</code> (kòd anvan kurseur a) ak <code>suffix</code> (kòd apre li): fill-in-the-middle, se konsa autocomplete inline mache.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Transkripsyon yon fichye odyo WAV; li bezwen yon modèl odyo.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Yon pati nan Responses API, san sere konvèsasyon yo.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">API Messages konpatib ak Anthropic (nouvo nan 0.6.0), yon sou-ansanb ladan l, konsa zouti ki konstwi pou API sa a, tankou Claude Code, ka itilize modèl ki chaje a. Kle a ale nan <code>x-api-key</code> oswa <code>Authorization: Bearer</code>; sèlman loopback, tankou lòt wout <code>/v1</code> yo. Opsyon li pa enplemante yo refize pa non.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Chat ak jenerasyon nan fòma Ollama (nouvo nan 0.6.0), voye an kouran kòm yon objè JSON pa liy oswa nan yon sèl repons. Li aksepte <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> oswa yon schema JSON), <code>tools</code>, <code>images</code> ak <code>think</code>, otan modèl ki chaje a ak motè a pèmèt.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings ak enfòmasyon sou modèl nan fòma Ollama. <code>/api/version</code> retounen pwòp vèsyon Buriti a, pa youn Ollama.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Pasyèl: sèlman modèl katalòg Buriti a (verifye ak SHA-256); adrès Hugging Face yo refize. <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> ak <code>/api/delete</code> refize pa non, menm jan ak Mirostat, <code>template</code> ak <code>context</code>. Opsyon yo aksepte san efè (pa egzanp <code>num_ctx</code>) endike nan antèt repons <code>x-buriti-ignored-options</code>, e <code>keep_alive</code> poko gen efè.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings ak reranking dokiman nan pwòp motè a (rerank tou atravè llama.cpp ak BGE reranker v2 m3).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">API key</h3>
-    <p data-i18n="42009684">Yon kle estab kreye lè w kòmanse itilize l pou premye fwa, epi li rete nan pwofil itilizatè ou a bò kle istwa a (sou Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Entèfas wèb la montre l sou paj <strong>API</strong> la, kote w kapab regenere l tou. Voye l konsa: <code>Authorization: Bearer &lt;key&gt;</code>. Header <code>Host</code> la dwe <code>127.0.0.1:&lt;port&gt;</code> oswa <code>localhost:&lt;port&gt;</code>. Wout <code>/v1</code> yo pa voye okenn header CORS, kidonk yon paj wèb pa kapab rele yo depi navigatè w la.</p>
+    <p data-i18n="67b48ef1">Yon kle estab kreye nan premye lansman epi estoke nan pwofil itilizatè ou bò kle istwa a (sou Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Entèfas wèb la montre l sou paj <strong>API</strong>, kote ou ka tou rejenere l. Voye l kòm <code>Authorization: Bearer &lt;key&gt;</code> (oswa <code>x-api-key</code>). <strong>Kle a toujou obligatwa sou twa fòma API yo</strong>, kontrèman ak Ollama li menm: yon kliyan ki pa ka voye yon kle pa ka itilize wout fòma Ollama yo (ak bibliyotèk Ollama pou Python, pase l kòm yon antèt). Antèt <code>Host</code> dwe <code>127.0.0.1:&lt;port&gt;</code> oswa <code>localhost:&lt;port&gt;</code>. Wout <code>/v1</code> yo pa voye antèt CORS, kidonk yon paj wèb pa ka rele yo depi navigatè ou.</p>
 
     <h3 data-i18n="7ddd66b6">Eseye l</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">chat (bash quoting; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>Okenn plugin editè pa teste de bout en bout</strong> (Continue, Cline, JetBrains). Fòma wire a swiv dokimantasyon an; entèoperabilite reyèl la pa verifye.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema ak imaj nan <code>/v1</code> mande pwòp motè a. Yo refize <code>n</code> &gt; 1. Plizyè demann ka kouri an menm tan, ak plis memwa.</li>
-        <li data-i18n="b65535f5">Yon demann alafwa. Konplètman otomatik ka itilize yon dezyèm modèl si memwa a pèmèt.</li>
+        <li data-i18n="529b2f6f">Konbyen demand mache an menm tan se yon paramèt (otomatik, youn, oswa jiska 8); chak demand anplis koute yon lòt kach KV nan memwa. Konplete otomatik ka itilize yon dezyèm modèl si memwa a pèmèt. Nouvo nan 0.6.0: demand pou menm modèl la ki rive ansanm nan etap dekodaj la pataje yon sèl pasaj sou pwa yo (continuous batching; sèlman modèl dekodè senp sou CPU).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle bezwen yon modèl ki gen tokens FIM; fanmi Qwen2.5-Coder mache nan de motè yo. Varyant instruct yo gen tandans kontinye jenere apre vid la, modèl base yo kanpe pwòp, epi plugin editè yo anjeneral koupe sòti a. FIM pou lòt fanmi modèl pa t teste.</li>
         <li data-i18n="df580c4e">Latans autocomplete depann de CPU ou. Mezire yon sèl fwa, ak Qwen2.5-Coder 1.5B sou i7-7500U a: anviwon 0.3 a 0.5 s prefill pou 15 a 20 tokens ak anviwon 14 tokens/s jenerasyon. Li posib sèlman ak ti modèl.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code pa afilye ak, pa apwouve pa ni sponsorize pa OpenAI, Microsoft/GitHub, JetBrains, Continue oswa Cline. Non sa yo itilize sèlman pou di ak ki zouti li mache.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code pa afilye ak, pa apwouve pa ni sponsorize pa OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue oswa Cline. Non sa yo itilize sèlman pou di ak ki zouti ak fòma API li mache. Wout konpatib ak Anthropic yo ak wout fòma Ollama yo swiv fòma API piblik yo e yo te teste sèlman ak pwòp swit tès Buriti a: pa gen okenn vrè kliyan Anthropic oswa Ollama (Claude Code, Open WebUI, bibliyotèk Ollama yo) ki te teste depi kòmansman jiska fen avèk yo.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">Nouvo nan 0.6.0. Menm pwogram nan se yon liy kòmand. Chak kòmand pale ak Buriti k ap mache a, ak menm modèl ak paramèt ak ekran wèb la, ak sòti <code>--json</code> ak kòd sòti pou script, sèvè ak CI.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Sòti pou machin:</strong> <code>--json</code> sou nenpòt kòmand enprime yon sòti machin ka li (yon objè JSON pa liy pou pwogrè); erè yo ale sou stderr kòm JSON.</li>
+      <li data-i18n="354448cd"><strong>Kòd sòti:</strong> 0 ok, 1 erè, 2 itilizasyon, 3 pa gen enstans k ap mache, 4 pa jwenn.</li>
+      <li data-i18n="ad699795"><strong>Pa gen enstans k ap mache:</strong> yon kòmand ki bezwen youn kòmanse yon enstans tanporè san ekran wèb pandan dire kòmand lan; <code>buriti ps</code> ak <code>buriti stop</code> rapòte sèlman sou youn k ap mache.</li>
+      <li data-i18n="d7b7f418"><strong>Kle API a</strong> pa janm enprime sof si ou mande l (<code>buriti key --show</code>) e li pa janm mete sou yon liy kòmand.</li>
+      <li data-i18n="f95db0d9">Yon nouvo ekran <strong>Buriti CLI</strong> nan entèfas wèb la endike chak kòmand, opsyon ak egzanp; menm tèks la nan <code>buriti help &lt;command&gt;</code>.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">Teste sèlman sou Windows x86-64 ak pa tès otomatik yo; vèsyon Linux ak macOS yo gen menm kòd la men pèsonn pa fè yo mache alamen. Pa gen rechèch Hugging Face nan CLI a (itilize <code>buriti pull owner/repo</code>). Ctrl+C nan prompt entegre a sispann tout sèvè a: kite yon chat ak <code>/bye</code>.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">Nan dezyèm tablo sa a, se sèlman Granite 3.1 3B-A800M ki dèyè llama.cpp (92% nan prefill, 79% nan jenerasyon). Wonn OLMoE yo te varye anpil (rapò prefill 68 rive 152%), kidonk pa fè liy sa a konfyans. Yo pa t mezire Phi-4 14B, Mistral Small 24B ni Qwen3 30B.</p>
 
-    <p data-i18n="9e1c5607">Sou pwòp motè a, fòma Q2_K, Q3_K ak IQ yo dousman: 29 rive 67% vitès prefill llama.cpp ak 52 rive 86% vitès jenerasyon li sou modèl 0.5B ak 1B (2026-12-01). Pou yo, pito motè llama.cpp oswa yon fichye Q4_K_M.</p>
+    <p data-i18n="5c4e7a9b">Nan pwòp motè a fòma Q2_K, Q3_K ak IQ yo dousman: 29 a 67% vitès prefill llama.cpp ak 52 a 86% vitès jenerasyon li sou modèl 0.5B ak 1B (2026-12-01). Pou yo, prefere motè llama.cpp oswa yon fichye Q4_K_M. Depi lè sa a (0.5.3) Q2_K ak Q3_K repakte e yo mache pi vit pase anvan (1,24 fwa nan prefill sou Llama 3.2 1B Q2_K, ak ansyen nwayo pa nou kòm baz, machin chaje); pousantaj sa yo kont llama.cpp pa te mezire ankò.</p>
+    <h3 data-i18n="9638b0ca">Repons long: kach KV 8-bit ak dekodaj espekilatif (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Tou de se paramèt opsyonèl pwòp motè a e yo te mezire sou menm laptop devlopman nan lè li te pataje e chaje anpil, kidonk nou bay sèlman rapò e diferans anba anviwon 10% se bwi. <strong>Kach KV 8-bit</strong> la kenbe 53% byte kach f16 la; li pa san pèt (pi bon token an te chanje nan anviwon 1 sou 54 pozisyon verifye nan de sou senk ti modèl, KL mwayen 0,0004 a 0,012 nat), li te pi dousman nan atansyon sèlman jiska kontèks anviwon 2 mil token e pi rapid pi lwen, e vitès yon modèl antye pa te mezire. <strong>Dekodaj espekilatif prompt-lookup</strong> pwodui egzakteman menm token ak dekodaj òdinè (verifye sou modèl sentetik ak senk vrè fichye jiska 3B); li te 1,2 a 1,7 fwa pi rapid lè repons lan te repete tèks ki soti nan prompt la (koreksyon kòd, reekriti) e anviwon 1,0 fwa nan chat lib. Li dezaktive sou GPU, pou imaj ak odyo, StarCoder2, Qwen3.5 ak gpt-oss. Pa mezire: ARM, yon machin trankil, modèl ki pi gwo pase anviwon 2,4 GB, ak llama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (motè pwòp nou an, wgpu)</h3>
     <p data-i18n="46ca552d">Sou yon NVIDIA GeForce 940MX (4 GiB, Vulkan) ak Qwen 2.5 0.5B Q4_K_M, motè pwòp nou an te rive nan 202 tok/s nan prefill kont 167 tok/s pou build Vulkan llama.cpp la (121%), ak 22.1 tok/s nan jenerasyon kont 24.4 (91%): medyàn 3 wonn altènatif apre 60 segonn repo. Se yon sèl GPU ak yon sèl modèl, kidonk pran li kòm endikatif sèlman.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">Yo mezire sipò GPU a sou yon sèl kat ba nivo.</li>
       <li data-i18n="43250925">Pa gen binè ki prekonstwi, enstalatè ni siyati kòd ankò.</li>
       <li data-i18n="91936da2">Modèl MLX (macOS sèlman) yo te bati epi teste sou Windows ak fichye tès; vrè modèl Qwen3 MLX te woule nan CI sou yon runner macOS, men pèsonn pa janm itilize yo alamen sou yon Mac.</li>
+      <li data-i18n="20cb643f">Poko nan vèsyon pwogram sa a: yon <code>keep_alive</code> pou chak demand (API fòma Ollama a aksepte l san efè), dekodaj espekilatif ak yon modèl draft ak modèl pèsonalize ki gen non. Tout sa ki make "nouvo nan 0.6.0" sou paj sa a (Buriti CLI, API ki konpatib ak Anthropic ak nan fòma Ollama yo, onglè Safetensors, continuous batching, repli otomatik sou llama.cpp) se nouvo e li te mwens teste pase rès la; pa gen anyen ladan l ki te eseye ak vrè kliyan twazyèm pati ni sou yon Mac.</li>
+      <li data-i18n="ccec4ad9">Sou ARM64, nwayo repakte 0.6.0 yo te pwouve kòrèk sèlman pa emilasyon: anyen pa mache sou materyèl ARM, kidonk vitès ARM la pa konnen e chif ki anwo yo toujou dekri ansyen nwayo yo.</li>
       <li data-i18n="c86b71c7">Sou ARM64 motè pwòp la kòrèk (valide pa emilasyon, konpilasyon kwaze, yon otomatik tès ak runners CI) men aklè pi dousman pase llama.cpp: pa gen okenn vrè telefòn, Raspberry Pi oswa machin Windows ARM ki te teste, e chif vitès yo sòti nan runners CI pataje.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planifye</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Vitès prefill pou modèl 1B a 3B: kernels ak mwens enstriksyon pa multiply-accumulate, AVX-VNNI, yon release build LTO ak remezire Llama 3.2 3B.</li>
       <li data-i18n="6df87f42">NEON: mezire nouvo nwayo <code>sdot</code> yo sou vrè ARM, answit apwoche vitès la ak llama.cpp (pwa re-anbale, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: yon premye vrè tès alamen sou yon Mac (ti modèl, logits kont modèl float la, chat, vitès); answit plis fanmi modèl.</li>
-      <li data-i18n="800bc2d7">API: plis modèl ak tool calling; teste vrè editè.</li>
+      <li data-i18n="67c9d379">API: plis modèl ki gen tool-calling; teste ak vrè editè ak vrè kliyan Anthropic ak Ollama; adrès Hugging Face nan <code>/api/pull</code> fòma Ollama a.</li>
+      <li data-i18n="8e290d26">Pwòp motè: mezire continuous batching sou yon machin trankil (jiskaprezan sèlman sou yon machin chaje), answit <code>keep_alive</code> ak yon vi sou modèl ki chaje yo.</li>
       <li data-i18n="3639d5b2">Distribisyon: binè ki konstwi pa CI (MSVC sou Windows), modpas mèt opsyonèl oswa OS keystore pou kle istwa a, yon katalòg ki ka mete ajou.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Lè w mezire vitès, altène egzekisyon yo ak llama.cpp, egzekite frèt, repete 3 fwa oswa plis epi rapòte kondisyon yo; pa rele bri yon gen.</li>
       <li data-i18n="89ee24d6">Trete kòd ak binè twazyèm pati kòm pa fyab: revize anvan w egzekite anyen.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Egzekite tès yo ak <code>cargo test</code> (300+). Issues, rapò tès soti sou machin Linux, macOS ak ARM, ak revizyon tradiksyon yo tout byenveni sou <a href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>.</p>
+    <p data-i18n="fad65bbb">Fè tès yo ak <code>cargo test</code> (plis pase 1,100 tès inite nan 2026-12-08). Pwoblèm, rapò tès ki soti sou machin Linux, macOS ak ARM, ak revizyon tradiksyon byenveni nan <a href="https://github.com/brunoPetrim/buriti-public">depo GitHub</a> la.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti baze sou lide ak fòma fichye <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> ak fòma GGUF la, epi yo verifye motè li a kont llama.cpp.</p>
+    <p data-i18n="f2cec70c">Buriti baze sou lide ak fòma fichye <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> ak fòma GGUF la, li fòma MLX Apple pibliye a ak fòma safetensors Hugging Face, e motè li a verifye kont llama.cpp. Buriti pa afilye ak, pa apwouve pa ni sponsorize pa Apple, Hugging Face, OpenAI, Anthropic, Ollama oswa moun ki fè modèl li ka fè mache yo.</p>
     <p data-i18n="c5bcc23b"><strong>Konsènan buriti</strong></p>
     <p data-i18n="26d4f982">Nan kè Cerrado, kote solèy la chofe tè a epi orizon an sanble pa gen fen, buriti kanpe tankou gadyen silansye dlo yo. <strong>Kote gen buriti, gen dlo</strong>, yon pwomès ansyen ki gide vwayajè, bèt ak jenerasyon yo sou veredas yo.</p>
     <p data-i18n="af772d24">Rasin li yo anbrase tè imid la epi pwoteje sous ki bay rivyè yo nesans. Ant vèt pwofon fèy li yo ki gen fòm vantilatè ak briyans dore fwi li yo, buriti chanje peyizaj la an abri, manje ak memwa vivan sertão a.</p>

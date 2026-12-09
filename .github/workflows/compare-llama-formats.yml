@@ -28,11 +28,11 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Base models (default: formats-qwen2.5-0.5b only; both: formats-qwen2.5-0.5b,formats-llama3.2-1b): formats-qwen2.5-0.5b, formats-llama3.2-1b"
+        description: "Base models (default: formats-qwen2.5-0.5b only; both: formats-qwen2.5-0.5b,formats-llama3.2-1b; or: all): formats-qwen2.5-0.5b, formats-llama3.2-1b"
         type: string
         default: "formats-qwen2.5-0.5b"
       formats:
-        description: "Formats to run, comma separated, empty = the D115 list (Qwen: Q4_K_M Q2_K Q3_K_S Q3_K_M IQ2_M IQ3_XS IQ3_M IQ4_XS; Llama: Q4_K_M Q2_K IQ1_S IQ1_M IQ2_XXS IQ2_XS IQ3_XXS)"
+        description: "Formats to run, comma separated, empty = the D115 list, or: all = every format file of each model (Qwen: Q4_K_M Q2_K Q3_K_S Q3_K_M IQ2_M IQ3_XS IQ3_M IQ4_XS; Llama: Q4_K_M Q2_K IQ1_S IQ1_M IQ2_XXS IQ2_XS IQ3_XXS)"
         type: string
         default: ""
       extended:

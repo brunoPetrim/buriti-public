@@ -267,6 +267,7 @@ fn tokenize(model: &Model, text: &str, add_eos: Option<u32>) -> Vec<u32> {
 }
 
 /// Tamanho do KV cache (bytes) por token de uma sessão do modelo: camadas × (K + V) × dimensão KV × 2 bytes (f16).
+/// O modelo de embeddings é carregado à parte e nunca recebe `kv_type = "q8_0"` (D198; só o modelo do chat): continua f16, o plano está certo.
 fn kv_bytes_per_token(model: &Model) -> u64 {
     (model.cfg.n_layer * model.cfg.n_kv * model.cfg.head_dim * 2 * 2) as u64
 }

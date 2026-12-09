@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - un sirbidó LLM lokal levi i fásil pa usa, skirbí na Rust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti ta un server local chikí skirbí den Rust, ku un web UI den 34 idioma. E ta kore modelnan GGUF ku llama.cpp òf ku su mes motor di CPU pur Rust, i ta ofresé un API kompatibel ku OpenAI pa editornan di kódigo. Sin telemetria.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti ta un servidor lokal chikí skirbi na Rust ku un interfas web na 34 idioma. E ta kore modelo GGUF, MLX i safetensors ku su mes motor puru na Rust of ku llama.cpp, e tin un liña di komando integrá (Buriti CLI) i e ta kontestá formato API di OpenAI, Anthropic i Ollama pa editor di kódigo i herramenta. Sin telemetria.">
 <link rel="canonical" href="https://buriti.ai/pap/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Build</a>
       <a data-i18n="b040b417" href="#architecture">Arkitektura</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Rendimentu</a>
       <a data-i18n="f25ce1b8" href="#security">Seguridat</a>
       <a data-i18n="db07be18" href="#languages">Idiomanan</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Logo di Buriti: un palu di buriti ku fruta oranje riba seru verde, banda di e palabra buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo di Buriti: un palu di buriti ku fruta oranje riba seru verde, banda di e palabra buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Un ehekutadó lokal di modelo di AI, levi i amistoso, aksesibel pa tur hende i ku por adaptá su mes na diferente realidat di computashon i di finansa. Un sirbidó lokal chikí na Rust ku interfas web na 34 idioma, ku ta koré modelo GGUF, ku dos motor pa skohe: <strong>llama.cpp</strong>, òf e <strong>motor Rust puru</strong> di Buriti mes.</p>
-    <p data-i18n="edd10ad1" class="sub">Un ehekutabel di mas o menos 16 MB. Bo konversashonnan ta wòrdu warda enkriptá riba bo mákina. Sin telemetria: e network ta wòrdu usá solamente ora bo klek riba un download.</p>
+    <p data-i18n="c7264dc2" class="lead">Un ehekutor lokal liviano i amigable pa modelo di AI, aksesibel pa tur hende i adaptabel na diferente realidat di komputashon i finansero. Un servidor lokal chikí na Rust ku un interfas web na 34 idioma ku ta kore modelo <strong>GGUF</strong>, <strong>MLX</strong> i <strong>safetensors</strong>, ku dos motor pa skohe: e <strong>motor puru na Rust</strong> propio di Buriti (e prinsipal) of <strong>llama.cpp</strong> (e alternativa). Tambe e tin un liña di komando integrá, <strong>Buriti CLI</strong>, i e ta papia tres formato API un banda di otro (OpenAI, Anthropic i Ollama). Nobo den 0.6.0: e CLI, e API kompatibel ku Anthropic i na formato Ollama i e modelo Safetensors.</p>
+    <p data-i18n="3463c83b" class="sub">Un ehekutabel so di mas o menos 16 te 20 MB. Bo konversashonnan ta wardá enkriptá riba bo mákina. Sin telemetria: e red ta wordu usá solamente ora bo klek riba un deskarga.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repositorio di GitHub</a> <a class="btn secondary" href="#build">Build for di source</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Estado di e proyekto">
       <li data-i18n="265f778d">skirbí den Rust</li>
-      <li data-i18n="141ded90">modelnan GGUF</li>
+      <li data-i18n="3159dad6">Modelo GGUF, MLX i safetensors</li>
       <li data-i18n="bd8e2965">34 idioma di UI</li>
-      <li data-i18n="c41a16e6">API kompatibel ku OpenAI</li>
+      <li data-i18n="3c80be83">API kompatibel ku OpenAI, Anthropic i Ollama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback so</li>
       <li data-i18n="41a9ce17">estado: ta funshoná, den desaroyo aktivo</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Kiko ta Buriti</h2>
-    <p data-i18n="55e5356b" class="kicker">Kore LLMnan open-source (Qwen, Llama, Gemma, Mistral, Phi) riba bo mes komputer, for di un interfas limpi di browser, sin kuenta di cloud.</p>
+    <p data-i18n="dcc09aed" class="kicker">Kore LLM open-source (Qwen, Llama, Gemma, Mistral, Phi i mas) na forma GGUF, MLX of safetensors riba bo mes komputadó, for di un interfas limpi den navegadó of for di e liña di komando, sin kuenta den nube.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Pakiko e ta existí</h3>
-        <p data-i18n="22f6ccfc">Buriti ke hasi modelo di AI <strong>aksesibel pa tur hende</strong>, spesialmente pa hende ku normalmente ta keda atras pa falta di rekurso: un solo ehekutabel nativo chikí ku ta adaptá na e memoria i prosesadó ku bo tin, tur kos konfigurabel for di e interfas web, i bo ta skohe con e modelo ta koré. Ollama a ser e inspirashon i un guia pa e kuminsá di e proyekto.</p>
+        <p data-i18n="449ebe69">Buriti ke hasi modelo di AI <strong>aksesibel pa tur hende</strong>, spesialmente pa hende ku normalmente ta keda afó pa falta di rekurso: un ehekutabel nativo chikí ku ta adaptá su mes na e memoria i prosesadó ku bo tin, tur kos konfigurabel for di e interfas web, i un opshon riba kon e modelo ta wordu ehekutá. Su motor propio na Rust ta e meta di e proyekto i e rekomendá; llama.cpp ta e alternativa. Ollama tabata e inspirashon i un guia na e prinsipio di e proyekto.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Tur kos den Rust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Bo archivonan ta keda unda nan ta</h3>
-        <p data-i18n="2b1a517f">Pa usa un model ku bo tin kaba, wak Buriti pa e path di <code>.gguf</code>. Archivonan ta wòrdu usá unda nan ta: <strong>nada no ta wòrdu upload òf kopiá</strong>.</p>
+        <p data-i18n="8dbd9bd0">Pa usa un modelo ku bo kaba tin, indiká Buriti e archivo <code>.gguf</code> of un mapa MLX of safetensors. Ta usa e archivonan kaminda nan ta: <strong>nada no ta wordu subí ni kopiá</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Estado:</strong> den desaroyo aktivo. Prueba ku man riba Windows 10 x64. Den un promé ronda di CI riba mákinanan virtual (2026-12-06), e programa a kompilá i kore tambe riba <strong>Linux x86-64, Linux ARM64 i macOS Apple Silicon</strong>: promé koridá i e mapa di perfil, deskarga via un proxy i via TLS, un modelo di vishon i bùskeda den dokumentu a pasa eynan, dento di e limitenan listá abou. Niun hende no a usa e aplikashon ku man riba e sistemanan ei, i Windows no ta den CI. Ainda no tin binario.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Funshonnan</h2>
     <ul>
       <li data-i18n="42b54377">UI di chat ku un sidebar di konversashonnan pasá, <strong>enkriptá ora e ta warda</strong>.</li>
-      <li data-i18n="f8182990"><strong>Katálogo di modelnan</strong> ku proveedor, dia di lansamentu, tamaño, lisensia, fortalesanan i notanan di "mihó pa", mas un sugerensia di "rekomendá pa bo PC". Òf wak Buriti pa kualkier <code>.gguf</code> ku ta riba disko kaba.</li>
+      <li data-i18n="5cdaacbf"><strong>Katálogo di modelo</strong> ku proveedor, fecha di lansamentu, tamaño, lisensia, punto fuerte i nota "mihó pa", mas un sugerensia "rekomendá pa bo PC". Of indiká Buriti kualkier archivo <code>.gguf</code> of un mapa MLX ku kaba ta riba disko.</li>
       <li data-i18n="86f4992d">Gia pa pasonan pa e promé kuminsamentu: skohe un motor, skohe un model, kuminsá chat.</li>
       <li data-i18n="114716be">Konfigurashonnan den e UI: motor, model, threads di CPU, tamaño di kontekst, layers di GPU, port.</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: un API kompatibel ku OpenAI riba <code>127.0.0.1</code> pa editornan por usa e model karga pa chat i autocomplete di fill-in-the-middle. <a href="#code">Detaye abou.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: un API kompatibel ku OpenAI (<code>/v1</code>) i, nobo den 0.6.0, un otro kompatibel ku Anthropic (<code>POST /v1/messages</code>) i un otro na formato Ollama (<code>/api/chat</code>, <code>/api/generate</code> i mas), tur riba <code>127.0.0.1</code>, un banda di otro riba e mesun servidor, pa editor i herramenta skirbi pa kualkier di e tres por usa e model karga pa chat i outokompletashon fill-in-the-middle. Semper mester e yave API di e aplikashon. <a href="#code">Detaye aki bou.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (nobo den 0.6.0): e mesun programa ta un liña di komando (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> i mas) ku salida <code>--json</code> i kódigo di salida pa skript. Pa default, <code>buriti</code> ta start e interfas web i ta mustra un prompt den e mesun terminal (<code>--no-cli</code> ta skonde esaki); <code>buriti --cli</code> ta habri solamente e prompt, sin navegadó; <code>buriti serve --no-web</code> ta kore solamente e API. Un pantalla <strong>Buriti CLI</strong> ta lista tur komando. <a href="#cli">Detaye aki bou.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Tres formato di modelo</strong>: <strong>GGUF</strong> (e prinsipal, ku katálogo), mapa <strong>MLX</strong> di Hugging Face (<code>mlx-community</code>; solamente macOS pa awor) i mapa <strong>safetensors</strong> float simpel (nobo den 0.6.0: un tab Safetensors den Modelo ku kuater modelo di katálogo, importashon pa mapa of adres di Hugging Face, i konversion pa GGUF; e ta kore riba tur sistema). E motor propio ta lesa tur tres; llama.cpp ta lesa solamente GGUF. <a href="#engines">Detaye aki bou.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Rospondé largu mas lihé den e motor propio</strong> (nobo den 0.5.3, tur dos opshonal): un <strong>kache KV di 8 bit</strong> (<code>kv_type</code> den Konfigurashon; 53% di e tamaño di e kache f16; no ta sin pèrdida: mas o menos 1 posishon di 54 a kambia e mihó token den dos di sinku modelo chikí di test) i <strong>dekodifikashon spekulativo prompt-lookup</strong> (aktivá pa default; e resultado ta idéntiko ku dekodifikashon normal; 1,2 te 1,7 biaha mas lihé den nos test ora e rospondé ta repiti teksto di e prompt, mas o menos mesun velosidat den chat liber). Midí riba un mákina kompartí i okupá, solamente modelo chikí. Nobo den 0.6.0: <strong>continuous batching</strong> di e paso di dekodifikashon, asina vários petishon na mesun tempu ta kompartí un solo pasada riba e peso (resultado idéntiko probá; a wak un mihora ku 4 of mas petishon simultáneo riba un mákina okupá, un mihora ku 2 no ta probá).</li>
       <li data-i18n="dac27670">Temanan kla i skur, un tutorial integrá i avisonan riba pantaya pa e problemanan komun (PC débil, RAM abou, SmartScreen, firewall, perde e yave di historia).</li>
       <li data-i18n="d6a1b685">Un ehekutabel: e web UI ta inkorporá den e binario.</li>
       <li data-i18n="fffd5504">Downloads (modelnan i e motor llama.cpp) ta wòrdu aseptá solamente ora nan SHA-256 ta koinsidí.</li>
       <li data-i18n="69a5f3b9">Pega file di teksto, kódigo, PDF i Word, audio òf potrèt, òf mustra un folder i puntra bo mes dokumentonan: tur kos ta keda riba bo kòmpiuter. Audio (Voxtral Mini) i potrèt (Qwen3-VL 2B, SmolVLM) ta eksperimental.</li>
       <li data-i18n="b5e2d153">Eksportá kombersashon, mira token pa sekònde i uso di memoria, i deskargá e model ora e ta para.</li>
-      <li data-i18n="c02dccc9">Motor propio: yamamentu di funshon (algun famia di model), embeddings i salida JSON Schema.</li>
+      <li data-i18n="dff2faa8">Motor propio: function calling (algun famia di modelo), embeddings, rerank i salida JSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Hasi un model mas chikí</strong> (tab Models): ta krea un kopi mas chikí di un model ku bo tin kaba (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> òf <code>Q4_0</code>) ku e kuantizadó propio di Buriti, skirbí na Rust, sin <code>llama-quantize</code>. Prome e ta mustra e tamaño eksakto, ta verifiká spasio liber riba disko, por wòrdu kansela i nunka e ta kambia e original. Riba dos model di tèst, su resultado tabata idéntiko byte pa byte ku esun di llama.cpp pa e formatonan aki, unda e tamaño di e rònan di e model ta permití. No a prueba riba model grandi ni for di Windows.</li>
       <li data-i18n="b188c0bc"><strong>Adaptadó LoRA</strong>: agregá un archivo chikí (un idioma, un tema, un estilo) riba un model; e ta wòrdu usá unda e ta i no ta kopia nada. Den e motor propio e ta funshoná ku model Qwen2, Qwen3 i Llama, sin juntá ku e pesonan; ku llama.cpp e ta wòrdu pasá manera e ta. Den un tèst ku un adaptadó real, e dos motor a konkordá riba e token mas probabel i a move ku kantidat parti; generashon tabata mas o menos 8% mas lentu i prosesamentu di prompt 12 pa 19% mas lentu. E ta kalkulá riba CPU asta ora a skohe GPU.</li>
       <li data-i18n="f22f098a"><strong>Boton Tradusí</strong> banda di e kaha di mensahe: ta habri un bentana ku su mes model di tradukshon, skohe aya (TranslateGemma 4B, deskargá for di e tab Modelnan; si e no ta instalá, e bentana ta hiba bo na su entrada den Modelnan). E ta separá di e model di chat, ku no ta wòrdu tuká. E ta tradusí entre 51 idioma i ta bisa bo, pa idioma, si e outornan di e model a midi e bon, menos bon òf nada (nan evaluashon publiká). E teksto no ta wòrdu warda den bo konversashonnan.</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> ta ordená dokumento segun cuán bon nan ta kontestá un pregunta, ku Qwen3-Reranker 0.6B riba e motor propio of BGE reranker v2 m3 via llama.cpp. Den nos test di dokumento ku 25 pregunta, e no a duna ningun gana, p'esei e búskeda di dokumento no ta usa esaki, solamente si un petishon pidié.</li>
-      <li data-i18n="817c2aca"><strong>Kernels K-quant i IQ mas lihé</strong> den e motor propio: e produktonan di punto Q2_K i Q3_K i e formatonan IQ a wòrdu skirbí di nobo, ku resultado igual bit pa bit. Den un micro-benchmark di kernel, e anchonan di prefill (4 i 8 token na un biaha) a corre 12% te 73% mas lihé, i generashon te 42% mas lihé pa Q2_K i Q3_K; no a midi e velosidat di un modelo kompletu.</li>
-      <li data-i18n="d4afbf98"><strong>Konvertá un folder di Hugging Face na GGUF</strong> (pa medio di e API pa ora): modelonan safetensors di float ta bira archivonan GGUF (F16, BF16, F32, of kuantisá pa Q8_0, Q4_0, Q5_0, Q4_K_M of Q5_K_M) sin sali for di e programa.</li>
+      <li data-i18n="95d635bd"><strong>Kernel K-quant i IQ mas lihé</strong> den e motor propio: e produkto skalar Q2_K i Q3_K i e formato IQ a wordu skirbi di nobo, ku resultado inkambiá bit pa bit. Den un mikro-benchmark di kernel, e ancho di prefill (4 i 8 token na un biaha) a kore 12% te 73% mas lihé, i generashon te 42% mas lihé pa Q2_K i Q3_K. Den 0.5.3 Q2_K i Q3_K tambe ta wordu reempaketá den blòk di 8 fila (idéntiko bit pa bit): riba Llama 3.2 1B Q2_K e prefill di henter e modelo tabata 1,24 biaha mas lihé (generashon dentro di e ruido), komparando ku e kernel anterior riba un mákina okupá i no ku llama.cpp, dus e porsentahe den e sekshon Rendimentu no a wordu aktualisá. E reempaketamentu IQ4_NL ta opshonal pasobra e ta kambia e orden di e suma.</li>
+      <li data-i18n="84f9c82b"><strong>Konvertá un mapa di Hugging Face pa GGUF</strong> (pa medio di e API i, den 0.6.0, for di e tab nobo Safetensors): modelo safetensors float ta bira archivo GGUF (F16, BF16, F32, of kuantizá pa Q8_0, Q4_0, Q5_0, Q4_K_M of Q5_K_M) sin laga e programa.</li>
       <li data-i18n="43a0630f"><strong>PDF skaneá</strong>: ora un PDF no tin kapa di teksto, un página ta wòrdu mandá komo imagen na un modelo ku por mira imagen, un página na un biaha, ku botonnan pa move entre páginanan.</li>
       <li data-i18n="a34fa393"><strong>Transkripshon ku Whisper (di dos motor opshonal)</strong>: whisper.cpp, deskarga ku verifikashon SHA-256 i skucha so riba <code>127.0.0.1</code>, ta duna marka di tempu real pa subtítulo SRT i VTT. No ta disponibel riba macOS (no tin binario ofisial). Probá di kuminsá te final so ku e model mas chikí i un bos sintétiko (Ingles korekto, Portugues flako ku e model ei). Su port lokal no tin wachtrèkòrdo: wak <a href="#security">Seguridat</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Sugerensia i reporte di problema</strong>: e página di Yudansa ta splika kon manda nan manera <a href="https://github.com/brunoPetrim/buriti-public/issues">issues riba GitHub</a>, ku formulario ku ta puntra loke ta yuda (sistema, memoria, model, motor) i ta avisá pa no manda dato personal.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Skohe e model pa nòmber den API</strong>: e kampo <code>model</code> di <code>/v1</code> por nombra un model instalá i Buriti ta kambia pa e un promé (un pa bes); un nòmber desconosí ta wòrdu rechasá en vez di wòrdu kontestá pa kualkier model ku ta kargá. Kuantu tempu kada model ta keda kargá ora e ta sin uso por wòrdu setá pa kada model.</li>
       <li data-i18n="f922e454"><strong>Ekstra di llama.cpp</strong>: potrèt ku SmolVLM via llama.cpp, opshonnan pa model di mixture-of-experts mas grandi ku e memoria di video, i archivonan di model dividí den e katálogo. Verifiká riba model chikitu so; e entradanan masha grandi di e katálogo nunka a wòrdu download òf kore.</li>
     </ul>
-    <p data-i18n="58ce008e">E katálogo tin model Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite i SmolVLM, di 0.5B te 30B, kada un verifiká ku SHA-256 (lista den README). Tambe tin un model di embedding pa e API lokal. Kontrolá e lisensia di kada model promé ku uso komersial: algun ta limit'é òf tin nan mes kondishonnan.</p>
+    <p data-i18n="2b463c00">E katálogo tin modelo Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite i SmolVLM, di 0,5B te 30B, mas un modelo di embedding pa e API lokal, kada un verifiká ku SHA-256 (lista den README). Riba macOS, e tab MLX ta agregá 19 modelo MLX selekshoná (Qwen3 0.6B te 14B, Qwen2.5 i Qwen2.5-Coder, Llama 3.1 i 3.2, Mistral 7B v0.3 i Gemma 3 1B; mayoría di 4 bit, ku 8 bit pa Qwen3 0.6B i 1.7B i pa Gemma 3 1B). Verifiká e lisensia di kada modelo promé ku uso komersial: algun ta limitá esaki of tin nan mes kondishon.</p>
     <p data-i18n="39fdb93c">Modelnan di katálogo ku ta kore so riba e motor llama.cpp: <strong>GLM-OCR</strong> (ta lesa teksto den imagen di dokumento, lisensia MIT), <strong>Granite Docling 258M</strong> (verifiká so riba un página sintétiko), <strong>EmbeddingGemma 300M</strong> i <strong>bge-m3</strong> (embeddings pa buska, no pa chat) i <strong>gpt-oss 20B</strong> (model di rasonamentu di 12 GB: riba un komputadó di 16 GB e a tuma mas o menos 11 minüt pa karga i a generá mas o menos 1 pa 3 token pa sekònde den un tèst kòrtiku).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> ta kore den e motor propio di Buriti i via llama.cpp (verifiká kontra llama.cpp: id di token idéntiko riba 11 di 11 teksto i, riba kuater teksto kortiku, un error kontra un referensia float di mes tamaño ku ta igual na esun di llama.cpp). Ta un konversion di komunidat, i e bentana di tradukshon mester di dje.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B i Llama 8B</strong> (modelonan di rasonamentu ku ta pensa den tags <code>&lt;think&gt;</code>) ta corre den e motor propio di Buriti i pa medio di llama.cpp. E 1.5B a wòrdu verifiká kontra llama.cpp riba e archivo F16: mes top-10 i logits aden di 0.0011 riba kuater teksto kortiku. E 8B a wòrdu verifiká riba su archivonan Q8_0 i Q4_K_M: mes id di token, mes id di prompt di chat i mes top-1 riba kuater teksto. E distill 14B ta corre sola pa medio di llama.cpp.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Dos motor</h2>
-    <p data-i18n="bf246613" class="kicker">Bo ta skohe e motor ku ta kore e model. E motor propio ta e prinsipal i e rekomendá; llama.cpp ta e alternativa.</p>
+    <p data-i18n="5ba9f383" class="kicker">Bo ta skohe e motor ku ta kore e modelo. E motor propio ta e prinsipal i e rekomendá; llama.cpp ta e alternativa, pa loke e motor propio ainda no ta kore i komo referensia pa kompará. Un instalashon nobo ta start ku e motor propio selekshoná.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Motor propio di Buriti</h3>
-        <p data-i18n="20159260">Rust puro, inkorporá den e file ehekutabel. E ta kore riba CPU i, opshonal, riba un GPU (<code>wgpu</code>). Mira <a href="#performance">Rendimento</a>.</p>
+        <p data-i18n="50d23bb1">Rust puru, integrá den e ehekutabel: sin deskarga i sin proseso adishonal. E ta lesa modelo <strong>GGUF</strong>, <strong>MLX</strong> i <strong>safetensors</strong>. E ta kore riba CPU i, opshonalmente, riba un GPU (<code>wgpu</code>). Wak <a href="#performance">Rendimentu</a>.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, download ku kontrol di SHA-256 i kore komo proseso yiu. E opshon mas kompatibel, ku un vershon Vulkan pa GPU.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, deskargá ku un verifikashon SHA-256 i korí komo proseso yu. E ta lesa solamente <strong>GGUF</strong>. E opshon mas kompatibel (e ta kore e archivonan ku e motor propio ainda no ta kore) i, awe, e mas lihé riba ARM64, ku un build Vulkan pa GPU. Ora e motor wardá ta e propio i un modelo no por kore ei, Buriti (nobo den 0.6.0) ta kambia su so pa llama.cpp pa e modelo ei i ta bisa esaki riba pantalla ku e motibu, si e pakete di llama.cpp ta instalá; si no, e ta mustra un boton di instalashon i e no ta deskargá nada su so. Ainda no kubri: kambia modelo pa nòmber via e API, i nada no a wordu purba ku un archivo real no sportá.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Ta kore riba CPU</td><td data-i18n="fb360f9c" class="yes">si</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 ku AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">si (kernels eksplísito; fallback henerikó pa otro CPU)</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 ku NEON</td><td data-i18n="5a2b1e9d">implementá; validá ku emulashon, kompilashon kruzá, un outoprueba durante ehekushon i, for di 2026-12-06, ku mákinanan ARM64 real den CI (Linux ARM64 i un Apple M1 virtual). Mas lento ku llama.cpp ei (Linux ARM64, un koridi: mas o menos 21 te 43% pa lesa prompt i 48 te 53% pa generá); riba ARM llama.cpp ta e mihó opshon pa velosidat</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 ku NEON</td><td data-i18n="71340b48">implementá; validá pa emulashon, kompilashon krusá, un autotest durante ehekushon i, desde 2026-12-06, mákina ARM64 real den CI (Linux ARM64 i un Apple M1 virtual). Mas lento ku llama.cpp ei (Linux ARM64, un koré: mas o menos 21 te 43% riba lekturá di prompt i 48 te 53% riba generashon); llama.cpp ta e mihó opshon riba ARM pa velosidat; e kernel nobo reempaketá di 0.6.0 pa Q4_K, Q6_K, Q8_0, Q4_0 i Q5_0 ta probá korekto solamente pa emulashon: nada no a kore riba hardware ARM i no ta reklamá ningun velosidat</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="53a4c8fc">Folder di model MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS so; prueba riba Windows ku archivonan di prueba i, den CI, ku modelonan Qwen3 real riba un runner di macOS; nunka usa ku man riba un Mac</td><td data-i18n="fd128635" class="no">no</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">opshonal; purbá riba un GPU</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">Mapa safetensors float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">nobo den 0.6.0 (tab Safetensors), riba tur sistema; dos modelo di katálogo ta markadó komo validá (kompará ku llama.cpp), dos solamente probá</td><td data-i18n="b02fd34c" class="no">no (konvertá promé pa GGUF)</td></tr>
+          <tr><td data-i18n="81cc0bef">Kache KV di 8 bit (opshonal)</td><td data-i18n="5c204c4a" class="yes">si (0.5.3): 53% di e kache f16; no ta sin pèrdida</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Dekodifikashon spekulativo prompt-lookup</td><td data-i18n="d8cbefd5" class="yes">si (0.5.3, aktivá pa default): salida idéntiko ku dekodifikashon normal; CPU, solamente teksto</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Continuous batching di e paso di dekodifikashon</td><td data-i18n="df724749" class="yes">nobo den 0.6.0: modelo decoder simpel riba CPU (no MoE, StarCoder2, Qwen3.5, gpt-oss, imagen of audio); salida idéntiko probá; mihora a wordu mirá solamente ku 4 of mas petishon i solamente riba un mákina okupá</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive pa petishon</td><td data-i18n="96274d34" class="no">ainda no (e API na formato Ollama ta aseptá esaki sin efekto)</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">rechasá ku un mensahe kla</td><td data-i18n="fb360f9c" class="yes">si</td></tr>
           <tr><td data-i18n="09e871c9">Potrèt</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">no</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">segun llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Modelonan MLX (macOS so, prueba den CI so)</h3>
-    <p data-i18n="ac9aaad0">Riba macOS e motor propio por lesa tambe fólders di modelo <strong>MLX</strong> di Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> i safetensors), promé pa Qwen 2 / 2.5, Qwen 3 i Llama 3.x, ku pisonan di 2, 3, 4, 5, 6 i 8-bit i float (2 te 5 bit ta wòrdu empaketá di nobo eksaktamente; 6 i 8 bit ta wòrdu rekuantisá pa 8-bit). Llama.cpp no ta wòrdu usa pa nan i no tin ningun konvertidor: e fólder ta wòrdu lesa diretamente i e pisonan ta wòrdu empaketá di nobo den blokinan propio di e motor (<code>Q4_1</code> pa 2 te 4 bit). Bo por señalá tambe un fólder ku ya ta riba disko of plak un adrès di Hugging Face (prueba ku fólders i servidónan sintétiko so). E tab MLX di e página Modelonan ta visibel riba tur sistema, pero deskarga i uso di e modelonan aki ta habilitá riba macOS so; na otro lugá su botonnan ta stagá i ta bisa kuré. Deskargas ta bin di un lista skohé i kada archivo ta verifiká ku SHA-256.</p>
-    <div data-i18n="18836390" class="note"><strong>Estado honesto:</strong> construí i prueba riba Windows ku archivonan di prueba. Den CI, riba un runner di macOS Apple Silicon, modelonan MLX real di Qwen3 (4-bit i 8-bit) a wòrdu kargá i a kontestá un pregunta; niun hende no a usa esaki ku man riba un Mac, i e anchonan di 2, 3, 5 i 6-bit ensemble ku importashon di fólder i di adrès no a kore ainda riba un Mac real. Velosidat ta varia riba runners kompartí, i e preshishon (un modelo MLX di 4-bit por ta menos preshis ku e mesun modelo komo <code>Q4_K_M</code>) ta depend di e modelo. CPU so; Phi i modelonan fuera di e famianan ariba no ta soportá ainda.</div>
+    <p data-i18n="34fbc998">Riba macOS e motor propio por lesa tambe mapa di modelo <strong>MLX</strong> di Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> i safetensors), pa Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 i e modelo di teksto di Gemma 3 1B, ku peso di 2, 3, 4, 5, 6 i 8 bit i float (2 te 5 bit ta wordu reempaketá eksaktamente; 6 i 8 bit ta wordu rekuantizá pa 8 bit). Llama.cpp no ta wordu usá pa nan i ningun konvertidó no ta involukrá: e mapa ta wordu lesá direktamente i e peso ta wordu reempaketá den e blòk propio di e motor (<code>Q4_1</code> pa 2 te 4 bit). Bo por indiká tambe un mapa ku kaba ta riba disko of pega un adres di Hugging Face (probá solamente ku mapa i servidor sintétiko). E tab MLX di e página Modelo ta visibel riba tur sistema, pero deskarga i uso di e modelonan aki ta aktivá solamente riba macOS; na otro lugá su botonnan ta desaktivá i ta splika pakiko. E deskargánan ta bin di un lista kurá i kada archivo ta verifiká ku un SHA-256.</p>
+    <div data-i18n="d849117e" class="note"><strong>Estado onesto:</strong> konstruí i probá riba Windows ku archivo di test. Den CI, riba un runner macOS Apple Silicon, modelo real Qwen3 MLX (4 bit i 8 bit) a wordu karga i a kontestá un pregunta; ningun hende no a usa esaki ku man riba un Mac, i e ancho di 2, 3, 5 i 6 bit i e importashon di mapa i adres no a kore riba un Mac real. E velosidat ta ruidoso riba runner kompartí, i e preshishon (un modelo MLX di 4 bit por ta menos preshís ku e mesun modelo komo <code>Q4_K_M</code>) ta depende di e modelo. CPU so; Phi, Gemma 3 4B i mas grandi, i modelo fuera di e famianan di ariba ainda no ta sportá.</div>
+    <h3 data-i18n="2413dd27">Mapa Safetensors (nobo den 0.6.0)</h3>
+    <p data-i18n="17ead403">Mapa float simpel di Hugging Face (<code>config.json</code>, <code>tokenizer.json</code> i <code>model*.safetensors</code> bf16, f16 of f32) por wordu korí pa e motor propio. E tab nobo <strong>Safetensors</strong> di e página Modelo tin kuater modelo di katálogo (Qwen3 0.6B i Gemma 3 1B Instruct, markadó <em>validá</em>, esta kompará ku llama.cpp anteriormente; Qwen2.5 0.5B Instruct i Llama 3.2 1B Instruct, markadó <em>probá</em>, esta nan a kore i a pasa e verifikashon propio di e proyekto pero no a wordu kompará ku llama.cpp), e ta laga bo importá un mapa di bo disko of un adres di Hugging Face, i e ta konvertá un mapa pa GGUF (F16, Q8_0 of Q4_K_M, ku e tamaño mustrá promé). Diferente di MLX, mapa float ta kore riba tur sistema; un mapa ta wordu huzgá komo float lesando e header di su archivo, no pa su nòmber, i mapa MLX kuantizá ta keda solamente macOS. Archivo konvertí a wordu verifiká riba un mákina bou di karga, no riba un trankil; e otro arkitektura di e konvertidó ta wordu rehsá ku un mensahe kla. No hasi: un mapa float ainda no ta wordu ofresé den e lista <code>/v1/models</code> fuera di macOS.</p>
     <p data-i18n="a68818a8" class="muted">No kubrí pa validashon: Gemma 3 12B i mas, i konteksto di mas ku mas o ménos 8 mil token den e modelnan Phi ku longrope.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3">E ikono di e ehekutabel ta wòrdu inkorporá durante e build pa <code>build.rs</code> (ta nesesitá <code>windres</code> di MinGW, òf <code>rc.exe</code> ku MSVC). Si e paso di ikono fayá, e build ta kontinuá ku éksito, so sin ikono. Komo e ehekutabel no ta firmá ainda, Windows SmartScreen òf bo antivirus por avisá na e promé kuminsamentu.</p>
 
     <h3 data-i18n="5e112e7d">Linux i macOS <span class="muted">(no purba)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>No purba:</strong> e komandonan aki ta sigui e herramentu standard di Rust pero e mantenedor no a ehekutá nan. Reportenan ta bon bini.</div>
+    <div data-i18n="24235fc9" class="note"><strong>No probá ku man:</strong> e komandonan aki ta sigui e herramenta estándar di Rust. E programa a wordu konstruí i a kore riba Linux x86-64, Linux ARM64 i macOS Apple Silicon den mákina virtual di CI (2026-12-06), pero e mantenedó no a ehekutá e komandonan aki riba e sistemanan ei. Reporte ta bienvenidu.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">Den e kaart <strong>"Let's get started"</strong> skohe un motor (download llama.cpp, verifiká ku SHA-256, òf usa e motor di Buriti), despues un model for di e katálogo òf un <code>.gguf</code> for di bo disko.</li>
       <li data-i18n="456b2f31">Kuminsá e motor i chat. Proximo biaha e motor ta kuminsá su mes.</li>
     </ol>
-    <p data-i18n="fb9634b2">Un promé release build ta tuma algun minüt (mas o menos 9 minüt riba un laptop di 2 core, pa motibu di LTO) i ta produsí un ehekutabel di mas o menos 16 MB ku ta kore for di kualkier mapa. Un <code>cargo build</code> simpel tambe ta optimisá (<code>opt-level = 3</code>), pasobra e motor ta mas o menos 20 biaha mas lento sin optimisashon. Stòp ku <code>Ctrl+C</code>; e motornan ta stòp tambe.</p>
+    <p data-i18n="df01f58b">Un promé build di release ta tuma algun minüt (mas o menos 9 minüt riba un laptop di 2 nukleo, pa motibu di LTO) i ta duna un ehekutabel di mas o menos 16 te 20 MB ku ta kore for di kualkier mapa. Un <code>cargo build</code> simpel tambe ta optimisá (<code>opt-level = 3</code>), pasobra sin optimisashon e motor ta mas o menos 20 biaha mas lento. Stòp ku <code>Ctrl+C</code>; e motornan tambe ta stòp.</p>
 
     <h3 data-i18n="75416485">Konfigurashon</h3>
     <p data-i18n="cbdff777">Konfigurashonnan di tur dia ta den e UI. E variabelnan di ambiente aki ta pa deployment i desaroyo:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Arkitektura</h2>
-    <p data-i18n="3159fa91" class="kicker">Un server axum chikí dilanti di un trait <code>Engine</code> ku dos implementashon. E web UI i e API di editor no mester sa kua ta aktivo.</p>
+    <p data-i18n="51aa368b" class="kicker">Un servidor axum chikí dilanti di un trait <code>Engine</code> ku dos implementashon: e motor propio Rust (e prinsipal) i llama.cpp (e alternativa). E interfas web, e liña di komando i e API pa editor nunka no tin ku sa kual ta aktivo.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Flujo di petishon di Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">E browser i editornan di kódigo ta manda petishon di HTTP pa e server di Buriti riba 127.0.0.1 port 8421. E server ta usa un trait Engine ku dos implementashon: e child process llama-server di llama.cpp riba 127.0.0.1 port 8081, òf e motor propio di Rust kurriendo den e proseso. Tur dos ta lesa un archivo di model GGUF.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">E navegadó, Buriti CLI i editor di kódigo of otro klient di API ta yega na e servidor Buriti riba 127.0.0.1 port 8421. E servidor ta ofresé e interfas web, un API kompatibel ku OpenAI i un API kompatibel ku Anthropic, i e ta usa un trait Engine ku dos implementashon: e motor propio Rust, ku ta kore den e proseso i ta e motor prinsipal, i llama.cpp, e alternativa, un proseso yu llama-server riba 127.0.0.1 port 8081. E motor propio ta lesa modelo GGUF, MLX i safetensors. Llama.cpp ta lesa solamente modelo GGUF.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Browser</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">web UI (34 idioma)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Browser</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">web UI (34 idioma)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Editor di kódigo</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Editor di kódigo</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Server di Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">token di sesion di /api</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">yave di API di /v1</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">terminal (nobo den 0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, child process</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Server di Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">token di sesion di /api</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">yave di API di /v1</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">kompatibel ku OpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">kompatibel ku Anthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (nobo den 0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">formato Ollama (nobo den 0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Motor propio</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, den proseso</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Motor propio</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">motor prinsipal, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, den proseso</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU opshonal (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">model</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">motor alternativo</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, child process</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">ta yama</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">mapa float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">archivo .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Komponentenan</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Web</strong> (<code>web/</code>): HTML/JS simpel inkorporá den e binario.</li>
-      <li data-i18n="19a9e41d"><strong>Server</strong> (<code>src/server.rs</code>): rutanan <code>/api</code> tras di middleware (token di sesion i verifikashon di <code>Host</code>); e rutanan kompatibel ku OpenAI ta bou di <code>/v1</code>.</li>
-      <li data-i18n="0c7d8d4d"><strong>Motor</strong> (<code>src/engine/</code>): e trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) ku <code>LlamaServerEngine</code> (child process) i <code>NativeEngine</code> (den proseso).</li>
+      <li data-i18n="a47a46e5"><strong>Servidor</strong> (<code>src/server.rs</code>): ruta <code>/api</code> tras di middleware (token di sesion i verifikashon di <code>Host</code>); e ruta kompatibel ku OpenAI i, nobo den 0.6.0, e ruta <code>/v1/messages</code> kompatibel ku Anthropic ta bou di <code>/v1</code>, i e ruta na formato Ollama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> i otro) ta kompartí e prefiho <code>/api</code> ku e ruta web pero mester e yave API na lugá di e token di sesion.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (nobo den 0.6.0, <code>src/cli/</code>): e liña di komando di Buriti; kada komando ta un klient fini di e servidor ku ta kore. E por start tambe su so (<code>buriti --cli</code>) of ku solamente e API (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Motor</strong> (<code>src/engine/</code>): e trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) ku <code>NativeEngine</code> (den e proseso, e prinsipal) i <code>LlamaServerEngine</code> (proseso yu, e alternativa).</li>
+      <li data-i18n="78b3c976"><strong>Mapa di modelo</strong> (<code>src/hfmodel/</code>): ta lesa mapa MLX i safetensors float direktamente i por konvertá un mapa float pa GGUF.</li>
       <li data-i18n="43a4790a"><strong>Download</strong> (<code>src/download.rs</code>): downloads di streaming ku verifikashon di SHA-256; archivonan ta wòrdu extraé sin kore nada.</li>
       <li data-i18n="737ef74e"><strong>Historia</strong> (<code>src/history.rs</code>): un archivo pa konversashon, enkriptá ku ChaCha20-Poly1305, e id di konversashon komo associated data.</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Notanan di diseño di e motor propio</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Korektesa promé ku velosidat.</strong> Kada kernel tin un test kontra un referensia di float. E kernelnan di 1, 4 i 8 aktivashon mester duna resultado estrikmente idéntiko, i prefill den batch mester ta idéntiko bit pa bit ku prosesamentu token pa token, inkluí e bytes di e KV cache.</li>
-      <li data-i18n="93395c20">Kuantisashon di aktivashon int8 ku produkto di punto di integer (e téknika ku llama.cpp ta usa), kernels eksplísito di AVX2 ku fallback henerikó, KV cache den f16, prefill den batches di 32 tokens.</li>
+      <li data-i18n="1b3767be">Kuantizashon int8 di aktivashon ku produkto skalar di número entero (e téknika ku llama.cpp ta usa), kernel AVX2 eksplísito ku un alternativa jenériko, kache KV na f16 (of un opshonal di 8 bit), prefill na lote di 32 token.</li>
       <li data-i18n="b758b2de">GGUF ta wòrdu lesa via <code>mmap</code> ku verifikashon di limitenan tur kaminda: un archivo malformá ta duna un error, nunka un panic.</li>
       <li data-i18n="f06bedd0">Kódigo ku no por wòrdu purba riba e mákina di desaroyo (ARM) ta drenta solamente ku emulashon den testnan, kompilashon krusá i un autotest na runtime ku ta bai bèk pa e kaminda henerikó.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">Un API kompatibel ku OpenAI pa editornan di kódigo por usa e model karga den Buriti pa chat i autocomplete inline. "Buriti Code" ta un nòmber di produkto.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Tres formato API un banda di otro riba e mesun servidor: kompatibel ku OpenAI (<code>/v1</code>) i, nobo den 0.6.0, kompatibel ku Anthropic (<code>/v1/messages</code>) i na formato Ollama (<code>/api/chat</code> i otro), pa editor di kódigo i herramenta skirbi pa kualkier di nan por usa e modelo karga den Buriti pa chat i outokompletashon den liña. "Buriti Code" ta un nòmber di produkto.</p>
     <p data-i18n="aa545bdb">E API ta na <code>http://127.0.0.1:8421/v1</code> (usa e port ku a imprimí na kuminsamentu), loopback so. Kuminsá e motor ku un model promé: petishonnan hasí ora e no ta <code>ready</code> ainda ta risibí HTTP 409.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Completion di teksto krudo. Ku <code>suffix</code> e model ta yena e spasio entre <code>prompt</code> (kódigo promé ku e kursor) i <code>suffix</code> (kódigo despues di dje): fill-in-the-middle, esei ta con autocomplete inline ta funshoná.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Transkripshon di un file di audio WAV; mester di un model di audio.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Un parti di Responses API, sin warda kombersashon.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">API Messages kompatibel ku Anthropic (nobo den 0.6.0), un subkonhunto di dje, pa herramenta konstruí pa e API ei, manera Claude Code, por usa e modelo karga. E yave ta bai den <code>x-api-key</code> of <code>Authorization: Bearer</code>; loopback so, manera e otro ruta <code>/v1</code>. Opshon ku e no ta implementá ta wordu rehsá pa nòmber.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Chat i generashon na formato Ollama (nobo den 0.6.0), transmití komo un objeto JSON pa liña of den un solo rospondé. E ta aseptá <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> of un skema JSON), <code>tools</code>, <code>images</code> i <code>think</code>, te unda e modelo karga i e motor ta pèrmití.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings i informashon di modelo na formato Ollama. <code>/api/version</code> ta duna e vershon propio di Buriti, no un di Ollama.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Parsial: solamente modelo di e katálogo di Buriti (verifiká ku SHA-256); adres di Hugging Face ta wordu rehsá. <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> i <code>/api/delete</code> ta wordu rehsá pa nòmber, meskos ku Mirostat, <code>template</code> i <code>context</code>. Opshon ku ta wordu aseptá sin efekto (por ehèmpel <code>num_ctx</code>) ta wordu listá den e header di rospondé <code>x-buriti-ignored-options</code>, i <code>keep_alive</code> ainda no tin efekto.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings i reranking di dokumento den e motor propio (rerank tambe via llama.cpp ku BGE reranker v2 m3).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">Yave di API</h3>
-    <p data-i18n="42009684">Un yave estable ta wòrdu krea na promé kuminsamentu i warda den bo perfil di usuario, banda di e yave di historia (riba Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). E web UI ta mustra e riba e página <strong>API</strong>, kaminda bo por krea un nobo tambe. Manda e manera <code>Authorization: Bearer &lt;key&gt;</code>. E header <code>Host</code> mester ta <code>127.0.0.1:&lt;port&gt;</code> òf <code>localhost:&lt;port&gt;</code>. E rutanan <code>/v1</code> no ta manda headers di CORS, pues un página web no por yama nan for di bo browser.</p>
+    <p data-i18n="67b48ef1">Un yave stabil ta wordu krea na e promé start i wardá den bo perfil di usuario banda di e yave di e historial (riba Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). E interfas web ta mustra esaki riba e página <strong>API</strong>, kaminda bo por tambe generá e di nobo. Manda esaki komo <code>Authorization: Bearer &lt;key&gt;</code> (of <code>x-api-key</code>). <strong>E yave semper ta mester riba e tres formato API</strong>, diferente di Ollama mes: un klient ku no por manda un yave no por usa e ruta na formato Ollama (ku e biblioteka di Ollama pa Python, pasa esaki komo header). E header <code>Host</code> mester ta <code>127.0.0.1:&lt;port&gt;</code> of <code>localhost:&lt;port&gt;</code>. E ruta <code>/v1</code> no ta manda header CORS, dus un página web no por yama nan for di bo navegadó.</p>
 
     <h3 data-i18n="7ddd66b6">Purba</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">chat (quoting di bash; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>Ningun plugin di editor no a wòrdu purba di kuminsamentu te fin</strong> (Continue, Cline, JetBrains). E formato di komunikashon ta sigui e dokumentashon; interoperabilidat real no a wòrdu verifiká.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema i potrèt den <code>/v1</code> mester di e motor propio. <code>n</code> &gt; 1 ta wordu rechasá. Varios petishon por kore na mes momentu, ku mas memoria.</li>
-        <li data-i18n="b65535f5">Un petishon na un biaha. Kompletashon outomátiko por usa un di dos model si memoria permití.</li>
+        <li data-i18n="529b2f6f">Kuantu petishon ta kore na mesun tempu ta un konfigurashon (outomátiko, un, of te 8); kada un adishonal ta kosta otro kache KV den memoria. Outokompletashon por usa un di dos modelo si memoria ta pèrmití. Nobo den 0.6.0: petishon pa e mesun modelo ku ta yega huntu na e paso di dekodifikashon ta kompartí un solo pasada riba e peso (continuous batching; solamente modelo decoder simpel riba CPU).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle ta nesesitá un model ku tokens di FIM; e famia Qwen2.5-Coder ta funshoná den tur dos motor. Variantenan instruct ta tende di sigui generá despues di e spasio, modelnan base ta stòp limpi, i plugins di editor normalmente ta kòrta e output. FIM pa otro famianan di model no a wòrdu purba.</li>
         <li data-i18n="df580c4e">E latensia di autocomplete ta depende di bo CPU. Midí un biaha, ku Qwen2.5-Coder 1.5B riba e i7-7500U: mas o menos 0.3 pa 0.5 s di prefill pa 15 pa 20 tokens i mas o menos 14 tokens/s di generashon. Ta viabel solamente ku modelnan chikí.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code no ta afiliá ku, endorsá pa òf patrosiná pa OpenAI, Microsoft/GitHub, JetBrains, Continue òf Cline. Esnan nòmber ta wòrdu usá solamente pa bisa ku kua herramentu ta funshoná ku dje.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code no ta afiliá ku, endosá pa of patrosiná pa OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue of Cline. E nòmbernan ei ta wordu usá solamente pa bisa ku kua herramenta i formato API e ta traha. E ruta kompatibel ku Anthropic i na formato Ollama ta sigui e formato API públiko i a wordu probá solamente ku e suite di test propio di Buriti: ningun klient real di Anthropic of Ollama (Claude Code, Open WebUI, e biblioteka di Ollama) no a wordu probá di kabes pa kola ku nan ainda.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">Nobo den 0.6.0. E mesun programa ta un liña di komando. Kada komando ta papia ku Buriti ku ta kore, ku e mesun modelo i konfigurashon ku e pantalla web, ku salida <code>--json</code> i kódigo di salida pa skript, servidor i CI.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Salida pa mákina:</strong> <code>--json</code> riba kualkier komando ta imprimí salida lesibel pa mákina (un objeto JSON pa liña pa progreso); eror ta bai riba stderr komo JSON.</li>
+      <li data-i18n="354448cd"><strong>Kódigo di salida:</strong> 0 ok, 1 eror, 2 uso, 3 ningun instansha ta kore, 4 no a haña.</li>
+      <li data-i18n="ad699795"><strong>Ningun instansha ta kore:</strong> un komando ku mester un ta start un instansha temporal sin pantalla web pa e durashon di e komando; <code>buriti ps</code> i <code>buriti stop</code> ta raportá solamente riba un ku ta kore.</li>
+      <li data-i18n="d7b7f418"><strong>E yave API</strong> nunka no ta wordu imprimí sino si bo pidi (<code>buriti key --show</code>) i nunka no ta wordu pone riba un liña di komando.</li>
+      <li data-i18n="f95db0d9">Un pantalla nobo <strong>Buriti CLI</strong> den e interfas web ta lista kada komando, opshon i ehèmpel; e mesun teksto ta den <code>buriti help &lt;command&gt;</code>.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">Probá solamente riba Windows x86-64 i pa e test outomátiko; e build di Linux i macOS tin e mesun kódigo pero ningun hende no a kore nan ku man. No tin buska di Hugging Face den e CLI (usa <code>buriti pull owner/repo</code>). Ctrl+C den e prompt integrá ta stòp henter e servidor: sali di un chat ku <code>/bye</code>.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">Den e di dos tabla aki ta Granite 3.1 3B-A800M so ta keda atras di llama.cpp (92% den prefill, 79% den generashon). E rondanan di OLMoE tabata hopi diferente (proporshon di prefill 68 te 152%), p'esei no konfia e liña ei. Phi-4 14B, Mistral Small 24B i Qwen3 30B no a wòrdu midí.</p>
 
-    <p data-i18n="9e1c5607">Riba e motor propio e formatonan Q2_K, Q3_K i IQ ta poko poko: 29 te 67% di e velosidat di prefill di llama.cpp i 52 te 86% di su velosidat di generashon riba modelonan di 0.5B i 1B (2026-12-01). Pa nan, preferá e motor llama.cpp òf un fail Q4_K_M.</p>
+    <p data-i18n="5c4e7a9b">Den e motor propio e formato Q2_K, Q3_K i IQ ta lento: 29 te 67% di e velosidat di prefill di llama.cpp i 52 te 86% di su velosidat di generashon riba modelo di 0.5B i 1B (2026-12-01). Pa nan, prefera e motor llama.cpp of un archivo Q4_K_M. Desde e tempu ei (0.5.3) Q2_K i Q3_K ta wordu reempaketá i ta kore mas lihé ku promé (1,24 biaha den prefill riba Llama 3.2 1B Q2_K, ku nos kernel anterior komo base, mákina okupá); e porsentahenan aki kontra llama.cpp no a wordu midí di nobo.</p>
+    <h3 data-i18n="9638b0ca">Rospondé largu: kache KV di 8 bit i dekodifikashon spekulativo (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Tur dos ta konfigurashon opshonal di e motor propio i a wordu midí riba e mesun laptop di desaroyo miéntras e tabata kompartí i fuertemente okupá, dus ta duna solamente proporshon i diferensia bou di mas o menos 10% ta ruido. E <strong>kache KV di 8 bit</strong> ta warda 53% di e byte di e kache f16; no ta sin pèrdida (e mihó token a kambia den mas o menos 1 di 54 posishon verifiká den dos di sinku modelo chikí, KL promedio 0,0004 te 0,012 nat), e tabata mas lento den atenshon so ku kontekst te mas o menos 2 mil token i mas lihé mas leu, i e velosidat di un modelo henter no a wordu midí. <strong>Dekodifikashon spekulativo prompt-lookup</strong> ta produsí eksaktamente e mesun token ku dekodifikashon normal (verifiká riba modelo sintétiko i sinku archivo real te 3B); e tabata 1,2 te 1,7 biaha mas lihé ora e rospondé a repiti teksto di e prompt (korekshon di kódigo, reskirbí) i mas o menos 1,0 biaha den chat liber. E ta desaktivá riba GPU, pa imagen i audio, StarCoder2, Qwen3.5 i gpt-oss. No midí: ARM, un mákina trankil, modelo mas grandi ku mas o menos 2,4 GB, i llama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (motor propio, wgpu)</h3>
     <p data-i18n="46ca552d">Riba un NVIDIA GeForce 940MX (4 GiB, Vulkan) cu Qwen 2.5 0.5B Q4_K_M, e motor propio a yega 202 tok/s di prefill kontra 167 tok/s di e build Vulkan di llama.cpp (121%), i 22.1 tok/s di generashon kontra 24.4 (91%): mediana di 3 ronda alterná despues di 60 sekundo di sosiego. Ta un GPU i un modelo, komo tal tuma esaki como indikativo so.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">Sosten di GPU a wordu midí riba un solo karchi simpel.</li>
       <li data-i18n="43250925">Ainda no tin binario kaba, installer ni firma di kódigo.</li>
       <li data-i18n="91936da2">Modelonan MLX (macOS so) a wòrdu konstruí i prueba riba Windows ku archivonan di prueba; modelonan Qwen3 MLX real a kore den CI riba un runner di macOS, pero niun hende no a usa nan ku man riba un Mac.</li>
+      <li data-i18n="20cb643f">Ainda no den e vershon aki di e programa: un <code>keep_alive</code> pa petishon (e API na formato Ollama ta aseptá esaki sin efekto), dekodifikashon spekulativo ku un modelo draft i modelo personalisá ku nòmber. Tur kos markadó "nobo den 0.6.0" riba e página aki (Buriti CLI, e API kompatibel ku Anthropic i na formato Ollama, e tab Safetensors, continuous batching, e kambio outomátiko pa llama.cpp) ta nobo i a wordu probá menos ku e resto; nada di esaki no a wordu purba ku klient real di tersero ni riba un Mac.</li>
+      <li data-i18n="ccec4ad9">Riba ARM64 e kernel reempaketá di 0.6.0 a wordu probá korekto solamente pa emulashon: nada no a kore riba hardware ARM, dus e velosidat riba ARM no ta konosí i e number di ariba ainda ta deskribí e kernel anterior.</li>
       <li data-i18n="c86b71c7">Riba ARM64 e motor propio ta korekto (validá ku emulashon, kompilashon kruzá, un outoprueba i runners di CI) pero klaramente mas lento ku llama.cpp: no a prueba riba ningun telefòn, Raspberry Pi of mákina Windows ARM real, i e sifranan di velosidat ta bin di runners di CI kompartí.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planeá</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Velosidat di prefill pa modelnan 1B pa 3B: kernels ku mas poko instrukshon pa multiply-accumulate, AVX-VNNI, un release build ku LTO i midi Llama 3.2 3B di nobo.</li>
       <li data-i18n="6df87f42">NEON: midi e kernels nobo di <code>sdot</code> riba ARM real, i ariba di esei trese e velosidat mas serka di llama.cpp (pisonan empaketá di nobo, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: un promé prueba real ku man riba un Mac (modelonan chikí, logits kontra e modelo float, chat, velosidat); despues mas famianan di modelo.</li>
-      <li data-i18n="800bc2d7">API: mas model ku tool calling; tèst editornan real.</li>
+      <li data-i18n="67c9d379">API: mas modelo ku tool-calling; prueba ku editor real i klient real di Anthropic i Ollama; adres di Hugging Face den <code>/api/pull</code> na formato Ollama.</li>
+      <li data-i18n="8e290d26">Motor propio: midi continuous batching riba un mákina trankil (te awor solamente riba un okupá), despues <code>keep_alive</code> i un bista di e modelo karga.</li>
       <li data-i18n="3639d5b2">Distribushon: binarionan hasí pa CI (MSVC riba Windows), master password opshonal òf OS keystore pa e yave di historia, un katálogo aktualisabel.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Ora bo ta midi velosidat, kore alterná ku llama.cpp, frio, repití 3 biaha òf mas i raportá e kondishon; no yama ruido un gana.</li>
       <li data-i18n="89ee24d6">Trata kódigo i binarionan di tereronan komo no konfiabel: revisá promé ku kore kualkier kos.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Kore e testnan ku <code>cargo test</code> (300+). Issues, reportenan di test for di mákinanan Linux, macOS i ARM, i revishonnan di tradukshon ta tur bon bini riba e <a href="https://github.com/brunoPetrim/buriti-public">repositorio di GitHub</a>.</p>
+    <p data-i18n="fad65bbb">Kore e test ku <code>cargo test</code> (mas ku 1.100 test unitario na 2026-12-08). Problema, reporte di test di mákina Linux, macOS i ARM, i revishon di traduksion ta tur bienvenidu den e <a href="https://github.com/brunoPetrim/buriti-public">repositorio di GitHub</a>.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti ta konstruí riba ideanan i formatonan di archivo di <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> i riba formato GGUF, i su motor ta wòrdu verifiká kontra llama.cpp.</p>
+    <p data-i18n="f2cec70c">Buriti ta bazá riba e idea i formato di archivo di <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> i e formato GGUF, e ta lesa e formato MLX publiká pa Apple i e formato safetensors di Hugging Face, i su motor ta wordu verifiká kontra llama.cpp. Buriti no ta afiliá ku, endosá pa of patrosiná pa Apple, Hugging Face, OpenAI, Anthropic, Ollama of e hasinan di e modelonan ku e por kore.</p>
     <p data-i18n="c5bcc23b"><strong>Tokante buriti</strong></p>
     <p data-i18n="26d4f982">Den kurason di Cerrado, kaminda solo ta kalentá tera i orizonte ta parce sin fin, buriti ta para komo guardia kalmu di e awanan. <strong>Unda ku tin buriti, tin awa</strong>, un promesa antigu ku ta gui biahadónan, animalnan i generashonnan riba veredas.</p>
     <p data-i18n="af772d24">Su rais ta abrasa e suela mojá i ta protehá e fuentenan ku ta hasi rionan nasé. Entre e bèrdè profundo di su blachi ku forma di abaniko i e brio dorá di su fruta, buriti ta kambia e paisahe den refugio, kuminda i memória bibu di sertão.</p>

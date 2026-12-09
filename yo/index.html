@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - olupin LLM agbegbe ti o fẹẹrẹ ati rọrun lati lo, ti a kọ ni Rust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti jẹ́ olùpèsè abẹ́lé kékeré tí a kọ ní Rust pẹ̀lú ojú-ìwé wẹ́ẹ̀bù ní èdè 34. Ó ń ṣiṣẹ́ àwọn àwòṣe GGUF pẹ̀lú llama.cpp tàbí pẹ̀lú ẹ̀rọ CPU tirẹ̀ tí ó jẹ́ Rust àmọ́ọ̀sán, ó sì ń pèsè API tó bá OpenAI mu fún àwọn olóòtú kóòdù. Kò sí telemetry.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti jẹ́ olupin kékeré inú kọ̀ǹpútà tí a kọ ní Rust pẹ̀lú ojú-ìwé wẹ́ẹ̀bù ní èdè 34. Ó ń ṣiṣẹ́ àwọn àwòṣe GGUF, MLX àti safetensors pẹ̀lú ẹ́ńjìnnì Rust mímọ́ tirẹ̀ tàbí pẹ̀lú llama.cpp, ó ní ìlà àṣẹ tí a kọ́ sínú rẹ̀ (Buriti CLI), ó sì ń dáhùn sí àwọn ìlànà API ti OpenAI, Anthropic àti Ollama fún àwọn olùṣàtúnṣe kódù àti irinṣẹ́. Kò sí telemetry.">
 <link rel="canonical" href="https://buriti.ai/yo/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Kíkọ́</a>
       <a data-i18n="b040b417" href="#architecture">Ìṣètò ẹ̀rọ</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Iṣẹ́ ṣíṣe</a>
       <a data-i18n="f25ce1b8" href="#security">Ààbò</a>
       <a data-i18n="db07be18" href="#languages">Àwọn èdè</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Àmì Buriti: igi ọ̀pẹ buriti pẹ̀lú èso ọsàn lórí àwọn òkè aláwọ̀ ewé, lẹ́gbẹ̀ẹ́ ọ̀rọ̀ buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Àmì Buriti: igi ọ̀pẹ buriti pẹ̀lú èso ọsàn lórí àwọn òkè aláwọ̀ ewé, lẹ́gbẹ̀ẹ́ ọ̀rọ̀ buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Olùṣiṣẹ́ àwọn àwòṣe AI lórí kọ̀ǹpútà rẹ, tó fúyẹ́ tó sì ní ìfẹ́ra, tí gbogbo ènìyàn lè lò, tó sì lè bá oríṣiríṣi ipò kọ̀ǹpútà àti owó mu. Olupin agbegbe kékeré kan ní Rust pẹ̀lú ojú-ìwé wẹ́ẹ̀bù ní èdè 34, tó ń ṣiṣẹ́ àwọn àwòṣe GGUF, pẹ̀lú ẹ́ńjìnnì méjì láti yàn: <strong>llama.cpp</strong>, tàbí <strong>ẹ́ńjìnnì Rust mímọ́</strong> ti Buriti fúnra rẹ̀.</p>
-    <p data-i18n="edd10ad1" class="sub">Fáìlì ìṣiṣẹ́ kan ṣoṣo tó tó 16 MB. A ń fi àwọn ìjíròrò rẹ pamọ́ ní ìsàpamọ́ lórí kọ̀ǹpútà rẹ. Kò sí telemetry: a kàn ń lo nẹ́tíwọ́ọ̀kì nígbà tí o bá tẹ ìgbàsílẹ̀ nìkan.</p>
+    <p data-i18n="c7264dc2" class="lead">Olùṣiṣẹ́ àwòṣe AI inú kọ̀ǹpútà tó fúyẹ́ tó sì rọrùn, tí gbogbo ènìyàn lè lò, tó sì bá onírúurú ipò ìṣirò àti owó mu. Olupin kékeré inú kọ̀ǹpútà ní Rust pẹ̀lú ojú-ìwé wẹ́ẹ̀bù ní èdè 34 tó ń ṣiṣẹ́ àwọn àwòṣe <strong>GGUF</strong>, <strong>MLX</strong> àti <strong>safetensors</strong>, pẹ̀lú ẹ́ńjìnnì méjì láti yàn: <strong>ẹ́ńjìnnì Rust mímọ́</strong> ti Buriti fúnra rẹ̀ (èyí tó ṣe pàtàkì jù) tàbí <strong>llama.cpp</strong> (àfidípò). Ó tún ní ìlà àṣẹ tí a kọ́ sínú rẹ̀, <strong>Buriti CLI</strong>, ó sì ń sọ ìlànà API mẹ́ta lẹ́gbẹ̀ẹ́ ara wọn (OpenAI, Anthropic àti Ollama). Tuntun nínú 0.6.0: CLI, àwọn API tó ṣe é lò pẹ̀lú Anthropic àti ní ìlànà Ollama àti àwọn àwòṣe Safetensors.</p>
+    <p data-i18n="3463c83b" class="sub">Fáìlì aláṣẹ kan tó tó 16 sí 20 MB. A fi àwọn ìjíròrò rẹ pamọ́ ní ìfarasìn sórí kọ̀ǹpútà rẹ. Kò sí telemetry: a máa lo nẹ́tíwọ́ọ̀kì nìkan nígbà tí o bá tẹ ìgbàsílẹ̀.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ibi ìpamọ́ GitHub</a> <a class="btn secondary" href="#build">Kọ́ láti orísun kóòdù</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Ipò iṣẹ́ àkànṣe">
       <li data-i18n="265f778d">a kọ ọ́ ní Rust</li>
-      <li data-i18n="141ded90">àwọn àwòṣe GGUF</li>
+      <li data-i18n="3159dad6">Àwọn àwòṣe GGUF, MLX àti safetensors</li>
       <li data-i18n="bd8e2965">èdè ojú-ìwé 34</li>
-      <li data-i18n="c41a16e6">API tó bá OpenAI mu</li>
+      <li data-i18n="3c80be83">API tó ṣe é lò pẹ̀lú OpenAI, Anthropic àti Ollama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback nìkan</li>
       <li data-i18n="41a9ce17">ipò: ń ṣiṣẹ́, a ṣì ń ṣe àgbékalẹ̀ rẹ̀ lọ́wọ́</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Kí ni Buriti</h2>
-    <p data-i18n="55e5356b" class="kicker">Ṣiṣẹ́ àwọn LLM orísun ṣíṣí (Qwen, Llama, Gemma, Mistral, Phi) lórí kọ̀ǹpútà tìrẹ, láti inú ojú-ìwé aṣàwákiri tó mọ́, láìsí àkọọ́lẹ̀ cloud.</p>
+    <p data-i18n="dcc09aed" class="kicker">Ṣiṣẹ́ àwọn LLM orísun-ṣíṣí (Qwen, Llama, Gemma, Mistral, Phi àti àwọn mìíràn) ní ìrísí GGUF, MLX tàbí safetensors lórí kọ̀ǹpútà rẹ, láti inú ojú-ìwé aṣàwákiri tó mọ́ tàbí láti ìlà àṣẹ, láì nílò àkọọ́lẹ̀ àwọsánmọ̀.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Ìdí tí ó fi wà</h3>
-        <p data-i18n="22f6ccfc">Buriti fẹ́ jẹ́ kí àwọn àwòṣe AI <strong>wà fún gbogbo ènìyàn</strong>, pàápàá jù lọ àwọn tí a sábà máa ń fi sílẹ̀ nítorí àìsí ohun èlò: fáìlì ìṣiṣẹ́ kékeré kan tó ń bá ìrántí àti oníṣẹ́ tí o ní mu, gbogbo nǹkan ni a lè ṣètò láti ojú-ìwé wẹ́ẹ̀bù, àti yíyàn bí a ṣe ń ṣiṣẹ́ àwòṣe náà. Ollama ni ìmísí àti atọ́nà ní ìbẹ̀rẹ̀ iṣẹ́ àkànṣe yìí.</p>
+        <p data-i18n="449ebe69">Buriti fẹ́ jẹ́ kí àwọn àwòṣe AI <strong>wà ní ìkáwọ́ gbogbo ènìyàn</strong>, pàápàá àwọn tí a sábà máa ń fi sílẹ̀ nítorí àìsí ohun àmúlò: fáìlì aláṣẹ abínibí kékeré kan tó ń bá ìrántí àti pròsésọ̀ tí o ní mu, gbogbo nǹkan ni a lè ṣètò láti ojú-ìwé wẹ́ẹ̀bù, àti àṣàyàn bí a ṣe ń ṣiṣẹ́ àwòṣe náà. Ẹ́ńjìnnì Rust tirẹ̀ ni ète iṣẹ́ àkànṣe náà àti èyí tí a dámọ̀ràn; llama.cpp ni àfidípò. Ollama ni ìmísí àti atọ́nà ní ìbẹ̀rẹ̀ iṣẹ́ àkànṣe náà.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Gbogbo rẹ̀ ní Rust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Àwọn fáìlì rẹ wà níbi tí wọ́n wà</h3>
-        <p data-i18n="2b1a517f">Láti lo àwòṣe tí o ní tẹ́lẹ̀, tọ́ka Buriti sí ọ̀nà <code>.gguf</code>. A ń lo àwọn fáìlì níbi tí wọ́n wà: <strong>a kì í gbé ohunkóhun sókè tàbí dà á kọ</strong>.</p>
+        <p data-i18n="8dbd9bd0">Láti lo àwòṣe tí o ti ní, tọ́ka Buriti sí fáìlì <code>.gguf</code> tàbí sí fóldà MLX tàbí safetensors. A máa lo àwọn fáìlì ní ibi tí wọ́n wà: <strong>a kò gbé nǹkan kankan sókè tàbí dà á kọ</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Ipò:</strong> ó ń lọ lọ́wọ́ ní idàgbàsókè. A ṣe àyẹ̀wò rẹ̀ pẹ̀lú ọwọ́ lórí Windows 10 x64. Nínú ìyípo CI àkọ́kọ́ lórí àwọn ẹ̀rọ àìrí (2026-12-06), a tún kọ́ ètò náà, ó sì ṣiṣẹ́ lórí <strong>Linux x86-64, Linux ARM64 àti macOS Apple Silicon</strong>: ṣíṣe é fún ìgbà àkọ́kọ́ àti fódà profaili, gbígbà fáìlì nípasẹ̀ proxy àti TLS, àwòṣe ìríran kan àti ìwádìí àwọn ìwé yege níbẹ̀, láàrín àwọn ààlà tí a kà sísàlẹ̀. Kò sí ẹni tó lo ohun èlò náà pẹ̀lú ọwọ́ lórí àwọn ẹ̀rọ yẹn, Windows kò sì sí nínú CI. Kò tíì sí àwọn fáìlì binary.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Àwọn ẹ̀yà</h2>
     <ul>
       <li data-i18n="42b54377">Ojú-ìwé ìjíròrò pẹ̀lú ìpẹ̀kẹ́ ẹ̀gbẹ́ àwọn ìjíròrò àtẹ̀yìnwá, <strong>tí a fi pamọ́ ní ìsàpamọ́ nígbà ìpamọ́</strong>.</li>
-      <li data-i18n="f8182990"><strong>Àtòjọ àwọn àwòṣe</strong> pẹ̀lú olùpèsè, ọjọ́ ìtújáde, ìwọ̀n, ìwé-àṣẹ, àwọn agbára àti àkíyèsí "tó dára jù fún", pẹ̀lú ìmọ̀ràn "tó bá PC rẹ mu". Tàbí tọ́ka Buriti sí <code>.gguf</code> èyíkéyìí tó ti wà lórí díìsìkì.</li>
+      <li data-i18n="5cdaacbf"><strong>Àtòjọ àwòṣe</strong> pẹ̀lú olùpèsè, ọjọ́ ìtújáde, ìwọ̀n, ìwé-àṣẹ, agbára àti àkíyèsí "ó dára jù fún", pẹ̀lú ìmọ̀ràn "a dámọ̀ràn fún PC rẹ". Tàbí tọ́ka Buriti sí fáìlì <code>.gguf</code> èyíkéyìí, tàbí fóldà MLX kan, tó ti wà lórí díìsìkì.</li>
       <li data-i18n="86f4992d">Ìtọ́nisọ́nà ìṣàfilọ́lẹ̀ àkọ́kọ́ ní ìgbésẹ̀-ìgbésẹ̀: yan ẹ̀rọ, yan àwòṣe, bẹ̀rẹ̀ ìjíròrò.</li>
       <li data-i18n="114716be">Àwọn ètò inú ojú-ìwé: ẹ̀rọ, àwòṣe, àwọn okùn CPU, ìwọ̀n àyíká (context), àwọn ìpele GPU, ibùdó (port).</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: API tó bá OpenAI mu lórí <code>127.0.0.1</code> kí àwọn olóòtú lè lo àwòṣe tí a gbé wọlé fún ìjíròrò àti àkópọ̀ aládàáṣe fill-in-the-middle. <a href="#code">Àlàyé ní ìsàlẹ̀.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: API tó ṣe é lò pẹ̀lú OpenAI (<code>/v1</code>) àti, tuntun nínú 0.6.0, ọ̀kan tó ṣe é lò pẹ̀lú Anthropic (<code>POST /v1/messages</code>) àti ọ̀kan ní ìlànà Ollama (<code>/api/chat</code>, <code>/api/generate</code> àti àwọn mìíràn), gbogbo wọn lórí <code>127.0.0.1</code>, lẹ́gbẹ̀ẹ́ ara wọn lórí olupin kan náà, kí àwọn olùṣàtúnṣe àti irinṣẹ́ tí a kọ fún èyíkéyìí nínú àwọn mẹ́ta náà lè lo àwòṣe tí a ti gbé sílẹ̀ fún ìjíròrò àti àkójáde ìparí-kódù fill-in-the-middle. A máa nílò kọ́kọ́rọ́ API ti ohun èlò náà nígbà gbogbo. <a href="#code">Àlàyé kíkún ní ìsàlẹ̀.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (tuntun nínú 0.6.0): ètò kan náà jẹ́ ìlà àṣẹ pẹ̀lú (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> àti àwọn mìíràn) pẹ̀lú àbájáde <code>--json</code> àti àwọn kóòdù ìjáde fún àwọn sìkírípìtì. Ní àìyípadà <code>buriti</code> máa ń bẹ̀rẹ̀ ojú-ìwé wẹ́ẹ̀bù ó sì ń fi àpótí àṣẹ hàn nínú tẹ́mínà kan náà (<code>--no-cli</code> máa ń fi pamọ́); <code>buriti --cli</code> máa ń ṣí àpótí àṣẹ nìkan, láìsí aṣàwákiri; <code>buriti serve --no-web</code> máa ń ṣiṣẹ́ API nìkan. Ojú-ìwé <strong>Buriti CLI</strong> kan ń ṣàtòjọ gbogbo àṣẹ. <a href="#cli">Àlàyé kíkún ní ìsàlẹ̀.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Ìrísí àwòṣe mẹ́ta</strong>: <strong>GGUF</strong> (èyí tó ṣe pàtàkì jù, pẹ̀lú àtòjọ), àwọn fóldà <strong>MLX</strong> láti Hugging Face (<code>mlx-community</code>; macOS nìkan fún ìgbà yìí) àti àwọn fóldà <strong>safetensors</strong> float lásán (tuntun nínú 0.6.0: táàbù Safetensors nínú Àwọn àwòṣe pẹ̀lú àwọn àwòṣe mẹ́rin nínú àtòjọ, gbígbé wọlé nípasẹ̀ fóldà tàbí àdírẹ́sì Hugging Face, àti yíyí padà sí GGUF; ó ń ṣiṣẹ́ lórí gbogbo ẹ̀rọ ìṣiṣẹ́). Ẹ́ńjìnnì tirẹ̀ ń ka gbogbo àwọn mẹ́tẹ̀ẹ́ta; llama.cpp ń ka GGUF nìkan. <a href="#engines">Àlàyé kíkún ní ìsàlẹ̀.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Àwọn ìdáhùn gígùn yára jù lórí ẹ́ńjìnnì tirẹ̀</strong> (tuntun nínú 0.5.3, méjèèjì jẹ́ àṣàyàn): <strong>KV cache 8-bit</strong> (<code>kv_type</code> nínú Àwọn ètò; 53% ìwọ̀n cache f16; kì í ṣe aláìpàdánù: nǹkan bí ipò 1 nínú 54 ló yí tókìnì tó dára jù padà nínú méjì nínú àwọn àwòṣe ìdánwò kékeré márùn-ún) àti <strong>prompt-lookup speculative decoding</strong> (ó wà ní títàn ní àìyípadà; àbájáde rẹ̀ jọ ìtúmọ̀ lásán gan-an; 1.2 sí 1.7 ìgbà yíyára jù nínú ìdánwò wa nígbà tí ìdáhùn bá tún ọ̀rọ̀ láti inú prompt sọ, nǹkan bí iyára kan náà nínú ìjíròrò ọ̀fẹ́). A wọ̀n ọ́n lórí ẹ̀rọ àjọpín tó ní ẹrù, àwọn àwòṣe kékeré nìkan. Tuntun nínú 0.6.0: <strong>continuous batching</strong> ti ìgbésẹ̀ decode, kí àwọn ìbéèrè púpọ̀ ní àkókò kan náà lè pín ìgbà kan ṣoṣo tí a ń rékọjá àwọn ìwúwo (a ti fi hàn pé àbájáde jọra; a rí àǹfààní ní ìbéèrè 4 tàbí jù bẹ́ẹ̀ lọ lẹ́ẹ̀kan náà lórí ẹ̀rọ tó ní ẹrù, àǹfààní ní 2 kò tíì ní ẹ̀rí).</li>
       <li data-i18n="dac27670">Àwọn àkòrí ìmọ́lẹ̀ àti òkùnkùn, ẹ̀kọ́ tí a kọ́ sínú rẹ̀ àti àwọn ìkìlọ̀ lórí ojú-ìwé fún àwọn ìṣòro tó wọ́pọ̀ (PC aláìlágbára, RAM kékeré, SmartScreen, firewall, pípàdánù kọ́kọ́rọ́ ìtàn).</li>
       <li data-i18n="d6a1b685">Fáìlì ìṣiṣẹ́ kan: a fi ojú-ìwé wẹ́ẹ̀bù sínú fáìlì náà.</li>
       <li data-i18n="fffd5504">A ń gba ìgbàsílẹ̀ (àwọn àwòṣe àti ẹ̀rọ llama.cpp) nìkan nígbà tí SHA-256 wọn bá bá ara wọn mu.</li>
       <li data-i18n="69a5f3b9">So àwọn fáìlì ọ̀rọ̀, kóòdù, PDF àti Word, ohùn tàbí àwòrán, tàbí tọ́ka sí fódà kan kí o béèrè lọ́wọ́ àwọn ìwé rẹ: gbogbo rẹ̀ ń dúró lórí kọ̀ǹpútà rẹ. Ohùn (Voxtral Mini) àti àwòrán (Qwen3-VL 2B, SmolVLM) ṣì wà ní àyẹ̀wò.</li>
       <li data-i18n="b5e2d153">Gbé ìbánisọ̀rọ̀ jáde, wo token ní ìṣẹ́jú-àáyá àti lílo mẹ́mórì, kí o sì yọ àwòṣe nígbà tí kò ṣiṣẹ́.</li>
-      <li data-i18n="c02dccc9">Ẹ̀rọ tiwa: pípe iṣẹ́ (àwọn ìdílé àwòṣe kan), embeddings àti àbájáde JSON Schema.</li>
+      <li data-i18n="dff2faa8">Ẹ́ńjìnnì tirẹ̀: function calling (àwọn ìdílé àwòṣe kan), embeddings, rerank àti àbájáde JSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Dín àwòṣe kù</strong> (táàbù Àwọn àwòṣe): ó ṣe ẹ̀dà tó kéré jù ti àwòṣe tí o ní tẹ́lẹ̀ (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> tàbí <code>Q4_0</code>) pẹ̀lú quantizer Buriti fúnra rẹ̀, tí a kọ ní Rust, láìlo <code>llama-quantize</code>. Ó kọ́kọ́ fi ìwọ̀n gangan hàn, ó ṣàyẹ̀wò àyè òfìfo orí disk, a lè fagilé e, kì í sì í yí èyí tó jẹ́ ti àtilẹ̀wá padà láé. Lórí àwọn àwòṣe ìdánwò méjì, ìjáde rẹ̀ jọra báìtì sí báìtì pẹ̀lú ti llama.cpp fún àwọn ọ̀nà kíkọ yìí, níbi tí ìwọ̀n àwọn ìlà àwòṣe bá gbà. A kò tíì dán an wò lórí àwọn àwòṣe ńlá tàbí lẹ́yìn Windows.</li>
       <li data-i18n="b188c0bc"><strong>Àwọn adapter LoRA</strong>: fi fáìlì kékeré kan (èdè kan, kókó kan, ọ̀nà kíkọ kan) kún orí àwòṣe kan; a lò ó níbi tó wà, a kò sì ṣe ẹ̀dà ohunkóhun. Nínú ẹ́ńjìnì tiwa, ó ṣiṣẹ́ pẹ̀lú àwọn àwòṣe Qwen2, Qwen3 àti Llama, láìdà á mọ́ àwọn ìwọ̀n; pẹ̀lú llama.cpp, a kàn gbé e kọjá bí ó ti rí. Nínú ìdánwò kan pẹ̀lú adapter gidi, àwọn ẹ́ńjìnì méjèèjì fohùn ṣọ̀kan lórí token àkọ́kọ́ wọ́n sì yí padà ní ìwọ̀n tó jọra; ìṣẹ̀dá lọ́ra ní nǹkan bí 8% àti ìṣiṣẹ́ prompt lọ́ra ní 12 sí 19%. Ó ń ṣe ìṣirò lórí CPU, kódà nígbà tí a bá yan GPU.</li>
       <li data-i18n="f22f098a"><strong>Bọ́tìnì Túmọ̀</strong> lẹ́gbẹ̀ẹ́ àpótí ìfiránṣẹ́: ó ṣí fèrèsé kan tí ó ní àwòṣe ìtúmọ̀ tirẹ̀, tí a yàn níbẹ̀ (TranslateGemma 4B, tí a gbà sílẹ̀ láti táàbù Àwọn àwòṣe; bí kò bá tíì fi sórí ẹ̀rọ, fèrèsé náà á mú ọ lọ sí àkọsílẹ̀ rẹ̀ nínú Àwọn àwòṣe). Ó yàtọ̀ sí àwòṣe ìjíròrò, tí a kò fọwọ́ kàn. Ó ń túmọ̀ láàrin èdè 51, ó sì sọ fún ọ, fún èdè kọ̀ọ̀kan, bóyá àwọn olùṣẹ̀dá àwòṣe náà wọ̀n ọ́n dáadáa, ní ìwọ̀nba, tàbí wọn kò wọ̀n ọ́n rárá (ìdánwò tí wọ́n tẹ̀jáde). A kì í fi ọ̀rọ̀ náà pamọ́ sínú àwọn ìjíròrò rẹ.</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> ń ṣètò àwọn ìwé ní ìbámu pẹ̀lú bí wọ́n ṣe dáhùn ìbéèrè dáadáa, pẹ̀lú Qwen3-Reranker 0.6B lórí engine tiwa tàbí BGE reranker v2 m3 nípasẹ̀ llama.cpp. Nínú ìdánwò ìbéèrè 25 lórí ìwé wa, kò mú àǹfààní kankan wá, nítorí náà ìwádìí ìwé kì í lò ó àyàfi tí ìbéèrè bá béèrè fún un.</li>
-      <li data-i18n="817c2aca"><strong>Àwọn kernel K-quant àti IQ tó yára jù</strong> nínú ẹ́ńjìnnì tiwa: a tún kọ àwọn dot product Q2_K àti Q3_K àti àwọn ọ̀nà IQ, àbájáde kò yípadà rárá, bit sí bit. Nínú micro-benchmark kernel, àwọn ìbú prefill (token 4 àti 8 lẹ́ẹ̀kan náà) yára ní ìdá 12 sí 73, ìṣẹ̀dá sì yára tó ìdá 42 fún Q2_K àti Q3_K; a kò wọn ìyára gbogbo model.</li>
-      <li data-i18n="d4afbf98"><strong>Yí folda Hugging Face padà sí GGUF</strong> (nípasẹ̀ API fún ìsinsìnyí): àwọn model safetensors onífloat di fáìlì GGUF (F16, BF16, F32, tàbí tí a ṣe quantize sí Q8_0, Q4_0, Q5_0, Q4_K_M tàbí Q5_K_M) láìjáde kúrò nínú ètò náà.</li>
+      <li data-i18n="95d635bd"><strong>Àwọn kernel K-quant àti IQ tó yára jù</strong> nínú ẹ́ńjìnnì tirẹ̀: a tún kọ àwọn ìsọdipúpọ̀ dot Q2_K àti Q3_K àti àwọn ìrísí IQ, àbájáde kò yípadà bíìtì kan. Nínú micro-benchmark kernel, àwọn ìbú prefill (tókìnì 4 àti 8 lẹ́ẹ̀kan) yára jù ní 12% sí 73%, ìṣẹ̀dá sì yára tó 42% fún Q2_K àti Q3_K. Nínú 0.5.3 a tún to Q2_K àti Q3_K sínú àwọn bulọ́ọ̀kì ìlà 8 (jọra bíìtì fún bíìtì): lórí Llama 3.2 1B Q2_K prefill gbogbo àwòṣe yára jù ní 1.24 ìgbà (ìṣẹ̀dá wà nínú ariwo), ní ìfiwéra pẹ̀lú àwọn kernel tẹ́lẹ̀ lórí ẹ̀rọ tó ní ẹrù, kì í ṣe pẹ̀lú llama.cpp, nítorí náà a kò ṣàtúnṣe àwọn ìpín ọgọ́rùn-ún nínú abala Iṣẹ́-ṣíṣe. Ìtúntò IQ4_NL jẹ́ àṣàyàn tí o gbọ́dọ̀ tàn fúnra rẹ nítorí ó yí ìtẹ̀léra ìsọdipúpọ̀ padà.</li>
+      <li data-i18n="84f9c82b"><strong>Yí fóldà Hugging Face padà sí GGUF</strong> (nípasẹ̀ API, àti láti táàbù Safetensors tuntun nínú 0.6.0): àwọn àwòṣe safetensors float di fáìlì GGUF (F16, BF16, F32, tàbí tí a dín kù sí Q8_0, Q4_0, Q5_0, Q4_K_M tàbí Q5_K_M) láì kúrò nínú ètò náà.</li>
       <li data-i18n="43a0630f"><strong>Àwọn PDF tí a ṣe scan</strong>: nígbà tí PDF kò bá ní ìpele ọ̀rọ̀, a ń fi ojú ewé kan ránṣẹ́ gẹ́gẹ́ bí àwòrán sí model tó lè rí àwòrán, ojú ewé kan lẹ́ẹ̀kan, pẹ̀lú àwọn bọ́tìnì láti lọ láàrin àwọn ojú ewé.</li>
       <li data-i18n="a34fa393"><strong>Ìkọ ohùn sílẹ̀ pẹ̀lú Whisper (ẹ́ńjìnì kejì àṣàyàn)</strong>: whisper.cpp, tí a gbà sílẹ̀ pẹ̀lú àyẹ̀wò SHA-256 tí ó sì ń gbọ́ lórí <code>127.0.0.1</code> nìkan, ń fún wa ní àmì àkókò gidi fún àwọn àkọlé SRT àti VTT. Kò sí lórí macOS (kò sí binary àṣẹ). A dán an wò láti ìbẹ̀rẹ̀ dé òpin pẹ̀lú àwòṣe tó kéré jù àti ohùn àtọwọ́dá nìkan (Gẹ̀ẹ́sì tọ̀nà, Pọ́túgà kò dára pẹ̀lú àwòṣe yẹn). Ibudo àdúgbò rẹ̀ kò ní ọ̀rọ̀ aṣínà: wo <a href="#security">Ààbò</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Àwọn àbá àti ìròyìn ìṣòro</strong>: ojú ìwé Ìrànlọ́wọ́ ṣàlàyé bí a ṣe lè fi wọ́n ránṣẹ́ gẹ́gẹ́ bí <a href="https://github.com/brunoPetrim/buriti-public/issues">issues lórí GitHub</a>, pẹ̀lú àwọn fọ́ọ̀mù tí ó béèrè ohun tí ó ṣèrànwọ́ (ẹ̀rọ, ìrántí, àwòṣe, ẹ́ńjìnì) tí ó sì kìlọ̀ pé kí a má fi dátà ti ara ẹni ránṣẹ́.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Yan model ní orúkọ nínú API</strong>: pápá <code>model</code> ti <code>/v1</code> lè dárúkọ model tí a ti fi sórí ẹ̀rọ, Buriti yóò sì yípadà sí i ná (ọ̀kan ní ìgbà kan); a máa kọ orúkọ tí a kò mọ̀ dípò kí model èyíkéyìí tí ó wà ní ìgbékalẹ̀ dáhùn rẹ̀. Ìgbà tí model kọ̀ọ̀kan yóò wà ní ìgbékalẹ̀ nígbà tí kò ṣiṣẹ́ ni a lè ṣètò fún model kọ̀ọ̀kan.</li>
       <li data-i18n="f922e454"><strong>Àwọn àfikún llama.cpp</strong>: àwòrán pẹ̀lú SmolVLM nípasẹ̀ llama.cpp, àwọn àṣàyàn fún àwọn model mixture-of-experts tí ó tóbi ju video memory lọ, àti àwọn fáìlì model tí a pín sí ọ̀pọ̀ ẹ̀yà nínú katalọ́ọ̀gù. A ti ṣàyẹ̀wò lórí àwọn model kéékèèké nìkan; a kò gba àwọn ohun ńlá gan-an nínú katalọ́ọ̀gù sílẹ̀ tàbí ṣiṣẹ́ wọn rí.</li>
     </ul>
-    <p data-i18n="58ce008e">Àkójọ náà ní àwọn àwòṣe Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite àti SmolVLM láti 0.5B sí 30B, a ṣàyẹ̀wò ọ̀kọ̀ọ̀kan pẹ̀lú SHA-256 (àtòjọ wà nínú README). Àwòṣe embedding kan tún wà fún API inú ẹ̀rọ. Wo ìwé-àṣẹ àwòṣe kọ̀ọ̀kan kí o tó lò ó fún òwò: àwọn kan dí i lọ́wọ́ tàbí ní òfin tiwọn.</p>
+    <p data-i18n="2b463c00">Àtòjọ náà ní àwọn àwòṣe Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite àti SmolVLM, láti 0.5B sí 30B, pẹ̀lú àwòṣe embedding kan fún API inú kọ̀ǹpútà, tí a ṣàyẹ̀wò ọ̀kọ̀ọ̀kan pẹ̀lú SHA-256 (àtòjọ wà nínú README). Lórí macOS, táàbù MLX ń fi àwọn àwòṣe MLX 19 tí a yàn kún un (Qwen3 0.6B sí 14B, Qwen2.5 àti Qwen2.5-Coder, Llama 3.1 àti 3.2, Mistral 7B v0.3 àti Gemma 3 1B; pàtàkì jùlọ 4-bit, pẹ̀lú 8-bit fún Qwen3 0.6B àti 1.7B àti fún Gemma 3 1B). Ṣàyẹ̀wò ìwé-àṣẹ àwòṣe kọ̀ọ̀kan ṣáájú lílò fún òwò: àwọn kan ní ìdínà tàbí àwọn òfin tiwọn.</p>
     <p data-i18n="39fdb93c">Àwọn àwòṣe inú àtòjọ tí ń ṣiṣẹ́ lórí ẹ́ńjìnì llama.cpp nìkan: <strong>GLM-OCR</strong> (ń ka ọ̀rọ̀ inú àwòrán àwọn ìwé, ìwé-àṣẹ MIT), <strong>Granite Docling 258M</strong> (a ṣàyẹ̀wò rẹ̀ lórí ojú ìwé àtọwọ́dá kan nìkan), <strong>EmbeddingGemma 300M</strong> àti <strong>bge-m3</strong> (embeddings fún wíwá, kì í ṣe fún ìjíròrò) àti <strong>gpt-oss 20B</strong> (àwòṣe ìronú 12 GB: lórí kọ̀ǹpútà 16 GB, ó gba ìṣẹ́jú 11 mọ́ nǹkan láti gbéra, ó sì ṣẹ̀dá token 1 sí 3 ní ìṣẹ́jú-àáyá kan nínú ìdánwò kúkúrú).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> ń ṣiṣẹ́ nínú ẹ̀rọ Buriti fúnrarẹ̀ àti nípasẹ̀ llama.cpp (a ṣàyẹ̀wò rẹ̀ pẹ̀lú llama.cpp: àwọn id tokeni kan náà ní ọ̀rọ̀ 11 nínú 11 àti, ní ọ̀rọ̀ kúkúrú mẹ́rin, àṣìṣe sí ìtọ́kasí float ní ìwọ̀n kan náà tó dọ́gba pẹ̀lú ti llama.cpp). Ìyípadà láti ọwọ́ àwùjọ ni, fèrèsé ìtúmọ̀ sì nílò rẹ̀.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B àti Llama 8B</strong> (àwọn model ìrònú tó ń ronú nínú àwọn tag <code>&lt;think&gt;</code>) ń ṣiṣẹ́ nínú ẹ́ńjìnnì Buriti fúnra rẹ̀ àti nípasẹ̀ llama.cpp. A fi 1.5B wé llama.cpp lórí fáìlì F16: top-10 kan náà àti logit láàrin 0.0011 lórí ọ̀rọ̀ kúkúrú mẹ́rin. A ṣàyẹ̀wò 8B lórí àwọn fáìlì Q8_0 àti Q4_K_M rẹ̀: id token kan náà, id prompt chat kan náà àti top-1 kan náà lórí ọ̀rọ̀ mẹ́rin. Distill 14B ń ṣiṣẹ́ nípasẹ̀ llama.cpp nìkan.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Ẹ̀rọ méjì</h2>
-    <p data-i18n="bf246613" class="kicker">Ìwọ ni o yàn ẹ̀rọ tí yóò ṣiṣẹ́ àwòṣe náà. Ẹ̀rọ Buriti ni olórí àti èyí tí a gbà níyànjú; llama.cpp ni àfidípò.</p>
+    <p data-i18n="5ba9f383" class="kicker">Ìwọ ni o yan ẹ́ńjìnnì tó ń ṣiṣẹ́ àwòṣe náà. Ẹ́ńjìnnì tirẹ̀ ni èyí tó ṣe pàtàkì jù àti èyí tí a dámọ̀ràn; llama.cpp jẹ́ àfidípò, fún ohun tí ẹ́ńjìnnì tirẹ̀ kò ì tíì ṣiṣẹ́ àti gẹ́gẹ́ bí ìtọ́kasí fún ìfiwéra. Ìfisíléṣẹ́ tuntun máa ń bẹ̀rẹ̀ pẹ̀lú ẹ́ńjìnnì tirẹ̀ tí a yàn.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Ẹ̀rọ Buriti fúnrarẹ̀</h3>
-        <p data-i18n="20159260">Rust nìkan, tí a fi sínú fáìlì ètò náà. Ó ń ṣiṣẹ́ lórí CPU, àti bí o bá fẹ́ lórí GPU (<code>wgpu</code>). Wo <a href="#performance">Ìṣiṣẹ́</a>.</p>
+        <p data-i18n="50d23bb1">Rust mímọ́, tí a kọ́ sínú fáìlì aláṣẹ: kò sí ìgbàsílẹ̀ àti kò sí pròsésì àfikún. Ó ń ka àwọn àwòṣe <strong>GGUF</strong>, <strong>MLX</strong> àti <strong>safetensors</strong>. Ó ń ṣiṣẹ́ lórí CPU àti, bí o bá fẹ́, lórí GPU (<code>wgpu</code>). Wo <a href="#performance">Iṣẹ́-ṣíṣe</a>.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, tí a gbà sílẹ̀ pẹ̀lú àyẹ̀wò SHA-256 tí ó ń ṣiṣẹ́ bí ìlànà ọmọ. Aṣàyàn tí ó bá nǹkan mu jùlọ, pẹ̀lú ẹ̀yà Vulkan fún GPU.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, tí a gbà sílẹ̀ pẹ̀lú àyẹ̀wò SHA-256 tí a sì ń ṣiṣẹ́ gẹ́gẹ́ bí pròsésì ọmọ. Ó ń ka <strong>GGUF</strong> nìkan. Àṣàyàn tó bá a mu jù (ó ń ṣiṣẹ́ àwọn fáìlì tí ẹ́ńjìnnì tirẹ̀ kò ì tíì ṣiṣẹ́) àti, lónìí, èyí tó yára jù lórí ARM64, pẹ̀lú ẹ̀yà Vulkan fún àwọn GPU. Nígbà tí ẹ́ńjìnnì tí a fipamọ́ bá jẹ́ ti tirẹ̀ tí àwòṣe kan kò sì lè ṣiṣẹ́ níbẹ̀, Buriti (tuntun nínú 0.6.0) máa yípadà sí llama.cpp fún àwòṣe náà fúnra rẹ̀ ó sì máa sọ bẹ́ẹ̀ lójú-ìwé pẹ̀lú ìdí rẹ̀, bí a bá ti fi àpò llama.cpp sílẹ̀; bí a kò bá fi sílẹ̀, ó máa fi bọ́tìnì ìfisílẹ̀ hàn kò sì ní gba nǹkan kankan fúnra rẹ̀. A kò tíì bo: yíyí àwòṣe padà nípa orúkọ nípasẹ̀ API, àti a kò tíì gbìyànjú fáìlì gidi tí a kò ṣètìlẹ́yìn fún.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Ń ṣiṣẹ́ lórí CPU</td><td data-i18n="fb360f9c" class="yes">bẹ́ẹ̀ni</td><td data-i18n="fb360f9c" class="yes">bẹ́ẹ̀ni</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 pẹ̀lú AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">bẹ́ẹ̀ni (kernels tó ṣe kedere; ọ̀nà gbogbogbò àfidípò fún àwọn CPU mìíràn)</td><td data-i18n="fb360f9c" class="yes">bẹ́ẹ̀ni</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 pẹ̀lú NEON</td><td data-i18n="5a2b1e9d">a ti ṣe é; a jẹ́rìí rẹ̀ nípasẹ̀ ìmúrasílẹ̀ (emulation), ìkọ́ àgbélébùú, ìdánwò ara-ẹni ní àkókò ìṣiṣẹ́ àti, láti 2026-12-06, lórí àwọn ẹ̀rọ ARM64 gidi nínú CI (Linux ARM64 àti Apple M1 ìbánisọ̀rọ̀). Ó lọ́ra ju llama.cpp níbẹ̀ (Linux ARM64, ìṣiṣẹ́ kan: nǹkan bí 21 sí 43% nínú kíka prompt àti 48 sí 53% nínú ìṣẹ̀dá); llama.cpp ni àṣàyàn tó dára jù lórí ARM fún ìyára</td><td data-i18n="fb360f9c" class="yes">bẹ́ẹ̀ni</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 pẹ̀lú NEON</td><td data-i18n="71340b48">a ti ṣe é; a fi ìjẹ́rìísí hàn pẹ̀lú ìfarawé, ìkójọpọ̀ àsopọ̀-ẹ̀rọ, àyẹ̀wò ara-ẹni nígbà iṣẹ́ àti, láti 2026-12-06, lórí àwọn ẹ̀rọ ARM64 gidi nínú CI (Linux ARM64 àti Apple M1 àfarawé). Ó lọ́ra ju llama.cpp níbẹ̀ (Linux ARM64, ìṣiṣẹ́ kan: nǹkan bí 21 sí 43% nínú kíkà prompt àti 48 sí 53% nínú ìṣẹ̀dá); llama.cpp ni àṣàyàn tó dára jù lórí ARM fún iyára; àwọn kernel tí a tún tò ti 0.6.0 tuntun fún Q4_K, Q6_K, Q8_0, Q4_0 àti Q5_0 ni a ti fi hàn pé ó tọ́ pẹ̀lú ìfarawé nìkan: kò sí ohun tó ṣiṣẹ́ lórí ohun èlò ARM, a kò sì sọ iyára kankan</td><td data-i18n="fb360f9c" class="yes">bẹ́ẹ̀ni</td></tr>
           <tr><td data-i18n="53a4c8fc">Àwọn fóldà awoṣe MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS nìkan; a dán an wò lórí Windows pẹ̀lú àwọn fáìlì ìdánwò àti, nínú CI, pẹ̀lú àwọn àwòṣe Qwen3 gidi lórí runner macOS; a kò tíì lò ó pẹ̀lú ọwọ́ lórí Mac rí</td><td data-i18n="fd128635" class="no">rárá</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">àṣàyàn; a dán an wò lórí GPU kan</td><td data-i18n="4a6856d2">gẹ́gẹ́ bí llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">Àwọn fóldà safetensors float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">tuntun nínú 0.6.0 (táàbù Safetensors), lórí gbogbo ẹ̀rọ ìṣiṣẹ́; àwọn àwòṣe méjì nínú àtòjọ ni a samisi gẹ́gẹ́ bí èyí tí a ti fìdí múlẹ̀ (a fi wé llama.cpp), méjì ni a ti dánwò nìkan</td><td data-i18n="b02fd34c" class="no">rárá (yí padà sí GGUF ná)</td></tr>
+          <tr><td data-i18n="81cc0bef">KV cache 8-bit (àṣàyàn)</td><td data-i18n="5c204c4a" class="yes">bẹ́ẹ̀ni (0.5.3): 53% ti cache f16; kì í ṣe aláìpàdánù</td><td data-i18n="4a6856d2">gẹ́gẹ́ bí llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Prompt-lookup speculative decoding</td><td data-i18n="d8cbefd5" class="yes">bẹ́ẹ̀ni (0.5.3, ó wà ní títàn ní àìyípadà): àbájáde jọ ìtúmọ̀ lásán; CPU, ọ̀rọ̀ nìkan</td><td data-i18n="4a6856d2">gẹ́gẹ́ bí llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Continuous batching ti ìgbésẹ̀ decode</td><td data-i18n="df724749" class="yes">tuntun nínú 0.6.0: àwọn àwòṣe decoder lásán lórí CPU (kì í ṣe MoE, StarCoder2, Qwen3.5, gpt-oss, àwòrán tàbí ohùn); a ti fi hàn pé àbájáde jọra; a rí àǹfààní ní ìbéèrè 4 tàbí jù bẹ́ẹ̀ lọ nìkan àti lórí ẹ̀rọ tó ní ẹrù nìkan</td><td data-i18n="4a6856d2">gẹ́gẹ́ bí llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive fún ìbéèrè kọ̀ọ̀kan</td><td data-i18n="96274d34" class="no">kò tíì sí (API ní ìlànà Ollama gbà á láìní ipa)</td><td data-i18n="4a6856d2">gẹ́gẹ́ bí llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">a kọ̀ wọ́n pẹ̀lú ìfiránṣẹ́ tó ṣe kedere</td><td data-i18n="fb360f9c" class="yes">bẹ́ẹ̀ni</td></tr>
           <tr><td data-i18n="09e871c9">Àwọn àwòrán</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">rárá</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">gẹ́gẹ́ bí llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Àwọn àwòṣe MLX (macOS nìkan, a dán wọn wò nínú CI nìkan)</h3>
-    <p data-i18n="ac9aaad0">Lórí macOS, ẹ̀rọ tiwa lè ka àwọn fólda àwòṣe <strong>MLX</strong> láti Hugging Face pẹ̀lú (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> àti safetensors), ní àkọ́kọ́ fún Qwen 2 / 2.5, Qwen 3 àti Llama 3.x, ní ìwúwo 2, 3, 4, 5, 6 àti 8-bit àti float (a tún 2 sí 5 bit di pọ̀ ní pípé; a tún 6 àti 8 bit ṣe quantize sí 8-bit). A kò lo llama.cpp fún wọn, kò sì sí olùyípadà kankan: a ń ka fólda taara a sì tún ìwúwo di pọ̀ sínú àwọn bulọ́ọ̀kù ẹ̀rọ náà fúnra rẹ̀ (<code>Q4_1</code> fún 2 sí 4 bit). O tún lè tọ́ka sí fólda tó ti wà lórí disiki tàbí lẹ̀ àdírẹ́sì Hugging Face (a dán wò pẹ̀lú àwọn fólda àti olupin àfarawé nìkan). Táàbù MLX ti ojú-ìwé Àwọn àwòṣe hàn lórí gbogbo ẹ̀rọ, ṣùgbọ́n gbígba àti lílo àwọn àwòṣe wọ̀nyí ni a mú ṣiṣẹ́ lórí macOS nìkan; níbòmíràn àwọn bọ́tìnì wà ní pípa wọ́n sì sọ ìdí. Àwọn ìgbàsílẹ̀ wá láti àtòkọ tí a yàn, a sì ṣàyẹ̀wò fáìlì kọ̀ọ̀kan pẹ̀lú SHA-256.</p>
-    <div data-i18n="18836390" class="note"><strong>Ipò òtítọ́:</strong> a kọ́ ọ, a sì dán an wò lórí Windows pẹ̀lú àwọn fáìlì ìdánwò. Nínú CI, lórí runner macOS tí ó ní Apple Silicon, àwọn àwòṣe MLX Qwen3 gidi (4-bit àti 8-bit) ni a gbé sórí, wọ́n sì dáhùn ìbéèrè kan; ẹnikẹ́ni kò tíì lò ó pẹ̀lú ọwọ́ lórí Mac, àti pé ìwọ̀n 2, 3, 5 àti 6-bit àti gbígbé fólda àti àdírẹ́sì wọlé kò tíì ṣiṣẹ́ lórí Mac gidi. Ìyára kìí dúró lórí àwọn runner tí a pín, àti pé ìpéye (àwòṣe MLX 4-bit lè dín péye ju àwòṣe kan náà bí <code>Q4_K_M</code>) dá lórí àwòṣe. CPU nìkan; Phi àti àwọn àwòṣe ní ìta àwọn ẹbí òkè kò tíì ní àtìlẹ́yìn.</div>
+    <p data-i18n="34fbc998">Lórí macOS ẹ́ńjìnnì tirẹ̀ lè ka àwọn fóldà àwòṣe <strong>MLX</strong> láti Hugging Face pẹ̀lú (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> àti safetensors), fún Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 àti àwòṣe ọ̀rọ̀ ti Gemma 3 1B, ní ìwúwo 2, 3, 4, 5, 6 àti 8-bit àti float (a tún tò 2 sí 5 bit ní pípéye; a tún dín 6 àti 8 bit kù sí 8-bit). A kò lo llama.cpp fún wọn kò sì sí olùyípadà kankan: a ń ka fóldà náà tààrà a sì tún tò àwọn ìwúwo sínú àwọn bulọ́ọ̀kì ẹ́ńjìnnì fúnra rẹ̀ (<code>Q4_1</code> fún 2 sí 4 bit). O tún lè tọ́ka sí fóldà tó ti wà lórí díìsìkì tàbí lẹ̀ àdírẹ́sì Hugging Face mọ́ (a dánwò pẹ̀lú àwọn fóldà àti olupin àfarawé nìkan). Táàbù MLX ti ojú-ìwé Àwọn àwòṣe ṣe é rí lórí gbogbo ẹ̀rọ ìṣiṣẹ́, ṣùgbọ́n ìgbàsílẹ̀ àti lílo àwọn àwòṣe wọ̀nyí wà ní títàn lórí macOS nìkan; níbòmíràn a máa pa àwọn bọ́tìnì rẹ̀ a sì máa sọ ìdí. Àwọn ìgbàsílẹ̀ wá láti àtòjọ tí a yàn, a sì ṣàyẹ̀wò gbogbo fáìlì pẹ̀lú SHA-256.</p>
+    <div data-i18n="d849117e" class="note"><strong>Ipò tòótọ́:</strong> a kọ́ ọ a sì dánwò rẹ̀ lórí Windows pẹ̀lú àwọn fáìlì ìdánwò. Nínú CI, lórí ẹ̀rọ macOS Apple Silicon, a gbé àwọn àwòṣe Qwen3 MLX gidi (4-bit àti 8-bit) sílẹ̀ wọ́n sì dáhùn ìbéèrè kan; ẹnikẹ́ni kò tíì lò ó pẹ̀lú ọwọ́ lórí Mac, àti àwọn ìbú 2, 3, 5 àti 6-bit àti gbígbé fóldà àti àdírẹ́sì wọlé kò tíì ṣiṣẹ́ lórí Mac gidi. Iyára máa ń yàtọ̀ lórí àwọn ẹ̀rọ CI àjọpín, àti ìpéye (àwòṣe MLX 4-bit lè péye díẹ̀ ju àwòṣe kan náà ní <code>Q4_K_M</code>) sinmi lórí àwòṣe náà. CPU nìkan; a kò ì tíì ṣètìlẹ́yìn fún Phi, Gemma 3 4B àti èyí tó tóbi jù, àti àwọn àwòṣe lẹ́yìn àwọn ìdílé tí a dárúkọ lókè.</div>
+    <h3 data-i18n="2413dd27">Àwọn fóldà Safetensors (tuntun nínú 0.6.0)</h3>
+    <p data-i18n="17ead403">Ẹ́ńjìnnì tirẹ̀ lè ṣiṣẹ́ àwọn fóldà Hugging Face float lásán (<code>config.json</code>, <code>tokenizer.json</code> àti <code>model*.safetensors</code> bf16, f16 tàbí f32). Táàbù <strong>Safetensors</strong> tuntun ti ojú-ìwé Àwọn àwòṣe ní àwọn àwòṣe mẹ́rin nínú àtòjọ (Qwen3 0.6B àti Gemma 3 1B Instruct, tí a samisi <em>validated</em>, ìtumọ̀ rẹ̀ ni pé a ti fi wé llama.cpp tẹ́lẹ̀; Qwen2.5 0.5B Instruct àti Llama 3.2 1B Instruct, tí a samisi <em>tested</em>, ìtumọ̀ rẹ̀ ni pé wọ́n ṣiṣẹ́ wọ́n sì kọjá àyẹ̀wò iṣẹ́ àkànṣe náà ṣùgbọ́n a kò fi wé llama.cpp), ó jẹ́ kí o gbé fóldà wọlé láti díìsìkì rẹ tàbí àdírẹ́sì Hugging Face, ó sì ń yí fóldà padà sí GGUF (F16, Q8_0 tàbí Q4_K_M, pẹ̀lú ìwọ̀n tí a fihàn ṣáájú). Yàtọ̀ sí MLX, àwọn fóldà float ń ṣiṣẹ́ lórí gbogbo ẹ̀rọ ìṣiṣẹ́; a máa ń pinnu pé fóldà jẹ́ float nípa kíka àwọn àkọlé fáìlì rẹ̀, kì í ṣe nípa orúkọ rẹ̀, àwọn fóldà MLX tí a dín kù sì wà fún macOS nìkan. A ṣàyẹ̀wò àwọn fáìlì tí a yí padà lórí ẹ̀rọ kan lábẹ́ ẹrù, kì í ṣe lórí ẹ̀rọ tó parọ́rọ́; a kọ àwọn ìṣètò mìíràn ti olùyípadà pẹ̀lú ìfiránṣẹ́ tó yé kedere. A kò tíì ṣe: àtòjọ <code>/v1/models</code> kò tíì fi fóldà float hàn lẹ́yìn macOS.</p>
     <p data-i18n="a68818a8" class="muted">Ohun tí àyẹ̀wò kò bo: Gemma 3 12B sókè, àti àyíká tó ju token ẹgbẹ̀rún 8 lọ lórí àwọn àwòṣe Phi longrope.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3"><code>build.rs</code> ni ó ń fi àmì fáìlì ìṣiṣẹ́ sínú rẹ̀ nígbà ìkọ́ (ó nílò <code>windres</code> láti MinGW, tàbí <code>rc.exe</code> pẹ̀lú MSVC). Tí ìgbésẹ̀ àmì bá kùnà, ìkọ́ náà ṣì ń yọrí, àfi pé kò ní àmì. Nítorí pé a kò tíì buwọ́lùú kóòdù fáìlì ìṣiṣẹ́ náà, Windows SmartScreen tàbí antivirus rẹ lè fúnni ní ìkìlọ̀ ní ìṣàfilọ́lẹ̀ àkọ́kọ́.</p>
 
     <h3 data-i18n="5e112e7d">Linux àti macOS <span class="muted">(a kò dán wò)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>A kò dán wò:</strong> àwọn àṣẹ wọ̀nyí tẹ̀lé àwọn irinṣẹ́ Rust déédéé ṣùgbọ́n olùtọ́jú iṣẹ́ àkànṣe kò tíì ṣe wọ́n. A kí ìròyìn káàbọ̀.</div>
+    <div data-i18n="24235fc9" class="note"><strong>A kò tíì gbìyànjú pẹ̀lú ọwọ́:</strong> àwọn àṣẹ wọ̀nyí tẹ̀lé irinṣẹ́ Rust déédé. A kọ́ ètò náà ó sì ṣiṣẹ́ lórí Linux x86-64, Linux ARM64 àti macOS Apple Silicon nínú àwọn ẹ̀rọ àfarawé CI (2026-12-06), ṣùgbọ́n olùtọ́jú kò tíì ṣiṣẹ́ àwọn àṣẹ wọ̀nyí lórí àwọn ẹ̀rọ ìṣiṣẹ́ wọ̀nyẹn. A gba àwọn ìròyìn.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">Nínú káàdì <strong>"Let's get started"</strong> yan ẹ̀rọ kan (gba llama.cpp sílẹ̀, tí a ṣàyẹ̀wò pẹ̀lú SHA-256, tàbí lo ti Buriti), lẹ́yìn náà yan àwòṣe láti inú àtòjọ tàbí <code>.gguf</code> láti díìsìkì rẹ.</li>
       <li data-i18n="456b2f31">Bẹ̀rẹ̀ ẹ̀rọ náà kí o sì bẹ̀rẹ̀ ìjíròrò. Nígbà míì ẹ̀rọ náà yóò bẹ̀rẹ̀ fúnrarẹ̀.</li>
     </ol>
-    <p data-i18n="fb9634b2">Ìkọ́ release àkọ́kọ́ máa ń gba ìṣẹ́jú díẹ̀ (nǹkan bí ìṣẹ́jú 9 lórí laptop oní-cores 2, nítorí LTO) ó sì ń mú fáìlì ìṣiṣẹ́ tó tó 16 MB jáde tí ó ń ṣiṣẹ́ láti ibikíbi nínú fóldà. <code>cargo build</code> lásán náà ni a ti ṣe àtúnṣe (<code>opt-level = 3</code>), nítorí ẹ̀rọ náà lọ́ra ní nǹkan bí ìgbà 20 láìsí àtúnṣe. Dá a dúró pẹ̀lú <code>Ctrl+C</code>; àwọn ẹ̀rọ náà náà á dúró.</p>
+    <p data-i18n="df01f58b">Ìkọ́ ẹ̀yà release àkọ́kọ́ gba ìṣẹ́jú díẹ̀ (nǹkan bí ìṣẹ́jú 9 lórí kọ̀ǹpútà alágbèéká onípéènì 2, nítorí LTO) ó sì ń mú fáìlì aláṣẹ tó tó 16 sí 20 MB jáde tó ń ṣiṣẹ́ láti fóldà èyíkéyìí. <code>cargo build</code> lásán náà ni a ti ṣe é dáradára (<code>opt-level = 3</code>), nítorí ẹ́ńjìnnì náà máa ń lọ́ra ní nǹkan bí ìgbà 20 láìsí ìmúdára. Dá a dúró pẹ̀lú <code>Ctrl+C</code>; àwọn ẹ́ńjìnnì náà náà máa dúró.</p>
 
     <h3 data-i18n="75416485">Ìṣètò</h3>
     <p data-i18n="cbdff777">Àwọn ètò ojoojúmọ́ wà nínú ojú-ìwé. Àwọn environment variables wọ̀nyí wà fún ìfisílò àti ìdàgbàsókè:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Ìṣètò ẹ̀rọ</h2>
-    <p data-i18n="3159fa91" class="kicker">Olùpèsè axum kékeré kan níwájú trait <code>Engine</code> tó ní ìmúṣẹ méjì. Ojú-ìwé wẹ́ẹ̀bù àti API àwọn olóòtú kò nílò láti mọ èwo ni ó ń ṣiṣẹ́.</p>
+    <p data-i18n="51aa368b" class="kicker">Olupin axum kékeré kan níwájú trait <code>Engine</code> pẹ̀lú àwọn ìmúṣẹ méjì: ẹ́ńjìnnì Rust tirẹ̀ (èyí tó ṣe pàtàkì jù) àti llama.cpp (àfidípò). Ojú-ìwé wẹ́ẹ̀bù, ìlà àṣẹ àti àwọn API olùṣàtúnṣe kò nílò láti mọ èwo ni ó ń ṣiṣẹ́.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Ìṣàn ìbéèrè Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">Aṣàwákiri àti àwọn olóòtú kóòdù ń fi àwọn ìbéèrè HTTP ránṣẹ́ sí olùpèsè Buriti ní 127.0.0.1 ibùdó 8421. Olùpèsè náà ń lo trait Engine tó ní ìmúṣẹ méjì: ìlànà ọmọ llama-server ti llama.cpp ní 127.0.0.1 ibùdó 8081, tàbí ẹ̀rọ Rust tirẹ̀ tí ó ń ṣiṣẹ́ nínú ìlànà. Àwọn méjèèjì ń ka fáìlì àwòṣe GGUF.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">Aṣàwákiri, Buriti CLI àti àwọn olùṣàtúnṣe kódù tàbí àwọn oníbàárà API mìíràn ń dé olupin Buriti ní 127.0.0.1 ibùdó 8421. Olupin náà ń pèsè ojú-ìwé wẹ́ẹ̀bù, API tó ṣe é lò pẹ̀lú OpenAI àti API tó ṣe é lò pẹ̀lú Anthropic, ó sì ń lo trait Engine pẹ̀lú àwọn ìmúṣẹ méjì: ẹ́ńjìnnì Rust tirẹ̀, tó ń ṣiṣẹ́ nínú pròsésì náà tó sì jẹ́ ẹ́ńjìnnì pàtàkì, àti llama.cpp, àfidípò, pròsésì ọmọ llama-server ní 127.0.0.1 ibùdó 8081. Ẹ́ńjìnnì tirẹ̀ ń ka àwọn àwòṣe GGUF, MLX àti safetensors. llama.cpp ń ka àwọn àwòṣe GGUF nìkan.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Aṣàwákiri</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">ojú-ìwé wẹ́ẹ̀bù (èdè 34)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Aṣàwákiri</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">ojú-ìwé wẹ́ẹ̀bù (èdè 34)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Olóòtú kóòdù</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Olóòtú kóòdù</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Olùpèsè Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">token ìgbà /api</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">kọ́kọ́rọ́ API /v1</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">tẹ́mínà (tuntun nínú 0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, ìlànà ọmọ</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Olùpèsè Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">token ìgbà /api</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">kọ́kọ́rọ́ API /v1</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">tó ṣe é lò pẹ̀lú OpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">tó ṣe é lò pẹ̀lú Anthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (tuntun nínú 0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">ìlànà Ollama (tuntun nínú 0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Ẹ̀rọ Buriti</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, nínú ìlànà</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Ẹ̀rọ Buriti</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">ẹ́ńjìnnì pàtàkì, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, nínú ìlànà</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU àṣàyàn (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">àwòṣe</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">ẹ́ńjìnnì àfidípò</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, ìlànà ọmọ</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">ń pè</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">àwọn fóldà float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">àwọn fáìlì .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Àwọn èròjà</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Wẹ́ẹ̀bù</strong> (<code>web/</code>): HTML/JS lásán tí a fi sínú fáìlì ìṣiṣẹ́.</li>
-      <li data-i18n="19a9e41d"><strong>Olùpèsè</strong> (<code>src/server.rs</code>): àwọn ọ̀nà <code>/api</code> lẹ́yìn middleware (token ìgbà àti àyẹ̀wò <code>Host</code>); àwọn ọ̀nà tó bá OpenAI mu wà lábẹ́ <code>/v1</code>.</li>
-      <li data-i18n="0c7d8d4d"><strong>Ẹ̀rọ</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) pẹ̀lú <code>LlamaServerEngine</code> (ìlànà ọmọ) àti <code>NativeEngine</code> (nínú ìlànà).</li>
+      <li data-i18n="a47a46e5"><strong>Olupin</strong> (<code>src/server.rs</code>): àwọn ipa-ọ̀nà <code>/api</code> lẹ́yìn middleware (tókìnì ìjókòó àti àyẹ̀wò <code>Host</code>); àwọn ipa-ọ̀nà tó ṣe é lò pẹ̀lú OpenAI àti, tuntun nínú 0.6.0, ipa-ọ̀nà <code>/v1/messages</code> tó ṣe é lò pẹ̀lú Anthropic wà lábẹ́ <code>/v1</code>, àwọn ipa-ọ̀nà ní ìlànà Ollama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> àti àwọn mìíràn) sì pín ìpìlẹ̀ <code>/api</code> pẹ̀lú àwọn ipa-ọ̀nà wẹ́ẹ̀bù ṣùgbọ́n wọ́n nílò kọ́kọ́rọ́ API dípò tókìnì ìjókòó.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (tuntun nínú 0.6.0, <code>src/cli/</code>): ìlà àṣẹ Buriti; àṣẹ kọ̀ọ̀kan jẹ́ oníbàárà tín-ín-rín ti olupin tó ń ṣiṣẹ́. Ó tún lè bẹ̀rẹ̀ fúnra rẹ̀ (<code>buriti --cli</code>) tàbí pẹ̀lú API nìkan (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Ẹ́ńjìnnì</strong> (<code>src/engine/</code>): trait <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) pẹ̀lú <code>NativeEngine</code> (nínú pròsésì, èyí pàtàkì) àti <code>LlamaServerEngine</code> (pròsésì ọmọ, àfidípò).</li>
+      <li data-i18n="78b3c976"><strong>Àwọn fóldà àwòṣe</strong> (<code>src/hfmodel/</code>): ń ka àwọn fóldà MLX àti safetensors float tààrà, ó sì lè yí fóldà float padà sí GGUF.</li>
       <li data-i18n="43a4790a"><strong>Ìgbàsílẹ̀</strong> (<code>src/download.rs</code>): ìgbàsílẹ̀ ní ìṣàn pẹ̀lú ìjẹ́rìí SHA-256; a ń ṣí àwọn àkójọpọ̀ fáìlì láìṣiṣẹ́ ohunkóhun.</li>
       <li data-i18n="737ef74e"><strong>Ìtàn</strong> (<code>src/history.rs</code>): fáìlì kan fún ìjíròrò kọ̀ọ̀kan, tí a fi ChaCha20-Poly1305 pamọ́, pẹ̀lú id ìjíròrò gẹ́gẹ́ bí dátà tó so mọ́ ọn (associated data).</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Àkíyèsí ìṣètò ẹ̀rọ Buriti</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Òtítọ́ ṣáájú ìyára.</strong> Kernel kọ̀ọ̀kan ní ìdánwò lòdì sí ìtọ́kasí float. Àwọn kernels ti activation 1, 4 àti 8 gbọ́dọ̀ fún ní àbájáde tó jọra pátápátá, prefill ní ìdìpọ̀ sì gbọ́dọ̀ jọra bit-fún-bit pẹ̀lú ṣíṣe token-kan-lẹ́yìn-òmíràn, pẹ̀lú àwọn bytes KV cache.</li>
-      <li data-i18n="93395c20">Quantization ti activations sí Int8 pẹ̀lú dot products onínọ́mbà odidi (ọ̀nà tí llama.cpp ń lò), àwọn kernels AVX2 tó ṣe kedere pẹ̀lú ọ̀nà gbogbogbò àfidípò, KV cache ní f16, prefill ní ìdìpọ̀ tokens 32.</li>
+      <li data-i18n="1b3767be">Ìdínkù activation int8 pẹ̀lú ìsọdipúpọ̀ dot nọ́ńbà odidi (ọ̀nà tí llama.cpp ń lò), àwọn kernel AVX2 gbangba pẹ̀lú ọ̀nà àtẹ̀yìnwá gbogbogbò, KV cache ní f16 (tàbí ọ̀kan 8-bit àṣàyàn), prefill ní àwùjọ tókìnì 32.</li>
       <li data-i18n="b758b2de">A ń ka GGUF nípasẹ̀ <code>mmap</code> pẹ̀lú àyẹ̀wò ààlà níbi gbogbo: fáìlì tó bàjẹ́ ń mú àṣìṣe jáde, kì í ṣe panic láéláé.</li>
       <li data-i18n="f06bedd0">Kóòdù tí a kò lè dán wò lórí ẹ̀rọ ìdàgbàsókè (ARM) ni a ń tẹ̀ jáde pẹ̀lú ìmúrasílẹ̀ nínú àwọn ìdánwò, ìkọ́ àgbélébùú àti ìdánwò ara-ẹni ní àkókò ìṣiṣẹ́ tó ń padà sí ọ̀nà gbogbogbò nìkan.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">API tó bá OpenAI mu kí àwọn olóòtú kóòdù lè lo àwòṣe tí a gbé wọlé nínú Buriti fún ìjíròrò àti àkópọ̀ aládàáṣe inú ìlà. "Buriti Code" jẹ́ orúkọ ọjà.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Ìlànà API mẹ́ta lẹ́gbẹ̀ẹ́ ara wọn lórí olupin kan náà: tó ṣe é lò pẹ̀lú OpenAI (<code>/v1</code>), àti, tuntun nínú 0.6.0, tó ṣe é lò pẹ̀lú Anthropic (<code>/v1/messages</code>) àti ní ìlànà Ollama (<code>/api/chat</code> àti àwọn mìíràn), kí àwọn olùṣàtúnṣe kódù àti irinṣẹ́ tí a kọ fún èyíkéyìí nínú wọn lè lo àwòṣe tí a gbé sínú Buriti fún ìjíròrò àti ìparí-kódù inú ìlà. "Buriti Code" jẹ́ orúkọ ọjà.</p>
     <p data-i18n="aa545bdb">API náà wà ní <code>http://127.0.0.1:8421/v1</code> (lo ibùdó tí a tẹ̀ jáde ní ìbẹ̀rẹ̀), loopback nìkan. Bẹ̀rẹ̀ ẹ̀rọ náà pẹ̀lú àwòṣe kí o tó ṣe nǹkan míì: àwọn ìbéèrè tí a bá ṣe nígbà tí kò bá <code>ready</code> máa ń rí HTTP 409.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Àkópọ̀ ọ̀rọ̀ aise. Pẹ̀lú <code>suffix</code> àwòṣe náà ń kún àlàfo tó wà láàrín <code>prompt</code> (kóòdù ṣáájú atọ́ka) àti <code>suffix</code> (kóòdù lẹ́yìn rẹ̀): fill-in-the-middle, èyí ni bí àkópọ̀ aládàáṣe inú ìlà ṣe ń ṣiṣẹ́.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Ìkọsílẹ̀ fáìlì ohùn WAV; ó nílò àwòṣe ohùn.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Apá kan Responses API, láìfi ìbánisọ̀rọ̀ pamọ́.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">API Messages tó ṣe é lò pẹ̀lú Anthropic (tuntun nínú 0.6.0), ìpín kan rẹ̀, kí àwọn irinṣẹ́ tí a kọ́ fún API náà, bíi Claude Code, lè lo àwòṣe tí a gbé sílẹ̀. Kọ́kọ́rọ́ náà máa lọ sínú <code>x-api-key</code> tàbí <code>Authorization: Bearer</code>; loopback nìkan, bíi àwọn ipa-ọ̀nà <code>/v1</code> yòókù. A kọ àwọn àṣàyàn tí kò mú ṣẹ pẹ̀lú orúkọ wọn.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Ìjíròrò àti ìṣẹ̀dá ní ìlànà Ollama (tuntun nínú 0.6.0), tí a ń sàn bí ohun JSON kan fún ìlà kọ̀ọ̀kan tàbí ní ìdáhùn kan. Ó gba <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> tàbí JSON schema), <code>tools</code>, <code>images</code> àti <code>think</code>, níwọ̀n bí àwòṣe àti ẹ́ńjìnnì tí a gbé sílẹ̀ bá gbà.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings àti ìwífún àwòṣe ní ìlànà Ollama. <code>/api/version</code> máa ń dá ẹ̀yà Buriti padà, kì í ṣe ti Ollama.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Apá kan: àwọn àwòṣe inú àtòjọ Buriti nìkan (a ṣàyẹ̀wò pẹ̀lú SHA-256); a kọ àwọn àdírẹ́sì Hugging Face. A kọ <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> àti <code>/api/delete</code> pẹ̀lú orúkọ, bákan náà ni Mirostat, <code>template</code> àti <code>context</code>. Àwọn àṣàyàn tí a gbà láìní ipa (fún àpẹẹrẹ <code>num_ctx</code>) wà nínú àkọlé ìdáhùn <code>x-buriti-ignored-options</code>, <code>keep_alive</code> kò sì tíì ní ipa.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings àti ìtún-ṣètò ìwé lórí ẹ́ńjìnnì tirẹ̀ (rerank náà wà nípasẹ̀ llama.cpp pẹ̀lú BGE reranker v2 m3).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">Kọ́kọ́rọ́ API</h3>
-    <p data-i18n="42009684">A máa ń ṣẹ̀dá kọ́kọ́rọ́ tó dúró ṣinṣin nígbà tí a bá kọ́kọ́ ṣe ìṣàfilọ́lẹ̀, a ó sì fi pamọ́ sínú àkọọ́lẹ̀ olùlò rẹ lẹ́gbẹ̀ẹ́ kọ́kọ́rọ́ ìtàn (lórí Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Ojú-ìwé wẹ́ẹ̀bù náà ń fi hàn lórí ojú-ìwé <strong>API</strong>, níbi tí o ti lè tún un ṣẹ̀dá pẹ̀lú. Fi ránṣẹ́ bí <code>Authorization: Bearer &lt;key&gt;</code>. Àkọlé <code>Host</code> gbọdọ̀ jẹ́ <code>127.0.0.1:&lt;port&gt;</code> tàbí <code>localhost:&lt;port&gt;</code>. Àwọn ọ̀nà <code>/v1</code> kì í fi àkọlé CORS ránṣẹ́, nítorí náà ojú-ìwé wẹ́ẹ̀bù kò lè pè wọ́n láti inú aṣàwákiri rẹ.</p>
+    <p data-i18n="67b48ef1">A máa ṣẹ̀dá kọ́kọ́rọ́ tó dúró ṣinṣin ní ìṣiṣẹ́ àkọ́kọ́ a sì máa fi pamọ́ sínú àkọsílẹ̀ olùlò rẹ lẹ́gbẹ̀ẹ́ kọ́kọ́rọ́ ìtàn (lórí Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Ojú-ìwé wẹ́ẹ̀bù máa fi hàn lórí ojú-ìwé <strong>API</strong>, níbi tí o tún ti lè ṣẹ̀dá rẹ̀ lẹ́ẹ̀kan sí i. Fi ránṣẹ́ gẹ́gẹ́ bí <code>Authorization: Bearer &lt;key&gt;</code> (tàbí <code>x-api-key</code>). <strong>A máa nílò kọ́kọ́rọ́ nígbà gbogbo lórí gbogbo ìlànà API mẹ́tẹ̀ẹ́ta</strong>, yàtọ̀ sí Ollama fúnra rẹ̀: oníbàárà tí kò lè fi kọ́kọ́rọ́ ránṣẹ́ kò lè lo àwọn ipa-ọ̀nà ní ìlànà Ollama (pẹ̀lú ibi ìkówèé Ollama fún Python, fi ránṣẹ́ gẹ́gẹ́ bí àkọlé). Àkọlé <code>Host</code> gbọ́dọ̀ jẹ́ <code>127.0.0.1:&lt;port&gt;</code> tàbí <code>localhost:&lt;port&gt;</code>. Àwọn ipa-ọ̀nà <code>/v1</code> kì í fi àkọlé CORS ránṣẹ́, nítorí náà ojú-ìwé wẹ́ẹ̀bù kò lè pè wọ́n láti aṣàwákiri rẹ.</p>
 
     <h3 data-i18n="7ddd66b6">Gbìyànjú rẹ̀</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">ìjíròrò (àwọn àmì ìfọ̀rọ̀wérọ̀ bash; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>A kò tíì dán plugin olóòtú kankan wò láti ìbẹ̀rẹ̀ dé ìparí</strong> (Continue, Cline, JetBrains). Ọ̀nà ìbánisọ̀rọ̀ tẹ̀lé ìwé àkọsílẹ̀; a kò tíì jẹ́rìí ìbágbépọ̀ gidi.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema àti àwòrán nínú <code>/v1</code> nílò ẹ̀rọ tiwa. A kọ <code>n</code> &gt; 1. Ọ̀pọ̀ ìbéèrè lè ṣiṣẹ́ lẹ́ẹ̀kan náà, pẹ̀lú mẹ́mórì púpọ̀ síi.</li>
-        <li data-i18n="b65535f5">Ìbéèrè kan ní ìgbà kan. Ìparí aládàáṣe lè lo àwòṣe kejì bí mẹ́mórì bá gbà.</li>
+        <li data-i18n="529b2f6f">Iye àwọn ìbéèrè tó ń ṣiṣẹ́ ní àkókò kan náà jẹ́ ètò (aládàáṣiṣẹ́, ọ̀kan, tàbí tó tó 8); ìbéèrè àfikún kọ̀ọ̀kan máa ń jẹ KV cache míì nínú ìrántí. Ìparí-kódù lè lo àwòṣe kejì bí ìrántí bá gbà. Tuntun nínú 0.6.0, àwọn ìbéèrè sí àwòṣe kan náà tó dé ìgbésẹ̀ decode papọ̀ máa pín ìgbà kan ṣoṣo tí a ń rékọjá àwọn ìwúwo (continuous batching; àwọn àwòṣe decoder lásán lórí CPU nìkan).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle nílò àwòṣe tó ní tokens FIM; ẹbí Qwen2.5-Coder ń ṣiṣẹ́ nínú àwọn ẹ̀rọ méjèèjì. Àwọn ẹ̀yà instruct máa ń tẹ̀síwájú láti ṣẹ̀dá lẹ́yìn àlàfo náà, àwọn àwòṣe ìpìlẹ̀ máa ń dúró dáadáa, àwọn plugin olóòtú sì sábà máa ń gé àbájáde. A kò dán FIM wò fún àwọn ẹbí àwòṣe mìíràn.</li>
         <li data-i18n="df580c4e">Ìfàsẹ́yìn àkópọ̀ aládàáṣe sinmi lórí CPU rẹ. A wọ̀n ọ́n lẹ́ẹ̀kan, pẹ̀lú Qwen2.5-Coder 1.5B lórí i7-7500U: nǹkan bí ìṣẹ́jú-àáyá 0.3 sí 0.5 ti prefill fún tokens 15 sí 20 àti ìṣẹ̀dá nǹkan bí tokens 14/s. Ó ṣeé ṣe nìkan pẹ̀lú àwọn àwòṣe kékeré.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code kò ní ìbáṣepọ̀ kankan pẹ̀lú OpenAI, Microsoft/GitHub, JetBrains, Continue tàbí Cline, wọn kò sì fọwọ́ sí i tàbí ṣe onígbọ̀wọ́ rẹ̀. A ń lo àwọn orúkọ wọ̀nyẹn nìkan láti sọ àwọn irinṣẹ́ tí ó ń ṣiṣẹ́ pẹ̀lú wọn.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code kò ní ìbátan pẹ̀lú, kò ní ìfọwọ́sí tàbí ìtìlẹ́yìn láti ọ̀dọ̀ OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue tàbí Cline. A lo àwọn orúkọ wọ̀nyẹn nìkan láti sọ àwọn irinṣẹ́ àti ìlànà API tó ń ṣiṣẹ́ pẹ̀lú wọn. Àwọn ipa-ọ̀nà tó ṣe é lò pẹ̀lú Anthropic àti ní ìlànà Ollama tẹ̀lé àwọn ìlànà API gbangba a sì dán wọn wò pẹ̀lú ìṣàpapọ̀ ìdánwò Buriti nìkan: a kò tíì dán oníbàárà Anthropic tàbí Ollama gidi kankan (Claude Code, Open WebUI, àwọn ibi ìkówèé Ollama) wò láti ìbẹ̀rẹ̀ dé òpin pẹ̀lú wọn.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">Tuntun nínú 0.6.0. Ètò kan náà jẹ́ ìlà àṣẹ. Àṣẹ kọ̀ọ̀kan ń bá Buriti tó ń ṣiṣẹ́ sọ̀rọ̀ pẹ̀lú àwọn àwòṣe àti ètò kan náà bíi ojú-ìwé wẹ́ẹ̀bù, pẹ̀lú àbájáde <code>--json</code> àti àwọn kóòdù ìjáde fún àwọn sìkírípìtì, olupin àti CI.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Àbájáde fún ẹ̀rọ:</strong> <code>--json</code> lórí àṣẹ èyíkéyìí ń tẹ àbájáde tí ẹ̀rọ lè kà jáde (ohun JSON kan fún ìlà kọ̀ọ̀kan fún ìtẹ̀síwájú); àwọn àṣìṣe ń lọ sí stderr gẹ́gẹ́ bí JSON.</li>
+      <li data-i18n="354448cd"><strong>Àwọn kóòdù ìjáde:</strong> 0 dára, 1 àṣìṣe, 2 lílò tí kò tọ́, 3 kò sí àpẹẹrẹ tó ń ṣiṣẹ́, 4 a kò rí i.</li>
+      <li data-i18n="ad699795"><strong>Kò sí àpẹẹrẹ tó ń ṣiṣẹ́:</strong> àṣẹ tó nílò ọ̀kan máa bẹ̀rẹ̀ àpẹẹrẹ ìgbà díẹ̀ láìsí ojú-ìwé wẹ́ẹ̀bù fún gbogbo àkókò àṣẹ náà; <code>buriti ps</code> àti <code>buriti stop</code> máa ròyìn nípa èyí tó ń ṣiṣẹ́ nìkan.</li>
+      <li data-i18n="d7b7f418"><strong>Kọ́kọ́rọ́ API</strong> kì í tẹ̀ jáde láé àyàfi tí o bá béèrè (<code>buriti key --show</code>) a kì í sì í fi sórí ìlà àṣẹ láé.</li>
+      <li data-i18n="f95db0d9">Ojú-ìwé <strong>Buriti CLI</strong> tuntun nínú ojú-ìwé wẹ́ẹ̀bù ń ṣàtòjọ gbogbo àṣẹ, àṣàyàn àti àpẹẹrẹ; ọ̀rọ̀ kan náà wà nínú <code>buriti help &lt;command&gt;</code>.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">A dánwò rẹ̀ lórí Windows x86-64 nìkan àti pẹ̀lú àwọn ìdánwò aládàáṣiṣẹ́; àwọn ẹ̀yà Linux àti macOS ní kódù kan náà ṣùgbọ́n ẹnikẹ́ni kò tíì ṣiṣẹ́ rẹ̀ pẹ̀lú ọwọ́. Kò sí ìwádìí Hugging Face nínú CLI (lo <code>buriti pull owner/repo</code>). Ctrl+C nínú àpótí àṣẹ tí a fi sínú máa dá gbogbo olupin dúró: jáde kúrò nínú ìjíròrò pẹ̀lú <code>/bye</code>.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">Nínú tábìlì kejì yìí, Granite 3.1 3B-A800M nìkan ni ó wà lẹ́yìn llama.cpp (92% nínú prefill, 79% nínú ìṣẹ̀dá). Àwọn ìyípo OLMoE yàtọ̀ gidigidi (ìpín prefill 68 sí 152%), nítorí náà má ṣe gbẹ́kẹ̀lé ìlà yẹn. A kò wọn Phi-4 14B, Mistral Small 24B àti Qwen3 30B.</p>
 
-    <p data-i18n="9e1c5607">Lórí ẹ̀ńjìnnì tiwa, àwọn ọ̀nà kíkà Q2_K, Q3_K àti IQ lọ́ra: 29 sí 67% ìyára prefill llama.cpp àti 52 sí 86% ìyára ìṣẹ̀dá rẹ̀ lórí àwọn àwòṣe 0.5B àti 1B (2026-12-01). Fún wọn, yan ẹ̀ńjìnnì llama.cpp tàbí fáìlì Q4_K_M.</p>
+    <p data-i18n="5c4e7a9b">Lórí ẹ́ńjìnnì tirẹ̀, àwọn ìrísí Q2_K, Q3_K àti IQ lọ́ra: 29 sí 67% iyára prefill ti llama.cpp àti 52 sí 86% iyára ìṣẹ̀dá rẹ̀ lórí àwọn àwòṣe 0.5B àti 1B (2026-12-01). Fún wọn, fẹ́ ẹ́ńjìnnì llama.cpp tàbí fáìlì Q4_K_M. Láti ìgbà náà (0.5.3) a tún tò Q2_K àti Q3_K wọ́n sì ń yára ju ti tẹ́lẹ̀ lọ (1.24 ìgbà nínú prefill lórí Llama 3.2 1B Q2_K, pẹ̀lú àwọn kernel wa tẹ́lẹ̀ gẹ́gẹ́ bí ìpìlẹ̀, ẹ̀rọ tó ní ẹrù); a kò tún wọn àwọn ìpín ọgọ́rùn-ún yìí ní ìfiwéra pẹ̀lú llama.cpp.</p>
+    <h3 data-i18n="9638b0ca">Àwọn ìdáhùn gígùn: KV cache 8-bit àti speculative decoding (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Méjèèjì jẹ́ àwọn ètò àṣàyàn ti ẹ́ńjìnnì tirẹ̀ a sì wọ̀n wọ́n lórí kọ̀ǹpútà alágbèéká ìdàgbàsókè kan náà nígbà tí a ń pín in tó sì ní ẹrù ńlá, nítorí náà a fún ní àwọn ìpín nìkan, àwọn ìyàtọ̀ tó wà lábẹ́ nǹkan bí 10% sì jẹ́ ariwo. <strong>KV cache 8-bit</strong> ń pa 53% àwọn báìtì cache f16 mọ́; kì í ṣe aláìpàdánù (tókìnì tó dára jù yí padà ní nǹkan bí 1 nínú ipò 54 tí a yẹ̀ wò lórí méjì nínú àwọn àwòṣe kékeré márùn-ún, KL àpapọ̀ 0.0004 sí 0.012 nats), ó lọ́ra nínú attention nìkan ní àwọn àyíká tó tó tókìnì ẹgbẹ̀rún 2 ó sì yára jù lẹ́yìn náà, a kò sì wọn iyára gbogbo àwòṣe. <strong>Prompt-lookup speculative decoding</strong> ń mú àwọn tókìnì kan náà jáde gan-an bí ìtúmọ̀ lásán (a yẹ̀ ẹ́ wò lórí àwọn àwòṣe àfarawé àti fáìlì gidi márùn-ún tó tó 3B); ó yára jù ní 1.2 sí 1.7 ìgbà nígbà tí ìdáhùn bá tún ọ̀rọ̀ láti inú prompt sọ (àtúnṣe kódù, àtúnkọ) àti nǹkan bí 1.0 ìgbà nínú ìjíròrò ọ̀fẹ́. Ó wà ní píparẹ́ lórí GPU, fún àwòrán àti ohùn, StarCoder2, Qwen3.5 àti gpt-oss. A kò wọn: ARM, ẹ̀rọ tó parọ́rọ́, àwọn àwòṣe tó ju nǹkan bí 2.4 GB lọ, àti llama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (ẹ́ńjìnnì tiwa, wgpu)</h3>
     <p data-i18n="46ca552d">Lórí NVIDIA GeForce 940MX (4 GiB, Vulkan) pẹ̀lú Qwen 2.5 0.5B Q4_K_M, ẹ́ńjìnnì tiwa dé 202 tok/s ti prefill ní ìfiwéra pẹ̀lú 167 tok/s ti build Vulkan ti llama.cpp (121%), àti 22.1 tok/s ti ìṣẹ̀dá ní ìfiwéra pẹ̀lú 24.4 (91%): àárín-iye ìyípo mẹ́ta tí a ń paro lẹ́yìn ìsinmi ìṣẹ́jú-àáyá 60. GPU kan àti àwòṣe kan ni, nítorí náà kí ẹ kà á sí àmì ìtọ́kasí nìkan.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">A wọn àtìlẹ́yìn GPU lórí káàdì kékeré kan ṣoṣo.</li>
       <li data-i18n="43250925">Kò tíì sí àwọn fáìlì tí a ti kọ́ sílẹ̀, olùfisílẹ̀ tàbí ìbuwọ́lùú kóòdù síbẹ̀.</li>
       <li data-i18n="91936da2">A kọ́ àwọn àwòṣe MLX (macOS nìkan) a sì dán wọn wò lórí Windows pẹ̀lú àwọn fáìlì ìdánwò; àwọn àwòṣe Qwen3 MLX gidi ṣiṣẹ́ nínú CI lórí runner macOS, ṣùgbọ́n ẹnikẹ́ni kò tíì lò wọ́n pẹ̀lú ọwọ́ lórí Mac.</li>
+      <li data-i18n="20cb643f">Kò tíì sí nínú ẹ̀yà ètò yìí: <code>keep_alive</code> fún ìbéèrè kọ̀ọ̀kan (API ní ìlànà Ollama gbà á láìní ipa), speculative decoding pẹ̀lú àwòṣe àkọ́sílẹ̀ àti àwọn àwòṣe àdáni tí a fún lórúkọ. Gbogbo ohun tí a samisi "tuntun nínú 0.6.0" lórí ojú-ìwé yìí (Buriti CLI, àwọn API tó ṣe é lò pẹ̀lú Anthropic àti ní ìlànà Ollama, táàbù Safetensors, continuous batching, yíyí padà aládàáṣiṣẹ́ sí llama.cpp) jẹ́ tuntun ó sì ti ní ìdánwò díẹ̀ ju àwọn yòókù; a kò dán èyíkéyìí wò pẹ̀lú àwọn oníbàárà ẹnìkẹta gidi tàbí lórí Mac.</li>
+      <li data-i18n="ccec4ad9">Lórí ARM64, a ti fi hàn pé àwọn kernel tí a tún tò ti 0.6.0 tọ́ pẹ̀lú ìfarawé nìkan: kò sí ohun tó ṣiṣẹ́ lórí ohun èlò ARM, nítorí náà a kò mọ iyára ARM àti àwọn nọ́ńbà lókè ṣì ń ṣàpèjúwe àwọn kernel àtijọ́.</li>
       <li data-i18n="c86b71c7">Lórí ARM64 ẹ̀rọ tiwa tọ́ (a jẹ́rìí rẹ̀ nípasẹ̀ ìmúrasílẹ̀, ìkọ́ àgbélébùú, ìdánwò ara-ẹni àti àwọn runner CI) ṣùgbọ́n ó lọ́ra gbangba ju llama.cpp: a kò dán fóònù gidi, Raspberry Pi tàbí ẹ̀rọ Windows ARM kankan wò, àwọn nọ́mbà ìyára sì wá láti àwọn runner CI tí a pín.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">A gbèrò</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Ìyára prefill fún àwọn àwòṣe 1B sí 3B: àwọn kernels pẹ̀lú ìtọ́ni tó kéré fún multiply-accumulate kọ̀ọ̀kan, AVX-VNNI, ìkọ́ release LTO àti títún Llama 3.2 3B wọ̀n.</li>
       <li data-i18n="6df87f42">NEON: wọn àwọn kernel <code>sdot</code> tuntun lórí ARM gidi, lẹ́yìn náà mú ìyára súnmọ́ llama.cpp (ìwúwo tí a tún di pọ̀, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: ìdánwò gidi àkọ́kọ́ pẹ̀lú ọwọ́ lórí Mac (àwọn àwòṣe kékeré, logits ní ìfiwéra pẹ̀lú àwòṣe float, ìfọ̀rọ̀wérọ̀, ìyára); lẹ́yìn náà àwọn ẹbí àwòṣe síwájú sí i.</li>
-      <li data-i18n="800bc2d7">API: àwòṣe tool calling púpọ̀ sí i; dídán àwọn olóòtú gidi wò.</li>
+      <li data-i18n="67c9d379">API: àwọn àwòṣe tool-calling púpọ̀ sí i; dán àwọn olùṣàtúnṣe gidi àti àwọn oníbàárà Anthropic àti Ollama gidi wò; àwọn àdírẹ́sì Hugging Face nínú <code>/api/pull</code> ní ìlànà Ollama.</li>
+      <li data-i18n="8e290d26">Ẹ́ńjìnnì tirẹ̀: wọn continuous batching lórí ẹ̀rọ tó parọ́rọ́ (títí di ìsinsìnyí lórí èyí tó ní ẹrù nìkan), lẹ́yìn náà <code>keep_alive</code> àti ìwòye àwọn àwòṣe tí a gbé sílẹ̀.</li>
       <li data-i18n="3639d5b2">Pínpín: àwọn fáìlì tí CI kọ́ (MSVC lórí Windows), ọ̀rọ̀ aṣínà master tàbí keystore OS fún kọ́kọ́rọ́ ìtàn (àṣàyàn), àtòjọ tí a lè ṣe àtúnṣe.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Nígbà tí o bá ń wọn ìyára, ṣe àwọn ìṣiṣẹ́ àfidípò-fidípò pẹ̀lú llama.cpp, ṣe é ní tútù, tún un ṣe ní ìgbà 3 tàbí jù bẹ́ẹ̀ lọ kí o sì ròyìn ipò náà; má pe ariwo ní àǹfààní.</li>
       <li data-i18n="89ee24d6">Kà kóòdù àti àwọn fáìlì ìṣiṣẹ́ ẹni kẹta sí èyí tí a kò gbẹ́kẹ̀lé: ṣàyẹ̀wò wọn kí o tó ṣiṣẹ́ ohunkóhun.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Ṣiṣẹ́ àwọn ìdánwò pẹ̀lú <code>cargo test</code> (300+). A kí àwọn ọ̀rọ̀ ìṣòro, ìròyìn ìdánwò láti àwọn ẹ̀rọ Linux, macOS àti ARM, àti àyẹ̀wò ìtumọ̀ káàbọ̀ lórí <a href="https://github.com/brunoPetrim/buriti-public">ibi ìpamọ́ GitHub</a>.</p>
+    <p data-i18n="fad65bbb">Ṣiṣẹ́ àwọn ìdánwò pẹ̀lú <code>cargo test</code> (ó ju 1,100 ìdánwò unit lọ títí di 2026-12-08). A gba àwọn issue, ìròyìn ìdánwò láti àwọn ẹ̀rọ Linux, macOS àti ARM, àti àyẹ̀wò ìtumọ̀ lórí <a href="https://github.com/brunoPetrim/buriti-public">ibi ìpamọ́ GitHub</a>.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti dá lórí àwọn èrò àti ọ̀nà kíkọ fáìlì ti <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> àti ọ̀nà GGUF, a sì ń ṣàyẹ̀wò ẹ́ńjìnnì rẹ̀ pẹ̀lú llama.cpp.</p>
+    <p data-i18n="f2cec70c">Buriti kọ́ sórí àwọn èròǹgbà àti ìrísí fáìlì ti <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> àti ìrísí GGUF, ó ń ka ìrísí MLX tí Apple tẹ̀jáde àti ìrísí safetensors ti Hugging Face, a sì ṣàyẹ̀wò ẹ́ńjìnnì rẹ̀ pẹ̀lú llama.cpp. Buriti kò ní ìbátan pẹ̀lú, kò ní ìfọwọ́sí tàbí ìtìlẹ́yìn láti ọ̀dọ̀ Apple, Hugging Face, OpenAI, Anthropic, Ollama tàbí àwọn olùṣe àwọn àwòṣe tó lè ṣiṣẹ́.</p>
     <p data-i18n="c5bcc23b"><strong>Nípa buriti</strong></p>
     <p data-i18n="26d4f982">Ní àárín Cerrado, níbi tí oòrùn ti ń mú ilẹ̀ móoru tí ojú ọ̀run sì dà bí èyí tí kò lópin, buriti dúró bí olùṣọ́ àìsọ̀rọ̀ fún omi. <strong>Ibi tí buriti bá wà, omi wà níbẹ̀</strong>, ìlérí àtayébáyé tó ń darí àwọn arìnrìn-àjò, ẹranko àti ìran-ìran lẹ́gbẹ̀ẹ́ veredas.</p>
     <p data-i18n="af772d24">Gbòǹgbò rẹ̀ ń gbá ilẹ̀ tútù mọ́ra, ó sì ń dáàbò bo àwọn orísun tí ń bí odò. Láàárín àwọ̀ ewé jínjìn àwọn ewé rẹ̀ tó rí bí abẹ́ àti dídán wúrà àwọn èso rẹ̀, buriti sọ ilẹ̀ náà di ààbò, oúnjẹ àti ìrántí alààyè sertão.</p>

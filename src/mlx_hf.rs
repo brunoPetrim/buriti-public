@@ -342,9 +342,14 @@ async fn lookup(State(st): State<Shared>, Json(b): Json<InputBody>) -> Result<Js
 }
 
 async fn download(State(st): State<Shared>, Json(b): Json<InputBody>) -> Result<Json<Value>, ApiErr> {
-    if !hfmodel::gate::mlx_supported() {
-        return Err(err400(coded("err_mlx_platform", &[], "MLX models run only on macOS")));
-    }
+    download_impl(&st, &b.input, false).await
+}
+
+/// The folder download of both tabs. `st_tab`: the Safetensors tab (float folders only, any platform, progress kind "st" and id
+/// `st:<id>`); otherwise the MLX tab (macOS, or a float folder anywhere: the gate is decided from the config of the pinned
+/// commit, so the answer for a quantized repository off macOS now comes after the listing and `config.json`, never after a weight).
+pub(crate) async fn download_impl(st: &Shared, input: &str, st_tab: bool) -> Result<Json<Value>, ApiErr> {
+    let b = InputBody { input: input.to_string() };
     let t = hf::parse_repo_input(&b.input).map_err(err400)?;
     let id = folder_id(&t.repo).map_err(err400)?;
     if st.paths.models.join("mlx").join(&id).exists() {
@@ -353,6 +358,12 @@ async fn download(State(st): State<Shared>, Json(b): Json<InputBody>) -> Result<
     // the listing is read again: hashes and sizes always come from Hugging Face, never from the page
     let l = hf::fetch_listing_with(&t, &root_only).await.map_err(err400)?;
     let j = judge(&t, &l).await.map_err(err400)?;
+    if st_tab && j.facts.quantized {
+        return Err(err400(coded("err_st_not_float", &[&t.repo], format!("{} is quantized (MLX format); the Safetensors tab takes plain float models. Use the MLX tab.", t.repo))));
+    }
+    if !st_tab && !hfmodel::gate::mlx_supported() && j.facts.quantized {
+        return Err(err400(coded("err_mlx_platform", &[], "MLX models run only on macOS")));
+    }
     // the small files (no published SHA-256) are verified against their git blob id now; the SHA-256 of the verified bytes is
     // what the folder download checks
     let mut bytes_of: HashMap<String, Vec<u8>> = HashMap::new();
@@ -390,9 +401,21 @@ async fn download(State(st): State<Shared>, Json(b): Json<InputBody>) -> Result<
     std::fs::create_dir_all(st.paths.models.join("mlx")).map_err(|e| err400(coded("err_dl_io", &[&e.to_string()], format!("Could not read or write the file: {e}"))))?;
     std::fs::write(&note_file, note.to_string()).map_err(|e| err400(coded("err_dl_io", &[&e.to_string()], format!("Could not read or write the file: {e}"))))?;
     // the whole folder is judged once more before it appears in the list (tokenizer, every tensor name, shape and data type)
-    let check: crate::download::FolderCheck = Arc::new(|dir: &Path| if planted::is(3) { Ok(()) } else { hfmodel::arch::inspect(dir).map(|_| ()) });
-    let job = crate::mlx_api::job_id(&id);
-    if let Err(e) = st.downloads.start_folder_with(st.paths.clone(), job.clone(), id.clone(), specs, Some(check)) {
+    let float_only = st_tab || !hfmodel::gate::mlx_supported();
+    let check: crate::download::FolderCheck = Arc::new(move |dir: &Path| {
+        if planted::is(3) {
+            return Ok(());
+        }
+        let f = hfmodel::arch::inspect(dir)?;
+        // the folder must really be float when only float is allowed: judged from the tensors, not from the repository's words
+        if float_only && (f.quant() != "float" || !hfmodel::gate::folder_is_float(dir)) {
+            return Err(if st_tab { coded("err_st_not_float", &[&dir.display().to_string()], "The downloaded model is quantized (MLX format), not a plain float model.") } else { coded("err_mlx_platform", &[], "MLX models run only on macOS") });
+        }
+        Ok(())
+    });
+    let job = if st_tab { crate::st_api::job_id(&id) } else { crate::mlx_api::job_id(&id) };
+    let started = st.downloads.start_folder_kind(if st_tab { "st" } else { "mlx" }, st.paths.clone(), job.clone(), id.clone(), specs, Some(check));
+    if let Err(e) = started {
         let _ = std::fs::remove_file(&note_file);
         return Err(err400(e));
     }

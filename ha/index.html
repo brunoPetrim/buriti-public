@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="9ee465f0">Buriti - sabar LLM ta gida mai sauƙi kuma mai sauƙin samu, a cikin Rust</title>
-<meta data-i18n-a="e46ee170" name="description" content="Buriti ƙaramar uwar garken gida ce da aka rubuta da Rust tare da mahaɗar yanar gizo cikin harsuna 34. Tana gudanar da samfuran GGUF da llama.cpp ko da injinta na CPU na Rust tsantsa, kuma tana ba da API mai dacewa da OpenAI don editocin lamba. Babu telemetry.">
+<meta data-i18n-a="c9d8148b" name="description" content="Buriti ƙaramar uwar garken gida ce da aka rubuta da Rust tare da shafin yanar gizo cikin harsuna 34. Yana tafiyar da samfuran GGUF, MLX da safetensors da injin Rust tsantsa na kansa ko da llama.cpp, yana da layin umarni a ciki (Buriti CLI), kuma yana amsa tsarin API na OpenAI, Anthropic da Ollama don masu gyaran lamba da kayan aiki. Babu telemetry.">
 <link rel="canonical" href="https://buriti.ai/ha/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -72,6 +72,7 @@
       <a data-i18n="bbd80cf7" href="#build">Gini</a>
       <a data-i18n="b040b417" href="#architecture">Tsari</a>
       <a data-i18n="2f908241" href="#code">Buriti Code</a>
+      <a data-i18n="5854780c" href="#cli">Buriti CLI</a>
       <a data-i18n="63c90455" href="#performance">Aiki</a>
       <a data-i18n="f25ce1b8" href="#security">Tsaro</a>
       <a data-i18n="db07be18" href="#languages">Harsuna</a>
@@ -90,14 +91,15 @@
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Tambarin Buriti: itacen dabino na buriti mai 'ya'yan itace masu launin lemu a kan koren tuddai, kusa da kalmar buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Tambarin Buriti: itacen dabino na buriti mai 'ya'yan itace masu launin lemu a kan koren tuddai, kusa da kalmar buriti" width="1109" height="380">
     <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="87e9ffab" class="lead">Mai tafiyar da samfuran AI a gida, mai sauƙi kuma abokin mutane, wanda kowa zai iya amfani da shi, kuma yana dacewa da yanayin kwamfuta da na kuɗi daban-daban. Ƙaramar sabar gida a cikin Rust mai mu'amalar yanar gizo cikin harsuna 34, tana tafiyar da samfuran GGUF, da injuna biyu da za a zaɓa daga ciki: <strong>llama.cpp</strong>, ko <strong>injin Rust tsantsa</strong> na Buriti da kansa.</p>
-    <p data-i18n="edd10ad1" class="sub">Fayil guda mai aiwatarwa na kusan 16 MB. Ana adana hirarrakinka a ɓoye a kan kwamfutarka. Babu telemetry: ana amfani da intanet ne kawai idan ka danna zazzagewa.</p>
+    <p data-i18n="c7264dc2" class="lead">Mai tafiyar da samfuran AI na gida mai sauƙi da kirki, mai sauƙin samu ga kowa kuma mai daidaita kansa da yanayin kwamfuta da na kuɗi daban-daban. Ƙaramar uwar garken gida da aka rubuta da Rust tare da shafin yanar gizo cikin harsuna 34 wadda ke tafiyar da samfuran <strong>GGUF</strong>, <strong>MLX</strong> da <strong>safetensors</strong>, da injuna biyu da za a zaɓa daga ciki: <strong>injin Rust tsantsa</strong> na Buriti da kansa (babban) ko <strong>llama.cpp</strong> (madadin). Yana kuma da layin umarni a ciki, <strong>Buriti CLI</strong>, kuma yana magana da tsarin API uku gefe da gefe (OpenAI, Anthropic da Ollama). Sabo a 0.6.0: CLI, API masu dacewa da Anthropic da tsarin Ollama da samfuran Safetensors.</p>
+    <p data-i18n="3463c83b" class="sub">Fayil guda mai aiki kusan 16 zuwa 20 MB. Ana adana hirarrakinka a ɓoye a kan kwamfutarka. Babu telemetry: ana amfani da hanyar sadarwa ne kawai idan ka danna zazzagewa.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ma'ajiyar GitHub</a> <a class="btn secondary" href="#build">Gina daga tushen lamba</a></div>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Matsayin aikin">
       <li data-i18n="265f778d">an rubuta a Rust</li>
-      <li data-i18n="141ded90">samfuran GGUF</li>
+      <li data-i18n="3159dad6">Samfuran GGUF, MLX da safetensors</li>
       <li data-i18n="bd8e2965">harsunan mahaɗa 34</li>
-      <li data-i18n="c41a16e6">API mai dacewa da OpenAI</li>
+      <li data-i18n="3c80be83">API mai dacewa da OpenAI, Anthropic da Ollama</li>
+      <li data-i18n="5854780c">Buriti CLI</li>
       <li data-i18n="c9e0a9f4">loopback kawai</li>
       <li data-i18n="41a9ce17">matsayi: yana aiki, ana ci gaba da haɓaka shi</li>
     </ul>
@@ -107,11 +109,11 @@
 <section id="what">
   <div class="wrap">
     <h2 data-i18n="6f068341">Menene Buriti</h2>
-    <p data-i18n="55e5356b" class="kicker">Gudanar da LLM na buɗaɗɗen tushe (Qwen, Llama, Gemma, Mistral, Phi) a kwamfutarka, ta hanyar mahaɗar burauza mai tsabta, ba tare da asusun gajimare ba.</p>
+    <p data-i18n="dcc09aed" class="kicker">Tafiyar da buɗaɗɗun LLM (Qwen, Llama, Gemma, Mistral, Phi da sauransu) a tsarin GGUF, MLX ko safetensors a kan kwamfutarka, daga shafin burauza mai tsabta ko daga layin umarni, ba tare da asusun gajimare ba.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="5d740b75">Dalilin kasancewarsa</h3>
-        <p data-i18n="22f6ccfc">Buriti na son sa samfuran AI su zama <strong>masu samuwa ga kowa</strong>, musamman mutanen da yawanci ake bari a baya saboda rashin kayan aiki: fayil ɗaya ƙarami na asali wanda yake daidaita kansa da ƙwaƙwalwar ajiya da na'urar sarrafawa da kake da su, komai ana iya saita shi daga mu'amalar yanar gizo, kuma za ka zaɓi yadda ake tafiyar da samfurin. Ollama ne ya ba da kwarin gwiwa kuma ya zama jagora a farkon aikin.</p>
+        <p data-i18n="449ebe69">Buriti na nufin sa samfuran AI <strong>su isa ga kowa</strong>, musamman mutanen da yawanci ake bari a baya saboda rashin albarkatu: fayil guda ƙarami na asali mai aiki wanda ke daidaita kansa da ma'adanar ajiya da na'urar sarrafawa da kake da su, komai ana iya saita shi daga shafin yanar gizo, da zaɓin yadda ake tafiyar da samfurin. Injin Rust na kansa shi ne manufar aikin kuma shi ake ba da shawara; llama.cpp madadi ne. Ollama shi ne abin zaburarwa kuma jagora a farkon aikin.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5f140999">Komai a Rust</h3>
@@ -119,7 +121,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="feca2b01">Fayilolinka suna nan a inda suke</h3>
-        <p data-i18n="2b1a517f">Don amfani da samfurin da kake da shi, nuna wa Buriti hanyar <code>.gguf</code>. Ana amfani da fayiloli a inda suke: <strong>ba a loda ko kwafar komai ba</strong>.</p>
+        <p data-i18n="8dbd9bd0">Don amfani da samfurin da kake da shi, nuna wa Buriti fayil ɗin <code>.gguf</code> ko babban fayil na MLX ko safetensors. Ana amfani da fayilolin a inda suke: <strong>ba a ɗora ko kwafi komai ba</strong>.</p>
       </div>
     </div>
     <div data-i18n="51ebe233" class="note"><strong>Matsayi:</strong> ana ci gaba da ginawa sosai. An gwada da hannu a Windows 10 x64. A zagayen CI na farko a kan injunan kama-da-wane (2026-12-06), an gina shirin kuma ya yi aiki a kan <strong>Linux x86-64, Linux ARM64 da macOS Apple Silicon</strong> ma: gudanarwa ta farko da babban fayil na bayanan martaba, zazzagewa ta proxy da ta TLS, samfurin gani guda ɗaya da binciken takardu sun yi nasara a can, cikin iyakokin da aka lissafa a ƙasa. Babu wanda ya yi amfani da manhajar da hannu a waɗannan tsare-tsaren, kuma Windows ba ya cikin CI. Har yanzu babu fayilolin binary.</div>
@@ -131,22 +133,25 @@
     <h2 data-i18n="fc338f87">Siffofi</h2>
     <ul>
       <li data-i18n="42b54377">Mahaɗar hira mai gefen hirarraki na baya, <strong>a ɓoye lokacin ajiya</strong>.</li>
-      <li data-i18n="f8182990"><strong>Kundin samfura</strong> mai mai bayarwa, ranar fitarwa, girma, lasisi, ƙarfi da bayanan "mafi dacewa da", tare da shawarar "abin da ya dace da PC ɗinka". Ko kuma ka nuna wa Buriti kowane <code>.gguf</code> da ke kan faifai.</li>
+      <li data-i18n="5cdaacbf"><strong>Kundin samfura</strong> mai mai bayarwa, ranar fitarwa, girma, lasisi, ƙarfi da bayanin "mafi dacewa da", tare da shawarar "an ba da shawara don PC ɗinka". Ko kuma nuna wa Buriti kowane fayil na <code>.gguf</code> ko babban fayil na MLX da ke kan faifai.</li>
       <li data-i18n="86f4992d">Jagorar farkon gudanarwa mataki-mataki: zaɓi inji, zaɓi samfuri, fara hira.</li>
       <li data-i18n="114716be">Saituna a cikin mahaɗa: inji, samfuri, zaren CPU, girman mahallin (context), layukan GPU, tashar jiha (port).</li>
-      <li data-i18n="6d3654b2"><strong>Buriti Code</strong>: API mai dacewa da OpenAI a <code>127.0.0.1</code> don editoci su yi amfani da samfurin da aka loda don hira da cikawa ta atomatik ta fill-in-the-middle. <a href="#code">Cikakkun bayanai a ƙasa.</a></li>
+      <li data-i18n="70557916"><strong>Buriti Code</strong>: API mai dacewa da OpenAI (<code>/v1</code>) kuma, sabo a 0.6.0, wani mai dacewa da Anthropic (<code>POST /v1/messages</code>) da wani a tsarin Ollama (<code>/api/chat</code>, <code>/api/generate</code> da sauransu), duka a kan <code>127.0.0.1</code>, gefe da gefe a kan uwar garke ɗaya, don masu gyara da kayan aikin da aka rubuta wa kowane ɗaya daga cikin ukun su iya amfani da samfurin da aka ɗora don hira da kuma cikawa kai tsaye na fill-in-the-middle. Ana buƙatar maɓallin API na manhajar koyaushe. <a href="#code">Cikakken bayani a ƙasa.</a></li>
+      <li data-i18n="01795fd1"><strong>Buriti CLI</strong> (sabo a 0.6.0): shirin ɗaya shi ma layin umarni ne (<code>buriti list</code>, <code>pull</code>, <code>run</code>, <code>chat</code>, <code>config</code>, <code>doctor</code> da sauransu) da fitarwar <code>--json</code> da lambobin fita don rubutattun umarni. A asali <code>buriti</code> yana ƙaddamar da shafin yanar gizo kuma yana nuna filin umarni a tashar guda (<code>--no-cli</code> yana ɓoye shi); <code>buriti --cli</code> yana buɗe filin umarni kawai, ba tare da burauza ba; <code>buriti serve --no-web</code> yana tafiyar da API kawai. Allon <strong>Buriti CLI</strong> yana lissafa duk umarni. <a href="#cli">Cikakken bayani a ƙasa.</a></li>
+      <li data-i18n="a7fd07e1"><strong>Tsarin samfura uku</strong>: <strong>GGUF</strong> (babban, tare da kundi), manyan fayiloli na <strong>MLX</strong> daga Hugging Face (<code>mlx-community</code>; macOS kawai a yanzu) da manyan fayiloli na <strong>safetensors</strong> na float na yau da kullun (sabo a 0.6.0: shafin Safetensors a cikin Samfura da samfura huɗu daga kundi, shigo da su ta babban fayil ko adireshin Hugging Face, da jujjuyawa zuwa GGUF; yana aiki a duk tsarin aiki). Injin kansa yana karanta duka ukun; llama.cpp yana karanta GGUF kawai. <a href="#engines">Cikakken bayani a ƙasa.</a></li>
+      <li data-i18n="d6f75bc3"><strong>Amsoshi masu tsawo cikin sauri a injin kansa</strong> (sabo a 0.5.3, duka biyun zaɓi ne): <strong>KV cache na 8-bit</strong> (<code>kv_type</code> a Saituna; kashi 53% na girman cache na f16; ba ya riƙe komai cikakke: kusan wuri 1 cikin 54 ya canza mafi kyawun token a cikin biyu daga cikin ƙananan samfuran gwaji biyar) da <strong>prompt-lookup speculative decoding</strong> (a kunne a asali; fitarwar iri ɗaya ce da decoding na yau da kullun; sau 1.2 zuwa 1.7 da sauri a gwajinmu idan amsa ta maimaita rubutu daga prompt, kusan gudu ɗaya a hira ta kyauta). An auna a kan na'ura mai nauyi ta haɗin gwiwa, ƙananan samfura kawai. Sabo a 0.6.0: <strong>continuous batching</strong> na matakin decode, don buƙatu da yawa a lokaci guda su raba wucewa ɗaya kan nauyi (an tabbatar fitarwar iri ɗaya ce; an ga riba a buƙatu 4 ko fiye a lokaci guda a na'ura mai nauyi, ribar a 2 ba a tabbatar ba).</li>
       <li data-i18n="dac27670">Jigogi masu haske da duhu, koyarwa da aka gina a ciki da gargaɗi a allo kan matsalolin da aka saba (PC mai rauni, ƙarancin RAM, SmartScreen, firewall, rasa maɓallin tarihi).</li>
       <li data-i18n="d6a1b685">Fayil guda mai aiwatarwa: an saka mahaɗar yanar gizo a cikin fayil ɗin.</li>
       <li data-i18n="fffd5504">Ana karɓar zazzagewa (samfura da injin llama.cpp) ne kawai idan SHA-256 ɗinsu ya yi daidai.</li>
       <li data-i18n="69a5f3b9">Haɗa fayilolin rubutu, lambar tsari, PDF da Word, sauti ko hotuna, ko nuna babban fayil ka yi wa takardunka tambaya: komai yana zama a kwamfutarka. Sauti (Voxtral Mini) da hotuna (Qwen3-VL 2B, SmolVLM) na gwaji ne.</li>
       <li data-i18n="b5e2d153">Fitar da tattaunawa, ga token a kowace daƙiƙa da amfani da ƙwaƙwalwa, kuma sauke samfurin idan ba aiki.</li>
-      <li data-i18n="c02dccc9">Injin namu: kiran ayyuka (wasu dangin samfura), embeddings da fitarwar JSON Schema.</li>
+      <li data-i18n="dff2faa8">Injin kansa: function calling (wasu iyalan samfura), embeddings, rerank da fitarwar JSON Schema.</li>
       <li data-i18n="8e56681c"><strong>Rage girman samfuri</strong> (shafin Samfura): yana yin ƙaramar kwafin samfurin da kake da shi (<code>Q8_0</code>, <code>Q5_K_M</code>, <code>Q4_K_M</code>, <code>Q5_0</code> ko <code>Q4_0</code>) da na'urar quantizer ta Buriti da aka rubuta da Rust, ba tare da <code>llama-quantize</code> ba. Yana fara nuna ainihin girman, yana duba sararin diski da ya rage, ana iya soke shi, kuma ba ya taɓa canza na asali. A kan samfuran gwaji biyu, fitowarsa ta yi daidai bait-da-bait da ta llama.cpp ga waɗannan tsare-tsare, inda girman layukan samfurin ya yarda. Ba a gwada shi a kan manyan samfura ko a wajen Windows ba.</li>
       <li data-i18n="b188c0bc"><strong>Adaftar LoRA</strong>: ƙara ƙaramin fayil (harshe, batu, salo) a kan samfuri; ana amfani da shi a inda yake kuma ba a kwafi komai. A injin kansa yana aiki da samfuran Qwen2, Qwen3 da Llama, ba tare da haɗa shi da nauyi ba; da llama.cpp ana mika shi yadda yake. A gwaji ɗaya da adaftar gaske, injinan biyu sun yarda a kan token na farko kuma sun motsa da adadi makamancin haka; samarwa ya ragu da kusan 8% sarrafa prompt kuma ya ragu da 12 zuwa 19%. Yana lissafi a kan CPU ko da an zaɓi GPU.</li>
       <li data-i18n="f22f098a"><strong>Maɓallin Fassara</strong> kusa da akwatin saƙo: yana buɗe taga mai samfurin fassara nasa na kansa, wanda ake zaɓa a can (TranslateGemma 4B, da ake saukewa daga shafin Samfura; idan ba a shigar da shi ba, tagar tana kai ka zuwa shigarsa a cikin Samfura). Ya bambanta da samfurin tattaunawa, wanda ba a taɓa shi ba. Yana fassara tsakanin harsuna 51 kuma yana gaya maka, a kowane harshe, ko masu ƙirƙirar samfurin sun auna shi da kyau, ƙasa da haka, ko ba su auna shi ba kwata-kwata (kimantawarsu da aka buga). Ba a adana rubutun a cikin tattaunawarka.</li>
       <li data-i18n="3633ce98"><strong>Rerank API</strong>: <code>POST /v1/rerank</code> yana jera takardu gwargwadon yadda suke amsa tambaya, tare da Qwen3-Reranker 0.6B a injin namu ko BGE reranker v2 m3 ta llama.cpp. A gwajin takardunmu mai tambayoyi 25, bai kawo wata riba ba, saboda haka binciken takardu ba ya amfani da shi sai idan buƙata ta nemi hakan.</li>
-      <li data-i18n="817c2aca"><strong>Kernels na K-quant da IQ masu sauri</strong> a cikin injin kansa: an sake rubuta dot products na Q2_K da Q3_K da tsarin IQ, sakamakon bai canza ko bit ɗaya ba. A cikin ƙaramin gwajin kernel, faɗin prefill (tokens 4 da 8 a lokaci guda) ya yi sauri da kashi 12% zuwa 73%, kuma samar da rubutu ya yi sauri har kashi 42% a Q2_K da Q3_K; ba a auna saurin cikakken model ba.</li>
-      <li data-i18n="d4afbf98"><strong>Mayar da babban fayil na Hugging Face zuwa GGUF</strong> (ta hanyar API a yanzu): models na safetensors masu float suna zama fayilolin GGUF (F16, BF16, F32, ko a quantize zuwa Q8_0, Q4_0, Q5_0, Q4_K_M ko Q5_K_M) ba tare da fita daga shirin ba.</li>
+      <li data-i18n="95d635bd"><strong>Kernel masu sauri na K-quant da IQ</strong> a injin kansa: an sake rubuta ƙididdigar dot na Q2_K da Q3_K da tsarin IQ, sakamako bai canza ko bit ɗaya ba. A micro-benchmark na kernel faɗin prefill (token 4 da 8 a lokaci guda) ya yi sauri da kashi 12% zuwa 73%, kuma samarwa ya yi sauri har zuwa 42% don Q2_K da Q3_K. A 0.5.3 an kuma sake tattara Q2_K da Q3_K zuwa tubalan layuka 8 (bit-bit iri ɗaya): a Llama 3.2 1B Q2_K prefill na dukan samfurin ya yi sauri sau 1.24 (samarwa a cikin hayaniya), idan aka kwatanta da kernel na baya a na'ura mai nauyi ba da llama.cpp ba, don haka ba a sabunta kashi-kashi na sashen Aiki ba. Sake tattara IQ4_NL zaɓi ne da kake kunnawa saboda yana canza tsarin tara lambobi.</li>
+      <li data-i18n="84f9c82b"><strong>Juya babban fayil na Hugging Face zuwa GGUF</strong> (ta API, da kuma daga sabon shafin Safetensors a 0.6.0): samfuran safetensors na float suna zama fayilolin GGUF (F16, BF16, F32, ko a rage zuwa Q8_0, Q4_0, Q5_0, Q4_K_M ko Q5_K_M) ba tare da barin shirin ba.</li>
       <li data-i18n="43a0630f"><strong>PDF da aka yi scan</strong>: idan PDF ba shi da layin rubutu, ana aika shafi a matsayin hoto zuwa model da ke iya ganin hotuna, shafi ɗaya a lokaci, da maɓallan canza shafi.</li>
       <li data-i18n="a34fa393"><strong>Rubuta murya da Whisper (injin na biyu na zaɓi)</strong>: whisper.cpp, da ake saukewa tare da duba SHA-256 kuma yana saurare a <code>127.0.0.1</code> kawai, yana ba da ainihin alamun lokaci don rubutun SRT da VTT. Babu shi a macOS (babu binary na hukuma). An gwada shi daga farko zuwa ƙarshe da ƙaramin samfuri kawai da muryar roba (Turanci daidai, Fotigal ba shi da kyau da wannan samfurin). Tashar cikinsa ba ta da kalmar sirri: duba <a href="#security">Tsaro</a>.</li>
       <li data-i18n="e5b5fa63"><strong>Shawarwari da rahoton matsaloli</strong>: shafin Taimako yana bayyana yadda ake aika su a matsayin <a href="https://github.com/brunoPetrim/buriti-public/issues">issues a GitHub</a>, da fom ɗin da ke tambaya abin da ke taimakawa (tsari, ƙwaƙwalwa, samfuri, injin) kuma suna gargaɗi kada a aika bayanan sirri.</li>
@@ -160,7 +165,7 @@
       <li data-i18n="5354f1c8"><strong>Zaɓi model da suna a cikin API</strong>: filin <code>model</code> na <code>/v1</code> zai iya ambaton model da aka sanya kuma Buriti yana canzawa zuwa gare shi tukuna (ɗaya a lokaci guda); ana ƙin sunan da ba a sani ba maimakon wanda ke ɗauke a yanzu ya amsa. Ana iya saita tsawon lokacin da kowane model ke ci gaba da kasancewa a ɗauke yayin rashin aiki ga kowane model.</li>
       <li data-i18n="f922e454"><strong>Ƙarin abubuwan llama.cpp</strong>: hotuna da SmolVLM ta hanyar llama.cpp, zaɓuɓɓuka don mixture-of-experts models da suka fi video memory girma, da fayilolin model da aka raba a cikin catalog. An duba a ƙananan models kawai; manyan abubuwan catalog ɗin ba a taɓa sauke su ko gudanar da su ba.</li>
     </ul>
-    <p data-i18n="58ce008e">Kundin yana da samfuran Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite da SmolVLM, daga 0.5B zuwa 30B, ana tantance kowanne da SHA-256 (jeri a README). Akwai kuma samfurin embedding don API na gida. Duba lasisin kowane samfuri kafin amfanin kasuwanci: wasu suna hana shi ko suna da nasu sharuɗɗa.</p>
+    <p data-i18n="2b463c00">Kundin yana da samfuran Qwen, Gemma, Llama, Phi, Mistral, StarCoder2, OLMoE, Granite da SmolVLM, daga 0.5B zuwa 30B, tare da samfurin embedding don API na gida, kowanne an tabbatar da SHA-256 (jerin yana cikin README). A macOS shafin MLX yana ƙara zaɓaɓɓun samfuran MLX 19 (Qwen3 0.6B zuwa 14B, Qwen2.5 da Qwen2.5-Coder, Llama 3.1 da 3.2, Mistral 7B v0.3 da Gemma 3 1B; galibi 4-bit, da 8-bit don Qwen3 0.6B da 1.7B da Gemma 3 1B). Duba lasisin kowane samfuri kafin amfani na kasuwanci: wasu suna takurawa ko suna da sharuɗɗansu.</p>
     <p data-i18n="39fdb93c">Samfuran kundin da ke aiki kawai a injin llama.cpp: <strong>GLM-OCR</strong> (yana karanta rubutu a hotunan takardu, lasisin MIT), <strong>Granite Docling 258M</strong> (an duba shi a kan shafin roba ɗaya kawai), <strong>EmbeddingGemma 300M</strong> da <strong>bge-m3</strong> (embeddings don bincike, ba don hira ba) da <strong>gpt-oss 20B</strong> (samfurin tunani na 12 GB: a kwamfuta mai 16 GB ya ɗauki kusan mintuna 11 kafin ya ɗora kuma ya samar da token 1 zuwa 3 a daƙiƙa a gajeren gwaji).</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> yana aiki a cikin injin Buriti na kansa da kuma ta llama.cpp (an duba shi da llama.cpp: ids na token iri ɗaya a rubutu 11 cikin 11 kuma, a gajerun rubutu huɗu, kuskure idan aka kwatanta da abin misali na float mai girma ɗaya daidai yake da na llama.cpp). Sauyi ne daga al'umma, kuma tagar fassara tana buƙatarsa.</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B da Llama 8B</strong> (models na tunani da ke yin tunani a cikin tags na <code>&lt;think&gt;</code>) suna aiki a cikin injin Buriti na kansa da kuma ta llama.cpp. An duba 1.5B da llama.cpp a kan fayil ɗin F16: top-10 iri ɗaya kuma logits a cikin 0.0011 a kan gajerun rubutu huɗu. An duba 8B a kan fayilolinsa na Q8_0 da Q4_K_M: token ids iri ɗaya, chat prompt ids iri ɗaya da top-1 iri ɗaya a kan rubutu huɗu. 14B distill yana aiki ta llama.cpp kawai.</p>
@@ -171,15 +176,15 @@
 <section id="engines">
   <div class="wrap">
     <h2 data-i18n="33cc11b2">Injuna biyu</h2>
-    <p data-i18n="bf246613" class="kicker">Kai ne ke zaɓar injin da zai gudanar da samfurin. Injin Buriti shi ne babba kuma wanda aka ba da shawarar; llama.cpp shi ne madadin.</p>
+    <p data-i18n="5ba9f383" class="kicker">Kai ne ke zaɓar injin da ke tafiyar da samfurin. Injin kansa shi ne babba kuma shi ake ba da shawara; llama.cpp madadi ne, don abin da injin kansa bai riga ya tafiyar ba da kuma a matsayin abin tunani don kwatantawa. Sabuwar shigarwa tana farawa da injin kansa a zaɓe.</p>
     <div class="grid">
       <div class="card">
         <h3 data-i18n="d504185d">Injin Buriti na kansa</h3>
-        <p data-i18n="20159260">Rust zalla, an gina shi cikin fayil ɗin shirin. Yana aiki a CPU, kuma idan ana so a GPU (<code>wgpu</code>). Duba <a href="#performance">Aiki</a>.</p>
+        <p data-i18n="50d23bb1">Rust tsantsa, a ginannen cikin fayil mai aiki: babu zazzagewa kuma babu ƙarin tsari. Yana karanta samfuran <strong>GGUF</strong>, <strong>MLX</strong> da <strong>safetensors</strong>. Yana aiki a kan CPU kuma, idan ka so, a kan GPU (<code>wgpu</code>). Duba <a href="#performance">Aiki</a>.</p>
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="80d9ae3e"><code>llama-server</code>, ana sauke shi da tantance SHA-256 kuma yana aiki a matsayin ƙaramin tsari. Zaɓi mafi dacewa, tare da ginin Vulkan don GPU.</p>
+        <p data-i18n="4248b2fe"><code>llama-server</code>, ana zazzage shi tare da binciken SHA-256 kuma yana aiki a matsayin ɗan tsari. Yana karanta <strong>GGUF</strong> kawai. Zaɓi mafi dacewa (yana tafiyar da fayilolin da injin kansa bai riga ya tafiyar ba) kuma, a yau, mafi sauri a ARM64, da ginin Vulkan don GPU. Idan injin da aka adana na kansa ne kuma samfuri ba zai iya aiki a wurin ba, Buriti (sabo a 0.6.0) yana sauya zuwa llama.cpp don wannan samfurin da kansa kuma yana faɗa a allo da dalili, idan an shigar da kunshin llama.cpp; idan ba a shigar ba, yana nuna maɓallin shigarwa kuma ba ya zazzage komai da kansa. Ba a rufe ba tukuna: sauya samfura da suna ta API, kuma ba a gwada da ainihin fayil mara tallafi ba.</p>
       </div>
     </div>
 
@@ -226,9 +231,14 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">Yana gudana a CPU</td><td data-i18n="fb360f9c" class="yes">eh</td><td data-i18n="fb360f9c" class="yes">eh</td></tr>
           <tr><td data-i18n="6994ffdb">x86-64 tare da AVX2/F16C</td><td data-i18n="daf7e6f0" class="yes">eh (kernels bayyanannu; hanyar gama-gari ta maye ga sauran CPU)</td><td data-i18n="fb360f9c" class="yes">eh</td></tr>
-          <tr><td data-i18n="4a8f14b7">ARM64 tare da NEON</td><td data-i18n="5a2b1e9d">an aiwatar; an tabbatar da shi ta hanyar kwaikwayo, tattara-code ta wata na'ura dabam, gwajin kai a lokacin gudu kuma, tun 2026-12-06, a kan ainihin na'urorin ARM64 a CI (Linux ARM64 da Apple M1 na kama-da-wane). Ya fi llama.cpp jinkiri a can (Linux ARM64, gudu ɗaya: kusan 21 zuwa 43% wajen karanta prompt da 48 zuwa 53% wajen samarwa); a kan ARM, llama.cpp shi ne zaɓi mafi kyau don gudu</td><td data-i18n="fb360f9c" class="yes">eh</td></tr>
+          <tr><td data-i18n="4a8f14b7">ARM64 tare da NEON</td><td data-i18n="71340b48">an aiwatar; an tabbatar da shi ta kwaikwayo, tattarawa tsakanin dandamali, gwajin kai lokacin aiki kuma, tun 2026-12-06, a ainihin na'urorin ARM64 a CI (Linux ARM64 da Apple M1 na kwaikwayo). Ya fi llama.cpp jinkiri a can (Linux ARM64, gudu ɗaya: kusan 21 zuwa 43% wajen karanta prompt da 48 zuwa 53% wajen samarwa); llama.cpp shi ne zaɓi mafi kyau a ARM don gudu; sabbin kernel na 0.6.0 da aka sake tattarawa don Q4_K, Q6_K, Q8_0, Q4_0 da Q5_0 an tabbatar suna daidai ta kwaikwayo kawai: babu abin da ya yi aiki a kayan ARM kuma ba a da'awar kowane gudu</td><td data-i18n="fb360f9c" class="yes">eh</td></tr>
           <tr><td data-i18n="53a4c8fc">Manyan fayilolin samfuran MLX (Hugging Face)</td><td data-i18n="ede99ea3" class="no">macOS kawai; an gwada shi a Windows da fayilolin gwaji kuma, a CI, da ainihin samfuran Qwen3 a kan runner na macOS; ba a taɓa amfani da shi da hannu a Mac ba</td><td data-i18n="fd128635" class="no">a'a</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">na zaɓi; an gwada a GPU ɗaya</td><td data-i18n="4a6856d2">bisa llama.cpp</td></tr>
+          <tr><td data-i18n="e94dc459">Manyan fayilolin safetensors na float (bf16/f16)</td><td data-i18n="7a8277e1" class="yes">sabo a 0.6.0 (shafin Safetensors), a duk tsarin aiki; an yi wa samfuran kundi biyu alamar tabbatattu (an kwatanta da llama.cpp), biyu kuma an gwada kawai</td><td data-i18n="b02fd34c" class="no">a'a (fara juyawa zuwa GGUF)</td></tr>
+          <tr><td data-i18n="81cc0bef">KV cache na 8-bit (zaɓi)</td><td data-i18n="5c204c4a" class="yes">eh (0.5.3): 53% na cache na f16; ba ya riƙe komai cikakke</td><td data-i18n="4a6856d2">bisa llama.cpp</td></tr>
+          <tr><td data-i18n="647c3b87">Prompt-lookup speculative decoding</td><td data-i18n="d8cbefd5" class="yes">eh (0.5.3, a kunne a asali): fitarwar iri ɗaya ce da decoding na yau da kullun; CPU, rubutu kawai</td><td data-i18n="4a6856d2">bisa llama.cpp</td></tr>
+          <tr><td data-i18n="4afc136e">Continuous batching na matakin decode</td><td data-i18n="df724749" class="yes">sabo a 0.6.0: samfuran decoder na yau da kullun a CPU (ba MoE, StarCoder2, Qwen3.5, gpt-oss, hotuna ko sauti ba); an tabbatar fitarwar iri ɗaya ce; an ga riba a buƙatu 4 ko fiye kawai kuma a na'ura mai nauyi kawai</td><td data-i18n="4a6856d2">bisa llama.cpp</td></tr>
+          <tr><td data-i18n="37bea4b9">Keep-alive ga kowace buƙata</td><td data-i18n="96274d34" class="no">ba tukuna (API na tsarin Ollama yana karɓa ba tare da tasiri ba)</td><td data-i18n="4a6856d2">bisa llama.cpp</td></tr>
           <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">ana ƙin su da saƙo bayyananne</td><td data-i18n="fb360f9c" class="yes">eh</td></tr>
           <tr><td data-i18n="09e871c9">Hotuna</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">a'a</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">bisa llama.cpp</td></tr>
@@ -237,8 +247,10 @@
       </table>
     </div>
     <h3 data-i18n="c5813ce2">Samfuran MLX (macOS kawai, a CI kawai aka gwada)</h3>
-    <p data-i18n="ac9aaad0">A macOS injin namu zai iya karanta manyan fayilolin samfuran <strong>MLX</strong> daga Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> da safetensors), da farko don Qwen 2 / 2.5, Qwen 3 da Llama 3.x, da nauyin 2, 3, 4, 5, 6 da 8-bit da float (ana sake marufi 2 zuwa 5 bits daidai-wa-daida; ana sake quantize 6 da 8 bits zuwa 8-bit). Ba a amfani da llama.cpp da su kuma babu wani mai canzawa: ana karanta babban fayil kai tsaye kuma ana sake marufi nauyin cikin tubalan injin ɗin kansa (<code>Q4_1</code> don 2 zuwa 4 bits). Hakanan za ka iya nuna babban fayil da ke kan diski ko ka liƙa adireshin Hugging Face (an gwada da manyan fayiloli da sabar roƙo kawai). Shafin MLX na shafin Samfura yana bayyana a kowane tsarin aiki, amma saukewa da amfani da waɗannan samfuran an kunna su a macOS kawai; a wasu wuraren maɓallansa a kashe suke kuma suna faɗin dalili. Saukewa na zuwa daga jerin da aka zaɓa kuma ana duba kowane fayil da SHA-256.</p>
-    <div data-i18n="18836390" class="note"><strong>Halin da ake ciki a gaskiya:</strong> an gina kuma an gwada shi a Windows da fayilolin gwaji. A CI, a kan runner na macOS Apple Silicon, an loda ainihin samfuran Qwen3 MLX (4-bit da 8-bit) kuma sun amsa tambaya; babu wanda ya yi amfani da shi da hannu a Mac, kuma faɗin 2, 3, 5 da 6-bit da shigo da babban fayil da adireshi ba a taɓa gudanar da su a Mac na gaske ba. Gudun yana canjawa a kan runners na haɗin gwiwa, kuma daidaito (samfurin MLX na 4-bit na iya zama bai kai daidai ba kamar samfuri ɗaya a matsayin <code>Q4_K_M</code>) ya dogara da samfurin. CPU kawai; Phi da samfuran da ba na iyalan da ke sama ba ba a tallafa musu tukuna.</div>
+    <p data-i18n="34fbc998">A macOS injin kansa zai iya karanta manyan fayilolin samfuran <strong>MLX</strong> daga Hugging Face (<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code> da safetensors), don Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3 da samfurin rubutu na Gemma 3 1B, a nauyin 2, 3, 4, 5, 6 da 8-bit da float (ana sake tattara 2 zuwa 5 bit daidai; 6 da 8 bit ana sake rage su zuwa 8-bit). Ba a amfani da llama.cpp don su kuma babu mai juyawa: ana karanta babban fayil kai tsaye kuma ana sake tattara nauyin zuwa tubalan injin na kansa (<code>Q4_1</code> don 2 zuwa 4 bit). Kana kuma iya nuna babban fayil da ke kan faifai ko liƙa adireshin Hugging Face (an gwada da manyan fayiloli da sabar na kwaikwayo kawai). Shafin MLX na shafin Samfura yana bayyane a duk tsarin aiki, amma zazzagewa da amfani da waɗannan samfuran ana kunna su a macOS kawai; a wani wuri maɓallansa a kashe suke kuma suna faɗin dalili. Zazzagewa tana zuwa daga zaɓaɓɓen jeri kuma ana duba kowane fayil da SHA-256.</p>
+    <div data-i18n="d849117e" class="note"><strong>Matsayi na gaskiya:</strong> an gina kuma an gwada a Windows da fayilolin gwaji. A CI, a na'urar macOS Apple Silicon, an ɗora ainihin samfuran Qwen3 MLX (4-bit da 8-bit) kuma sun amsa tambaya; babu wanda ya yi amfani da shi da hannu a Mac, kuma faɗin 2, 3, 5 da 6-bit da shigo da babban fayil da adireshi ba su yi aiki a ainihin Mac ba. Gudu yana canzawa a na'urorin CI na haɗin gwiwa, kuma daidaito (samfurin MLX na 4-bit na iya zama ƙasa da daidai fiye da samfuri ɗaya a <code>Q4_K_M</code>) ya dogara da samfurin. CPU kawai; Phi, Gemma 3 4B da manya, da samfuran da ba na iyalan da ke sama ba ba a tallafa musu ba tukuna.</div>
+    <h3 data-i18n="2413dd27">Manyan fayilolin Safetensors (sabo a 0.6.0)</h3>
+    <p data-i18n="17ead403">Manyan fayilolin Hugging Face na float na yau da kullun (<code>config.json</code>, <code>tokenizer.json</code> da <code>model*.safetensors</code> na bf16, f16 ko f32) injin kansa zai iya tafiyar da su. Sabon shafin <strong>Safetensors</strong> na shafin Samfura yana da samfuran kundi huɗu (Qwen3 0.6B da Gemma 3 1B Instruct, masu alamar <em>validated</em>, wato an kwatanta su da llama.cpp a baya; Qwen2.5 0.5B Instruct da Llama 3.2 1B Instruct, masu alamar <em>tested</em>, wato sun yi aiki kuma sun ci binciken aikin da kansa amma ba a kwatanta da llama.cpp ba), yana ba ka damar shigo da babban fayil daga faifanka ko adireshin Hugging Face, kuma yana juya babban fayil zuwa GGUF (F16, Q8_0 ko Q4_K_M, ana nuna girma tukuna). Ba kamar MLX ba, manyan fayilolin float suna aiki a duk tsarin aiki; ana yanke hukuncin babban fayil float ne ta karanta kanun fayilolinsa, ba da sunansa ba, kuma manyan fayilolin MLX da aka rage suna nan na macOS kawai. An bincika fayilolin da aka juya a na'ura ɗaya cikin nauyi, ba a na'ura mai natsuwa ba; ana ƙin sauran tsarin gine-ginen mai juyawa da saƙo bayyananne. Ba a yi ba: ba a ba da babban fayil na float a jerin <code>/v1/models</code> a wajen macOS ba tukuna.</p>
     <p data-i18n="a68818a8" class="muted">Tantancewa ba ta rufe ba: Gemma 3 12B zuwa sama, da mahallin da ya wuce kusan token dubu 8 a samfuran Phi masu longrope.</p>
   </div>
 </section>
@@ -266,7 +278,7 @@
     <p data-i18n="eb586bc3"><code>build.rs</code> ne ke saka alamar fayil mai aiwatarwa a lokacin gini (yana buƙatar <code>windres</code> daga MinGW, ko <code>rc.exe</code> tare da MSVC). Idan matakin alama ya gaza, ginin yana nasara har yanzu, amma ba tare da alamar ba. Saboda ba a sa wa fayil mai aiwatarwa sa hannun lamba ba tukuna, Windows SmartScreen ko antivirus ɗinka na iya yin gargaɗi a farkon gudanarwa.</p>
 
     <h3 data-i18n="5e112e7d">Linux da macOS <span class="muted">(ba a gwada ba)</span></h3>
-    <div data-i18n="29d3949e" class="note"><strong>Ba a gwada ba:</strong> waɗannan umarni suna bin kayan aikin Rust na yau da kullum amma mai kula da aikin bai aiwatar da su ba. Ana maraba da rahotanni.</div>
+    <div data-i18n="24235fc9" class="note"><strong>Ba a gwada da hannu ba:</strong> waɗannan umarni suna bin kayan aikin Rust na yau da kullun. An gina shirin kuma ya yi aiki a Linux x86-64, Linux ARM64 da macOS Apple Silicon a na'urorin kwaikwayo na CI (2026-12-06), amma mai kula bai tafiyar da waɗannan umarni da kansa a waɗannan tsarin ba. Ana maraba da rahotanni.</div>
     <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code><span class="c"># Linux: a C linker is enough (build-essential on Debian/Ubuntu). macOS: Xcode command line tools.</span>
 <span class="f">git</span> clone &lt;this repository&gt;
 <span class="f">cd</span> buriti
@@ -279,7 +291,7 @@
       <li data-i18n="e6d67975">A katin <strong>"Let's get started"</strong> zaɓi inji (zazzage llama.cpp, an tabbatar da SHA-256, ko amfani da na Buriti), sannan samfuri daga kundin ko <code>.gguf</code> daga faifanka.</li>
       <li data-i18n="456b2f31">Fara injin kuma ka yi hira. A gaba injin zai fara da kansa.</li>
     </ol>
-    <p data-i18n="fb9634b2">Ginin release na farko yana ɗaukar mintuna kaɗan (kusan mintuna 9 a laptop mai cores 2, saboda LTO) kuma yana samar da fayil mai aiwatarwa na kusan 16 MB da ke gudana daga kowane babban fayil. <code>cargo build</code> na yau da kullum shi ma an inganta shi (<code>opt-level = 3</code>), saboda injin yana jinkiri sau kusan 20 ba tare da ingantawa ba. Dakatar da <code>Ctrl+C</code>; injunan suma suna tsayawa.</p>
+    <p data-i18n="df01f58b">Ginin release na farko yana ɗaukar mintuna kaɗan (kusan mintuna 9 a kwamfutar tafi-da-gidanka mai core 2, saboda LTO) kuma yana ba da fayil mai aiki na kusan 16 zuwa 20 MB wanda ke aiki daga kowane babban fayil. <code>cargo build</code> na yau da kullun shi ma an inganta shi (<code>opt-level = 3</code>), saboda injin yana jinkiri kusan sau 20 ba tare da ingantawa ba. Tsayar da <code>Ctrl+C</code>; injunan ma suna tsayawa.</p>
 
     <h3 data-i18n="75416485">Saitunan tsari</h3>
     <p data-i18n="cbdff777">Saitunan yau da kullum suna cikin mahaɗa. Waɗannan masu canji na muhalli (environment variables) na turawa ne da haɓakawa:</p>
@@ -304,62 +316,84 @@
 <section id="architecture">
   <div class="wrap">
     <h2 data-i18n="b040b417">Tsari</h2>
-    <p data-i18n="3159fa91" class="kicker">Ƙaramar uwar garken axum a gaban trait na <code>Engine</code> mai aiwatarwa biyu. Mahaɗar yanar gizo da API na editoci ba sa buƙatar sanin wanne ke aiki.</p>
+    <p data-i18n="51aa368b" class="kicker">Ƙaramar uwar garken axum a gaban trait ɗin <code>Engine</code> mai aiwatarwa biyu: injin Rust na kansa (babban) da llama.cpp (madadi). Shafin yanar gizo, layin umarni da API na masu gyara ba sa buƙatar sanin wanne ne ke aiki.</p>
     <div class="diagram">
-      <svg viewBox="0 0 860 270" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 900 320" role="img" aria-labelledby="dg-t dg-d" xmlns="http://www.w3.org/2000/svg">
         <title data-i18n="f94dabcf" id="dg-t">Tafiyar buƙatu ta Buriti</title>
-        <desc data-i18n="b5426ecc" id="dg-d">Burauza da editocin lamba suna aika buƙatun HTTP zuwa uwar garken Buriti a 127.0.0.1 tashar jiha 8421. Uwar garken tana amfani da trait na Engine mai aiwatarwa biyu: tsarin ƙaramin ɗa na llama-server na llama.cpp a 127.0.0.1 tashar jiha 8081, ko injin Rust na kansa da ke gudana a cikin tsari. Duka biyun suna karanta fayil ɗin samfurin GGUF.</desc>
+        <desc data-i18n="61d56d42" id="dg-d">Burauza, Buriti CLI da masu gyaran lamba ko sauran abokan ciniki na API suna isa ga uwar garken Buriti a 127.0.0.1 tashar 8421. Uwar garken tana bayar da shafin yanar gizo, API mai dacewa da OpenAI da API mai dacewa da Anthropic, kuma tana amfani da trait ɗin Engine mai aiwatarwa biyu: injin Rust na kansa, wanda ke aiki a cikin tsari kuma shi ne babban injin, da llama.cpp, madadi, ɗan tsarin llama-server a 127.0.0.1 tashar 8081. Injin kansa yana karanta samfuran GGUF, MLX da safetensors. llama.cpp yana karanta samfuran GGUF kawai.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker>
         </defs>
-        <rect class="box" x="10" y="30" width="170" height="64" rx="8"/>
-        <text data-i18n="54a2cf5e" x="95" y="58" text-anchor="middle">Burauza</text>
-        <text data-i18n="5475c102" class="dim" x="95" y="78" text-anchor="middle">mahaɗar yanar gizo (harsuna 34)</text>
+        <rect class="box" x="10" y="20" width="170" height="64" rx="8"/>
+        <text data-i18n="54a2cf5e" x="95" y="48" text-anchor="middle">Burauza</text>
+        <text data-i18n="5475c102" class="dim" x="95" y="68" text-anchor="middle">mahaɗar yanar gizo (harsuna 34)</text>
 
-        <rect class="box" x="10" y="176" width="170" height="64" rx="8"/>
-        <text data-i18n="2faee521" x="95" y="204" text-anchor="middle">Editan lamba</text>
-        <text class="dim" x="95" y="224" text-anchor="middle">Continue, JetBrains...</text>
+        <rect class="box" x="10" y="128" width="170" height="64" rx="8"/>
+        <text data-i18n="2faee521" x="95" y="156" text-anchor="middle">Editan lamba</text>
+        <text class="dim" x="95" y="176" text-anchor="middle">Continue, JetBrains...</text>
 
-        <rect class="box a" x="270" y="60" width="210" height="150" rx="8"/>
-        <text data-i18n="d1f787b6" x="375" y="90" text-anchor="middle">Uwar garken Buriti</text>
-        <text class="dim" x="375" y="110" text-anchor="middle">Rust, axum</text>
-        <text class="dim" x="375" y="130" text-anchor="middle">127.0.0.1:8421</text>
-        <text data-i18n="a7a4255b" class="dim" x="375" y="156" text-anchor="middle">token na zaman /api</text>
-        <text data-i18n="e6adde0e" class="dim" x="375" y="174" text-anchor="middle">maɓallin API na /v1</text>
-        <text class="dim" x="375" y="192" text-anchor="middle">trait Engine</text>
+        <rect class="box" x="10" y="236" width="170" height="64" rx="8"/>
+        <text translate="no" x="95" y="264" text-anchor="middle">Buriti CLI</text>
+        <text data-i18n="bcee6757" class="dim" x="95" y="284" text-anchor="middle">tasha (sabo a 0.6.0)</text>
 
-        <rect class="box b" x="570" y="20" width="170" height="80" rx="8"/>
-        <text data-i18n="5c58ce00" x="655" y="48" text-anchor="middle">llama.cpp</text>
-        <text data-i18n="334724da" class="dim" x="655" y="67" text-anchor="middle">llama-server, tsarin ƙaramin ɗa</text>
-        <text class="dim" x="655" y="84" text-anchor="middle">127.0.0.1:8081</text>
+        <rect class="box a" x="260" y="20" width="220" height="280" rx="8"/>
+        <text data-i18n="d1f787b6" x="370" y="50" text-anchor="middle">Uwar garken Buriti</text>
+        <text class="dim" x="370" y="70" text-anchor="middle">Rust, axum</text>
+        <text class="dim" x="370" y="90" text-anchor="middle">127.0.0.1:8421</text>
+        <text data-i18n="a7a4255b" class="dim" x="370" y="124" text-anchor="middle">token na zaman /api</text>
+        <text data-i18n="e6adde0e" class="dim" x="370" y="148" text-anchor="middle">maɓallin API na /v1</text>
+        <text data-i18n="b10d74b5" class="dim" x="370" y="166" text-anchor="middle">mai dacewa da OpenAI</text>
+        <text data-i18n="5e008f5c" class="dim" x="370" y="182" text-anchor="middle">/v1/chat/completions ...</text>
+        <text data-i18n="8b9b1b04" class="dim" x="370" y="204" text-anchor="middle">mai dacewa da Anthropic</text>
+        <text data-i18n="2a791959" class="dim" x="370" y="220" text-anchor="middle">/v1/messages (sabo a 0.6.0)</text>
+        <text data-i18n="0810af87" class="dim" x="370" y="242" text-anchor="middle">tsarin Ollama (sabo a 0.6.0)</text>
+        <text data-i18n="2dedc1b3" class="dim" x="370" y="258" text-anchor="middle">/api/chat, /api/generate ...</text>
+        <text class="dim" x="370" y="286" text-anchor="middle">trait Engine</text>
 
-        <rect class="box a" x="570" y="170" width="170" height="80" rx="8"/>
-        <text data-i18n="f78e3a2e" x="655" y="198" text-anchor="middle">Injin Buriti</text>
-        <text data-i18n="681244e0" class="dim" x="655" y="217" text-anchor="middle">src/native, a cikin tsari</text>
-        <text data-i18n="5b33dff6" class="dim" x="655" y="234" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <rect class="box a" x="570" y="20" width="170" height="124" rx="8"/>
+        <text data-i18n="f78e3a2e" x="655" y="48" text-anchor="middle">Injin Buriti</text>
+        <text data-i18n="ddc7d2be" class="dim" x="655" y="67" text-anchor="middle">babban injin, Rust</text>
+        <text data-i18n="681244e0" class="dim" x="655" y="84" text-anchor="middle">src/native, a cikin tsari</text>
+        <text data-i18n="5b33dff6" class="dim" x="655" y="101" text-anchor="middle">CPU: AVX2 / NEON</text>
+        <text data-i18n="8f3eeaf8" class="dim" x="655" y="118" text-anchor="middle">GPU na zaɓi (wgpu)</text>
 
-        <rect class="box" x="780" y="95" width="70" height="80" rx="8"/>
-        <text x="815" y="130" text-anchor="middle">.gguf</text>
-        <text data-i18n="1d06a0d7" class="dim" x="815" y="150" text-anchor="middle">samfuri</text>
+        <rect class="box b" x="570" y="196" width="170" height="104" rx="8"/>
+        <text data-i18n="5c58ce00" x="655" y="224" text-anchor="middle">llama.cpp</text>
+        <text data-i18n="3bfad8dc" class="dim" x="655" y="243" text-anchor="middle">injin madadi</text>
+        <text data-i18n="334724da" class="dim" x="655" y="260" text-anchor="middle">llama-server, tsarin ƙaramin ɗa</text>
+        <text class="dim" x="655" y="277" text-anchor="middle">127.0.0.1:8081</text>
 
-        <line x1="180" y1="62" x2="268" y2="95" marker-end="url(#ah)"/>
-        <line x1="180" y1="208" x2="268" y2="175" marker-end="url(#ah)"/>
-        <line x1="480" y1="105" x2="568" y2="70" marker-end="url(#ah)"/>
-        <line x1="480" y1="165" x2="568" y2="200" marker-end="url(#ah)"/>
-        <line x1="740" y1="60" x2="798" y2="93" marker-end="url(#ah)"/>
-        <line x1="740" y1="210" x2="798" y2="177" marker-end="url(#ah)"/>
-        <text class="dim" x="224" y="68" text-anchor="middle">HTTP</text>
-        <text class="dim" x="224" y="206" text-anchor="middle">HTTP</text>
-        <text class="dim" x="524" y="76" text-anchor="middle">HTTP</text>
-        <text data-i18n="51b6cb25" class="dim" x="526" y="196" text-anchor="middle">kira</text>
+        <rect class="box" x="790" y="20" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="45" text-anchor="middle">MLX</text>
+        <text data-i18n="d5c31fc6" class="dim" x="840" y="63" text-anchor="middle">macOS, 2-8 bit</text>
+
+        <rect class="box" x="790" y="92" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="117" text-anchor="middle">Safetensors</text>
+        <text data-i18n="a92ebb19" class="dim" x="840" y="135" text-anchor="middle">manyan fayilolin float</text>
+
+        <rect class="box" x="790" y="196" width="100" height="56" rx="8"/>
+        <text translate="no" x="840" y="221" text-anchor="middle">GGUF</text>
+        <text data-i18n="58fac6e4" class="dim" x="840" y="239" text-anchor="middle">fayilolin .gguf</text>
+
+        <line x1="180" y1="56" x2="258" y2="90" marker-end="url(#ah)"/>
+        <line x1="180" y1="160" x2="258" y2="160" marker-end="url(#ah)"/>
+        <line x1="180" y1="266" x2="258" y2="232" marker-end="url(#ah)"/>
+        <line x1="480" y1="100" x2="568" y2="82" marker-end="url(#ah)"/>
+        <line x1="480" y1="220" x2="568" y2="246" marker-end="url(#ah)"/>
+        <line x1="740" y1="50" x2="788" y2="48" marker-end="url(#ah)"/>
+        <line x1="740" y1="90" x2="788" y2="118" marker-end="url(#ah)"/>
+        <line x1="740" y1="122" x2="788" y2="212" marker-end="url(#ah)"/>
+        <line x1="740" y1="240" x2="788" y2="232" marker-end="url(#ah)"/>
       </svg>
     </div>
 
     <h3 data-i18n="9289473e">Abubuwan haɗin</h3>
     <ul>
       <li data-i18n="0272f10e"><strong>Yanar gizo</strong> (<code>web/</code>): HTML/JS na yau da kullum da aka saka a cikin fayil mai aiwatarwa.</li>
-      <li data-i18n="19a9e41d"><strong>Uwar garken</strong> (<code>src/server.rs</code>): hanyoyin <code>/api</code> a bayan middleware (token na zama da duba <code>Host</code>); hanyoyin da suka dace da OpenAI suna ƙarƙashin <code>/v1</code>.</li>
-      <li data-i18n="0c7d8d4d"><strong>Injin</strong> (<code>src/engine/</code>): trait na <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) tare da <code>LlamaServerEngine</code> (tsarin ƙaramin ɗa) da <code>NativeEngine</code> (a cikin tsari).</li>
+      <li data-i18n="a47a46e5"><strong>Uwar garke</strong> (<code>src/server.rs</code>): hanyoyin <code>/api</code> a bayan middleware (token na zama da binciken <code>Host</code>); hanyoyin da suka dace da OpenAI kuma, sabo a 0.6.0, hanyar <code>/v1/messages</code> mai dacewa da Anthropic suna ƙarƙashin <code>/v1</code>, kuma hanyoyin tsarin Ollama (<code>/api/chat</code>, <code>/api/generate</code>, <code>/api/embed</code>, <code>/api/tags</code>, <code>/api/show</code>, <code>/api/ps</code> da sauransu) suna raba farkon <code>/api</code> da hanyoyin yanar gizo amma suna buƙatar maɓallin API maimakon token na zama.</li>
+      <li data-i18n="9c847e5a"><strong>CLI</strong> (sabo a 0.6.0, <code>src/cli/</code>): layin umarni na Buriti; kowane umarni siriri ne abokin ciniki na uwar garken da ke aiki. Hakanan yana iya farawa shi kaɗai (<code>buriti --cli</code>) ko da API kawai (<code>buriti serve --no-web</code>).</li>
+      <li data-i18n="8409a067"><strong>Injin</strong> (<code>src/engine/</code>): trait ɗin <code>Engine</code> (<code>start</code>, <code>stop</code>, <code>status</code>, <code>chat</code>, <code>complete</code>) tare da <code>NativeEngine</code> (a cikin tsari, babban) da <code>LlamaServerEngine</code> (ɗan tsari, madadi).</li>
+      <li data-i18n="78b3c976"><strong>Manyan fayilolin samfura</strong> (<code>src/hfmodel/</code>): yana karanta manyan fayilolin MLX da safetensors na float kai tsaye kuma yana iya juya babban fayil na float zuwa GGUF.</li>
       <li data-i18n="43a4790a"><strong>Zazzagewa</strong> (<code>src/download.rs</code>): zazzagewa ta kwarara tare da tabbatar da SHA-256; ana buɗe kayan da aka matse ba tare da gudanar da komai ba.</li>
       <li data-i18n="737ef74e"><strong>Tarihi</strong> (<code>src/history.rs</code>): fayil ɗaya ga kowace hira, an ɓoye shi da ChaCha20-Poly1305, id ɗin hira yana matsayin bayanan haɗin gwiwa (associated data).</li>
     </ul>
@@ -368,10 +402,11 @@
     <pre class="plain"><code><span class="t">Cargo.toml, build.rs, buriti.rc</span>   <span class="c">package, icon embedding</span>
 <span class="t">src/main.rs</span>                        <span class="c">entry point: token, auto-start engine, open browser</span>
 <span class="t">src/server.rs</span>                      <span class="c">/api routes, security (token + Host check), file browser</span>
-<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code)</span>
+<span class="t">src/openai.rs</span>                      <span class="c">/v1 OpenAI-compatible API (Buriti Code); src/anthropic.rs (/v1/messages) and src/ollama.rs (the Ollama-format routes), both new in 0.6.0</span>
 <span class="t">src/config.rs</span>                      <span class="c">settings (editable from the web UI) and paths</span>
 <span class="t">src/history.rs</span>                     <span class="c">encrypted history (ChaCha20-Poly1305)</span>
-<span class="t">src/catalog.rs</span>                     <span class="c">model catalog (metadata + SHA-256)</span>
+<span class="t">src/catalog.rs, catalog_mlx.rs</span>        <span class="c">model catalogs: GGUF and MLX (metadata + SHA-256)</span>
+<span class="t">src/hfmodel/</span>                       <span class="c">MLX and safetensors folder loader, GGUF converter</span>
 <span class="t">src/download.rs</span>                    <span class="c">verified downloads (models and the llama.cpp engine)</span>
 <span class="t">src/gpu.rs</span>                         <span class="c">best-effort GPU detection</span>
 <span class="t">src/engine/</span>                       <span class="c">Engine trait + the llama.cpp engine (child process)</span>
@@ -389,7 +424,7 @@
     <h3 data-i18n="4e40be37">Bayanan zane na injin Buriti</h3>
     <ul>
       <li data-i18n="92c558bb"><strong>Daidaito kafin sauri.</strong> Kowane kernel yana da gwaji da ma'aunin float. Dole ne kernels na activation 1, 4 da 8 su ba da sakamako iri ɗaya sosai, kuma prefill na gungu dole ne ya yi daidai bit-bit da sarrafa token-token, har da bytes na KV cache.</li>
-      <li data-i18n="93395c20">Quantization na activations zuwa Int8 tare da dot products na lambobi cikakku (dabarar da llama.cpp ke amfani da ita), kernels na AVX2 bayyanannu tare da hanyar gama-gari ta maye, KV cache a f16, prefill a gungu na tokens 32.</li>
+      <li data-i18n="1b3767be">Ƙididdigar activation ta int8 da ƙididdigar dot ta lambobi cikakku (dabarar da llama.cpp ke amfani da ita), kernel na AVX2 bayyanannu tare da madadin gama-gari, KV cache a f16 (ko na 8-bit na zaɓi), prefill a gungun token 32.</li>
       <li data-i18n="b758b2de">Ana karanta GGUF ta <code>mmap</code> tare da duba iyaka a ko'ina: fayil mara kyau yana haifar da kuskure, ba panic ba.</li>
       <li data-i18n="f06bedd0">Lambar da ba za a iya gwadawa a injin haɓakawa ba (ARM) tana fita ne kawai tare da kwaikwayo a gwaje-gwaje, gina na giciye da gwajin kai a lokacin gudanarwa wanda ke komawa hanyar gama-gari.</li>
     </ul>
@@ -399,7 +434,7 @@
 <section id="code">
   <div class="wrap">
     <h2 data-i18n="2f908241">Buriti Code</h2>
-    <p data-i18n="188a3224" class="kicker">API mai dacewa da OpenAI don editocin lamba su yi amfani da samfurin da aka loda a Buriti don hira da cikawa ta atomatik a cikin layi. "Buriti Code" sunan samfur ne.</p>
+    <p data-i18n="5b7c39d4" class="kicker">Tsarin API uku gefe da gefe a kan uwar garke ɗaya: mai dacewa da OpenAI (<code>/v1</code>) kuma, sabo a 0.6.0, mai dacewa da Anthropic (<code>/v1/messages</code>) da tsarin Ollama (<code>/api/chat</code> da sauransu), don masu gyaran lamba da kayan aikin da aka rubuta wa kowanne su iya amfani da samfurin da aka ɗora a Buriti don hira da cikawa kai tsaye a layi. "Buriti Code" sunan samfur ne.</p>
     <p data-i18n="aa545bdb">API yana a <code>http://127.0.0.1:8421/v1</code> (yi amfani da tashar jihar da aka buga a farawa), loopback kawai. Fara injin da samfuri tukuna: buƙatun da aka yi lokacin da ba <code>ready</code> ba suna samun HTTP 409.</p>
 
     <div class="tbl">
@@ -412,12 +447,17 @@
           <tr><td><code>POST /v1/completions</code></td><td data-i18n="e6fc622e">Cikawar rubutu ta danye. Da <code>suffix</code> samfurin yana cike gibin da ke tsakanin <code>prompt</code> (lamba kafin siginar rubutu) da <code>suffix</code> (lamba bayansa): fill-in-the-middle, wanda ke sa cikawa ta atomatik a cikin layi ta yi aiki.</td></tr>
           <tr><td><code>POST /v1/audio/transcriptions</code></td><td data-i18n="b7d84c3f">Rubuta abin da ke cikin fayil ɗin sauti na WAV; yana buƙatar samfurin sauti.</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td data-i18n="fd5b9f8b">Wani ɓangare na Responses API, ba tare da adana hira ba.</td></tr>
+          <tr><td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td><td data-i18n="d2f39a8b">Messages API mai dacewa da Anthropic (sabo a 0.6.0), ɓangare na shi, don kayan aikin da aka gina don wannan API, kamar Claude Code, su iya amfani da samfurin da aka ɗora. Ana sa maɓallin a <code>x-api-key</code> ko <code>Authorization: Bearer</code>; loopback kawai, kamar sauran hanyoyin <code>/v1</code>. Ana ƙin zaɓukan da ba ya aiwatarwa da suna.</td></tr>
+          <tr><td><code>POST /api/chat</code>, <code>POST /api/generate</code></td><td data-i18n="a257f51c">Hira da samarwa a tsarin Ollama (sabo a 0.6.0), ana aika su a kwarara a matsayin abu JSON ɗaya a kowane layi ko a amsa ɗaya. Yana karɓar <code>options</code> (temperature, top_p, top_k, min_p, repeat_penalty, seed, num_predict, stop), <code>format</code> (<code>json</code> ko JSON schema), <code>tools</code>, <code>images</code> da <code>think</code>, gwargwadon abin da samfurin da injin da aka ɗora suka yarda.</td></tr>
+          <tr><td><code>POST /api/embed</code>, <code>POST /api/embeddings</code>, <code>GET /api/tags</code>, <code>POST /api/show</code>, <code>GET /api/ps</code>, <code>GET /api/version</code></td><td data-i18n="6c42ab1c">Embeddings da bayanin samfura a tsarin Ollama. <code>/api/version</code> yana mayar da sigar Buriti da kansa, ba ta Ollama ba.</td></tr>
+          <tr><td><code>POST /api/pull</code></td><td data-i18n="fe3871da">Ɓangare: samfuran kundin Buriti kawai (ana tabbatar da su da SHA-256); ana ƙin adiresoshin Hugging Face. Ana ƙin <code>/api/create</code>, <code>/api/copy</code>, <code>/api/push</code>, <code>/api/blobs</code> da <code>/api/delete</code> da suna, haka ma Mirostat, <code>template</code> da <code>context</code>. Zaɓukan da ake karɓa ba tare da tasiri ba (misali <code>num_ctx</code>) an lissafa su a kanun amsa <code>x-buriti-ignored-options</code>, kuma <code>keep_alive</code> ba shi da tasiri tukuna.</td></tr>
+          <tr><td><code>POST /v1/embeddings</code>, <code>POST /v1/rerank</code></td><td data-i18n="88d5533b">Embeddings da sake tsara takardu (rerank) a injin kansa (rerank ma ta llama.cpp da BGE reranker v2 m3).</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 data-i18n="cf678cab">Maɓallin API</h3>
-    <p data-i18n="42009684">Ana ƙirƙirar maɓalli mai ɗorewa a farkon gudanarwa kuma a adana shi a bayanan mai amfani naka kusa da maɓallin tarihi (a Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Mahaɗar yanar gizo tana nuna shi a shafin <strong>API</strong>, inda za ka iya sake ƙirƙirar shi. Aika shi kamar <code>Authorization: Bearer &lt;key&gt;</code>. Dole ne kan <code>Host</code> ya zama <code>127.0.0.1:&lt;port&gt;</code> ko <code>localhost:&lt;port&gt;</code>. Hanyoyin <code>/v1</code> ba sa aika kan CORS, don haka shafin yanar gizo ba zai iya kiran su daga burauzarka ba.</p>
+    <p data-i18n="67b48ef1">Ana ƙirƙirar maɓalli mai tsayayye a farkon gudu kuma a adana shi a bayanan mai amfani naka kusa da maɓallin tarihi (a Windows, <code>%APPDATA%\Buriti\api-key.txt</code>). Shafin yanar gizo yana nuna shi a shafin <strong>API</strong>, inda kuma za ka iya sake ƙirƙirar sa. Aika shi a matsayin <code>Authorization: Bearer &lt;key&gt;</code> (ko <code>x-api-key</code>). <strong>Ana buƙatar maɓallin koyaushe a duka tsarin API uku</strong>, ba kamar Ollama kansa ba: abokin ciniki da ba zai iya aika maɓalli ba ba zai iya amfani da hanyoyin tsarin Ollama ba (da ɗakin karatu na Ollama na Python, aika shi a matsayin kanun). Kanun <code>Host</code> dole ne ya zama <code>127.0.0.1:&lt;port&gt;</code> ko <code>localhost:&lt;port&gt;</code>. Hanyoyin <code>/v1</code> ba sa aika kanun CORS, don haka shafin yanar gizo ba zai iya kiran su daga burauzarka ba.</p>
 
     <h3 data-i18n="7ddd66b6">Gwada</h3>
     <div class="codebox"><div data-i18n="bba228b4" class="bar">hira (ƙa'idar zance ta bash; macOS, Linux, Git Bash)</div><pre><code><span class="f">curl</span> http://127.0.0.1:8421/v1/chat/completions \
@@ -472,12 +512,46 @@
       <ul>
         <li data-i18n="71a08ed3"><strong>Ba a gwada wani plugin na edita daga farko zuwa ƙarshe ba</strong> (Continue, Cline, JetBrains). Tsarin sadarwa yana bin takardun bayani; ainihin haɗin kai ba a tabbatar da shi ba.</li>
         <li data-i18n="0d06cedf">Tool calling, embeddings, JSON Schema da hotuna a <code>/v1</code> suna buƙatar injin namu. Ana ƙin <code>n</code> &gt; 1. Buƙatu da yawa na iya gudana lokaci ɗaya, amma suna cin ƙarin ƙwaƙwalwa.</li>
-        <li data-i18n="b65535f5">Buƙata ɗaya a lokaci. Cikawa kai tsaye na iya amfani da samfuri na biyu idan ƙwaƙwalwa ta yarda.</li>
+        <li data-i18n="529b2f6f">Yawan buƙatun da ke aiki a lokaci guda saiti ne (na atomatik, ɗaya, ko har zuwa 8); kowace ƙarin buƙata tana cin wani KV cache a ma'adanar ajiya. Cikawa kai tsaye na iya amfani da samfuri na biyu idan ma'adanar ajiya ta yarda. Sabo a 0.6.0, buƙatu zuwa samfuri ɗaya da suka isa matakin decode tare suna raba wucewa ɗaya kan nauyi (continuous batching; samfuran decoder na yau da kullun a CPU kawai).</li>
         <li data-i18n="3e981e2e">Fill-in-the-middle yana buƙatar samfuri mai tokens na FIM; iyalin Qwen2.5-Coder yana aiki a duka injunan biyu. Nau'ikan instruct suna ci gaba da samarwa bayan gibin, samfuran tushe suna tsayawa tsaf, kuma plugins na editoci yawanci suna yanke fitarwa. Ba a gwada FIM ga sauran iyalan samfura ba.</li>
         <li data-i18n="df580c4e">Jinkirin cikawa ta atomatik ya dogara da CPU naka. An auna sau ɗaya, da Qwen2.5-Coder 1.5B a i7-7500U: kusan daƙiƙa 0.3 zuwa 0.5 na prefill don tokens 15 zuwa 20 da samarwa na kusan tokens 14/s. Yana yiwuwa ne kawai da ƙananan samfura.</li>
       </ul>
     </div>
-    <p data-i18n="9acf9f29" class="muted">Buriti Code ba shi da alaƙa da OpenAI, Microsoft/GitHub, JetBrains, Continue ko Cline, kuma ba su amince da shi ko ɗaukar nauyinsa ba. Ana amfani da waɗannan sunaye ne kawai don faɗin waɗanne kayan aiki yake aiki da su.</p>
+    <p data-i18n="eceb01b1" class="muted">Buriti Code ba shi da alaƙa da, ba a amince da shi ba kuma ba a ɗaukar nauyinsa daga OpenAI, Anthropic, Ollama, Microsoft/GitHub, JetBrains, Continue ko Cline. Ana amfani da waɗannan sunaye ne kawai don faɗin kayan aiki da tsarin API da yake aiki da su. Hanyoyin da suka dace da Anthropic da tsarin Ollama suna bin tsarin API na jama'a kuma an gwada su ne kawai da rukunin gwaje-gwajen Buriti: babu ainihin abokin ciniki na Anthropic ko Ollama (Claude Code, Open WebUI, ɗakunan karatu na Ollama) da aka gwada daga farko zuwa ƙarshe da su tukuna.</p>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2 data-i18n="5854780c">Buriti CLI</h2>
+    <p data-i18n="ab5851e4" class="kicker">Sabo a 0.6.0. Shirin ɗaya shi ma layin umarni ne. Kowane umarni yana magana da Buriti da ke aiki da samfura da saituna iri ɗaya da allon yanar gizo, da fitarwar <code>--json</code> da lambobin fita don rubutattun umarni, sabobi da CI.</p>
+    <div class="codebox"><div data-i18n="c8a16b49" class="bar">bash</div><pre><code>buriti                      start the server and open the web screen (a "buriti&gt;" prompt shows in the same terminal)
+buriti --no-cli             the same, without the prompt
+buriti --cli                only the prompt: no browser, no web screen
+buriti serve --no-web       API only (/api and /v1), for servers and containers
+buriti list                 installed models
+buriti search qwen          search the catalog
+buriti pull &lt;id&gt;            download a model (catalog id, or a Hugging Face address such as owner/repo)
+buriti run &lt;model&gt; "Hello"  answer one prompt; without a prompt, an interactive chat
+buriti chat [model]         interactive chat in the terminal (/bye, /clear, /set, /show)
+buriti ps / buriti stop     what is loaded and its memory / unload the model
+buriti show &lt;model&gt;         what Buriti knows about a model
+buriti rm &lt;model&gt;           delete a model
+buriti quantize &lt;model&gt; Q4_K_M   make a model smaller (--estimate shows the sizes first)
+buriti transcribe talk.wav  speech to text
+buriti config get|set &lt;key&gt; [value]   the same settings as the web screen
+buriti key [--show] [--rotate]   the API key (printed only when you ask)
+buriti engine install       the llama.cpp package (the alternative engine)
+buriti doctor               hardware, versions, folders, ports
+buriti help [command]       every command, option and example</code></pre></div>
+    <ul>
+      <li data-i18n="d97453a0"><strong>Fitarwar inji:</strong> <code>--json</code> a kowane umarni yana buga fitarwar da inji ke iya karantawa (abu JSON ɗaya a kowane layi don ci gaba); kurakurai suna zuwa stderr a matsayin JSON.</li>
+      <li data-i18n="354448cd"><strong>Lambobin fita:</strong> 0 lafiya, 1 kuskure, 2 amfani, 3 babu misali mai aiki, 4 ba a samu ba.</li>
+      <li data-i18n="ad699795"><strong>Babu misali mai aiki:</strong> umarnin da yake buƙatar ɗaya yana fara misali na ɗan lokaci ba tare da allon yanar gizo ba na tsawon umarnin; <code>buriti ps</code> da <code>buriti stop</code> suna ba da rahoto kan mai aiki kawai.</li>
+      <li data-i18n="d7b7f418"><strong>Maɓallin API</strong> ba a taɓa buga shi sai idan ka nema (<code>buriti key --show</code>) kuma ba a taɓa sa shi a layin umarni ba.</li>
+      <li data-i18n="f95db0d9">Sabon allon <strong>Buriti CLI</strong> a shafin yanar gizo yana lissafa kowane umarni, zaɓi da misali; rubutu ɗaya yana cikin <code>buriti help &lt;command&gt;</code>.</li>
+    </ul>
+    <p data-i18n="fcf4fa3a" class="muted">An gwada a Windows x86-64 da gwaje-gwaje na atomatik kawai; ginin Linux da macOS yana ɗauke da lamba iri ɗaya amma babu wanda ya tafiyar da shi da hannu. Babu binciken Hugging Face a CLI (yi amfani da <code>buriti pull owner/repo</code>). Ctrl+C a cikin filin umarni da aka saka yana tsayar da dukan uwar garke: fita daga hira da <code>/bye</code>.</p>
   </div>
 </section>
 
@@ -543,7 +617,9 @@
     </div>
     <p data-i18n="626e5fae">A wannan tebur na biyu Granite 3.1 3B-A800M ne kaɗai yake bayan llama.cpp (92% a prefill, 79% a samarwa). Zagayen OLMoE sun bambanta sosai (rabon prefill 68 zuwa 152%), don haka kada a dogara da wannan layin. Ba a auna Phi-4 14B, Mistral Small 24B da Qwen3 30B ba.</p>
 
-    <p data-i18n="9e1c5607">A injin namu, tsarin Q2_K, Q3_K da IQ suna da jinkiri: 29 zuwa 67% na saurin prefill na llama.cpp da 52 zuwa 86% na saurin samarwarsa a samfura na 0.5B da 1B (2026-12-01). Don su, a fi son injin llama.cpp ko fayil na Q4_K_M.</p>
+    <p data-i18n="5c4e7a9b">A injin kansa tsarin Q2_K, Q3_K da IQ suna jinkiri: 29 zuwa 67% na gudun prefill na llama.cpp da 52 zuwa 86% na gudun samarwa a samfuran 0.5B da 1B (2026-12-01). Don su, fi son injin llama.cpp ko fayil Q4_K_M. Tun daga lokacin (0.5.3) an sake tattara Q2_K da Q3_K kuma suna aiki da sauri fiye da dā (sau 1.24 a prefill a Llama 3.2 1B Q2_K, kernel ɗinmu na baya a matsayin tushe, na'ura mai nauyi); ba a sake auna waɗannan kashi-kashi da llama.cpp ba.</p>
+    <h3 data-i18n="9638b0ca">Amsoshi masu tsawo: KV cache na 8-bit da speculative decoding (0.5.3)</h3>
+    <p data-i18n="ff5e2fc9">Duka biyun saitunan zaɓi ne na injin kansa kuma an auna su a kwamfutar tafi-da-gidanka ɗaya ta ci gaba lokacin da ake raba ta kuma tana da nauyi sosai, don haka ana ba da ma'auni kawai kuma bambance-bambancen da ke ƙasa da kusan 10% hayaniya ne. <strong>KV cache na 8-bit</strong> yana riƙe 53% na bytes na cache na f16; ba ya riƙe komai cikakke (mafi kyawun token ya canza a kusan 1 cikin wurare 54 da aka duba a biyu daga cikin ƙananan samfura biyar, matsakaicin KL 0.0004 zuwa 0.012 nats), ya fi jinkiri a attention kaɗai a mahallai har kusan token dubu 2 kuma ya fi sauri bayan haka, kuma ba a auna gudun dukan samfurin ba. <strong>Prompt-lookup speculative decoding</strong> yana samar da daidai token iri ɗaya da decoding na yau da kullun (an duba a samfuran kwaikwayo da ainihin fayiloli biyar har zuwa 3B); ya yi sauri sau 1.2 zuwa 1.7 idan amsa ta maimaita rubutu daga prompt (gyaran lamba, sake rubutu) da kusan sau 1.0 a hira ta kyauta. A kashe yake a GPU, ga hotuna da sauti, StarCoder2, Qwen3.5 da gpt-oss. Ba a auna ba: ARM, na'ura mai natsuwa, samfuran da suka wuce kusan 2.4 GB, da llama.cpp.</p>
 
     <h3 data-i18n="ec425b2a">GPU (injin namu, wgpu)</h3>
     <p data-i18n="46ca552d">A kan NVIDIA GeForce 940MX (4 GiB, Vulkan) tare da Qwen 2.5 0.5B Q4_K_M, injin namu ya kai 202 tok/s na prefill idan aka kwatanta da 167 tok/s na Vulkan build na llama.cpp (121%), da 22.1 tok/s na samarwa idan aka kwatanta da 24.4 (91%): median na zagaye 3 masu musanyawa bayan hutun daƙiƙa 60. GPU ɗaya ne da samfuri ɗaya, don haka ɗauke shi a matsayin manuniya kawai.</p>
@@ -607,6 +683,8 @@
       <li data-i18n="cfcb7821">An auna goyon bayan GPU a kati ɗaya mai ƙaramin matsayi kawai.</li>
       <li data-i18n="43250925">Har yanzu babu fayilolin da aka riga aka gina, mai shigarwa ko sa hannun lamba (code signing).</li>
       <li data-i18n="91936da2">An gina samfuran MLX (macOS kawai) kuma an gwada su a Windows da fayilolin gwaji; ainihin samfuran Qwen3 MLX sun yi aiki a CI a kan runner na macOS, amma babu wanda ya yi amfani da su da hannu a Mac.</li>
+      <li data-i18n="20cb643f">Ba a cikin wannan sigar shirin ba tukuna: <code>keep_alive</code> ga kowace buƙata (API na tsarin Ollama yana karɓa ba tare da tasiri ba), speculative decoding da samfurin daftari da samfuran musamman masu suna. Duk abin da aka yi wa alama "sabo a 0.6.0" a wannan shafi (Buriti CLI, API masu dacewa da Anthropic da tsarin Ollama, shafin Safetensors, continuous batching, sauyawa ta atomatik zuwa llama.cpp) sabo ne kuma an gwada shi ƙasa da sauran; babu ɗayansu da aka gwada da ainihin abokan ciniki na wasu ko a Mac.</li>
+      <li data-i18n="ccec4ad9">A ARM64 an tabbatar kernel na 0.6.0 da aka sake tattarawa suna daidai ta kwaikwayo kawai: babu abin da ya yi aiki a kayan ARM, don haka ba a san gudun ARM ba kuma lambobin da ke sama har yanzu suna bayyana kernel na baya.</li>
       <li data-i18n="c86b71c7">A kan ARM64 injin namu daidai ne (an tabbatar da shi ta hanyar kwaikwayo, tattara-code ta wata na'ura dabam, gwajin kai da runners na CI) amma a fili ya fi llama.cpp jinkiri: ba a gwada ainihin waya, Raspberry Pi ko na'urar Windows ARM ba, kuma lambobin gudu daga runners na CI na haɗin gwiwa suke.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">An tsara</h3>
@@ -614,7 +692,8 @@
       <li data-i18n="1d985d98">Saurin prefill ga samfuran 1B zuwa 3B: kernels masu ƙarancin umarni ga kowane multiply-accumulate, AVX-VNNI, ginin release na LTO da sake auna Llama 3.2 3B.</li>
       <li data-i18n="6df87f42">NEON: auna sabbin kernels na <code>sdot</code> a kan ainihin ARM, sannan a kusantar da gudu zuwa llama.cpp (nauyin da aka sake marufi, <code>i8mm</code>).</li>
       <li data-i18n="d09a9f11">MLX: gwajin farko na gaske da hannu a Mac (ƙananan samfura, logits da aka kwatanta da samfurin float, hira, gudu); sannan ƙarin iyalan samfura.</li>
-      <li data-i18n="800bc2d7">API: ƙarin samfura masu tool calling; gwada editoci na gaske.</li>
+      <li data-i18n="67c9d379">API: ƙarin samfuran tool-calling; gwada ainihin masu gyara da ainihin abokan ciniki na Anthropic da Ollama; adiresoshin Hugging Face a <code>/api/pull</code> na tsarin Ollama.</li>
+      <li data-i18n="8e290d26">Injin kansa: auna continuous batching a na'ura mai natsuwa (ya zuwa yanzu a mai nauyi kawai), sannan <code>keep_alive</code> da kallon samfuran da aka ɗora.</li>
       <li data-i18n="3639d5b2">Rarrabawa: fayilolin da CI ta gina (MSVC a Windows), kalmar sirri ta master ko keystore na OS don maɓallin tarihi (zaɓi), kundin da za a iya sabuntawa.</li>
     </ul>
   </div>
@@ -631,7 +710,7 @@
       <li data-i18n="d1cdf3c0">Lokacin auna sauri, musanya gudanarwa da llama.cpp, gudanar a sanyi, maimaita sau 3 ko fiye kuma bayyana yanayin; kar a kira hayaniya riba.</li>
       <li data-i18n="89ee24d6">Ɗauki lambar wasu da fayilolinsu masu aiwatarwa a matsayin waɗanda ba a amince da su ba: duba kafin gudanar da komai.</li>
     </ul>
-    <p data-i18n="cb8b64b1">Gudanar da gwaje-gwajen da <code>cargo test</code> (300+). Ana maraba da batutuwa, rahotannin gwaji daga na'urorin Linux, macOS da ARM, da duban fassara a <a href="https://github.com/brunoPetrim/buriti-public">ma'ajiyar GitHub</a>.</p>
+    <p data-i18n="fad65bbb">Tafiyar da gwaje-gwaje da <code>cargo test</code> (fiye da gwaje-gwajen unit 1,100 zuwa 2026-12-08). Ana maraba da issue, rahotannin gwaji daga na'urorin Linux, macOS da ARM, da duba fassara a <a href="https://github.com/brunoPetrim/buriti-public">ma'ajiyar GitHub</a>.</p>
   </div>
 </section>
 
@@ -662,7 +741,7 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n="91ec49ab">Buriti ya gina kan ra'ayoyi da tsarin fayil na <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> da tsarin GGUF, kuma ana duba injinsa da llama.cpp.</p>
+    <p data-i18n="f2cec70c">Buriti yana ginuwa kan ra'ayoyi da tsarin fayil na <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> da tsarin GGUF, yana karanta tsarin MLX da Apple ya buga da tsarin safetensors na Hugging Face, kuma ana duba injinsa da llama.cpp. Buriti ba shi da alaƙa da, ba a amince da shi ba kuma ba a ɗaukar nauyinsa daga Apple, Hugging Face, OpenAI, Anthropic, Ollama ko masu yin samfuran da zai iya tafiyarwa.</p>
     <p data-i18n="c5bcc23b"><strong>Game da buriti</strong></p>
     <p data-i18n="26d4f982">A zuciyar Cerrado, inda rana ke dumama ƙasa kuma sararin sama yana kama da mara iyaka, buriti yana tsaye a matsayin mai gadin ruwa cikin shiru. <strong>Inda buriti yake, akwai ruwa</strong>, wani tsohon alkawari da ke jagorantar matafiya, dabbobi da zamani bayan zamani a kan veredas.</p>
     <p data-i18n="af772d24">Tushensa yana rungume ƙasa mai ɗanshi kuma yana kare maɓuɓɓugan da ke haihuwar koguna. Tsakanin koren ganyensa mai zurfi, masu siffar abin hurawa, da hasken zinariya na 'ya'yansa, buriti yana mayar da shimfiɗar ƙasa mafaka, abinci da ƙwaƙwalwar sertão mai rai.</p>

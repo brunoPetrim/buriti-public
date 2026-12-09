@@ -122,3 +122,20 @@ test("without the files the report still has both sections as 'not run' (the oth
   assert.strictEqual(rep.network.status, "not run");
   assert.strictEqual(rep.firstrun.status, "not run");
 });
+
+test("firstrun digest: the smaps anon/file split is printed, n/a where the platform has none", () => {
+  const d = tmp();
+  const j = frFile();
+  j.sections.soak.facts.rss_samples = [
+    { label: "start", requests: 0, rss_mib: 500, anon_mib: 300, file_mib: 200, smaps_rss_mib: 500, smaps_anon_mib: 301.5, smaps_file_mib: 180.2 },
+    { label: "mac", requests: 5, rss_mib: 600, anon_mib: null, file_mib: null, smaps_rss_mib: null, smaps_anon_mib: null, smaps_file_mib: null },
+    { label: "old", requests: 9, rss_mib: 610 },
+  ];
+  fs.writeFileSync(path.join(d, "firstrun.json"), JSON.stringify(j));
+  const L = []; F.renderMd(L, F.readFirstrun(d, { firstrun_validate: { exit_code: 0, seconds: 1 } }));
+  const md = L.join("\n");
+  assert.match(md, /smaps Pss anon MiB \| smaps Pss file MiB/);
+  assert.match(md, /\| start \| 0 \| 500 \| 300 \| 200 \| 301\.5 \| 180\.2 \|/);
+  assert.match(md, /\| mac \| 5 \| 600 \|  \|  \| n\/a \| n\/a \|/);
+  assert.match(md, /\| old \| 9 \| 610 \|  \|  \|  \|  \|/);
+});

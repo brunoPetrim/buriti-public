@@ -15,7 +15,7 @@ const R = require("./models-run.js");
 const report = require("./ci-report.js");
 
 const root = path.join(__dirname, "..");
-const WF = fs.readFileSync(path.join(root, ".github", "workflows", "validate-models.yml"), "utf8");
+const WF = fs.readFileSync(path.join(root, ".github", "workflows", "validate-models.yml"), "utf8").replace(/\r\n/g, "\n"); // LF on every checkout (autocrlf makes a Windows working tree CRLF)
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
 // ---------------------------------------------------------------- tokens and comparison

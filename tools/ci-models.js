@@ -68,6 +68,7 @@ const loadFormats = () => optJson(path.join(FIXTURES, "formats.json")) || [];
 const loadPrompts = () => rdJson(path.join(FIXTURES, "prompts.json"));
 
 // ---------------------------------------------------------------- the matrix of the workflow
+const { expandList } = require("./ci-list.js");
 const csv = (s) => String(s == null ? "" : s).split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
 const SAFE = /^[A-Za-z0-9_.\-]+$/;
 function planMatrix(inp = {}) {
@@ -75,10 +76,8 @@ function planMatrix(inp = {}) {
   const refuse = (m) => { const e = new Error(m); e.refuse = true; throw e; };
   const oses = inp.oses ? csv(inp.oses) : Object.keys(OSES);
   for (const o of oses) if (!OSES[o]) refuse(`unknown runner "${String(o).slice(0, 40)}"; allowed: ${Object.keys(OSES).join(", ")}`);
-  let ids = csv(inp.models);
-  if (ids.length === 0) ids = FAMILIES.filter((f) => f.def).map((f) => f.id);
-  else if (ids.length === 1 && ids[0] === "all") ids = FAMILIES.filter((f) => !f.linux_only).map((f) => f.id);
-  else if (ids.length === 1 && ids[0] === "none") ids = [];
+  // `all` (any case, alone or inside the list) = every family that is not linux_only (Mistral 7B has its own input); shared parser: tools/ci-list.js
+  const ids = expandList(inp.models, { all: FAMILIES.filter((f) => !f.linux_only).map((f) => f.id), def: FAMILIES.filter((f) => f.def).map((f) => f.id), noneOk: true }).items;
   const mistral = String(inp.mistral) === "true";
   if (mistral && !ids.includes("mistral-7b-v0.3")) ids.push("mistral-7b-v0.3");
   const include = [];
@@ -95,10 +94,7 @@ function planMatrix(inp = {}) {
     }
   }
   const fmt = loadFormats();
-  let labels = csv(inp.formats);
-  if (labels.length === 0) labels = DEFAULT_FORMATS.slice();
-  else if (labels.length === 1 && labels[0] === "all") labels = fmt.map((f) => f.label);
-  else if (labels.length === 1 && labels[0] === "none") labels = [];
+  const labels = expandList(inp.formats, { all: fmt.map((f) => f.label), def: DEFAULT_FORMATS, noneOk: true }).items;
   for (const l of labels) if (!SAFE.test(l) || !fmt.some((f) => f.label === l)) refuse(`unknown format "${String(l).slice(0, 40)}"; allowed: ${fmt.map((f) => f.label).join(", ")}, all, none`);
   const formats = labels.length ? { include: oses.map((os) => ({ os, name: `Formats and converter on ${OSES[os]}` })) } : { include: [] };
   return { families: { include }, formats, formats_list: [...new Set(labels)].join(" "), has_families: include.length > 0, has_formats: formats.include.length > 0, notes };
