@@ -457,7 +457,7 @@ fn the_block_sent_to_the_model_names_the_files_and_fits_the_context() {
     let v = topic_vector(q);
     let out = super::answer(&ix, q, Some(&v), 4_096, 10, m, 0).unwrap();
     let context = out["context"].as_str().unwrap();
-    assert!(context.contains("[1] file: "), "{context}");
+    assert!(context.contains("Passage 1, from the file \""), "{context}");
     assert!(context.contains("nature/rivers.md") && context.contains("Tapajos"));
     assert!(context.contains("evil.txt"));
     for marker in ["<|im_start|>", "<|im_end|>", "[INST]", "[/INST]"] {

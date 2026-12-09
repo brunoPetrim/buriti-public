@@ -55,6 +55,12 @@ test("parseBlocks reads the prompt blocks in rank order, including longer fences
   assert.match(b[2].text, /code with ``` inside/);
 });
 
+test("parseBlocks reads the new passage label too (2026-12-09 rewrite of the prompt)", () => {
+  const ctx = ["Below are passages ...\n", 'Passage 1, from the file "a b.md" (part 2 of 3):\n```\nfirst text\n```\n', 'Passage 2, from the file "x.txt" (part 1 of 1):\n````\nwith ``` inside\n````\n', "Question:"].join("\n");
+  const b = V.parseBlocks(ctx);
+  assert.deepStrictEqual(b.map((x) => [x.rank, x.file, x.part, x.of, x.text]), [[1, "a b.md", 2, 3, "first text"], [2, "x.txt", 1, 1, "with ``` inside"]]);
+});
+
 test("scoreAt: right file and fact at top-k, and a wrong rank is a miss (planted-bug check)", () => {
   const b = V.parseBlocks(CTX);
   const q = { file: "ferry-timetable.txt", facts: ["35 minutes"] };

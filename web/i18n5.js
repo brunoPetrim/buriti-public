@@ -13052,3 +13052,178 @@ const I18N8 = {
   },
 };
 for (const [lang, extra] of Object.entries(I18N8)) Object.assign((I18N[lang] ||= {}), extra);
+
+// D214+ (m30): the note under an answer that only cites files, with its button. AI translations: they need native review.
+const I18N9 = {
+  en: {
+    "srch_cite_note": "The model only cited file names and did not answer. Turn the document search off and ask again, or try a larger model.",
+    "srch_cite_off": "Turn search off",
+    "srch_cite_done": "Document search is off. Ask the question again."
+  },
+  pt: {
+    "srch_cite_note": "O modelo só citou nomes de arquivos e não respondeu. Desative a busca nos documentos e pergunte de novo, ou tente um modelo maior.",
+    "srch_cite_off": "Desativar a busca",
+    "srch_cite_done": "A busca nos documentos está desativada. Faça a pergunta de novo."
+  },
+  es: {
+    "srch_cite_note": "El modelo solo citó nombres de archivos y no respondió. Desactiva la búsqueda en documentos y pregunta de nuevo, o prueba un modelo más grande.",
+    "srch_cite_off": "Desactivar la búsqueda",
+    "srch_cite_done": "La búsqueda en documentos está desactivada. Haz la pregunta de nuevo."
+  },
+  zh: {
+    "srch_cite_note": "模型只引用了文件名，没有给出回答。请关闭文档搜索后重新提问，或尝试更大的模型。",
+    "srch_cite_off": "关闭搜索",
+    "srch_cite_done": "文档搜索已关闭。请重新提问。"
+  },
+  ru: {
+    "srch_cite_note": "Модель только назвала имена файлов и не ответила. Отключите поиск по документам и спросите снова или попробуйте модель побольше.",
+    "srch_cite_off": "Отключить поиск",
+    "srch_cite_done": "Поиск по документам отключён. Задайте вопрос снова."
+  },
+  ja: {
+    "srch_cite_note": "モデルはファイル名を挙げただけで、回答しませんでした。文書検索をオフにしてもう一度質問するか、より大きなモデルをお試しください。",
+    "srch_cite_off": "検索をオフにする",
+    "srch_cite_done": "文書検索をオフにしました。もう一度質問してください。"
+  },
+  ko: {
+    "srch_cite_note": "모델이 파일 이름만 인용하고 답하지 않았습니다. 문서 검색을 끄고 다시 질문하거나 더 큰 모델을 사용해 보세요.",
+    "srch_cite_off": "검색 끄기",
+    "srch_cite_done": "문서 검색이 꺼졌습니다. 질문을 다시 해 주세요."
+  },
+  ar: {
+    "srch_cite_note": "اكتفى النموذج بذكر أسماء الملفات ولم يُجب. أوقف البحث في المستندات ثم اسأل مرة أخرى، أو جرّب نموذجًا أكبر.",
+    "srch_cite_off": "إيقاف البحث",
+    "srch_cite_done": "تم إيقاف البحث في المستندات. اطرح السؤال مرة أخرى."
+  },
+  de: {
+    "srch_cite_note": "Das Modell hat nur Dateinamen genannt und nicht geantwortet. Schalte die Dokumentensuche aus und frage erneut, oder probiere ein größeres Modell.",
+    "srch_cite_off": "Suche ausschalten",
+    "srch_cite_done": "Die Dokumentensuche ist aus. Stelle die Frage erneut."
+  },
+  fr: {
+    "srch_cite_note": "Le modèle a seulement cité des noms de fichiers et n'a pas répondu. Désactivez la recherche dans les documents et posez la question à nouveau, ou essayez un modèle plus grand.",
+    "srch_cite_off": "Désactiver la recherche",
+    "srch_cite_done": "La recherche dans les documents est désactivée. Posez la question à nouveau."
+  },
+  sw: {
+    "srch_cite_note": "Modeli ilitaja majina ya faili tu na haikujibu. Zima utafutaji wa hati kisha uliza tena, au jaribu modeli kubwa zaidi.",
+    "srch_cite_off": "Zima utafutaji",
+    "srch_cite_done": "Utafutaji wa hati umezimwa. Uliza swali tena."
+  },
+  it: {
+    "srch_cite_note": "Il modello ha citato solo nomi di file e non ha risposto. Disattiva la ricerca nei documenti e chiedi di nuovo, oppure prova un modello più grande.",
+    "srch_cite_off": "Disattiva la ricerca",
+    "srch_cite_done": "La ricerca nei documenti è disattivata. Fai di nuovo la domanda."
+  },
+  id: {
+    "srch_cite_note": "Model hanya menyebutkan nama file dan tidak menjawab. Matikan pencarian dokumen lalu tanyakan lagi, atau coba model yang lebih besar.",
+    "srch_cite_off": "Matikan pencarian",
+    "srch_cite_done": "Pencarian dokumen dimatikan. Ajukan pertanyaan lagi."
+  },
+  fil: {
+    "srch_cite_note": "Mga pangalan lang ng file ang binanggit ng model at hindi ito sumagot. I-off ang paghahanap sa dokumento at magtanong ulit, o sumubok ng mas malaking model.",
+    "srch_cite_off": "I-off ang paghahanap",
+    "srch_cite_done": "Naka-off na ang paghahanap sa dokumento. Itanong muli ang tanong."
+  },
+  hi: {
+    "srch_cite_note": "मॉडल ने केवल फ़ाइलों के नाम बताए और जवाब नहीं दिया। दस्तावेज़ खोज बंद करके फिर से पूछें, या कोई बड़ा मॉडल आज़माएँ।",
+    "srch_cite_off": "खोज बंद करें",
+    "srch_cite_done": "दस्तावेज़ खोज बंद है। सवाल फिर से पूछें।"
+  },
+  th: {
+    "srch_cite_note": "โมเดลอ้างอิงเพียงชื่อไฟล์และไม่ได้ตอบ ปิดการค้นหาเอกสารแล้วถามอีกครั้ง หรือลองใช้โมเดลที่ใหญ่กว่า",
+    "srch_cite_off": "ปิดการค้นหา",
+    "srch_cite_done": "ปิดการค้นหาเอกสารแล้ว ถามคำถามอีกครั้ง"
+  },
+  vi: {
+    "srch_cite_note": "Mô hình chỉ trích dẫn tên tệp và không trả lời. Hãy tắt tìm kiếm tài liệu rồi hỏi lại, hoặc thử một mô hình lớn hơn.",
+    "srch_cite_off": "Tắt tìm kiếm",
+    "srch_cite_done": "Đã tắt tìm kiếm tài liệu. Hãy hỏi lại câu hỏi."
+  },
+  km: {
+    "srch_cite_note": "ម៉ូដែលបានដកស្រង់តែឈ្មោះឯកសារ ហើយមិនបានឆ្លើយទេ។ សូមបិទការស្វែងរកឯកសារ រួចសួរម្ដងទៀត ឬសាកល្បងម៉ូដែលធំជាងនេះ។",
+    "srch_cite_off": "បិទការស្វែងរក",
+    "srch_cite_done": "បានបិទការស្វែងរកឯកសារហើយ។ សូមសួរសំណួរម្ដងទៀត។"
+  },
+  yo: {
+    "srch_cite_note": "Àwòṣe náà dárúkọ àwọn fáìlì nìkan, kò sì dáhùn. Pa wíwá nínú àwọn ìwé náà, kí o tún béèrè, tàbí gbìyànjú àwòṣe tó tóbi jù.",
+    "srch_cite_off": "Pa wíwá",
+    "srch_cite_done": "A ti pa wíwá nínú àwọn ìwé. Tún béèrè ìbéèrè náà."
+  },
+  am: {
+    "srch_cite_note": "ሞዴሉ የፋይል ስሞችን ብቻ ጠቅሷል እንጂ አልመለሰም። የሰነድ ፍለጋውን ያጥፉና እንደገና ይጠይቁ፣ ወይም ትልቅ ሞዴል ይሞክሩ።",
+    "srch_cite_off": "ፍለጋውን አጥፋ",
+    "srch_cite_done": "የሰነድ ፍለጋ ጠፍቷል። ጥያቄውን እንደገና ይጠይቁ።"
+  },
+  om: {
+    "srch_cite_note": "Moodeliin maqaa faayilii qofa kaase malee deebii hin kennine. Barbaacha ibsaa (document) cufiitii deebi'ii gaafadhu, ykn moodeela guddaa yaali.",
+    "srch_cite_off": "Barbaacha cufi",
+    "srch_cite_done": "Barbaachi ibsaa cufameera. Gaaffii deebi'ii gaafadhu."
+  },
+  ha: {
+    "srch_cite_note": "Samfurin ya ambaci sunayen fayiloli kawai bai amsa ba. A kashe binciken takardu a sake tambaya, ko a gwada babban samfuri.",
+    "srch_cite_off": "Kashe bincike",
+    "srch_cite_done": "An kashe binciken takardu. A sake yin tambayar."
+  },
+  zu: {
+    "srch_cite_note": "Imodeli ibale amagama amafayela kuphela ayizange iphendule. Vala ukusesha amadokhumenti ubuze futhi, noma zama imodeli enkulu.",
+    "srch_cite_off": "Vala ukusesha",
+    "srch_cite_done": "Ukusesha amadokhumenti kuvaliwe. Buza umbuzo futhi."
+  },
+  ig: {
+    "srch_cite_note": "Ụdị ahụ kwuru naanị aha faịlụ ma zaghị ajụjụ. Gbanyụọ ọchụchọ akwụkwọ ma jụọ ọzọ, ma ọ bụ nwaa ụdị buru ibu.",
+    "srch_cite_off": "Gbanyụọ ọchụchọ",
+    "srch_cite_done": "Egbochiela ọchụchọ akwụkwọ. Jụọ ajụjụ ahụ ọzọ."
+  },
+  sn: {
+    "srch_cite_note": "Modheri yataura mazita emafaira chete ikasapindura. Vhara kutsvaga magwaro uye uvhunze zvakare, kana kuti edza modheri hombe.",
+    "srch_cite_off": "Vhara kutsvaga",
+    "srch_cite_done": "Kutsvaga magwaro kwavharwa. Vhunza mubvunzo zvakare."
+  },
+  bn: {
+    "srch_cite_note": "মডেলটি শুধু ফাইলের নাম উল্লেখ করেছে, উত্তর দেয়নি। নথি অনুসন্ধান বন্ধ করে আবার জিজ্ঞাসা করুন, অথবা বড় মডেল চেষ্টা করুন।",
+    "srch_cite_off": "অনুসন্ধান বন্ধ করুন",
+    "srch_cite_done": "নথি অনুসন্ধান বন্ধ আছে। প্রশ্নটি আবার করুন।"
+  },
+  ms: {
+    "srch_cite_note": "Model hanya menyebut nama fail dan tidak menjawab. Matikan carian dokumen dan tanya semula, atau cuba model yang lebih besar.",
+    "srch_cite_off": "Matikan carian",
+    "srch_cite_done": "Carian dokumen dimatikan. Tanya soalan itu semula."
+  },
+  ur: {
+    "srch_cite_note": "ماڈل نے صرف فائلوں کے نام بتائے اور جواب نہیں دیا۔ دستاویزات کی تلاش بند کر کے دوبارہ پوچھیں، یا بڑا ماڈل آزمائیں۔",
+    "srch_cite_off": "تلاش بند کریں",
+    "srch_cite_done": "دستاویزات کی تلاش بند ہے۔ سوال دوبارہ پوچھیں۔"
+  },
+  pa: {
+    "srch_cite_note": "ਮਾਡਲ ਨੇ ਸਿਰਫ਼ ਫ਼ਾਈਲਾਂ ਦੇ ਨਾਮ ਦੱਸੇ ਅਤੇ ਜਵਾਬ ਨਹੀਂ ਦਿੱਤਾ। ਦਸਤਾਵੇਜ਼ ਖੋਜ ਬੰਦ ਕਰੋ ਅਤੇ ਦੁਬਾਰਾ ਪੁੱਛੋ, ਜਾਂ ਕੋਈ ਵੱਡਾ ਮਾਡਲ ਵਰਤੋ।",
+    "srch_cite_off": "ਖੋਜ ਬੰਦ ਕਰੋ",
+    "srch_cite_done": "ਦਸਤਾਵੇਜ਼ ਖੋਜ ਬੰਦ ਹੈ। ਸਵਾਲ ਦੁਬਾਰਾ ਪੁੱਛੋ।"
+  },
+  ht: {
+    "srch_cite_note": "Modèl la sèlman site non fichye yo epi li pa reponn. Fèmen rechèch nan dokiman yo epi mande ankò, oswa eseye yon modèl ki pi gwo.",
+    "srch_cite_off": "Fèmen rechèch",
+    "srch_cite_done": "Rechèch nan dokiman fèmen. Poze kesyon an ankò."
+  },
+  pap: {
+    "srch_cite_note": "E model a siti nomber di archivo so i no a kontestá. Paga e buskeda den dokumentonan i puntra di nobo, òf purba un model mas grandi.",
+    "srch_cite_off": "Paga buskeda",
+    "srch_cite_done": "Buskeda den dokumentonan ta paga. Puntra e pregunta di nobo."
+  },
+  pl: {
+    "srch_cite_note": "Model podał tylko nazwy plików i nie odpowiedział. Wyłącz wyszukiwanie w dokumentach i zapytaj ponownie albo spróbuj większego modelu.",
+    "srch_cite_off": "Wyłącz wyszukiwanie",
+    "srch_cite_done": "Wyszukiwanie w dokumentach jest wyłączone. Zadaj pytanie ponownie."
+  },
+  ro: {
+    "srch_cite_note": "Modelul a citat doar nume de fișiere și nu a răspuns. Dezactivează căutarea în documente și întreabă din nou sau încearcă un model mai mare.",
+    "srch_cite_off": "Dezactivează căutarea",
+    "srch_cite_done": "Căutarea în documente este dezactivată. Pune întrebarea din nou."
+  },
+  nl: {
+    "srch_cite_note": "Het model noemde alleen bestandsnamen en gaf geen antwoord. Zet het zoeken in documenten uit en vraag het opnieuw, of probeer een groter model.",
+    "srch_cite_off": "Zoeken uitzetten",
+    "srch_cite_done": "Zoeken in documenten staat uit. Stel de vraag opnieuw."
+  },
+};
+for (const [lang, extra] of Object.entries(I18N9)) Object.assign((I18N[lang] ||= {}), extra);

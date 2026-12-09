@@ -1,118 +1,70 @@
 # macOS test plan (for the developer and their Claude)
 
-You are reading this because someone asked you to test Buriti 0.4.0 on a Mac. **You do not have the project's history:
-everything you need is here.** Reply to the person in Brazilian Portuguese; write files, code comments and commit text in English.
+You are reading this because someone asked you to test Buriti on a **real Mac**. **You do not have the project's history: everything you need is here.** Reply to the person in the language they use; write files, code comments and commit text in English.
 
 ## What Buriti is
-A small local server in Rust with a web UI that runs GGUF models, with two engines: llama.cpp (downloaded by the UI) or
-Buriti's **own engine** (`src/native/`, CPU with AVX2 on x86-64 and **NEON on ARM64**; GPU through wgpu in `src/gpu/`).
-Read `README.md` first (build, run, tests, performance table and how it was measured).
+A small local server in Rust with a web UI (34 languages), a command-line client, and OpenAI-, Anthropic- and Ollama-style APIs. It runs GGUF models, plus MLX and Safetensors folders on its own engine (`src/native/`: CPU with AVX2 on x86-64 and NEON on ARM64; GPU through wgpu in `src/gpu/`). llama.cpp is the alternative engine, downloaded by the UI. Read `README.md` first (build, run, tests, how speed was measured).
 
-## What is known, and what is not
-- All development and every measurement so far were on **one Windows 10 x86-64 laptop** (i7-7500U, 2 cores). An earlier
-  version built and passed `cargo test` on Linux and macOS in CI; **0.4.0 has never run on a Mac**, and **the NEON kernels
-  have never run on real ARM hardware** (only emulated in tests, with a runtime self-test that falls back to generic code).
-- The GPU path (wgpu) was only tried on an NVIDIA GeForce 940MX through Vulkan. **Metal is untested.** The GPU path
-  refuses mixture-of-experts, image and audio models; images and audio work on the CPU only.
-- On macOS a force-killed Buriti can leave its `llama-server` child running (Windows and Linux have a guard; macOS has none).
+## Why this test exists
+The owner develops on one Windows x86-64 laptop. There, every change already goes through the whole `cargo test` suite, the Node tests, replays of recorded model outputs, a comparison with llama.cpp, the web page and the CLI. The public CI also builds and tests on Linux x86-64, Linux ARM64 and a **virtual** Apple M1 on every push, and the outputs there matched llama.cpp token for token on the models tried.
 
-## Your job, in this order. Stop and report if a step blocks you.
-1. **Build and test.** `cargo build --release` and `cargo test` (the suite takes ~10 minutes; a few tests need model files and
-   skip themselves). Report the exact result and the machine (chip, cores, RAM, macOS version, Rust version).
-   **The CI also produces a machine-readable report** (a block between `=== BURITI-CI-REPORT v1 BEGIN ===` and `END` in the log of its "CI report" step, the same text in the job summary; produced by `tools/ci-report.js`). If you run or look at that workflow, copy the block into your answer or attach it, so the owner's Claude sees exactly what ran there. It is not a substitute for the steps below.
-   There is also a manual workflow, **validate-real** (Actions tab > validate-real > Run workflow; `.github/workflows/validate-real.yml`), that runs the NEON tests and a real Qwen3-0.6B MLX model on an Apple Silicon runner and prints a second block, `BURITI-VALIDATE-REAL`; it has never run yet, its speed lines are noisy and not a claim, and it does not replace running the app by hand.
-2. **Correctness before speed.** On Apple Silicon check that the NEON path is really used and agrees with the generic one
-   (`src/native/neon.rs` self-test, `cargo test neon`), then compare **greedy output** (temperature 0) of Buriti's own engine
-   with llama.cpp for 3 short prompts on one small model. A difference is a result to report, never to hide.
-3. **Comparative speed table** (below): CPU and GPU, Buriti and llama.cpp, with the conditions.
-4. **Fix what fails**, under the safety rules below, and re-run the affected tests.
-5. **Hand the work back** (last section).
+What CI **cannot** do, and what you can: real Apple Silicon hardware (the CI M1 has no i8mm, so the `smmla` kernels have never run on a Mac), Metal, honest speed, a real terminal, Safari and VoiceOver, memory behaviour, battery and heat, and real third-party API clients. That is your job. Whatever else is in this file you only repeat to make sure your Mac agrees with CI.
 
-## Speed method (do not improvise; the numbers must be comparable)
-- Models: small GGUFs from the catalog in `src/catalog.rs` (it has URL and SHA-256; use Buriti's own download, or verify the
-  hash yourself). Suggested: Qwen 2.5 0.5B Q4_K_M, Qwen 2.5 1.5B Q4_K_M, Llama 3.2 3B Q4_K_M, and one 7 to 8B if the RAM allows.
-- Four columns per model: **Buriti CPU**, **Buriti GPU (Metal)**, **llama.cpp CPU**, **llama.cpp Metal**.
-  Buriti: start the binary with `BURITI_HOME=<empty temp folder>`, `BURITI_PORT`, `BURITI_NO_BROWSER=1`; set `engine_kind` to
-  `native` and `processor` to `cpu` or `gpu` through `PUT /api/settings` (the session token is in the URL printed at start, header
-  `X-Buriti-Token`; the `/v1` routes need the key from `GET /api/apikey`, as `Authorization: Bearer`). Use a prompt of about 500 tokens
-  and 64 generated tokens over `/v1/chat/completions` with `stream: true` and `stream_options.include_usage`: prefill tok/s is
-  `prompt_tokens` divided by the time to the first token, generation tok/s is `(completion_tokens - 1)` divided by the time
-  from the first to the last token. llama.cpp: its own `llama-bench` with `-p 512 -n 64`.
-- **Interleave** the runs (Buriti, llama.cpp, Buriti, ...), **at least 3 rounds, report the median**, rest 40 s between rounds, plug the
-  Mac in, close other apps, and say whether the chip throttled. A laptop that heats up distorts a block of runs: do not call noise a gain.
-- Report **ratios to llama.cpp** and, for the GPU, say which Metal device was used and whether the model fit.
-- Write the result as a table plus a "Conditions" and a "Not covered" list in a new file, `MACOS-RESULTS.md`, at the repository root.
+**What you do not have:** the owner's private notes and decision log. The rules you need are in this file. Record everything in a new file, `MACOS-RESULTS.md`, at the repository root.
 
-## MLX models (second model format; Apple Silicon and macOS only)
-Buriti reads **MLX** model folders from Hugging Face (`mlx-community`, safetensors + `config.json` + `tokenizer.json`) **only in its own
-engine**: no third-party converter and no llama.cpp. The loader builds an in-memory GGUF-like view of the folder (MLX affine 4-bit is
-re-packed losslessly into the engine's Q4_1 blocks), so the same kernels run. The "MLX" tab of the Models page is visible on every system,
-but download and use are **enabled only on macOS** (elsewhere the buttons are disabled with the reason). Design and contracts:
-`docs/MLX-CONTRACTS.md` and the MLX entries of `docs/DECISIONS.md`. **Everything below has been built and tested on Windows only, with
-test fixtures and emulated NEON: no real MLX model has run on a Mac yet. That is what you test.**
+## Safety rules (hard)
+- **Never commit, push or open a pull request yourself.** Work on a branch; the person commits.
+- **Third-party code is not ours.** llama.cpp (`llama-bench`, `llama-server`) and any API client (Claude Code, Ollama, Continue, Open WebUI) must be approved by the person before each first run. Use llama.cpp only from the official release whose SHA-256 is pinned in `tools/llama-cpp-ci-manifest.txt` (or build it from source after reading it), only `llama-server` and `llama-bench`, only on 127.0.0.1. Never run any other binary of that package. Install nothing from other downloaded projects. If a permission is denied, stop that item and report it; never work around it.
+- No personal data in any file: no local paths, e-mails, keys or user names.
+- Use your own data folder and port: `BURITI_HOME=<empty temp folder> BURITI_NO_BROWSER=1 BURITI_PORT=8461`.
 
-Do this after steps 1 and 2 above (the build and NEON checks must already pass), and stop at the first step that fails:
-1. **Unit tests for the format**: `cargo test hfmodel` and `cargo test q4_1`. On macOS the gate is open by itself; on another system set
-   `BURITI_TEST_MLX=1`. Report the counts. If a NEON Q4_1 test fails, that is the most important finding of the whole plan.
-2. **Pick small models first** from the MLX tab (it lists the catalog with licence, size and a pinned revision): Qwen3 0.6B 4-bit, then
-   Llama 3.2 1B Instruct 4-bit, then Qwen2.5 1.5B Instruct 4-bit. Download through the app (every file is checked against a SHA-256 from
-   the catalog; a mismatch must be refused: try that once by editing a byte of a downloaded file and starting it, then restore it).
-3. **Correctness by logits.** For each model also fetch the **float parent** listed in `docs/MLX-CONTRACTS.md` (for example the bf16
-   repo of the same model), then compare the logits of Buriti's own engine on the MLX 4-bit folder against the float model with the
-   procedure of `CLAUDE.md` ("Validar contra o llama.cpp por logits"; here the reference is the float model run by Buriti itself on
-   the float folder, and the ratio of errors is what counts). Also compare the **token ids** of the prompt (`tools/compare-tokens.ps1`
-   idea: the tokenizer comes from `tokenizer.json`, so compare with the ids the `tokenizers` library gives, or with the same model's GGUF
-   in llama.cpp if you have one). Report the numbers and the condition; a wrong token id or an error ratio far from 1 is a bug, not noise.
-4. **Chat** with each model in the web page and through `/v1`; check that the chat template is right (the `chat_template` of
-   `tokenizer_config.json`) and that stop tokens end the answer. Try a long prompt (prefill in batch must equal token by token: the test
-   `batch_equals_sequential` runs on an MLX fixture).
-5. **Speed** with the method above (interleaved, 3+ rounds, median). There is no llama.cpp column for MLX models: report tok/s of the own
-   engine for prefill and generation, the RAM used, and the same model as GGUF Q4_K_M in the own engine for context (different
-   quantisation: say so). Do not compare with the `mlx` Python package unless you run it yourself, and say it was a different
-   program.
-6. **Refusals** (each must show a clear message in the page, not a crash): an MLX 6-bit or `mxfp4` folder (8-bit loads now and should be tried as a model, not as a refusal), a model with `rope_scaling`
-   of type yarn or longrope, a folder missing `tokenizer.json`, a truncated safetensors file, a quantisation group size not in
-   32/64/128. Report what each printed.
-7. **Other systems still say no**: confirm nothing MLX is enabled on a non-macOS build (Windows or Linux: tab visible, buttons disabled
-   with the reason). On iOS/iPadOS nothing applies: the app is not built there yet.
-8. **CI**: the macOS job of `.github/workflows/ci.yml` is manual (`workflow_dispatch`) and runs the whole `cargo test --locked` (which
-   includes the `hfmodel` and `q4_1` tests) and then `cargo test --locked neon -- --nocapture` on the GitHub macOS runners (Apple Silicon and Intel); the owner runs it from the Actions tab of the public repository. If it fails on your
-   Mac too, the cause is the same; if it passes in CI but fails on your Mac, report the chip and macOS version.
+## Part A: agree with CI (about 1 hour)
+1. Record the machine: chip, cores, RAM, macOS version, Rust version, and whether it has i8mm and dotprod (`sysctl hw.optional.arm.FEAT_I8MM`, `sysctl hw.optional.arm.FEAT_DotProd`). Plug the Mac in.
+2. `cargo build --release --locked`, then `cargo test --locked` (about 15 to 25 minutes; tests that need model files skip themselves). Then `cargo test --locked neon -- --nocapture` and keep the `[native]` lines: `NEON kernels: ...`, `ARM64 repacked ... kernels: smmla|sdot|...`, `NEON kernels for Q5_1, IQ4_NL and Q5_K: ...`, `NEON attention (f16 KV cache): ...`. A line saying a self-test FAILED is the most important finding of the whole plan: paste it whole.
+3. `node --test tools/`, `node tools/check-i18n.js --strict` and `node tools/check-errors.js`.
+4. Replay of recorded outputs: `node tools/ci-models.js check`. Then, for one small model from `src/catalog.rs` (it has URL and SHA-256; use the app's own download or verify the hash yourself): `node tools/models-run.js run --bin target/release/buriti --file <model.gguf> --label <name> --sha256 <64 hex>`. The recordings were made on Windows AVX2: a mismatch on ARM is a **finding** to report (not a failure); say which prompt and token differ. Run each model twice: a repeat must be identical.
 
-### Where to record the results (the owner commits; you only edit files and list them in `MACOS-RESULTS.md`)
-- `docs/DECISIONS.md`: a new entry (next free D number) with what was measured, the condition (chip, RAM, macOS, model, quantisation),
-  what was **not** covered, and the caveats. Do not call noise a gain.
-- `docs/MLX-CONTRACTS.md` and the MLX item of `docs/ROADMAP.md`: change "built, untested on a Mac" to what is now true, per model.
-- The MLX catalog (`src/catalog_mlx.rs` or the JSON it reads): set the `verified` field only for the models that passed steps 3 and 4;
-  leave the others unverified. Never mark a model verified from the logits alone without a chat check.
-- `README.md` and the Help entry for MLX (`help_f_mlx` and its 34 translations: change the English text, tell the owner the other
-  languages need a new translation) and the public site (English `index.html` plus the 33 translations and a rebuild, flow in `CLAUDE.md`):
-  replace "not tested on a Mac" with the measured statement, or leave it if a step failed.
-- `MACOS-TEST.md` itself: add what surprised you so the next tester does not repeat it.
-Final message to the person (in Portuguese), as in the hand-back section, with a separate line for MLX: which models passed which steps.
+## Part B: real-hardware-only checks (the core of your job)
+1. **Which NEON path runs.** Look at the log lines of A2. On an M2 or later (has i8mm) the repacked Q4_K, Q6_K, Q8_0, Q4_0, Q5_0 and Q5_K kernels should say `smmla`. Then compare the three modes on the same model, interleaved, 5 rounds, median, 40 s rest: default, `BURITI_NEON_MODE=legacy`, `BURITI_NEON_MODE=dotprod`. Logits for Q4_K and Q6_K models must be **identical** between the modes; any difference is a bug. Report tok/s with the condition (plugged in, apps closed, throttling).
+2. **Speed against llama.cpp**, with the project's tool (needs the person's OK to run llama.cpp): `node tools/ci-compare-run.js run --model qwen3-0.6b --rounds 5 --cool 15 --out ci-out --bin target/release/buriti` (also `qwen2.5-0.5b`, `llama3.2-1b`, `gemma3-1b`). It downloads the pinned llama.cpp and checks tokens, logits and speed, interleaved. Report the ratios own/llama.cpp for prefill and generation per model, with the spread of the rounds. A run whose rounds disagree is repeated, never reported as a result. The speed numbers taken on CI runners were with the old kernels forced, so yours are the first honest ones.
+3. **Metal** (never run anywhere). Set the processor to GPU (`PUT /api/settings`, token in the printed URL, header `X-Buriti-Token`), run one small model, and say which Metal device wgpu chose, whether the model fit, whether the answer equals the CPU answer for a greedy prompt (it may differ in the last bits: compare tokens, then logits), and the tok/s next to the CPU. Mixture-of-experts, image and audio models are refused on the GPU path by design.
+4. **Memory.** Load a model, note the resident memory (Activity Monitor or `ps -o rss`), unload it (set the idle unload to `now` in Settings, or wait), and note it again after 30 seconds. The CI runner kept 692 MiB after an unload; the fix (`malloc_zone_pressure_relief`, opt-in with `BURITI_RELEASE_OWNED_PAGES=1` off Windows) was written without a Mac. Report before and after, with and without that variable.
+5. **MLX and Safetensors folders** (macOS only). From the Models page, MLX tab, download two small models (Qwen3 0.6B 4-bit and one 8-bit) and chat. Also import a local MLX folder and a Safetensors float folder (Safetensors tab). Every download is SHA-256 checked: edit one byte of a downloaded file and confirm it is refused, then restore it. Compare the 4-bit logits with the float parent (the bf16 repo of the same model) run by the same program: the ratio of the errors is what counts. CI saw about 1.8 to 2 times the error of Q4_K_M for Qwen3 and 3.6 to 3.8 times for Gemma 3. Report what each refusal printed: a folder without `tokenizer.json`, a truncated safetensors file, a group size other than 32, 64 or 128, rope scaling yarn or longrope. Bits 2, 3, 4, 5, 6 and 8 and `mxfp4` are supported now.
 
-## Safety rules
-- **Third-party code:** `llama-bench` and `llama-server` are not ours. Get them only from the official llama.cpp releases (check the
-  published digest) or build them from source after reading what you build, and ask the developer before running them. Run only
-  `llama-bench` and `llama-server` on 127.0.0.1; never other binaries from the package (for example any "connect" or remote tool).
-  Do not run scripts or install anything from other downloaded projects.
-- **Never commit, push or open a pull request yourself.** Leave changes in the working tree on a branch; the developer commits.
-- Do not publish personal data: no local paths, e-mails, keys or usernames in any file.
+## Part C: what only a person at a terminal and a screen can see
+1. **The CLI in a real terminal** (Terminal.app, iTerm2, and the terminal of your editor): the `buriti` prompt and `buriti chat`. Check Left, Right, Home, End, Backspace, Delete, Up and Down (history), Ctrl+A, E, U, K, W, pasting several lines, a wide line and an emoji. **Ctrl+C must work like a shell prompt:** with text on the line it prints `^C`, drops the line and keeps running; on an empty line it prints `(press Ctrl+C again, or Ctrl+D, to exit)`; a second Ctrl+C in a row exits with status 130 (`echo $?`); Ctrl+D on an empty line exits. During a `chat` answer, Ctrl+C stops the answer and the prompt returns. After each case check that the terminal is back to normal (`stty -a`). Also run `python3 tools/ci-cli-pty.py --self-test`, then `python3 tools/ci-cli-pty.py --bin target/release/buriti --out ci-out --port 8461 --skip-chat`. That script has never been run: report any Python error verbatim.
+2. **The web page in Safari, Chrome and Firefox** (CI cannot judge how it looks). Ask for a markdown document, a table, and code in Go, Java, JavaScript, Rust, PHP, TypeScript, HTML, CSS, JSON and curl, and check the colours, the Copy button, "Show raw text" and "Show formatted". Also check the Settings line about how long the model stays loaded, the developer card at the end of the API tab, the document search note, the dark theme, and a right-to-left language (Arabic). Say what looks wrong by describing it, not only that it works.
+3. **VoiceOver and keyboard only:** tab order, the announcements (answer finished, copy done, search off), and whether code boxes and tables are reachable by Tab. Nothing about accessibility has been tested by a person yet, so every observation is new information.
+4. **Document search with a small model.** Turn it on for a markdown file of 5 to 10 KB and ask something about it with Qwen 2.5 0.5B Q4_K_M and with 1.5B. The answer must be text about the file, not only file names. If the model answers only with citations, a note with a button to turn the search off must appear.
 
-## Rules for fixes (the Windows version was tested by hand and must not change)
-- Prefer changes gated by `#[cfg(target_os = "macos")]` or `#[cfg(target_arch = "aarch64")]`. A change to shared code must be the
-  smallest possible and explained; if it touches the x86-64 or Windows path, say so, because only the owner can re-test that.
-- Tests must have teeth: when you write a test, plant a bug on purpose and confirm it fails. Correctness comes before speed:
-  kernels must give the same result as the float reference, and batch prefill must equal token-by-token exactly.
-- Error and warning messages are in English with a code translated into 34 languages: after touching one run
-  `node tools/check-errors.js` and `node tools/check-i18n.js --strict`. Texts that appear in the UI go into every `web/i18n*.js` language.
-- Do not edit generated site files (the language folders, `sitemap.xml`, `assets/i18n/`): they are not part of the program.
-- Do not "optimize" and call it done: show the before and after numbers, with the method above.
+## Part D: API clients (only with the person's OK for each third-party program)
+Point a real client at the printed address, using the key from `GET /api/apikey` as the bearer key: an OpenAI-compatible one (Continue, Open WebUI or the openai SDK), an Ollama one (the `ollama` Python or JS library, or a UI that speaks the Ollama API; the app answers on `/api/chat`, `/api/generate`, `/api/tags`, `/api/ps`), and Claude Code or the Anthropic SDK against `/v1/messages`. These were only tested with fake engines. Report what worked and the exact error of what did not. Also try `keep_alive` (seconds, `"5m"`, `0`, `-1`) on a chat call and look at `/api/ps`.
 
-## Hand-back (the owner keeps the real source in a private repository, and each export **overwrites** the public one)
-Everything you change here must be ported by hand to the private repository, or the next export erases it. So:
-1. Work on a branch. Keep a list in `MACOS-RESULTS.md` named "Files changed": path, one line why, and whether shared or macOS-only.
-2. Put in `MACOS-RESULTS.md` the exact commands you ran and what each printed, the failures you found (and which are fixed), and the
-   failures you did not fix (with the error text).
-3. Final message to the person (in Portuguese): what passed, what failed, the table, what changed, what still needs the owner
-   (Windows re-test, anything in shared code), and what was **not** covered. Say plainly what is measured and what is only expected.
+## Part E: fixing and improving (only after A to D are reported; one item at a time)
+Rules for any code change:
+- Prefer `#[cfg(target_os = "macos")]` or `#[cfg(target_arch = "aarch64")]`. A change to shared code must be the smallest possible and explained. Never touch the x86-64 or Windows path without saying so: only the owner can retest it.
+- **Correctness before speed.** Every kernel has a test against the float or scalar reference. Kernels for 1, 4 and 8 activations must give **identical** results (strict equality, not tolerance), and batch prefill must equal token-by-token exactly, including the bytes of the KV cache. When you change the order of a sum, change it in both paths.
+- **Tests with teeth:** when you write a test, plant a bug on purpose once and show that it fails.
+- ARM code that cannot run on the owner's machine keeps a runtime self-test with a fall back to the generic code.
+- Performance changes need before and after numbers measured as in B2 (interleaved, 3 or more rounds, median). Never call noise a gain. This laptop-class hardware heats up and lowers its clock: let it cool, and close everything else.
+- No new dependency (crate) without writing its name, licence and size in `MACOS-RESULTS.md` first.
+- Messages that reach the screen are English with a code (see `tools/check-errors.js`; run it and `node tools/check-i18n.js --strict` after touching one). New UI texts: write the English strings in your report; do **not** edit `web/i18n*.js` (the owner has the 34 languages translated).
+- Good candidates, in this order: a failed self-test or wrong result found above; Metal problems from B3; the memory release from B4; kernels or scheduling that B1 and B2 show to be slow on real chips (SME on an M4, bf16 on M2 and later, thread count, big and little cores). Propose first in `MACOS-RESULTS.md` with the measured evidence, then implement.
+
+## Part F: update the information (propose, do not publish)
+The owner keeps the real source in a **private** repository, and each export **overwrites** this public one: whatever you change here is lost unless the owner ports it. So make the changes on a branch, list every file in `MACOS-RESULTS.md` under "Files changed" (path, one line why, shared or macOS-only), and send the branch or a patch to the person.
+- `README.md`: replace statements that say a Mac or ARM was never tested with exactly what you measured (chip, model, quantisation, numbers with their conditions, and what was **not** covered). Do not copy the CI virtual-M1 numbers as speed claims.
+- The app page and Help texts (`web/index.html`): fix only wrong or stale English text; list new English strings for the owner to translate.
+- The site (`index.html` here and `i18n/<language>.json`): change the English text only if a statement is wrong. The 33 translations and the regeneration (`node tools/i18n-site.js sync`, then `build`, `check`, `node tools/verify-pages.js`) are the owner's step: list the keys that need translation. Do not edit generated files (the language folders, `sitemap.xml`, `assets/i18n/`).
+- MLX catalog `verified` flags: set one only for a model that passed logits **and** a chat check.
+- This file: add what surprised you, so the next tester does not repeat it.
+
+## Hand-back (the final message to the person, plus `MACOS-RESULTS.md`)
+1. Machine and versions.
+2. A table per Part with PASS, FAIL, FINDING or NOT RUN, and for every number its condition.
+3. The exact commands you ran and what each printed, including failures you did not fix (with the error text).
+4. "Files changed".
+5. A clear split: **measured** on this Mac, versus **expected**.
+6. What was **not** covered.
+
+Do not hide a difference: a difference from llama.cpp, from CI or from a recording is a result to report.

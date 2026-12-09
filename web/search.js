@@ -8,6 +8,26 @@ let srchSig = "", srchJobSaid = "";
 let SRCH_EMB = ""; // catalog id of the embedding model chosen for a new index; "" = the one the server suggests (D142)
 try { SEARCH = JSON.parse(sessionStorage.getItem("buriti-search") || "null"); SRCH_N = localStorage.getItem("buriti-search-n") || "0"; SRCH_EMB = localStorage.getItem("buriti-search-emb") || ""; } catch {}
 
+// ---- pure part: tested by tools/search-cite.test.js, which loads the text between this line and the end marker
+// Letters left in an answer after the citation shapes a small model copies from the prompt are taken out: `[file: NAME]`,
+// `[n] file: NAME`, `Passage n, from the file "NAME" (part p of q):` and fences with nothing inside. Returns {cut, letters}.
+function srchStrip(text) {
+  let cut = 0;
+  const drop = (re) => { text = text.replace(re, () => { cut++; return " "; }); };
+  drop(/\[\s*file\s*:[^\]\n]*\]/gi);
+  drop(/\[\d+\]\s*file\s*:[^\n,\]()]*(\(\s*part\s+\d+\s+of\s+\d+\s*\))?/gi);
+  drop(/Passage\s+\d+\s*,\s*from the file\s*"[^"\n]*"(\s*\(part\s+\d+\s+of\s+\d+\))?\s*:?/gi);
+  drop(/`{3,}[\w+#.-]*[ \t]*\n?\s*`{3,}/g); // an opening fence may carry one language word, never a sentence
+  return { cut, letters: (text.match(/\p{L}/gu) || []).length };
+}
+// true when the answer is only citations and empty fences (something was cut and fewer than 20 letters remain); an answer
+// with no citation shape in it is never flagged, however short
+function srchOnlyCitations(text) {
+  const r = srchStrip(String(text || ""));
+  return r.cut > 0 && r.letters < 20;
+}
+// ---- end of pure part
+
 const srchDlg = () => $("srchdlg");
 const srchSet = (v) => {
   SEARCH = v;

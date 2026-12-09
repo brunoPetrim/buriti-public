@@ -2990,6 +2990,12 @@ $("chat-form").onsubmit = async (ev) => {
       if (sources.length) { reply.attachments = sources; out.append(msgAtts(reply)); }
       const note = searchNotes(found);
       if (note) { out.append(h("div", { class: "hint" }, note)); announce(note); }
+      // a small model may answer with citations only: say so, and offer the plain way out (search off, ask again)
+      if (srchOnlyCitations(acc)) {
+        out.append(h("div", { class: "hint", id: "srch-cite-note" }, t("srch_cite_note"), " ",
+          h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); $("input").focus(); announce(t("srch_cite_done")); } }, t("srch_cite_off"))));
+        announce(t("srch_cite_note"));
+      }
       followChat();
     }
     history.push(reply);

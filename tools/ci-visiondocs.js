@@ -92,11 +92,12 @@ function toTile(img, tile) {
 }
 
 // ---------------------------------------------------------------- scoring of the document search
-// the context of a query answer is "[n] file: NAME (part p of q)\n```\nbody\n```" blocks in rank order
+// the context of a query answer is "Passage n, from the file \"NAME\" (part p of q):\n```\nbody\n```" blocks in rank order (since the
+// 2026-12-09 rewrite; the older "[n] file: NAME (part p of q)" label is still read, for runs against an older build)
 function parseBlocks(context) {
-  const re = /^\[(\d+)\] file: (.+?) \(part (\d+) of (\d+)\)\n(`{3,})\n([\s\S]*?)\n\5$/gm;
+  const re = /^(?:\[(\d+)\] file: (.+?) \(part (\d+) of (\d+)\)|Passage (\d+), from the file "(.+)" \(part (\d+) of (\d+)\):)\n(`{3,})\n([\s\S]*?)\n\9$/gm;
   const out = []; let m;
-  while ((m = re.exec(context))) out.push({ rank: +m[1], file: m[2], part: +m[3], of: +m[4], text: m[6] });
+  while ((m = re.exec(context))) out.push(m[1] ? { rank: +m[1], file: m[2], part: +m[3], of: +m[4], text: m[10] } : { rank: +m[5], file: m[6], part: +m[7], of: +m[8], text: m[10] });
   return out;
 }
 // one answerable question against the top-k passages; blocks come from parseBlocks

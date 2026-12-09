@@ -424,7 +424,7 @@ In a terminal the prompt has line editing (Up/Down for the history of commands, 
 
 ## Checked on other systems (CI, 2026-12-06)
 
-One manual round of workflows on GitHub-hosted virtual machines: Linux x86-64, Linux ARM64 and macOS Apple Silicon (a virtual M1), each run once. Every timing came from shared, noisy machines and is **not** a speed claim.
+One manual round of workflows on GitHub-hosted virtual machines: Linux x86-64, Linux ARM64 and macOS Apple Silicon (a virtual M1), each run once. Every timing came from shared, noisy machines and is **not** a speed claim. Since 2026-12-09 the main CI also runs on Linux ARM64 and macOS Apple Silicon on every push. If you have a real Mac or Linux machine and want to help, [MACOS-TEST.md](MACOS-TEST.md) and [LINUX-TEST.md](LINUX-TEST.md) are prompts you can hand to your own Claude: they list what CI cannot check (real hardware, Metal/Vulkan, a real terminal, Safari/VoiceOver, memory, third-party API clients).
 
 **What passed there (measured):**
 - The release build, the first run (keys in the user profile with mode 0600, data folder, port fallback, loopback only), 300 chat requests per platform with every one answered, model swaps by name, the idle unload and the wake-up.
