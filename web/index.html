@@ -168,6 +168,27 @@
   .kv strong { min-width:7em; }
   .kv code { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:2px 8px; direction:ltr; text-align:start; }
   pre.code { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; overflow:auto; font:.82rem/1.45 ui-monospace,monospace; direction:ltr; text-align:start; white-space:pre; margin:6px 0; }
+  /* Chat answers (D213): formatted view = code boxes with colours, light markdown; raw view = the plain text as before */
+  :root { --tk-com:#5c6661; --tk-kw:#8a2a9e; --tk-str:#0b6b3a; --tk-num:#9a4400; --tk-ty:#0b5a8f; --tk-fn:#1f4fc4; --tk-key:#8a3b00; --tk-tag:#a3194f; --tk-var:#7a5200; --tk-flag:#0a6073; }
+  :root[data-theme="dark"] { --tk-com:#97a39c; --tk-kw:#d2a8ff; --tk-str:#7ee0a2; --tk-num:#ffb86b; --tk-ty:#79c0ff; --tk-fn:#a5c8ff; --tk-key:#ffa657; --tk-tag:#ff8fb3; --tk-var:#e3c45f; --tk-flag:#6fd3e6; }
+  .tk-com { color:var(--tk-com); font-style:italic; } .tk-kw { color:var(--tk-kw); } .tk-str { color:var(--tk-str); } .tk-num { color:var(--tk-num); } .tk-ty { color:var(--tk-ty); }
+  .tk-fn { color:var(--tk-fn); } .tk-key { color:var(--tk-key); } .tk-tag { color:var(--tk-tag); } .tk-var { color:var(--tk-var); } .tk-flag { color:var(--tk-flag); }
+  .msg .body { display:block; } .msg .body.rich { white-space:normal; }
+  .msg .body.rich > :first-child { margin-top:0; } .msg .body.rich > :last-child { margin-bottom:0; }
+  .mdp { margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .mdh { font-weight:700; line-height:1.3; margin:12px 0 4px; } .mdh1 { font-size:1.3rem; } .mdh2 { font-size:1.18rem; } .mdh3 { font-size:1.08rem; } .mdh4, .mdh5, .mdh6 { font-size:1rem; }
+  .mdl { margin:6px 0; padding-inline-start:1.5em; } .mdl li { margin:2px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .mdq { margin:6px 0; padding-inline-start:12px; border-inline-start:3px solid var(--line); color:var(--muted); }
+  .mdhr { border:0; border-top:1px solid var(--line); margin:10px 0; }
+  .mdtable { overflow:auto; max-width:100%; margin:8px 0; } .mdtable table { border-collapse:collapse; font-size:.9rem; }
+  .mdtable th, .mdtable td { border:1px solid var(--line); padding:4px 8px; text-align:start; vertical-align:top; white-space:pre-wrap; } .mdtable th { background:var(--bg); font-weight:700; }
+  code.ic { font:.88em ui-monospace,monospace; background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:0 4px; direction:ltr; unicode-bidi:isolate; }
+  .codebox { border:1px solid var(--line); border-radius:8px; margin:8px 0; overflow:hidden; background:var(--bg); } .codebox.open { border-style:dashed; }
+  .codehead { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 6px 4px 10px; background:var(--card); border-bottom:1px solid var(--line); font-size:.8rem; color:var(--muted); }
+  .codelang { font-family:ui-monospace,monospace; direction:ltr; unicode-bidi:isolate; }
+  .codebox pre.code { margin:0; border:0; border-radius:0; }
+  .msgtools { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; white-space:normal; }
+  button.mdbtn { background:none; border:1px solid var(--field); color:var(--fg); border-radius:6px; padding:2px 8px; font:inherit; font-size:.8rem; cursor:pointer; } button.mdbtn:hover { background:var(--card); }
   .api h3 { margin:16px 0 4px; font-size:1rem; }
   .api ul { margin:6px 0 0; padding-inline-start:1.2em; } .api li { margin:6px 0; }
   .api a { color:var(--accent); overflow-wrap:anywhere; }
@@ -976,6 +997,7 @@
 <script src="/i18n4.js"></script>
 <script src="/i18n5.js"></script>
 <script src="/report.js"></script>
+<script src="/markdown.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const ICONS = {
@@ -2777,11 +2799,39 @@ document.addEventListener("paste", (e) => {
 });
 
 // ---------- chat
+// ---------- How an answer is shown (D213): formatted (code boxes with colours, light markdown) or the raw text, per message.
+// The text itself is never changed (what is saved and what "Copy message" copies is the original); web/markdown.js never builds HTML from it.
+async function copyMd(txt, btn, labelKey) {
+  try { await navigator.clipboard.writeText(txt); }
+  catch { const ta = h("textarea", { style: "position:fixed;opacity:0" }); ta.value = txt; document.body.append(ta); ta.select(); try { document.execCommand("copy"); } catch {} ta.remove(); }
+  announce(t("md_copied"));
+  if (btn) { btn.textContent = t("md_copied"); setTimeout(() => { btn.textContent = t(labelKey); }, 1200); }
+}
+const MDCTX = { t: (k) => t(k), copy: copyMd };
+function showRich(m, text) {
+  m.raw = text;
+  const b = m.body;
+  if (m.mode === "raw" || !window.BuritiMd) { b._md = null; b.classList.remove("rich"); b.textContent = text; return; }
+  if (!b._md) b.textContent = ""; // the first formatted draw replaces the dots / the plain text that was there
+  b.classList.add("rich");
+  window.BuritiMd.renderRich(b, text, MDCTX, h);
+}
+function addTools(m) {
+  if (m.tools || !m.raw) return;
+  const label = () => (m.mode === "raw" ? "md_fmt" : "md_raw");
+  const tog = h("button", { type: "button", class: "mdbtn" }, t(label()));
+  tog.onclick = () => { m.mode = m.mode === "raw" ? "fmt" : "raw"; showRich(m, m.raw); tog.textContent = t(label()); announce(tog.textContent); };
+  const cp = h("button", { type: "button", class: "mdbtn" }, t("md_copy_msg"));
+  cp.onclick = () => copyMd(m.raw, cp, "md_copy_msg");
+  m.tools = h("div", { class: "msgtools", role: "group", "aria-label": t("md_tools") }, tog, cp);
+  m.body.after(m.tools);
+}
 function addMsg(role, text, cls = "", m = null) {
   const who = h("span", { class: "sr", "data-role": role }, t(role === "user" ? "chat_you" : "chat_assistant") + ": ");
-  const body = h("span", { class: "body" }, text);
+  const body = h("div", { class: "body" }, text);
   const d = h("div", { class: "msg " + role + " " + cls }, who, body, m && m.attachments && m.attachments.length ? msgAtts(m) : null);
-  d.body = body;
+  d.body = body; d.mode = "fmt";
+  if (role === "assistant" && m && text) { showRich(d, text); addTools(d); } // an answer loaded from the saved chat
   $("log").append(d); FOLLOW = true; scrollChatToEnd(); return d;
 }
 // rola só a área de mensagens (scrollIntoView rolaria também main e a página)
@@ -2798,7 +2848,7 @@ $("scroll").addEventListener("scroll", () => {
 }, { passive: true });
 // a roda solta na hora, antes de o próximo pedaço de texto puxar a tela de volta
 $("scroll").addEventListener("wheel", (e) => { if (e.deltaY < 0 && $("scroll").scrollTop > 0) FOLLOW = false; }, { passive: true });
-const setBody = (m, s) => { (m.body || m).textContent = s; };
+const setBody = (m, s) => { const b = m.body || m; b.textContent = s; b._md = null; b.classList.remove("rich"); };
 $("chat-form").onsubmit = async (ev) => {
   ev.preventDefault();
   const text = $("input").value.trim();
@@ -2882,7 +2932,7 @@ $("chat-form").onsubmit = async (ev) => {
             if (!acc && !thinking && j.choices?.[0]?.delta?.reasoning_content) { thinking = true; clearInterval(dotsTimer); setBody(out, t("chat_reasoning")); announce(t("chat_reasoning")); }
             if (piece) { acc += piece; chunks++; last = performance.now(); if (!first) first = last; showSpeed(chunks, last); }
           }
-          if (acc) { clearInterval(dotsTimer); setBody(out, acc); followChat(); }
+          if (acc) { clearInterval(dotsTimer); showRich(out, acc); followChat(); }
         } catch {}
       }
     }
@@ -2895,6 +2945,7 @@ $("chat-form").onsubmit = async (ev) => {
       followChat();
     }
     history.push(reply);
+    if (acc) { showRich(out, acc); addTools(out); }
     showSpeed(used || chunks, last);
     speed.removeAttribute("aria-hidden");
   } catch (e) {

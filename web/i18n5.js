@@ -11988,3 +11988,382 @@ const I18N6 = {
   },
 };
 for (const [lang, extra] of Object.entries(I18N6)) Object.assign((I18N[lang] ||= {}), extra);
+
+// D213: how a chat answer is shown (formatted / raw, copy). AI translations: they need native review.
+const I18N7 = {
+  en: {
+    "md_copy": "Copy",
+    "md_copied": "Copied",
+    "md_copy_code": "Copy this code",
+    "md_copy_msg": "Copy message",
+    "md_raw": "Show raw text",
+    "md_fmt": "Show formatted",
+    "md_code": "Code",
+    "md_table": "Table",
+    "md_tools": "Message actions"
+  },
+  pt: {
+    "md_copy": "Copiar",
+    "md_copied": "Copiado",
+    "md_copy_code": "Copiar este código",
+    "md_copy_msg": "Copiar mensagem",
+    "md_raw": "Ver texto bruto",
+    "md_fmt": "Ver formatado",
+    "md_code": "Código",
+    "md_table": "Tabela",
+    "md_tools": "Ações da mensagem"
+  },
+  es: {
+    "md_copy": "Copiar",
+    "md_copied": "Copiado",
+    "md_copy_code": "Copiar este código",
+    "md_copy_msg": "Copiar mensaje",
+    "md_raw": "Ver texto sin formato",
+    "md_fmt": "Ver con formato",
+    "md_code": "Código",
+    "md_table": "Tabla",
+    "md_tools": "Acciones del mensaje"
+  },
+  zh: {
+    "md_copy": "复制",
+    "md_copied": "已复制",
+    "md_copy_code": "复制此代码",
+    "md_copy_msg": "复制消息",
+    "md_raw": "显示原始文本",
+    "md_fmt": "显示格式化内容",
+    "md_code": "代码",
+    "md_table": "表格",
+    "md_tools": "消息操作"
+  },
+  ru: {
+    "md_copy": "Копировать",
+    "md_copied": "Скопировано",
+    "md_copy_code": "Копировать код",
+    "md_copy_msg": "Копировать сообщение",
+    "md_raw": "Показать исходный текст",
+    "md_fmt": "Показать с форматированием",
+    "md_code": "Код",
+    "md_table": "Таблица",
+    "md_tools": "Действия с сообщением"
+  },
+  ja: {
+    "md_copy": "コピー",
+    "md_copied": "コピーしました",
+    "md_copy_code": "このコードをコピー",
+    "md_copy_msg": "メッセージをコピー",
+    "md_raw": "元のテキストを表示",
+    "md_fmt": "整形して表示",
+    "md_code": "コード",
+    "md_table": "表",
+    "md_tools": "メッセージの操作"
+  },
+  ko: {
+    "md_copy": "복사",
+    "md_copied": "복사됨",
+    "md_copy_code": "이 코드 복사",
+    "md_copy_msg": "메시지 복사",
+    "md_raw": "원본 텍스트 보기",
+    "md_fmt": "서식 적용해서 보기",
+    "md_code": "코드",
+    "md_table": "표",
+    "md_tools": "메시지 작업"
+  },
+  ar: {
+    "md_copy": "نسخ",
+    "md_copied": "تم النسخ",
+    "md_copy_code": "نسخ هذا الكود",
+    "md_copy_msg": "نسخ الرسالة",
+    "md_raw": "عرض النص الخام",
+    "md_fmt": "عرض النص المنسّق",
+    "md_code": "كود",
+    "md_table": "جدول",
+    "md_tools": "إجراءات الرسالة"
+  },
+  de: {
+    "md_copy": "Kopieren",
+    "md_copied": "Kopiert",
+    "md_copy_code": "Diesen Code kopieren",
+    "md_copy_msg": "Nachricht kopieren",
+    "md_raw": "Rohtext anzeigen",
+    "md_fmt": "Formatiert anzeigen",
+    "md_code": "Code",
+    "md_table": "Tabelle",
+    "md_tools": "Nachrichtenaktionen"
+  },
+  fr: {
+    "md_copy": "Copier",
+    "md_copied": "Copié",
+    "md_copy_code": "Copier ce code",
+    "md_copy_msg": "Copier le message",
+    "md_raw": "Afficher le texte brut",
+    "md_fmt": "Afficher la version mise en forme",
+    "md_code": "Code",
+    "md_table": "Tableau",
+    "md_tools": "Actions du message"
+  },
+  sw: {
+    "md_copy": "Nakili",
+    "md_copied": "Imenakiliwa",
+    "md_copy_code": "Nakili msimbo huu",
+    "md_copy_msg": "Nakili ujumbe",
+    "md_raw": "Onyesha maandishi ghafi",
+    "md_fmt": "Onyesha yaliyoumbizwa",
+    "md_code": "Msimbo",
+    "md_table": "Jedwali",
+    "md_tools": "Vitendo vya ujumbe"
+  },
+  it: {
+    "md_copy": "Copia",
+    "md_copied": "Copiato",
+    "md_copy_code": "Copia questo codice",
+    "md_copy_msg": "Copia messaggio",
+    "md_raw": "Mostra testo semplice",
+    "md_fmt": "Mostra formattato",
+    "md_code": "Codice",
+    "md_table": "Tabella",
+    "md_tools": "Azioni del messaggio"
+  },
+  id: {
+    "md_copy": "Salin",
+    "md_copied": "Disalin",
+    "md_copy_code": "Salin kode ini",
+    "md_copy_msg": "Salin pesan",
+    "md_raw": "Tampilkan teks mentah",
+    "md_fmt": "Tampilkan terformat",
+    "md_code": "Kode",
+    "md_table": "Tabel",
+    "md_tools": "Tindakan pesan"
+  },
+  fil: {
+    "md_copy": "Kopyahin",
+    "md_copied": "Nakopya",
+    "md_copy_code": "Kopyahin ang code na ito",
+    "md_copy_msg": "Kopyahin ang mensahe",
+    "md_raw": "Ipakita ang raw na teksto",
+    "md_fmt": "Ipakita ang naka-format",
+    "md_code": "Code",
+    "md_table": "Talahanayan",
+    "md_tools": "Mga aksyon sa mensahe"
+  },
+  hi: {
+    "md_copy": "कॉपी करें",
+    "md_copied": "कॉपी हो गया",
+    "md_copy_code": "यह कोड कॉपी करें",
+    "md_copy_msg": "संदेश कॉपी करें",
+    "md_raw": "कच्चा टेक्स्ट दिखाएँ",
+    "md_fmt": "स्वरूपित दिखाएँ",
+    "md_code": "कोड",
+    "md_table": "तालिका",
+    "md_tools": "संदेश की कार्रवाइयाँ"
+  },
+  th: {
+    "md_copy": "คัดลอก",
+    "md_copied": "คัดลอกแล้ว",
+    "md_copy_code": "คัดลอกโค้ดนี้",
+    "md_copy_msg": "คัดลอกข้อความ",
+    "md_raw": "แสดงข้อความดิบ",
+    "md_fmt": "แสดงแบบจัดรูปแบบ",
+    "md_code": "โค้ด",
+    "md_table": "ตาราง",
+    "md_tools": "การทำงานกับข้อความ"
+  },
+  vi: {
+    "md_copy": "Sao chép",
+    "md_copied": "Đã sao chép",
+    "md_copy_code": "Sao chép mã này",
+    "md_copy_msg": "Sao chép tin nhắn",
+    "md_raw": "Xem văn bản thô",
+    "md_fmt": "Xem bản định dạng",
+    "md_code": "Mã",
+    "md_table": "Bảng",
+    "md_tools": "Thao tác với tin nhắn"
+  },
+  km: {
+    "md_copy": "ចម្លង",
+    "md_copied": "បានចម្លង",
+    "md_copy_code": "ចម្លងកូដនេះ",
+    "md_copy_msg": "ចម្លងសារ",
+    "md_raw": "បង្ហាញអត្ថបទដើម",
+    "md_fmt": "បង្ហាញជាទម្រង់",
+    "md_code": "កូដ",
+    "md_table": "តារាង",
+    "md_tools": "សកម្មភាពលើសារ"
+  },
+  yo: {
+    "md_copy": "Dà kọ",
+    "md_copied": "A ti dà kọ",
+    "md_copy_code": "Da koodu yìí kọ",
+    "md_copy_msg": "Da ifiranṣẹ kọ",
+    "md_raw": "Fi ọ̀rọ̀ àìṣètò hàn",
+    "md_fmt": "Fi èyí tí a ṣètò hàn",
+    "md_code": "Koodu",
+    "md_table": "Tábìlì",
+    "md_tools": "Àwọn iṣẹ́ ifiranṣẹ"
+  },
+  am: {
+    "md_copy": "ቅዳ",
+    "md_copied": "ተቀድቷል",
+    "md_copy_code": "ይህን ኮድ ቅዳ",
+    "md_copy_msg": "መልእክቱን ቅዳ",
+    "md_raw": "ጥሬ ጽሑፍ አሳይ",
+    "md_fmt": "የተቀረጸውን አሳይ",
+    "md_code": "ኮድ",
+    "md_table": "ሠንጠረዥ",
+    "md_tools": "የመልእክት እርምጃዎች"
+  },
+  om: {
+    "md_copy": "Waraabi",
+    "md_copied": "Waraabameera",
+    "md_copy_code": "Koodii kana waraabi",
+    "md_copy_msg": "Ergaa waraabi",
+    "md_raw": "Barreeffama ka'umsaa agarsiisi",
+    "md_fmt": "Bifa qabu agarsiisi",
+    "md_code": "Koodii",
+    "md_table": "Gabatee",
+    "md_tools": "Tarkaanfiiwwan ergaa"
+  },
+  ha: {
+    "md_copy": "Kwafa",
+    "md_copied": "An kwafa",
+    "md_copy_code": "Kwafa wannan code",
+    "md_copy_msg": "Kwafa saƙon",
+    "md_raw": "Nuna rubutu na asali",
+    "md_fmt": "Nuna a tsare",
+    "md_code": "Code",
+    "md_table": "Tebur",
+    "md_tools": "Ayyukan saƙo"
+  },
+  zu: {
+    "md_copy": "Kopisha",
+    "md_copied": "Kukopishiwe",
+    "md_copy_code": "Kopisha leli khodi",
+    "md_copy_msg": "Kopisha umlayezo",
+    "md_raw": "Khombisa umbhalo ongashintshiwe",
+    "md_fmt": "Khombisa okufomethiwe",
+    "md_code": "Ikhodi",
+    "md_table": "Ithebula",
+    "md_tools": "Izenzo zomlayezo"
+  },
+  ig: {
+    "md_copy": "Detuo",
+    "md_copied": "Edepụtara",
+    "md_copy_code": "Detuo koodu a",
+    "md_copy_msg": "Detuo ozi",
+    "md_raw": "Gosi ederede ahụ n'ụdị mbụ",
+    "md_fmt": "Gosi ya n'usoro",
+    "md_code": "Koodu",
+    "md_table": "Tebụl",
+    "md_tools": "Omume ozi"
+  },
+  sn: {
+    "md_copy": "Kopa",
+    "md_copied": "Yakopwa",
+    "md_copy_code": "Kopa kodhi iyi",
+    "md_copy_msg": "Kopa meseji",
+    "md_raw": "Ratidza zvakanyorwa sezvazviri",
+    "md_fmt": "Ratidza zvakarongwa",
+    "md_code": "Kodhi",
+    "md_table": "Tafura",
+    "md_tools": "Zvinoitwa pameseji"
+  },
+  bn: {
+    "md_copy": "কপি করুন",
+    "md_copied": "কপি হয়েছে",
+    "md_copy_code": "এই কোড কপি করুন",
+    "md_copy_msg": "বার্তা কপি করুন",
+    "md_raw": "কাঁচা লেখা দেখান",
+    "md_fmt": "ফরম্যাট করা দেখান",
+    "md_code": "কোড",
+    "md_table": "টেবিল",
+    "md_tools": "বার্তার কাজ"
+  },
+  ms: {
+    "md_copy": "Salin",
+    "md_copied": "Disalin",
+    "md_copy_code": "Salin kod ini",
+    "md_copy_msg": "Salin mesej",
+    "md_raw": "Papar teks mentah",
+    "md_fmt": "Papar berformat",
+    "md_code": "Kod",
+    "md_table": "Jadual",
+    "md_tools": "Tindakan mesej"
+  },
+  ur: {
+    "md_copy": "کاپی کریں",
+    "md_copied": "کاپی ہو گیا",
+    "md_copy_code": "یہ کوڈ کاپی کریں",
+    "md_copy_msg": "پیغام کاپی کریں",
+    "md_raw": "خام متن دکھائیں",
+    "md_fmt": "فارمیٹ شدہ دکھائیں",
+    "md_code": "کوڈ",
+    "md_table": "جدول",
+    "md_tools": "پیغام کے اقدامات"
+  },
+  pa: {
+    "md_copy": "ਕਾਪੀ ਕਰੋ",
+    "md_copied": "ਕਾਪੀ ਹੋ ਗਿਆ",
+    "md_copy_code": "ਇਹ ਕੋਡ ਕਾਪੀ ਕਰੋ",
+    "md_copy_msg": "ਸੁਨੇਹਾ ਕਾਪੀ ਕਰੋ",
+    "md_raw": "ਕੱਚਾ ਟੈਕਸਟ ਦਿਖਾਓ",
+    "md_fmt": "ਫਾਰਮੈਟ ਕੀਤਾ ਦਿਖਾਓ",
+    "md_code": "ਕੋਡ",
+    "md_table": "ਸਾਰਣੀ",
+    "md_tools": "ਸੁਨੇਹੇ ਦੀਆਂ ਕਾਰਵਾਈਆਂ"
+  },
+  ht: {
+    "md_copy": "Kopye",
+    "md_copied": "Li kopye",
+    "md_copy_code": "Kopye kòd sa a",
+    "md_copy_msg": "Kopye mesaj la",
+    "md_raw": "Montre tèks brit",
+    "md_fmt": "Montre fòma a",
+    "md_code": "Kòd",
+    "md_table": "Tablo",
+    "md_tools": "Aksyon sou mesaj la"
+  },
+  pap: {
+    "md_copy": "Kopia",
+    "md_copied": "Kopiá",
+    "md_copy_code": "Kopia e kódigo aki",
+    "md_copy_msg": "Kopia mensahe",
+    "md_raw": "Mustra teksto krudo",
+    "md_fmt": "Mustra formatá",
+    "md_code": "Kódigo",
+    "md_table": "Tabèl",
+    "md_tools": "Akshonnan di mensahe"
+  },
+  pl: {
+    "md_copy": "Kopiuj",
+    "md_copied": "Skopiowano",
+    "md_copy_code": "Kopiuj ten kod",
+    "md_copy_msg": "Kopiuj wiadomość",
+    "md_raw": "Pokaż surowy tekst",
+    "md_fmt": "Pokaż sformatowany",
+    "md_code": "Kod",
+    "md_table": "Tabela",
+    "md_tools": "Akcje wiadomości"
+  },
+  ro: {
+    "md_copy": "Copiază",
+    "md_copied": "Copiat",
+    "md_copy_code": "Copiază acest cod",
+    "md_copy_msg": "Copiază mesajul",
+    "md_raw": "Arată textul brut",
+    "md_fmt": "Arată formatat",
+    "md_code": "Cod",
+    "md_table": "Tabel",
+    "md_tools": "Acțiuni pentru mesaj"
+  },
+  nl: {
+    "md_copy": "Kopiëren",
+    "md_copied": "Gekopieerd",
+    "md_copy_code": "Deze code kopiëren",
+    "md_copy_msg": "Bericht kopiëren",
+    "md_raw": "Ruwe tekst tonen",
+    "md_fmt": "Opgemaakt tonen",
+    "md_code": "Code",
+    "md_table": "Tabel",
+    "md_tools": "Berichtacties"
+  },
+};
+for (const [lang, extra] of Object.entries(I18N7)) Object.assign((I18N[lang] ||= {}), extra);

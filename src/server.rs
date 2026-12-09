@@ -142,6 +142,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/search.js", get(|| async { js(include_str!("../web/search.js")) }))
         .route("/report.js", get(|| async { js(include_str!("../web/report.js")) }))
         .route("/organize.js", get(|| async { js(include_str!("../web/organize.js")) }))
+        .route("/markdown.js", get(|| async { js(include_str!("../web/markdown.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
