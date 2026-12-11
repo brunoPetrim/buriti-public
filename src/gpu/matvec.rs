@@ -40,6 +40,20 @@ fn shader_source(d: Dtype) -> Option<&'static str> {
     })
 }
 
+/// Short-row kernels (D222 draft): `LPR` lanes cooperate on one row, a workgroup computes `wg / LPR` rows. Returns the shader, the workgroup size and
+/// the rows per workgroup. Only formats with a measured gain have one.
+fn lanes_source(d: Dtype) -> Option<(&'static str, u32, u32)> {
+    match d {
+        Dtype::Q5_0 => Some((include_str!("shaders/mv_q5_0_lanes.wgsl"), 32, 8)),
+        Dtype::Q8_0 => Some((include_str!("shaders/mv_q8_0_lanes.wgsl"), 64, 8)),
+        _ => None,
+    }
+}
+
+/// Matrices with at most this many columns use the short-row kernel of their format (when it has one). Measured on K = 896, 1024 and 2048 (gain),
+/// and K = 8192 (Q5_0: 11% slower, Q8_0: equal), so longer rows keep the original kernels.
+pub const LANES_MAX_COLS: u64 = 2048;
+
 /// A shader with its pipeline-cache key. The tests build broken variants with `with_wgsl`.
 #[derive(Clone)]
 pub struct MvKernel {
@@ -78,8 +92,36 @@ impl MvKernel {
         Ok(MvKernel { dtype, key: format!("mv_{}_wg{wg}_r{rows_per_group}", pack::name(dtype)), wgsl, wg, rows_per_group })
     }
 
+    /// The short-row kernel of `dtype`, if it has one (see `LANES_MAX_COLS`).
+    pub fn lanes(dtype: Dtype) -> Option<Result<MvKernel, String>> {
+        let (src, wg, rows) = lanes_source(dtype)?;
+        let wgsl = src.replace("
+", "
+");
+        if wgsl.matches(WG_LINE).count() != 1 {
+            return Some(Err("internal error: the lanes shader has no workgroup-size line".into()));
+        }
+        let wgsl = wgsl.replace(WG_LINE, &format!("const WG: u32 = {wg}u;"));
+        Some(Ok(MvKernel { dtype, key: format!("mvl_{}_wg{wg}_r{rows}", pack::name(dtype)), wgsl, wg, rows_per_group: rows }))
+    }
+
     pub fn with_wgsl(&self, tag: &str, wgsl: String) -> MvKernel {
         MvKernel { dtype: self.dtype, key: format!("{}_{tag}", self.key), wgsl, wg: self.wg, rows_per_group: self.rows_per_group }
+    }
+
+    /// A kernel from WGSL text (experiments: the text keeps the two const lines and gets the same replacement as `config`).
+    /// `rows_per_group` is whatever the shader computes per workgroup (it only sets the grid size).
+    #[cfg(test)]
+    pub fn from_text(dtype: Dtype, text: &str, wg: u32, rows_per_group: u32, tag: &str) -> Result<MvKernel, String> {
+        let mut wgsl = text.replace("\r\n", "\n");
+        if wgsl.matches(WG_LINE).count() != 1 {
+            return Err("variant has no workgroup-size line".into());
+        }
+        wgsl = wgsl.replace(WG_LINE, &format!("const WG: u32 = {wg}u;"));
+        if wgsl.matches(ROWS_LINE).count() == 1 {
+            wgsl = wgsl.replace(ROWS_LINE, &format!("const ROWS: u32 = {rows_per_group}u;"));
+        }
+        Ok(MvKernel { dtype, key: format!("mv_{}_{tag}_wg{wg}_r{rows_per_group}", pack::name(dtype)), wgsl, wg, rows_per_group })
     }
 
     pub fn pipeline(&self, dev: &GpuDevice) -> Result<Arc<wgpu::ComputePipeline>, String> {
@@ -564,6 +606,193 @@ mod tests {
             println!("  {} kernel, scale bytes by the old form: error {:.2e} of sum|wx| ({}), by the new form: {:.2e}", pack::name(d), s_old.max_gpu, if s_old.passes(pack::TOL) { "correct" } else { "WRONG" }, s_new.max_gpu);
         }
         dev.check_health().unwrap();
+    }
+
+    /// Diagnostic for the decode kernels (mA): times kernel variants INTERLEAVED in one process, on the real model shapes, with the matrix
+    /// uploaded several times (about 64 MiB) so the GPU cache does not help, and checks every variant against the exact float reference.
+    /// Variants are WGSL files read at run time (no rebuild): BURITI_MV_VARIANTS="file:wg:rows;file:wg:rows" ("base:wg:rows" = the built-in
+    /// shader with another configuration). BURITI_MV_FMT (default q5_0), BURITI_MV_SHAPES ("rowsxcols,..."), BURITI_MV_ROUNDS (default 5).
+    #[test]
+    #[ignore = "diagnostic: needs a real GPU"]
+    fn mv_variant_bench() {
+        let sel = std::env::var("BURITI_TEST_ADAPTER").map(|s| AdapterSelector::parse(&s)).unwrap_or(AdapterSelector::Best);
+        let dev = open_or_skip(&sel, "variants").expect("no adapter could be opened");
+        let fmts = std::env::var("BURITI_MV_FMT").unwrap_or_else(|_| "q5_0".into());
+        for fmt in fmts.split(',') {
+        let d = pack::parse_dtype(fmt).expect("BURITI_MV_FMT must name formats");
+        let shapes: Vec<(u64, u64)> = std::env::var("BURITI_MV_SHAPES")
+            .unwrap_or_else(|_| "4864x896,896x4864,896x896,151936x896".into())
+            .split(',')
+            .map(|s| {
+                let (r, c) = s.split_once('x').expect("shape RxC");
+                (r.trim().parse().unwrap(), c.trim().parse().unwrap())
+            })
+            .collect();
+        let rounds: usize = std::env::var("BURITI_MV_ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
+        let mut kernels: Vec<(String, MvKernel)> = vec![(format!("built-in default (wg {}, rows {})", DEFAULT_WG, pack::default_rows(d)), MvKernel::new(d, DEFAULT_WG).unwrap())];
+        for (n, spec) in std::env::var("BURITI_MV_VARIANTS").unwrap_or_default().split(';').filter(|s| !s.trim().is_empty()).enumerate() {
+            // "fmt=file:wg:rows" applies to one format only
+            let spec = match spec.trim().split_once('=') {
+                Some((f, rest)) if f.len() <= 5 => {
+                    if !f.eq_ignore_ascii_case(fmt) {
+                        continue;
+                    }
+                    rest
+                }
+                _ => spec.trim(),
+            };
+            let parts: Vec<&str> = spec.trim().rsplitn(3, ':').collect(); // rows, wg, file (a path may hold ':')
+            assert_eq!(parts.len(), 3, "variant '{spec}': file:wg:rows");
+            let (rows, wg, file) = (parts[0].parse::<u32>().unwrap(), parts[1].parse::<u32>().unwrap(), parts[2]);
+            let k = if file == "base" {
+                MvKernel::config(d, wg, rows).unwrap()
+            } else {
+                let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+                MvKernel::from_text(d, &text, wg, rows, &format!("v{n}")).unwrap()
+            };
+            kernels.push((format!("{spec}"), k));
+        }
+        let pipes: Vec<Arc<wgpu::ComputePipeline>> = kernels.iter().map(|(n, k)| k.pipeline(&dev).unwrap_or_else(|e| panic!("variant {n}: {e}"))).collect();
+        println!("format {} on {}; {} variants, {} rounds, interleaved", pack::name(d), dev.name(), kernels.len(), rounds);
+        for (rows, cols) in shapes {
+            if cols as usize % pack::col_multiple(d) != 0 {
+                println!("shape {rows}x{cols}: skipped (K is not a multiple of {} for {})", pack::col_multiple(d), pack::name(d));
+                continue;
+            }
+            let seed = 5u64;
+            let src = move |s: u64, n: u64| pack::gen_rows(d, s, n, cols as usize, seed);
+            let first = upload_matrix(&dev, d, rows, cols, &src, None).expect("upload");
+            let copies = ((64u64 << 20) / first.resident_bytes.max(1)).clamp(1, 96) as usize;
+            let mut mats = vec![first];
+            for _ in 1..copies {
+                mats.push(upload_matrix(&dev, d, rows, cols, &src, None).expect("upload"));
+            }
+            let x = pack::gen_x(cols as usize, seed + 1);
+            let (bx, by) = make_io(&dev, &x, rows).unwrap();
+            let refs: Vec<&GpuMatrix> = mats.iter().collect();
+            // correctness of every variant first
+            let check_rows = sample_rows(&mats[0], 96);
+            let mut errs = Vec::new();
+            for (n, k) in &kernels {
+                let y = matvec(&dev, k, &mats[0], &x).unwrap_or_else(|e| panic!("variant {n}: {e}"));
+                let st = error_stats(d, cols as usize, &y, &x, &src, &check_rows);
+                errs.push((st.max_gpu, st.ratio(), st.passes(pack::TOL)));
+            }
+            let mut g: Vec<Vec<f64>> = vec![Vec::new(); kernels.len()];
+            // warm-up (clocks and caches), then rounds with the variant order rotated so no variant is always first
+            for (_, k) in kernels.iter() {
+                let _ = time_matvec(&dev, k, &refs, &bx, &by, 1, 0.1).unwrap();
+            }
+            for r in 0..rounds {
+                for j in 0..kernels.len() {
+                    let i = (j + r) % kernels.len();
+                    let t = time_matvec(&dev, &kernels[i].1, &refs, &bx, &by, 1, 0.12).unwrap();
+                    g[i].push(t.gbps[0]);
+                }
+            }
+            println!("shape {rows}x{cols}: {} copies of {:.2} MB", copies, mats[0].resident_bytes as f64 / 1e6);
+            let med = |v: &Vec<f64>| {
+                let mut s = v.clone();
+                s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                s[s.len() / 2]
+            };
+            let base = med(&g[0]);
+            for (i, (n, _)) in kernels.iter().enumerate() {
+                let (lo, hi) = (g[i].iter().cloned().fold(f64::MAX, f64::min), g[i].iter().cloned().fold(0.0, f64::max));
+                println!("  {:<48} {:>6.2} GB/s [{:.2}-{:.2}] {:>5.0}%  err {:.1e} ratio {:.2} {}", n, med(&g[i]), lo, hi, med(&g[i]) / base * 100.0, errs[i].0, errs[i].1, if errs[i].2 { "ok" } else { "WRONG" });
+            }
+        }
+        }
+        dev.check_health().unwrap();
+        // diagnostic run: skip the teardown of the device and the buffers (a driver hang there once held the machine for 35 minutes)
+        std::mem::forget(dev);
+    }
+
+    /// Short-row kernels (D222 draft): against the exact reference on ragged shapes, chunked, and with planted bugs.
+    fn exercise_lanes(dev: &GpuDevice) {
+        let tol = pack::TOL;
+        for d in [Dtype::Q5_0, Dtype::Q8_0] {
+            let k = MvKernel::lanes(d).expect("this format has a short-row kernel").unwrap();
+            let name = pack::name(d);
+            assert_eq!(k.rows_per_group, 8);
+            for (rows, cols) in [(1u64, 32u64), (3, 64), (9, 96), (37, 96), (50, 896), (100, 1024), (33, 1120), (20, 4864)] {
+                let (s, n) = stats_for(dev, &k, d, rows, cols, None, 11);
+                assert_eq!(n, 1);
+                assert!(s.passes(tol), "{name} lanes {rows}x{cols}: error {:.3e} ({s:?})", s.max_gpu);
+                let rb = pack::array_row_bytes(d, cols as usize).into_iter().max().unwrap();
+                let (s2, n2) = stats_for(dev, &k, d, rows, cols, Some(rb * 3), 11);
+                assert_eq!(n2 as u64, rows.div_ceil(3));
+                assert!(s2.passes(tol), "{name} lanes {rows}x{cols} in chunks: error {:.3e} ({s2:?})", s2.max_gpu);
+            }
+            // more row groups than one grid dimension allows
+            let big = dev.caps.max_compute_workgroups_per_dimension as u64 * 8 + 40;
+            if big <= 700_000 {
+                let (s, _) = stats_for(dev, &k, d, big, 32, None, 5);
+                assert!(s.passes(tol), "{name} lanes {big} rows: {s:?}");
+            }
+            // planted bugs, on the chunked bug shape (35 blocks: odd; every lane has several items)
+            let (rows, cols) = (20u64, 1120u64);
+            let rb = pack::array_row_bytes(d, cols as usize).into_iter().max().unwrap();
+            let (ok, _) = stats_for(dev, &k, d, rows, cols, Some(rb * 3), 11);
+            assert!(ok.passes(tol), "{name} lanes: the unbroken kernel must pass on the bug shape ({ok:?})");
+            let (ok1, _) = stats_for(dev, &k, d, rows, cols, None, 11);
+            assert!(ok1.passes(tol), "{name} lanes: the unbroken kernel must pass in one piece ({ok1:?})");
+            let mut bugs: Vec<(&str, &str, &str)> = vec![
+                ("reduction starts too low", "var s = LPR / 2u;", "var s = LPR / 4u;"),
+                ("output index shifted by one row", "y[p[2] + row] = scratch[lid.x];", "y[p[2] + row + 1u] = scratch[lid.x];"),
+                ("chunk row offset ignored", "y[p[2] + row] = scratch[lid.x];", "y[row] = scratch[lid.x];"),
+                ("lane stride doubled (items skipped)", "i += LPR;", "i += LPR * 2u;"),
+                ("two lane groups share a row", "let lr = lid.x / LPR;", "let lr = lid.x / (LPR * 2u);"),
+                ("lane index wrong", "let lane = lid.x % LPR;", "let lane = lid.x % (LPR * 2u);"),
+            ];
+            if d == Dtype::Q5_0 {
+                bugs.push(("wrong scale word", "let s2 = unpack2x16float(sc[row * sw + (i >> 1u)]);", "let s2 = unpack2x16float(sc[row * sw + (i >> 1u) + 1u]);"));
+                bugs.push(("wrong qh word", "let qhw = qh[row * nb + i];", "let qhw = qh[row * nb + i + 1u];"));
+                bugs.push(("5th bit of the last group misplaced", "bits4(qhw, 28u)", "bits4(qhw, 24u)"));
+                bugs.push(("wrong quant row stride", "let q = qs[row * nb + i];", "let q = qs[row * nb + i + 1u];"));
+            } else {
+                bugs.push(("wrong scale block", "let b = i >> 1u;", "let b = (i >> 1u) + 1u;"));
+                bugs.push(("wrong quant row stride", "let q = qs[row * items + i];", "let q = qs[row * items + i + 1u];"));
+                bugs.push(("sign lost", "bitcast<i32>(v) >> 24u))", "i32(v >> 24u)))"));
+            }
+            for (i, (what, from, to)) in bugs.into_iter().enumerate() {
+                let bad = k.with_wgsl(&format!("lbug{i}"), replace_once(&k.wgsl, from, to));
+                // chunks of 3 rows hide a wrong row mapping (a chunk never has more than 3 rows), so the bug must also be run in one piece
+                let (s, _) = stats_for(dev, &bad, d, rows, cols, Some(rb * 3), 11);
+                let (s_one, _) = stats_for(dev, &bad, d, rows, cols, None, 11);
+                assert!(!s.passes(tol) || !s_one.passes(tol), "{name} lanes: planted bug '{what}' was NOT detected (errors {:.3e} chunked, {:.3e} in one piece)", s.max_gpu, s_one.max_gpu);
+            }
+        }
+        dev.check_health().unwrap();
+    }
+
+    /// `cargo test real_adapter_lanes -- --ignored --nocapture` (adapter from BURITI_TEST_ADAPTER, default best).
+    #[test]
+    #[ignore]
+    fn real_adapter_lanes() {
+        let sel = std::env::var("BURITI_TEST_ADAPTER").map(|s| AdapterSelector::parse(&s)).unwrap_or(AdapterSelector::Best);
+        let dev = open_or_skip(&sel, "real lanes").expect("no adapter could be opened");
+        exercise_lanes(&dev);
+        std::mem::forget(dev);
+    }
+
+    /// The same battery on the software adapter (ignored, like the other software batteries it compiles shader variants on WARP and is slow).
+    #[test]
+    #[ignore]
+    fn software_adapter_lanes() {
+        let Some(dev) = open_or_skip(&AdapterSelector::Software, "software lanes") else { return };
+        exercise_lanes(&dev);
+    }
+
+    #[test]
+    fn lanes_kernel_construction() {
+        for d in [Dtype::Q5_0, Dtype::Q8_0] {
+            let k = MvKernel::lanes(d).unwrap().unwrap();
+            assert_eq!(k.rows_per_group, 8);
+            assert!(k.wgsl.contains(&format!("const WG: u32 = {}u;", k.wg)) && k.wgsl.matches("const LPR").count() == 1);
+            assert!(k.wg / 8 == if d == Dtype::Q5_0 { 4 } else { 8 }, "lanes per row = wg / rows per group");
+        }
+        assert!(MvKernel::lanes(Dtype::Q4K).is_none() && MvKernel::lanes(Dtype::F32).is_none());
     }
 
     #[test]

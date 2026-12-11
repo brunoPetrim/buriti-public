@@ -35,6 +35,8 @@ mod json_tests;
 #[cfg(test)]
 mod logprobs_tests;
 #[cfg(test)]
+mod r1_real_tests;
+#[cfg(test)]
 pub(crate) use stopper::Stopper; // with `Utf8Stream`, for the pure tests of `crate::logprobs`, which drive both as `run` does
 mod stopper;
 mod tekken;
@@ -527,7 +529,10 @@ impl Engine for NativeEngine {
 
     async fn stop(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        *self.state.lock().unwrap() = State::Stopped;
+        // The old model is dropped AFTER the lock is released: dropping a GPU model can take minutes or hang in the driver (D229, agent s3),
+        // and `status()` takes the same lock, so dropping under it froze the status route and everything that reads the engine state.
+        let old = std::mem::replace(&mut *self.state.lock().unwrap(), State::Stopped);
+        drop(old);
         *self.fim.state.lock().unwrap_or_else(|e| e.into_inner()) = FimState::Off; // descarrega o modelo FIM (quem ainda o usa segura o Arc até acabar)
         crate::fim::set_live(None);
         crate::parallel::clear_live("native");
@@ -662,6 +667,9 @@ fn pick_backend(model: &Model, path: &std::path::Path, ctx: usize, mode: &str, d
     let off = |why: &str| crate::errcode::coded("err_gpu_off", &[why], format!("GPU not used ({}); computing on the CPU.", crate::errcode::english(why)));
     match choose(mode, device, &plan.adapters, &memory, need) {
         Choice::Cpu(CpuReason::DoesNotFit) => (None, crate::errcode::coded("err_gpu_nofit", &[], "The model does not fit in the GPU memory; computing on the CPU.")),
+        // a real adapter that automatic mode leaves alone is said (mC); "no GPU at all" stays silent
+        Choice::Cpu(CpuReason::NotDiscrete) if mode == "auto" => (None, crate::errcode::coded("err_gpu_auto_integrated", &[], "Computing on the CPU: the chosen GPU is an integrated one, which automatic mode does not use. Choose GPU in Settings to try it.")),
+        Choice::Cpu(CpuReason::UnknownMemory) if mode == "auto" => (None, crate::errcode::coded("err_gpu_auto_nomem", &[], "Computing on the CPU: the video memory of the GPU is unknown, so automatic mode does not use it. Choose GPU in Settings to try it.")),
         // no modo automático a ausência de uma GPU adequada é o caso comum e não merece aviso
         Choice::Cpu(r) if mode == "auto" || r == CpuReason::Requested => {
             let _ = r;

@@ -165,6 +165,9 @@ mod tests {
             drop(g);
         }
         assert!(!requested(), "dropping the guard clears the flag");
-        assert_eq!(imp::current_for_test(), before, "the action that was there (default, or Tokio's) is back, byte for byte");
+        // only the handler field (the first 8 bytes): glibc adds SA_RESTORER and a restorer address to any action it installs, so the
+        // flags and the rest can differ from a never-set default although the handler is back
+        let after = imp::current_for_test();
+        assert_eq!(after[..8], before[..8], "the handler that was there (default, or Tokio's) is back");
     }
 }

@@ -96,3 +96,21 @@ for (const f of ["ci.yml", "validate-real.yml"]) {
     assert.ok(firstBench > 0 && !/BURITI_NEON_MODE/.test(t.slice(t.lastIndexOf("      - name:", firstBench), firstBench)));
   });
 }
+
+// ---- the bench_repack step of ci.yml (D223 item 6): ARM64 only, the exact test path, never fails the job
+test("ci.yml: the bench_repack step runs the exact ignored test on ARM64 only, without stopping the job (both jobs that have an ARM64 leg)", () => {
+  const p = path.join(dir, "ci.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const parts = t.split("run bench_repack --");
+  assert.strictEqual(parts.length - 1, 2, "one step in the test job and one in the macos job");
+  for (let k = 0; k < 2; k++) {
+    const i = t.indexOf("run bench_repack --", k ? t.indexOf("run bench_repack --") + 1 : 0);
+    const stepStart = t.lastIndexOf("      - name:", i);
+    const step = t.slice(stepStart, t.indexOf("\n      - name:", i + 1));
+    assert.match(step, /if: always\(\) && runner\.arch == 'ARM64'/);
+    assert.match(step, /continue-on-error: true/);
+    assert.match(step, /run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture/);
+    assert.ok(!/secrets\.|actions\/cache|upload-artifact/.test(step));
+  }
+});

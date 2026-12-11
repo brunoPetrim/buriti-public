@@ -314,6 +314,9 @@ impl RecSlot {
             if self.ckpt.as_ref().is_some_and(|k| k.len > n) {
                 self.ckpt = None;
             }
+            if planted(35) {
+                return (n + self.stride).min(common); // planted: the restored snapshot is claimed to sit one stride further
+            }
             return n;
         }
         if planted(31) {

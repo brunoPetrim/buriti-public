@@ -15,15 +15,17 @@
 
 use super::attention::{Attention, AttnShape, KvCache, KvWrite};
 use super::batch::{self, AttnBatch, KvWriteBatch, TokenOp};
-use super::device::{GpuBuffer, GpuDevice, RunTiming, Step, DEFAULT_TIMEOUT};
+use super::device::{GpuBuffer, GpuDevice, Prepared, RunTiming, Step, DEFAULT_TIMEOUT};
 use super::gemm::{self, GemmKernel, GemmParams};
 use super::matvec::{self, upload_matrix, GpuMatrix, MvKernel};
+use super::moe::{self, MoeLayer, MoeRuntime};
 use super::ops::{self, Act, Op, OpCall};
 use super::pack;
 use super::select::AdapterSelector;
 use crate::native::gguf::Dtype;
 use crate::native::model::{GpuView, Model, TensorView};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 struct GpuLayer {
     attn_norm: GpuBuffer,
@@ -54,6 +56,8 @@ struct GpuLayer {
     w_gate: Option<GpuMatrix>,
     w_up: GpuMatrix,
     w_down: GpuMatrix,
+    /// mixture of experts (mB): the router and the experts; `w_gate`/`w_up`/`w_down` are then 1 x 4 placeholders that are never read
+    moe: Option<MoeLayer>,
     cache: KvCache,
 }
 
@@ -69,6 +73,10 @@ pub struct GpuModel {
     layers: Vec<GpuLayer>,
     /// One kernel and pipeline per weight format in use (a handful of entries: a linear search).
     kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)>,
+    /// Short-row kernels (matrices with at most `matvec::LANES_MAX_COLS` columns), for the formats that have one.
+    lane_kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)>,
+    /// Use the short-row kernels (default; `BURITI_GPU_NO_LANES=1` or `set_short_row_kernels(false)` turns them off, for A/B tests).
+    lanes_on: AtomicBool,
     // activations
     x: GpuBuffer,
     xn: GpuBuffer,
@@ -109,13 +117,28 @@ pub struct GpuModel {
     inv_freq: Vec<f32>,
     inv_freq_local: Vec<f32>,
     rope_mscale: f32,
+    /// the MoE kernels and work buffers (mB); `None` for a dense model
+    moe: Option<MoeRuntime>,
     /// The dimensions of the model, kept for the prefill buffers.
     dims: Dims,
     /// Batched prefill state, built by `enable_prefill`.
     prefill: Option<Prefill>,
+    /// Decode fast path state (prepared bind groups, readback buffers, the next token's command buffer), built on first use.
+    fast: Mutex<Option<FastDecode>>,
+    /// Use the original decode path (bind groups rebuilt for every token, timestamp queries, separate readback): for A/B tests.
+    legacy: AtomicBool,
     /// Bytes of weights resident on the GPU, and of KV cache.
     pub weight_bytes: u64,
     pub kv_bytes: u64,
+}
+
+/// The decode fast path: the bind groups of one token built once, two readback buffers used alternately, and the command buffer
+/// of the NEXT token encoded while the GPU runs the current one (it does not depend on the token: the inputs are in buffers).
+struct FastDecode {
+    prepared: Prepared,
+    staging: [wgpu::Buffer; 2],
+    next: Option<(wgpu::CommandBuffer, usize)>,
+    parity: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +155,10 @@ struct Dims {
     gelu: bool,
     window: usize,
     plain: bool,
+    /// OLMoE: the Q and K norms span the whole projection (`n_head * head_dim`), not each head
+    qk_full: bool,
+    /// Granite: the logits are divided by this (0 = not)
+    logit_scale: f32,
 }
 
 /// Target duration of one prefill submission, far below the 2 s after which the Windows driver resets the GPU.
@@ -215,7 +242,9 @@ impl GpuModel {
     }
 
     pub fn load(dev: GpuDevice, model: &Model, ctx: usize) -> Result<GpuModel, String> {
+        moe::trace("load: gpu_view");
         let view: GpuView = model.gpu_view()?;
+        moe::trace("load: weights");
         let c = view.cfg;
         let (n_embd, n_ff, n_head, n_kv, hd, n_vocab) = (c.n_embd, c.n_ff, c.n_head, c.n_kv, c.head_dim, c.n_vocab);
         if ctx == 0 || ctx > c.n_ctx_train.max(ctx) {
@@ -246,18 +275,34 @@ impl GpuModel {
             let wk = upload(&dev, &l.wk, kv_dim, &tag("wk"))?;
             let wv = upload(&dev, &l.wv, kv_dim, &tag("wv"))?;
             let wo = upload(&dev, &l.wo, n_embd, &tag("wo"))?;
-            let w_gate = if plain { None } else { Some(upload(&dev, &l.w_gate, n_ff, &tag("gate"))?) };
-            let w_up = upload(&dev, &l.w_up, n_ff, &tag("up"))?;
-            let w_down = upload(&dev, &l.w_down, n_embd, &tag("down"))?;
+            let is_moe = l.moe.is_some();
+            let w_gate = if plain || is_moe { None } else { Some(upload(&dev, &l.w_gate, n_ff, &tag("gate"))?) };
+            let (w_up, w_down) = if is_moe { (moe::placeholder(&dev)?, moe::placeholder(&dev)?) } else { (upload(&dev, &l.w_up, n_ff, &tag("up"))?, upload(&dev, &l.w_down, n_embd, &tag("down"))?) };
             expect_shape(&tag("wq"), &wq, n_head * hd, n_embd)?;
             expect_shape(&tag("wk"), &wk, kv_dim, n_embd)?;
             expect_shape(&tag("wv"), &wv, kv_dim, n_embd)?;
             expect_shape(&tag("wo"), &wo, n_embd, n_head * hd)?;
-            if let Some(g) = &w_gate {
-                expect_shape(&tag("gate"), g, n_ff, n_embd)?;
+            if !is_moe {
+                if let Some(g) = &w_gate {
+                    expect_shape(&tag("gate"), g, n_ff, n_embd)?;
+                }
+                expect_shape(&tag("up"), &w_up, n_ff, n_embd)?;
+                expect_shape(&tag("down"), &w_down, n_embd, n_ff)?;
             }
-            expect_shape(&tag("up"), &w_up, n_ff, n_embd)?;
-            expect_shape(&tag("down"), &w_down, n_embd, n_ff)?;
+            let moe_layer = match &l.moe {
+                Some(mv) => Some(MoeLayer::upload(&dev, mv, c.n_expert, c.n_expert_used, n_embd, n_ff, &tag("moe"), None)?),
+                None => None,
+            };
+            // the Q and K norms: one weight per head dimension, or (OLMoE) one per element of the whole projection
+            let qk_norm = |w: &[f32], heads: usize, s: &str| -> Result<Option<GpuBuffer>, String> {
+                if w.is_empty() {
+                    Ok(None)
+                } else if w.len() == hd || w.len() == heads * hd {
+                    Ok(Some(norm_buffer(&dev, w, w.len(), &tag(s))?))
+                } else {
+                    Err(format!("{}: {} values, expected {hd} or {}", tag(s), w.len(), heads * hd))
+                }
+            };
             let bias = |b: &[f32], n: usize, s: &str| -> Result<Option<GpuBuffer>, String> {
                 if b.is_empty() {
                     Ok(None)
@@ -268,8 +313,8 @@ impl GpuModel {
             layers.push(GpuLayer {
                 attn_norm: norm_buffer(&dev, l.attn_norm, n_embd, &tag("attn norm"))?,
                 ffn_norm: norm_buffer(&dev, l.ffn_norm, n_embd, &tag("ffn norm"))?,
-                q_norm: if l.q_norm.is_empty() { None } else { Some(norm_buffer(&dev, l.q_norm, hd, &tag("q norm"))?) },
-                k_norm: if l.k_norm.is_empty() { None } else { Some(norm_buffer(&dev, l.k_norm, hd, &tag("k norm"))?) },
+                q_norm: qk_norm(l.q_norm, n_head, "q norm")?,
+                k_norm: qk_norm(l.k_norm, n_kv, "k norm")?,
                 post_attn_norm: if l.post_attn_norm.is_empty() { None } else { Some(norm_buffer(&dev, l.post_attn_norm, n_embd, &tag("post-attention norm"))?) },
                 post_ffn_norm: if l.post_ffn_norm.is_empty() { None } else { Some(norm_buffer(&dev, l.post_ffn_norm, n_embd, &tag("post-FFN norm"))?) },
                 swa: l.swa,
@@ -289,10 +334,12 @@ impl GpuModel {
                 w_gate,
                 w_up,
                 w_down,
+                moe: moe_layer,
                 cache: KvCache::new(&dev, shape)?,
             });
         }
 
+        moe::trace("load: layers uploaded; dense pipelines");
         // one pipeline per weight format in use
         let mut kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)> = Vec::new();
         let mut dtypes = vec![embd.dtype];
@@ -309,6 +356,14 @@ impl GpuModel {
                 let k = MvKernel::new(d, pack::DEFAULT_WG)?;
                 let p = k.pipeline(&dev)?;
                 kernels.push((d, k, p));
+            }
+        }
+        let mut lane_kernels: Vec<(Dtype, MvKernel, Arc<wgpu::ComputePipeline>)> = Vec::new();
+        for (d, _, _) in &kernels {
+            if let Some(k) = MvKernel::lanes(*d) {
+                let k = k?;
+                let p = k.pipeline(&dev)?;
+                lane_kernels.push((*d, k, p));
             }
         }
 
@@ -337,6 +392,7 @@ impl GpuModel {
             return Err(format!("rope: {} frequencies for {} rotating dimensions", inv_freq.len(), c.n_rot));
         }
 
+        moe::trace("load: activation buffers done; dispatch objects");
         // dispatches
         let gather = ops::gather(&dev, &Op::gather(embd.dtype)?, &embd, 1, c.embed_scale)?;
         let rms = ops::rmsnorm(&dev, &Op::rmsnorm(), n_embd as u32, 1, c.eps)?;
@@ -347,8 +403,10 @@ impl GpuModel {
         let add_k = ops::add(&dev, &add, kv_dim as u32)?;
         let add_v = ops::add(&dev, &add, kv_dim as u32)?;
         let rope = Op::rope();
-        let rms_q = ops::rmsnorm(&dev, &Op::rmsnorm(), hd as u32, n_head as u32, c.eps)?;
-        let rms_k = ops::rmsnorm(&dev, &Op::rmsnorm(), hd as u32, n_kv as u32, c.eps)?;
+        let qk_full = view.layers.first().is_some_and(|l| !l.q_norm.is_empty() && l.q_norm.len() != hd);
+        let (q_row, q_rows, k_row, k_rows) = if qk_full { (n_head * hd, 1, kv_dim, 1) } else { (hd, n_head, hd, n_kv) };
+        let rms_q = ops::rmsnorm(&dev, &Op::rmsnorm(), q_row as u32, q_rows as u32, c.eps)?;
+        let rms_k = ops::rmsnorm(&dev, &Op::rmsnorm(), k_row as u32, k_rows as u32, c.eps)?;
         let rope_q = ops::rope(&dev, &rope, n_head as u32, hd as u32, c.n_rot as u32, c.rope_norm)?;
         let rope_k = ops::rope(&dev, &rope, n_kv as u32, hd as u32, c.n_rot as u32, c.rope_norm)?;
         let add_res = ops::add(&dev, &add, n_embd as u32)?;
@@ -363,6 +421,9 @@ impl GpuModel {
                 weight_bytes += m.resident_bytes;
             }
         }
+        weight_bytes += layers.iter().filter_map(|l| l.moe.as_ref()).map(|m| m.resident_bytes()).sum::<u64>();
+        moe::trace("load: MoE runtime");
+        let moe_rt = if layers.iter().any(|l| l.moe.is_some()) { Some(MoeRuntime::new(&dev, c, layers.iter().filter_map(|l| l.moe.as_ref()))?) } else { None };
         let kv_bytes = layers.len() as u64 * 2 * shape.cache_bytes();
         dev.check_health()?;
         Ok(GpuModel {
@@ -374,6 +435,8 @@ impl GpuModel {
             out_norm_b,
             layers,
             kernels,
+            lane_kernels,
+            lanes_on: AtomicBool::new(std::env::var("BURITI_GPU_NO_LANES").is_err()),
             x,
             xn,
             q,
@@ -410,8 +473,11 @@ impl GpuModel {
             inv_freq,
             inv_freq_local,
             rope_mscale: c.rope_mscale,
-            dims: Dims { n_embd, n_ff, n_head, n_kv, hd, n_rot: c.n_rot, rope_norm: c.rope_norm, eps: c.eps, embed_scale: c.embed_scale, gelu: c.gelu, window: c.window, plain },
+            moe: moe_rt,
+            dims: Dims { n_embd, n_ff, n_head, n_kv, hd, n_rot: c.n_rot, rope_norm: c.rope_norm, eps: c.eps, embed_scale: c.embed_scale, gelu: c.gelu, window: c.window, plain, qk_full, logit_scale: c.logit_scale },
             prefill: None,
+            fast: Mutex::new(None),
+            legacy: AtomicBool::new(std::env::var("BURITI_GPU_LEGACY_DECODE").is_ok()),
             weight_bytes,
             kv_bytes,
             dev,
@@ -423,7 +489,12 @@ impl GpuModel {
     }
 
     fn mv<'a>(&'a self, st: &mut Vec<Step<'a>>, m: &'a GpuMatrix, x: &'a GpuBuffer, y: &'a GpuBuffer) -> Result<(), String> {
-        let (_, k, p) = self.kernels.iter().find(|(d, _, _)| *d == m.dtype).ok_or_else(|| format!("no kernel for {}", pack::name(m.dtype)))?;
+        let short = m.cols <= matvec::LANES_MAX_COLS && self.lanes_on.load(Ordering::Relaxed);
+        let (_, k, p) = short
+            .then(|| self.lane_kernels.iter().find(|(d, _, _)| *d == m.dtype))
+            .flatten()
+            .or_else(|| self.kernels.iter().find(|(d, _, _)| *d == m.dtype))
+            .ok_or_else(|| format!("no kernel for {}", pack::name(m.dtype)))?;
         st.extend(matvec::steps(&self.dev, k.rows_per_group, p, &[m], x, y)?);
         Ok(())
     }
@@ -439,6 +510,67 @@ impl GpuModel {
     /// One token at position `pos`: returns the logits (`n_vocab` floats) and the timing of the pass. The KV cache of positions
     /// `0..pos` must come from earlier calls with the same session (a new conversation simply starts again at position 0).
     pub fn forward_timed(&self, token: u32, pos: usize) -> Result<(Vec<f32>, RunTiming), String> {
+        self.set_inputs(token, pos)?;
+        let dev = &self.dev;
+        let (st, marks) = self.decode_steps()?;
+        if std::env::var("BURITI_GPU_PROFILE").is_ok() {
+            self.print_profile(&st, &marks, pos)?;
+        }
+        let timing = dev.run_steps(&st, 1, DEFAULT_TIMEOUT)?;
+        let mut logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;
+        self.scale_logits(&mut logits);
+        Ok((logits, timing))
+    }
+
+    /// Granite divides the logits by `logit_scale` (the CPU engine's `scale_logits`).
+    fn scale_logits(&self, logits: &mut [f32]) {
+        if self.dims.logit_scale > 0.0 {
+            let k = 1.0 / self.dims.logit_scale;
+            logits.iter_mut().for_each(|v| *v *= k);
+        }
+    }
+
+    /// The diagnostic decode profile: every step alone in its own pass (GPU time from timestamp queries), summed per kind.
+    fn print_profile(&self, st: &[Step], marks: &[(&'static str, usize)], pos: usize) -> Result<(), String> {
+        let dev = &self.dev;
+            // diagnostic: every step alone in its own pass (GPU time from timestamp queries), summed per kind
+            let mut sums: Vec<(&'static str, f64, usize)> = Vec::new();
+            for (k, (name, from)) in marks.iter().enumerate() {
+                let to = marks.get(k + 1).map_or(st.len(), |m| m.1);
+                for step in &st[*from..to] {
+                    let r = dev.run_steps(std::slice::from_ref(step), 1, DEFAULT_TIMEOUT)?;
+                    let s = r.gpu_seconds.unwrap_or(r.wall_seconds);
+                    match sums.iter_mut().find(|e| e.0 == *name) {
+                        Some(e) => {
+                            e.1 += s;
+                            e.2 += 1;
+                        }
+                        None => sums.push((name, s, 1)),
+                    }
+                }
+            }
+            let total: f64 = sums.iter().map(|e| e.1).sum();
+            println!("decode profile at position {pos} (GPU time, each step run alone): total {:.2} ms, {} dispatches", total * 1e3, st.len());
+            for (name, s, n) in &sums {
+                println!("  {name:<14} {:>8.3} ms  {:>5.1}%  ({n} dispatches, {:.0} us each)", s * 1e3, s / total * 100.0, s * 1e6 / *n as f64);
+            }
+            if let Some(l) = self.layers.first() {
+                let desc = |n: &str, m: &GpuMatrix| format!("{n} {} {}x{} {:.2} MB", pack::name(m.dtype), m.rows, m.cols, m.resident_bytes as f64 / 1e6);
+                let o = self.output.as_ref().unwrap_or(&self.embd);
+                println!("  layer 0 weights: {}; {}; {}; {}; {}; {}; output {}", desc("q", &l.wq), desc("k", &l.wk), desc("v", &l.wv), desc("o", &l.wo), l.w_gate.as_ref().map_or("gate -".to_string(), |g| desc("gate", g)), desc("down", &l.w_down), desc("lm", o));
+            }
+        Ok(())
+    }
+
+    /// Profile of one decode token at `pos` (the KV cache below it must be filled): prints the shares per kind of step.
+    pub fn profile_decode(&self, token: u32, pos: usize) -> Result<(), String> {
+        self.set_inputs(token, pos)?;
+        let (st, marks) = self.decode_steps()?;
+        self.print_profile(&st, &marks, pos)
+    }
+
+    /// Writes the per-token inputs (token id, RoPE table, KV and attention positions).
+    fn set_inputs(&self, token: u32, pos: usize) -> Result<(), String> {
         if pos >= self.ctx {
             return Err(format!("position {pos} is outside the context of {} positions", self.ctx));
         }
@@ -457,6 +589,11 @@ impl GpuModel {
             self.attn_local.set_position(dev, pos as u32, Some(self.dims.window as u32))?;
         }
 
+        Ok(())
+    }
+
+    /// The dispatches of one decode token, in order, with the start of each kind of step (for the diagnostic profile).
+    fn decode_steps(&self) -> Result<(Vec<Step<'_>>, Vec<(&'static str, usize)>), String> {
         let mut st: Vec<Step> = Vec::with_capacity(self.layers.len() * 24 + 8);
         let mut marks: Vec<(&'static str, usize)> = vec![("gather", 0)];
         for (i, call) in self.gather.iter().enumerate() {
@@ -492,6 +629,9 @@ impl GpuModel {
             marks.push(("rope+kv", st.len()));
             st.push(self.rope_q.step(&[qb, cs]));
             st.push(self.rope_k.step(&[kb, cs]));
+            if let Some(s) = self.moe.as_ref().and_then(|m| m.q_scale(false)) {
+                st.push(s.step(&[qb])); // Granite: attention.scale through the queries
+            }
             st.push(self.kvw.call.step(&[kb, &self.vv, &l.cache.k, &l.cache.v]));
             marks.push(("attention", st.len()));
             st.push(at.call.step(&[qb, &l.cache.k, &l.cache.v, &at.scores, &self.att]));
@@ -508,8 +648,16 @@ impl GpuModel {
                 }
                 None => &self.tmp,
             };
-            st.push(self.add_res.step(&[&self.x, a_out]));
+            match self.moe.as_ref().and_then(|m| m.scaled_add(false)) {
+                Some(sa) => st.push(sa.step(&[&self.x, a_out])), // Granite: residual_scale on the attention output
+                None => st.push(self.add_res.step(&[&self.x, a_out])),
+            }
             self.norm_step(&mut st, &self.x, &l.ffn_norm, l.ffn_norm_b.as_ref(), &self.xn);
+            if let (Some(ml), Some(rt)) = (&l.moe, &self.moe) {
+                marks.push(("moe ffn", st.len()));
+                rt.steps(&self.dev, ml, &self.xn, &self.x, false, 1, &mut st)?;
+                continue;
+            }
             marks.push(("gate+up", st.len()));
             if let Some(g) = &l.w_gate {
                 self.mv(&mut st, g, &self.xn, &self.gate)?;
@@ -541,36 +689,59 @@ impl GpuModel {
         marks.push(("tail+lm_head", st.len()));
         self.norm_step(&mut st, &self.x, &self.out_norm, self.out_norm_b.as_ref(), &self.xn);
         self.mv(&mut st, self.output.as_ref().unwrap_or(&self.embd), &self.xn, &self.logits)?;
-        if std::env::var("BURITI_GPU_PROFILE").is_ok() {
-            // diagnostic: every step alone in its own pass (GPU time from timestamp queries), summed per kind
-            let mut sums: Vec<(&'static str, f64, usize)> = Vec::new();
-            for (k, (name, from)) in marks.iter().enumerate() {
-                let to = marks.get(k + 1).map_or(st.len(), |m| m.1);
-                for step in &st[*from..to] {
-                    let r = dev.run_steps(std::slice::from_ref(step), 1, DEFAULT_TIMEOUT)?;
-                    let s = r.gpu_seconds.unwrap_or(r.wall_seconds);
-                    match sums.iter_mut().find(|e| e.0 == *name) {
-                        Some(e) => {
-                            e.1 += s;
-                            e.2 += 1;
-                        }
-                        None => sums.push((name, s, 1)),
-                    }
-                }
-            }
-            let total: f64 = sums.iter().map(|e| e.1).sum();
-            println!("decode profile at position {pos} (GPU time, each step run alone): total {:.2} ms, {} dispatches", total * 1e3, st.len());
-            for (name, s, n) in &sums {
-                println!("  {name:<14} {:>8.3} ms  {:>5.1}%  ({n} dispatches, {:.0} us each)", s * 1e3, s / total * 100.0, s * 1e6 / *n as f64);
-            }
+        Ok((st, marks))
+    }
+
+    /// Switches between the fast decode path (default) and the original one; the results are identical (tested), only the host work differs.
+    pub fn set_legacy_decode(&self, on: bool) {
+        self.legacy.store(on, Ordering::Relaxed);
+    }
+
+    /// Turns the short-row matvec kernels on or off (A/B tests); drops the prepared decode steps so the next token rebuilds them.
+    pub fn set_short_row_kernels(&self, on: bool) {
+        self.lanes_on.store(on, Ordering::Relaxed);
+        if let Ok(mut g) = self.fast.lock() {
+            *g = None;
         }
-        let timing = dev.run_steps(&st, 1, DEFAULT_TIMEOUT)?;
-        let logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;
-        Ok((logits, timing))
     }
 
     pub fn forward(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
-        Ok(self.forward_timed(token, pos)?.0)
+        if self.legacy.load(Ordering::Relaxed) || std::env::var("BURITI_GPU_PROFILE").is_ok() {
+            return Ok(self.forward_timed(token, pos)?.0);
+        }
+        self.forward_fast(token, pos)
+    }
+
+    fn forward_fast(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
+        self.set_inputs(token, pos)?;
+        let dev = &self.dev;
+        let len = self.n_vocab as u64 * 4;
+        let mut guard = self.fast.lock().map_err(|_| "decode state poisoned".to_string())?;
+        if guard.is_none() {
+            let (st, _) = self.decode_steps()?;
+            let prepared = dev.prepare(&st)?;
+            *guard = Some(FastDecode { prepared, staging: [dev.new_staging(len)?, dev.new_staging(len)?], next: None, parity: 0 });
+        }
+        let f = guard.as_mut().ok_or("decode state missing")?;
+        let FastDecode { prepared, staging, next, parity } = f;
+        let (cmd, idx) = match next.take() {
+            Some(c) => c,
+            None => (dev.encode_prepared(prepared, Some((&self.logits, &staging[*parity], len))), *parity),
+        };
+        *parity = idx ^ 1;
+        let r = dev.submit_read(cmd, &staging[idx], len, DEFAULT_TIMEOUT, || {
+            *next = Some((dev.encode_prepared(prepared, Some((&self.logits, &staging[idx ^ 1], len))), idx ^ 1));
+        });
+        let bytes = match r {
+            Ok(b) => b,
+            Err(e) => {
+                *guard = None; // rebuild from scratch after a failure
+                return Err(e);
+            }
+        };
+        let mut logits: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        self.scale_logits(&mut logits);
+        Ok(logits)
     }
 }
 
@@ -635,8 +806,8 @@ impl GpuModel {
             bias_o: if d.plain { Some(batch::bias_add(dev, &Op::bias_add(), d.n_embd as u32, tc)?) } else { None },
             bias_up: if d.plain { Some(batch::bias_add(dev, &Op::bias_add(), d.n_ff as u32, tc)?) } else { None },
             bias_down: if d.plain { Some(batch::bias_add(dev, &Op::bias_add(), d.n_embd as u32, tc)?) } else { None },
-            rms_qb: ops::rmsnorm(dev, &Op::rmsnorm(), d.hd as u32, tc * d.n_head as u32, d.eps)?,
-            rms_kb: ops::rmsnorm(dev, &Op::rmsnorm(), d.hd as u32, tc * d.n_kv as u32, d.eps)?,
+            rms_qb: if d.qk_full { ops::rmsnorm(dev, &Op::rmsnorm(), qd as u32, tc, d.eps)? } else { ops::rmsnorm(dev, &Op::rmsnorm(), d.hd as u32, tc * d.n_head as u32, d.eps)? },
+            rms_kb: if d.qk_full { ops::rmsnorm(dev, &Op::rmsnorm(), kv_dim as u32, tc, d.eps)? } else { ops::rmsnorm(dev, &Op::rmsnorm(), d.hd as u32, tc * d.n_kv as u32, d.eps)? },
             bias_q: batch::bias_add(dev, &Op::bias_add(), qd as u32, tc)?,
             bias_k: batch::bias_add(dev, &Op::bias_add(), kv_dim as u32, tc)?,
             bias_v: batch::bias_add(dev, &Op::bias_add(), kv_dim as u32, tc)?,
@@ -653,6 +824,14 @@ impl GpuModel {
             act: ops::act(dev, &Op::act(if d.gelu { Act::GeluMul } else { Act::SiluMul }), (t_cap * d.n_ff) as u32)?,
             copy: batch::copy_row(dev, &Op::copy_row(), d.n_embd as u32)?,
         };
+        if let Some(rt) = self.moe.as_mut() {
+            for l in self.layers.iter_mut() {
+                if let Some(m) = l.moe.as_mut() {
+                    m.enable_grouped(dev)?;
+                }
+            }
+            rt.enable_prefill(dev, t_cap, self.layers.iter().filter_map(|l| l.moe.as_ref()))?;
+        }
         dev.check_health()?;
         self.prefill = Some(pf);
         Ok(())
@@ -736,8 +915,16 @@ impl GpuModel {
         if let Some(ln) = &pf.ln {
             ln.set_params(dev, &[d.n_embd as u32, t32, d.eps.to_bits()])?;
         }
-        pf.rms_qb.set_params(dev, &[d.hd as u32, t32 * d.n_head as u32, d.eps.to_bits()])?;
-        pf.rms_kb.set_params(dev, &[d.hd as u32, t32 * d.n_kv as u32, d.eps.to_bits()])?;
+        if d.qk_full {
+            pf.rms_qb.set_params(dev, &[(d.n_head * d.hd) as u32, t32, d.eps.to_bits()])?;
+            pf.rms_kb.set_params(dev, &[(d.n_kv * d.hd) as u32, t32, d.eps.to_bits()])?;
+        } else {
+            pf.rms_qb.set_params(dev, &[d.hd as u32, t32 * d.n_head as u32, d.eps.to_bits()])?;
+            pf.rms_kb.set_params(dev, &[d.hd as u32, t32 * d.n_kv as u32, d.eps.to_bits()])?;
+        }
+        if let Some(rt) = &self.moe {
+            rt.set_batch(dev, t)?;
+        }
         for op in [&pf.bias_q, &pf.bias_k, &pf.bias_v, &pf.rope_q, &pf.rope_k].into_iter().chain(pf.bias_o.iter()).chain(pf.bias_up.iter()).chain(pf.bias_down.iter()) {
             op.set_tokens(dev, t32)?;
         }
@@ -789,6 +976,9 @@ impl GpuModel {
             let at = if l.swa { &pf.attn_local } else { &pf.attn };
             st.push(pf.rope_q.call.step(&[qb, cs]));
             st.push(pf.rope_k.call.step(&[kb, cs]));
+            if let Some(s) = self.moe.as_ref().and_then(|m| m.q_scale(true)) {
+                st.push(s.step(&[qb])); // Granite: attention.scale through the queries
+            }
             st.push(pf.kvw.call.step(&[kb, &pf.bvv, &l.cache.k, &l.cache.v]));
             marks.push(("attention", st.len()));
             st.push(at.call.step(&[qb, &l.cache.k, &l.cache.v, &at.scores, &pf.batt]));
@@ -805,8 +995,16 @@ impl GpuModel {
                 }
                 None => &pf.btmp,
             };
-            st.push(pf.add_res.step(&[&pf.bx, a_out]));
+            match self.moe.as_ref().and_then(|m| m.scaled_add(true)) {
+                Some(sa) => st.push(sa.step(&[&pf.bx, a_out])), // Granite: residual_scale on the attention output
+                None => st.push(pf.add_res.step(&[&pf.bx, a_out])),
+            }
             self.pnorm_step(pf, &mut st, &pf.bx, &l.ffn_norm, l.ffn_norm_b.as_ref(), &pf.bxn);
+            if let (Some(ml), Some(rt)) = (&l.moe, &self.moe) {
+                marks.push(("moe ffn", st.len()));
+                rt.steps(dev, ml, &pf.bxn, &pf.bx, true, t, &mut st)?;
+                continue;
+            }
             marks.push(("gemm gate/up", st.len()));
             if let Some(g) = &l.w_gate {
                 self.gemm_mv(pf, &mut st, li, 4, g, &pf.bxn, &pf.bgate)?;
@@ -878,7 +1076,9 @@ impl GpuModel {
             i = j;
         }
         if want_logits {
-            Ok(Some(dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?))
+            let mut logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;
+            self.scale_logits(&mut logits);
+            Ok(Some(logits))
         } else {
             Ok(None)
         }
@@ -1005,6 +1205,117 @@ mod tests {
         }
         let tg = 64.0 / t1.elapsed().as_secs_f64();
         println!("BENCH adapter=\"{}\" pp512={pp:.2} tg64={tg:.2}", gm.adapter_name());
+    }
+
+    /// The per-phase decode profile (D74 style) at position BURITI_TEST_PROMPT (default 512) of the loaded model.
+    #[test]
+    #[ignore = "diagnostic: needs a real GPU and BURITI_TEST_MODEL=<model.gguf>"]
+    fn gpu_decode_profile() {
+        let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL to a .gguf file");
+        let plen: usize = std::env::var("BURITI_TEST_PROMPT").ok().and_then(|s| s.parse().ok()).unwrap_or(512);
+        let model = Model::load_with(Path::new(&path), false).expect("the model must load on the CPU engine");
+        let mut gm = GpuModel::open(&model, &selector(), plen + 16).expect("the model must load on the GPU");
+        gm.enable_prefill(64).expect("prefill must build");
+        let mut ids: Vec<u32> = Vec::new();
+        while ids.len() < plen {
+            ids.extend(model.tok.encode_plain("The quick brown fox jumps over the lazy dog, and then the cat sat on the warm mat by the window. "));
+        }
+        ids.truncate(plen);
+        let first = gm.prefill(&ids, 0).unwrap();
+        let t = argmax(&first) as u32;
+        for _ in 0..3 {
+            gm.profile_decode(t, plen).unwrap();
+        }
+        std::mem::forget(gm);
+    }
+
+    /// Decode speed of the fast path against the original path, INTERLEAVED token by token in one process (so heat and clocks hit both the
+    /// same), on the same model state: both write the same KV row and must return bit-identical logits. Prints the median tok/s per path
+    /// over BURITI_TEST_ROUNDS rounds of BURITI_TEST_TOKENS tokens, after a prompt of BURITI_TEST_PROMPT tokens (default 128).
+    #[test]
+    #[ignore = "benchmark: needs a real GPU and BURITI_TEST_MODEL=<model.gguf>; BURITI_TEST_ADAPTER selects the adapter (default: best)"]
+    fn gpu_decode_ab() {
+        let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL to a .gguf file");
+        let num = |k: &str, d: usize| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        let (rounds, ntok, plen) = (num("BURITI_TEST_ROUNDS", 5), num("BURITI_TEST_TOKENS", 32), num("BURITI_TEST_PROMPT", 512));
+        let model = Model::load_with(Path::new(&path), false).expect("the model must load on the CPU engine");
+        let mut gm = GpuModel::open(&model, &selector(), plen + ntok + 8).expect("the model must load on the GPU");
+        gm.enable_prefill(64).expect("prefill must build");
+        let mut ids: Vec<u32> = Vec::new();
+        while ids.len() < plen {
+            ids.extend(model.tok.encode_plain("The quick brown fox jumps over the lazy dog, and then the cat sat on the warm mat by the window. "));
+        }
+        ids.truncate(plen);
+        let first = gm.prefill(&ids, 0).unwrap();
+        let start = argmax(&first) as u32;
+        for w in 0..4 {
+            gm.set_legacy_decode(w % 2 == 0);
+            let _ = gm.forward(start, plen).unwrap();
+        }
+        let (mut legacy_rates, mut fast_rates) = (Vec::new(), Vec::new());
+        let (mut identical, mut total) = (0usize, 0usize);
+        // BURITI_TEST_AB=lanes compares the fast path with the short-row kernels OFF (A) against ON (B) instead of the legacy path against the
+        // fast one; the logits then differ in the last bits (another summation order), so the check is top-1 and the mean top-10 logprob difference
+        let lanes_mode = std::env::var("BURITI_TEST_AB").map(|v| v == "lanes").unwrap_or(false);
+        let (mut same_top1, mut worst_top10) = (0usize, 0f64);
+        let set_a = |gm: &GpuModel| {
+            if lanes_mode {
+                gm.set_legacy_decode(false);
+                gm.set_short_row_kernels(false);
+            } else {
+                gm.set_legacy_decode(true);
+            }
+        };
+        let set_b = |gm: &GpuModel| {
+            gm.set_legacy_decode(false);
+            if lanes_mode {
+                gm.set_short_row_kernels(true);
+            }
+        };
+        for _ in 0..rounds {
+            std::thread::sleep(std::time::Duration::from_secs(std::env::var("BURITI_TEST_REST").ok().and_then(|s| s.parse().ok()).unwrap_or(5)));
+            let (mut tl, mut tf) = (0f64, 0f64);
+            let mut next = start;
+            for k in 0..ntok {
+                let pos = plen + k;
+                set_a(&gm);
+                let t0 = std::time::Instant::now();
+                let a = gm.forward(next, pos).unwrap();
+                tl += t0.elapsed().as_secs_f64();
+                set_b(&gm);
+                let t1 = std::time::Instant::now();
+                let b = gm.forward(next, pos).unwrap();
+                tf += t1.elapsed().as_secs_f64();
+                total += 1;
+                identical += (a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits())) as usize;
+                same_top1 += (argmax(&a) == argmax(&b)) as usize;
+                let (la, lb) = (log_softmax(&a), log_softmax(&b));
+                let mut order: Vec<usize> = (0..a.len()).collect();
+                order.sort_by(|&i, &j| a[j].partial_cmp(&a[i]).unwrap());
+                let d10 = order[..10].iter().map(|&i| (la[i] - lb[i]).abs()).sum::<f64>() / 10.0;
+                worst_top10 = worst_top10.max(d10);
+                next = argmax(&a) as u32;
+            }
+            legacy_rates.push(ntok as f64 / tl);
+            fast_rates.push(ntok as f64 / tf);
+        }
+        let med = |v: &Vec<f64>| {
+            let mut s = v.clone();
+            s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            s[s.len() / 2]
+        };
+        println!("DECODE_AB adapter=\"{}\" prompt={plen} tokens/round={ntok} rounds={rounds}", gm.adapter_name());
+        println!("DECODE_AB legacy tok/s {:?} median {:.2}", legacy_rates.iter().map(|r| (r * 100.0).round() / 100.0).collect::<Vec<_>>(), med(&legacy_rates));
+        println!("DECODE_AB fast   tok/s {:?} median {:.2}  ({:+.1}% vs legacy)", fast_rates.iter().map(|r| (r * 100.0).round() / 100.0).collect::<Vec<_>>(), med(&fast_rates), (med(&fast_rates) / med(&legacy_rates) - 1.0) * 100.0);
+        println!("DECODE_AB mode {}: logits bit-identical on {identical} of {total} tokens; same top-1 on {same_top1}; worst mean top-10 logprob difference {worst_top10:.5}", if lanes_mode { "lanes off(A) vs on(B)" } else { "legacy(A) vs fast(B)" });
+        println!("DECODE_AB logits");
+        std::mem::forget(gm);
+        assert_eq!(same_top1, total, "the top-1 token changed");
+        if lanes_mode {
+            assert!(worst_top10 < 0.002, "the short-row kernels moved the logits by {worst_top10}");
+        } else {
+            assert_eq!(identical, total, "the fast path changed the logits");
+        }
     }
 
     /// The batched prefill against the token-by-token path of the same GPU model, and against the CPU engine (`BURITI_FLOAT_ACT=1` for the

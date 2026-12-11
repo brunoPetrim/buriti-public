@@ -250,3 +250,41 @@ async fn fit_parallel_and_lora_describe_the_engine_in_use_not_the_saved_one() {
     crate::fallback::clear(&r.state.engines);
     assert_eq!(engines_reported(&r).await, all("native"));
 }
+
+/// n2: a swap is judged on the engine that will serve the NEW model, not on the saved one. Fails when `swap_fit_context` reads the saved
+/// kind again (`BURITI_PLANT_N2=1`).
+#[tokio::test]
+async fn a_swap_is_judged_on_the_engine_that_will_serve_the_new_model() {
+    use super::{swap_fit_context, Target};
+    use crate::fit::EngineKind;
+    let r = rig(true).await;
+    let cur = r.state.settings.read().await.clone();
+    assert_eq!(cur.engine_kind, "native");
+    let target = |m: &str| Target { model: m.to_string(), path: r.state.paths.models.join(m), mlx: false };
+    // the catalog says the built-in engine does not run it: llama.cpp will, so llama.cpp's memory rules apply
+    let fc = swap_fit_context(&r.state, &cur, &target(&r.catalog_no)).await;
+    assert!(matches!(fc.engine, EngineKind::Llama { .. }), "{:?}", fc.engine);
+    assert_eq!(fc.settings.engine_kind, "llama");
+    // a model the built-in engine runs stays on the built-in engine
+    let fc = swap_fit_context(&r.state, &cur, &target("a.gguf")).await;
+    assert_eq!(fc.engine, EngineKind::Native);
+    // the same without llama.cpp installed: the swap will fail with the install message, and the model is still not a built-in one
+    let r2 = rig(false).await;
+    let cur2 = r2.state.settings.read().await.clone();
+    let fc = swap_fit_context(&r2.state, &cur2, &Target { model: r2.catalog_no.clone(), path: r2.state.paths.models.join(&r2.catalog_no), mlx: false }).await;
+    assert!(matches!(fc.engine, EngineKind::Llama { .. }));
+    // while a fall back is in force for the model being replaced, a model the built-in engine runs is judged on the built-in engine
+    let mut s = cur.clone();
+    s.model = r.catalog_no.clone();
+    *r.state.settings.write().await = s.clone();
+    crate::fallback::start(&r.state.engines, &r.state.paths, &s).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(crate::fallback::active_kind(&r.state.engines, &s.engine_kind, &s), "llama");
+    let fc = swap_fit_context(&r.state, &s, &target("a.gguf")).await;
+    assert_eq!(fc.engine, EngineKind::Native, "the old model's fall back says nothing about the new one");
+    // a saved llama.cpp choice always means llama.cpp
+    let mut l = cur.clone();
+    l.engine_kind = "llama".into();
+    let fc = swap_fit_context(&r.state, &l, &target("a.gguf")).await;
+    assert!(matches!(fc.engine, EngineKind::Llama { .. }));
+}

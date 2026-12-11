@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -79,6 +79,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/resources", get(resources))
         .route("/parallel", get(crate::parallel::plan_handler))
         .route("/fit", get(crate::fit_api::handler))
+        .route("/gpu/test", post(crate::gpu_ui::test_handler))
         .route("/vision", get(vision_caps))
         .route("/audio", get(audio_caps))
         .route("/thinking", get(thinking_caps))
@@ -132,6 +133,10 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::report::routes())
         // command reference and `ps` of the Buriti CLI (`src/cli/`)
         .merge(crate::cli::routes())
+        // access from other computers of the private network: switching it on and off (loopback only; `lan.rs`)
+        .merge(crate::lan::routes())
+        // "Help us": the battery of tests the user runs from the Help screen (`src/helpme/`)
+        .merge(crate::helpme::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
@@ -145,6 +150,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/report.js", get(|| async { js(include_str!("../web/report.js")) }))
         .route("/organize.js", get(|| async { js(include_str!("../web/organize.js")) }))
         .route("/markdown.js", get(|| async { js(include_str!("../web/markdown.js")) }))
+        .route("/lan.js", get(|| async { js(include_str!("../web/lan.js")) }))
+        .route("/helpme.js", get(|| async { js(include_str!("../web/helpme.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -312,6 +319,7 @@ async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
 async fn system(State(st): State<Shared>) -> Json<Value> {
     let (legacy, adapters) = tokio::join!(gpu::detect(), gpu::discover_isolated());
     let gpus = gpu::merge(legacy, adapters);
+    let adapters_json = crate::gpu_ui::adapters_json(&adapters.adapters, &gpus);
     let bin = st.paths.engine_binary();
     let engine_name = active(&st).await.name();
     let mut sys = sysinfo::System::new();
@@ -323,7 +331,7 @@ async fn system(State(st): State<Shared>) -> Json<Value> {
         "cpu_threads": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         "ram_mb": sys.total_memory() / 1_048_576,
         "gpus": gpus,
-        "gpu_adapters": adapters.adapters,
+        "gpu_adapters": adapters_json,
         "gpu_note": adapters.reason,
         "engine_name": engine_name,
         "engine_found": bin.is_file(),
@@ -795,13 +803,13 @@ async fn apikey_regenerate(State(st): State<Shared>) -> Result<Json<Value>, ApiE
 
 // ------------------------------------------------- histórico (criptografado)
 
-async fn chats_list(State(st): State<Shared>) -> Json<Value> {
-    Json(json!(st.history.list()))
+async fn chats_list(State(st): State<Shared>, headers: HeaderMap) -> Json<Value> {
+    Json(json!(crate::lan::history_store(&st, &headers).list()))
 }
 
-async fn chat_create(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
+async fn chat_create(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     let chat = Chat { id: HistoryStore::new_id(), title: String::new(), created: now(), updated: now(), messages: vec![], model: String::new() };
-    st.history.save(&chat).map_err(err500)?;
+    crate::lan::history_store(&st, &headers).save(&chat).map_err(err500)?;
     Ok(Json(json!(chat)))
 }
 
@@ -815,8 +823,8 @@ fn model_present(models: &std::path::Path, model: &str) -> bool {
     }
 }
 
-async fn chat_get(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
-    let chat = st.history.load(&id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+async fn chat_get(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
+    let chat = crate::lan::history_store(&st, &headers).load(&id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     let present = !chat.model.is_empty() && model_present(&st.paths.models, &chat.model);
     let mut v = json!(chat);
     v["model_present"] = json!(present);
@@ -831,20 +839,21 @@ struct ChatBody {
     model: String,
 }
 
-async fn chat_put(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<ChatBody>) -> Result<Json<Value>, ApiErr> {
-    let created = st.history.load(&id).map(|c| c.created).unwrap_or_else(|_| now());
+async fn chat_put(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<ChatBody>) -> Result<Json<Value>, ApiErr> {
+    let store = crate::lan::history_store(&st, &headers);
+    let created = store.load(&id).map(|c| c.created).unwrap_or_else(|_| now());
     let mut messages = b.messages;
     for m in &mut messages {
         m.sanitize(); // só metadados de anexo (nome, tamanho, tipo); nunca conteúdo
     }
     let model = b.model.chars().filter(|c| !c.is_control()).take(1000).collect();
     let chat = Chat { id, title: b.title.chars().take(80).collect(), created, updated: now(), messages, model };
-    st.history.save(&chat).map_err(err400)?;
+    store.save(&chat).map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn chat_delete(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
-    st.history.delete(&id).map_err(err400)?;
+async fn chat_delete(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
+    crate::lan::history_store(&st, &headers).delete(&id).map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
 

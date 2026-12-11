@@ -460,6 +460,9 @@ fn idle_models_are_sanitized() {
     ] {
         let e = with(k, v).unwrap_err();
         assert_eq!(crate::errcode::code_of(&e).as_deref(), Some(code), "{k:?} {v:?}");
+        if code == "err_idle_model_value" {
+            assert!(e.contains("never, now, or 1 to 1440"), "the value error must list `now` (D219): {e}");
+        }
     }
     let many: std::collections::BTreeMap<String, String> = (0..=MAX_IDLE_MODELS).map(|i| (format!("m{i}.gguf"), "5".to_string())).collect();
     let e = Settings { idle_models: many, ..Default::default() }.sanitize().unwrap_err();

@@ -124,3 +124,30 @@ pub fn row_for_st(id: &str) -> Option<Arch> {
     };
     row_for(gguf)
 }
+
+/// The MLX tab's catalog (`catalog_mlx`) is the same family of models: an entry that is not downloaded has no header to read, so the
+/// attention layout is the one of the GGUF row of the same model (the quantization does not change the layers or the KV heads). Two
+/// models have no GGUF catalog entry and carry their own numbers, read from their published `config.json`.
+pub fn row_for_mlx(id: &str) -> Option<Arch> {
+    let gguf = match id {
+        "qwen3-0.6b-4bit" | "qwen3-0.6b-8bit" => "qwen3-0.6b",
+        "qwen3-1.7b-4bit" | "qwen3-1.7b-8bit" => "qwen3-1.7b",
+        "qwen3-4b-4bit" => "qwen3-4b",
+        "qwen3-8b-4bit" => "qwen3-8b",
+        "qwen2.5-0.5b-instruct-4bit" => "qwen2.5-0.5b",
+        "qwen2.5-1.5b-instruct-4bit" => "qwen2.5-1.5b",
+        "qwen2.5-7b-instruct-4bit" => "qwen2.5-7b",
+        "qwen2.5-coder-1.5b-instruct-4bit" => "qwen2.5-coder-1.5b",
+        "qwen2.5-coder-7b-instruct-4bit" => "qwen2.5-coder-7b",
+        "llama-3.2-1b-instruct-4bit" => "llama3.2-1b",
+        "llama-3.2-3b-instruct-4bit" => "llama3.2-3b",
+        "meta-llama-3.1-8b-instruct-4bit" => "llama3.1-8b",
+        "mistral-7b-instruct-v0.3-4bit" => "mistral-7b-v0.3",
+        "gemma-3-1b-it-4bit" | "gemma-3-1b-it-8bit" => "gemma3-1b",
+        // no GGUF catalog entry: Qwen3-4B-Instruct-2507 (36 layers, 8 KV heads, head 128, 262144 trained context) and Qwen3-14B (40, 8, 128, 40960)
+        "qwen3-4b-instruct-2507-4bit" => return Some(Arch::dense("qwen3", 36, 8, 128, 262144)),
+        "qwen3-14b-4bit" => return Some(Arch::dense("qwen3", 40, 8, 128, 40960)),
+        _ => return None,
+    };
+    row_for(gguf)
+}

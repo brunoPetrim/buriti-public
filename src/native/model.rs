@@ -53,6 +53,10 @@ mod batch_spike_tests;
 #[cfg(test)]
 #[path = "golden_tests.rs"]
 pub(crate) mod golden_tests;
+/// Synthetic MoE models for the GPU tests (mB).
+#[cfg(test)]
+#[path = "gpu_moe_kit.rs"]
+pub(crate) mod gpu_moe_kit;
 #[cfg(test)]
 #[path = "mxfp4_tests.rs"]
 pub(crate) mod mxfp4_tests;
@@ -145,7 +149,7 @@ fn too_big_to_copy(file_bytes: usize) -> bool {
 /// Escolhe os `k` especialistas de um token a partir das pontuações do roteador: softmax sobre TODOS, os `k` maiores
 /// (empate: o de menor índice), renormalizados se `norm` (como o `build_moe_ffn` do llama.cpp). Devolve em ordem de
 /// índice: é a ordem da soma, igual no caminho de um token e no lote.
-fn moe_select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f32)> {
+pub(crate) fn moe_select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f32)> {
     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut p: Vec<(usize, f32)> = logits.iter().map(|&x| (x - max).exp()).enumerate().collect();
     let sum: f32 = p.iter().map(|&(_, v)| v).sum();
@@ -161,7 +165,7 @@ fn moe_select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f32)> {
 }
 
 /// Pontuações do roteador para um token (produto em f32, sem quantizar a entrada).
-fn moe_logits(gate_inp: &[f32], h: &[f32]) -> Vec<f32> {
+pub(crate) fn moe_logits(gate_inp: &[f32], h: &[f32]) -> Vec<f32> {
     gate_inp.chunks_exact(h.len()).map(|row| row.iter().zip(h).map(|(a, b)| a * b).sum()).collect()
 }
 
@@ -775,11 +779,20 @@ impl Model {
         };
         let n_ctx_orig = g.u64(&key("rope.scaling.original_context_length")).unwrap_or(n_ctx_train as u64) as usize;
         // fator de escala da rotação (cos e sen multiplicados): `attn_factor` do arquivo, 1 se ausente
-        let rope_mscale = g.f64(&key("rope.scaling.attn_factor")).unwrap_or(1.0) as f32;
+        let mut rope_mscale = g.f64(&key("rope.scaling.attn_factor")).unwrap_or(1.0) as f32;
         // escala linear do RoPE das camadas globais (Gemma 3 de 4B para cima)
         if g.meta.get(&key("rope.scaling.type")).and_then(Value::as_str) == Some("linear") {
             if let Some(f) = g.f64(&key("rope.scaling.factor")) {
                 inv_freq.iter_mut().for_each(|x| *x /= f as f32);
+            }
+        }
+        // YaRN of a dense model (Qwen3 R1-0528-8B: factor 4 over 32768): applied at every position, like llama.cpp does for the file
+        if !is_oss && g.meta.get(&key("rope.scaling.type")).and_then(Value::as_str) == Some("yarn") {
+            let factor = g.f64(&key("rope.scaling.factor")).ok_or("rope.scaling.type is yarn but rope.scaling.factor is missing")? as f32;
+            if factor > 1.0 && factor.is_finite() {
+                let (f, ms) = crate::native::gptoss::yarn::Yarn::dense_pair_freqs(n_rot, theta, n_ctx_orig, factor, rope_mscale);
+                inv_freq = f;
+                rope_mscale = ms;
             }
         }
         let inv_freq_local: Vec<f32> = if gemma {
@@ -2588,6 +2601,18 @@ pub(crate) struct LayerView<'a> {
     pub bo: &'a [f32],
     pub b_up: &'a [f32],
     pub b_down: &'a [f32],
+    /// mixture-of-experts layer (`w_gate`/`w_up`/`w_down` are then empty views): the router and the experts of the layer
+    pub moe: Option<MoeView<'a>>,
+}
+
+/// The router and the expert tensors of one MoE layer for the GPU loader: the expert matrices are the 3D tensors of the file seen as
+/// one matrix of `n_expert * rows` rows (expert `e` owns rows `e * rows ..`), straight from the mapped file.
+pub(crate) struct MoeView<'a> {
+    /// `n_expert` rows of `n_embd` floats
+    pub router: &'a [f32],
+    pub gate: TensorView<'a>,
+    pub up: TensorView<'a>,
+    pub down: TensorView<'a>,
 }
 
 pub(crate) struct GpuView<'a> {
@@ -2602,6 +2627,25 @@ pub(crate) struct GpuView<'a> {
     pub plain_mlp: bool,
 }
 
+impl Moe {
+    /// The experts of a layer as three matrices (all experts stacked). The loader slices each 3D tensor of the file into contiguous
+    /// per-expert tensors; this puts the slices back together and checks that they really are contiguous.
+    fn view<'a>(&'a self, mm: &'a [u8]) -> Result<MoeView<'a>, String> {
+        let stack = |pick: fn(&Expert) -> &Tensor, what: &str| -> Result<TensorView<'a>, String> {
+            let t0 = pick(&self.experts[0]);
+            for (e, x) in self.experts.iter().enumerate() {
+                let t = pick(x);
+                if t.dtype != t0.dtype || t.rows != t0.rows || t.cols != t0.cols || t.off != t0.off + e * t0.rows * t0.row_bytes {
+                    return Err(format!("the {what} experts are not one contiguous tensor"));
+                }
+            }
+            let rows = t0.rows * self.experts.len();
+            Ok(TensorView { dtype: t0.dtype, rows, cols: t0.cols, row_bytes: t0.row_bytes, off: t0.off, bytes: &mm[t0.off..t0.off + rows * t0.row_bytes] })
+        };
+        Ok(MoeView { router: &self.gate_inp, gate: stack(|x| &x.gate, "gate")?, up: stack(|x| &x.up, "up")?, down: stack(|x| &x.down, "down")? })
+    }
+}
+
 impl Tensor {
     fn view<'a>(&self, mm: &'a [u8]) -> TensorView<'a> {
         TensorView { dtype: self.dtype, rows: self.rows, cols: self.cols, row_bytes: self.row_bytes, off: self.off, bytes: &mm[self.off..self.off + self.rows * self.row_bytes] }
@@ -2614,8 +2658,9 @@ impl Model {
         if self.q35.is_some() {
             return Err("Qwen3.5 (recurrent state) runs on the CPU only".into());
         }
-        if self.cfg.n_expert > 0 {
-            return Err(crate::errcode::coded("err_gpu_moe", &[], "mixture-of-experts models run on the CPU only"));
+        // gpt-oss (biases, sinks, YaRN, its own forward) stays on the CPU; the other MoE models run on the GPU (mB)
+        if self.cfg.n_expert > 0 && self.oss.is_some() {
+            return Err(crate::errcode::coded("err_gpu_oss", &[], "gpt-oss models run on the CPU only"));
         }
         // Qwen3-VL (3D positions, DeepStack) does not exist in the shaders
         if self.mrope.is_some() {
@@ -2654,14 +2699,17 @@ impl Model {
                     bo: &l.bo,
                     b_up: &l.b_up,
                     b_down: &l.b_down,
+                    moe: None,
                 })
                 .collect();
             return Ok(GpuView { cfg: &self.cfg, layers, embd: self.embd.view(mm), output: self.output.view(mm), out_norm: &self.out_norm, out_norm_b: &sc.out_norm_b, plain_mlp: true });
         }
+        let moes: Vec<Option<MoeView>> = self.layers.iter().map(|l| l.moe.as_ref().map(|m| m.view(mm)).transpose()).collect::<Result<_, _>>()?;
         let layers = self
             .layers
             .iter()
-            .map(|l| LayerView {
+            .zip(moes)
+            .map(|(l, moe)| LayerView {
                 attn_norm: &l.attn_norm,
                 wq: l.wq.view(mm),
                 bq: &l.bq,
@@ -2685,6 +2733,7 @@ impl Model {
                 bo: &[],
                 b_up: &[],
                 b_down: &[],
+                moe,
             })
             .collect();
         Ok(GpuView { cfg: &self.cfg, layers, embd: self.embd.view(mm), output: self.output.view(mm), out_norm: &self.out_norm, out_norm_b: &[], plain_mlp: false })

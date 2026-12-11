@@ -228,6 +228,15 @@ impl Ctx {
             self.client = Some(c.clone());
             return Ok(c);
         }
+        // another computer of the private network: BURITI_REMOTE=192.168.1.10:8421 and BURITI_PIN=123456 (shown by Buriti there)
+        if let Ok(addr) = std::env::var("BURITI_REMOTE") {
+            if !addr.trim().is_empty() {
+                let pin = std::env::var("BURITI_PIN").map_err(|_| CliError::usage("BURITI_REMOTE is set: also set BURITI_PIN to the PIN shown by Buriti on that computer"))?;
+                let c = Client::connect_remote(&addr, &pin).await?;
+                self.client = Some(c.clone());
+                return Ok(c);
+            }
+        }
         if let Some(c) = Client::discover(&self.paths, self.port).await {
             self.client = Some(c.clone());
             return Ok(c);

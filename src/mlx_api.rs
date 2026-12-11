@@ -144,7 +144,7 @@ async fn catalog(State(st): State<Shared>) -> Json<Value> {
         .map(|e| {
             let installed = is_installed(&st.paths.models, e);
             // an installed folder is read from its own header; before that only the size of the weights is known
-            let spec = if installed { ModelSpec::of_file(&folder_of(&st.paths.models, e.id)) } else { ModelSpec { weights_bytes: e.weights_size(), companion_bytes: 0, arch: None } };
+            let spec = if installed { ModelSpec::of_file(&folder_of(&st.paths.models, e.id)) } else { ModelSpec { weights_bytes: e.weights_size(), companion_bytes: 0, arch: crate::fit_data::row_for_mlx(e.id) } };
             json!({
                 "id": e.id, "name": e.name, "family": e.family, "arch": e.arch, "params_b": e.params_b, "bits": e.bits, "group": e.group,
                 "size": e.total_size(), "license": e.license, "license_url": e.license_url, "ctx": e.ctx, "files": e.files.len(),

@@ -401,6 +401,7 @@ function checkAll(root = path.join(__dirname, "..")) {
     if (!known.has(g.model && g.model.sha256)) problems.push(`${f}: its SHA-256 is no file of the catalog or of formats.json (a golden for a file the workflow never downloads)`);
     const raw = fs.readFileSync(path.join(gdir, f), "utf8");
     if (/[A-Za-z]:\\|\/Users\/|\/home\//.test(raw)) problems.push(`${f}: a local path in a golden`);
+    problems.push(...checkProvenance(f, g.recorded));
     for (const p of g.prompts || []) {
       if (!p.tokens || !p.tokens.length) problems.push(`${f}: prompt ${p.id} has no tokens`);
       if ((p.excerpt_40 || "").length > 40) problems.push(`${f}: excerpt longer than 40 characters`);
@@ -410,6 +411,17 @@ function checkAll(root = path.join(__dirname, "..")) {
   if (fs.existsSync(wf)) problems.push(...checkWorkflow(fs.readFileSync(wf, "utf8")));
   else problems.push("validate-models.yml does not exist");
   return { problems, goldens, families: FAMILIES.length, formats: fm.length };
+}
+// D223 item 4: the provenance fields written by models-run.js --record. Old goldens do not have them and stay valid; when a field IS there it must be well formed.
+function checkProvenance(f, rec) {
+  const p = [];
+  if (!rec) return p;
+  if (rec.source != null && !/^[0-9a-f]{7,64}$/.test(rec.source)) p.push(`${f}: recorded.source is not a commit or tree hash`);
+  if (rec.executable_sha256 != null && !/^[0-9a-f]{64}$/.test(rec.executable_sha256)) p.push(`${f}: recorded.executable_sha256 is not a SHA-256`);
+  if (rec.model_sha256_argument != null && !/^[0-9a-f]{64}$/.test(rec.model_sha256_argument)) p.push(`${f}: recorded.model_sha256_argument is not a SHA-256`);
+  if (rec.buriti_env != null && (typeof rec.buriti_env !== "object" || Object.keys(rec.buriti_env).some((k) => !/^BURITI_[A-Z0-9_]+$/.test(k)))) p.push(`${f}: recorded.buriti_env must map BURITI_* names to values`);
+  if (rec.host != null && (typeof rec.host !== "object" || !rec.host.node || !rec.host.os || !rec.host.arch)) p.push(`${f}: recorded.host needs node, os and arch`);
+  return p;
 }
 // The CI rules of CLAUDE.md applied to this workflow: manual only, read-only token, no secrets, official pinned actions, timeouts,
 // no third-party binary, no model cache, no unverified download.
@@ -507,5 +519,5 @@ if (require.main === module) process.exitCode = cli(process.argv.slice(2));
 module.exports = {
   FAMILIES, DEFAULT_FORMATS, OSES, SCHEMA_GOLDEN, SCHEMA_RUN, SCHEMA_CONVERT, FIXTURES, NEAR_TIE, DRIFT,
   planMatrix, keyOf, tokensOfChoice, digestOf, compareTokens, compareRun, findGolden, catalogEntries, loadCatalog, loadFormats, loadPrompts,
-  goldenCoverage, GOLDEN_SETS, buildModelsSection, renderModelsMd, phaseWhat, checkAll, checkWorkflow, NOT_COVERED_MODELS,
+  goldenCoverage, GOLDEN_SETS, buildModelsSection, renderModelsMd, phaseWhat, checkAll, checkProvenance, checkWorkflow, NOT_COVERED_MODELS,
 };

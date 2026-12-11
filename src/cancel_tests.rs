@@ -174,8 +174,17 @@ async fn newer_runs_after_disconnect(first_prompt: &str, first_stream: bool, wai
     if wait_for_chunk {
         assert!(read_until(&mut a, "\"text\":\"x\"").await, "o pedido velho não começou a gerar");
     } else {
-        tokio::time::sleep(Duration::from_millis(200)).await; // deixa o motor entrar no prefill silencioso
-        assert!(r.log.has(&format!("started:{first_prompt}")));
+        // wait for the CONDITION (the engine entered the silent prefill) with a generous deadline, not for a fixed 200 ms: on a machine at
+        // 100% CPU the request needs longer than that to reach the engine (flaky at D228)
+        let started = format!("started:{first_prompt}");
+        if crate::idle::plant_s2(3) {
+            tokio::time::sleep(Duration::from_millis(200)).await; // S2 plant 3 = the old fixed wait, to measure the flake rate before the fix
+        }
+        let give_up = Instant::now() + if crate::idle::plant_s2(3) { Duration::ZERO } else { Duration::from_secs(60) };
+        while !r.log.has(&started) && Instant::now() < give_up {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(r.log.has(&started), "the old request never reached the engine: {:?}", r.log.0.lock().unwrap());
     }
     let mut b = post(r.port, "/v1/completions", &body("new", true)).await; // chega na fila com o velho ainda rodando
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -198,14 +207,14 @@ async fn newer_request_runs_right_after_the_client_of_a_streaming_generation_lea
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn newer_request_runs_right_after_the_client_leaves_during_a_silent_prefill() {
-    let t = tokio::time::timeout(Duration::from_secs(15), newer_runs_after_disconnect("silent-stream", true, false, false)).await.expect("passou do prazo: o pedido velho não foi cancelado");
+    let t = tokio::time::timeout(Duration::from_secs(90), newer_runs_after_disconnect("silent-stream", true, false, crate::idle::plant_s2(4))).await.expect("passou do prazo: o pedido velho não foi cancelado");
     eprintln!("stream no prefill: o pedido novo terminou {} ms após a desconexão (o velho levaria 8 s)", t.as_millis());
     assert!(t < Duration::from_secs(1), "{t:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn newer_request_runs_right_after_the_client_of_a_non_streaming_request_leaves() {
-    let t = tokio::time::timeout(Duration::from_secs(15), newer_runs_after_disconnect("silent-plain", false, false, false)).await.expect("passou do prazo: o pedido velho não foi cancelado");
+    let t = tokio::time::timeout(Duration::from_secs(90), newer_runs_after_disconnect("silent-plain", false, false, false)).await.expect("passou do prazo: o pedido velho não foi cancelado");
     eprintln!("sem stream, no prefill: o pedido novo terminou {} ms após a desconexão", t.as_millis());
     assert!(t < Duration::from_secs(1), "{t:?}");
 }

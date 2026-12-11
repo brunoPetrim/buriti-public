@@ -578,6 +578,116 @@ impl GpuDevice {
         };
         Ok(RunTiming { gpu_seconds, wall_seconds: wall })
     }
+
+    // ---------------------------------------------------------------- decode fast path (mA, D222 draft)
+
+    /// Builds the bind groups of `steps` once, so a decoder that runs the same sequence for every token does not rebuild
+    /// hundreds of them each time (the buffers of a decode step never change, only their contents).
+    pub fn prepare(&self, steps: &[Step]) -> Result<Prepared, String> {
+        let maxg = self.caps.max_compute_workgroups_per_dimension;
+        if steps.is_empty() {
+            return Err("dispatch: no steps".into());
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut items = Vec::with_capacity(steps.len());
+        for st in steps {
+            if st.groups.iter().any(|&g| g == 0 || g > maxg) {
+                return Err(format!("dispatch of {:?} workgroups is outside 1..={maxg} per dimension", st.groups));
+            }
+            let layout = st.pipeline.get_bind_group_layout(0);
+            let entries: Vec<wgpu::BindGroupEntry> = st
+                .buffers
+                .iter()
+                .enumerate()
+                .map(|(i, b)| wgpu::BindGroupEntry {
+                    binding: i as u32,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &b.buffer, offset: 0, size: std::num::NonZeroU64::new(b.len) }),
+                })
+                .collect();
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("prepared"), layout: &layout, entries: &entries });
+            items.push((st.pipeline.clone(), bind, st.groups));
+        }
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(format!("invalid dispatch: {}", chain(&e)));
+        }
+        Ok(Prepared { items })
+    }
+
+    /// A staging buffer of `len` bytes that `encode_prepared` can copy a result into and `submit_read` can map.
+    pub fn new_staging(&self, len: u64) -> Result<wgpu::Buffer, String> {
+        self.make_buffer(len, Self::STAGING_USAGE, "decode-staging")
+    }
+
+    /// Records the prepared sequence in one compute pass (no timestamps) and a copy of `read` (its first `len` bytes) into `staging`.
+    pub fn encode_prepared(&self, p: &Prepared, read: Option<(&GpuBuffer, &wgpu::Buffer, u64)>) -> wgpu::CommandBuffer {
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("decode") });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("decode"), timestamp_writes: None });
+            for (pipe, bind, g) in &p.items {
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, bind, &[]);
+                pass.dispatch_workgroups(g[0], g[1], g[2]);
+            }
+        }
+        if let Some((src, staging, len)) = read {
+            enc.copy_buffer_to_buffer(&src.buffer, 0, staging, 0, len);
+        }
+        enc.finish()
+    }
+
+    /// Submits `cmd` (which ends with a copy into `staging`), runs `meanwhile` while the GPU works, then waits for the copy and returns
+    /// its `len` bytes. One submission and one wait for the whole token.
+    pub fn submit_read(&self, cmd: wgpu::CommandBuffer, staging: &wgpu::Buffer, len: u64, timeout: Duration, meanwhile: impl FnOnce()) -> Result<Vec<u8>, String> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.queue.submit(Some(cmd));
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..len).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        meanwhile();
+        let start = Instant::now();
+        loop {
+            match self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_millis(100)) }) {
+                Ok(_) | Err(wgpu::PollError::Timeout) => {}
+                Err(e) => return Err(format!("polling the GPU failed: {e}")),
+            }
+            match rx.try_recv() {
+                Ok(Ok(())) => break,
+                Ok(Err(e)) => {
+                    self.check_health()?;
+                    return Err(format!("mapping the readback buffer failed: {e}"));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    if start.elapsed() > timeout {
+                        return Err(format!("the GPU did not finish within {:.0} s (hang?)", timeout.as_secs_f64()));
+                    }
+                    self.check_health()?;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("readback callback was dropped".into()),
+            }
+        }
+        let out = {
+            let view = staging.slice(..len).get_mapped_range().map_err(|e| format!("reading the mapped buffer failed: {e}"))?;
+            view.to_vec()
+        };
+        staging.unmap();
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(format!("invalid submission: {}", chain(&e)));
+        }
+        self.check_health()?;
+        Ok(out)
+    }
+}
+
+/// A dispatch sequence with its pipelines, bind groups and grids resolved (see `GpuDevice::prepare`).
+pub struct Prepared {
+    items: Vec<(wgpu::ComputePipeline, wgpu::BindGroup, [u32; 3])>,
+}
+
+impl Prepared {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
 }
 
 /// Message of an error with its chain of causes (wgpu's `Display` alone is just "Validation Error").

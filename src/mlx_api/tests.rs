@@ -282,6 +282,32 @@ async fn an_installed_catalog_model_is_reported_installed() {
     assert_eq!(v["entries"][1]["installed"], json!(false));
 }
 
+/// n1 (the same gap D218 closed for the Safetensors tab): an MLX catalog model that is not downloaded had `arch: None`, so its `fit`
+/// verdict was always `unknown`. Fails without `fit_data::row_for_mlx`.
+#[tokio::test]
+async fn an_mlx_catalog_model_that_is_not_downloaded_has_a_verdict_not_unknown() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(None);
+    let r = rig().await;
+    let v = r.get("/mlx/catalog").await;
+    for e in v["entries"].as_array().unwrap() {
+        assert_eq!(e["installed"], json!(false));
+        let reason = e["fit"]["reason"].to_string();
+        // the verdict depends on the machine, but a layout is always known; RAM that cannot be read is the only other way to `unknown`
+        if !reason.contains("err_fit_unknown_ram") {
+            assert_ne!(e["fit"]["verdict"], json!("unknown"), "{}: {}", e["id"], e["fit"]);
+            assert!(e["fit"]["kv_mb"].as_u64().unwrap() > 0, "{}: the KV cache comes from the table: {}", e["id"], e["fit"]);
+        }
+    }
+    // every catalog entry has a layout of the same architecture and trained context as the card says
+    for e in catalog_mlx::MLX_CATALOG {
+        let a = crate::fit_data::row_for_mlx(e.id).unwrap_or_else(|| panic!("{} has no layout", e.id));
+        assert_eq!((a.name.as_str(), a.ctx_train), (e.arch, e.ctx), "{}", e.id);
+        assert!(a.layers > 0 && a.kv_bytes_per_token_full() > 0, "{}", e.id);
+    }
+    assert!(crate::fit_data::row_for_mlx("not-in-the-catalog").is_none());
+}
+
 // ------------------------------------------------------------------------------------------------ import of a local folder
 
 mod import {

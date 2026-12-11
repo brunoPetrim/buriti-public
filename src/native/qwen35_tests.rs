@@ -1851,3 +1851,237 @@ fn kda_layer_planted_bugs_are_caught() {
     PLANT.store(0, Relaxed);
     assert_ne!(bits(&ya), bits(&yb), "planted 62 (conv history dropped) was NOT detected by batch == sequential");
 }
+
+// ------------------------------------------------------------------ checkpoint ring on a REAL file (n5, D217/D167)
+// Ignored: need `BURITI_TEST_MODEL=<a Qwen3.5 GGUF>` (the smallest catalog entry is Qwen3.5 0.8B); they skip when it is not set.
+//   BURITI_TEST_MODEL=... cargo test --bin buriti real_file_ring -- --ignored --nocapture --test-threads=1
+// `BURITI_Q35_RING_MB=<n>` sets the budget of the default session in `real_file_ring_default_plan`; the other tests give the
+// budgets explicitly (`ring_plan` with 40 MiB = a small ring, 256 MiB = the ceiling).
+
+fn real_model() -> Option<Model> {
+    let path = std::env::var("BURITI_TEST_MODEL").ok()?;
+    let path = path.split(';').next()?.to_string();
+    let m = Model::load(std::path::Path::new(&path)).expect("load the real Qwen3.5 file");
+    assert!(m.q35.is_some(), "BURITI_TEST_MODEL is not a Qwen3.5 file");
+    Some(m)
+}
+
+/// `n` tokens of varied English-like text (the same for the same seed).
+fn real_tokens(m: &Model, n: usize, seed: u64) -> Vec<u32> {
+    const W: [&str; 24] = [
+        "river", "village", "baker", "morning", "stone", "lantern", "garden", "winter", "market", "engine", "paper", "ocean",
+        "bridge", "story", "silver", "harvest", "window", "mountain", "letter", "forest", "music", "harbor", "season", "clock",
+    ];
+    let mut s = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut out = Vec::new();
+    while out.len() < n {
+        let mut text = String::new();
+        for _ in 0..40 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            text.push_str(W[(s >> 33) as usize % W.len()]);
+            text.push(if (s >> 20) % 9 == 0 { '.' } else { ' ' });
+            text.push(' ');
+        }
+        out.extend(m.tok.encode_plain(&text));
+    }
+    out.truncate(n);
+    out
+}
+
+fn assert_same_as_fresh(m: &Model, name: &str, reused: &Session, fresh: &Session) {
+    assert_eq!(reused.tokens, fresh.tokens, "{name}: tokens differ");
+    assert_eq!(reused.logits, fresh.logits, "{name}: logits differ with reuse (strict equality)");
+    assert_eq!(reused.rec.as_ref().unwrap().bytes(), fresh.rec.as_ref().unwrap().bytes(), "{name}: recurrent state differs with reuse");
+    let n = reused.tokens.len() * m.cfg.n_kv * m.cfg.head_dim;
+    let (rk, rv) = reused.kv();
+    let (fk, fv) = fresh.kv();
+    for l in 0..rk.len() {
+        if !rk[l].is_empty() {
+            assert!(rk[l][..n] == fk[l][..n] && rv[l][..n] == fv[l][..n], "{name}: KV of layer {l} differs with reuse");
+        }
+    }
+}
+
+/// Greedy output of a real chat prompt is readable text (the sanity check the synthetic models cannot give).
+#[test]
+#[ignore]
+fn real_file_ring_greedy_is_sane() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = real_model() else { return };
+    let msg = |r: &str, c: &str| crate::engine::ChatMsg { role: r.into(), content: c.into() };
+    let ids = m.tok.chat_prompt(&[msg("user", "What is the capital of France? Answer in one short sentence.")]);
+    let mut s = m.new_session(1024);
+    let t = std::time::Instant::now();
+    let out = go(&m, &mut s, &ids, 160);
+    println!("greedy (prompt {} tokens, 160 new, {:.1} s): {:?}", ids.len(), t.elapsed().as_secs_f64(), out);
+    assert!(out.chars().count() > 20 && !out.contains('\u{FFFD}'), "the reply is not readable text");
+    assert!(out.to_lowercase().contains("paris"), "the greedy reply does not mention Paris: {out:?}");
+}
+
+/// A long prompt, the last message edited (and others): reuse through the ring is identical to a cold run, and the number of
+/// recomputed tokens is the designed one, at a small and at the largest ring budget.
+#[test]
+#[ignore]
+fn real_file_ring_identity_and_recompute() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = real_model() else { return };
+    let ctx = 1024;
+    let n = 700;
+    let state = m.q35.as_ref().unwrap().state_bytes();
+    let tk = real_tokens(&m, n, 1);
+    println!("real ring: {} layers, state {:.2} MiB per snapshot, prompt {n} tokens, context {ctx}", m.cfg.n_layer, state as f64 / 1048576.0);
+    for budget_mib in [40usize, 256] {
+        let (stride, slots) = ring_plan(state, ctx, budget_mib << 20);
+        assert!(slots >= 2, "budget {budget_mib} MiB gives no ring for this model");
+        println!("budget {budget_mib} MiB: stride {stride}, {slots} snapshots, ring memory {:.1} MiB", (slots * state) as f64 / 1048576.0);
+        for (label, p) in [("last message (n-6)", n - 6), ("middle (n/2+3)", n / 2 + 3), ("early (70)", 70)] {
+            let next = edited(&tk, p, n, 17 + p as u32);
+            let common = lcp(&tk, &next).min(next.len() - 1);
+            let want = expected_kept(n, common, stride, slots);
+            let t = std::time::Instant::now();
+            let kept = check_case_ring(&m, label, &tk, &next, ctx, stride, slots);
+            assert_eq!(kept, want, "{label}: kept {kept}, designed {want} (common {common})");
+            println!("  edit {label}: shared prefix {common}, kept {kept}, recomputed {} of {} (cold: {}); identical to cold (text, tokens, logits, KV, state); {:.0} s", next.len() - kept, next.len(), next.len(), t.elapsed().as_secs_f64());
+        }
+        // an appended message: the live state or the last-token checkpoint covers the whole old prompt
+        let mut app = tk.clone();
+        app.extend(real_tokens(&m, 60, 9));
+        let want = expected_kept(n, n, stride, slots);
+        let kept = check_case_ring(&m, "append", &tk, &app, ctx, stride, slots);
+        assert_eq!(kept, want, "append: kept {kept}, designed {want}");
+        println!("  append 60 tokens: kept {kept}, recomputed {}", app.len() - kept);
+    }
+    // control: without the ring the edit near the end recomputes everything
+    let next = edited(&tk, n - 6, n, 3);
+    let kept = check_case_ring(&m, "no ring", &tk, &next, ctx, 64, 0);
+    println!("  control without ring, edit at n-6: kept {kept}, recomputed {}", next.len() - kept);
+    assert_eq!(kept, 0);
+}
+
+/// A long chat on one session (3 turns, replies generated by the model), then the last user message is edited: the answer
+/// after the rollback equals a cold run of the edited conversation, strictly.
+#[test]
+#[ignore]
+fn real_file_ring_chat_rollback() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = real_model() else { return };
+    let ctx = 1024;
+    let state = m.q35.as_ref().unwrap().state_bytes();
+    for budget_mib in [40usize, 256] {
+        let (stride, slots) = ring_plan(state, ctx, budget_mib << 20);
+        let mut reused = m.new_session(ctx);
+        reused.rec.as_mut().unwrap().set_ring(stride, slots);
+        let mut prompt: Vec<u32> = Vec::new();
+        for turn in 0..3u64 {
+            prompt = reused.tokens.clone();
+            prompt.extend(real_tokens(&m, 170, 100 + turn));
+            let kept = reusable_prefix(&mut reused, &prompt, false, None);
+            go(&m, &mut reused, &prompt, 24);
+            println!("budget {budget_mib} MiB, turn {turn}: prompt {} tokens, kept {kept}, session now {} tokens, ring at {:?}", prompt.len(), reused.tokens.len(), reused.rec.as_ref().unwrap().ring_lens());
+        }
+        // edit the last user message: the first 120 of its 170 tokens stay, the rest changes
+        let cut = prompt.len() - 50;
+        let mut next = prompt[..cut].to_vec();
+        next.extend(real_tokens(&m, 60, 777));
+        let common = lcp(&reused.tokens, &next).min(next.len() - 1);
+        let kept = reusable_prefix(&mut reused, &next, false, None);
+        // what the ring may keep: the newest snapshot not beyond `common` (the live prefill marks of all turns, and the
+        // last-token checkpoint of the third turn); never more than `common`
+        assert!(kept <= common && kept % stride == 0 || kept == prompt.len() - 1, "kept {kept} is neither a mark of the stride {stride} nor the checkpoint");
+        let got = go(&m, &mut reused, &next, 24);
+        let mut fresh = m.new_session(ctx);
+        fresh.rec.as_mut().unwrap().set_ring(1, 0);
+        let want = go(&m, &mut fresh, &next, 24);
+        assert_eq!(got, want, "the text after the rollback differs from the cold run");
+        assert_same_as_fresh(&m, "rollback", &reused, &fresh);
+        println!("budget {budget_mib} MiB (stride {stride}, {slots} slots): rollback to {common}; kept {kept}, recomputed {} of {}; identical to cold", next.len() - kept, next.len());
+    }
+}
+
+/// Planted defects must break the strict identity on the real file (principle 3): a snapshot beyond the edit (32) and a
+/// restored snapshot claimed one stride further (35).
+#[test]
+#[ignore]
+fn real_file_ring_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = real_model() else { return };
+    let ctx = 1024;
+    let n = 400;
+    let tk = real_tokens(&m, n, 1);
+    let next = edited(&tk, 200, n, 5); // mark 128 / 192 exist below 200 with stride 64
+    assert_eq!(check_case_ring(&m, "clean", &tk, &next, ctx, 64, 8), 192);
+    for (id, what) in [(32u32, "a snapshot beyond the edit is used"), (35, "the restored snapshot is claimed one stride further")] {
+        PLANT.store(id, Relaxed);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_case_ring(&m, "bug", &tk, &next, ctx, 64, 8)));
+        PLANT.store(0, Relaxed);
+        assert!(r.is_err(), "the defect '{what}' was NOT detected on the real file");
+        println!("planted {id} ({what}): caught by the strict identity check");
+    }
+}
+
+/// Cost of a snapshot on the real model (median of 9 clones of the live state), the overhead of the ring on a prefill
+/// (interleaved with/without, 3 rounds) and the memory the ring holds. The numbers depend on the load of the machine.
+#[test]
+#[ignore]
+fn real_file_ring_snapshot_cost() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = real_model() else { return };
+    let ctx = 1024;
+    let n = 640;
+    let state = m.q35.as_ref().unwrap().state_bytes();
+    let tk = real_tokens(&m, n, 2);
+    let mut s = m.new_session(ctx);
+    s.rec.as_mut().unwrap().set_ring(64, 10);
+    go(&m, &mut s, &tk, 1);
+    let ring = s.rec.as_ref().unwrap().ring_lens();
+    println!("ring after a {n}-token prompt (stride 64, 10 slots): {ring:?}; memory {:.1} MiB for {} snapshots + 1 checkpoint (state {:.2} MiB each)", (ring.len() * state) as f64 / 1048576.0, ring.len(), state as f64 / 1048576.0);
+    let mut ms: Vec<f64> = (0..9)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            s.rec.as_mut().unwrap().checkpoint();
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!("snapshot (clone of the {:.2} MiB state): median {:.2} ms, min {:.2}, max {:.2} over {} runs", state as f64 / 1048576.0, ms[4], ms[0], ms[8], ms.len());
+    let mut with = Vec::new();
+    let mut without = Vec::new();
+    for round in 0..3 {
+        for ring_on in [false, true] {
+            let mut z = m.new_session(ctx);
+            z.rec.as_mut().unwrap().set_ring(64, if ring_on { 10 } else { 0 });
+            let t = std::time::Instant::now();
+            go(&m, &mut z, &tk, 1);
+            let secs = t.elapsed().as_secs_f64();
+            println!("  round {round}, ring {}: prefill {n} tokens + 1 in {secs:.2} s", if ring_on { "on (stride 64)" } else { "off" });
+            if ring_on { with.push(secs) } else { without.push(secs) }
+        }
+    }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    };
+    println!("prefill median: ring off {:.2} s, ring on {:.2} s", med(&mut without), med(&mut with));
+}
+
+/// The default session (`new_session`) follows `ring_plan` with the budget of the environment (256 MiB when
+/// `BURITI_Q35_RING_MB` is not set in tests): the snapshots sit at the multiples of the stride.
+#[test]
+#[ignore]
+fn real_file_ring_default_plan() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = real_model() else { return };
+    let ctx = 1024;
+    let n = 700;
+    let state = m.q35.as_ref().unwrap().state_bytes();
+    let mb = std::env::var("BURITI_Q35_RING_MB").ok().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(256);
+    let (stride, slots) = ring_plan(state, ctx, mb << 20);
+    let tk = real_tokens(&m, n, 3);
+    let mut s = m.new_session(ctx);
+    go(&m, &mut s, &tk, 1);
+    let got = s.rec.as_ref().unwrap().ring_lens();
+    let marks: Vec<usize> = (1..).map(|i| i * stride).take_while(|&p| p < n - 1).collect();
+    let want: Vec<usize> = if stride == 0 || slots == 0 { vec![] } else { marks[marks.len().saturating_sub(slots)..].to_vec() };
+    println!("default plan with {mb} MiB: stride {stride}, {slots} slots; ring after the prompt: {got:?}");
+    assert_eq!(got, want);
+}

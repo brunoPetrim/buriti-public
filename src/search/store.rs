@@ -546,6 +546,17 @@ pub fn rank(index: &Index, question: &str, vector: Option<&[f32]>, how: How) -> 
     order(&fused, |i| fused[i] > 0.0)
 }
 
+#[cfg(test)]
+/// Cosine of every passage with the question vector (`NEG_INFINITY` for a passage without a vector); `None` when the vector
+/// does not belong to this index.
+pub fn meaning_scores(index: &Index, v: &[f32]) -> Option<Vec<f32>> {
+    let d = index.meta.dim;
+    if d == 0 || v.len() != d {
+        return None;
+    }
+    Some(index.passages.iter().enumerate().map(|(i, p)| if p.scale == 0.0 { f32::NEG_INFINITY } else { dot(v, &index.vectors[i * d..(i + 1) * d], p.scale) }).collect())
+}
+
 /// The passages with their file, part number and count.
 pub fn hit(index: &Index, i: usize) -> text::Hit {
     let p = &index.passages[i];

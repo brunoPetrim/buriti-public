@@ -796,4 +796,7 @@ mod tests;
 mod llama_embed_tests;
 
 #[cfg(test)]
+mod relevance_tests;
+
+#[cfg(test)]
 mod watch_tests;

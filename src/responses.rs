@@ -185,6 +185,8 @@ pub fn convert(body: &Value, raw: &str) -> Result<Converted, String> {
     for (k, v) in obj.iter().filter(|(_, v)| !v.is_null()) {
         let ok = match k.as_str() {
             "model" | "input" | "instructions" | "max_output_tokens" | "temperature" | "top_p" | "stream" | "tools" | "tool_choice" | "parallel_tool_calls" | "text" | "metadata" => true,
+            // Buriti extension (not in the OpenAI API; a client sends it through its `extra_body`): how long the model stays loaded
+            "keep_alive" => true,
             // identifiers: no effect on the answer
             "user" | "safety_identifier" | "prompt_cache_key" => true,
             // values that ask for what happens anyway
@@ -261,6 +263,10 @@ pub fn convert(body: &Value, raw: &str) -> Result<Converted, String> {
         if !names.is_empty() {
             chat["tool_choice"] = mapped;
         }
+    }
+    if get("keep_alive").is_some() {
+        crate::idle::parse_keep_alive(body)?;
+        chat["keep_alive"] = body["keep_alive"].clone();
     }
     let mut text_echo = json!({ "format": { "type": "text" } });
     if let Some(t) = get("text") {
@@ -476,16 +482,19 @@ fn sse(v: &Value) -> Bytes {
     Bytes::from(format!("event: {}\ndata: {v}\n\n", v["type"].as_str().unwrap_or("error")))
 }
 
-pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
+pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, raw: Bytes) -> Response {
     let bad = |m: String| oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", m);
     let text = match std::str::from_utf8(&raw) {
         Ok(t) => t,
         Err(_) => return bad("The body is not UTF-8.".into()),
     };
-    let body: Value = match serde_json::from_str(text) {
+    let mut body: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => return bad(format!("Invalid JSON: {e}")),
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad(e);
+    }
     let conv = match convert(&body, text) {
         Ok(c) => c,
         Err(e) => return bad(e),

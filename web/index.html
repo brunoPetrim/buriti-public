@@ -209,6 +209,29 @@
   #s-cli ul { margin:6px 0 0; padding-inline-start:1.4em; } #s-cli li { margin:6px 0; }
   dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:12px; width:min(640px,94vw); max-height:80vh; padding:0; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
+  /* Help us test battery (helpme.js) */
+  #helpme { margin-top:18px; }
+  #hmdlg .hm-body { padding:14px 18px; overflow-wrap:anywhere; }
+  #hmdlg h3 { margin:14px 0 4px; font-size:1rem; }
+  #hmdlg fieldset.hm-fs { border:1px solid var(--line); border-radius:8px; margin:12px 0; padding:8px 12px; }
+  #hmdlg fieldset.hm-fs legend { font-weight:600; padding:0 6px; }
+  .hm-opt { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 6px; margin:6px 0; }
+  .hm-opt input[type=checkbox] { width:1.1rem; height:1.1rem; flex:none; }
+  .hm-fit-nofit { color:var(--err); }
+  #hmdlg ul.hm-warn { margin:4px 0; padding-inline-start:1.3em; } #hmdlg ul.hm-warn li { margin:4px 0; }
+  #hmdlg .hm-total { font-weight:600; }
+  #hmdlg .hm-foot { position:sticky; bottom:0; background:var(--card); padding:10px 0 4px; border-top:1px solid var(--line); margin-top:12px; }
+  .hm-err { color:var(--err); }
+  #hm-panel .hm-bar { height:12px; border:1px solid var(--field); border-radius:99px; background:var(--line); overflow:hidden; margin:6px 0; }
+  #hm-panel .hm-fill { height:100%; background:var(--accent); transition:width .3s; }
+  #hm-panel .hm-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+  #hm-panel .hm-state { font-weight:600; margin:4px 0; }
+  #hm-panel .hm-models { margin:6px 0; padding-inline-start:1.3em; }
+  #hm-panel pre.hm-log { max-height:16em; overflow:auto; margin:0; padding:8px; direction:ltr; text-align:start; white-space:pre-wrap; font-size:.8rem; }
+  #hm-panel textarea#hm-report { width:100%; box-sizing:border-box; font-family:ui-monospace,Consolas,monospace; font-size:.8rem; }
+  #hm-panel a.hm-a { display:inline-block; background:var(--card); color:var(--fg); border:1px solid var(--field); border-radius:8px; padding:8px 16px; text-decoration:none; }
+  #hm-panel a.hm-a[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
+  #hm-panel button[aria-disabled="true"], #hmdlg button[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
   #modelinfo .mi { padding:16px 20px; overflow-wrap:anywhere; }
   #modelinfo h2 { margin:0 0 8px; font-size:1.1rem; }
   #modelinfo .card { margin:8px 0 12px; }
@@ -260,6 +283,12 @@
   #srch-bar[hidden], #srch-pick[hidden], #srch-job[hidden] { display:none; }
   #srch-bar .where { overflow-wrap:anywhere; flex:1; min-width:12ch; } #srch-bar label { display:inline; margin:0; font-weight:normal; } #srch-bar select { padding:8.5px 8px; }
   #srchdlg { width:min(760px,96vw); max-height:90vh; }
+  #landlg { width:min(720px,96vw); max-height:90vh; }
+  #pairdlg { width:min(420px,96vw); }
+  #lan-btn.lan-on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+  .lan-devs { list-style:none; margin:0 0 8px; padding:0; } .lan-dev { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); }
+  .lan-dev-n { overflow-wrap:anywhere; flex:1 1 16ch; }
+  .lan-pin { font-size:2.2rem; letter-spacing:.3em; font-weight:700; direction:ltr; unicode-bidi:isolate; }
   #srchbody { overflow:auto; max-height:calc(90vh - 60px); padding:4px 14px 14px; overflow-wrap:break-word; }
   .ways { display:flex; flex-wrap:wrap; gap:10px; } .ways .card { flex:1 1 280px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; } .ways p { margin:0; flex:1; } .ways h3 { margin:0; font-size:1rem; }
   #srch-list { list-style:none; margin:0; padding:0; }
@@ -281,6 +310,7 @@
   </nav>
   <div class="grow">
     <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
+    <span class="tipbox"><button id="lan-btn" class="btn sec sm" type="button" aria-haspopup="dialog" aria-pressed="false" aria-describedby="lan-tip"></button><span id="lan-tip" class="tip" role="tooltip"></span></span>
     <span class="tipbox"><select id="lang" aria-label="Language" aria-describedby="lang-tip"></select><span id="lang-tip" class="tip" role="tooltip" data-i18n="tip_lang"></span></span>
     <span id="pillbox" class="notip"><span id="pill" role="status">…</span><span id="pill-tip" role="tooltip"></span></span>
   </div>
@@ -399,7 +429,7 @@
       <p class="hint" data-i18n="mlx_intro"></p>
       <p class="hint" data-i18n="cat_license_note"></p>
       <span id="mlx-why" class="sr"></span>
-      <div id="mlx-banner" class="card warn" hidden></div>
+      <div id="mlx-banner" class="card warn" hidden style="margin-bottom:16px"></div>
       <p class="hint" id="mlx-msg" hidden></p>
       <p class="hint" id="mlx-empty" data-i18n="mlx_empty" hidden></p>
       <!-- same order as the GGUF tab: the filter, the models, then the cards that add your own -->
@@ -503,7 +533,10 @@
       <div id="gpudevbox">
         <label for="gpudev" data-i18n="gpudev_label"></label>
         <select id="gpudev"></select>
+        <p class="hint" id="gpulist"></p>
+        <p><button type="button" class="btn sec sm" id="gputest" data-i18n="gpu_test"></button> <span class="hint" id="gputestmsg" tabindex="-1"></span></p>
       </div>
+      <p class="hint" id="gpurun"></p>
       <p class="hint" data-i18n="proc_hint"></p>
     </div>
 
@@ -851,8 +884,10 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
     </ul>
+
+    <div id="helpme"></div>
 
     <h2 data-i18n="help_bg_title"></h2>
     <h3 data-i18n="help_bg_choose"></h3>
@@ -1152,6 +1187,7 @@ $("theme").onclick = () => { THEME = THEME === "dark" ? "light" : "dark"; try { 
 
 // ---------- estado
 let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, CHATS = [], CUR = null;
+let GPURUN_SIG = null; // last "where it computes" line spoken (mC)
 let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid, longest_edge, fit} do motor ativo, ou null (não enxerga imagens)
 let THINK = false; // D173: the loaded model has a thinking on/off switch (Qwen3.5); its checkbox shows only then
 function thinkBody(b) { if (THINK && !$("think-on").checked) b.enable_thinking = false; return b; } // only "off" is sent: the default is thinking
@@ -1171,6 +1207,7 @@ function history_replace() { window.history.replaceState(null, "", location.path
 // A page from an earlier run of the program (the session token changes at every start) gets 401 on everything: say so, instead of
 // the generic "something went wrong" and a report that cannot be sent either.
 function sessionExpired() {
+  if (typeof lanExpired === "function" && lanExpired()) return; // opened from another computer: ask for the PIN again
   if ($("sess-bar")) return;
   const bar = h("div", { id: "sess-bar", class: "card warn", role: "alert" }, h("span", { "data-i18n": "err_session" }, t("err_session")));
   const hd = document.querySelector("header"); hd.parentNode.insertBefore(bar, hd.nextSibling);
@@ -1278,7 +1315,7 @@ function fmtMonth(ym) {
 // ---------- "fits on this machine" (D132): the verdict of the server for the current settings, as a chip (word + symbol) with the reason as text
 const FIT_SYM = { fits: "✓", tight: "!", no_fit: "✕", unknown: "?" };
 const FITOPEN = new Set();
-const fitReason = (f) => [tm(f.reason), ...(f.hints || []).map(tm)].join(" ");
+const fitReason = (f) => [f.gpu ? fmt(t("gpu_fit_on"), { gpu: f.gpu }) : "", tm(f.reason), ...(f.hints || []).map(tm)].filter(Boolean).join(" ");
 function fitBlock(f, key) {
   if (!f || !FIT_SYM[f.verdict]) return null;
   const label = t("fit_" + f.verdict), why = fitReason(f), open = FITOPEN.has(key);
@@ -1388,12 +1425,25 @@ function renderCatalog() {
       e.audio && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_audio_dl"), { size: fmtGB(e.mmproj_size) })) : null,
       SETTINGS.engine_kind === "native" && !e.native && e.native_state !== "experimental" ? h("div", { class: "hint", style: "color:var(--err)" }, t("native_unsupported")) : null,
       SETTINGS.engine_kind === "native" && e.native_state === "experimental" ? h("div", { class: "hint" }, t("native_experimental_note")) : null,
-      h("div", { class: "row" }, action)));
+      h("div", { class: "row" }, action, e.installed && e.file ? catDelBtn(e) : null)));
   }
   const cur = SETTINGS.model_path || SETTINGS.model;
   $("curmodel").textContent = cur || "—";
   const used = cur && CATALOG.find((e) => (e.file || "").toLowerCase() === cur.split(/[\\/]/).pop().toLowerCase());
   $("curmodel-acc").textContent = used ? acceptsText(used) : "";
+}
+// uninstall a catalog model from its card (next to "Use"): the same call and texts as the list of installed models; the model in use is refused by the server
+function catDelBtn(e) {
+  return delBtn(e.file, e.name, () => catDelete(e));
+}
+async function catDelete(e) {
+  if (!window.confirm(fmt(t("model_del_confirm"), { name: e.name }))) return;
+  try {
+    await post("/models/delete", { name: e.file });
+    announce(fmt(t("model_deleted"), { name: e.name }));
+    await Promise.all([loadModelsOnly(), loadCatalog()]);
+    const c = $("cat-" + e.id); if (c) c.focus();
+  } catch (x) { alert(tm(x.message)); }
 }
 async function useNative() {
   try { await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, engine_kind: "native" }) }); await loadConfig(); }
@@ -1561,6 +1611,7 @@ function renderFallback() {
 function renderStatus() {
   renderModelBar();
   renderFallback();
+  renderGpuRun();
   let txt, tip = "", cls = "warn";
   if (!lastStatus) { txt = t("st_noconn"); tip = t("st_tip_noconn"); }
   else {
@@ -1722,8 +1773,20 @@ function hfRelang() {
   renderHfJobs();
 }
 // delete a model with every file that belongs to it (all shards, the companion, the provenance note)
+// the model in use cannot be deleted (the server refuses with err_model_in_use): the button stays, read-only, and says why
+function modelInUse(file) { return !!file && (SETTINGS.model || "").toLowerCase() === String(file).toLowerCase(); }
+function delBtn(file, label, run) {
+  const b = h("button", { type: "button", class: "btn sec sm", "data-del": file, "aria-label": fmt(t("model_del_for"), { name: label }), onclick: run }, t("model_del"));
+  if (modelInUse(file)) {
+    const why = fmt(t("model_del_inuse"), [file]);
+    b.setAttribute("aria-disabled", "true"); b.setAttribute("aria-description", why); b.title = why;
+    b.style.opacity = ".55"; b.style.cursor = "not-allowed";
+    b.onclick = () => announce(why);
+  }
+  return b;
+}
 function hfDelBtn(m) {
-  return h("button", { type: "button", class: "btn sec sm", "data-del": m.name, "aria-label": fmt(t("model_del_for"), { name: m.name }), onclick: () => hfDelete(m) }, t("model_del"));
+  return delBtn(m.name, m.name, () => hfDelete(m));
 }
 async function hfDelete(m) {
   if (!window.confirm(fmt(t("model_del_confirm"), { name: m.name }))) return;
@@ -2209,17 +2272,54 @@ for (const id of ["ctx", "model", "modelpath", "enginekind", "processor", "gpu"]
 $("t-cfg").addEventListener("click", () => { FITCTX_LAST = ""; loadCtxFit(); });
 
 // dispositivo de GPU do motor próprio (D69): só aparece com o motor próprio e se há uma GPU de verdade (não um renderizador por software)
+// one entry per physical GPU (the same GPU shows up once per backend); software renderers are never offered as "the GPU" (mC)
+function gpuGroups() {
+  const m = new Map();
+  for (const a of ((SYS && SYS.gpu_adapters) || []).filter((x) => !x.software)) {
+    const g = m.get(a.name) || { name: a.name, backends: [], vram: null, type: a.device_type };
+    if (!g.backends.includes(a.backend)) g.backends.push(a.backend);
+    if (g.vram == null && a.vram_mb != null) g.vram = a.vram_mb;
+    m.set(a.name, g);
+  }
+  return [...m.values()];
+}
+const gpuLabel = (g) => `${g.name} (${g.backends.join(", ")} · ${g.vram != null ? (g.vram / 1024).toFixed(1) + " GB" : t("gpu_mem_unknown")} · ${["discrete", "integrated"].includes(g.type) ? t("gpu_kind_" + g.type) : g.type})`;
 function fillGpuDevices() {
   const sel = $("gpudev"); if (!sel) return;
   const want = SETTINGS.gpu_device || "best";
-  const names = [...new Set(((SYS && SYS.gpu_adapters) || []).filter((a) => !a.software).map((a) => a.name))];
-  const sig = LANG + "|" + names.join("|") + "#" + want;
+  const groups = gpuGroups();
+  const soft = [...new Set(((SYS && SYS.gpu_adapters) || []).filter((a) => a.software).map((a) => a.name))];
+  const sig = LANG + "|" + groups.map(gpuLabel).join("|") + "#" + want + "#" + soft.join("|");
   if (sel.dataset.sig === sig) return;
   sel.dataset.sig = sig;
-  sel.replaceChildren(new Option(t("gpudev_best"), "best"), ...names.map((n) => new Option(n, n)));
-  if (want !== "best" && !names.includes(want)) sel.add(new Option(want, want));
+  sel.replaceChildren(new Option(t("gpudev_best"), "best"), ...groups.map((g) => new Option(gpuLabel(g), g.name)));
+  if (want !== "best" && !groups.some((g) => g.name === want)) sel.add(new Option(want, want));
   sel.value = want;
+  const note = $("gpulist"); note.textContent = soft.length ? fmt(t("gpu_software_note"), { names: soft.join(", ") }) : ""; note.hidden = !soft.length;
 }
+// which adapter serves the running model, or why it is on the processor: the engine's own note (coded, translated by tm) while ready
+function renderGpuRun() {
+  const el = $("gpurun"); if (!el) return;
+  let txt = "";
+  if (lastStatus && lastStatus.state === "ready" && SETTINGS.engine_kind === "native" && !lastStatus.fallback && gpuGroups().length) {
+    txt = lastStatus.message ? tm(lastStatus.message) : t("gpu_run_cpu");
+  }
+  if (el.textContent !== txt) el.textContent = txt;
+  el.hidden = !txt;
+  if (GPURUN_SIG !== null && txt && txt !== GPURUN_SIG) announce(txt); // spoken only when it changes, never at the first look
+  GPURUN_SIG = txt;
+}
+$("gputest").onclick = async () => {
+  const b = $("gputest"), m = $("gputestmsg");
+  if (b.getAttribute("aria-disabled") === "true") return;
+  b.setAttribute("aria-disabled", "true"); m.textContent = t("gpu_testing"); announce(t("gpu_testing"));
+  let text;
+  try {
+    const r = await (await post("/gpu/test", { device: $("gpudev").value || "best" })).json();
+    text = r.ok ? fmt(t("gpu_test_ok"), { gpu: r.adapter, backend: r.backend }) : fmt(t("gpu_test_fail"), { gpu: r.adapter, why: tm(r.error) });
+  } catch (e) { text = tm(e.message); }
+  b.removeAttribute("aria-disabled"); m.textContent = text; announce(text);
+};
 function updateProcBox() {
   const box = $("procbox"); if (!box) return;
   const hasGpu = !!(SYS && (SYS.gpu_adapters || []).some((a) => !a.software));
@@ -2855,6 +2955,9 @@ async function copyMd(txt, btn, labelKey) {
   announce(t("md_copied"));
   if (btn) { btn.textContent = t("md_copied"); setTimeout(() => { btn.textContent = t(labelKey); }, 1200); }
 }
+// ---- chat message modes
+// The raw/formatted choice of a message is kept per history entry, so renderLog() (language change, chat switch) draws it as chosen.
+const MSGMODE = new WeakMap();
 const MDCTX = { t: (k) => t(k), copy: copyMd };
 function showRich(m, text) {
   m.raw = text;
@@ -2868,7 +2971,7 @@ function addTools(m) {
   if (m.tools || !m.raw) return;
   const label = () => (m.mode === "raw" ? "md_fmt" : "md_raw");
   const tog = h("button", { type: "button", class: "mdbtn" }, t(label()));
-  tog.onclick = () => { m.mode = m.mode === "raw" ? "fmt" : "raw"; showRich(m, m.raw); tog.textContent = t(label()); announce(tog.textContent); };
+  tog.onclick = () => { m.mode = m.mode === "raw" ? "fmt" : "raw"; if (m.entry) { if (m.mode === "raw") MSGMODE.set(m.entry, "raw"); else MSGMODE.delete(m.entry); } showRich(m, m.raw); tog.textContent = t(label()); announce(tog.textContent); };
   const cp = h("button", { type: "button", class: "mdbtn" }, t("md_copy_msg"));
   cp.onclick = () => copyMd(m.raw, cp, "md_copy_msg");
   m.tools = h("div", { class: "msgtools", role: "group", "aria-label": t("md_tools") }, tog, cp);
@@ -2878,10 +2981,11 @@ function addMsg(role, text, cls = "", m = null) {
   const who = h("span", { class: "sr", "data-role": role }, t(role === "user" ? "chat_you" : "chat_assistant") + ": ");
   const body = h("div", { class: "body" }, text);
   const d = h("div", { class: "msg " + role + " " + cls }, who, body, m && m.attachments && m.attachments.length ? msgAtts(m) : null);
-  d.body = body; d.mode = "fmt";
+  d.body = body; d.entry = m; d.mode = (m && MSGMODE.get(m)) || "fmt";
   if (role === "assistant" && m && text) { showRich(d, text); addTools(d); } // an answer loaded from the saved chat
   $("log").append(d); FOLLOW = true; scrollChatToEnd(); return d;
 }
+// ---- end of chat message modes
 // rola só a área de mensagens (scrollIntoView rolaria também main e a página)
 function scrollChatToEnd() { const s = $("scroll"); s.scrollTop = s.scrollHeight; }
 // Durante a resposta a tela só acompanha o texto enquanto a pessoa está no fim: rolar para cima
@@ -2998,7 +3102,7 @@ $("chat-form").onsubmit = async (ev) => {
       }
       followChat();
     }
-    history.push(reply);
+    history.push(reply); out.entry = reply;
     if (acc) { showRich(out, acc); addTools(out); }
     showSpeed(used || chunks, last);
     speed.removeAttribute("aria-hidden");
@@ -3280,7 +3384,7 @@ $("tr-use").onclick = () => {
 
 // ---------- API / Buriti Code
 let APIKEY = null, APIKEY_SHOW = false;
-const apiBase = () => "http://127.0.0.1:" + location.port + "/v1";
+const apiBase = () => "http://" + (location.hostname || "127.0.0.1") + ":" + location.port + "/v1";
 async function copyText(txt, btn) {
   try { await navigator.clipboard.writeText(txt); }
   catch { const ta = h("textarea", { style: "position:fixed;opacity:0" }); ta.value = txt; document.body.append(ta); ta.select(); try { document.execCommand("copy"); } catch {} ta.remove(); }
@@ -3431,6 +3535,8 @@ function applyLang() {
   renderStatus(); renderSys(); renderSetup(); renderCatalog(); renderMyModels(); qzRelang(); renderLora(); renderChats(); renderApi(); renderCli();
   renderPains($("pains-models")); renderPains($("pains-help"));
   if (typeof hfRelang === "function") hfRelang();
+  if (typeof lanRelang === "function") lanRelang();
+  if (typeof hmRelang === "function") hmRelang();
   if (typeof mlxRelang === "function") mlxRelang();
   if (typeof stRelang === "function") stRelang();
   if (!history.length) $("log").innerHTML = "";
@@ -4027,5 +4133,7 @@ applyLang(); tab("chat");
 </script>
 <script src="/search.js"></script>
 <script src="/organize.js"></script>
+<script src="/lan.js"></script>
+<script src="/helpme.js"></script>
 </body>
 </html>

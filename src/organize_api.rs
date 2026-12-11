@@ -12,7 +12,7 @@
 
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::{get, put},
     Json, Router,
 };
@@ -61,34 +61,35 @@ fn view(o: &Organize) -> Value {
     json!({ "presets": presets, "folders": o.folders, "assign": o.assign })
 }
 
-async fn overview(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
-    let store = OrganizeStore::new(&st.history);
+async fn overview(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
+    let hist = crate::lan::history_store(&st, &headers);
+    let store = OrganizeStore::new(&hist);
     // conversations that were deleted leave no trace here: forget them now
     let o = store
         .edit(|o| {
-            o.assign.retain(|id, _| st.history.exists(id));
+            o.assign.retain(|id, _| hist.exists(id));
             Ok(o.clone())
         })
         .map_err(fail)?;
     Ok(Json(view(&o)))
 }
 
-async fn preset_create(State(st): State<Shared>, Json(p): Json<Preset>) -> Result<Json<Value>, ApiErr> {
-    let made = OrganizeStore::new(&st.history).edit(|o| o.add_preset(p)).map_err(fail)?;
+async fn preset_create(State(st): State<Shared>, headers: HeaderMap, Json(p): Json<Preset>) -> Result<Json<Value>, ApiErr> {
+    let made = OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.add_preset(p)).map_err(fail)?;
     let mut v = json!(made);
     v["prompt"] = json!(made.prompt());
     Ok(Json(v))
 }
 
-async fn preset_replace(State(st): State<Shared>, Path(id): Path<String>, Json(p): Json<Preset>) -> Result<Json<Value>, ApiErr> {
-    let made = OrganizeStore::new(&st.history).edit(|o| o.update_preset(&id, p)).map_err(fail)?;
+async fn preset_replace(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(p): Json<Preset>) -> Result<Json<Value>, ApiErr> {
+    let made = OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.update_preset(&id, p)).map_err(fail)?;
     let mut v = json!(made);
     v["prompt"] = json!(made.prompt());
     Ok(Json(v))
 }
 
-async fn preset_delete(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
-    OrganizeStore::new(&st.history).edit(|o| o.delete_preset(&id)).map_err(fail)?;
+async fn preset_delete(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
+    OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.delete_preset(&id)).map_err(fail)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -97,18 +98,18 @@ struct NameBody {
     name: String,
 }
 
-async fn folder_create(State(st): State<Shared>, Json(b): Json<NameBody>) -> Result<Json<Value>, ApiErr> {
-    let f = OrganizeStore::new(&st.history).edit(|o| o.add_folder(&b.name)).map_err(fail)?;
+async fn folder_create(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<Json<Value>, ApiErr> {
+    let f = OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.add_folder(&b.name)).map_err(fail)?;
     Ok(Json(json!(f)))
 }
 
-async fn folder_rename(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<NameBody>) -> Result<Json<Value>, ApiErr> {
-    let f = OrganizeStore::new(&st.history).edit(|o| o.rename_folder(&id, &b.name)).map_err(fail)?;
+async fn folder_rename(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<NameBody>) -> Result<Json<Value>, ApiErr> {
+    let f = OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.rename_folder(&id, &b.name)).map_err(fail)?;
     Ok(Json(json!(f)))
 }
 
-async fn folder_delete(State(st): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
-    OrganizeStore::new(&st.history).edit(|o| o.delete_folder(&id)).map_err(fail)?;
+async fn folder_delete(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
+    OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.delete_folder(&id)).map_err(fail)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -118,11 +119,12 @@ struct AssignBody {
     preset: Option<String>,
 }
 
-async fn chat_assign(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<AssignBody>) -> Result<Json<Value>, ApiErr> {
-    if !st.history.exists(&id) {
+async fn chat_assign(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<AssignBody>) -> Result<Json<Value>, ApiErr> {
+    let hist = crate::lan::history_store(&st, &headers);
+    if !hist.exists(&id) {
         return Err((StatusCode::NOT_FOUND, coded("err_org_not_found", &["conversation"], "Not found: conversation")));
     }
-    OrganizeStore::new(&st.history).edit(|o| o.assign(&id, b.folder.as_deref(), b.preset.as_deref())).map_err(fail)?;
+    OrganizeStore::new(&crate::lan::history_store(&st, &headers)).edit(|o| o.assign(&id, b.folder.as_deref(), b.preset.as_deref())).map_err(fail)?;
     Ok(Json(json!({ "ok": true })))
 }
 

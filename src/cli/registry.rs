@@ -80,6 +80,8 @@ pub const ENV: &[(&str, &str)] = &[
     ("BURITI_KEY_FILE", "Where the history key lives; the API key and the CLI session file are kept in the same folder (your user profile, never next to the executable)."),
     ("BURITI_ENGINE", "Path of the llama-server binary (not editable from the web or the CLI, on purpose)."),
     ("BURITI_CLI_HISTORY", "Set to off (or 0, false, no): the prompt does not remember what you type (see `buriti history`)."),
+    ("BURITI_REMOTE", "Address of Buriti on another computer of your private network (shown in its network window), like 192.168.1.10:8421: the commands run there instead of on this computer. Needs BURITI_PIN."),
+    ("BURITI_PIN", "The 6-digit PIN shown by Buriti on the other computer (used with BURITI_REMOTE; it changes every time the network access is switched on)."),
     ("BURITI_HF_BASE", "Test only: points Hugging Face listings and downloads to a fake server on 127.0.0.1."),
 ];
 

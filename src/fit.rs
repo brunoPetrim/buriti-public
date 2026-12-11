@@ -277,7 +277,7 @@ fn native_on_gpu(proc_: Processor, gpu: &GpuPick, need_mb: f64) -> bool {
 /// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
 /// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    a.moe || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next")
+    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -367,6 +367,10 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
                     gpu_note = Some(c("err_fit_hint_gpu_companion", &[], "A model with images or audio stays on the processor in automatic mode.".into()));
                 } else if gpu.vram_mb.is_none() && proc_ == Processor::Gpu {
                     gpu_note = Some(c("err_fit_hint_vram_unknown", &[], "The video memory of this adapter is unknown, so these figures are for the processor.".into()));
+                } else if proc_ == Processor::Auto && !gpu.discrete {
+                    gpu_note = Some(c("err_fit_hint_gpu_integrated", &[], "The chosen GPU is an integrated one, which automatic mode does not use, so it computes on the processor. Choose GPU in Settings to try it.".into()));
+                } else if proc_ == Processor::Auto && gpu.vram_mb.is_none() {
+                    gpu_note = Some(c("err_fit_hint_vram_unknown_auto", &[], "The video memory of the GPU is unknown, so automatic mode computes on the processor. Choose GPU in Settings to try it.".into()));
                 } else if native_on_gpu(proc_, gpu, need) {
                     on_gpu = true;
                     gpu_vram_need = Some((need, gpu.vram_mb.map_or(0.0, |v| v as f64) * crate::gpu::choose::AUTO_MEMORY_FRACTION, 1.0));

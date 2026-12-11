@@ -533,3 +533,80 @@ test("the converter driver keeps ONLY the types asked for the quantization-error
   const none = await R.convertRun({ exe: process.execPath, args: [f.script], folder, types: "F16", out: f.out, goldenDir: f.gold, pollMs: 20 });
   assert.ok(!none.outputs[0].kept_for_quant_error, "without --keep nothing is kept (the disk guard of the old behaviour)");
 });
+
+// ---------------------------------------------------------------- D223 item 4: --how, --how-file, --source and the provenance fields of a recorded golden
+async function recordTiny(extra = {}) {
+  const f = fakeSetup();
+  fs.mkdirSync(f.gold);
+  const r = await R.runModel(base(f, { record: true, date: "2026-12-10", ...extra }));
+  const gname = fs.readdirSync(f.gold).find((x) => x.startsWith("golden-tiny-"));
+  const raw = gname ? fs.readFileSync(path.join(f.gold, gname), "utf8") : "";
+  return { f, r, raw, g: raw ? JSON.parse(raw) : null };
+}
+const withEnv = async (vars, fn) => {
+  const old = {};
+  for (const k of Object.keys(vars)) { old[k] = process.env[k]; process.env[k] = vars[k]; }
+  try { return await fn(); } finally { for (const k of Object.keys(vars)) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } }
+};
+
+test("--how is stored verbatim in recorded.how and the provenance fields are written", async () => {
+  const how = "Windows 10, i7-7500U, build 1234abc with \"quotes\", no BURITI_* variable; recorded twice, byte-identical";
+  const { f, g, raw } = await recordTiny({ how, source: "ABCDEF0123456789", argv: ["run", "--bin", "/opt/x/buriti.exe", "--file", "/opt/m/tiny.gguf", "--label", "tiny", "--how", how, "--record"] });
+  assert.strictEqual(g.recorded.how, how);
+  assert.strictEqual(g.recorded.source, "abcdef0123456789");
+  assert.strictEqual(g.recorded.executable_sha256, crypto.createHash("sha256").update(fs.readFileSync(process.execPath)).digest("hex"));
+  assert.strictEqual(g.recorded.executable_bytes, fs.statSync(process.execPath).size);
+  assert.deepStrictEqual([g.recorded.host.node, g.recorded.host.os, g.recorded.host.arch], [process.version, process.platform, process.arch]);
+  assert.strictEqual(g.recorded.model_sha256_argument, f.sha);
+  assert.strictEqual(g.model.file, "tiny.gguf");
+  assert.match(g.recorded.command, /^node tools\/models-run\.js run --bin <bin> --file <file> --label tiny --how <how> --record$/);
+  assert.ok(!raw.includes(f.d) && !raw.includes("/opt/x") && !raw.includes("/opt/m"), "no local path in the golden");
+  assert.deepStrictEqual(M.checkProvenance("g.json", g.recorded), []);
+});
+
+test("--how-file is read verbatim (the final line break removed) and conflicts with --how", async () => {
+  const d = tmp("cm-how-");
+  const hf = path.join(d, "how.txt");
+  fs.writeFileSync(hf, "line one\nline two  with  spaces\n");
+  const { g } = await recordTiny({ howFile: hf, source: "abc1234" });
+  assert.strictEqual(g.recorded.how, "line one\nline two  with  spaces");
+  const f = fakeSetup();
+  fs.mkdirSync(f.gold);
+  const r = await R.runModel(base(f, { record: true, how: "a", howFile: hf, source: "abc1234" }));
+  assert.strictEqual(r.status, "error");
+  assert.match(r.error, /--how or --how-file, not both/);
+  assert.strictEqual(fs.readdirSync(f.gold).length, 0, "nothing recorded");
+});
+
+test("a missing --source warns (a note and stderr) but still records, with source null; a bad --source is refused", async () => {
+  const { g, r } = await recordTiny();
+  assert.strictEqual(r.status, "ok");
+  assert.strictEqual(g.recorded.source, null);
+  assert.ok(r.notes.some((n) => /WARNING: no --source/.test(n)));
+  const bad = await recordTiny({ source: "not a hash; rm -rf" });
+  assert.strictEqual(bad.r.status, "error");
+  assert.match(bad.r.error, /--source must be/);
+  assert.strictEqual(bad.g, null);
+});
+
+test("buriti_env lists the BURITI_* variables set in the process; path-like values are not written", async () => {
+  await withEnv({ BURITI_ROPE_F64: "1", BURITI_ENGINE: "/opt/secret/llama-server" }, async () => {
+    const { g, raw } = await recordTiny({ source: "abc1234" });
+    assert.strictEqual(g.recorded.buriti_env.BURITI_ROPE_F64, "1");
+    assert.strictEqual(g.recorded.buriti_env.BURITI_ENGINE, "<set, value not recorded>");
+    assert.ok(!raw.includes("secret"));
+  });
+  const none = await recordTiny({ source: "abc1234" });
+  assert.ok(!("BURITI_ROPE_F64" in none.g.recorded.buriti_env));
+  assert.deepStrictEqual(R.buritiEnv({ BURITI_NO_REPACK: "1", OTHER: "x" }, "no_repack"), { BURITI_NO_REPACK: "1" });
+});
+
+test("old goldens (no provenance fields) stay valid; a malformed new field is reported", () => {
+  assert.deepStrictEqual(M.checkProvenance("old.json", { date: "2026-12-04", how: "x" }), []);
+  assert.deepStrictEqual(M.checkProvenance("old.json", undefined), []);
+  assert.strictEqual(M.checkProvenance("n.json", { source: "zz" }).length, 1);
+  assert.strictEqual(M.checkProvenance("n.json", { executable_sha256: "abc" }).length, 1);
+  assert.strictEqual(M.checkProvenance("n.json", { buriti_env: { HOME: "1" } }).length, 1);
+  assert.strictEqual(M.checkProvenance("n.json", { host: { node: "v1" } }).length, 1);
+  assert.deepStrictEqual(M.checkAll(root).problems, [], "every golden of the repository passes the checker");
+});

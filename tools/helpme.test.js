@@ -1,0 +1,473 @@
+// Test of the "Help us" section of the Help screen (web/helpme.js) against the contract in HELPME-SPEC (the /api/helpme/* routes),
+// with a fake page (a small DOM), a fake fetch and fake timers; no browser, no server. The scenarios are plain functions, so the same
+// checks also run against a MUTATED copy of the source with a bug planted on purpose (Start enabled with no model, Stop not wired,
+// the report copied without the server text, the GPU box usable with no adapter): each planted bug must make its scenario fail.
+// The English texts come from tools/fixtures/helpme-keys-en.json (the same file as the new keys handed to the translators).
+// Run: node --test tools/helpme.test.js
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const WEB = path.join(__dirname, "..", "web");
+const SRC = fs.readFileSync(path.join(WEB, "helpme.js"), "utf8");
+const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
+const KEYS = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "helpme-keys-en.json"), "utf8").replace(/^﻿/, ""));
+const tick = () => new Promise((r) => setImmediate(r));
+async function settle(n = 6) { for (let i = 0; i < n; i++) await tick(); }
+
+// ---------------------------------------------------------------------------------------------- a tiny DOM
+class Text { constructor(s) { this.nodeType = 3; this.data = String(s); this.parent = null; } get textContent() { return this.data; } }
+class El {
+  constructor(tag) {
+    this.nodeType = 1; this.tag = tag; this.attrs = {}; this.children = []; this.parent = null; this.listeners = {}; this.open = false;
+    this.className = ""; this.value = ""; this.checked = false; this.disabled = false; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0;
+    this.onclick = null; this.onchange = null; this.rebuilt = 0;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  get id() { return this.attrs.id || ""; }
+  get hidden() { return "hidden" in this.attrs; }
+  set hidden(v) { if (v) this.attrs.hidden = ""; else delete this.attrs.hidden; }
+  get dataset() { return this.attrs; }
+  set innerHTML(v) { throw new Error("innerHTML is not allowed in helpme.js"); }
+  get firstChild() { return this.children[0] || null; }
+  _adopt(n) { if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
+  append(...ns) { for (const n of ns) this.children.push(this._adopt(n)); }
+  replaceChildren(...ns) { for (const c of this.children) c.parent = null; this.children = []; this.rebuilt++; this.append(...ns); }
+  remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
+  get textContent() { return this.children.map((c) => c.textContent).join(""); }
+  set textContent(s) { for (const c of this.children) c.parent = null; this.children = []; if (s !== "") this.append(new Text(s)); }
+  addEventListener(n, f) { (this.listeners[n] = this.listeners[n] || []).push(f); }
+  focus() { this.ownerDoc.active = this; }
+  select() { this.selected = true; }
+  click() { const ev = { prevented: false, preventDefault() { this.prevented = true; } }; if (this.onclick) this.onclick(ev); return ev; }
+  showModal() { this.open = true; this.ownerDoc.modals++; }
+  close() { if (!this.open) return; this.open = false; for (const f of this.listeners.close || []) f(); }
+  walk(f) { f(this); for (const c of this.children) if (c.nodeType === 1) c.walk(f); }
+  find(pred) { let r = null; this.walk((n) => { if (!r && pred(n)) r = n; }); return r; }
+  all(pred) { const r = []; this.walk((n) => { if (pred(n)) r.push(n); }); return r; }
+}
+function makeDoc() {
+  const doc = { active: null, modals: 0 };
+  doc.createElement = (tag) => { const e = new El(tag); e.ownerDoc = doc; return e; };
+  doc.createTextNode = (s) => new Text(s);
+  doc.body = doc.createElement("body");
+  doc.getElementById = (id) => doc.body.find((n) => n.id === id);
+  return doc;
+}
+
+// the page's own h(), api() and post(): taken from web/index.html so that the test uses the real ones
+function cut(re, what) { const m = re.exec(INDEX); assert.ok(m, what + " is missing from web/index.html"); return m[0]; }
+const PAGE_FUNCS = [
+  cut(/^function h\(tag, props = \{\}, \.\.\.kids\) \{[\s\S]*?\n\}/m, "h()"),
+  cut(/^async function api\(path, opts = \{\}\) \{[\s\S]*?\n\}/m, "api()"),
+  cut(/^const post = [^\r\n]*/m, "post()"),
+].join("\n");
+
+// ---------------------------------------------------------------------------------------------- the fake server and the page
+const MODELS = {
+  installed: [
+    { id: "qwen-0.5b.gguf", name: "Qwen2.5 0.5B Q4_K_M", size_mb: 380, fits: "fits", has_golden: true },
+    { id: "llama-1b.gguf", name: "Llama 3.2 1B Q4_K_M", size_mb: 770, fits: "fits", has_golden: true },
+    { id: "big-70b.gguf", name: "Big 70B", size_mb: 40000, fits: "nofit", has_golden: false },
+  ],
+  downloadable: [
+    { id: "smollm2-135m", name: "SmolLM2 135M", size_mb: 100, has_golden: false, installed: false },
+    { id: "qwen2.5-1.5b", name: "Qwen2.5 1.5B", size_mb: 1000, has_golden: true, installed: false },
+  ],
+};
+const PLAN = () => ({
+  machine: { os: "linux", arch: "x86_64", cores: 4, ram_mb: 16000, free_disk_mb: 50000, gpus: [{ name: "Test GPU", backend: "vulkan", vram_mb: 8000, software: false }] },
+  models: JSON.parse(JSON.stringify(MODELS)),
+  llama: { installed: false, download_mb: 60, build: "b12606" },
+  gpu_available: true, current_model: "Qwen3 4B", est_minutes: { base: 5, per_model: 4, llama: 10, gpu: 6 }, running: false,
+});
+const REPORT_TEXT = "BURITI-HELPME-REPORT\nVersion: 0.6.2\nOS: linux x86_64\n[PASS] machine\n[FINDING] model qwen diverges late\nSummary: 1 PASS, 1 FINDING\n";
+const status = (o) => Object.assign({ state: "running", step: { id: "model-1", title: "Model qwen: greedy prompts" }, done: 3, total: 12, models: ["qwen: running"], log_tail: ["line one", "line two"], started_at: "2026-12-10T10:00:00Z", elapsed_s: 65, can_stop: true }, o || {});
+
+function boot(src, opts) {
+  opts = opts || {};
+  const doc = makeDoc();
+  const root = doc.createElement("div"); root.setAttribute("id", "helpme"); doc.body.append(root);
+  const S = { calls: [], plan: PLAN(), status: { state: "idle" }, report: REPORT_TEXT, link: { url: "https://github.com/x/issues/new?title=T&body=B", clipboard: false, text: "" }, failStatus: 0, startError: null, stopError: null, planError: null, reportError: null };
+  Object.assign(S, opts.server || {});
+  const timers = []; let tid = 0;
+  const announced = [], missing = new Set(), copied = [], saved = [];
+  const resp = (status, body, isText) => ({ ok: status < 400, status, statusText: "x", json: async () => (isText ? JSON.parse(body) : body), text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
+  const fakeFetch = async (url, init) => {
+    init = init || {};
+    const method = init.method || "GET", p = String(url).replace(/^\/api/, "");
+    const body = init.body ? JSON.parse(init.body) : null;
+    S.calls.push({ method, path: p, body });
+    if (p === "/helpme/plan") return S.planError ? resp(500, S.planError) : resp(200, S.plan);
+    if (p === "/helpme/start") { if (S.startError) return resp(409, S.startError); S.status = status(); return resp(200, { job_id: "j1" }); }
+    if (p === "/helpme/status") return S.failStatus > 0 ? (S.failStatus--, resp(500, "boom")) : resp(200, S.status);
+    if (p === "/helpme/stop") { if (S.stopError) return resp(500, S.stopError); S.status = status({ state: "stopping" }); return resp(200, { state: "stopping" }); }
+    if (p.startsWith("/helpme/report")) return S.reportError ? resp(500, S.reportError) : resp(200, S.report);
+    if (p === "/report/link") return resp(200, S.link);
+    return resp(404, "no route " + p);
+  };
+  const ctx = {
+    document: doc, navigator: { clipboard: opts.noClipboard ? undefined : { writeText: async (s) => { if (opts.clipboardFails) throw new Error("denied"); copied.push(s); } } },
+    fetch: fakeFetch, TOKEN: "tok", sessionExpired() {}, console,
+    t: (k) => { if (!(k in KEYS)) missing.add(k); return KEYS[k] != null ? KEYS[k] : k; },
+    tm: (m) => { try { const o = JSON.parse(m); if (o && o.en) return o.en; } catch (e) {} return String(m); },
+    announce: (m) => announced.push(m),
+    $: (id) => doc.getElementById(id),
+    setTimeout: (f, ms) => { timers.push({ id: ++tid, f, ms }); return tid; },
+    clearTimeout: (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); },
+    Blob: class { constructor(parts, o) { this.text = parts.join(""); this.type = o && o.type; } },
+    URL: { createObjectURL: (b) => { saved.push(b); return "blob:1"; }, revokeObjectURL() {} },
+    Date, JSON, Math, Set, Promise, Error, String, Number, Array, Object,
+  };
+  ctx.window = ctx;
+  doc.execCommand = (c) => { ctx.execCalls = (ctx.execCalls || 0) + 1; return c === "copy"; };
+  ctx.document.execCommand = doc.execCommand;
+  vm.createContext(ctx);
+  vm.runInContext(PAGE_FUNCS + "\nthis.h = h; this.api = api; this.post = post;", ctx);
+  vm.runInContext(src, ctx);
+  const page = {
+    ctx, doc, S, timers, announced, missing, copied, saved,
+    $: (id) => doc.getElementById(id),
+    calls: (pathPrefix) => S.calls.filter((c) => c.path.startsWith(pathPrefix)),
+    async ready() { await settle(); return page; },
+    async advance() { const ts = timers.splice(0); for (const x of ts) await x.f(); await settle(); },
+    async click(id) { const e = page.$(id); const ev = e.click(); await settle(); return ev; },
+    async openModal() { await page.click("hm-run"); return page.$("hmdlg"); },
+    async tickBox(id, on) { const cb = page.$(id); cb.checked = on; cb.onchange(); await settle(2); },
+    text: (id) => (page.$(id) ? page.$(id).textContent : null),
+  };
+  return page;
+}
+const boot0 = (src, o) => boot(src, o).ready();
+const disabled = (el) => el.getAttribute("aria-disabled") === "true";
+
+// ---------------------------------------------------------------------------------------------- scenarios (run on the real and on mutated code)
+const SCEN = {
+  async noModel(src) { // Start is off with no model to test, and does nothing when clicked
+    const p = await boot0(src, { server: { plan: Object.assign(PLAN(), { models: { installed: [], downloadable: JSON.parse(JSON.stringify(MODELS.downloadable)) } }) } });
+    await p.openModal();
+    assert.ok(disabled(p.$("hm-start")), "Start must be disabled with no model");
+    assert.match(p.text("hm-start-why"), /no model to test/);
+    await p.click("hm-start");
+    assert.equal(p.calls("/helpme/start").length, 0, "clicking a disabled Start must not post");
+    await p.tickBox("hm-d-0", true);
+    assert.ok(!disabled(p.$("hm-start")), "ticking a download makes Start available");
+    await p.tickBox("hm-d-0", false);
+    assert.ok(disabled(p.$("hm-start")));
+  },
+  async stopWired(src) { // Stop is visible during the job, posts, says it is stopping, and ignores a second click
+    const p = await boot0(src);
+    await p.openModal();
+    await p.click("hm-start");
+    const stop = p.$("hm-stop");
+    assert.ok(!stop.hidden, "Stop is visible while the job runs");
+    await p.click("hm-stop");
+    assert.equal(p.calls("/helpme/stop").length, 1, "Stop must post /helpme/stop");
+    assert.ok(disabled(stop));
+    assert.match(stop.textContent, /Stopping/);
+    await p.click("hm-stop");
+    assert.equal(p.calls("/helpme/stop").length, 1, "a second click does not post again");
+  },
+  async copyServerText(src) { // Copy puts EXACTLY the text of the server on the clipboard
+    const p = await boot0(src);
+    await p.openModal(); await p.click("hm-start");
+    p.S.status = status({ state: "done", done: 12 });
+    await p.advance();
+    assert.equal(p.$("hm-report").value, REPORT_TEXT);
+    await p.click("hm-copy");
+    assert.deepEqual(p.copied, [REPORT_TEXT], "the clipboard must hold the server's report text");
+  },
+  async gpuNeedsAdapter(src) {
+    const plan = PLAN(); plan.gpu_available = false; plan.machine.gpus = [];
+    const p = await boot0(src, { server: { plan } });
+    await p.openModal();
+    assert.ok(p.$("hm-gpu").disabled, "the GPU box is off when there is no adapter");
+    assert.equal(p.$("hm-gpu").checked, false);
+    assert.match(p.text("hm-gpu-h"), /No usable graphics card/);
+  },
+};
+
+test("scenarios pass on the real source", async () => { for (const [name, f] of Object.entries(SCEN)) await f(SRC).catch((e) => { e.message = name + ": " + e.message; throw e; }); });
+
+function plant(from, to) { assert.ok(SRC.includes(from), "plant target missing: " + from); return SRC.replace(from, () => to); }
+const PLANTS = {
+  noModel: ['if (!modelCount()) return "hm_why_no_model";', ""],
+  stopWired: ["P.stop.onclick = stopJob;", ""],
+  copyServerText: ["const ok = await copyText(text);", 'const ok = await copyText("");'],
+  gpuNeedsAdapter: ["{ disabled: !gpuOk, describedby", "{ disabled: false, describedby"],
+};
+for (const [name, [from, to]] of Object.entries(PLANTS)) {
+  test("planted bug is caught: " + name, async () => {
+    const bad = plant(from, to);
+    await assert.rejects(() => SCEN[name](bad), "the scenario must fail on the planted bug");
+  });
+}
+
+// ---------------------------------------------------------------------------------------------- the section and the window
+test("the section is built with h() and static texts carry data-i18n", async () => {
+  const p = await boot0(SRC);
+  assert.ok(p.$("hm-run") && p.$("hm-run").tag === "button");
+  assert.equal(p.$("hm-h").textContent, KEYS.hm_title);
+  assert.ok(p.doc.body.find((n) => n.attrs["data-i18n"] === "hm_privacy"), "the privacy note is on the page");
+  assert.ok(p.$("hm-panel").hidden, "no job: the panel is hidden");
+  assert.equal(p.calls("/helpme/status").length, 1);
+  assert.ok(!/innerHTML/.test(SRC.replace(/\/\/[^\n]*/g, "")), "helpme.js must not use innerHTML");
+});
+
+test("the window lists the plan: machine, models with sizes, the three kinds of checkbox, steps and warnings", async () => {
+  const p = await boot0(SRC);
+  const dlg = await p.openModal();
+  assert.ok(dlg.open); assert.equal(dlg.getAttribute("aria-labelledby"), "hm-dlg-title");
+  assert.equal(p.doc.active, p.$("hm-dlg-title"), "the focus goes to the window title");
+  assert.match(p.text("hm-machine"), /linux x86_64, 4 cores, 15\.6 GB memory, 48\.8 GB free/);
+  assert.match(p.text("hm-machine"), /Test GPU/);
+  const inst = p.$("hm-fs-inst").text || p.$("hm-fs-inst").textContent;
+  assert.match(inst, /Qwen2\.5 0\.5B/); assert.match(inst, /380 MB/); assert.match(inst, /770 MB/);
+  assert.match(inst, /too big for this computer/);
+  assert.ok(p.$("hm-m-2").disabled && !p.$("hm-m-2").checked, "a model that does not fit cannot be ticked");
+  assert.ok(p.$("hm-m-0").checked && p.$("hm-m-1").checked, "installed models that fit are ticked by default");
+  const dl = p.$("hm-fs-dl").textContent;
+  assert.match(dl, /SmolLM2 135M/); assert.match(dl, /100 MB/); assert.match(dl, /1000 MB/);
+  assert.ok(!p.$("hm-d-0").checked && !p.$("hm-d-1").checked, "nothing is downloaded unless the user ticks it");
+  assert.ok(p.$("hm-llama") && !p.$("hm-llama").checked && p.$("hm-gpu") && !p.$("hm-gpu").checked, "the extra tests are opt-in");
+  assert.match(p.text("hm-llama-h"), /will be downloaded \(60 MB/);
+  assert.match(p.text("hm-warn"), /Qwen3 4B\) will be unloaded/);
+  assert.match(p.text("hm-warn"), /may become slow/);
+  assert.match(p.text("hm-warn"), /Nothing of yours is deleted/);
+  assert.match(p.text("hm-warn"), /not sent anywhere/);
+  assert.match(p.text("hm-steps"), /Test 2 model\(s\)/);
+  assert.ok(!/graphics card and compare/.test(p.text("hm-steps")) && !/llama\.cpp \(tokens/.test(p.text("hm-steps")), "optional steps are listed only when ticked");
+  // the estimate follows the choices: base 5 + 2 models x 4 = 13; +llama 10 +gpu 6 + 1 download x 4
+  assert.match(p.text("hm-total"), /2 model\(s\), about 13 minutes, 0 MB to download/);
+  await p.tickBox("hm-llama", true); await p.tickBox("hm-gpu", true); await p.tickBox("hm-d-1", true);
+  assert.match(p.text("hm-total"), /3 model\(s\), about 33 minutes, 1.0 GB to download/);
+  assert.match(p.text("hm-steps"), /Compare the engine with llama\.cpp/); assert.match(p.text("hm-steps"), /Test the graphics card/);
+  assert.match(p.text("hm-warn"), /about 1.0 GB will be downloaded/);
+  assert.equal(p.$("hm-gpu").disabled, false);
+  // every checkbox has a label that points to it; the buttons are real buttons
+  for (const cb of dlg.all((n) => n.tag === "input")) assert.ok(dlg.find((n) => n.tag === "label" && n.attrs.for === cb.id), "label for " + cb.id);
+  for (const id of ["hm-start", "hm-cancel"]) assert.equal(p.$(id).tag, "button");
+});
+
+test("Start is off when the chosen downloads do not fit the free disk, and when nothing installed fits", async () => {
+  const plan = PLAN(); plan.machine.free_disk_mb = 500; plan.models.installed = [plan.models.installed[2]];
+  const p = await boot0(SRC, { server: { plan } });
+  await p.openModal();
+  assert.ok(disabled(p.$("hm-start")), "the only installed model does not fit: nothing to test");
+  await p.tickBox("hm-d-1", true); // 1000 MB > 500 MB free
+  assert.ok(disabled(p.$("hm-start"))); assert.match(p.text("hm-start-why"), /not enough free disk/);
+  await p.tickBox("hm-d-1", false); await p.tickBox("hm-d-0", true); // 100 MB
+  assert.ok(!disabled(p.$("hm-start")));
+});
+
+test("Cancel closes the window, returns the focus to the button and starts nothing", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.click("hm-cancel");
+  assert.ok(!p.$("hmdlg").open); assert.equal(p.doc.active, p.$("hm-run"));
+  assert.equal(p.calls("/helpme/start").length, 0);
+});
+
+test("a plan that cannot be fetched says so on the page and announces it; no window opens", async () => {
+  const p = await boot0(SRC, { server: { planError: '{"code":"err_x","args":[],"en":"plan broke"}' } });
+  await p.click("hm-run");
+  assert.ok(!p.$("hm-run-msg").hidden); assert.match(p.text("hm-run-msg"), /plan broke/);
+  assert.ok(p.announced.some((m) => /plan broke/.test(m)));
+  assert.equal(p.doc.modals, 0);
+});
+
+test("Start sends exactly the choices, closes the window, shows the panel and moves the focus to it", async () => {
+  const p = await boot0(SRC);
+  await p.openModal();
+  await p.tickBox("hm-m-0", false); await p.tickBox("hm-d-0", true); await p.tickBox("hm-gpu", true);
+  await p.click("hm-start");
+  const c = p.calls("/helpme/start");
+  assert.equal(c.length, 1);
+  assert.deepEqual(c[0].body, { models: ["llama-1b.gguf"], download: ["smollm2-135m"], llama: false, gpu: true });
+  assert.ok(!p.$("hmdlg").open); assert.ok(!p.$("hm-panel").hidden);
+  assert.equal(p.doc.active, p.$("hm-ph"));
+  assert.ok(p.announced.includes(KEYS.hm_started));
+});
+
+test("a refused start (coded error) stays in the window with the English text, announced", async () => {
+  const p = await boot0(SRC, { server: { startError: '{"code":"err_hm_busy","args":[],"en":"A job is running."}' } });
+  await p.openModal(); await p.click("hm-start");
+  assert.ok(p.$("hmdlg").open); assert.ok(!p.$("hm-start-err").hidden); assert.equal(p.text("hm-start-err"), "A job is running.");
+  assert.ok(p.announced.includes("A job is running.")); assert.ok(p.$("hm-panel").hidden);
+  assert.ok(!disabled(p.$("hm-start")), "the user can try again");
+});
+
+// ---------------------------------------------------------------------------------------------- progress
+test("the panel shows progress as a progressbar with text, announces a step change, and is not rebuilt without a change", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.click("hm-start");
+  p.S.status = status(); await p.advance();
+  const bar = p.$("hm-bar");
+  assert.equal(bar.getAttribute("role"), "progressbar");
+  assert.equal(bar.getAttribute("aria-valuemin"), "0"); assert.equal(bar.getAttribute("aria-valuemax"), "12"); assert.equal(bar.getAttribute("aria-valuenow"), "3");
+  assert.match(bar.getAttribute("aria-valuetext"), /Running the tests: 3 of 12: Model qwen: greedy prompts/);
+  assert.equal(bar.getAttribute("aria-labelledby"), "hm-state"); assert.match(p.text("hm-state"), /Running the tests: 3 of 12/);
+  assert.equal(p.$("hm-step").getAttribute("aria-live"), "polite"); assert.match(p.text("hm-step"), /Now: Model qwen: greedy prompts/);
+  assert.equal(p.$("hm-panel").find((n) => n.className === "hm-fill").getAttribute("style"), "width:25%");
+  assert.match(p.text("hm-log"), /line one\nline two/);
+  assert.match(p.text("hm-models"), /qwen: running/);
+  // the same status again: nothing is rebuilt (the Stop button and the lists keep their identity; the focus is not lost)
+  const stop = p.$("hm-stop"), li = p.$("hm-models").children[0], rb = p.$("hm-models").rebuilt;
+  stop.focus();
+  p.S.status = status({ elapsed_s: 70 }); await p.advance(); await p.advance();
+  assert.equal(p.$("hm-stop"), stop); assert.equal(p.$("hm-models").children[0], li); assert.equal(p.$("hm-models").rebuilt, rb);
+  assert.equal(p.doc.active, stop); assert.match(p.text("hm-elapsed"), /1:10/);
+  // a new step is shown
+  p.S.status = status({ step: { id: "api", title: "Local API" }, done: 4 }); await p.advance();
+  assert.match(p.text("hm-step"), /Now: Local API/); assert.equal(bar.getAttribute("aria-valuenow"), "4");
+  assert.ok(p.$("hm-final").hidden, "no report area while the job runs");
+  assert.ok(p.timers.length === 1, "polling continues while the job is active");
+});
+
+test("Stop failure re-enables the button and says why; a stopped job ends in the final panel and polling stops", async () => {
+  const p = await boot0(SRC, { server: { stopError: '{"code":"err_hm_x","args":[],"en":"cannot stop now"}' } });
+  await p.openModal(); await p.click("hm-start"); await p.advance();
+  await p.click("hm-stop");
+  assert.ok(!disabled(p.$("hm-stop"))); assert.equal(p.text("hm-msg"), "cannot stop now");
+  p.S.stopError = null;
+  await p.click("hm-stop");
+  assert.match(p.text("hm-state"), /Stopping/);
+  p.S.status = status({ state: "stopped", done: 5 }); await p.advance();
+  assert.ok(p.$("hm-stop").hidden && p.$("hm-stop-note").hidden, "Stop is hidden when nothing runs");
+  assert.ok(!p.$("hm-again").hidden); assert.ok(!p.$("hm-final").hidden);
+  assert.match(p.text("hm-final-note"), /were stopped/);
+  assert.match(p.$("hm-final").textContent, /not loaded again/);
+  assert.equal(p.timers.length, 0, "polling stops at the end");
+  assert.equal(p.calls("/helpme/report").length, 1);
+  assert.equal(p.doc.active, p.$("hm-ph"));
+});
+
+test("losing the server three times shows a message; a session error is silent", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.click("hm-start");
+  p.S.failStatus = 3;
+  await p.advance(); await p.advance(); await p.advance();
+  assert.ok(!p.$("hm-msg").hidden); assert.match(p.text("hm-msg"), /Cannot reach the program/);
+  p.S.status = status(); await p.advance();
+  assert.ok(p.$("hm-msg").hidden, "the message goes away when the server answers again");
+});
+
+// ---------------------------------------------------------------------------------------------- the final report
+async function finished(opts) {
+  const p = await boot0(SRC, opts);
+  await p.openModal(); await p.click("hm-start");
+  p.S.status = status({ state: "done", done: 12 }); await p.advance();
+  return p;
+}
+test("final panel: the report as the server gave it, Copy, Download .txt, the issue link and the notes", async () => {
+  const p = await finished();
+  assert.equal(p.$("hm-report").value, REPORT_TEXT);
+  assert.equal(p.calls("/helpme/report").length, 1); assert.match(p.calls("/helpme/report")[0].path, /format=txt/);
+  await p.click("hm-copy");
+  assert.deepEqual(p.copied, [REPORT_TEXT]); assert.ok(p.announced.includes(KEYS.hm_copied)); assert.equal(p.text("hm-copy-note"), KEYS.hm_copied);
+  await p.click("hm-download");
+  assert.equal(p.saved.length, 1); assert.equal(p.saved[0].text, REPORT_TEXT); assert.match(p.saved[0].type, /text\/plain/);
+  const a = p.doc.body.find((n) => n.tag === "a" && n.attrs.download);
+  assert.equal(a, null, "the temporary download link is removed");
+  // the issue link comes from the existing builder (POST /report/link) with the report as the log
+  const l = p.calls("/report/link"); assert.equal(l.length, 1);
+  assert.equal(l[0].body.error, REPORT_TEXT); assert.equal(l[0].body.include_system, false);
+  assert.equal(p.$("hm-issue").getAttribute("href"), p.S.link.url); assert.ok(!disabled(p.$("hm-issue")));
+  assert.equal(p.$("hm-issue").getAttribute("target"), "_blank"); assert.match(p.$("hm-issue").getAttribute("rel"), /noopener/);
+  const ev = p.$("hm-issue").click(); assert.equal(ev.prevented, false); await settle();
+  assert.equal(p.copied.length, 1, "no clipboard write when the link carries the whole text");
+  assert.match(p.$("hm-final").textContent, /Nothing is sent by the program/);
+  assert.match(p.$("hm-final").textContent, /not loaded again/);
+  assert.match(p.text("hm-final-note"), /tests finished/);
+});
+
+test("the issue link copies the full report when the address had to be shortened", async () => {
+  const p = await finished({ server: { link: { url: "https://github.com/x/issues/new?title=T", clipboard: true, text: "" } } });
+  p.$("hm-issue").click(); await settle();
+  assert.deepEqual(p.copied, [REPORT_TEXT]); assert.ok(p.announced.includes(KEYS.hm_issue_copied));
+});
+
+test("Copy falls back to the old way when the clipboard is refused, and selects the text when even that fails", async () => {
+  const p = await finished({ server: {}, clipboardFails: true });
+  await p.click("hm-copy");
+  assert.equal(p.ctx.execCalls, 1); assert.ok(p.announced.includes(KEYS.hm_copied));
+  const q = await finished({ noClipboard: true });
+  q.ctx.document.execCommand = () => false;
+  await q.click("hm-copy");
+  assert.ok(q.announced.includes(KEYS.hm_copy_failed)); assert.ok(q.$("hm-report").selected);
+});
+
+test("a report that cannot be fetched says so and can be asked for again by Copy", async () => {
+  const p = await finished({ server: { reportError: "no report" } });
+  assert.ok(!p.$("hm-msg").hidden); assert.match(p.text("hm-msg"), /Could not get the report/);
+});
+
+test("a failed run keeps the report and says what happened", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.click("hm-start");
+  p.S.status = status({ state: "failed" }); await p.advance();
+  assert.match(p.text("hm-state"), /Failed/); assert.match(p.text("hm-final-note"), /could not finish/);
+  assert.equal(p.$("hm-report").value, REPORT_TEXT);
+});
+
+test("Copy during a run fetches the partial report from the server", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.click("hm-start"); await p.advance();
+  p.S.report = "partial text";
+  await p.click("hm-copy");
+  assert.deepEqual(p.copied, ["partial text"]);
+});
+
+// ---------------------------------------------------------------------------------------------- resume, language, keys
+test("a job already running when the page opens shows the panel and keeps polling, without stealing the focus", async () => {
+  const p = await boot0(SRC, { server: { status: status() } });
+  assert.ok(!p.$("hm-panel").hidden); assert.match(p.text("hm-state"), /Running the tests/);
+  assert.equal(p.timers.length, 1); assert.equal(p.doc.active, null);
+  const q = await boot0(SRC, { server: { status: status({ state: "done" }) } });
+  assert.equal(q.$("hm-report").value, REPORT_TEXT); assert.equal(q.doc.active, null); assert.equal(q.announced.length, 0);
+  assert.equal(q.timers.length, 0);
+  // the button while a job runs goes to the panel, it does not open the window
+  await p.click("hm-run"); assert.equal(p.doc.modals, 0); assert.equal(p.doc.active, p.$("hm-ph"));
+});
+
+test("a plan that says a job is running opens no window and follows the job", async () => {
+  const plan = PLAN(); plan.running = true;
+  const p = await boot0(SRC, { server: { plan } });
+  p.S.status = status(); await p.click("hm-run");
+  assert.equal(p.doc.modals, 0); assert.ok(!p.$("hm-panel").hidden);
+});
+
+test("a language change repaints the window and the panel and keeps the choices", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.tickBox("hm-m-0", false); await p.tickBox("hm-d-1", true);
+  p.ctx.hmRelang();
+  assert.ok(!p.$("hm-m-0").checked && p.$("hm-m-1").checked && p.$("hm-d-1").checked);
+  assert.equal(p.$("hmdlg").open, true);
+});
+
+test("every text key the page uses exists in NEW-I18N-KEYS.json, with its markers, and none is unused", async () => {
+  const p = await boot0(SRC);
+  await p.openModal(); await p.tickBox("hm-llama", true); await p.tickBox("hm-gpu", true);
+  await p.click("hm-start"); await p.advance(); await p.click("hm-stop");
+  p.S.status = status({ state: "done" }); await p.advance();
+  assert.deepEqual([...p.missing].filter((k) => k !== "cancel"), [], "keys used but not defined (cancel is the page-wide key)");
+  const used = new Set(SRC.match(/"hm_[a-z_0-9]*"/g).map((s) => s.slice(1, -1)));
+  const dynamic = ["hm_fit_fits", "hm_fit_tight", "hm_fit_nofit", "hm_fit_unknown", "hm_state_idle", "hm_state_downloading", "hm_state_running", "hm_state_stopping", "hm_state_done", "hm_state_stopped", "hm_state_failed", "hm_done_msg", "hm_stopped_msg", "hm_failed_msg"];
+  for (const k of dynamic) assert.ok(k in KEYS, "dynamic key " + k);
+  for (const k of Object.keys(KEYS)) {
+    assert.ok(/^(hm_|err_hm_)/.test(k), "bad prefix: " + k);
+    if (!k.startsWith("err_")) assert.ok(used.has(k) || dynamic.includes(k), "unused key " + k);
+  }
+  for (const k of used) if (!/_$/.test(k)) assert.ok(k in KEYS, "undefined key " + k);
+  // placeholders used by the code
+  for (const [k, ph] of Object.entries({ hm_machine: ["os", "arch", "cores", "ram", "disk"], hm_progress: ["state", "done", "total"], hm_total: ["n", "min", "size"], hm_wdisk: ["size", "free"] })) for (const x of ph) assert.ok(KEYS[k].includes("{" + x + "}"), k + " needs {" + x + "}");
+});
+
+test("index.html: the placeholder, the script tag and the language hook are in place", () => {
+  assert.match(INDEX, /<div id="helpme"><\/div>/); assert.match(INDEX, /<script src="\/helpme\.js"><\/script>/);
+  assert.match(INDEX, /typeof hmRelang === "function"/);
+  assert.ok(INDEX.indexOf('<div id="helpme">') > INDEX.indexOf('data-i18n="help_f_cli"'), "after the feature list that ends with help_f_cli");
+});

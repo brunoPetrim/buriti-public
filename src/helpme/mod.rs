@@ -1,0 +1,206 @@
+//! "Help us": a battery of tests the user starts from the Help screen, run on the user's own computer from the installed program (no source,
+//! no cargo), doing what `MACOS-TEST.md` / `LINUX-TEST.md` ask of a person: machine facts, the models the user has (or small ones they choose
+//! to download) against the recorded goldens, the local API routes, optionally the GPU and the comparison with llama.cpp. The result is one
+//! English report that the user copies or saves and posts in an issue; the program never sends it.
+//!
+//! Routes (all under `/api`, session token): `GET /helpme/plan`, `POST /helpme/start`, `GET /helpme/status`, `POST /helpme/stop`,
+//! `GET /helpme/report?format=txt|json&download=1`. One job at a time; it runs on a Tokio task and never blocks the server.
+//! Safety: the settings are changed IN MEMORY only (the saved file is never touched) and put back at the end, on a stop and on a failure; the
+//! model the user had loaded is unloaded (and not loaded again); nothing the user had is deleted; a stop is honoured at every safe point;
+//! GPU work happens in a child process, never in the server; the report is redacted at render time.
+
+pub mod golden;
+mod golden_table;
+pub mod job;
+pub mod plan;
+pub mod report;
+pub mod run;
+pub mod steps;
+
+#[cfg(test)]
+mod tests;
+
+use axum::{
+    extract::{Query, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    errcode::coded,
+    report::Private,
+    server::{active, Shared},
+};
+use job::{Job, Options};
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/helpme/plan", get(plan_handler))
+        .route("/helpme/start", post(start_handler).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)))
+        .route("/helpme/status", get(status_handler))
+        .route("/helpme/stop", post(stop_handler))
+        .route("/helpme/report", get(report_handler))
+}
+
+type ApiErr = (StatusCode, String);
+
+/// What must never reach the report: the session token, the API key, the data and model folders, the user's folders and names.
+pub async fn private_of(st: &Shared) -> Private {
+    let key = st.api_key.read().await.clone();
+    Private::from_env(vec![st.token.clone(), key], vec![st.paths.home.display().to_string(), st.paths.models.display().to_string(), std::env::temp_dir().display().to_string()])
+}
+
+async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
+    Json(plan::build(&st).await)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct StartBody {
+    models: Vec<String>,
+    download: Vec<String>,
+    llama: bool,
+    gpu: bool,
+}
+
+fn bad(status: StatusCode, code: &str, args: &[&str], en: &str) -> ApiErr {
+    (status, coded(code, args, en))
+}
+
+/// Why a battery cannot start now: a job runs, an engine is loading, or a download/conversion is in progress.
+pub async fn busy(st: &Shared) -> bool {
+    if job::current(st.port).is_some_and(|j| j.is_active()) {
+        return true;
+    }
+    if active(st).await.status().await.state == "starting" {
+        return true;
+    }
+    st.downloads.list().iter().any(|p| p.state == "running")
+}
+
+async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Result<Json<Value>, ApiErr> {
+    if busy(&st).await {
+        return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
+    }
+    let inst = plan::installed(&st).await;
+    let mut models: Vec<String> = vec![];
+    for id in b.models.iter().take(64) {
+        match inst.iter().find(|i| &i.model.id == id) {
+            Some(i) if !models.contains(&i.model.id) => models.push(i.model.id.clone()),
+            Some(_) => {}
+            None => return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60)))),
+        }
+    }
+    let mut download: Vec<String> = vec![];
+    for id in b.download.iter().take(32) {
+        let Some(e) = crate::catalog::find(id) else {
+            return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60))));
+        };
+        if e.size > plan::DOWNLOAD_MAX_BYTES || e.embedding || e.rerank || crate::catalog::parts_for(e.id).is_some() {
+            return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[e.id], &format!("Unknown model: {}.", e.id)));
+        }
+        if crate::catalog::is_installed(&st.paths.models, e) {
+            // already there: it is tested as an installed model
+            if let Some(i) = inst.iter().find(|i| i.model.name == e.file) {
+                if !models.contains(&i.model.id) {
+                    models.push(i.model.id.clone());
+                }
+            }
+        } else if !download.contains(&e.id.to_string()) {
+            download.push(e.id.to_string());
+        }
+    }
+    if models.is_empty() && download.is_empty() && !plant(4) {
+        return Err(bad(StatusCode::BAD_REQUEST, "err_hm_no_model", &[], "There is no model to test. Tick one of the small models to download, or install a model in the Models tab."));
+    }
+    // memory: every chosen installed model says "does not fit" and nothing is to be downloaded
+    if download.is_empty() && models.iter().all(|id| inst.iter().find(|i| &i.model.id == id).is_some_and(|i| i.fits == "nofit")) {
+        return Err(bad(StatusCode::BAD_REQUEST, "err_hm_ram", &[], "None of the chosen models fits the memory of this computer."));
+    }
+    // disk: the downloads and, when the comparison is on and the package is missing, the package
+    let need_mb: u64 = download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.size / 1_048_576).sum::<u64>() + if b.llama && !st.paths.engine_binary().is_file() { plan::LLAMA_DOWNLOAD_MB } else { 0 };
+    if need_mb > 0 {
+        let need = need_mb + 512;
+        if let Some(free) = (st.downloads.free_space_fn())(&st.paths.models).map(|f| f / 1_048_576) {
+            if free < need {
+                return Err(bad(StatusCode::BAD_REQUEST, "err_hm_disk", &[&need.to_string(), &free.to_string()], &format!("There is not enough free disk space for what you chose ({need} MB needed, {free} MB free).")));
+            }
+        }
+    }
+    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu });
+    if job::register(st.port, j.clone()).is_err() {
+        return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
+    }
+    let private = private_of(&st).await;
+    tokio::spawn(run::run(st.clone(), j.clone(), private));
+    Ok(Json(json!({ "job_id": j.id })))
+}
+
+async fn status_handler(State(st): State<Shared>) -> Json<Value> {
+    let p = private_of(&st).await;
+    Json(match job::current(st.port) {
+        Some(j) => j.status_json(&p),
+        None => json!({ "state": "idle", "step": { "id": "", "title": "" }, "done": 0, "total": 0, "models": [], "log_tail": [], "started_at": null, "elapsed_s": 0, "can_stop": false }),
+    })
+}
+
+async fn stop_handler(State(st): State<Shared>) -> Json<Value> {
+    match job::current(st.port) {
+        Some(j) if j.is_active() => {
+            j.request_stop();
+            Json(json!({ "state": "stopping" }))
+        }
+        Some(j) => Json(json!({ "state": j.state() })),
+        None => Json(json!({ "state": "idle" })),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ReportQuery {
+    format: Option<String>,
+    download: Option<String>,
+}
+
+async fn report_handler(State(st): State<Shared>, Query(q): Query<ReportQuery>) -> Result<Response, ApiErr> {
+    let Some(j) = job::current(st.port) else {
+        return Err(bad(StatusCode::NOT_FOUND, "err_hm_no_job", &[], "No battery has been run yet."));
+    };
+    let p = private_of(&st).await;
+    let download = matches!(q.download.as_deref(), Some("1" | "true"));
+    let date = report::utc_iso(j.started_unix);
+    let day = &date[..10];
+    if q.format.as_deref() == Some("json") {
+        let mut r = Json(j.report_json(&p)).into_response();
+        if download {
+            r.headers_mut().insert(header::CONTENT_DISPOSITION, format!("attachment; filename=buriti-report-{day}.json").parse().unwrap());
+        }
+        return Ok(r);
+    }
+    let mut r = ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], j.report_txt(&p)).into_response();
+    if download {
+        r.headers_mut().insert(header::CONTENT_DISPOSITION, format!("attachment; filename=buriti-report-{day}.txt").parse().unwrap());
+    }
+    Ok(r)
+}
+
+/// Test-only: `BURITI_PLANT_B1=<n>` plants defect `n` in the real code, to prove the tests reprove it (1 = a stop is ignored, 2 = the user's
+/// settings are not put back, 3 = the report is not redacted, 4 = a start with no model is accepted). Never true outside tests.
+pub fn plant(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_B1").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// The pause after unloading a model before the last memory reading (the leak check): 30 s, shorter only in tests (per server port).
+pub fn unload_wait(port: u16) -> std::time::Duration {
+    #[cfg(test)]
+    {
+        if let Some((_, ms)) = tests::WAIT_MS.lock().unwrap().iter().find(|(p, _)| *p == port) {
+            return std::time::Duration::from_millis(*ms);
+        }
+    }
+    let _ = port;
+    std::time::Duration::from_secs(30)
+}

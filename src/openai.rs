@@ -650,11 +650,14 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     Ok(ChatRun { upstream, tool, logprobs })
 }
 
-async fn chat_completions(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match parse_body(&raw) {
+async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let mut body = match parse_body(&raw) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad_request(e);
+    }
     let stream_out = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let include_usage = wants_stream_usage(&body);
     let ChatRun { upstream, tool, logprobs } = match start_chat(&st, body, &raw).await {
@@ -783,10 +786,13 @@ fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: &tools::Too
 }
 
 async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
-    let body = match parse_body(&raw) {
+    let mut body = match parse_body(&raw) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad_request(e);
+    }
     if let Some(m) = unsupported(&body, false) {
         return oai_err(StatusCode::BAD_REQUEST, "invalid_request_error", m);
     }

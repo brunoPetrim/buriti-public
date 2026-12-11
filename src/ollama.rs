@@ -169,11 +169,12 @@ pub async fn serve_chat(st: Shared, req: Request) -> Response {
     if let Some(r) = check(&st, req.headers()).await {
         return r;
     }
+    let headers = req.headers().clone();
     let raw = match axum::body::to_bytes(req.into_body(), MAX_BODY).await {
         Ok(b) => b,
         Err(_) => return err(StatusCode::PAYLOAD_TOO_LARGE, "The request body is too large."),
     };
-    chat(State(st), raw).await
+    chat(State(st), headers, raw).await
 }
 
 // ------------------------------------------------------------------------------------------------ helpers
@@ -947,11 +948,14 @@ fn finish_stream(l: &mut Live) {
 // ------------------------------------------------------------------------------------------------ chat and generate
 
 /// `POST /api/chat`
-pub async fn chat(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match parse_obj(&raw) {
+pub async fn chat(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let mut body = match parse_obj(&raw) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad(e);
+    }
     match convert_chat(&body) {
         Ok(c) => respond(&st, Kind::Chat, c, &raw).await,
         Err(e) => bad(e),
@@ -959,11 +963,14 @@ pub async fn chat(State(st): State<Shared>, raw: Bytes) -> Response {
 }
 
 /// `POST /api/generate`
-async fn generate(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match parse_obj(&raw) {
+async fn generate(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let mut body = match parse_obj(&raw) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad(e);
+    }
     match convert_generate(&body) {
         Ok(c) => respond(&st, Kind::Generate, c, &raw).await,
         Err(e) => bad(e),
@@ -1099,7 +1106,7 @@ fn raw_for_tools(raw: &[u8]) -> &[u8] {
 
 async fn embed_via_core(st: &Shared, body: Value) -> Result<(Value, std::time::Duration), Response> {
     let t0 = Instant::now();
-    let r = crate::embeddings::handler(State(st.clone()), Bytes::from(body.to_string())).await;
+    let r = crate::embeddings::handler(State(st.clone()), HeaderMap::new(), Bytes::from(body.to_string())).await;
     if !r.status().is_success() {
         return Err(convert_error(r).await);
     }
@@ -1114,11 +1121,14 @@ fn vectors_of(v: &Value) -> Vec<Value> {
 
 /// `POST /api/embed`: `input` is a text or a list of texts; vectors are normalized. `truncate` is accepted, but a text longer than the
 /// model takes is an error here (it is never cut).
-async fn embed(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match parse_obj(&raw) {
+async fn embed(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let mut body = match parse_obj(&raw) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad(e);
+    }
     if let Err(e) = reject_unknown(&body, &["model", "input", "truncate", "options", "keep_alive", "dimensions"]) {
         return bad(e);
     }
@@ -1139,6 +1149,7 @@ async fn embed(State(st): State<Shared>, raw: Bytes) -> Response {
     if let Some(d) = body.get("dimensions").filter(|d| !d.is_null()) {
         core["dimensions"] = d.clone();
     }
+    carry_keep_alive(&body, &mut core);
     // `options` change nothing for embeddings: they are validated and listed as ignored
     let mut ignored: Vec<String> = Vec::new();
     let mut scratch = json!({});
@@ -1163,11 +1174,14 @@ async fn embed(State(st): State<Shared>, raw: Bytes) -> Response {
 }
 
 /// `POST /api/embeddings` (the older route): `prompt` is one text; the vector is not normalized.
-async fn embeddings_legacy(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match parse_obj(&raw) {
+async fn embeddings_legacy(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let mut body = match parse_obj(&raw) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return bad(e);
+    }
     if let Err(e) = reject_unknown(&body, &["model", "prompt", "options", "keep_alive"]) {
         return bad(e);
     }
@@ -1183,6 +1197,7 @@ async fn embeddings_legacy(State(st): State<Shared>, raw: Bytes) -> Response {
     if let Some(m) = model {
         core["model"] = json!(m);
     }
+    carry_keep_alive(&body, &mut core);
     match embed_via_core(&st, core).await {
         Ok((v, _)) => Json(json!({ "embedding": vectors_of(&v).into_iter().next().unwrap_or(Value::Null) })).into_response(),
         Err(r) => r,

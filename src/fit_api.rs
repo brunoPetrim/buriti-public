@@ -80,12 +80,23 @@ impl FitContext {
         fit::fit(&spec, self.ctx, &m, self.engine, self.processor)
     }
 
+    /// The verdict as JSON; when the numbers are for video memory it also names the adapter they apply to (`gpu`).
+    fn json_of(&self, r: fit::FitResult) -> Value {
+        let mut v = r.to_json();
+        if r.memory == "vram" {
+            if let (Some(o), Some(g)) = (v.as_object_mut(), &self.gpu) {
+                o.insert("gpu".into(), g.name.clone().into());
+            }
+        }
+        v
+    }
+
     pub fn catalog_json(&self, e: &catalog::CatalogEntry, paths: &crate::config::Paths) -> Value {
-        self.eval(&ModelSpec::of_catalog(e, &paths.models), paths).to_json()
+        self.json_of(self.eval(&ModelSpec::of_catalog(e, &paths.models), paths))
     }
 
     pub fn file_json(&self, path: &std::path::Path, paths: &crate::config::Paths) -> Value {
-        self.eval(&ModelSpec::of_file(path), paths).to_json()
+        self.json_of(self.eval(&ModelSpec::of_file(path), paths))
     }
 }
 
@@ -109,7 +120,7 @@ pub async fn handler(State(st): State<Shared>, Query(o): Query<Overrides>) -> Re
     let Some((spec, label)) = spec_and_label else {
         return Err((StatusCode::NOT_FOUND, coded("err_fit_unknown_model", &[], "Model not found.")));
     };
-    let mut v = fc.eval(&spec, &paths).to_json();
+    let mut v = fc.json_of(fc.eval(&spec, &paths));
     if let Some(m) = v.as_object_mut() {
         m.insert("model".into(), label.into());
         m.insert("ctx".into(), fc.ctx.into());

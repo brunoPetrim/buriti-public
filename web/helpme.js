@@ -1,0 +1,421 @@
+// "Help us" (owner's request of 2026-12-10): a section of the Help screen that runs a battery of tests on THIS computer (the same checks
+// as MACOS-TEST.md / LINUX-TEST.md, from the installed app) and produces a report the user can read, copy, save and send by hand.
+// The job runs in the server (/api/helpme/*); this file is only the page: a confirmation window built from /api/helpme/plan, a
+// panel with the progress and an always-visible Stop button, and the final report with Copy, Download and the issue link.
+// All DOM is built with h() (no innerHTML). Nothing is sent by the program: the issue link is the existing "report a problem" link
+// builder (POST /api/report/link), which only makes an address that the user clicks.
+// The page only shows what the server says: the report text is shown, copied and saved EXACTLY as the server returned it (already
+// redacted there); the page never builds or edits report content.
+(function () {
+  "use strict";
+  const ACTIVE = ["downloading", "running", "stopping"];
+  const TERMINAL = ["done", "stopped", "failed"];
+  const POLL_MS = 1500;
+  const ISSUE_TITLE = "Test battery report (Help us)";
+  const ISSUE_WHAT = "Report of the Help us test battery. The full text is on the clipboard (paste it here) or attach the .txt file.";
+
+  let PLAN = null, PLAN_ERR = "";
+  let SEL = { models: new Set(), download: new Set(), llama: false, gpu: false };
+  let ST = null;            // last status from the server
+  let REPORT = null;        // report text fetched at the end (cached so that Copy needs no await: browsers want a user gesture)
+  let LINK = null;          // {url, clipboard} of the issue link
+  let POLL = 0, FAILS = 0, SIG = "", STOP_SENT = false, FINAL_FOR = "", OPENER = null;
+  let root = null, dlg = null, panel = null, P = {}; // P: stable elements of the panel
+
+  // ---------- small helpers
+  const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
+  const T = (k, o) => sub(t(k), o);
+  const mb = (n) => (n >= 1024 ? (n / 1024).toFixed(1) + " GB" : Math.round(n) + " MB");
+  const setText = (el, s) => { if (el && el.textContent !== s) el.textContent = s; };
+  const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message)) || t("hm_err_generic");
+  const isSession = (e) => !!e && e.name === "SessionError";
+  const modelId = (m) => String(m.id != null ? m.id : m.file);
+  const isActive = (s) => !!s && ACTIVE.includes(s.state);
+  const isTerminal = (s) => !!s && TERMINAL.includes(s.state);
+  const minutes = () => {
+    if (!PLAN) return 0;
+    const e = PLAN.est_minutes || {};
+    const n = SEL.models.size + SEL.download.size;
+    return (e.base || 0) + (e.per_model || 0) * n + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0);
+  };
+  const downloadMB = () => {
+    if (!PLAN) return 0;
+    let n = 0;
+    for (const m of (PLAN.models && PLAN.models.downloadable) || []) if (SEL.download.has(modelId(m))) n += m.size_mb || 0;
+    if (SEL.llama && PLAN.llama && !PLAN.llama.installed) n += PLAN.llama.download_mb || 0;
+    return n;
+  };
+  const freeMB = () => (PLAN && PLAN.machine && typeof PLAN.machine.free_disk_mb === "number" ? PLAN.machine.free_disk_mb : null);
+  const noDisk = () => { const f = freeMB(); return f != null && downloadMB() > f; };
+  const modelCount = () => SEL.models.size + SEL.download.size;
+  // why Start is off (empty = it can start)
+  function whyNot() {
+    if (!PLAN) return "hm_why_plan";
+    if (PLAN.running) return "hm_why_running";
+    if (!modelCount()) return "hm_why_no_model";
+    if (noDisk()) return "hm_why_disk";
+    return "";
+  }
+  function copyText(text) {
+    return new Promise((res) => {
+      const fallback = () => {
+        const ta = h("textarea", { style: "position:fixed;opacity:0;top:0", "aria-hidden": "true", tabindex: "-1" });
+        ta.value = text; document.body.append(ta); ta.select();
+        let ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        ta.remove(); res(ok);
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => res(true), fallback);
+        else fallback();
+      } catch (e) { fallback(); }
+    });
+  }
+  function saveText(text, name) {
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: name, style: "display:none" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+  const reportName = () => "buriti-report-" + new Date().toISOString().slice(0, 10) + ".txt";
+
+  // ---------- the section of the Help screen (static texts carry data-i18n, so a language change updates them by itself)
+  function buildSection() {
+    const run = h("button", { class: "btn", type: "button", id: "hm-run" }, h("span", { "data-i18n": "hm_run" }, t("hm_run")));
+    run.onclick = () => openModal(run);
+    P.runMsg = h("p", { class: "hint", id: "hm-run-msg", role: "alert", hidden: "" });
+    const li = (k) => h("li", { "data-i18n": k }, t(k));
+    panel = buildPanel();
+    root.replaceChildren(
+      h("h2", { id: "hm-h", "data-i18n": "hm_title" }, t("hm_title")),
+      h("p", { "data-i18n": "hm_intro" }, t("hm_intro")),
+      h("ul", { class: "steps" }, li("hm_w1"), li("hm_w2"), li("hm_w3"), li("hm_w4"), li("hm_w5")),
+      h("p", { class: "hint", "data-i18n": "hm_privacy" }, t("hm_privacy")),
+      h("p", {}, run), P.runMsg, panel);
+    P.run = run;
+  }
+
+  // ---------- the confirmation window
+  async function openModal(opener) {
+    OPENER = opener || null;
+    P.runMsg.hidden = true;
+    if (isActive(ST)) { showPanel(true); return; }
+    try { PLAN = await (await api("/helpme/plan")).json(); PLAN_ERR = ""; }
+    catch (e) { if (isSession(e)) return; PLAN = null; PLAN_ERR = errText(e); P.runMsg.textContent = T("hm_plan_failed", { err: PLAN_ERR }); P.runMsg.hidden = false; announce(P.runMsg.textContent); return; }
+    if (PLAN.running) { await refreshStatus(); showPanel(true); return; }
+    // defaults: the (up to) 3 smallest installed models that are not too big; nothing is downloaded unless the user ticks it
+    SEL = { models: new Set(), download: new Set(), llama: false, gpu: false };
+    const inst = ((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
+    for (const m of inst.slice(0, 3)) SEL.models.add(modelId(m));
+    if (!dlg) { dlg = h("dialog", { id: "hmdlg", "aria-labelledby": "hm-dlg-title" }); dlg.addEventListener("close", onDlgClose); document.body.append(dlg); }
+    paintModal();
+    dlg.showModal();
+    const ti = $("hm-dlg-title"); if (ti) ti.focus();
+  }
+  function onDlgClose() {
+    const o = OPENER; OPENER = null;
+    if (o && typeof o.focus === "function") o.focus();
+  }
+  function check(id, label, on, onchange, opts) {
+    opts = opts || {};
+    const cb = h("input", { type: "checkbox", id });
+    cb.checked = !!on;
+    if (opts.disabled) cb.disabled = true;
+    if (opts.describedby) cb.setAttribute("aria-describedby", opts.describedby);
+    cb.onchange = () => onchange(cb.checked);
+    return h("div", { class: "hm-opt" }, cb, " ", h("label", { for: id }, label), opts.hint || null);
+  }
+  function paintModal() {
+    if (!dlg || !PLAN) return;
+    const m = PLAN.machine || {};
+    const kids = [];
+    kids.push(h("div", { class: "dlg-h" }, h("strong", { id: "hm-dlg-title", style: "flex:1", tabindex: "-1" }, t("hm_dlg_title"))));
+    const body = h("div", { class: "hm-body" });
+    // machine
+    const gpus = (m.gpus || []).map((g) => g.name).filter(Boolean);
+    body.append(h("p", { class: "hint", id: "hm-machine" }, T("hm_machine", {
+      os: m.os || "?", arch: m.arch || "?", cores: m.cores != null ? m.cores : "?",
+      ram: m.ram_mb != null ? mb(m.ram_mb) : "?", disk: m.free_disk_mb != null ? mb(m.free_disk_mb) : "?",
+    }) + (gpus.length ? " " + T("hm_machine_gpu", { gpu: gpus.join(", ") }) : "")));
+
+    // models
+    const inst = (PLAN.models && PLAN.models.installed) || [];
+    const dl = (PLAN.models && PLAN.models.downloadable) || [];
+    const fs1 = h("fieldset", { class: "hm-fs", id: "hm-fs-inst" }, h("legend", {}, t("hm_installed")));
+    if (!inst.length) fs1.append(h("p", { class: "hint", id: "hm-no-inst" }, t("hm_no_installed")));
+    inst.forEach((x, i) => {
+      const id = modelId(x), fit = x.fits || "unknown";
+      const tooBig = fit === "nofit";
+      const hid = "hm-fit-" + i;
+      const hint = h("span", { class: "hint hm-fit hm-fit-" + fit, id: hid }, " " + mb(x.size_mb || 0) + " · " + t("hm_fit_" + (["fits", "tight", "nofit"].includes(fit) ? fit : "unknown")) + (x.has_golden ? " · " + t("hm_has_golden") : ""));
+      fs1.append(check("hm-m-" + i, x.name || id, SEL.models.has(id) && !tooBig, (on) => { if (on) SEL.models.add(id); else SEL.models.delete(id); refreshModal(); }, { disabled: tooBig, describedby: hid, hint }));
+    });
+    body.append(fs1);
+    if (dl.length) {
+      const fs2 = h("fieldset", { class: "hm-fs", id: "hm-fs-dl" }, h("legend", {}, t("hm_download")), h("p", { class: "hint" }, t("hm_download_hint")));
+      dl.forEach((x, i) => {
+        const id = modelId(x), hid = "hm-dfit-" + i;
+        const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0) + (x.has_golden ? " · " + t("hm_has_golden") : ""));
+        fs2.append(check("hm-d-" + i, T("hm_dl_label", { name: x.name || id }), SEL.download.has(id), (on) => { if (on) SEL.download.add(id); else SEL.download.delete(id); refreshModal(); }, { describedby: hid, hint }));
+      });
+      body.append(fs2);
+    }
+
+    // options
+    const L = PLAN.llama || {};
+    const llamaHint = h("span", { class: "hint", id: "hm-llama-h" }, " " + (L.installed ? t("hm_llama_have") : T("hm_llama_get", { size: mb(L.download_mb || 0) })));
+    const gpuOk = !!PLAN.gpu_available;
+    const gpuHint = h("span", { class: "hint", id: "hm-gpu-h" }, " " + t(gpuOk ? "hm_gpu_ok" : "hm_gpu_none"));
+    body.append(h("fieldset", { class: "hm-fs", id: "hm-fs-opt" }, h("legend", {}, t("hm_options")),
+      check("hm-llama", t("hm_llama"), SEL.llama, (on) => { SEL.llama = on; refreshModal(); }, { describedby: "hm-llama-h", hint: llamaHint }),
+      check("hm-gpu", t("hm_gpu"), gpuOk && SEL.gpu, (on) => { SEL.gpu = on; refreshModal(); }, { disabled: !gpuOk, describedby: "hm-gpu-h", hint: gpuHint })));
+
+    // what will happen (steps, with the numbers that depend on the choices) and the warnings
+    P.steps = h("ol", { class: "steps", id: "hm-steps" });
+    P.warn = h("ul", { class: "hm-warn", id: "hm-warn" });
+    body.append(h("h3", {}, t("hm_steps_h")), P.steps, h("h3", {}, t("hm_warn_h")), P.warn);
+    P.total = h("p", { class: "hm-total", id: "hm-total" });
+    body.append(P.total);
+
+    // buttons
+    P.why = h("p", { class: "hint", id: "hm-start-why" });
+    P.start = h("button", { class: "btn", type: "button", id: "hm-start", "aria-describedby": "hm-start-why" }, t("hm_start"));
+    P.start.onclick = startJob;
+    P.err = h("p", { class: "hint hm-err", id: "hm-start-err", role: "alert", hidden: "" });
+    const cancel = h("button", { class: "btn sec", type: "button", id: "hm-cancel" }, t("cancel"));
+    cancel.onclick = () => dlg.close();
+    body.append(P.err, P.why, h("div", { class: "hm-foot" }, P.start, " ", cancel));
+    kids.push(body);
+    dlg.replaceChildren(...kids);
+    refreshModal();
+  }
+  // updates only the parts that depend on the choices (the checkboxes themselves keep the focus)
+  function refreshModal() {
+    if (!dlg || !PLAN || !P.steps) return;
+    const n = modelCount();
+    const steps = [t("hm_s_machine"), T("hm_s_models", { n }), t("hm_s_api")];
+    if (SEL.gpu) steps.push(t("hm_s_gpu"));
+    if (SEL.llama) steps.push(t("hm_s_llama"));
+    steps.push(t("hm_s_summary"));
+    P.steps.replaceChildren(...steps.map((s) => h("li", {}, s)));
+    const dmb = downloadMB(), f = freeMB();
+    const warn = [];
+    warn.push(T("hm_wtime", { min: minutes() }));
+    warn.push(t("hm_wslow"));
+    warn.push(PLAN.current_model ? T("hm_wunload", { model: PLAN.current_model }) : t("hm_wunload_any"));
+    warn.push(t("hm_wrestore"));
+    warn.push(dmb > 0 ? T("hm_wnet", { size: mb(dmb) }) : t("hm_wnet_none"));
+    warn.push(f != null ? T("hm_wdisk", { size: mb(dmb), free: mb(f) }) : T("hm_wdisk_unk", { size: mb(dmb) }));
+    warn.push(t("hm_wstop"));
+    warn.push(t("hm_wsend"));
+    P.warn.replaceChildren(...warn.map((s) => h("li", {}, s)));
+    setText(P.total, T("hm_total", { n, min: minutes(), size: mb(dmb) }));
+    const why = whyNot();
+    if (why) { P.start.setAttribute("aria-disabled", "true"); setText(P.why, t(why)); }
+    else { P.start.removeAttribute("aria-disabled"); setText(P.why, ""); }
+    P.why.hidden = !why;
+  }
+  async function startJob() {
+    if (P.start.getAttribute("aria-disabled") === "true" || whyNot()) return; // not a real error: the reason is on screen
+    P.start.setAttribute("aria-disabled", "true");
+    P.err.hidden = true;
+    const body = { models: [...SEL.models], download: [...SEL.download], llama: !!SEL.llama, gpu: !!SEL.gpu };
+    try { await post("/helpme/start", body); }
+    catch (e) {
+      if (isSession(e)) return;
+      P.err.textContent = errText(e); P.err.hidden = false; announce(P.err.textContent);
+      refreshModal();
+      return;
+    }
+    OPENER = P.run; // the window closes: the focus goes to the panel (below), not back to the opener
+    dlg.close();
+    REPORT = null; LINK = null; FINAL_FOR = ""; STOP_SENT = false; SIG = ""; FAILS = 0;
+    ST = { state: "running", step: { id: "", title: "" }, done: 0, total: 0, models: [], log_tail: [], elapsed_s: 0, can_stop: true };
+    showPanel(true);
+    announce(t("hm_started"));
+    poll(true);
+  }
+
+  // ---------- the panel (built once; updated in place, and only when something really changed)
+  function buildPanel() {
+    P.title = h("h3", { id: "hm-ph", tabindex: "-1", "data-i18n": "hm_panel_h" }, t("hm_panel_h"));
+    P.state = h("p", { id: "hm-state", class: "hm-state" });
+    P.fill = h("div", { class: "hm-fill" });
+    P.bar = h("div", { class: "hm-bar", role: "progressbar", id: "hm-bar", "aria-labelledby": "hm-state", "aria-valuemin": "0", "aria-valuemax": "1", "aria-valuenow": "0" }, P.fill);
+    P.step = h("p", { id: "hm-step", "aria-live": "polite", "aria-atomic": "true" });
+    P.elapsed = h("p", { class: "hint", id: "hm-elapsed" });
+    P.stop = h("button", { class: "btn sec", type: "button", id: "hm-stop" }, h("span", { "data-i18n": "hm_stop" }, t("hm_stop")));
+    P.stop.onclick = stopJob;
+    P.stopNote = h("p", { class: "hint", id: "hm-stop-note", "data-i18n": "hm_stop_note" }, t("hm_stop_note"));
+    P.again = h("button", { class: "btn", type: "button", id: "hm-again", hidden: "" }, h("span", { "data-i18n": "hm_again" }, t("hm_again")));
+    P.again.onclick = () => openModal(P.again);
+    P.models = h("ul", { id: "hm-models", class: "hm-models" });
+    P.log = h("pre", { id: "hm-log", class: "hm-log", tabindex: "0", "data-i18n-aria": "hm_log_aria", "aria-label": t("hm_log_aria") });
+    P.logd = h("details", { class: "gloss", id: "hm-logd" }, h("summary", { "data-i18n": "hm_log" }, t("hm_log")), P.log);
+    P.msg = h("p", { id: "hm-msg", role: "alert", class: "hm-err", hidden: "" });
+    // final area
+    P.report = h("textarea", { id: "hm-report", readonly: "", rows: "10", dir: "ltr", spellcheck: "false", "data-i18n-aria": "hm_report_aria", "aria-label": t("hm_report_aria") });
+    P.copy = h("button", { class: "btn", type: "button", id: "hm-copy" }, t("hm_copy"));
+    P.copy.onclick = copyReport;
+    P.dl = h("button", { class: "btn sec", type: "button", id: "hm-download" }, t("hm_download_txt"));
+    P.dl.onclick = downloadReport;
+    P.issue = h("a", { class: "hm-a", id: "hm-issue", target: "_blank", rel: "noopener noreferrer", href: "#", "aria-disabled": "true" }, t("hm_issue"));
+    P.issue.onclick = (ev) => {
+      if (!LINK || P.issue.getAttribute("aria-disabled") === "true") { ev.preventDefault(); return; }
+      if (LINK.clipboard && REPORT != null) copyText(REPORT).then((ok) => { if (ok) announce(t("hm_issue_copied")); });
+    };
+    P.note = h("p", { class: "hint", id: "hm-final-note" });
+    P.cnote = h("p", { class: "hint", id: "hm-copy-note" });
+    P.final = h("div", { id: "hm-final", hidden: "" },
+      h("p", { class: "hint", "data-i18n": "hm_report_h" }, t("hm_report_h")),
+      P.report,
+      h("div", { class: "hm-row" }, P.copy, " ", P.dl, " ", P.issue),
+      P.cnote, P.note,
+      h("p", { class: "hint", "data-i18n": "hm_nothing_sent" }, t("hm_nothing_sent")),
+      h("p", { class: "hint", "data-i18n": "hm_not_reloaded" }, t("hm_not_reloaded")));
+    return h("div", { id: "hm-panel", class: "card", hidden: "" }, P.title, P.state, P.bar, P.step, P.elapsed,
+      h("div", { class: "hm-row" }, P.stop, " ", P.again), P.stopNote, P.msg, P.models, P.logd, P.final);
+  }
+  function showPanel(focus) {
+    panel.hidden = false;
+    paintPanel(true);
+    if (focus) P.title.focus();
+  }
+  const stateKey = (s) => "hm_state_" + (s || "idle");
+  function paintPanel(force) {
+    if (!panel || !ST) return;
+    const s = ST;
+    const step = (s.step && s.step.title) || "";
+    const done = Number(s.done) || 0, total = Number(s.total) || 0;
+    const sig = JSON.stringify([s.state, step, done, total, s.models, s.log_tail, STOP_SENT, !!REPORT, !!LINK]);
+    if (!force && sig === SIG) { setText(P.elapsed, T("hm_elapsed", { time: clock(s.elapsed_s) })); return; }
+    SIG = sig;
+    const active = isActive(s), term = isTerminal(s);
+    const stateTxt = total ? T("hm_progress", { state: t(stateKey(s.state)), done, total }) : t(stateKey(s.state));
+    setText(P.state, stateTxt);
+    P.bar.setAttribute("aria-valuemax", String(Math.max(1, total)));
+    P.bar.setAttribute("aria-valuenow", String(Math.min(done, Math.max(1, total))));
+    P.bar.setAttribute("aria-valuetext", stateTxt + (step ? ": " + step : ""));
+    P.fill.setAttribute("style", "width:" + (total ? Math.min(100, Math.round((done * 100) / total)) : 0) + "%");
+    setText(P.step, step ? T("hm_step", { step }) : "");
+    setText(P.elapsed, T("hm_elapsed", { time: clock(s.elapsed_s) }));
+    // Stop: visible for the whole job; after it was sent it says so and ignores more clicks (it stays focusable)
+    P.stop.hidden = !active;
+    P.stopNote.hidden = !active;
+    const stopping = s.state === "stopping" || STOP_SENT;
+    P.stop.setAttribute("aria-disabled", stopping ? "true" : "false");
+    setText(P.stop.firstChild, stopping ? t("hm_stopping") : t("hm_stop"));
+    P.stop.firstChild.setAttribute("data-i18n", stopping ? "hm_stopping" : "hm_stop");
+    P.again.hidden = !term;
+    // models
+    const items = (Array.isArray(s.models) ? s.models : []).map((m) => (typeof m === "string" ? m : [m.name || m.id || m.file, m.status || m.state || m.verdict].filter(Boolean).join(": ")));
+    P.models.replaceChildren(...items.map((x) => h("li", {}, x)));
+    // log
+    const tail = (s.log_tail || []).join("\n");
+    if (P.log.textContent !== tail) {
+      const el = P.log, near = !el.scrollHeight || el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+      el.textContent = tail;
+      if (near) el.scrollTop = el.scrollHeight;
+    }
+    // final
+    P.final.hidden = !term;
+    if (term) {
+      setText(P.note, t("hm_" + s.state + "_msg"));
+      if (REPORT != null) { if (P.report.value !== REPORT) P.report.value = REPORT; }
+    }
+    if (LINK) { P.issue.setAttribute("href", LINK.url); P.issue.removeAttribute("aria-disabled"); } else P.issue.setAttribute("aria-disabled", "true");
+  }
+  const clock = (sec) => { sec = Math.max(0, Math.floor(Number(sec) || 0)); const m = Math.floor(sec / 60), r = sec % 60; return m + ":" + (r < 10 ? "0" : "") + r; };
+
+  // ---------- Stop (always safe: the server stops at the next safe point and restores the settings)
+  async function stopJob() {
+    if (P.stop.getAttribute("aria-disabled") === "true") return;
+    STOP_SENT = true; P.msg.hidden = true;
+    paintPanel(true);
+    announce(t("hm_stopping"));
+    try { await post("/helpme/stop"); }
+    catch (e) {
+      if (isSession(e)) return;
+      STOP_SENT = false; // the request did not arrive: the button works again
+      P.msg.textContent = errText(e); P.msg.hidden = false; announce(P.msg.textContent);
+      paintPanel(true);
+      return;
+    }
+    poll(true);
+  }
+
+  // ---------- polling
+  async function refreshStatus() {
+    try { ST = await (await api("/helpme/status")).json(); FAILS = 0; return true; }
+    catch (e) { if (!isSession(e)) FAILS++; return false; }
+  }
+  function poll(now) {
+    clearTimeout(POLL); POLL = 0;
+    const tick = async () => {
+      POLL = 0;
+      const ok = await refreshStatus();
+      if (!ok && FAILS >= 3) { P.msg.textContent = t("hm_lost"); P.msg.hidden = false; }
+      else if (ok) P.msg.hidden = true;
+      if (ok && ST) {
+        const wasFinal = isTerminal(ST);
+        paintPanel(false);
+        if (wasFinal) { await finish(true); return; }
+      }
+      if (ok && ST && !isActive(ST)) return;              // idle: nothing to follow
+      if (!ok && FAILS >= 40) return;                     // the server is gone for good: stop asking
+      POLL = setTimeout(tick, POLL_MS);
+    };
+    if (now) tick(); else POLL = setTimeout(tick, POLL_MS);
+  }
+  // the job ended: fetch the report once (cached for Copy/Download) and the issue link
+  async function finish(fresh) {
+    const key = (ST.state || "") + "|" + (ST.started_at || "");
+    if (FINAL_FOR === key && REPORT != null) { paintPanel(true); return; }
+    FINAL_FOR = key;
+    try { REPORT = await (await api("/helpme/report?format=txt")).text(); }
+    catch (e) { if (isSession(e)) return; REPORT = null; P.msg.textContent = T("hm_report_failed", { err: errText(e) }); P.msg.hidden = false; FINAL_FOR = ""; paintPanel(true); return; }
+    try {
+      LINK = await (await post("/report/link", { title: ISSUE_TITLE, what: ISSUE_WHAT, system: "", error: REPORT, stack: "", events: "", include_system: false, include_stack: false, include_events: false })).json();
+    } catch (e) { LINK = null; }
+    paintPanel(true);
+    if (fresh) { announce(t(stateKey(ST.state)) + ". " + t("hm_report_ready")); P.title.focus(); }
+  }
+
+  // ---------- Copy / Download (from the cache: the text is exactly what the server returned)
+  async function currentReport() {
+    if (REPORT != null && isTerminal(ST)) return REPORT;
+    return await (await api("/helpme/report?format=txt")).text(); // partial report while running
+  }
+  async function copyReport() {
+    let text;
+    try { text = await currentReport(); } catch (e) { if (!isSession(e)) { P.msg.textContent = T("hm_report_failed", { err: errText(e) }); P.msg.hidden = false; } return; }
+    const ok = await copyText(text);
+    const msg = t(ok ? "hm_copied" : "hm_copy_failed");
+    P.cnote.textContent = msg; announce(msg);
+    if (!ok) { P.final.hidden = false; P.report.value = text; P.report.focus(); P.report.select(); }
+  }
+  async function downloadReport() {
+    let text;
+    try { text = await currentReport(); } catch (e) { if (!isSession(e)) { P.msg.textContent = T("hm_report_failed", { err: errText(e) }); P.msg.hidden = false; } return; }
+    saveText(text, reportName());
+    P.cnote.textContent = t("hm_saved"); announce(t("hm_saved"));
+  }
+
+  // ---------- start
+  async function init() {
+    root = document.getElementById("helpme");
+    if (!root) return;
+    buildSection();
+    // a job that is running (page reloaded, or another tab) or the last report of this run
+    if (await refreshStatus() && ST && (isActive(ST) || isTerminal(ST))) { showPanel(false); if (isActive(ST)) poll(false); else await finish(false); }
+  }
+  // a language change: the dynamic texts are built from t(), so they are painted again (the window keeps the choices)
+  window.hmRelang = function () {
+    if (!root) return;
+    if (dlg && dlg.open) paintModal();
+    if (ST && !panel.hidden) paintPanel(true);
+    P.copy.textContent = t("hm_copy"); P.dl.textContent = t("hm_download_txt"); P.issue.textContent = t("hm_issue");
+  };
+  window.hmInit = init;
+  init().catch(() => {});
+})();

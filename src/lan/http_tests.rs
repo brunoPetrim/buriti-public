@@ -1,0 +1,316 @@
+//! The network gate through real HTTP (D222 follow-up): the extra app (`lan::app`, the normal router behind `gate`) is served on
+//! 127.0.0.1 with the connection info the program uses, `TEST_LOOPBACK_PEER` lets the loopback peer count as "private", and the
+//! global state is primed the way `enable` would (without opening real network listeners). The normal loopback router is served
+//! on a second port for the management calls (`/api/lan`, revoke), with the `Host` the guard expects.
+//!
+//! ONE test function on purpose: the gate reads the process-wide `LAN` state, so two tests would race. Every rule is a named check
+//! collected in a list, so a planted bug shows exactly which rules notice it (all of them are reported, not only the first).
+
+use std::{net::SocketAddr, sync::atomic::Ordering, sync::Arc, time::Duration};
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use tokio::sync::RwLock;
+
+use super::*;
+use crate::{
+    config::{Paths, Settings},
+    engine::{ByteStream, ChatRequest, CompletionRequest, Engine, EngineStatus},
+    history::HistoryStore,
+    server::{router, AppState, Engines},
+};
+
+struct Idle;
+
+#[async_trait]
+impl Engine for Idle {
+    fn name(&self) -> &'static str {
+        "idle"
+    }
+    async fn start(&self, _s: &Settings) -> Result<(), String> {
+        Ok(())
+    }
+    async fn stop(&self) {}
+    async fn status(&self) -> EngineStatus {
+        EngineStatus { state: "stopped", message: None }
+    }
+    async fn chat(&self, _req: ChatRequest) -> Result<ByteStream, String> {
+        Err("not used".into())
+    }
+    async fn complete(&self, _req: CompletionRequest) -> Result<ByteStream, String> {
+        Err("not used".into())
+    }
+}
+
+const REAL_TOKEN: &str = "real-session-token-never-from-the-network";
+const PIN: &str = "123456";
+const CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+
+/// Collected checks: name of the rule plus whether it held.
+#[derive(Default)]
+struct Checks {
+    failed: Vec<String>,
+    total: usize,
+}
+
+impl Checks {
+    fn ok(&mut self, rule: &str, cond: bool, detail: impl std::fmt::Display) {
+        self.total += 1;
+        if !cond {
+            self.failed.push(format!("{rule} ({detail})"));
+        }
+    }
+    fn code(&mut self, rule: &str, got: u16, want: u16) {
+        self.ok(rule, got == want, format!("got {got}, wanted {want}"));
+    }
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder().timeout(Duration::from_secs(20)).no_proxy().build().unwrap()
+}
+
+/// One request to `port`; `host` overrides the Host header, `token` is the X-Buriti-Token, `ua` the User-Agent.
+async fn call(port: u16, method: &str, path: &str, host: Option<&str>, token: Option<&str>, ua: Option<&str>, body: Option<Value>) -> (u16, String) {
+    let mut req = client().request(method.parse().unwrap(), format!("http://127.0.0.1:{port}{path}"));
+    if let Some(h) = host {
+        req = req.header("Host", h);
+    }
+    if let Some(t) = token {
+        req = req.header("X-Buriti-Token", t);
+    }
+    if let Some(u) = ua {
+        req = req.header("User-Agent", u);
+    }
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let r = req.send().await.expect("request");
+    let code = r.status().as_u16();
+    (code, r.text().await.unwrap_or_default())
+}
+
+/// What `enable` leaves behind, without the real network listeners.
+fn prime(ips: Vec<Ipv4Addr>, on_state: bool) {
+    let mut l = lan();
+    l.on = on_state;
+    l.pin = PIN.to_string();
+    l.sessions.clear();
+    l.ips = ips;
+    l.fails = 0;
+    l.locks = 0;
+    l.locked_until = None;
+}
+
+#[tokio::test]
+async fn the_gate_through_real_http() {
+    tokio::time::timeout(Duration::from_secs(120), body()).await.expect("the gate test took too long");
+}
+
+async fn body() {
+    let dir = std::env::temp_dir().join(format!("buriti-lan-http-{}-{}", std::process::id(), HistoryStore::new_id()));
+    std::fs::create_dir_all(dir.join("history")).unwrap();
+    let paths = Paths { home: dir.clone(), models: dir.join("models"), engine_dir: dir.join("engine"), history: dir.join("history"), settings_file: dir.join("settings.json") };
+    let history = HistoryStore::open(dir.join("history"), &dir.join("key.bin")).unwrap();
+    let gate_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gate_port = gate_listener.local_addr().unwrap().port();
+    let loop_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let loop_port = loop_listener.local_addr().unwrap().port();
+    let engine: Arc<dyn Engine> = Arc::new(Idle);
+    let state = Arc::new(AppState {
+        whisper: crate::whisper::Whisper::new(paths.clone()),
+        paths,
+        settings: RwLock::new(Settings::default()),
+        engines: Engines { llama: engine.clone(), native: engine },
+        history,
+        downloads: crate::download::Downloads::new(),
+        token: REAL_TOKEN.into(),
+        api_key: RwLock::new("testkey".into()),
+        port: gate_port,
+    });
+    // the extra app, as `enable` serves it (with the peer address), and the normal loopback router for the owner's calls
+    let gate_app = app(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let s1 = tokio::spawn(async move {
+        let _ = axum::serve(gate_listener, gate_app).await;
+    });
+    let s2 = tokio::spawn(async move {
+        let _ = axum::serve(loop_listener, router(state)).await;
+    });
+
+    let me = Ipv4Addr::new(127, 0, 0, 1);
+    let good_host = format!("127.0.0.1:{gate_port}");
+    let mut c = Checks::default();
+
+    // ---- the peer rule: the loopback peer is not private, so the gate refuses it unless the test flag says otherwise
+    prime(vec![me], true);
+    TEST_LOOPBACK_PEER.store(false, Ordering::SeqCst);
+    let (code, _) = call(gate_port, "GET", "/", Some(&good_host), None, None, None).await;
+    c.code("peer: a non-private peer is refused", code, 403);
+    TEST_LOOPBACK_PEER.store(true, Ordering::SeqCst);
+
+    // ---- Host
+    let (code, _) = call(gate_port, "GET", "/", Some(&good_host), None, None, None).await;
+    c.code("host: the right Host serves the page", code, 200);
+    for (name, host) in [("a name", "evil.example:1".to_string()), ("another port", format!("127.0.0.1:{}", gate_port.wrapping_add(1))), ("localhost", format!("localhost:{gate_port}")), ("no port", "127.0.0.1".to_string())] {
+        let (code, _) = call(gate_port, "GET", "/", Some(&host), None, None, None).await;
+        c.code(&format!("host: {name} is refused (page)"), code, 400);
+        let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&host), None, None, Some(json!({ "pin": PIN }))).await;
+        c.code(&format!("host: {name} is refused (pairing with the right PIN)"), code, 400);
+    }
+    c.ok("host: the refused pairings did not create a session", nsess() == 0, nsess());
+
+    // ---- no token / foreign tokens
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), None, None, None).await;
+    c.code("token: none is refused", code, 401);
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some("bogus"), None, None).await;
+    c.code("token: an unknown one is refused", code, 401);
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(REAL_TOKEN), None, None).await;
+    c.code("token: the real session token is refused from the network", code, 401);
+
+    // ---- pairing and the swap
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": "000000" }))).await;
+    c.code("pin: a wrong one is refused", code, 401);
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, Some(CHROME), Some(json!({ "pin": PIN }))).await;
+    c.code("pin: the right one pairs", code, 200);
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let tok_a = v["token"].as_str().unwrap_or("").to_string();
+    c.ok("pin: the answer carries a 48-hex token and the key", tok_a.len() == 48 && v["api_key"] == "testkey", &text);
+    c.ok("pin: the real session token is never in the pairing answer", !text.contains(REAL_TOKEN), "");
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_a), None, None).await;
+    c.code("swap: the paired token is accepted", code, 200);
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some("127.0.0.1:1"), Some(&tok_a), None, None).await;
+    c.code("host: a paired token with a wrong Host is refused", code, 400);
+
+    // ---- /api/lan/* never from the network, even with a paired token
+    let n_before = nsess();
+    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair")] {
+        let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
+        c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
+    }
+    c.ok("manage: the refused calls changed nothing", nsess() == n_before && is_on(), "");
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_a), None, None).await;
+    c.code("manage: the paired token still works after them", code, 200);
+
+    // ---- the list (owner, loopback router) and revoke
+    let lh = format!("127.0.0.1:{gate_port}"); // the guard checks the port of the state
+    let (code, text) = call(loop_port, "GET", "/api/lan", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.code("list: the owner can read it", code, 200);
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let devs = v["devices"].as_array().cloned().unwrap_or_default();
+    c.ok("list: one device with a label, the peer IP and a time", devs.len() == 1 && devs[0]["label"] == "Chrome \u{b7} Windows" && devs[0]["ip"] == "127.0.0.1" && devs[0]["at"].as_u64().unwrap_or(0) > 1_700_000_000, &text);
+    c.ok("list: no token and no User-Agent in it", !text.contains(&tok_a) && !text.contains("Mozilla"), "");
+    let (code, _) = call(loop_port, "GET", "/api/lan", Some(&lh), None, None, None).await;
+    c.code("list: the token is needed even on loopback", code, 401);
+
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, Some("curl/8.0"), Some(json!({ "pin": PIN }))).await;
+    c.code("pair: a second device", code, 200);
+    let tok_b = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
+    let id_a = devs.first().and_then(|d| d["id"].as_str()).unwrap_or("none").to_string();
+    let (code, text) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "id": id_a }))).await;
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    c.ok("revoke: the owner revokes one device", code == 200 && v["removed"] == true && v["devices"].as_array().map(|a| a.len()) == Some(1), &text);
+    let pin2 = v["pin"].as_str().unwrap_or("").to_string();
+    c.ok("revoke: the answer carries a NEW 6-digit PIN", pin2.len() == 6 && pin2 != PIN, &pin2);
+    c.ok("revoke: the new PIN is what the status shows", lan().pin == pin2, "");
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("revoke: the OLD PIN no longer pairs (the disconnected device cannot come back)", code, 401);
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_a), None, None).await;
+    c.code("revoke: the revoked token is refused", code, 401);
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_b), None, None).await;
+    c.code("revoke: the other device keeps working", code, 200);
+    let (code, text) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "id": "unknown" }))).await;
+    c.ok("revoke: an unknown id removes nothing", code == 200 && serde_json::from_str::<Value>(&text).map(|v| v["removed"] == false).unwrap_or(false), &text);
+    c.ok("revoke: an unknown id keeps the PIN", lan().pin == pin2, "");
+    let (code, _) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), None, None, Some(json!({ "id": "x" }))).await;
+    c.code("revoke: it needs the session token on loopback", code, 401);
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": pin2 }))).await;
+    c.code("pair: a third device with the new PIN", code, 200);
+    let (code, text) = call(loop_port, "POST", "/api/lan/revoke-all", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok("revoke-all: the owner disconnects everybody", code == 200 && nsess() == 0, &text);
+    let pin3 = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["pin"].as_str().map(str::to_string)).unwrap_or_default();
+    c.ok("revoke-all: a NEW PIN again", pin3.len() == 6 && pin3 != pin2 && pin3 != PIN, &pin3);
+    let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_b), None, None).await;
+    c.code("revoke-all: the token is refused", code, 401);
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": pin2 }))).await;
+    c.code("revoke-all: the previous PIN no longer pairs", code, 401);
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": pin3 }))).await;
+    c.code("revoke-all: the new PIN pairs", code, 200);
+
+    // ---- history: a device of the network does not see the owner's conversations unless the owner shares them
+    prime(vec![me], true);
+    SHARE_HISTORY.store(false, Ordering::SeqCst);
+    let (code, text) = call(loop_port, "POST", "/api/chats", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.code("history: the owner creates a conversation", code, 200);
+    let owner_id = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["id"].as_str().map(str::to_string)).unwrap_or_default();
+    let (code, _) = call(loop_port, "PUT", &format!("/api/chats/{owner_id}"), Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "title": "owner-secret-title", "messages": [], "model": "" }))).await;
+    c.code("history: the owner names it", code, 200);
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("history: a device pairs", code, 200);
+    let tok_h = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
+    let (code, text) = call(gate_port, "GET", "/api/chats", Some(&good_host), Some(&tok_h), None, None).await;
+    c.ok("history: not shared, the device sees an empty list", code == 200 && text.trim() == "[]", &text);
+    let (code, text) = call(gate_port, "GET", &format!("/api/chats/{owner_id}"), Some(&good_host), Some(&tok_h), None, None).await;
+    c.ok("history: not shared, the device cannot open the owner's conversation by id", code == 404 && !text.contains("owner-secret"), format!("got {code}"));
+    let (code, _) = call(gate_port, "DELETE", &format!("/api/chats/{owner_id}"), Some(&good_host), Some(&tok_h), None, None).await;
+    let _ = code;
+    let (_, text) = call(loop_port, "GET", "/api/chats", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok("history: not shared, the device cannot delete the owner's conversation", text.contains("owner-secret-title"), &text);
+    let (code, text) = call(gate_port, "POST", "/api/chats", Some(&good_host), Some(&tok_h), None, None).await;
+    c.code("history: the device starts its own conversation", code, 200);
+    let remote_id = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["id"].as_str().map(str::to_string)).unwrap_or_default();
+    let (code, _) = call(gate_port, "PUT", &format!("/api/chats/{remote_id}"), Some(&good_host), Some(&tok_h), None, Some(json!({ "title": "device-own-title", "messages": [], "model": "" }))).await;
+    c.code("history: the device saves it", code, 200);
+    let (_, text) = call(gate_port, "GET", "/api/chats", Some(&good_host), Some(&tok_h), None, None).await;
+    c.ok("history: the device sees only its own conversation", text.contains("device-own-title") && !text.contains("owner-secret-title"), &text);
+    let (_, text) = call(loop_port, "GET", "/api/chats", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok("history: the owner does not see the device's conversation", text.contains("owner-secret-title") && !text.contains("device-own-title"), &text);
+    let (code, _) = call(gate_port, "POST", "/api/lan/history", Some(&good_host), Some(&tok_h), None, Some(json!({ "share": true }))).await;
+    c.code("history: the device cannot switch the sharing on", code, 403);
+    c.ok("history: still not shared after that", !share_history(), "");
+    let (code, _) = call(loop_port, "POST", "/api/lan/history", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "share": true }))).await;
+    c.code("history: the owner switches the sharing on", code, 200);
+    let (_, text) = call(gate_port, "GET", "/api/chats", Some(&good_host), Some(&tok_h), None, None).await;
+    c.ok("history: shared, the device sees the owner's conversation", text.contains("owner-secret-title"), &text);
+    let (_, text) = call(loop_port, "GET", "/api/lan", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok("history: the status says shared", serde_json::from_str::<Value>(&text).map(|v| v["share_history"] == true).unwrap_or(false), &text);
+    let (code, _) = call(loop_port, "POST", "/api/lan/history", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "share": false }))).await;
+    c.code("history: the owner switches the sharing off", code, 200);
+    let (_, text) = call(gate_port, "GET", "/api/chats", Some(&good_host), Some(&tok_h), None, None).await;
+    c.ok("history: not shared again, the owner's conversation is hidden again", !text.contains("owner-secret-title"), &text);
+    SHARE_HISTORY.store(true, Ordering::SeqCst);
+    disable_now();
+    c.ok("history: switching the access off forgets the sharing", !share_history(), "");
+    prime(vec![me], true);
+
+    // ---- PIN lock
+    prime(vec![me], true);
+    for i in 0..LOCK_AFTER {
+        let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": "999999" }))).await;
+        c.code(&format!("lock: wrong try {} is a plain 401", i + 1), code, 401);
+    }
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("lock: after 5 wrong tries even the right PIN waits (429)", code, 429);
+    c.ok("lock: no session was created while locked", nsess() == 0, nsess());
+
+    // ---- switched off: nothing passes
+    prime(vec![me], false);
+    let (code, _) = call(gate_port, "GET", "/", Some(&good_host), None, None, None).await;
+    c.code("off: the page is refused", code, 403);
+    let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("off: pairing is refused", code, 403);
+
+    TEST_LOOPBACK_PEER.store(false, Ordering::SeqCst);
+    prime(vec![], false);
+    s1.abort();
+    s2.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(c.failed.is_empty(), "{} of {} gate checks failed:\n  {}", c.failed.len(), c.total, c.failed.join("\n  "));
+    eprintln!("[lan http] {} gate checks passed", c.total);
+}
+
+fn nsess() -> usize {
+    lan().sessions.len()
+}
+
+fn is_on() -> bool {
+    lan().on
+}

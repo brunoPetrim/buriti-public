@@ -97,7 +97,8 @@ fn tight_sits_between_75_and_100_percent() {
     // 16 GB: usable = 16384 - 2457.6 = 13926.4; Llama-1B shape, 2048 tokens: KV 64 MiB
     let a = llama1b();
     let base = 64.0 + OWN_BASE_MB;
-    let at = |w_mb: f64| fit(&spec((w_mb * MB as f64) as u64, Some(a.clone())), 2048, &pc(16), NATIVE, Processor::Cpu);
+    let f = own_repack_factor(NATIVE); // 1.045 on ARM64: the counted weights are the file size times it
+    let at = |w_mb: f64| fit(&spec((w_mb * MB as f64 / f) as u64, Some(a.clone())), 2048, &pc(16), NATIVE, Processor::Cpu);
     let u = 13926.4;
     assert_eq!(at(0.74 * u - base).verdict, Verdict::Fits);
     assert_eq!(at(0.76 * u - base).verdict, Verdict::Tight);
@@ -194,6 +195,22 @@ fn gpu_versus_cpu() {
     // a software renderer is not a GPU
     m.gpu = Some(GpuPick { software: true, ..mx940() });
     assert_eq!(fit(&spec(800 * MB, Some(a)), 2048, &m, NATIVE, Processor::Gpu).memory, "ram");
+}
+
+#[test]
+fn automatic_mode_says_why_it_leaves_a_real_gpu_alone() {
+    let mut m = pc(16);
+    let a = llama1b();
+    // an integrated GPU with a known memory figure: the reason is "integrated", not "does not fit" (which was wrong before)
+    m.gpu = Some(GpuPick { name: "Intel HD 620".into(), vram_mb: Some(4096), discrete: false, software: false });
+    let r = fit(&spec(800 * MB, Some(a.clone())), 2048, &m, NATIVE, Processor::Auto);
+    assert!(r.memory == "ram" && has(&r, "err_fit_hint_gpu_integrated") && !has(&r, "err_fit_hint_gpu_small"));
+    // forced GPU on the same adapter uses it
+    assert_eq!(fit(&spec(800 * MB, Some(a.clone())), 2048, &m, NATIVE, Processor::Gpu).memory, "vram");
+    // a discrete GPU of unknown memory: automatic keeps the processor and says so
+    m.gpu = Some(GpuPick { vram_mb: None, ..mx940() });
+    let r = fit(&spec(800 * MB, Some(a)), 2048, &m, NATIVE, Processor::Auto);
+    assert!(r.memory == "ram" && has(&r, "err_fit_hint_vram_unknown_auto"));
 }
 
 #[test]

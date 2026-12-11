@@ -305,6 +305,19 @@ pub fn effective(e: &Engines, s: &Settings) -> Settings {
     x
 }
 
+/// The engine that WILL serve `s` when it is started, as far as that is known before loading: llama.cpp when the catalog says the
+/// built-in engine does not run this model (the fall back `start` would take at once), else the saved one. A model the built-in
+/// engine only refuses while loading it is not known here (it is judged on the saved engine until the load says otherwise). Pure of
+/// engines: the swap by name (`v1_swap`) judges the memory of the NEW model with this, not with the engine of the model it replaces.
+pub fn planned_kind(paths: &Paths, s: &Settings) -> String {
+    let mut buf = String::new();
+    if decide(&facts(paths, s, None, &mut buf)) == Decision::Configured {
+        s.engine_kind.clone()
+    } else {
+        "llama".to_string()
+    }
+}
+
 /// Waits until the engine that serves `s` after `start` is ready, following a fall back: a refusal of the built-in engine is not an
 /// error while the fall back takes over (the watcher of `start` acts within about 200 ms), and `need_install` is the answer when
 /// llama.cpp is missing. `Err` carries the text to show. Used by the `/v1` model switch.

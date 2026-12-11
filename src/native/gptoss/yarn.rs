@@ -75,6 +75,25 @@ impl Yarn {
     }
 }
 
+impl Yarn {
+    /// Dense models (Qwen3 R1-0528-8B, GGUF `rope.scaling.type = yarn`): the frequency of every pair, `theta^(-2k/n) * (freq_scale * (1 - mix) + mix)`,
+    /// with the same blend as `cos_sin`, plus the factor that multiplies cos and sin (`attn_factor * (1 + 0.1 ln(1/freq_scale))`, what ggml does
+    /// when `ext_factor != 0`; llama.cpp passes the file's `rope.scaling.attn_factor`, 1 when absent). The engine then rotates by
+    /// `pos * freq` (`model.rs::rope`) like every other dense model. `beta_fast` 32, `beta_slow` 1, `ext_factor` 1 and the floor/ceil of the
+    /// correction zone are llama.cpp b12606's defaults for a file that does not carry the `yarn_*` keys.
+    pub(crate) fn dense_pair_freqs(n_dims: usize, base: f32, n_ctx_orig: usize, factor: f32, attn_factor: f32) -> (Vec<f32>, f32) {
+        let y = Yarn { n_dims, n_ctx_orig, base, freq_scale: 1.0 / factor, ext_factor: 1.0, attn_factor, beta_fast: 32.0, beta_slow: 1.0, truncate: true };
+        let corr = y.corr_dims();
+        let freqs = (0..n_dims / 2)
+            .map(|k| {
+                let mix = Self::ramp(corr[0], corr[1], 2 * k) * y.ext_factor;
+                base.powf(-(2.0 * k as f32) / n_dims as f32) * (y.freq_scale * (1.0 - mix) + mix)
+            })
+            .collect();
+        (freqs, attn_factor * (1.0 + 0.1 * (1.0 / y.freq_scale).ln()))
+    }
+}
+
 /// Rotates one head in place with the tables of `Yarn::cos_sin` (NeoX pairs).
 pub(crate) fn rope_neox(x: &mut [f32], cos: &[f32], sin: &[f32]) {
     let h = x.len() / 2;
@@ -92,6 +111,27 @@ mod tests {
 
     fn close(name: &str, a: f32, b: f64, tol: f64) {
         assert!(((a as f64) - b).abs() <= tol * b.abs().max(1.0), "{name}: got {a}, expected {b}");
+    }
+
+    #[test]
+    fn dense_yarn_of_qwen3_r1_0528_matches_the_double_precision_reference() {
+        // Qwen3 8B R1-0528 (n_dims 128, base 1e6, original context 32768, factor 4): zone [23, 40] (floor of 23.596, ceil of 39.651);
+        // expected values computed in double precision by node from the same formulas (see DECISION-DRAFT of v1)
+        let (f, ms) = Yarn::dense_pair_freqs(128, 1.0e6, 32768, 4.0, 1.0);
+        assert_eq!(f.len(), 64);
+        close("mscale", ms, 1.138629436111989, 1e-6);
+        for (k, want) in [(0, 1.0), (5, 0.33982083289425596), (23, 0.0069783058485986633), (31, 0.00080295972754523034), (32, 0.00060294117647058821), (40, 0.000044456985250973067), (41, 0.000035825314255924068), (63, 3.1023444018792988e-7)] {
+            assert!(((f[k] as f64) - want).abs() <= 2e-6 * want, "pair {k}: {} vs {want}", f[k]);
+        }
+        // the file's own attn_factor multiplies the magnitude
+        close("mscale with attn_factor 0.5", Yarn::dense_pair_freqs(128, 1.0e6, 32768, 4.0, 0.5).1, 0.5 * 1.138629436111989, 1e-6);
+        // and the dense frequencies agree with the table of the gpt-oss path (same formulas) at a short position
+        let y = Yarn { n_dims: 128, n_ctx_orig: 32768, base: 1.0e6, freq_scale: 0.25, ext_factor: 1.0, attn_factor: 1.0, beta_fast: 32.0, beta_slow: 1.0, truncate: true };
+        let (c, s) = y.cos_sin(7);
+        for k in 0..64 {
+            let a = 7.0 * f[k];
+            assert!((c[k] - a.cos() * ms).abs() < 2e-3 && (s[k] - a.sin() * ms).abs() < 2e-3, "pair {k}");
+        }
     }
 
     #[test]

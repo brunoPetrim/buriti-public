@@ -135,6 +135,8 @@
       <li data-i18n="42b54377">이전 대화를 모아 둔 사이드바가 있는 채팅 UI. 대화는 <strong>저장 시 암호화</strong>됩니다.</li>
       <li data-i18n="4c34693f"><strong>서식이 적용된 답변</strong>(0.6.1 신규): 펜스로 감싼 코드는 언어 이름과 <strong>복사</strong> 버튼이 있는 상자에 표시되며, JavaScript, TypeScript, JSON, Go, Rust, Python, Java, PHP, HTML(안의 <code>&lt;script&gt;</code>와 <code>&lt;style&gt;</code> 포함), CSS, shell과 <code>curl</code>, 그리고 markdown에 색이 입혀집니다. 제목, 목록, 표, 인용, 굵게, 기울임, 인라인 코드는 각각의 모양으로 그려집니다. 각 답변에는 <strong>원본 텍스트 보기 / 서식 적용해서 보기</strong> 전환 버튼과 <strong>메시지 복사</strong> 버튼이 있습니다. 저장되는 것과 복사되는 것은 항상 원본 텍스트입니다. 모델의 텍스트는 절대 HTML로 바뀌지 않으며 링크는 클릭할 수 없습니다(링크는 일반 텍스트 뒤에 주소가 붙어 표시됩니다). 색은 읽기를 돕는 용도일 뿐 완전한 파서가 아닙니다. 드문 구문은 잘못된 색이 입혀질 수 있지만 글자가 틀리는 일은 없습니다. 실제 브라우저나 화면 읽기 프로그램에서는 아직 시험하지 않았습니다.</li>
       <li data-i18n="5cdaacbf"><strong>모델 카탈로그</strong>: 제공자, 출시일, 크기, 라이선스, 강점, "추천 용도" 메모와 함께 "내 PC에 추천" 힌트를 보여 줍니다. 또는 이미 디스크에 있는 아무 <code>.gguf</code> 파일이나 MLX 폴더를 Buriti에 지정하세요.</li>
+      <li data-i18n="a95c507f"><strong>내 네트워크의 다른 컴퓨터에서 사용하기:</strong> 상단 바의 버튼 하나(기본값은 꺼짐이며 시작할 때마다 다시 꺼집니다)로 같은 가정 또는 사무실 네트워크의 다른 컴퓨터가 웹 페이지를 열거나, CLI를 실행하거나, 코드 편집기를 내 Buriti로 연결할 수 있습니다. 입력할 주소와 6자리 PIN이 표시되며, 개인 주소만 허용되고(Internet은 절대 불가) PIN은 켤 때마다, 그리고 기기 연결을 끊을 때마다 바뀝니다. 저장된 대화는 비공개로 유지됩니다. 각 기기는 자신만의 빈 기록으로 시작하며, 내 기록을 보여 주려면 확인란을 직접 선택해야 합니다.</li>
+      <li data-i18n="a260a0b3"><strong>Buriti 테스트를 도와주세요</strong>(0.7.0 신규): 도움말 화면의 버튼이 내 컴퓨터에서 짧은 점검 모음을 실행합니다(선택한 모델을 불러오고, 몇 가지 답변을 정답으로 알려진 답변과 비교하며, 로컬 API 경로를 호출합니다. 그래픽 카드와 llama.cpp와의 비교는 선택 사항입니다). 중지 버튼도 있습니다. 하드웨어 정보만 담고 개인 정보는 전혀 없는 영어 보고서를 작성하며, 복사하거나 다운로드하거나 이슈에 첨부할 수 있습니다. 실제 브라우저에서는 아직 시도해 보지 않았습니다.</li>
       <li data-i18n="86f4992d">단계별 첫 실행 가이드: 엔진을 고르고, 모델을 고르고, 채팅을 시작합니다.</li>
       <li data-i18n="114716be">UI에서 설정: 엔진, 모델, CPU 스레드, 컨텍스트 크기, GPU 레이어, 포트.</li>
       <li data-i18n="70557916"><strong>Buriti Code</strong>: OpenAI 호환 API(<code>/v1</code>)에 더해, 0.6.0에서 새로 Anthropic 호환 API(<code>POST /v1/messages</code>)와 Ollama 형식 API(<code>/api/chat</code>, <code>/api/generate</code> 등)를 제공합니다. 모두 <code>127.0.0.1</code>에서 같은 서버에 나란히 동작하므로, 이 셋 중 어느 것을 위해 만들어진 편집기와 도구든 불러온 모델을 채팅과 중간 채우기(fill-in-the-middle) 자동 완성에 사용할 수 있습니다. 앱의 API 키는 항상 필요합니다. <a href="#code">자세한 내용은 아래를 참고하세요.</a></li>
@@ -684,7 +686,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="cfcb7821">GPU 지원은 보급형 카드 한 종에서만 측정했습니다.</li>
       <li data-i18n="43250925">아직 미리 빌드된 바이너리, 설치 프로그램, 코드 서명이 없습니다.</li>
       <li data-i18n="91936da2">MLX 모델(macOS 전용)은 Windows에서 테스트 파일로 빌드하고 테스트했습니다. 실제 Qwen3 MLX 모델은 CI의 macOS 러너에서 실행되었지만, Mac에서 직접 손으로 써 본 사람은 없습니다.</li>
-      <li data-i18n="20cb643f">이 버전의 프로그램에는 아직 없는 것: 요청별 <code>keep_alive</code>(Ollama 형식 API는 받아들이지만 효과 없음), 초안 모델을 쓰는 추측 디코딩, 이름을 붙인 사용자 지정 모델. 이 페이지에서 "0.6.0 신규"로 표시된 모든 것(Buriti CLI, Anthropic 호환 API와 Ollama 형식 API, Safetensors 탭, 연속 배치 처리, llama.cpp로의 자동 전환)은 새로운 것이라 나머지보다 테스트가 적으며, 실제 서드파티 클라이언트나 Mac에서는 시도하지 않았습니다.</li>
+      <li data-i18n="cb6966fc">이 버전의 프로그램에는 아직 없는 것: 초안 모델을 쓰는 추측 디코딩, 이름을 붙인 사용자 지정 모델. 이 페이지에서 "0.6.0 신규"로 표시된 모든 것(Buriti CLI, Anthropic 호환 API와 Ollama 형식 API, Safetensors 탭, 연속 배치 처리, llama.cpp로의 자동 전환)은 새로운 것이라 나머지보다 테스트가 적으며, 실제 서드파티 클라이언트나 Mac에서는 시도하지 않았습니다. 0.7.0의 네트워크 접속, GPU 선택기, "Buriti 테스트를 도와주세요" 점검 모음은 더 새로운 것으로, 두 번째 컴퓨터, 실제 브라우저, 스크린 리더로는 시도한 적이 없습니다.</li>
       <li data-i18n="ccec4ad9">ARM64에서 0.6.0의 재패킹 커널은 에뮬레이션으로만 정확성을 증명했습니다. ARM 하드웨어에서는 아무것도 실행하지 않았으므로 ARM 속도는 알 수 없으며, 위의 수치는 여전히 이전 커널을 설명합니다.</li>
       <li data-i18n="c86b71c7">ARM64에서 자체 엔진은 올바르게 동작하지만(에뮬레이션, 크로스 컴파일, 자가 테스트, CI 러너로 검증) llama.cpp보다 확연히 느립니다. 실제 휴대폰, Raspberry Pi, Windows ARM 머신으로는 테스트하지 않았고, 속도 수치는 공유 CI 러너에서 나온 것입니다.</li>
     </ul>
@@ -711,7 +713,7 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="d1cdf3c0">속도를 측정할 때는 llama.cpp와 번갈아 실행하고, 식은 상태에서 3회 이상 반복하며, 조건을 함께 보고하세요. 노이즈를 향상이라고 부르지 마세요.</li>
       <li data-i18n="89ee24d6">서드파티 코드와 바이너리는 신뢰할 수 없는 것으로 취급하세요. 무엇이든 실행하기 전에 검토하세요.</li>
     </ul>
-    <p data-i18n="fad65bbb"><code>cargo test</code>로 테스트를 실행하세요(2026-12-08 기준 1,100개 넘는 단위 테스트). 이슈, Linux, macOS, ARM 컴퓨터의 테스트 보고, 번역 검토는 모두 <a href="https://github.com/brunoPetrim/buriti-public">GitHub 저장소</a>에서 환영합니다.</p>
+    <p data-i18n="b3399851"><code>cargo test</code>로 테스트를 실행하세요(2026-12-10 기준 1,400개 넘는 단위 테스트). 이슈, Linux, macOS, ARM 컴퓨터의 테스트 보고, 번역 검토는 모두 <a href="https://github.com/brunoPetrim/buriti-public">GitHub 저장소</a>에서 환영합니다.</p>
   </div>
 </section>
 

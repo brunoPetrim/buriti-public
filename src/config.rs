@@ -310,8 +310,8 @@ pub fn free_local_port(start: u16) -> u16 {
 /// Most per-model keep-loaded entries kept in the settings.
 pub const MAX_IDLE_MODELS: usize = 64;
 
-/// Per-model keep-loaded overrides (D146): keys are model ids (a `.gguf` file name or `mlx/<id>`), values `never` or 1 to 1440
-/// minutes. Anything else is refused (the interface only offers valid values), so a typo is not silently lost.
+/// Per-model keep-loaded overrides (D146): keys are model ids (a `.gguf` file name or `mlx/<id>`), values `never`, `now` (unload right
+/// after each answer, D219) or 1 to 1440 minutes. Anything else is refused (the interface only offers valid values), so a typo is not silently lost.
 fn sanitize_idle_models(m: std::collections::BTreeMap<String, String>) -> Result<std::collections::BTreeMap<String, String>, String> {
     if m.len() > MAX_IDLE_MODELS {
         let n = MAX_IDLE_MODELS.to_string();
@@ -324,7 +324,7 @@ fn sanitize_idle_models(m: std::collections::BTreeMap<String, String>) -> Result
         }
         let v = v.trim().to_ascii_lowercase();
         if !matches!(v.as_str(), "never" | "now") && !v.parse::<u32>().is_ok_and(|n| (1..=1440).contains(&n)) {
-            return Err(crate::errcode::coded("err_idle_model_value", &[], "Invalid keep-loaded time (use never, or 1 to 1440 minutes)."));
+            return Err(crate::errcode::coded("err_idle_model_value", &[], "Invalid keep-loaded time (use never, now, or 1 to 1440 minutes)."));
         }
         // "007" and "7" are the same time; keep one spelling
         let v = if matches!(v.as_str(), "never" | "now") { v } else { v.parse::<u32>().unwrap_or(0).to_string() };

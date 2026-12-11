@@ -292,13 +292,24 @@ async fn put(st: &Shared, s: &Settings) {
     *st.settings.write().await = s.clone();
 }
 
+/// The machine context a swap to `target` is judged with: the engine that WILL serve the new model (llama.cpp when the catalog says
+/// the built-in engine does not run it, `fallback::planned_kind`), not the engine of the model it replaces and not blindly the saved
+/// one. A model the built-in engine only refuses while loading is judged on the saved engine (that is all that is known before).
+async fn swap_fit_context(st: &Shared, cur: &Settings, target: &Target) -> crate::fit_api::FitContext {
+    let mut next = cur.clone();
+    (next.model, next.model_path) = (target.model.clone(), String::new());
+    // `BURITI_PLANT_N2=1` (tests only) plants the old defect: judge on the saved engine again
+    let engine = if crate::idle::plant(1) { cur.engine_kind.clone() } else { crate::fallback::planned_kind(&st.paths, &next) };
+    crate::fit_api::context(st, &crate::fit_api::Overrides { engine: Some(engine), ..Default::default() }).await
+}
+
 /// Replaces the loaded model with `target`. The caller holds the exclusive side of the gate.
 async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Result<(), SwapErr> {
     // memory (the project premise: adapt to the machine). One model is resident, so the loaded one is given back before the new
-    // one starts; `fit_api::context` counts what the running engine holds as available for exactly that reason. The new model starts
-    // on the SAVED engine (the built-in one may refuse it and fall back to llama.cpp, D203), so that is the engine judged here.
+    // one starts; `fit_api::context` counts what the running engine holds as available for exactly that reason. The new model is
+    // judged on the engine that will serve it (the built-in one, or llama.cpp where the catalog says the built-in one cannot run it).
     if !target.mlx {
-        let fc = crate::fit_api::context(st, &crate::fit_api::Overrides { engine: Some(cur.engine_kind.clone()), ..Default::default() }).await;
+        let fc = swap_fit_context(st, &cur, &target).await;
         let r = fc.eval(&ModelSpec::of_file(&target.path), &st.paths);
         if refuses(r.verdict) {
             return Err(SwapErr::NoFit(crate::errcode::english(&r.reason)));

@@ -36,3 +36,62 @@ HOW TO RECORD ANOTHER FAMILY (never edit an existing golden: add a new file)
   4. Run it twice and compare the two files byte for byte; node tools/ci-models.js check must pass.
   5. Say in `recorded.how` the machine, the build and the variable (the tool writes a generic text; edit it before committing).
   `node tools/ci-models.js check` lists the families that have no golden in each set (it is also printed in the validate-models report).
+
+PROVENANCE OF EVERY NEW GOLDEN (added 2026-12-09, n1; so that a golden can always be reproduced)
+The Llama 3.2 1B drift of D216/D221 could not be traced because the file said only "a build of the working tree of 2026-12-04". From now on,
+every golden you record (in either set, and convert-golden.json) must carry the facts below in `recorded.how`; the tool writes a generic
+sentence, so edit the file before it is committed and record each fact:
+  1. SOURCE: the commit hash of the tree the executable was built from (`git rev-parse HEAD`), or, when the tree had uncommitted changes (the
+     owner's usual case), the hash of the tree: `git stash create` prints a commit for it, or hash the sorted list of `git ls-files -s`
+     plus `git diff HEAD | sha256sum`. Never "the working tree of <date>" alone.
+  2. BINARY: the SHA-256 of the exact executable that was run (`certutil -hashfile <exe> SHA256` on Windows, `sha256sum` elsewhere), its
+     profile (dev = opt-level 3, or release+LTO) and the Rust version (`rustc -V`) plus the target triple.
+  3. MACHINE: operating system and version, CPU model, the instruction sets the program selected (AVX2/F16C, NEON mode; the first lines of
+     the engine log say it), the number of threads, and whether the processor was forced to cpu.
+  4. ENVIRONMENT: every BURITI_* variable that was set (or the words "none set"): BURITI_ROPE_F64, BURITI_NO_REPACK, BURITI_NO_REPACK_Q6,
+     BURITI_FORCE_GENERIC, BURITI_NEON_MODE, BURITI_FLOAT_ACT, BURITI_ACT_GGML, BURITI_PREFILL_BATCH, BURITI_MM_*. Also the BURITI_HOME
+     settings that change the run (threads, context length) if they were not the defaults.
+  5. MODEL: the SHA-256 of the .gguf (it is in the file name and must equal src/catalog.rs or formats.json) and where the file came from.
+  6. CHECK: the date, and the command line (with `--golden-dir` if it was not the default), and "recorded twice, byte-identical" (or say
+     it was recorded once).
+When a later run drifts from a golden, rebuild the SOURCE of item 1 and run it the way items 2 to 4 say before blaming the code: the drift of
+D216/D221 can only be settled by that comparison. Do NOT re-record an old file to make a run pass: add the new golden under a new name and
+keep the old one, so that both builds stay comparable.
+
+HOW TO RECORD WITH THE PROVENANCE (added 2026-12-10, s1; D223 item 4)
+  Since this date `--record` writes most of the provenance list above by itself, into `recorded` (nothing third-party is run; the tool only reads):
+    executable_sha256, executable_bytes   SHA-256 and size of the file given in --bin, computed in Node
+    buriti_env                            the BURITI_* variables set in the process (a value that looks like a path is written as "<set, value not recorded>")
+    host                                  node version, OS, OS release, CPU architecture
+    model_sha256_argument                 the --sha256 given (null when the tool had to compute it); the file name and size are in `model`
+    command                               the command line, with paths and free text replaced by <bin>, <file>, <how>...
+    date                                  --date, else today
+    source                                --source <commit-or-tree-hash>; the tool CANNOT know it. Without it a WARNING is printed (and kept in the
+                                          run's notes), the golden is still written and `source` is null: add it before committing.
+    how                                   --how "<text>" or --how-file <path>, stored VERBATIM. Without them the old generic sentence is written
+                                          (edit it). Say in it: machine and CPU, the profile and rustc, the instruction sets the engine log shows,
+                                          "recorded twice, byte-identical", where the .gguf came from.
+  The exact command (one line per file; run it twice and compare the two files byte for byte):
+        node tools/models-run.js run --bin <copy of the exe> --file <model.gguf> --label <catalog id> --sha256 <64 hex of the file>              --kind family --id <catalog id> --record --golden-dir <empty folder> --source <git rev-parse HEAD, or the tree hash>              --how "Windows 10 x86-64, i7-7500U (AVX2/F16C), dev profile (opt-level 3), rustc 1.xx, recorded twice byte-identical, file from <where>"
+  The same options exist for `convert --record`. Goldens recorded before this date have none of the new fields and stay valid: `node tools/ci-models.js
+  check` validates them only when they are present (source = 7 to 64 hex, executable_sha256 = 64 hex, buriti_env keys BURITI_*, host with node/os/arch).
+
+TWO MORE DEEPSEEK-R1 DISTILLS (prepared 2026-12-09 by agent v1; NOTHING recorded yet)
+  Files (unsloth, Q4_K_M; the catalog entries are in src/catalog.rs with native false):
+    deepseek-r1-0528-qwen3-8b   DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf   5,027,785,216 bytes  sha256 a86349a4180c4e6bb43f874c29c404fa2be3f90b15509bd6d86f697dba724ec1
+    deepseek-r1-distill-qwen-7b DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf 4,683,073,248 bytes  sha256 78272d8d32084548bd450394a560eb2d70de8232ab96a725769b1f9171235c1c
+  WHEN: only AFTER (1) the owner-authorized llama.cpp comparison passed (tools/compare-deepseek-r1-new.ps1) and `native` was flipped to true,
+        and (2) the YaRN dense path (src/native/gptoss/yarn.rs::dense_pair_freqs, used by model.rs for the R1-0528 file) is in the tree the
+        golden is recorded from. A golden recorded before either would freeze an engine that is not validated.
+  HOW (same as "HOW TO RECORD ANOTHER FAMILY" above, default set, no BURITI_* variable, empty --golden-dir, then copy only the new file):
+        node tools/models-run.js run --bin <copy of the exe> --file <model.gguf> --label <catalog id> --sha256 <64 hex above> \
+             --kind family --id <catalog id> --record --golden-dir <empty folder>
+        record twice and compare the two files byte for byte; node tools/ci-models.js check must pass.
+  BUILD: do NOT record from the debug build of an agent's working tree. Use a build of the merged tree after the lead's full test run, the same
+        way as the 2026-12-04 set (a copy of the exe, so a later rebuild cannot change it), and say in recorded.how the machine, the commit and
+        that no diagnostic variable was set. A debug (dev profile = opt-level 3) build is what the existing goldens used; the CI uses release+LTO
+        and that confound is known (see above), so a golden recorded from a debug build is only valid for the debug-vs-release known confound.
+  PROMPTS: the 3 prompts of prompts.json run through /v1/chat/completions; for these two models the answer starts inside <think>, so 24 tokens
+        are mostly reasoning text: that is fine for a regression golden (it pins the logits path), and it says nothing about answer quality.
+  FAMILIES (tools/ci-models.js): NOT added. Both files are 4.7 to 5.0 GB; add them only if the CI machine has the disk for one more download
+        (the OLMoE family at 4.2 GB is already marked as tight on the 7 GB macOS machine).

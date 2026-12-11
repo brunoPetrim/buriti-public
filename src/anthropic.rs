@@ -324,6 +324,8 @@ pub fn convert(body: &Value, raw: &str, count: bool) -> Result<Converted, String
             "max_tokens" | "stop_sequences" | "stream" | "temperature" | "top_p" | "top_k" => true,
             // bookkeeping and hints that change nothing about what the model can do
             "metadata" | "cache_control" | "context_management" => true,
+            // Buriti extension (not in the Anthropic API; a client sends it through its `extra_body`): how long the model stays loaded
+            "keep_alive" => true,
             "service_tier" => v == "auto" || v == "standard_only",
             "output_config" => v.as_object().is_some_and(|o| o.iter().all(|(k, v)| v.is_null() || k == "effort")),
             _ => false,
@@ -429,6 +431,10 @@ pub fn convert(body: &Value, raw: &str, count: bool) -> Result<Converted, String
         if !names.is_empty() {
             chat["tool_choice"] = mapped;
         }
+    }
+    if get("keep_alive").is_some() && !crate::idle::plant(4) {
+        crate::idle::parse_keep_alive(body)?;
+        chat["keep_alive"] = body["keep_alive"].clone();
     }
     chat["model"] = json!(model.clone().unwrap_or_default());
     let raw = J::Obj(vec![("tools".into(), J::Arr(tools_raw))]).render(tools::Style::Compact);
@@ -872,11 +878,17 @@ struct Live {
 }
 
 /// `POST /v1/messages`
-pub async fn messages_handler(State(st): State<Shared>, raw: Bytes) -> Response {
-    let (body, text) = match parse(&raw) {
+pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    let (mut body, text) = match parse(&raw) {
         Ok(p) => p,
         Err(r) => return r,
     };
+    // `X-Buriti-Keep-Alive`: the body field wins, the header comes next (for clients that cannot put a field in the body)
+    if !crate::idle::plant_s2(1) {
+        if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+            return bad(e);
+        }
+    }
     let mut conv = match convert(&body, &text, false) {
         Ok(c) => c,
         Err(e) => return bad(e),

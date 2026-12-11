@@ -57,10 +57,12 @@ pub fn this_asset() -> Option<&'static str> {
     asset_name(std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// The idle limit for the `idle_unload` setting: `never` keeps it, minutes are minutes, anything else is the automatic mode.
+/// The idle limit for the `idle_unload` setting: `never` keeps it, `now` stops it right after each answer, minutes are minutes,
+/// anything else is the automatic mode.
 pub fn idle_limit(setting: &str) -> Option<Duration> {
     match setting {
         "never" => None,
+        "now" => Some(Duration::ZERO),
         s => Some(Duration::from_secs(s.parse::<u64>().ok().filter(|m| *m > 0).unwrap_or(AUTO_IDLE_MINUTES) * 60)),
     }
 }
@@ -312,8 +314,32 @@ impl Whisper {
 
     /// Transcribes one audio: starts the server if needed, sends the job, maps the answer.
     pub async fn transcribe(self: &Arc<Self>, s: &Settings, job: Job) -> Result<Transcript, String> {
-        let _busy = Busy::new(self);
-        *self.limit.lock().unwrap_or_else(|e| e.into_inner()) = idle_limit(&s.idle_unload);
+        self.transcribe_keep(s, job, None).await
+    }
+
+    /// `transcribe` with the `keep_alive` of the request (same meaning as for the chat model: seconds or a duration, 0 = stop the
+    /// server right after the answer, -1 = keep it running; none = the `idle_unload` setting). It stays in force until the next
+    /// request, which goes back to the setting if it gives none. The idle watcher still ticks every 15 s, so a time is exact to
+    /// about that much (0 is exact: the server is stopped when the answer is over).
+    pub async fn transcribe_keep(self: &Arc<Self>, s: &Settings, job: Job, keep: Option<crate::idle::KeepAlive>) -> Result<Transcript, String> {
+        let keep = if crate::idle::plant(3) { None } else { keep }; // planted defect: the request value is ignored
+        let limit = match keep {
+            None => idle_limit(&s.idle_unload),
+            Some(crate::idle::KeepAlive::Forever) => None,
+            Some(crate::idle::KeepAlive::For(d)) => Some(d),
+        };
+        let r = {
+            let _busy = Busy::new(self);
+            *self.limit.lock().unwrap_or_else(|e| e.into_inner()) = limit;
+            self.transcribe_job(s, job).await
+        };
+        if limit == Some(Duration::ZERO) {
+            self.stop_if_idle().await;
+        }
+        r
+    }
+
+    async fn transcribe_job(self: &Arc<Self>, s: &Settings, job: Job) -> Result<Transcript, String> {
         let (port, prefix) = self.ensure(s).await?;
         let boundary = format!("buriti-{}", random_hex(12));
         let fields = job_fields(&job);

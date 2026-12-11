@@ -137,6 +137,160 @@ pub fn parse_keep_alive(body: &serde_json::Value) -> Result<Option<KeepAlive>, S
     }
 }
 
+/// The HTTP header that carries `keep_alive` for clients that cannot put a field in the body (Anthropic and OpenAI-Responses clients).
+pub const KEEP_ALIVE_HEADER: &str = "x-buriti-keep-alive";
+/// The same name as shown in messages (header names are case-insensitive).
+const KEEP_ALIVE_HEADER_SHOWN: &str = "X-Buriti-Keep-Alive";
+
+/// Reads the `X-Buriti-Keep-Alive` header with the same parser and values as the body field (seconds, "5m", 0, -1). `Ok(None)` when
+/// the header is absent or empty; a bad value is an error that names the HEADER. The value is only read here: it is never logged and
+/// never passed to the engine child as an argument.
+pub fn keep_alive_from_headers(headers: &axum::http::HeaderMap) -> Result<Option<KeepAlive>, String> {
+    let Some(v) = headers.get(KEEP_ALIVE_HEADER) else { return Ok(None) };
+    let help = || KEEP_ALIVE_HELP.replace("`keep_alive`", &format!("`{KEEP_ALIVE_HEADER_SHOWN}`"));
+    let text = v.to_str().map_err(|_| help())?.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    parse_keep_alive(&serde_json::json!({ "keep_alive": text })).map_err(|_| help())
+}
+
+/// Applies the header to a JSON body: the BODY wins (a non-null `keep_alive` stays as it is), else the header's value becomes the
+/// body's field, which every route already reads. A bad header is refused even when the body has its own value.
+pub fn apply_header_keep_alive(headers: &axum::http::HeaderMap, body: &mut serde_json::Value) -> Result<(), String> {
+    let from_header = keep_alive_from_headers(headers)?;
+    if from_header.is_none() || !body.is_object() {
+        return Ok(());
+    }
+    let has_body_value = body.get("keep_alive").is_some_and(|k| !k.is_null());
+    if has_body_value && !plant_s2(2) {
+        return Ok(());
+    }
+    let text = headers.get(KEEP_ALIVE_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_string();
+    body["keep_alive"] = serde_json::Value::String(text);
+    Ok(())
+}
+
+/// Test-only: `BURITI_PLANT_S2=<n>` plants defect `n` of the header work: 1 = `/v1/messages` ignores the header, 2 = the header wins
+/// over the body. Never true outside tests.
+pub fn plant_s2(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_S2").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// Test-only: `BURITI_PLANT_N2=<n>` plants defect `n` in the real code, to prove the tests reprove it. Never true outside tests.
+pub fn plant(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_N2").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// How long a separate resident model (the dedicated embeddings model, the reranker) stays loaded after an answer: the request's
+/// `keep_alive` when it gave one, else `default`. `None` = never unload, `Some(0)` = unload right after the answer.
+pub fn resident_limit(default: Duration, keep: Option<KeepAlive>) -> Option<Duration> {
+    match keep {
+        None => Some(default),
+        Some(KeepAlive::Forever) => None,
+        Some(KeepAlive::For(d)) => Some(d),
+    }
+}
+
+/// What the watcher of a [`ResidentSlot`] does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReapStep {
+    /// the model was idle for its limit: it has been dropped
+    Dropped,
+    /// look again after this long (never more than [`REAP_TICK`], so a shorter `keep_alive` of a later request is noticed)
+    Wait(Duration),
+}
+
+/// Longest sleep of the watcher of a [`ResidentSlot`].
+pub const REAP_TICK: Duration = Duration::from_secs(30);
+
+struct Slotted<T> {
+    path: std::path::PathBuf,
+    value: Arc<T>,
+    last_used: Instant,
+    limit: Option<Duration>,
+}
+
+/// The one resident model of a kind (dedicated embeddings model, reranker) with its own idle rule. `keep_alive` of a request sets the
+/// limit that applies after that request (Ollama's meaning, same parser as the chat model); a request that gives none goes back to
+/// the default. Time is passed in, so tests need no sleeping.
+pub struct ResidentSlot<T> {
+    m: Mutex<Option<Slotted<T>>>,
+}
+
+impl<T> ResidentSlot<T> {
+    pub const fn new() -> Self {
+        Self { m: Mutex::new(None) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Slotted<T>>> {
+        self.m.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The resident model when it is this file; counts as a use now with the limit of this request.
+    pub fn hit(&self, path: &std::path::Path, limit: Option<Duration>, now: Instant) -> Option<Arc<T>> {
+        let mut g = self.lock();
+        let x = g.as_mut().filter(|x| x.path == path)?;
+        (x.last_used, x.limit) = (now, limit);
+        Some(x.value.clone())
+    }
+
+    /// Makes this the resident model (replaces another one).
+    pub fn put(&self, path: std::path::PathBuf, value: Arc<T>, limit: Option<Duration>, now: Instant) {
+        *self.lock() = Some(Slotted { path, value, last_used: now, limit });
+    }
+
+    /// End of a request: the idle time counts from now. A limit of zero drops the model at once (returns true).
+    pub fn finish(&self, path: &std::path::Path, limit: Option<Duration>, now: Instant) -> bool {
+        let mut g = self.lock();
+        let Some(x) = g.as_mut().filter(|x| x.path == path) else { return false };
+        (x.last_used, x.limit) = (now, limit);
+        if limit.is_some_and(|l| l.is_zero()) && !plant(2) {
+            *g = None;
+            return true;
+        }
+        false
+    }
+
+    /// One step of the watcher of `path`; `None` = it is no longer the resident model (replaced or already dropped): stop watching.
+    pub fn step(&self, path: &std::path::Path, now: Instant) -> Option<ReapStep> {
+        let mut g = self.lock();
+        let (last_used, limit) = g.as_ref().filter(|x| x.path == path).map(|x| (x.last_used, x.limit))?;
+        let idle = now.saturating_duration_since(last_used);
+        Some(match limit {
+            Some(l) if idle >= l => {
+                *g = None;
+                ReapStep::Dropped
+            }
+            Some(l) => ReapStep::Wait((l - idle).clamp(Duration::from_millis(50), REAP_TICK)),
+            None => ReapStep::Wait(REAP_TICK),
+        })
+    }
+
+    pub fn is_resident(&self, path: &std::path::Path) -> bool {
+        self.lock().as_ref().is_some_and(|x| x.path == path)
+    }
+
+    /// Drops the resident model now.
+    pub fn clear(&self) {
+        *self.lock() = None;
+    }
+}
+
+/// Watches the resident model of `path` until it is dropped (idle) or replaced; `dropped` is called once when the idle limit drops it.
+pub async fn reap_loop<T: Send + Sync + 'static>(slot: &'static ResidentSlot<T>, path: std::path::PathBuf, dropped: fn()) {
+    loop {
+        match slot.step(&path, Instant::now()) {
+            None => return,
+            Some(ReapStep::Dropped) => {
+                dropped();
+                return;
+            }
+            Some(ReapStep::Wait(d)) => tokio::time::sleep(d).await,
+        }
+    }
+}
+
 /// What the loaded model's idle layer knows (for `/api/loaded`, `/api/ps` and the Settings screen).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeepInfo {
@@ -853,3 +1007,7 @@ mod tests {
         assert_eq!(idle_minutes("30", 64_000, gb), 30);
     }
 }
+
+#[cfg(test)]
+#[path = "keep_alive_routes_tests.rs"]
+mod routes_tests;

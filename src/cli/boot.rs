@@ -77,6 +77,8 @@ pub async fn build(headless: bool) -> Result<(Built, Paths), String> {
 
 /// Stops everything an instance started (the engines, Whisper, a conversion in progress).
 pub async fn shutdown(state: &Shared) {
+    crate::lan::disable_now();
+    crate::helpme::job::stop_all();
     state.engines.llama.stop().await;
     state.engines.native.stop().await;
     state.whisper.stop().await;

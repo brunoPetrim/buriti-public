@@ -101,7 +101,9 @@ enum Chat {
     Granite { start: u32, end_role: u32, eot: u32, sep: &'static str },
     /// DeepSeek-R1 distills (Qwen 2.5 and Llama 3.1 bases): `<BOS>system<｜User｜>q<｜Assistant｜>a<｜end▁of▁sentence｜>...`. `think_prefix`: the
     /// template of the file ends the generation prompt with `<think>` and a newline (the 1.5B and 8B files do; the older 14B file does not).
-    DeepSeek { bos: u32, user: u32, assistant: u32, eos: u32, think_prefix: bool },
+    /// `r0528`: the May 2025 template (R1-0528-Qwen3-8B): all system messages joined by a blank line, each user turn closes with the assistant tag
+    /// and an answer is the bare text (see `render-deepseek-template.js`).
+    DeepSeek { bos: u32, user: u32, assistant: u32, eos: u32, think_prefix: bool, r0528: bool },
     /// gpt-oss (D171): Harmony, `<|start|>role<|message|>text<|end|>`, no BOS (`gptoss/harmony.rs`)
     Harmony { ids: super::gptoss::harmony::HarmonyIds },
 }
@@ -298,14 +300,16 @@ impl Tokenizer {
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
             let digits = match (arch, pre) {
                 ("qwen2", "deepseek-r1-qwen") => 1,
+                // R1-0528-Qwen3-8B: Qwen3 architecture and tokenizer (single digits); the converter names the pre-tokenizer after one of the two
+                ("qwen3", "deepseek-r1-qwen" | "qwen2") => 1,
                 ("llama", "llama-bpe") => 3,
-                _ => return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for the DeepSeek-R1 distills (only 'deepseek-r1-qwen' on Qwen and 'llama-bpe' on Llama)"))),
+                _ => return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for the DeepSeek-R1 distills (only 'deepseek-r1-qwen' on Qwen2, 'deepseek-r1-qwen' or 'qwen2' on Qwen3 and 'llama-bpe' on Llama)"))),
             };
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("<｜end▁of▁sentence｜>").copied()).ok_or("GGUF without an EOS token")?;
             let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<｜begin▁of▁sentence｜>").copied()).ok_or("GGUF without a BOS token")?;
             // the file text has a backslash + n (escaped inside the Jinja string) or a real newline, depending on the converter
             let think_prefix = tmpl.contains(&format!("{DEEPSEEK_ASSISTANT}<think>\\n")) || tmpl.contains(&format!("{DEEPSEEK_ASSISTANT}<think>\n"));
-            (Chat::DeepSeek { bos, user: find(DEEPSEEK_USER)?, assistant: find(DEEPSEEK_ASSISTANT)?, eos: eos_id, think_prefix }, digits, vec![eos_id])
+            (Chat::DeepSeek { bos, user: find(DEEPSEEK_USER)?, assistant: find(DEEPSEEK_ASSISTANT)?, eos: eos_id, think_prefix, r0528: tmpl.contains("is_last_user") }, digits, vec![eos_id])
         } else if model == "gpt2" && arch == "glm4" {
             // GLM-OCR: pre-tokenizer `chatglm-bpe` = the Llama 3 pattern (digits in groups of 3, case-insensitive contractions; the
             // llama.cpp CHATGLM4 regex). Anything else is refused instead of guessed.
@@ -1240,31 +1244,72 @@ impl Tokenizer {
                     push_text(&mut segs, nl);
                 }
             }
-            Chat::DeepSeek { bos, user, assistant, eos, think_prefix } => {
+            Chat::DeepSeek { bos, user, assistant, eos, think_prefix, r0528 } => {
                 // Template of the file: BOS, then the text of the LAST system message right after it (not trimmed), then each user
                 // message as `<User>text` and each answer as `<Assistant>text<eos>` (only what follows the last `</think>`). Other roles
                 // are skipped, as the template does. The BOS is always written (the template does; llama.cpp strips it and adds it back).
                 segs.push(Seg::Special(bos));
-                if let Some(sys) = msgs.iter().rev().find(|m| m.role == "system") {
-                    push_text(&mut segs, &sys.content);
-                }
-                for m in msgs {
-                    match m.role.as_str() {
-                        "user" => {
-                            segs.push(Seg::Special(user));
-                            push_text(&mut segs, &m.content);
+                if r0528 {
+                    // May 2025 template (R1-0528): every system message, in order, joined by a blank line (one empty message adds nothing but
+                    // its separator); each user turn closes with the assistant tag; an answer is the bare text; the generation prompt is the
+                    // assistant tag only if the last user/assistant message is not a user message (a user turn already wrote it).
+                    let mut sys = String::new();
+                    let mut first = true;
+                    for m in msgs.iter().filter(|m| m.role == "system") {
+                        if !first {
+                            sys.push_str("\n\n");
                         }
-                        "assistant" => {
-                            segs.push(Seg::Special(assistant));
-                            push_text(&mut segs, deepseek_answer(&m.content));
-                            segs.push(Seg::Special(eos));
-                        }
-                        _ => {}
+                        sys.push_str(&m.content);
+                        first = false;
                     }
-                }
-                segs.push(Seg::Special(assistant));
-                if think_prefix {
-                    push_text(&mut segs, "<think>\n");
+                    if !sys.is_empty() {
+                        push_text(&mut segs, &sys);
+                    }
+                    let mut last_user = false;
+                    for m in msgs {
+                        match m.role.as_str() {
+                            "user" => {
+                                last_user = true;
+                                segs.push(Seg::Special(user));
+                                push_text(&mut segs, &m.content);
+                                segs.push(Seg::Special(assistant));
+                            }
+                            "assistant" => {
+                                last_user = false;
+                                push_text(&mut segs, deepseek_answer(&m.content));
+                                segs.push(Seg::Special(eos));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !last_user {
+                        segs.push(Seg::Special(assistant));
+                    }
+                    if think_prefix {
+                        push_text(&mut segs, "<think>\n");
+                    }
+                } else {
+                    if let Some(sys) = msgs.iter().rev().find(|m| m.role == "system") {
+                        push_text(&mut segs, &sys.content);
+                    }
+                    for m in msgs {
+                        match m.role.as_str() {
+                            "user" => {
+                                segs.push(Seg::Special(user));
+                                push_text(&mut segs, &m.content);
+                            }
+                            "assistant" => {
+                                segs.push(Seg::Special(assistant));
+                                push_text(&mut segs, deepseek_answer(&m.content));
+                                segs.push(Seg::Special(eos));
+                            }
+                            _ => {}
+                        }
+                    }
+                    segs.push(Seg::Special(assistant));
+                    if think_prefix {
+                        push_text(&mut segs, "<think>\n");
+                    }
                 }
             }
             Chat::Harmony { ids } => {
@@ -2255,6 +2300,8 @@ y"), ["x", " //
     const DS_EOS: &str = "<\u{FF5C}end\u{2581}of\u{2581}sentence\u{FF5C}>";
     /// Template tails as found in the real files: the 1.5B and 8B end with `<think>\n`, the older 14B does not.
     const DS_TMPL_THINK: &str = "{{bos_token}}{{'<\u{FF5C}User\u{FF5C}>' + m}}{{'<\u{FF5C}Assistant\u{FF5C}>' + c + '<\u{FF5C}end\u{2581}of\u{2581}sentence\u{FF5C}>'}}{{'<\u{FF5C}Assistant\u{FF5C}><think>\\n'}}";
+    /// Tail of the template of R1-0528-Qwen3-8B: the user turn writes the assistant tag, answers have none, the generation prompt has no `<think>`.
+    const DS_TMPL_R0528: &str = "{{bos_token}}{{'<｜User｜>' + content + '<｜Assistant｜>'}}{%- set ns.is_last_user = false -%}{{content + '<｜end▁of▁sentence｜>'}}{% if add_generation_prompt and not ns.is_last_user %}{{'<｜Assistant｜>'}}{% endif %}";
     const DS_TMPL_PLAIN: &str = "{{bos_token}}{{'<\u{FF5C}User\u{FF5C}>' + m}}{{'<\u{FF5C}Assistant\u{FF5C}>' + c}}{{'<\u{FF5C}Assistant\u{FF5C}>'}}";
 
     /// A tiny byte-level GGUF tokenizer with the DeepSeek special tokens (ids: 256 bytes, then bos, eos, user, assistant, think, /think).
@@ -2340,6 +2387,82 @@ y"), ["x", " //
         assert_eq!(ids.iter().filter(|&&i| i == 'a' as u32).count(), 0);
     }
 
+    /// Expected texts rendered by `tools/render-deepseek-template.js` (the Jinja of the two tokenizer_config.json files, transcribed by hand).
+    /// Each row: conversation, the Jan 2025 template (R1-Distill-Qwen-7B) and the May 2025 one (R1-0528-Qwen3-8B).
+    fn ds_cases() -> Vec<(Vec<ChatMsg>, String, String)> {
+        let b = DS_BOS;
+        let e = DS_EOS;
+        let (u, a) = ("<｜User｜>", "<｜Assistant｜>");
+        vec![
+            (vec![m("user", "Hi")], format!("{b}{u}Hi{a}<think>
+"), format!("{b}{u}Hi{a}")),
+            (vec![m("system", "Be brief."), m("user", "Hi")], format!("{b}Be brief.{u}Hi{a}<think>
+"), format!("{b}Be brief.{u}Hi{a}")),
+            (vec![m("system", ""), m("user", "Hi")], format!("{b}{u}Hi{a}<think>
+"), format!("{b}{u}Hi{a}")),
+            (vec![m("system", "A"), m("system", "B"), m("user", "Hi")], format!("{b}B{u}Hi{a}<think>
+"), format!("{b}A
+
+B{u}Hi{a}")),
+            (
+                vec![m("user", "Q1"), m("assistant", "<think>reasoning</think>
+
+Answer1"), m("user", "Q2")],
+                format!("{b}{u}Q1{a}
+
+Answer1{e}{u}Q2{a}<think>
+"),
+                format!("{b}{u}Q1{a}
+
+Answer1{e}{u}Q2{a}"),
+            ),
+            (vec![m("user", "a"), m("user", "b")], format!("{b}{u}a{u}b{a}<think>
+"), format!("{b}{u}a{a}{u}b{a}")),
+            (vec![m("user", "Q"), m("assistant", "R")], format!("{b}{u}Q{a}R{e}{a}<think>
+"), format!("{b}{u}Q{a}R{e}{a}")),
+        ]
+    }
+
+    #[test]
+    fn deepseek_jan_template_matches_the_reference_renderer() {
+        let tok = ds_tokenizer("qwen2", "deepseek-r1-qwen", DS_TMPL_THINK).expect("tokenizer");
+        for (msgs, jan, _) in ds_cases() {
+            assert_eq!(tok.render_all(&tok.chat_prompt(&msgs)), jan, "{msgs:?}");
+        }
+    }
+
+    #[test]
+    fn deepseek_r0528_template_matches_the_reference_renderer() {
+        // R1-0528-Qwen3-8B (Qwen3 architecture): systems joined by a blank line, the assistant tag closes each user turn, no think prefix
+        for pre in ["deepseek-r1-qwen", "qwen2"] {
+            let tok = ds_tokenizer("qwen3", pre, DS_TMPL_R0528).expect("tokenizer");
+            for (msgs, _, r0528) in ds_cases() {
+                assert_eq!(tok.render_all(&tok.chat_prompt(&msgs)), r0528, "{msgs:?}");
+            }
+        }
+        // the prompt must end at the assistant tag (the model writes <think> itself): a stray think prefix or a doubled tag fails here
+        let tok = ds_tokenizer("qwen3", "qwen2", DS_TMPL_R0528).expect("tokenizer");
+        let ids = tok.chat_prompt(&[m("user", "Hi")]);
+        assert_eq!(*ids.last().unwrap(), DS_ASST_ID);
+        assert_eq!(ids.iter().filter(|&&i| i == DS_ASST_ID).count(), 1);
+        assert!(!ids.contains(&DS_THINK_ID));
+        // Qwen3 stays refused for any other pre-tokenizer, and Qwen2 does not accept the plain qwen2 one
+        assert!(ds_tokenizer("qwen3", "llama-bpe", DS_TMPL_R0528).is_err());
+        assert!(ds_tokenizer("qwen2", "qwen2", DS_TMPL_R0528).is_err());
+    }
+
+    /// Teeth: the same comparison with the WRONG family (the January template, a think prefix, last system only) must fail on several
+    /// conversations, so a regression in the R1-0528 branch cannot pass unnoticed.
+    #[test]
+    fn deepseek_r0528_comparison_has_teeth() {
+        let wrong = ds_tokenizer("qwen3", "qwen2", DS_TMPL_THINK).expect("tokenizer");
+        let bad = ds_cases().iter().filter(|(msgs, _, r0528)| wrong.render_all(&wrong.chat_prompt(msgs)) != *r0528).count();
+        assert_eq!(bad, ds_cases().len(), "every conversation must expose the wrong prefix/tagging");
+        let right = ds_tokenizer("qwen3", "qwen2", DS_TMPL_R0528).expect("tokenizer");
+        let bad = ds_cases().iter().filter(|(msgs, jan, _)| right.render_all(&right.chat_prompt(msgs)) != *jan).count();
+        assert_eq!(bad, ds_cases().len(), "the R1-0528 prompt is never the January one");
+    }
+
     #[test]
     fn deepseek_older_template_has_no_think_prefix() {
         let tok = ds_tokenizer("qwen2", "deepseek-r1-qwen", DS_TMPL_PLAIN).expect("tokenizer");
@@ -2381,7 +2504,7 @@ y"), ["x", " //
         assert!(ds_tokenizer("qwen2", "qwen2", DS_TMPL_THINK).is_err(), "unknown pairing is refused, not guessed");
         assert!(ds_tokenizer("llama", "deepseek-r1-qwen", DS_TMPL_THINK).is_err());
         // check_template: the marker of the family is the user tag
-        let ds = Chat::DeepSeek { bos: 1, user: 2, assistant: 3, eos: 4, think_prefix: true };
+        let ds = Chat::DeepSeek { bos: 1, user: 2, assistant: 3, eos: 4, think_prefix: true, r0528: false };
         assert!(check_template(&ds, "qwen2", DS_TMPL_THINK).is_ok());
         assert!(check_template(&ds, "qwen2", "<|im_start|>user").is_err());
         assert_eq!(deepseek_answer("<think>a</think>\n\nb</think> c"), " c");

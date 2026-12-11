@@ -28,7 +28,7 @@ const SCHEMA = "buriti-ci-report/1";
 const BEGIN = "=== BURITI-CI-REPORT v1 BEGIN ===";
 const SEP = "--- HUMAN SUMMARY (not part of the checksum) ---";
 const END_RE = /^=== BURITI-CI-REPORT v1 END sha256=([0-9a-f]{64}) bytes=(\d+) ===$/;
-const PHASES = ["build", "test", "neon", "machine", "gpu", "bench_kernels", "bench_kernels_mt", "bench_kernels_legacy", "bench_kernels_mt_legacy"];
+const PHASES = ["build", "test", "neon", "machine", "gpu", "bench_kernels", "bench_kernels_mt", "bench_kernels_legacy", "bench_kernels_mt_legacy", "bench_repack"];
 const REQUIRED = ["build", "test"];
 // phases of validate-real that read a real model or file (what each one is, for the report)
 const REAL_PHASES = {
@@ -209,6 +209,29 @@ function parseBench(text, suffix = "") {
     }
   }
   return rows;
+}
+
+// ---------- bench_repack (D223 item 6): the ignored test native::kernels::neon_repack::tests::bench_repack (ARM64 job)
+// Lines: "<fmt> x<n> <label>: <v> Gmac/s <ratio>x of plain sdot" (label = plain sdot | plain legacy vmull | repacked sdot | repacked smmla),
+// "<fmt> x<n> <label>: skipped (...)", and a header "bench_repack: REAL ARM64 INSTRUCTIONS ..." or "bench_repack: EMULATED INSTRUCTIONS ...".
+// RULE: a line carrying "[EMULATED, not speed]", or any line after an EMULATED header, is NEVER a speed row: it is only counted and shown as a note.
+function parseBenchRepack(text) {
+  const rows = [], skipped = [], emulated = [];
+  let headerEmulated = false;
+  for (const l of stripAnsi(text).split(/\r?\n/)) {
+    if (/^bench_repack: EMULATED/.test(l)) { headerEmulated = true; continue; }
+    const m = /^(\w+) x(\d+) (plain sdot|plain legacy vmull|repacked sdot|repacked smmla): (.*)$/.exec(l);
+    if (!m) continue;
+    const rest = m[4];
+    if (headerEmulated || /\[EMULATED, not speed\]/.test(l)) { emulated.push(l.trim()); continue; }
+    if (/^skipped/.test(rest)) { skipped.push(m[1] + " x" + m[2] + " " + m[3] + ": " + rest); continue; }
+    const v = /^([\d.]+) Gmac\/s(?: ([\d.]+)x of plain sdot)?\s*$/.exec(rest);
+    if (!v) continue;
+    const variant = "x" + m[2] + " " + m[3];
+    rows.push({ test: "bench_repack", format: m[1], variant, threads: 1, value: +v[1], unit: "Gmac/s" });
+    if (v[2] !== undefined) rows.push({ test: "bench_repack", format: m[1], variant, threads: 1, value: +v[2], unit: "x of plain sdot" });
+  }
+  return { rows, skipped, emulated };
 }
 
 function markerJson(text, marker) {
@@ -455,6 +478,9 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
     const t = readOpt(dir, f);
     if (t != null) bench.push(...parseBench(t, suffix));
   }
+  const brText = readOpt(dir, "bench_repack.log");
+  const br = brText != null ? parseBenchRepack(brText) : { rows: [], skipped: [], emulated: [] };
+  bench.push(...br.rows);
 
   // ---- real models, data downloads, platform probes (only when the extra phases ran)
   const dataRows = parseTsv(readOpt(dir, "data.tsv"));
@@ -567,6 +593,12 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
       disclaimer: PERF_DISCLAIMER,
       conditions: "1 run, ignored tests with --nocapture, default settings, on a shared virtual machine; the phases ran one after the other.",
       rows: bench,
+      bench_repack: {
+        status: brText == null ? "not run" : br.rows.length ? "measured" : br.emulated.length ? "emulated only (not speed)" : "no result lines",
+        emulated_lines: br.emulated.length,
+        skipped: br.skipped,
+        note: "bench_repack: lines labelled [EMULATED, not speed] come from the instruction emulator (no ARM64 CPU) and are NEVER speed rows; they only prove the code ran.",
+      },
     },
     real_models: {
       status: realStatus,
@@ -642,6 +674,13 @@ function renderMd(r) {
     L.push("|---|---|---|---|---|---|");
     for (const x of r.performance.rows) L.push(`| ${x.test} | ${x.format} | ${x.variant} | ${x.threads} | ${x.value} | ${x.unit} |`);
   } else L.push("\nnot run");
+  const rb = r.performance.bench_repack;
+  if (rb && rb.status !== "not run") {
+    L.push("");
+    L.push("bench_repack (repacked sdot/smmla against plain sdot/legacy; rows in the table above): " + rb.status);
+    if (rb.emulated_lines) L.push("- " + rb.emulated_lines + " line(s) were EMULATED (not speed); they are not in the table above.");
+    for (const x of rb.skipped) L.push("- " + x);
+  }
   L.push("");
   renderRealMd(L, r);
   try { L.push(...require("./ci-compare.js").renderComparisonMd(r.comparison)); } catch (_) {} // D164 hook
@@ -847,7 +886,7 @@ function selfTest() {
   console.log("ci-report self-test: ok");
 }
 
-module.exports = { parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, verifyBlock, BEGIN, SEP };
+module.exports = { parseBenchRepack, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, verifyBlock, BEGIN, SEP };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

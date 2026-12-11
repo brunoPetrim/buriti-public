@@ -3,6 +3,7 @@
 //
 //   node tools/models-run.js run     --bin <exe> --file <model.gguf> --label <name> --sha256 <64 hex> [--kind family|format] [--id <catalog id>]
 //                                    [--out ci-out/models] [--golden-dir tools/fixtures/models] [--variant default|no_repack] [--record]
+//                                    [--how "<text>" | --how-file <path>] [--source <commit-or-tree-hash>]   (only used with --record, see below)
 //   node tools/models-run.js convert --bin <exe> --folder <bf16 folder> --types F16,Q8_0,Q4_K_M [--out ci-out/models] [--record] [--keep F16,Q4_K_M --keep-dir <dir>]
 //
 // `run`: starts the program on 127.0.0.1 with a temporary data folder, selects the own engine (processor forced to cpu) with the file,
@@ -11,6 +12,12 @@
 // SHA-256 (tools/ci-models.js) and writes the verdict; with --record it writes the golden file instead (the owner's Windows machine).
 // `convert`: converts a float folder to GGUF through POST /api/convert/start for each type, hashes each output, deletes it, and compares
 // with tools/fixtures/models/convert-golden.json (or writes it with --record).
+// --record also writes the provenance the README of tools/fixtures/models/ asks for (D223 item 4), in `recorded`: `how` = the text of --how
+// (or the contents of --how-file) VERBATIM, else a generic sentence; `source` = --source (the tool cannot know it: a WARNING is printed and
+// `source` is null when it is missing); `executable_sha256`/`executable_bytes` of --bin, computed here; `buriti_env` = the BURITI_* variables set
+// in this process (a value that looks like a path is not written) plus the one the --variant adds; `host` = node, OS, release, arch;
+// `model_sha256_argument` = the --sha256 given (null when the tool computed it); `command` = the command line with only base names.
+// Goldens without these fields stay valid (tools/ci-models.js check only validates them when they are present).
 // Exit code: 0 when the run itself worked (a mismatch with the golden is NOT a failure), 1 when the program could not do the work.
 // The session token and the API key are redacted from everything written; no local path is written.
 "use strict";
@@ -27,6 +34,52 @@ const exists = (p) => { try { return fs.statSync(p).isFile(); } catch (_) { retu
 const hashFile = (f) => new Promise((res, rej) => { const h = crypto.createHash("sha256"); fs.createReadStream(f).on("data", (c) => h.update(c)).on("end", () => res(h.digest("hex"))).on("error", rej); });
 const safeLabel = (s) => String(s).replace(/[^A-Za-z0-9_.\-]+/g, "-").slice(0, 60);
 const engineLines = (log, redact) => log.split(/\r?\n/).filter((l) => /\[native\]|neon|avx2|self-?test|autoteste|panic|panicked|warning|aviso|cpu/i.test(l)).slice(0, 20).map((l) => redact(l).slice(0, 240));
+
+// ---------------------------------------------------------------- provenance of a recorded golden (D223 item 4)
+const SOURCE_RE = /^[0-9a-f]{7,64}$/;
+// the text to store: --how verbatim; --how-file read as UTF-8 with the final line break removed (nothing else touched); else null
+function howText(o) {
+  if (o.how != null && o.howFile != null) throw new Error("give --how or --how-file, not both");
+  if (o.how != null) return String(o.how);
+  if (o.howFile != null) return fs.readFileSync(o.howFile, "utf8").replace(/\r?\n$/, "");
+  return null;
+}
+// BURITI_* variables of this process; values that look like a path (or are long) are replaced, so that no local path reaches a golden
+function buritiEnv(env, variant) {
+  const out = {};
+  for (const k of Object.keys(env).filter((x) => /^BURITI_/.test(x)).sort()) {
+    const v = String(env[k]);
+    out[k] = v.length <= 24 && !/[\\/:]/.test(v) ? v : "<set, value not recorded>";
+  }
+  if (variant === "no_repack") out.BURITI_NO_REPACK = "1";
+  return out;
+}
+async function provenance(o) {
+  const how = howText(o);
+  if (o.source != null && !SOURCE_RE.test(String(o.source).toLowerCase())) throw new Error("--source must be a git commit or tree hash (7 to 64 hex characters)");
+  const warnings = [];
+  if (o.source == null) warnings.push("no --source <commit-or-tree-hash>: the source of the executable is NOT recorded; add it (README of tools/fixtures/models/, item 1)");
+  const keep = new Set(["--label", "--id", "--kind", "--variant", "--sha256", "--source", "--date", "--types", "--keep"]);
+  const cmd = [];
+  const argv = o.argv || [];
+  for (let i = 0; i < argv.length; i++) {
+    const x = argv[i], prev = argv[i - 1] || "";
+    if (prev === "--how" || prev === "--how-file") cmd.push("<" + prev.slice(2) + ">"); // free text, even one that starts with --
+    else if (!x.startsWith("--") && prev.startsWith("--")) cmd.push(keep.has(prev) ? x : "<" + prev.slice(2) + ">"); // only the options above keep their value; paths and free text never
+    else cmd.push(x);
+  }
+  let exeSha = null, exeBytes = null;
+  try { exeSha = await hashFile(o.exe); exeBytes = fs.statSync(o.exe).size; } catch (_) { warnings.push("the executable could not be hashed"); }
+  const fields = {
+    source: o.source != null ? String(o.source).toLowerCase() : null,
+    executable_sha256: exeSha, executable_bytes: exeBytes,
+    buriti_env: buritiEnv(process.env, o.variant),
+    host: { node: process.version, os: process.platform, os_release: os.release(), arch: process.arch },
+    model_sha256_argument: /^[0-9a-f]{64}$/.test(o.sha256 || "") ? o.sha256 : null,
+    command: ["node tools/models-run.js", ...cmd].join(" ").slice(0, 400),
+  };
+  return { how, fields, warnings };
+}
 
 async function startApp(o) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "buriti-models-home-"));
@@ -130,9 +183,11 @@ async function runModel(o) {
     if (R.status !== "ok") R.error = R.runs.filter((x) => !x.ok).map((x) => x.prompt_id + ": " + x.error).join("; ").slice(0, 400);
     if (o.record) {
       if (R.status !== "ok") throw new Error("not recorded: " + R.error);
+      const prov = await provenance(o);
+      for (const w of prov.warnings) { R.notes.push("WARNING: " + w); process.stderr.write("WARNING: " + w + "\n"); }
       const g = {
         schema: M.SCHEMA_GOLDEN, model: { file: R.file, size: R.size, sha256: R.sha256, label: o.label, catalog_id: o.id || null },
-        recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, processor: "cpu", variant: R.variant, how: "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; " + (process.env.BURITI_ROPE_F64 === "1" ? "BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64, D176); a dev-profile build of the working tree of 2026-12-06 on Windows x86-64" : "a debug build of the working tree of 2026-12-04 (before D161)"), engine_log: R.engine_log },
+        recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, processor: "cpu", variant: R.variant, how: prov.how != null ? prov.how : "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; " + (process.env.BURITI_ROPE_F64 === "1" ? "BURITI_ROPE_F64=1 (the RoPE sine and cosine in f64, D176); a dev-profile build of the working tree of 2026-12-06 on Windows x86-64" : "a debug build of the working tree of 2026-12-04 (before D161)"), ...prov.fields, engine_log: R.engine_log },
         settings: { n_tokens: nTokens, temperature: 0, top_logprobs: prompts.top_logprobs || 5, token_identity: "first 8 hex characters of the SHA-256 of the token bytes" },
         prompts: R.runs.map((x) => ({ id: x.prompt_id, prompt_tokens: x.prompt_tokens, finish_reason: x.finish_reason, excerpt_40: x.excerpt_40, digest: x.digest, tokens: x.tokens })),
       };
@@ -173,6 +228,8 @@ async function convertRun(o) {
   const golden = !o.record && exists(gpath) ? JSON.parse(fs.readFileSync(gpath, "utf8")) : null;
   let app = null, home = null, A = null;
   try {
+    const prov = o.record ? await provenance(o) : null;
+    if (prov) for (const w of prov.warnings) { R.notes.push("WARNING: " + w); process.stderr.write("WARNING: " + w + "\n"); }
     ({ app, home } = await startApp(o));
     if (!app.ok) throw new Error("the program did not print its address");
     A = api(app, home);
@@ -211,7 +268,7 @@ async function convertRun(o) {
     R.status = R.outputs.every((x) => !x.error) ? "ok" : "error";
     if (R.status !== "ok") R.error = R.outputs.filter((x) => x.error).map((x) => x.type + ": " + x.error).join("; ").slice(0, 400);
     if (o.record && R.status === "ok") {
-      const g = { schema: "buriti-model-convert-golden/1", folder: R.folder, source: o.source || null, recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, how: "tools/models-run.js convert --record; a debug build of the working tree of 2026-12-04 (before D161)" }, outputs: R.outputs.map((x) => ({ type: x.type, bytes: x.bytes, sha256: x.sha256 })) };
+      const g = { schema: "buriti-model-convert-golden/1", folder: R.folder, source: o.source || null, recorded: { date: o.date || new Date().toISOString().slice(0, 10), platform: `${process.platform}/${process.arch}`, how: prov.how != null ? prov.how : "tools/models-run.js convert --record; a debug build of the working tree of 2026-12-04 (before D161)", ...prov.fields }, outputs: R.outputs.map((x) => ({ type: x.type, bytes: x.bytes, sha256: x.sha256 })) };
       fs.writeFileSync(gpath, JSON.stringify(g, null, 1) + "\n");
       R.notes.push("convert golden recorded");
     }
@@ -231,17 +288,17 @@ async function main() {
   const arg = (n, d) => { const i = a.indexOf("--" + n); return i >= 0 && a[i + 1] ? a[i + 1] : d; };
   const exe = arg("bin", process.env.BURITI_BIN || path.join("target", "release", process.platform === "win32" ? "buriti.exe" : "buriti"));
   if (cmd === "run") {
-    const R = await runModel({ exe, file: arg("file"), label: arg("label"), id: arg("id"), kind: arg("kind", "family"), sha256: arg("sha256"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), variant: arg("variant", "default"), record: a.includes("--record"), date: arg("date") });
+    const R = await runModel({ exe, file: arg("file"), label: arg("label"), id: arg("id"), kind: arg("kind", "family"), sha256: arg("sha256"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), variant: arg("variant", "default"), record: a.includes("--record"), date: arg("date"), how: arg("how"), howFile: arg("how-file"), source: arg("source"), argv: a.slice(1) });
     const c = R.comparison;
     console.log(`${R.label} [${R.variant}] ${R.status}${R.error ? ": " + R.error : ""}${c ? "; verdict: " + c.verdict + (c.first_divergence != null ? " (first divergence at " + c.first_divergence + ")" : "") : ""}`);
     for (const r of R.runs) console.log(`  ${r.prompt_id}: ${r.ok ? r.tokens.length + " tokens, digest " + r.digest : "FAILED " + r.error}`);
     process.exit(R.status === "ok" ? 0 : 1);
   } else if (cmd === "convert") {
-    const R = await convertRun({ exe, folder: arg("folder"), types: arg("types"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), record: a.includes("--record"), source: arg("source"), date: arg("date"), keep: arg("keep", ""), keepDir: arg("keep-dir") });
+    const R = await convertRun({ exe, folder: arg("folder"), types: arg("types"), out: arg("out", "ci-out/models"), goldenDir: arg("golden-dir"), record: a.includes("--record"), source: arg("source"), date: arg("date"), keep: arg("keep", ""), keepDir: arg("keep-dir"), how: arg("how"), howFile: arg("how-file"), argv: a.slice(1) });
     console.log(`convert ${R.folder}: ${R.status}${R.error ? ": " + R.error : ""}`);
     for (const x of R.outputs) console.log(`  ${x.type}: ${x.error ? "FAILED " + x.error : x.bytes + " bytes " + x.sha256 + (x.windows_sha256 ? (x.equal ? " == windows" : " != windows") : " (not recorded)")}`);
     process.exit(R.status === "ok" ? 0 : 1);
   } else { console.error("usage: node tools/models-run.js run|convert ..."); process.exit(2); }
 }
 if (require.main === module) main().catch((e) => { console.error("models-run failed: " + e.message); process.exit(1); });
-module.exports = { runModel, convertRun, compactGolden };
+module.exports = { runModel, convertRun, compactGolden, provenance, buritiEnv };

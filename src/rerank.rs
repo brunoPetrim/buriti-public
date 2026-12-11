@@ -13,7 +13,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -62,9 +62,11 @@ pub struct RerankRequest {
     pub return_documents: bool,
     /// Buriti extension (the "Instruct" line of Qwen3-Reranker); `None` = the card's default
     pub instruction: Option<String>,
+    /// `keep_alive` of the request (how long the reranker stays loaded after this answer); `None` = the default
+    pub keep_alive: Option<crate::idle::KeepAlive>,
 }
 
-const KNOWN: [&str; 6] = ["model", "query", "documents", "top_n", "return_documents", "instruction"];
+const KNOWN: [&str; 7] = ["model", "query", "documents", "top_n", "return_documents", "instruction", "keep_alive"];
 
 /// Reads and validates the body. What is not implemented is refused with the name of the field, never ignored.
 pub fn parse_request(v: &Value) -> Result<RerankRequest, String> {
@@ -74,7 +76,7 @@ pub fn parse_request(v: &Value) -> Result<RerankRequest, String> {
             "max_chunks_per_doc" | "max_tokens_per_doc" | "rank_fields" | "truncate" | "normalized" | "return_text" => {
                 format!("`{k}` is not supported: Buriti reranks whole texts (and refuses those over the limit) instead of cutting them into pieces.")
             }
-            _ => format!("Unsupported field in /v1/rerank: `{k}`. Accepted: model, query, documents, top_n, return_documents and instruction (a Buriti extension)."),
+            _ => format!("Unsupported field in /v1/rerank: `{k}`. Accepted: model, query, documents, top_n, return_documents, instruction and keep_alive (Buriti extensions)."),
         });
     }
     let query = match obj.get("query") {
@@ -141,7 +143,8 @@ pub fn parse_request(v: &Value) -> Result<RerankRequest, String> {
     if obj.get("model").is_some_and(|m| !m.is_null() && !m.is_string()) {
         return Err("`model` must be a text.".into());
     }
-    Ok(RerankRequest { model, query, docs, top_n, return_documents, instruction })
+    let keep_alive = crate::idle::parse_keep_alive(v)?;
+    Ok(RerankRequest { model, query, docs, top_n, return_documents, instruction, keep_alive })
 }
 
 /// The `top_n` best as (index, score): highest score first, the lower index first among equals.
@@ -294,13 +297,7 @@ struct Loaded {
     pool: rayon::ThreadPool,
 }
 
-struct Resident {
-    path: PathBuf,
-    m: Arc<Loaded>,
-    last_used: Instant,
-}
-
-static RESIDENT: Mutex<Option<Resident>> = Mutex::new(None);
+static RESIDENT: crate::idle::ResidentSlot<Loaded> = crate::idle::ResidentSlot::new();
 /// One rerank request at a time (the CPU is all used by one), for both engines.
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -324,16 +321,17 @@ fn load(path: &Path, repack: bool) -> Result<Loaded, String> {
 /// Scores with the own engine. `keep`: the model stays resident (dropped after `RESIDENT_IDLE` without use); otherwise it is
 /// loaded for this call and dropped after it.
 pub async fn run_own(path: PathBuf, keep: bool, job: RerankJob) -> Result<RerankOutput, String> {
-    let cached = {
-        let mut r = RESIDENT.lock().unwrap_or_else(|e| e.into_inner());
-        match r.as_mut() {
-            Some(x) if x.path == path => {
-                x.last_used = Instant::now();
-                Some(x.m.clone())
-            }
-            _ => None,
-        }
-    };
+    run_own_keep(path, keep, job, None).await
+}
+
+/// `run_own` with the `keep_alive` of the request (0 = drop right after the answer, -1 = keep until another request says otherwise, a
+/// time = that long after this answer; none = `RESIDENT_IDLE`). It only matters when `keep` allows a resident model: with `keep` false
+/// (memory is tight) the model never stays, whatever the value says.
+pub async fn run_own_keep(path: PathBuf, keep: bool, job: RerankJob, keep_alive: Option<crate::idle::KeepAlive>) -> Result<RerankOutput, String> {
+    let limit = crate::idle::resident_limit(RESIDENT_IDLE, keep_alive);
+    // `keep_alive: 0` acts as on demand: no repacking for a model that leaves at once
+    let keep = keep && limit != Some(Duration::ZERO);
+    let cached = RESIDENT.hit(&path, limit, Instant::now());
     let loaded_now = cached.is_none();
     let m = match cached {
         Some(m) => m,
@@ -343,32 +341,21 @@ pub async fn run_own(path: PathBuf, keep: bool, job: RerankJob) -> Result<Rerank
         }
     };
     if keep && loaded_now {
-        *RESIDENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Resident { path: path.clone(), m: m.clone(), last_used: Instant::now() });
-        tokio::spawn(reap_when_idle(path.clone()));
+        RESIDENT.put(path.clone(), m.clone(), limit, Instant::now());
+        tokio::spawn(crate::idle::reap_loop(&RESIDENT, path.clone(), || eprintln!("[rerank] model dropped (idle)")));
     }
     let m2 = m.clone();
-    tokio::task::spawn_blocking(move || m2.pool.install(|| match &m2.model {
+    let out = tokio::task::spawn_blocking(move || m2.pool.install(|| match &m2.model {
         RerankModel::Dec(m) => rerank_job(m, &job),
         RerankModel::Enc(e) => rerank_encoder(e, &job),
-    })).await.map_err(|e| format!("rerank: {e}"))?
+    })).await.map_err(|e| format!("rerank: {e}"))?;
+    // the idle time counts from the end of the answer; a limit of zero drops the model now
+    if RESIDENT.finish(&path, limit, Instant::now()) {
+        eprintln!("[rerank] model dropped (keep_alive 0)");
+    }
+    out
 }
 
-async fn reap_when_idle(path: PathBuf) {
-    loop {
-        tokio::time::sleep(RESIDENT_IDLE).await;
-        let mut r = RESIDENT.lock().unwrap_or_else(|e| e.into_inner());
-        match r.as_ref() {
-            Some(x) if x.path == path => {
-                if x.last_used.elapsed() >= RESIDENT_IDLE {
-                    *r = None;
-                    eprintln!("[rerank] model dropped (idle)");
-                    return;
-                }
-            }
-            _ => return,
-        }
-    }
-}
 
 /// Scores every document with a cross-encoder (bge-reranker-v2-m3 in the own engine): one bidirectional pass per pair of the
 /// ids `<s> query </s> [</s>] document </s>` (the flags of the file decide, as in the llama.cpp server), the logit of the head,
@@ -406,7 +393,7 @@ pub fn rerank_encoder(enc: &Encoder, job: &RerankJob) -> Result<RerankOutput, St
 /// Drops the resident model now.
 #[allow(dead_code)]
 pub fn drop_resident() {
-    *RESIDENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    RESIDENT.clear();
 }
 
 // ------------------------------------------------------------------ which file, which engine
@@ -506,11 +493,18 @@ pub struct Scorer {
 /// Scores `docs` against `query` with the reranker file at `path`. Returns the scores in the order of `docs` and the tokens read.
 /// `keep`: leave the reranker loaded for the next call. Takes the one-request-at-a-time gate.
 pub async fn score(sc: &Scorer, backend: Backend, path: &Path, query: &str, docs: &[String], instruction: Option<&str>, keep: bool, plan_limits: (usize, u64)) -> Result<(Vec<f32>, usize), String> {
+    score_keep(sc, backend, path, query, docs, instruction, keep, plan_limits, None).await
+}
+
+/// `score` with the `keep_alive` of the request. The own engine honours it fully (see `run_own_keep`). For the llama.cpp reranker only
+/// "0" (do not leave the server running) and the default can be honoured: its server is ended after a fixed idle time that lives in
+/// `search/llama_embed.rs`, so a time or -1 does not change it.
+pub async fn score_keep(sc: &Scorer, backend: Backend, path: &Path, query: &str, docs: &[String], instruction: Option<&str>, keep: bool, plan_limits: (usize, u64), keep_alive: Option<crate::idle::KeepAlive>) -> Result<(Vec<f32>, usize), String> {
     let _gate = GATE.lock().await;
     match backend {
         Backend::Own => {
             let job = RerankJob { query: query.to_string(), docs: docs.to_vec(), instruction: instruction.map(str::to_string), max_tokens: plan_limits.0, kv_budget_bytes: plan_limits.1 };
-            let o = run_own(path.to_path_buf(), keep, job).await?;
+            let o = run_own_keep(path.to_path_buf(), keep, job, keep_alive).await?;
             Ok((o.scores, o.prompt_tokens))
         }
         Backend::Llama => {
@@ -520,7 +514,7 @@ pub async fn score(sc: &Scorer, backend: Backend, path: &Path, query: &str, docs
             if !sc.llama_bin.is_file() {
                 return Err("the llama.cpp engine is not installed: install it in the Buriti interface (this reranker needs it).".into());
             }
-            let (raw, tokens) = llama_embed::run_rerank(&sc.llama_bin, path, &sc.llama_log, query, docs, keep).await?;
+            let (raw, tokens) = llama_embed::run_rerank(&sc.llama_bin, path, &sc.llama_log, query, docs, keep && keep_alive != Some(crate::idle::KeepAlive::For(Duration::ZERO))).await?;
             // the cross-encoder answers a raw logit; Jina and Cohere clients expect 0..1
             Ok((raw.into_iter().map(|x| (1.0 / (1.0 + (-f64::from(x)).exp())) as f32).collect(), tokens))
         }
@@ -528,12 +522,15 @@ pub async fn score(sc: &Scorer, backend: Backend, path: &Path, query: &str, docs
 }
 
 /// `POST /v1/rerank`: the `/v1` middleware (Host and key) has already run.
-pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match serde_json::from_slice::<Value>(&raw) {
+pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, raw: Bytes) -> Response {
+    let mut body = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) if v.is_object() => v,
         Ok(_) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", "The body must be a JSON object."),
         Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", format!("Invalid JSON: {e}")),
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", e);
+    }
     let req = match parse_request(&body) {
         Ok(r) => r,
         Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "invalid_request", e),
@@ -560,7 +557,7 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     }
     let sc = Scorer { models: st.paths.models.clone(), llama_bin: st.paths.engine_binary(), llama_log: st.paths.home.join("rerank-engine.log") };
     let t0 = Instant::now();
-    let (scores, tokens) = match score(&sc, backend, &path, &req.query, &req.docs, req.instruction.as_deref(), p.mode == Mode::Dedicated, p.limits()).await {
+    let (scores, tokens) = match score_keep(&sc, backend, &path, &req.query, &req.docs, req.instruction.as_deref(), p.mode == Mode::Dedicated, p.limits(), req.keep_alive).await {
         Ok(x) => x,
         Err(e) => return failure(e),
     };

@@ -493,3 +493,51 @@ fn silence_tags_are_dropped_everywhere_and_other_text_is_kept() {
     assert_eq!((t.text.as_str(), t.segments.len()), ("Hello", 1));
     assert_eq!(strip_blank_keep_lines("[BLANK_AUDIO]\nHello [ Silence ]\n\n[MUSIC]\n"), "Hello\n[MUSIC]");
 }
+
+// ------------------------------------------------------------- keep_alive (n2)
+
+#[test]
+fn the_setting_now_stops_the_server_after_each_answer() {
+    assert_eq!(idle_limit("now"), Some(Duration::ZERO));
+}
+
+#[tokio::test]
+async fn keep_alive_of_the_request_sets_the_idle_limit_and_zero_stops_the_server_after_the_answer() {
+    use crate::idle::KeepAlive;
+    let (port, _seen) = fake_whisper().await;
+    let paths = temp_home("keep");
+    with_models(&paths, &["tiny"]);
+    let w = Whisper::new(paths.clone());
+    w.attach_for_test(port, "/p", "tiny", 0).await;
+    let s = settings("tiny");
+    let limit = |w: &Arc<Whisper>| *w.limit.lock().unwrap();
+    // no value: the setting (`auto` here)
+    w.transcribe(&s, job(false, None)).await.unwrap();
+    assert_eq!(limit(&w), Some(Duration::from_secs(AUTO_IDLE_MINUTES * 60)));
+    assert!(w.is_running());
+    // a time: that is the limit after this answer, and the server stays
+    w.transcribe_keep(&s, job(false, None), Some(KeepAlive::For(Duration::from_secs(300)))).await.unwrap();
+    assert_eq!(limit(&w), Some(Duration::from_secs(300)));
+    assert!(w.is_running());
+    // -1: never stopped by the watcher
+    w.transcribe_keep(&s, job(false, None), Some(KeepAlive::Forever)).await.unwrap();
+    assert_eq!(limit(&w), None);
+    assert!(!w.stop_if_idle().await && w.is_running());
+    // the next request that gives nothing goes back to the setting
+    w.transcribe(&s, job(false, None)).await.unwrap();
+    assert_eq!(limit(&w), Some(Duration::from_secs(AUTO_IDLE_MINUTES * 60)));
+    // 0: the answer is returned, then the server is stopped
+    let t = w.transcribe_keep(&s, job(false, None), Some(KeepAlive::For(Duration::ZERO))).await.unwrap();
+    assert_eq!(t.text, "Hello there. General Kenobi.");
+    assert!(!w.is_running(), "keep_alive 0 must leave no server running");
+    // the setting `now` does the same without a per-request value
+    w.attach_for_test(port, "/p", "tiny", 0).await;
+    let now = Settings { idle_unload: "now".into(), ..s.clone() };
+    w.transcribe(&now, job(false, None)).await.unwrap();
+    assert!(!w.is_running(), "idle_unload `now` stops the server after the answer");
+    // an answer that fails still ends the stop: nothing is left running after a keep_alive of 0
+    w.attach_for_test(port, "/p", "tiny", 0).await;
+    let _ = w.transcribe_keep(&s, job(false, Some("xx")), Some(KeepAlive::For(Duration::ZERO))).await.unwrap_err();
+    assert!(!w.is_running());
+    let _ = std::fs::remove_dir_all(&paths.home);
+}

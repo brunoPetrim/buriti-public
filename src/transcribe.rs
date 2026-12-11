@@ -130,6 +130,8 @@ pub struct Fields<'a> {
     pub language: Option<String>,
     pub temperature: f32,
     pub format: Format,
+    /// `keep_alive` (a Buriti extension, same values as the chat routes): how long the model that serves stays loaded afterwards
+    pub keep: Option<crate::idle::KeepAlive>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +145,7 @@ pub enum Format {
 
 /// Checks the fields of the form. Unknown or unsupported fields are errors.
 pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
-    let (mut file, mut model, mut language, mut temperature, mut format, mut granularity) = (None, None, None, None, None, None);
+    let (mut file, mut model, mut language, mut temperature, mut format, mut granularity, mut keep) = (None, None, None, None, None, None, None);
     for p in parts {
         let text = || std::str::from_utf8(p.data).map(str::trim).map_err(|_| format!("The field `{}` is not text.", p.name));
         let seen = match p.name.as_str() {
@@ -153,9 +155,10 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
             "temperature" => temperature.replace(text()?).is_some(),
             "response_format" => format.replace(text()?).is_some(),
             "timestamp_granularities[]" => granularity.replace(text()?).is_some(),
+            "keep_alive" => keep.replace(text()?).is_some(),
             // a client may say explicitly that it does not want streaming
             "stream" if text()?.eq_ignore_ascii_case("false") => false,
-            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format).", other.chars().take(40).collect::<String>())),
+            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, keep_alive).", other.chars().take(40).collect::<String>())),
         };
         if seen {
             return Err(format!("The field `{}` is repeated.", p.name));
@@ -187,7 +190,12 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
         Some("segment") if format == Format::Verbose => {}
         Some(_) => return Err("`timestamp_granularities[]` only accepts `segment`, with `verbose_json` (word timestamps are not produced).".into()),
     }
-    Ok(Fields { file, language, temperature, format })
+    // the form carries text only: "300", "5m", "-1" and "0" are read with the same parser as the JSON routes
+    let keep = match keep.filter(|k: &&str| !k.is_empty()) {
+        None => None,
+        Some(k) => crate::idle::parse_keep_alive(&json!({ "keep_alive": k }))?,
+    };
+    Ok(Fields { file, language, temperature, format, keep })
 }
 
 /// The output budget of a transcription: generous for speech (about 3 to 5 tokens per second) and inside the context.
@@ -284,6 +292,11 @@ async fn transcribe_one(engine: &dyn Engine, samples: &[i16], language: Option<S
 }
 
 pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    // `X-Buriti-Keep-Alive` (D223 note): read first, so a bad header is refused before the audio is touched; the form field wins
+    let header_keep = match crate::idle::keep_alive_from_headers(&headers) {
+        Ok(k) => k,
+        Err(e) => return bad(e),
+    };
     let Some(b) = headers.get(header::CONTENT_TYPE).and_then(|h| h.to_str().ok()).and_then(boundary) else {
         return bad("The body must be multipart/form-data with the fields `file` and `model`.");
     };
@@ -292,17 +305,18 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         let parts = parse_multipart(&raw, &b)?;
         let f = parse_fields(&parts)?;
         let samples = crate::wavconv::to_16k_mono(f.file)?;
-        Ok::<_, String>((samples, f.language, f.temperature, f.format))
+        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep))
     })
     .await;
-    let (samples, language, temperature, format) = match prepared {
+    let (samples, language, temperature, format, keep) = match prepared {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => return bad(e),
         Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
     };
+    let keep = if crate::idle::plant_s2(2) { header_keep.or(keep) } else { keep.or(header_keep) };
     let settings = st.settings.read().await.clone();
     if settings.transcribe_engine == "whisper" {
-        return whisper_response(&st, &settings, samples, language, temperature, format).await;
+        return whisper_response(&st, &settings, samples, language, temperature, format, keep).await;
     }
     // D135/D138: a chat model may answer a clip this short instead of transcribing it (Whisper does not, and returned above)
     if let Some(e) = too_short(samples.len()) {
@@ -320,12 +334,18 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     let pieces = if timed { blocks(&samples) } else { vec![(0, samples.len())] };
     let rate = f64::from(SAMPLE_RATE);
     let mut segments = Vec::new();
-    for (a, z) in pieces {
+    let last = pieces.len().saturating_sub(1);
+    for (i, (a, z)) in pieces.into_iter().enumerate() {
         let piece = &samples[a..z];
+        // each piece is one request of the engine: a `keep_alive` of 0 only counts after the last one (it would reload the model per piece)
+        engine.set_keep_alive(if i < last && keep == Some(crate::idle::KeepAlive::For(std::time::Duration::ZERO)) { Some(crate::idle::KeepAlive::Forever) } else { keep });
         match transcribe_one(&*engine, piece, language.clone(), temperature, ctx, caps.tokens(piece.len())).await {
             Ok(text) if timed && text.is_empty() => {}
             Ok(text) => segments.push((a as f64 / rate, z as f64 / rate, text)),
-            Err(r) => return r,
+            Err(r) => {
+                engine.apply_keep_alive(keep).await; // a failed piece must not leave the temporary "keep" of the earlier ones in force
+                return r;
+            }
         }
     }
     let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
@@ -352,12 +372,12 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
 
 /// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the
 /// 30 s blocks of the other engines are not used.
-async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format) -> Response {
+async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>) -> Response {
     let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
     let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
     let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed };
     drop(samples);
-    let t = match st.whisper.transcribe(settings, job).await {
+    let t = match st.whisper.transcribe_keep(settings, job, keep).await {
         Ok(t) => t,
         Err(e) => {
             let msg = crate::whisper::api_text(&e);
@@ -495,6 +515,26 @@ mod tests {
         assert!(fields(&[base[1]]).unwrap_err().contains("file"));
         assert!(fields(&[base[0]]).unwrap_err().contains("model"));
         assert!(fields(&[base[0], ("model", b" ")]).unwrap_err().contains("model"));
+    }
+
+    #[test]
+    fn keep_alive_is_a_form_field_read_like_the_json_routes() {
+        use crate::idle::KeepAlive;
+        let keep = |v: &'static [u8]| {
+            let b = body("q", &[("file", b"x"), ("model", b"whisper-1"), ("keep_alive", v)]);
+            let p = parse_multipart(&b, "q").unwrap();
+            parse_fields(&p).map(|f| f.keep)
+        };
+        assert_eq!(keep(b"5m").unwrap(), Some(KeepAlive::For(std::time::Duration::from_secs(300))));
+        assert_eq!(keep(b"300").unwrap(), Some(KeepAlive::For(std::time::Duration::from_secs(300))), "a bare number is seconds");
+        assert_eq!(keep(b"-1").unwrap(), Some(KeepAlive::Forever));
+        assert_eq!(keep(b"0").unwrap(), Some(KeepAlive::For(std::time::Duration::ZERO)));
+        assert_eq!(keep(b"").unwrap(), None, "an empty field is no value");
+        assert!(keep(b"soon").unwrap_err().contains("keep_alive"));
+        let none = body("q", &[("file", b"x"), ("model", b"m")]);
+        assert_eq!(parse_fields(&parse_multipart(&none, "q").unwrap()).unwrap().keep, None);
+        let twice = body("q", &[("file", b"x"), ("model", b"m"), ("keep_alive", b"1m"), ("keep_alive", b"2m")]);
+        assert!(parse_fields(&parse_multipart(&twice, "q").unwrap()).unwrap_err().contains("repeated"));
     }
 
     #[test]

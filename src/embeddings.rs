@@ -11,7 +11,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -588,13 +588,7 @@ pub fn embed_encoder(enc: &Encoder, job: &EmbedJob) -> Result<EmbedOutput, Strin
     Ok(EmbedOutput { vectors, prompt_tokens, pooling, pooling_from_file: true, normalized: job.normalize })
 }
 
-struct Resident {
-    path: PathBuf,
-    emb: Arc<Embedder>,
-    last_used: Instant,
-}
-
-static RESIDENT: Mutex<Option<Resident>> = Mutex::new(None);
+static RESIDENT: crate::idle::ResidentSlot<Embedder> = crate::idle::ResidentSlot::new();
 /// Um pedido de embeddings dedicado por vez (a CPU já é toda usada por um) e uma carga por vez.
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -636,19 +630,19 @@ fn load_embedder(path: &Path, repack: bool) -> Result<Embedder, String> {
 /// Calcula com um modelo dedicado: `Dedicated` o deixa residente (descartado após `RESIDENT_IDLE` parado); `OnDemand`
 /// o carrega para este pedido e o descarta ao fim. Qualquer outro modo é erro de uso.
 pub async fn run_dedicated(path: PathBuf, mode: Mode, job: EmbedJob) -> Result<EmbedOutput, String> {
+    run_dedicated_keep(path, mode, job, None).await
+}
+
+/// `run_dedicated` with the `keep_alive` of the request (D219 meaning: seconds or a duration, 0 = drop right after the answer, -1 = keep
+/// until another request says otherwise; a request that gives none goes back to `RESIDENT_IDLE`). It only matters for a model that
+/// may stay resident: in `OnDemand` mode (memory is tight) the model is never kept, so a time or -1 cannot be honoured there.
+pub async fn run_dedicated_keep(path: PathBuf, mode: Mode, job: EmbedJob, keep_alive: Option<crate::idle::KeepAlive>) -> Result<EmbedOutput, String> {
     assert!(mode != Mode::Shared, "run_dedicated only applies to a dedicated model");
     let _gate = GATE.lock().await;
-    let keep = mode == Mode::Dedicated;
-    let cached = {
-        let mut r = RESIDENT.lock().unwrap_or_else(|e| e.into_inner());
-        match r.as_mut() {
-            Some(x) if x.path == path => {
-                x.last_used = Instant::now();
-                Some(x.emb.clone())
-            }
-            _ => None,
-        }
-    };
+    let limit = crate::idle::resident_limit(RESIDENT_IDLE, keep_alive);
+    // `keep_alive: 0` makes a dedicated model behave as on demand: the weights are not repacked for a model that leaves at once
+    let keep = mode == Mode::Dedicated && limit != Some(Duration::ZERO);
+    let cached = RESIDENT.hit(&path, limit, Instant::now());
     let loaded_now = cached.is_none();
     let p = path.clone();
     let emb = match cached {
@@ -663,38 +657,23 @@ pub async fn run_dedicated(path: PathBuf, mode: Mode, job: EmbedJob) -> Result<E
     };
     if keep && loaded_now {
         // troca o residente anterior (se havia outro) e agenda o descarte por ociosidade
-        *RESIDENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Resident { path: path.clone(), emb: emb.clone(), last_used: Instant::now() });
-        tokio::spawn(reap_when_idle(path.clone()));
+        RESIDENT.put(path.clone(), emb.clone(), limit, Instant::now());
+        tokio::spawn(crate::idle::reap_loop(&RESIDENT, path.clone(), || eprintln!("[embeddings] dedicated model dropped (idle)")));
     }
     let e2 = emb.clone();
     let out = tokio::task::spawn_blocking(move || e2.pool.install(|| e2.model.embed(&job))).await.map_err(|e| format!("embeddings: {e}"))?;
-    if !keep {
+    // the idle time counts from the end of the answer; a limit of zero drops the model now
+    if RESIDENT.finish(&path, limit, Instant::now()) {
+        eprintln!("[embeddings] dedicated model dropped (keep_alive 0)");
+    } else if !keep {
         eprintln!("[embeddings] dedicated model dropped (on demand)");
     }
     out
 }
 
-/// Descarta o modelo residente se ficar `RESIDENT_IDLE` sem uso (confere a cada espera e reagenda se houve uso).
-async fn reap_when_idle(path: PathBuf) {
-    loop {
-        tokio::time::sleep(RESIDENT_IDLE).await;
-        let mut r = RESIDENT.lock().unwrap_or_else(|e| e.into_inner());
-        match r.as_ref() {
-            Some(x) if x.path == path => {
-                if x.last_used.elapsed() >= RESIDENT_IDLE {
-                    *r = None;
-                    eprintln!("[embeddings] dedicated model dropped (idle)");
-                    return;
-                }
-            }
-            _ => return, // foi trocado por outro (que tem o seu próprio vigia) ou já descartado
-        }
-    }
-}
-
 /// Descarta o residente agora (por exemplo, ao trocar de modelo ou parar o motor).
 pub fn drop_resident() {
-    *RESIDENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    RESIDENT.clear();
 }
 
 // ------------------------------------------------------------ rotas da API
@@ -752,14 +731,22 @@ fn resolve_target(requested: Option<&str>, chat_id: &str, models: &Path) -> Resu
 }
 
 /// `POST /v1/embeddings`: mesmas regras de autenticação do resto de `/v1` (o middleware de `openai.rs` já passou por aqui).
-pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
-    let body = match serde_json::from_slice::<Value>(&raw) {
+pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, raw: Bytes) -> Response {
+    let mut body = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) if v.is_object() => v,
         Ok(_) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", "The body must be a JSON object."),
         Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("Invalid JSON: {e}")),
     };
+    if let Err(e) = crate::idle::apply_header_keep_alive(&headers, &mut body) {
+        return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", e);
+    }
     let req = match parse_request(&body) {
         Ok(r) => r,
+        Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
+    };
+    // `keep_alive` (same parser as the chat routes): checked before any model work; it applies to the model that serves this request
+    let keep = match crate::idle::parse_keep_alive(&body) {
+        Ok(k) => k,
         Err(e) => return api_err(StatusCode::BAD_REQUEST, "invalid_request_error", e),
     };
     let (chat_id, chat_file) = {
@@ -799,8 +786,10 @@ pub async fn handler(State(st): State<Shared>, raw: Bytes) -> Response {
     let job = EmbedJob { inputs: req.inputs, normalize: req.normalize, dimensions: req.dimensions, max_tokens, kv_budget_bytes };
     let t0 = Instant::now();
     let result = match dedicated_path {
-        Some(path) => run_dedicated(path, mode, job).await,
+        Some(path) => run_dedicated_keep(path, mode, job, keep).await,
         None => {
+            // the chat model serves this one: its own idle layer takes the value (the next request that starts takes it)
+            eng.set_keep_alive(keep);
             if let Err(e) = eng.wake().await {
                 return failure(e);
             }
@@ -1277,16 +1266,20 @@ mod tests {
         let direct_plain = embed_job(&Model::load_with(&p, false).unwrap(), &job(&TEXTS[..2])).unwrap();
         let on_demand = tokio::time::timeout(Duration::from_secs(300), run_dedicated(p.clone(), Mode::OnDemand, job(&TEXTS[..2]))).await.expect("tempo esgotado").unwrap();
         assert_eq!(on_demand.vectors, direct_plain.vectors);
-        assert!(RESIDENT.lock().unwrap().is_none(), "sob demanda não pode deixar o modelo residente");
+        assert!(!RESIDENT.is_resident(&p), "sob demanda não pode deixar o modelo residente");
         let direct_rep = embed_job(&Model::load(&p).unwrap(), &job(&TEXTS[..2])).unwrap();
         let resident = tokio::time::timeout(Duration::from_secs(300), run_dedicated(p.clone(), Mode::Dedicated, job(&TEXTS[..2]))).await.expect("tempo esgotado").unwrap();
         assert_eq!(resident.vectors, direct_rep.vectors);
-        assert!(RESIDENT.lock().unwrap().as_ref().is_some_and(|r| r.path == p));
+        assert!(RESIDENT.is_resident(&p));
         // segundo pedido reaproveita o residente (mesmo resultado)
         let again = tokio::time::timeout(Duration::from_secs(300), run_dedicated(p.clone(), Mode::Dedicated, job(&TEXTS[..2]))).await.expect("tempo esgotado").unwrap();
         assert_eq!(again.vectors, resident.vectors);
+        // keep_alive 0 on a dedicated model: the answer is the same and the model is gone right after
+        let zero = run_dedicated_keep(p.clone(), Mode::Dedicated, job(&TEXTS[..2]), Some(crate::idle::KeepAlive::For(Duration::ZERO))).await.unwrap();
+        assert_eq!(zero.vectors, resident.vectors);
+        assert!(!RESIDENT.is_resident(&p), "keep_alive 0 must not leave the model resident");
         drop_resident();
-        assert!(RESIDENT.lock().unwrap().is_none());
+        assert!(!RESIDENT.is_resident(&p));
     }
 
     #[test]

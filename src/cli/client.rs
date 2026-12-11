@@ -68,8 +68,24 @@ pub fn candidate_ports(paths: &Paths, flag: Option<u16>) -> Vec<u16> {
 #[derive(Clone)]
 pub struct Client {
     pub port: u16,
+    /// "127.0.0.1" for an instance on this computer; the address of another computer of the private network (`BURITI_REMOTE`)
+    host: String,
     token: String,
     http: reqwest::Client,
+}
+
+/// `192.168.1.10:8421`, `192.168.1.10` (port 8421) or `http://192.168.1.10:8421/` -> (host, port). Only IPv4 literals: the
+/// server refuses names (DNS rebinding), so a name could never work.
+pub fn parse_remote(s: &str) -> Result<(String, u16), CliError> {
+    let t = s.trim().trim_start_matches("http://").trim_end_matches('/');
+    let (h, p) = match t.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().map_err(|_| CliError::usage(format!("BURITI_REMOTE: \"{s}\" has an invalid port")))?),
+        None => (t, crate::config::DEFAULT_WEB_PORT),
+    };
+    if h.parse::<std::net::Ipv4Addr>().is_err() {
+        return Err(CliError::usage(format!("BURITI_REMOTE: \"{s}\" must be an IPv4 address like 192.168.1.10:8421 (the address shown by Buriti on the other computer)")));
+    }
+    Ok((h.to_string(), p))
 }
 
 pub struct ChatOutcome {
@@ -99,7 +115,32 @@ impl Client {
     pub fn new(port: u16, token: String) -> Self {
         // loopback only: a proxy from the environment must never see the session token
         let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build().expect("http client");
-        Self { port, token, http }
+        Self { port, host: "127.0.0.1".into(), token, http }
+    }
+
+    /// An instance on another computer of the private network: the PIN shown by Buriti there is traded for a session token.
+    pub async fn connect_remote(addr: &str, pin: &str) -> Result<Client, CliError> {
+        let (host, port) = parse_remote(addr)?;
+        let mut c = Client::new(port, String::new());
+        c.host = host.clone();
+        let r = c
+            .http
+            .post(c.url("/api/lan/pair"))
+            .json(&serde_json::json!({ "pin": pin }))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| CliError::no_instance(format!("cannot reach {host}:{port}: {e}. Is Buriti running there with the network access switched on?")))?;
+        match r.status().as_u16() {
+            200 => {}
+            401 => return Err(CliError::fail("wrong PIN (see the network window of Buriti on the other computer)")),
+            403 => return Err(CliError::no_instance("network access is switched off on that computer (switch it on in Buriti: network button in the top bar)")),
+            429 => return Err(CliError::fail("too many wrong PINs: wait 30 seconds")),
+            s => return Err(CliError::fail(format!("the other computer answered {s} to the pairing"))),
+        }
+        let v: Value = r.json().await.map_err(|e| CliError::fail(format!("unexpected pairing answer: {e}")))?;
+        c.token = v["token"].as_str().ok_or_else(|| CliError::fail("the pairing answer has no token"))?.to_string();
+        Ok(c)
     }
 
     /// The running instance, found through the session file of the candidate ports and confirmed with a request.
@@ -120,7 +161,7 @@ impl Client {
     }
 
     pub fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{}", self.port, path)
+        format!("http://{}:{}{}", self.host, self.port, path)
     }
 
     async fn send(&self, rb: reqwest::RequestBuilder) -> Result<reqwest::Response, CliError> {

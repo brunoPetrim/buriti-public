@@ -1233,6 +1233,55 @@ pub const CATALOG: &[CatalogEntry] = &[
         translation: false,
         rerank: false,
     },
+    // v1 (D223 draft): two more DeepSeek-R1 distills. native false until the owner authorizes the llama.cpp comparison (tools/compare-deepseek-r1-new.ps1); then flip native to true and fix the sentence "Runs through llama.cpp" of the description (and the m_* keys).
+    CatalogEntry {
+        id: "deepseek-r1-0528-qwen3-8b",
+        name: "DeepSeek-R1-0528 Qwen3 8B (Q4_K_M)",
+        desc: "The May 2025 update of DeepSeek-R1 distilled into Qwen3 8B: it thinks step by step inside <think> tags (it opens the tag itself) before answering, and is much stronger at maths, logic and code than the January distills of the same size. A 5 GB file; slow on most CPUs because it writes a long reasoning first. Best in English and Chinese. Runs through llama.cpp.",
+        file: "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF/resolve/main/DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+        size: 5_027_785_216,
+        sha256: "a86349a4180c4e6bb43f874c29c404fa2be3f90b15509bd6d86f697dba724ec1",
+        min_ram_gb: 10,
+        native: false,
+        provider: "DeepSeek",
+        released: "2025-05",
+        params: "8.19B",
+        ctx_k: 128,
+        license: "MIT (built on Qwen3, Apache 2.0)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "deepseek-r1-distill-qwen-7b",
+        name: "DeepSeek-R1 Distill Qwen 7B (Q4_K_M)",
+        desc: "DeepSeek-R1 reasoning distilled into Qwen 2.5 Math 7B: it thinks step by step inside <think> tags before answering. Strong at maths and logic for its size, weaker as a general assistant. A 4.7 GB file; slow on most CPUs because it writes a long reasoning first. Best in English and Chinese. Runs through llama.cpp.",
+        file: "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
+        size: 4_683_073_248,
+        sha256: "78272d8d32084548bd450394a560eb2d70de8232ab96a725769b1f9171235c1c",
+        min_ram_gb: 10,
+        native: false,
+        provider: "DeepSeek",
+        released: "2025-01",
+        params: "7.62B",
+        ctx_k: 128,
+        license: "MIT (built on Qwen 2.5 Math, Apache 2.0)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
     // D141: very large models, data only (native false, nothing tested at this size). Split files: see SPLITS.
     CatalogEntry {
         id: "qwen3.8-flash-next",
@@ -1570,6 +1619,13 @@ mod tests {
             assert!(u64::from(e.min_ram_gb) * 1_000_000_000 > e.size, "{id}");
         }
         assert!(find("deepseek-r1-distill-llama-8b").unwrap().license.contains("Llama 3.1"), "the Llama licence must be named");
+        // v1: the two newer distills are data until the owner-authorized llama.cpp comparison is done
+        for (id, file, size) in [("deepseek-r1-0528-qwen3-8b", "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf", 5_027_785_216u64), ("deepseek-r1-distill-qwen-7b", "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf", 4_683_073_248u64)] {
+            let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
+            assert!(!e.native && e.thinking && !e.non_commercial && !e.coding && !e.embedding, "{id}");
+            assert!(e.file == file && e.size == size && hex(e.sha256) && e.url == format!("https://huggingface.co/unsloth/{}-GGUF/resolve/main/{file}", file.trim_end_matches("-Q4_K_M.gguf")), "{id}");
+            assert!(parts_for(id).is_none() && e.license.starts_with("MIT") && u64::from(e.min_ram_gb) * 1_000_000_000 > e.size, "{id}");
+        }
         for id in ["qwen3.8-flash-next", "glm-5.3-flash-iq1s", "glm-5.3-flash", "glm-5.3-iq1s"] {
             let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
             let parts = parts_for(id).unwrap_or_else(|| panic!("{id}: no SPLITS row"));

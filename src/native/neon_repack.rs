@@ -1379,6 +1379,127 @@ mod tests {
         }
     }
 
+    // ---- micro-benchmark (n1, 2026-12-09): `cargo test bench_repack -- --ignored --nocapture`
+    // Times, in ONE process and interleaved, the repacked kernels (sdot and smmla) and the non-repacked NEON kernels (sdot and legacy
+    // vmull) of Q4_K, Q6_K and Q8_0 for 1, 4 and 8 activations on the same weights. The non-repacked kernels have one activation per
+    // call, so N activations are N calls per row (as the matmul loop does for these formats on ARM64). Off ARM64 the instructions are
+    // EMULATED (`neon_emu.rs`): it only proves that the code runs; the printed rates then are NOT speed and carry that label.
+
+    #[cfg(target_arch = "aarch64")]
+    fn cpu_can(fl: Option<ArmFlavor>) -> bool {
+        match fl {
+            None => true, // the legacy kernels need plain NEON only
+            Some(ArmFlavor::Sdot) => std::arch::is_aarch64_feature_detected!("dotprod"),
+            Some(ArmFlavor::Mmla) => std::arch::is_aarch64_feature_detected!("dotprod") && std::arch::is_aarch64_feature_detected!("i8mm"),
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    fn cpu_can(_fl: Option<ArmFlavor>) -> bool {
+        true // emulated
+    }
+
+    /// Best of `rounds` of `reps` passes over all groups, in seconds, of the repacked kernel for `N` activations.
+    fn time_repacked<const N: usize>(kind: ArmKind, fl: ArmFlavor, groups: &[Vec<u8>], nb: usize, acts: &[Act], reps: usize, rounds: usize) -> f64 {
+        let a: [&Act; N] = std::array::from_fn(|k| &acts[k]);
+        let mut out = [[0f32; 8]; N];
+        let (mut best, mut sink) = (f64::MAX, 0f32);
+        for _ in 0..rounds {
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                for w in groups {
+                    gemm::<N>(kind, fl, w, nb, &a, &mut out);
+                    sink += out[0][0];
+                }
+            }
+            best = best.min(t0.elapsed().as_secs_f64());
+        }
+        std::hint::black_box(sink);
+        best
+    }
+
+    /// Same for the non-repacked kernel of `neon.rs` in `mode`: one call per (row, activation), on the original rows.
+    fn time_plain(mode: super::super::neon::Mode, kind: ArmKind, rows: &[Vec<u8>], nb: usize, acts: &[Act], n: usize, reps: usize, rounds: usize) -> f64 {
+        let (dt, sb) = (dtype_of(kind), kind.src_block());
+        let (mut best, mut sink) = (f64::MAX, 0f32);
+        for _ in 0..rounds {
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                for g in rows {
+                    for r in 0..8 {
+                        let row = &g[r * nb * sb..(r + 1) * nb * sb];
+                        for a in &acts[..n] {
+                            // SAFETY: the caller checked `cpu_can` for the mode; the rows and activations have `nb` blocks of the kind
+                            sink += unsafe { super::super::neon::dot_mode(mode, dt, row, a) };
+                        }
+                    }
+                }
+            }
+            best = best.min(t0.elapsed().as_secs_f64());
+        }
+        std::hint::black_box(sink);
+        best
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_repack() {
+        use super::super::neon::Mode;
+        let arm = cfg!(target_arch = "aarch64");
+        // 256 rows x 4096 columns of weights per format (about 0.6 MB of Q4_K: it does not fit the L1 cache, like a real matrix row set);
+        // emulated: 16 rows, 1 pass, the numbers mean nothing
+        let (ngroups, cols, reps, rounds) = if arm { (32usize, 4096usize, 3usize, 7usize) } else { (2, 512, 1, 1) };
+        println!("bench_repack: {} ({ngroups} groups of 8 rows x {cols} columns, best of {rounds} rounds of {reps} pass(es), 1 thread)", if arm { "REAL ARM64 INSTRUCTIONS" } else { "EMULATED INSTRUCTIONS on this CPU: the rates below are NOT speed, they only prove the code runs" });
+        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q8_0] {
+            let nb = cols / kind.block_elems();
+            let mut rng = Rng(0x2468_ACE0_1357_9BDF);
+            let rows: Vec<Vec<u8>> = (0..ngroups).map(|_| random_rows(kind, &mut rng, nb, false)).collect();
+            let groups: Vec<Vec<u8>> = rows
+                .iter()
+                .map(|g| {
+                    let sb = kind.src_block();
+                    let rws: [&[u8]; 8] = std::array::from_fn(|r| &g[r * nb * sb..(r + 1) * nb * sb]);
+                    let mut w = vec![0u8; nb * kind.bb()];
+                    repack_group(kind, rws, nb, &mut w);
+                    w
+                })
+                .collect();
+            let acts: Vec<Act> = (0..8).map(|k| random_act(kind, &mut rng, nb, false, k)).collect();
+            for n in [1usize, 4, 8] {
+                let macs = (reps * ngroups * 8 * cols * n) as f64;
+                let mut base_dp = None;
+                // the non-repacked kernels first (the baseline of the ratios), then the repacked ones
+                for (label, mode) in [("plain sdot", Some(Mode::Dotprod)), ("plain legacy vmull", Some(Mode::Legacy)), ("repacked sdot", None), ("repacked smmla", None)] {
+                    let fl = match label {
+                        "repacked sdot" => Some(ArmFlavor::Sdot),
+                        "repacked smmla" => Some(ArmFlavor::Mmla),
+                        "plain sdot" => Some(ArmFlavor::Sdot),
+                        _ => None,
+                    };
+                    if !cpu_can(fl) {
+                        println!("{kind:?} x{n} {label}: skipped (this CPU lacks the feature)");
+                        continue;
+                    }
+                    let t = match mode {
+                        Some(m) => time_plain(m, kind, &rows, nb, &acts, n, reps, rounds),
+                        None => {
+                            let f = fl.unwrap();
+                            match n {
+                                1 => time_repacked::<1>(kind, f, &groups, nb, &acts, reps, rounds),
+                                4 => time_repacked::<4>(kind, f, &groups, nb, &acts, reps, rounds),
+                                _ => time_repacked::<8>(kind, f, &groups, nb, &acts, reps, rounds),
+                            }
+                        }
+                    };
+                    if label == "plain sdot" {
+                        base_dp = Some(t);
+                    }
+                    let ratio = base_dp.map(|b| format!("{:.2}x of plain sdot", b / t)).unwrap_or_default();
+                    println!("{kind:?} x{n} {label}: {:.2} Gmac/s {ratio}{}", macs / t / 1e9, if arm { "" } else { "  [EMULATED, not speed]" });
+                }
+            }
+        }
+    }
+
     /// The emulated instructions follow the ARM definitions (small cases worked by hand). Off ARM64 only: on ARM the real
     /// intrinsics take vector types, the emulator takes arrays.
     #[cfg(not(target_arch = "aarch64"))]

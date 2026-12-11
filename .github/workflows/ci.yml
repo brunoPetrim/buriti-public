@@ -162,6 +162,12 @@ jobs:
         run: |
           node tools/ci-report.js run bench_kernels_legacy -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt_legacy -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: Repacked-kernel micro-benchmark (sdot and smmla against the plain NEON kernels; ARM64 only, one run, NOT a speed claim)
+        if: always() && runner.arch == 'ARM64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash
@@ -299,6 +305,12 @@ jobs:
         run: |
           node tools/ci-report.js run bench_kernels_legacy -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt_legacy -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: Repacked-kernel micro-benchmark (sdot and smmla against the plain NEON kernels; ARM64 only, one run, NOT a speed claim)
+        if: always() && runner.arch == 'ARM64'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run bench_repack -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: CI report (log block, job summary, files)
         if: always()
         shell: bash

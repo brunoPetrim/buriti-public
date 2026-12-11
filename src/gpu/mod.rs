@@ -24,6 +24,10 @@ pub mod gemm;
 pub mod matvec;
 #[cfg(feature = "gpu")]
 pub mod model;
+#[cfg(feature = "gpu")]
+pub mod moe;
+#[cfg(feature = "gpu")]
+pub mod moe_group;
 pub mod mvbench;
 #[cfg(feature = "gpu")]
 pub mod ops;

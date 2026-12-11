@@ -85,6 +85,7 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+#[derive(Clone)]
 pub struct HistoryStore {
     dir: PathBuf,
     cipher: ChaCha20Poly1305,
@@ -95,6 +96,13 @@ impl HistoryStore {
         let key = load_or_create_key(key_file)?;
         let cipher = ChaCha20Poly1305::new_from_slice(&key).map_err(|e| e.to_string())?;
         Ok(Self { dir, cipher })
+    }
+
+    /// A second store with the same key in another folder: the history that devices of the network see when the owner did not share
+    /// the conversations of this computer (`lan::history_store`).
+    pub(crate) fn sibling(&self, dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        Self { dir, cipher: self.cipher.clone() }
     }
 
     /// The cipher of the history, so that the search indexes (D104) use the same key handling.

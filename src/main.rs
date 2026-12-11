@@ -9,6 +9,7 @@ mod cli;
 #[cfg(test)]
 mod ci_report_tests;
 mod config;
+mod lan;
 mod docx;
 mod download;
 mod embeddings;
@@ -22,8 +23,10 @@ mod fit_data;
 mod forced;
 mod fsafe;
 mod gpu;
+mod gpu_ui;
 mod grammar;
 mod hf;
+mod helpme;
 mod hfmodel;
 mod history;
 mod devpanel;
