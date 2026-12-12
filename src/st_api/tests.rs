@@ -218,6 +218,7 @@ async fn mock_entry(id: &'static str, bad: Option<&str>) -> (&'static StEntry, u
         license_url: "https://example.org/l",
         source_repo: "u/r",
         ctx: 2048,
+        released: "2025-01",
         langs: "",
         uses: &["chat"],
         evidence: "tested",

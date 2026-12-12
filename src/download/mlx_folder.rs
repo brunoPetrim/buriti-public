@@ -51,6 +51,13 @@ impl Downloads {
 
     /// `start_folder_with` with the `kind` of the progress entry (the Safetensors tab uses "st" so the MLX tab never shows its jobs).
     pub fn start_folder_kind(self: &Arc<Self>, kind: &'static str, paths: Paths, id: String, folder: String, files: Vec<PartSpec>, check: Option<super::FolderCheck>) -> Result<(), String> {
+        self.start_folder_root(kind, "mlx", paths, id, folder, files, check)
+    }
+
+    /// `start_folder_kind` into `models/<root>/<folder>/` instead of `models/mlx/` (the image generation tab uses `imagegen`, so the
+    /// model list never sees those folders). `root` is a constant of the caller, never user input.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_folder_root(self: &Arc<Self>, kind: &'static str, root: &'static str, paths: Paths, id: String, folder: String, files: Vec<PartSpec>, check: Option<super::FolderCheck>) -> Result<(), String> {
         if !plain_folder_id(&folder) || files.is_empty() || files.len() > 200 {
             return Err(plan_err());
         }
@@ -62,7 +69,7 @@ impl Downloads {
                 return Err(plan_err());
             }
         }
-        let root = paths.models.join("mlx");
+        let root = paths.models.join(root);
         let (part_dir, final_dir) = (root.join(format!("{folder}.partdir")), root.join(&folder));
         if final_dir.exists() {
             return Err(coded("err_dl_plan", &[], "This model is already installed; remove it first."));

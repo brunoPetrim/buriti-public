@@ -18,6 +18,8 @@ pub struct StEntry {
     pub id: &'static str,
     pub name: &'static str,
     pub family: &'static str,
+    /// month of release "YYYY-MM" (the lists of the Models page show the newest first)
+    pub released: &'static str,
     /// engine architecture: qwen2 | qwen3 | llama | gemma3
     pub arch: &'static str,
     pub params_b: f32,
@@ -55,6 +57,7 @@ impl StEntry {
 pub static ST_CATALOG: &[StEntry] = &[
     StEntry {
         id: "qwen3-0.6b-bf16",
+        released: "2025-04",
         name: "Qwen3-0.6B (bf16)",
         family: "Qwen3",
         arch: "qwen3",
@@ -78,6 +81,7 @@ pub static ST_CATALOG: &[StEntry] = &[
     },
     StEntry {
         id: "gemma-3-1b-it-bf16",
+        released: "2025-03",
         name: "Gemma 3 1B it (bf16)",
         family: "Gemma 3",
         arch: "gemma3",
@@ -101,6 +105,7 @@ pub static ST_CATALOG: &[StEntry] = &[
     },
     StEntry {
         id: "qwen2.5-0.5b-instruct-bf16",
+        released: "2024-09",
         name: "Qwen2.5-0.5B-Instruct (bf16)",
         family: "Qwen2.5",
         arch: "qwen2",
@@ -123,6 +128,7 @@ pub static ST_CATALOG: &[StEntry] = &[
     },
     StEntry {
         id: "llama-3.2-1b-instruct-bf16",
+        released: "2024-09",
         name: "Llama 3.2 1B Instruct (bf16)",
         family: "Llama 3.2",
         arch: "llama",
@@ -153,6 +159,16 @@ pub fn find(id: &str) -> Option<&'static StEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// every entry says when the model came out ("YYYY-MM"): the Models page lists the newest first
+    #[test]
+    fn every_entry_has_a_release_month() {
+        for e in ST_CATALOG.iter() {
+            let b = e.released.as_bytes();
+            let ok = b.len() == 7 && b[4] == b'-' && b[..4].iter().all(u8::is_ascii_digit) && b[5..].iter().all(u8::is_ascii_digit) && matches!(&e.released[5..], "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12");
+            assert!(ok, "{}: released {:?} is not a YYYY-MM month", e.id, e.released);
+        }
+    }
 
     fn is_hex(s: &str, n: usize) -> bool {
         s.len() == n && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))

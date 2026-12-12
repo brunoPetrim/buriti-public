@@ -100,6 +100,13 @@
     };
     return h("div", { class: "card", style: "margin-bottom:16px" }, h("label", { for: "lan-share" }, cb, " ", t("lan_hist_label")), h("p", { class: "hint", id: "lan-share-hint" }, t("lan_hist_hint")));
   }
+  function qrBox(url) {
+    if (!url || !window.BuritiQR) return h("span", {});
+    try {
+      const q = window.BuritiQR.encode(url);
+      return h("div", { class: "lan-qr" }, window.BuritiQR.svg(q, t("lan_qr_alt").replace("{url}", url)), h("p", { class: "hint" }, t("lan_qr_hint")));
+    } catch (e) { return h("span", {}); } // an address that does not fit: the text address above is still there
+  }
   function render() {
     const kids = [];
     kids.push(h("p", {}, t("lan_intro")));
@@ -120,6 +127,7 @@
       kids.push(h("h3", {}, t("lan_pin")));
       kids.push(h("p", {}, h("code", { class: "lan-pin", "aria-label": String(LAN.pin || "").split("").join(" ") }, LAN.pin || "")));
       kids.push(h("p", { class: "hint" }, t("lan_pin_hint")));
+      kids.push(qrBox((LAN.urls || [])[0])); // after the PIN: a phone camera opens the page; the PIN is still typed on the phone (it is never in the code)
       kids.push(shareBox());
       paintDevices(true);
       kids.push(devBox);
@@ -131,8 +139,8 @@
       kids.push(example(t("lan_code_h"), t("lan_code_p"),
         [t("lan_base") + ": " + root + "/v1", t("lan_key") + ": " + key, "", "# Claude Code", "export ANTHROPIC_BASE_URL=" + root, "export ANTHROPIC_AUTH_TOKEN=" + key].join("\n")));
       const off = h("button", { class: "btn sec", type: "button", id: "lan-disable" }, t("lan_disable"));
-      off.onclick = () => set(false);
-      kids.push(off);
+      off.onclick = () => askOff();
+      kids.push(h("div", { style: "margin-top:28px" }, off));
     }
     body.replaceChildren(...kids);
   }
@@ -147,7 +155,8 @@
       announce(t(on ? "lan_on_msg" : "lan_off_msg"));
     } catch (e) { LAN_ERR = tm(e.message); }
     paintBtn(); render();
-    const f = $(on && LAN.enabled ? "lan-disable" : "lan-enable"); if (f) f.focus();
+    if (dlg.open) { dlg.scrollTop = 0; body.scrollTop = 0; const ti = $("lan-title"); if (ti) ti.focus({ preventScroll: true }); dlg.scrollTop = 0; }
+    else { const b = $("lan-btn"); if (b) b.focus(); }
   }
   async function open() {
     await load(); if (LAN.enabled) await apiKey();
@@ -155,8 +164,19 @@
     clearInterval(POLL); POLL = setInterval(pollDevices, 4000);
   }
   dlg.append(
-    h("div", { class: "dlg-h" }, h("strong", { id: "lan-title", style: "flex:1", tabindex: "-1" }, t("lan_title")), h("button", { class: "btn sec sm", id: "lan-close", type: "button" }, t("cancel"))),
+    h("div", { class: "dlg-h" }, h("strong", { id: "lan-title", style: "flex:1", tabindex: "-1" }, t("lan_title")), h("button", { class: "btn sec sm", id: "lan-close", type: "button" }, t("qz_close"))),
     body);
+
+  // ---------- switching it off: the window closes and a question opens (the devices connected now lose access at once)
+  const odlg = h("dialog", { id: "offdlg", "aria-labelledby": "lan-off-q" });
+  const odo = h("button", { class: "btn", type: "button", id: "lan-off-do" }, t("lan_disable"));
+  const okeep = h("button", { class: "btn sec", type: "button", id: "lan-off-keep" }, t("lan_off_keep"));
+  odlg.append(h("div", { class: "dlg-h" }, h("strong", { id: "lan-off-q", tabindex: "-1" }, t("lan_off_q"))),
+    h("div", { style: "padding:14px 16px" }, h("p", { id: "lan-off-p" }, t("lan_off_p")), h("div", { class: "row", style: "margin-top:18px" }, odo, okeep)));
+  function askOff() { dlg.close(); odlg.showModal(); okeep.focus(); }
+  okeep.onclick = () => odlg.close();
+  odo.onclick = async () => { odlg.close(); await set(false); if (LAN_ERR) { render(); dlg.showModal(); } }; // a failure is shown in the main window
+  odlg.addEventListener("close", () => { const b = $("lan-btn"); if (b && !dlg.open) b.focus(); });
 
   // ---------- another computer: ask for the PIN once
   const pdlg = h("dialog", { id: "pairdlg", "aria-labelledby": "pair-title" });
@@ -179,13 +199,14 @@
   function askPin() { if (!pdlg.open) { pdlg.showModal(); pin.focus(); } }
 
   // ---------- wiring
-  document.body.append(dlg, pdlg);
+  document.body.append(dlg, odlg, pdlg);
   $("lan-close").onclick = () => dlg.close();
   dlg.addEventListener("close", () => { clearInterval(POLL); POLL = 0; });
   window.lanExpired = function () { if (!REMOTE) return false; try { sessionStorage.removeItem("buriti-token"); } catch {} askPin(); return true; };
   window.lanRelang = function () {
     paintBtn();
-    $("lan-title").textContent = t("lan_title"); $("lan-close").textContent = t("cancel");
+    $("lan-title").textContent = t("lan_title"); $("lan-close").textContent = t("qz_close");
+    $("lan-off-q").textContent = t("lan_off_q"); $("lan-off-p").textContent = t("lan_off_p"); $("lan-off-do").textContent = t("lan_disable"); $("lan-off-keep").textContent = t("lan_off_keep");
     $("pair-title").textContent = t("lan_pair_title"); $("pair-p").textContent = t("lan_pair_p"); $("pair-go").textContent = t("lan_pair_do");
     if (dlg.open) render();
   };

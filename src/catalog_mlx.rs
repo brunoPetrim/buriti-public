@@ -24,6 +24,8 @@ pub struct MlxEntry {
     pub id: &'static str,
     pub name: &'static str,
     pub family: &'static str,
+    /// month of release "YYYY-MM" (the lists of the Models page show the newest first)
+    pub released: &'static str,
     /// engine architecture: qwen2 | qwen3 | llama
     pub arch: &'static str,
     pub params_b: f32,
@@ -52,6 +54,7 @@ impl MlxEntry {
 pub static MLX_CATALOG: &[MlxEntry] = &[
     MlxEntry {
         id: "qwen3-0.6b-4bit",
+        released: "2025-04",
         name: "Qwen3-0.6B-4bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -73,6 +76,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen3-1.7b-4bit",
+        released: "2025-04",
         name: "Qwen3-1.7B-4bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -94,6 +98,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen3-4b-4bit",
+        released: "2025-04",
         name: "Qwen3-4B-4bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -115,6 +120,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen3-4b-instruct-2507-4bit",
+        released: "2025-08",
         name: "Qwen3-4B-Instruct-2507-4bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -137,6 +143,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen3-8b-4bit",
+        released: "2025-04",
         name: "Qwen3-8B-4bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -158,6 +165,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen3-14b-4bit",
+        released: "2025-04",
         name: "Qwen3-14B-4bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -180,6 +188,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen2.5-0.5b-instruct-4bit",
+        released: "2024-09",
         name: "Qwen2.5-0.5B-Instruct-4bit",
         family: "Qwen2.5",
         arch: "qwen2",
@@ -201,6 +210,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen2.5-1.5b-instruct-4bit",
+        released: "2024-09",
         name: "Qwen2.5-1.5B-Instruct-4bit",
         family: "Qwen2.5",
         arch: "qwen2",
@@ -222,6 +232,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen2.5-7b-instruct-4bit",
+        released: "2024-09",
         name: "Qwen2.5-7B-Instruct-4bit",
         family: "Qwen2.5",
         arch: "qwen2",
@@ -243,6 +254,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen2.5-coder-1.5b-instruct-4bit",
+        released: "2024-09",
         name: "Qwen2.5-Coder-1.5B-Instruct-4bit",
         family: "Qwen2.5",
         arch: "qwen2",
@@ -264,6 +276,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen2.5-coder-7b-instruct-4bit",
+        released: "2024-09",
         name: "Qwen2.5-Coder-7B-Instruct-4bit",
         family: "Qwen2.5",
         arch: "qwen2",
@@ -285,6 +298,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "llama-3.2-1b-instruct-4bit",
+        released: "2024-09",
         name: "Llama-3.2-1B-Instruct-4bit",
         family: "Llama",
         arch: "llama",
@@ -306,6 +320,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "llama-3.2-3b-instruct-4bit",
+        released: "2024-09",
         name: "Llama-3.2-3B-Instruct-4bit",
         family: "Llama",
         arch: "llama",
@@ -327,6 +342,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "meta-llama-3.1-8b-instruct-4bit",
+        released: "2024-07",
         name: "Meta-Llama-3.1-8B-Instruct-4bit",
         family: "Llama",
         arch: "llama",
@@ -348,6 +364,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "mistral-7b-instruct-v0.3-4bit",
+        released: "2024-05",
         name: "Mistral-7B-Instruct-v0.3-4bit",
         family: "Mistral",
         arch: "llama",
@@ -371,6 +388,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     // Gemma 3 1B (D154)
     MlxEntry {
         id: "gemma-3-1b-it-4bit",
+        released: "2025-03",
         name: "gemma-3-1b-it-4bit",
         family: "Gemma",
         arch: "gemma3",
@@ -392,6 +410,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "gemma-3-1b-it-8bit",
+        released: "2025-03",
         name: "gemma-3-1b-it-8bit",
         family: "Gemma",
         arch: "gemma3",
@@ -414,6 +433,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     // 8-bit (D154)
     MlxEntry {
         id: "qwen3-0.6b-8bit",
+        released: "2025-04",
         name: "Qwen3-0.6B-8bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -435,6 +455,7 @@ pub static MLX_CATALOG: &[MlxEntry] = &[
     },
     MlxEntry {
         id: "qwen3-1.7b-8bit",
+        released: "2025-04",
         name: "Qwen3-1.7B-8bit",
         family: "Qwen3",
         arch: "qwen3",
@@ -463,6 +484,16 @@ pub fn find(id: &str) -> Option<&'static MlxEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// every entry says when the model came out ("YYYY-MM"): the Models page lists the newest first
+    #[test]
+    fn every_entry_has_a_release_month() {
+        for e in MLX_CATALOG.iter() {
+            let b = e.released.as_bytes();
+            let ok = b.len() == 7 && b[4] == b'-' && b[..4].iter().all(u8::is_ascii_digit) && b[5..].iter().all(u8::is_ascii_digit) && matches!(&e.released[5..], "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12");
+            assert!(ok, "{}: released {:?} is not a YYYY-MM month", e.id, e.released);
+        }
+    }
 
     fn is_hex(s: &str, n: usize) -> bool {
         s.len() == n && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))

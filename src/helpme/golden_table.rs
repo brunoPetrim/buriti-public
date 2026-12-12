@@ -24,10 +24,13 @@ pub(super) const RAW: &[(&str, &str)] = &[
     ("golden-llama3.2-1b-Q6_K-3e22c35a5214.json", include_str!("../../tools/fixtures/models/golden-llama3.2-1b-Q6_K-3e22c35a5214.json")),
     ("golden-llama3.2-1b-Q8_0-1b7f984d8539.json", include_str!("../../tools/fixtures/models/golden-llama3.2-1b-Q8_0-1b7f984d8539.json")),
     ("golden-mistral-7b-v0.3-1270d22c0fbb.json", include_str!("../../tools/fixtures/models/golden-mistral-7b-v0.3-1270d22c0fbb.json")),
+    ("golden-mobilellama-1.4b-79054db05e15.json", include_str!("../../tools/fixtures/models/golden-mobilellama-1.4b-79054db05e15.json")),
+    ("golden-mobilellama-2.7b-a81b012e703b.json", include_str!("../../tools/fixtures/models/golden-mobilellama-2.7b-a81b012e703b.json")),
     ("golden-olmoe-1b-7b-4ddc0e53159e.json", include_str!("../../tools/fixtures/models/golden-olmoe-1b-7b-4ddc0e53159e.json")),
     ("golden-phi-3.5-mini-e4165e3a71af.json", include_str!("../../tools/fixtures/models/golden-phi-3.5-mini-e4165e3a71af.json")),
     ("golden-phi-4-mini-01999f17c39c.json", include_str!("../../tools/fixtures/models/golden-phi-4-mini-01999f17c39c.json")),
     ("golden-qwen2.5-0.5b-74a4da8c9fdb.json", include_str!("../../tools/fixtures/models/golden-qwen2.5-0.5b-74a4da8c9fdb.json")),
     ("golden-qwen3-0.6b-ac2d97712095.json", include_str!("../../tools/fixtures/models/golden-qwen3-0.6b-ac2d97712095.json")),
     ("golden-starcoder2-3b-d8fb39287a46.json", include_str!("../../tools/fixtures/models/golden-starcoder2-3b-d8fb39287a46.json")),
+    ("golden-tinyllama-1.1b-9fecc3b3cd76.json", include_str!("../../tools/fixtures/models/golden-tinyllama-1.1b-9fecc3b3cd76.json")),
 ];

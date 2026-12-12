@@ -82,8 +82,10 @@ fn a_small_model_fits_a_normal_pc_and_a_huge_one_does_not() {
     // Qwen 0.5B Q4_K_M, 491,400,032 bytes = 468.6 MiB, 2048 tokens, own engine, 16 GB: 469 + 24 + 120 = 613 of 13926 MiB
     let r = fit(&spec(491_400_032, Some(qwen05())), 2048, &pc(16), NATIVE, Processor::Cpu);
     assert_eq!(r.verdict, Verdict::Fits);
-    assert_eq!((r.weights_mb, r.kv_mb, r.overhead_mb), (469, 24, OWN_BASE_MB as u64));
-    assert_eq!(r.needed_mb, 469 + 24 + OWN_BASE_MB as u64);
+    // 469 MiB of file on x86-64; on ARM64 the own engine also counts the repacked copy (file size times 1.045, see own_repack_factor): the CI of 2026-12-11 failed here on Linux ARM64
+    let w = 491_400_032f64 / MB as f64 * own_repack_factor(NATIVE);
+    assert_eq!((r.weights_mb, r.kv_mb, r.overhead_mb), (w.round() as u64, 24, OWN_BASE_MB as u64));
+    assert_eq!(r.needed_mb, (w + 24.0 + OWN_BASE_MB).round() as u64);
     assert_eq!(r.memory, "ram");
     assert_eq!(code(&r.reason), "err_fit_fits");
     let r = fit(&spec(40 * GB, Some(llama1b())), 2048, &pc(16), NATIVE, Processor::Cpu);

@@ -74,6 +74,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
     let api = Router::new()
         .route("/settings", get(get_settings).put(put_settings))
         .route("/models", get(list_models))
+        .route("/disk", get(disk_free))
         .route("/fs", get(fs_list))
         .route("/system", get(system))
         .route("/resources", get(resources))
@@ -137,6 +138,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::lan::routes())
         // "Help us": the battery of tests the user runs from the Help screen (`src/helpme/`)
         .merge(crate::helpme::routes())
+        // image generation in the own engine: catalog, download, generate, stop, result (`src/imagegen/`)
+        .merge(crate::imagegen::api::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
@@ -150,8 +153,10 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/report.js", get(|| async { js(include_str!("../web/report.js")) }))
         .route("/organize.js", get(|| async { js(include_str!("../web/organize.js")) }))
         .route("/markdown.js", get(|| async { js(include_str!("../web/markdown.js")) }))
+        .route("/qr.js", get(|| async { js(include_str!("../web/qr.js")) }))
         .route("/lan.js", get(|| async { js(include_str!("../web/lan.js")) }))
         .route("/helpme.js", get(|| async { js(include_str!("../web/helpme.js")) }))
+        .route("/imagegen.js", get(|| async { js(include_str!("../web/imagegen.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -313,7 +318,17 @@ async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     }
     models.extend(crate::hfmodel::folder::list_installed(&st.paths)); // MLX/HF model folders
     models.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(Json(json!({ "dir": st.paths.models.display().to_string(), "models": models })))
+    // the free space of the disk of the models folder (shown beside the title of the catalog); null = unknown
+    let models_dir = st.paths.models.clone();
+    let free = tokio::task::spawn_blocking(move || crate::download::quantize_job::free_disk_space(&models_dir)).await.ok().flatten();
+    Ok(Json(json!({ "dir": st.paths.models.display().to_string(), "models": models, "free_bytes": free })))
+}
+
+/// The free space of the disk of the models folder (the page shows it beside the title of the catalog and asks again when a download ends); null = unknown.
+async fn disk_free(State(st): State<Shared>) -> Json<Value> {
+    let models_dir = st.paths.models.clone();
+    let free = tokio::task::spawn_blocking(move || crate::download::quantize_job::free_disk_space(&models_dir)).await.ok().flatten();
+    Json(json!({ "free_bytes": free }))
 }
 
 async fn system(State(st): State<Shared>) -> Json<Value> {
@@ -748,6 +763,13 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
     // rede de segurança: anexos grandes não podem estourar o contexto configurado
     let audio_tokens = audio_caps.map_or(0, |c| audios.iter().map(|a| c.tokens(a.samples.len())).sum());
     attach::check_context(&messages, st.settings.read().await.ctx_size, audio_tokens).map_err(err400)?;
+    // D234: what happens when the conversation does not fit (images and audio keep the size check above)
+    let (messages, dropped) = if images.is_empty() && audios.is_empty() {
+        let s = st.settings.read().await.clone();
+        crate::ctxpolicy::prepare(&engine, &s, messages, body.get("max_tokens").and_then(Value::as_u64).map(|v| v as u32), crate::openai::parse_enable_thinking(&body).unwrap_or(true)).await.map_err(err400)?
+    } else {
+        (messages, 0)
+    };
     let req = ChatRequest {
         messages,
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
@@ -763,6 +785,7 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
         .header(header::CONTENT_TYPE, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from_stream(stream))
+        .map(|r| crate::ctxpolicy::mark(r, dropped))
         .map_err(err500)
 }
 

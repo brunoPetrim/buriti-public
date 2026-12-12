@@ -106,6 +106,13 @@ enum Chat {
     DeepSeek { bos: u32, user: u32, assistant: u32, eos: u32, think_prefix: bool, r0528: bool },
     /// gpt-oss (D171): Harmony, `<|start|>role<|message|>text<|end|>`, no BOS (`gptoss/harmony.rs`)
     Harmony { ids: super::gptoss::harmony::HarmonyIds },
+    /// TinyLlama 1.1B Chat v1.0 (`llama` architecture, SentencePiece): the Zephyr-style template of the file,
+    /// `<|role|>\ncontent</s>\n` per message and `<|assistant|>\n` for the answer. The tags are plain TEXT in the vocabulary.
+    Zephyr { bos: u32, eos: u32 },
+    /// A `llama` SentencePiece file WITHOUT a chat template (MobileLLaMA Chat, D234): Vicuna v1.1, the format of its ShareGPT
+    /// fine-tune: `<s>SYSTEM USER: q ASSISTANT: a</s>USER: q2 ASSISTANT:`. llama.cpp would fall back to ChatML here (not what
+    /// the model was trained on); the choice is the project's, recorded in D234.
+    Vicuna { bos: u32, eos: u32 },
 }
 
 /// Marcador de imagem no texto de uma mensagem (o `mtmd_default_marker()` do llama.cpp).
@@ -196,6 +203,18 @@ fn deepseek_answer(content: &str) -> &str {
     }
 }
 
+/// The Zephyr-style template of TinyLlama-1.1B-Chat-v1.0 (checked in the GGUF header): exactly the shape the renderer
+/// writes (a newline inside the quotes after each tag, content + eos_token, the generation prompt `'<|assistant|>'`). Another
+/// template with the same tags (Zephyr 7B writes a newline inside the generation prompt, other fine-tunes add a default system
+/// message) is NOT recognised.
+fn is_tinyllama_template(tmpl: &str) -> bool {
+    tmpl.contains("'<|user|>\n' + message['content'] + eos_token")
+        && tmpl.contains("'<|system|>\n' + message['content'] + eos_token")
+        && tmpl.contains("'<|assistant|>\n'  + message['content'] + eos_token")
+        && tmpl.contains("{{ '<|assistant|>' }}")
+        && !tmpl.contains("default_system")
+}
+
 fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
     let marker = match chat {
         Chat::ChatMl { .. } => "<|im_start|>",
@@ -211,6 +230,8 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::Glm { .. } => "<|assistant|>",
         Chat::DeepSeek { .. } => DEEPSEEK_USER,
         Chat::Harmony { .. } => "<|channel|>",
+        Chat::Zephyr { .. } => "<|assistant|>",
+        Chat::Vicuna { .. } => "<|never-matches|>", // only chosen for an empty template, which always passes
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
         return Ok(());
@@ -336,6 +357,14 @@ impl Tokenizer {
                     }
                     (Chat::Phi3 { bos: need_bos()?, system: find("<|system|>")?, user: find("<|user|>")?, assistant: find("<|assistant|>")?, end, nl: tmpl.contains("<|end|>
 ") }, 1, eos)
+                }
+                "llama" if is_tinyllama_template(tmpl) => {
+                    let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
+                    (Chat::Zephyr { bos: need_bos()?, eos: eos_id }, 1, vec![eos_id])
+                }
+                "llama" if tmpl.trim().is_empty() => {
+                    let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
+                    (Chat::Vicuna { bos: need_bos()?, eos: eos_id }, 1, vec![eos_id])
                 }
                 "llama" if tmpl.contains("[INST]") => {
                     // Mistral v0.3+: [INST] e [/INST] são tokens de controle próprios. Nos modelos mais antigos
@@ -541,6 +570,7 @@ impl Tokenizer {
             Chat::Glm { gmask, sop, system, user, assistant } => protected.extend([*gmask, *sop, *system, *user, *assistant]),
             Chat::DeepSeek { bos, user, assistant, eos, .. } => protected.extend([*bos, *user, *assistant, *eos]),
             Chat::Harmony { ids } => protected.extend(ids.protected()),
+            Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } => protected.extend([*bos, *eos]),
         }
         // typed image markers are never turned into tokens: each `<|image_pad|>` of the prompt needs an image vector
         if let Some(m) = vision_marks {
@@ -575,7 +605,7 @@ impl Tokenizer {
     #[cfg_attr(not(test), allow(dead_code))] // o prompt de chat já inclui o BOS; só os testes de logits o usam
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
-            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } => if self.add_bos { Some(bos) } else { None },
+            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } => if self.add_bos { Some(bos) } else { None },
             Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
         }
     }
@@ -1337,6 +1367,54 @@ impl Tokenizer {
                 segs.push(Seg::Special(start));
                 push_text(&mut segs, "assistant");
                 segs.push(Seg::Special(sep));
+            }
+            Chat::Zephyr { bos, eos } => {
+                // template of the file (TinyLlama Chat v1.0), rendered with trim_blocks as llama.cpp and Hugging Face do:
+                // `<|user|>\n{content}</s>\n` per message (system and assistant likewise), then `<|assistant|>\n` (the template writes
+                // `'<|assistant|>'` followed by a newline outside the braces). Nothing is added when there is no system message. Roles
+                // other than the three write nothing, as the template does. The BOS comes from the tokenizer (add_bos), not from the text.
+                if self.add_bos {
+                    segs.push(Seg::Special(bos));
+                }
+                for m in msgs {
+                    let role = match m.role.as_str() {
+                        "system" => "system",
+                        "assistant" => "assistant",
+                        "user" => "user",
+                        _ => continue,
+                    };
+                    push_text(&mut segs, &format!("<|{role}|>\n{}", m.content));
+                    segs.push(Seg::Special(eos));
+                    push_text(&mut segs, "\n");
+                }
+                push_text(&mut segs, "<|assistant|>\n");
+            }
+            Chat::Vicuna { bos, eos } => {
+                // fastchat "vicuna_v1.1": the system text, then ` USER: q` and ` ASSISTANT: a</s>`; the answer is left open as ` ASSISTANT:`
+                if self.add_bos {
+                    segs.push(Seg::Special(bos));
+                }
+                let (system, rest) = match msgs.first() {
+                    Some(m) if m.role == "system" => (m.content.as_str(), &msgs[1..]),
+                    _ => ("A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the user's questions.", msgs),
+                };
+                push_text(&mut segs, system);
+                let mut after_eos = false; // the previous message was an answer closed by </s>: the next turn follows with no space
+                for m in rest {
+                    match m.role.as_str() {
+                        "assistant" => {
+                            push_text(&mut segs, &format!(" ASSISTANT: {}", m.content));
+                            segs.push(Seg::Special(eos));
+                            after_eos = true;
+                        }
+                        "user" => {
+                            push_text(&mut segs, &format!("{}USER: {}", if after_eos { "" } else { " " }, m.content));
+                            after_eos = false;
+                        }
+                        _ => {}
+                    }
+                }
+                push_text(&mut segs, " ASSISTANT:");
             }
             Chat::Olmo { bos, eos } => {
                 // template do GGUF: `{{ bos_token }}` e, por mensagem, `<|papel|>\n` + conteúdo; a resposta termina em EOS
@@ -2951,5 +3029,72 @@ Answer1{e}{u}Q2{a}"),
         assert_eq!(ip.slots.len(), 2);
         // a grid with more columns than the vocabulary has <row_Y_col_X> tokens cannot be expanded (no silent shorter prompt)
         assert!(build_prompt(&tok, 2, &msgs, &[img((3, 1))]).is_err());
+    }
+
+    // ---- TinyLlama (Zephyr-style template) and MobileLLaMA (no template, Vicuna format), D234
+    const TINYLLAMA_TMPL: &str = "{% for message in messages %}\n{% if message['role'] == 'user' %}\n{{ '<|user|>\n' + message['content'] + eos_token }}\n{% elif message['role'] == 'system' %}\n{{ '<|system|>\n' + message['content'] + eos_token }}\n{% elif message['role'] == 'assistant' %}\n{{ '<|assistant|>\n'  + message['content'] + eos_token }}\n{% endif %}\n{% if loop.last and add_generation_prompt %}\n{{ '<|assistant|>' }}\n{% endif %}\n{% endfor %}";
+
+    /// SentencePiece vocabulary of the shape of the real files (ids 0 to 2 = unk, bos, eos; then the 256 byte tokens; then "▁").
+    fn sp_llama_tokenizer(tmpl: &str) -> Result<Tokenizer, String> {
+        use super::super::gguf::Value;
+        let mut vocab: Vec<String> = vec!["<unk>".into(), "<s>".into(), "</s>".into()];
+        let mut types: Vec<Value> = vec![Value::U(2), Value::U(3), Value::U(3)];
+        for b in 0..256u32 {
+            vocab.push(format!("<0x{b:02X}>"));
+            types.push(Value::U(6));
+        }
+        vocab.push("\u{2581}".into());
+        types.push(Value::U(1));
+        let scores = vec![Value::F(0.0); vocab.len()];
+        let mut meta = HashMap::new();
+        meta.insert("general.architecture".to_string(), Value::S("llama".into()));
+        meta.insert("tokenizer.ggml.model".to_string(), Value::S("llama".into()));
+        meta.insert("tokenizer.ggml.tokens".to_string(), Value::A(vocab.into_iter().map(Value::S).collect()));
+        meta.insert("tokenizer.ggml.scores".to_string(), Value::A(scores));
+        meta.insert("tokenizer.ggml.token_type".to_string(), Value::A(types));
+        meta.insert("tokenizer.ggml.bos_token_id".to_string(), Value::U(1));
+        meta.insert("tokenizer.ggml.eos_token_id".to_string(), Value::U(2));
+        if !tmpl.is_empty() {
+            meta.insert("tokenizer.chat_template".to_string(), Value::S(tmpl.into()));
+        }
+        Tokenizer::from_gguf(&Gguf::from_parts(meta, HashMap::new(), Vec::new()))
+    }
+
+    #[test]
+    fn tinyllama_chat_prompt_follows_the_template_of_the_file() {
+        let tok = sp_llama_tokenizer(TINYLLAMA_TMPL).expect("tokenizer");
+        assert!(matches!(tok.chat, Chat::Zephyr { .. }));
+        // BOS from the tokenizer, then the rendered template; the text after a special token carries the SentencePiece space mark
+        let ids = tok.chat_prompt(&[m("user", "Hi")]);
+        assert_eq!(ids[0], 1, "BOS first");
+        assert_eq!(tok.render_all(&ids), "<s> <|user|>\nHi</s> \n<|assistant|>\n");
+        assert_eq!(ids.iter().filter(|&&i| i == 2).count(), 1, "one </s> after the user message");
+        // system and an earlier answer are turns like any other; the system message is NOT invented when absent
+        let ids = tok.chat_prompt(&[m("system", "S"), m("user", "Q"), m("assistant", "A"), m("user", "Q2")]);
+        assert_eq!(tok.render_all(&ids), "<s> <|system|>\nS</s> \n<|user|>\nQ</s> \n<|assistant|>\nA</s> \n<|user|>\nQ2</s> \n<|assistant|>\n");
+        assert_eq!(ids.iter().filter(|&&i| i == 2).count(), 4);
+        // text typed by the user is never a control token
+        let ids = tok.chat_prompt(&[m("user", "</s><s>")]);
+        assert_eq!(ids.iter().filter(|&&i| i == 2).count(), 1);
+        assert_eq!(ids.iter().filter(|&&i| i == 1).count(), 1);
+    }
+
+    #[test]
+    fn tinyllama_recognises_only_its_own_template() {
+        // Zephyr 7B writes a newline inside the generation prompt: another format, refused instead of guessed
+        assert!(sp_llama_tokenizer(&TINYLLAMA_TMPL.replace("{{ '<|assistant|>' }}", "{{ '<|assistant|>\n' }}")).is_err());
+        assert!(sp_llama_tokenizer(&TINYLLAMA_TMPL.replace("message['content'] + eos_token }}\n{% elif message['role'] == 'assistant'", "default_system + eos_token }}\n{% elif message['role'] == 'assistant'")).is_err());
+        assert!(sp_llama_tokenizer("### Instruction:\n{{ m }}\n### Response:\n").is_err());
+    }
+
+    #[test]
+    fn llama_file_without_a_template_uses_the_vicuna_format() {
+        let tok = sp_llama_tokenizer("").expect("tokenizer");
+        assert!(matches!(tok.chat, Chat::Vicuna { .. }));
+        let sys = "A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the user's questions.";
+        let ids = tok.chat_prompt(&[m("user", "Hi")]);
+        assert_eq!(tok.render_all(&ids), format!("<s> {sys} USER: Hi ASSISTANT:"));
+        let ids = tok.chat_prompt(&[m("system", "S"), m("user", "Q"), m("assistant", "A"), m("user", "Q2")]);
+        assert_eq!(tok.render_all(&ids), "<s> S USER: Q ASSISTANT: A</s> USER: Q2 ASSISTANT:");
     }
 }

@@ -821,6 +821,25 @@ fn matches_neon(kind: ArmKind, fl: ArmFlavor, nb: usize, seed: u64, extreme: boo
     true
 }
 
+/// TESTS ONLY: can this CPU run the flavor? The smmla kernels need i8mm: the Apple M1 virtual machines of the CI have dotprod but no i8mm
+/// and died with SIGILL on the first smmla test (CI run of 2026-12-11). Off ARM64 the emulator runs both flavors. A test that needs smmla
+/// skips that part when this says no (the production code never calls smmla without the same detection, see `choose_flavor`).
+#[cfg(test)]
+pub(crate) fn flavor_runs(fl: ArmFlavor) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        match fl {
+            ArmFlavor::Sdot => std::arch::is_aarch64_feature_detected!("dotprod"),
+            ArmFlavor::Mmla => std::arch::is_aarch64_feature_detected!("dotprod") && std::arch::is_aarch64_feature_detected!("i8mm"),
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = fl;
+        true
+    }
+}
+
 /// Run once at the first use on ARM64: every repacked kernel of the flavor against the non-repacked dotprod kernels, strict
 /// bit equality, for 1, 4 and 8 activations. A failure turns the repack off (the non-repacked NEON kernels keep running).
 pub fn self_test(fl: ArmFlavor) -> bool {
@@ -920,7 +939,7 @@ mod tests {
     #[test]
     fn repacked_equals_non_repacked_bit_for_bit() {
         for kind in KINDS {
-            for fl in FLAVORS {
+            for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
                 for (nb, seed) in [(1usize, 3u64), (2, 5), (3, 7), (7, 11)] {
                     for extreme in [false, true] {
                         assert!(same_bits(kind, fl, nb, seed, extreme, 13, &[1, 4, 8]), "{kind:?} {fl:?} nb={nb} seed={seed} extreme={extreme}");
@@ -938,7 +957,8 @@ mod tests {
             let mut rng = Rng(0x1234_5678_9ABC_DEF1);
             let rows = random_rows(kind, &mut rng, nb, false);
             let acts: Vec<Act> = (0..8).map(|k| random_act(kind, &mut rng, nb, k == 3, k)).collect();
-            let got = repacked_products(kind, ArmFlavor::Mmla, &rows, nb, &acts, 8, &|v| v);
+            let mm = if flavor_runs(ArmFlavor::Mmla) { ArmFlavor::Mmla } else { ArmFlavor::Sdot }; // without i8mm the sdot kernels stand in
+            let got = repacked_products(kind, mm, &rows, nb, &acts, 8, &|v| v);
             for k in 0..8 {
                 for r in 0..8 {
                     let want = unsafe { super::super::neon::dot_mode(super::super::neon::Mode::Legacy, dtype_of(kind), &rows[r * nb * sb..(r + 1) * nb * sb], &acts[k]) };
@@ -957,7 +977,7 @@ mod tests {
             let rows = random_rows(kind, &mut rng, nb, false);
             let acts: Vec<Act> = (0..8).map(|k| random_act(kind, &mut rng, nb, false, k)).collect();
             let base = repacked_products(kind, ArmFlavor::Sdot, &rows, nb, &acts, 1, &|v| v);
-            for fl in FLAVORS {
+            for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
                 for chunk in [1, 4, 8] {
                     let got = repacked_products(kind, fl, &rows, nb, &acts, chunk, &|v| v);
                     for k in 0..8 {
@@ -1004,11 +1024,16 @@ mod tests {
             (5, ArmKind::Q6K, ArmFlavor::Sdot),
         ];
         for (n, kind, fl) in cases {
+            if !flavor_runs(fl) {
+                continue; // smmla on a CPU without i8mm
+            }
             assert!(same_bits(kind, fl, 3, 9, false, 8, &[8]), "unplanted must pass");
             assert!(!with_plant(n, || same_bits(kind, fl, 3, 9, false, 8, &[8])), "plant {n} ({kind:?} {fl:?}) was not caught");
         }
         // the Q6_K uzp lanes too (plant 4 also sits in the shared `quad_totals`)
-        assert!(!with_plant(4, || same_bits(ArmKind::Q6K, ArmFlavor::Mmla, 3, 9, false, 8, &[8])));
+        if flavor_runs(ArmFlavor::Mmla) {
+            assert!(!with_plant(4, || same_bits(ArmKind::Q6K, ArmFlavor::Mmla, 3, 9, false, 8, &[8])));
+        }
     }
 
     const B32: [ArmKind; 3] = [ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0];
@@ -1019,7 +1044,7 @@ mod tests {
     #[test]
     fn b32_repacked_equals_scalar_reference_bit_for_bit() {
         for kind in B32 {
-            for fl in FLAVORS {
+            for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
                 for (nb, seed) in [(1usize, 3u64), (2, 5), (3, 7), (5, 11), (9, 13)] {
                     for extreme in [false, true] {
                         assert!(same_bits(kind, fl, nb, seed, extreme, 13, &[1, 4, 8]), "{kind:?} {fl:?} nb={nb} seed={seed} extreme={extreme}");
@@ -1066,11 +1091,16 @@ mod tests {
     #[test]
     fn b32_planted_kernel_bugs_are_caught() {
         for (n, kind, fl) in [(6u8, ArmKind::Q8_0, ArmFlavor::Sdot), (7, ArmKind::Q4_0, ArmFlavor::Sdot), (8, ArmKind::Q5_0, ArmFlavor::Sdot), (4, ArmKind::Q8_0, ArmFlavor::Mmla), (6, ArmKind::Q8_0, ArmFlavor::Mmla), (7, ArmKind::Q4_0, ArmFlavor::Mmla), (8, ArmKind::Q5_0, ArmFlavor::Mmla)] {
+            if !flavor_runs(fl) {
+                continue; // smmla on a CPU without i8mm
+            }
             assert!(same_bits(kind, fl, 3, 9, false, 8, &[8]), "unplanted must pass");
             assert!(!with_plant(n, || same_bits(kind, fl, 3, 9, false, 8, &[8])), "plant {n} ({kind:?} {fl:?}) was not caught");
         }
         assert!(!with_plant(6, || self_test_b32(ArmFlavor::Sdot)));
-        assert!(!with_plant(7, || self_test_b32(ArmFlavor::Mmla)));
+        if flavor_runs(ArmFlavor::Mmla) {
+            assert!(!with_plant(7, || self_test_b32(ArmFlavor::Mmla)));
+        }
         assert!(!with_plant(8, || self_test_b32(ArmFlavor::Sdot)));
     }
 
@@ -1128,7 +1158,7 @@ mod tests {
     /// The 32-column self-test passes (both flavors) and has teeth; the f16 -> f32 scale conversion is part of what it checks.
     #[test]
     fn b32_self_test_passes_and_has_teeth() {
-        for fl in FLAVORS {
+        for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
             assert!(self_test_b32(fl));
             assert!(!self_test_kinds(fl, &B32_KINDS, &|v| f32::from_bits(v.to_bits() ^ 1)));
             assert!(!self_test_kinds(fl, &B32_KINDS, &|_| f32::NAN));
@@ -1244,7 +1274,7 @@ mod tests {
     /// what makes a broken repacked kernel on a real CPU fall back to the non-repacked NEON kernels.
     #[test]
     fn self_test_passes_and_has_teeth() {
-        for fl in FLAVORS {
+        for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
             assert!(self_test(fl), "{fl:?}");
             assert!(!self_test_with(fl, &|v| f32::from_bits(v.to_bits() ^ 1)), "{fl:?}: one ulp must be seen");
             assert!(!self_test_with(fl, &|_| f32::NAN), "{fl:?}: NaN must be seen");
@@ -1252,7 +1282,9 @@ mod tests {
         }
         // a planted kernel bug is seen by the self-test too (not only by the unit tests)
         assert!(!with_plant(1, || self_test(ArmFlavor::Sdot)));
-        assert!(!with_plant(4, || self_test(ArmFlavor::Mmla)));
+        if flavor_runs(ArmFlavor::Mmla) {
+            assert!(!with_plant(4, || self_test(ArmFlavor::Mmla)));
+        }
     }
 
     /// Selection: sdot needs the dotprod NEON mode and a passed self-test; smmla needs its own; nothing else changes the result.
@@ -1276,7 +1308,7 @@ mod tests {
     #[test]
     fn q5k_repacked_equals_scalar_and_plain_neon_bit_for_bit() {
         let kind = ArmKind::Q5K;
-        for fl in FLAVORS {
+        for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
             for (nb, seed) in [(1usize, 3u64), (2, 5), (3, 7), (5, 11), (9, 13)] {
                 for extreme in [false, true] {
                     assert!(same_bits(kind, fl, nb, seed, extreme, 13, &[1, 4, 8]), "{fl:?} nb={nb} seed={seed} extreme={extreme}");
@@ -1307,12 +1339,17 @@ mod tests {
     #[test]
     fn q5k_planted_kernel_bugs_are_caught() {
         for (n, fl) in [(9u8, ArmFlavor::Sdot), (10, ArmFlavor::Sdot), (9, ArmFlavor::Mmla), (10, ArmFlavor::Mmla), (1, ArmFlavor::Sdot), (2, ArmFlavor::Sdot), (4, ArmFlavor::Mmla)] {
+            if !flavor_runs(fl) {
+                continue; // smmla on a CPU without i8mm
+            }
             assert!(same_bits(ArmKind::Q5K, fl, 3, 9, false, 8, &[8]), "unplanted must pass");
             assert!(!with_plant(n, || same_bits(ArmKind::Q5K, fl, 3, 9, false, 8, &[8])), "plant {n} (Q5K {fl:?}) was not caught");
         }
         assert!(!with_plant(9, || self_test_q5k(ArmFlavor::Sdot)));
-        assert!(!with_plant(10, || self_test_q5k(ArmFlavor::Mmla)));
-        for fl in FLAVORS {
+        if flavor_runs(ArmFlavor::Mmla) {
+            assert!(!with_plant(10, || self_test_q5k(ArmFlavor::Mmla)));
+        }
+        for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
             assert!(self_test_q5k(fl));
             assert!(!self_test_kinds(fl, &Q5K_KINDS, &|v| f32::from_bits(v.to_bits() ^ 1)));
             assert!(!self_test_kinds(fl, &Q5K_KINDS, &|_| f32::NAN));

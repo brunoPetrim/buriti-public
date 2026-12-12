@@ -79,6 +79,9 @@ pub struct Settings {
     /// Own engine, CPU: how the KV cache is stored. "f16" (default, exact as always) or "q8_0" (8-bit blocks, about half the
     /// memory, a small approximation). A model that cannot use it (head size not a multiple of 32, Qwen3.5, gpt-oss) stays on f16.
     pub kv_type: String,
+    /// What happens when the conversation does not fit in the context (D234): "window" (default: the oldest whole turns are left
+    /// out), "middle" (the first turn and the newest ones stay) or "stop" (nothing is left out; the request is refused).
+    pub context_overflow: String,
 }
 
 /// One LoRA adapter of the settings.
@@ -122,6 +125,7 @@ impl Default for Settings {
             lora: Vec::new(),
             llama_opts: Default::default(),
             kv_type: "f16".into(),
+            context_overflow: "window".into(),
         }
     }
 }
@@ -210,6 +214,7 @@ impl Settings {
         if self.kv_type != "q8_0" {
             self.kv_type = "f16".into();
         }
+        self.context_overflow = crate::ctxpolicy::normalize_setting(&self.context_overflow); // D234
         // LoRA adapters (D127): absolute .gguf paths, scale 0 to 2, no repeats, a bounded number
         let mut seen: Vec<String> = Vec::new();
         for e in self.lora.iter_mut() {
@@ -603,6 +608,17 @@ mod tests {
         let ok = |p: &str| Settings { parallel: p.into(), ..Settings::default() }.sanitize().unwrap().parallel;
         assert_eq!((ok("1"), ok(" 4 "), ok("AUTO")), ("1".to_string(), "4".to_string(), "auto".to_string()));
         assert_eq!((ok("0"), ok("100"), ok("lots")), ("auto".to_string(), "auto".to_string(), "auto".to_string()));
+    }
+
+    #[test]
+    fn context_overflow_defaults_to_window_and_is_validated() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.context_overflow, "window", "a settings file from before D234 still loads");
+        let ok = |v: &str| Settings { context_overflow: v.into(), ..Settings::default() }.sanitize().unwrap().context_overflow;
+        assert_eq!((ok("stop"), ok(" Middle "), ok("window")), ("stop".to_string(), "middle".to_string(), "window".to_string()));
+        for bad in ["", "cut", "stop;x", "auto"] {
+            assert_eq!(ok(bad), "window", "{bad}");
+        }
     }
 
     #[test]

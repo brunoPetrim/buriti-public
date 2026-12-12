@@ -45,6 +45,9 @@ const FAMILIES = [
   { id: "phi-3.5-mini", family: "Phi-3.5 mini", def: false },
   { id: "gemma2-2b", family: "Gemma 2", def: false },
   { id: "mistral-7b-v0.3", family: "Mistral v0.3 (4.4 GB; Linux only, input mistral_7b)", def: false, linux_only: true },
+  { id: "tinyllama-1.1b", family: "TinyLlama (Llama, Zephyr chat format)", def: false },
+  { id: "mobilellama-1.4b", family: "MobileLLaMA 1.4B (Llama, Vicuna chat format)", def: false },
+  { id: "mobilellama-2.7b", family: "MobileLLaMA 2.7B (Llama, Vicuna chat format, head dim 80)", def: false },
 ];
 // Quantization formats of Llama 3.2 1B Instruct (tools/fixtures/models/formats.json: Hub repository, pinned revision, SHA-256).
 const DEFAULT_FORMATS = ["Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q4_K_M", "Q5_K_M", "Q6_K", "Q2_K", "Q3_K_M", "IQ4_XS", "IQ3_XXS", "IQ2_XS", "IQ1_S"];

@@ -15,7 +15,7 @@ use super::discovery::{enumerate_wgpu, AdapterReport};
 use super::select::{select_adapter, AdapterSelector};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Default wait for a GPU job or a readback. Hard limit: a hung driver becomes an error, not a hang.
@@ -136,7 +136,91 @@ fn err_text(e: wgpu::Error) -> String {
     chain(&e)
 }
 
+/// A cache of long-lived values keyed by text (here: one `GpuDevice` per adapter selector), generic so that its rules are testable without a GPU.
+/// Rules: the same key gives the same `Arc`; another key gets another value; a failed open stores nothing; a value reported lost is moved to a
+/// graveyard (it is NEVER dropped: dropping a device is what hangs in the NVIDIA driver, D229/D233) and replaced at the next request; nothing is
+/// dropped at process exit either (statics are not dropped). The device of an adapter nobody uses any more also stays (about 100 to 200 MB of
+/// driver state); a different adapter chosen in Settings simply gets its own entry.
+pub(crate) struct Shared<T> {
+    map: Mutex<HashMap<String, Arc<T>>>,
+    graveyard: Mutex<Vec<Arc<T>>>,
+}
+
+impl<T> Shared<T> {
+    pub(crate) fn new() -> Self {
+        Shared { map: Mutex::new(HashMap::new()), graveyard: Mutex::new(Vec::new()) }
+    }
+
+    /// The cached value for `key`, or a new one made by `open` (called with the map locked, so two threads never open the same adapter twice).
+    pub(crate) fn get_or_open(&self, key: &str, is_lost: impl Fn(&T) -> bool, open: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String> {
+        let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = m.get(key) {
+            if !is_lost(v) {
+                return Ok(v.clone());
+            }
+            if let Some(dead) = m.remove(key) {
+                self.graveyard.lock().unwrap_or_else(|e| e.into_inner()).push(dead);
+            }
+        }
+        let v = Arc::new(open()?);
+        m.insert(key.to_string(), v.clone());
+        Ok(v)
+    }
+
+    pub(crate) fn values(&self) -> Vec<Arc<T>> {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub(crate) fn graveyard_len(&self) -> usize {
+        self.graveyard.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+static SHARED_DEVICES: OnceLock<Shared<GpuDevice>> = OnceLock::new();
+
+fn shared_devices() -> &'static Shared<GpuDevice> {
+    SHARED_DEVICES.get_or_init(Shared::new)
+}
+
+/// `BURITI_GPU_FRESH_DEVICE=1` (diagnostic, the control of D234): a fresh device per open as before the shared device; it is dropped with the model.
+fn fresh_device_requested() -> bool {
+    std::env::var("BURITI_GPU_FRESH_DEVICE").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Frees what unloading a model leaves in the shared devices (the retained pool buffers) and lets the driver release the destroyed buffers.
+/// Never drops a device. Does nothing when there is no shared device.
+pub fn flush_shared() {
+    let Some(s) = SHARED_DEVICES.get() else { return };
+    for d in s.values() {
+        d.clear_pool();
+        let _ = d.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(2)) });
+    }
+}
+
+/// How many shared devices exist (diagnostics).
+pub fn shared_count() -> usize {
+    SHARED_DEVICES.get().map(|s| s.len()).unwrap_or(0)
+}
+
 impl GpuDevice {
+    /// The ONE device of this process for the adapter that `sel` names (opened at the first request, kept for the life of the process; D234).
+    /// Unloading a model frees only its buffers and pipelines. A device that reported "lost" is replaced at the next call.
+    pub fn shared(sel: &AdapterSelector) -> Result<Arc<GpuDevice>, String> {
+        if fresh_device_requested() {
+            return GpuDevice::open(sel).map(Arc::new);
+        }
+        shared_devices().get_or_open(&format!("{sel:?}"), |d| d.is_lost(), || GpuDevice::open(sel))
+    }
+
+    /// True once the driver reported the device lost (a plain drop does not count).
+    pub fn is_lost(&self) -> bool {
+        self.health.lost.lock().map(|l| l.is_some()).unwrap_or(true)
+    }
+
     /// Opens the adapter that matches `sel`. Never panics (a panic inside wgpu becomes an `Err`).
     pub fn open(sel: &AdapterSelector) -> Result<GpuDevice, String> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::open_inner(sel))) {
@@ -703,4 +787,110 @@ fn chain(e: &dyn std::error::Error) -> String {
         cur = c.source();
     }
     s
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct Fake {
+        id: usize,
+        lost: bool,
+        drops: Arc<AtomicUsize>, // per test: tests run in parallel
+    }
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn lost(f: &Fake) -> bool {
+        f.lost
+    }
+
+    #[test]
+    fn same_adapter_gets_the_same_device_another_adapter_another() {
+        let c: Shared<Fake> = Shared::new();
+        let dr = Arc::new(AtomicUsize::new(0));
+        let a1 = c.get_or_open("Index(0)", lost, || Ok(Fake { id: 1, lost: false, drops: dr.clone() })).unwrap();
+        let a2 = c.get_or_open("Index(0)", lost, || panic!("must not open twice")).unwrap();
+        assert!(Arc::ptr_eq(&a1, &a2), "the same adapter must give the same Arc");
+        let b = c.get_or_open("Index(1)", lost, || Ok(Fake { id: 2, lost: false, drops: dr.clone() })).unwrap();
+        assert!(!Arc::ptr_eq(&a1, &b), "another adapter must get another device");
+        assert_eq!((a1.id, b.id, c.len()), (1, 2, 2));
+    }
+
+    #[test]
+    fn a_failed_open_does_not_poison_the_cache() {
+        let c: Shared<Fake> = Shared::new();
+        let dr = Arc::new(AtomicUsize::new(0));
+        let r = c.get_or_open("k", lost, || Err("no device".to_string()));
+        assert_eq!(r.err().as_deref(), Some("no device"));
+        assert_eq!(c.len(), 0, "a failed open must store nothing");
+        // a panic inside open (the real open turns panics into Err, but the map lock must survive one anyway)
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.get_or_open("k", lost, || -> Result<Fake, String> { panic!("boom") })));
+        assert!(r.is_err());
+        let ok = c.get_or_open("k", lost, || Ok(Fake { id: 7, lost: false, drops: dr.clone() })).expect("the map must still work after a panic and an error");
+        assert_eq!(ok.id, 7);
+    }
+
+    #[test]
+    fn a_lost_device_is_replaced_and_never_dropped() {
+        let c: Shared<Fake> = Shared::new();
+        let dr = Arc::new(AtomicUsize::new(0));
+        let before = dr.load(Ordering::SeqCst);
+        let a = c.get_or_open("k", lost, || Ok(Fake { id: 1, lost: true, drops: dr.clone() })).unwrap();
+        let live = c.get_or_open("k", lost, || Ok(Fake { id: 2, lost: false, drops: dr.clone() })).unwrap();
+        assert_eq!(live.id, 2, "a lost device must be replaced at the next open");
+        assert!(!Arc::ptr_eq(&a, &live));
+        assert_eq!(c.graveyard_len(), 1, "the lost device goes to the graveyard");
+        drop(a);
+        assert_eq!(dr.load(Ordering::SeqCst), before, "a lost device must never be dropped (the drop is what hangs in the driver)");
+        let again = c.get_or_open("k", lost, || panic!("the replacement is cached")).unwrap();
+        assert!(Arc::ptr_eq(&live, &again));
+    }
+
+    #[test]
+    fn dropping_a_user_of_the_device_does_not_drop_the_device() {
+        let c: Shared<Fake> = Shared::new();
+        let dr = Arc::new(AtomicUsize::new(0));
+        let before = dr.load(Ordering::SeqCst);
+        {
+            let user = c.get_or_open("k", lost, || Ok(Fake { id: 1, lost: false, drops: dr.clone() })).unwrap(); // what a GpuModel holds
+            let _ = &user;
+        } // the model is dropped here
+        assert_eq!(dr.load(Ordering::SeqCst), before, "unloading a model must not drop the device");
+        assert_eq!(c.len(), 1);
+        let again = c.get_or_open("k", lost, || panic!("must reuse the device after the unload")).unwrap();
+        assert_eq!(again.id, 1);
+    }
+
+    /// Needs a real GPU (ignored; run from the built test exe under the GPU mutex, one test at a time). Several threads build and free buffers on
+    /// ONE shared device at the same time. Without wgpu's `std` feature the error scopes are global to the device and this panics with
+    /// "Mismatched pop_error_scope call" (seen in the real app when two model loads overlapped, D234).
+    #[test]
+    #[ignore]
+    fn shared_device_is_safe_for_concurrent_buffer_building() {
+        let sel = AdapterSelector::parse(&std::env::var("BURITI_GPU_TEST_SELECTOR").unwrap_or_else(|_| "best".into()));
+        let dev = GpuDevice::shared(&sel).expect("an adapter");
+        let again = GpuDevice::shared(&sel).expect("an adapter");
+        assert!(Arc::ptr_eq(&dev, &again), "the same adapter must give the same device");
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                let dev = dev.clone();
+                std::thread::spawn(move || {
+                    for i in 0..300 {
+                        let b = dev.create_storage(4096 + (t * 7 + i % 5) as u64 * 256, "t4-concurrent").expect("buffer");
+                        dev.release(b);
+                    }
+                })
+            })
+            .collect();
+        for th in threads {
+            th.join().expect("a thread panicked: error scopes are not thread-local");
+        }
+        dev.check_health().expect("healthy");
+        // the device is kept for the life of the process: nothing to drop here (D229)
+    }
 }

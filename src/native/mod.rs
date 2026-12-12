@@ -533,6 +533,8 @@ impl Engine for NativeEngine {
         // and `status()` takes the same lock, so dropping under it froze the status route and everything that reads the engine state.
         let old = std::mem::replace(&mut *self.state.lock().unwrap(), State::Stopped);
         drop(old);
+        #[cfg(feature = "gpu")]
+        crate::gpu::device::flush_shared(); // the model's GPU buffers are gone; the shared device itself is never dropped (D234)
         *self.fim.state.lock().unwrap_or_else(|e| e.into_inner()) = FimState::Off; // descarrega o modelo FIM (quem ainda o usa segura o Arc até acabar)
         crate::fim::set_live(None);
         crate::parallel::clear_live("native");

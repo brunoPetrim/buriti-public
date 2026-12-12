@@ -144,8 +144,8 @@ test("golden coverage: the report names the families that have no golden, per go
   const L = [];
   M.renderModelsMd(L, { status: "measured", note: "", not_covered: [], disk_notes: [], batch_checks: [], convert: [], runs: [], summary: { runs: 0, same: 0, diverges_late: 0, diverges_early: 0, no_golden: 0, failed: 0 }, golden_set_used: "rope_f64", golden_coverage: c });
   const txt = L.join("\n");
-  assert.match(txt, /golden set BURITI_ROPE_F64=1 \(rope_f64 input\) \(the set these runs were compared with\): 1 of 11 families have a golden; WITHOUT a golden: .*llama3\.2-1b/);
-  assert.match(txt, /golden set default route \(f32 RoPE\): 2 of 11 families have a golden; WITHOUT a golden: .*gemma3-1b/);
+  assert.match(txt, /golden set BURITI_ROPE_F64=1 \(rope_f64 input\) \(the set these runs were compared with\): 1 of 14 families have a golden; WITHOUT a golden: .*llama3\.2-1b/);
+  assert.match(txt, /golden set default route \(f32 RoPE\): 2 of 14 families have a golden; WITHOUT a golden: .*gemma3-1b/);
   // an unreadable catalog is "unknown", not "all covered"
   assert.strictEqual(M.goldenCoverage(tmp("cm-nocat-")).status, "unknown");
 });

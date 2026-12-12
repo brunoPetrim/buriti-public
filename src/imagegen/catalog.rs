@@ -1,0 +1,199 @@
+//! The catalog of image models (Tier 1: the lightest, few steps). Every model runs ONLY in Buriti's own engine (`native` is always
+//! true: there is no other engine for images). One folder per model under `models/imagegen/<id>/`; the download is the existing
+//! multi-file folder download (`.part` + SHA-256 per file + one atomic rename of the folder), so a folder of the right name is
+//! installed only when every file of the entry is there.
+//!
+//! Hashes are the `X-Linked-ETag` of the Hugging Face file (a SHA-256), read over HTTP by ig0 (`SPEC.md`), never from memory. Where a
+//! hash is not known yet the entry is not listed: a download without a checked SHA-256 is refused by the download manager.
+
+use std::path::{Path, PathBuf};
+
+/// `concat!` that also takes a `const` base (the pinned revision URL is written once).
+macro_rules! concat_url {
+    (OPENRAIL_TEXT) => {
+        "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/LICENSE.md"
+    };
+    (SDXS, $rest:literal) => {
+        concat!("https://huggingface.co/IDKiro/sdxs-512-dreamshaper/resolve/76f720262bb051da75666b22c902a78c8e16c763", $rest)
+    };
+    (SD_TURBO, $rest:literal) => {
+        concat!("https://huggingface.co/stabilityai/sd-turbo/resolve/b261bac6fd2cf515557d5d0707481eafa0485ec2", $rest)
+    };
+}
+
+/// One file of a model folder.
+pub struct ImgFile {
+    pub name: &'static str,
+    pub url: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+pub struct ImgEntry {
+    /// folder name under `models/imagegen/`, also the `model` of `POST /v1/images/generations`
+    pub id: &'static str,
+    pub name: &'static str,
+    /// architecture family, shown as a chip (`SD 2.1`, `SDXL`, ...)
+    pub family: &'static str,
+    pub files: &'static [ImgFile],
+    /// the licence line the page must show next to the model
+    pub license: &'static str,
+    pub license_url: &'static str,
+    /// one more plain sentence about what the licence asks of the user (English; the page shows `img_license_<id>` when a translation exists)
+    pub license_note: &'static str,
+    /// RAM the model needs while it generates (weights as the engine loads them, text encoder, UNet and VAE activations), in MiB
+    pub min_ram_mb: u64,
+    pub default_steps: u32,
+    /// the most steps the model is meant for (a distilled model draws well in 1 to 4)
+    pub max_steps: u32,
+    /// the side of the default square picture, in pixels
+    pub default_size: u32,
+    /// the square sizes the model accepts (pixels per side)
+    pub sizes: &'static [u32],
+    /// default guidance scale (0 = a single UNet pass, the distilled "turbo" models)
+    pub guidance: f32,
+    /// a plain, honest speed estimate (English; the page shows `img_speed_<id>` when a translation exists). An ESTIMATE, not a measurement.
+    pub speed_note: &'static str,
+}
+
+impl ImgEntry {
+    pub fn total_size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+/// The models offered (the image-generation study: sizes and SHA-256 read over HTTP, the `X-Linked-ETag` of each file at a pinned revision; the
+/// small files were downloaded and hashed). The folder is FLAT (the download manager takes plain file names): the diffusers sub-folders
+/// became file name prefixes (`unet/diffusion_pytorch_model.fp16.safetensors` is `unet.safetensors`). `SDXS-512-DreamShaper` reads the same flat names; its
+/// `vae.safetensors` is the TAESD decoder (the pipeline tells it from the full VAE by `vae_config.json`).
+pub static CATALOG: &[ImgEntry] = &[ImgEntry {
+    id: "sd-turbo",
+    name: "SD-Turbo (Stability AI)",
+    family: "SD 2.1 Turbo",
+    files: &[
+        ImgFile { name: "unet.safetensors", url: concat_url!(SD_TURBO, "/unet/diffusion_pytorch_model.fp16.safetensors"), size: 1_731_904_736, sha256: "40ec400881e27d1376c7c95c5bd495f407b33756e80eb6365e301c33a07af6e5" },
+        ImgFile { name: "text_encoder.safetensors", url: concat_url!(SD_TURBO, "/text_encoder/model.fp16.safetensors"), size: 680_820_392, sha256: "bc1827c465450322616f06dea41596eac7d493f4e95904dcb51f0fc745c4e13f" },
+        ImgFile { name: "vae.safetensors", url: concat_url!(SD_TURBO, "/vae/diffusion_pytorch_model.fp16.safetensors"), size: 167_335_342, sha256: "3e4c08995484ee61270175e9e7a072b66a6e4eeb5f0c266667fe1f45b90daf9a" },
+        ImgFile { name: "vocab.json", url: concat_url!(SD_TURBO, "/tokenizer/vocab.json"), size: 1_059_962, sha256: "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349" },
+        ImgFile { name: "merges.txt", url: concat_url!(SD_TURBO, "/tokenizer/merges.txt"), size: 524_619, sha256: "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a" },
+        ImgFile { name: "text_encoder_config.json", url: concat_url!(SD_TURBO, "/text_encoder/config.json"), size: 618, sha256: "9f6935d3d41bf8ce49b1d7ed912b29e770649d1aa3f3972215284f9397cd97d2" },
+        ImgFile { name: "unet_config.json", url: concat_url!(SD_TURBO, "/unet/config.json"), size: 1867, sha256: "ca09d494527ebe13343006e22b4468d45bf12aa34e76cf03639b6dbba1fb5c6d" },
+        ImgFile { name: "vae_config.json", url: concat_url!(SD_TURBO, "/vae/config.json"), size: 655, sha256: "699a58ef7ecf3bffa201a507a3eaa3eed7efabab457ac547bf82df798b52a9be" },
+        ImgFile { name: "scheduler_config.json", url: concat_url!(SD_TURBO, "/scheduler/scheduler_config.json"), size: 553, sha256: "5599066c725fc2747a201fa3165ad7c8c3de3be629ce325451752e8f94c0d1ae" },
+        ImgFile { name: "LICENSE.md", url: concat_url!(SD_TURBO, "/LICENSE.md"), size: 11_852, sha256: "d6f6b1a4dce5c852bd6d7d9482d002baf0ccdb71e662250b73be9eec8764ee8d" },
+    ],
+    license: "Stability AI Community License",
+    license_url: "https://huggingface.co/stabilityai/sd-turbo/blob/b261bac6fd2cf515557d5d0707481eafa0485ec2/LICENSE.md",
+    license_note: "Free for personal and non-commercial use. Commercial use is free only for organizations with less than USD 1 million of yearly revenue and only after registering with Stability AI; the license also has an acceptable use policy and asks that anything you publish with the model says \"Powered by Stability AI\". Pictures can be wrong: the model cannot write readable text and faces may be distorted.",
+    min_ram_mb: 3000,
+    default_steps: 1,
+    max_steps: 4,
+    default_size: 512,
+    sizes: &[256, 384, 512],
+    guidance: 0.0,
+    speed_note: "about 2 minutes for a 512 x 512 picture and about 30 seconds for 256 x 256 on a 2-core laptop processor (an estimate from the arithmetic of the model, not measured); a faster computer takes less",
+},
+ImgEntry {
+    id: "sdxs-512-dreamshaper",
+    name: "SDXS-512 DreamShaper",
+    family: "SD 1.5 SDXS",
+    files: &[
+        ImgFile { name: "unet.safetensors", url: concat_url!(SDXS, "/unet/diffusion_pytorch_model.safetensors"), size: 1_263_018_648, sha256: "a9cb7932239b22d318f20d80c0062be5f06c9e96b620d3719db49b31f23927cf" },
+        ImgFile { name: "text_encoder.safetensors", url: concat_url!(SDXS, "/text_encoder/model.safetensors"), size: 492_265_168, sha256: "5cd76eb3ed326974cfd66795384e890742dfdb5a80f5f4e4cb1547d51ec75d86" },
+        ImgFile { name: "vae.safetensors", url: concat_url!(SDXS, "/vae/diffusion_pytorch_model.safetensors"), size: 9_793_292, sha256: "d7956d561b1efbd861ad9b03fd8f01510f9e87eddc07bdfd20837009433f6ee5" },
+        ImgFile { name: "vocab.json", url: concat_url!(SDXS, "/tokenizer/vocab.json"), size: 1_059_962, sha256: "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349" },
+        ImgFile { name: "merges.txt", url: concat_url!(SDXS, "/tokenizer/merges.txt"), size: 524_619, sha256: "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a" },
+        ImgFile { name: "text_encoder_config.json", url: concat_url!(SDXS, "/text_encoder/config.json"), size: 724, sha256: "52e29b35e93261515dc07bf248ec8398a729e54f1886e946f8c095ede26be29b" },
+        ImgFile { name: "unet_config.json", url: concat_url!(SDXS, "/unet/config.json"), size: 1725, sha256: "cd3c93365b0b198163761cc39e1949412b96be7cd200bc17ae25fd16a1f976b1" },
+        ImgFile { name: "vae_config.json", url: concat_url!(SDXS, "/vae/config.json"), size: 635, sha256: "ad96f19ac8241278e5a472fe8bfec939bc80addea71c17f2501019b712cda23d" },
+        ImgFile { name: "scheduler_config.json", url: concat_url!(SDXS, "/scheduler/scheduler_config.json"), size: 480, sha256: "91d57030b1a965f4878c952acaaa84d6956b640697b69fc642a13d3bf83e5e9c" },
+        // the SDXS repository has no license file: this is the standard CreativeML Open RAIL++-M text (from the SDXL base repository, pinned), kept next to the weights
+        ImgFile { name: "LICENSE.md", url: concat_url!(OPENRAIL_TEXT), size: 14_109, sha256: "19b6998b569b53ac1fc2158a8a3202c8699a9a4605b47075715d9c96be7fb6d0" },
+    ],
+    license: "CreativeML Open RAIL++-M",
+    license_url: "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/462165984030d82259a11f4367a4eed129e94a7b/LICENSE.md",
+    license_note: "Free to use, including commercially, under the CreativeML Open RAIL++-M license (the model page tags it that way but ships no license file; the standard text is saved next to the model), which forbids a list of harmful uses and asks you to pass the same restrictions on if you share the model. The model was trained from Dreamshaper 8, which is licensed under the related CreativeML OpenRAIL-M license with the same kind of restrictions. The small decoder inside it (TAESD) is MIT licensed. Pictures can be wrong: faces and hands may be distorted and the model cannot write readable text.",
+    min_ram_mb: 2500,
+    default_steps: 1,
+    max_steps: 1,
+    default_size: 512,
+    sizes: &[256, 384, 512],
+    guidance: 0.0,
+    speed_note: "about 20 seconds for a 512 x 512 picture and about 5 seconds for 256 x 256 on a 2-core laptop processor (an estimate from the arithmetic of the model, not measured; about six times less work than SD-Turbo); a faster computer takes less",
+}];
+
+#[cfg(test)]
+pub static TEST_ENTRY: ImgEntry = ImgEntry {
+    id: "test-tiny",
+    name: "Test model",
+    family: "TEST",
+    files: &[
+        ImgFile { name: "model.safetensors", url: "https://huggingface.co/test/test-tiny/resolve/0000000000000000000000000000000000000000/model.safetensors", size: 1000, sha256: "1111111111111111111111111111111111111111111111111111111111111111" },
+        ImgFile { name: "vocab.json", url: "https://huggingface.co/test/test-tiny/resolve/0000000000000000000000000000000000000000/vocab.json", size: 100, sha256: "2222222222222222222222222222222222222222222222222222222222222222" },
+    ],
+    license: "Test licence",
+    license_url: "https://example.org/license",
+    license_note: "Test note.",
+    min_ram_mb: 1000,
+    default_steps: 2,
+    max_steps: 8,
+    default_size: 256,
+    sizes: &[256, 384, 512],
+    guidance: 0.0,
+    speed_note: "Test estimate.",
+};
+
+/// A test-only model that needs far more memory than any computer has (the RAM refusal).
+#[cfg(test)]
+pub static TEST_HUGE: ImgEntry = ImgEntry {
+    id: "test-huge",
+    name: "Test huge model",
+    family: "TEST",
+    files: &[ImgFile { name: "model.safetensors", url: "https://huggingface.co/test/test-huge/resolve/0000000000000000000000000000000000000000/model.safetensors", size: 1000, sha256: "3333333333333333333333333333333333333333333333333333333333333333" }],
+    license: "Test licence",
+    license_url: "https://example.org/license",
+    license_note: "Test note.",
+    min_ram_mb: 100_000_000,
+    default_steps: 1,
+    max_steps: 4,
+    default_size: 256,
+    sizes: &[256],
+    guidance: 0.0,
+    speed_note: "Test estimate.",
+};
+
+/// Entries the tests add at run time (leaked, never removed).
+#[cfg(test)]
+pub static EXTRA: std::sync::Mutex<Vec<&'static ImgEntry>> = std::sync::Mutex::new(Vec::new());
+
+pub fn all() -> Vec<&'static ImgEntry> {
+    let mut v: Vec<&'static ImgEntry> = CATALOG.iter().collect();
+    #[cfg(test)]
+    {
+        v.push(&TEST_ENTRY);
+        v.push(&TEST_HUGE);
+        v.extend(EXTRA.lock().unwrap().iter().copied());
+    }
+    v
+}
+
+pub fn find(id: &str) -> Option<&'static ImgEntry> {
+    all().into_iter().find(|e| e.id == id)
+}
+
+/// The entry named by a `model` field of the `/v1` route: the id, the display name (any case) or the name of one of its files.
+pub fn find_loose(s: &str) -> Option<&'static ImgEntry> {
+    let s = s.trim();
+    all().into_iter().find(|e| e.id == s || e.name.eq_ignore_ascii_case(s) || e.files.iter().any(|f| f.name == s))
+}
+
+/// `models/imagegen/<id>`.
+pub fn folder_of(models: &Path, id: &str) -> PathBuf {
+    models.join("imagegen").join(id)
+}
+
+/// Installed = the folder holds every file of the entry (the download renames the folder into place only when all are verified).
+pub fn is_installed(models: &Path, e: &ImgEntry) -> bool {
+    let dir = folder_of(models, e.id);
+    dir.is_dir() && e.files.iter().all(|f| dir.join(f.name).is_file())
+}

@@ -78,9 +78,9 @@ function orgRender() {
   const fs = h("select", { id: "org-folder" }, h("option", { value: "" }, t("org_folder_none")), ORG.folders.map((x) => h("option", { value: x.id }, x.name)));
   fs.value = ORG_FOLDER;
   fs.onchange = () => orgChooseFolder(fs.value);
-  const kids = [h("label", { for: "org-preset" }, t("org_preset_label")), ps,
+  const kids = [h("label", { for: "org-preset", class: "sr" }, t("org_preset_label")), ps,
     h("button", { type: "button", class: "btn", id: "org-manage", onclick: orgManage }, t("org_preset_manage")),
-    h("label", { for: "org-folder" }, t("org_folder_label")), fs];
+    h("label", { for: "org-folder", class: "sr" }, t("org_folder_label")), fs];
   if (p && p.ctx && p.ctx !== ctxNow) {
     kids.push(h("div", { class: "ctx" }, h("span", {}, fmt(t("org_ctx_hint"), { n: p.ctx, now: ctxNow || "?" })),
       h("button", { type: "button", class: "btn sec sm", id: "org-ctx", onclick: orgApplyCtx }, t("org_ctx_apply"))));

@@ -159,6 +159,7 @@
   button.fitchip[data-v="no_fit"] { border:2px solid var(--err); padding:0 8px; }
   button.fitchip[data-v="unknown"] { border-style:dashed; border-color:var(--field); }
   button.fitchip[data-tip]:hover::after, button.fitchip[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; top:calc(100% + 6px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+  .fit-wrap { margin:10px 0 4px; }
   .fit-detail { margin-top:6px; }
   .facts { margin-top:8px; display:grid; gap:4px; font-size:.9rem; }
   .facts div { overflow-wrap:anywhere; }
@@ -247,6 +248,19 @@
   .mlx-list { list-style:none; margin:0; padding:0; }
   .mlx-list > li.card { margin-top:14px; }
   .mlx-list .mlx-prog { display:inline-flex; gap:8px; align-items:center; }
+  /* image generation tab (imagegen.js) */
+  #mp-img textarea { width:100%; resize:vertical; }
+  #img-screen textarea { width:100%; resize:vertical; }
+  #mp-img .img-field { flex:1 1 9em; }
+  #img-screen .img-field { flex:1 1 9em; }
+  #mp-img .img-field label { margin-top:8px; }
+  #img-screen .img-field label { margin-top:8px; }
+  #mp-img .btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
+  #img-screen .btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
+  #mp-img button[data-tip] { position:relative; }
+  #img-screen button[data-tip] { position:relative; }
+  #mp-img button[data-tip]:hover::after, #mp-img button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
+  #img-screen button[data-tip]:hover::after, #img-screen button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
   .mlx-btn { position:relative; }
   .mlx-btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
   .mlx-btn[data-tip]:hover::after, .mlx-btn[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
@@ -288,27 +302,94 @@
   #lan-btn.lan-on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
   .lan-devs { list-style:none; margin:0 0 8px; padding:0; } .lan-dev { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); }
   .lan-dev-n { overflow-wrap:anywhere; flex:1 1 16ch; }
+  .lan-qr { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:10px 0; } .lan-qr svg.qr { width:min(200px,70vw); height:auto; flex:none; border:1px solid var(--line); border-radius:8px; } .lan-qr .hint { flex:1 1 16ch; margin:0; }
   .lan-pin { font-size:2.2rem; letter-spacing:.3em; font-weight:700; direction:ltr; unicode-bidi:isolate; }
   #srchbody { overflow:auto; max-height:calc(90vh - 60px); padding:4px 14px 14px; overflow-wrap:break-word; }
   .ways { display:flex; flex-wrap:wrap; gap:10px; } .ways .card { flex:1 1 280px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; } .ways p { margin:0; flex:1; } .ways h3 { margin:0; font-size:1rem; }
   #srch-list { list-style:none; margin:0; padding:0; }
   label.check { font-weight:normal; margin:8px 0 0; }
   @media (max-width:700px) { #s-chat.on { flex-direction:column; } #side { width:100%; max-height:130px; border:0; } }
+  /* Phones (0.8.0): everything below applies only to a narrow window (up to 600 px) or a touch screen; above that and with a mouse nothing here is used, so the desktop page is unchanged */
+  .m-only, #m-backdrop { display:none; }
+  .chathead { display:contents; }
+  .cat-free { font-size:.9rem; font-weight:400; color:var(--muted); }
+  .linkbtn { background:none; border:0; padding:0; color:var(--accent); text-decoration:underline; font:inherit; cursor:pointer; }
+  .img-modelrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+  .img-modelrow select { flex:1 1 12em; min-width:0; }
+  @media (max-width:600px) {
+    .m-only { display:inline-flex; align-items:center; justify-content:center; }
+    #m-backdrop { display:block; position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.4); }
+    header { position:relative; z-index:55; flex-wrap:nowrap; padding:8px 10px; gap:8px; }
+    .brand img { height:30px; }
+    #m-menu, #m-more { flex:none; min-width:44px; height:42px; padding:0 10px; }
+    #m-more svg { transition:transform .15s; } #m-more[aria-expanded=true] svg { transform:rotate(180deg); }
+    #m-menu { margin-inline-start:auto; }
+    header #pillbox { min-width:0; }
+    header #pill { display:block; line-height:36px; padding:0 12px; max-width:34vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    /* main menu: a list under the hamburger */
+    nav { display:none; position:absolute; top:100%; inset-inline-end:8px; z-index:60; flex-direction:column; flex-wrap:nowrap; gap:2px; width:min(260px,88vw); padding:8px; background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.2); }
+    body.m-nav-open nav { display:flex; }
+    nav button { width:100%; text-align:start; padding:10px 12px; }
+    /* theme, network and language: a floating menu under the arrow (the engine status stays in the bar) */
+    header .grow { display:none; position:absolute; top:100%; inset-inline-end:8px; margin:0; z-index:60; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:6px; width:min(300px,88vw); padding:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.2); }
+    body.m-more-open header .grow { display:flex; }
+    header .grow .tipbox { display:flex; align-items:center; gap:10px; }
+    header .grow .tipbox .tip { display:block; position:static; width:auto; max-width:none; padding:0; border:0; background:none; box-shadow:none; color:var(--fg); order:2; }
+    header .grow .tipbox:has(select) .tip { display:none; }
+    header .grow #lang { flex:1; min-width:0; }
+    main { padding:10px; }
+    /* conversations: a drawer from the left, so the chat has the whole width */
+    .chathead { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
+    .chathead .modelbar { margin:0; flex:1 1 auto; min-width:0; align-self:center; }
+    #m-conv { margin:0; flex:none; min-width:44px; height:38px; padding:0 10px; }
+    /* the model catalog: the four tabs become sections that open and close (the panels follow their button) */
+    #s-models.on { display:flex; flex-direction:column; }
+    #s-models > h2 { order:0; }
+    #mlx-tablist { display:contents; }
+    #mt-gguf { order:1; } #mp-gguf { order:2; } #mt-mlx { order:3; } #mp-mlx { order:4; } #mt-st { order:5; } #mp-st { order:6; } #mt-img { order:7; } #mp-img { order:8; }
+    .subtab { display:flex; align-items:center; justify-content:space-between; width:100%; margin:6px 0 0; padding:12px 14px; text-align:start; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:10px; font-weight:600; }
+    .subtab::after { content:""; width:8px; height:8px; margin-inline-start:12px; border-inline-end:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(45deg); transition:transform .15s; }
+    .subtab[aria-expanded=true]::after { transform:rotate(-135deg); }
+    .subtab[aria-expanded=true] { border-bottom-left-radius:0; border-bottom-right-radius:0; }
+    #side { position:fixed; top:0; bottom:0; inset-inline-start:0; z-index:70; width:min(320px,86vw); max-height:none; padding:12px; background:var(--bg); border:0; border-inline-end:1px solid var(--line); overflow-y:auto; transform:translateX(-102%); visibility:hidden; transition:transform .2s ease, visibility 0s linear .2s; }
+    html[dir=rtl] #side { transform:translateX(102%); }
+    body.m-conv-open #side { transform:none; visibility:visible; transition:transform .2s ease; }
+    #chatlist { flex:1; overflow:auto; }
+    .inputrow { flex-wrap:wrap; }
+    .inputrow textarea { flex:1 1 100%; min-width:0; }
+    .card { padding:10px 12px; }
+    dialog { width:96vw; max-height:92vh; max-height:92dvh; }
+    #fslist { max-height:60vh; }
+    .att .nm { max-width:14ch; }
+    .lan-pin { font-size:1.8rem; letter-spacing:.2em; }
+    .kv strong { min-width:0; }
+    html, body { overflow-x:hidden; }
+  }
+  @media (max-width:600px) and (prefers-reduced-motion:reduce) { #side, body.m-conv-open #side { transition:none; } }
+  @media (pointer:coarse) {
+    nav button, button.btn, button.fbadge, .fbadge, .subtab, button.mdbtn, .item .open { min-height:40px; }
+    header #theme, header #lang, header #pill { height:42px; }
+    textarea, input[type=number], input[type=text], input[type=password], select { min-height:42px; }
+    #input { font-size:16px; }
+  }
 </style>
 </head>
 <body class="chatmode">
 <a class="skip" href="#main" data-i18n="skip_main"></a>
 <header>
   <h1 class="brand"><img id="logo" src="/images/buriti_logo.png" alt="Buriti"></h1>
-  <nav data-i18n-aria="nav_main">
+  <button id="m-menu" class="btn sec sm m-only" type="button" aria-expanded="false" aria-controls="mainnav" data-i18n-aria="m_menu_aria"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <button id="m-more" class="btn sec sm m-only" type="button" aria-expanded="false" aria-controls="morepanel" data-i18n-aria="m_more_aria"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+  <nav id="mainnav" data-i18n-aria="nav_main">
     <button id="t-chat" class="on" aria-current="true" data-i18n="tab_chat"></button>
+    <button id="t-img" data-i18n="img_screen_tab"></button>
     <button id="t-models" data-i18n="tab_models"></button>
     <button id="t-cfg" data-i18n="tab_cfg"></button>
     <button id="t-api" data-i18n="tab_api"></button>
     <button id="t-cli" data-i18n="cli_tab"></button>
     <button id="t-help" data-i18n="tab_help"></button>
   </nav>
-  <div class="grow">
+  <div class="grow" id="morepanel">
     <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
     <span class="tipbox"><button id="lan-btn" class="btn sec sm" type="button" aria-haspopup="dialog" aria-pressed="false" aria-describedby="lan-tip"></button><span id="lan-tip" class="tip" role="tooltip"></span></span>
     <span class="tipbox"><select id="lang" aria-label="Language" aria-describedby="lang-tip"></select><span id="lang-tip" class="tip" role="tooltip" data-i18n="tip_lang"></span></span>
@@ -316,6 +397,7 @@
   </div>
 </header>
 
+<div id="m-backdrop" hidden></div>
 <main id="main" tabindex="-1">
   <div id="announce" class="sr" role="status" aria-live="polite"></div>
   <!-- CHAT -->
@@ -327,7 +409,10 @@
       <div id="chatlist"></div>
     </aside>
     <div id="chatcol">
-      <button type="button" id="modelbar" class="modelbar"></button>
+      <div class="chathead">
+        <button type="button" id="m-conv" class="btn sec sm m-only" aria-expanded="false" aria-controls="side" data-i18n-aria="hist_title"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button type="button" id="modelbar" class="modelbar"></button>
+      </div>
       <div id="langhint" class="langhint" hidden><span id="langhint-t" class="lt"></span><button type="button" id="langhint-x"></button></div>
       <div id="scroll">
         <div id="setup"></div>
@@ -359,14 +444,21 @@
     </div>
   </section>
 
+  <!-- CREATE IMAGE (the models are in Models, image generation tab) -->
+  <section id="s-img" aria-labelledby="t-img">
+    <h2 class="sr" data-i18n="img_screen_tab"></h2>
+    <div id="img-screen"></div>
+  </section>
+
   <!-- MODELOS -->
   <section id="s-models" aria-labelledby="t-models">
-    <h2 data-i18n="cat_title"></h2>
+    <h2><span data-i18n="cat_title"></span> <span id="cat-free" class="cat-free" hidden></span></h2>
     <!-- MLX-T7 tabs: GGUF (everything that existed) and MLX (always navigable; actions disabled with the reason outside macOS) -->
     <div class="subtabs" role="tablist" id="mlx-tablist" data-i18n-aria="mlx_tabs_aria">
       <button type="button" role="tab" id="mt-gguf" class="subtab" aria-selected="true" aria-controls="mp-gguf" data-i18n="mlx_tab_gguf"></button>
       <button type="button" role="tab" id="mt-mlx" class="subtab" aria-selected="false" aria-controls="mp-mlx" tabindex="-1" data-i18n="mlx_tab_mlx"></button>
       <button type="button" role="tab" id="mt-st" class="subtab" aria-selected="false" aria-controls="mp-st" tabindex="-1" data-i18n="st_tab"></button>
+      <button type="button" role="tab" id="mt-img" class="subtab" aria-selected="false" aria-controls="mp-img" tabindex="-1" data-i18n="img_tab"></button>
     </div>
     <div id="mp-gguf" role="tabpanel" aria-labelledby="mt-gguf">
     <p class="hint" data-i18n="cat_note"></p>
@@ -510,6 +602,8 @@
         <ul id="sth-jobs" class="mylist" aria-labelledby="sth-h"></ul>
       </div>
     </div>
+    <!-- Image generation panel: built by imagegen.js (own engine only, models in models/imagegen) -->
+    <div id="mp-img" role="tabpanel" aria-labelledby="mt-img" hidden></div>
   </section>
 
   <!-- CONFIGURAÇÕES -->
@@ -642,6 +736,14 @@
       <option value="q8_0" data-i18n="kv_q8"></option>
     </select>
     <p class="hint" id="kvhint" data-i18n="kv_hint"></p>
+    <!-- What happens when the conversation does not fit in the context (context_overflow, D234) -->
+    <label for="ctxover" data-i18n="ctxo_label" data-i18n-title="ctxo_hint"></label>
+    <select id="ctxover" data-i18n-title="ctxo_hint" aria-describedby="ctxohint">
+      <option value="window" data-i18n="ctxo_window"></option>
+      <option value="middle" data-i18n="ctxo_middle"></option>
+      <option value="stop" data-i18n="ctxo_stop"></option>
+    </select>
+    <p class="hint" id="ctxohint" data-i18n="ctxo_hint"></p>
     <!-- Speculative decoding by prompt lookup (own engine) -->
     <label id="splabel" for="speculative" data-i18n="sp_label" data-i18n-title="sp_hint"></label>
     <select id="speculative" data-i18n-title="sp_hint" aria-describedby="sphint">
@@ -884,9 +986,9 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
     </ul>
-
+
     <div id="helpme"></div>
 
     <h2 data-i18n="help_bg_title"></h2>
@@ -1186,6 +1288,17 @@ function applyTheme() {
 $("theme").onclick = () => { THEME = THEME === "dark" ? "light" : "dark"; try { localStorage.setItem("buriti-theme", THEME); } catch {} applyTheme(); };
 
 // ---------- estado
+let FREE_BYTES = null; // free space of the models disk (bytes), from /api/models
+let FREE_AT = 0;
+async function refreshFree() {
+  FREE_AT = Date.now();
+  try { const r = await (await api("/disk")).json(); FREE_BYTES = typeof r.free_bytes === "number" ? r.free_bytes : null; paintFree(); } catch {}
+}
+function paintFree() {
+  const el = $("cat-free"); if (!el) return;
+  if (FREE_BYTES == null) { el.hidden = true; return; }
+  el.textContent = fmt(t("cat_free"), { size: (FREE_BYTES / 1e9).toFixed(1) + " GB" }); el.hidden = false;
+}
 let TOKEN = "", SETTINGS = {}, SYS = null, MODELS = [], CATALOG = [], DL = {}, CHATS = [], CUR = null;
 let GPURUN_SIG = null; // last "where it computes" line spoken (mC)
 let lastStatus = null, engineState = "stopped", VISION = null; // VISION: {tile, per_tile, max_grid, longest_edge, fit} do motor ativo, ou null (não enxerga imagens)
@@ -1225,7 +1338,8 @@ const post = (p, body) => api(p, { method: "POST", body: JSON.stringify(body || 
 function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
-  for (const n of ["chat", "models", "cfg", "api", "cli", "help"]) {
+  if (window.mobileClose) window.mobileClose();
+  for (const n of ["chat", "img", "models", "cfg", "api", "cli", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
@@ -1234,7 +1348,45 @@ function tab(name) {
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
+for (const n of ["chat", "img", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
+
+// ---------- phone chrome (a narrow window only; the buttons are hidden above 600 px): main menu, the theme/network/language menu, the conversations drawer
+(function () {
+  const mq = matchMedia("(max-width:600px)"), body = document.body, bd = $("m-backdrop");
+  const header = document.querySelector("header"), grow = header.querySelector(".grow"), pillbox = $("pillbox");
+  const FLAG = { nav: ["m-menu", "m-nav-open"], more: ["m-more", "m-more-open"], conv: ["m-conv", "m-conv-open"] };
+  let opener = null;
+  function paint() {
+    for (const [btn, cls] of Object.values(FLAG)) $(btn).setAttribute("aria-expanded", String(body.classList.contains(cls)));
+    bd.hidden = !Object.values(FLAG).some(([, cls]) => body.classList.contains(cls));
+  }
+  function closeAll(giveFocus) {
+    for (const [, cls] of Object.values(FLAG)) body.classList.remove(cls);
+    paint();
+    if (giveFocus && opener && opener.isConnected) opener.focus();
+    opener = null;
+  }
+  function toggle(name) {
+    const [btn, cls] = FLAG[name], was = body.classList.contains(cls);
+    closeAll(false);
+    if (!was) { body.classList.add(cls); opener = $(btn); paint(); }
+  }
+  window.mobileClose = () => closeAll(false);
+  $("m-menu").onclick = () => toggle("nav");
+  $("m-more").onclick = () => toggle("more");
+  $("m-conv").onclick = () => toggle("conv");
+  bd.onclick = () => closeAll(true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !bd.hidden) closeAll(true); });
+  // picking a conversation (or a new one) closes the drawer; the filters and the folders inside it do not
+  $("side").addEventListener("click", (e) => { if (e.target.closest(".open, #newchat")) closeAll(false); });
+  // the engine status stays in the bar on a phone: it moves out of the floating menu while the window is narrow
+  function place() {
+    if (mq.matches) { if (pillbox.parentNode !== header) header.append(pillbox); }
+    else { if (pillbox.parentNode !== grow) grow.append(pillbox); closeAll(false); }
+  }
+  if (mq.addEventListener) mq.addEventListener("change", place); else mq.addListener(place);
+  place(); paint();
+})();
 
 // ---------- "dores" claras em tela
 function renderPains(el) {
@@ -1306,6 +1458,10 @@ function recommended() {
   const base = roomy.length ? roomy : fits.length ? fits : ok;
   const pool = base.length ? base : [CATALOG.find((e) => !e.coding && !e.embedding) || CATALOG[0]];
   return pool.reduce((a, b) => (b.size > a.size ? b : a)).id;
+}
+// the lists of the Models page show the newest model first ("YYYY-MM" strings sort as text); equal or missing dates keep the order of the catalog
+function byNewest(list) {
+  return list.map((e, i) => [e, i]).sort((a, b) => (b[0].released || "").localeCompare(a[0].released || "") || a[1] - b[1]).map((x) => x[0]);
 }
 function fmtMonth(ym) {
   const [y, m] = ym.split("-").map(Number);
@@ -1409,7 +1565,7 @@ function renderCatalog() {
   const el = $("catalog"); el.innerHTML = "";
   const rec = recommended();
   renderFilter();
-  for (const e of CATALOG) {
+  for (const e of byNewest(CATALOG)) {
     if (!catShows(e)) continue;
     const p = DL[e.id];
     const action = e.installed ? (e.embedding ? h("code", {}, e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use"))) :
@@ -1481,8 +1637,9 @@ function showModelInfo() {
 async function pollDownloads() {
   try {
     const list = await (await api("/downloads")).json();
-    const prev = DL; DL = {}; let changed = false;
-    for (const p of list) { DL[p.id] = p; if (p.state === "running" || (prev[p.id] && prev[p.id].state !== p.state)) changed = true; }
+    const prev = DL; DL = {}; let changed = false, freeDirty = false;
+    for (const p of list) { DL[p.id] = p; if (p.state === "running" || (prev[p.id] && prev[p.id].state !== p.state)) changed = true; if (prev[p.id] && prev[p.id].state === "running" && p.state !== "running") freeDirty = true; }
+    if (freeDirty || (list.some((p) => p.state === "running") && Date.now() - FREE_AT > 15000)) refreshFree();
     for (const p of list) if (p.state === "done" && prev[p.id] && prev[p.id].state === "running") { if (p.kind === "engine") await loadSys(); else if (p.kind === "cuda-engine") { await loadSys(); await loadCuda(); } else if (p.kind.startsWith("whisper")) await loadWhisper(); else if (p.kind === "quantize" || p.kind === "convert" || p.kind === "hf") await loadModelsOnly(); else await loadCatalog(); }
     if (changed) { renderSetup(); renderCatalog(); renderWhisper(); renderCuda(); }
     qzSync(); renderMyModels(); renderHfJobs();
@@ -2332,7 +2489,7 @@ async function loadSys() { SYS = await (await api("/system")).json(); fillGpuDev
 async function loadCatalog() { CATALOG = (await (await api("/catalog")).json()).entries; renderCatalog(); }
 async function loadConfig() {
   const [s, m] = await Promise.all([api("/settings").then((r) => r.json()), api("/models").then((r) => r.json())]);
-  SETTINGS = s; MODELS = m.models;
+  SETTINGS = s; MODELS = m.models; FREE_BYTES = typeof m.free_bytes === "number" ? m.free_bytes : null; paintFree();
   $("model").innerHTML = ""; $("model").add(new Option(t("model_select"), ""));
   for (const x of m.models.filter((x) => !x.embedding || x.name === s.model)) $("model").add(new Option(`${x.name} (${fmtGB(x.size)})`, x.name));
   $("model").value = s.model; $("modeldir").textContent = m.dir; $("modelpath").value = s.model_path || "";
@@ -2340,7 +2497,7 @@ async function loadConfig() {
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
-  $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16";
+  $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window";
   $("speculative").value = s.speculative || "auto";
   $("txeng").value = s.transcribe_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
@@ -2350,7 +2507,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", speculative: $("speculative").value || "auto", transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", speculative: $("speculative").value || "auto", transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
@@ -3061,6 +3218,9 @@ $("chat-form").onsubmit = async (ev) => {
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
     const r = await post("/chat", thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })));
+    // D234: the server left the oldest messages out because the conversation does not fit the context; say so (seen and announced)
+    const cut = +(r.headers.get("x-buriti-context-dropped") || 0);
+    if (cut > 0) announce(fmt(t("ctx_dropped"), { n: cut }));
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -3088,6 +3248,7 @@ $("chat-form").onsubmit = async (ev) => {
         } catch {}
       }
     }
+    if (cut > 0) out.append(h("div", { class: "hint", id: "ctx-dropped-note" }, fmt(t("ctx_dropped"), { n: cut })));
     const reply = { role: "assistant", content: acc };
     if (found) {
       const sources = searchSources(found);
@@ -3526,8 +3687,9 @@ function applyLang() {
   $("img-btn").setAttribute("aria-label", t("img_btn")); updateImgBtn(); updateTrBtn(); trRelang();
   renderAttach(); if (!BUSY && history.length) renderLog();
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
+  paintFree();
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + $("t-" + (["chat", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
+  document.title = "Buriti — " + $("t-" + (["chat", "img", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
@@ -3539,6 +3701,7 @@ function applyLang() {
   if (typeof hmRelang === "function") hmRelang();
   if (typeof mlxRelang === "function") mlxRelang();
   if (typeof stRelang === "function") stRelang();
+  if (typeof imgRelang === "function") imgRelang();
   if (!history.length) $("log").innerHTML = "";
 }
 
@@ -3546,18 +3709,28 @@ function applyLang() {
 // stay focusable with aria-disabled="true", say why (tooltip + hidden text read through aria-describedby) and do nothing on click.
 let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {}, MLXL = null, MLXH = null, MLXH_BUSY = false, MLXH_SIG = "";
 const MLXH_GONE = new Set();
-const MLX_SUBS = ["gguf", "mlx", "st"]; // the sub-tabs in order (Safetensors comes after MLX)
+const MLX_SUBS = ["gguf", "mlx", "st", "img"]; // the sub-tabs in order (Safetensors comes after MLX, image generation last)
+const MLX_PHONE = matchMedia("(max-width:600px)"); // on a phone the four tabs are sections that open and close
 function mlxSub(name, focus) {
   MLX_SUB = MLX_SUBS.includes(name) ? name : "gguf";
   for (const n of MLX_SUBS) {
     const on = n === MLX_SUB, b = $("mt-" + n);
     b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; $("mp-" + n).hidden = !on;
+    if (MLX_PHONE.matches) b.setAttribute("aria-expanded", String(on)); else b.removeAttribute("aria-expanded");
     if (on && focus) b.focus();
   }
 }
-$("mt-gguf").onclick = () => mlxSub("gguf");
-$("mt-mlx").onclick = () => mlxSub("mlx");
-$("mt-st").onclick = () => mlxSub("st");
+// a tap on the section that is open closes it (phone only); on a wide window a tab stays selected
+function mlxTap(n) {
+  if (MLX_PHONE.matches && n === MLX_SUB && !$("mp-" + n).hidden) { $("mp-" + n).hidden = true; $("mt-" + n).setAttribute("aria-expanded", "false"); return; }
+  mlxSub(n);
+}
+if (MLX_PHONE.addEventListener) MLX_PHONE.addEventListener("change", () => mlxSub(MLX_SUB)); // widening the window shows the selected tab again
+$("mt-gguf").onclick = () => mlxTap("gguf");
+$("mt-mlx").onclick = () => mlxTap("mlx");
+$("mt-st").onclick = () => mlxTap("st");
+$("mt-img").onclick = () => mlxTap("img");
+mlxSub(MLX_SUB); // sets aria-expanded for the phone from the start
 $("mlx-tablist").addEventListener("keydown", (ev) => {
   const k = ev.key, rtl = document.documentElement.dir === "rtl";
   if (k === "Home") mlxSub("gguf", true);
@@ -3630,7 +3803,7 @@ function renderMlx(force) {
     $("mlx-empty").hidden = MLX.entries.length > 0;
     renderMlxFilter();
     const rec = mlxRecommended();
-    $("mlx-list").replaceChildren(...MLX.entries.filter(mlxShows).map((e) => mlxCard(e, e.id === rec)), ...(MLX.added || []).map(mlxAddedCard));
+    $("mlx-list").replaceChildren(...byNewest(MLX.entries).filter(mlxShows).map((e) => mlxCard(e, e.id === rec)), ...(MLX.added || []).map(mlxAddedCard));
     mlxlGate(); mlxhRender();
   }
   mlxProgress();
@@ -3652,7 +3825,7 @@ function mlxCard(e, isRec) {
     h("div", { class: "cat-title" }, h("strong", {}, name), isRec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
     h("div", { class: "row", style: "margin-top:6px" },
       chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip("", fmt(t("mlx_quant"), { bits: e.bits, group: e.group })),
-      chip(t("cat_ctx"), String(e.ctx)), chip(t("cat_license"), lic)),
+      chip(t("cat_ctx"), String(e.ctx)), e.released ? chip(t("cat_released"), fmtMonth(e.released)) : null, chip(t("cat_license"), lic)),
     e.fit ? fitBlock(e.fit, "mlx:" + e.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + fmt(t("mlx_files"), { n: e.files })),
     e.note_key && I18N.en[e.note_key] ? h("div", { class: "hint" }, t(e.note_key)) : null,
@@ -3871,7 +4044,7 @@ function renderSt(force) {
     $("st-h").textContent = t("st_title");
     renderStFilter();
     const rec = stRecommended();
-    $("st-list").replaceChildren(...ST.entries.filter(stShows).map((e) => stCard(e, e.id === rec)), ...ST.added.map(stAddedCard));
+    $("st-list").replaceChildren(...byNewest(ST.entries).filter(stShows).map((e) => stCard(e, e.id === rec)), ...ST.added.map(stAddedCard));
     for (const e of [...ST.entries.filter((x) => x.installed), ...ST.added]) stLoadEst(e.id);
     stlRender(); sthRender();
   }
@@ -3943,7 +4116,7 @@ function stCard(e, isRec) {
     h("div", { class: "cat-title" }, h("strong", {}, name), isRec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
     h("div", { class: "row", style: "margin-top:6px" },
       chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip(t("st_weights"), e.dtype), chip(t("cat_ctx"), String(e.ctx)),
-      e.langs ? chip(t("cat_langs"), e.langs) : null, chip(t("cat_license"), lic)),
+      e.langs ? chip(t("cat_langs"), e.langs) : null, e.released ? chip(t("cat_released"), fmtMonth(e.released)) : null, chip(t("cat_license"), lic)),
     stEvidence(e),
     e.fit ? fitBlock(e.fit, "st:" + e.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmt(t("st_size"), { dl: fmtGB(e.size), ram: fmtGB(e.ram) }) + " · " + fmt(t("mlx_files"), { n: e.files })),
@@ -4133,7 +4306,9 @@ applyLang(); tab("chat");
 </script>
 <script src="/search.js"></script>
 <script src="/organize.js"></script>
+<script src="/qr.js"></script>
 <script src="/lan.js"></script>
 <script src="/helpme.js"></script>
+<script src="/imagegen.js"></script>
 </body>
 </html>

@@ -47,6 +47,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/embeddings/plan", get(crate::embeddings::plan_handler))
         .route("/rerank", post(crate::rerank::handler)) // D152
         .route("/fim/plan", get(crate::fim::plan_handler)) // D78
+        .route("/images/generations", post(crate::imagegen::api::v1_generate)) // image generation in the own engine
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // prompts de editor com muito código
         .layer(middleware::from_fn_with_state(state, guard))
 }
@@ -66,6 +67,10 @@ pub(crate) fn oai_err(status: StatusCode, kind: &str, msg: impl Into<String>) ->
 
 /// Host de loopback (contra DNS rebinding) e chave da API (contra outros sites e programas locais).
 async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
+    // test-only planted defect (imagegen tests): the image route without the key
+    if cfg!(test) && crate::imagegen::plant(2) && req.uri().path().ends_with("/images/generations") {
+        return next.run(req).await;
+    }
     // the Anthropic routes (and clients that send `anthropic-version`) get their error shape
     let anth = crate::anthropic::wants_anthropic_errors(req.headers(), req.uri().path());
     let deny = |msg: &str| if anth { crate::anthropic::err(StatusCode::UNAUTHORIZED, "authentication_error", msg) } else { oai_err(StatusCode::UNAUTHORIZED, "invalid_request_error", msg) };
@@ -498,6 +503,8 @@ pub(crate) struct ChatRun {
     /// set when the answer must be read back as function calls
     pub tool: Option<(tools::ToolFormat, Vec<String>, tools::ToolChoice)>,
     pub logprobs: Option<usize>,
+    /// messages left out because the conversation did not fit the context (D234; the header `x-buriti-context-dropped`)
+    pub dropped: usize,
 }
 
 fn bad_request(msg: impl Into<String>) -> Response {
@@ -636,6 +643,13 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         crate::attach::check_context(&messages, st.settings.read().await.ctx_size, tokens).map_err(|e| bad_request(crate::errcode::english(&e)))?;
         decoded
     };
+    // D234: what happens when the conversation does not fit (images and audio keep their size check above)
+    let (messages, dropped) = if images.is_empty() && audios.is_empty() {
+        let s = st.settings.read().await.clone();
+        crate::ctxpolicy::prepare(&engine, &s, messages, parse_max_tokens(&body), parse_enable_thinking(&body).unwrap_or(true)).await.map_err(|e| bad_request(crate::errcode::english(&e)))?
+    } else {
+        (messages, 0)
+    };
     let req = ChatRequest {
         messages,
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
@@ -647,7 +661,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         constraint,
     };
     let upstream = lease.hold(engine.chat(req).await.map_err(engine_failure)?);
-    Ok(ChatRun { upstream, tool, logprobs })
+    Ok(ChatRun { upstream, tool, logprobs, dropped })
 }
 
 async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
@@ -660,7 +674,7 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
     }
     let stream_out = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let include_usage = wants_stream_usage(&body);
-    let ChatRun { upstream, tool, logprobs } = match start_chat(&st, body, &raw).await {
+    let ChatRun { upstream, tool, logprobs, dropped } = match start_chat(&st, body, &raw).await {
         Ok(r) => r,
         Err(r) => return r,
     };
@@ -681,11 +695,11 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
             // com ferramentas: o texto sai ao vivo até o início de uma chamada; a chamada sai inteira, num bloco, no fim
             let mut ts = tools::ToolStream::new(&fmt, &offered);
             let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_stream_chunks(&v, &mut ts, &choice, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
-            return sse_response(stream::once(async move { first }).chain(events).chain(done));
+            return crate::ctxpolicy::mark(sse_response(stream::once(async move { first }).chain(events).chain(done)), dropped);
         }
         let events = engine_events(upstream, logprobs).flat_map(move |v| stream::iter(stream_chunks(&v, true, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
         let all = stream::once(async move { first }).chain(events).chain(done);
-        return sse_response(all);
+        return crate::ctxpolicy::mark(sse_response(all), dropped);
     }
 
     let (mut text, mut finish, mut usage) = (String::new(), "stop".to_string(), None);
@@ -730,7 +744,7 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
     if let Some(u) = usage {
         out["usage"] = u;
     }
-    Json(out).into_response()
+    crate::ctxpolicy::mark(Json(out).into_response(), dropped)
 }
 
 /// O que há de errado com a resposta de um pedido com ferramentas, para o campo `buriti_tool_call_error` (extensão do

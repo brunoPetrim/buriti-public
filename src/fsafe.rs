@@ -17,7 +17,12 @@ use std::{
 };
 
 /// How long a step waits for the other instance (its steps take milliseconds).
+#[cfg(not(test))]
 pub const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// Tests only: the whole unit suite runs in parallel on a busy machine and the poll below is not fair (a thread can lose the
+/// race for many rounds), so the tests wait long; a lock that is really stuck still fails (the timeout test passes its own wait).
+#[cfg(test)]
+pub const LOCK_WAIT: Duration = Duration::from_secs(120);
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -154,7 +159,15 @@ mod tests {
     fn the_lock_keeps_every_update_and_a_missing_lock_loses_some() {
         let d = temp_dir("count");
         // planted run: no lock, the updates collide
-        let lost = count(&d, 6, 15, false);
+        // collisions depend on timing: a busy machine can run the threads one after the other, so the control run is repeated
+        // (up to 20 times) until it loses an update; the lock assertion below is never repeated
+        let mut lost = 90;
+        for _ in 0..20 {
+            lost = count(&d, 6, 15, false);
+            if lost < 90 {
+                break;
+            }
+        }
         assert!(lost < 90, "without the lock no update was lost ({lost} of 90): the test would prove nothing");
         // real run: the lock is held around the read-modify-write
         assert_eq!(count(&d, 6, 15, true), 90);

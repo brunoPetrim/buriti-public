@@ -1132,7 +1132,7 @@ mod tests {
             let rows = nr::random_rows(kind, &mut rng, nb * 3, false); // 24 rows of nb blocks
             assert!(Repacked::from_arm(kind, ArmFlavor::Sdot, &rows, 12, cols).is_none(), "rows must be a multiple of 8");
             assert!(Repacked::from_arm(kind, ArmFlavor::Sdot, &rows, 8, 300).is_none(), "columns must be a multiple of the block");
-            for fl in [ArmFlavor::Sdot, ArmFlavor::Mmla] {
+            for fl in [ArmFlavor::Sdot, ArmFlavor::Mmla].into_iter().filter(|f| nr::flavor_runs(*f)) {
                 let rp = Repacked::from_arm(kind, fl, &rows, rows_n, cols).expect("eligible");
                 assert_eq!(rp.rows(), rows_n);
                 let want_bytes = rows_n / 8 * nb * kind.bb();
@@ -1184,7 +1184,7 @@ mod tests {
                 let x86 = Repacked::new32(k32, &data, 8, cols).expect("x86 repack");
                 let mut want = [[0f32; 8]; 8];
                 x86.gemm::<8>(0, std::array::from_fn(|k| &acts[k]), &mut want);
-                for fl in [ArmFlavor::Sdot, ArmFlavor::Mmla] {
+                for fl in [ArmFlavor::Sdot, ArmFlavor::Mmla].into_iter().filter(|f| nr::flavor_runs(*f)) {
                     let arm = Repacked::from_arm(kind, fl, &data, 8, cols).expect("arm repack");
                     let mut got8 = [[0f32; 8]; 8];
                     arm.gemm::<8>(0, std::array::from_fn(|k| &acts[k]), &mut got8);

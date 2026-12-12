@@ -62,7 +62,7 @@ struct GpuLayer {
 }
 
 pub struct GpuModel {
-    dev: GpuDevice,
+    dev: Arc<GpuDevice>,
     pub n_vocab: usize,
     pub ctx: usize,
     embd: GpuMatrix,
@@ -237,11 +237,11 @@ fn norm_buffer(dev: &GpuDevice, w: &[f32], n: usize, what: &str) -> Result<GpuBu
 impl GpuModel {
     /// Opens the adapter chosen by `sel` and loads `model` onto it for sessions of up to `ctx` positions.
     pub fn open(model: &Model, sel: &AdapterSelector, ctx: usize) -> Result<GpuModel, String> {
-        let dev = GpuDevice::open(sel)?;
+        let dev = GpuDevice::shared(sel)?;
         GpuModel::load(dev, model, ctx)
     }
 
-    pub fn load(dev: GpuDevice, model: &Model, ctx: usize) -> Result<GpuModel, String> {
+    pub fn load(dev: Arc<GpuDevice>,model: &Model, ctx: usize) -> Result<GpuModel, String> {
         moe::trace("load: gpu_view");
         let view: GpuView = model.gpu_view()?;
         moe::trace("load: weights");

@@ -238,6 +238,7 @@ async fn an_install_is_listed_and_removed() {
         license_url: "https://example.org/l",
         source_repo: "u/r",
         ctx: 2048,
+        released: "2025-01",
         files: Box::leak(files.into_boxed_slice()),
         note_key: "",
     }));
