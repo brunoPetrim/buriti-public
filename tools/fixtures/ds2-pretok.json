@@ -1,0 +1,430 @@
+[
+ {
+  "text": "Hello world",
+  "pieces": [
+   "Hello",
+   " world"
+  ]
+ },
+ {
+  "text": "Hello, world!",
+  "pieces": [
+   "Hello",
+   ",",
+   " world",
+   "!"
+  ]
+ },
+ {
+  "text": "  leading spaces",
+  "pieces": [
+   " ",
+   " leading",
+   " spaces"
+  ]
+ },
+ {
+  "text": "trailing spaces   ",
+  "pieces": [
+   "trailing",
+   " spaces",
+   "   "
+  ]
+ },
+ {
+  "text": "a  b   c",
+  "pieces": [
+   "a",
+   " ",
+   " b",
+   "  ",
+   " c"
+  ]
+ },
+ {
+  "text": "line one\nline two\r\nline three",
+  "pieces": [
+   "line",
+   " one",
+   "\n",
+   "line",
+   " two",
+   "\r",
+   "\n",
+   "line",
+   " three"
+  ]
+ },
+ {
+  "text": "\n\nblank lines\n\n",
+  "pieces": [
+   "\n",
+   "\n",
+   "blank",
+   " lines",
+   "\n",
+   "\n"
+  ]
+ },
+ {
+  "text": "x = 12;",
+  "pieces": [
+   "x",
+   " =",
+   " ",
+   "12",
+   ";"
+  ]
+ },
+ {
+  "text": "fn main() { println!(\"hi {}\", 42); }",
+  "pieces": [
+   "fn",
+   " main",
+   "()",
+   " {",
+   " println",
+   "!(\"",
+   "hi",
+   " {}\",",
+   " ",
+   "42",
+   ");",
+   " }"
+  ]
+ },
+ {
+  "text": "def f(a, b):\n    return a + b  # sum\n",
+  "pieces": [
+   "def",
+   " f",
+   "(",
+   "a",
+   ",",
+   " b",
+   "):",
+   "\n",
+   "   ",
+   " return",
+   " a",
+   " +",
+   " b",
+   " ",
+   " #",
+   " sum",
+   "\n"
+  ]
+ },
+ {
+  "text": "tab\tseparated\tvalues",
+  "pieces": [
+   "tab",
+   "\tseparated",
+   "\tvalues"
+  ]
+ },
+ {
+  "text": "1234567890 and 3.14159",
+  "pieces": [
+   "1234567890",
+   " and",
+   " ",
+   "3",
+   ".",
+   "14159"
+  ]
+ },
+ {
+  "text": "price: $1,234.56 (approx.)",
+  "pieces": [
+   "price",
+   ":",
+   " $",
+   "1",
+   ",",
+   "234",
+   ".",
+   "56",
+   " (",
+   "approx",
+   ".)"
+  ]
+ },
+ {
+  "text": "Привет, мир! Как дела?",
+  "pieces": [
+   "Привет",
+   ",",
+   " мир",
+   "!",
+   " Как",
+   " дела",
+   "?"
+  ]
+ },
+ {
+  "text": "Γειά σου κόσμε",
+  "pieces": [
+   "Γειά",
+   " σου",
+   " κόσμε"
+  ]
+ },
+ {
+  "text": "你好，世界！这是一个测试。",
+  "pieces": [
+   "你好",
+   "，",
+   "世界",
+   "！",
+   "这是一个测试",
+   "。"
+  ]
+ },
+ {
+  "text": "日本語のテキストです。",
+  "pieces": [
+   "日本語のテキストです",
+   "。"
+  ]
+ },
+ {
+  "text": "한국어 텍스트",
+  "pieces": [
+   "한국어",
+   " ",
+   "텍스트"
+  ]
+ },
+ {
+  "text": "mixed 中文 and English 123",
+  "pieces": [
+   "mixed",
+   " ",
+   "中文",
+   " and",
+   " English",
+   " ",
+   "123"
+  ]
+ },
+ {
+  "text": "ñandú, café, naïve, Ünicode",
+  "pieces": [
+   "ñ",
+   "and",
+   "ú",
+   ",",
+   " caf",
+   "é",
+   ",",
+   " na",
+   "ï",
+   "ve",
+   ",",
+   " Ü",
+   "nicode"
+  ]
+ },
+ {
+  "text": "emoji 😀 test 🎉",
+  "pieces": [
+   "emoji",
+   " 😀",
+   " test",
+   " 🎉"
+  ]
+ },
+ {
+  "text": "it's we're they'll don't",
+  "pieces": [
+   "it",
+   "'",
+   "s",
+   " we",
+   "'",
+   "re",
+   " they",
+   "'",
+   "ll",
+   " don",
+   "'",
+   "t"
+  ]
+ },
+ {
+  "text": "http://example.com/a/b?c=d&e=f#g",
+  "pieces": [
+   "http",
+   "://",
+   "example",
+   ".",
+   "com",
+   "/",
+   "a",
+   "/",
+   "b",
+   "?",
+   "c",
+   "=",
+   "d",
+   "&",
+   "e",
+   "=",
+   "f",
+   "#",
+   "g"
+  ]
+ },
+ {
+  "text": "ideographic　space　here",
+  "pieces": [
+   "ideographic",
+   "　",
+   "space",
+   "　",
+   "here"
+  ]
+ },
+ {
+  "text": "a b nbsp",
+  "pieces": [
+   "a",
+   " b",
+   " nbsp"
+  ]
+ },
+ {
+  "text": "...!!!???",
+  "pieces": [
+   "...!!!???"
+  ]
+ },
+ {
+  "text": "end with newline\n",
+  "pieces": [
+   "end",
+   " with",
+   " newline",
+   "\n"
+  ]
+ },
+ {
+  "text": "   ",
+  "pieces": [
+   "   "
+  ]
+ },
+ {
+  "text": "",
+  "pieces": []
+ },
+ {
+  "text": "User: hi\n\nAssistant:",
+  "pieces": [
+   "User",
+   ":",
+   " hi",
+   "\n",
+   "\n",
+   "Assistant",
+   ":"
+  ]
+ },
+ {
+  "text": "<|not special|> text",
+  "pieces": [
+   "<|",
+   "not",
+   " special",
+   "|>",
+   " text"
+  ]
+ },
+ {
+  "text": "snake_case and CamelCase and kebab-case",
+  "pieces": [
+   "snake",
+   "_",
+   "case",
+   " and",
+   " CamelCase",
+   " and",
+   " kebab",
+   "-",
+   "case"
+  ]
+ },
+ {
+  "text": "1+1=2, 2*3=6",
+  "pieces": [
+   "1",
+   "+",
+   "1",
+   "=",
+   "2",
+   ",",
+   " ",
+   "2",
+   "*",
+   "3",
+   "=",
+   "6"
+  ]
+ },
+ {
+  "text": "Ωμέγα ℂ ℕ letters",
+  "pieces": [
+   "Ωμέγα",
+   " ",
+   "ℂ",
+   " ",
+   "ℕ",
+   " letters"
+  ]
+ },
+ {
+  "text": "Whatever  \n  next",
+  "pieces": [
+   "Whatever",
+   "  ",
+   "\n",
+   " ",
+   " next"
+  ]
+ },
+ {
+  "text": "party 🎉   ",
+  "pieces": [
+   "party",
+   " 🎉",
+   "   "
+  ]
+ },
+ {
+  "text": "smile 😀\t\t",
+  "pieces": [
+   "smile",
+   " 😀",
+   "\t\t"
+  ]
+ },
+ {
+  "text": "symbols ☃☃  ",
+  "pieces": [
+   "symbols",
+   " ",
+   "☃☃",
+   "  "
+  ]
+ },
+ {
+  "text": "tail  \n  ",
+  "pieces": [
+   "tail",
+   "  ",
+   "\n",
+   "  "
+  ]
+ }
+]
