@@ -77,6 +77,9 @@ pub struct Arch {
     pub head_dim: u32,
     /// the plan assumes the 8-bit KV cache (`kv_type = "q8_0"`) of the own engine on the processor; set only by `with_kv_type`
     pub kv_q8: bool,
+    /// MLA (DeepSeek-V2, own engine): elements of the compressed cache one token takes, summed over the layers (K only: latent + rope key);
+    /// 0 = not MLA. `kv_full` then holds what llama.cpp keeps (the expanded per-head K and V of the older GGUF files).
+    pub mla_latent: u64,
     /// why the cache cannot be estimated (`mla`), if so
     pub unsupported: Option<&'static str>,
     /// `header` (read from the file) or `table` (published layout of a model that is not downloaded)
@@ -86,7 +89,7 @@ pub struct Arch {
 impl Arch {
     /// Dense layout: every layer has `kv_heads` heads of `head_dim` for K and for V.
     pub fn dense(name: &str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32) -> Arch {
-        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, unsupported: None, source: "table" }
+        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, mla_latent: 0, unsupported: None, source: "table" }
     }
 
     /// `local_layers` of the `layers` use a sliding window of `window` tokens.
@@ -107,7 +110,16 @@ impl Arch {
     /// Bytes of KV cache one token takes when every layer keeps the whole context (the own engine): f16, or 8-bit blocks when
     /// `kv_q8` (see `with_kv_type`).
     pub fn kv_bytes_per_token_full(&self) -> u64 {
-        crate::native::kvq8::plan_bytes((self.kv_full + self.kv_local) * 2, self.kv_q8)
+        crate::native::kvq8::plan_bytes(self.own_kv_elements() * 2, self.kv_q8)
+    }
+
+    /// Cache elements one token takes in the own engine: the compressed latent of an MLA model, else K plus V of every layer.
+    pub fn own_kv_elements(&self) -> u64 {
+        if self.mla_latent > 0 {
+            self.mla_latent
+        } else {
+            self.kv_full + self.kv_local
+        }
     }
 
     /// The plan for the `kv_type` setting (D198): `kv_q8` is true only for `"q8_0"` AND when the own engine can really use it for
@@ -251,7 +263,7 @@ pub fn kv_bytes(a: &Arch, ctx: u32, engine: EngineKind) -> u64 {
         EngineKind::Native if a.act_per_token > 0 => a.act_per_token * ctx * 4,
         // the own engine keeps the live state and one checkpoint of it per session (D167), llama.cpp one copy
         // (8-bit blocks when `a.kv_q8`, see `with_kv_type`; the recurrent state stays f32)
-        EngineKind::Native => crate::native::kvq8::plan_bytes((a.kv_full + a.kv_local) * ctx * 2, a.kv_q8) + a.state_bytes * 2,
+        EngineKind::Native => crate::native::kvq8::plan_bytes(a.own_kv_elements() * ctx * 2, a.kv_q8) + a.state_bytes * 2,
         EngineKind::Llama { .. } => {
             let local_ctx = if a.window > 0 && a.name.starts_with("gemma") { ctx.min(a.window as u64 + SWA_BATCH) } else { ctx };
             a.kv_full * ctx * 2 + a.kv_local * local_ctx * 2 + a.state_bytes
@@ -473,6 +485,17 @@ fn arr_or_scalar(v: Option<&crate::native::gguf::Value>, layers: usize) -> Optio
     v.as_u64().map(|n| vec![n; layers])
 }
 
+/// Test-only defects of the Qwen4 layout rules (`BURITI_PLANT_FITQ4=1`: the indexer cache is not counted, `2`: the MTP layer is counted as a layer).
+#[cfg(test)]
+fn plant_q4fit() -> u8 {
+    std::env::var("BURITI_PLANT_FITQ4").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant_q4fit() -> u8 {
+    0
+}
+
 /// The layout from the header of an open GGUF (metadata only).
 pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let name = g.meta.get("general.architecture")?.as_str()?.to_string();
@@ -480,7 +503,8 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let get = |k: &str| g.meta.get(&key(k));
     let mut layers = get("block_count")?.as_u64()? as usize;
     // GLM-OCR: the last `nextn_predict_layers` blocks are the multi-token-prediction head; neither engine runs them or gives them a cache
-    if name == "glm4" {
+    // Qwen4-35B-A3B (qwen4exp) keeps its MTP layer in the trunk file (block_count 41 = 40 + 1): the own engine does not run it either
+    if name == "glm4" || (name == "qwen4exp" && plant_q4fit() != 2) {
         layers = layers.saturating_sub(get("nextn_predict_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize);
     }
     if layers == 0 || layers > 1000 {
@@ -488,7 +512,17 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     }
     let ctx_train = get("context_length").and_then(|v| v.as_u64()).unwrap_or(4096).min(u32::MAX as u64) as u32;
     let experts = get("expert_count").and_then(|v| v.as_u64()).unwrap_or(0);
-    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, unsupported: None, source: "header" };
+    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, mla_latent: 0, unsupported: None, source: "header" };
+    if let (true, Some(rank)) = (name == "deepseek2", get("attention.kv_lora_rank").and_then(|v| v.as_u64())) {
+        // DeepSeek-V2 (own engine, `native/mla.rs`): the cache is the latent plus the rope key, K only, f16. llama.cpp keeps the expanded K and V of every
+        // head with the older GGUF files (no `key_length_mla`) and the same compressed cache with the newer ones.
+        let (heads, rope) = (get("attention.head_count")?.as_u64()?, get("rope.dimension_count")?.as_u64()?);
+        let (klen, vlen) = (get("attention.key_length")?.as_u64()?, get("attention.value_length")?.as_u64()?);
+        arch.mla_latent = layers as u64 * (rank + rope);
+        arch.kv_full = if get("attention.key_length_mla").is_some() { arch.mla_latent } else { layers as u64 * heads * (klen + vlen) };
+        arch.head_dim = klen.min(u32::MAX as u64) as u32;
+        return Some(arch);
+    }
     if get("attention.kv_lora_rank").is_some() {
         arch.unsupported = Some("mla");
         return Some(arch);
@@ -513,7 +547,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     };
     // Qwen3.5, Qwen3.5 MoE and Qwen3-Next (D167): Gated DeltaNet layers keep a recurrent state instead of a KV cache; every
     // `full_attention_interval`-th layer is attention (4 when the file does not say, as in the own engine: the Qwen3-Next header has no key)
-    let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
+    let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
     let mut lin_layers = 0u64;
     for i in 0..layers {
         if interval > 0 && (i + 1) % interval != 0 {
@@ -526,7 +560,13 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         if arch.head_dim == 0 {
             arch.head_dim = k.min(u32::MAX as u64) as u32;
         }
-        let el = kv_heads[i] * (k + v);
+        // Qwen4 (qwen4exp): a QSA layer also keeps the indexer cache, a raw and a pooled key of `indexer.key_length` values per position
+        let qsa = if name == "qwen4exp" && plant_q4fit() != 1 && get("attention.compress_ratios").and_then(|v| v.as_arr()).and_then(|a| a.get(i)).and_then(|x| x.as_u64()).unwrap_or(0) > 0 {
+            2 * get("attention.indexer.key_length").and_then(|v| v.as_u64()).unwrap_or(0)
+        } else {
+            0
+        };
+        let el = kv_heads[i] * (k + v) + qsa;
         if slides(i) {
             arch.kv_local += el;
         } else {
@@ -570,7 +610,7 @@ pub fn arch_of_file(path: &Path) -> Option<Arc<Arch>> {
             return a.clone();
         }
     }
-    let opened = if path.is_dir() { crate::hfmodel::folder::meta_only(path) } else { crate::native::gguf::Gguf::open(path) }; // MLX/HF folders: metadata only
+    let opened = if path.is_dir() { crate::hfmodel::folder::meta_only(path) } else { crate::native::gguf::Gguf::open_header(path) }; // MLX/HF folders: metadata only (a split model: its first shard, no other file is opened)
     let arch = opened.ok().and_then(|g| arch_from_gguf(&g)).map(Arc::new);
     cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), (stamp.0, stamp.1, arch.clone()));
     arch

@@ -50,8 +50,22 @@ pub struct Tokenizer {
     typed_translation: bool,
     /// Qwen3.5 (D167): its ChatML template trims every message and, as llama.cpp renders it (thinking on), ends the prompt with an open think tag
     qwen35: bool,
+    /// Qwen3.8-Flash-Next: with thinking on (the default) its template writes a system block that starts with the "xhigh" reasoning-effort sentence,
+    /// followed by the system messages of the chat (all the leading ones, trimmed, joined by a newline); every assistant message keeps a think block
+    reasoning_sys: bool,
+    /// Qwen4-35B-A3B (arch `qwen4exp`, template "Qwen4 Jinja chat template"): the ids of `<think>`, `</think>`, `<tool_call>` and `</tool_call>`, which this file types
+    /// as CONTROL (type 3; Qwen3.5 types them 4), so the template renderer writes them as ids, never as text; `Some` also selects `qwen4_segs`
+    q4_tpl: Option<[u32; 4]>,
+    /// pre-tokenizer `qwen4` (Qwen4-35B-A3B; llama.cpp PR 33626): the Qwen3.5 pattern with `ignore_merges`: a pre-token that already is a token of the vocabulary is
+    /// emitted as it is, without the merges (the vocabulary comes from a tiktoken file, whose merges do not rebuild every token)
+    ignore_merges: bool,
+    /// Laguna (la1): the pre-tokenizer `laguna` first cuts the text into runs of non-newline and newline characters, then applies the Qwen pattern
+    /// (single digits) inside each run
+    laguna: bool,
     /// Qwen3-VL (D105): `<|vision_start|>`, `<|image_pad|>` and `<|vision_end|>`
     vision_marks: Option<[u32; 3]>,
+    /// DeepSeek-V2 ("deepseek-llm" pre-tokenizer, `deepseek2/pretok.rs`)
+    ds_llm: bool,
 }
 
 /// Trecho do texto depois de separar os tokens definidos pelo usuário.
@@ -79,7 +93,8 @@ enum Chat {
     Gemma { bos: u32, start_turn: u32, end_turn: u32 },
     /// Mistral com tokenizador "tekken" (D94): `[INST]...[/INST]` sem espaços. `sys_tags`: o Small 24B 2501 põe o sistema entre
     /// `[SYSTEM_PROMPT]` e `[/SYSTEM_PROMPT]`; sem elas (Nemo) o sistema entra na ÚLTIMA mensagem do usuário.
-    Tekken { bos: u32, inst: u32, inst_end: u32, eos: u32, sys_tags: Option<(u32, u32)> },
+    /// `default_sys`: the template's own default system message (Ministral 3), written as a system block after the BOS when the conversation has none.
+    Tekken { bos: u32, inst: u32, inst_end: u32, eos: u32, sys_tags: Option<(u32, u32)>, default_sys: Option<String> },
     /// Phi-3: `<|user|>` ... `<|end|>`
     Phi3 { bos: u32, system: u32, user: u32, assistant: u32, end: u32, nl: bool },
     /// StarCoder2: `instruct` = o GGUF traz o template `### Instruction` / `### Response` (15B-instruct);
@@ -93,6 +108,10 @@ enum Chat {
     /// GLM-OCR (`glm4` architecture, pre-tokenizer `chatglm-bpe`): `[gMASK]<sop>` then `<|user|>\ncontent`, `<|assistant|>\ncontent`,
     /// `<|system|>\ncontent` with nothing between the turns, and `<|assistant|>` for the answer (jinja of the GGUF, see the decision draft)
     Glm { gmask: u32, sop: u32, system: u32, user: u32, assistant: u32 },
+    /// GLM-5.x (`glm-dsa`, `glm5-next`; pre-tokenizer `glm4`/`glm5`): `[gMASK]<sop><|system|>Reasoning Effort: Max`, then `<|system|>text`, `<|user|>text`,
+    /// `<|assistant|><think>reasoning</think>text` (an empty `<think></think>` when there is no reasoning), generation prompt `<|assistant|><think>`;
+    /// no newlines anywhere (the file template trims them). `think`: the ids of `<think>` and `</think>` when the vocabulary has them as tokens.
+    Glm5 { gmask: u32, sop: u32, system: u32, user: u32, assistant: u32, think: Option<(u32, u32)> },
     /// OLMoE: `<|user|>\n...\n<|assistant|>\n` (as marcas são TEXTO no vocabulário, não tokens especiais)
     Olmo { bos: u32, eos: u32 },
     /// Phi-4 (14B): `<|im_start|>papel<|im_sep|>conteúdo<|im_end|>`, sem quebras de linha
@@ -113,6 +132,13 @@ enum Chat {
     /// fine-tune: `<s>SYSTEM USER: q ASSISTANT: a</s>USER: q2 ASSISTANT:`. llama.cpp would fall back to ChatML here (not what
     /// the model was trained on); the choice is the project's, recorded in D234.
     Vicuna { bos: u32, eos: u32 },
+    /// Laguna (Poolside): `<system>..</system>\n<user>..</user>\n<assistant><think>..</think>answer</assistant>\n`. Only `<assistant>`, `</assistant>`,
+    /// `<think>` and `</think>` are tokens; `<system>`, `<user>` and `<tool_response>` are ordinary text. The template starts with the text of the BOS
+    /// token (id 2, `〈|EOS|〉`), which llama.cpp strips and re-adds as the BOS, so the prompt has exactly one.
+    Laguna { bos: u32, assistant: u32, assistant_end: u32, think: u32, think_end: u32 },
+    /// DeepSeek-V2-Lite-Chat and Coder-V2-Lite-Instruct (`deepseek2`): `<bos>` then `User: q\n\n` and `Assistant: a<eos>` per turn, the system text
+    /// alone followed by a blank line, and `Assistant:` for the answer (the Jinja of the file; no tools, no default system message)
+    DsV2 { bos: u32, eos: u32 },
 }
 
 /// Marcador de imagem no texto de uma mensagem (o `mtmd_default_marker()` do llama.cpp).
@@ -171,6 +197,18 @@ enum Seg {
 fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSupport {
     use crate::tools::{ToolFormat, ToolSupport};
     match chat {
+        // Qwen3-Coder XML calls (XML tool calls, 2026-12-12): the template of Qwen3-Coder-Next (Next-style) or of Qwen3-Coder-30B-A3B. Checked BEFORE the Hermes
+        // arm, whose markers (<tools>, <tool_call>) this template also contains. A template of another shape is refused, not guessed.
+        Chat::ChatMl { .. } if tmpl.contains("<function=") && tmpl.contains("<parameter=") && tmpl.contains("<tool_call>") && !tmpl.contains("'<tool_call><function=' ~") => {
+            if tmpl.contains("args_value if args_value is string else args_value | tojson") {
+                ToolSupport::Yes(ToolFormat::QwenXml { next: true, schemas: vec![] })
+            } else if tmpl.contains("args_value | tojson | safe if args_value is mapping") {
+                ToolSupport::Yes(ToolFormat::QwenXml { next: false, schemas: vec![] })
+            } else {
+                ToolSupport::not_implemented("XML tool calls, unknown template variant")
+            }
+        }
+        Chat::ChatMl { .. } if arch == "qwen3next" => ToolSupport::not_implemented("Qwen3-Next, Hermes JSON tool calls"),
         Chat::ChatMl { qwen3, sys, .. } if tmpl.contains("<tools>") && tmpl.contains("<tool_call>") => {
             // Os GGUFs oficiais do Qwen2.5 escrevem o exemplo do formato com chaves duplicadas (`{{"name": ...}}`, um escape que sobrou da
             // conversão). Medido (D79): o modelo copia as chaves duplicadas e erra o JSON em 5 de 5 pedidos; por isso o exemplo sai com
@@ -181,6 +219,8 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
         Chat::Inst { .. } | Chat::Tekken { .. } if tmpl.contains("[AVAILABLE_TOOLS]") => ToolSupport::not_implemented("Mistral, [AVAILABLE_TOOLS]"),
         Chat::DeepSeek { .. } if tmpl.contains("tool▁calls▁begin") => ToolSupport::not_implemented("DeepSeek-R1"),
         Chat::Harmony { .. } => ToolSupport::not_implemented("gpt-oss"),
+        // the template writes calls as `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>`: not implemented, refused rather than guessed
+        Chat::Laguna { .. } => ToolSupport::not_implemented("Laguna, XML tool calls"),
         _ => ToolSupport::no_template(arch),
     }
 }
@@ -227,11 +267,13 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::Olmo { .. } => "<|assistant|>",
         Chat::Phi4 { .. } => "<|im_sep|>",
         Chat::Granite { .. } | Chat::Docling { .. } => "<|start_of_role|>",
-        Chat::Glm { .. } => "<|assistant|>",
+        Chat::Glm { .. } | Chat::Glm5 { .. } => "<|assistant|>",
         Chat::DeepSeek { .. } => DEEPSEEK_USER,
         Chat::Harmony { .. } => "<|channel|>",
         Chat::Zephyr { .. } => "<|assistant|>",
         Chat::Vicuna { .. } => "<|never-matches|>", // only chosen for an empty template, which always passes
+        Chat::Laguna { .. } => "<assistant>",
+        Chat::DsV2 { .. } => "Assistant:",
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
         return Ok(());
@@ -315,6 +357,28 @@ impl Tokenizer {
             let ids = super::gptoss::harmony::HarmonyIds::from_lookup(|t| to_id.get(t).copied()).ok_or("gpt-oss: the vocabulary lacks the Harmony control tokens (<|start|>, <|channel|>, ...)")?;
             let stops = ids.stop_ids(to_id.get("<|endoftext|>").copied());
             (Chat::Harmony { ids }, 3, stops)
+        } else if model == "gpt2" && arch == "laguna" {
+            // Laguna: BPE with the "laguna" pre-tokenizer (cut at newlines, then the Qwen pattern). Anything else is refused instead of guessed.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "laguna" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Laguna (only 'laguna')")));
+            }
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| meta_id("tokenizer.ggml.eos_token_id")).ok_or("GGUF without a BOS token")?;
+            let (assistant, assistant_end) = (find("<assistant>")?, find("</assistant>")?);
+            let mut stops = vec![assistant_end];
+            if let Some(e) = meta_id("tokenizer.ggml.eos_token_id") {
+                stops.push(e);
+            }
+            (Chat::Laguna { bos, assistant, assistant_end, think: find("<think>")?, think_end: find("</think>")? }, 1, stops)
+        } else if model == "gpt2" && arch == "deepseek2" {
+            // DeepSeek-V2 family: the "deepseek-llm" pre-tokenizer (six cascaded expressions) and the User:/Assistant: template. Anything else is refused.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "deepseek-llm" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for DeepSeek-V2 (only 'deepseek-llm')")));
+            }
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("<｜end▁of▁sentence｜>").copied()).ok_or("GGUF without an EOS token")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<｜begin▁of▁sentence｜>").copied()).ok_or("GGUF without a BOS token")?;
+            (Chat::DsV2 { bos, eos: eos_id }, 1, vec![eos_id])
         } else if model == "gpt2" && tmpl.contains(DEEPSEEK_USER) && tmpl.contains(DEEPSEEK_ASSISTANT) {
             // DeepSeek-R1 distills. Qwen base: pre-tokenizer "deepseek-r1-qwen" (its tokenizer.json uses the Qwen 2.5 pattern: single digits);
             // Llama base: "llama-bpe" (digits in groups of 3). Anything else is refused instead of guessed.
@@ -331,6 +395,22 @@ impl Tokenizer {
             // the file text has a backslash + n (escaped inside the Jinja string) or a real newline, depending on the converter
             let think_prefix = tmpl.contains(&format!("{DEEPSEEK_ASSISTANT}<think>\\n")) || tmpl.contains(&format!("{DEEPSEEK_ASSISTANT}<think>\n"));
             (Chat::DeepSeek { bos, user: find(DEEPSEEK_USER)?, assistant: find(DEEPSEEK_ASSISTANT)?, eos: eos_id, think_prefix, r0528: tmpl.contains("is_last_user") }, digits, vec![eos_id])
+        } else if model == "gpt2" && (arch == "glm-dsa" || arch == "glm5-next") {
+            // GLM-5.3 / GLM-5.3-Flash: llama.cpp maps pre `glm4` and `glm5` to the same CHATGLM4 pattern as GLM-OCR (digits in groups of 3).
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(pre, "glm4" | "glm5" | "chatglm-bpe") || !tmpl.contains("[gMASK]<sop>") || !tmpl.contains("<|assistant|>") {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' or chat template is not supported for GLM-5")));
+            }
+            let think = match (to_id.get("<think>"), to_id.get("</think>")) {
+                (Some(&a), Some(&b)) => Some((a, b)),
+                _ => None,
+            };
+            let mut stops: Vec<u32> = ["tokenizer.ggml.eos_token_id", "tokenizer.ggml.eot_token_id", "tokenizer.ggml.eom_token_id"].iter().filter_map(|k| meta_id(k)).collect();
+            stops.dedup();
+            if stops.is_empty() {
+                stops.push(find("<|user|>")?);
+            }
+            (Chat::Glm5 { gmask: find("[gMASK]")?, sop: find("<sop>")?, system: find("<|system|>")?, user: find("<|user|>")?, assistant: find("<|assistant|>")?, think }, 3, stops)
         } else if model == "gpt2" && arch == "glm4" {
             // GLM-OCR: pre-tokenizer `chatglm-bpe` = the Llama 3 pattern (digits in groups of 3, case-insensitive contractions; the
             // llama.cpp CHATGLM4 regex). Anything else is refused instead of guessed.
@@ -424,7 +504,7 @@ impl Tokenizer {
             // o que separa as mensagens é o que o template do arquivo escreve (há conversões com espaço no lugar da quebra)
             let sep = if tmpl.contains("<|end_of_text|>\n'") || tmpl.contains("<|end_of_text|>\\n'") { "\n" } else { " " };
             (Chat::Granite { start: find("<|start_of_role|>")?, end_role: find("<|end_of_role|>")?, eot, sep }, 1, vec![eot])
-        } else if arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken") {
+        } else if (arch == "llama" || arch == "mistral3") && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken") {
             // Mistral Nemo e Small 24B (D94). Só os dois formatos conferidos nos metadados: o do Nemo (sistema na última mensagem
             // do usuário) e o do Small 2501 (`[SYSTEM_PROMPT]`). Um template com sistema padrão próprio ou outro formato é recusado.
             let control = |t: &str| to_id.get(t).copied().filter(|&i| type_ids.get(i as usize).copied() == Some(3));
@@ -435,7 +515,22 @@ impl Tokenizer {
                 && control("[AUDIO]").is_some()
                 && (g.meta.get("general.tags").and_then(|v| v.as_arr()).is_some_and(|a| a.iter().any(|t| t.as_str() == Some("audio-text-to-text")))
                     || g.meta.get("general.name").and_then(|v| v.as_str()).is_some_and(|n| n.to_ascii_lowercase().contains("voxtral")));
-            if (tmpl.contains("default_system") && !voxtral) || !(tmpl.is_empty() || tmpl.contains("[SYSTEM_PROMPT]") || tmpl.contains("system_message")) {
+            // mistral3 (Ministral 3, Devstral Small 2): the template carries a default system message as ONE Jinja string literal, which
+            // llama.cpp renders verbatim (the placeholders {today} and {yesterday} are NOT replaced). It is reproduced as written; a
+            // template that does anything else with it, or the reasoning variant ([THINK]), is refused.
+            let default_sys = if arch == "mistral3" {
+                if tmpl.contains("[THINK]") || !tmpl.contains("[SYSTEM_PROMPT]") {
+                    return Err(refuse());
+                }
+                match super::model::mistral3::default_system_message(tmpl) {
+                    Some(Ok(t)) if !t.is_empty() => Some(t),
+                    Some(Ok(_)) | None => None,
+                    Some(Err(())) => return Err(refuse()),
+                }
+            } else {
+                None
+            };
+            if (tmpl.contains("default_system") && !voxtral && arch != "mistral3") || !(tmpl.is_empty() || tmpl.contains("[SYSTEM_PROMPT]") || tmpl.contains("system_message")) {
                 return Err(refuse());
             }
             let sys_tags = if tmpl.contains("[SYSTEM_PROMPT]") {
@@ -446,7 +541,10 @@ impl Tokenizer {
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
             let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).ok_or("GGUF without a BOS token")?;
             let (inst, inst_end) = (control("[INST]").ok_or_else(refuse)?, control("[/INST]").ok_or_else(refuse)?);
-            (Chat::Tekken { bos, inst, inst_end, eos: eos_id, sys_tags }, 1, vec![eos_id])
+            (Chat::Tekken { bos, inst, inst_end, eos: eos_id, sys_tags, default_sys }, 1, vec![eos_id])
+        } else if arch == "mistral3" {
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for mistral3 (only 'tekken')")));
         } else if arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("granite-docling") {
             // Granite Docling 258M: BPE with the plain GPT-2 pre-tokenizer (llama.cpp LLAMA_VOCAB_PRE_TYPE_GRANITE_DOCLING shares the
             // regex of gpt2/olmo: digits are NOT split). Only the template of the file is accepted: it has no default system message.
@@ -484,6 +582,11 @@ impl Tokenizer {
                 }
             }
             (chat, 3, eos)
+        } else if arch == "qwen4exp" && !to_id.contains_key("<|im_start|>") {
+            // the 207 M random-weight debug model of Qwen3.8-Flash-Next has a dummy vocabulary ("t0", "t1", ...) and no chat tokens: it loads
+            // (it exists to test loading and the forward pass), and its "chat" is plain text in the Vicuna shape
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
+            (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(0), eos: eos_id }, 1, vec![eos_id])
         } else {
             let im_end = find("<|im_end|>")?;
             let mut eos = vec![im_end];
@@ -493,22 +596,33 @@ impl Tokenizer {
             // sistema padrão (quando o chat não traz um): o Qwen2.5 usa o texto da Alibaba; o Qwen2.5-Coder
             // e outros ChatML usam "You are a helpful assistant."; o Qwen3 não injeta nada
             // Qwen3-VL's template adds no system prompt either (D105)
-            let sys = if arch == "qwen3" || arch == "qwen3moe" || arch == "qwen3vl" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" {
+            // The Qwen3-Coder XML template has no <think> handling: its assistant turns are written as they are (XML tool calls, 2026-12-12)
+            let xml_template = (arch == "qwen3next" || arch == "qwen3moe") && tmpl.contains("<function=") && tmpl.contains("<parameter=");
+            let sys = if arch == "qwen3" || arch == "qwen3moe" || arch == "qwen3vl" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp" {
                 None
             } else if tmpl.contains("You are Qwen, created by Alibaba Cloud") || !tmpl.contains("You are a helpful assistant") {
                 Some("You are Qwen, created by Alibaba Cloud. You are a helpful assistant.")
             } else {
                 Some("You are a helpful assistant.")
             };
-            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next", sys }, 1, eos)
+            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: (arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp") && !xml_template, sys }, 1, eos)
         };
         check_template(&chat, arch, tmpl)?;
+        // Qwen4-35B-A3B: its template always opens with a system block "Reasoning effort is set to <effort>." (the older Flash-Next template only
+        // with thinking on, and in the long "xhigh" wording)
+        let q4_tpl = if arch == "qwen4exp" && tmpl.contains("'Reasoning effort is set to ' + effort") { Some([find("<think>")?, find("</think>")?, find("<tool_call>")?, find("</tool_call>")?]) } else { None };
         // Tool calling with Qwen3-VL was not checked against anything, so it is refused rather than guessed (D105)
         let tool_support = if arch == "qwen3vl" {
             crate::tools::ToolSupport::not_implemented("Qwen3-VL")
         } else if arch == "qwen35" || arch == "qwen35moe" {
             // its template uses an XML call format, not the Hermes JSON one: refused rather than guessed (D167)
             crate::tools::ToolSupport::not_implemented("Qwen3.5")
+        } else if arch == "qwen4exp" && q4_tpl.is_some() && tmpl.contains("<function=") && tmpl.contains("<parameter=") && tmpl.contains("render_tool_calls") {
+            // Qwen4-35B-A3B: the Qwen3-Coder XML calls inside its own prompt layout (`xml::render_q4`, read from the template of the real file)
+            crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::Qwen4Xml { schemas: vec![] })
+        } else if arch == "qwen4exp" {
+            // the same XML call format as Qwen3.5: refused rather than guessed
+            crate::tools::ToolSupport::not_implemented("Qwen3.8-Flash-Next")
         } else {
             tool_support_for(&chat, arch, tmpl)
         };
@@ -555,7 +669,7 @@ impl Tokenizer {
             Chat::Llama3 { bos, start_header, end_header, eot } => protected.extend([*bos, *start_header, *end_header, *eot]),
             Chat::Inst { bos, inst, inst_end, eos } => protected.extend([*bos, *inst, *inst_end, *eos]),
             Chat::Gemma { bos, start_turn, end_turn } => protected.extend([*bos, *start_turn, *end_turn]),
-            Chat::Tekken { bos, inst, inst_end, eos, sys_tags } => {
+            Chat::Tekken { bos, inst, inst_end, eos, sys_tags, .. } => {
                 protected.extend([*bos, *inst, *inst_end, *eos]);
                 if let Some((a, b)) = sys_tags {
                     protected.extend([*a, *b]);
@@ -567,10 +681,11 @@ impl Tokenizer {
             Chat::Olmo { bos, eos } => protected.extend([*bos, *eos]),
             Chat::Phi4 { start, sep, end } => protected.extend([*start, *sep, *end]),
             Chat::Granite { start, end_role, eot, .. } | Chat::Docling { start, end_role, eot } => protected.extend([*start, *end_role, *eot]),
-            Chat::Glm { gmask, sop, system, user, assistant } => protected.extend([*gmask, *sop, *system, *user, *assistant]),
+            Chat::Glm { gmask, sop, system, user, assistant } | Chat::Glm5 { gmask, sop, system, user, assistant, .. } => protected.extend([*gmask, *sop, *system, *user, *assistant]),
             Chat::DeepSeek { bos, user, assistant, eos, .. } => protected.extend([*bos, *user, *assistant, *eos]),
             Chat::Harmony { ids } => protected.extend(ids.protected()),
-            Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } => protected.extend([*bos, *eos]),
+            Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } | Chat::DsV2 { bos, eos } => protected.extend([*bos, *eos]),
+            Chat::Laguna { bos, assistant, assistant_end, .. } => protected.extend([*bos, *assistant, *assistant_end]),
         }
         // typed image markers are never turned into tokens: each `<|image_pad|>` of the prompt needs an image vector
         if let Some(m) = vision_marks {
@@ -585,12 +700,12 @@ impl Tokenizer {
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" })
+        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2", laguna: arch == "laguna", reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4") })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
-        self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })
+        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Laguna { .. })
     }
 
     /// The Harmony control ids when this is a gpt-oss tokenizer (the output splitter needs them), else `None`.
@@ -605,8 +720,8 @@ impl Tokenizer {
     #[cfg_attr(not(test), allow(dead_code))] // o prompt de chat já inclui o BOS; só os testes de logits o usam
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
-            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } => if self.add_bos { Some(bos) } else { None },
-            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
+            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } => if self.add_bos { Some(bos) } else { None },
+            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
         }
     }
 
@@ -868,6 +983,13 @@ impl Tokenizer {
             }
             return;
         }
+        if self.ds_llm {
+            for (a, b) in super::ds2_pretok::split(&chars) {
+                let piece: String = chars[a..b].iter().collect();
+                self.bpe(&piece, out);
+            }
+            return;
+        }
         if self.gpt2plain {
             let mut i = 0;
             while i < chars.len() {
@@ -895,10 +1017,25 @@ impl Tokenizer {
             }
             return;
         }
+        if self.laguna {
+            for (i, k) in laguna_pieces(&chars) {
+                let piece: String = chars[i..k].iter().collect();
+                self.bpe(&piece, out);
+            }
+            return;
+        }
         let mut i = 0;
         while i < chars.len() {
             let end = if self.gpt4o { next_pretoken_o200k(&chars, i) } else if self.qwen35 { next_pretoken_qwen35(&chars, i) } else { next_pretoken(&chars, i, self.digit_group) };
             let piece: String = chars[i..end].iter().collect();
+            if self.ignore_merges && q4_plant() != 7 {
+                let enc: String = piece.bytes().map(|b| self.byte_enc[b as usize]).collect();
+                if let Some(&id) = self.to_id.get(&enc) {
+                    out.push(id);
+                    i = end;
+                    continue;
+                }
+            }
             self.bpe(&piece, out);
             i = end;
         }
@@ -1071,6 +1208,9 @@ impl Tokenizer {
     /// the assistant header, as its template does when `enable_thinking` is false (llama.cpp: `chat_template_kwargs`). Every other
     /// format ignores it.
     pub fn chat_prompt_think(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool) -> Vec<u32> {
+        if let (Some(q4), Chat::ChatMl { im_start, im_end, .. }) = (self.q4_tpl, &self.chat) {
+            return self.encode_segments(&qwen4_segs(msgs, thinking, q4, *im_start, *im_end));
+        }
         let mut segs: Vec<Seg> = Vec::new();
         let push_text = |segs: &mut Vec<Seg>, t: &str| match segs.last_mut() {
             Some(Seg::Text(s)) => s.push_str(t),
@@ -1079,6 +1219,27 @@ impl Tokenizer {
         match self.chat {
             Chat::ChatMl { im_start, im_end, qwen3, sys } => {
                 let mut images_used = 0usize;
+                // Qwen3.8-Flash-Next: the leading system/developer messages are merged into ONE system block, headed by the reasoning-effort sentence
+                // when thinking is on (the template's `reasoning_instructions`); a chat without system messages and without thinking has no block
+                let msgs = if self.reasoning_sys {
+                    let n_sys = msgs.iter().take_while(|m| m.role == "system" || m.role == "developer").count();
+                    let merged = msgs[..n_sys].iter().map(|m| m.content.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+                    let text = match (thinking, merged.is_empty()) {
+                        (true, true) => Some(QWEN4EXP_XHIGH.to_string()),
+                        (true, false) => Some(format!("{QWEN4EXP_XHIGH}\n\n{merged}")),
+                        (false, false) => Some(merged),
+                        (false, true) => None,
+                    };
+                    if let Some(text) = text {
+                        segs.push(Seg::Special(im_start));
+                        push_text(&mut segs, &format!("system\n{text}"));
+                        segs.push(Seg::Special(im_end));
+                        push_text(&mut segs, "\n");
+                    }
+                    &msgs[n_sys..]
+                } else {
+                    msgs
+                };
                 // Qwen2.5 injeta um sistema padrão quando não há (o texto depende do template); o Qwen3 não
                 if let (Some(sys), true) = (sys, msgs.first().map(|m| m.role.as_str()) != Some("system")) {
                     segs.push(Seg::Special(im_start));
@@ -1092,6 +1253,18 @@ impl Tokenizer {
                     let content = if qwen3 && m.role == "assistant" { drop_thinking(&m.content) } else { m.content.as_str() };
                     // Qwen3.5: the template trims every message
                     let content = if self.qwen35 { content.trim() } else { content };
+                    // Qwen3.8-Flash-Next: its template keeps the think block of EVERY assistant message (`preserve_thinking` is undefined = true):
+                    // `assistant\n<think>\n{reasoning}\n</think>\n\n{answer}`, the reasoning being what sat inside the think tags of the old message
+                    let asst_think: Option<String> = if self.reasoning_sys && m.role == "assistant" {
+                        let raw = m.content.as_str();
+                        let (reasoning, answer) = match raw.find("</think>") {
+                            Some(e) => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
+                            None => (String::new(), raw),
+                        };
+                        Some(format!("<think>\n{}\n</think>\n\n{}", reasoning.trim(), answer.trim()))
+                    } else {
+                        None
+                    };
                     match expand {
                         // Qwen3-VL: each marker of a user message becomes the ids of one image (D105)
                         Some(ex) if self.vision_marks.is_some() && m.role == "user" && content.contains(IMAGE_MARKER) => {
@@ -1106,7 +1279,10 @@ impl Tokenizer {
                                 }
                             }
                         }
-                        _ => push_text(&mut segs, &format!("{}\n{}", m.role, content)),
+                        _ => match &asst_think {
+                            Some(t) => push_text(&mut segs, &format!("{}\n{}", m.role, t)),
+                            None => push_text(&mut segs, &format!("{}\n{}", m.role, content)),
+                        },
                     }
                     segs.push(Seg::Special(im_end));
                     push_text(&mut segs, "\n");
@@ -1205,7 +1381,7 @@ impl Tokenizer {
                 segs.push(Seg::Special(start_turn));
                 push_text(&mut segs, "model\n");
             }
-            Chat::Tekken { bos, inst, inst_end, eos, sys_tags } => {
+            Chat::Tekken { bos, inst, inst_end, eos, sys_tags, ref default_sys } => {
                 // Templates embutidos (conferidos nos metadados): o Nemo põe o sistema inicial dentro da ÚLTIMA mensagem (se
                 // for do usuário), seguido de "\n\n"; o Small 2501 escreve cada mensagem de sistema entre as suas marcas.
                 let (system, rest) = match msgs.first() {
@@ -1214,6 +1390,12 @@ impl Tokenizer {
                 };
                 if self.add_bos {
                     segs.push(Seg::Special(bos));
+                }
+                // Ministral 3: the template's default system message when the conversation has none of its own
+                if let (Some(text), Some((open, close)), false) = (default_sys, sys_tags, msgs.first().is_some_and(|m| m.role == "system")) {
+                    segs.push(Seg::Special(open));
+                    push_text(&mut segs, text);
+                    segs.push(Seg::Special(close));
                 }
                 let mut media = 0usize;
                 for (i, m) in rest.iter().enumerate() {
@@ -1351,6 +1533,47 @@ impl Tokenizer {
                     }
                 }
             }
+            Chat::Laguna { bos, assistant, assistant_end, think, think_end } => {
+                // template of the file (jinja, checked in the XS 2.1 and S 2.1 headers): the leading BOS text, a `<system>` block that is always written
+                // while thinking is on (the default system text when the caller gives none), `<user>..</user>`, `<assistant>` + an (empty) think
+                // block of the history + the answer + `</assistant>`, `<tool_response>`, and the generation prompt `<assistant><think>`
+                segs.push(Seg::Special(bos));
+                let (system, rest) = match msgs.first() {
+                    Some(m) if m.role == "system" => (m.content.as_str(), &msgs[1..]),
+                    _ => ("You are a helpful, conversationally-fluent assistant made by Poolside. You are here to be helpful to users through natural language conversations.", msgs),
+                };
+                let has_sys = !system.trim().is_empty();
+                if has_sys || thinking {
+                    push_text(&mut segs, "<system>");
+                    if has_sys {
+                        push_text(&mut segs, system.trim_end());
+                    }
+                    push_text(&mut segs, "</system>\n");
+                }
+                for m in rest {
+                    match m.role.as_str() {
+                        "user" => push_text(&mut segs, &format!("<user>{}</user>\n", m.content)),
+                        "assistant" => {
+                            segs.push(Seg::Special(assistant));
+                            // the history keeps no reasoning text here: an empty think block (thinking on) or a bare closing tag (off)
+                            if thinking {
+                                segs.push(Seg::Special(think));
+                            }
+                            segs.push(Seg::Special(think_end));
+                            if !m.content.is_empty() {
+                                push_text(&mut segs, &m.content);
+                            }
+                            segs.push(Seg::Special(assistant_end));
+                            push_text(&mut segs, "\n");
+                        }
+                        "tool" => push_text(&mut segs, &format!("<tool_response>{}</tool_response>\n", m.content)),
+                        "system" => push_text(&mut segs, &format!("<system>{}</system>\n", m.content)),
+                        _ => {}
+                    }
+                }
+                segs.push(Seg::Special(assistant));
+                segs.push(Seg::Special(if thinking { think } else { think_end }));
+            }
             Chat::Phi4 { start, sep, end } => {
                 for m in msgs {
                     let role = match m.role.as_str() {
@@ -1388,6 +1611,23 @@ impl Tokenizer {
                     push_text(&mut segs, "\n");
                 }
                 push_text(&mut segs, "<|assistant|>\n");
+            }
+            Chat::DsV2 { bos, eos } => {
+                // the Jinja of the file: `{{ bos_token }}`, then per message `User: c\n\n` / `Assistant: c<eos>` / `c\n\n` (system, wherever it is),
+                // and `Assistant:` as the generation prompt. Other roles write nothing. The BOS is always written (the template does).
+                segs.push(Seg::Special(bos));
+                for m in msgs {
+                    match m.role.as_str() {
+                        "user" => push_text(&mut segs, &format!("User: {}\n\n", m.content)),
+                        "assistant" => {
+                            push_text(&mut segs, &format!("Assistant: {}", m.content));
+                            segs.push(Seg::Special(eos));
+                        }
+                        "system" => push_text(&mut segs, &format!("{}\n\n", m.content)),
+                        _ => {}
+                    }
+                }
+                push_text(&mut segs, "Assistant:");
             }
             Chat::Vicuna { bos, eos } => {
                 // fastchat "vicuna_v1.1": the system text, then ` USER: q` and ` ASSISTANT: a</s>`; the answer is left open as ` ASSISTANT:`
@@ -1458,6 +1698,51 @@ impl Tokenizer {
                 segs.push(Seg::Special(start));
                 push_text(&mut segs, "assistant");
                 segs.push(Seg::Special(end_role));
+            }
+            Chat::Glm5 { gmask, sop, system, user, assistant, think } => {
+                segs.push(Seg::Special(gmask));
+                segs.push(Seg::Special(sop));
+                segs.push(Seg::Special(system));
+                push_text(&mut segs, "Reasoning Effort: Max");
+                for m in msgs {
+                    match m.role.as_str() {
+                        "system" => {
+                            segs.push(Seg::Special(system));
+                            push_text(&mut segs, &m.content);
+                        }
+                        "user" => {
+                            segs.push(Seg::Special(user));
+                            push_text(&mut segs, &m.content);
+                        }
+                        "assistant" => {
+                            segs.push(Seg::Special(assistant));
+                            let (reasoning, body) = match m.content.find("</think>") {
+                                Some(i) => (m.content[..i].rsplit("<think>").next().unwrap_or(""), &m.content[i + 8..]),
+                                None => ("", m.content.as_str()),
+                            };
+                            match think {
+                                Some((o, _)) => segs.push(Seg::Special(o)),
+                                None => push_text(&mut segs, "<think>"),
+                            }
+                            if !reasoning.is_empty() {
+                                push_text(&mut segs, reasoning);
+                            }
+                            match think {
+                                Some((_, c)) => segs.push(Seg::Special(c)),
+                                None => push_text(&mut segs, "</think>"),
+                            }
+                            if !body.trim().is_empty() {
+                                push_text(&mut segs, body.trim());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                segs.push(Seg::Special(assistant));
+                match think {
+                    Some((o, _)) => segs.push(Seg::Special(o)),
+                    None => push_text(&mut segs, "<think>"),
+                }
             }
             Chat::Glm { gmask, sop, system, user, assistant } => {
                 // GGUF template (minja with trim_blocks/lstrip_blocks; the `-` of `{%- endif -%}` removes the newline after the generation
@@ -1993,6 +2278,9 @@ pub(crate) fn next_pretoken_starcoder(c: &[char], i: usize) -> usize {
 
 /// The end of the Qwen3.5 prompt: the template opens `<think>` when `enable_thinking` is true and otherwise closes an empty block.
 /// Other ChatML models (Qwen2.5, Qwen3) have no such text.
+/// The sentence Qwen3.8-Flash-Next's template puts first in the system block when thinking is on and no `reasoning_effort` is given (the default is "xhigh").
+const QWEN4EXP_XHIGH: &str = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.";
+
 fn qwen35_generation_prompt(qwen35: bool, thinking: bool) -> &'static str {
     match (qwen35, thinking) {
         (false, _) => "assistant\n",
@@ -2003,6 +2291,116 @@ fn qwen35_generation_prompt(qwen35: bool, thinking: bool) -> &'static str {
             _ => "assistant\n<think>\n\n</think>\n\n",
         },
     }
+}
+
+/// The prompt of the Qwen4-35B-A3B template (the GGUF's "Qwen4 Jinja chat template for compatibility only", the same text as the official
+/// `encoding_qwen4.py`), written from the template, not from the Qwen3.5 one:
+///  - the FIRST block is always `system\nReasoning effort is set to high.` (`off` when thinking is off) followed, when the request has tools, by
+///    `\n\n` and the tools text (the message with the role `TOOLS_SYSTEM_ROLE`); the system and developer messages of the chat are SEPARATE blocks,
+///    in order, with their text untouched (no trim, no merging);
+///  - an assistant message is `assistant\n<think>{reasoning}</think>{answer}`: tight (no newline), reasoning and answer trimmed, an empty think block
+///    when the message has no reasoning (`preserve_thinking` is true by default, so the old reasoning stays). The reasoning is what sat before
+///    `</think>` in the stored message (the convention of the other thinking models of this engine);
+///  - a `tool` message is its own role: `tool\n{content}\n`;
+///  - the generation prompt is `assistant\n<think>` and, with thinking off, `<think></think>`;
+///  - `<think>`, `</think>`, `<tool_call>` and `</tool_call>` are written as token ids (this file types them as control tokens, which the text path
+///    never turns into ids): the think tags always, the call tags in the tools block and in the answer of an assistant message, never in the text of
+///    a user, system or tool message.
+fn qwen4_segs(msgs: &[ChatMsg], thinking: bool, ids: [u32; 4], im_start: u32, im_end: u32) -> Vec<Seg> {
+    let [think, end_think, call_open, call_close] = ids;
+    let plant = q4_plant();
+    let mut segs: Vec<Seg> = Vec::new();
+    let text = |segs: &mut Vec<Seg>, t: &str| match segs.last_mut() {
+        Some(Seg::Text(s)) => s.push_str(t),
+        _ => segs.push(Seg::Text(t.to_string())),
+    };
+    // text in which the tool-call tags are the two special tokens
+    let marked = |segs: &mut Vec<Seg>, t: &str| {
+        let mut rest = t;
+        while let Some((p, len, id)) = [("<tool_call>", call_open), ("</tool_call>", call_close)].iter().filter_map(|(m, id)| rest.find(m).map(|p| (p, m.len(), *id))).min_by_key(|x| x.0) {
+            if plant != 8 {
+                text(segs, &rest[..p]);
+                segs.push(Seg::Special(id));
+            } else {
+                text(segs, &rest[..p + len]);
+            }
+            rest = &rest[p + len..];
+        }
+        text(segs, rest);
+    };
+    let (tools, rest) = match msgs.first() {
+        Some(m) if m.role == crate::tools::TOOLS_SYSTEM_ROLE => (Some(m.content.as_str()), &msgs[1..]),
+        _ => (None, msgs),
+    };
+    segs.push(Seg::Special(im_start));
+    text(&mut segs, &format!("system\nReasoning effort is set to {}.", if thinking || plant == 3 { "high" } else { "off" }));
+    if let Some(t) = tools {
+        text(&mut segs, "\n\n");
+        marked(&mut segs, t);
+    }
+    segs.push(Seg::Special(im_end));
+    text(&mut segs, "\n");
+    let mut rest = rest;
+    if plant == 6 {
+        // the older template style: the leading system messages join the first block
+        let n_sys = rest.iter().take_while(|m| m.role == "system").count();
+        for m in &rest[..n_sys] {
+            if let Some(Seg::Text(s)) = segs.iter_mut().rev().nth(2) {
+                s.push_str(&format!("\n{}", m.content));
+            }
+        }
+        rest = &rest[n_sys..];
+    }
+    for m in rest {
+        segs.push(Seg::Special(im_start));
+        match m.role.as_str() {
+            "assistant" => {
+                let raw = m.content.as_str();
+                let (reasoning, answer) = match raw.find("</think>") {
+                    Some(e) => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
+                    None => (String::new(), raw),
+                };
+                text(&mut segs, "assistant\n");
+                if plant == 1 {
+                    text(&mut segs, "<think>");
+                } else {
+                    segs.push(Seg::Special(think));
+                }
+                text(&mut segs, if plant == 4 { &reasoning[..] } else { reasoning.trim() });
+                segs.push(Seg::Special(end_think));
+                marked(&mut segs, answer.trim());
+            }
+            "tool" if plant == 5 => text(&mut segs, &format!("user\n{}", m.content)),
+            "tool" => text(&mut segs, &format!("tool\n{}\n", m.content)),
+            "developer" => text(&mut segs, &format!("system\n{}", m.content)),
+            role => text(&mut segs, &format!("{role}\n{}", m.content)),
+        }
+        segs.push(Seg::Special(im_end));
+        text(&mut segs, "\n");
+    }
+    segs.push(Seg::Special(im_start));
+    text(&mut segs, "assistant\n");
+    segs.push(Seg::Special(think));
+    if plant == 2 {
+        text(&mut segs, "\n");
+    }
+    if !thinking {
+        segs.push(Seg::Special(end_think));
+    }
+    segs
+}
+
+/// Test-only defects of `qwen4_segs` and of the `qwen4` pre-tokenizer (CLAUDE.md principle 3): `BURITI_PLANT_Q4TPL=<1..8>` from the built test executable
+/// (1 the think tag as text, 2 a newline after the open think tag, 3 the effort sentence ignores the switch, 4 the reasoning is not trimmed, 5 the tool
+/// result is a `user` turn, 6 system messages join the first block, 7 `ignore_merges` off, 8 the call tags are text).
+#[cfg(test)]
+fn q4_plant() -> u8 {
+    std::env::var("BURITI_PLANT_Q4TPL").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn q4_plant() -> u8 {
+    0
 }
 
 /// Pre-tokenizer "qwen35" (Qwen3.5, D173): the Qwen2 pattern with `\p{M}` next to `\p{L}`, as llama.cpp b12606 writes it:
@@ -2106,6 +2504,27 @@ mod tests_plant {
     }
 }
 
+/// Pre-tokenizer "laguna" (llama.cpp b12606 LLAMA_VOCAB_PRE_TYPE_LAGUNA): pass 1 cuts the text into runs of non-newline and of newline characters
+/// (one regex, "any run without a line feed" or "a run of line feeds"), pass 2 applies the Qwen pattern with single digits inside each run (so a space
+/// before a newline stays with its line). Ranges (start, end).
+pub(crate) fn laguna_pieces(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let nl = chars[i] == '\n';
+        let end = chars[i..].iter().position(|&c| (c == '\n') != nl).map_or(chars.len(), |p| i + p);
+        let run = &chars[i..end];
+        let mut j = 0;
+        while j < run.len() {
+            let k = next_pretoken(run, j, 1);
+            out.push((i + j, i + k));
+            j = k;
+        }
+        i = end;
+    }
+    out
+}
+
 /// Fim (exclusivo) do próximo pré-token que começa em `i`. `digits` = quantos dígitos seguidos
 /// formam um pré-token (1 no Qwen, 3 no Llama 3).
 fn next_pretoken(c: &[char], i: usize, digits: usize) -> usize {
@@ -2206,6 +2625,29 @@ mod tests {
         assert!(matches!(tool_support_for(&inst, "llama", "[AVAILABLE_TOOLS] [INST]"), ToolSupport::No(m) if m.contains("Mistral")));
         assert!(matches!(tool_support_for(&inst, "llama", "[INST]"), ToolSupport::No(_)));
         assert!(matches!(tool_support_for(&gemma, "gemma3", "<start_of_turn>"), ToolSupport::No(m) if m.contains("gemma3")));
+    }
+
+    /// Qwen3-Coder XML tool calls (XML tool calls, 2026-12-12): the variant is read from the real templates (Coder-Next as published, as embedded in the
+    /// unsloth GGUF, and Coder-30B-A3B); the Hermes JSON template of Qwen3 is not mistaken for it and the other way round.
+    #[test]
+    fn qwen_xml_tool_support_follows_the_template() {
+        use crate::tools::{ToolFormat, ToolSupport};
+        let chatml = Chat::ChatMl { im_start: 1, im_end: 2, qwen3: false, sys: None };
+        let next = include_str!("../../tools/fixtures/templates/qwen3-coder-next.jinja");
+        let next_gguf = include_str!("../../tools/fixtures/templates/qwen3-coder-next-gguf.jinja");
+        let b30 = include_str!("../../tools/fixtures/templates/qwen3-coder-30b-a3b.jinja");
+        for (arch, t, want_next) in [("qwen3next", next, true), ("qwen3next", next_gguf, true), ("qwen3moe", b30, false)] {
+            assert!(matches!(tool_support_for(&chatml, arch, t), ToolSupport::Yes(ToolFormat::QwenXml { next, ref schemas }) if next == want_next && schemas.is_empty()), "{arch} {want_next}");
+        }
+        // the Qwen3 Hermes template (JSON inside <tool_call>) stays Hermes on qwen3moe and is refused on qwen3next (not validated there)
+        let hermes = "{%- if tools %}<tools>...{\"name\": <function-name>, \"arguments\": <args-json-object>}\n<tool_call>";
+        assert!(matches!(tool_support_for(&chatml, "qwen3moe", hermes), ToolSupport::Yes(ToolFormat::Hermes { .. })));
+        assert!(matches!(tool_support_for(&chatml, "qwen3next", hermes), ToolSupport::No(m) if m.contains("Qwen3-Next")));
+        // an XML template of another shape is refused, not guessed (a StepFun-like one without newlines between the tags, an unknown variant)
+        let no_newlines = "<tool_call><function=x>...<parameter=y> '<tool_call><function=' ~ tool_call.name ~ '>'";
+        assert!(matches!(tool_support_for(&chatml, "qwen3moe", no_newlines), ToolSupport::No(_)));
+        let unknown = next.replace("args_value if args_value is string else args_value | tojson", "args_value | tojson");
+        assert!(matches!(tool_support_for(&chatml, "qwen3next", &unknown), ToolSupport::No(m) if m.contains("unknown template variant")));
     }
 
     #[test]

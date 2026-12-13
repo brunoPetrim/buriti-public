@@ -294,6 +294,8 @@ pub struct Parsed {
     pub seed: Option<u64>,
     pub guidance: Option<f32>,
     pub keep_prompt: bool,
+    /// `true` (the default) = the small decoder when the model ships one; `decoder: "full"` asks for the full decoder
+    pub fast_decode: bool,
 }
 
 fn as_u64(v: &Value, what: &str) -> Result<u64, Bad> {
@@ -363,7 +365,13 @@ pub fn parse(b: &Value) -> Result<Parsed, Bad> {
             _ => return Err(err_param("`guidance` must be a number between 0 and 20.")),
         },
     };
-    Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, steps, seed, guidance, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false), })
+    let fast_decode = match o.get("decoder").filter(|v| !v.is_null()) {
+        None => true,
+        Some(Value::String(d)) if d == "fast" => true,
+        Some(Value::String(d)) if d == "full" => false,
+        Some(_) => return Err(err_param("`decoder` must be \"fast\" or \"full\".")),
+    };
+    Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, steps, seed, guidance, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false), fast_decode })
 }
 
 fn random_seed() -> u64 {
@@ -412,7 +420,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         }
     }
     let seed = p.seed.unwrap_or_else(random_seed);
-    let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: p.negative.clone(), width: size, height: size, steps, seed, guidance: p.guidance.unwrap_or(e.guidance) };
+    let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: p.negative.clone(), width: size, height: size, steps, seed, guidance: p.guidance.unwrap_or(e.guidance), fast_decode: p.fast_decode };
     let job = Job::new(e.id, seed, size, size, steps, scope);
     register(st.port, job.clone()).map_err(|_| err_busy())?;
     let dir = catalog::folder_of(&st.paths.models, e.id);
@@ -492,7 +500,7 @@ async fn catalog_route(State(st): State<Shared>) -> Json<Value> {
             json!({
                 "id": e.id, "name": e.name, "family": e.family, "license": e.license, "license_url": e.license_url,
                 "license_note": e.license_note, "size": e.total_size(), "ram_mb": e.min_ram_mb, "files": e.files.len(), "steps": e.default_steps, "max_steps": e.max_steps, "default_size": e.default_size,
-                "sizes": e.sizes, "guidance": e.guidance, "speed_note": e.speed_note, "native": true,
+                "sizes": e.sizes, "guidance": e.guidance, "speed_note": e.speed_note, "native": true, "fast_decoder": e.has_fast_decoder(),
                 "installed": catalog::is_installed(&st.paths.models, e), "installing": running.contains(&job_id(e.id)),
                 "generating": job.as_ref().is_some_and(|j| j.model() == e.id),
                 "fit": fit_json(e, st.port),

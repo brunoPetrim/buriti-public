@@ -38,6 +38,6 @@ pub fn default_file(models: &Path, ram_total_mb: u64, llama_ready: bool) -> Opti
         return Some(e);
     }
     let rec = recommend(ram_total_mb, llama_ready);
-    let can_run = |e: &&CatalogEntry| (e.native || llama_ready) && models.join(e.file).is_file();
+    let can_run = |e: &&CatalogEntry| (crate::catalog::own_engine_tries(e) || llama_ready) && models.join(e.file).is_file();
     entries().filter(can_run).min_by_key(|e| e.id != rec).map(|e| e.file.to_string())
 }

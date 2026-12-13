@@ -167,13 +167,13 @@ fn bad(msg: impl Into<String>) -> String {
     msg.into()
 }
 
-/// True when the own engine may serve this file as an encoder: it is a catalog model marked `native`, or the diagnostic switch
-/// `BURITI_ENCODER=1` is set (never settable from the web). Until the comparison with llama.cpp is done the catalog says no.
+/// True when the own engine may serve this file as an encoder: it is a catalog model the own engine is tried for (verified, or
+/// experimental since D240), or the diagnostic switch `BURITI_ENCODER=1` is set (never settable from the web).
 pub fn enabled_for(file_name: &str) -> bool {
     if std::env::var("BURITI_ENCODER").is_ok_and(|v| v == "1") {
         return true;
     }
-    crate::catalog::CATALOG.iter().any(|e| e.file == file_name && e.native)
+    crate::catalog::CATALOG.iter().any(|e| e.file == file_name && crate::catalog::own_engine_tries(e))
 }
 
 /// Header-only check: is this GGUF an encoder this module can run? Returns the architecture on success.

@@ -136,13 +136,19 @@ pub fn kv_bytes_per_token_of(path: &Path) -> Option<u64> {
 
 /// `(f16 bytes per token, architecture, head dimension)` from the GGUF metadata alone.
 fn kv_layout_of(path: &Path) -> Option<(u64, String, u64)> {
-    let g = crate::native::gguf::Gguf::open(path).ok()?;
+    let g = crate::native::gguf::Gguf::open_header(path).ok()?;
     let arch = g.meta.get("general.architecture")?.as_str()?.to_string();
     let get = |k: &str| g.meta.get(&format!("{arch}.{k}")).and_then(|v| v.as_u64());
     let layers = get("block_count")?;
     let heads = get("attention.head_count")?.max(1);
     let kv_heads = get("attention.head_count_kv").unwrap_or(heads);
     let head_dim = get("attention.key_length").unwrap_or(get("embedding_length")? / heads);
+    // DeepSeek-V2 (MLA, own engine): one K row of latent + rope key per layer and position, f16 (see `native/mla.rs`)
+    if arch == "deepseek2" {
+        if let (Some(rank), Some(rope)) = (get("attention.kv_lora_rank"), get("rope.dimension_count")) {
+            return Some((layers.saturating_mul(rank + rope).saturating_mul(2), arch, head_dim));
+        }
+    }
     Some((layers.saturating_mul(kv_heads).saturating_mul(head_dim).saturating_mul(4), arch, head_dim))
 }
 
@@ -240,7 +246,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
         let path = model_file?;
         let kv = kv_bytes_per_token_planned(&path, &s, on_gpu)?;
         let (ram_total_mb, available) = crate::embeddings::measure_ram();
-        let model_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let model_bytes = crate::fit::weights_bytes_of(&path); // every shard of a split model
         let gpu = match s.engine_kind == "native" {
             true if on_gpu => Gpu::Own,
             false if s.gpu_layers > 0 => Gpu::Llama,
@@ -348,7 +354,7 @@ mod tests {
     fn slot_kv_bytes_follow_the_8_bit_cache_rule() {
         let f16 = 64 * 1024u64;
         // (architecture, head_dim, own engine on the CPU, kv_type, expected)
-        let table: [(&str, u64, bool, &str, u64); 12] = [
+        let table: [(&str, u64, bool, &str, u64); 13] = [
             ("llama", 64, true, "f16", f16),
             ("llama", 64, true, "q8_0", f16 * 34 / 64),
             ("llama", 64, true, " Q8_0 ", f16 * 34 / 64),
@@ -358,6 +364,7 @@ mod tests {
             ("phi3", 80, true, "q8_0", f16),       // not a multiple of 32
             ("qwen35", 256, true, "q8_0", f16),    // recurrent layers
             ("qwen3next", 256, true, "q8_0", f16),
+            ("qwen4exp", 256, true, "q8_0", f16),  // recurrent layers and the indexer cache
             ("gpt-oss", 64, true, "q8_0", f16),
             ("llama", 0, true, "q8_0", f16),
             ("llama", 512, true, "q8_0", f16),     // above the attention scratch

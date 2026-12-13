@@ -109,7 +109,9 @@ fn the_default_file_is_the_recommended_one_if_installed_else_any_that_can_run() 
     assert_eq!(default(8192, true), None, "nothing installed");
     touch("embeddinggemma-300M-Q8_0.gguf");
     assert_eq!(default(8192, true).as_deref(), Some("embeddinggemma-300M-Q8_0.gguf"));
-    assert_eq!(default(8192, false), None, "the engine is not installed: a model that needs it is not offered");
+    // D240: EmbeddingGemma runs in the own engine (experimental), so it is offered even without the llama.cpp package; no embedding
+    // model needs llama.cpp any more, so nothing is hidden when the package is missing
+    assert_eq!(default(8192, false).as_deref(), Some("embeddinggemma-300M-Q8_0.gguf"), "the own engine can run it");
     touch("Qwen3-Embedding-0.6B-Q8_0.gguf");
     assert_eq!(default(4096, true).as_deref(), Some("embeddinggemma-300M-Q8_0.gguf"), "small memory");
     assert_eq!(default(8192, false).as_deref(), Some("Qwen3-Embedding-0.6B-Q8_0.gguf"));

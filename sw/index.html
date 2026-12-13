@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="9ee465f0">Buriti - seva nyepesi na rahisi ya LLM ya ndani, iliyoandikwa kwa Rust</title>
-<meta data-i18n-a="c9d8148b" name="description" content="Buriti ni seva ndogo ya ndani iliyoandikwa kwa Rust yenye kiolesura cha wavuti katika lugha 34. Huendesha modeli za GGUF, MLX na safetensors kwa injini yake yenyewe ya Rust safi au kwa llama.cpp, ina mstari wa amri uliojengewa ndani (Buriti CLI) na hujibu miundo ya API ya OpenAI, Anthropic na Ollama kwa wahariri wa msimbo na zana. Hakuna telemetria.">
+<title data-i18n="35eb8bf7">Buriti - endesha miundo ya AI kwenye kompyuta yako mwenyewe, nyepesi na ya faragha</title>
+<meta data-i18n-a="dbccfda1" name="description" content="Endesha miundo ya AI kwenye kompyuta yako mwenyewe, bila mtandao na kwa faragha. Buriti ni seva ndogo ya ndani iliyoandikwa kwa Rust yenye kiolesura cha wavuti katika lugha 34. Inaendesha miundo ya GGUF, MLX na safetensors kwa injini yake yenyewe ya Rust safi au kwa llama.cpp, ina mstari wa amri uliojengewa ndani (Buriti CLI) na hujibu miundo ya API ya OpenAI, Anthropic na Ollama kwa vihariri vya msimbo na zana. Hakuna telemetry.">
 <link rel="canonical" href="https://buriti.ai/sw/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -90,10 +90,17 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Nembo ya Buriti: mtende wa buriti wenye matunda ya rangi ya machungwa juu ya vilima vya kijani, kando ya neno buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Nembo ya Buriti: mtende wa buriti wenye matunda ya rangi ya machungwa juu ya vilima vya kijani, kando ya neno buriti" width="1109" height="380">
-    <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="c7264dc2" class="lead">Kiendeshaji cha ndani chepesi na rafiki cha modeli za AI, kinachopatikana kwa kila mtu na kinachojirekebisha kulingana na hali tofauti za kompyuta na kifedha. Seva ndogo ya ndani katika Rust yenye kiolesura cha wavuti katika lugha 34 inayoendesha modeli za <strong>GGUF</strong>, <strong>MLX</strong> na <strong>safetensors</strong>, kukiwa na injini mbili za kuchagua: <strong>injini ya Rust safi</strong> ya Buriti (kuu) au <strong>llama.cpp</strong> (mbadala). Pia ina mstari wa amri uliojengewa ndani, <strong>Buriti CLI</strong>, na huzungumza miundo mitatu ya API kando kwa kando (OpenAI, Anthropic na Ollama). Mpya katika 0.6.0: CLI, API zinazooana na Anthropic na za muundo wa Ollama, na modeli za Safetensors.</p>
+    <h1 data-i18n="720cc6af">Endesha modeli za AI kwenye kompyuta yako mwenyewe</h1>
+    <p data-i18n="c0c84080" class="tagline">Bila akaunti, bila wingu, bila telemetria.</p>
+    <p data-i18n="f71c6ed2" class="lead">Pakua faili moja ndogo, chagua muundo na uanze kuzungumza. Kila kitu kinaendeshwa kwenye mashine yako, hata kwenye PC ya kawaida, na mazungumzo yako yanabaki yamesimbwa kwenye diski yako.</p>
+    <p data-i18n="c7264dc2" class="lead detail">Kiendeshaji cha ndani chepesi na rafiki cha modeli za AI, kinachopatikana kwa kila mtu na kinachojirekebisha kulingana na hali tofauti za kompyuta na kifedha. Seva ndogo ya ndani katika Rust yenye kiolesura cha wavuti katika lugha 34 inayoendesha modeli za <strong>GGUF</strong>, <strong>MLX</strong> na <strong>safetensors</strong>, kukiwa na injini mbili za kuchagua: <strong>injini ya Rust safi</strong> ya Buriti (kuu) au <strong>llama.cpp</strong> (mbadala). Pia ina mstari wa amri uliojengewa ndani, <strong>Buriti CLI</strong>, na huzungumza miundo mitatu ya API kando kwa kando (OpenAI, Anthropic na Ollama). Mpya katika 0.6.0: CLI, API zinazooana na Anthropic na za muundo wa Ollama, na modeli za Safetensors.</p>
     <p data-i18n="3463c83b" class="sub">Faili moja ya kuendesha ya takriban MB 16 hadi 20. Mazungumzo yako huhifadhiwa yakiwa yamesimbwa kwenye kompyuta yako. Hakuna telemetria: mtandao hutumika tu unapobofya upakuaji.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Hazina ya GitHub</a> <a class="btn secondary" href="#build">Jenga kutoka kwenye msimbo chanzo</a></div>
+    <ol data-i18n-a="7d217280" class="steps" aria-label="Jinsi ya kuanza, kwa hatua tatu">
+      <li data-i18n="c03036f4"><strong>Ipate.</strong> Faili moja la kuendesha la takriban MB 16 hadi 20, linalojengwa kutoka msimbo chanzo kwa dakika chache (tazama <a href="#build">Jenga kutoka chanzo</a>).</li>
+      <li data-i18n="01a7684f"><strong>Chagua modeli.</strong> Chagua moja kutoka katalogi (modeli za lugha za GGUF, MLX au safetensors, na modeli za picha), ukiwa na ushauri kwa PC yako, au elekeza modeli ambayo tayari unayo kwenye diski: hakuna kinachonakiliwa.</li>
+      <li data-i18n="4ddbf97e"><strong>Itumie.</strong> Endesha <code translate="no">buriti</code>: kivinjari chako kinafunguka na kila kitu kinafanya kazi bila mtandao. Zungumza, tengeneza picha, au unganisha kihariri chako cha msimbo kupitia Buriti Code (API za OpenAI, Anthropic na Ollama).</li>
+    </ol>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Hali ya mradi">
       <li data-i18n="265f778d">imeandikwa kwa Rust</li>
       <li data-i18n="3159dad6">Modeli za GGUF, MLX na safetensors</li>

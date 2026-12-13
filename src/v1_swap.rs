@@ -68,6 +68,8 @@ pub(crate) enum Bug {
     NoWait = 1,
     /// a failed load that does not restore the previous model
     NoRestore = 2,
+    /// the request that swapped the model queues again for a lease instead of keeping the model it loaded
+    NoKeep = 3,
 }
 
 fn planted(g: &Gate, b: u8) -> bool {
@@ -376,12 +378,15 @@ pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Resp
                     let (st2, restore) = (st.clone(), !planted(&gate, 2));
                     let done = tokio::spawn(async move {
                         let r = swap(&st2, cur, target, restore).await;
-                        drop(w);
-                        r
+                        (r, w)
                     });
                     match done.await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => return Err(e.response()),
+                        // the swapper keeps the model it just loaded: the exclusive guard becomes a lease at once. Letting it go and
+                        // queueing again behind the other waiting swaps made the model change under it, so each request loaded the
+                        // model several times (26 loads for 9 requests in the concurrent test; macOS runners timed out)
+                        Ok((Ok(()), w)) if !planted(&gate, 3) => return Ok(Lease(w.downgrade())),
+                        Ok((Ok(()), _w)) => {}
+                        Ok((Err(e), _w)) => return Err(e.response()),
                         Err(_) => return Err(SwapErr::Load("internal failure".into()).response()),
                     }
                 }

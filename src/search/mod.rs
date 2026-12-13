@@ -463,7 +463,7 @@ async fn embedder_entry(st: &Shared, entry: &crate::catalog::CatalogEntry, recom
     let mut out = json!({
         "installed": false, "fits": false, "mode": null, "usable": false,
         "catalog_id": entry.id, "name": entry.name, "file": entry.file, "download_bytes": entry.size,
-        "backend": if entry.native { "own" } else { "llama" }, "engine_ready": entry.native || llama_ready(st),
+        "backend": if crate::catalog::own_engine_tries(entry) { "own" } else { "llama" }, "engine_ready": crate::catalog::own_engine_tries(entry) || llama_ready(st),
         "recommended": entry.id == recommended,
     });
     if let Some(file) = embed_file(st, Some(entry.file)) {

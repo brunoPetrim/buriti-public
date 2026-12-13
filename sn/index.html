@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="9ee465f0">Buriti - sevha yeLLM yepamba isina kurema uye iri nyore kushandisa, yakanyorwa neRust</title>
-<meta data-i18n-a="c9d8148b" name="description" content="Buriti iseva diki yepamba yakanyorwa neRust ine webhu yemhando 34 dzemitauro. Inomhanyisa modhi dzeGGUF, MLX nesafetensors neinjini yayo yeRust yega kana nellama.cpp, ine mutsara wemirairo wakabatanidzwa (Buriti CLI) uye inopindura mafomati eAPI eOpenAI, Anthropic neOllama kuvanyori vekodhi nezvishandiso. Hapana telemetry.">
+<title data-i18n="35eb8bf7">Buriti - shandisa modhi dze-AI pakombiyuta yako, yakareruka uye yakavanzika</title>
+<meta data-i18n-a="dbccfda1" name="description" content="Shandisa modhi dze-AI pakombiyuta yako, usina internet uye muchivande. Buriti iserver diki yepamba yakanyorwa neRust ine webhu UI mumitauro 34. Inomhanyisa modhi dzeGGUF, MLX nesafetensors neinjini yayo yeRust chete kana nellama.cpp, ine command line yakavakirwa mukati (Buriti CLI) uye inopindura mafomati eAPI eOpenAI, Anthropic neOllama kune ma code editor nezvishandiso. Hapana telemetry.">
 <link rel="canonical" href="https://buriti.ai/sn/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -90,10 +90,17 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Logo yeBuriti: muchindwe weburiti une michero yeorenji pamusoro pezvikomo zvakasvibira, padhuze neizwi rekuti buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo yeBuriti: muchindwe weburiti une michero yeorenji pamusoro pezvikomo zvakasvibira, padhuze neizwi rekuti buriti" width="1109" height="380">
-    <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="c7264dc2" class="lead">Mumhanyisi wepamba wemodhi dzeAI wakareruka uye wakadzikama, unowanikwa nemunhu wese uye unoenderana nemamiriro akasiyana ekombuta nemari. Seva diki yepamba yeRust ine webhu yemitauro 34 inomhanyisa modhi dze<strong>GGUF</strong>, <strong>MLX</strong> ne<strong>safetensors</strong>, neinjini mbiri dzekusarudza: <strong>injini yeRust yega</strong> yeBuriti pachayo (huru) kana <strong>llama.cpp</strong> (imwe nzira). Iinewo mutsara wemirairo wakabatanidzwa, <strong>Buriti CLI</strong>, uye inotaura mafomati matatu eAPI pamwe chete (OpenAI, Anthropic neOllama). Itsva mu0.6.0: CLI, maAPI anoenderana neAnthropic neemhando yeOllama, nemodhi dzeSafetensors.</p>
+    <h1 data-i18n="720cc6af">Mhanyisa modhi dzeAI pakombuta yako pachako</h1>
+    <p data-i18n="c0c84080" class="tagline">Hapana akaundi, hapana gore, hapana telemetry.</p>
+    <p data-i18n="f71c6ed2" class="lead">Dhaunirodha faira rimwe diki, sarudza modhi uye taura. Zvese zvinoshanda pamushini wako, kunyange PC isina simba, uye hurukuro dzako dzinogara dzakavharirwa muchivande padhisiki rako.</p>
+    <p data-i18n="c7264dc2" class="lead detail">Mumhanyisi wepamba wemodhi dzeAI wakareruka uye wakadzikama, unowanikwa nemunhu wese uye unoenderana nemamiriro akasiyana ekombuta nemari. Seva diki yepamba yeRust ine webhu yemitauro 34 inomhanyisa modhi dze<strong>GGUF</strong>, <strong>MLX</strong> ne<strong>safetensors</strong>, neinjini mbiri dzekusarudza: <strong>injini yeRust yega</strong> yeBuriti pachayo (huru) kana <strong>llama.cpp</strong> (imwe nzira). Iinewo mutsara wemirairo wakabatanidzwa, <strong>Buriti CLI</strong>, uye inotaura mafomati matatu eAPI pamwe chete (OpenAI, Anthropic neOllama). Itsva mu0.6.0: CLI, maAPI anoenderana neAnthropic neemhando yeOllama, nemodhi dzeSafetensors.</p>
     <p data-i18n="3463c83b" class="sub">Faira rimwe chete rinomhanya rinosvika 16 kusvika 20 MB. Hurukuro dzako dzinochengetwa dzakavanzwa pakombuta yako. Hapana telemetry: network inoshandiswa chete kana wadzvanya kudhaunirodha.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Gadzira kubva pa-source</a></div>
+    <ol data-i18n-a="7d217280" class="steps" aria-label="Maitiro ekutanga, mumatanho matatu">
+      <li data-i18n="c03036f4"><strong>Riwane.</strong> Faira rimwe rinomhanya rinosvika 16 kusvika 20 MB, rakavakwa kubva pa-source mumaminetsi mashoma (tarisa <a href="#build">Gadzira kubva pa-source</a>).</li>
+      <li data-i18n="01a7684f"><strong>Sarudza modhi.</strong> Sarudza imwe kubva mukatalogi (modhi dzemutauro dzeGGUF, MLX kana safetensors, nemodhi dzemifananidzo), pamwe nemazano ePC yako, kana kuratidza modhi yauinayo kare padhisiki: hapana chinotorwa kopi.</li>
+      <li data-i18n="4ddbf97e"><strong>Shandisa.</strong> Mhanyisa <code translate="no">buriti</code>: browser yako inovhurika uye zvese zvinoshanda pasina internet. Taura, gadzira mifananidzo, kana batanidza editor yako yekodhi kuburikidza neBuriti Code (maAPI eOpenAI, Anthropic neOllama).</li>
+    </ol>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Mamiriro epurojekiti">
       <li data-i18n="265f778d">yakanyorwa muRust</li>
       <li data-i18n="3159dad6">Modhi dzeGGUF, MLX nesafetensors</li>

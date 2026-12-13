@@ -530,3 +530,45 @@ test("Use this model has teeth: without the tab call or the selection the test f
 test("removing a model asks for the free space again", () => {
   assert.ok(SRC.includes('typeof refreshFree === "function") refreshFree()'));
 });
+
+// ---------- the picture decoder drop-down (2026-12-12): only a model that ships the small decoder next to the full one has it
+async function decoderFlow(src, { fast, pick }) {
+  const p = await boot0(src, { server: { catalog: CATALOG({ entries: [ENTRY({ fast_decoder: fast })] }) } });
+  p.show();
+  const wrap = p.$("img-decoder-wrap");
+  await p.type("img-prompt", "A red house");
+  if (pick) { p.$("img-decoder").value = pick; }
+  await p.click("img-go");
+  return { p, wrap, body: p.calls("/imagegen/generate")[0].body };
+}
+test("the decoder drop-down: hidden for a model without the small decoder, shown with it, and the request says full only when chosen", async () => {
+  let r = await decoderFlow(SRC, { fast: false });
+  assert.ok(r.wrap.hidden, "no drop-down for a model without the small decoder"); assert.ok(!("decoder" in r.body), "no decoder field");
+  r = await decoderFlow(SRC, { fast: true });
+  assert.ok(!r.wrap.hidden, "the drop-down is shown"); assert.ok(!("decoder" in r.body), "the default (fast) sends nothing");
+  assert.equal(r.p.$("img-decoder").children.length, 2);
+  assert.equal(r.p.$("img-decoder").children[0].textContent, KEYS.img_decoder_fast);
+  r = await decoderFlow(SRC, { fast: true, pick: "full" });
+  assert.equal(r.body.decoder, "full");
+  // a model without the small decoder never sends the field, even when the drop-down kept "full" from the previous model
+  r = await decoderFlow(SRC, { fast: false, pick: "full" });
+  assert.ok(!("decoder" in r.body), "the stale choice is not sent");
+});
+test("the decoder drop-down has teeth: shown for every model, a lost choice, or a stale choice are all seen", async () => {
+  const plants = [
+    ["P.dec_wrap.hidden = !e.fast_decoder;", "P.dec_wrap.hidden = false;"],
+    ['if (e.fast_decoder && P.decoder.value === "full") body.decoder = "full";', ""],
+    ['if (e.fast_decoder && P.decoder.value === "full") body.decoder = "full";', 'if (P.decoder.value === "full") body.decoder = "full";'],
+  ];
+  for (const [from, to] of plants) {
+    assert.ok(SRC.includes(from), "plant target: " + from); const bad = SRC.replace(from, () => to);
+    await assert.rejects(async () => {
+      let r = await decoderFlow(bad, { fast: false });
+      assert.ok(r.wrap.hidden && !("decoder" in r.body));
+      r = await decoderFlow(bad, { fast: true, pick: "full" });
+      assert.equal(r.body.decoder, "full");
+      r = await decoderFlow(bad, { fast: false, pick: "full" });
+      assert.ok(!("decoder" in r.body));
+    }, "the planted bug must be seen: " + from);
+  }
+});

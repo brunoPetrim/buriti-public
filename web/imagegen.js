@@ -75,6 +75,13 @@
     P.size = h("select", { id: "img-size" });
     P.steps = h("input", { id: "img-steps", type: "number", min: "1", max: "50", inputmode: "numeric", oninput: () => { STEPS_DIRTY = true; } });
     P.seed = h("input", { id: "img-seed", type: "text", inputmode: "numeric", autocomplete: "off", spellcheck: "false" });
+    // the picture decoder: only for a model that ships the small decoder next to the full one (LCM); the small one is the default
+    P.dec_fast = h("option", { value: "fast" }, "");
+    P.dec_full = h("option", { value: "full" }, "");
+    P.decoder = h("select", { id: "img-decoder" }, P.dec_fast, P.dec_full);
+    P.dec_hint = h("div", { class: "hint", id: "img-decoder-hint" }, "");
+    P.decoder.setAttribute("aria-describedby", "img-decoder-hint");
+    P.dec_wrap = h("div", { id: "img-decoder-wrap", hidden: "" }, field("img-decoder", "img_decoder_label", P.decoder), P.dec_hint);
     P.keep = h("input", { id: "img-keep", type: "checkbox" });
     P.keep_t = h("span", { id: "img-keep-t" }, "");
     P.keep_lab = h("label", { class: "check img-check", for: "img-keep" }, P.keep, P.keep_t);
@@ -104,6 +111,7 @@
       field("img-prompt", "img_prompt", P.prompt),
       h("div", { class: "row" }, field("img-size", "img_size_label", P.size), field("img-steps", "img_steps", P.steps), field("img-seed", "img_seed", P.seed)),
       P.steps_hint,
+      P.dec_wrap,
       P.keep_lab, P.keep_hint,
       h("div", { class: "row", style: "margin-top:10px" }, P.go, P.stop),
       P.why,
@@ -153,6 +161,9 @@
     setText(P.gen_h, T("img_gen_h"));
     for (const [el, k] of TEXTS) setText(el, T(k));
     setText(P.steps_hint, T("img_steps_hint"));
+    setText(P.dec_fast, T("img_decoder_fast"));
+    setText(P.dec_full, T("img_decoder_full"));
+    setText(P.dec_hint, T("img_decoder_hint"));
     setText(P.keep_t, T("img_keep_prompt"));
     setText(P.keep_hint, T("img_keep_prompt_hint"));
     setText(P.go, T("img_generate"));
@@ -281,7 +292,8 @@
   // the sizes and the default steps of the chosen model
   function onModel(userChange) {
     const e = selected();
-    if (!e) { P.size.replaceChildren(); return; }
+    if (!e) { P.size.replaceChildren(); P.dec_wrap.hidden = true; return; }
+    P.dec_wrap.hidden = !e.fast_decoder;
     const cur = P.size.value;
     P.size.replaceChildren(...e.sizes.map((n) => h("option", { value: String(n) }, T("img_size_opt", { n }))));
     P.size.value = userChange === false && e.sizes.map(String).includes(cur) ? cur : String(e.default_size);
@@ -351,6 +363,7 @@
     showError("");
     const body = { model: e.id, prompt: P.prompt.value.trim(), size: P.size.value + "x" + P.size.value, steps, keep_prompt: !!P.keep.checked };
     if (seed.seed != null) body.seed = seed.seed;
+    if (e.fast_decoder && P.decoder.value === "full") body.decoder = "full";
     BUSY_REQ = true; paintForm();
     try {
       ST = await (await post("/imagegen/generate", body)).json();

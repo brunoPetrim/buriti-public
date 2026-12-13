@@ -110,11 +110,16 @@ async fn rig(llama_installed: bool) -> Rig {
     std::fs::create_dir_all(&models).unwrap();
     let catalog_no = crate::catalog::CATALOG
         .iter()
-        .find(|e| crate::catalog::native_state(e) == "no" && !e.embedding && !e.rerank && crate::config::valid_model_name(e.file) && !crate::split::is_first(e.file))
+        .find(|e| crate::catalog::native_state(e) == "no" && !e.embedding && !e.rerank && crate::config::valid_model_name(e.file) && !crate::split::is_later_shard(e.file))
         .expect("a catalog entry the built-in engine does not run")
         .file
         .to_string();
-    for f in ["a.gguf", "b.gguf", catalog_no.as_str()] {
+    // since 2026-12-13 every non-split entry of the catalog is at least experimental, so the "no" entry may be the first shard of a split model: write every shard of its group
+    let mut files: Vec<String> = vec!["a.gguf".to_string(), "b.gguf".to_string(), catalog_no.clone()];
+    if let Some(all) = crate::split::names_of(&catalog_no) {
+        files.extend(all);
+    }
+    for f in files {
         std::fs::write(models.join(f), MAGIC).unwrap();
     }
     let paths = Paths { home: dir.clone(), models, engine_dir: dir.join("engine"), history: dir.join("history"), settings_file: dir.join("settings.json") };

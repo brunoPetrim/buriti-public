@@ -33,6 +33,8 @@ struct Setup {
     own_transcribe: bool,
     /// port of a fake whisper-server: the settings choose Whisper and the model is "installed" (D122)
     whisper_port: Option<u16>,
+    /// the engine reports the Qwen3-Coder XML tool format instead of the Hermes JSON one
+    xml_tools: bool,
 }
 
 fn chunk(text: &str, finish: Option<&str>) -> Value {
@@ -43,7 +45,7 @@ impl Default for Setup {
     fn default() -> Self {
         let mut last = chunk("", Some("stop"));
         last["usage"] = json!({ "prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9 });
-        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false, whisper_port: None }
+        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false, whisper_port: None, xml_tools: false }
     }
 }
 
@@ -84,6 +86,9 @@ impl Engine for Fake {
         Ok(Box::pin(stream::iter(vec![chunk])))
     }
     fn tool_support(&self) -> crate::tools::ToolSupport {
+        if self.setup.xml_tools {
+            return crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::QwenXml { next: true, schemas: vec![] });
+        }
         crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::Hermes { qwen3: false, double_braces: false, default_system: None })
     }
     fn supports_constraint(&self) -> bool {
@@ -421,6 +426,95 @@ async fn a_forced_choice_constrains_the_engine() {
         assert!(!g.matches(b"The weather is nice."));
     }
     assert!(asked[2].constraint.is_none(), "auto is not constrained");
+}
+
+// ------------------------------------------------------------------ Qwen3-Coder XML tool calls (XML tool calls, 2026-12-12)
+
+const XML_CALL: &str = "Let me look.
+<tool_call>
+<function=get_weather>
+<parameter=city>
+007
+</parameter>
+<parameter=days>
+3
+</parameter>
+</function>
+</tool_call>";
+
+fn xml_tools() -> Value {
+    json!([{ "type": "function", "function": { "name": "get_weather", "parameters": { "type": "object", "properties": { "city": { "type": "string" }, "days": { "type": "integer" } }, "required": ["city"] } } }])
+}
+
+#[tokio::test]
+async fn xml_tool_calls_come_back_as_typed_tool_calls_streamed_and_not() {
+    let (port, fake) = rig(Setup { xml_tools: true, reply: vec![chunk(XML_CALL, Some("stop"))], ..Default::default() }).await;
+    let body = json!({ "messages": [{ "role": "user", "content": "x" }], "tools": xml_tools() });
+    let (status, text) = post_json(port, CHAT, &body).await;
+    assert_eq!(status, 200, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let m = &v["choices"][0]["message"];
+    assert_eq!((v["choices"][0]["finish_reason"].as_str(), m["content"].as_str()), (Some("tool_calls"), Some("Let me look.")), "{text}");
+    assert_eq!(m["tool_calls"][0]["function"]["name"], "get_weather");
+    // the string parameter keeps its text ("007"), the integer one is a number
+    assert_eq!(m["tool_calls"][0]["function"]["arguments"], "{\"city\":\"007\",\"days\":3}", "{text}");
+    assert!(v.get("buriti_tool_call_error").is_none());
+    // streamed: the text comes out live, the call whole at the end
+    let mut streamed = body.clone();
+    streamed["stream"] = json!(true);
+    let (status, sse) = post_json(port, CHAT, &streamed).await;
+    assert_eq!(status, 200, "{sse}");
+    let d = sse_deltas(&sse);
+    assert_eq!(d.iter().filter_map(|x| x["content"].as_str()).collect::<String>(), "Let me look.", "{sse}");
+    let calls: Vec<&Value> = d.iter().filter_map(|x| x.get("tool_calls")).collect();
+    assert_eq!(calls.len(), 1, "{sse}");
+    assert_eq!(calls[0][0]["function"]["arguments"], "{\"city\":\"007\",\"days\":3}");
+    assert!(sse.contains("\"finish_reason\":\"tool_calls\"") && !sse.contains("buriti_tool_call_error") && !sse.contains("<tool_call>"), "{sse}");
+    // the prompt the engine got is the XML one (the engine is the fake: it only records the request)
+    let asked = fake.asked.lock().unwrap();
+    let system = &asked[0].messages[0];
+    assert!(system.role == "system" && system.content.contains("<function>
+<name>get_weather</name>") && system.content.contains("<required>[\"city\"]</required>"), "{}", system.content);
+    drop(asked);
+    // forcing a call is refused for this format
+    for choice in [json!("required"), json!({ "type": "function", "function": { "name": "get_weather" } })] {
+        let mut b = body.clone();
+        b["tool_choice"] = choice;
+        let (status, text) = post_json(port, CHAT, &b).await;
+        assert_eq!(status, 400, "{text}");
+        assert!(text.contains("cannot be enforced"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_bad_xml_call_comes_back_as_text_with_the_error() {
+    // the integer parameter is not a number, and the call is cut off in the second case
+    for call in ["<tool_call>
+<function=get_weather>
+<parameter=city>
+x
+</parameter>
+<parameter=days>
+soon
+</parameter>
+</function>
+</tool_call>", "<tool_call>
+<function=get_weather>
+<parameter=city>
+Par"] {
+        let (port, _) = rig(Setup { xml_tools: true, reply: vec![chunk(call, Some("length"))], ..Default::default() }).await;
+        let body = json!({ "messages": [{ "role": "user", "content": "x" }], "tools": xml_tools() });
+        let (status, text) = post_json(port, CHAT, &body).await;
+        assert_eq!(status, 200, "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((v["choices"][0]["message"]["content"].as_str(), v["choices"][0]["finish_reason"].as_str()), (Some(call), Some("length")), "{text}");
+        assert!(v["choices"][0]["message"].get("tool_calls").is_none() && v["buriti_tool_call_error"].is_string(), "{text}");
+        let mut streamed = body.clone();
+        streamed["stream"] = json!(true);
+        let (_, sse) = post_json(port, CHAT, &streamed).await;
+        assert_eq!(sse_deltas(&sse).iter().filter_map(|x| x["content"].as_str()).collect::<String>(), call, "{sse}");
+        assert!(sse.contains("buriti_tool_call_error") && !sse.contains("\"tool_calls\""), "{sse}");
+    }
 }
 
 #[tokio::test]

@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod clip;
 pub mod clip_tokenizer;
 pub mod gallery;
+pub mod lcm;
 pub mod noise;
 pub mod ops;
 pub mod pipeline;
@@ -52,6 +53,9 @@ pub struct GenRequest {
     pub steps: u32,
     pub seed: u64,
     pub guidance: f32,
+    /// Use the small TAESD decoder when the model folder ships one next to the full decoder (`vae_tiny.safetensors`): about eight
+    /// times faster, a little softer. `false` decodes with the full decoder. Folders without the extra file ignore it.
+    pub fast_decode: bool,
 }
 
 /// A finished picture: `width * height * 3` bytes, 8-bit RGB, row after row.

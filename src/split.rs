@@ -74,6 +74,7 @@ pub fn group_in(dir: &Path, first: &str) -> Option<(u32, u64)> {
 }
 
 /// The number of files of the split model that `path` (a first shard or any other shard) belongs to; `None` for a plain model.
+#[allow(dead_code)] // the reader names the shards itself now; kept for callers and tests
 pub fn parts_of_path(path: &Path) -> Option<u32> {
     parse(path.file_name()?.to_str()?).map(|s| s.total)
 }

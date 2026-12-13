@@ -137,7 +137,7 @@ impl Drop for Rig {
 }
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).no_proxy().build().unwrap()
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(170)).no_proxy().build().unwrap()
 }
 
 fn body(model: Option<&str>, stream: bool) -> Value {
@@ -340,20 +340,47 @@ async fn the_wait_test_has_teeth() {
     assert!(check_waits_for_active(true, Bug::NoWait).await.is_err());
 }
 
-#[tokio::test]
-async fn concurrent_requests_for_different_models_each_get_their_own() {
+/// Nine requests for three models at once: each is answered by the model it named, and each loads AT MOST one model (the request that
+/// swapped keeps the lease of the model it loaded). Without that handover the same run made 26 loads for 9 requests, and a slow runner
+/// (macOS, 3 cores) went past the 60 s timeout of the client.
+async fn check_concurrent_swaps(bug: Bug) -> Result<(), String> {
     let r = rig().await;
+    gate(&r.state).bug.store(bug as u8, SeqCst);
+    let t0 = std::time::Instant::now();
     let mut tasks = Vec::new();
     for i in 0..9 {
         let name = ["a.gguf", "b.gguf", "c.gguf"][i % 3];
         let port = r.port;
         tasks.push(tokio::spawn(async move { (name, chat(port, Some(name)).await) }));
     }
-    for t in tasks {
-        let (name, (status, content, code)) = t.await.unwrap();
-        assert_eq!((status, content.as_str(), code.as_str()), (200, name, ""), "no request is answered by a model that was swapped under it");
+    for (i, t) in tasks.into_iter().enumerate() {
+        // a request that never comes back is told apart from a slow one: the report says how long the others took and how many loads ran
+        let (name, (status, content, code)) = match tokio::time::timeout(std::time::Duration::from_secs(150), t).await {
+            Ok(x) => x.map_err(|e| e.to_string())?,
+            Err(_) => return Err(format!("request {i} was not answered after {:?}; {} loads so far: {:?}", t0.elapsed(), r.fake.starts().len(), r.fake.starts())),
+        };
+        if (status, content.as_str(), code.as_str()) != (200, name, "") {
+            return Err(format!("a request was answered by a model that was swapped under it (request {i}, {:?} after the start): {status} {content} {code}", t0.elapsed()));
+        }
     }
-    assert!(r.fake.starts().len() >= 2);
+    eprintln!("[v1_swap] 9 concurrent requests answered in {:?} with {} loads", t0.elapsed(), r.fake.starts().len());
+    // a request loads at most ONE model (it keeps the lease of the one it loaded; one that waited as "already loaded" and found the
+    // model replaced loads once too): at most 9 loads besides the one of the rig. Without the handover the same run made 26.
+    let loads = r.fake.starts().len();
+    if !(2..=10).contains(&loads) {
+        return Err(format!("{loads} loads for 9 requests: {:?}", r.fake.starts()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_requests_for_different_models_each_get_their_own() {
+    check_concurrent_swaps(Bug::None).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_concurrent_swap_check_has_teeth() {
+    assert!(check_concurrent_swaps(Bug::NoKeep).await.is_err(), "a swapper that queues again must fail the test");
 }
 
 #[tokio::test]

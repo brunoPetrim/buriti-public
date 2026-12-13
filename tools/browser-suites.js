@@ -99,7 +99,7 @@ async function suiteA11y(be, app, R, check) {
       const f2 = await activeId();
       kc(`sub-tabs (${lang}): the "previous" arrow goes back`, s2 && f2 === "mt-gguf", `selected ${s2}, focus on #${f2}`);
       await be.key("End"); await sleep(200);
-      const endOk = (await activeId()) === "mt-st";
+      const endOk = (await activeId()) === "mt-img";
       await be.key("Home"); await sleep(200);
       const homeId = await activeId();
       kc(`sub-tabs (${lang}): End goes to the last tab, Home to the first`, endOk && homeId === "mt-gguf", `End ok ${endOk}, Home focus on #${homeId}`);

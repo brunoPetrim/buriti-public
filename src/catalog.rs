@@ -1433,7 +1433,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "glm-5.3-iq1s",
         name: "GLM 5.3 (UD-IQ1_S, giant)",
-        desc: "HUGE: 216.7 GB in 6 files; it needs about 234 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed. Z.ai's flagship mixture-of-experts model (about 754B parameters) in the smallest quantization, about 1 bit per weight: expect a large quality loss. The GLM-5.3 licence is MIT-style; a Model-as-a-Service business with more than US$ 10 billion revenue in 12 months must pass a Z.ai security review.",
+        desc: "HUGE: 216.7 GB in 6 files; it needs about 234 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp and may need a newer llama.cpp than the one installed. Z.ai's flagship mixture-of-experts model (about 753B parameters) in the smallest quantization, about 1 bit per weight: expect a large quality loss. The GLM-5.3 licence is MIT-style; a Model-as-a-Service business with more than US$ 10 billion revenue in 12 months must pass a Z.ai security review.",
         file: "GLM-5.3-UD-IQ1_S-00001-of-00006.gguf",
         url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf",
         size: 216_715_365_893,
@@ -1442,7 +1442,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         native: false,
         provider: "Z.ai",
         released: "2026-08",
-        params: "754B",
+        params: "753B",
         ctx_k: 1024,
         license: "GLM-5.3 (MIT-style)",
         non_commercial: false,
@@ -1450,6 +1450,416 @@ pub const CATALOG: &[CatalogEntry] = &[
         english_best: true,
         thinking: true,
         coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen4-35b-a3b",
+        name: "Qwen 4 35B-A3B (UD-Q4_K_M, large)",
+        desc: "A very large model: 35.2 GB in 2 files (the second one, 11.5 GB, is a table that is read from the disk a few rows at a time, not loaded into memory); it needs about 32 GB of RAM for the main file. Alibaba's Qwen4 mixture-of-experts model (35B parameters, 3B active per token, a hybrid of linear and sparse attention, 1M-token context), made for agents, code and long tasks; it thinks before answering (the chat switch turns it off) and calls tools. Text only here (the image encoder is not downloaded). The own engine tries it first in an experimental mode: nobody has compared it with llama.cpp on the real file yet. Apache 2.0 licence.",
+        file: "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        size: 35_184_587_040,
+        sha256: "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+        min_ram_gb: 32,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-12",
+        params: "35B (3B active)",
+        ctx_k: 1024,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen4-35b-a3b-iq2",
+        name: "Qwen 4 35B-A3B (UD-IQ2_XXS, large)",
+        desc: "The 35B model squeezed to about 2 bits per weight: 23.4 GB in 2 files (the second one, 11.5 GB, is a table read from the disk a few rows at a time); it needs about 16 GB of RAM for the main file, which is 11.9 GB. Expect a clear quality loss and slow answers on a CPU (the 2-bit format is one of the slowest in the own engine). Alibaba's Qwen4 mixture-of-experts model (3B active per token, 1M-token context); it thinks before answering and calls tools. Text only here. The own engine tries it first in an experimental mode: nobody has compared it with llama.cpp on the real file yet. Apache 2.0 licence.",
+        file: "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+        url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+        size: 23_396_782_368,
+        sha256: "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b",
+        min_ram_gb: 16,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-12",
+        params: "35B (3B active)",
+        ctx_k: 1024,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    // D239 (2026-12-12): large models, data only (native false, nothing tested at this size on this machine). Studies ms1 and ms2.
+    CatalogEntry {
+        id: "qwen3.8-27b",
+        name: "Qwen 3.8 27B (UD-Q4_K_XL)",
+        desc: "A large model: strong at coding, long tasks and reasoning, but it needs about 32 GB of RAM and is slow on a CPU. Alibaba's dense 27B model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags before answering. Text only here (the image encoder is not downloaded). Apache 2.0 licence.",
+        file: "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+        size: 17_659_407_264,
+        sha256: "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211",
+        min_ram_gb: 32,
+        native: false, // arch loads in the own engine (qwen35) but the Qwen3.8 chat template (reasoning effort) and the full model were never compared; see STUDY.md section 1.5
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-08",
+        params: "27B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",          // the 3.8 card was not read for a language count; the 3.5 family says 201 (FROM MEMORY, not verified for 3.8)
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen3.8-27b-q2",
+        name: "Qwen 3.8 27B (UD-Q2_K_XL, small)",
+        desc: "The 27B model squeezed to about 2 bits per weight so it fits a 16 GB computer: 9.9 GB file, expect a clear quality loss and slow answers on a CPU. Alibaba's dense 27B model (Gated DeltaNet hybrid, 262k context). It reasons inside <think> tags. Text only here. Apache 2.0 licence.",
+        file: "Qwen3.8-27B-UD-Q2_K_XL.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q2_K_XL.gguf",
+        size: 9_948_666_784,
+        sha256: "18f1187f38e7994b05c08cb45c674b90b7f17523687c83a4614fe493f7ea739d",
+        min_ram_gb: 16,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-08",
+        params: "27B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "devstral-small-2-24b",
+        name: "Devstral Small 2 24B Instruct 2512 (Q4_K_M)",
+        desc: "A large coding-agent model from Mistral AI: it explores a codebase, edits several files and uses tools. About 15 GB of memory in use, so it needs a 32 GB computer and is slow on a CPU. 24B parameters, 384k context in the file. Text only here (the image encoder is not downloaded). Apache 2.0 licence. It runs only through llama.cpp for now.",
+        file: "mistralai_Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+        url: "https://huggingface.co/bartowski/mistralai_Devstral-Small-2-24B-Instruct-2512-GGUF/resolve/main/mistralai_Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+        size: 14_334_438_272,
+        sha256: "bfd11c8679c6b81eb43763505465d7dcfa72e460ab1c220ecc235a3efadd7f7f",
+        min_ram_gb: 24,
+        native: false, // arch `mistral3` is not loaded by the own engine today (STUDY.md section 2.5)
+        provider: "Mistral AI",
+        released: "2025-12",
+        params: "24B",     // 23.57B by the Hub metadata
+        ctx_k: 384,        // context_length 393216 in the file
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: true, // FROM MEMORY / not verified: SWE-oriented model, the card lists no language count
+        thinking: false,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "devstral-small-2-24b-q3",
+        name: "Devstral Small 2 24B Instruct 2512 (Q3_K_M, small)",
+        desc: "The same Mistral coding-agent model in a smaller 3-bit file (11.5 GB): a little less accurate, for computers with 24 GB of RAM. Apache 2.0 licence. It runs only through llama.cpp for now.",
+        file: "mistralai_Devstral-Small-2-24B-Instruct-2512-Q3_K_M.gguf",
+        url: "https://huggingface.co/bartowski/mistralai_Devstral-Small-2-24B-Instruct-2512-GGUF/resolve/main/mistralai_Devstral-Small-2-24B-Instruct-2512-Q3_K_M.gguf",
+        size: 11_474_611_072,
+        sha256: "b46c271d20e9268f94a52cb865374de9ba59c75d7466bf6bd6a240763282af22",
+        min_ram_gb: 20,
+        native: false,
+        provider: "Mistral AI",
+        released: "2025-12",
+        params: "24B",
+        ctx_k: 384,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: false,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen3-coder-next",
+        name: "Qwen3-Coder-Next (Q4_K_M, huge)",
+        desc: "HUGE: 48.4 GB in 4 files; it needs about 56 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp for now. Alibaba's coding-agent model: a mixture-of-experts of 80B parameters with 3B active (Gated DeltaNet hybrid, 256k context, no thinking mode). Apache 2.0 licence.",
+        file: "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf",
+        url: "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf",
+        size: 48_410_992_032,
+        sha256: "6bcfc9f9c37901eeb92172e2ab871224dab36a453d263bcb2547f737409534da",
+        min_ram_gb: 56,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-01",
+        params: "80B (3B active)",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "qwen3-coder-next-iq1s",
+        name: "Qwen3-Coder-Next (UD-IQ1_S, huge)",
+        desc: "HUGE: 21.5 GB in one file; it needs about 24 GB of RAM. The smallest quantization of the 80B coding model (about 1.6 bits per weight): expect a large quality loss. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp for now. Mixture-of-experts, 3B active parameters, 256k context, no thinking mode. Apache 2.0 licence.",
+        file: "Qwen3-Coder-Next-UD-IQ1_S.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-UD-IQ1_S.gguf",
+        size: 21_508_749_344,
+        sha256: "98c98964d9dbc8aaba3153abe2aca35f6202a867e9e3ba2568b982621815d4ce",
+        min_ram_gb: 24,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-01",
+        params: "80B (3B active)",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "laguna-s-2.1-iq1s",
+        name: "Laguna S 2.1 (UD-IQ1_S, very large)",
+        desc: "LARGE: a 33.8 GB file; it needs about 37 GB of RAM and does not fit a 16 GB or 32 GB computer. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp (the laguna architecture is in the installed build by its source, not by a run). Poolside's open-weight coding model (118B parameters, about 8B active per token, mixture of experts) in the smallest quantization, about 1 bit per weight: expect a large quality loss. OpenMDW-1.1 licence (permissive).",
+        file: "Laguna-S-2.1-UD-IQ1_S.gguf",
+        url: "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/Laguna-S-2.1-UD-IQ1_S.gguf",
+        size: 33_766_781_984,
+        sha256: "177fd430e507cc25011e532276b0ab7b573d2fc6dc720adcd48a5324ef927340",
+        min_ram_gb: 37,
+        native: false,
+        provider: "Poolside",
+        released: "2026-07",
+        params: "118B",
+        ctx_k: 256,
+        license: "OpenMDW-1.1",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "laguna-s-2.1",
+        name: "Laguna S 2.1 (UD-Q4_K_M, giant)",
+        desc: "HUGE: 73.1 GB in 3 files; it needs about 79 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp. Poolside's open-weight coding model (118B parameters, about 8B active per token, mixture of experts) in a 4-bit quantization. OpenMDW-1.1 licence (permissive).",
+        file: "Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf",
+        url: "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf",
+        size: 73_119_183_552,
+        sha256: "0cfaf46917260d253773e5e2fab64329fa5c9c60fdf0db0f59f31205b5f5dd32",
+        min_ram_gb: 79,
+        native: false,
+        provider: "Poolside",
+        released: "2026-07",
+        params: "118B",
+        ctx_k: 256,
+        license: "OpenMDW-1.1",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    // D240 (2026-12-12): models the own engine learned to run in this round (Ministral 3, DeepSeek V2 Lite, Laguna XS 2.1); `native: false`, experimental state.
+    CatalogEntry {
+        id: "ministral-3-3b",
+        name: "Ministral 3 3B Instruct 2512 (Q4_K_M)",
+        desc: "A small, recent model from Mistral AI for ordinary computers: about 2.1 GB file, chat in many languages (English, French, Spanish, German, Italian, Portuguese, Dutch, Chinese, Japanese, Korean, Arabic), long context (256k in the file). Text only here (the image encoder is not downloaded). Apache 2.0 licence. Tool calling is not implemented in the own engine yet.",
+        file: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+        url: "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+        size: 2_147_023_008,
+        sha256: "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8",
+        min_ram_gb: 4,
+        native: false,
+        provider: "Mistral AI",
+        released: "2025-12",
+        params: "3.4B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "ministral-3-8b",
+        name: "Ministral 3 8B Instruct 2512 (Q4_K_M)",
+        desc: "A mid-size model from Mistral AI: about 5.2 GB file, chat in many languages, long context (256k in the file). Text only here (the image encoder is not downloaded). Apache 2.0 licence. Tool calling is not implemented in the own engine yet.",
+        file: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+        url: "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/main/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+        size: 5_198_911_904,
+        sha256: "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
+        min_ram_gb: 8,
+        native: false,
+        provider: "Mistral AI",
+        released: "2025-12",
+        params: "8B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "ministral-3-14b",
+        name: "Ministral 3 14B Instruct 2512 (Q4_K_M)",
+        desc: "The largest Ministral 3 model: about 8.2 GB file, chat in many languages, long context (256k in the file). Needs about 12 GB of RAM or more and is slow on a CPU. Text only here (the image encoder is not downloaded). Apache 2.0 licence. Tool calling is not implemented in the own engine yet.",
+        file: "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+        url: "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-GGUF/resolve/main/Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+        size: 8_239_593_024,
+        sha256: "824e0f3373e69b84f2cae46fdcb9bd1ebc6ab3bfc7acc125d818b7b8178cc613",
+        min_ram_gb: 12,
+        native: false,
+        provider: "Mistral AI",
+        released: "2025-12",
+        params: "14B",
+        ctx_k: 256,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "deepseek-v2-lite-chat",
+        name: "DeepSeek-V2-Lite Chat (Q2_K)",
+        desc: "DeepSeek's 2024 mixture-of-experts chat model (15.7B in total, 2.4B working on each word), in a small 2-bit file. 2-bit loses quality: use it to try the family on a 16 GB computer.",
+        file: "DeepSeek-V2-Lite-Chat.Q2_K.gguf",
+        url: "https://huggingface.co/mradermacher/DeepSeek-V2-Lite-Chat-GGUF/resolve/main/DeepSeek-V2-Lite-Chat.Q2_K.gguf",
+        size: 6_430_464_768,
+        sha256: "cd262360794c912bd86fbf69781049e2418de242bd692062876ff36554fff71e",
+        min_ram_gb: 12,
+        native: false,
+        provider: "DeepSeek",
+        released: "2024-05",
+        params: "15.7B",
+        ctx_k: 160,
+        license: "DeepSeek Model License (use restrictions)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "deepseek-coder-v2-lite",
+        name: "DeepSeek-Coder-V2-Lite Instruct (Q2_K)",
+        desc: "DeepSeek's 2024 coding model (mixture of experts, 15.7B in total, 2.4B working on each word), in a small 2-bit file. 2-bit loses quality: try it on a 16 GB computer before choosing a larger file.",
+        file: "DeepSeek-Coder-V2-Lite-Instruct-Q2_K.gguf",
+        url: "https://huggingface.co/bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF/resolve/main/DeepSeek-Coder-V2-Lite-Instruct-Q2_K.gguf",
+        size: 6_430_464_768,
+        sha256: "5e2ac4b3477aa11ff460739ec326040ad07a3fc1c42da8e15b0465054879b5d3",
+        min_ram_gb: 12,
+        native: false,
+        provider: "DeepSeek",
+        released: "2024-06",
+        params: "15.7B",
+        ctx_k: 160,
+        license: "DeepSeek Model License (use restrictions)",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: false,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "laguna-xs-2.1",
+        name: "Laguna XS 2.1 (Q4_K_M)",
+        desc: "Poolside's open-weight coding model made for a local machine: 33B parameters in total but only about 3B active per token (mixture of experts, 256 experts plus one shared), so it generates at the speed of a small model. 4-bit file, 20.3 GB: it needs about 24 GB of RAM. Interleaved reasoning that can be switched off. EXPERIMENTAL in the own engine: the Laguna architecture was implemented and tested against a synthetic reference, the real model was not compared with llama.cpp yet. OpenMDW-1.1 licence (permissive).",
+        file: "Laguna-XS-2.1-Q4_K_M.gguf",
+        url: "https://huggingface.co/poolside/Laguna-XS-2.1-GGUF/resolve/main/Laguna-XS-2.1-Q4_K_M.gguf",
+        size: 20_274_300_032,
+        sha256: "1ac7079101fca5a6df8c5a7523a3c30ea7d1c0e4b1258090e7d6d4039287f6cb",
+        min_ram_gb: 24,
+        native: false,
+        provider: "Poolside",
+        released: "2026-06",
+        params: "33B",
+        ctx_k: 256,
+        license: "OpenMDW-1.1",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: true,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
+    CatalogEntry {
+        id: "laguna-xs-2.1-iq1s",
+        name: "Laguna XS 2.1 (i1-IQ1_S, small)",
+        desc: "The smallest Laguna XS 2.1 file: about 1.4 bits per weight, 6.9 GB, so it runs on a computer with 8 GB of RAM (10 GB is comfortable). Expect a large loss of quality compared with the 4-bit file: it is for trying the model and for small machines. Third-party quantization (mradermacher, weighted by an importance matrix) of Poolside's 33B-A3B coding model. EXPERIMENTAL in the own engine. OpenMDW-1.1 licence (permissive).",
+        file: "Laguna-XS-2.1.i1-IQ1_S.gguf",
+        url: "https://huggingface.co/mradermacher/Laguna-XS-2.1-i1-GGUF/resolve/main/Laguna-XS-2.1.i1-IQ1_S.gguf",
+        size: 6_886_374_688,
+        sha256: "54a50f9de7a661adac8c520c3962111f5d09c26f3725c4a15f20d10bb7a033e1",
+        min_ram_gb: 10,
+        native: false,
+        provider: "Poolside",
+        released: "2026-06",
+        params: "33B",
+        ctx_k: 256,
+        license: "OpenMDW-1.1",
+        non_commercial: false,
+        langs: "",
+        english_best: true,
+        thinking: true,
+        coding: true,
         embedding: false,
         translation: false,
         rerank: false,
@@ -1524,12 +1934,66 @@ pub fn mmproj_file(e: &CatalogEntry) -> String {
 /// Models whose architecture was checked on a synthetic or layer-sliced file against llama.cpp, but whose FULL model was not run end to end
 /// (docs/ROADMAP.md, "Very large models: how to test the own engine without the whole file"). Shown as "experimental" next to the verified
 /// own-engine chip; `native: true` stays reserved for a validation of the real model. Entries: Qwen3.5 2B (D172: tokens equal llama.cpp, quantized error ratio 0.87, the 4-layer F32 copy exact; the full 2B was not compared in F32) and gpt-oss 20B (D171). Qwen3.5 0.8B was the first and moved to native: true in D172 (the BF16 gap is llama.cpp's own BF16 path: on the F32-widened weights the logits agree to 0.0006).
-pub const NATIVE_EXPERIMENTAL: &[&str] = &["qwen3.5-2b", "gpt-oss-20b"];
+///
+/// Since 2026-12-12 (owner's rule, D240) the list also holds every model the own engine has the architecture for but nobody could compare
+/// with llama.cpp on the real file (too big for the development machine, or compared only in part): the own engine is tried FIRST, a
+/// "not supported" error (architecture, quantization, tokenizer, chat template, split file) still falls back to llama.cpp, and anything
+/// else is for the user to report from the Help page. The rule for `native: true` did NOT change. What the engine cannot run at all
+/// (a missing architecture or a split-file reader) is NOT here: it is in docs/ROADMAP.md, "Own-engine coverage of the catalog", block B.
+/// Added then: the encoders bge-m3, bge-reranker-v2-m3 and EmbeddingGemma 300M (D178), GLM-OCR and Granite Docling (D180, D191), the three
+/// DeepSeek-R1 distills (Qwen2/Qwen3 architectures; the 0528 YaRN check is pending), Qwen3.8-27B in two quantizations (arch qwen35) and
+/// Qwen3-Coder-Next UD-IQ1_S (arch qwen3next; its 4-file Q4_K_M needs the split reader).
+pub const NATIVE_EXPERIMENTAL: &[&str] = &[
+    "qwen3.5-2b",
+    // 2026-12-12: qx1 (qwen4exp) and gl2 (glm-dsa) delivered; both only against their own references, no llama.cpp comparison yet
+    "qwen3.8-flash-next",
+    "glm-5.3-iq1s",
+    "glm-5.3-flash",
+    "glm-5.3-flash-iq1s",
+    "qwen4-35b-a3b",
+    "qwen4-35b-a3b-iq2",
+    "gpt-oss-20b",
+    "bge-m3",
+    "bge-reranker-v2-m3",
+    "embeddinggemma-300m",
+    "glm-ocr",
+    "granite-docling-258m",
+    "deepseek-r1-distill-qwen-7b",
+    "deepseek-r1-distill-qwen-14b",
+    "deepseek-r1-0528-qwen3-8b",
+    "qwen3.8-27b",
+    "qwen3.8-27b-q2",
+    "qwen3-coder-next-iq1s",
+    // D240 (this round): architectures that were added to the own engine (mistral3, deepseek2/MLA, laguna) and the split reader (sp1)
+    "ministral-3-3b",
+    "ministral-3-8b",
+    "ministral-3-14b",
+    "devstral-small-2-24b",
+    "devstral-small-2-24b-q3",
+    "deepseek-v2-lite-chat",
+    "deepseek-coder-v2-lite",
+    "laguna-xs-2.1",
+    "laguna-xs-2.1-iq1s",
+    "laguna-s-2.1",
+    "laguna-s-2.1-iq1s",
+    "qwen3-coder-next",
+];
+
+/// True when the own engine is tried for this entry: verified or experimental.
+pub fn own_engine_tries(e: &CatalogEntry) -> bool {
+    native_state(e) != "no"
+}
 
 /// "verified" (`native: true`), "experimental" (listed in `NATIVE_EXPERIMENTAL`) or "no" (llama.cpp only).
+/// TEST ONLY (`cfg!(test)`): since 2026-12-13 every catalog entry is verified or experimental, so the "llama.cpp only" branch of the program (the
+/// fall-back, the swap judged on the engine that will serve it) would have no entry to be tested with. In the test build this entry reads as "no".
+pub const TEST_LLAMA_ONLY: &[&str] = &["ministral-3-3b"];
+
 pub fn native_state(e: &CatalogEntry) -> &'static str {
     if e.native {
         "verified"
+    } else if cfg!(test) && TEST_LLAMA_ONLY.contains(&e.id) {
+        "no"
     } else if NATIVE_EXPERIMENTAL.contains(&e.id) {
         "experimental"
     } else {
@@ -1559,6 +2023,20 @@ pub struct SplitModel {
 }
 
 pub const SPLITS: &[SplitModel] = &[
+    SplitModel {
+        model_id: "qwen4-35b-a3b",
+        parts: &[
+            SplitPart { file: "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", size: 23_664_328_800, sha256: "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433" },
+            SplitPart { file: "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", size: 11_520_258_240, sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" },
+        ],
+    },
+    SplitModel {
+        model_id: "qwen4-35b-a3b-iq2",
+        parts: &[
+            SplitPart { file: "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", size: 11_876_524_128, sha256: "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b" },
+            SplitPart { file: "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", size: 11_520_258_240, sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" },
+        ],
+    },
     SplitModel {
         model_id: "qwen3.8-flash-next",
         parts: &[
@@ -1596,6 +2074,23 @@ pub const SPLITS: &[SplitModel] = &[
             SplitPart { file: "GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", size: 49_210_788_064, sha256: "d0a6f19452d5b5cd498e1eb8fbe856e00aed7da1f80c27c095301eabe81e9bc1" },
             SplitPart { file: "GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", size: 49_471_673_632, sha256: "2ea1537ffab40fa8b8584a8647ec10fbaa6199dfed45e4019b822da2b319db37" },
             SplitPart { file: "GLM-5.3-UD-IQ1_S-00006-of-00006.gguf", url: "https://huggingface.co/unsloth/GLM-5.3-GGUF/resolve/main/UD-IQ1_S/GLM-5.3-UD-IQ1_S-00006-of-00006.gguf", size: 18_325_623_904, sha256: "42a76ef04ffc5e321e1240f4e572b6fa6fc3315da5bea22fb598d7460db210fe" },
+        ],
+    },
+    SplitModel {
+        model_id: "qwen3-coder-next",
+        parts: &[
+            SplitPart { file: "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf", url: "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf", size: 15_524_827_040, sha256: "6bcfc9f9c37901eeb92172e2ab871224dab36a453d263bcb2547f737409534da" },
+            SplitPart { file: "Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf", url: "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf", size: 14_872_168_352, sha256: "817def0691ee9d08bf3dc4444be7aed29c9e52091e8fa9d97901ce7e7f6f01d3" },
+            SplitPart { file: "Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf", url: "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf", size: 14_503_294_496, sha256: "23aa634d47dca9b4ca3ea249384e6f01951b24c83cdc076f37f6f43d6c99883f" },
+            SplitPart { file: "Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf", url: "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf", size: 3_510_702_144, sha256: "249c768cc5f130dc731567d6edcbdacc48e14dec9e02c5dbe2b2185d2c5bdb2b" },
+        ],
+    },
+    SplitModel {
+        model_id: "laguna-s-2.1",
+        parts: &[
+            SplitPart { file: "Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf", url: "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00001-of-00003.gguf", size: 3_683_648, sha256: "0cfaf46917260d253773e5e2fab64329fa5c9c60fdf0db0f59f31205b5f5dd32" },
+            SplitPart { file: "Laguna-S-2.1-UD-Q4_K_M-00002-of-00003.gguf", url: "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00002-of-00003.gguf", size: 49_930_584_576, sha256: "94f075774ca99355f6146acf6292f689fbe92d1adfd06059f6ebabc0e6eb8a71" },
+            SplitPart { file: "Laguna-S-2.1-UD-Q4_K_M-00003-of-00003.gguf", url: "https://huggingface.co/unsloth/Laguna-S-2.1-GGUF/resolve/main/UD-Q4_K_M/Laguna-S-2.1-UD-Q4_K_M-00003-of-00003.gguf", size: 23_184_915_328, sha256: "0d730b919a0591739091f135cde53c28631c89d0221482778f6fc70a3101eb49" },
         ],
     },
 ];
@@ -1720,13 +2215,34 @@ mod tests {
         for e in CATALOG.iter() {
             let s = native_state(e);
             assert_eq!(s == "verified", e.native, "{}", e.id);
-            assert_eq!(s == "experimental", !e.native && NATIVE_EXPERIMENTAL.contains(&e.id), "{}", e.id);
+            if !TEST_LLAMA_ONLY.contains(&e.id) {
+                assert_eq!(s == "experimental", !e.native && NATIVE_EXPERIMENTAL.contains(&e.id), "{}", e.id);
+            }
             assert!(["verified", "experimental", "no"].contains(&s), "{}", e.id);
         }
         for (i, id) in NATIVE_EXPERIMENTAL.iter().enumerate() {
             let e = find(id).unwrap_or_else(|| panic!("experimental id {id} is not in the catalog"));
             assert!(!e.native, "{id}: verified and experimental at once");
             assert!(!NATIVE_EXPERIMENTAL[..i].contains(id), "{id} listed twice");
+        }
+    }
+
+    /// D240: the own engine is tried for the verified and the experimental entries, and for those only. What it cannot run at all (a
+    /// missing architecture or the split-file reader; docs/ROADMAP.md, block B) stays llama.cpp-only, and the encoder gate follows.
+    #[test]
+    fn the_own_engine_is_tried_for_verified_and_experimental_entries_only() {
+        for e in CATALOG.iter() {
+            if TEST_LLAMA_ONLY.contains(&e.id) {
+                continue; // reads as "no" in the test build only
+            }
+            assert_eq!(own_engine_tries(e), e.native || NATIVE_EXPERIMENTAL.contains(&e.id), "{}", e.id);
+        }
+        for id in ["bge-m3", "bge-reranker-v2-m3", "embeddinggemma-300m", "glm-ocr", "granite-docling-258m", "qwen3.8-27b", "qwen3.8-flash-next", "glm-5.3-iq1s", "glm-5.3-flash", "glm-5.3-flash-iq1s", "qwen4-35b-a3b", "qwen4-35b-a3b-iq2", "qwen3-coder-next-iq1s", "deepseek-r1-0528-qwen3-8b", "devstral-small-2-24b", "deepseek-v2-lite-chat", "laguna-xs-2.1", "laguna-s-2.1", "qwen3-coder-next"] {
+            assert_eq!(native_state(find(id).unwrap()), "experimental", "{id}");
+        }
+        // the encoder gate: an experimental encoder runs in the own engine, no longer only a verified one or the diagnostic switch
+        for id in ["bge-m3", "bge-reranker-v2-m3", "embeddinggemma-300m"] {
+            assert!(crate::native::model::encoder::enabled_for(find(id).unwrap().file), "{id}");
         }
     }
 

@@ -28,7 +28,7 @@ const EXTRA = {
 };
 const NO_TRANSLATE = new Set(["HTTP", "Rust, axum", ".gguf", "trait Engine", "Continue, JetBrains..."]);
 const INLINE = new Set(["strong", "em", "code", "a", "span", "br", "kbd", "b", "i"]);
-const UNIT = new Set(["p", "li", "h2", "h3", "td", "th", "caption", "div", "text", "title", "desc", "a"]);
+const UNIT = new Set(["p", "li", "h1", "h2", "h3", "td", "th", "caption", "div", "text", "title", "desc", "a"]);
 const VOID = new Set(["img", "br", "meta", "link", "hr", "input"]);
 
 const norm = (s) => s.replace(/\s+/g, " ").trim();

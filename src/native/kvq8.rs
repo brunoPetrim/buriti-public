@@ -44,7 +44,7 @@ pub fn eligible(head_dim: usize, hybrid_or_oss: bool) -> bool {
 
 /// `eligible` from what a GGUF header says: the architecture name (`general.architecture`) and the head dimension.
 pub fn eligible_arch(arch: &str, head_dim: u64) -> bool {
-    eligible(usize::try_from(head_dim).unwrap_or(usize::MAX), matches!(arch, "qwen35" | "qwen35moe" | "qwen3next" | "gpt-oss"))
+    eligible(usize::try_from(head_dim).unwrap_or(usize::MAX), matches!(arch, "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp" | "gpt-oss" | "deepseek2"))
 }
 
 /// Memory plan: the bytes of a KV cache that takes `f16_bytes` as f16, when it is 8-bit blocks instead (34 bytes per 32 values

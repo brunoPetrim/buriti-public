@@ -579,3 +579,33 @@ fn the_verdict_uses_the_8_bit_cache_only_where_it_applies() {
     assert_eq!(slots_extra_mb("4", &a8, 4096), plan.extra_mb());
     assert!(slots_extra_mb("4", &a8, 4096) < slots_extra_mb("4", &a, 4096));
 }
+
+// ------------------------------------------------------------------------------------------------ Qwen4-35B-A3B (qwen4exp), qx2 2026-12-13
+// The numbers are the real first-shard header of unsloth/Qwen4-35B-A3B-GGUF UD-IQ1_S (data only).
+
+fn qwen4_35b() -> Arch {
+    use crate::native::gguf::{Gguf, Value};
+    let mut meta = std::collections::HashMap::new();
+    meta.insert("general.architecture".to_string(), Value::S("qwen4exp".to_string()));
+    for (k, v) in [("block_count", 41u64), ("nextn_predict_layers", 1), ("context_length", 1048576), ("embedding_length", 2048), ("attention.head_count", 16), ("attention.head_count_kv", 2), ("attention.key_length", 256), ("attention.value_length", 256), ("expert_count", 256), ("expert_used_count", 8), ("expert_feed_forward_length", 512), ("expert_shared_feed_forward_length", 512), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 32), ("ssm.inner_size", 4096), ("full_attention_interval", 4), ("attention.indexer.key_length", 128)] {
+        meta.insert(format!("qwen4exp.{k}"), Value::U(v));
+    }
+    // 40 trunk layers (a QSA layer every fourth) and the MTP layer, which is QSA too
+    let ratios: Vec<Value> = (0..41).map(|i| Value::U(if (i + 1) % 4 == 0 || i == 40 { 4 } else { 0 })).collect();
+    meta.insert("qwen4exp.attention.compress_ratios".to_string(), Value::A(ratios));
+    arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout")
+}
+
+#[test]
+fn qwen4_35b_a3b_counts_the_trunk_the_state_and_the_indexer_cache() {
+    let a = qwen4_35b();
+    // the MTP layer in the file (block_count 41) is not a layer of the own engine
+    assert_eq!((a.name.as_str(), a.layers, a.moe, a.ctx_train, a.source), ("qwen4exp", 40, true, 1048576, "header"));
+    // 10 QSA attention layers x (2 kv heads x (256 + 256) + the indexer's raw and pooled key of 128 values)
+    assert_eq!(a.kv_full, 10 * (2 * 512 + 2 * 128));
+    // 30 Gated DeltaNet layers, as the Qwen3.5 35B-A3B has them
+    assert_eq!(a.state_bytes, 65_863_680);
+    assert_eq!(a.head_dim, 256);
+    // a 128k context in the own engine: the cache and the state
+    assert_eq!(kv_bytes(&a, 131072, NATIVE), 12800 * 131072 * 2 + 2 * 65_863_680);
+}

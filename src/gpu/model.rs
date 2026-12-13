@@ -243,6 +243,10 @@ impl GpuModel {
 
     pub fn load(dev: Arc<GpuDevice>,model: &Model, ctx: usize) -> Result<GpuModel, String> {
         moe::trace("load: gpu_view");
+        // mistral3 attention temperature (Llama 4 style) beyond the original context does not exist in the shaders
+        if model.attn_temp_applies(ctx) {
+            return Err("this model scales the queries by position beyond its original context; with a context that long it runs on the CPU only".into());
+        }
         let view: GpuView = model.gpu_view()?;
         moe::trace("load: weights");
         let c = view.cfg;

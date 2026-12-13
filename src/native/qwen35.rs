@@ -137,16 +137,18 @@ impl Q35 {
 #[derive(Clone)]
 pub(crate) struct Rec {
     /// Gated DeltaNet state, `H_v` blocks of `S x S` (`M[j * S + i]`, `j` = value index)
-    st: Vec<Vec<f32>>,
+    pub(super) st: Vec<Vec<f32>>,
     /// conv state: per channel the last `conv_k - 1` inputs, oldest first
-    conv: Vec<Vec<f32>>,
+    pub(super) conv: Vec<Vec<f32>>,
+    /// extra recurrent vectors of a model that has more state than Qwen3.5 (Qwen3.8-Flash-Next: the n-gram window and the n-gram convolution history); empty for Qwen3.5
+    pub(super) aux: Vec<Vec<f32>>,
     /// number of positions the state has absorbed
-    len: usize,
+    pub(super) len: usize,
 }
 
 impl Rec {
     fn zeroed(&self) -> Rec {
-        Rec { st: self.st.iter().map(|v| vec![0.0; v.len()]).collect(), conv: self.conv.iter().map(|v| vec![0.0; v.len()]).collect(), len: 0 }
+        Rec { st: self.st.iter().map(|v| vec![0.0; v.len()]).collect(), conv: self.conv.iter().map(|v| vec![0.0; v.len()]).collect(), aux: self.aux.iter().map(|v| vec![0.0; v.len()]).collect(), len: 0 }
     }
 
     /// Only for a planted defect: a zeroed state that claims the position of the live one.
@@ -158,7 +160,7 @@ impl Rec {
 
 /// Live state + the checkpoints of a session (see the module comment).
 pub(crate) struct RecSlot {
-    cur: Rec,
+    pub(super) cur: Rec,
     /// the state right before the last prompt token (taken by `run`), so a repeated or extended prompt restarts from there
     ckpt: Option<Rec>,
     /// the checkpoint ring (D198): snapshots at every multiple of `stride` positions of the prefill, sorted by `len`; each one
@@ -334,7 +336,7 @@ impl RecSlot {
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for v in self.cur.conv.iter().chain(&self.cur.st) {
+        for v in self.cur.conv.iter().chain(&self.cur.st).chain(&self.cur.aux) {
             for x in v {
                 out.extend(x.to_le_bytes());
             }
@@ -348,19 +350,25 @@ pub(super) fn new_rec(q: &Q35, ctx: usize) -> RecSlot {
     let cur = Rec {
         st: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.h_v * q.s * q.s] } else { Vec::new() }).collect(),
         conv: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.conv_dim * (q.conv_k - 1)] } else { Vec::new() }).collect(),
+        aux: Vec::new(),
         len: 0,
     };
+    new_rec_with(cur, q.state_bytes(), ctx)
+}
+
+/// The ring plan and the slot of a session whose live state is `cur` (`state_bytes` per copy): shared by Qwen3.5 and Qwen3.8-Flash-Next.
+pub(super) fn new_rec_with(cur: Rec, state_bytes: usize, ctx: usize) -> RecSlot {
     let budget = ring_budget();
-    let (stride, max_slots) = ring_plan(q.state_bytes(), ctx, budget);
+    let (stride, max_slots) = ring_plan(state_bytes, ctx, budget);
     // one line per distinct plan (every slot of a model creates a session with the same numbers)
     static LAST: std::sync::Mutex<Option<(usize, usize, usize, usize)>> = std::sync::Mutex::new(None);
-    let sig = (budget, stride, max_slots, q.state_bytes());
+    let sig = (budget, stride, max_slots, state_bytes);
     if !cfg!(test) && LAST.lock().map(|mut l| l.replace(sig) != Some(sig)).unwrap_or(false) {
         eprintln!(
             "[native] Qwen3.5 checkpoint ring: budget {} MiB per session ({}), state {:.1} MiB, {} snapshots every {} tokens (context {})",
             budget >> 20,
             if ring_override_mb().is_some() { "BURITI_Q35_RING_MB" } else { "from free RAM" },
-            q.state_bytes() as f64 / 1048576.0,
+            state_bytes as f64 / 1048576.0,
             max_slots,
             stride,
             ctx
@@ -395,18 +403,18 @@ fn ph_end(t: Option<std::time::Instant>, i: usize) {
 // ------------------------------------------------------------------ small math, one definition for every path
 
 #[inline(always)]
-fn sigmoid(x: f32) -> f32 {
+pub(super) fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
 #[inline(always)]
-fn silu(x: f32) -> f32 {
+pub(super) fn silu(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
 }
 
 /// ggml's softplus: `log(1 + exp(x))`, `x` itself above 20.
 #[inline(always)]
-fn softplus(x: f32) -> f32 {
+pub(super) fn softplus(x: f32) -> f32 {
     if x > 20.0 {
         x
     } else {
@@ -416,7 +424,7 @@ fn softplus(x: f32) -> f32 {
 
 /// Dot product with 8 accumulators (fixed order: lanes, then pairwise); the length is a multiple of 8 in every model.
 #[inline(always)]
-fn dot8(a: &[f32], b: &[f32]) -> f32 {
+pub(super) fn dot8(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
     let mut acc = [0f32; 8];
     let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
@@ -440,7 +448,7 @@ fn dot_reversed(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// `x / sqrt(sum(x^2) + eps)` per head (ggml: `rms_norm(x, eps / n) / sqrt(n)`).
-fn l2_norm_head(v: &mut [f32], eps: f32) {
+pub(super) fn l2_norm_head(v: &mut [f32], eps: f32) {
     let ss = if planted(7) { 1.0 } else { dot8(v, v) };
     let inv = 1.0 / (ss + eps).sqrt();
     for x in v.iter_mut() {
@@ -453,7 +461,7 @@ fn l2_norm_head(v: &mut [f32], eps: f32) {
 /// Writes `out[t * S .. (t + 1) * S]`. The same function serves one token and a batch: a head is independent of the others
 /// and its tokens are processed in order, so only the order of the operations inside decides the result.
 #[allow(clippy::too_many_arguments)]
-fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], beta: &[f32], out: &mut [f32]) {
+pub(super) fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], beta: &[f32], out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     {
         if gdn_avx2_enabled() && !(planted(20) && n > 1) {
@@ -584,7 +592,7 @@ fn gdn_head_generic(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usiz
 /// (`S_t = (I - beta k k^T) Diag(alpha_t) S_{t-1} + beta k v^T`); no KDA model file was read or run, there is no loader and no
 /// model uses it: it is tested on synthetic data only, so no model may be marked native because of it.
 #[allow(clippy::too_many_arguments, dead_code)]
-fn kda_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], g_stride: usize, beta: &[f32], out: &mut [f32]) {
+pub(super) fn kda_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: usize, k: &[f32], k_stride: usize, v: &[f32], v_stride: usize, g: &[f32], g_stride: usize, beta: &[f32], out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     {
         if gdn_avx2_enabled() {
@@ -916,12 +924,17 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         inv_freq_local: inv_freq.clone(),
         inv_freq,
         inv_freq_long: Vec::new(),
+        attn_temp: None,
         n_ctx_orig: n_ctx_train,
         sc2: None,
         q35: Some(q35),
+        q4x: None,
         mrope: None,
         lora: None,
+        lag: None,
         oss: None,
+        ds2: None,
+        glm: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -1237,7 +1250,7 @@ impl Model {
 
 /// offset of head `h` inside a conv-output row, in the section that starts at `base`
 #[inline(always)]
-fn h_off(base: usize, h: usize, s: usize) -> usize {
+pub(super) fn h_off(base: usize, h: usize, s: usize) -> usize {
     base + h * s
 }
 
@@ -1247,4 +1260,4 @@ pub(super) mod kda;
 
 #[cfg(test)]
 #[path = "qwen35_tests.rs"]
-mod tests;
+pub(crate) mod tests;

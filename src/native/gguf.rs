@@ -125,7 +125,7 @@ impl Dtype {
         }
     }
 
-    fn from_ggml(t: u32) -> Option<Dtype> {
+    pub(super) fn from_ggml(t: u32) -> Option<Dtype> {
         Some(match t {
             0 => Dtype::F32,
             1 => Dtype::F16,
@@ -198,6 +198,8 @@ pub struct TensorInfo {
 pub enum Backing {
     Map(Mmap),
     Owned(Vec<u8>),
+    /// the shards of a split model mapped one after the other into one range (`splitmap.rs`); absolute offsets index it like a file
+    Split(super::splitmap::SplitMap),
 }
 
 impl std::ops::Deref for Backing {
@@ -206,6 +208,7 @@ impl std::ops::Deref for Backing {
         match self {
             Backing::Map(m) => m,
             Backing::Owned(v) => v,
+            Backing::Split(m) => m,
         }
     }
 }
@@ -213,7 +216,7 @@ impl std::ops::Deref for Backing {
 impl Backing {
     /// True for a mapped file (the OS-level page advice of `release_pages` only makes sense for those).
     pub fn is_map(&self) -> bool {
-        matches!(self, Backing::Map(_))
+        matches!(self, Backing::Map(_) | Backing::Split(_))
     }
 }
 
@@ -222,6 +225,26 @@ pub struct Gguf {
     pub mmap: Backing,
     pub meta: HashMap<String, Value>,
     pub tensors: HashMap<String, TensorInfo>,
+    /// the shards of a split model (empty for a single file); `TensorInfo.offset` is absolute into `mmap`, `shard_of` says whose it is
+    pub shards: Vec<ShardInfo>,
+}
+
+/// One shard of a split model inside the single range of `Backing::Split`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShardInfo {
+    pub name: String,
+    /// where the shard's file starts in `Gguf::mmap`
+    pub base: usize,
+    /// the file's length
+    pub len: usize,
+    pub n_tensors: usize,
+}
+
+/// The parsed header of one GGUF file: metadata, the tensor table (offsets relative to the data area) and where the data starts.
+pub(super) struct Header {
+    pub meta: HashMap<String, Value>,
+    pub infos: Vec<(String, Vec<usize>, u32, usize)>,
+    pub data_start: usize,
 }
 
 struct Rd<'a> {
@@ -290,72 +313,97 @@ impl<'a> Rd<'a> {
     }
 }
 
+/// Reads the header of the GGUF in `b`: magic, version, metadata, tensor table. Every access is bounds-checked.
+pub(super) fn parse_header(b: &[u8]) -> Result<Header, String> {
+    let mut r = Rd { b, p: 0 };
+    if r.take(4)? != b"GGUF" {
+        return Err(crate::errcode::coded("err_not_gguf_file", &[], "not a GGUF file"));
+    }
+    let version = r.u32()?;
+    if !(2..=3).contains(&version) {
+        return Err(crate::errcode::coded("err_gguf_version", &[&version.to_string()], format!("unsupported GGUF version: {version}")));
+    }
+    let n_tensors = r.u64()? as usize;
+    let n_kv = r.u64()? as usize;
+    if n_tensors > 1_000_000 || n_kv > 1_000_000 {
+        return Err("invalid GGUF header".into());
+    }
+
+    let mut meta = HashMap::new();
+    for _ in 0..n_kv {
+        let key = r.string()?;
+        let ty = r.u32()?;
+        meta.insert(key, r.value(ty, 0)?);
+    }
+
+    let mut infos = Vec::with_capacity(n_tensors);
+    for _ in 0..n_tensors {
+        let name = r.string()?;
+        let nd = r.u32()? as usize;
+        if nd == 0 || nd > 4 {
+            return Err("tensor with invalid dimensions".into());
+        }
+        let mut dims = Vec::with_capacity(nd);
+        for _ in 0..nd {
+            dims.push(r.u64()? as usize);
+        }
+        let ggml_type = r.u32()?;
+        let off = r.u64()? as usize;
+        infos.push((name, dims, ggml_type, off));
+    }
+
+    let align = meta.get("general.alignment").and_then(Value::as_u64).unwrap_or(32).max(1) as usize;
+    let data_start = r.p.div_ceil(align) * align;
+    Ok(Header { meta, infos, data_start })
+}
+
 impl Gguf {
+    /// Opens a model file. A split model (`name-00001-of-0000N.gguf`, any shard's name) opens EVERY shard of the set from the
+    /// same folder and answers as one model (`gguf_split.rs`); a single file behaves exactly as before.
     pub fn open(path: &Path) -> Result<Gguf, String> {
+        Self::open_file(path, true)
+    }
+
+    /// Like `open`, but a split model gives only the header and tensors of THE FILE NAMED (its first shard: the metadata, no
+    /// other shard is opened). For code that reads metadata only (fit, plans); never hand it to the loader.
+    pub fn open_header(path: &Path) -> Result<Gguf, String> {
+        Self::open_file(path, false)
+    }
+
+    fn open_file(path: &Path, follow_split: bool) -> Result<Gguf, String> {
         let file = File::open(path).map_err(|e| crate::errcode::coded("err_open_model", &[&e.to_string()], format!("could not open the model: {e}")))?;
         // SAFETY: o arquivo é só lido; se outro processo o truncar durante o uso, o SO pode
         // gerar um erro de acesso — risco aceito (mesmo comportamento do llama.cpp).
         let mmap = unsafe { Mmap::map(&file) }.map_err(|e| format!("mmap failed: {e}"))?;
 
-        let (meta, tensors) = {
-            let mut r = Rd { b: &mmap, p: 0 };
-            if r.take(4)? != b"GGUF" {
-                return Err(crate::errcode::coded("err_not_gguf_file", &[], "not a GGUF file"));
+        let h = parse_header(&mmap)?;
+        // a split model (llama.cpp gguf-split, D131): the other shards are opened and mapped behind the same view
+        if follow_split {
+            if let Some(n) = h.meta.get("split.count").and_then(Value::as_u64).filter(|n| *n > 1) {
+                drop(mmap);
+                return super::gguf_split::open_set(path, n);
             }
-            let version = r.u32()?;
-            if !(2..=3).contains(&version) {
-                return Err(crate::errcode::coded("err_gguf_version", &[&version.to_string()], format!("unsupported GGUF version: {version}")));
-            }
-            let n_tensors = r.u64()? as usize;
-            let n_kv = r.u64()? as usize;
-            if n_tensors > 1_000_000 || n_kv > 1_000_000 {
-                return Err("invalid GGUF header".into());
-            }
+        }
+        let Header { meta, infos, data_start } = h;
+        let tensors = infos
+            .into_iter()
+            // saturado: um offset absurdo (arquivo malformado) cai na checagem de limites, sem estouro
+            .map(|(n, dims, ggml_type, off)| (n, TensorInfo { dims, ggml_type, offset: data_start.saturating_add(off) }))
+            .collect::<HashMap<_, _>>();
 
-            let mut meta = HashMap::new();
-            for _ in 0..n_kv {
-                let key = r.string()?;
-                let ty = r.u32()?;
-                meta.insert(key, r.value(ty, 0)?);
-            }
-            // a split model (llama.cpp gguf-split, D131) is several files; this reader opens one
-            if let Some(n) = meta.get("split.count").and_then(Value::as_u64).filter(|n| *n > 1) {
-                return Err(crate::errcode::coded("err_split_native", &[&n.to_string()], format!("This model is split in {n} files; the own engine reads one file. Use the llama.cpp engine.")));
-            }
+        Ok(Gguf { mmap: Backing::Map(mmap), meta, tensors, shards: Vec::new() })
+    }
 
-            let mut infos = Vec::with_capacity(n_tensors);
-            for _ in 0..n_tensors {
-                let name = r.string()?;
-                let nd = r.u32()? as usize;
-                if nd == 0 || nd > 4 {
-                    return Err("tensor with invalid dimensions".into());
-                }
-                let mut dims = Vec::with_capacity(nd);
-                for _ in 0..nd {
-                    dims.push(r.u64()? as usize);
-                }
-                let ggml_type = r.u32()?;
-                let off = r.u64()? as usize;
-                infos.push((name, dims, ggml_type, off));
-            }
-
-            let align = meta.get("general.alignment").and_then(Value::as_u64).unwrap_or(32).max(1) as usize;
-            let data_start = r.p.div_ceil(align) * align;
-            let tensors = infos
-                .into_iter()
-                // saturado: um offset absurdo (arquivo malformado) cai na checagem de limites, sem estouro
-                .map(|(n, dims, ggml_type, off)| (n, TensorInfo { dims, ggml_type, offset: data_start.saturating_add(off) }))
-                .collect::<HashMap<_, _>>();
-            (meta, tensors)
-        };
-
-        Ok(Gguf { mmap: Backing::Map(mmap), meta, tensors })
+    /// Which shard (index into `shards`) holds the bytes of this tensor; 0 for a single file.
+    #[allow(dead_code)]
+    pub fn shard_of(&self, info: &TensorInfo) -> usize {
+        self.shards.iter().rposition(|s| s.base <= info.offset).unwrap_or(0)
     }
 
     /// A GGUF held in memory. `tensors[..].offset` are ABSOLUTE offsets into `data` (as after `open`).
     #[allow(dead_code)] // used by `GgufBuilder` and the tests until `hfmodel` is wired
     pub fn from_parts(meta: HashMap<String, Value>, tensors: HashMap<String, TensorInfo>, data: Vec<u8>) -> Gguf {
-        Gguf { mmap: Backing::Owned(data), meta, tensors }
+        Gguf { mmap: Backing::Owned(data), meta, tensors, shards: Vec::new() }
     }
 
     pub fn u64(&self, key: &str) -> Result<u64, String> {

@@ -7,6 +7,12 @@ Two golden sets exist. A run is compared with ONE of them (the `--golden-dir` ar
                                   is ticked. Only Qwen3 0.6B, Llama 3.2 1B and Mistral 7B v0.3 were recorded by the owner (see its own README
                                   for the families added later, if any).
 
+RE-RECORDING OF 2026-12-13 (owner authorization; D241): the 19 files `golden-llama3.2-1b-*` (the quantization formats) were recorded AGAIN, because the
+IQ1_S, IQ1_M and IQ2_XXS files of 2026-12-04 no longer matched the program on the same machine. Each was recorded twice (identical) with a copy of the
+dev-profile executable of the 0.8.2 working tree, and compared with llama.cpp (D241). The previous 19 are kept in tools/fixtures/models-archive-2026-12-04/
+(not exported). The 11 family goldens were NOT re-recorded. The rule "never edit an existing golden" below still stands: a re-recording needs the owner's say-so
+and the old files go to an archive folder.
+
 HOW THE DEFAULT SET WAS RECORDED (the golden files say it in `recorded.how`; D161)
   - Date 2026-12-04, the owner's Windows 10 x86-64 machine (i7-7500U, AVX2, CPU only).
   - A COPY of the debug executable (dev profile = opt-level 3) built from the working tree of that morning, before D161.

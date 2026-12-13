@@ -2547,7 +2547,7 @@ mod release_bench_tests {
         let want = v.clone();
         let (off, n) = (5 * 4096 + 100, 20 * 4096);
         // `anon = false` is the madvise path itself; with `anon = true`, off Windows, nothing happens unless BURITI_RELEASE_OWNED_PAGES is set (opt-in)
-        #[cfg(not(windows))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
         if !release_owned_pages_opt_in() {
             assert_eq!(release_pages_os(&v, off, n, true), 0, "an anonymous buffer is left alone without the opt-in");
         }

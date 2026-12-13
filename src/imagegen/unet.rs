@@ -46,6 +46,9 @@ pub struct UNetConfig {
     pub eps: f32,
     /// the epsilon of the GroupNorm in front of each transformer (diffusers: 1e-6)
     pub tf_eps: f32,
+    /// `time_cond_proj_dim`: width of the extra condition added to the time embedding (LCM: the guidance-scale embedding, 256);
+    /// `None` for every other model
+    pub time_cond_dim: Option<usize>,
 }
 
 impl UNetConfig {
@@ -65,6 +68,7 @@ impl UNetConfig {
             groups: 32,
             eps: 1e-5,
             tf_eps: 1e-6,
+            time_cond_dim: None,
         }
     }
 
@@ -84,6 +88,27 @@ impl UNetConfig {
             groups: 32,
             eps: 1e-5,
             tf_eps: 1e-6,
+            time_cond_dim: None,
+        }
+    }
+
+    /// SD 1.5 with the LCM guidance input (LCM-Dreamshaper-v7: 860 M parameters, `time_cond_proj_dim` 256).
+    pub fn lcm_sd15() -> UNetConfig {
+        UNetConfig {
+            in_channels: 4,
+            out_channels: 4,
+            block_out: vec![320, 640, 1280, 1280],
+            layers_per_block: 2,
+            down_attn: vec![true, true, true, false],
+            up_attn: vec![false, true, true, true],
+            heads: vec![8, 8, 8, 8],
+            depth: vec![1, 1, 1, 1],
+            mid_block: true,
+            cross_dim: 768,
+            groups: 32,
+            eps: 1e-5,
+            tf_eps: 1e-6,
+            time_cond_dim: Some(256),
         }
     }
 
@@ -108,7 +133,7 @@ impl UNetConfig {
                 .collect()
         };
         let uint = |k: &str, d: usize| v.get(k).and_then(|x| x.as_u64()).map(|n| n as usize).unwrap_or(d);
-        for k in ["addition_embed_type", "class_embed_type", "time_cond_proj_dim", "encoder_hid_dim_type"] {
+        for k in ["addition_embed_type", "class_embed_type", "encoder_hid_dim_type"] {
             if v.get(k).is_some_and(|x| !x.is_null()) {
                 return Err(format!("unet config: {k} is not supported by this engine"));
             }
@@ -172,6 +197,10 @@ impl UNetConfig {
             groups: uint("norm_num_groups", 32),
             eps: v.get("norm_eps").and_then(|x| x.as_f64()).unwrap_or(1e-5) as f32,
             tf_eps: 1e-6,
+            time_cond_dim: match v.get("time_cond_proj_dim") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(x) => Some(x.as_u64().filter(|n| *n > 0).ok_or("unet config: time_cond_proj_dim must be a positive integer")? as usize),
+            },
         };
         cfg.check()?;
         Ok(cfg)
@@ -372,6 +401,9 @@ impl<'w> UNet<'w> {
         self.need_conv("conv_in", c.block_out[0], c.in_channels, 3)?;
         self.need_lin("time_embedding.linear_1", t, c.block_out[0], true)?;
         self.need_lin("time_embedding.linear_2", t, t, true)?;
+        if let Some(d) = c.time_cond_dim {
+            self.need_lin("time_embedding.cond_proj", c.block_out[0], d, false)?;
+        }
         let res = |r: &ResP| -> Result<(), String> {
             self.need_norm(&format!("{}.norm1", r.prefix), r.cin)?;
             self.need_conv(&format!("{}.conv1", r.prefix), r.cout, r.cin, 3)?;
@@ -588,7 +620,20 @@ impl<'w> UNet<'w> {
     /// One pass: `x` is the latent `[1, in_channels, h, w]` (already scaled), `ctx` the text context `[1, tokens, cross_dim]`.
     /// Returns the prediction `[1, out_channels, h, w]`. `progress` gets the fraction of the blocks done.
     pub fn forward(&self, x: &Tensor, timestep: f32, ctx: &Tensor, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Tensor, String> {
+        self.forward_cond(x, timestep, ctx, None, cancel, progress)
+    }
+
+    /// `forward` with the time condition of the LCM models: `cond` (`time_cond_proj_dim` values, the guidance-scale embedding) goes
+    /// through `time_embedding.cond_proj` (no bias) and is ADDED TO THE SINUSOIDAL TIME EMBEDDING before `linear_1` (diffusers
+    /// `TimestepEmbedding.forward`). A model with `time_cond_proj_dim` needs it; any other model refuses it.
+    pub fn forward_cond(&self, x: &Tensor, timestep: f32, ctx: &Tensor, cond: Option<&[f32]>, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Tensor, String> {
         let c = &self.cfg;
+        match (c.time_cond_dim, cond) {
+            (Some(d), Some(v)) if v.len() != d => return Err(format!("the time condition has {} values, the model takes {d}", v.len())),
+            (Some(_), None) => return Err("this model needs the guidance condition (time_cond_proj_dim)".into()),
+            (None, Some(_)) => return Err("this model has no time condition input".into()),
+            _ => {}
+        }
         if x.shape.len() != 4 || x.shape[0] != 1 || x.shape[1] != c.in_channels {
             return Err(format!("the UNet takes a latent [1,{},h,w], got {:?}", c.in_channels, x.shape));
         }
@@ -612,8 +657,24 @@ impl<'w> UNet<'w> {
             Ok(())
         };
         // time embedding
-        let sin = Tensor::new(vec![1, c.block_out[0]], Self::timestep_embedding(timestep, c.block_out[0]))?;
+        let mut sin = Tensor::new(vec![1, c.block_out[0]], Self::timestep_embedding(timestep, c.block_out[0]))?;
+        let mut late: Option<Tensor> = None;
+        if let Some(v) = cond {
+            let cp = self.lin(&Tensor::new(vec![1, v.len()], v.to_vec())?, "time_embedding.cond_proj", false)?;
+            if super::lcm::plant(5) {
+                late = Some(cp); // planted: added after linear_1 instead of before it
+            } else {
+                for (a, b) in sin.data.iter_mut().zip(&cp.data) {
+                    *a += *b;
+                }
+            }
+        }
         let mut te = self.lin(&sin, "time_embedding.linear_1", true)?;
+        if let Some(l) = &late {
+            for (a, b) in te.data.iter_mut().zip(&l.data) {
+                *a += *b;
+            }
+        }
         ops::silu_inplace(&mut te);
         let te = self.lin(&te, "time_embedding.linear_2", true)?;
         let mut temb = te;

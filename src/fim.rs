@@ -227,7 +227,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Response {
     let chat_on_gpu = gpu_name.is_some();
     let vram_mb = read_vram_mb(gpu_name.as_deref()).await;
     let (ram_total_mb, ram_available_mb) = crate::embeddings::measure_ram();
-    let chat_bytes = chat_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+    let chat_bytes = chat_file.as_ref().map(|p| crate::fit::weights_bytes_of(p)).unwrap_or(0);
     let fim_file = s.fim_file(&st.paths).ok().flatten();
     let fim_bytes = fim_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
     let base = FimInput { ram_total_mb, ram_available_mb, vram_mb, chat_on_gpu, chat_bytes, fim_bytes, ctx: s.ctx_size, enabled: s.fim_mode != "off" };

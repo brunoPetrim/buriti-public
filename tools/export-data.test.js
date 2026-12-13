@@ -7,9 +7,12 @@ const fs = require("fs");
 const path = require("path");
 
 const tools = __dirname;
-const exportSrc = fs.readFileSync(path.join(tools, "export-public.js"), "utf8");
+// export-public.js is in NEVER (it is not exported), so in the public repository there is nothing to check: skip there
+const exportPath = path.join(tools, "export-public.js");
+const here = fs.existsSync(exportPath);
+const exportSrc = here ? fs.readFileSync(exportPath, "utf8") : "";
 
-test("every texts_file of ci-compare-models.json exists and is exported", () => {
+test("every texts_file of ci-compare-models.json exists and is exported", { skip: !here }, () => {
   const models = JSON.parse(fs.readFileSync(path.join(tools, "ci-compare-models.json"), "utf8")).models;
   const wanted = Object.values(models).map((m) => m.texts_file).filter(Boolean);
   assert.ok(wanted.length >= 1, "the table names at least one texts file (today: StarCoder2)");
@@ -19,12 +22,12 @@ test("every texts_file of ci-compare-models.json exists and is exported", () => 
   }
 });
 
-test("teeth: a texts file missing from the export list is detected by the same rule", () => {
+test("teeth: a texts file missing from the export list is detected by the same rule", { skip: !here }, () => {
   const without = exportSrc.replace('"tools/starcoder2-texts.json"', '"tools/other.json"');
   assert.strictEqual(without.includes('"tools/starcoder2-texts.json"'), false);
 });
 
-test("the other data files read by the workflows are exported too", () => {
+test("the other data files read by the workflows are exported too", { skip: !here }, () => {
   for (const f of ["tools/llama-cpp-ci-manifest.txt", "tools/ci-compare-models.json", "tools/mlx-bf16-manifest.txt", "tools/mlx-gemma3-1b-bf16-manifest.txt"]) {
     assert.ok(exportSrc.includes('"' + f + '"'), f);
   }

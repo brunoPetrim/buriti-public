@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="9ee465f0">Buriti - isang magaan at madaling gamitin na lokal na LLM server sa Rust</title>
-<meta data-i18n-a="c9d8148b" name="description" content="Ang Buriti ay isang maliit na lokal na server na isinulat sa Rust na may web UI sa 34 na wika. Pinapatakbo nito ang mga model na GGUF, MLX at safetensors gamit ang sarili nitong purong Rust na engine o ang llama.cpp, may built-in na command line (Buriti CLI) at sumasagot sa mga format ng API ng OpenAI, Anthropic at Ollama para sa mga code editor at tool. Walang telemetry.">
+<title data-i18n="35eb8bf7">Buriti - patakbuhin ang mga AI model sa sarili mong computer, magaan at pribado</title>
+<meta data-i18n-a="dbccfda1" name="description" content="Patakbuhin ang mga AI model sa sarili mong computer, offline at pribado. Ang Buriti ay isang maliit na lokal na server na nakasulat sa Rust, na may web UI sa 34 na wika. Pinapatakbo nito ang mga model na GGUF, MLX at safetensors gamit ang sarili nitong engine na purong Rust o gamit ang llama.cpp, may built-in na command line (Buriti CLI), at tumutugon sa mga format ng API ng OpenAI, Anthropic at Ollama para sa mga code editor at tool. Walang telemetry.">
 <link rel="canonical" href="https://buriti.ai/fil/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -90,10 +90,17 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Logo ng Buriti: isang buriti palm na may kahel na bunga sa ibabaw ng mga berdeng burol, katabi ng salitang buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo ng Buriti: isang buriti palm na may kahel na bunga sa ibabaw ng mga berdeng burol, katabi ng salitang buriti" width="1109" height="380">
-    <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="c7264dc2" class="lead">Isang magaan at madaling gamiting lokal na tagapagpatakbo ng mga AI model, abot-kaya ng lahat at naaangkop sa iba't ibang kalagayan sa computing at pananalapi. Isang maliit na lokal na server sa Rust na may web UI sa 34 na wika na nagpapatakbo ng mga model na <strong>GGUF</strong>, <strong>MLX</strong> at <strong>safetensors</strong>, na may dalawang engine na mapagpipilian: ang sariling <strong>purong Rust na engine</strong> ng Buriti (ang pangunahin) o ang <strong>llama.cpp</strong> (ang alternatibo). Mayroon din itong built-in na command line, ang <strong>Buriti CLI</strong>, at nagsasalita ng tatlong format ng API nang magkakatabi (OpenAI, Anthropic at Ollama). Bago sa 0.6.0: ang CLI, ang mga API na compatible sa Anthropic at may format ng Ollama, at ang mga model na Safetensors.</p>
+    <h1 data-i18n="720cc6af">Patakbuhin ang mga AI model sa sarili mong computer</h1>
+    <p data-i18n="c0c84080" class="tagline">Walang account, walang cloud, walang telemetry.</p>
+    <p data-i18n="f71c6ed2" class="lead">Mag-download ng isang maliit na file, pumili ng model at makipag-chat. Lahat ay tumatakbo sa makina mo, kahit sa katamtamang PC, at nananatiling naka-encrypt sa disk mo ang mga chat mo.</p>
+    <p data-i18n="c7264dc2" class="lead detail">Isang magaan at madaling gamiting lokal na tagapagpatakbo ng mga AI model, abot-kaya ng lahat at naaangkop sa iba't ibang kalagayan sa computing at pananalapi. Isang maliit na lokal na server sa Rust na may web UI sa 34 na wika na nagpapatakbo ng mga model na <strong>GGUF</strong>, <strong>MLX</strong> at <strong>safetensors</strong>, na may dalawang engine na mapagpipilian: ang sariling <strong>purong Rust na engine</strong> ng Buriti (ang pangunahin) o ang <strong>llama.cpp</strong> (ang alternatibo). Mayroon din itong built-in na command line, ang <strong>Buriti CLI</strong>, at nagsasalita ng tatlong format ng API nang magkakatabi (OpenAI, Anthropic at Ollama). Bago sa 0.6.0: ang CLI, ang mga API na compatible sa Anthropic at may format ng Ollama, at ang mga model na Safetensors.</p>
     <p data-i18n="3463c83b" class="sub">Isang executable na humigit-kumulang 16 hanggang 20 MB. Naka-encrypt ang mga chat mo sa iyong makina. Walang telemetry: ginagamit lang ang network kapag nag-click ka ng download.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">I-build mula sa source</a></div>
+    <ol data-i18n-a="7d217280" class="steps" aria-label="Paano magsimula, sa tatlong hakbang">
+      <li data-i18n="c03036f4"><strong>Kunin ito.</strong> Isang executable na humigit-kumulang 16 hanggang 20 MB, na ibini-build mula sa source sa loob ng ilang minuto (tingnan ang <a href="#build">I-build mula sa source</a>).</li>
+      <li data-i18n="01a7684f"><strong>Pumili ng model.</strong> Pumili mula sa katalogo (mga language model na GGUF, MLX o safetensors, at mga image model), may mungkahi para sa PC mo, o ituro ang model na nasa disk mo na: walang kinokopya.</li>
+      <li data-i18n="4ddbf97e"><strong>Gamitin na.</strong> Patakbuhin ang <code translate="no">buriti</code>: bubukas ang browser mo at gumagana ang lahat nang offline. Makipag-chat, gumawa ng mga larawan, o ikonekta ang code editor mo sa pamamagitan ng Buriti Code (mga API ng OpenAI, Anthropic at Ollama).</li>
+    </ol>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Status ng proyekto">
       <li data-i18n="265f778d">isinulat sa Rust</li>
       <li data-i18n="3159dad6">Mga model na GGUF, MLX at safetensors</li>

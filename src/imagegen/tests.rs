@@ -459,6 +459,9 @@ async fn bad_prompts_steps_seeds_guidance_and_unknown_models_are_refused() {
     for g in [json!(-1), json!(21), json!("x")] {
         refused_api(&r, json!({ "guidance": g }), "err_img_param").await;
     }
+    for d in [json!("slow"), json!(true), json!(1), json!("")] {
+        refused_api(&r, json!({ "decoder": d }), "err_img_param").await;
+    }
     let (s, b) = r.post("/imagegen/generate", &req(json!({ "model": "no-such-model" }))).await;
     assert_eq!((s, code(&b).as_str()), (404, "err_img_unknown"), "{b}");
     let (s, b) = r.post("/imagegen/generate", &json!([1, 2])).await;
@@ -525,6 +528,13 @@ async fn v1_refuses_url_responses_and_the_fields_it_does_not_implement() {
     assert_eq!(s, 200, "{v}");
     let g = r.backend.last.lock().unwrap().clone().unwrap();
     assert_eq!((g.negative_prompt.as_deref(), g.guidance), (Some("blurry"), 1.5));
+    // the decoder: the small one unless the full one is asked for ("decoder": "fast" or "full"; null counts as absent)
+    assert!(g.fast_decode, "the default is the fast decode");
+    for (d, want) in [(json!("full"), false), (json!("fast"), true), (Value::Null, true)] {
+        let (s, v) = r.v1(Some(KEY), &req(json!({ "response_format": "b64_json", "steps": 1, "decoder": d }))).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(r.backend.last.lock().unwrap().clone().unwrap().fast_decode, want, "decoder {d}");
+    }
     // the model can be named by id, by file name or left out
     for m in ["test-tiny", "model.safetensors", "Test model", ""] {
         let (s, v) = r.v1(Some(KEY), &req(json!({ "model": m, "steps": 1 }))).await;

@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="9ee465f0">Buriti - легкий и доступный локальный LLM-сервер на Rust</title>
-<meta data-i18n-a="c9d8148b" name="description" content="Buriti — небольшой локальный сервер на Rust с веб-интерфейсом на 34 языках. Он запускает модели GGUF, MLX и safetensors на собственном движке на чистом Rust или на llama.cpp, имеет встроенную командную строку (Buriti CLI) и отвечает в форматах API OpenAI, Anthropic и Ollama для редакторов кода и инструментов. Без телеметрии.">
+<title data-i18n="35eb8bf7">Buriti - модели ИИ на вашем компьютере, легко и приватно</title>
+<meta data-i18n-a="dbccfda1" name="description" content="Запускайте модели ИИ на собственном компьютере, без интернета и приватно. Buriti - небольшой локальный сервер на Rust с веб-интерфейсом на 34 языках. Он запускает модели GGUF, MLX и safetensors собственным движком на чистом Rust или через llama.cpp, имеет встроенную командную строку (Buriti CLI) и понимает форматы API OpenAI, Anthropic и Ollama для редакторов кода и инструментов. Без телеметрии.">
 <link rel="canonical" href="https://buriti.ai/ru/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -90,10 +90,17 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Логотип Buriti: пальма бурити с оранжевыми плодами на фоне зелёных холмов рядом со словом buriti" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Логотип Buriti: пальма бурити с оранжевыми плодами на фоне зелёных холмов рядом со словом buriti" width="1109" height="380">
-    <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="c7264dc2" class="lead">Лёгкий и дружелюбный локальный запускатель моделей ИИ, доступный каждому и адаптируемый к разным вычислительным и финансовым условиям. Небольшой локальный сервер на Rust с веб-интерфейсом на 34 языках, который запускает модели <strong>GGUF</strong>, <strong>MLX</strong> и <strong>safetensors</strong> и предлагает два движка на выбор: собственный <strong>движок Buriti на чистом Rust</strong> (основной) или <strong>llama.cpp</strong> (альтернативный). Также у него есть встроенная командная строка <strong>Buriti CLI</strong>, и он одновременно поддерживает три формата API (OpenAI, Anthropic и Ollama). Новое в 0.6.0: CLI, API, совместимый с Anthropic, и в формате Ollama, а также модели Safetensors.</p>
+    <h1 data-i18n="720cc6af">Запускайте модели ИИ на собственном компьютере</h1>
+    <p data-i18n="c0c84080" class="tagline">Без аккаунта, без облака, без телеметрии.</p>
+    <p data-i18n="f71c6ed2" class="lead">Скачайте один небольшой файл, выберите модель и общайтесь. Всё работает на вашем компьютере, даже скромном, а ваши чаты хранятся на вашем диске в зашифрованном виде.</p>
+    <p data-i18n="c7264dc2" class="lead detail">Лёгкий и дружелюбный локальный запускатель моделей ИИ, доступный каждому и адаптируемый к разным вычислительным и финансовым условиям. Небольшой локальный сервер на Rust с веб-интерфейсом на 34 языках, который запускает модели <strong>GGUF</strong>, <strong>MLX</strong> и <strong>safetensors</strong> и предлагает два движка на выбор: собственный <strong>движок Buriti на чистом Rust</strong> (основной) или <strong>llama.cpp</strong> (альтернативный). Также у него есть встроенная командная строка <strong>Buriti CLI</strong>, и он одновременно поддерживает три формата API (OpenAI, Anthropic и Ollama). Новое в 0.6.0: CLI, API, совместимый с Anthropic, и в формате Ollama, а также модели Safetensors.</p>
     <p data-i18n="3463c83b" class="sub">Один исполняемый файл размером около 16–20 МБ. Ваши чаты хранятся на вашем компьютере в зашифрованном виде. Без телеметрии: сеть используется только тогда, когда вы нажимаете загрузку.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Репозиторий GitHub</a> <a class="btn secondary" href="#build">Собрать из исходников</a></div>
+    <ol data-i18n-a="7d217280" class="steps" aria-label="Как начать: три шага">
+      <li data-i18n="c03036f4"><strong>Получите программу.</strong> Один исполняемый файл примерно на 16-20 MB, собирается из исходников за несколько минут (см. <a href="#build">Собрать из исходников</a>).</li>
+      <li data-i18n="01a7684f"><strong>Выберите модель.</strong> Возьмите одну из каталога (языковые модели GGUF, MLX или safetensors и модели изображений) с подсказкой для вашего ПК или укажите модель, которая уже есть на диске: ничего не копируется.</li>
+      <li data-i18n="4ddbf97e"><strong>Пользуйтесь.</strong> Запустите <code translate="no">buriti</code>: откроется браузер, и всё работает без интернета. Общайтесь, создавайте изображения или подключите свой редактор кода через Buriti Code (API OpenAI, Anthropic и Ollama).</li>
+    </ol>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Статус проекта">
       <li data-i18n="265f778d">написан на Rust</li>
       <li data-i18n="3159dad6">Модели GGUF, MLX и safetensors</li>

@@ -188,7 +188,6 @@
   "af772d24": "Rasin li yo anbrase tè imid la epi pwoteje sous ki bay rivyè yo nesans. Ant vèt pwofon fèy li yo ki gen fòm vantilatè ak briyans dore fwi li yo, buriti chanje peyizaj la an abri, manje ak memwa vivan sertão a.",
   "2b83bf18": "Chak vereda se yon souf frechè nan mitan sechrès la, yon rankont sakre ant tè, van ak dlo k ap koule. Pran swen buriti se pran swen sous ki kenbe Cerrado vivan epi k ap bat.",
   "26d4f982": "Nan kè Cerrado, kote solèy la chofe tè a epi orizon an sanble pa gen fen, buriti kanpe tankou gadyen silansye dlo yo. <strong>Kote gen buriti, gen dlo</strong>, yon pwomès ansyen ki gide vwayajè, bèt ak jenerasyon yo sou veredas yo.",
-  "9ee465f0": "Buriti - yon sèvè LLM lokal ki lejè e ki fasil pou itilize, ekri an Rust",
   "a8c0ecb4": "Motè pwòp nou an vs llama.cpp (build b12606): Intel Core i7-7500U (2 nwayo / 4 fil, AVX2 sèlman), 4 fil, CPU sèlman, Q4_K_M sof si yo endike otreman, egzekisyon altènatif, 3 wonn, medyàn, yon prompt apeprè 560 token, build devlopman (opt-level 3, san LTO), mezire 2026-11-24",
   "decbb2db": "Prefill (tok/s)",
   "21984ed2": "Jenerasyon (tok/s)",
@@ -252,7 +251,6 @@
   "c86b71c7": "Sou ARM64 motè pwòp la kòrèk (valide pa emilasyon, konpilasyon kwaze, yon otomatik tès ak runners CI) men aklè pi dousman pase llama.cpp: pa gen okenn vrè telefòn, Raspberry Pi oswa machin Windows ARM ki te teste, e chif vitès yo sòti nan runners CI pataje.",
   "6df87f42": "NEON: mezire nouvo nwayo <code>sdot</code> yo sou vrè ARM, answit apwoche vitès la ak llama.cpp (pwa re-anbale, <code>i8mm</code>).",
   "d09a9f11": "MLX: yon premye vrè tès alamen sou yon Mac (ti modèl, logits kont modèl float la, chat, vitès); answit plis fanmi modèl.",
-  "c9d8148b": "Buriti se yon ti sèvè lokal ekri an Rust ak yon entèfas wèb nan 34 lang. Li fè modèl GGUF, MLX ak safetensors mache ak pwòp motè pi Rust li a oswa ak llama.cpp, li gen yon liy kòmand entegre (Buriti CLI) epi li reponn ak fòma API OpenAI, Anthropic ak Ollama pou editè kòd ak zouti. Pa gen telemetri.",
   "5854780c": "Buriti CLI",
   "c7264dc2": "Yon egzekitè lokal ki lejè e zanmitay pou modèl AI, aksesib pou tout moun epi ki adapte ak diferan reyalite enfòmatik ak finansye. Yon ti sèvè lokal an Rust ak yon entèfas wèb nan 34 lang ki fè modèl <strong>GGUF</strong>, <strong>MLX</strong> ak <strong>safetensors</strong> mache, ak de motè pou chwazi: <strong>motè pi Rust</strong> pwòp Buriti a (prensipal la) oswa <strong>llama.cpp</strong> (altènatif la). Li gen tou yon liy kòmand entegre, <strong>Buriti CLI</strong>, epi li pale twa fòma API youn kote lòt (OpenAI, Anthropic ak Ollama). Nouvo nan 0.6.0: CLI a, API ki konpatib ak Anthropic ak nan fòma Ollama yo ak modèl Safetensors yo.",
   "3463c83b": "Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB. Chat ou yo estoke chifre sou machin ou. Pa gen telemetri: rezo a sèvi sèlman lè w klike sou yon telechajman.",
@@ -339,5 +337,14 @@
   "cb6966fc": "Poko nan vèsyon pwogram sa a: dekodaj espekilatif ak yon modèl draft ak modèl pèsonalize ki gen non. Tout sa ki make \"nouvo nan 0.6.0\" sou paj sa a (Buriti CLI, API ki konpatib ak Anthropic ak nan fòma Ollama yo, onglè Safetensors, continuous batching, repli otomatik sou llama.cpp) se nouvo e li te mwens teste pase rès la; pa gen anyen ladan l ki te eseye ak vrè kliyan twazyèm pati ni sou yon Mac. Aksè pa rezo a, selektè GPU a ak batri \"Ede nou teste Buriti\" nan 0.7.0 yo pi nouvo toujou: yo pa janm eseye yo sou yon dezyèm òdinatè, nan yon vrè navigatè ni ak yon lektè ekran.",
   "b3399851": "Fè tès yo ak <code>cargo test</code> (plis pase 1,400 tès inite nan 2026-12-10). Pwoblèm, rapò tès ki soti sou machin Linux, macOS ak ARM, ak revizyon tradiksyon byenveni nan <a href=\"https://github.com/brunoPetrim/buriti-public\">depo GitHub</a> la.",
   "dd936ca2": "Kreyasyon imaj (Modèl, onglè Kreyasyon imaj): ti modèl imaj (SD-Turbo, SDXS-512) trase yon imaj apati yon tèks sou òdinatè sa a, san nwaj ak san kont. Se sèlman motè pwòp la ki fè yo mache, sou CPU a, e yon imaj pran plizyè minit sou yon machin modès. Verifye lisans chak modèl anvan itilizasyon komèsyal; ou responsab sa w kreye a. Tèks demann lan pa janm anrejistre nan jounal; istwa a kenbe resèt la e li kenbe imaj la sèlman si w make opsyon sa a (dezaktive pa default).",
-  "f965d374": "Telefòn: lè aksè rezo a limen, fenèt li a montre yon kòd QR adrès la. Pwente kamera telefòn nan sou li (menm rezo Wi-Fi a) epi tape PIN ki parèt sou òdinatè a. Paj la adapte ak ti ekran yo."
+  "f965d374": "Telefòn: lè aksè rezo a limen, fenèt li a montre yon kòd QR adrès la. Pwente kamera telefòn nan sou li (menm rezo Wi-Fi a) epi tape PIN ki parèt sou òdinatè a. Paj la adapte ak ti ekran yo.",
+  "35eb8bf7": "Buriti - fè modèl AI mache sou pwòp òdinatè w, lejè e prive",
+  "dbccfda1": "Fè modèl AI mache sou pwòp òdinatè w, san entènèt e an prive. Buriti se yon ti sèvè lokal ekri an Rust ak yon entèfas wèb nan 34 lang. Li fè modèl GGUF, MLX ak safetensors mache ak pwòp motè Rust li a oswa ak llama.cpp, li gen yon liy kòmand entegre (Buriti CLI) epi li reponn nan fòma API OpenAI, Anthropic ak Ollama pou editè kòd ak zouti. Pa gen telemetri.",
+  "f71c6ed2": "Telechaje yon sèl ti fichye, chwazi yon modèl epi pale. Tout bagay mache sou machin ou, menm sou yon PC modès, epi konvèsasyon ou yo rete chifre sou disk ou.",
+  "7d217280": "Kijan pou kòmanse, an twa etap",
+  "c03036f4": "<strong>Pran li.</strong> Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB, konstwi depi sous la nan kèk minit (gade <a href=\"#build\">Konstwi depi sous</a>).",
+  "720cc6af": "Fè modèl AI mache sou pwòp òdinatè w",
+  "c0c84080": "Pa gen kont, pa gen nyaj, pa gen telemetri.",
+  "01a7684f": "<strong>Chwazi yon modèl.</strong> Chwazi youn nan katalòg la (modèl lang GGUF, MLX oswa safetensors, ak modèl imaj), ak yon konsèy pou PC ou, oswa montre yon modèl ou deja genyen sou disk: pa gen anyen ki kopye.",
+  "4ddbf97e": "<strong>Sèvi ak li.</strong> Lanse <code translate=\"no\">buriti</code>: navigatè w la louvri epi tout bagay mache san entènèt. Pale ak li, kreye imaj, oswa konekte editè kòd ou a atravè Buriti Code (API OpenAI, Anthropic ak Ollama)."
 }

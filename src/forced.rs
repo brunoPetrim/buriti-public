@@ -42,6 +42,8 @@ pub fn grammar(body: &Value, fmt: &ToolFormat, offered: &[String], choice: &Tool
         calls.push((name.as_str(), schema));
     }
     let shape = match fmt {
+        // the XML call has no JSON arguments object to constrain with this grammar builder: refuse, never silently relax
+        ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the XML call format of this model yet; use \"auto\".".into()),
         ToolFormat::Hermes { .. } => CallShape {
             before: "<tool_call>\n{\"name\": ",
             middle: ", \"arguments\": ",

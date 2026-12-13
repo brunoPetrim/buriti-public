@@ -293,7 +293,7 @@ impl LlamaServerEngine {
                 setting: &s.parallel,
                 ram_total_mb,
                 ram_available_mb,
-                model_bytes: std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0),
+                model_bytes: crate::fit::weights_bytes_of(&model), // every shard of a split model
                 kv_bytes_per_token: kv,
                 ctx: s.ctx_size,
                 cpu_threads: engine_threads(s.threads),

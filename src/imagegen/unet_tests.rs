@@ -82,6 +82,8 @@ struct Reference<'a> {
     cfg: &'a UNetConfig,
     st: &'a Store,
     conv_proj: bool,
+    /// the LCM guidance condition (`time_cond_proj_dim` values), added to the sinusoidal embedding before `linear_1`
+    cond: Option<Vec<f64>>,
 }
 
 fn silu(x: f64) -> f64 {
@@ -322,6 +324,12 @@ impl<'a> Reference<'a> {
             e[j] = (t * f).cos();
             e[half + j] = (t * f).sin();
         }
+        if let Some(cd) = &self.cond {
+            let p = self.lin(cd, 1, cd.len(), "time_embedding.cond_proj", c0, false);
+            for i in 0..c0 {
+                e[i] += p[i];
+            }
+        }
         let mut te = self.lin(&e, 1, c0, "time_embedding.linear_1", 4 * c0, true);
         te.iter_mut().for_each(|v| *v = silu(*v));
         let temb = self.lin(&te, 1, 4 * c0, "time_embedding.linear_2", 4 * c0, true);
@@ -385,6 +393,7 @@ fn cfg_sd_like() -> UNetConfig {
         groups: 4,
         eps: 1e-5,
         tf_eps: 1e-6,
+        time_cond_dim: None,
     }
 }
 
@@ -403,6 +412,7 @@ fn cfg_sdxs_like() -> UNetConfig {
         groups: 4,
         eps: 1e-5,
         tf_eps: 1e-6,
+        time_cond_dim: None,
     }
 }
 
@@ -417,7 +427,7 @@ fn compare(cfg: UNetConfig, conv_proj: bool, hw: usize, timestep: f32) {
     let st = Store::new();
     let tc = 5;
     let (x, ctx) = inputs(&cfg, hw, tc);
-    let reference = Reference { cfg: &cfg, st: &st, conv_proj };
+    let reference = Reference { cfg: &cfg, st: &st, conv_proj, cond: None };
     let want = reference.forward(&x, timestep as f64, &ctx, tc);
     let w = st.weights();
     let unet = UNet::load(&w, cfg.clone()).expect("the f64 reference and the plan disagree on the tensors");
@@ -469,7 +479,7 @@ fn load_names_the_missing_or_misshapen_tensor() {
     let cfg = cfg_sd_like();
     let st = Store::new();
     let (x, ctx) = inputs(&cfg, 8, 3);
-    Reference { cfg: &cfg, st: &st, conv_proj: false }.forward(&x, 1.0, &ctx, 3);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None }.forward(&x, 1.0, &ctx, 3);
     let all: Vec<(String, (Vec<usize>, Vec<f32>))> = st.map.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let build = |skip: Option<&str>, reshape: Option<&str>| {
         let list = all
@@ -509,7 +519,7 @@ fn forward_checks_shapes_and_cancels_and_reports_progress() {
     let cfg = cfg_sd_like();
     let st = Store::new();
     let (x, ctx) = inputs(&cfg, 8, 3);
-    Reference { cfg: &cfg, st: &st, conv_proj: false }.forward(&x, 1.0, &ctx, 3);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None }.forward(&x, 1.0, &ctx, 3);
     let w = st.weights();
     let u = UNet::load(&w, cfg.clone()).unwrap();
     let xt = Tensor::new(vec![1, 4, 8, 8], x.d.iter().map(|v| *v as f32).collect()).unwrap();
@@ -551,7 +561,15 @@ fn configs_from_the_real_diffusers_json() {
       "norm_eps":1e-05,"norm_num_groups":32,"out_channels":4,"transformer_layers_per_block":1,
       "up_block_types":["CrossAttnUpBlock2D","CrossAttnUpBlock2D","UpBlock2D"],"use_linear_projection":false}"#;
     assert_eq!(UNetConfig::from_json(sdxs).unwrap(), UNetConfig::sdxs_512());
-    assert!(UNetConfig::from_json(r#"{"time_cond_proj_dim":256,"block_out_channels":[32],"down_block_types":["DownBlock2D"],"up_block_types":["UpBlock2D"]}"#).is_err());
+    // LCM-Dreamshaper-v7 (SD 1.5 with the guidance input): the real unet/config.json fields
+    let lcm = r#"{"act_fn":"silu","addition_embed_type":null,"attention_head_dim":8,"block_out_channels":[320,640,1280,1280],"class_embed_type":null,
+      "cross_attention_dim":768,"down_block_types":["CrossAttnDownBlock2D","CrossAttnDownBlock2D","CrossAttnDownBlock2D","DownBlock2D"],
+      "encoder_hid_dim_type":null,"in_channels":4,"layers_per_block":2,"mid_block_type":"UNetMidBlock2DCrossAttn","norm_eps":1e-05,"norm_num_groups":32,
+      "out_channels":4,"time_cond_proj_dim":256,"time_embedding_type":"positional","transformer_layers_per_block":1,
+      "up_block_types":["UpBlock2D","CrossAttnUpBlock2D","CrossAttnUpBlock2D","CrossAttnUpBlock2D"],"use_linear_projection":false}"#;
+    assert_eq!(UNetConfig::from_json(lcm).unwrap(), UNetConfig::lcm_sd15());
+    assert!(UNetConfig::from_json(r#"{"time_cond_proj_dim":0,"block_out_channels":[32],"down_block_types":["DownBlock2D"],"up_block_types":["UpBlock2D"]}"#).is_err());
+    assert!(UNetConfig::from_json(r#"{"time_cond_proj_dim":"x","block_out_channels":[32],"down_block_types":["DownBlock2D"],"up_block_types":["UpBlock2D"]}"#).is_err());
     assert!(UNetConfig::from_json(r#"{"act_fn":"gelu"}"#).is_err());
     assert!(UNetConfig::from_json("{").is_err());
 }
@@ -568,4 +586,88 @@ fn the_plans_of_the_real_models_have_the_spec_channel_tables() {
     assert!(q.mid.is_none());
     assert_eq!(q.up.iter().map(|l| l.res.len()).collect::<Vec<_>>(), vec![2, 2, 2]);
     assert_eq!(q.up[0].res[0].cin, 2560);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the LCM guidance input (time_cond_proj): an f64 graph with the condition against the f32 UNet
+
+fn cfg_lcm_like() -> UNetConfig {
+    let mut c = cfg_sd_like();
+    c.time_cond_dim = Some(6);
+    c
+}
+
+fn cond_values(n: usize) -> Vec<f64> {
+    (0..n).map(|i| ((i as f64 + 1.0) * 0.9).sin() * 1.3).collect()
+}
+
+fn compare_cond(cfg: UNetConfig, cond: &[f64], timestep: f32) -> (f64, f64) {
+    let st = Store::new();
+    let tc = 5;
+    let hw = 8;
+    let (x, ctx) = inputs(&cfg, hw, tc);
+    let reference = Reference { cfg: &cfg, st: &st, conv_proj: false, cond: Some(cond.to_vec()) };
+    let want = reference.forward(&x, timestep as f64, &ctx, tc);
+    let w = st.weights();
+    let unet = UNet::load(&w, cfg.clone()).expect("the f64 reference and the plan disagree on the tensors");
+    let xt = Tensor::new(vec![1, cfg.in_channels, hw, hw], x.d.iter().map(|v| *v as f32).collect()).unwrap();
+    let ct = Tensor::new(vec![1, tc, cfg.cross_dim], ctx.iter().map(|v| *v as f32).collect()).unwrap();
+    let cf: Vec<f32> = cond.iter().map(|v| *v as f32).collect();
+    let got = unet.forward_cond(&xt, timestep, &ct, Some(&cf), &AtomicBool::new(false), &|_| {}).unwrap();
+    let scale = want.d.iter().fold(0f64, |a, v| a.max(v.abs()));
+    let err = got.data.iter().zip(&want.d).fold(0f64, |a, (g, w)| a.max((*g as f64 - w).abs()));
+    assert!(scale > 0.05, "the reference output is degenerate ({scale})");
+    (err, scale)
+}
+
+#[test]
+fn unet_with_the_guidance_input_matches_the_f64_reference() {
+    let cond = cond_values(6);
+    let (err, scale) = compare_cond(cfg_lcm_like(), &cond, 759.0);
+    assert!(err < 2e-3 * scale.max(1.0), "max abs error {err} against a reference scale of {scale}");
+}
+
+/// The condition must change the answer (otherwise the test above could pass with the input ignored), and a model with a condition
+/// refuses a call without it or with the wrong width, a model without one refuses a condition.
+#[test]
+fn the_guidance_input_changes_the_output_and_is_validated() {
+    let cfg = cfg_lcm_like();
+    let st = Store::new();
+    let (x, ctx) = inputs(&cfg, 8, 5);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: Some(cond_values(6)) }.forward(&x, 100.0, &ctx, 5);
+    let w = st.weights();
+    let unet = UNet::load(&w, cfg.clone()).unwrap();
+    let xt = Tensor::new(vec![1, 4, 8, 8], x.d.iter().map(|v| *v as f32).collect()).unwrap();
+    let ct = Tensor::new(vec![1, 5, cfg.cross_dim], ctx.iter().map(|v| *v as f32).collect()).unwrap();
+    let c1: Vec<f32> = cond_values(6).iter().map(|v| *v as f32).collect();
+    let c2: Vec<f32> = c1.iter().map(|v| v * -1.0 + 0.3).collect();
+    let no = AtomicBool::new(false);
+    let a = unet.forward_cond(&xt, 100.0, &ct, Some(&c1), &no, &|_| {}).unwrap();
+    let b = unet.forward_cond(&xt, 100.0, &ct, Some(&c2), &no, &|_| {}).unwrap();
+    let d = a.data.iter().zip(&b.data).fold(0f32, |m, (p, q)| m.max((p - q).abs()));
+    assert!(d > 1e-3, "the condition has no effect ({d})");
+    assert!(unet.forward(&xt, 100.0, &ct, &no, &|_| {}).unwrap_err().contains("needs the guidance"));
+    assert!(unet.forward_cond(&xt, 100.0, &ct, Some(&c1[..5]), &no, &|_| {}).unwrap_err().contains("5 values"));
+    let st2 = Store::new();
+    let plain = cfg_sd_like();
+    let (_, ctx2) = inputs(&plain, 8, 5);
+    Reference { cfg: &plain, st: &st2, conv_proj: false, cond: None }.forward(&inputs(&plain, 8, 5).0, 1.0, &ctx2, 5);
+    let w2 = st2.weights();
+    let u2 = UNet::load(&w2, plain.clone()).unwrap();
+    let ct2 = Tensor::new(vec![1, 5, plain.cross_dim], ctx2.iter().map(|v| *v as f32).collect()).unwrap();
+    assert!(u2.forward_cond(&xt, 1.0, &ct2, Some(&c1), &no, &|_| {}).unwrap_err().contains("no time condition"));
+}
+
+/// A guided model whose file has no `time_embedding.cond_proj` names the tensor.
+#[test]
+fn loading_a_guided_model_names_a_missing_cond_proj() {
+    let cfg = cfg_sd_like(); // the weights of a model without the input
+    let st = Store::new();
+    let (x, ctx) = inputs(&cfg, 8, 5);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None }.forward(&x, 1.0, &ctx, 5);
+    let w = st.weights();
+    let mut guided = cfg.clone();
+    guided.time_cond_dim = Some(6);
+    let e = UNet::load(&w, guided).err().expect("must fail");
+    assert!(e.contains("time_embedding.cond_proj"), "{e}");
 }

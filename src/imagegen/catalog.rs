@@ -13,6 +13,12 @@ macro_rules! concat_url {
     (OPENRAIL_TEXT) => {
         "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/LICENSE.md"
     };
+    (OPENRAIL_M_TEXT) => {
+        "https://huggingface.co/spaces/CompVis/stable-diffusion-license/resolve/14d42d09bffd871b1666a084fc954a50cff72ac0/license.txt"
+    };
+    (LCM, $rest:literal) => {
+        concat!("https://huggingface.co/SimianLuo/LCM_Dreamshaper_v7/resolve/a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5", $rest)
+    };
     (SDXS, $rest:literal) => {
         concat!("https://huggingface.co/IDKiro/sdxs-512-dreamshaper/resolve/76f720262bb051da75666b22c902a78c8e16c763", $rest)
     };
@@ -59,6 +65,11 @@ pub struct ImgEntry {
 impl ImgEntry {
     pub fn total_size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
+    }
+
+    /// True when the folder carries the small decoder next to the full one, so the page can offer the choice.
+    pub fn has_fast_decoder(&self) -> bool {
+        self.files.iter().any(|f| f.name == "vae_tiny.safetensors")
     }
 }
 
@@ -120,6 +131,39 @@ ImgEntry {
     sizes: &[256, 384, 512],
     guidance: 0.0,
     speed_note: "about 20 seconds for a 512 x 512 picture and about 5 seconds for 256 x 256 on a 2-core laptop processor (an estimate from the arithmetic of the model, not measured; about six times less work than SD-Turbo); a faster computer takes less",
+},
+ImgEntry {
+    id: "lcm-dreamshaper-v7",
+    name: "LCM Dreamshaper v7",
+    family: "SD 1.5 LCM",
+    files: &[
+        // the repository has only 32-bit weights (no fp16 file): the UNet alone is 3.4 GB
+        ImgFile { name: "unet.safetensors", url: concat_url!(LCM, "/unet/diffusion_pytorch_model.safetensors"), size: 3_438_495_328, sha256: "7be468469c513f8614a73423aa009581295fbd8c903703450632b2275c0145a9" },
+        ImgFile { name: "text_encoder.safetensors", url: concat_url!(LCM, "/text_encoder/model.safetensors"), size: 492_265_168, sha256: "66262104f5099c84ad0e6ec156acae57b2292caebd4d7b8699327fa745145b76" },
+        ImgFile { name: "vae.safetensors", url: concat_url!(LCM, "/vae/diffusion_pytorch_model.safetensors"), size: 334_643_268, sha256: "6bb865b3478d73053007b8a76f114010e26f1a1d2ea02dc0261464caa4289c2d" },
+        // the small decoder (TAESD, MIT; the same 9.8 MB file the SDXS folder ships, madebyollin/taesd, same SD 1.x latent space): decodes in about
+        // an eighth of the time of the full decoder above; the picture page lets the user choose (default: the small one)
+        ImgFile { name: "vae_tiny.safetensors", url: concat_url!(SDXS, "/vae/diffusion_pytorch_model.safetensors"), size: 9_793_292, sha256: "d7956d561b1efbd861ad9b03fd8f01510f9e87eddc07bdfd20837009433f6ee5" },
+        ImgFile { name: "vae_tiny_config.json", url: concat_url!(SDXS, "/vae/config.json"), size: 635, sha256: "ad96f19ac8241278e5a472fe8bfec939bc80addea71c17f2501019b712cda23d" },
+        ImgFile { name: "vocab.json", url: concat_url!(LCM, "/tokenizer/vocab.json"), size: 1_059_962, sha256: "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349" },
+        ImgFile { name: "merges.txt", url: concat_url!(LCM, "/tokenizer/merges.txt"), size: 524_619, sha256: "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a" },
+        ImgFile { name: "text_encoder_config.json", url: concat_url!(LCM, "/text_encoder/config.json"), size: 610, sha256: "52ecba4b372628a36c2f81ebb44168c4684c916e8379ecf7165d61746c326794" },
+        ImgFile { name: "unet_config.json", url: concat_url!(LCM, "/unet/config.json"), size: 1734, sha256: "49af23f70a2c86813bf1840421207a5269f27b0cd00f26585957e18595cfb816" },
+        ImgFile { name: "vae_config.json", url: concat_url!(LCM, "/vae/config.json"), size: 651, sha256: "227351a7b39cccf60b28d965af26cc0204a80a84a59f367df57b9ad5bdd27c59" },
+        ImgFile { name: "scheduler_config.json", url: concat_url!(LCM, "/scheduler/scheduler_config.json"), size: 539, sha256: "53b92058338ac5bee0713c90078f5ae113fe4372ee4d0b728dc5ca6b02f10482" },
+        // the model repository has no license file: this is the CreativeML Open RAIL-M text of its Stable Diffusion 1.5 / Dreamshaper base (the CompVis license page, pinned)
+        ImgFile { name: "LICENSE.md", url: concat_url!(OPENRAIL_M_TEXT), size: 14_385, sha256: "be351ebe7ac01bcdbb018639aadcfd38f136b7dc3f2a3d4d3a24db51d1b210ef" },
+    ],
+    license: "MIT (model page) on a CreativeML OpenRAIL-M base",
+    license_url: "https://huggingface.co/spaces/CompVis/stable-diffusion-license/blob/14d42d09bffd871b1666a084fc954a50cff72ac0/license.txt",
+    license_note: "The model page tags the weights MIT, but they were distilled from Dreamshaper 7, a Stable Diffusion 1.5 fine-tune licensed under CreativeML OpenRAIL-M, so the use restrictions of that license (a list of harmful uses, to be passed on to anyone you share the model with) are kept next to the model. Free to use, including commercially. Pictures can be wrong: faces and hands may be distorted and the model cannot write readable text. The small picture decoder it can use for a faster last step (TAESD, 9.8 MB) is MIT licensed.",
+    min_ram_mb: 4500,
+    default_steps: 4,
+    max_steps: 8,
+    default_size: 512,
+    sizes: &[256, 384, 512],
+    guidance: 8.0,
+    speed_note: "about 6 minutes for a 512 x 512 picture in 4 steps and about 2 minutes for 256 x 256 on a 2-core laptop processor (measured once on such a laptop while other programs were busy, so take it as a rough upper figure; the first picture is slower while the 3.4 GB of weights are read from the disk); fewer steps are faster and a faster computer takes less",
 }];
 
 #[cfg(test)]

@@ -9,6 +9,10 @@ pub(crate) mod f16;
 pub(crate) mod kvq8;
 mod ggml_tables;
 pub(crate) mod gguf;
+mod gguf_split;
+mod splitmap;
+#[cfg(test)]
+mod gguf_split_tests;
 mod kernels;
 mod mxfp4;
 pub(crate) mod lora;
@@ -41,10 +45,15 @@ pub(crate) use stopper::Stopper; // with `Utf8Stream`, for the pure tests of `cr
 mod stopper;
 mod tekken;
 mod tokenizer;
+mod laguna;
+mod glm;
 #[cfg(test)]
 pub(crate) use tokenizer::Tokenizer;
 mod ucat;
 mod gptoss;
+pub(crate) mod mla;
+#[path = "deepseek2/pretok.rs"]
+mod ds2_pretok;
 pub(crate) mod vision;
 pub(crate) mod vmath;
 
@@ -402,10 +411,7 @@ impl Engine for NativeEngine {
         self.stop().await;
         crate::hfmodel::gate::check_engine_start(s, "native", &self.paths)?; // MLX/HF: macOS gate
         let path = s.model_file(&self.paths)?;
-        // a split model (`name-00001-of-0000N.gguf`, D131): said before anything is read (the reader itself refuses it too)
-        if let Some(n) = crate::split::parts_of_path(&path) {
-            return Err(crate::errcode::coded("err_split_native", &[&n.to_string()], format!("This model is split in {n} files; the own engine reads one file. Use the llama.cpp engine.")));
-        }
+        // a split model (`name-00001-of-0000N.gguf`): the reader (`gguf_split.rs`) opens every shard and says which one is missing
         let threads = if s.threads > 0 {
             s.threads as usize
         } else {

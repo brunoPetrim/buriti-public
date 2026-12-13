@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="9ee465f0">Buriti - Rust로 만든 가볍고 접근하기 쉬운 로컬 LLM 서버</title>
-<meta data-i18n-a="c9d8148b" name="description" content="Buriti는 Rust로 작성된 작은 로컬 서버이며 34개 언어를 지원하는 웹 UI를 갖추고 있습니다. GGUF, MLX, safetensors 모델을 자체 순수 Rust 엔진 또는 llama.cpp로 실행하고, 내장 명령줄(Buriti CLI)을 제공하며, 코드 편집기와 도구를 위해 OpenAI, Anthropic, Ollama API 형식으로 응답합니다. 텔레메트리는 없습니다.">
+<title data-i18n="35eb8bf7">Buriti - AI 모델을 내 컴퓨터에서 실행, 가볍고 프라이빗하게</title>
+<meta data-i18n-a="dbccfda1" name="description" content="AI 모델을 내 컴퓨터에서 오프라인으로, 프라이빗하게 실행하세요. Buriti는 Rust로 만든 작은 로컬 서버로, 34개 언어의 웹 화면을 제공합니다. GGUF, MLX, safetensors 모델을 순수 Rust로 만든 자체 엔진이나 llama.cpp로 실행하고, 명령줄(Buriti CLI)도 내장했으며, 코드 편집기와 도구를 위해 OpenAI, Anthropic, Ollama API 형식에 응답합니다. 텔레메트리 없음.">
 <link rel="canonical" href="https://buriti.ai/ko/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -90,10 +90,17 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Buriti 로고: 초록 언덕 위에 주황색 열매가 달린 buriti 야자나무와 그 옆의 buriti 글자" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Buriti 로고: 초록 언덕 위에 주황색 열매가 달린 buriti 야자나무와 그 옆의 buriti 글자" width="1109" height="380">
-    <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="c7264dc2" class="lead">가볍고 사용하기 쉬운 로컬 AI 모델 실행기로, 누구나 쓸 수 있고 서로 다른 컴퓨팅 환경과 경제 사정에 맞게 조정할 수 있습니다. Rust로 작성된 작은 로컬 서버이며, 34개 언어의 웹 UI에서 <strong>GGUF</strong>, <strong>MLX</strong>, <strong>safetensors</strong> 모델을 실행하고, 두 가지 엔진 중에서 고를 수 있습니다. Buriti 자체의 <strong>순수 Rust 엔진</strong>(주 엔진) 또는 <strong>llama.cpp</strong>(대안)입니다. 내장 명령줄 <strong>Buriti CLI</strong>도 있으며, 세 가지 API 형식(OpenAI, Anthropic, Ollama)을 나란히 지원합니다. 0.6.0의 새 기능: CLI, Anthropic 호환 API와 Ollama 형식 API, Safetensors 모델.</p>
+    <h1 data-i18n="720cc6af">내 컴퓨터에서 AI 모델을 실행하세요</h1>
+    <p data-i18n="c0c84080" class="tagline">계정도, 클라우드도, 텔레메트리도 없습니다.</p>
+    <p data-i18n="f71c6ed2" class="lead">작은 파일 하나를 내려받고, 모델을 고르고, 대화하세요. 모든 것이 내 컴퓨터 안에서 실행되니 사양이 낮은 PC에서도 괜찮고, 대화 내용은 암호화되어 내 디스크에만 저장됩니다.</p>
+    <p data-i18n="c7264dc2" class="lead detail">가볍고 사용하기 쉬운 로컬 AI 모델 실행기로, 누구나 쓸 수 있고 서로 다른 컴퓨팅 환경과 경제 사정에 맞게 조정할 수 있습니다. Rust로 작성된 작은 로컬 서버이며, 34개 언어의 웹 UI에서 <strong>GGUF</strong>, <strong>MLX</strong>, <strong>safetensors</strong> 모델을 실행하고, 두 가지 엔진 중에서 고를 수 있습니다. Buriti 자체의 <strong>순수 Rust 엔진</strong>(주 엔진) 또는 <strong>llama.cpp</strong>(대안)입니다. 내장 명령줄 <strong>Buriti CLI</strong>도 있으며, 세 가지 API 형식(OpenAI, Anthropic, Ollama)을 나란히 지원합니다. 0.6.0의 새 기능: CLI, Anthropic 호환 API와 Ollama 형식 API, Safetensors 모델.</p>
     <p data-i18n="3463c83b" class="sub">실행 파일 하나, 약 16~20MB입니다. 대화는 암호화되어 내 컴퓨터에 저장됩니다. 텔레메트리 없음: 다운로드를 클릭할 때만 네트워크를 사용합니다.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 저장소</a> <a class="btn secondary" href="#build">소스에서 빌드</a></div>
+    <ol data-i18n-a="7d217280" class="steps" aria-label="시작하는 방법, 세 단계">
+      <li data-i18n="c03036f4"><strong>받기.</strong> 약 16~20 MB의 실행 파일 하나, 소스에서 몇 분이면 빌드됩니다(<a href="#build">소스에서 빌드</a> 참고).</li>
+      <li data-i18n="01a7684f"><strong>모델을 고르세요.</strong> 내 PC에 맞는 안내와 함께 카탈로그(GGUF, MLX, safetensors 언어 모델과 이미지 모델)에서 고르거나, 이미 디스크에 있는 모델을 가리키세요. 아무것도 복사하지 않습니다.</li>
+      <li data-i18n="4ddbf97e"><strong>사용하세요.</strong> <code translate="no">buriti</code>를 실행하면 브라우저가 열리고 모든 것이 오프라인으로 작동합니다. 대화하고, 이미지를 만들고, Buriti Code로 코드 편집기를 연결할 수 있습니다(OpenAI, Anthropic, Ollama API).</li>
+    </ol>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="프로젝트 상태">
       <li data-i18n="265f778d">Rust로 작성</li>
       <li data-i18n="3159dad6">GGUF, MLX, safetensors 모델</li>

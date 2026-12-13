@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="9ee465f0">Buriti - yon sèvè LLM lokal ki lejè e ki fasil pou itilize, ekri an Rust</title>
-<meta data-i18n-a="c9d8148b" name="description" content="Buriti se yon ti sèvè lokal ekri an Rust ak yon entèfas wèb nan 34 lang. Li fè modèl GGUF, MLX ak safetensors mache ak pwòp motè pi Rust li a oswa ak llama.cpp, li gen yon liy kòmand entegre (Buriti CLI) epi li reponn ak fòma API OpenAI, Anthropic ak Ollama pou editè kòd ak zouti. Pa gen telemetri.">
+<title data-i18n="35eb8bf7">Buriti - fè modèl AI mache sou pwòp òdinatè w, lejè e prive</title>
+<meta data-i18n-a="dbccfda1" name="description" content="Fè modèl AI mache sou pwòp òdinatè w, san entènèt e an prive. Buriti se yon ti sèvè lokal ekri an Rust ak yon entèfas wèb nan 34 lang. Li fè modèl GGUF, MLX ak safetensors mache ak pwòp motè Rust li a oswa ak llama.cpp, li gen yon liy kòmand entegre (Buriti CLI) epi li reponn nan fòma API OpenAI, Anthropic ak Ollama pou editè kòd ak zouti. Pa gen telemetri.">
 <link rel="canonical" href="https://buriti.ai/ht/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
 <link rel="alternate" hreflang="en" href="https://buriti.ai/">
@@ -90,10 +90,17 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Logo Buriti: yon palmis buriti ak fwi zoranj sou kolin vèt, bò mo buriti a" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Logo Buriti: yon palmis buriti ak fwi zoranj sou kolin vèt, bò mo buriti a" width="1109" height="380">
-    <h1 translate="no"><span class="caret">$</span> buriti --run-models-locally</h1>
-    <p data-i18n="c7264dc2" class="lead">Yon egzekitè lokal ki lejè e zanmitay pou modèl AI, aksesib pou tout moun epi ki adapte ak diferan reyalite enfòmatik ak finansye. Yon ti sèvè lokal an Rust ak yon entèfas wèb nan 34 lang ki fè modèl <strong>GGUF</strong>, <strong>MLX</strong> ak <strong>safetensors</strong> mache, ak de motè pou chwazi: <strong>motè pi Rust</strong> pwòp Buriti a (prensipal la) oswa <strong>llama.cpp</strong> (altènatif la). Li gen tou yon liy kòmand entegre, <strong>Buriti CLI</strong>, epi li pale twa fòma API youn kote lòt (OpenAI, Anthropic ak Ollama). Nouvo nan 0.6.0: CLI a, API ki konpatib ak Anthropic ak nan fòma Ollama yo ak modèl Safetensors yo.</p>
+    <h1 data-i18n="720cc6af">Fè modèl AI mache sou pwòp òdinatè w</h1>
+    <p data-i18n="c0c84080" class="tagline">Pa gen kont, pa gen nyaj, pa gen telemetri.</p>
+    <p data-i18n="f71c6ed2" class="lead">Telechaje yon sèl ti fichye, chwazi yon modèl epi pale. Tout bagay mache sou machin ou, menm sou yon PC modès, epi konvèsasyon ou yo rete chifre sou disk ou.</p>
+    <p data-i18n="c7264dc2" class="lead detail">Yon egzekitè lokal ki lejè e zanmitay pou modèl AI, aksesib pou tout moun epi ki adapte ak diferan reyalite enfòmatik ak finansye. Yon ti sèvè lokal an Rust ak yon entèfas wèb nan 34 lang ki fè modèl <strong>GGUF</strong>, <strong>MLX</strong> ak <strong>safetensors</strong> mache, ak de motè pou chwazi: <strong>motè pi Rust</strong> pwòp Buriti a (prensipal la) oswa <strong>llama.cpp</strong> (altènatif la). Li gen tou yon liy kòmand entegre, <strong>Buriti CLI</strong>, epi li pale twa fòma API youn kote lòt (OpenAI, Anthropic ak Ollama). Nouvo nan 0.6.0: CLI a, API ki konpatib ak Anthropic ak nan fòma Ollama yo ak modèl Safetensors yo.</p>
     <p data-i18n="3463c83b" class="sub">Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB. Chat ou yo estoke chifre sou machin ou. Pa gen telemetri: rezo a sèvi sèlman lè w klike sou yon telechajman.</p>
     <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Konstwi depi sous</a></div>
+    <ol data-i18n-a="7d217280" class="steps" aria-label="Kijan pou kòmanse, an twa etap">
+      <li data-i18n="c03036f4"><strong>Pran li.</strong> Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB, konstwi depi sous la nan kèk minit (gade <a href="#build">Konstwi depi sous</a>).</li>
+      <li data-i18n="01a7684f"><strong>Chwazi yon modèl.</strong> Chwazi youn nan katalòg la (modèl lang GGUF, MLX oswa safetensors, ak modèl imaj), ak yon konsèy pou PC ou, oswa montre yon modèl ou deja genyen sou disk: pa gen anyen ki kopye.</li>
+      <li data-i18n="4ddbf97e"><strong>Sèvi ak li.</strong> Lanse <code translate="no">buriti</code>: navigatè w la louvri epi tout bagay mache san entènèt. Pale ak li, kreye imaj, oswa konekte editè kòd ou a atravè Buriti Code (API OpenAI, Anthropic ak Ollama).</li>
+    </ol>
     <ul data-i18n-a="a5fbbe35" class="badges" aria-label="Eta pwojè a">
       <li data-i18n="265f778d">ekri an Rust</li>
       <li data-i18n="3159dad6">Modèl GGUF, MLX ak safetensors</li>

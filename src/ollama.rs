@@ -1338,7 +1338,7 @@ async fn ps(State(st): State<Shared>) -> Response {
         return Json(json!({ "models": [] })).into_response();
     }
     let all = local_models(&st, &loaded);
-    let size = st.settings.read().await.model_file(&st.paths).ok().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
+    let size = st.settings.read().await.model_file(&st.paths).ok().map_or(0, |p| crate::fit::weights_bytes_of(&p));
     let l = all.iter().find(|l| l.name == loaded);
     let d = l.map(details).unwrap_or_else(|| json!({ "parent_model": "", "format": "gguf", "family": "", "families": null, "parameter_size": "", "quantization_level": quant_of(&loaded) }));
     let dg = l.map(digest).unwrap_or_default();

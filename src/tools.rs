@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 
 use crate::engine::ChatMsg;
 
+pub mod xml;
+
 /// Papel interno (nunca vem da API: `parse_messages` só deixa passar os papéis da OpenAI) da mensagem de sistema do
 /// Llama 3 quando há ferramentas: o tokenizador escreve `Environment: ipython` antes da data e não apara o texto.
 pub const TOOLS_SYSTEM_ROLE: &str = "system+tools";
@@ -28,6 +30,14 @@ pub enum ToolFormat {
     Hermes { qwen3: bool, double_braces: bool, default_system: Option<&'static str> },
     /// Llama 3.1+ (JSON `{"name": ..., "parameters": {...}}`, papel `ipython` para o resultado).
     Llama3,
+    /// Qwen3-Coder XML (`<function=NAME><parameter=KEY>`, `src/tools/xml.rs`). `next`: the Qwen3-Coder-Next template (not the
+    /// 30B-A3B one). `schemas`: the offered tools, filled in by `plan` (the parser types the values by them); empty in the format
+    /// the tokenizer reports.
+    QwenXml { next: bool, schemas: Vec<xml::XmlTool> },
+    /// Qwen4-35B-A3B: the same XML calls as Qwen3-Coder-Next, but its own prompt layout (the tools text in the first system block after the
+    /// reasoning-effort sentence, a tool result is a turn with the role `tool`, calls written with nothing between them; `xml::render_q4`).
+    /// `schemas` as for `QwenXml`.
+    Qwen4Xml { schemas: Vec<xml::XmlTool> },
 }
 
 /// O que o modelo carregado sabe fazer com ferramentas.
@@ -56,10 +66,14 @@ impl ToolSupport {
         match self {
             ToolSupport::Yes(f) => json!({
                 "supported": true,
-                "format": match f { ToolFormat::Hermes { .. } => "hermes", ToolFormat::Llama3 => "llama3" },
+                "format": match f { ToolFormat::Hermes { .. } => "hermes", ToolFormat::Llama3 => "llama3", ToolFormat::QwenXml { .. } => "qwen_xml", ToolFormat::Qwen4Xml { .. } => "qwen4_xml" },
                 "valid_json_guaranteed": false,
-                "forced_choice": true,
-                "note": "With `tool_choice` \"auto\" the call is not constrained: the JSON may come out invalid (the raw text is returned in `content` with `buriti_tool_call_error`), and models under 3B often get the format wrong (prefer Qwen2.5/Qwen3 or Llama 3.1/3.2 of 7B/8B or more). With \"required\" or a named function the call is enforced by a grammar built from the parameters schema."
+                "forced_choice": !matches!(f, ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. }),
+                "note": if matches!(f, ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. }) {
+                    "XML calls (Qwen3-Coder): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."
+                } else {
+                    "With `tool_choice` \"auto\" the call is not constrained: the JSON may come out invalid (the raw text is returned in `content` with `buriti_tool_call_error`), and models under 3B often get the format wrong (prefer Qwen2.5/Qwen3 or Llama 3.1/3.2 of 7B/8B or more). With \"required\" or a named function the call is enforced by a grammar built from the parameters schema."
+                }
             }),
             ToolSupport::No(r) => json!({ "supported": false, "reason": r }),
         }
@@ -452,6 +466,12 @@ pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, Str
         }
         _ => {}
     }
+    // the XML parser types each value by the schema of the tool it belongs to
+    let fmt = match fmt {
+        ToolFormat::QwenXml { next, .. } => ToolFormat::QwenXml { next, schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::Qwen4Xml { .. } => ToolFormat::Qwen4Xml { schemas: tools.iter().map(xml::schema_of).collect() },
+        other => other,
+    };
     let messages = render_messages(&fmt, body.get("messages").unwrap_or(&Value::Null), &tools)?;
     Ok(Plan { messages, fmt, offered: tools.iter().map(|t| t.name.clone()).collect(), choice })
 }
@@ -522,6 +542,8 @@ pub fn render_messages(fmt: &ToolFormat, messages: &Value, tools: &[Tool]) -> Re
     match fmt {
         ToolFormat::Hermes { qwen3, double_braces, default_system } => render_hermes(&msgs, tools, *qwen3, *double_braces, *default_system),
         ToolFormat::Llama3 => render_llama3(&msgs, tools),
+        ToolFormat::QwenXml { next, .. } => xml::render(&msgs, tools, *next),
+        ToolFormat::Qwen4Xml { .. } => xml::render_q4(&msgs, tools),
     }
 }
 
@@ -747,6 +769,7 @@ pub fn parse_output(fmt: &ToolFormat, text: &str, offered: &[String], new_id: &m
     match fmt {
         ToolFormat::Hermes { .. } => parse_hermes(text, offered, new_id),
         ToolFormat::Llama3 => parse_llama3(text, offered, new_id),
+        ToolFormat::QwenXml { schemas, .. } | ToolFormat::Qwen4Xml { schemas } => xml::parse(text, offered, schemas, new_id),
     }
 }
 
@@ -802,6 +825,7 @@ impl ToolStream {
         let mode = match fmt {
             ToolFormat::Hermes { .. } => Mode::Pass,
             ToolFormat::Llama3 => Mode::Undecided,
+            ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } => Mode::Pass,
         };
         ToolStream { fmt: fmt.clone(), offered: offered.to_vec(), all: String::new(), sent: 0, mode }
     }
@@ -812,6 +836,7 @@ impl ToolStream {
         match self.fmt {
             ToolFormat::Hermes { .. } => self.feed_hermes(),
             ToolFormat::Llama3 => self.feed_llama(),
+            ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } => self.feed_xml(),
         }
     }
 
@@ -835,6 +860,24 @@ impl ToolStream {
                 break;
             }
         }
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_hermes`, for the XML format: the opener is `<tool_call>` or a complete `<function=NAME>` of an offered function.
+    fn feed_xml(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = xml::find_open(pending, &self.offered) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = xml::partial_open_len(pending, &self.offered);
         let emit = pending[..pending.len() - keep].trim_end().to_string();
         self.sent += emit.len();
         emit

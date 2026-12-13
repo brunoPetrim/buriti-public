@@ -61,7 +61,7 @@ pub fn idle_limit(setting: &str, ram_total_mb: u64, model_bytes: u64) -> Option<
 
 /// The limit for the machine and model of these settings.
 fn machine_limit(s: &Settings, paths: &Paths) -> Option<Duration> {
-    let model_bytes = s.model_file(paths).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+    let model_bytes = s.model_file(paths).ok().map(|p| crate::fit::weights_bytes_of(&p)).unwrap_or(0); // every shard of a split model
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     idle_limit(setting_for(s), sys.total_memory() / 1_048_576, model_bytes)

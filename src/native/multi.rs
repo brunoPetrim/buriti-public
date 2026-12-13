@@ -23,7 +23,7 @@ impl Model {
     /// Qwen3.5 (per-session recurrent state) and gpt-oss have their own passes, and the Mixture-of-Experts models keep the
     /// one-token path (their identity with `forward` is not covered by a test yet).
     pub(crate) fn multi_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.oss.is_none() && self.layers.iter().all(|l| l.moe.is_none())
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.layers.iter().all(|l| l.moe.is_none())
     }
 
     #[cfg(test)]
@@ -129,6 +129,7 @@ impl Model {
                 for h in 0..n_kv {
                     rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
+                super::mistral3::scale_q(qi, self.attn_temp, pos[i]);
                 #[allow(unused_mut)]
                 let mut dst = i;
                 #[cfg(test)]

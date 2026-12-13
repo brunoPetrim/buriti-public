@@ -170,11 +170,11 @@ class FakePage {
   async key(k) {
     this.keys.push(k);
     if (this.dlg) { if (k === "Escape") { this.dlg = null; this.focus = this.bugs.focusLost ? "" : "docs-btn"; } return; }
-    const tabs = ["gguf", "mlx", "st"];
+    const tabs = ["gguf", "mlx", "st", "img"]; // the last sub-tab of Models is image generation (0.8.0)
     const i = tabs.indexOf(this.sel);
     const dir = { ArrowRight: this.rtl ? -1 : 1, ArrowLeft: this.rtl ? 1 : -1 }[k];
-    if (dir) { this.sel = tabs[Math.max(0, Math.min(2, i + dir))]; this.focus = "mt-" + this.sel; }
-    if (k === "End") { this.sel = "st"; this.focus = "mt-st"; }
+    if (dir) { this.sel = tabs[Math.max(0, Math.min(3, i + dir))]; this.focus = "mt-" + this.sel; }
+    if (k === "End") { this.sel = "img"; this.focus = "mt-img"; }
     if (k === "Home") { this.sel = "gguf"; this.focus = "mt-gguf"; }
   }
   probe() {

@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use super::clip::{ClipConfig, ClipTextEncoder};
 use super::clip_tokenizer::ClipTokenizer;
+use super::lcm::{self, LcmConfig, LcmSchedule};
 use super::noise::Philox;
 use super::ops::{self, Tensor};
 use super::sched::{SchedConfig, Schedule};
@@ -101,15 +102,15 @@ impl<'a> Dump<'a> {
         self.shapes.push((name.to_string(), t.shape.clone()));
         Ok(())
     }
-    fn finish(&self, req: &GenRequest, sched: &Schedule) -> Result<(), String> {
+    fn finish(&self, req: &GenRequest, timesteps: &[usize], sigmas: &[f64], init_sigma: f64) -> Result<(), String> {
         let mut o = serde_json::Map::new();
         for (n, s) in &self.shapes {
             o.insert(format!("{n}.f32"), serde_json::json!(s));
         }
         let j = serde_json::json!({
             "dtype": "f32 little-endian, row-major",
-            "seed": req.seed, "steps": req.steps, "width": req.width, "height": req.height,
-            "timesteps": sched.timesteps, "sigmas": sched.sigmas, "init_sigma": sched.init_sigma,
+            "seed": req.seed, "steps": req.steps, "width": req.width, "height": req.height, "guidance": req.guidance,
+            "timesteps": timesteps, "sigmas": sigmas, "init_sigma": init_sigma,
             "tensors": o,
         });
         std::fs::write(self.dir.join("shapes.json"), serde_json::to_string_pretty(&j).unwrap_or_default()).map_err(|e| format!("cannot write shapes.json: {e}"))
@@ -126,6 +127,22 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
 
 fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
+}
+
+/// The small decoder a folder ships NEXT TO its full one (`vae_tiny.safetensors` + `vae_tiny_config.json`), when both files are there.
+pub(crate) fn tiny_extra_files(dir: &Path) -> Option<(std::path::PathBuf, &'static str)> {
+    let w = dir.join("vae_tiny.safetensors");
+    (w.is_file() && dir.join("vae_tiny_config.json").is_file()).then_some((w, "vae_tiny_config.json"))
+}
+
+/// Which decoder files to use: the extra small decoder when the request wants the fast decode and the folder ships it, else `None` (the
+/// folder's own `vae.safetensors`). Planted defects (tests only): 11 the request for the full decoder is ignored, 12 the small decoder is never used.
+pub(crate) fn pick_extra_decoder(dir: &Path, fast_decode: bool) -> Option<(std::path::PathBuf, &'static str)> {
+    if (fast_decode || taesd::plant(11)) && !taesd::plant(12) {
+        tiny_extra_files(dir)
+    } else {
+        None
+    }
 }
 
 fn need_file(dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
@@ -174,7 +191,22 @@ pub fn default_unet(kind: VaeKind) -> UNetConfig {
     }
 }
 
+/// True when `unet_config.json` of the folder has a `time_cond_proj_dim` (an LCM model: it takes the guidance as an input). Any problem
+/// reading it counts as "no": the real parse that follows reports it.
+fn folder_is_guided(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("unet_config.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .is_some_and(|v| v.get("time_cond_proj_dim").is_some_and(|x| !x.is_null()))
+}
+
 pub fn validate_request(req: &GenRequest) -> Result<(), String> {
+    validate_request_with(req, false)
+}
+
+/// `guided`: the model takes the guidance scale as an input (LCM), so the guidance must be 1 or more; the distilled models without
+/// that input must get 0 (or 1).
+pub fn validate_request_with(req: &GenRequest, guided: bool) -> Result<(), String> {
     if req.width == 0 || req.height == 0 || req.width % 64 != 0 || req.height % 64 != 0 {
         return Err("the picture width and height must be multiples of 64".into());
     }
@@ -184,7 +216,11 @@ pub fn validate_request(req: &GenRequest) -> Result<(), String> {
     if req.steps == 0 || req.steps > 50 {
         return Err("the number of steps must be 1 to 50".into());
     }
-    if req.guidance > 1.0 {
+    if guided {
+        if !(req.guidance >= 1.0 && req.guidance <= 20.0) {
+            return Err("this model takes a guidance scale from 1 to 20 (8 is the usual value)".into());
+        }
+    } else if req.guidance > 1.0 {
         return Err("this engine draws the distilled models without guidance (the guidance must be 0)".into());
     }
     Ok(())
@@ -213,7 +249,7 @@ fn run_inner(
     progress: &dyn Fn(Progress),
     dump: Option<&Path>,
 ) -> Result<(GenResult, Report), String> {
-    validate_request(req)?;
+    validate_request_with(req, folder_is_guided(dir))?;
     check_cancel(cancel)?;
     let t_all = Instant::now();
     let mut rep = Report::default();
@@ -228,17 +264,33 @@ fn run_inner(
     let merges = need_file(dir, "merges.txt")?;
     let te_file = need_file(dir, "text_encoder.safetensors")?;
     let unet_file = need_file(dir, "unet.safetensors")?;
-    let vae_file = need_file(dir, "vae.safetensors")?;
+    let full_vae_file = need_file(dir, "vae.safetensors")?;
     let vae_kind = detect_vae(dir)?;
+    // a folder that ships the small decoder next to the full one (LCM): the request picks which decodes the picture
+    let tiny_extra = pick_extra_decoder(dir, req.fast_decode);
+    let vae_file = tiny_extra.as_ref().map(|t| t.0.clone()).unwrap_or(full_vae_file);
     let ucfg = match dir.join("unet_config.json") {
         p if p.is_file() => UNetConfig::from_json(&read_text(&p)?)?,
         _ => default_unet(vae_kind),
     };
-    let scfg = match dir.join("scheduler_config.json") {
-        p if p.is_file() => SchedConfig::from_json(&read_text(&p)?)?,
-        _ => SchedConfig::sd_turbo(),
+    // a model with a guidance input is an LCM model: its own scheduler (fresh noise between steps), one UNet pass per step, the
+    // guidance embedding as the extra input; every other model keeps the Euler path
+    let lcm_plan: Option<(LcmSchedule, Vec<f32>)> = match ucfg.time_cond_dim {
+        Some(d) => {
+            let lcfg = LcmConfig::from_json(&read_text(&need_file(dir, "scheduler_config.json")?)?)?;
+            Some((LcmSchedule::new(&lcfg, req.steps as usize)?, lcm::guidance_embedding(req.guidance as f64, d)))
+        }
+        None => None,
     };
-    let sched = Schedule::new(&scfg, req.steps as usize)?;
+    let sched = if lcm_plan.is_some() {
+        None
+    } else {
+        let scfg = match dir.join("scheduler_config.json") {
+            p if p.is_file() => SchedConfig::from_json(&read_text(&p)?)?,
+            _ => SchedConfig::sd_turbo(),
+        };
+        Some(Schedule::new(&scfg, req.steps as usize)?)
+    };
 
     // ---- text ----
     progress(Progress { stage: "text", step: 0, steps: 1 });
@@ -266,8 +318,12 @@ fn run_inner(
     // ---- noise ----
     let (lh, lw) = ((req.height / 8) as usize, (req.width / 8) as usize);
     let shape = [1usize, ucfg.in_channels, lh, lw];
-    let noise = Philox::new(req.seed).randn(shape.iter().product());
-    let mut x = sched.initial_latent(&noise, &shape)?;
+    let mut rng = Philox::new(req.seed);
+    let noise = rng.randn(shape.iter().product());
+    let mut x = match &sched {
+        Some(s) => s.initial_latent(&noise, &shape)?,
+        None => Tensor::new(shape.to_vec(), noise.clone())?, // LCM: the initial noise has standard deviation 1
+    };
     if let Some(d) = dumper.as_mut() {
         d.put("noise", &Tensor::new(shape.to_vec(), noise.clone())?)?;
         d.put("text_context", &ctx)?;
@@ -280,18 +336,37 @@ fn run_inner(
     {
         let w = Weights::open(&unet_file)?;
         let unet = UNet::load(&w, ucfg.clone())?;
-        let n = sched.steps();
+        let n = req.steps as usize;
         for k in 0..n {
             check_cancel(cancel)?;
             progress(Progress { stage: "unet", step: k as u32, steps: n as u32 });
             let ts = Instant::now();
-            let inp = sched.scale_input(&x, k);
-            let eps = unet.forward(&inp, sched.timesteps[k] as f32, &ctx, cancel, &|_| {})?;
-            drop(inp);
+            let eps = match (&sched, &lcm_plan) {
+                (Some(s), _) => {
+                    let inp = s.scale_input(&x, k);
+                    unet.forward(&inp, s.timesteps[k] as f32, &ctx, cancel, &|_| {})?
+                }
+                (None, Some((l, cond))) => unet.forward_cond(&x, l.timesteps[k] as f32, &ctx, Some(cond), cancel, &|_| {})?,
+                (None, None) => return Err("no schedule".into()),
+            };
             if let Some(d) = dumper.as_mut() {
                 d.put(&format!("unet_out_{k}"), &eps)?;
             }
-            sched.step(&mut x, &eps, k)?;
+            match (&sched, &lcm_plan) {
+                (Some(s), _) => s.step(&mut x, &eps, k)?,
+                (None, Some((l, _))) => {
+                    // the fresh noise of step k is the next draw of the generator (Philox offset k + 1); the last step has none
+                    let fresh = if k + 1 < n { Some(rng.randn(x.data.len())) } else { None };
+                    if let (Some(d), Some(z)) = (dumper.as_mut(), &fresh) {
+                        d.put(&format!("noise_step_{k}"), &Tensor::new(x.shape.clone(), z.clone())?)?;
+                    }
+                    l.step(&mut x, &eps, k, fresh.as_deref())?;
+                    if let Some(d) = dumper.as_mut() {
+                        d.put(&format!("latent_after_{k}"), &x)?;
+                    }
+                }
+                (None, None) => {}
+            }
             rep.unet_step_s.push(ts.elapsed().as_secs_f64());
         }
         progress(Progress { stage: "unet", step: n as u32, steps: n as u32 });
@@ -308,13 +383,18 @@ fn run_inner(
     let t2 = Instant::now();
     let img = {
         let w = Weights::open(&vae_file)?;
-        let img = match vae_kind {
+        let kind = if tiny_extra.is_some() { VaeKind::Tiny } else { vae_kind };
+        let img = match kind {
             VaeKind::Full => {
                 let vae = Vae::load(&w)?;
                 vae.decode(&x, &|_| {}, cancel)?
             }
             VaeKind::Tiny => {
-                let tcfg = match dir.join("vae_config.json") {
+                let cfg_file = match &tiny_extra {
+                    Some(t) => dir.join(&t.1),
+                    None => dir.join("vae_config.json"),
+                };
+                let tcfg = match cfg_file {
                     p if p.is_file() => TaesdConfig::from_json(&read_text(&p)?)?,
                     _ => TaesdConfig::sdxs(),
                 };
@@ -330,7 +410,11 @@ fn run_inner(
         return Err("the decoded picture has an unexpected size".into());
     }
     if let Some(d) = dumper.as_ref() {
-        d.finish(req, &sched)?;
+        match (&sched, &lcm_plan) {
+            (Some(s), _) => d.finish(req, &s.timesteps, &s.sigmas, s.init_sigma)?,
+            (None, Some((l, _))) => d.finish(req, &l.timesteps, &[], 1.0)?,
+            (None, None) => {}
+        }
     }
     rep.total_s = t_all.elapsed().as_secs_f64();
     rep.peak_mb = peak_resident_bytes() as f64 / 1048576.0;
@@ -339,7 +423,7 @@ fn run_inner(
             "[imagegen] text {:.2}s, unet {:.2}s ({} steps: {:?}), vae {:.2}s, total {:.2}s, peak resident {:.0} MiB",
             rep.text_s,
             rep.unet_s,
-            sched.steps(),
+            req.steps,
             rep.unet_step_s.iter().map(|s| format!("{s:.2}")).collect::<Vec<_>>(),
             rep.vae_s,
             rep.total_s,
@@ -356,7 +440,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn req(w: u32, h: u32, steps: u32) -> GenRequest {
-        GenRequest { prompt: "x".into(), negative_prompt: None, width: w, height: h, steps, seed: 1, guidance: 0.0 }
+        GenRequest { prompt: "x".into(), negative_prompt: None, width: w, height: h, steps, seed: 1, guidance: 0.0, fast_decode: true }
     }
 
     #[test]
@@ -370,6 +454,32 @@ mod tests {
         let mut r = req(512, 512, 1);
         r.guidance = 7.5;
         assert!(validate_request(&r).is_err());
+    }
+
+    /// A model with a guidance input (LCM) takes 1 to 20 and refuses 0; the others keep refusing more than 1.
+    #[test]
+    fn guided_models_take_a_guidance_scale_and_the_others_do_not() {
+        let mut r = req(512, 512, 4);
+        for (g, ok) in [(8.0f32, true), (1.0, true), (20.0, true), (0.0, false), (0.5, false), (21.0, false), (f32::NAN, false)] {
+            r.guidance = g;
+            assert_eq!(validate_request_with(&r, true).is_ok(), ok, "guidance {g}");
+        }
+        r.guidance = 8.0;
+        assert!(validate_request_with(&r, false).is_err());
+        r.guidance = 0.0;
+        assert!(validate_request_with(&r, false).is_ok());
+    }
+
+    #[test]
+    fn a_folder_is_guided_when_its_unet_config_says_so() {
+        let d = tmp("guided");
+        assert!(!folder_is_guided(&d));
+        std::fs::write(d.join("unet_config.json"), r#"{"time_cond_proj_dim":256}"#).unwrap();
+        assert!(folder_is_guided(&d));
+        std::fs::write(d.join("unet_config.json"), r#"{"time_cond_proj_dim":null}"#).unwrap();
+        assert!(!folder_is_guided(&d));
+        std::fs::write(d.join("unet_config.json"), "not json").unwrap();
+        assert!(!folder_is_guided(&d));
     }
 
     #[test]
@@ -430,6 +540,22 @@ mod tests {
         assert!(detect_vae(&d).is_err());
     }
 
+    /// LCM ships a small decoder next to the full one: the request picks, a half-downloaded pair counts as absent, other folders ignore it.
+    #[test]
+    fn the_request_picks_between_the_small_and_the_full_decoder() {
+        let d = tmp("pick");
+        assert!(pick_extra_decoder(&d, true).is_none(), "no extra decoder in the folder");
+        write_st(&d.join("vae_tiny.safetensors"), &["decoder.layers.0.weight"]);
+        assert!(pick_extra_decoder(&d, true).is_none(), "the config is missing: not a usable pair");
+        std::fs::write(d.join("vae_tiny_config.json"), r#"{"_class_name":"AutoencoderTiny"}"#).unwrap();
+        let (f, c) = pick_extra_decoder(&d, true).expect("fast decode with the pair present");
+        assert_eq!(f, d.join("vae_tiny.safetensors"));
+        assert_eq!(c, "vae_tiny_config.json");
+        assert!(pick_extra_decoder(&d, false).is_none(), "the full decoder was asked for");
+        std::fs::remove_file(d.join("vae_tiny.safetensors")).unwrap();
+        assert!(pick_extra_decoder(&d, true).is_none(), "the weights are missing");
+    }
+
     #[test]
     fn the_default_unet_follows_the_decoder() {
         assert_eq!(default_unet(VaeKind::Tiny), UNetConfig::sdxs_512());
@@ -468,7 +594,8 @@ mod tests {
         };
         let out = PathBuf::from(std::env::var("BURITI_IMG_OUT").unwrap_or_else(|_| "image.png".into()));
         let dump = std::env::var("BURITI_IMG_DUMP").ok().map(PathBuf::from);
-        let r = GenRequest { prompt, negative_prompt: None, width: w, height: h, steps, seed, guidance: 0.0 };
+        let guidance: f32 = std::env::var("BURITI_IMG_GUIDANCE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let r = GenRequest { prompt, negative_prompt: None, width: w, height: h, steps, seed, guidance, fast_decode: std::env::var("BURITI_IMG_DECODER").map(|v| v != "full").unwrap_or(true) };
         let (res, rep) = run(&model, &r, &AtomicBool::new(false), &|p| eprintln!("progress {} {}/{}", p.stage, p.step, p.steps), dump.as_deref()).expect("generation failed");
         let img = super::super::vae::RgbImage { width: res.width as usize, height: res.height as usize, rgb: res.rgb };
         img.write_png(&out).expect("png");

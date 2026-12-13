@@ -762,7 +762,7 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
     let status = eng.status().await;
     let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
     let (ram_total_mb, ram_available_mb) = measure_ram();
-    let chat_bytes = chat_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+    let chat_bytes = chat_file.as_ref().map(|p| crate::fit::weights_bytes_of(p)).unwrap_or(0);
     let embed_bytes = match &target {
         Target::Dedicated { path, .. } => std::fs::metadata(path).ok().map(|m| m.len()),
         Target::Chat => None,
@@ -837,7 +837,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Response {
     let status = active(&st).await.status().await;
     let chat_on_gpu = status.message.as_deref().is_some_and(crate::errcode::is_gpu_on);
     let (ram_total_mb, ram_available_mb) = measure_ram();
-    let chat_bytes = chat_file.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+    let chat_bytes = chat_file.as_ref().map(|p| crate::fit::weights_bytes_of(p)).unwrap_or(0);
     let vram_mb = crate::fim::read_vram_mb(crate::fim::gpu_name_from_status(status.message.as_deref()).as_deref()).await; // D78
     let base = PlanInput { ram_total_mb, ram_available_mb, vram_mb, chat_on_gpu, chat_bytes, embed_bytes: None };
     let current = plan(&base);

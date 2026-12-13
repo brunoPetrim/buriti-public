@@ -633,7 +633,7 @@ async fn a_redirect_to_another_address_stops_the_download_and_leaves_nothing() {
 }
 
 #[test]
-fn the_reader_of_the_own_engine_refuses_a_split_model_with_a_clear_message() {
+fn the_reader_of_the_own_engine_names_the_missing_shard_of_a_split_model() {
     // a GGUF header with `split.count` = 3 (what llama.cpp's gguf-split writes into every shard)
     let mut b: Vec<u8> = b"GGUF".to_vec();
     b.extend_from_slice(&3u32.to_le_bytes());
@@ -649,11 +649,11 @@ fn the_reader_of_the_own_engine_refuses_a_split_model_with_a_clear_message() {
     let dir = tmp("gguf");
     let p = dir.join("m-00001-of-00003.gguf");
     std::fs::write(&p, &b).unwrap();
-    let e = crate::native::gguf::Gguf::open(&p).err().expect("a split model must be refused");
-    assert_eq!(errcode::code_of(&e).as_deref(), Some("err_split_native"), "{e}");
+    let e = crate::native::gguf::Gguf::open(&p).err().expect("an incomplete split model must be refused");
+    assert_eq!(errcode::code_of(&e).as_deref(), Some("err_split_missing"), "{e}");
     let (_, args, en) = errcode::parse(&e).unwrap();
-    assert_eq!(args, ["3"]);
-    assert!(en.contains("split in 3 files") && en.contains("llama.cpp"), "{en}");
+    assert_eq!(args, ["m-00002-of-00003.gguf", "2", "3"]);
+    assert!(en.contains("incomplete") && en.contains("shard 2 of 3"), "{en}");
     // and by the name alone, before anything is read
     assert_eq!(crate::split::parts_of_path(&p), Some(3));
     // read_source ignores a note that is not ours

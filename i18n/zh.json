@@ -188,7 +188,6 @@
   "af772d24": "它的根系拥抱湿润的土壤，守护孕育河流的泉源。在扇形叶片的深绿与果实的金色光泽之间，buriti把大地化作庇护所、食物，以及sertão鲜活的记忆。",
   "2b83bf18": "每一条vereda都是干旱之中的一缕清凉气息，是大地、风与流水的神圣相会。守护buriti，就是守护那让Cerrado生机勃勃、脉动不息的源泉。",
   "26d4f982": "在Cerrado的心脏地带，阳光温暖大地，地平线仿佛没有尽头，buriti如同水的沉默守护者般屹立。<strong>有buriti的地方就有水</strong>，这是一个古老的承诺，沿着veredas为旅人、动物和世世代代指引方向。",
-  "9ee465f0": "Buriti - 用 Rust 编写的轻量、易用的本地 LLM 服务器",
   "a8c0ecb4": "自研引擎与 llama.cpp 对比（build b12606）：Intel Core i7-7500U（2 核 / 4 线程，仅 AVX2），4 线程，仅 CPU，除特别注明外均为 Q4_K_M，交错运行，3 轮，取中位数，提示词约 560 个 token，开发版构建（opt-level 3，无 LTO），测量日期 2026-11-24",
   "decbb2db": "Prefill (tok/s)",
   "21984ed2": "生成 (tok/s)",
@@ -252,7 +251,6 @@
   "c86b71c7": "在 ARM64 上，自有引擎是正确的（通过模拟、交叉编译、自检和 CI runner 验证），但明显比 llama.cpp 慢：没有测试过真实的手机、Raspberry Pi 或 Windows ARM 机器，速度数据来自共享的 CI runner。",
   "6df87f42": "NEON：在真实 ARM 上测量新的 <code>sdot</code> kernel，然后让速度接近 llama.cpp（重新打包的权重、<code>i8mm</code>）。",
   "d09a9f11": "MLX：先在 Mac 上手动做第一次真实测试（小模型、与 float 模型对比 logits、聊天、速度）；然后支持更多模型系列。",
-  "c9d8148b": "Buriti 是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面。它可以用自带的纯 Rust 引擎或 llama.cpp 运行 GGUF、MLX 和 safetensors 模型，内置命令行（Buriti CLI），并为代码编辑器和工具提供 OpenAI、Anthropic 和 Ollama 三种 API 格式。无遥测。",
   "5854780c": "Buriti CLI",
   "c7264dc2": "一个轻量、友好的本地 AI 模型运行器，人人可用，并能适应不同的计算条件和经济条件。它是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面，可运行 <strong>GGUF</strong>、<strong>MLX</strong> 和 <strong>safetensors</strong> 模型，并提供两种引擎供选择：Buriti 自带的<strong>纯 Rust 引擎</strong>（主引擎）或 <strong>llama.cpp</strong>（备选）。它还内置命令行 <strong>Buriti CLI</strong>，并同时支持三种 API 格式（OpenAI、Anthropic 和 Ollama）。0.6.0 新增：CLI、兼容 Anthropic 的 API 和 Ollama 格式的 API，以及 Safetensors 模型。",
   "3463c83b": "一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。",
@@ -339,5 +337,14 @@
   "cb6966fc": "此版本的程序中尚未提供：使用草稿模型的推测解码，以及按名称自定义的模型。本页中所有标有“0.6.0 新增”的内容（Buriti CLI、兼容 Anthropic 和 Ollama 格式的 API、Safetensors 标签页、连续批处理、自动回退到 llama.cpp）都是新的，测试比其余部分少；这些都没有用真实的第三方客户端或在 Mac 上试过。0.7.0 的网络访问、GPU 选择器和“帮助我们测试 Buriti”检查更新：它们从未在第二台电脑上、真实浏览器中或配合屏幕阅读器试过。",
   "b3399851": "用 <code>cargo test</code> 运行测试（截至 2026-12-10 有 1,400 多个单元测试）。欢迎在 <a href=\"https://github.com/brunoPetrim/buriti-public\">GitHub 仓库</a>提交 issue、Linux、macOS 和 ARM 机器的测试报告以及翻译审校。",
   "dd936ca2": "图像生成(模型,图像生成标签页):小型图像模型(SD-Turbo、SDXS-512)在这台电脑上根据文字绘制图片,无需云端,也无需账号。只有自有引擎在 CPU 上运行它们,在配置较低的电脑上一张图需要几分钟。商用前请查看每个模型的许可证;你对所生成的内容负责。提示词从不写入日志;历史记录保存配方,只有勾选该选项(默认关闭)才会保存图片。",
-  "f965d374": "手机:开启网络访问后,其窗口会显示地址的二维码。用手机相机(同一 Wi-Fi 网络)扫描,然后输入电脑上显示的 PIN。页面会适配小屏幕。"
+  "f965d374": "手机:开启网络访问后,其窗口会显示地址的二维码。用手机相机(同一 Wi-Fi 网络)扫描,然后输入电脑上显示的 PIN。页面会适配小屏幕。",
+  "35eb8bf7": "Buriti - 在你自己的电脑上运行 AI 模型，轻巧又私密",
+  "dbccfda1": "在你自己的电脑上离线、私密地运行 AI 模型。Buriti 是用 Rust 编写的小型本地服务器，网页界面支持 34 种语言。它可用纯 Rust 自研引擎或 llama.cpp 运行 GGUF、MLX 和 safetensors 模型，内置命令行（Buriti CLI），并为代码编辑器和各类工具提供 OpenAI、Anthropic 和 Ollama 格式的 API。无遥测。",
+  "f71c6ed2": "下载一个小文件，选个模型，就能开始聊天。一切都在你的电脑上运行，配置一般的电脑也行，聊天记录加密保存在你的硬盘里。",
+  "7d217280": "三步开始使用",
+  "c03036f4": "<strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href=\"#build\">从源码构建</a>）。",
+  "720cc6af": "在你自己的电脑上运行 AI 模型",
+  "c0c84080": "无需账号，无需云端，无遥测。",
+  "01a7684f": "<strong>选一个模型。</strong> 从目录中挑选（GGUF、MLX 或 safetensors 语言模型，以及图像模型），并附有适合你电脑的提示；也可以指向你磁盘上已有的模型：不会复制任何文件。",
+  "4ddbf97e": "<strong>开始使用。</strong> 运行 <code translate=\"no\">buriti</code>：浏览器会自动打开，一切都可离线使用。可以聊天、生成图片，或通过 Buriti Code 连接你的代码编辑器（OpenAI、Anthropic 和 Ollama API）。"
 }

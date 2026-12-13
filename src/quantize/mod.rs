@@ -9,7 +9,7 @@
 //! Errors and warnings are coded strings (`errcode::coded`): the UI translates them by their `err_quant_*` /
 //! `warn_quant_*` code. Pure Rust, no platform-specific API: it compiles on Windows, Linux, macOS and ARM.
 
-mod header;
+pub(crate) mod header;
 pub(crate) mod kernels;
 mod rules;
 #[cfg(test)]
@@ -237,6 +237,10 @@ fn nelements(dims: &[u64]) -> Option<u64> {
 impl Source {
     fn open(path: &Path) -> Result<Source, String> {
         let gguf = Gguf::open(path)?;
+        if !gguf.shards.is_empty() {
+            let n = gguf.shards.len().to_string();
+            return Err(coded("err_split_native", &[&n], format!("This model is split in {n} files and this tool reads one file. Use the llama.cpp engine.")));
+        }
         let len = gguf.mmap.len() as u64;
         let alignment = gguf.meta.get("general.alignment").and_then(Value::as_u64).unwrap_or(32).max(1) as usize;
         let hdr = header::scan(&gguf.mmap, alignment)?;

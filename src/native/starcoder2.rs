@@ -227,12 +227,17 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         inv_freq_local: inv_freq.clone(),
         inv_freq,
         inv_freq_long: Vec::new(),
+        attn_temp: None,
         n_ctx_orig: n_ctx_train,
         sc2: Some(Sc2 { layers, out_norm_b, ones: vec![1.0; n_ff.max(2048)] }),
         q35: None,
+        q4x: None,
         mrope: None,
         lora: None,
+        lag: None,
         oss: None,
+        ds2: None,
+        glm: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }

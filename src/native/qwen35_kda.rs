@@ -63,7 +63,7 @@ impl KdaLayer {
 }
 
 /// `out[t][r] = dot(w[r], x[t])` for `n` rows of `x` (`e` wide); the same `dot8` order for one row or many.
-fn project(w: &[f32], rows: usize, x: &[f32], e: usize, n: usize) -> Vec<f32> {
+pub(super) fn project(w: &[f32], rows: usize, x: &[f32], e: usize, n: usize) -> Vec<f32> {
     let mut out = vec![0f32; n * rows];
     for t in 0..n {
         for r in 0..rows {
@@ -74,7 +74,7 @@ fn project(w: &[f32], rows: usize, x: &[f32], e: usize, n: usize) -> Vec<f32> {
 }
 
 /// Causal depthwise convolution + SiLU over `n` tokens of `ch` channels; updates the history in `hist`.
-fn conv_silu(x: &[f32], n: usize, ch: usize, taps: &[f32], k: usize, hist: &mut [f32]) -> Vec<f32> {
+pub(super) fn conv_silu(x: &[f32], n: usize, ch: usize, taps: &[f32], k: usize, hist: &mut [f32]) -> Vec<f32> {
     let mut out = vec![0f32; n * ch];
     let mut new_hist = vec![0f32; ch * (k - 1)];
     for c in 0..ch {
@@ -147,3 +147,7 @@ pub(super) fn kda_mixer(l: &KdaLayer, st: &mut KdaState, x: &[f32], n: usize) ->
     }
     project(&l.wo, e, &o, hs, n)
 }
+
+/// GLM-5.3-Flash (`glm5-next`) variant of the mixer (gate with a lower bound, direct `ssm_a`, norm epsilon from the file): gl2, 2026-12-12.
+#[path = "glm/kda.rs"]
+pub(super) mod glm_kda;

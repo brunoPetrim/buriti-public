@@ -70,6 +70,15 @@ on:
         description: "Diagnostic (D176): run the own engine with BURITI_ROPE_F64=1 (the sine and cosine of RoPE in f64) and compare with goldens recorded the same way on Windows (tools/fixtures/models-ropef64: Qwen3 0.6B and Mistral 7B only). If the differences against Windows disappear, the cause was the platform's libm"
         type: boolean
         default: false
+      force_generic:
+        description: "Diagnostic (2026-12-12): run the own engine with BURITI_FORCE_GENERIC=1 (every SIMD kernel off, the scalar path). On ARM64 it tells whether a difference from the Windows golden comes from the NEON float paths (attention, softmax, norms): if the generic run matches the golden, it does. Slow."
+        type: boolean
+        default: false
+      neon_mode:
+        description: "Diagnostic (2026-12-12, ARM64 only): BURITI_NEON_MODE. dotprod = the sdot kernels and NO smmla (what macOS runs), legacy = the old vmull kernels, auto = the default (smmla where the CPU has i8mm). Run Linux ARM64 with dotprod and compare with the macOS job."
+        type: choice
+        options: [auto, dotprod, legacy]
+        default: auto
       no_repack_variant:
         description: "Also run each family model again with BURITI_NO_REPACK=1 (the non-repacked kernels; NOT the scalar path)"
         type: boolean
@@ -133,6 +142,8 @@ jobs:
       MODEL_ID: ${{ matrix.id }}
       MODEL_LABEL: ${{ matrix.label }}
       BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}
+      BURITI_FORCE_GENERIC: ${{ inputs.force_generic && '1' || '' }}
+      BURITI_NEON_MODE: ${{ inputs.neon_mode != 'auto' && inputs.neon_mode || '' }}
       MODELS_GOLDEN_ARGS: ${{ inputs.rope_f64 && '--golden-dir tools/fixtures/models-ropef64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -252,6 +263,8 @@ jobs:
     env:
       FORMATS_LIST: ${{ needs.plan.outputs.formats_list }}
       BURITI_ROPE_F64: ${{ inputs.rope_f64 && '1' || '' }}
+      BURITI_FORCE_GENERIC: ${{ inputs.force_generic && '1' || '' }}
+      BURITI_NEON_MODE: ${{ inputs.neon_mode != 'auto' && inputs.neon_mode || '' }}
       MODELS_GOLDEN_ARGS: ${{ inputs.rope_f64 && '--golden-dir tools/fixtures/models-ropef64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

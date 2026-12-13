@@ -44,6 +44,23 @@ const fn moe(row: Row) -> Row {
 }
 
 pub const ROWS: &[Row] = &[
+    // D240: rows of the models added in this round (mi1, gl1, la1); the MLA rows use the compressed cache of the own engine
+    r("ministral-3-3b", "mistral3", 26, 8, 128, 262144, "config"),
+    r("ministral-3-8b", "mistral3", 34, 8, 128, 262144, "config"),
+    r("ministral-3-14b", "mistral3", 40, 8, 128, 262144, "config"),
+    moe(r("deepseek-v2-lite-chat", "deepseek2", 27, 1, 288, 163840, "header")),
+    moe(r("deepseek-coder-v2-lite", "deepseek2", 27, 1, 288, 163840, "header")),
+    moe(r("laguna-xs-2.1", "laguna", 40, 8, 128, 262144, "header")),
+    moe(r("laguna-xs-2.1-iq1s", "laguna", 40, 8, 128, 262144, "header")),
+    // D239: the large models of 2026-12-12 (read from the GGUF headers by agent ms1)
+    hybrid(r("qwen3.8-27b", "qwen35", 64, 4, 256, 262144, "config"), 16, 156_893_184),
+    hybrid(r("qwen3.8-27b-q2", "qwen35", 64, 4, 256, 262144, "config"), 16, 156_893_184),
+    r("devstral-small-2-24b", "mistral3", 40, 8, 128, 393216, "header"),
+    r("devstral-small-2-24b-q3", "mistral3", 40, 8, 128, 393216, "header"),
+    hybrid(moe(r("qwen3-coder-next", "qwen3next", 48, 2, 256, 262144, "header")), 12, 79_036_416),
+    hybrid(moe(r("qwen3-coder-next-iq1s", "qwen3next", 48, 2, 256, 262144, "header")), 12, 79_036_416),
+    hybrid(moe(r("qwen4-35b-a3b", "qwen4exp", 40, 2, 256, 1048576, "header")), 10, 65_863_680),
+    hybrid(moe(r("qwen4-35b-a3b-iq2", "qwen4exp", 40, 2, 256, 1048576, "header")), 10, 65_863_680),
     // read from the GGUF headers (the files of the test folder; the Q4_0 / Q8_0 files have the same layout as the catalog's Q4_K_M)
     r("qwen2.5-0.5b", "qwen2", 24, 2, 64, 32768, "header"),
     r("qwen2.5-1.5b", "qwen2", 28, 2, 128, 32768, "header"),
