@@ -11,7 +11,7 @@ use super::quant::f16_to_f32;
 mod neon_attn;
 
 /// Maior `head_dim` suportado pela atenção agrupada (buffers na pilha).
-pub const MAX_HEAD_DIM: usize = 256;
+pub const MAX_HEAD_DIM: usize = 512;
 
 #[cfg(target_arch = "x86_64")]
 fn has_avx2() -> bool {

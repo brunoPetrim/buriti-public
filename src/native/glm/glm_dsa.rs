@@ -284,6 +284,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         oss: None,
         ds2: None,
         lag: None,
+        g4: None,
         attn_temp: None,
         q4x: None,
         glm: Some(glm),

@@ -95,7 +95,10 @@
     <p data-i18n="f71c6ed2" class="lead">下载一个小文件，选个模型，就能开始聊天。一切都在你的电脑上运行，配置一般的电脑也行，聊天记录加密保存在你的硬盘里。</p>
     <p data-i18n="c7264dc2" class="lead detail">一个轻量、友好的本地 AI 模型运行器，人人可用，并能适应不同的计算条件和经济条件。它是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面，可运行 <strong>GGUF</strong>、<strong>MLX</strong> 和 <strong>safetensors</strong> 模型，并提供两种引擎供选择：Buriti 自带的<strong>纯 Rust 引擎</strong>（主引擎）或 <strong>llama.cpp</strong>（备选）。它还内置命令行 <strong>Buriti CLI</strong>，并同时支持三种 API 格式（OpenAI、Anthropic 和 Ollama）。0.6.0 新增：CLI、兼容 Anthropic 的 API 和 Ollama 格式的 API，以及 Safetensors 模型。</p>
     <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
-    <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
+    <div class="btns-row">
+      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
+      <strong class="ver" translate="no" id="site-version">v0.8.3</strong>
+    </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
       <li data-i18n="01a7684f"><strong>选一个模型。</strong> 从目录中挑选（GGUF、MLX 或 safetensors 语言模型，以及图像模型），并附有适合你电脑的提示；也可以指向你磁盘上已有的模型：不会复制任何文件。</li>
@@ -177,11 +180,11 @@
       <li data-i18n="5354f1c8"><strong>在 API 中按名称选择模型</strong>：<code>model</code> 的 <code>/v1</code> 字段可以指定已安装的模型，Buriti 会先切换到它（一次一个）；未知的名称会被拒绝，而不是由当前已加载的任意模型来回答。每个模型在空闲时保持加载的时长可以按模型分别设置。</li>
       <li data-i18n="f922e454"><strong>llama.cpp 扩展功能</strong>：通过 llama.cpp 使用 SmolVLM 处理图片、针对超出显存的 mixture-of-experts 模型的选项，以及目录中的分片模型文件。仅在极小的模型上检查过；目录中非常大的条目从未下载或运行过。</li>
     </ul>
-    <p data-i18n="2b463c00">目录中包含 Qwen、Gemma、Llama、Phi、Mistral、StarCoder2、OLMoE、Granite 和 SmolVLM 模型，规模从 0.5B 到 30B，另有一个供本地 API 使用的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选 MLX 模型（Qwen3 0.6B 至 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 以及 Gemma 3 1B；大多为 4 位，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8 位）。商用前请查看每个模型的许可证：有些有限制或有自己的条款。</p>
+    <p data-i18n="f008e5d1">目录中包含 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite 和 SmolVLM 模型，规模从 0.5B 到 30B，另有一个供本地 API 使用的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选 MLX 模型（Qwen3 0.6B 至 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 以及 Gemma 3 1B；大多为 4 位，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8 位）。商用前请查看每个模型的许可证：有些有限制或有自己的条款。</p>
     <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> 既能在 Buriti 自带的引擎中运行，也能通过 llama.cpp 运行（已与 llama.cpp 对照检查：11 个文本中有 11 个词元 id 完全一致；在四个短文本上，相对于同等大小的浮点参考的误差与 llama.cpp 的相当）。它是社区转换版本，翻译窗口需要用到它。</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B 和 Llama 8B</strong>（在 <code>&lt;think&gt;</code> 标签内思考的推理模型）可在 Buriti 自有引擎中运行，也可通过 llama.cpp 运行。1.5B 已在 F16 文件上与 llama.cpp 对照检查：在四段短文本上 top-10 相同，logits 相差在 0.0011 以内。8B 已在其 Q8_0 和 Q4_K_M 文件上检查：在四段文本上 token id 相同、聊天提示 id 相同、top-1 相同。14B 蒸馏版仅通过 llama.cpp 运行。</p>
-    <p data-i18n="082efb21"><strong>自有引擎中的实验功能：</strong>标记为 <em>experimental</em> 的模型，其架构已实现并与 llama.cpp 对照检查，但整个模型尚未达到与已验证模型相同的证明标准（例如没有可供比较的 F16 文件）。目前是 <strong>Qwen 3.5 2B</strong> 和 <strong>gpt-oss 20B</strong>。gpt-oss 20B 需要 12 GB 的文件和大量内存：在文件位于机械硬盘的 16 GB 电脑上，加载花了数分钟，生成速度远低于每秒 2 个 token。Qwen 3.5 0.8B 已验证：将权重扩展为 F32 后，logits 与 llama.cpp 相差在 0.0006 以内。</p>
+    <p data-i18n="190ea5b1"><strong>自有引擎中的实验功能：</strong>标记为 <em>experimental</em> 的模型，其架构已实现并与 llama.cpp 对照检查，但整个模型尚未达到与已验证模型相同的证明标准（例如没有可供比较的 F16 文件）。目前是 <strong>Qwen 3.5 2B</strong>、<strong>Gemma 4</strong>（E2B、E4B 和 12B）和 <strong>gpt-oss 20B</strong>。gpt-oss 20B 需要 12 GB 的文件和大量内存：在文件位于机械硬盘的 16 GB 电脑上，加载花了数分钟，生成速度远低于每秒 2 个 token。Qwen 3.5 0.8B 已验证：将权重扩展为 F32 后，logits 与 llama.cpp 相差在 0.0006 以内。</p>
   </div>
 </section>
 
@@ -219,7 +222,10 @@
           <tr><td translate="no">Qwen3-VL 2B</td><td translate="no">F16: text + image</td></tr>
           <tr><td translate="no">StarCoder2 (3B, 7B, 15B)</td><td data-i18n="9125c3e5">仅验证了量化文件（证据较弱）</td></tr>
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">仅验证了量化文件（证据较弱）</td></tr>
-          <tr><td data-i18n="6fed4aed">Qwen 3.5（Gated DeltaNet 混合架构）</td><td data-i18n="7c1ab6cd">0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。2B（experimental）：token id 和聊天 id 相同，量化误差约为 llama.cpp 的 0.87</td></tr>
+          <tr><td data-i18n="6fed4aed">Qwen 3.5（Gated DeltaNet 混合架构）</td><td data-i18n="4b1cfe4e">0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。4B 和 9B：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）。2B（experimental）：token id 和聊天 id 相同，量化误差约为 llama.cpp 的 0.87</td></tr>
+          <tr><td translate="no">MiniCPM 5 (1B, 2B)</td><td data-i18n="c5c718d2">token id 和聊天 id 相同；F16 对照：对数概率最大差异为 0.0026（1B）和 0.002（2B）</td></tr>
+          <tr><td translate="no">Jan v3.5 4B</td><td data-i18n="96c88829">Qwen 3 的微调版本：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）</td></tr>
+          <tr><td translate="no">Gemma 4 (experimental)</td><td data-i18n="580473ab">E2B：token id、聊天 id 和首选答案相同；与 BF16 参考相比，差异在模型自身的敏感度范围内，未达到严格标准的证明。E4B 和 12B 未与 llama.cpp 比较</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B（experimental）</td><td data-i18n="e622af86">真实的 12 GB 文件：在 5 段文本上 top-1 相同，前 8 个生成的 token 相同，但有一段文本的平均 logprob 相差 0.31；没有可供对照的 F16 文件</td></tr>
         </tbody>
       </table>
@@ -251,10 +257,8 @@
           <tr><td data-i18n="647c3b87">提示词查找式推测解码</td><td data-i18n="d8cbefd5" class="yes">是（0.5.3，默认开启）：输出与普通解码相同；CPU，仅文本</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="4afc136e">解码步骤的连续批处理</td><td data-i18n="df724749" class="yes">0.6.0 新增：CPU 上的普通解码器模型（不含 MoE、StarCoder2、Qwen3.5、gpt-oss、图像或音频）；已证明输出相同；仅在 4 个或更多请求时、且仅在负载较高的机器上看到收益</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="37bea4b9">按请求的 keep-alive</td><td data-i18n="96274d34" class="no">暂不支持（Ollama 格式 API 接受该参数，但无效果）</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
-          <tr><td translate="no">Gemma 1, Mistral v0.1/v0.2, Llama 2</td><td data-i18n="6f6427dd" class="no">拒绝运行并给出明确提示</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
           <tr><td data-i18n="09e871c9">图片</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">否</td></tr>
           <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
-          <tr><td data-i18n="6d43b7d5">Phi-3 mini 128K、Phi-3 small/medium</td><td data-i18n="0dd069c1" class="no">未覆盖</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
         </tbody>
       </table>
     </div>

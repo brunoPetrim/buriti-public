@@ -131,6 +131,8 @@ html[dir="rtl"] pre, html[dir="rtl"] code, html[dir="rtl"] .diagram { direction:
 .steps li { counter-increment: step; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 15px; }
 .steps li::before { content: counter(step); display: inline-block; min-width: 1.4em; margin-right: 8px; text-align: center; font: 700 13px var(--mono); color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; }
 .btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.btns-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ver { font-weight: 700; }
 .btn {
   display: inline-block; font: 600 14px var(--mono); text-decoration: none;
   padding: 11px 18px; border-radius: 5px; border: 1px solid var(--accent);

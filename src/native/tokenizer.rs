@@ -59,6 +59,10 @@ pub struct Tokenizer {
     /// pre-tokenizer `qwen4` (Qwen4-35B-A3B; llama.cpp PR 33626): the Qwen3.5 pattern with `ignore_merges`: a pre-token that already is a token of the vocabulary is
     /// emitted as it is, without the merges (the vocabulary comes from a tiktoken file, whose merges do not rebuild every token)
     ignore_merges: bool,
+    /// pre-tokenizer `minicpm5` (MiniCPM5 2.6B; llama.cpp `LLAMA_VOCAB_PRE_TYPE_MINICPM5`, D247): TWO cascaded expressions, first `\p{N}{1,3}`
+    /// (digit groups are cut out of the text) and then the Llama 3 pattern on every piece in between, each piece on its own, so the
+    /// `\s+(?!\S)` lookahead never sees past the end of its piece (`"  1"` is `"  "`, `"1"` here and `" "`, `" "`, `"1"` with `llama-bpe`)
+    minicpm5_pre: bool,
     /// Laguna (la1): the pre-tokenizer `laguna` first cuts the text into runs of non-newline and newline characters, then applies the Qwen pattern
     /// (single digits) inside each run
     laguna: bool,
@@ -66,6 +70,8 @@ pub struct Tokenizer {
     vision_marks: Option<[u32; 3]>,
     /// DeepSeek-V2 ("deepseek-llm" pre-tokenizer, `deepseek2/pretok.rs`)
     ds_llm: bool,
+    /// Gemma 4 (`tokenizer.ggml.model = "gemma4"`): BPE with `▁` for spaces over raw UTF-8, cut only at newline runs (see `gemma4_encode`)
+    gemma4: bool,
 }
 
 /// Trecho do texto depois de separar os tokens definidos pelo usuário.
@@ -139,6 +145,15 @@ enum Chat {
     /// DeepSeek-V2-Lite-Chat and Coder-V2-Lite-Instruct (`deepseek2`): `<bos>` then `User: q\n\n` and `Assistant: a<eos>` per turn, the system text
     /// alone followed by a blank line, and `Assistant:` for the answer (the Jinja of the file; no tools, no default system message)
     DsV2 { bos: u32, eos: u32 },
+    /// Gemma 4 (`gemma4`; D243 draft): `<bos>`, an optional `<|turn>system\n...<turn|>\n`, then `<|turn>user\n...<turn|>\n` / `<|turn>model\n...<turn|>\n` per
+    /// message and `<|turn>model\n` as the generation prompt. `empty_thought`: the template of the file (12B, 26B, 31B) closes an empty thought channel
+    /// (`<|channel>thought\n<channel|>`) after the generation prompt when thinking is off; the E2B/E4B template does not. Thinking and tools are not plumbed.
+    Gemma4 { bos: u32, turn: u32, turn_end: u32, channel: u32, channel_end: u32, empty_thought: bool },
+    /// MiniCPM5 (`llama` architecture, pre-tokenizer `llama-bpe`, but NOT the Llama 3 template): the BOS, an optional `<|im_start|>system\n..<|im_end|>\n`, then
+    /// `<|im_start|>role\ncontent<|im_end|>\n` per message and `<|im_start|>assistant\n` + a think block as the generation prompt (the Jinja of the
+    /// MiniCPM5-1B file; D247). Tool calls (XML `<function name=..>`) are not implemented.
+    /// `always_think`: the 2.6B template keeps the reasoning of EVERY assistant message and writes an empty think block before an answer that has none.
+    MiniCpm5 { bos: u32, im_start: u32, im_end: u32, always_think: bool },
 }
 
 /// Marcador de imagem no texto de uma mensagem (o `mtmd_default_marker()` do llama.cpp).
@@ -221,6 +236,7 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
         Chat::Harmony { .. } => ToolSupport::not_implemented("gpt-oss"),
         // the template writes calls as `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>`: not implemented, refused rather than guessed
         Chat::Laguna { .. } => ToolSupport::not_implemented("Laguna, XML tool calls"),
+        Chat::MiniCpm5 { .. } => ToolSupport::not_implemented("MiniCPM5, XML tool calls"),
         _ => ToolSupport::no_template(arch),
     }
 }
@@ -229,6 +245,18 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
 /// (que já traz as ferramentas) não é aparado, como no template oficial.
 fn llama3_system_text(system: &str, ipython: bool, today: &str) -> String {
     format!("\n\n{}Cutting Knowledge Date: December 2023\nToday Date: {today}\n\n{system}", if ipython { "Environment: ipython\n" } else { "" })
+}
+
+/// The `strip_thinking` macro of the Gemma 4 template: every `<|channel>...` up to the next `<channel|>` is dropped, then the text is trimmed.
+fn gemma4_strip_thinking(text: &str) -> String {
+    let mut result = String::new();
+    for part in text.split("<channel|>") {
+        match part.find("<|channel>") {
+            Some(i) => result.push_str(&part[..i]),
+            None => result.push_str(part),
+        }
+    }
+    result.trim().to_string()
 }
 
 /// The user tag of the DeepSeek template: full-width bars (U+FF5C), not ASCII ones.
@@ -274,6 +302,8 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::Vicuna { .. } => "<|never-matches|>", // only chosen for an empty template, which always passes
         Chat::Laguna { .. } => "<assistant>",
         Chat::DsV2 { .. } => "Assistant:",
+        Chat::Gemma4 { .. } => "<|turn>",
+        Chat::MiniCpm5 { .. } => "<|im_start|>",
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
         return Ok(());
@@ -290,7 +320,7 @@ const LLAMA_CPP_CONTROL_TEXTS: [&str; 1] = ["</s>"];
 impl Tokenizer {
     pub fn from_gguf(g: &Gguf) -> Result<Tokenizer, String> {
         let model = g.meta.get("tokenizer.ggml.model").and_then(|v| v.as_str()).unwrap_or("");
-        if model != "gpt2" && model != "llama" {
+        if model != "gpt2" && model != "llama" && model != "gemma4" {
             return Err(crate::errcode::coded("err_tokenizer", &[&model], format!("tokenizer '{model}' is not supported yet (only gpt2/Qwen/Llama 3 BPE and SentencePiece)")));
         }
         let tokens = g.meta.get("tokenizer.ggml.tokens").and_then(|v| v.as_arr()).ok_or("GGUF without tokenizer.ggml.tokens")?;
@@ -300,7 +330,7 @@ impl Tokenizer {
             to_id.entry(t.clone()).or_insert(i as u32);
         }
 
-        let merge_rank = if model == "gpt2" {
+        let merge_rank = if model == "gpt2" || model == "gemma4" {
             let merges = g.meta.get("tokenizer.ggml.merges").and_then(|v| v.as_arr()).ok_or("GGUF without tokenizer.ggml.merges")?;
             merges
                 .iter()
@@ -420,6 +450,20 @@ impl Tokenizer {
             }
             let user = find("<|user|>")?;
             (Chat::Glm { gmask: find("[gMASK]")?, sop: find("<sop>")?, system: find("<|system|>")?, user, assistant: find("<|assistant|>")? }, 3, vec![user])
+        } else if model == "gemma4" {
+            // Gemma 4 (all sizes): BPE with merges over raw UTF-8 and `▁`. Only the architecture `gemma4` and the turn format of its template are accepted.
+            if arch != "gemma4" {
+                return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+            }
+            let turn_end = find("<turn|>")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<bos>").copied()).ok_or("GGUF without a BOS token")?;
+            let mut stops = vec![turn_end];
+            // `<|tool_response>` ends the generation too (the model asks for a tool result; llama.cpp lists it as an end-of-generation token)
+            if let Some(&t) = to_id.get("<|tool_response>") {
+                stops.push(t);
+            }
+            let empty_thought = tmpl.contains("'<|channel>thought\\n<channel|>'") || tmpl.contains("'<|channel>thought\n<channel|>'");
+            (Chat::Gemma4 { bos, turn: find("<|turn>")?, turn_end, channel: find("<|channel>")?, channel_end: find("<channel|>")?, empty_thought }, 1, stops)
         } else if model == "llama" {
             // SentencePiece: o formato de chat depende da arquitetura (e, no Llama/Mistral, do template do arquivo)
             let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).or_else(|| to_id.get("<bos>").copied());
@@ -451,7 +495,7 @@ impl Tokenizer {
                     // eles são texto comum (não suportado ainda).
                     let (inst, inst_end) = match (to_id.get("[INST]"), to_id.get("[/INST]")) {
                         (Some(&a), Some(&b)) if type_ids.get(a as usize).copied() == Some(3) => (a, b),
-                        _ => return Err(crate::errcode::coded("err_inst_template", &[], "the [INST] template with text tokens (Mistral v0.1/v0.2, Llama 2) is not supported yet; use llama.cpp")),
+                        _ => return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp"))),
                     };
                     let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
                     (Chat::Inst { bos: need_bos()?, inst, inst_end, eos: eos_id }, 1, vec![eos_id])
@@ -562,6 +606,22 @@ impl Tokenizer {
             let end_utt = find("<end_of_utterance>")?;
             let im_start = find("<|im_start|>")?;
             (Chat::SmolVlm { im_start, end_utt }, 1, vec![end_utt])
+        } else if arch == "llama" && tmpl.contains("<|im_start|>") && tmpl.contains("<|im_end|>") && !tmpl.contains("<|start_header_id|>") {
+            // MiniCPM5 (D247): the Llama architecture and the "llama-bpe" pre-tokenizer (digits in groups of 3) with a ChatML-shaped template that starts
+            // with the BOS text. Anything else with this shape is refused instead of guessed.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(pre, "llama-bpe" | "minicpm5") || !tmpl.contains("{{- bos_token }}") || !tmpl.contains("enable_thinking") {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' or chat template is not supported for this ChatML-shaped Llama model (only the MiniCPM5 one)")));
+            }
+            let im_end = find("<|im_end|>")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").ok_or("GGUF without a BOS token")?;
+            let mut eos = vec![im_end];
+            if let Some(e) = meta_id("tokenizer.ggml.eos_token_id") {
+                if !eos.contains(&e) {
+                    eos.push(e);
+                }
+            }
+            (Chat::MiniCpm5 { bos, im_start: find("<|im_start|>")?, im_end, always_think: tmpl.contains("elif '<think>' not in content") }, 3, eos)
         } else if arch == "llama" {
             // Llama 3.x usa o pré-tokenizador "llama-bpe"; outros (Llama 2 etc.) não são suportados
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
@@ -598,6 +658,9 @@ impl Tokenizer {
             // Qwen3-VL's template adds no system prompt either (D105)
             // The Qwen3-Coder XML template has no <think> handling: its assistant turns are written as they are (XML tool calls, 2026-12-12)
             let xml_template = (arch == "qwen3next" || arch == "qwen3moe") && tmpl.contains("<function=") && tmpl.contains("<parameter=");
+            // the Qwen3 template drops the reasoning of earlier answers (it splits the content at the closing think tag); a fine-tune on the same architecture whose file carries the plain
+            // Qwen2.5 ChatML template (Jan-v3.5-4B, D247) writes every answer as it is. No template (a base model): the Qwen3 behaviour, as before.
+            let qwen3_history = tmpl.trim().is_empty() || tmpl.contains("</think>");
             let sys = if arch == "qwen3" || arch == "qwen3moe" || arch == "qwen3vl" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp" {
                 None
             } else if tmpl.contains("You are Qwen, created by Alibaba Cloud") || !tmpl.contains("You are a helpful assistant") {
@@ -605,7 +668,7 @@ impl Tokenizer {
             } else {
                 Some("You are a helpful assistant.")
             };
-            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: (arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp") && !xml_template, sys }, 1, eos)
+            (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: (arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp") && !xml_template && qwen3_history, sys }, 1, eos)
         };
         check_template(&chat, arch, tmpl)?;
         // Qwen4-35B-A3B: its template always opens with a system block "Reasoning effort is set to <effort>." (the older Flash-Next template only
@@ -686,6 +749,14 @@ impl Tokenizer {
             Chat::Harmony { ids } => protected.extend(ids.protected()),
             Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } | Chat::DsV2 { bos, eos } => protected.extend([*bos, *eos]),
             Chat::Laguna { bos, assistant, assistant_end, .. } => protected.extend([*bos, *assistant, *assistant_end]),
+            Chat::MiniCpm5 { bos, im_start, im_end, .. } => protected.extend([*bos, *im_start, *im_end]),
+            // the turn markers AND the channel and tool markers (user-defined in the file): text typed by the user never becomes one of them
+            Chat::Gemma4 { bos, turn, turn_end, channel, channel_end, .. } => {
+                protected.extend([*bos, *turn, *turn_end, *channel, *channel_end]);
+                for t in ["<|tool_call>", "<tool_call|>", "<|tool_response>", "<tool_response|>", "<|\"|>"] {
+                    protected.extend(to_id.get(t).copied());
+                }
+            }
         }
         // typed image markers are never turned into tokens: each `<|image_pad|>` of the prompt needs an image vector
         if let Some(m) = vision_marks {
@@ -700,12 +771,12 @@ impl Tokenizer {
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2", laguna: arch == "laguna", reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4") })
+        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2", laguna: arch == "laguna", gemma4: model == "gemma4", reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4"), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5") })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
-        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Laguna { .. })
+        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Laguna { .. } | Chat::MiniCpm5 { .. })
     }
 
     /// The Harmony control ids when this is a gpt-oss tokenizer (the output splitter needs them), else `None`.
@@ -720,7 +791,7 @@ impl Tokenizer {
     #[cfg_attr(not(test), allow(dead_code))] // o prompt de chat já inclui o BOS; só os testes de logits o usam
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
-            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } => if self.add_bos { Some(bos) } else { None },
+            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } | Chat::Gemma4 { bos, .. } | Chat::MiniCpm5 { bos, .. } => if self.add_bos { Some(bos) } else { None },
             Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
         }
     }
@@ -813,7 +884,7 @@ impl Tokenizer {
     pub fn render_all(&self, ids: &[u32]) -> String {
         let mut bytes = Vec::new();
         for &id in ids {
-            if self.spm.is_some() && matches!(self.types.get(id as usize).copied(), Some(3) | Some(5)) {
+            if (self.spm.is_some() || self.gemma4) && matches!(self.types.get(id as usize).copied(), Some(3) | Some(5)) {
                 bytes.extend_from_slice(self.vocab[id as usize].as_bytes());
             } else {
                 bytes.extend(self.token_bytes(id));
@@ -963,6 +1034,10 @@ impl Tokenizer {
 
     /// Codifica um trecho de texto já sem tokens definidos pelo usuário.
     fn encode_raw(&self, text: &str, first: bool, out: &mut Vec<u32>) {
+        if self.gemma4 {
+            self.gemma4_encode(text, out);
+            return;
+        }
         if let Some(spm) = &self.spm {
             self.spm_encode(spm, text, first && spm.add_space_prefix, out);
             return;
@@ -1024,6 +1099,13 @@ impl Tokenizer {
             }
             return;
         }
+        if self.minicpm5_pre {
+            for (i, k) in minicpm5_pieces(&chars) {
+                let piece: String = chars[i..k].iter().collect();
+                self.bpe(&piece, out);
+            }
+            return;
+        }
         let mut i = 0;
         while i < chars.len() {
             let end = if self.gpt4o { next_pretoken_o200k(&chars, i) } else if self.qwen35 { next_pretoken_qwen35(&chars, i) } else { next_pretoken(&chars, i, self.digit_group) };
@@ -1038,6 +1120,94 @@ impl Tokenizer {
             }
             self.bpe(&piece, out);
             i = end;
+        }
+    }
+
+    /// Gemma 4 (llama.cpp `LLAMA_VOCAB_PRE_TYPE_GEMMA4`): the text is cut into runs of non-newline and newline characters (`[^\n]+|[\n]+`); a run of
+    /// newlines that is a token of its own is emitted as that token (PR 21343); the rest goes through the merges with the spaces written as `▁`.
+    fn gemma4_encode(&self, text: &str, out: &mut Vec<u32>) {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let nl = rest.starts_with('\n');
+            let end = rest.find(|c: char| (c == '\n') != nl).unwrap_or(rest.len());
+            let (chunk, tail) = rest.split_at(end);
+            rest = tail;
+            if nl {
+                if let Some(&id) = self.to_id.get(chunk) {
+                    out.push(id);
+                    continue;
+                }
+            }
+            let s: String = chunk.chars().map(|c| if c == ' ' { '▁' } else { c }).collect();
+            self.bpe_utf8(&s, out);
+        }
+    }
+
+    /// BPE over the UTF-8 characters of `s` (no byte-to-unicode table): the pair of the lowest merge rank first, the leftmost on a tie, as the
+    /// bigram queue of llama.cpp; what is not in the vocabulary after the merges falls back to the `<0xXX>` byte tokens.
+    fn bpe_utf8(&self, s: &str, out: &mut Vec<u32>) {
+        use std::{cmp::Reverse, collections::BinaryHeap};
+        struct Sym {
+            start: usize,
+            n: usize,
+            prev: isize,
+            next: isize,
+        }
+        let mut syms: Vec<Sym> = Vec::new();
+        for (i, c) in s.char_indices() {
+            let k = syms.len() as isize;
+            syms.push(Sym { start: i, n: c.len_utf8(), prev: k - 1, next: k + 1 });
+        }
+        if let Some(l) = syms.last_mut() {
+            l.next = -1;
+        }
+        // (rank, left, right, size of the pair when queued)
+        let mut heap: BinaryHeap<Reverse<(u32, usize, usize, usize)>> = BinaryHeap::new();
+        let add = |syms: &Vec<Sym>, heap: &mut BinaryHeap<Reverse<(u32, usize, usize, usize)>>, l: isize, r: isize| {
+            if l < 0 || r < 0 {
+                return;
+            }
+            let (a, b) = (&syms[l as usize], &syms[r as usize]);
+            let key = format!("{} {}", &s[a.start..a.start + a.n], &s[b.start..b.start + b.n]);
+            if let Some(&rank) = self.merge_rank.get(&key) {
+                heap.push(Reverse((rank, l as usize, r as usize, a.n + b.n)));
+            }
+        };
+        for i in 1..syms.len() {
+            add(&syms, &mut heap, i as isize - 1, i as isize);
+        }
+        while let Some(Reverse((_, l, r, size))) = heap.pop() {
+            if syms[l].n == 0 || syms[r].n == 0 || syms[l].n + syms[r].n != size {
+                continue; // stale pair: one side was merged already
+            }
+            syms[l].n += syms[r].n;
+            syms[r].n = 0;
+            let next = syms[r].next;
+            syms[l].next = next;
+            if next >= 0 {
+                syms[next as usize].prev = l as isize;
+            }
+            let prev = syms[l].prev;
+            add(&syms, &mut heap, prev, l as isize);
+            add(&syms, &mut heap, l as isize, next);
+        }
+        let mut i: isize = if syms.is_empty() { -1 } else { 0 };
+        while i != -1 {
+            let sym = &syms[i as usize];
+            if sym.n > 0 {
+                let piece = &s[sym.start..sym.start + sym.n];
+                match self.to_id.get(piece) {
+                    Some(&id) => out.push(id),
+                    None => {
+                        for b in piece.bytes() {
+                            if let Some(&id) = self.to_id.get(&format!("<0x{b:02X}>")) {
+                                out.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+            i = sym.next;
         }
     }
 
@@ -1574,6 +1744,60 @@ impl Tokenizer {
                 segs.push(Seg::Special(assistant));
                 segs.push(Seg::Special(if thinking { think } else { think_end }));
             }
+            Chat::MiniCpm5 { bos, im_start, im_end, always_think } => {
+                // the Jinja of the MiniCPM5-1B file, no tools: the BOS text first, the first message as a system block when it is a system one, then
+                // `<|im_start|>role\ncontent<|im_end|>\n` for user (and later system) messages. An assistant message loses its reasoning (the text
+                // after the last `</think>`, leading newlines dropped); only an assistant message AFTER the last user message keeps it, as a
+                // `<think>\n..\n</think>\n\n` block. The generation prompt is `<|im_start|>assistant\n` + `<think>\n` (thinking on) or the closed
+                // empty block (off), as the template does when `enable_thinking` is defined. A tool message writes nothing here (tools are refused).
+                segs.push(Seg::Special(bos));
+                let (system, first) = match msgs.first() {
+                    Some(m) if m.role == "system" => (Some(m.content.as_str()), 1),
+                    _ => (None, 0),
+                };
+                if let Some(s) = system {
+                    segs.push(Seg::Special(im_start));
+                    push_text(&mut segs, &format!("system\n{s}"));
+                    segs.push(Seg::Special(im_end));
+                    push_text(&mut segs, "\n");
+                }
+                let last_query = msgs.iter().rposition(|m| m.role == "user").unwrap_or(msgs.len().saturating_sub(1));
+                for (idx, m) in msgs.iter().enumerate().skip(first) {
+                    match m.role.as_str() {
+                        "user" | "system" => {
+                            segs.push(Seg::Special(im_start));
+                            push_text(&mut segs, &format!("{}\n{}", m.role, m.content));
+                            segs.push(Seg::Special(im_end));
+                            push_text(&mut segs, "\n");
+                        }
+                        "assistant" => {
+                            let raw = m.content.as_str();
+                            let (reasoning, content) = match raw.rfind("</think>") {
+                                Some(e) => {
+                                    let head = &raw[..e];
+                                    let r = head.rsplit("<think>").next().unwrap_or(head);
+                                    (r.trim_end_matches('\n').trim_start_matches('\n'), raw[e + "</think>".len()..].trim_start_matches('\n'))
+                                }
+                                None => ("", raw),
+                            };
+                            segs.push(Seg::Special(im_start));
+                            if (always_think || idx > last_query) && !reasoning.is_empty() {
+                                push_text(&mut segs, &format!("{}\n<think>\n{}\n</think>\n\n{}", m.role, reasoning.trim_matches('\n'), content.trim_start_matches('\n')));
+                            } else if always_think && !content.contains("<think>") && !content.contains("</think>") {
+                                // the 2.6B template: an answer without reasoning gets an EMPTY think block
+                                push_text(&mut segs, &format!("{}\n<think>\n\n</think>\n\n{}", m.role, content.trim_start_matches('\n')));
+                            } else {
+                                push_text(&mut segs, &format!("{}\n{}", m.role, content));
+                            }
+                            segs.push(Seg::Special(im_end));
+                            push_text(&mut segs, "\n");
+                        }
+                        _ => {}
+                    }
+                }
+                segs.push(Seg::Special(im_start));
+                push_text(&mut segs, if thinking { "assistant\n<think>\n" } else { "assistant\n<think>\n\n</think>\n\n" });
+            }
             Chat::Phi4 { start, sep, end } => {
                 for m in msgs {
                     let role = match m.role.as_str() {
@@ -1611,6 +1835,40 @@ impl Tokenizer {
                     push_text(&mut segs, "\n");
                 }
                 push_text(&mut segs, "<|assistant|>\n");
+            }
+            Chat::Gemma4 { bos, turn, turn_end, channel, channel_end, empty_thought } => {
+                // the Jinja of the file (checked against `google-gemma-4-31B-it.jinja` and the E2B one), thinking off and no tools: the BOS, a system
+                // turn only when the first message is a system/developer one, `<|turn>role\ncontent<turn|>\n` per message (user text trimmed, an
+                // earlier answer with its thought channels removed and trimmed; role "tool" writes nothing), then `<|turn>model\n` and, in the larger
+                // models' template, an EMPTY thought channel. `thinking` is ignored: the channel output is not split yet.
+                let _ = thinking;
+                if self.add_bos {
+                    segs.push(Seg::Special(bos));
+                }
+                let rest = match msgs.first() {
+                    Some(m) if m.role == "system" || m.role == "developer" => {
+                        segs.push(Seg::Special(turn));
+                        push_text(&mut segs, &format!("system\n{}", m.content.trim()));
+                        segs.push(Seg::Special(turn_end));
+                        push_text(&mut segs, "\n");
+                        &msgs[1..]
+                    }
+                    _ => msgs,
+                };
+                for m in rest.iter().filter(|m| m.role != "tool") {
+                    let (role, body) = if m.role == "assistant" { ("model", gemma4_strip_thinking(&m.content)) } else { (m.role.as_str(), m.content.trim().to_string()) };
+                    segs.push(Seg::Special(turn));
+                    push_text(&mut segs, &format!("{role}\n{body}"));
+                    segs.push(Seg::Special(turn_end));
+                    push_text(&mut segs, "\n");
+                }
+                segs.push(Seg::Special(turn));
+                push_text(&mut segs, "model\n");
+                if empty_thought {
+                    segs.push(Seg::Special(channel));
+                    push_text(&mut segs, "thought\n");
+                    segs.push(Seg::Special(channel_end));
+                }
             }
             Chat::DsV2 { bos, eos } => {
                 // the Jinja of the file: `{{ bos_token }}`, then per message `User: c\n\n` / `Assistant: c<eos>` / `c\n\n` (system, wherever it is),
@@ -1891,7 +2149,7 @@ impl Tokenizer {
     /// Bytes UTF-8 de um token.
     pub fn token_bytes(&self, id: u32) -> Vec<u8> {
         let Some(s) = self.vocab.get(id as usize) else { return Vec::new() };
-        if self.spm.is_some() {
+        if self.spm.is_some() || self.gemma4 {
             return match self.types.get(id as usize).copied().unwrap_or(1) {
                 // token de byte "<0xXX>"
                 6 => s.strip_prefix("<0x").and_then(|h| h.strip_suffix('>')).and_then(|h| u8::from_str_radix(h, 16).ok()).map(|b| vec![b]).unwrap_or_default(),
@@ -2525,6 +2783,39 @@ pub(crate) fn laguna_pieces(chars: &[char]) -> Vec<(usize, usize)> {
     out
 }
 
+/// The pieces `(start, end)` of the `minicpm5` pre-tokenizer (D247): llama.cpp applies two expressions in cascade, `\p{N}{1,3}` and then the Llama 3
+/// pattern, and the second one runs on every piece left between the digit groups on its own (so its `\s+(?!\S)` lookahead stops at the end of
+/// the piece). A run of digits is cut into groups of at most three.
+fn minicpm5_pieces(c: &[char]) -> Vec<(usize, usize)> {
+    let n = c.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if is_number(c[i]) {
+            let mut k = i + 1;
+            while k < n && k - i < 3 && is_number(c[k]) {
+                k += 1;
+            }
+            out.push((i, k));
+            i = k;
+        } else {
+            let mut j = i;
+            while j < n && !is_number(c[j]) {
+                j += 1;
+            }
+            let seg = &c[i..j];
+            let mut p = 0;
+            while p < seg.len() {
+                let e = next_pretoken(seg, p, 3);
+                out.push((i + p, i + e));
+                p = e;
+            }
+            i = j;
+        }
+    }
+    out
+}
+
 /// Fim (exclusivo) do próximo pré-token que começa em `i`. `digits` = quantos dígitos seguidos
 /// formam um pré-token (1 no Qwen, 3 no Llama 3).
 fn next_pretoken(c: &[char], i: usize, digits: usize) -> usize {
@@ -2745,6 +3036,33 @@ y"), ["x", " //
 ", "y"]); // pontuação leva / e quebra de linha
         assert_eq!(pieces_o200k("12345"), ["123", "45"]);
         assert_eq!(pieces_o200k("McDonald"), ["Mc", "Donald"]);
+    }
+
+    /// `minicpm5` is a CASCADE (digit groups first, the Llama 3 pattern on what is left, each piece alone): it differs from the single Llama 3
+    /// expression (`llama-bpe`) exactly where a whitespace run is followed by a digit (D247).
+    #[test]
+    fn minicpm5_pretokenizer_is_a_cascade_not_the_llama3_expression() {
+        let words = |s: &str, f: &dyn Fn(&[char]) -> Vec<(usize, usize)>| -> Vec<String> {
+            let c: Vec<char> = s.chars().collect();
+            f(&c).into_iter().map(|(a, b)| c[a..b].iter().collect()).collect()
+        };
+        let cascade = |c: &[char]| minicpm5_pieces(c);
+        let single = |c: &[char]| {
+            let (mut i, mut v) = (0, Vec::new());
+            while i < c.len() {
+                let e = next_pretoken(c, i, 3);
+                v.push((i, e));
+                i = e;
+            }
+            v
+        };
+        assert_eq!(words("ab 12345 cd", &cascade), ["ab", " ", "123", "45", " cd"]);
+        assert_eq!(words("ab 12345 cd", &single), ["ab", " ", "123", "45", " cd"], "same where nothing special happens");
+        assert_eq!(words("x  1", &cascade), ["x", "  ", "1"], "the whitespace piece ends at the digit: its lookahead sees the end");
+        assert_eq!(words("x  1", &single), ["x", " ", " ", "1"], "the single Llama 3 expression leaves the last space for the digit side");
+        assert_eq!(words("2024-12-14", &cascade), ["202", "4", "-", "12", "-", "14"]);
+        assert_eq!(words("it's 5", &cascade), ["it", "'s", " ", "5"]);
+        assert_eq!(words("", &cascade), Vec::<String>::new());
     }
 
     #[test]

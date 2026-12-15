@@ -932,6 +932,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         mrope: None,
         lora: None,
         lag: None,
+        g4: None,
         oss: None,
         ds2: None,
         glm: None,

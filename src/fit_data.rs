@@ -23,12 +23,19 @@ pub struct Row {
     pub state_bytes: u64,
     /// encoder-only models of the own engine: f32 elements of the working buffers per input token (no KV cache); 0 = a decoder
     pub act_per_token: u64,
+    /// Gemma 4 (D248): K+V elements per token of the layers that keep a cache, for the sliding and for the global ones (the two kinds have different head
+    /// dimensions and the layers that share another layer's cache are left out, so the usual one-dimension arithmetic does not fit); 0 = not used
+    pub kv_full_el: u64,
+    pub kv_local_el: u64,
     /// `header` or `config`
     pub src: &'static str,
 }
 
 const fn r(id: &'static str, arch: &'static str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32, src: &'static str) -> Row {
-    Row { id, arch, layers, kv_heads, head_dim, local_layers: 0, window: 0, ctx_train, moe: false, kv_layers: 0, state_bytes: 0, act_per_token: 0, src }
+    Row { id, arch, layers, kv_heads, head_dim, local_layers: 0, window: 0, ctx_train, moe: false, kv_layers: 0, state_bytes: 0, act_per_token: 0, kv_full_el: 0, kv_local_el: 0, src }
+}
+const fn gemma4(row: Row, kv_full_el: u64, kv_local_el: u64, window: u32) -> Row {
+    Row { kv_full_el, kv_local_el, window, ..row }
 }
 const fn swa(row: Row, local_layers: u32, window: u32) -> Row {
     Row { local_layers, window, ..row }
@@ -73,6 +80,13 @@ pub const ROWS: &[Row] = &[
     hybrid(r("qwen3.5-0.8b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
     // same layout as the 0.8B (24 layers, 6 with KV, 16 value heads): the same 20,201,472 bytes of state; hidden 2048
     hybrid(r("qwen3.5-2b", "qwen35", 24, 2, 256, 262144, "header"), 6, 20_201_472),
+    // read from the real headers on 2026-12-15 (the five models validated against llama.cpp on 2026-12-14, D248): 8 of the 32 layers of the Qwen3.5 4B and 9B keep a
+    // cache (4 KV heads of 256), the other 24 a recurrent state
+    hybrid(r("qwen3.5-4b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
+    hybrid(r("qwen3.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
+    r("jan-v3.5-4b", "qwen3", 36, 8, 128, 262144, "header"),
+    r("minicpm5-1b", "llama", 24, 2, 128, 131072, "header"),
+    r("minicpm5-2b", "llama", 42, 2, 128, 131072, "header"),
     r("qwen3-1.7b", "qwen3", 28, 8, 128, 40960, "header"),
     r("qwen3-4b", "qwen3", 36, 8, 128, 40960, "header"),
     r("qwen3-8b", "qwen3", 36, 8, 128, 40960, "header"),
@@ -110,6 +124,12 @@ pub const ROWS: &[Row] = &[
     r("smolvlm-500m", "llama", 32, 5, 64, 8192, "config"),
     r("voxtral-mini-3b", "llama", 30, 8, 128, 131072, "config"),
     r("granite-docling-258m", "llama", 30, 3, 64, 8192, "header"),
+    // Gemma 4 (D248; layers, heads and patterns from the study `docs/specs/gemma4-study.md` section 1, the E2B one also from the real header): K+V elements per
+    // token = kv heads x (key + value length) per cache-owning layer; E2B 3 global x 1 x 1024 and 12 sliding x 1 x 512, E4B 4 x 2 x 1024 and 20 x 2 x 512,
+    // 12B 8 x 1 x 1024 and 40 x 8 x 512 (K == V layers still count both, as llama.cpp stores them)
+    gemma4(r("gemma4-e2b", "gemma4", 35, 1, 512, 131072, "header"), 3072, 6144, 512),
+    gemma4(r("gemma4-e4b", "gemma4", 42, 2, 512, 131072, "config"), 8192, 20480, 512),
+    gemma4(r("gemma4-12b", "gemma4", 48, 1, 512, 262144, "config"), 8192, 163840, 1024),
     // 17 blocks in the file, the last one is the multi-token-prediction head that nothing runs: 16 layers
     r("glm-ocr", "glm4", 16, 8, 128, 131072, "header"),
 ];
@@ -117,6 +137,13 @@ pub const ROWS: &[Row] = &[
 pub fn row_for(id: &str) -> Option<Arch> {
     let r = ROWS.iter().find(|r| r.id == id)?;
     let mut a = Arch::dense(r.arch, r.layers, r.kv_heads, r.head_dim, r.ctx_train);
+    if r.kv_full_el > 0 || r.kv_local_el > 0 {
+        // Gemma 4: the elements per token are given for each kind of layer
+        a.kv_full = r.kv_full_el;
+        a.kv_local = r.kv_local_el;
+        a.window = r.window;
+        return Some(a);
+    }
     if r.kv_layers > 0 {
         a.kv_full = r.kv_layers as u64 * r.kv_heads as u64 * r.head_dim as u64 * 2;
         a.state_bytes = r.state_bytes;

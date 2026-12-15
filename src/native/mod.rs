@@ -1210,6 +1210,8 @@ fn reusable_prefix(sess: &mut Session, prompt: &[u32], gpu: bool, image_limit: O
     if let Some(r) = sess.rec.as_mut() {
         common = r.resume(common);
     }
+    // Gemma 4 (D245 draft): the sliding layers keep only their window; a rewind below what they still hold starts over
+    let common = sess.g4_clamp_rewind(common);
     sess.tokens.truncate(common);
     common
 }

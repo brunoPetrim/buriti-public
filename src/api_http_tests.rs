@@ -316,8 +316,12 @@ async fn transcription_body_limit_is_its_own() {
     let (status, text) = post(port, TRANSCRIBE, FORM, form(&[("model", b"m"), ("file", &w)])).await;
     assert_eq!(status, 200, "{text}");
     assert_eq!(fake.asked.lock().unwrap()[0].audios[0].samples.len(), 55 * 16000);
-    let (status, _) = post_json(port, CHAT, &json!({ "messages": [{ "role": "user", "content": "x".repeat(9 << 20) }] })).await;
-    assert_eq!(status, 413, "the chat keeps its limit");
+    // The chat keeps its limit. The server answers 413 and stops reading while the client is still sending 9 MB: on Windows the client
+    // can then see the connection reset (WSAECONNABORTED, os error 10053) instead of the answer (the Windows CI of 0.8.2 saw exactly that),
+    // so a transport error is accepted like in the check below; what must not happen is a 200 or a request that reached the engine
+    // (`fake.asked` is checked at the end).
+    let r = client().post(format!("http://127.0.0.1:{port}{CHAT}")).header("Authorization", "Bearer testkey").header("Content-Type", "application/json").body(json!({ "messages": [{ "role": "user", "content": "x".repeat(9 << 20) }] }).to_string()).send().await;
+    assert!(r.map_or(true, |r| r.status().as_u16() == 413), "the chat keeps its limit");
     // above the transcription limit the server stops reading
     let r = client().post(format!("http://127.0.0.1:{port}{TRANSCRIBE}")).header("Authorization", "Bearer testkey").header("Content-Type", FORM).body(vec![0u8; crate::transcribe::MAX_BODY + 1]).send().await;
     assert!(r.map_or(true, |r| r.status().as_u16() == 413));

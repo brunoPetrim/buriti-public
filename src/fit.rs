@@ -263,6 +263,8 @@ pub fn kv_bytes(a: &Arch, ctx: u32, engine: EngineKind) -> u64 {
         EngineKind::Native if a.act_per_token > 0 => a.act_per_token * ctx * 4,
         // the own engine keeps the live state and one checkpoint of it per session (D167), llama.cpp one copy
         // (8-bit blocks when `a.kv_q8`, see `with_kv_type`; the recurrent state stays f32)
+        // Gemma 4 keeps only the window (plus one chunk) in the sliding layers (D245 draft); f16 only
+        EngineKind::Native if a.name == "gemma4" && a.window > 0 => (a.kv_full * ctx + a.kv_local * ctx.min(a.window as u64 + crate::native::model::gemma4::RING_CHUNK as u64)) * 2,
         EngineKind::Native => crate::native::kvq8::plan_bytes(a.own_kv_elements() * ctx * 2, a.kv_q8) + a.state_bytes * 2,
         EngineKind::Llama { .. } => {
             let local_ctx = if a.window > 0 && a.name.starts_with("gemma") { ctx.min(a.window as u64 + SWA_BATCH) } else { ctx };
@@ -289,7 +291,7 @@ fn native_on_gpu(proc_: Processor, gpu: &GpuPick, need_mb: f64) -> bool {
 /// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
 /// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next")
+    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -548,16 +550,25 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     // Qwen3.5, Qwen3.5 MoE and Qwen3-Next (D167): Gated DeltaNet layers keep a recurrent state instead of a KV cache; every
     // `full_attention_interval`-th layer is attention (4 when the file does not say, as in the own engine: the Qwen3-Next header has no key)
     let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
+    // Gemma 4 (D243 draft): the layer kinds come from a bool array, the head dimension differs per kind (`key_length_swa` for the sliding ones),
+    // and the last `shared_kv_layers` layers read another layer's cache and keep none
+    let g4 = name == "gemma4";
+    let g4_swa: Vec<bool> = if g4 { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
+    let g4_shared = if g4 { get("attention.shared_kv_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize } else { 0 };
     let mut lin_layers = 0u64;
     for i in 0..layers {
+        if g4 && i + g4_shared >= layers && g4_shared > 0 {
+            continue;
+        }
+        let g4_local = g4 && g4_swa.get(i).copied().unwrap_or(false);
         if interval > 0 && (i + 1) % interval != 0 {
             lin_layers += 1;
             continue;
         }
         let h = heads[i].max(1);
-        let k = klen.or_else(|| emb.map(|e| e / h))?;
-        let v = vlen.unwrap_or(k);
-        if arch.head_dim == 0 {
+        let k = if g4_local { get("attention.key_length_swa").and_then(|v| v.as_u64()).or(klen)? } else { klen.or_else(|| emb.map(|e| e / h))? };
+        let v = if g4 { k } else { vlen.unwrap_or(k) };
+        if arch.head_dim == 0 || (g4 && k > arch.head_dim as u64) {
             arch.head_dim = k.min(u32::MAX as u64) as u32;
         }
         // Qwen4 (qwen4exp): a QSA layer also keeps the indexer cache, a raw and a pooled key of `indexer.key_length` values per position
@@ -567,7 +578,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
             0
         };
         let el = kv_heads[i] * (k + v) + qsa;
-        if slides(i) {
+        if slides(i) || g4_local {
             arch.kv_local += el;
         } else {
             arch.kv_full += el;

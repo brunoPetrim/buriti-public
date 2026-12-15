@@ -367,7 +367,7 @@ mod tests {
             ("qwen4exp", 256, true, "q8_0", f16),  // recurrent layers and the indexer cache
             ("gpt-oss", 64, true, "q8_0", f16),
             ("llama", 0, true, "q8_0", f16),
-            ("llama", 512, true, "q8_0", f16),     // above the attention scratch
+            ("llama", 576, true, "q8_0", f16),     // above the attention scratch (MAX_HEAD_DIM is 512 since Gemma 4)
         ];
         for (arch, hd, cpu, kv, want) in table {
             assert_eq!(kv_plan_bytes(f16, arch, hd, cpu, kv), want, "{arch} hd {hd} cpu {cpu} kv_type {kv:?}");

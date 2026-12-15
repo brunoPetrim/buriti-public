@@ -51,6 +51,13 @@ mod ds2_tests;
 #[path = "laguna/lag.rs"]
 pub(crate) mod lag;
 
+// Gemma 4 text (`gemma4`: E2B, E4B, 12B; D243 draft): per-layer geometry, K==V, KV sharing, per-layer embeddings; own file, same pattern.
+#[path = "gemma4.rs"]
+pub(crate) mod gemma4;
+#[cfg(test)]
+#[path = "gemma4_tests.rs"]
+mod gemma4_tests;
+
 /// Gemma 2 contra uma referência ingênua em f64 e os formatos de chat novos (modelos sintéticos, D94), num arquivo à parte.
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
@@ -326,6 +333,8 @@ pub struct Model {
     lora: Option<LoraSet>,
     /// Laguna: layers, RoPE settings and router; `Some` switches `forward*` to `laguna/lag.rs` (then `layers` is empty)
     lag: Option<lag::Lag>,
+    /// Gemma 4 text: layers, per-layer geometry, RoPE tables and the per-layer embeddings; `Some` switches `forward*` to `gemma4.rs` (then `layers` is empty)
+    g4: Option<gemma4::G4>,
     /// gpt-oss (D171): YaRN RoPE parameters; `Some` switches `forward*` to `gptoss/oss.rs`
     oss: Option<oss::Oss>,
     /// DeepSeek-V2 (MLA): weights, YaRN and the attention shape; `Some` switches `forward*` to `deepseek2/ds2.rs`
@@ -422,6 +431,9 @@ pub struct Session {
     pub(crate) rec: Option<qwen35::RecSlot>,
     /// QSA indexer cache of Qwen3.8-Flash-Next: per layer `raw key | pooled key` per position as f16 (empty for every other layer and model)
     ix: Vec<Vec<u16>>,
+    /// Gemma 4 sliding buffer (`gemma4.rs`): the first position held in row 0 of the sliding layers, and their window (0 = no buffer in this session)
+    pub(crate) g4_base: usize,
+    pub(crate) g4_window: usize,
     ctx: usize,
     k: Vec<Vec<u16>>, // KV cache em f16 (metade da memória); empty per layer when `q8`
     v: Vec<Vec<u16>>,
@@ -504,6 +516,9 @@ impl Model {
         if arch == "laguna" {
             return lag::load(g, repack);
         }
+        if arch == "gemma4" {
+            return gemma4::load(g, repack);
+        }
         if arch == "starcoder2" {
             return starcoder2::load(g, repack);
         }
@@ -542,7 +557,7 @@ impl Model {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3, phi3, starcoder2, olmoe, granitemoe, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa and glm5-next). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granitemoe, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa and glm5-next). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -872,6 +887,7 @@ impl Model {
         Ok(Model {
             cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
             lag: None,
+            g4: None,
             tok,
             gguf: g,
             layers,
@@ -969,7 +985,7 @@ impl Model {
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some())
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.g4.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
@@ -991,7 +1007,7 @@ impl Model {
         let kv_dim = c.n_kv * c.head_dim;
         // DeepSeek-V2 (MLA): one K row of `rank + rope` values per position and layer holds the whole cache (`v` stays empty)
         let mla_dim = self.ds2.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.glm.as_ref().map_or(0, |d| d.dims.cache_dim());
-        let f16_len = |i: usize| if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
+        let f16_len = |i: usize| if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
             tokens: Vec::new(),
@@ -1001,6 +1017,8 @@ impl Model {
             spans: Vec::new(),
             rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
+            g4_base: 0,
+            g4_window: self.g4.as_ref().map_or(0, |g| g.ring_window(ctx)),
             ctx,
             // Qwen3.5: only the full-attention layers keep a KV cache
             k: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),
@@ -1123,6 +1141,9 @@ impl Model {
         if self.lag.is_some() {
             return Err("embeddings are not supported for Laguna in the own engine".into());
         }
+        if self.g4.is_some() {
+            return Err("embeddings are not supported for Gemma 4 in the own engine".into());
+        }
         self.forward_batch_core(s, tokens, &[], start, false, Some(out));
         Ok(())
     }
@@ -1164,6 +1185,10 @@ impl Model {
         if let Some(l) = &self.lag {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Laguna");
             return self.forward_batch_lag(l, s, tokens, start, want_logits);
+        }
+        if let Some(g) = &self.g4 {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Gemma 4 text");
+            return self.forward_batch_g4(g, s, tokens, start, want_logits);
         }
         let full = self.image_input_dim();
         assert!(embds.iter().all(|(i, v)| *i < n && (v.len() == self.cfg.n_embd || v.len() == full)), "image embedding with an invalid index or size");
@@ -1441,6 +1466,9 @@ impl Model {
         }
         if let Some(l) = &self.lag {
             return self.forward_lag(l, s, token, pos, want_logits);
+        }
+        if let Some(g) = &self.g4 {
+            return self.forward_g4(g, s, token, pos, want_logits);
         }
         let c = &self.cfg;
         let (hd, n_head, n_kv) = (c.head_dim, c.n_head, c.n_kv);
@@ -2798,6 +2826,9 @@ impl Model {
         if self.lag.is_some() {
             return Err("Laguna models run on the CPU only".into());
         }
+        if self.g4.is_some() {
+            return Err("Gemma 4 models run on the CPU only".into());
+        }
         // Qwen3-VL (3D positions, DeepStack) does not exist in the shaders
         if self.mrope.is_some() {
             return Err(crate::errcode::coded("err_gpu_vl", &[], "Qwen3-VL models run on the CPU only"));
@@ -2981,7 +3012,7 @@ impl Model {
     /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
     /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
     pub(crate) fn spec_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.g4.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

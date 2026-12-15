@@ -312,7 +312,8 @@ fn split_models_are_summed() {
 fn every_table_row_belongs_to_a_catalog_entry_and_is_consistent() {
     for r in crate::fit_data::ROWS {
         assert!(crate::catalog::find(r.id).is_some(), "row for an unknown id {}", r.id);
-        assert!(r.local_layers <= r.layers && (r.local_layers == 0) == (r.window == 0), "{}", r.id);
+        // a row with explicit K+V elements per kind of layer (Gemma 4, D248) carries its window without a layer count
+        assert!(r.local_layers <= r.layers && ((r.local_layers == 0) == (r.window == 0) || r.kv_local_el > 0), "{}", r.id);
         assert!(["header", "config"].contains(&r.src), "{}", r.id);
         let a = crate::fit_data::row_for(r.id).unwrap();
         assert_eq!(a.layers, r.layers);
@@ -320,6 +321,19 @@ fn every_table_row_belongs_to_a_catalog_entry_and_is_consistent() {
     }
     let ids: std::collections::HashSet<_> = crate::fit_data::ROWS.iter().map(|r| r.id).collect();
     assert_eq!(ids.len(), crate::fit_data::ROWS.len(), "duplicate rows");
+}
+
+/// Gemma 4 rows (D248): the K+V bytes per token of the layers that keep a cache must equal the arithmetic of the study (section 5.2: E2B 18,432,
+/// E4B 57,344, 12B 344,064 bytes per token at full context) and the memory check must see the sliding window of the own engine.
+#[test]
+fn gemma4_rows_carry_the_kv_sizes_of_the_study() {
+    for (id, bytes, window) in [("gemma4-e2b", 18_432u64, 512u32), ("gemma4-e4b", 57_344, 512), ("gemma4-12b", 344_064, 1024)] {
+        let a = crate::fit_data::row_for(id).unwrap_or_else(|| panic!("no row for {id}"));
+        assert_eq!(a.name, "gemma4");
+        assert_eq!((a.kv_full + a.kv_local) * 2, bytes, "{id}: K+V bytes per token");
+        assert_eq!(a.window, window, "{id}");
+        assert!(a.kv_local > 0 && a.kv_full > 0, "{id}");
+    }
 }
 
 /// Table rows read from headers must equal what the Gguf reader gives for the same file (only when the test folder exists).
@@ -537,7 +551,8 @@ fn models_that_cannot_use_the_8_bit_cache_stay_f16_in_the_plan() {
     stays(Arch::dense("qwen35moe", 8, 2, 256, 262144));
     stays(Arch::dense("qwen3next", 12, 2, 256, 262144));
     stays(Arch::dense("gpt-oss", 24, 8, 64, 131072));
-    stays(Arch::dense("llama", 16, 8, 320, 4096)); // above the attention scratch
+    stays(Arch::dense("llama", 16, 8, 544, 4096)); // above the attention scratch
+    stays(Arch::dense("gemma4", 35, 1, 512, 131072)); // Gemma 4 keeps the f16 cache
     stays(Arch { head_dim: 0, ..llama1b() }); // unknown
     stays(Arch { unsupported: Some("mla"), ..llama1b() });
     stays(Arch { act_per_token: 1000, ..llama1b() });

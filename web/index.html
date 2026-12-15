@@ -1219,7 +1219,6 @@ const SERVER_MSGS = [
   [/^versão de GGUF não suportada: (\S+)$/, "err_gguf_version"],
   [/^não foi possível abrir o modelo: ([\s\S]*)$/, "err_open_model"],
   [/^tokenizador '([^']*)' ainda não suportado \(só BPE gpt2\/Qwen\/Llama 3 e SentencePiece\)$/, "err_tokenizer"],
-  [/^template \[INST\] com tokens de texto \(Mistral v0\.1\/v0\.2, Llama 2\) ainda não suportado; use o llama\.cpp$/, "err_inst_template"],
   [/^modelo SentencePiece da arquitetura '([^']*)' sem formato de chat reconhecido; use o llama\.cpp$/, "err_sp_arch"],
   [/^pré-tokenizador '([^']*)' ainda não suportado \(só llama-bpe do Llama 3\.x\)$/, "err_pretok"],
   [/^tensor (\S+): tipo de quantização (\d+) ainda não suportado pelo motor próprio$/, "err_quant"],
