@@ -16,9 +16,40 @@ use crate::{
     server::{active, Shared},
 };
 
-/// Largest catalog file the battery offers to download (bytes): small models only.
+/// Largest catalog file the battery offers to download on a small computer (bytes): small models only.
 pub const DOWNLOAD_MAX_BYTES: u64 = 2_700_000_000;
-const DOWNLOAD_LIST_MAX: usize = 16;
+/// The cut never goes above this, whatever the memory (the battery is a quick check, not a download manager).
+pub const DOWNLOAD_HARD_MAX_BYTES: u64 = 7_000_000_000;
+pub const DOWNLOAD_LIST_MAX: usize = 20;
+const MLX_LIST_MAX: usize = 8;
+
+/// Models added recently to the catalog that the battery always offers (when they run on the own engine and the memory check does not
+/// say "does not fit"), even when they are above the size cut of a small computer. Data only: add the id of a new model here.
+pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b"];
+/// The same for models whose catalog id this file does not know yet: a lower-case piece of the catalog NAME (SEA-LION 4B text, Granite 4.2 3B,
+/// SmolLM3 3B, Ornith 9B, GigaChat 3.1 10B).
+pub const RECENT_NAME_HINTS: &[&str] = &["sea-lion", "granite 4.2", "smollm3", "ornith", "gigachat"];
+
+pub fn is_recent(e: &CatalogEntry) -> bool {
+    if super::plant(8) {
+        return false; // planted bug: the recent models get no special place
+    }
+    RECENT_IDS.contains(&e.id) || {
+        let n = e.name.to_ascii_lowercase();
+        RECENT_NAME_HINTS.iter().any(|h| n.contains(h))
+    }
+}
+
+/// The size cut for this computer: a quarter of its memory, never below the small-computer cut and never above the hard one.
+pub fn size_cap_bytes(ram_mb: u64) -> u64 {
+    (ram_mb.saturating_mul(1_048_576) / 4).clamp(DOWNLOAD_MAX_BYTES, DOWNLOAD_HARD_MAX_BYTES)
+}
+
+/// May the battery offer (and accept the download of) this catalog model on a computer with `ram_mb` of memory? The memory CHECK
+/// ("does not fit") is a separate filter applied by the callers.
+pub fn offerable(e: &CatalogEntry, ram_mb: u64) -> bool {
+    !e.embedding && !e.rerank && e.size <= DOWNLOAD_HARD_MAX_BYTES && (e.size <= size_cap_bytes(ram_mb) || is_recent(e))
+}
 /// About how big the llama.cpp package is (MB), for the plan and the disk check.
 pub const LLAMA_DOWNLOAD_MB: u64 = 60;
 
@@ -90,18 +121,91 @@ pub async fn installed(st: &Shared) -> Vec<Installed> {
         .collect()
 }
 
-/// Small catalog models the own engine runs, not installed, that fit this machine; those with a golden first.
+fn by_golden_then_size(a: &(&'static CatalogEntry, bool), b: &(&'static CatalogEntry, bool)) -> std::cmp::Ordering {
+    b.1.cmp(&a.1).then(a.0.size.cmp(&b.0.size))
+}
+
+/// Catalog models the own engine runs, not installed, that fit this machine and are small for it (the size cut grows with the memory; the
+/// recently added ones are always offered); those with a golden first. A model without a golden is listed too (`has_golden` false).
 pub async fn downloadable(st: &Shared) -> Vec<(&'static CatalogEntry, bool)> {
     let fc = fit_api::context(st, &Overrides { engine: Some("native".into()), processor: Some("cpu".into()), ..Default::default() }).await;
+    let ram_mb = machine::basic(st).ram_mb;
     let mut v: Vec<(&'static CatalogEntry, bool)> = catalog::CATALOG
         .iter()
-        .filter(|e| e.size <= DOWNLOAD_MAX_BYTES && e.native && !e.embedding && !e.rerank && catalog::parts_for(e.id).is_none() && catalog::mmproj_for(e.id).is_none())
+        .filter(|e| offerable(e, ram_mb) && e.native && catalog::parts_for(e.id).is_none() && catalog::mmproj_for(e.id).is_none())
         .filter(|e| !catalog::is_installed(&st.paths.models, e))
         .filter(|e| fc.catalog_json(e, &st.paths)["verdict"].as_str() != Some("no_fit"))
         .map(|e| (e, golden::by_sha(e.sha256).is_some()))
         .collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.size.cmp(&b.0.size)));
-    v.truncate(DOWNLOAD_LIST_MAX);
+    v.sort_by(by_golden_then_size);
+    if v.len() > DOWNLOAD_LIST_MAX {
+        // the recent models keep their places; the rest fills what is left (the list is then ordered again)
+        let (mut keep, rest): (Vec<_>, Vec<_>) = v.into_iter().partition(|(e, _)| is_recent(e));
+        keep.truncate(DOWNLOAD_LIST_MAX);
+        let room = DOWNLOAD_LIST_MAX - keep.len();
+        keep.extend(rest.into_iter().take(room));
+        keep.sort_by(by_golden_then_size);
+        v = keep;
+    }
+    v
+}
+
+/// An MLX folder the user has (under `models/mlx`), as the battery sees it.
+pub struct MlxInstalled {
+    /// `mlx/<folder>`: the id of the start request and the name of the settings
+    pub id: String,
+    pub dir: PathBuf,
+    pub size: u64,
+    pub fits: String,
+    /// the folder is a catalog entry (the battery claims it works) and not one the user added
+    pub catalog: bool,
+}
+
+/// The MLX folders of the models folder, quantized ones only (the float folders of the Safetensors tab are another feature). Empty where the
+/// gate says this system cannot run MLX models.
+pub async fn mlx_installed(st: &Shared) -> Vec<MlxInstalled> {
+    if !super::mlx_ok(st.port) {
+        return vec![];
+    }
+    let fc = fit_api::context(st, &Overrides { engine: Some("native".into()), processor: Some("cpu".into()), ..Default::default() }).await;
+    let mut v: Vec<MlxInstalled> = crate::hfmodel::folder::list_installed(&st.paths)
+        .into_iter()
+        .filter_map(|j| {
+            let id = j["name"].as_str()?.to_string();
+            let folder = id.strip_prefix("mlx/")?.to_string();
+            if crate::catalog_st::ST_CATALOG.iter().any(|e| e.id == folder) {
+                return None;
+            }
+            let dir = st.paths.models.join("mlx").join(&folder);
+            if crate::hfmodel::gate::folder_is_float(&dir) {
+                return None;
+            }
+            let fits = fits_word(fc.file_json(&dir, &st.paths)["verdict"].as_str().unwrap_or("unknown"));
+            Some(MlxInstalled { catalog: crate::catalog_mlx::find(&folder).is_some(), id, dir, size: j["size"].as_u64().unwrap_or(0), fits })
+        })
+        .collect();
+    v.sort_by(|a, b| a.size.cmp(&b.size).then(a.id.cmp(&b.id)));
+    v
+}
+
+/// Small catalog MLX folders, not installed, that fit this machine (only where MLX models can run).
+pub async fn mlx_downloadable(st: &Shared) -> Vec<&'static crate::catalog_mlx::MlxEntry> {
+    if !super::mlx_ok(st.port) {
+        return vec![];
+    }
+    let fc = fit_api::context(st, &Overrides { engine: Some("native".into()), processor: Some("cpu".into()), ..Default::default() }).await;
+    let cap = size_cap_bytes(machine::basic(st).ram_mb);
+    let mut v: Vec<&'static crate::catalog_mlx::MlxEntry> = crate::catalog_mlx::MLX_CATALOG
+        .iter()
+        .filter(|e| e.total_size() <= cap && !crate::mlx_api::is_installed(&st.paths.models, e))
+        .filter(|e| {
+            let spec = crate::fit::ModelSpec { weights_bytes: e.weights_size(), companion_bytes: 0, arch: crate::fit_data::row_for_mlx(e.id) };
+            let fit = fc.eval(&spec, &st.paths).to_json();
+            fit["verdict"].as_str() != Some("no_fit")
+        })
+        .collect();
+    v.sort_by_key(|e| e.total_size());
+    v.truncate(MLX_LIST_MAX);
     v
 }
 
@@ -111,6 +215,8 @@ pub async fn build(st: &Shared) -> Value {
     let gpu_available = gpus.iter().any(|g| g["software"] != true);
     let inst = installed(st).await;
     let dl = downloadable(st).await;
+    let mlx_inst = mlx_installed(st).await;
+    let mlx_dl = mlx_downloadable(st).await;
     let status = active(st).await.status().await;
     let current = {
         let s = st.settings.read().await;
@@ -129,6 +235,18 @@ pub async fn build(st: &Shared) -> Value {
             })).collect::<Vec<_>>(),
             "downloadable": dl.iter().map(|(e, g)| json!({
                 "id": e.id, "name": e.name, "size_mb": e.size / 1_048_576, "has_golden": g, "installed": false, "est_minutes": est_minutes_for(e.size),
+            })).collect::<Vec<_>>(),
+        },
+        // MLX folders: the lists are empty (and `supported` false) where the gate says this system cannot run them; the battery then
+        // reports the step as SKIPPED with the reason
+        "mlx": {
+            "supported": super::mlx_ok(st.port),
+            "reason_code": if super::mlx_ok(st.port) { Value::Null } else { json!("err_mlx_platform") },
+            "installed": mlx_inst.iter().map(|i| json!({
+                "id": i.id, "name": i.id, "size_mb": i.size / 1_048_576, "fits": i.fits, "has_golden": false, "est_minutes": est_minutes_for(i.size),
+            })).collect::<Vec<_>>(),
+            "downloadable": mlx_dl.iter().map(|e| json!({
+                "id": e.id, "name": e.name, "size_mb": e.total_size() / 1_048_576, "has_golden": false, "installed": false, "est_minutes": est_minutes_for(e.total_size()),
             })).collect::<Vec<_>>(),
         },
         "llama": { "installed": st.paths.engine_binary().is_file(), "download_mb": LLAMA_DOWNLOAD_MB, "build": Value::Null },

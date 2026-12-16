@@ -15,7 +15,7 @@
   const ISSUE_WHAT = "Report of the Help us test battery. The full text is on the clipboard (paste it here) or attach the .txt file.";
 
   let PLAN = null, PLAN_ERR = "";
-  let SEL = { models: new Set(), download: new Set(), llama: false, gpu: false };
+  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false };
   let ST = null;            // last status from the server
   let REPORT = null;        // report text fetched at the end (cached so that Copy needs no await: browsers want a user gesture)
   let LINK = null;          // {url, clipboard} of the issue link
@@ -35,19 +35,23 @@
   const minutes = () => {
     if (!PLAN) return 0;
     const e = PLAN.est_minutes || {};
-    const n = SEL.models.size + SEL.download.size;
+    const n = modelCount();
     return (e.base || 0) + (e.per_model || 0) * n + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0);
   };
   const downloadMB = () => {
     if (!PLAN) return 0;
     let n = 0;
     for (const m of (PLAN.models && PLAN.models.downloadable) || []) if (SEL.download.has(modelId(m))) n += m.size_mb || 0;
+    for (const m of mlxPlan().downloadable || []) if (SEL.mlx_download.has(modelId(m))) n += m.size_mb || 0;
     if (SEL.llama && PLAN.llama && !PLAN.llama.installed) n += PLAN.llama.download_mb || 0;
     return n;
   };
   const freeMB = () => (PLAN && PLAN.machine && typeof PLAN.machine.free_disk_mb === "number" ? PLAN.machine.free_disk_mb : null);
   const noDisk = () => { const f = freeMB(); return f != null && downloadMB() > f; };
-  const modelCount = () => SEL.models.size + SEL.download.size;
+  // MLX folders (macOS only): the plan lists none where the gate says this system cannot run them
+  const mlxPlan = () => (PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {});
+  const mlxCount = () => SEL.mlx.size + SEL.mlx_download.size;
+  const modelCount = () => SEL.models.size + SEL.download.size + mlxCount();
   // why Start is off (empty = it can start)
   function whyNot() {
     if (!PLAN) return "hm_why_plan";
@@ -104,8 +108,9 @@
     catch (e) { if (isSession(e)) return; PLAN = null; PLAN_ERR = errText(e); P.runMsg.textContent = T("hm_plan_failed", { err: PLAN_ERR }); P.runMsg.hidden = false; announce(P.runMsg.textContent); return; }
     if (PLAN.running) { await refreshStatus(); showPanel(true); return; }
     // defaults: the (up to) 3 smallest installed models that are not too big; nothing is downloaded unless the user ticks it
-    SEL = { models: new Set(), download: new Set(), llama: false, gpu: false };
-    const inst = ((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
+    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false };
+    for (const m of (mlxPlan().installed || []).filter((x) => x.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0)).slice(0, 2)) SEL.mlx.add(modelId(m));
+    const inst =((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
     for (const m of inst.slice(0, 3)) SEL.models.add(modelId(m));
     if (!dlg) { dlg = h("dialog", { id: "hmdlg", "aria-labelledby": "hm-dlg-title" }); dlg.addEventListener("close", onDlgClose); document.body.append(dlg); }
     paintModal();
@@ -161,6 +166,23 @@
       body.append(fs2);
     }
 
+    // MLX folders (only where the plan says this system can run them)
+    const mx = mlxPlan(), mxi = mx.installed || [], mxd = mx.downloadable || [];
+    if (mxi.length || mxd.length) {
+      const fs3 = h("fieldset", { class: "hm-fs", id: "hm-fs-mlx" }, h("legend", {}, t("hm_mlx")), h("p", { class: "hint" }, t("hm_mlx_hint")));
+      mxi.forEach((x, i) => {
+        const id = modelId(x), fit = x.fits || "unknown", tooBig = fit === "nofit", hid = "hm-xfit-" + i;
+        const hint = h("span", { class: "hint hm-fit hm-fit-" + fit, id: hid }, " " + mb(x.size_mb || 0) + " · " + t("hm_fit_" + (["fits", "tight", "nofit"].includes(fit) ? fit : "unknown")));
+        fs3.append(check("hm-x-" + i, x.name || id, SEL.mlx.has(id) && !tooBig, (on) => { if (on) SEL.mlx.add(id); else SEL.mlx.delete(id); refreshModal(); }, { disabled: tooBig, describedby: hid, hint }));
+      });
+      mxd.forEach((x, i) => {
+        const id = modelId(x), hid = "hm-xdfit-" + i;
+        const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0));
+        fs3.append(check("hm-xd-" + i, T("hm_dl_label", { name: x.name || id }), SEL.mlx_download.has(id), (on) => { if (on) SEL.mlx_download.add(id); else SEL.mlx_download.delete(id); refreshModal(); }, { describedby: hid, hint }));
+      });
+      body.append(fs3);
+    }
+
     // options
     const L = PLAN.llama || {};
     const llamaHint = h("span", { class: "hint", id: "hm-llama-h" }, " " + (L.installed ? t("hm_llama_have") : T("hm_llama_get", { size: mb(L.download_mb || 0) })));
@@ -193,7 +215,8 @@
   function refreshModal() {
     if (!dlg || !PLAN || !P.steps) return;
     const n = modelCount();
-    const steps = [t("hm_s_machine"), T("hm_s_models", { n }), t("hm_s_api")];
+    const steps = [t("hm_s_machine"), T("hm_s_models", { n: n - mlxCount() }), t("hm_s_api")];
+    if (mlxCount()) steps.splice(2, 0, T("hm_s_mlx", { n: mlxCount() }));
     if (SEL.gpu) steps.push(t("hm_s_gpu"));
     if (SEL.llama) steps.push(t("hm_s_llama"));
     steps.push(t("hm_s_summary"));
@@ -220,6 +243,8 @@
     P.start.setAttribute("aria-disabled", "true");
     P.err.hidden = true;
     const body = { models: [...SEL.models], download: [...SEL.download], llama: !!SEL.llama, gpu: !!SEL.gpu };
+    if (SEL.mlx.size) body.mlx = [...SEL.mlx];                       // only sent when chosen (macOS)
+    if (SEL.mlx_download.size) body.mlx_download = [...SEL.mlx_download];
     try { await post("/helpme/start", body); }
     catch (e) {
       if (isSession(e)) return;

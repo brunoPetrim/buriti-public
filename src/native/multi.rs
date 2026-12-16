@@ -123,10 +123,10 @@ impl Model {
                 }
                 let table = if l.local { &cs_local } else { &cs };
                 let cs_i = &table[i * half..(i + 1) * half];
-                for h in 0..n_head {
+                for h in 0..(if l.nope { 0 } else { n_head }) {
                     rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
-                for h in 0..n_kv {
+                for h in 0..(if l.nope { 0 } else { n_kv }) {
                     rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
                 super::mistral3::scale_q(qi, self.attn_temp, pos[i]);

@@ -29,6 +29,7 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
         format!("Buriti version: {}", env!("CARGO_PKG_VERSION")),
         format!("Date (UTC): {}", utc_iso(job.started_unix)),
         format!("Options: installed models {:?}, to download {:?}, llama.cpp comparison {}, GPU tests {}", job.opts.models, job.opts.download, job.opts.llama, job.opts.gpu),
+        format!("MLX folders: installed {:?}, to download {:?}", job.opts.mlx, job.opts.mlx_download),
     ]);
 
     let c2 = ctx.clone();
@@ -47,7 +48,7 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
     } else {
         job.note("Your settings are as they were before the battery.");
     }
-    if !job.opts.download.is_empty() {
+    if !job.opts.download.is_empty() || !job.opts.mlx_download.is_empty() {
         job.note("The models downloaded for the battery were kept in the models folder: delete them in the Models tab if you do not want them.");
     }
     match res {
@@ -134,6 +135,76 @@ async fn download_all(ctx: &Ctx, out: &mut Vec<ModelRef>) {
     }
 }
 
+/// The same for the MLX folders the user ticked (the existing folder download: every file SHA-256 checked, renamed into place only when
+/// all are verified). The ids that end installed are tested by `steps::mlx` (the battery looks the folders up again afterwards).
+async fn download_mlx(ctx: &Ctx) {
+    let j = &ctx.job;
+    if j.opts.mlx_download.is_empty() {
+        return;
+    }
+    j.set_state("downloading");
+    j.step("mlx", "Downloading the MLX folders you chose");
+    for id in &j.opts.mlx_download {
+        if j.stopped() {
+            return;
+        }
+        let Some(e) = crate::catalog_mlx::find(id) else { continue };
+        let name = format!("mlx/{}", e.id);
+        let g = Some(name.as_str());
+        if crate::mlx_api::is_installed(&ctx.st.paths.models, e) {
+            continue;
+        }
+        let need_mb = e.total_size() / 1_048_576 + DISK_MARGIN_MB;
+        let free = (ctx.st.downloads.free_space_fn())(&ctx.st.paths.models).map(|b| b / 1_048_576);
+        if free.is_some_and(|f| f < need_mb) {
+            j.item("mlx", Status::Fail, "download", &format!("not enough free disk space ({need_mb} MB needed, {} MB free)", free.unwrap_or(0)), g);
+            j.model_state(&name, "failed", "download failed");
+            continue;
+        }
+        j.model_state(&name, "downloading", "");
+        let job_id = match crate::mlx_api::start_install(&ctx.st, e) {
+            Ok(x) => x,
+            Err(err) => {
+                j.item("mlx", Status::Fail, "download", &super::steps::clip(&crate::errcode::english(&err), 240), g);
+                j.model_state(&name, "failed", "download failed");
+                continue;
+            }
+        };
+        j.log(&format!("Downloading {} ({} MB)", e.name, e.total_size() / 1_048_576));
+        let mut last = std::time::Instant::now();
+        loop {
+            match ctx.st.downloads.list().into_iter().find(|p| p.id == job_id) {
+                Some(p) if p.state == "done" => {
+                    j.item("mlx", Status::Pass, "download", &format!("{} MB, every file SHA-256 checked", e.total_size() / 1_048_576), g);
+                    break;
+                }
+                Some(p) if p.state == "error" => {
+                    j.item("mlx", Status::Fail, "download", &super::steps::clip(&p.message.map(|m| crate::errcode::english(&m)).unwrap_or_default(), 240), g);
+                    j.model_state(&name, "failed", "download failed");
+                    break;
+                }
+                Some(p) => {
+                    if last.elapsed() > Duration::from_secs(10) {
+                        j.log(&format!("{}: {} of {} MB", e.name, p.done / 1_048_576, p.total / 1_048_576));
+                        last = std::time::Instant::now();
+                    }
+                }
+                None => {}
+            }
+            if j.sleep(Duration::from_secs(1)).await {
+                ctx.st.downloads.cancel(&job_id);
+                for _ in 0..20 {
+                    if !ctx.st.downloads.list().iter().any(|p| p.id == job_id && p.state == "running") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                return;
+            }
+        }
+    }
+}
+
 fn from_entry(ctx: &Ctx, e: &'static crate::catalog::CatalogEntry) -> ModelRef {
     ModelRef { id: e.id.to_string(), name: e.file.to_string(), path: ctx.st.paths.models.join(e.file), size: e.size, setting_model: e.file.to_string(), setting_path: String::new(), sha: Some(e.sha256.to_string()) }
 }
@@ -148,12 +219,32 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     // the models to test: the installed ones the user ticked, then the downloaded ones, smallest first
     let inst = plan::installed(&ctx.st).await;
     let mut models: Vec<ModelRef> = j.opts.models.iter().filter_map(|id| inst.iter().find(|i| &i.model.id == id).map(|i| i.model.clone())).collect();
-    j.set_models(&models.iter().map(|m| m.name.clone()).chain(j.opts.download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.file.to_string())).collect::<Vec<_>>());
+    j.set_models(
+        &models
+            .iter()
+            .map(|m| m.name.clone())
+            .chain(j.opts.download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.file.to_string()))
+            .chain(j.opts.mlx.iter().cloned())
+            .chain(j.opts.mlx_download.iter().map(|id| format!("mlx/{id}")))
+            .collect::<Vec<_>>(),
+    );
     let mut downloaded = vec![];
     download_all(ctx, &mut downloaded).await;
     if j.stopped() {
         return;
     }
+    download_mlx(ctx).await;
+    if j.stopped() {
+        return;
+    }
+    // the MLX folders to test: the ticked installed ones and the ones that ended installed, smallest first
+    let want: Vec<String> = j.opts.mlx.iter().cloned().chain(j.opts.mlx_download.iter().map(|id| format!("mlx/{id}"))).collect();
+    let mlx_refs: Vec<steps::mlx::MlxRef> = plan::mlx_installed(&ctx.st)
+        .await
+        .into_iter()
+        .filter(|i| want.contains(&i.id))
+        .map(|i| steps::mlx::MlxRef { id: i.id, dir: i.dir, size: i.size, catalog: i.catalog })
+        .collect();
     for d in downloaded {
         if !models.iter().any(|m| m.name == d.name) {
             models.push(d);
@@ -161,8 +252,8 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     models.sort_by_key(|m| m.size);
     j.set_state("running");
-    j.progress(0, models.len() as u32 + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
-    if models.is_empty() {
+    j.progress(0, (models.len() + mlx_refs.len()) as u32 + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
+    if models.is_empty() && mlx_refs.is_empty() {
         j.item("models", Status::Fail, "models", "no model could be tested (a download failed or the models disappeared)", None);
     }
 
@@ -186,6 +277,12 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         j.model_state(&m.name, state, &o.verdict);
         done.push((m.clone(), o));
         j.tick();
+    }
+    if !j.stopped() {
+        steps::mlx::run(ctx, &mlx_refs, saved).await;
+    }
+    if j.stopped() {
+        return;
     }
     if !api_ran {
         j.item("api", Status::Skipped, "local API checks", "no model could be loaded, so the API was not exercised", None);

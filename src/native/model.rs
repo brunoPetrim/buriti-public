@@ -285,6 +285,8 @@ struct Layer {
     swa: bool,
     /// camada local do Gemma 3: RoPE com theta local
     local: bool,
+    /// SmolLM3: this layer has no RoPE (llama.cpp: no_rope_layer_step = 4, so layers 3, 7, 11, ...)
+    nope: bool,
     attn_norm: Vec<f32>,
     wq: Tensor,
     bq: Vec<f32>,
@@ -550,14 +552,16 @@ impl Model {
             "olmoe" | "qwen3moe" => false,
             // gpt-oss (D171): NeoX pairs with YaRN
             "gpt-oss" => false,
-            "granitemoe" => true,
+            "granitemoe" | "granite" => true,
+            // SmolLM3: the Llama graph, adjacent-pair RoPE (llama.cpp LLAMA_ROPE_TYPE_NORM), no RoPE on every 4th layer (D262)
+            "smollm3" => true,
             // mistral3 (Ministral 3, Devstral Small 2): the Llama graph, adjacent-pair RoPE (llama.cpp LLAMA_ROPE_TYPE_NORM)
             "mistral3" => true,
             _ => {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granitemoe, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa and glm5-next). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa and glm5-next). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -622,7 +626,9 @@ impl Model {
         let att_softcap = if gemma2 { g.f64(&key("attn_logit_softcapping")).unwrap_or(50.0) as f32 } else { 0.0 };
         let final_softcap = if gemma2 { g.f64(&key("final_logit_softcapping")).unwrap_or(30.0) as f32 } else { 0.0 };
         // Granite-MoE: escalas do próprio arquivo (embedding, atenção, residual, logits)
-        let granite = arch == "granitemoe";
+        let granite_moe = arch == "granitemoe";
+        // Granite 4.2 (dense) reads the same scale keys (embedding, attention, residual, logits) and has no experts
+        let granite = granite_moe || arch == "granite";
         let embed_scale = if gemma || gemma2 {
             (n_embd as f32).sqrt()
         } else if granite {
@@ -642,7 +648,7 @@ impl Model {
         let qwen_moe = arch == "qwen3moe";
         // gpt-oss (D171): MoE with biases, sinks and YaRN; its forward pass lives in `gptoss/oss.rs`
         let is_oss = arch == "gpt-oss";
-        let moe_arch = granite || qwen_moe || is_oss || arch == "olmoe";
+        let moe_arch = granite_moe || qwen_moe || is_oss || arch == "olmoe";
         let (n_expert, n_expert_used) = if moe_arch { (g.u64(&key("expert_count"))? as usize, g.u64(&key("expert_used_count"))? as usize) } else { (0, 0) };
         if moe_arch && (n_expert == 0 || n_expert_used == 0 || n_expert_used > n_expert) {
             return Err("inconsistent hyperparameters in the model (experts)".into());
@@ -752,6 +758,7 @@ impl Model {
                 // usa outro theta de RoPE nessas camadas (`local`)
                 swa: window > 0 && (phi3 || (is_oss && crate::native::gptoss::attn::layer_is_sliding(i)) || (swa_pattern > 0 && i % swa_pattern < swa_pattern - 1)),
                 local: gemma && window > 0 && swa_pattern > 0 && i % swa_pattern < swa_pattern - 1,
+                nope: arch == "smollm3" && (i + 1) % 4 == 0,
                 attn_norm: v(&p("attn_norm.weight"))?,
                 wq,
                 q_norm: vopt(&p("attn_q_norm.weight"))?,
@@ -885,7 +892,7 @@ impl Model {
 
         let oss = if is_oss { Some(oss::Oss::from_gguf(&g, &key, n_rot, theta, n_ctx_train)?) } else { None };
         Ok(Model {
-            cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
+            cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite_moe || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
             lag: None,
             g4: None,
             tok,
@@ -1275,10 +1282,10 @@ impl Model {
                 }
                 let table = if l.local { &cs_local } else { &cs };
                 let cs_i = &table[i * half..(i + 1) * half];
-                for h in 0..n_head {
+                for h in 0..(if l.nope { 0 } else { n_head }) {
                     rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
-                for h in 0..n_kv {
+                for h in 0..(if l.nope { 0 } else { n_kv }) {
                     rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, c.rope_norm);
                 }
                 if !mistral3::planted(3) {
@@ -1516,7 +1523,7 @@ impl Model {
                 s.kk.chunks_mut(l.k_norm.len()).for_each(|h| rmsnorm_inplace(h, &l.k_norm, c.eps));
             }
             let inv = if l.local { &self.inv_freq_local[..] } else { self.inv_global(ctx_cfg) };
-            for h in 0..n_head {
+            for h in 0..(if l.nope { 0 } else { n_head }) {
                 let v = &mut s.q[h * hd..(h + 1) * hd];
                 match &mrope {
                     Some(cs) => rope_cs(v, cs, c.rope_norm),
@@ -1524,7 +1531,7 @@ impl Model {
                 }
             }
             mistral3::scale_q(&mut s.q, self.attn_temp, pos);
-            for h in 0..n_kv {
+            for h in 0..(if l.nope { 0 } else { n_kv }) {
                 let v = &mut s.kk[h * hd..(h + 1) * hd];
                 match &mrope {
                     Some(cs) => rope_cs(v, cs, c.rope_norm),
@@ -2238,6 +2245,31 @@ mod tests {
         }
     }
 
+    /// Diagnostic of the Gemma 4 12B defect (0.8.4, D260): the normed hidden state of the LAST position, the vector that the output matrix multiplies, to compare
+    /// with llama-server started with the embeddings switch and no pooling. Prints "HID" and the values, and the same top-10 as `dump_logits`.
+    /// `BURITI_TEST_MODEL=... BURITI_TEST_TEXT=... cargo test dump_hidden -- --ignored --nocapture`. Only for the architectures whose forward pass leaves the vector in `xn`.
+    #[test]
+    #[ignore]
+    fn dump_hidden() {
+        let path = std::env::var("BURITI_TEST_MODEL").expect("defina BURITI_TEST_MODEL");
+        let text = std::env::var("BURITI_TEST_TEXT").unwrap_or_else(|_| "The capital of France is".into());
+        let m = Model::load(Path::new(&path)).expect("carregar modelo");
+        let mut ids = m.tok.encode_plain(&text);
+        if let Some(b) = m.tok.bos() {
+            ids.insert(0, b);
+        }
+        let mut s = m.new_session((ids.len() + 16).max(512));
+        let mut i = 0;
+        while i < ids.len() {
+            let end = (i + 32).min(ids.len());
+            m.forward_batch(&mut s, &ids[i..end], i, end == ids.len());
+            i = end;
+        }
+        let n = m.cfg.n_embd;
+        println!("IDS {}", ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+        println!("HID {}", s.xn[..n].iter().map(|v| format!("{v:.6}")).collect::<Vec<_>>().join(","));
+    }
+
     /// End-to-end speed and time per weight format (own engine only): prefill of ~256 tokens in batches of 32, then 24
     /// generation steps. The model is loaded with the IQ4_NL / Q2_K / Q3_K repacking ON and OFF, alternating (ON, OFF, ON, OFF,
     /// ...) inside this one process, `BURITI_TEST_ROUNDS` times each (default 3); the best of each configuration is printed.
@@ -2807,6 +2839,9 @@ impl Tensor {
 impl Model {
     /// The weights and norms for the GPU path. StarCoder2 (its own forward) is not covered yet (task G11).
     pub(crate) fn gpu_view(&self) -> Result<GpuView<'_>, String> {
+        if self.layers.iter().any(|l| l.nope) {
+            return Err("SmolLM3 (layers without RoPE) runs on the CPU only".into());
+        }
         if self.q35.is_some() {
             return Err("Qwen3.5 (recurrent state) runs on the CPU only".into());
         }

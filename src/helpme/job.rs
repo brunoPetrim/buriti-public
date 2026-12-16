@@ -29,6 +29,10 @@ pub struct Options {
     pub download: Vec<String>,
     pub llama: bool,
     pub gpu: bool,
+    /// installed MLX folders to test (`mlx/<folder>`; only where the gate lets MLX run)
+    pub mlx: Vec<String>,
+    /// catalog MLX ids to download first
+    pub mlx_download: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

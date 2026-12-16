@@ -96,8 +96,15 @@ function api(app, home) {
     const headers = opt.auth === false ? {} : { "X-Buriti-Token": app.token };
     if (opt.key) headers.Authorization = "Bearer " + opt.key;
     if (body !== undefined) headers["content-type"] = "application/json";
-    const r = await fetch(base + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(opt.timeoutMs || 30000) });
-    const t = await r.text();
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    if (payload !== undefined) headers["content-length"] = Buffer.byteLength(payload);
+    const r = await new Promise((resolve, reject) => {
+      const req = require("http").request(base + p, { method, headers }, (res) => { const parts = []; res.on("data", (c) => parts.push(c)); res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(parts).toString("utf8") })); res.on("error", reject); });
+      req.setTimeout(opt.timeoutMs || 30000, () => req.destroy(new Error("timeout after " + (opt.timeoutMs || 30000) + " ms")));
+      req.on("error", reject);
+      req.end(payload);
+    });
+    const t = r.text;
     let j = null;
     try { j = JSON.parse(t); } catch (_) {}
     return { status: r.status, j, text: t };
@@ -144,7 +151,8 @@ async function runModel(o) {
     const t0 = Date.now();
     await A.call("POST", "/api/engine/start");
     let state = "", msg = "";
-    while (Date.now() - t0 < (o.engineTimeoutMs || 600000)) {
+    // 30 min: a 6.5 GB model read from a hard disk after the page cache lost it needed more than the old 10 min (GigaChat, 2026-12-16)
+    while (Date.now() - t0 < (o.engineTimeoutMs || 1800000)) {
       const st = await A.call("GET", "/api/engine/status");
       state = st.j ? st.j.state : "";
       msg = st.j && st.j.message ? String(st.j.message) : "";

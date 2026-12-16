@@ -341,10 +341,13 @@
   "c0c84080": "无需账号，无需云端，无遥测。",
   "01a7684f": "<strong>选一个模型。</strong> 从目录中挑选（GGUF、MLX 或 safetensors 语言模型，以及图像模型），并附有适合你电脑的提示；也可以指向你磁盘上已有的模型：不会复制任何文件。",
   "4ddbf97e": "<strong>开始使用。</strong> 运行 <code translate=\"no\">buriti</code>：浏览器会自动打开，一切都可离线使用。可以聊天、生成图片，或通过 Buriti Code 连接你的代码编辑器（OpenAI、Anthropic 和 Ollama API）。",
-  "f008e5d1": "目录中包含 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite 和 SmolVLM 模型，规模从 0.5B 到 30B，另有一个供本地 API 使用的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选 MLX 模型（Qwen3 0.6B 至 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 以及 Gemma 3 1B；大多为 4 位，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8 位）。商用前请查看每个模型的许可证：有些有限制或有自己的条款。",
   "190ea5b1": "<strong>自有引擎中的实验功能：</strong>标记为 <em>experimental</em> 的模型，其架构已实现并与 llama.cpp 对照检查，但整个模型尚未达到与已验证模型相同的证明标准（例如没有可供比较的 F16 文件）。目前是 <strong>Qwen 3.5 2B</strong>、<strong>Gemma 4</strong>（E2B、E4B 和 12B）和 <strong>gpt-oss 20B</strong>。gpt-oss 20B 需要 12 GB 的文件和大量内存：在文件位于机械硬盘的 16 GB 电脑上，加载花了数分钟，生成速度远低于每秒 2 个 token。Qwen 3.5 0.8B 已验证：将权重扩展为 F32 后，logits 与 llama.cpp 相差在 0.0006 以内。",
   "4b1cfe4e": "0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。4B 和 9B：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）。2B（experimental）：token id 和聊天 id 相同，量化误差约为 llama.cpp 的 0.87",
   "c5c718d2": "token id 和聊天 id 相同；F16 对照：对数概率最大差异为 0.0026（1B）和 0.002（2B）",
   "96c88829": "Qwen 3 的微调版本：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）",
-  "580473ab": "E2B：token id、聊天 id 和首选答案相同；与 BF16 参考相比，差异在模型自身的敏感度范围内，未达到严格标准的证明。E4B 和 12B 未与 llama.cpp 比较"
+  "c4426313": "目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8-bit）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。",
+  "9840fedc": "11 个文本中 11 个的 token id 相同；各引擎的量化文件相对官方 BF16 的误差为 Buriti 0.330、llama.cpp 0.365（比值 0.90）；在 BF16 文件本身上，最大差异为 0.02 到 0.07，高于严格的 0.003",
+  "60b0eb48": "token id 和聊天 id 相同；F16 对照：对数概率最大差异 0.0018，量化误差比值 1.00",
+  "fbf1bafc": "token id 和聊天 id 相同，4 个文本中 4 个的最佳答案相同，仅限量化文件（证据较弱）",
+  "ff367a7b": "E2B：token id、聊天 id 和最佳答案相同；与 BF16 参考相比，差异在模型自身的敏感度范围内，未在严格水平上得到证明。E4B：5 个文本中 5 个的最佳答案相同，差异最高 1.3，没有 float 参考。12B：token id 和聊天 id 相同，但差异最高 3.4，且有一个最佳答案不同：这是真实的差异，原因尚未找到"
 }

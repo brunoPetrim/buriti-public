@@ -35,7 +35,8 @@ pub(super) enum QProj {
 pub(super) enum DsFfn {
     Dense { gate: Tensor, up: Tensor, down: Tensor },
     /// routed experts (`Moe`: router + experts) plus the shared expert
-    Moe { moe: Moe, sh_gate: Tensor, sh_up: Tensor, sh_down: Tensor },
+    /// `bias` = the router correction bias (`exp_probs_b.bias`) of the sigmoid router; empty for the V2 softmax router
+    Moe { moe: Moe, sh_gate: Tensor, sh_up: Tensor, sh_down: Tensor, bias: Vec<f32> },
 }
 
 pub(super) struct DsLayer {
@@ -56,6 +57,8 @@ pub(crate) struct Ds2 {
     /// width of the shared expert
     pub(super) n_ff_sh: usize,
     pub(super) weights_scale: f32,
+    /// the router is the DeepSeek-V3 one (sigmoid scores, a correction bias that only decides the selection; `laguna/router.rs`), not the V2 softmax
+    pub(super) sigmoid: bool,
 }
 
 impl Ds2 {
@@ -106,10 +109,14 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     if n_dense > 0 && n_ff == 0 {
         return Err(bad("feed_forward_length"));
     }
-    // gating: softmax only (DeepSeek-V2). The sigmoid router with a bias (V3, GLM) is another piece of work: refused, not guessed.
-    match g.u64(&key("expert_gating_func")) {
-        Ok(1) | Err(_) => {}
-        Ok(x) => return Err(format!("deepseek2.expert_gating_func = {x}: only the softmax router is supported by the own engine; use the llama.cpp engine")),
+    // gating: softmax (DeepSeek-V2) or sigmoid with a correction bias (DeepSeek-V3 recipe, GigaChat 3.1: laguna/router.rs). Expert groups are not implemented.
+    let sigmoid = match g.u64(&key("expert_gating_func")) {
+        Ok(1) | Err(_) => false,
+        Ok(2) => true,
+        Ok(x) => return Err(format!("deepseek2.expert_gating_func = {x}: only the softmax and the sigmoid routers are supported by the own engine; use the llama.cpp engine")),
+    };
+    if sigmoid && g.u64(&key("expert_group_count")).unwrap_or(1) > 1 {
+        return Err("deepseek2 with expert groups (expert_group_count > 1) is not supported by the own engine yet; use the llama.cpp engine".into());
     }
     let weights_scale = g.f64(&key("expert_weights_scale")).map(|x| x as f32).unwrap_or(1.0);
     let weights_scale = if weights_scale == 0.0 { 1.0 } else { weights_scale };
@@ -192,8 +199,13 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             }
             f
         } else {
-            if g.tensors.contains_key(&p("exp_probs_b.bias")) || g.tensors.contains_key(&p("ffn_exp_probs_b.bias")) {
-                return Err("this model has a router bias (sigmoid gating): not supported by the own engine yet; use the llama.cpp engine".into());
+            let has_bias = g.tensors.contains_key(&p("exp_probs_b.bias")) || g.tensors.contains_key(&p("ffn_exp_probs_b.bias"));
+            if has_bias != sigmoid {
+                return Err("this model's router bias and its gating function do not match (the sigmoid router needs the correction bias, the softmax one has none); use the llama.cpp engine".into());
+            }
+            let bias: Vec<f32> = if sigmoid { v(&p("exp_probs_b.bias"))? } else { Vec::new() };
+            if sigmoid && bias.len() != n_expert {
+                return Err(err());
             }
             let gate_inp = v(&p("ffn_gate_inp.weight"))?;
             let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
@@ -209,7 +221,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             if sh_gate.cols != n_embd || sh_gate.rows != n_ff_sh || sh_up.cols != n_embd || sh_up.rows != n_ff_sh || sh_down.cols != n_ff_sh || sh_down.rows != n_embd {
                 return Err(format!("unexpected shared-expert shapes in layer {i}"));
             }
-            DsFfn::Moe { moe: Moe { gate_inp, experts, oss: None }, sh_gate, sh_up, sh_down }
+            DsFfn::Moe { moe: Moe { gate_inp, experts, oss: None }, sh_gate, sh_up, sh_down, bias }
         };
         let l = DsLayer { attn_norm: v(&p("attn_norm.weight"))?, q, wkv_a, kv_norm, up, wo, ffn_norm: v(&p("ffn_norm.weight"))?, ffn };
         if l.attn_norm.len() != n_embd || l.ffn_norm.len() != n_embd {
@@ -234,7 +246,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             }
             match &mut l.ffn {
                 DsFfn::Dense { gate, up, down } => ts.extend([gate, up, down]),
-                DsFfn::Moe { moe, sh_gate, sh_up, sh_down } => {
+                DsFfn::Moe { moe, sh_gate, sh_up, sh_down, .. } => {
                     ts.extend([sh_gate, sh_up, sh_down]);
                     for e in moe.experts.iter_mut() {
                         ts.extend([&mut e.gate, &mut e.up, &mut e.down]);
@@ -255,7 +267,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         }
     }
 
-    let ds2 = Ds2 { dims, yarn, layers, n_ff_sh, weights_scale };
+    let ds2 = Ds2 { dims, yarn, layers, n_ff_sh, weights_scale, sigmoid };
     // `Config` follows the plain-attention fields where another part of the engine reads them: `n_kv` 1 and `head_dim` = the query width
     // keep the generic memory plans from believing in a per-head cache; the real cache is described by `Ds2`
     Ok(Model {
@@ -293,14 +305,21 @@ impl Model {
 
     /// MoE of a DeepSeek-V2 layer for `n` tokens: the routed experts grouped by expert (one `matmat` per expert and projection), the
     /// weighted sum in expert-index order, then the shared expert added. `out` = the FFN output (not yet added to the residual).
-    fn moe_batch_ds2(&self, d: &Ds2, moe: &Moe, sh: [&Tensor; 3], xn: &[f32], n: usize, out: &mut [f32]) {
+    fn moe_batch_ds2(&self, d: &Ds2, moe: &Moe, bias: &[f32], sh: [&Tensor; 3], xn: &[f32], n: usize, out: &mut [f32]) {
         let c = &self.cfg;
         let (n_embd, n_ff_exp) = (c.n_embd, moe.experts[0].gate.rows);
         let norm = if planted(8) { !c.moe_norm } else { c.moe_norm };
         let mut users: Vec<Vec<(usize, f32)>> = vec![Vec::new(); c.n_expert];
         for i in 0..n {
-            for (e, w) in moe_select(&moe_logits(&moe.gate_inp, &xn[i * n_embd..(i + 1) * n_embd]), c.n_expert_used, norm) {
-                users[e].push((i, w * d.weights_scale));
+            let logits = moe_logits(&moe.gate_inp, &xn[i * n_embd..(i + 1) * n_embd]);
+            // the sigmoid router applies the scale itself (router::route); the V2 softmax path scales here
+            let picks = if d.sigmoid {
+                crate::native::laguna::router::route(&logits, Some(bias), &crate::native::laguna::router::Route { k: c.n_expert_used, norm, scale: d.weights_scale })
+            } else {
+                moe_select(&logits, c.n_expert_used, norm)
+            };
+            for (e, w) in picks {
+                users[e].push((i, if d.sigmoid { w } else { w * d.weights_scale }));
             }
         }
         out.fill(0.0);
@@ -421,7 +440,7 @@ impl Model {
                     gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
                     self.matmat(wd, &gate, n, n_embd, &mut tmp);
                 }
-                DsFfn::Moe { moe, sh_gate, sh_up, sh_down } => self.moe_batch_ds2(d, moe, [sh_gate, sh_up, sh_down], &xn, n, &mut tmp),
+                DsFfn::Moe { moe, sh_gate, sh_up, sh_down, bias } => self.moe_batch_ds2(d, moe, bias, [sh_gate, sh_up, sh_down], &xn, n, &mut tmp),
             }
             for (a, b) in x.iter_mut().zip(&tmp) {
                 *a += b;

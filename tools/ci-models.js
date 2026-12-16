@@ -48,6 +48,14 @@ const FAMILIES = [
   { id: "tinyllama-1.1b", family: "TinyLlama (Llama, Zephyr chat format)", def: false },
   { id: "mobilellama-1.4b", family: "MobileLLaMA 1.4B (Llama, Vicuna chat format)", def: false },
   { id: "mobilellama-2.7b", family: "MobileLLaMA 2.7B (Llama, Vicuna chat format, head dim 80)", def: false },
+  { id: "granite-4.2-3b", family: "Granite 4.2 (dense)", def: false },
+  { id: "smollm3-3b", family: "SmolLM3 (NoPE layers)", def: false },
+  { id: "sea-lion-v4-4b", family: "Gemma-SEA-LION v4 4B (Gemma 3, text)", def: false },
+  { id: "minicpm5-1b", family: "MiniCPM5 1B", def: false },
+  { id: "minicpm5-2b", family: "MiniCPM5 2B", def: false },
+  { id: "qwen3.5-4b", family: "Qwen 3.5 4B (Gated DeltaNet hybrid)", def: false },
+  { id: "jan-v3.5-4b", family: "Jan v3.5 4B (Qwen 3 fine-tune)", def: false },
+  { id: "ornith-1.5-9b", family: "Ornith 1.5 9B (Qwen 3.5 fine-tune; 5.8 GB)", def: false },
 ];
 // Quantization formats of Llama 3.2 1B Instruct (tools/fixtures/models/formats.json: Hub repository, pinned revision, SHA-256).
 const DEFAULT_FORMATS = ["Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q4_K_M", "Q5_K_M", "Q6_K", "Q2_K", "Q3_K_M", "IQ4_XS", "IQ3_XXS", "IQ2_XS", "IQ1_S"];

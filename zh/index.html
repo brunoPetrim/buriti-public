@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.3</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.4</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
@@ -180,7 +180,7 @@
       <li data-i18n="5354f1c8"><strong>在 API 中按名称选择模型</strong>：<code>model</code> 的 <code>/v1</code> 字段可以指定已安装的模型，Buriti 会先切换到它（一次一个）；未知的名称会被拒绝，而不是由当前已加载的任意模型来回答。每个模型在空闲时保持加载的时长可以按模型分别设置。</li>
       <li data-i18n="f922e454"><strong>llama.cpp 扩展功能</strong>：通过 llama.cpp 使用 SmolVLM 处理图片、针对超出显存的 mixture-of-experts 模型的选项，以及目录中的分片模型文件。仅在极小的模型上检查过；目录中非常大的条目从未下载或运行过。</li>
     </ul>
-    <p data-i18n="f008e5d1">目录中包含 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite 和 SmolVLM 模型，规模从 0.5B 到 30B，另有一个供本地 API 使用的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选 MLX 模型（Qwen3 0.6B 至 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 以及 Gemma 3 1B；大多为 4 位，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8 位）。商用前请查看每个模型的许可证：有些有限制或有自己的条款。</p>
+    <p data-i18n="c4426313">目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8-bit）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
     <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> 既能在 Buriti 自带的引擎中运行，也能通过 llama.cpp 运行（已与 llama.cpp 对照检查：11 个文本中有 11 个词元 id 完全一致；在四个短文本上，相对于同等大小的浮点参考的误差与 llama.cpp 的相当）。它是社区转换版本，翻译窗口需要用到它。</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B 和 Llama 8B</strong>（在 <code>&lt;think&gt;</code> 标签内思考的推理模型）可在 Buriti 自有引擎中运行，也可通过 llama.cpp 运行。1.5B 已在 F16 文件上与 llama.cpp 对照检查：在四段短文本上 top-10 相同，logits 相差在 0.0011 以内。8B 已在其 Q8_0 和 Q4_K_M 文件上检查：在四段文本上 token id 相同、聊天提示 id 相同、top-1 相同。14B 蒸馏版仅通过 llama.cpp 运行。</p>
@@ -224,8 +224,11 @@
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">仅验证了量化文件（证据较弱）</td></tr>
           <tr><td data-i18n="6fed4aed">Qwen 3.5（Gated DeltaNet 混合架构）</td><td data-i18n="4b1cfe4e">0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。4B 和 9B：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）。2B（experimental）：token id 和聊天 id 相同，量化误差约为 llama.cpp 的 0.87</td></tr>
           <tr><td translate="no">MiniCPM 5 (1B, 2B)</td><td data-i18n="c5c718d2">token id 和聊天 id 相同；F16 对照：对数概率最大差异为 0.0026（1B）和 0.002（2B）</td></tr>
+          <tr><td translate="no">Granite 4.2 3B</td><td data-i18n="9840fedc">11 个文本中 11 个的 token id 相同；各引擎的量化文件相对官方 BF16 的误差为 Buriti 0.330、llama.cpp 0.365（比值 0.90）；在 BF16 文件本身上，最大差异为 0.02 到 0.07，高于严格的 0.003</td></tr>
+          <tr><td translate="no">SmolLM3 3B</td><td data-i18n="60b0eb48">token id 和聊天 id 相同；F16 对照：对数概率最大差异 0.0018，量化误差比值 1.00</td></tr>
+          <tr><td translate="no">Ornith 1.5 9B, Gemma-SEA-LION v4 4B, GigaChat 3.1</td><td data-i18n="fbf1bafc">token id 和聊天 id 相同，4 个文本中 4 个的最佳答案相同，仅限量化文件（证据较弱）</td></tr>
           <tr><td translate="no">Jan v3.5 4B</td><td data-i18n="96c88829">Qwen 3 的微调版本：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）</td></tr>
-          <tr><td translate="no">Gemma 4 (experimental)</td><td data-i18n="580473ab">E2B：token id、聊天 id 和首选答案相同；与 BF16 参考相比，差异在模型自身的敏感度范围内，未达到严格标准的证明。E4B 和 12B 未与 llama.cpp 比较</td></tr>
+          <tr><td translate="no">Gemma 4 (experimental)</td><td data-i18n="ff367a7b">E2B：token id、聊天 id 和最佳答案相同；与 BF16 参考相比，差异在模型自身的敏感度范围内，未在严格水平上得到证明。E4B：5 个文本中 5 个的最佳答案相同，差异最高 1.3，没有 float 参考。12B：token id 和聊天 id 相同，但差异最高 3.4，且有一个最佳答案不同：这是真实的差异，原因尚未找到</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B（experimental）</td><td data-i18n="e622af86">真实的 12 GB 文件：在 5 段文本上 top-1 相同，前 8 个生成的 token 相同，但有一段文本的平均 logprob 相差 0.31；没有可供对照的 F16 文件</td></tr>
         </tbody>
       </table>

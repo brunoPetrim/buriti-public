@@ -93,5 +93,8 @@
   "err_hm_no_model": "There is no model to test: tick an installed model or a small model to download.",
   "err_hm_busy": "The tests cannot start now: a test run, a chat, a download or a conversion is already in progress.",
   "err_hm_disk": "There is not enough free disk space for the chosen downloads.",
-  "err_hm_ram": "There is not enough free memory to test the chosen model."
+  "err_hm_ram": "There is not enough free memory to test the chosen model.",
+  "hm_mlx": "MLX folders (macOS only)",
+  "hm_mlx_hint": "Model folders in Apple's MLX format. Each ticked folder is inspected, loaded alone, run on the fixed prompts twice, timed and unloaded.",
+  "hm_s_mlx": "Test {n} MLX folder(s): inspect, load, run the fixed prompts twice, measure speed and unload each"
 }

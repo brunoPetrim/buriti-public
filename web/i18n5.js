@@ -27861,3 +27861,766 @@ const I18N28 = {
   }
 };
 for (const [lang, extra] of Object.entries(I18N28)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 0.8.4 (D263): catalog texts of the new models (AI translations: native review pending)
+const I18N29 = {
+  "en": {
+    "m_sea_lion_v4_4b_desc": "AI Singapore's fine-tune of Gemma 3 4B for Southeast Asian languages (Indonesian, Vietnamese, Thai, Filipino, Tamil, Burmese, Malay). The file also has a vision part; only the text is used here.",
+    "m_granite_4_2_3b_desc": "IBM's Granite 4.2 (3B, 128k context) with a thinking mode, built for reasoning, code and tool calling in 12 tested languages. Tool calls are not available on the own engine yet.",
+    "m_smollm3_3b_desc": "Hugging Face's SmolLM3 (3B, 64k context, 128k with YaRN) with /think and /no_think modes. Six languages natively. Tool calls are not available on the own engine yet.",
+    "m_ornith_1_5_9b_desc": "A 9B reasoning model tuned for terminal coding agents, with a 262k context. Heavy: a 5.8 GB file.",
+    "m_gigachat3_1_10b_desc": "ai-sage's GigaChat 3.1, a mixture of experts (10B in total, 1.8B active) for fast multilingual assistants, strong in Russian and English, with a 262k context. Heavy: a 6.5 GB file."
+  },
+  "am": {
+    "m_sea_lion_v4_4b_desc": "የAI Singapore ለደቡብ ምሥራቅ እስያ ቋንቋዎች (ኢንዶኔዥኛ፣ ቬትናምኛ፣ ታይኛ፣ ፊሊፒንኛ፣ ታሚልኛ፣ ቢርማኛ፣ ማላይኛ) ያስተካከለው የGemma 3 4B ስሪት። ፋይሉ የምስል ክፍልም አለው፤ እዚህ ጽሑፉ ብቻ ነው የሚሠራበት።",
+    "m_granite_4_2_3b_desc": "የIBM Granite 4.2 (3B፣ 128k አውድ) የማሰብ ሁነታ ያለው፣ ለማመዛዘን፣ ለኮድ እና ለመሣሪያ ጥሪ በ12 የተሞከሩ ቋንቋዎች የተሠራ። የመሣሪያ ጥሪዎች በራስ ሞተር ላይ ገና አይገኙም።",
+    "m_smollm3_3b_desc": "የHugging Face SmolLM3 (3B፣ 64k አውድ፣ ከYaRN ጋር 128k) የ/think እና /no_think ሁነታዎች ያሉት። ስድስት ቋንቋዎችን በተፈጥሮ ይደግፋል። የመሣሪያ ጥሪዎች በራስ ሞተር ላይ ገና አይገኙም።",
+    "m_ornith_1_5_9b_desc": "ለተርሚናል ኮድ ወኪሎች የተስተካከለ 9B የማመዛዘን ሞዴል፣ 262k አውድ ያለው። ከባድ፦ 5.8 GB ፋይል።",
+    "m_gigachat3_1_10b_desc": "የai-sage GigaChat 3.1፣ የባለሙያዎች ድብልቅ (በጠቅላላ 10B፣ 1.8B ንቁ) ለፈጣን ባለብዙ ቋንቋ ረዳቶች፣ በሩሲያኛ እና በእንግሊዝኛ ጠንካራ፣ 262k አውድ ያለው። ከባድ፦ 6.5 GB ፋይል።"
+  },
+  "ar": {
+    "m_sea_lion_v4_4b_desc": "نسخة معدّلة من Gemma 3 4B من AI Singapore للغات جنوب شرق آسيا (الإندونيسية والفيتنامية والتايلاندية والفلبينية والتاميلية والبورمية والملايوية). يحتوي الملف أيضًا على جزء للرؤية؛ يُستخدم النص فقط هنا.",
+    "m_granite_4_2_3b_desc": "نموذج Granite 4.2 من IBM (3B، سياق 128k) بوضع تفكير، مصمم للاستدلال والبرمجة واستدعاء الأدوات في 12 لغة جرى اختبارها. استدعاءات الأدوات غير متاحة بعد على المحرك الخاص.",
+    "m_smollm3_3b_desc": "نموذج SmolLM3 من Hugging Face (3B، سياق 64k، و128k مع YaRN) بوضعي /think و/no_think. ست لغات بشكل أصلي. استدعاءات الأدوات غير متاحة بعد على المحرك الخاص.",
+    "m_ornith_1_5_9b_desc": "نموذج استدلال 9B مضبوط لوكلاء البرمجة في الطرفية، بسياق 262k. ثقيل: ملف بحجم 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "نموذج GigaChat 3.1 من ai-sage، خليط من الخبراء (10B إجمالًا، 1.8B نشطة) لمساعدين سريعين متعددي اللغات، قوي في الروسية والإنجليزية، بسياق 262k. ثقيل: ملف بحجم 6.5 GB."
+  },
+  "bn": {
+    "m_sea_lion_v4_4b_desc": "দক্ষিণ-পূর্ব এশিয়ার ভাষার (ইন্দোনেশীয়, ভিয়েতনামি, থাই, ফিলিপিনো, তামিল, বর্মি, মালয়) জন্য AI Singapore-এর ফাইন-টিউন করা Gemma 3 4B। ফাইলে একটি দৃষ্টি অংশও আছে; এখানে শুধু টেক্সট ব্যবহার হয়।",
+    "m_granite_4_2_3b_desc": "IBM-এর Granite 4.2 (3B, 128k কনটেক্সট), চিন্তা মোডসহ, পরীক্ষিত 12টি ভাষায় যুক্তি, কোড ও টুল কলিংয়ের জন্য তৈরি। টুল কল এখনও নিজস্ব ইঞ্জিনে পাওয়া যায় না।",
+    "m_smollm3_3b_desc": "Hugging Face-এর SmolLM3 (3B, 64k কনটেক্সট, YaRN সহ 128k), /think ও /no_think মোডসহ। মূলত ছয়টি ভাষা। টুল কল এখনও নিজস্ব ইঞ্জিনে পাওয়া যায় না।",
+    "m_ornith_1_5_9b_desc": "টার্মিনাল কোডিং এজেন্টের জন্য টিউন করা একটি 9B যুক্তি মডেল, 262k কনটেক্সটসহ। ভারী: 5.8 GB ফাইল।",
+    "m_gigachat3_1_10b_desc": "ai-sage-এর GigaChat 3.1, মিক্সচার অফ এক্সপার্টস (মোট 10B, সক্রিয় 1.8B), দ্রুত বহুভাষিক সহকারীর জন্য, রুশ ও ইংরেজিতে শক্তিশালী, 262k কনটেক্সটসহ। ভারী: 6.5 GB ফাইল।"
+  },
+  "de": {
+    "m_sea_lion_v4_4b_desc": "Das Fine-Tuning von Gemma 3 4B durch AI Singapore für südostasiatische Sprachen (Indonesisch, Vietnamesisch, Thailändisch, Filipino, Tamil, Birmanisch, Malaiisch). Die Datei enthält auch einen Bildteil; hier wird nur der Text verwendet.",
+    "m_granite_4_2_3b_desc": "IBMs Granite 4.2 (3B, 128k Kontext) mit Denkmodus, gebaut für logisches Schlussfolgern, Code und Tool-Aufrufe in 12 getesteten Sprachen. Tool-Aufrufe sind in der eigenen Engine noch nicht verfügbar.",
+    "m_smollm3_3b_desc": "SmolLM3 von Hugging Face (3B, 64k Kontext, 128k mit YaRN) mit den Modi /think und /no_think. Sechs Sprachen nativ. Tool-Aufrufe sind in der eigenen Engine noch nicht verfügbar.",
+    "m_ornith_1_5_9b_desc": "Ein 9B-Reasoning-Modell, abgestimmt auf Coding-Agenten im Terminal, mit 262k Kontext. Schwer: eine 5.8-GB-Datei.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 von ai-sage, ein Mixture-of-Experts (10B insgesamt, 1.8B aktiv) für schnelle mehrsprachige Assistenten, stark in Russisch und Englisch, mit 262k Kontext. Schwer: eine 6.5-GB-Datei."
+  },
+  "es": {
+    "m_sea_lion_v4_4b_desc": "El ajuste fino de Gemma 3 4B de AI Singapore para idiomas del sudeste asiático (indonesio, vietnamita, tailandés, filipino, tamil, birmano, malayo). El archivo también incluye una parte de visión; aquí solo se usa el texto.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 de IBM (3B, contexto de 128k) con modo de pensamiento, creado para razonamiento, código y llamadas a herramientas en 12 idiomas probados. Las llamadas a herramientas aún no están disponibles en el motor propio.",
+    "m_smollm3_3b_desc": "SmolLM3 de Hugging Face (3B, contexto de 64k, 128k con YaRN) con modos /think y /no_think. Seis idiomas de forma nativa. Las llamadas a herramientas aún no están disponibles en el motor propio.",
+    "m_ornith_1_5_9b_desc": "Un modelo de razonamiento de 9B ajustado para agentes de programación en terminal, con contexto de 262k. Pesado: un archivo de 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 de ai-sage, una mezcla de expertos (10B en total, 1.8B activos) para asistentes multilingües rápidos, fuerte en ruso e inglés, con contexto de 262k. Pesado: un archivo de 6.5 GB."
+  },
+  "fil": {
+    "m_sea_lion_v4_4b_desc": "Ang fine-tune ng AI Singapore sa Gemma 3 4B para sa mga wika ng Timog-Silangang Asya (Indones, Biyetnames, Thai, Filipino, Tamil, Burmes, Malay). May bahagi rin ng paningin ang file; teksto lang ang ginagamit dito.",
+    "m_granite_4_2_3b_desc": "Ang Granite 4.2 ng IBM (3B, 128k na konteksto) na may thinking mode, ginawa para sa pangangatwiran, code at tool calling sa 12 nasubukang wika. Wala pang tool call sa sariling engine.",
+    "m_smollm3_3b_desc": "Ang SmolLM3 ng Hugging Face (3B, 64k na konteksto, 128k gamit ang YaRN) na may mga mode na /think at /no_think. Anim na wika nang likas. Wala pang tool call sa sariling engine.",
+    "m_ornith_1_5_9b_desc": "Isang 9B na reasoning model na inayos para sa mga terminal coding agent, na may 262k na konteksto. Mabigat: 5.8 GB na file.",
+    "m_gigachat3_1_10b_desc": "Ang GigaChat 3.1 ng ai-sage, isang mixture of experts (10B sa kabuuan, 1.8B ang aktibo) para sa mabibilis na multilingual na assistant, malakas sa Ruso at Ingles, na may 262k na konteksto. Mabigat: 6.5 GB na file."
+  },
+  "fr": {
+    "m_sea_lion_v4_4b_desc": "Le fine-tuning de Gemma 3 4B par AI Singapore pour les langues d'Asie du Sud-Est (indonésien, vietnamien, thaï, filipino, tamoul, birman, malais). Le fichier contient aussi une partie vision ; seul le texte est utilisé ici.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 d'IBM (3B, contexte de 128k) avec un mode réflexion, conçu pour le raisonnement, le code et l'appel d'outils dans 12 langues testées. Les appels d'outils ne sont pas encore disponibles sur le moteur propre.",
+    "m_smollm3_3b_desc": "SmolLM3 de Hugging Face (3B, contexte de 64k, 128k avec YaRN) avec les modes /think et /no_think. Six langues nativement. Les appels d'outils ne sont pas encore disponibles sur le moteur propre.",
+    "m_ornith_1_5_9b_desc": "Un modèle de raisonnement 9B réglé pour les agents de programmation en terminal, avec un contexte de 262k. Lourd : un fichier de 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 d'ai-sage, un mélange d'experts (10B au total, 1.8B actifs) pour des assistants multilingues rapides, performant en russe et en anglais, avec un contexte de 262k. Lourd : un fichier de 6.5 GB."
+  },
+  "ha": {
+    "m_sea_lion_v4_4b_desc": "Gyaran Gemma 3 4B da AI Singapore ya yi don harsunan Kudu maso Gabashin Asiya (Indonesiyanci, Vietnamanci, Thai, Filipino, Tamil, Burmanci, Malay). Fayil ɗin yana da sashen gani kuma; ana amfani da rubutu kawai a nan.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 na IBM (3B, mahallin 128k) mai yanayin tunani, an gina shi don tunani, lamba da kiran kayan aiki a harsuna 12 da aka gwada. Kiran kayan aiki ba su samu a injin kansa ba tukuna.",
+    "m_smollm3_3b_desc": "SmolLM3 na Hugging Face (3B, mahallin 64k, 128k da YaRN) mai yanayin /think da /no_think. Harsuna shida a asali. Kiran kayan aiki ba su samu a injin kansa ba tukuna.",
+    "m_ornith_1_5_9b_desc": "Samfurin tunani na 9B da aka gyara don wakilan rubuta lamba a tasha, mai mahallin 262k. Mai nauyi: fayil na 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 na ai-sage, haɗin ƙwararru (10B gaba ɗaya, 1.8B masu aiki) don mataimaka masu harsuna da yawa masu sauri, mai ƙarfi a Rashanci da Turanci, mai mahallin 262k. Mai nauyi: fayil na 6.5 GB."
+  },
+  "hi": {
+    "m_sea_lion_v4_4b_desc": "दक्षिण-पूर्व एशियाई भाषाओं (इंडोनेशियाई, वियतनामी, थाई, फ़िलिपीनो, तमिल, बर्मी, मलय) के लिए AI Singapore का फ़ाइन-ट्यून किया हुआ Gemma 3 4B। फ़ाइल में विज़न वाला हिस्सा भी है; यहाँ केवल टेक्स्ट का उपयोग होता है।",
+    "m_granite_4_2_3b_desc": "IBM का Granite 4.2 (3B, 128k संदर्भ), सोचने वाले मोड के साथ, परखी गई 12 भाषाओं में तर्क, कोड और टूल कॉलिंग के लिए बना। टूल कॉल अभी अपने इंजन पर उपलब्ध नहीं हैं।",
+    "m_smollm3_3b_desc": "Hugging Face का SmolLM3 (3B, 64k संदर्भ, YaRN के साथ 128k), /think और /no_think मोड के साथ। मूल रूप से छह भाषाएँ। टूल कॉल अभी अपने इंजन पर उपलब्ध नहीं हैं।",
+    "m_ornith_1_5_9b_desc": "टर्मिनल कोडिंग एजेंटों के लिए ट्यून किया गया 9B तर्क मॉडल, 262k संदर्भ के साथ। भारी: 5.8 GB की फ़ाइल।",
+    "m_gigachat3_1_10b_desc": "ai-sage का GigaChat 3.1, मिक्सचर ऑफ़ एक्सपर्ट्स (कुल 10B, 1.8B सक्रिय), तेज़ बहुभाषी सहायकों के लिए, रूसी और अंग्रेज़ी में मज़बूत, 262k संदर्भ के साथ। भारी: 6.5 GB की फ़ाइल।"
+  },
+  "ht": {
+    "m_sea_lion_v4_4b_desc": "Fine-tune Gemma 3 4B ke AI Singapore te fè pou lang Sidès Azi yo (endonezyen, vyetnamyen, tayilandè, filipino, tamoul, birman, malè). Fichye a gen yon pati vizyon tou; se tèks la sèlman ki itilize isit la.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 IBM (3B, kontèks 128k) ak yon mòd refleksyon, bati pou rezònman, kòd ak rele zouti nan 12 lang ki teste. Rele zouti poko disponib sou motè pa nou an.",
+    "m_smollm3_3b_desc": "SmolLM3 Hugging Face (3B, kontèks 64k, 128k ak YaRN) ak mòd /think ak /no_think. Sis lang natifnatal. Rele zouti poko disponib sou motè pa nou an.",
+    "m_ornith_1_5_9b_desc": "Yon modèl rezònman 9B ajiste pou ajan pwogramasyon nan tèminal, ak yon kontèks 262k. Lou: yon fichye 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 ai-sage, yon melanj ekspè (10B an total, 1.8B aktif) pou asistan miltileng rapid, fò nan ris ak anglè, ak yon kontèks 262k. Lou: yon fichye 6.5 GB."
+  },
+  "id": {
+    "m_sea_lion_v4_4b_desc": "Fine-tune Gemma 3 4B dari AI Singapore untuk bahasa Asia Tenggara (Indonesia, Vietnam, Thai, Filipina, Tamil, Burma, Melayu). File ini juga memiliki bagian visi; di sini hanya teksnya yang dipakai.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 dari IBM (3B, konteks 128k) dengan mode berpikir, dibuat untuk penalaran, kode, dan pemanggilan alat dalam 12 bahasa yang telah diuji. Pemanggilan alat belum tersedia di mesin sendiri.",
+    "m_smollm3_3b_desc": "SmolLM3 dari Hugging Face (3B, konteks 64k, 128k dengan YaRN) dengan mode /think dan /no_think. Enam bahasa secara bawaan. Pemanggilan alat belum tersedia di mesin sendiri.",
+    "m_ornith_1_5_9b_desc": "Model penalaran 9B yang disetel untuk agen pemrograman di terminal, dengan konteks 262k. Berat: file 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 dari ai-sage, campuran pakar (total 10B, 1.8B aktif) untuk asisten multibahasa yang cepat, kuat dalam bahasa Rusia dan Inggris, dengan konteks 262k. Berat: file 6.5 GB."
+  },
+  "ig": {
+    "m_sea_lion_v4_4b_desc": "Mmeziwanye Gemma 3 4B nke AI Singapore maka asụsụ Ndịda Ọwụwa Anyanwụ Eshia (Indonesian, Vietnamese, Thai, Filipino, Tamil, Burmese, Malay). Faịlụ ahụ nwekwara akụkụ nlele; ederede naanị ka a na-eji ebe a.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 nke IBM (3B, ọnọdụ 128k) nwere ụdị echiche, e wuru maka ntụgharị uche, koodu na ịkpọ ngwa n'asụsụ 12 e nwalere. Oku ngwa adịbeghị na injin nke aka ya.",
+    "m_smollm3_3b_desc": "SmolLM3 nke Hugging Face (3B, ọnọdụ 64k, 128k na YaRN) nwere ụdị /think na /no_think. Asụsụ isii n'ụzọ obibi. Oku ngwa adịbeghị na injin nke aka ya.",
+    "m_ornith_1_5_9b_desc": "Ihe nlereanya ntụgharị uche 9B edoziri maka ndị ọrụ koodu na terminal, nwere ọnọdụ 262k. Dị arọ: faịlụ 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 nke ai-sage, ngwakọta ndị ọkachamara (10B niile, 1.8B na-arụ ọrụ) maka ndị enyemaka asụsụ dị iche iche ngwa ngwa, siri ike n'Asụsụ Russia na Bekee, nwere ọnọdụ 262k. Dị arọ: faịlụ 6.5 GB."
+  },
+  "it": {
+    "m_sea_lion_v4_4b_desc": "Il fine-tuning di Gemma 3 4B di AI Singapore per le lingue del Sud-est asiatico (indonesiano, vietnamita, thailandese, filippino, tamil, birmano, malese). Il file ha anche una parte di visione; qui si usa solo il testo.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 di IBM (3B, contesto da 128k) con modalità di ragionamento, pensato per ragionamento, codice e chiamate a strumenti in 12 lingue testate. Le chiamate a strumenti non sono ancora disponibili sul motore proprio.",
+    "m_smollm3_3b_desc": "SmolLM3 di Hugging Face (3B, contesto da 64k, 128k con YaRN) con le modalità /think e /no_think. Sei lingue in modo nativo. Le chiamate a strumenti non sono ancora disponibili sul motore proprio.",
+    "m_ornith_1_5_9b_desc": "Un modello di ragionamento da 9B ottimizzato per agenti di programmazione da terminale, con contesto da 262k. Pesante: un file da 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 di ai-sage, un mixture of experts (10B in totale, 1.8B attivi) per assistenti multilingue veloci, forte in russo e inglese, con contesto da 262k. Pesante: un file da 6.5 GB."
+  },
+  "ja": {
+    "m_sea_lion_v4_4b_desc": "AI Singaporeが東南アジアの言語（インドネシア語、ベトナム語、タイ語、フィリピン語、タミル語、ビルマ語、マレー語）向けにファインチューニングしたGemma 3 4B。ファイルには視覚部分もありますが、ここではテキストのみ使用します。",
+    "m_granite_4_2_3b_desc": "IBMのGranite 4.2（3B、128kコンテキスト）。思考モード付きで、検証済みの12言語で推論、コード、ツール呼び出し向けに作られています。ツール呼び出しは独自エンジンではまだ使えません。",
+    "m_smollm3_3b_desc": "Hugging FaceのSmolLM3（3B、64kコンテキスト、YaRNで128k）。/thinkと/no_thinkモード付き。6言語にネイティブ対応。ツール呼び出しは独自エンジンではまだ使えません。",
+    "m_ornith_1_5_9b_desc": "ターミナルのコーディングエージェント向けに調整された9Bの推論モデル。262kコンテキスト。重い：5.8 GBのファイル。",
+    "m_gigachat3_1_10b_desc": "ai-sageのGigaChat 3.1。高速な多言語アシスタント向けのエキスパート混合モデル（合計10B、アクティブ1.8B）で、ロシア語と英語に強く、262kコンテキスト。重い：6.5 GBのファイル。"
+  },
+  "km": {
+    "m_sea_lion_v4_4b_desc": "ការកែសម្រួល Gemma 3 4B របស់ AI Singapore សម្រាប់ភាសាអាស៊ីអាគ្នេយ៍ (ឥណ្ឌូណេស៊ី វៀតណាម ថៃ ហ្វីលីពីន តាមីល ភូមា ម៉ាឡេ)។ ឯកសារក៏មានផ្នែកមើលរូបភាពដែរ ប៉ុន្តែនៅទីនេះប្រើតែអត្ថបទប៉ុណ្ណោះ។",
+    "m_granite_4_2_3b_desc": "Granite 4.2 របស់ IBM (3B បរិបទ 128k) មានរបៀបគិត បង្កើតសម្រាប់ការវែកញែក កូដ និងការហៅឧបករណ៍ក្នុង 12 ភាសាដែលបានសាកល្បង។ ការហៅឧបករណ៍មិនទាន់មាននៅលើម៉ាស៊ីនផ្ទាល់ខ្លួននៅឡើយទេ។",
+    "m_smollm3_3b_desc": "SmolLM3 របស់ Hugging Face (3B បរិបទ 64k និង 128k ជាមួយ YaRN) មានរបៀប /think និង /no_think។ ភាសាប្រាំមួយដោយធម្មជាតិ។ ការហៅឧបករណ៍មិនទាន់មាននៅលើម៉ាស៊ីនផ្ទាល់ខ្លួននៅឡើយទេ។",
+    "m_ornith_1_5_9b_desc": "ម៉ូដែលវែកញែក 9B ដែលកែសម្រួលសម្រាប់ភ្នាក់ងារសរសេរកូដក្នុងទែមីណាល់ មានបរិបទ 262k។ ធ្ងន់៖ ឯកសារ 5.8 GB។",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 របស់ ai-sage ជាល្បាយអ្នកជំនាញ (សរុប 10B សកម្ម 1.8B) សម្រាប់ជំនួយការច្រើនភាសាលឿន ខ្លាំងក្នុងភាសារុស្ស៊ី និងអង់គ្លេស មានបរិបទ 262k។ ធ្ងន់៖ ឯកសារ 6.5 GB។"
+  },
+  "ko": {
+    "m_sea_lion_v4_4b_desc": "AI Singapore가 동남아시아 언어(인도네시아어, 베트남어, 태국어, 필리핀어, 타밀어, 버마어, 말레이어)용으로 파인튜닝한 Gemma 3 4B입니다. 파일에는 비전 부분도 있지만 여기서는 텍스트만 사용합니다.",
+    "m_granite_4_2_3b_desc": "IBM의 Granite 4.2(3B, 128k 컨텍스트)로, 사고 모드를 갖추고 테스트된 12개 언어에서 추론, 코드, 도구 호출을 위해 만들어졌습니다. 도구 호출은 아직 자체 엔진에서 사용할 수 없습니다.",
+    "m_smollm3_3b_desc": "Hugging Face의 SmolLM3(3B, 64k 컨텍스트, YaRN 사용 시 128k)로 /think 및 /no_think 모드를 지원합니다. 여섯 개 언어를 기본 지원합니다. 도구 호출은 아직 자체 엔진에서 사용할 수 없습니다.",
+    "m_ornith_1_5_9b_desc": "터미널 코딩 에이전트에 맞게 조정된 9B 추론 모델로, 262k 컨텍스트를 갖췄습니다. 무거움: 5.8 GB 파일.",
+    "m_gigachat3_1_10b_desc": "ai-sage의 GigaChat 3.1로, 빠른 다국어 어시스턴트를 위한 전문가 혼합 모델(총 10B, 활성 1.8B)이며 러시아어와 영어에 강하고 262k 컨텍스트를 갖췄습니다. 무거움: 6.5 GB 파일."
+  },
+  "ms": {
+    "m_sea_lion_v4_4b_desc": "Penalaan halus Gemma 3 4B oleh AI Singapore untuk bahasa Asia Tenggara (Indonesia, Vietnam, Thai, Filipina, Tamil, Burma, Melayu). Fail ini juga mempunyai bahagian penglihatan; hanya teks digunakan di sini.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 daripada IBM (3B, konteks 128k) dengan mod berfikir, dibina untuk penaakulan, kod dan panggilan alat dalam 12 bahasa yang diuji. Panggilan alat belum tersedia pada enjin sendiri.",
+    "m_smollm3_3b_desc": "SmolLM3 daripada Hugging Face (3B, konteks 64k, 128k dengan YaRN) dengan mod /think dan /no_think. Enam bahasa secara asal. Panggilan alat belum tersedia pada enjin sendiri.",
+    "m_ornith_1_5_9b_desc": "Model penaakulan 9B yang ditala untuk ejen pengekodan terminal, dengan konteks 262k. Berat: fail 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 daripada ai-sage, campuran pakar (10B keseluruhan, 1.8B aktif) untuk pembantu berbilang bahasa yang pantas, kuat dalam bahasa Rusia dan Inggeris, dengan konteks 262k. Berat: fail 6.5 GB."
+  },
+  "nl": {
+    "m_sea_lion_v4_4b_desc": "De fine-tune van Gemma 3 4B door AI Singapore voor Zuidoost-Aziatische talen (Indonesisch, Vietnamees, Thai, Filipijns, Tamil, Birmaans, Maleis). Het bestand heeft ook een visie-onderdeel; hier wordt alleen de tekst gebruikt.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 van IBM (3B, 128k context) met een denkmodus, gebouwd voor redeneren, code en tool-aanroepen in 12 geteste talen. Tool-aanroepen zijn nog niet beschikbaar op de eigen engine.",
+    "m_smollm3_3b_desc": "SmolLM3 van Hugging Face (3B, 64k context, 128k met YaRN) met de modi /think en /no_think. Zes talen van nature. Tool-aanroepen zijn nog niet beschikbaar op de eigen engine.",
+    "m_ornith_1_5_9b_desc": "Een 9B-redeneermodel afgestemd op terminal-codeeragents, met 262k context. Zwaar: een bestand van 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 van ai-sage, een mixture of experts (10B in totaal, 1.8B actief) voor snelle meertalige assistenten, sterk in Russisch en Engels, met 262k context. Zwaar: een bestand van 6.5 GB."
+  },
+  "om": {
+    "m_sea_lion_v4_4b_desc": "Gemma 3 4B kan AI Singapore afaan Kibba Baha Eeshiyaatiif (Indooneziyaa, Viyetnaamii, Taayilandii, Filippiinii, Tamiil, Burmaa, Maalaayii) fooyyesse. Faayilichi kutaa argiinsaa qaba; asitti barreeffamni qofa fayyadama.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 kan IBM (3B, haala 128k) haala yaadaa qabu, sababii, koodii fi waamicha meeshaa afaan 12 qoratamaniif ijaarame. Waamichi meeshaa ammatti injinii of-danaa irratti hin argamu.",
+    "m_smollm3_3b_desc": "SmolLM3 kan Hugging Face (3B, haala 64k, YaRN waliin 128k) haala /think fi /no_think qabu. Afaan jaha uumamaan. Waamichi meeshaa ammatti injinii of-danaa irratti hin argamu.",
+    "m_ornith_1_5_9b_desc": "Moodeela sababii 9B bakka terminaalii bakka bu'oota koodii barreessuuf sirraa'e, haala 262k qabu. Ulfaataa: faayilii 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 kan ai-sage, makmuu ogeeyyii (waliigala 10B, hojii irra 1.8B) gargaartota afaan baay'ee saffisaaf, Afaan Raashiyaa fi Ingliffaan jabaa, haala 262k qabu. Ulfaataa: faayilii 6.5 GB."
+  },
+  "pa": {
+    "m_sea_lion_v4_4b_desc": "ਦੱਖਣ-ਪੂਰਬੀ ਏਸ਼ੀਆਈ ਭਾਸ਼ਾਵਾਂ (ਇੰਡੋਨੇਸ਼ੀਆਈ, ਵੀਅਤਨਾਮੀ, ਥਾਈ, ਫਿਲੀਪੀਨੋ, ਤਮਿਲ, ਬਰਮੀ, ਮਲਾਇ) ਲਈ AI Singapore ਦਾ ਫ਼ਾਈਨ-ਟਿਊਨ ਕੀਤਾ Gemma 3 4B। ਫ਼ਾਈਲ ਵਿੱਚ ਵਿਜ਼ਨ ਹਿੱਸਾ ਵੀ ਹੈ; ਇੱਥੇ ਸਿਰਫ਼ ਟੈਕਸਟ ਵਰਤਿਆ ਜਾਂਦਾ ਹੈ।",
+    "m_granite_4_2_3b_desc": "IBM ਦਾ Granite 4.2 (3B, 128k ਸੰਦਰਭ), ਸੋਚਣ ਮੋਡ ਨਾਲ, ਪਰਖੀਆਂ 12 ਭਾਸ਼ਾਵਾਂ ਵਿੱਚ ਤਰਕ, ਕੋਡ ਅਤੇ ਟੂਲ ਕਾਲਿੰਗ ਲਈ ਬਣਿਆ। ਟੂਲ ਕਾਲ ਅਜੇ ਆਪਣੇ ਇੰਜਣ ਉੱਤੇ ਉਪਲਬਧ ਨਹੀਂ ਹਨ।",
+    "m_smollm3_3b_desc": "Hugging Face ਦਾ SmolLM3 (3B, 64k ਸੰਦਰਭ, YaRN ਨਾਲ 128k), /think ਅਤੇ /no_think ਮੋਡਾਂ ਨਾਲ। ਮੂਲ ਤੌਰ ਤੇ ਛੇ ਭਾਸ਼ਾਵਾਂ। ਟੂਲ ਕਾਲ ਅਜੇ ਆਪਣੇ ਇੰਜਣ ਉੱਤੇ ਉਪਲਬਧ ਨਹੀਂ ਹਨ।",
+    "m_ornith_1_5_9b_desc": "ਟਰਮੀਨਲ ਕੋਡਿੰਗ ਏਜੰਟਾਂ ਲਈ ਟਿਊਨ ਕੀਤਾ 9B ਤਰਕ ਮਾਡਲ, 262k ਸੰਦਰਭ ਨਾਲ। ਭਾਰੀ: 5.8 GB ਦੀ ਫ਼ਾਈਲ।",
+    "m_gigachat3_1_10b_desc": "ai-sage ਦਾ GigaChat 3.1, ਮਿਕਸਚਰ ਆਫ਼ ਐਕਸਪਰਟਸ (ਕੁੱਲ 10B, 1.8B ਸਰਗਰਮ), ਤੇਜ਼ ਬਹੁ-ਭਾਸ਼ਾਈ ਸਹਾਇਕਾਂ ਲਈ, ਰੂਸੀ ਅਤੇ ਅੰਗਰੇਜ਼ੀ ਵਿੱਚ ਮਜ਼ਬੂਤ, 262k ਸੰਦਰਭ ਨਾਲ। ਭਾਰੀ: 6.5 GB ਦੀ ਫ਼ਾਈਲ।"
+  },
+  "pap": {
+    "m_sea_lion_v4_4b_desc": "E fine-tune di Gemma 3 4B di AI Singapore pa lenguanan di Sudeste Aziatiko (indonesio, vietnamita, tai, filipino, tamil, birmano, malayo). E archivo tin tambe un parti di bision; aki so e teksto ta uzá.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 di IBM (3B, kontekst di 128k) ku un modo di pensa, hasi pa rasonamentu, kódigo i yamada di herment den 12 lenguahe probá. Yamada di herment no ta disponibel ainda riba e motor propio.",
+    "m_smollm3_3b_desc": "SmolLM3 di Hugging Face (3B, kontekst di 64k, 128k ku YaRN) ku modonan /think i /no_think. Seis lenguahe nativamente. Yamada di herment no ta disponibel ainda riba e motor propio.",
+    "m_ornith_1_5_9b_desc": "Un model di rasonamentu 9B ahustá pa agentenan di programashon den terminal, ku un kontekst di 262k. Pisá: un archivo di 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 di ai-sage, un mishklá di eksperto (10B total, 1.8B aktivo) pa asistente multilingüe rápido, fuerte den ruso i ingles, ku un kontekst di 262k. Pisá: un archivo di 6.5 GB."
+  },
+  "pl": {
+    "m_sea_lion_v4_4b_desc": "Dostrojona przez AI Singapore wersja Gemma 3 4B dla języków Azji Południowo-Wschodniej (indonezyjski, wietnamski, tajski, filipiński, tamilski, birmański, malajski). Plik zawiera też część wizyjną; tutaj używany jest tylko tekst.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 od IBM (3B, kontekst 128k) z trybem myślenia, stworzony do rozumowania, kodu i wywoływania narzędzi w 12 przetestowanych językach. Wywołania narzędzi nie są jeszcze dostępne we własnym silniku.",
+    "m_smollm3_3b_desc": "SmolLM3 od Hugging Face (3B, kontekst 64k, 128k z YaRN) z trybami /think i /no_think. Sześć języków natywnie. Wywołania narzędzi nie są jeszcze dostępne we własnym silniku.",
+    "m_ornith_1_5_9b_desc": "Model rozumujący 9B dostrojony do agentów programistycznych w terminalu, z kontekstem 262k. Ciężki: plik 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 od ai-sage, mieszanka ekspertów (10B łącznie, 1.8B aktywnych) dla szybkich wielojęzycznych asystentów, mocny w rosyjskim i angielskim, z kontekstem 262k. Ciężki: plik 6.5 GB."
+  },
+  "pt": {
+    "m_sea_lion_v4_4b_desc": "O ajuste fino do Gemma 3 4B feito pela AI Singapore para idiomas do Sudeste Asiático (indonésio, vietnamita, tailandês, filipino, tâmil, birmanês, malaio). O arquivo também tem uma parte de visão; aqui só o texto é usado.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 da IBM (3B, contexto de 128k) com modo de raciocínio, feito para raciocínio, código e chamada de ferramentas em 12 idiomas testados. As chamadas de ferramentas ainda não estão disponíveis no motor próprio.",
+    "m_smollm3_3b_desc": "SmolLM3 da Hugging Face (3B, contexto de 64k, 128k com YaRN) com os modos /think e /no_think. Seis idiomas nativamente. As chamadas de ferramentas ainda não estão disponíveis no motor próprio.",
+    "m_ornith_1_5_9b_desc": "Um modelo de raciocínio de 9B ajustado para agentes de programação no terminal, com contexto de 262k. Pesado: um arquivo de 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 da ai-sage, uma mistura de especialistas (10B no total, 1.8B ativos) para assistentes multilíngues rápidos, forte em russo e inglês, com contexto de 262k. Pesado: um arquivo de 6.5 GB."
+  },
+  "ro": {
+    "m_sea_lion_v4_4b_desc": "Varianta Gemma 3 4B ajustată de AI Singapore pentru limbile din Asia de Sud-Est (indoneziană, vietnameză, thailandeză, filipineză, tamilă, birmană, malaeză). Fișierul are și o parte de viziune; aici se folosește doar textul.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 de la IBM (3B, context de 128k) cu mod de gândire, creat pentru raționament, cod și apelarea de instrumente în 12 limbi testate. Apelurile de instrumente nu sunt încă disponibile pe motorul propriu.",
+    "m_smollm3_3b_desc": "SmolLM3 de la Hugging Face (3B, context de 64k, 128k cu YaRN) cu modurile /think și /no_think. Șase limbi nativ. Apelurile de instrumente nu sunt încă disponibile pe motorul propriu.",
+    "m_ornith_1_5_9b_desc": "Un model de raționament de 9B ajustat pentru agenți de programare în terminal, cu context de 262k. Greu: un fișier de 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 de la ai-sage, un amestec de experți (10B în total, 1.8B active) pentru asistenți multilingvi rapizi, puternic în rusă și engleză, cu context de 262k. Greu: un fișier de 6.5 GB."
+  },
+  "ru": {
+    "m_sea_lion_v4_4b_desc": "Дообучение Gemma 3 4B от AI Singapore для языков Юго-Восточной Азии (индонезийский, вьетнамский, тайский, филиппинский, тамильский, бирманский, малайский). В файле есть и часть для изображений; здесь используется только текст.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 от IBM (3B, контекст 128k) с режимом размышления, создан для рассуждений, кода и вызова инструментов на 12 проверенных языках. Вызовы инструментов пока недоступны на собственном движке.",
+    "m_smollm3_3b_desc": "SmolLM3 от Hugging Face (3B, контекст 64k, 128k с YaRN) с режимами /think и /no_think. Шесть языков изначально. Вызовы инструментов пока недоступны на собственном движке.",
+    "m_ornith_1_5_9b_desc": "Модель рассуждений на 9B, настроенная для кодинг-агентов в терминале, с контекстом 262k. Тяжёлая: файл 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 от ai-sage, смесь экспертов (10B всего, 1.8B активных) для быстрых многоязычных ассистентов, сильна в русском и английском, с контекстом 262k. Тяжёлая: файл 6.5 GB."
+  },
+  "sn": {
+    "m_sea_lion_v4_4b_desc": "Gemma 3 4B yakagadziridzwa neAI Singapore kuti ishande nemitauro yeSouth East Asia (Chiindonesia, Chivietnam, Chithai, Chifilipino, Chitamil, Chibirma, Chimalay). Faira rinewo chikamu chekuona; pano zvinoshandiswa zvinyorwa chete.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 yeIBM (3B, mamiriro 128k) ine nzira yekufunga, yakagadzirirwa kufunga, kodhi uye kudaidza maturusi mumitauro 12 yakaedzwa. Kudaidza maturusi hazvisati zviripo painjini yega.",
+    "m_smollm3_3b_desc": "SmolLM3 yeHugging Face (3B, mamiriro 64k, 128k neYaRN) ine nzira dzeye /think ne /no_think. Mitauro matanhatu zvakasikwa. Kudaidza maturusi hazvisati zviripo painjini yega.",
+    "m_ornith_1_5_9b_desc": "Muenzaniso wekufunga we9B wakagadziridzwa kune vamiririri vekunyora kodhi muterminal, une mamiriro 262k. Unorema: faira re5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 yeai-sage, musanganiswa wevatsvaki (10B yose, 1.8B inoshanda) kune vabatsiri vemitauro yakawanda vakakurumidza, vakasimba muchiRussia neChirungu, une mamiriro 262k. Unorema: faira re6.5 GB."
+  },
+  "sw": {
+    "m_sea_lion_v4_4b_desc": "Gemma 3 4B iliyoboreshwa na AI Singapore kwa lugha za Kusini-Mashariki mwa Asia (Kiindonesia, Kivietinamu, Kithai, Kifilipino, Kitamil, Kiburma, Kimalei). Faili pia ina sehemu ya kuona; hapa maandishi pekee ndiyo hutumika.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 ya IBM (3B, muktadha wa 128k) yenye hali ya kufikiri, iliyojengwa kwa hoja, msimbo na kuita zana katika lugha 12 zilizojaribiwa. Miito ya zana bado haipatikani kwenye injini yetu wenyewe.",
+    "m_smollm3_3b_desc": "SmolLM3 ya Hugging Face (3B, muktadha wa 64k, 128k na YaRN) yenye hali za /think na /no_think. Lugha sita asilia. Miito ya zana bado haipatikani kwenye injini yetu wenyewe.",
+    "m_ornith_1_5_9b_desc": "Modeli ya hoja ya 9B iliyorekebishwa kwa mawakala wa uandishi wa msimbo kwenye terminal, yenye muktadha wa 262k. Nzito: faili la 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 ya ai-sage, mchanganyiko wa wataalamu (10B kwa jumla, 1.8B hai) kwa wasaidizi wa lugha nyingi wa haraka, hodari katika Kirusi na Kiingereza, yenye muktadha wa 262k. Nzito: faili la 6.5 GB."
+  },
+  "th": {
+    "m_sea_lion_v4_4b_desc": "Gemma 3 4B ที่ AI Singapore ปรับแต่งสำหรับภาษาในเอเชียตะวันออกเฉียงใต้ (อินโดนีเซีย เวียดนาม ไทย ฟิลิปปินส์ ทมิฬ พม่า มลายู) ไฟล์นี้มีส่วนการมองเห็นด้วย แต่ที่นี่ใช้เฉพาะข้อความ",
+    "m_granite_4_2_3b_desc": "Granite 4.2 ของ IBM (3B, บริบท 128k) พร้อมโหมดการคิด สร้างมาเพื่อการให้เหตุผล โค้ด และการเรียกใช้เครื่องมือใน 12 ภาษาที่ผ่านการทดสอบ การเรียกใช้เครื่องมือยังไม่พร้อมใช้งานบนเอนจินของเราเอง",
+    "m_smollm3_3b_desc": "SmolLM3 ของ Hugging Face (3B, บริบท 64k, 128k เมื่อใช้ YaRN) พร้อมโหมด /think และ /no_think รองรับหกภาษาโดยกำเนิด การเรียกใช้เครื่องมือยังไม่พร้อมใช้งานบนเอนจินของเราเอง",
+    "m_ornith_1_5_9b_desc": "โมเดลให้เหตุผล 9B ที่ปรับแต่งสำหรับเอเจนต์เขียนโค้ดบนเทอร์มินัล บริบท 262k หนัก: ไฟล์ 5.8 GB",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 ของ ai-sage เป็นแบบผสมผู้เชี่ยวชาญ (รวม 10B, ใช้งานจริง 1.8B) สำหรับผู้ช่วยหลายภาษาที่รวดเร็ว เก่งภาษารัสเซียและอังกฤษ บริบท 262k หนัก: ไฟล์ 6.5 GB"
+  },
+  "ur": {
+    "m_sea_lion_v4_4b_desc": "جنوب مشرقی ایشیائی زبانوں (انڈونیشیائی، ویتنامی، تھائی، فلپائنی، تامل، برمی، ملائی) کے لیے AI Singapore کا فائن ٹیون کیا ہوا Gemma 3 4B۔ فائل میں بصری حصہ بھی ہے؛ یہاں صرف متن استعمال ہوتا ہے۔",
+    "m_granite_4_2_3b_desc": "IBM کا Granite 4.2 (3B، 128k سیاق)، سوچنے کے موڈ کے ساتھ، جانچی گئی 12 زبانوں میں استدلال، کوڈ اور ٹول کالنگ کے لیے بنایا گیا۔ ٹول کالز ابھی اپنے انجن پر دستیاب نہیں ہیں۔",
+    "m_smollm3_3b_desc": "Hugging Face کا SmolLM3 (3B، 64k سیاق، YaRN کے ساتھ 128k)، /think اور /no_think موڈز کے ساتھ۔ اصلاً چھ زبانیں۔ ٹول کالز ابھی اپنے انجن پر دستیاب نہیں ہیں۔",
+    "m_ornith_1_5_9b_desc": "ٹرمینل کوڈنگ ایجنٹس کے لیے ٹیون کیا گیا 9B استدلالی ماڈل، 262k سیاق کے ساتھ۔ بھاری: 5.8 GB کی فائل۔",
+    "m_gigachat3_1_10b_desc": "ai-sage کا GigaChat 3.1، ماہرین کا مرکب (کل 10B، فعال 1.8B)، تیز کثیر لسانی معاونین کے لیے، روسی اور انگریزی میں مضبوط، 262k سیاق کے ساتھ۔ بھاری: 6.5 GB کی فائل۔"
+  },
+  "vi": {
+    "m_sea_lion_v4_4b_desc": "Bản tinh chỉnh Gemma 3 4B của AI Singapore cho các ngôn ngữ Đông Nam Á (tiếng Indonesia, Việt, Thái, Filipino, Tamil, Myanmar, Mã Lai). Tệp cũng có phần thị giác; ở đây chỉ dùng văn bản.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 của IBM (3B, ngữ cảnh 128k) có chế độ suy nghĩ, được xây dựng cho suy luận, lập trình và gọi công cụ trong 12 ngôn ngữ đã kiểm thử. Lệnh gọi công cụ chưa có trên engine riêng.",
+    "m_smollm3_3b_desc": "SmolLM3 của Hugging Face (3B, ngữ cảnh 64k, 128k với YaRN) có các chế độ /think và /no_think. Sáu ngôn ngữ bản địa. Lệnh gọi công cụ chưa có trên engine riêng.",
+    "m_ornith_1_5_9b_desc": "Mô hình suy luận 9B được tinh chỉnh cho các tác tử lập trình trên terminal, với ngữ cảnh 262k. Nặng: tệp 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 của ai-sage, một hỗn hợp chuyên gia (tổng 10B, 1.8B hoạt động) cho trợ lý đa ngôn ngữ nhanh, mạnh về tiếng Nga và tiếng Anh, với ngữ cảnh 262k. Nặng: tệp 6.5 GB."
+  },
+  "yo": {
+    "m_sea_lion_v4_4b_desc": "Gemma 3 4B tí AI Singapore ṣe àtúnṣe fún àwọn èdè Guusu Ìlà-Oòrùn Éṣíà (Indonesian, Vietnamese, Thai, Filipino, Tamil, Burmese, Malay). Fáìlì náà tún ní apá ìríran; ọ̀rọ̀ nìkan ni a ń lò níbí.",
+    "m_granite_4_2_3b_desc": "Granite 4.2 ti IBM (3B, àyíká 128k) pẹ̀lú ipò ìrònú, tí a kọ́ fún ìrònú, kóòdù àti pípe irinṣẹ́ ní èdè 12 tí a dánwò. Pípe irinṣẹ́ kò tíì sí lórí ẹ́ńjìnnì tiwa.",
+    "m_smollm3_3b_desc": "SmolLM3 ti Hugging Face (3B, àyíká 64k, 128k pẹ̀lú YaRN) pẹ̀lú àwọn ipò /think àti /no_think. Èdè mẹ́fà ní àdánidá. Pípe irinṣẹ́ kò tíì sí lórí ẹ́ńjìnnì tiwa.",
+    "m_ornith_1_5_9b_desc": "Àwòṣe ìrònú 9B tí a ṣàtúnṣe fún àwọn aṣojú kíkọ kóòdù nínú terminal, pẹ̀lú àyíká 262k. Ó wúwo: fáìlì 5.8 GB.",
+    "m_gigachat3_1_10b_desc": "GigaChat 3.1 ti ai-sage, àdàlú àwọn ọ̀jọ̀gbọ́n (10B lápapọ̀, 1.8B ń ṣiṣẹ́) fún àwọn olùrànlọ́wọ́ onírúurú èdè tó yára, lágbára ní Rọ́ṣíà àti Gẹ̀ẹ́sì, pẹ̀lú àyíká 262k. Ó wúwo: fáìlì 6.5 GB."
+  },
+  "zh": {
+    "m_sea_lion_v4_4b_desc": "AI Singapore 针对东南亚语言（印尼语、越南语、泰语、菲律宾语、泰米尔语、缅甸语、马来语）微调的 Gemma 3 4B。文件也包含视觉部分；这里只使用文本。",
+    "m_granite_4_2_3b_desc": "IBM 的 Granite 4.2（3B，128k 上下文），带思考模式，专为推理、代码和工具调用打造，经过 12 种语言测试。自有引擎暂不支持工具调用。",
+    "m_smollm3_3b_desc": "Hugging Face 的 SmolLM3（3B，64k 上下文，使用 YaRN 可达 128k），支持 /think 和 /no_think 模式。原生支持六种语言。自有引擎暂不支持工具调用。",
+    "m_ornith_1_5_9b_desc": "为终端编程代理调优的 9B 推理模型，上下文 262k。较重：文件 5.8 GB。",
+    "m_gigachat3_1_10b_desc": "ai-sage 的 GigaChat 3.1，混合专家模型（总计 10B，激活 1.8B），适合快速的多语言助手，擅长俄语和英语，上下文 262k。较重：文件 6.5 GB。"
+  },
+  "zu": {
+    "m_sea_lion_v4_4b_desc": "Ukulungiswa kwe-Gemma 3 4B ngu-AI Singapore ezilimini zaseNingizimu-Mpumalanga ye-Asia (isi-Indonesian, isiVietnamese, isiThai, isiFilipino, isiTamil, isiBurmese, isiMalay). Ifayela linalo nengxenye yokubona; lapha kusetshenziswa umbhalo kuphela.",
+    "m_granite_4_2_3b_desc": "I-Granite 4.2 ye-IBM (3B, umongo we-128k) enemodi yokucabanga, eyakhelwe ukuqonda, ikhodi nokubiza amathuluzi ezilimini ezi-12 ezihloliwe. Ukubiza amathuluzi akukakatholakali kunjini yethu.",
+    "m_smollm3_3b_desc": "I-SmolLM3 ye-Hugging Face (3B, umongo we-64k, 128k nge-YaRN) enemodi ye-/think ne-/no_think. Izilimi eziyisithupha ngokwemvelo. Ukubiza amathuluzi akukakatholakali kunjini yethu.",
+    "m_ornith_1_5_9b_desc": "Imodeli yokucabanga ye-9B elungiselwe abameleli bokuloba ikhodi ku-terminal, enomongo we-262k. Isindayo: ifayela le-5.8 GB.",
+    "m_gigachat3_1_10b_desc": "I-GigaChat 3.1 ye-ai-sage, inhlanganisela yochwepheshe (10B isiyonke, 1.8B esebenzayo) yabasizi bezilimi eziningi abasheshayo, eqinile ngesiRashiya nesiNgisi, enomongo we-262k. Isindayo: ifayela le-6.5 GB."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N29)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 0.8.4: the MLX step of the Help us battery (AI translations: native review pending)
+const I18N30 = {
+  "en": {
+    "hm_mlx": "MLX folders (macOS only)",
+    "hm_mlx_hint": "Model folders in Apple's MLX format. Each ticked folder is inspected, loaded alone, run on the fixed prompts twice, timed and unloaded.",
+    "hm_s_mlx": "Test {n} MLX folder(s): inspect, load, run the fixed prompts twice, measure speed and unload each"
+  },
+  "am": {
+    "hm_mlx": "MLX አቃፊዎች (macOS ብቻ)",
+    "hm_mlx_hint": "በ Apple MLX ቅርጸት ያሉ የሞዴል አቃፊዎች። ምልክት የተደረገበት እያንዳንዱ አቃፊ ይመረመራል፣ ብቻውን ይጫናል፣ በተወሰኑ ጥያቄዎች ሁለት ጊዜ ይሞከራል፣ ጊዜው ይለካል እና ይወርዳል።",
+    "hm_s_mlx": "{n} MLX አቃፊ(ዎችን) ሞክር፡ መርምር፣ ጫን፣ የተወሰኑ ጥያቄዎችን ሁለት ጊዜ አሂድ፣ ፍጥነት ለካ እና እያንዳንዱን አውርድ"
+  },
+  "ar": {
+    "hm_mlx": "مجلدات MLX (على macOS فقط)",
+    "hm_mlx_hint": "مجلدات نماذج بتنسيق MLX من Apple. يتم فحص كل مجلد محدد، وتحميله بمفرده، وتشغيله على المطالبات الثابتة مرتين، وقياس زمنه ثم إلغاء تحميله.",
+    "hm_s_mlx": "اختبار {n} من مجلدات MLX: فحص، تحميل، تشغيل المطالبات الثابتة مرتين، قياس السرعة وإلغاء تحميل كل مجلد"
+  },
+  "bn": {
+    "hm_mlx": "MLX ফোল্ডার (শুধু macOS)",
+    "hm_mlx_hint": "Apple-এর MLX ফরম্যাটে মডেল ফোল্ডার। টিক দেওয়া প্রতিটি ফোল্ডার পরীক্ষা করা হয়, এককভাবে লোড করা হয়, নির্দিষ্ট প্রম্পটে দুইবার চালানো হয়, সময় মাপা হয় এবং আনলোড করা হয়।",
+    "hm_s_mlx": "{n}টি MLX ফোল্ডার পরীক্ষা করুন: পরিদর্শন, লোড, নির্দিষ্ট প্রম্পট দুইবার চালানো, গতি মাপা এবং প্রতিটি আনলোড"
+  },
+  "de": {
+    "hm_mlx": "MLX-Ordner (nur macOS)",
+    "hm_mlx_hint": "Modellordner im MLX-Format von Apple. Jeder angekreuzte Ordner wird geprüft, einzeln geladen, zweimal mit den festen Prompts ausgeführt, zeitlich gemessen und entladen.",
+    "hm_s_mlx": "{n} MLX-Ordner testen: prüfen, laden, die festen Prompts zweimal ausführen, Geschwindigkeit messen und jeden entladen"
+  },
+  "es": {
+    "hm_mlx": "Carpetas MLX (solo macOS)",
+    "hm_mlx_hint": "Carpetas de modelos en el formato MLX de Apple. Cada carpeta marcada se inspecciona, se carga sola, se ejecuta dos veces con los prompts fijos, se cronometra y se descarga.",
+    "hm_s_mlx": "Probar {n} carpeta(s) MLX: inspeccionar, cargar, ejecutar dos veces los prompts fijos, medir la velocidad y descargar cada una"
+  },
+  "fil": {
+    "hm_mlx": "Mga folder ng MLX (macOS lang)",
+    "hm_mlx_hint": "Mga folder ng modelo sa MLX format ng Apple. Ang bawat may check na folder ay susuriin, ilo-load nang mag-isa, patatakbuhin nang dalawang beses sa mga nakapirming prompt, oorasan at ia-unload.",
+    "hm_s_mlx": "Subukan ang {n} MLX folder: suriin, i-load, patakbuhin nang dalawang beses ang mga nakapirming prompt, sukatin ang bilis at i-unload ang bawat isa"
+  },
+  "fr": {
+    "hm_mlx": "Dossiers MLX (macOS uniquement)",
+    "hm_mlx_hint": "Dossiers de modèles au format MLX d'Apple. Chaque dossier coché est inspecté, chargé seul, exécuté deux fois sur les prompts fixes, chronométré puis déchargé.",
+    "hm_s_mlx": "Tester {n} dossier(s) MLX : inspecter, charger, exécuter deux fois les prompts fixes, mesurer la vitesse et décharger chacun"
+  },
+  "ha": {
+    "hm_mlx": "Manyan fayiloli na MLX (macOS kawai)",
+    "hm_mlx_hint": "Manyan fayilolin samfura a tsarin MLX na Apple. Za a duba kowanne babban fayil da aka yi wa alama, a loda shi shi kaɗai, a gudanar da shi sau biyu akan kafaffun umarni, a auna lokaci sannan a sauke shi.",
+    "hm_s_mlx": "Gwada manyan fayilolin MLX {n}: duba, loda, gudanar da kafaffun umarni sau biyu, auna gudu kuma a sauke kowanne"
+  },
+  "hi": {
+    "hm_mlx": "MLX फ़ोल्डर (केवल macOS)",
+    "hm_mlx_hint": "Apple के MLX फ़ॉर्मैट में मॉडल फ़ोल्डर। चुने गए हर फ़ोल्डर की जाँच की जाती है, उसे अकेले लोड किया जाता है, तय प्रॉम्प्ट पर दो बार चलाया जाता है, समय मापा जाता है और अनलोड किया जाता है।",
+    "hm_s_mlx": "{n} MLX फ़ोल्डर का परीक्षण करें: जाँच, लोड, तय प्रॉम्प्ट दो बार चलाना, गति मापना और हर एक को अनलोड करना"
+  },
+  "ht": {
+    "hm_mlx": "Dosye MLX (macOS sèlman)",
+    "hm_mlx_hint": "Dosye modèl nan fòma MLX Apple. Chak dosye ki make ap enspekte, chaje poukont li, egzekite de fwa sou prompt fiks yo, chronometre epi dechaje.",
+    "hm_s_mlx": "Teste {n} dosye MLX: enspekte, chaje, egzekite prompt fiks yo de fwa, mezire vitès epi dechaje chak"
+  },
+  "id": {
+    "hm_mlx": "Folder MLX (hanya macOS)",
+    "hm_mlx_hint": "Folder model dalam format MLX milik Apple. Setiap folder yang dicentang diperiksa, dimuat sendiri, dijalankan dua kali pada prompt tetap, diukur waktunya, lalu dibongkar.",
+    "hm_s_mlx": "Uji {n} folder MLX: periksa, muat, jalankan prompt tetap dua kali, ukur kecepatan, dan bongkar masing-masing"
+  },
+  "ig": {
+    "hm_mlx": "Ndekọ MLX (macOS naanị)",
+    "hm_mlx_hint": "Ndekọ ihe nlereanya n'ụdị MLX nke Apple. A ga-enyocha ndekọ ọ bụla e tinyere akara, bulie ya naanị ya, mee ya ugboro abụọ n'ihe ntụziaka ndị kwụsiri ike, tụọ oge ma wepụ ya.",
+    "hm_s_mlx": "Nwalee ndekọ MLX {n}: nyochaa, bulie, mee ihe ntụziaka kwụsiri ike ugboro abụọ, tụọ ọsọ ma wepụ nke ọ bụla"
+  },
+  "it": {
+    "hm_mlx": "Cartelle MLX (solo macOS)",
+    "hm_mlx_hint": "Cartelle di modelli nel formato MLX di Apple. Ogni cartella selezionata viene ispezionata, caricata da sola, eseguita due volte sui prompt fissi, cronometrata e scaricata.",
+    "hm_s_mlx": "Prova {n} cartella/e MLX: ispeziona, carica, esegui due volte i prompt fissi, misura la velocità e scarica ciascuna"
+  },
+  "ja": {
+    "hm_mlx": "MLXフォルダ（macOSのみ）",
+    "hm_mlx_hint": "AppleのMLX形式のモデルフォルダです。チェックした各フォルダを検査し、単独で読み込み、固定プロンプトで2回実行して時間を計測し、アンロードします。",
+    "hm_s_mlx": "{n}個のMLXフォルダをテスト：検査、読み込み、固定プロンプトを2回実行、速度を計測し、それぞれアンロード"
+  },
+  "km": {
+    "hm_mlx": "ថតឯកសារ MLX (macOS តែប៉ុណ្ណោះ)",
+    "hm_mlx_hint": "ថតម៉ូដែលក្នុងទ្រង់ទ្រាយ MLX របស់ Apple។ ថតនីមួយៗដែលបានធីកនឹងត្រូវពិនិត្យ ផ្ទុកតែម្នាក់ឯង ដំណើរការពីរដងលើប្រអប់បញ្ចូលថេរ វាស់ពេលវេលា រួចដកចេញ។",
+    "hm_s_mlx": "សាកល្បងថត MLX ចំនួន {n}៖ ពិនិត្យ ផ្ទុក ដំណើរការប្រអប់បញ្ចូលថេរពីរដង វាស់ល្បឿន និងដកចេញម្ដងមួយៗ"
+  },
+  "ko": {
+    "hm_mlx": "MLX 폴더 (macOS 전용)",
+    "hm_mlx_hint": "Apple의 MLX 형식 모델 폴더입니다. 선택한 각 폴더를 검사하고, 단독으로 불러오고, 고정 프롬프트로 두 번 실행해 시간을 측정한 뒤 언로드합니다.",
+    "hm_s_mlx": "MLX 폴더 {n}개 테스트: 검사, 불러오기, 고정 프롬프트 두 번 실행, 속도 측정 후 각각 언로드"
+  },
+  "ms": {
+    "hm_mlx": "Folder MLX (macOS sahaja)",
+    "hm_mlx_hint": "Folder model dalam format MLX Apple. Setiap folder yang ditanda diperiksa, dimuatkan secara bersendirian, dijalankan dua kali pada gesaan tetap, diukur masanya dan dinyahmuat.",
+    "hm_s_mlx": "Uji {n} folder MLX: periksa, muatkan, jalankan gesaan tetap dua kali, ukur kelajuan dan nyahmuat setiap satu"
+  },
+  "nl": {
+    "hm_mlx": "MLX-mappen (alleen macOS)",
+    "hm_mlx_hint": "Modelmappen in het MLX-formaat van Apple. Elke aangevinkte map wordt geïnspecteerd, apart geladen, twee keer uitgevoerd op de vaste prompts, getimed en weer verwijderd uit het geheugen.",
+    "hm_s_mlx": "{n} MLX-map(pen) testen: inspecteren, laden, de vaste prompts twee keer uitvoeren, snelheid meten en elk ontladen"
+  },
+  "om": {
+    "hm_mlx": "Faayilota MLX (macOS qofa)",
+    "hm_mlx_hint": "Faayilota moodela bifa MLX kan Apple. Faayilli mallattoo godhame hundi ni qoratama, kophaatti ni fe'ama, ajaja murtaa irratti altokko lama ni hojjetama, yeroon ni safaramee ni buufama.",
+    "hm_s_mlx": "Faayila MLX {n} qori: qorachuu, fe'uu, ajaja murtaa altokko lama hojjechuu, saffisa safaruu fi tokkoon tokkoon buusuu"
+  },
+  "pa": {
+    "hm_mlx": "MLX ਫੋਲਡਰ (ਸਿਰਫ਼ macOS)",
+    "hm_mlx_hint": "Apple ਦੇ MLX ਫਾਰਮੈਟ ਵਿੱਚ ਮਾਡਲ ਫੋਲਡਰ। ਹਰ ਚੁਣੇ ਫੋਲਡਰ ਦੀ ਜਾਂਚ ਹੁੰਦੀ ਹੈ, ਉਸਨੂੰ ਇਕੱਲਾ ਲੋਡ ਕੀਤਾ ਜਾਂਦਾ ਹੈ, ਤੈਅ ਪ੍ਰੋਂਪਟਾਂ 'ਤੇ ਦੋ ਵਾਰ ਚਲਾਇਆ ਜਾਂਦਾ ਹੈ, ਸਮਾਂ ਮਾਪਿਆ ਜਾਂਦਾ ਹੈ ਅਤੇ ਅਨਲੋਡ ਕੀਤਾ ਜਾਂਦਾ ਹੈ।",
+    "hm_s_mlx": "{n} MLX ਫੋਲਡਰ ਦੀ ਜਾਂਚ ਕਰੋ: ਜਾਂਚ, ਲੋਡ, ਤੈਅ ਪ੍ਰੋਂਪਟ ਦੋ ਵਾਰ ਚਲਾਉਣਾ, ਗਤੀ ਮਾਪਣੀ ਅਤੇ ਹਰੇਕ ਨੂੰ ਅਨਲੋਡ ਕਰਨਾ"
+  },
+  "pap": {
+    "hm_mlx": "Karpeta MLX (macOS so)",
+    "hm_mlx_hint": "Karpeta di model den formato MLX di Apple. Kada karpeta marká ta wòrdu inspekshoná, karga su so, koré dos bes riba prompt fiho, midi i deskarga.",
+    "hm_s_mlx": "Purba {n} karpeta MLX: inspekshon, karga, koré e prompt fiho dos bes, midi velosidat i deskarga kada un"
+  },
+  "pl": {
+    "hm_mlx": "Foldery MLX (tylko macOS)",
+    "hm_mlx_hint": "Foldery modeli w formacie MLX firmy Apple. Każdy zaznaczony folder jest sprawdzany, ładowany osobno, uruchamiany dwa razy na stałych promptach, mierzony czasowo i zwalniany z pamięci.",
+    "hm_s_mlx": "Przetestuj foldery MLX ({n}): sprawdź, załaduj, uruchom stałe prompty dwa razy, zmierz szybkość i zwolnij każdy"
+  },
+  "pt": {
+    "hm_mlx": "Pastas MLX (somente macOS)",
+    "hm_mlx_hint": "Pastas de modelos no formato MLX da Apple. Cada pasta marcada é inspecionada, carregada sozinha, executada duas vezes nos prompts fixos, cronometrada e descarregada.",
+    "hm_s_mlx": "Testar {n} pasta(s) MLX: inspecionar, carregar, executar os prompts fixos duas vezes, medir a velocidade e descarregar cada uma"
+  },
+  "ro": {
+    "hm_mlx": "Foldere MLX (doar macOS)",
+    "hm_mlx_hint": "Foldere de modele în formatul MLX de la Apple. Fiecare folder bifat este inspectat, încărcat singur, rulat de două ori pe prompturile fixe, cronometrat și descărcat.",
+    "hm_s_mlx": "Testează {n} folder(e) MLX: inspectează, încarcă, rulează de două ori prompturile fixe, măsoară viteza și descarcă fiecare folder"
+  },
+  "ru": {
+    "hm_mlx": "Папки MLX (только macOS)",
+    "hm_mlx_hint": "Папки моделей в формате MLX от Apple. Каждая отмеченная папка проверяется, загружается отдельно, дважды запускается на фиксированных промптах, замеряется по времени и выгружается.",
+    "hm_s_mlx": "Проверить папки MLX ({n}): осмотреть, загрузить, дважды выполнить фиксированные промпты, замерить скорость и выгрузить каждую"
+  },
+  "sn": {
+    "hm_mlx": "Mafoodha eMLX (macOS bedzi)",
+    "hm_mlx_hint": "Mafoodha emamodheri mufomati yeMLX yeApple. Foodha rimwe nerimwe rakasarudzwa rinoongororwa, rinotakurwa roga, rinomhanywa kaviri pamaprompt akagadzika, rinoyerwa nguva wozobviswa.",
+    "hm_s_mlx": "Edza mafoodha eMLX {n}: ongorora, takura, mhanya maprompt akagadzika kaviri, yera kumhanya uye bvisa rimwe nerimwe"
+  },
+  "sw": {
+    "hm_mlx": "Folda za MLX (macOS pekee)",
+    "hm_mlx_hint": "Folda za modeli katika umbizo la MLX la Apple. Kila folda iliyotiwa alama hukaguliwa, hupakiwa peke yake, huendeshwa mara mbili kwenye maelekezo yasiyobadilika, hupimwa muda na kisha hutolewa.",
+    "hm_s_mlx": "Jaribu folda {n} za MLX: kagua, pakia, endesha maelekezo yasiyobadilika mara mbili, pima kasi na toa kila moja"
+  },
+  "th": {
+    "hm_mlx": "โฟลเดอร์ MLX (เฉพาะ macOS)",
+    "hm_mlx_hint": "โฟลเดอร์โมเดลในรูปแบบ MLX ของ Apple โฟลเดอร์ที่เลือกแต่ละอันจะถูกตรวจสอบ โหลดแยกเดี่ยว รันสองรอบบนพรอมต์ที่กำหนดไว้ จับเวลา แล้วยกเลิกการโหลด",
+    "hm_s_mlx": "ทดสอบโฟลเดอร์ MLX {n} โฟลเดอร์: ตรวจสอบ โหลด รันพรอมต์ที่กำหนดสองรอบ วัดความเร็ว และยกเลิกการโหลดทีละโฟลเดอร์"
+  },
+  "ur": {
+    "hm_mlx": "MLX فولڈرز (صرف macOS)",
+    "hm_mlx_hint": "Apple کے MLX فارمیٹ میں ماڈل فولڈرز۔ ہر نشان زد فولڈر کا معائنہ کیا جاتا ہے، اسے اکیلا لوڈ کیا جاتا ہے، مقررہ پرامپٹس پر دو بار چلایا جاتا ہے، وقت ناپا جاتا ہے اور ان لوڈ کیا جاتا ہے۔",
+    "hm_s_mlx": "{n} MLX فولڈر(ز) کی جانچ کریں: معائنہ، لوڈ، مقررہ پرامپٹس دو بار چلانا، رفتار ناپنا اور ہر ایک کو ان لوڈ کرنا"
+  },
+  "vi": {
+    "hm_mlx": "Thư mục MLX (chỉ macOS)",
+    "hm_mlx_hint": "Các thư mục mô hình ở định dạng MLX của Apple. Mỗi thư mục được chọn sẽ được kiểm tra, tải riêng, chạy hai lần trên các prompt cố định, đo thời gian và gỡ khỏi bộ nhớ.",
+    "hm_s_mlx": "Kiểm tra {n} thư mục MLX: kiểm tra, tải, chạy hai lần các prompt cố định, đo tốc độ và gỡ từng thư mục"
+  },
+  "yo": {
+    "hm_mlx": "Àwọn fóldà MLX (macOS nìkan)",
+    "hm_mlx_hint": "Àwọn fóldà àwòṣe ní ọ̀nà MLX ti Apple. A óò ṣàyẹ̀wò fóldà kọ̀ọ̀kan tí a yàn, gbé e jáde fúnra rẹ̀, ṣe é lẹ́ẹ̀mejì lórí àwọn ìtọ́sọ́nà tí a ti pinnu, wọn àkókò, kí a sì gbé e kúrò.",
+    "hm_s_mlx": "Dánwò fóldà MLX {n}: ṣàyẹ̀wò, gbé wọlé, ṣe àwọn ìtọ́sọ́nà tí a pinnu lẹ́ẹ̀mejì, wọn ìyára kí o sì gbé ọ̀kọ̀ọ̀kan kúrò"
+  },
+  "zh": {
+    "hm_mlx": "MLX 文件夹（仅 macOS）",
+    "hm_mlx_hint": "Apple MLX 格式的模型文件夹。每个勾选的文件夹都会被检查、单独加载、用固定提示词运行两次、计时，然后卸载。",
+    "hm_s_mlx": "测试 {n} 个 MLX 文件夹：检查、加载、用固定提示词运行两次、测量速度并逐个卸载"
+  },
+  "zu": {
+    "hm_mlx": "Amafolda e-MLX (macOS kuphela)",
+    "hm_mlx_hint": "Amafolda amamodeli ngefomethi ye-MLX ye-Apple. Ifolda ngayinye ekhethiwe iyahlolwa, ilayishwe yodwa, ibaleke kabili kuma-prompt amisiwe, isikhathi sinyatheliswe bese ikhishwa.",
+    "hm_s_mlx": "Hlola amafolda e-MLX angu-{n}: hlola, layisha, baleka ama-prompt amisiwe kabili, linganisa isivinini bese ukhipha ngayinye"
+  }
+};
+for (const [lang, extra] of Object.entries(I18N30)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 0.8.4: Help glossary group "How the engine is checked" (AI translations: native review pending)
+const I18N31 = {
+  "en": {
+    "help_gl_g_check": "How the engine is checked",
+    "help_gl_how": "How a comparison is done: (1) the same model file and the same text go to Buriti and to llama.cpp; (2) we check that both cut the text into the same pieces (tokens) and build the same chat prompt; (3) we compare the scores they give to the ten best next pieces; (4) when a float control exists, we measure how far each engine is from it; (5) the Help us battery also repeats a run to see that the answer does not change.",
+    "help_gl_logits": "Logits: the raw scores a model gives to every possible next piece of text before one is chosen. We compare them because two engines can write the same words and still compute different numbers.",
+    "help_gl_top": "Top-1 and top-10: the best-scored next piece and the ten best. When both engines pick the same top-1 and the same ten, they agree on what the model finds likely. The order and the size of the small differences are checked as well.",
+    "help_gl_float": "Float control: the same model saved without compression (an F16 or BF16 file). It is the closest thing to the true answer. A compressed file (Q4_K_M and others) always differs a little from it, so we measure how far Buriti and llama.cpp are from the float control. Buriti should be about as far as llama.cpp (a ratio near 1).",
+    "help_gl_strict": "Strict bar: when a float control exists, Buriti and llama.cpp should differ by about 0.003 or less in log-probability on the same top-10. A model checked only by the ratio to the float control is trusted a little less, and the catalog says so.",
+    "help_gl_golden": "Golden: a saved answer. We run a model once, with no randomness, record the first words it writes for three fixed questions and keep them inside the program. The Help us battery asks the same questions on your computer and says whether the words are the same, differ late or differ early. A difference is something to report, not always a defect.",
+    "help_gl_ids": "Pieces check: before any number is compared, both engines turn a text into the model's pieces (tokens) and build the chat prompt. They must be identical, piece by piece; if not, the rest of the comparison means nothing."
+  },
+  "am": {
+    "help_gl_g_check": "ሞተሩ እንዴት እንደሚፈተሽ",
+    "help_gl_how": "ንጽጽር እንዴት እንደሚደረግ፦ (1) ተመሳሳዩ የሞዴል ፋይልና ተመሳሳዩ ጽሑፍ ወደ Buriti እና ወደ llama.cpp ይላካሉ፤ (2) ሁለቱም ጽሑፉን ወደ ተመሳሳይ ቁርጥራጮች (ቶከኖች) እንደሚከፍሉና ተመሳሳይ የውይይት ጥያቄ እንደሚገነቡ እናረጋግጣለን፤ (3) ለሚቀጥሉት አሥር ምርጥ ቁርጥራጮች የሚሰጧቸውን ነጥቦች እናነጻጽራለን፤ (4) የfloat መቆጣጠሪያ ሲኖር እያንዳንዱ ሞተር ከእሱ ምን ያህል እንደሚርቅ እንለካለን፤ (5) የ'ሞከሩን እርዱን' (Help us test) ባትሪ መልሱ እንዳይለወጥ ለማየት አንድ ሩጫን ደግሞ ይደግማል።",
+    "help_gl_logits": "ሎጂትስ (Logits)፦ አንድ ሞዴል አንዱን ከመምረጡ በፊት ለእያንዳንዱ ሊቀጥል ለሚችል የጽሑፍ ቁርጥራጭ የሚሰጣቸው ጥሬ ነጥቦች። የምናነጻጽራቸው ምክንያቱም ሁለት ሞተሮች ተመሳሳይ ቃላትን ጽፈው እንኳ የተለያየ ቁጥር ሊያሰሉ ስለሚችሉ ነው።",
+    "help_gl_top": "top-1 እና top-10፦ ከፍተኛ ነጥብ ያገኘው ቀጣይ ቁርጥራጭና አሥሩ ምርጦች። ሁለቱም ሞተሮች ተመሳሳዩን top-1 እና ተመሳሳዩን አሥር ሲመርጡ ሞዴሉ ምን እንደሚቻል ያስባል በሚለው ይስማማሉ። የቅደም ተከተሉና የትናንሽ ልዩነቶቹ መጠንም ይፈተሻል።",
+    "help_gl_float": "የfloat መቆጣጠሪያ፦ ተመሳሳዩ ሞዴል ሳይጨመቅ የተቀመጠ (F16 ወይም BF16 ፋይል)። ወደ እውነተኛው መልስ በጣም የቀረበው ይህ ነው። የተጨመቀ ፋይል (Q4_K_M እና ሌሎች) ሁልጊዜ ከእሱ በጥቂቱ ይለያል፤ ስለዚህ Buriti እና llama.cpp ከfloat መቆጣጠሪያው ምን ያህል እንደሚርቁ እንለካለን። Buriti ልክ እንደ llama.cpp ያህል መራቅ አለበት (ሬሾው ወደ 1 የቀረበ)።",
+    "help_gl_strict": "ጥብቅ መስፈርት፦ የfloat መቆጣጠሪያ ሲኖር Buriti እና llama.cpp በተመሳሳዩ top-10 ላይ በሎግ-ፕሮባቢሊቲ ወደ 0.003 ወይም ከዚያ ያነሰ ብቻ መለያየት አለባቸው። በfloat መቆጣጠሪያው ሬሾ ብቻ የተፈተሸ ሞዴል ትንሽ ያነሰ ይታመናል፤ ካታሎጉም ይህንኑ ይናገራል።",
+    "help_gl_golden": "ጎልደን (Golden)፦ የተቀመጠ መልስ። አንድ ሞዴል አንድ ጊዜ ያለ ዘፈቀዳዊነት እናሮጣለን፤ ለሦስት ቋሚ ጥያቄዎች የሚጽፋቸውን የመጀመሪያ ቃላት መዝግበን በፕሮግራሙ ውስጥ እናስቀምጣለን። የ'ሞከሩን እርዱን' (Help us test) ባትሪ በኮምፒውተርዎ ላይ ተመሳሳዩን ጥያቄዎች ጠይቆ ቃላቱ ተመሳሳይ፣ ዘግይተው የተለዩ ወይም ቀድመው የተለዩ መሆናቸውን ይናገራል። ልዩነት ሪፖርት የሚደረግ ነገር ነው፤ ሁልጊዜ ጉድለት አይደለም።",
+    "help_gl_ids": "የቁርጥራጮች ፍተሻ፦ ማንኛውም ቁጥር ከመነጻጸሩ በፊት ሁለቱም ሞተሮች ጽሑፍን ወደ የሞዴሉ ቁርጥራጮች (ቶከኖች) ይለውጣሉ፤ የውይይቱንም ጥያቄ ይገነባሉ። ቁርጥራጭ በቁርጥራጭ ተመሳሳይ መሆን አለባቸው፤ ካልሆኑ የቀረው ንጽጽር ትርጉም የለውም።"
+  },
+  "ar": {
+    "help_gl_g_check": "كيف يُفحص المحرّك",
+    "help_gl_how": "كيف تتم المقارنة: (1) يُرسل ملف النموذج نفسه والنص نفسه إلى Buriti وإلى llama.cpp؛ (2) نتحقق من أن كليهما يقطّع النص إلى القطع (الرموز) نفسها ويبني موجّه المحادثة نفسه؛ (3) نقارن الدرجات التي يعطيانها لأفضل عشر قطع تالية؛ (4) عندما يوجد مرجع float، نقيس مدى بُعد كل محرّك عنه؛ (5) كما تكرّر حزمة 'ساعدنا في الاختبار' (Help us) التشغيل نفسه لترى أن الإجابة لا تتغيّر.",
+    "help_gl_logits": "الدرجات الخام (Logits): الدرجات الخام التي يعطيها النموذج لكل قطعة نصّ ممكنة تالية قبل اختيار واحدة منها. نقارنها لأن محرّكين قد يكتبان الكلمات نفسها ومع ذلك يحسبان أرقامًا مختلفة.",
+    "help_gl_top": "top-1 وtop-10: القطعة التالية الأعلى درجة والقطع العشر الأعلى درجة. عندما يختار المحرّكان top-1 نفسها والعشر نفسها، فهما متفقان على ما يراه النموذج محتملًا. كما يُفحص الترتيب وحجم الفروق الصغيرة.",
+    "help_gl_float": "مرجع float: النموذج نفسه محفوظًا دون ضغط (ملف F16 أو BF16). وهو أقرب ما يكون إلى الإجابة الحقيقية. الملف المضغوط (Q4_K_M وغيره) يختلف عنه دائمًا قليلًا، لذلك نقيس مدى بُعد Buriti وllama.cpp عن مرجع float. يجب أن يكون Buriti بعيدًا بقدر llama.cpp تقريبًا (نسبة قريبة من 1).",
+    "help_gl_strict": "المعيار الصارم: عندما يوجد مرجع float، يجب أن يختلف Buriti وllama.cpp بنحو 0.003 أو أقل في اللوغاريتم الاحتمالي على top-10 نفسها. النموذج الذي يُفحص بالنسبة إلى مرجع float فقط يُوثق به أقل قليلًا، ويذكر الكتالوج ذلك.",
+    "help_gl_golden": "الإجابة المرجعية (Golden): إجابة محفوظة. نشغّل النموذج مرة واحدة دون عشوائية، ونسجّل الكلمات الأولى التي يكتبها لثلاثة أسئلة ثابتة ونحتفظ بها داخل البرنامج. تطرح حزمة 'ساعدنا في الاختبار' (Help us) الأسئلة نفسها على حاسوبك وتخبرك هل الكلمات متطابقة أم تختلف متأخرًا أم تختلف مبكرًا. الاختلاف أمر يُبلَّغ عنه وليس عيبًا دائمًا.",
+    "help_gl_ids": "فحص القطع: قبل مقارنة أي رقم، يحوّل المحرّكان النص إلى قطع النموذج (الرموز) ويبنيان موجّه المحادثة. يجب أن يتطابقا قطعةً بقطعة، وإلا فلا معنى لبقية المقارنة."
+  },
+  "bn": {
+    "help_gl_g_check": "ইঞ্জিন কীভাবে যাচাই করা হয়",
+    "help_gl_how": "তুলনা কীভাবে করা হয়: (1) একই মডেল ফাইল ও একই লেখা Buriti এবং llama.cpp-এ পাঠানো হয়; (2) আমরা দেখি দুটিই লেখাকে একই টুকরোয় (টোকেন) ভাঙে এবং একই চ্যাট প্রম্পট তৈরি করে; (3) পরবর্তী সেরা দশটি টুকরোর জন্য তারা যে স্কোর দেয় তা তুলনা করি; (4) float নিয়ন্ত্রণ থাকলে প্রতিটি ইঞ্জিন তা থেকে কতটা দূরে তা মাপি; (5) 'আমাদের পরীক্ষায় সাহায্য করুন' (Help us) ব্যাটারি একই রান আবার চালিয়ে দেখে উত্তর বদলায় না।",
+    "help_gl_logits": "লজিটস (Logits): একটি মডেল পরের প্রতিটি সম্ভাব্য লেখার টুকরোকে একটি বেছে নেওয়ার আগে যে কাঁচা স্কোর দেয়। আমরা এগুলো তুলনা করি কারণ দুটি ইঞ্জিন একই শব্দ লিখেও ভিন্ন সংখ্যা হিসাব করতে পারে।",
+    "help_gl_top": "top-1 ও top-10: সবচেয়ে বেশি স্কোর পাওয়া পরের টুকরো এবং সেরা দশটি। দুটি ইঞ্জিন যখন একই top-1 ও একই দশটি বাছে, তখন মডেল কী সম্ভাব্য মনে করে সে বিষয়ে তারা একমত। ক্রম এবং ছোট পার্থক্যের আকারও যাচাই করা হয়।",
+    "help_gl_float": "float নিয়ন্ত্রণ: একই মডেল সংকোচন ছাড়া সংরক্ষিত (একটি F16 বা BF16 ফাইল)। এটি প্রকৃত উত্তরের সবচেয়ে কাছাকাছি। সংকুচিত ফাইল (Q4_K_M ও অন্যান্য) সবসময় এর থেকে একটু আলাদা হয়, তাই আমরা মাপি Buriti ও llama.cpp float নিয়ন্ত্রণ থেকে কতটা দূরে। Buriti প্রায় llama.cpp-এর সমান দূরে থাকা উচিত (অনুপাত 1-এর কাছাকাছি)।",
+    "help_gl_strict": "কঠোর মানদণ্ড: float নিয়ন্ত্রণ থাকলে একই top-10-এ লগ-সম্ভাব্যতায় Buriti ও llama.cpp-এর পার্থক্য প্রায় 0.003 বা তার কম হওয়া উচিত। যে মডেল শুধু float নিয়ন্ত্রণের সাথে অনুপাতে যাচাই হয়েছে তাকে একটু কম বিশ্বাস করা হয়, এবং ক্যাটালগ তা জানায়।",
+    "help_gl_golden": "গোল্ডেন (Golden): একটি সংরক্ষিত উত্তর। আমরা একটি মডেল একবার, কোনো এলোমেলোতা ছাড়া চালাই, তিনটি নির্দিষ্ট প্রশ্নের জন্য সে যে প্রথম শব্দগুলো লেখে তা রেকর্ড করে প্রোগ্রামের ভেতরে রাখি। 'আমাদের পরীক্ষায় সাহায্য করুন' (Help us) ব্যাটারি আপনার কম্পিউটারে একই প্রশ্ন করে এবং বলে শব্দগুলো একই, দেরিতে ভিন্ন, নাকি শুরুতেই ভিন্ন। পার্থক্য জানানোর বিষয়, সবসময় ত্রুটি নয়।",
+    "help_gl_ids": "টুকরো যাচাই: কোনো সংখ্যা তুলনার আগে দুটি ইঞ্জিনই লেখাকে মডেলের টুকরোয় (টোকেন) রূপান্তর করে এবং চ্যাট প্রম্পট তৈরি করে। এগুলো টুকরো ধরে ধরে হুবহু এক হতে হবে; না হলে বাকি তুলনার কোনো অর্থ নেই।"
+  },
+  "de": {
+    "help_gl_g_check": "Wie die Engine geprüft wird",
+    "help_gl_how": "So läuft ein Vergleich ab: (1) Dieselbe Modelldatei und derselbe Text gehen an Buriti und an llama.cpp; (2) wir prüfen, dass beide den Text in dieselben Stücke (Tokens) zerlegen und denselben Chat-Prompt bauen; (3) wir vergleichen die Werte, die sie den zehn besten nächsten Stücken geben; (4) wenn eine Float-Kontrolle existiert, messen wir, wie weit jede Engine von ihr entfernt ist; (5) die Batterie 'Hilf uns beim Testen' (Help us) wiederholt außerdem einen Lauf, um zu sehen, dass sich die Antwort nicht ändert.",
+    "help_gl_logits": "Rohwerte (Logits): die Rohwerte, die ein Modell jedem möglichen nächsten Textstück gibt, bevor eines ausgewählt wird. Wir vergleichen sie, weil zwei Engines dieselben Wörter schreiben und trotzdem unterschiedliche Zahlen berechnen können.",
+    "help_gl_top": "top-1 und top-10: das am höchsten bewertete nächste Stück und die zehn besten. Wenn beide Engines dasselbe top-1 und dieselben zehn wählen, sind sie sich einig, was das Modell für wahrscheinlich hält. Auch die Reihenfolge und die Größe der kleinen Unterschiede werden geprüft.",
+    "help_gl_float": "Float-Kontrolle: dasselbe Modell ohne Kompression gespeichert (eine F16- oder BF16-Datei). Sie kommt der wahren Antwort am nächsten. Eine komprimierte Datei (Q4_K_M und andere) weicht immer ein wenig davon ab, daher messen wir, wie weit Buriti und llama.cpp von der Float-Kontrolle entfernt sind. Buriti sollte ungefähr so weit entfernt sein wie llama.cpp (ein Verhältnis nahe 1).",
+    "help_gl_strict": "Strenge Messlatte: Wenn eine Float-Kontrolle existiert, sollten sich Buriti und llama.cpp bei derselben top-10 um etwa 0.003 oder weniger in der Log-Wahrscheinlichkeit unterscheiden. Einem Modell, das nur über das Verhältnis zur Float-Kontrolle geprüft wurde, wird etwas weniger vertraut, und der Katalog sagt das.",
+    "help_gl_golden": "Referenzantwort (Golden): eine gespeicherte Antwort. Wir lassen ein Modell einmal ohne Zufall laufen, zeichnen die ersten Wörter auf, die es zu drei festen Fragen schreibt, und behalten sie im Programm. Die Batterie 'Hilf uns beim Testen' (Help us) stellt dieselben Fragen auf Ihrem Computer und sagt, ob die Wörter gleich sind, spät abweichen oder früh abweichen. Eine Abweichung ist etwas zum Melden, nicht immer ein Fehler.",
+    "help_gl_ids": "Stückprüfung: Bevor irgendeine Zahl verglichen wird, wandeln beide Engines einen Text in die Stücke (Tokens) des Modells um und bauen den Chat-Prompt. Sie müssen Stück für Stück identisch sein; sonst hat der Rest des Vergleichs keine Aussagekraft."
+  },
+  "es": {
+    "help_gl_g_check": "Cómo se comprueba el motor",
+    "help_gl_how": "Cómo se hace una comparación: (1) el mismo archivo de modelo y el mismo texto van a Buriti y a llama.cpp; (2) comprobamos que ambos dividen el texto en las mismas piezas (tokens) y construyen el mismo prompt de chat; (3) comparamos las puntuaciones que dan a las diez mejores piezas siguientes; (4) cuando existe un control float, medimos a qué distancia está cada motor de él; (5) la batería 'Ayúdanos a probar' (Help us) también repite una ejecución para ver que la respuesta no cambia.",
+    "help_gl_logits": "Logits (Logits): las puntuaciones en bruto que un modelo da a cada posible pieza de texto siguiente antes de elegir una. Las comparamos porque dos motores pueden escribir las mismas palabras y aun así calcular números distintos.",
+    "help_gl_top": "Top-1 y top-10: la pieza siguiente con mejor puntuación y las diez mejores. Cuando ambos motores eligen el mismo top-1 y las mismas diez, coinciden en lo que el modelo considera probable. También se comprueban el orden y el tamaño de las pequeñas diferencias.",
+    "help_gl_float": "Control float: el mismo modelo guardado sin compresión (un archivo F16 o BF16). Es lo más parecido a la respuesta verdadera. Un archivo comprimido (Q4_K_M y otros) siempre difiere un poco de él, así que medimos a qué distancia están Buriti y llama.cpp del control float. Buriti debería estar más o menos tan lejos como llama.cpp (una razón cercana a 1).",
+    "help_gl_strict": "Listón estricto: cuando existe un control float, Buriti y llama.cpp deberían diferir en unos 0.003 o menos en log-probabilidad sobre el mismo top-10. Un modelo comprobado solo por la razón respecto al control float inspira algo menos de confianza, y el catálogo lo indica.",
+    "help_gl_golden": "Golden (Golden): una respuesta guardada. Ejecutamos un modelo una vez, sin aleatoriedad, registramos las primeras palabras que escribe para tres preguntas fijas y las guardamos dentro del programa. La batería 'Ayúdanos a probar' (Help us) hace las mismas preguntas en tu ordenador y dice si las palabras son iguales, difieren tarde o difieren pronto. Una diferencia es algo que informar, no siempre un defecto.",
+    "help_gl_ids": "Comprobación de piezas: antes de comparar cualquier número, ambos motores convierten un texto en las piezas (tokens) del modelo y construyen el prompt de chat. Deben ser idénticos, pieza por pieza; si no, el resto de la comparación no significa nada."
+  },
+  "fil": {
+    "help_gl_g_check": "Paano sinusuri ang engine",
+    "help_gl_how": "Ganito ang paghahambing: (1) ang parehong model file at parehong teksto ay ipinapadala sa Buriti at sa llama.cpp; (2) tinitiyak namin na pareho nilang hinahati ang teksto sa parehong mga piraso (tokens) at binubuo ang parehong chat prompt; (3) inihahambing namin ang mga markang ibinibigay nila sa sampung pinakamahusay na susunod na piraso; (4) kapag may float control, sinusukat namin kung gaano kalayo ang bawat engine mula rito; (5) inuulit din ng 'Tulungan kaming subukan' (Help us) na battery ang isang takbo para makita na hindi nagbabago ang sagot.",
+    "help_gl_logits": "Logits (Logits): ang mga hilaw na marka na ibinibigay ng isang model sa bawat posibleng susunod na piraso ng teksto bago pumili ng isa. Inihahambing namin ang mga ito dahil maaaring magsulat ng parehong mga salita ang dalawang engine at magkaiba pa rin ang kinakalkula nilang mga numero.",
+    "help_gl_top": "Top-1 at top-10: ang susunod na pirasong may pinakamataas na marka at ang sampung pinakamahusay. Kapag pareho ang pinili ng dalawang engine na top-1 at parehong sampu, nagkakasundo sila sa kung ano ang itinuturing ng model na malamang. Sinusuri rin ang pagkakasunod-sunod at ang laki ng maliliit na pagkakaiba.",
+    "help_gl_float": "Float control: ang parehong model na nakatago nang walang compression (isang F16 o BF16 na file). Ito ang pinakamalapit sa tunay na sagot. Ang naka-compress na file (Q4_K_M at iba pa) ay laging medyo naiiba rito, kaya sinusukat namin kung gaano kalayo ang Buriti at llama.cpp sa float control. Dapat halos kasinlayo ng llama.cpp ang Buriti (ratio na malapit sa 1).",
+    "help_gl_strict": "Mahigpit na pamantayan: kapag may float control, dapat magkaiba ang Buriti at llama.cpp ng humigit-kumulang 0.003 o mas mababa sa log-probability sa parehong top-10. Medyo mas kaunti ang tiwala sa isang model na sinuri lang sa pamamagitan ng ratio sa float control, at sinasabi iyon ng catalog.",
+    "help_gl_golden": "Golden (Golden): isang naka-save na sagot. Pinapatakbo namin nang isang beses ang isang model, nang walang randomness, itinatala ang mga unang salitang isinusulat nito para sa tatlong nakapirming tanong at iniingatan sa loob ng programa. Itinatanong ng 'Tulungan kaming subukan' (Help us) na battery ang parehong mga tanong sa iyong computer at sinasabi kung pareho ang mga salita, naiiba nang huli, o naiiba nang maaga. Ang pagkakaiba ay bagay na iuulat, hindi laging depekto.",
+    "help_gl_ids": "Pieces check: bago ihambing ang anumang numero, ginagawang mga piraso (tokens) ng model ng dalawang engine ang isang teksto at binubuo ang chat prompt. Dapat magkapareho ang mga ito, piraso por piraso; kung hindi, walang kahulugan ang natitirang paghahambing."
+  },
+  "fr": {
+    "help_gl_g_check": "Comment le moteur est vérifié",
+    "help_gl_how": "Comment se fait une comparaison : (1) le même fichier de modèle et le même texte vont à Buriti et à llama.cpp ; (2) nous vérifions que les deux découpent le texte en les mêmes morceaux (tokens) et construisent le même prompt de chat ; (3) nous comparons les scores qu'ils donnent aux dix meilleurs morceaux suivants ; (4) quand un témoin float existe, nous mesurons l'écart de chaque moteur à ce témoin ; (5) la batterie 'Aidez-nous à tester' (Help us) répète aussi une exécution pour voir que la réponse ne change pas.",
+    "help_gl_logits": "Logits (Logits) : les scores bruts qu'un modèle donne à chaque morceau de texte suivant possible avant d'en choisir un. Nous les comparons parce que deux moteurs peuvent écrire les mêmes mots tout en calculant des nombres différents.",
+    "help_gl_top": "Top-1 et top-10 : le morceau suivant le mieux noté et les dix meilleurs. Quand les deux moteurs choisissent le même top-1 et les mêmes dix, ils s'accordent sur ce que le modèle juge probable. L'ordre et la taille des petites différences sont également vérifiés.",
+    "help_gl_float": "Témoin float : le même modèle enregistré sans compression (un fichier F16 ou BF16). C'est ce qui se rapproche le plus de la vraie réponse. Un fichier compressé (Q4_K_M et autres) en diffère toujours un peu, donc nous mesurons l'écart de Buriti et de llama.cpp au témoin float. Buriti devrait en être à peu près aussi éloigné que llama.cpp (un rapport proche de 1).",
+    "help_gl_strict": "Seuil strict : quand un témoin float existe, Buriti et llama.cpp devraient différer d'environ 0.003 ou moins en log-probabilité sur le même top-10. Un modèle vérifié seulement par le rapport au témoin float inspire un peu moins confiance, et le catalogue l'indique.",
+    "help_gl_golden": "Golden (Golden) : une réponse enregistrée. Nous exécutons un modèle une fois, sans aléa, nous notons les premiers mots qu'il écrit pour trois questions fixes et nous les gardons dans le programme. La batterie 'Aidez-nous à tester' (Help us) pose les mêmes questions sur votre ordinateur et indique si les mots sont identiques, diffèrent tard ou diffèrent tôt. Une différence est à signaler, pas toujours un défaut.",
+    "help_gl_ids": "Vérification des morceaux : avant de comparer le moindre nombre, les deux moteurs transforment un texte en morceaux (tokens) du modèle et construisent le prompt de chat. Ils doivent être identiques, morceau par morceau ; sinon le reste de la comparaison ne veut rien dire."
+  },
+  "ha": {
+    "help_gl_g_check": "Yadda ake duba injin",
+    "help_gl_how": "Yadda ake kwatantawa: (1) ana aika fayil ɗin samfurin iri ɗaya da rubutu iri ɗaya zuwa Buriti da llama.cpp; (2) muna tabbatar da cewa dukansu suna raba rubutun zuwa guntuna iri ɗaya (tokens) kuma suna gina umarnin hira iri ɗaya; (3) muna kwatanta maki da suke bayarwa ga guntuna goma mafi kyau na gaba; (4) idan akwai sarrafa float, muna auna nisan kowane injin daga gare shi; (5) baturin 'Taimaka mana mu gwada' (Help us) yana kuma maimaita gudu ɗaya don ganin amsar ba ta canzawa.",
+    "help_gl_logits": "Logits (Logits): ɗanyen maki da samfuri yake ba wa kowane yiwuwar guntun rubutu na gaba kafin ya zaɓi ɗaya. Muna kwatanta su saboda injuna biyu na iya rubuta kalmomi iri ɗaya amma su lissafa lambobi daban-daban.",
+    "help_gl_top": "top-1 da top-10: guntun gaba mafi maki da guda goma mafi kyau. Idan injunan biyu sun zaɓi top-1 iri ɗaya da goma iri ɗaya, sun yarda kan abin da samfurin yake ganin yana da yiwuwa. Ana kuma duba jeri da girman ƙananan bambance-bambance.",
+    "help_gl_float": "Sarrafa float: samfuri ɗaya da aka adana ba tare da matsewa ba (fayil na F16 ko BF16). Shi ne mafi kusa da amsa ta gaskiya. Fayil da aka matse (Q4_K_M da sauransu) koyaushe yana ɗan bambanta da shi, don haka muna auna nisan Buriti da llama.cpp daga sarrafa float. Ya kamata Buriti ya yi nisa kamar llama.cpp (rabo kusa da 1).",
+    "help_gl_strict": "Matsayi mai tsauri: idan akwai sarrafa float, Buriti da llama.cpp ya kamata su bambanta da kusan 0.003 ko ƙasa a cikin log-probability a kan top-10 iri ɗaya. Samfurin da aka duba kawai ta rabo da sarrafa float ana amincewa da shi kaɗan kaɗan, kuma kundin yana faɗar haka.",
+    "help_gl_golden": "Golden (Golden): amsa da aka adana. Muna gudanar da samfuri sau ɗaya, ba tare da bazuwar ba, mu rubuta kalmomin farko da yake rubutawa ga tambayoyi uku tsayayyu mu ajiye su cikin shirin. Baturin 'Taimaka mana mu gwada' (Help us) yana yin tambayoyi iri ɗaya a kwamfutarka kuma yana faɗa ko kalmomin iri ɗaya ne, sun bambanta a ƙarshe, ko sun bambanta da wuri. Bambanci abu ne da za a bayar da rahoto, ba koyaushe lahani ba.",
+    "help_gl_ids": "Duba guntuna: kafin a kwatanta kowace lamba, injunan biyu suna mai da rubutu zuwa guntukan samfurin (tokens) kuma suna gina umarnin hira. Dole su zama iri ɗaya, guntu da guntu; idan ba haka ba, sauran kwatancen ba shi da ma'ana."
+  },
+  "hi": {
+    "help_gl_g_check": "इंजन की जाँच कैसे होती है",
+    "help_gl_how": "तुलना ऐसे की जाती है: (1) वही मॉडल फ़ाइल और वही पाठ Buriti और llama.cpp को भेजे जाते हैं; (2) हम जाँचते हैं कि दोनों पाठ को एक जैसे टुकड़ों (टोकन) में बाँटते हैं और एक जैसा चैट प्रॉम्प्ट बनाते हैं; (3) अगले दस सबसे अच्छे टुकड़ों को वे जो स्कोर देते हैं उनकी तुलना करते हैं; (4) जब float नियंत्रण मौजूद हो, तो हम मापते हैं कि हर इंजन उससे कितनी दूर है; (5) 'हमें परखने में मदद करें' (Help us) बैटरी एक रन को दोहराकर यह भी देखती है कि उत्तर बदलता नहीं है।",
+    "help_gl_logits": "लॉजिट्स (Logits): किसी एक को चुनने से पहले मॉडल हर संभावित अगले पाठ-टुकड़े को जो कच्चे स्कोर देता है। हम इनकी तुलना इसलिए करते हैं क्योंकि दो इंजन वही शब्द लिखकर भी अलग संख्याएँ निकाल सकते हैं।",
+    "help_gl_top": "top-1 और top-10: सबसे ऊँचा स्कोर पाने वाला अगला टुकड़ा और सबसे अच्छे दस। जब दोनों इंजन वही top-1 और वही दस चुनते हैं, तो वे इस पर सहमत होते हैं कि मॉडल को क्या संभावित लगता है। क्रम और छोटे अंतरों का आकार भी जाँचा जाता है।",
+    "help_gl_float": "float नियंत्रण: वही मॉडल बिना संपीड़न के सहेजा हुआ (F16 या BF16 फ़ाइल)। यह सही उत्तर के सबसे क़रीब है। संपीड़ित फ़ाइल (Q4_K_M आदि) इससे हमेशा थोड़ी अलग होती है, इसलिए हम मापते हैं कि Buriti और llama.cpp float नियंत्रण से कितनी दूर हैं। Buriti लगभग llama.cpp जितना दूर होना चाहिए (अनुपात 1 के क़रीब)।",
+    "help_gl_strict": "सख़्त पैमाना: जब float नियंत्रण मौजूद हो, तो उसी top-10 पर Buriti और llama.cpp में लॉग-प्रायिकता का अंतर लगभग 0.003 या उससे कम होना चाहिए। जिस मॉडल को केवल float नियंत्रण से अनुपात द्वारा जाँचा गया हो, उस पर थोड़ा कम भरोसा किया जाता है, और कैटलॉग यह बताता है।",
+    "help_gl_golden": "गोल्डन (Golden): एक सहेजा हुआ उत्तर। हम एक मॉडल को बिना यादृच्छिकता के एक बार चलाते हैं, तीन तय सवालों के लिए उसके लिखे पहले शब्द दर्ज करते हैं और उन्हें प्रोग्राम के अंदर रखते हैं। 'हमें परखने में मदद करें' (Help us) बैटरी आपके कंप्यूटर पर वही सवाल पूछती है और बताती है कि शब्द वही हैं, देर से अलग होते हैं या शुरू में ही अलग होते हैं। अंतर रिपोर्ट करने की चीज़ है, हमेशा दोष नहीं।",
+    "help_gl_ids": "टुकड़ों की जाँच: कोई भी संख्या तुलना से पहले, दोनों इंजन पाठ को मॉडल के टुकड़ों (टोकन) में बदलते हैं और चैट प्रॉम्प्ट बनाते हैं। ये टुकड़े-दर-टुकड़े एकदम समान होने चाहिए; नहीं तो बाक़ी तुलना का कोई मतलब नहीं।"
+  },
+  "ht": {
+    "help_gl_g_check": "Ki jan yo verifye motè a",
+    "help_gl_how": "Men ki jan yon konparezon fèt: (1) menm fichye modèl la ak menm tèks la ale nan Buriti ak nan llama.cpp; (2) nou verifye si toude koupe tèks la an menm moso (token) epi bati menm pwonpt chat la; (3) nou konpare nòt yo bay dis pi bon moso ki vini apre yo; (4) lè gen yon kontwòl float, nou mezire ki distans chak motè genyen avè l; (5) batri 'Ede nou teste' (Help us) a repete yon kous tou pou wè repons lan pa chanje.",
+    "help_gl_logits": "Logits (Logits): nòt brit yon modèl bay chak moso tèks ki ka vini apre anvan li chwazi youn. Nou konpare yo paske de motè ka ekri menm mo yo epi toujou kalkile chif diferan.",
+    "help_gl_top": "top-1 ak top-10: moso ki vini apre ki gen pi bon nòt la ak dis pi bon yo. Lè toude motè chwazi menm top-1 la ak menm dis yo, yo dakò sou sa modèl la jwenn ki gen chans. Nou tcheke tou lòd la ak gwosè ti diferans yo.",
+    "help_gl_float": "Kontwòl float: menm modèl la anrejistre san konpresyon (yon fichye F16 oswa BF16). Se sa ki pi pre vrè repons lan. Yon fichye konprese (Q4_K_M ak lòt) toujou diferan yon ti kras avè l, kidonk nou mezire ki distans Buriti ak llama.cpp genyen ak kontwòl float la. Buriti ta dwe nan yon distans ki apeprè egal ak llama.cpp (yon rapò ki pre 1).",
+    "help_gl_strict": "Baryè strik: lè gen yon kontwòl float, Buriti ak llama.cpp ta dwe diferan apeprè 0.003 oswa mwens nan log-pwobabilite sou menm top-10 la. Yon modèl yo verifye sèlman pa rapò ak kontwòl float la gen yon ti kras mwens konfyans, epi katalòg la di sa.",
+    "help_gl_golden": "Golden (Golden): yon repons anrejistre. Nou fè yon modèl mache yon sèl fwa, san okenn aza, nou anrejistre premye mo li ekri pou twa kesyon fiks epi nou kenbe yo andedan pwogram nan. Batri 'Ede nou teste' (Help us) a poze menm kesyon yo sou òdinatè w la epi di si mo yo menm, si yo diferan ta, oswa si yo diferan bonè. Yon diferans se yon bagay pou rapòte, pa toujou yon defo.",
+    "help_gl_ids": "Tcheke moso yo: anvan nou konpare nenpòt chif, toude motè transfòme yon tèks an moso (token) modèl la epi bati pwonpt chat la. Yo dwe idantik, moso pa moso; si se pa sa, rès konparezon an pa vle di anyen."
+  },
+  "id": {
+    "help_gl_g_check": "Bagaimana mesin diperiksa",
+    "help_gl_how": "Cara perbandingan dilakukan: (1) berkas model yang sama dan teks yang sama dikirim ke Buriti dan ke llama.cpp; (2) kami memeriksa bahwa keduanya memotong teks menjadi potongan (token) yang sama dan membangun prompt obrolan yang sama; (3) kami membandingkan skor yang mereka berikan untuk sepuluh potongan berikutnya yang terbaik; (4) bila ada kontrol float, kami mengukur seberapa jauh setiap mesin darinya; (5) baterai 'Bantu kami menguji' (Help us) juga mengulang satu proses untuk melihat bahwa jawabannya tidak berubah.",
+    "help_gl_logits": "Logits (Logits): skor mentah yang diberikan model kepada setiap potongan teks berikutnya yang mungkin sebelum satu dipilih. Kami membandingkannya karena dua mesin bisa menulis kata yang sama namun menghitung angka yang berbeda.",
+    "help_gl_top": "Top-1 dan top-10: potongan berikutnya dengan skor terbaik dan sepuluh yang terbaik. Bila kedua mesin memilih top-1 yang sama dan sepuluh yang sama, mereka sepakat tentang apa yang dianggap mungkin oleh model. Urutan dan besarnya perbedaan kecil juga diperiksa.",
+    "help_gl_float": "Kontrol float: model yang sama disimpan tanpa kompresi (berkas F16 atau BF16). Ini yang paling mendekati jawaban sebenarnya. Berkas terkompresi (Q4_K_M dan lainnya) selalu sedikit berbeda darinya, jadi kami mengukur seberapa jauh Buriti dan llama.cpp dari kontrol float. Buriti seharusnya sejauh llama.cpp (rasio mendekati 1).",
+    "help_gl_strict": "Batas ketat: bila ada kontrol float, Buriti dan llama.cpp seharusnya berbeda sekitar 0.003 atau kurang dalam log-probabilitas pada top-10 yang sama. Model yang hanya diperiksa lewat rasio terhadap kontrol float dipercaya sedikit lebih rendah, dan katalog menyebutkannya.",
+    "help_gl_golden": "Golden (Golden): jawaban yang disimpan. Kami menjalankan model sekali, tanpa keacakan, mencatat kata-kata pertama yang ditulisnya untuk tiga pertanyaan tetap, dan menyimpannya di dalam program. Baterai 'Bantu kami menguji' (Help us) mengajukan pertanyaan yang sama di komputer Anda dan menyatakan apakah kata-katanya sama, berbeda belakangan, atau berbeda sejak awal. Perbedaan adalah sesuatu untuk dilaporkan, belum tentu cacat.",
+    "help_gl_ids": "Pemeriksaan potongan: sebelum angka apa pun dibandingkan, kedua mesin mengubah teks menjadi potongan (token) model dan membangun prompt obrolan. Keduanya harus identik, potongan demi potongan; jika tidak, sisa perbandingan tidak berarti."
+  },
+  "ig": {
+    "help_gl_g_check": "Otu esi enyocha engine ahụ",
+    "help_gl_how": "Otu esi eme nlele anya: (1) a na-eziga otu faịlụ model na otu ederede ahụ n'ime Buriti na llama.cpp; (2) anyị na-enyocha na ha abụọ na-kewa ederede ahụ n'otu iberibe (tokens) ma wuo otu prompt mkparịta ụka; (3) anyị na-atụnyere akara ha na-enye iberibe iri ndị kacha mma na-esote; (4) mgbe float control dị, anyị na-atụ ka engine ọ bụla si anya na ya; (5) batrị 'Nyere anyị aka nwalee' (Help us) na-ekwughachikwa otu ọgbọ iji hụ na azịza ahụ adịghị agbanwe.",
+    "help_gl_logits": "Logits (Logits): akara ndị na-adịghị edozi nke model na-enye iberibe ederede ọ bụla nwere ike ịbịa n'ọdịnihu tupu ọ họrọ otu. Anyị na-atụnyere ha n'ihi na engine abụọ nwere ike dee otu okwu ma ṅụọ ọnụọgụ dị iche.",
+    "help_gl_top": "top-1 na top-10: iberibe na-esote nwere akara kacha elu na iri kacha mma. Mgbe engine abụọ ahọrọ otu top-1 na otu iri ahụ, ha kwenyere n'ihe model na-ahụ dị ka ihe nwere ike. A na-enyochakwa usoro na nha obere ọdịiche ndị ahụ.",
+    "help_gl_float": "Float control: otu model ahụ echekwara na-enweghị mkpakọ (faịlụ F16 ma ọ bụ BF16). Ọ bụ ya kacha ewepụ nso n'azịza n'ezie. Faịlụ a kpakọrọ (Q4_K_M na ndị ọzọ) na-adị iche ntakịrị mgbe niile, ya mere anyị na-atụ ka Buriti na llama.cpp si anya na float control. Buriti kwesịrị ịdị anya dị ka llama.cpp (ọnụego dị nso na 1).",
+    "help_gl_strict": "Ụkpụrụ siri ike: mgbe float control dị, Buriti na llama.cpp kwesịrị ịdị iche gburugburu 0.003 ma ọ bụ nke pere mpe n'ime log-probability n'otu top-10. A na-atụkwasị obi ntakịrị ntakịrị na model a nyochara naanị site n'ọnụego na float control, katalọgụ ahụ na-ekwukwa nke ahụ.",
+    "help_gl_golden": "Golden (Golden): azịza echekwara. Anyị na-agba model otu ugboro, n'enweghị ihe na-enweghị usoro, dekọọ okwu mbụ ọ na-ede maka ajụjụ atọ guzosiri ike ma debe ha n'ime mmemme ahụ. Batrị 'Nyere anyị aka nwalee' (Help us) na-ajụ otu ajụjụ ndị ahụ n'kọmputa gị ma na-ekwu ma okwu ndị ahụ bụ otu, ma ha dị iche ma emechaa, ma ọ bụ ha dị iche n'oge. Ọdịiche bụ ihe a ga-akọ, ọ bụghị mgbe niile ntụpọ.",
+    "help_gl_ids": "Nlele iberibe: tupu a tụnyere ọnụọgụ ọ bụla, engine abụọ na-agbanwe ederede ka ọ bụrụ iberibe (tokens) model ma wuo prompt mkparịta ụka. Ha ga-abụ otu, iberibe site n'iberibe; ọ bụrụ na ọ bụghị, ndị fọdụrụ n'nlele anya enweghị ihe ha pụtara."
+  },
+  "it": {
+    "help_gl_g_check": "Come viene verificato il motore",
+    "help_gl_how": "Come si fa un confronto: (1) lo stesso file del modello e lo stesso testo vanno a Buriti e a llama.cpp; (2) verifichiamo che entrambi dividano il testo negli stessi pezzi (token) e costruiscano lo stesso prompt di chat; (3) confrontiamo i punteggi che danno ai dieci migliori pezzi successivi; (4) quando esiste un controllo float, misuriamo quanto ciascun motore ne è lontano; (5) la batteria 'Aiutaci a testare' (Help us) ripete anche un'esecuzione per vedere che la risposta non cambia.",
+    "help_gl_logits": "Logits (Logits): i punteggi grezzi che un modello assegna a ogni possibile pezzo di testo successivo prima di sceglierne uno. Li confrontiamo perché due motori possono scrivere le stesse parole e calcolare comunque numeri diversi.",
+    "help_gl_top": "Top-1 e top-10: il pezzo successivo con il punteggio migliore e i dieci migliori. Quando entrambi i motori scelgono lo stesso top-1 e gli stessi dieci, concordano su ciò che il modello ritiene probabile. Si controllano anche l'ordine e la dimensione delle piccole differenze.",
+    "help_gl_float": "Controllo float: lo stesso modello salvato senza compressione (un file F16 o BF16). È ciò che più si avvicina alla risposta vera. Un file compresso (Q4_K_M e altri) differisce sempre un po' da esso, quindi misuriamo quanto Buriti e llama.cpp sono lontani dal controllo float. Buriti dovrebbe essere lontano più o meno quanto llama.cpp (un rapporto vicino a 1).",
+    "help_gl_strict": "Soglia rigorosa: quando esiste un controllo float, Buriti e llama.cpp dovrebbero differire di circa 0.003 o meno in log-probabilità sullo stesso top-10. Un modello verificato solo tramite il rapporto con il controllo float ispira un po' meno fiducia, e il catalogo lo dice.",
+    "help_gl_golden": "Golden (Golden): una risposta salvata. Eseguiamo un modello una volta, senza casualità, registriamo le prime parole che scrive per tre domande fisse e le teniamo dentro il programma. La batteria 'Aiutaci a testare' (Help us) pone le stesse domande sul tuo computer e dice se le parole sono uguali, differiscono tardi o differiscono presto. Una differenza è qualcosa da segnalare, non sempre un difetto.",
+    "help_gl_ids": "Controllo dei pezzi: prima di confrontare qualsiasi numero, entrambi i motori trasformano un testo nei pezzi (token) del modello e costruiscono il prompt di chat. Devono essere identici, pezzo per pezzo; altrimenti il resto del confronto non significa nulla."
+  },
+  "ja": {
+    "help_gl_g_check": "エンジンの確かめ方",
+    "help_gl_how": "比較のやり方：(1) 同じモデルファイルと同じテキストを Buriti と llama.cpp に渡します。(2) 両方が同じ断片（トークン）にテキストを区切り、同じチャットプロンプトを作ることを確認します。(3) 次の上位10個の断片に対して両者が付けるスコアを比べます。(4) float 基準がある場合は、各エンジンがそこからどれだけ離れているかを測ります。(5) 「テストに協力」（Help us）バッテリーは、答えが変わらないことを確かめるため、同じ実行を繰り返します。",
+    "help_gl_logits": "ロジット（Logits）：モデルが1つを選ぶ前に、次に来うるすべてのテキスト断片へ付ける生のスコア。2つのエンジンが同じ言葉を書いても、計算した数値が違うことがあるため、これを比べます。",
+    "help_gl_top": "top-1 と top-10：最高スコアの次の断片と、上位10個。両エンジンが同じ top-1 と同じ10個を選べば、モデルが何をありそうと見ているかで一致していることになります。順位と小さな差の大きさも確認します。",
+    "help_gl_float": "float 基準：圧縮せずに保存した同じモデル（F16 または BF16 ファイル）。本当の答えに最も近いものです。圧縮されたファイル（Q4_K_M など）は常にこれと少し違うので、Buriti と llama.cpp が float 基準からどれだけ離れているかを測ります。Buriti は llama.cpp とほぼ同じ距離であるべきです（比が1に近い）。",
+    "help_gl_strict": "厳格な基準：float 基準がある場合、同じ top-10 で Buriti と llama.cpp の対数確率の差は約 0.003 以下であるべきです。float 基準との比だけで確認されたモデルは、信頼度がやや下がり、カタログにもそう書かれます。",
+    "help_gl_golden": "ゴールデン（Golden）：保存された答え。モデルをランダム性なしで一度実行し、固定の3つの質問に対して最初に書く言葉を記録して、プログラム内に保管します。「テストに協力」（Help us）バッテリーはお使いのコンピューターで同じ質問をし、言葉が同じか、後半で違うか、早い段階で違うかを知らせます。違いは報告すべきことですが、必ずしも欠陥ではありません。",
+    "help_gl_ids": "断片チェック：どの数値を比べる前にも、両エンジンはテキストをモデルの断片（トークン）に変換し、チャットプロンプトを作ります。これらは断片ごとに同一でなければならず、そうでなければ残りの比較は意味を持ちません。"
+  },
+  "km": {
+    "help_gl_g_check": "របៀបពិនិត្យម៉ាស៊ីន",
+    "help_gl_how": "របៀបធ្វើការប្រៀបធៀប៖ (1) ឯកសារម៉ូដែលដដែល និងអត្ថបទដដែលត្រូវបានផ្ញើទៅ Buriti និង llama.cpp; (2) យើងពិនិត្យថាពួកវាទាំងពីរកាត់អត្ថបទជាបំណែក (token) ដូចគ្នា ហើយបង្កើតប្រូមិតជជែកដូចគ្នា; (3) យើងប្រៀបធៀបពិន្ទុដែលពួកវាផ្តល់ឱ្យបំណែកបន្ទាប់ដែលល្អបំផុតទាំងដប់; (4) នៅពេលមានការគ្រប់គ្រង float យើងវាស់ថាម៉ាស៊ីននីមួយៗនៅឆ្ងាយពីវាប៉ុណ្ណា; (5) ថ្ម 'ជួយយើងសាកល្បង' (Help us) ក៏ដំណើរការម្ដងទៀតដើម្បីមើលថាចម្លើយមិនប្តូរ។",
+    "help_gl_logits": "ឡូជីត (Logits)៖ ពិន្ទុដើមដែលម៉ូដែលផ្តល់ឱ្យបំណែកអត្ថបទបន្ទាប់ដែលអាចមានទាំងអស់ មុនពេលជ្រើសរើសមួយ។ យើងប្រៀបធៀបវា ពីព្រោះម៉ាស៊ីនពីរអាចសរសេរពាក្យដូចគ្នា ប៉ុន្តែគណនាលេខខុសគ្នា។",
+    "help_gl_top": "top-1 និង top-10៖ បំណែកបន្ទាប់ដែលមានពិន្ទុខ្ពស់បំផុត និងដប់ដែលល្អបំផុត។ នៅពេលម៉ាស៊ីនទាំងពីរជ្រើស top-1 ដូចគ្នា និងដប់ដូចគ្នា ពួកវាយល់ស្របលើអ្វីដែលម៉ូដែលយល់ថាទំនងជា។ លំដាប់ និងទំហំនៃភាពខុសគ្នាតូចៗក៏ត្រូវបានពិនិត្យដែរ។",
+    "help_gl_float": "ការគ្រប់គ្រង float៖ ម៉ូដែលដដែលដែលរក្សាទុកដោយគ្មានការបង្ហាប់ (ឯកសារ F16 ឬ BF16)។ វាជិតបំផុតនឹងចម្លើយពិត។ ឯកសារដែលបានបង្ហាប់ (Q4_K_M និងផ្សេងទៀត) តែងតែខុសពីវាបន្តិច ដូច្នេះយើងវាស់ថា Buriti និង llama.cpp នៅឆ្ងាយពីការគ្រប់គ្រង float ប៉ុណ្ណា។ Buriti គួរនៅឆ្ងាយប្រហែល llama.cpp (សមាមាត្រជិត 1)។",
+    "help_gl_strict": "ស្តង់ដារតឹងរ៉ឹង៖ នៅពេលមានការគ្រប់គ្រង float, Buriti និង llama.cpp គួរខុសគ្នាប្រហែល 0.003 ឬតិចជាងនេះក្នុង log-probability លើ top-10 ដូចគ្នា។ ម៉ូដែលដែលត្រូវបានពិនិត្យតែតាមសមាមាត្រទៅនឹងការគ្រប់គ្រង float ត្រូវបានទុកចិត្តតិចជាងបន្តិច ហើយកាតាឡុកប្រាប់ពីរឿងនេះ។",
+    "help_gl_golden": "ហ្គោលដិន (Golden)៖ ចម្លើយដែលបានរក្សាទុក។ យើងដំណើរការម៉ូដែលម្ដង ដោយគ្មានភាពចៃដន្យ កត់ត្រាពាក្យដំបូងដែលវាសរសេរសម្រាប់សំណួរថេរបី ហើយរក្សាទុកក្នុងកម្មវិធី។ ថ្ម 'ជួយយើងសាកល្បង' (Help us) សួរសំណួរដូចគ្នាលើកុំព្យូទ័ររបស់អ្នក ហើយប្រាប់ថាពាក្យដូចគ្នា ខុសគ្នាយឺត ឬខុសគ្នាលឿន។ ភាពខុសគ្នាជាអ្វីដែលត្រូវរាយការណ៍ មិនមែនតែងតែជាបញ្ហានោះទេ។",
+    "help_gl_ids": "ការពិនិត្យបំណែក៖ មុនពេលប្រៀបធៀបលេខណាមួយ ម៉ាស៊ីនទាំងពីរបំប្លែងអត្ថបទទៅជាបំណែកម៉ូដែល (token) ហើយបង្កើតប្រូមិតជជែក។ ពួកវាត្រូវតែដូចគ្នាបេះបិទ បំណែកទល់បំណែក ប្រសិនបើមិនដូច្នោះទេ ការប្រៀបធៀបដែលនៅសល់គ្មានន័យ។"
+  },
+  "ko": {
+    "help_gl_g_check": "엔진을 어떻게 확인하는가",
+    "help_gl_how": "비교 방법: (1) 같은 모델 파일과 같은 텍스트를 Buriti와 llama.cpp에 보냅니다. (2) 둘 다 텍스트를 같은 조각(토큰)으로 나누고 같은 채팅 프롬프트를 만드는지 확인합니다. (3) 다음 조각 상위 열 개에 두 엔진이 매기는 점수를 비교합니다. (4) float 기준이 있으면 각 엔진이 그 기준에서 얼마나 떨어져 있는지 측정합니다. (5) '테스트 도와주기'(Help us) 배터리는 답이 바뀌지 않는지 보려고 같은 실행을 반복하기도 합니다.",
+    "help_gl_logits": "로짓(Logits): 모델이 하나를 고르기 전에 가능한 모든 다음 텍스트 조각에 매기는 원점수입니다. 두 엔진이 같은 단어를 써도 계산한 숫자는 다를 수 있기 때문에 이를 비교합니다.",
+    "help_gl_top": "top-1과 top-10: 점수가 가장 높은 다음 조각과 상위 열 개. 두 엔진이 같은 top-1과 같은 열 개를 고르면, 모델이 무엇을 그럴듯하게 보는지에 대해 의견이 일치하는 것입니다. 순서와 작은 차이의 크기도 확인합니다.",
+    "help_gl_float": "float 기준: 압축 없이 저장한 같은 모델(F16 또는 BF16 파일). 진짜 답에 가장 가까운 것입니다. 압축된 파일(Q4_K_M 등)은 항상 이와 조금 다르므로, Buriti와 llama.cpp가 float 기준에서 얼마나 떨어져 있는지 측정합니다. Buriti는 llama.cpp와 거의 비슷하게 떨어져 있어야 합니다(비율이 1에 가까움).",
+    "help_gl_strict": "엄격한 기준: float 기준이 있을 때, 같은 top-10에서 Buriti와 llama.cpp의 로그 확률 차이는 약 0.003 이하여야 합니다. float 기준과의 비율로만 확인된 모델은 신뢰도가 조금 낮으며, 카탈로그에 그렇게 표시됩니다.",
+    "help_gl_golden": "골든(Golden): 저장된 답. 무작위성 없이 모델을 한 번 실행해 고정된 세 질문에 대해 처음 쓰는 단어를 기록하고 프로그램 안에 보관합니다. '테스트 도와주기'(Help us) 배터리는 사용자의 컴퓨터에서 같은 질문을 하고 단어가 같은지, 나중에 달라지는지, 일찍 달라지는지 알려 줍니다. 차이는 보고할 대상이지 항상 결함은 아닙니다.",
+    "help_gl_ids": "조각 확인: 어떤 숫자를 비교하기 전에, 두 엔진은 텍스트를 모델의 조각(토큰)으로 바꾸고 채팅 프롬프트를 만듭니다. 조각 하나하나가 똑같아야 하며, 그렇지 않으면 나머지 비교는 의미가 없습니다."
+  },
+  "ms": {
+    "help_gl_g_check": "Bagaimana enjin disemak",
+    "help_gl_how": "Cara perbandingan dibuat: (1) fail model yang sama dan teks yang sama dihantar kepada Buriti dan llama.cpp; (2) kami semak bahawa kedua-duanya memotong teks kepada kepingan (token) yang sama dan membina prompt sembang yang sama; (3) kami bandingkan skor yang mereka berikan kepada sepuluh kepingan seterusnya yang terbaik; (4) apabila ada kawalan float, kami ukur sejauh mana setiap enjin daripadanya; (5) bateri 'Bantu kami menguji' (Help us) juga mengulang satu larian untuk melihat jawapan tidak berubah.",
+    "help_gl_logits": "Logits (Logits): skor mentah yang diberikan model kepada setiap kepingan teks seterusnya yang mungkin sebelum satu dipilih. Kami membandingkannya kerana dua enjin boleh menulis perkataan yang sama tetapi mengira nombor yang berbeza.",
+    "help_gl_top": "Top-1 dan top-10: kepingan seterusnya yang paling tinggi skornya dan sepuluh yang terbaik. Apabila kedua-dua enjin memilih top-1 yang sama dan sepuluh yang sama, mereka bersetuju tentang apa yang model anggap mungkin. Susunan dan saiz perbezaan kecil turut disemak.",
+    "help_gl_float": "Kawalan float: model yang sama disimpan tanpa pemampatan (fail F16 atau BF16). Ia yang paling hampir dengan jawapan sebenar. Fail termampat (Q4_K_M dan lain-lain) sentiasa berbeza sedikit daripadanya, jadi kami ukur sejauh mana Buriti dan llama.cpp daripada kawalan float. Buriti sepatutnya sejauh llama.cpp (nisbah hampir 1).",
+    "help_gl_strict": "Paras ketat: apabila ada kawalan float, Buriti dan llama.cpp sepatutnya berbeza kira-kira 0.003 atau kurang dalam log-kebarangkalian pada top-10 yang sama. Model yang disemak hanya melalui nisbah kepada kawalan float dipercayai sedikit kurang, dan katalog menyatakannya.",
+    "help_gl_golden": "Golden (Golden): jawapan yang disimpan. Kami menjalankan model sekali, tanpa kerawakan, merekod perkataan pertama yang ditulisnya untuk tiga soalan tetap dan menyimpannya dalam program. Bateri 'Bantu kami menguji' (Help us) bertanya soalan yang sama pada komputer anda dan menyatakan sama ada perkataannya sama, berbeza kemudian, atau berbeza awal. Perbezaan ialah sesuatu untuk dilaporkan, bukan selalu kecacatan.",
+    "help_gl_ids": "Semakan kepingan: sebelum sebarang nombor dibandingkan, kedua-dua enjin menukar teks kepada kepingan (token) model dan membina prompt sembang. Ia mesti serupa, kepingan demi kepingan; jika tidak, baki perbandingan tidak bermakna."
+  },
+  "nl": {
+    "help_gl_g_check": "Hoe de engine wordt gecontroleerd",
+    "help_gl_how": "Zo gaat een vergelijking: (1) hetzelfde modelbestand en dezelfde tekst gaan naar Buriti en naar llama.cpp; (2) we controleren dat beide de tekst in dezelfde stukjes (tokens) knippen en dezelfde chatprompt bouwen; (3) we vergelijken de scores die ze geven aan de tien beste volgende stukjes; (4) als er een float-controle bestaat, meten we hoe ver elke engine ervan af zit; (5) de batterij 'Help ons testen' (Help us) herhaalt ook een run om te zien dat het antwoord niet verandert.",
+    "help_gl_logits": "Logits (Logits): de ruwe scores die een model aan elk mogelijk volgend tekststukje geeft voordat er één wordt gekozen. We vergelijken ze omdat twee engines dezelfde woorden kunnen schrijven en toch andere getallen kunnen berekenen.",
+    "help_gl_top": "Top-1 en top-10: het hoogst gescoorde volgende stukje en de tien beste. Als beide engines dezelfde top-1 en dezelfde tien kiezen, zijn ze het eens over wat het model waarschijnlijk vindt. De volgorde en de grootte van de kleine verschillen worden ook gecontroleerd.",
+    "help_gl_float": "Float-controle: hetzelfde model zonder compressie opgeslagen (een F16- of BF16-bestand). Het komt het dichtst bij het ware antwoord. Een gecomprimeerd bestand (Q4_K_M en andere) wijkt er altijd een beetje van af, dus meten we hoe ver Buriti en llama.cpp van de float-controle af zitten. Buriti moet ongeveer even ver zitten als llama.cpp (een verhouding dicht bij 1).",
+    "help_gl_strict": "Strenge lat: als er een float-controle bestaat, moeten Buriti en llama.cpp ongeveer 0.003 of minder in log-waarschijnlijkheid verschillen op dezelfde top-10. Een model dat alleen via de verhouding tot de float-controle is gecontroleerd, wordt iets minder vertrouwd, en de catalogus zegt dat.",
+    "help_gl_golden": "Golden (Golden): een opgeslagen antwoord. We laten een model één keer draaien, zonder toeval, noteren de eerste woorden die het schrijft voor drie vaste vragen en bewaren ze in het programma. De batterij 'Help ons testen' (Help us) stelt dezelfde vragen op jouw computer en zegt of de woorden gelijk zijn, laat verschillen of vroeg verschillen. Een verschil is iets om te melden, niet altijd een gebrek.",
+    "help_gl_ids": "Stukkencontrole: voordat een getal wordt vergeleken, zetten beide engines een tekst om in de stukjes (tokens) van het model en bouwen ze de chatprompt. Die moeten identiek zijn, stukje voor stukje; zo niet, dan betekent de rest van de vergelijking niets."
+  },
+  "om": {
+    "help_gl_g_check": "Maashinii akkamitti sakatta'ama",
+    "help_gl_how": "Wal bira qabuun akkamitti raawwata: (1) faayilii moodela tokko fi barruu tokko gara Buriti fi llama.cpp ni ergama; (2) lameenuu barruu kutaa (tokens) tokkoon akka qoodanii fi qajeelfama haasaa (chat prompt) tokko akka ijaaran ni mirkaneessina; (3) qabxii kutaa itti aanan kudhan isaan caalaa gaarii ta'aniif kennan ni wal bira qabna; (4) to'annoon float yeroo jiru, maashinii tokkoon tokkoon isaa isa irraa hammam fagaate ni safarra; (5) battarii 'Nu gargaaraa qoruuf' (Help us) deebiin akka hin jijjiiramne ilaaluuf adeemsa tokko irra deddeebi'ees hojjeta.",
+    "help_gl_logits": "Logits (Logits): qabxiiwwan ka'umsaa moodelli kutaa barruu itti aanu danda'amu hundaaf, tokko filachuu isaatiin dura kennu. Maashinoonni lama jecha wal fakkaataa barreessanis lakkoofsa adda addaa herreguu danda'aniif isaan wal bira qabna.",
+    "help_gl_top": "top-1 fi top-10: kutaa itti aanu qabxii olaanaa qabu fi kudhan isa gaarii. Maashinoonni lamaan top-1 tokko fi kudhan wal fakkaataa yeroo filatan, moodelli maal akka ta'uu danda'u ilaaluun walii galu. Tartiibni fi guddina garaagarummaa xixiqqoos ni sakatta'ama.",
+    "help_gl_float": "To'annoo float: moodela wal fakkaataa dhiibbaa malee kuufame (faayilii F16 yookaan BF16). Deebii dhugaa irratti isa dhihoodha. Faayiliin dhiibame (Q4_K_M fi kan biroo) yeroo hunda xiqqoo irraa adda ta'a, kanaaf Buriti fi llama.cpp to'annoo float irraa hammam fagaatan ni safarra. Buriti akka llama.cpp fagaachuu qaba (reeshoon 1 bira).",
+    "help_gl_strict": "Sadarkaa cimaa: to'annoon float yeroo jiru, Buriti fi llama.cpp top-10 wal fakkaatuu irratti log-probability keessatti 0.003 ykn isaa gadi ta'ee adda ta'uu qabu. Moodelli reeshoo to'annoo float qofaan sakatta'ame xiqqoo amanamummaan gadi aanaadha, kaataloogiin immoo kana ni dubbata.",
+    "help_gl_golden": "Golden (Golden): deebii kuufame. Moodela altokko, haala carraa malee ni oofna, gaaffilee jaarraa sadii irratti jechoota jalqabaa inni barreessu galmeessinee sagantaa keessatti ni kuusna. Battariin 'Nu gargaaraa qoruuf' (Help us) kompiitara keessan irratti gaaffilee wal fakkaataa gaafatee, jechoonni tokko moo, boodatti adda baʼu moo, dafee adda baʼu ni jedha. Garaagarummaan wanta gabaasamu malee yeroo hunda hir'inna miti.",
+    "help_gl_ids": "Sakatta'insa kutaa: lakkoofsi kamiyyuu osoo hin wal bira qabamin, maashinoonni lamaan barruu gara kutaalee moodelaa (tokens) jijjiiranii qajeelfama haasaa ni ijaaru. Kutaa tokkoon tokkoon wal fakkaachuu qabu; yoo hin taane, wal bira qabiinsi kaan hiika hin qabu."
+  },
+  "pa": {
+    "help_gl_g_check": "ਇੰਜਣ ਦੀ ਜਾਂਚ ਕਿਵੇਂ ਹੁੰਦੀ ਹੈ",
+    "help_gl_how": "ਤੁਲਨਾ ਇਸ ਤਰ੍ਹਾਂ ਹੁੰਦੀ ਹੈ: (1) ਉਹੀ ਮਾਡਲ ਫ਼ਾਈਲ ਅਤੇ ਉਹੀ ਲਿਖਤ Buriti ਅਤੇ llama.cpp ਨੂੰ ਭੇਜੀ ਜਾਂਦੀ ਹੈ; (2) ਅਸੀਂ ਜਾਂਚਦੇ ਹਾਂ ਕਿ ਦੋਵੇਂ ਲਿਖਤ ਨੂੰ ਇੱਕੋ ਜਿਹੇ ਟੁਕੜਿਆਂ (ਟੋਕਨ) ਵਿੱਚ ਵੰਡਦੇ ਹਨ ਅਤੇ ਇੱਕੋ ਜਿਹਾ ਚੈਟ ਪ੍ਰੌਂਪਟ ਬਣਾਉਂਦੇ ਹਨ; (3) ਅਗਲੇ ਦਸ ਸਭ ਤੋਂ ਵਧੀਆ ਟੁਕੜਿਆਂ ਲਈ ਉਹ ਜੋ ਸਕੋਰ ਦਿੰਦੇ ਹਨ ਉਨ੍ਹਾਂ ਦੀ ਤੁਲਨਾ ਕਰਦੇ ਹਾਂ; (4) ਜਦੋਂ float ਕੰਟਰੋਲ ਮੌਜੂਦ ਹੋਵੇ, ਅਸੀਂ ਮਾਪਦੇ ਹਾਂ ਕਿ ਹਰ ਇੰਜਣ ਉਸ ਤੋਂ ਕਿੰਨਾ ਦੂਰ ਹੈ; (5) 'ਸਾਡੀ ਜਾਂਚ ਵਿੱਚ ਮਦਦ ਕਰੋ' (Help us) ਬੈਟਰੀ ਇਹ ਦੇਖਣ ਲਈ ਇੱਕ ਰਨ ਨੂੰ ਦੁਹਰਾਉਂਦੀ ਵੀ ਹੈ ਕਿ ਜਵਾਬ ਬਦਲਦਾ ਨਹੀਂ।",
+    "help_gl_logits": "ਲੌਜਿਟਸ (Logits): ਇੱਕ ਨੂੰ ਚੁਣਨ ਤੋਂ ਪਹਿਲਾਂ ਮਾਡਲ ਹਰ ਸੰਭਵ ਅਗਲੇ ਲਿਖਤ-ਟੁਕੜੇ ਨੂੰ ਜੋ ਕੱਚੇ ਸਕੋਰ ਦਿੰਦਾ ਹੈ। ਅਸੀਂ ਇਨ੍ਹਾਂ ਦੀ ਤੁਲਨਾ ਇਸ ਲਈ ਕਰਦੇ ਹਾਂ ਕਿਉਂਕਿ ਦੋ ਇੰਜਣ ਇੱਕੋ ਸ਼ਬਦ ਲਿਖ ਕੇ ਵੀ ਵੱਖਰੇ ਅੰਕ ਕੱਢ ਸਕਦੇ ਹਨ।",
+    "help_gl_top": "top-1 ਅਤੇ top-10: ਸਭ ਤੋਂ ਵੱਧ ਸਕੋਰ ਵਾਲਾ ਅਗਲਾ ਟੁਕੜਾ ਅਤੇ ਸਭ ਤੋਂ ਵਧੀਆ ਦਸ। ਜਦੋਂ ਦੋਵੇਂ ਇੰਜਣ ਇੱਕੋ top-1 ਅਤੇ ਇੱਕੋ ਦਸ ਚੁਣਦੇ ਹਨ, ਤਾਂ ਉਹ ਇਸ ਗੱਲ 'ਤੇ ਸਹਿਮਤ ਹਨ ਕਿ ਮਾਡਲ ਨੂੰ ਕੀ ਸੰਭਵ ਲੱਗਦਾ ਹੈ। ਕ੍ਰਮ ਅਤੇ ਛੋਟੇ ਅੰਤਰਾਂ ਦਾ ਆਕਾਰ ਵੀ ਜਾਂਚਿਆ ਜਾਂਦਾ ਹੈ।",
+    "help_gl_float": "float ਕੰਟਰੋਲ: ਉਹੀ ਮਾਡਲ ਬਿਨਾਂ ਸੰਕੁਚਨ ਦੇ ਸੰਭਾਲਿਆ ਹੋਇਆ (F16 ਜਾਂ BF16 ਫ਼ਾਈਲ)। ਇਹ ਸਹੀ ਜਵਾਬ ਦੇ ਸਭ ਤੋਂ ਨੇੜੇ ਹੈ। ਸੰਕੁਚਿਤ ਫ਼ਾਈਲ (Q4_K_M ਆਦਿ) ਹਮੇਸ਼ਾ ਇਸ ਤੋਂ ਥੋੜ੍ਹੀ ਵੱਖਰੀ ਹੁੰਦੀ ਹੈ, ਇਸ ਲਈ ਅਸੀਂ ਮਾਪਦੇ ਹਾਂ ਕਿ Buriti ਅਤੇ llama.cpp float ਕੰਟਰੋਲ ਤੋਂ ਕਿੰਨੇ ਦੂਰ ਹਨ। Buriti ਲਗਭਗ llama.cpp ਜਿੰਨਾ ਦੂਰ ਹੋਣਾ ਚਾਹੀਦਾ ਹੈ (ਅਨੁਪਾਤ 1 ਦੇ ਨੇੜੇ)।",
+    "help_gl_strict": "ਸਖ਼ਤ ਮਿਆਰ: ਜਦੋਂ float ਕੰਟਰੋਲ ਮੌਜੂਦ ਹੋਵੇ, ਉਸੇ top-10 'ਤੇ Buriti ਅਤੇ llama.cpp ਵਿੱਚ ਲੌਗ-ਸੰਭਾਵਨਾ ਦਾ ਅੰਤਰ ਲਗਭਗ 0.003 ਜਾਂ ਘੱਟ ਹੋਣਾ ਚਾਹੀਦਾ ਹੈ। ਜਿਸ ਮਾਡਲ ਦੀ ਜਾਂਚ ਸਿਰਫ਼ float ਕੰਟਰੋਲ ਨਾਲ ਅਨੁਪਾਤ ਰਾਹੀਂ ਹੋਈ ਹੋਵੇ, ਉਸ 'ਤੇ ਭਰੋਸਾ ਥੋੜ੍ਹਾ ਘੱਟ ਹੈ, ਅਤੇ ਕੈਟਾਲੌਗ ਇਹ ਦੱਸਦਾ ਹੈ।",
+    "help_gl_golden": "ਗੋਲਡਨ (Golden): ਇੱਕ ਸੰਭਾਲਿਆ ਹੋਇਆ ਜਵਾਬ। ਅਸੀਂ ਇੱਕ ਮਾਡਲ ਨੂੰ ਬਿਨਾਂ ਕਿਸੇ ਬੇਤਰਤੀਬੀ ਦੇ ਇੱਕ ਵਾਰ ਚਲਾਉਂਦੇ ਹਾਂ, ਤਿੰਨ ਪੱਕੇ ਸਵਾਲਾਂ ਲਈ ਉਸ ਦੇ ਲਿਖੇ ਪਹਿਲੇ ਸ਼ਬਦ ਦਰਜ ਕਰਦੇ ਹਾਂ ਅਤੇ ਪ੍ਰੋਗਰਾਮ ਦੇ ਅੰਦਰ ਰੱਖਦੇ ਹਾਂ। 'ਸਾਡੀ ਜਾਂਚ ਵਿੱਚ ਮਦਦ ਕਰੋ' (Help us) ਬੈਟਰੀ ਤੁਹਾਡੇ ਕੰਪਿਊਟਰ 'ਤੇ ਉਹੀ ਸਵਾਲ ਪੁੱਛਦੀ ਹੈ ਅਤੇ ਦੱਸਦੀ ਹੈ ਕਿ ਸ਼ਬਦ ਇੱਕੋ ਹਨ, ਦੇਰ ਨਾਲ ਵੱਖਰੇ ਹੁੰਦੇ ਹਨ ਜਾਂ ਜਲਦੀ ਵੱਖਰੇ ਹੁੰਦੇ ਹਨ। ਅੰਤਰ ਦੱਸਣ ਵਾਲੀ ਗੱਲ ਹੈ, ਹਮੇਸ਼ਾ ਨੁਕਸ ਨਹੀਂ।",
+    "help_gl_ids": "ਟੁਕੜਿਆਂ ਦੀ ਜਾਂਚ: ਕੋਈ ਵੀ ਅੰਕ ਤੁਲਨਾ ਤੋਂ ਪਹਿਲਾਂ, ਦੋਵੇਂ ਇੰਜਣ ਲਿਖਤ ਨੂੰ ਮਾਡਲ ਦੇ ਟੁਕੜਿਆਂ (ਟੋਕਨ) ਵਿੱਚ ਬਦਲਦੇ ਹਨ ਅਤੇ ਚੈਟ ਪ੍ਰੌਂਪਟ ਬਣਾਉਂਦੇ ਹਨ। ਇਹ ਟੁਕੜੇ-ਦਰ-ਟੁਕੜੇ ਇੱਕੋ ਜਿਹੇ ਹੋਣੇ ਚਾਹੀਦੇ ਹਨ; ਨਹੀਂ ਤਾਂ ਬਾਕੀ ਤੁਲਨਾ ਦਾ ਕੋਈ ਮਤਲਬ ਨਹੀਂ।"
+  },
+  "pap": {
+    "help_gl_g_check": "Kon e motor ta wordu verifiká",
+    "help_gl_how": "Kon un komparashon ta wordu hasi: (1) e mesun archivo di model i e mesun teksto ta bai Buriti i llama.cpp; (2) nos ta verifiká ku tur dos ta kita e teksto den e mesun pedasonan (tokens) i ta konstruí e mesun prompt di chat; (3) nos ta kompará e puntonan ku nan ta duna na e dies mihó pedasonan siguiente; (4) ora tin un kontrol float, nos ta midi kuantu leu kada motor ta di dje; (5) e bateria 'Yuda nos prueba' (Help us) tambe ta repití un koré pa mira ku e kontesta no ta kambia.",
+    "help_gl_logits": "Logits (Logits): e puntonan krudo ku un model ta duna na kada posibel pedaso di teksto siguiente promé ku e skohe un. Nos ta kompará nan pasobra dos motor por skirbi e mesun palabranan i ainda kalkulá number diferente.",
+    "help_gl_top": "Top-1 i top-10: e pedaso siguiente ku mihó punto i e dies mihó. Ora tur dos motor skohe e mesun top-1 i e mesun dies, nan ta di akuerdo riba loke e model ta haña probabel. Tambe nos ta verifiká e orden i e tamaño di e diferensianan chikitu.",
+    "help_gl_float": "Kontrol float: e mesun model warda sin kompreshon (un archivo F16 of BF16). Ta esaki ta mas serka di e kontesta berdadero. Un archivo kompromí (Q4_K_M i otro) semper ta difiri un poko di dje, pues nos ta midi kuantu leu Buriti i llama.cpp ta di e kontrol float. Buriti mester ta mas o menos tanto leu ku llama.cpp (un rason serka di 1).",
+    "help_gl_strict": "Barera strikto: ora tin un kontrol float, Buriti i llama.cpp mester difiri mas o menos 0.003 of menos den log-probabilidat riba e mesun top-10. Un model verifiká so pa rason ku e kontrol float ta haña un poko menos konfiansa, i e katálogo ta bisa esei.",
+    "help_gl_golden": "Golden (Golden): un kontesta warda. Nos ta kore un model un bes, sin azar, nos ta registrá e promé palabranan ku e ta skirbi pa tres pregunta fiho i nos ta warda nan den e programa. E bateria 'Yuda nos prueba' (Help us) ta hasi e mesun preguntanan riba bo komputadora i ta bisa si e palabranan ta mes, si nan ta difiri tarde of si nan ta difiri trempan. Un diferensia ta algu pa raportá, no semper un defekto.",
+    "help_gl_ids": "Verifikashon di pedasonan: promé ku kompará kualkier number, tur dos motor ta kambia un teksto den pedasonan (tokens) di e model i ta konstruí e prompt di chat. Nan mester ta idéntiko, pedaso pa pedaso; si no, resto di e komparashon no ta nifiká nada."
+  },
+  "pl": {
+    "help_gl_g_check": "Jak sprawdzany jest silnik",
+    "help_gl_how": "Jak przebiega porównanie: (1) ten sam plik modelu i ten sam tekst trafiają do Buriti i do llama.cpp; (2) sprawdzamy, czy oba dzielą tekst na te same kawałki (tokeny) i budują ten sam prompt czatu; (3) porównujemy wyniki, jakie dają dziesięciu najlepszym następnym kawałkom; (4) gdy istnieje wzorzec float, mierzymy, jak daleko od niego jest każdy silnik; (5) bateria 'Pomóż nam testować' (Help us) powtarza też jedno uruchomienie, by sprawdzić, że odpowiedź się nie zmienia.",
+    "help_gl_logits": "Logity (Logits): surowe wyniki, jakie model przyznaje każdemu możliwemu następnemu kawałkowi tekstu, zanim wybierze jeden. Porównujemy je, bo dwa silniki mogą napisać te same słowa i mimo to obliczyć inne liczby.",
+    "help_gl_top": "Top-1 i top-10: najwyżej oceniony następny kawałek i dziesięć najlepszych. Gdy oba silniki wybierają ten sam top-1 i te same dziesięć, zgadzają się co do tego, co model uważa za prawdopodobne. Sprawdzana jest też kolejność i wielkość małych różnic.",
+    "help_gl_float": "Wzorzec float: ten sam model zapisany bez kompresji (plik F16 lub BF16). To najbliższe prawdziwej odpowiedzi. Plik skompresowany (Q4_K_M i inne) zawsze trochę się od niego różni, więc mierzymy, jak daleko od wzorca float są Buriti i llama.cpp. Buriti powinien być mniej więcej tak daleko jak llama.cpp (stosunek bliski 1).",
+    "help_gl_strict": "Ścisły próg: gdy istnieje wzorzec float, Buriti i llama.cpp powinny różnić się o około 0.003 lub mniej w log-prawdopodobieństwie na tym samym top-10. Modelowi sprawdzonemu tylko stosunkiem do wzorca float ufa się nieco mniej, a katalog to zaznacza.",
+    "help_gl_golden": "Golden (Golden): zapisana odpowiedź. Uruchamiamy model raz, bez losowości, zapisujemy pierwsze słowa, jakie pisze na trzy stałe pytania, i trzymamy je w programie. Bateria 'Pomóż nam testować' (Help us) zadaje te same pytania na Twoim komputerze i mówi, czy słowa są takie same, różnią się późno, czy wcześnie. Różnica to coś do zgłoszenia, niekoniecznie wada.",
+    "help_gl_ids": "Sprawdzenie kawałków: zanim porówna się jakąkolwiek liczbę, oba silniki zamieniają tekst na kawałki (tokeny) modelu i budują prompt czatu. Muszą być identyczne, kawałek po kawałku; w przeciwnym razie reszta porównania nic nie znaczy."
+  },
+  "pt": {
+    "help_gl_g_check": "Como o motor é conferido",
+    "help_gl_how": "Como se faz uma comparação: (1) o mesmo arquivo de modelo e o mesmo texto vão para o Buriti e para o llama.cpp; (2) conferimos que os dois cortam o texto nos mesmos pedaços (tokens) e montam o mesmo prompt de chat; (3) comparamos as pontuações que dão aos dez melhores próximos pedaços; (4) quando existe um controle float, medimos a que distância cada motor está dele; (5) a bateria 'Nos ajude a testar' (Help us) também repete uma execução para ver que a resposta não muda.",
+    "help_gl_logits": "Logits (Logits): as pontuações brutas que um modelo dá a cada possível próximo pedaço de texto antes de escolher um. Comparamos porque dois motores podem escrever as mesmas palavras e ainda assim calcular números diferentes.",
+    "help_gl_top": "Top-1 e top-10: o próximo pedaço de maior pontuação e os dez melhores. Quando os dois motores escolhem o mesmo top-1 e os mesmos dez, concordam sobre o que o modelo acha provável. A ordem e o tamanho das pequenas diferenças também são conferidos.",
+    "help_gl_float": "Controle float: o mesmo modelo salvo sem compressão (um arquivo F16 ou BF16). É o que mais se aproxima da resposta verdadeira. Um arquivo comprimido (Q4_K_M e outros) sempre difere um pouco dele, então medimos a que distância o Buriti e o llama.cpp estão do controle float. O Buriti deve estar mais ou menos tão longe quanto o llama.cpp (uma razão perto de 1).",
+    "help_gl_strict": "Régua estrita: quando existe um controle float, o Buriti e o llama.cpp devem diferir em cerca de 0.003 ou menos em log-probabilidade no mesmo top-10. Um modelo conferido só pela razão em relação ao controle float merece um pouco menos de confiança, e o catálogo avisa isso.",
+    "help_gl_golden": "Golden (Golden): uma resposta salva. Rodamos um modelo uma vez, sem aleatoriedade, registramos as primeiras palavras que ele escreve para três perguntas fixas e as guardamos dentro do programa. A bateria 'Nos ajude a testar' (Help us) faz as mesmas perguntas no seu computador e diz se as palavras são iguais, diferem tarde ou diferem cedo. Uma diferença é algo a relatar, nem sempre um defeito.",
+    "help_gl_ids": "Conferência dos pedaços: antes de comparar qualquer número, os dois motores transformam um texto nos pedaços (tokens) do modelo e montam o prompt de chat. Têm de ser idênticos, pedaço por pedaço; se não, o resto da comparação não significa nada."
+  },
+  "ro": {
+    "help_gl_g_check": "Cum este verificat motorul",
+    "help_gl_how": "Cum se face o comparație: (1) același fișier de model și același text merg la Buriti și la llama.cpp; (2) verificăm că amândouă taie textul în aceleași bucăți (tokeni) și construiesc același prompt de chat; (3) comparăm scorurile pe care le dau celor mai bune zece bucăți următoare; (4) când există un control float, măsurăm cât de departe este fiecare motor de el; (5) bateria 'Ajută-ne să testăm' (Help us) repetă și o rulare ca să vadă că răspunsul nu se schimbă.",
+    "help_gl_logits": "Logits (Logits): scorurile brute pe care un model le dă fiecărei bucăți de text următoare posibile înainte de a alege una. Le comparăm pentru că două motoare pot scrie aceleași cuvinte și totuși pot calcula numere diferite.",
+    "help_gl_top": "Top-1 și top-10: următoarea bucată cu cel mai bun scor și cele mai bune zece. Când ambele motoare aleg același top-1 și aceleași zece, sunt de acord asupra a ceea ce modelul consideră probabil. Se verifică și ordinea și mărimea micilor diferențe.",
+    "help_gl_float": "Control float: același model salvat fără compresie (un fișier F16 sau BF16). Este cel mai aproape de răspunsul adevărat. Un fișier comprimat (Q4_K_M și altele) diferă întotdeauna puțin de el, așa că măsurăm cât de departe sunt Buriti și llama.cpp de controlul float. Buriti ar trebui să fie cam la fel de departe ca llama.cpp (un raport apropiat de 1).",
+    "help_gl_strict": "Prag strict: când există un control float, Buriti și llama.cpp ar trebui să difere cu circa 0.003 sau mai puțin în log-probabilitate pe același top-10. Unui model verificat doar prin raportul față de controlul float i se acordă ceva mai puțină încredere, iar catalogul spune asta.",
+    "help_gl_golden": "Golden (Golden): un răspuns salvat. Rulăm un model o dată, fără aleatoriu, înregistrăm primele cuvinte pe care le scrie pentru trei întrebări fixe și le păstrăm în program. Bateria 'Ajută-ne să testăm' (Help us) pune aceleași întrebări pe calculatorul tău și spune dacă cuvintele sunt aceleași, diferă târziu sau diferă devreme. O diferență este ceva de raportat, nu mereu un defect.",
+    "help_gl_ids": "Verificarea bucăților: înainte de a compara orice număr, ambele motoare transformă un text în bucățile (tokenii) modelului și construiesc promptul de chat. Trebuie să fie identice, bucată cu bucată; altfel restul comparației nu înseamnă nimic."
+  },
+  "ru": {
+    "help_gl_g_check": "Как проверяется движок",
+    "help_gl_how": "Как проходит сравнение: (1) один и тот же файл модели и один и тот же текст отправляются в Buriti и в llama.cpp; (2) мы проверяем, что оба режут текст на одни и те же кусочки (токены) и строят один и тот же промпт чата; (3) сравниваем оценки, которые они дают десяти лучшим следующим кусочкам; (4) когда есть float-эталон, измеряем, насколько далеко от него каждый движок; (5) батарея «Помогите нам протестировать» (Help us) также повторяет один запуск, чтобы убедиться, что ответ не меняется.",
+    "help_gl_logits": "Логиты (Logits): сырые оценки, которые модель даёт каждому возможному следующему кусочку текста, прежде чем выбрать один. Мы их сравниваем, потому что два движка могут написать одни и те же слова, но вычислить разные числа.",
+    "help_gl_top": "top-1 и top-10: следующий кусочек с лучшей оценкой и десять лучших. Когда оба движка выбирают один и тот же top-1 и одни и те же десять, они согласны в том, что модель считает вероятным. Порядок и размер небольших расхождений тоже проверяются.",
+    "help_gl_float": "Float-эталон: та же модель, сохранённая без сжатия (файл F16 или BF16). Это ближе всего к настоящему ответу. Сжатый файл (Q4_K_M и другие) всегда немного от него отличается, поэтому мы измеряем, насколько далеко от float-эталона Buriti и llama.cpp. Buriti должен быть примерно так же далеко, как llama.cpp (отношение близко к 1).",
+    "help_gl_strict": "Строгая планка: когда есть float-эталон, Buriti и llama.cpp должны отличаться примерно на 0.003 или меньше по логарифму вероятности на одном и том же top-10. Модели, проверенной только по отношению к float-эталону, доверяют чуть меньше, и каталог об этом говорит.",
+    "help_gl_golden": "Золотой образец (Golden): сохранённый ответ. Мы один раз запускаем модель без случайности, записываем первые слова, которые она пишет на три фиксированных вопроса, и храним их внутри программы. Батарея «Помогите нам протестировать» (Help us) задаёт те же вопросы на вашем компьютере и сообщает, совпадают ли слова, расходятся поздно или расходятся рано. Расхождение — повод сообщить, а не всегда дефект.",
+    "help_gl_ids": "Проверка кусочков: прежде чем сравнивать какие-либо числа, оба движка превращают текст в кусочки (токены) модели и строят промпт чата. Они должны быть одинаковыми, кусочек за кусочком; иначе остальное сравнение ничего не значит."
+  },
+  "sn": {
+    "help_gl_g_check": "Mashandiro ekuongorora injini",
+    "help_gl_how": "Mashandiro ekuenzanisa: (1) faira rimwe chete remodel nemanyoro akafanana zvinoendeswa kuna Buriti nekuna llama.cpp; (2) tinosimbisa kuti ose mawiri anoparadzanisa manyoro kuita zvimedu (tokens) zvakafanana uye anovaka chat prompt yakafanana; (3) tinoenzanisa mapoinzi avanopa kuzvimedu gumi zvinotevera zviri nani; (4) kana pane float control, tinoyera kuti injini yega yega iri kure sei nayo; (5) bhatiri re 'Tibatsirei kuyedza' (Help us) rinodzokororawo kumhanya kumwe chete kuti rione kuti mhinduro haichinji.",
+    "help_gl_logits": "Logits (Logits): mapoinzi akasvibira anopiwa nemodel kuchimedu chega chega chemanyoro chinogona kutevera isati yasarudza chimwe. Tinoenzanisa nokuti injini mbiri dzinogona kunyora mazwi akafanana asi dzichiverenga nhamba dzakasiyana.",
+    "help_gl_top": "top-1 ne top-10: chimedu chinotevera chine poinzi repamusoro nezvimedu gumi zviri nani. Injini mbiri kana dzasarudza top-1 imwe chete negumi rimwe chete, dzinobvumirana pane zvinotariswa nemodel sezvinogona. Kurongeka nehukuru hwemusiyano mudiki zvinoongororwawo.",
+    "help_gl_float": "Float control: model imwe chete yakachengetwa isina kudzvanyirirwa (faira re F16 kana BF16). Ndiyo iri pedyo kwazvo nemhinduro chaiyo. Faira rakadzvanyirirwa (Q4_K_M nedzimwe) rinogara risiyana zvishoma nayo, saka tinoyera kuti Buriti ne llama.cpp zviri kure sei ne float control. Buriti inofanira kunge iri kure sei llama.cpp (reshiyo iri pedyo ne 1).",
+    "help_gl_strict": "Mutemo wakasimba: kana pane float control, Buriti ne llama.cpp zvinofanira kusiyana nezvakatenderedza 0.003 kana pasi mu log-probability pane top-10 imwe chete. Model yakaongororwa nereshiyo chete ne float control inovimbwa zvishoma, uye katarogu inotaura izvozvo.",
+    "help_gl_golden": "Golden (Golden): mhinduro yakachengetwa. Tinomhanyisa model kamwe chete, pasina kusarudza zvisina kurongeka, tichinyora mazwi ekutanga ainyora pamibvunzo mitatu yakamisikidzwa uye tichiachengeta mukati mepurogiramu. Bhatiri re 'Tibatsirei kuyedza' (Help us) rinobvunza mibvunzo imwe chete pakombiyuta yako uye rinoti mazwi akafanana here, akasiyana mukupedzisira here, kana kuti akasiyana nekukurumidza. Musiyano chinhu chekuzivisa, kwete nguva dzose chikanganiso.",
+    "help_gl_ids": "Kuongorora zvimedu: nhamba dzisati dzaenzaniswa, injini mbiri dzose dzinoshandura manyoro kuita zvimedu (tokens) zvemodel uye dzinovaka chat prompt. Zvinofanira kufanana chaizvo, chimedu nechimedu; kana zvisina, zvasara zvekuenzanisa hazvina zvazvinoreva."
+  },
+  "sw": {
+    "help_gl_g_check": "Jinsi injini inavyokaguliwa",
+    "help_gl_how": "Jinsi ulinganisho unavyofanywa: (1) faili ile ile ya modeli na maandishi yale yale hutumwa kwa Buriti na kwa llama.cpp; (2) tunahakikisha kwamba zote mbili zinagawanya maandishi katika vipande vile vile (tokens) na kujenga chat prompt ile ile; (3) tunalinganisha alama wanazotoa kwa vipande kumi bora vinavyofuata; (4) pale kidhibiti cha float kinapokuwepo, tunapima kila injini iko umbali gani nacho; (5) betri ya 'Tusaidie kujaribu' (Help us) pia hurudia uendeshaji mmoja ili kuona kwamba jibu halibadiliki.",
+    "help_gl_logits": "Logits (Logits): alama ghafi ambazo modeli hutoa kwa kila kipande cha maandishi kinachowezekana kufuata kabla ya kuchagua kimoja. Tunazilinganisha kwa sababu injini mbili zinaweza kuandika maneno yale yale na bado zikahesabu namba tofauti.",
+    "help_gl_top": "top-1 na top-10: kipande kinachofuata chenye alama ya juu zaidi na kumi bora. Injini zote mbili zinapochagua top-1 ile ile na kumi zile zile, zinakubaliana kuhusu kile modeli inachoona kinawezekana. Mpangilio na ukubwa wa tofauti ndogo pia hukaguliwa.",
+    "help_gl_float": "Kidhibiti cha float: modeli ile ile iliyohifadhiwa bila mgandamizo (faili la F16 au BF16). Ndicho kilicho karibu zaidi na jibu la kweli. Faili lililobanwa (Q4_K_M na mengine) daima hutofautiana kidogo nalo, kwa hivyo tunapima Buriti na llama.cpp ziko umbali gani na kidhibiti cha float. Buriti inapaswa kuwa umbali sawa na llama.cpp (uwiano karibu na 1).",
+    "help_gl_strict": "Kigezo kikali: pale kidhibiti cha float kinapokuwepo, Buriti na llama.cpp zinapaswa kutofautiana kwa takriban 0.003 au chini katika log-probability kwenye top-10 ile ile. Modeli iliyokaguliwa kwa uwiano tu na kidhibiti cha float huaminiwa kidogo kidogo, na katalogi inasema hivyo.",
+    "help_gl_golden": "Golden (Golden): jibu lililohifadhiwa. Tunaendesha modeli mara moja, bila bahati nasibu, tunarekodi maneno ya kwanza inayoandika kwa maswali matatu yasiyobadilika na kuyaweka ndani ya programu. Betri ya 'Tusaidie kujaribu' (Help us) huuliza maswali yale yale kwenye kompyuta yako na kusema kama maneno ni yale yale, yanatofautiana mwishoni, au yanatofautiana mapema. Tofauti ni kitu cha kuripoti, si kasoro kila wakati.",
+    "help_gl_ids": "Ukaguzi wa vipande: kabla ya namba yoyote kulinganishwa, injini zote mbili hubadilisha maandishi kuwa vipande vya modeli (tokens) na kujenga chat prompt. Lazima zifanane kabisa, kipande kwa kipande; vinginevyo, sehemu iliyobaki ya ulinganisho haina maana."
+  },
+  "th": {
+    "help_gl_g_check": "วิธีตรวจสอบเอนจิน",
+    "help_gl_how": "วิธีเปรียบเทียบ: (1) ไฟล์โมเดลเดียวกันและข้อความเดียวกันถูกส่งไปที่ Buriti และ llama.cpp; (2) เราตรวจว่าทั้งสองตัดข้อความออกเป็นชิ้น (โทเคน) เดียวกันและสร้างพรอมต์แชตเดียวกัน; (3) เราเปรียบเทียบคะแนนที่ทั้งสองให้กับชิ้นถัดไปที่ดีที่สุดสิบชิ้น; (4) เมื่อมีตัวควบคุม float เราวัดว่าแต่ละเอนจินห่างจากมันเท่าไร; (5) ชุดทดสอบ 'ช่วยเราทดสอบ' (Help us) ยังรันซ้ำหนึ่งรอบเพื่อดูว่าคำตอบไม่เปลี่ยน",
+    "help_gl_logits": "ล็อกิต (Logits): คะแนนดิบที่โมเดลให้กับชิ้นข้อความถัดไปที่เป็นไปได้ทุกชิ้นก่อนเลือกหนึ่งชิ้น เราเปรียบเทียบสิ่งนี้เพราะสองเอนจินอาจเขียนคำเดียวกันแต่คำนวณตัวเลขต่างกัน",
+    "help_gl_top": "top-1 และ top-10: ชิ้นถัดไปที่ได้คะแนนสูงสุด และสิบอันดับแรก เมื่อทั้งสองเอนจินเลือก top-1 เดียวกันและสิบชิ้นเดียวกัน แสดงว่าเห็นตรงกันว่าโมเดลมองอะไรว่ามีโอกาส นอกจากนี้ยังตรวจลำดับและขนาดของความต่างเล็กน้อยด้วย",
+    "help_gl_float": "ตัวควบคุม float: โมเดลเดียวกันที่บันทึกโดยไม่บีบอัด (ไฟล์ F16 หรือ BF16) เป็นสิ่งที่ใกล้เคียงคำตอบจริงที่สุด ไฟล์ที่ถูกบีบอัด (Q4_K_M และอื่น ๆ) จะต่างจากมันเล็กน้อยเสมอ เราจึงวัดว่า Buriti และ llama.cpp ห่างจากตัวควบคุม float เท่าไร Buriti ควรห่างประมาณเท่ากับ llama.cpp (อัตราส่วนใกล้ 1)",
+    "help_gl_strict": "เกณฑ์เข้มงวด: เมื่อมีตัวควบคุม float, Buriti และ llama.cpp ควรต่างกันประมาณ 0.003 หรือน้อยกว่าในค่าลอการิทึมความน่าจะเป็นบน top-10 เดียวกัน โมเดลที่ตรวจเพียงด้วยอัตราส่วนต่อตัวควบคุม float จะได้รับความเชื่อถือน้อยลงเล็กน้อย และแคตตาล็อกบอกไว้",
+    "help_gl_golden": "โกลเดน (Golden): คำตอบที่บันทึกไว้ เรารันโมเดลหนึ่งครั้งโดยไม่มีการสุ่ม บันทึกคำแรก ๆ ที่มันเขียนสำหรับคำถามคงที่สามข้อ แล้วเก็บไว้ในโปรแกรม ชุดทดสอบ 'ช่วยเราทดสอบ' (Help us) ถามคำถามเดียวกันบนคอมพิวเตอร์ของคุณและบอกว่าคำเหมือนกัน ต่างกันตอนท้าย หรือต่างกันตั้งแต่ต้น ความต่างเป็นสิ่งที่ควรรายงาน ไม่ได้เป็นข้อบกพร่องเสมอไป",
+    "help_gl_ids": "การตรวจชิ้น: ก่อนเปรียบเทียบตัวเลขใด ๆ ทั้งสองเอนจินแปลงข้อความเป็นชิ้น (โทเคน) ของโมเดลและสร้างพรอมต์แชต ทั้งสองต้องเหมือนกันทุกชิ้น ไม่เช่นนั้นการเปรียบเทียบส่วนที่เหลือก็ไม่มีความหมาย"
+  },
+  "ur": {
+    "help_gl_g_check": "انجن کی جانچ کیسے ہوتی ہے",
+    "help_gl_how": "موازنہ اس طرح ہوتا ہے: (1) وہی ماڈل فائل اور وہی متن Buriti اور llama.cpp کو بھیجے جاتے ہیں؛ (2) ہم جانچتے ہیں کہ دونوں متن کو ایک جیسے ٹکڑوں (ٹوکن) میں کاٹتے ہیں اور ایک جیسا چیٹ پرامپٹ بناتے ہیں؛ (3) اگلے دس بہترین ٹکڑوں کو وہ جو اسکور دیتے ہیں ان کا موازنہ کرتے ہیں؛ (4) جب float کنٹرول موجود ہو تو ہم ناپتے ہیں کہ ہر انجن اس سے کتنا دور ہے؛ (5) 'ہمیں جانچنے میں مدد دیں' (Help us) بیٹری یہ دیکھنے کے لیے ایک رن کو دہراتی بھی ہے کہ جواب بدلتا نہیں۔",
+    "help_gl_logits": "لوجٹس (Logits): کسی ایک کو چننے سے پہلے ماڈل ہر ممکنہ اگلے متنی ٹکڑے کو جو خام اسکور دیتا ہے۔ ہم ان کا موازنہ اس لیے کرتے ہیں کہ دو انجن ایک جیسے الفاظ لکھ کر بھی مختلف اعداد نکال سکتے ہیں۔",
+    "help_gl_top": "top-1 اور top-10: سب سے زیادہ اسکور والا اگلا ٹکڑا اور بہترین دس۔ جب دونوں انجن ایک ہی top-1 اور ایک ہی دس چنتے ہیں تو وہ اس پر متفق ہوتے ہیں کہ ماڈل کو کیا ممکن لگتا ہے۔ ترتیب اور چھوٹے فرقوں کا سائز بھی جانچا جاتا ہے۔",
+    "help_gl_float": "float کنٹرول: وہی ماڈل بغیر دباؤ کے محفوظ کیا ہوا (F16 یا BF16 فائل)۔ یہ صحیح جواب کے سب سے قریب ہے۔ دبائی ہوئی فائل (Q4_K_M اور دیگر) ہمیشہ اس سے تھوڑی مختلف ہوتی ہے، اس لیے ہم ناپتے ہیں کہ Buriti اور llama.cpp float کنٹرول سے کتنے دور ہیں۔ Buriti کو تقریباً llama.cpp جتنا دور ہونا چاہیے (تناسب 1 کے قریب)۔",
+    "help_gl_strict": "سخت معیار: جب float کنٹرول موجود ہو تو اسی top-10 پر Buriti اور llama.cpp میں لاگ-احتمال کا فرق تقریباً 0.003 یا اس سے کم ہونا چاہیے۔ جس ماڈل کی جانچ صرف float کنٹرول سے تناسب کے ذریعے ہوئی ہو اس پر بھروسا ذرا کم ہوتا ہے، اور کیٹلاگ یہ بتاتا ہے۔",
+    "help_gl_golden": "گولڈن (Golden): ایک محفوظ جواب۔ ہم ایک ماڈل کو بغیر کسی بے ترتیبی کے ایک بار چلاتے ہیں، تین مقررہ سوالوں کے لیے اس کے لکھے پہلے الفاظ درج کرتے ہیں اور انہیں پروگرام کے اندر رکھتے ہیں۔ 'ہمیں جانچنے میں مدد دیں' (Help us) بیٹری آپ کے کمپیوٹر پر وہی سوال پوچھتی ہے اور بتاتی ہے کہ الفاظ ایک جیسے ہیں، دیر سے مختلف ہوتے ہیں یا جلدی مختلف ہوتے ہیں۔ فرق رپورٹ کرنے کی چیز ہے، ہمیشہ خرابی نہیں۔",
+    "help_gl_ids": "ٹکڑوں کی جانچ: کوئی بھی عدد موازنے سے پہلے، دونوں انجن متن کو ماڈل کے ٹکڑوں (ٹوکن) میں بدلتے ہیں اور چیٹ پرامپٹ بناتے ہیں۔ انہیں ٹکڑے بہ ٹکڑے بالکل یکساں ہونا چاہیے؛ ورنہ باقی موازنے کا کوئی مطلب نہیں۔"
+  },
+  "vi": {
+    "help_gl_g_check": "Cách động cơ được kiểm tra",
+    "help_gl_how": "Cách so sánh được thực hiện: (1) cùng một tệp mô hình và cùng một văn bản được gửi cho Buriti và llama.cpp; (2) chúng tôi kiểm tra cả hai cắt văn bản thành cùng các mảnh (token) và dựng cùng một prompt trò chuyện; (3) chúng tôi so sánh điểm mà chúng cho mười mảnh kế tiếp tốt nhất; (4) khi có đối chứng float, chúng tôi đo mỗi động cơ cách nó bao xa; (5) bộ kiểm thử 'Giúp chúng tôi thử nghiệm' (Help us) còn lặp lại một lần chạy để xem câu trả lời không thay đổi.",
+    "help_gl_logits": "Logits (Logits): các điểm thô mà một mô hình gán cho mọi mảnh văn bản kế tiếp có thể có trước khi chọn một mảnh. Chúng tôi so sánh chúng vì hai động cơ có thể viết cùng những từ mà vẫn tính ra các con số khác nhau.",
+    "help_gl_top": "Top-1 và top-10: mảnh kế tiếp có điểm cao nhất và mười mảnh tốt nhất. Khi cả hai động cơ chọn cùng top-1 và cùng mười mảnh, chúng đồng ý về điều mô hình cho là có khả năng. Thứ tự và độ lớn của những khác biệt nhỏ cũng được kiểm tra.",
+    "help_gl_float": "Đối chứng float: chính mô hình đó được lưu không nén (tệp F16 hoặc BF16). Đây là thứ gần với câu trả lời đúng nhất. Tệp nén (Q4_K_M và các loại khác) luôn khác nó đôi chút, nên chúng tôi đo Buriti và llama.cpp cách đối chứng float bao xa. Buriti nên cách xa xấp xỉ llama.cpp (tỉ lệ gần 1).",
+    "help_gl_strict": "Ngưỡng nghiêm ngặt: khi có đối chứng float, Buriti và llama.cpp nên khác nhau khoảng 0.003 hoặc ít hơn về log-xác suất trên cùng top-10. Một mô hình chỉ được kiểm tra qua tỉ lệ so với đối chứng float được tin cậy thấp hơn một chút, và danh mục có nói rõ điều đó.",
+    "help_gl_golden": "Golden (Golden): một câu trả lời đã lưu. Chúng tôi chạy một mô hình một lần, không ngẫu nhiên, ghi lại những từ đầu tiên nó viết cho ba câu hỏi cố định và giữ chúng bên trong chương trình. Bộ kiểm thử 'Giúp chúng tôi thử nghiệm' (Help us) hỏi cùng các câu hỏi đó trên máy tính của bạn và cho biết các từ giống nhau, khác nhau muộn hay khác nhau sớm. Một khác biệt là điều cần báo cáo, không phải lúc nào cũng là lỗi.",
+    "help_gl_ids": "Kiểm tra các mảnh: trước khi so sánh bất kỳ con số nào, cả hai động cơ chuyển một văn bản thành các mảnh (token) của mô hình và dựng prompt trò chuyện. Chúng phải giống hệt nhau, từng mảnh một; nếu không, phần so sánh còn lại không có ý nghĩa."
+  },
+  "yo": {
+    "help_gl_g_check": "Bí a ṣe ń ṣàyẹ̀wò ẹ́ńjìnnì náà",
+    "help_gl_how": "Bí a ṣe ń ṣe ìfiwéra: (1) fáìlì àwòṣe kan náà àti ọ̀rọ̀ kan náà ni a fi ránṣẹ́ sí Buriti àti sí llama.cpp; (2) a máa ń ṣàyẹ̀wò pé àwọn méjèèjì ń gé ọ̀rọ̀ náà sí ègé kan náà (tokens) tí wọ́n sì ń kọ́ chat prompt kan náà; (3) a máa ń fi àwọn máàkì tí wọ́n fún àwọn ègé mẹ́wàá tó dára jù tó kàn wé ara wọn; (4) nígbà tí float control bá wà, a máa ń wọn bí ẹ́ńjìnnì kọ̀ọ̀kan ṣe jìnnà sí i; (5) batiri 'Ràn wá lọ́wọ́ láti dán wò' (Help us) tún máa ń tún ìṣíṣẹ́ kan ṣe láti rí i pé ìdáhùn kò yípadà.",
+    "help_gl_logits": "Logits (Logits): àwọn máàkì aláìmúra tí àwòṣe ń fún ègé ọ̀rọ̀ tó ṣeé ṣe kó kàn kọ̀ọ̀kan kí ó tó yan ọ̀kan. A máa ń fi wọ́n wé ara wọn nítorí pé ẹ́ńjìnnì méjì lè kọ ọ̀rọ̀ kan náà kí wọ́n sì ṣírò àwọn nọ́ńbà tó yàtọ̀.",
+    "help_gl_top": "top-1 àti top-10: ègé tó kàn tí ó ní máàkì tó ga jù àti mẹ́wàá tó dára jù. Nígbà tí ẹ́ńjìnnì méjèèjì bá yan top-1 kan náà àti mẹ́wàá kan náà, wọ́n fohùn sí ohun tí àwòṣe rí bí ohun tó ṣeé ṣe. A tún máa ń ṣàyẹ̀wò ìtò àti ìwọ̀n àwọn ìyàtọ̀ kéékèèké.",
+    "help_gl_float": "Float control: àwòṣe kan náà tí a fi pamọ́ láìfún pọ̀ (fáìlì F16 tàbí BF16). Òun ni ó súnmọ́ ìdáhùn òtítọ́ jù. Fáìlì tí a fún pọ̀ (Q4_K_M àti àwọn mìíràn) máa ń yàtọ̀ díẹ̀ sí i nígbà gbogbo, nítorí náà a máa ń wọn bí Buriti àti llama.cpp ṣe jìnnà sí float control. Buriti yẹ kí ó jìnnà bí llama.cpp ṣe jìnnà (ìpíndọ́gba tó súnmọ́ 1).",
+    "help_gl_strict": "Ìpele líle: nígbà tí float control bá wà, Buriti àti llama.cpp yẹ kí ó yàtọ̀ sí ara wọn ní nǹkan bí 0.003 tàbí kéré sí i ní log-probability lórí top-10 kan náà. A kì í fi gbogbo ọkàn gbẹ́kẹ̀lé àwòṣe tí a ṣàyẹ̀wò nípasẹ̀ ìpíndọ́gba sí float control nìkan, katalọọgi sì sọ bẹ́ẹ̀.",
+    "help_gl_golden": "Golden (Golden): ìdáhùn tí a fi pamọ́. A máa ń ṣiṣẹ́ àwòṣe lẹ́ẹ̀kan, láìsí àìròtẹ́lẹ̀, a máa ń kọ àwọn ọ̀rọ̀ àkọ́kọ́ tó kọ fún ìbéèrè mẹ́ta tó dúró sójú kan, a sì ń pa wọ́n mọ́ inú ètò náà. Batiri 'Ràn wá lọ́wọ́ láti dán wò' (Help us) máa ń béèrè àwọn ìbéèrè kan náà lórí kọ̀ǹpútà rẹ, ó sì máa sọ bóyá àwọn ọ̀rọ̀ náà jẹ́ ọ̀kan náà, wọ́n yàtọ̀ lẹ́yìn, tàbí wọ́n yàtọ̀ ní kùtùkùtù. Ìyàtọ̀ jẹ́ ohun láti ròyìn, kì í ṣe àbùkù nígbà gbogbo.",
+    "help_gl_ids": "Àyẹ̀wò ègé: kí a tó fi nọ́ńbà kankan wé ara wọn, ẹ́ńjìnnì méjèèjì máa ń yí ọ̀rọ̀ padà sí ègé (tokens) àwòṣe wọ́n sì ń kọ́ chat prompt. Wọ́n gbọ́dọ̀ jọra gẹ́gẹ́, ègé sí ègé; bí kò bá rí bẹ́ẹ̀, ìyókù ìfiwéra kò ní ìtumọ̀."
+  },
+  "zh": {
+    "help_gl_g_check": "如何检查引擎",
+    "help_gl_how": "比较是这样进行的：(1) 同一个模型文件和同一段文字分别交给 Buriti 和 llama.cpp；(2) 我们检查两者是否把文字切成相同的片段（token），并构建相同的聊天提示；(3) 我们比较它们给接下来最好的十个片段打的分数；(4) 有 float 基准时，我们测量每个引擎离它有多远；(5) “帮我们测试”（Help us）测试组还会重复运行一次，看答案是否不变。",
+    "help_gl_logits": "logits（Logits）：模型在选出一个之前，给每个可能的下一个文本片段打的原始分数。我们比较它们，因为两个引擎可能写出同样的词，却算出不同的数字。",
+    "help_gl_top": "top-1 和 top-10：得分最高的下一个片段，以及最好的十个。当两个引擎选出相同的 top-1 和相同的十个时，说明它们对模型认为什么可能达成一致。顺序和细小差异的大小也会被检查。",
+    "help_gl_float": "float 基准：同一个模型以未压缩的方式保存（F16 或 BF16 文件）。它最接近真实答案。压缩文件（Q4_K_M 等）总会与它略有不同，所以我们测量 Buriti 和 llama.cpp 离 float 基准有多远。Buriti 应该与 llama.cpp 差不多远（比值接近 1）。",
+    "help_gl_strict": "严格标准：有 float 基准时，在同一个 top-10 上，Buriti 和 llama.cpp 的对数概率差异应约为 0.003 或更小。只通过与 float 基准的比值来检查的模型，可信度略低，目录里会注明。",
+    "help_gl_golden": "黄金答案（Golden）：保存下来的答案。我们无随机性地运行一次模型，记录它对三个固定问题写出的最初几个词，并保存在程序里。“帮我们测试”（Help us）测试组会在你的电脑上问同样的问题，并告诉你这些词是相同、较晚出现差异，还是较早出现差异。差异是需要报告的事，并不总是缺陷。",
+    "help_gl_ids": "片段检查：在比较任何数字之前，两个引擎都会把文字转成模型的片段（token）并构建聊天提示。它们必须逐片一致；否则其余的比较都没有意义。"
+  },
+  "zu": {
+    "help_gl_g_check": "Indlela injini ehlolwa ngayo",
+    "help_gl_how": "Indlela ukuqhathanisa okwenziwa ngayo: (1) ifayela lemodeli efanayo nombhalo ofanayo kuthunyelwa ku-Buriti nakwi-llama.cpp; (2) siqinisekisa ukuthi zombili zigcawula umbhalo ube yizingcezu ezifanayo (tokens) futhi zakhe i-chat prompt efanayo; (3) siqhathanisa amaphuzu azinikeza izingcezu eziyishumi ezinhle kakhulu ezilandelayo; (4) uma kukhona i-float control, silinganisa ukuthi injini ngayinye ikude kangakanani nayo; (5) ibhetri ethi 'Sisize sivivinye' (Help us) iphinda futhi ukusebenza okukodwa ukuze ibone ukuthi impendulo ayiguquki.",
+    "help_gl_logits": "Logits (Logits): amaphuzu angakacutshungulwa imodeli ewanikeza yonke ingcezu yombhalo elandelayo engenzeka ngaphambi kokukhetha eyodwa. Siwaqhathanisa ngoba izinjini ezimbili zingabhala amagama afanayo kodwa zibale izinombolo ezihlukile.",
+    "help_gl_top": "top-1 kanye ne-top-10: ingcezu elandelayo enephuzu eliphezulu neyishumi ezinhle kakhulu. Lapho zombili izinjini zikhetha i-top-1 efanayo neyishumi efanayo, ziyavumelana ngalokho imodeli ekubona kunokwenzeka. Ukuhleleka nobukhulu bomehluko omncane kuhlolwa nakho.",
+    "help_gl_float": "I-float control: imodeli efanayo igcinwe ngaphandle kokucindezelwa (ifayela le-F16 noma i-BF16). Iseduze kakhulu nempendulo yeqiniso. Ifayela elicindezelwe (Q4_K_M nabanye) njalo lihluka kancane kulo, ngakho silinganisa ukuthi i-Buriti ne-llama.cpp zikude kangakanani ne-float control. I-Buriti kufanele ibe kude cishe njenge-llama.cpp (isilinganiso esiseduze no-1).",
+    "help_gl_strict": "Izinga eliqinile: uma kukhona i-float control, i-Buriti ne-llama.cpp kufanele zihluke ngo-0.003 noma ngaphansi ku-log-probability ku-top-10 efanayo. Imodeli ehlolwe kuphela ngesilinganiso se-float control ithenjwa kancane, futhi ikhathalogi iyakusho lokho.",
+    "help_gl_golden": "I-Golden (Golden): impendulo egciniwe. Sisebenzisa imodeli kanye, ngaphandle kokungahleliwe, sirekhoda amagama okuqala ewabhalayo emibuzweni emithathu emisiwe futhi siwagcine ngaphakathi kohlelo. Ibhetri ethi 'Sisize sivivinye' (Help us) ibuza imibuzo efanayo kukhompyutha yakho futhi ithi amagama afanayo yini, ahluka kamuva, noma ahluka kusenesikhathi. Umehluko uyinto okufanele yaziswe, hhayi njalo isiphambeko.",
+    "help_gl_ids": "Ukuhlola izingcezu: ngaphambi kokuthi inombolo ephi iqhathaniswe, zombili izinjini ziguqula umbhalo ube yizingcezu zemodeli (tokens) futhi zakhe i-chat prompt. Kumele zifane ncamashi, ingcezu ngengcezu; uma kungenjalo, okunye kokuqhathanisa akunamsebenzi."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N31)) Object.assign((I18N[lang] ||= {}), extra);

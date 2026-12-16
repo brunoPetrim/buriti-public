@@ -65,6 +65,10 @@ struct StartBody {
     download: Vec<String>,
     llama: bool,
     gpu: bool,
+    /// installed MLX folders (`mlx/<folder>`)
+    mlx: Vec<String>,
+    /// catalog ids of MLX folders to download
+    mlx_download: Vec<String>,
 }
 
 fn bad(status: StatusCode, code: &str, args: &[&str], en: &str) -> ApiErr {
@@ -95,12 +99,13 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             None => return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60)))),
         }
     }
+    let ram_mb = steps::machine::basic(&st).ram_mb;
     let mut download: Vec<String> = vec![];
     for id in b.download.iter().take(32) {
         let Some(e) = crate::catalog::find(id) else {
             return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60))));
         };
-        if e.size > plan::DOWNLOAD_MAX_BYTES || e.embedding || e.rerank || crate::catalog::parts_for(e.id).is_some() {
+        if !plan::offerable(e, ram_mb) || crate::catalog::parts_for(e.id).is_some() {
             return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[e.id], &format!("Unknown model: {}.", e.id)));
         }
         if crate::catalog::is_installed(&st.paths.models, e) {
@@ -114,15 +119,44 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             download.push(e.id.to_string());
         }
     }
-    if models.is_empty() && download.is_empty() && !plant(4) {
+    // MLX folders: only where the gate lets them run (the plan lists none elsewhere, so an id here is "unknown" there)
+    let mlx_inst = plan::mlx_installed(&st).await;
+    let mut mlx: Vec<String> = vec![];
+    for id in b.mlx.iter().take(32) {
+        match mlx_inst.iter().find(|i| &i.id == id) {
+            Some(i) if !mlx.contains(&i.id) => mlx.push(i.id.clone()),
+            Some(_) => {}
+            None => return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60)))),
+        }
+    }
+    let mut mlx_download: Vec<String> = vec![];
+    for id in b.mlx_download.iter().take(16) {
+        let ok = mlx_ok(st.port) && crate::catalog_mlx::find(id).is_some_and(|e| e.total_size() <= plan::size_cap_bytes(ram_mb));
+        let Some(e) = crate::catalog_mlx::find(id).filter(|_| ok) else {
+            return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60))));
+        };
+        if crate::mlx_api::is_installed(&st.paths.models, e) {
+            // already there: it is tested as an installed folder
+            let folder_id = format!("mlx/{}", e.id);
+            if mlx_inst.iter().any(|i| i.id == folder_id) && !mlx.contains(&folder_id) {
+                mlx.push(folder_id);
+            }
+        } else if !mlx_download.contains(&e.id.to_string()) {
+            mlx_download.push(e.id.to_string());
+        }
+    }
+    if models.is_empty() && download.is_empty() && mlx.is_empty() && mlx_download.is_empty() && !plant(4) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_hm_no_model", &[], "There is no model to test. Tick one of the small models to download, or install a model in the Models tab."));
     }
     // memory: every chosen installed model says "does not fit" and nothing is to be downloaded
-    if download.is_empty() && models.iter().all(|id| inst.iter().find(|i| &i.model.id == id).is_some_and(|i| i.fits == "nofit")) {
+    let nofit_mlx = |id: &String| mlx_inst.iter().find(|i| &i.id == id).is_some_and(|i| i.fits == "nofit");
+    if download.is_empty() && mlx_download.is_empty() && models.iter().all(|id| inst.iter().find(|i| &i.model.id == id).is_some_and(|i| i.fits == "nofit")) && mlx.iter().all(nofit_mlx) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_hm_ram", &[], "None of the chosen models fits the memory of this computer."));
     }
     // disk: the downloads and, when the comparison is on and the package is missing, the package
-    let need_mb: u64 = download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.size / 1_048_576).sum::<u64>() + if b.llama && !st.paths.engine_binary().is_file() { plan::LLAMA_DOWNLOAD_MB } else { 0 };
+    let need_mb: u64 = download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.size / 1_048_576).sum::<u64>()
+        + mlx_download.iter().filter_map(|id| crate::catalog_mlx::find(id)).map(|e| e.total_size() / 1_048_576).sum::<u64>()
+        + if b.llama && !st.paths.engine_binary().is_file() { plan::LLAMA_DOWNLOAD_MB } else { 0 };
     if need_mb > 0 {
         let need = need_mb + 512;
         if let Some(free) = (st.downloads.free_space_fn())(&st.paths.models).map(|f| f / 1_048_576) {
@@ -131,7 +165,7 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             }
         }
     }
-    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu });
+    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download });
     if job::register(st.port, j.clone()).is_err() {
         return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
     }
@@ -188,9 +222,24 @@ async fn report_handler(State(st): State<Shared>, Query(q): Query<ReportQuery>) 
 }
 
 /// Test-only: `BURITI_PLANT_B1=<n>` plants defect `n` in the real code, to prove the tests reprove it (1 = a stop is ignored, 2 = the user's
-/// settings are not put back, 3 = the report is not redacted, 4 = a start with no model is accepted). Never true outside tests.
+/// settings are not put back, 3 = the report is not redacted, 4 = a start with no model is accepted, 5 = the MLX step ignores the gate (no
+/// SKIPPED line where MLX cannot run), 6 = the MLX repeat-run difference is counted as the same, 7 = an MLX folder the inspection refuses is
+/// reported as a PASS, 8 = the recently added models get no special place in the download list). Never true outside tests.
 pub fn plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_B1").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// May the battery run MLX folders on the server of this port? The gate of the product (`hfmodel::gate::mlx_supported`: macOS, or the test
+/// switch); the tests switch it per server port, so no other test sees a changed environment.
+pub fn mlx_ok(port: u16) -> bool {
+    #[cfg(test)]
+    {
+        if let Some((_, v)) = tests::MLX_PORTS.lock().unwrap().iter().find(|(p, _)| *p == port) {
+            return *v;
+        }
+    }
+    let _ = port;
+    crate::hfmodel::gate::mlx_supported()
 }
 
 /// The pause after unloading a model before the last memory reading (the leak check): 30 s, shorter only in tests (per server port).

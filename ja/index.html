@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">実行ファイルは 1 つで、約 16〜20 MB です。チャットは暗号化されてお使いのマシンに保存されます。テレメトリーなし：ネットワークを使うのはダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.3</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.4</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="c03036f4"><strong>入手する。</strong>約16〜20 MB の実行ファイルひとつ。ソースから数分でビルドできます（<a href="#build">ソースからビルド</a>を参照）。</li>
@@ -180,7 +180,7 @@
       <li data-i18n="5354f1c8"><strong>API で名前を指定してモデルを選ぶ</strong>: <code>model</code> の <code>/v1</code> フィールドにインストール済みモデルの名前を指定でき、Buriti はまずそのモデルに切り替えます(一度に 1 つ)。未知の名前は、読み込まれているモデルが代わりに答えるのではなく、拒否されます。アイドル時に各モデルを読み込んだままにする時間は、モデルごとに設定できます。</li>
       <li data-i18n="f922e454"><strong>llama.cpp の追加機能</strong>: llama.cpp 経由の SmolVLM による画像、ビデオメモリより大きい mixture-of-experts モデル向けのオプション、カタログ内の分割されたモデルファイル。確認したのは小さなモデルのみで、非常に大きなカタログ項目はダウンロードも実行もしていません。</li>
     </ul>
-    <p data-i18n="f008e5d1">カタログには Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolVLM のモデルが 0.5B から 30B まであり、ローカル API 用の埋め込みモデルも含まれます。いずれも SHA-256 で検証されています（一覧は README にあります）。macOS では MLX タブにさらに厳選された 19 個の MLX モデル（Qwen3 0.6B〜14B、Qwen2.5 と Qwen2.5-Coder、Llama 3.1 と 3.2、Mistral 7B v0.3、Gemma 3 1B。ほとんどが 4 ビットで、Qwen3 0.6B と 1.7B、Gemma 3 1B は 8 ビット）が加わります。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
+    <p data-i18n="c4426313">カタログには、0.5Bから30BまでのQwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、SmolVLMのモデルと、ローカルAPI用の埋め込みモデルが含まれ、いずれもSHA-256で検証されています(一覧はREADMEにあります)。macOSでは、MLXタブに厳選した19のMLXモデルが加わります(Qwen3 0.6Bから14B、Qwen2.5とQwen2.5-Coder、Llama 3.1と3.2、Mistral 7B v0.3とGemma 3 1B。ほとんどが4-bitで、Qwen3 0.6Bと1.7B、Gemma 3 1Bは8-bit)。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
     <p data-i18n="39fdb93c">llama.cpp エンジンでのみ動作するカタログのモデル: <strong>GLM-OCR</strong>（文書画像の文字を読み取ります。MIT ライセンス）、<strong>Granite Docling 258M</strong>（合成ページでのみ確認）、<strong>EmbeddingGemma 300M</strong> と <strong>bge-m3</strong>（検索用の埋め込みモデルで、チャット用ではありません）、<strong>gpt-oss 20B</strong>（12 GB の推論モデル。16 GB のコンピューターでは読み込みに約 11 分かかり、短いテストでは毎秒約 1〜3 トークンを生成しました）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> は Buriti 独自のエンジンでも llama.cpp でも動作します（llama.cpp と照合済み: 11 件中 11 件のテキストでトークン ID が一致し、4 つの短いテキストでは、同じ大きさの float 参照に対する誤差が llama.cpp と同程度でした）。コミュニティによる変換版で、翻訳ウィンドウはこれを必要とします。</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B と Llama 8B</strong>(<code>&lt;think&gt;</code> タグの中で考える推論モデル)は、Buriti の独自エンジンと llama.cpp の両方で動きます。1.5B は F16 ファイルで llama.cpp と照合しました。短い 4 つのテキストで top-10 が同じで、logit の差は 0.0011 以内でした。8B は Q8_0 と Q4_K_M のファイルで確認しました。4 つのテキストでトークン ID、チャットプロンプトの ID、top-1 が同じでした。14B の蒸留モデルは llama.cpp 経由でのみ動きます。</p>
@@ -224,8 +224,11 @@
           <tr><td translate="no">OLMoE, Granite MoE, Qwen3 MoE, Phi-4 14B</td><td data-i18n="9125c3e5">量子化ファイルのみ（根拠は弱め）</td></tr>
           <tr><td data-i18n="6fed4aed">Qwen 3.5(Gated DeltaNet ハイブリッド)</td><td data-i18n="4b1cfe4e">0.8B: トークン ID、チャット ID、F32 に広げた logit が 0.0006 以内。4B と 9B: トークン ID とチャット ID が一致し、4 件中 4 件のテキストで最上位の回答も一致、量子化ファイルのみ(根拠は弱め)。2B(実験的): トークン ID とチャット ID は一致、量子化誤差は llama.cpp の約 0.87</td></tr>
           <tr><td translate="no">MiniCPM 5 (1B, 2B)</td><td data-i18n="c5c718d2">トークン ID とチャット ID が一致。F16 対照: 対数確率の最大差は 0.0026(1B)と 0.002(2B)</td></tr>
+          <tr><td translate="no">Granite 4.2 3B</td><td data-i18n="9840fedc">トークンIDは11件中11件のテキストで一致。各エンジンの量子化ファイルの公式BF16に対する誤差は、Buritiが0.330、llama.cppが0.365(比0.90)。BF16ファイル自体での最大の差は0.02〜0.07で、厳格な基準0.003を上回ります</td></tr>
+          <tr><td translate="no">SmolLM3 3B</td><td data-i18n="60b0eb48">トークンIDとチャットIDは一致。F16での対照:対数確率の最大差は0.0018、量子化誤差の比は1.00</td></tr>
+          <tr><td translate="no">Ornith 1.5 9B, Gemma-SEA-LION v4 4B, GigaChat 3.1</td><td data-i18n="fbf1bafc">トークンIDとチャットIDが一致し、4件中4件のテキストで最上位の回答も一致(量子化ファイルのみ、証拠としては弱め)</td></tr>
           <tr><td translate="no">Jan v3.5 4B</td><td data-i18n="96c88829">Qwen 3 のファインチューン: トークン ID とチャット ID が一致し、4 件中 4 件のテキストで最上位の回答も一致、量子化ファイルのみ(根拠は弱め)</td></tr>
-          <tr><td translate="no">Gemma 4 (experimental)</td><td data-i18n="580473ab">E2B: トークン ID、チャット ID、最上位の回答が一致。BF16 の基準に対して、差はモデル自体の感度の範囲内にとどまり、厳密な水準では証明されていません。E4B と 12B は llama.cpp と比較していません</td></tr>
+          <tr><td translate="no">Gemma 4 (experimental)</td><td data-i18n="ff367a7b">E2B:トークンID、チャットID、最上位の回答が一致。BF16の基準に対する差はモデル自体の感度の範囲内に収まるが、厳格なレベルでは証明されていません。E4B:5件中5件のテキストで最上位の回答が一致、差は最大1.3、floatの基準なし。12B:トークンIDとチャットIDは一致するが、差は最大3.4で、最上位の回答が1件異なる。実際の不一致で、原因はまだ見つかっていません</td></tr>
           <tr><td data-i18n="6b17858c">gpt-oss 20B(実験的)</td><td data-i18n="e622af86">実際の 12 GB ファイル: 5 つのテキストで top-1 と最初の 8 つの生成トークンが同じでしたが、1 つのテキストは平均 logprob が 0.31 異なります。比較用の F16 ファイルはありません</td></tr>
         </tbody>
       </table>

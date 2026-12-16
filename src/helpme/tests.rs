@@ -5,7 +5,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -27,6 +27,8 @@ use crate::{
 };
 
 pub static WAIT_MS: Mutex<Vec<(u16, u64)>> = Mutex::new(Vec::new());
+/// Per server port: does the MLX gate say "supported" (`helpme::mlx_ok`)? A port that is not listed asks the real gate.
+pub static MLX_PORTS: Mutex<Vec<(u16, bool)>> = Mutex::new(Vec::new());
 
 const TOKEN: &str = "tok-secret-1234567890";
 const KEY: &str = "testkey-secret-0987654321";
@@ -159,6 +161,8 @@ struct Fake {
     /// milliseconds between two generated tokens
     token_ms: AtomicU64,
     chats: AtomicUsize,
+    /// every answer differs from the one before (a model that is not deterministic)
+    vary: AtomicBool,
 }
 
 #[async_trait]
@@ -187,9 +191,9 @@ impl Engine for Arc<Fake> {
         EngineStatus { state: *self.state.lock().unwrap(), message: None }
     }
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
-        self.chats.fetch_add(1, Ordering::SeqCst);
+        let call = self.chats.fetch_add(1, Ordering::SeqCst);
         let n = req.max_tokens.unwrap_or(24).min(30) as usize;
-        let seed: usize = req.messages.last().map(|m| m.content.bytes().map(|b| b as usize).sum()).unwrap_or(0) % 5;
+        let seed: usize = (req.messages.last().map(|m| m.content.bytes().map(|b| b as usize).sum::<usize>()).unwrap_or(0) + if self.vary.load(Ordering::SeqCst) { call } else { 0 }) % 5;
         let delay = self.token_ms.load(Ordering::SeqCst);
         let want = req.sampling.logprobs;
         let prompt_tokens = req.messages.iter().map(|m| m.content.len() / 4 + 1).sum::<usize>();
@@ -250,7 +254,7 @@ async fn rig() -> Rig {
     let history = HistoryStore::open(dir.join("history"), &dir.join("key.bin")).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let fake = Arc::new(Fake { state: Mutex::new("ready"), started: Mutex::new(vec![]), start_ms: AtomicU64::new(20), token_ms: AtomicU64::new(0), chats: AtomicUsize::new(0) });
+    let fake = Arc::new(Fake { state: Mutex::new("ready"), started: Mutex::new(vec![]), start_ms: AtomicU64::new(20), token_ms: AtomicU64::new(0), chats: AtomicUsize::new(0), vary: AtomicBool::new(false) });
     let engine: Arc<dyn Engine> = Arc::new(fake.clone());
     let st: Shared = Arc::new(AppState {
         whisper: crate::whisper::Whisper::new(paths.clone()),
@@ -347,7 +351,7 @@ async fn unknown_models_and_a_full_disk_are_refused_with_codes() {
     let (s, b) = r.post("/helpme/start", json!({ "download": ["no-such-model"] })).await;
     assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"), "{b}");
     // a model that is not small is not offered
-    let big = crate::catalog::CATALOG.iter().find(|e| e.size > super::plan::DOWNLOAD_MAX_BYTES && !e.embedding).unwrap();
+    let big = crate::catalog::CATALOG.iter().find(|e| e.size > super::plan::DOWNLOAD_HARD_MAX_BYTES && !e.embedding).unwrap();
     let (s, b) = r.post("/helpme/start", json!({ "download": [big.id] })).await;
     assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"), "{b}");
     // 100 MB free is not enough for a 491 MB download
@@ -372,8 +376,8 @@ async fn the_plan_lists_what_the_modal_needs() {
     assert!(["fits", "tight", "nofit", "unknown"].contains(&inst[0]["fits"].as_str().unwrap()));
     assert_eq!(inst[0]["has_golden"], false);
     let dl = p["models"]["downloadable"].as_array().unwrap();
-    assert!(!dl.is_empty() && dl.len() <= 16);
-    assert!(dl.iter().all(|m| m["size_mb"].as_u64().unwrap() <= 2700 && m["installed"] == false), "only small models");
+    assert!(!dl.is_empty() && dl.len() <= super::plan::DOWNLOAD_LIST_MAX);
+    assert!(dl.iter().all(|m| m["size_mb"].as_u64().unwrap() <= super::plan::DOWNLOAD_HARD_MAX_BYTES / 1_048_576 && m["installed"] == false), "only small models");
     let firsts: Vec<bool> = dl.iter().map(|m| m["has_golden"].as_bool().unwrap()).collect();
     assert!(firsts.windows(2).all(|w| w[0] >= w[1]), "models with a golden come first: {firsts:?}");
     assert_eq!(p["llama"]["installed"], false);
@@ -553,4 +557,228 @@ async fn only_one_job_at_a_time() {
     let (s, b) = r.post("/helpme/start", json!({ "models": ["tiny.gguf"] })).await;
     assert_eq!(s, 200, "a new job after the old one ended: {b}");
     r.wait_state(&["done", "failed", "stopped"], 120).await;
+}
+
+// ------------------------------------------------------------------------------------------------ the download list and the MLX step
+
+fn find_item<'a>(js: &'a Value, section: &str, name: &str) -> Option<&'a Value> {
+    js["sections"].as_array()?.iter().find(|s| s["id"] == section)?["items"].as_array()?.iter().find(|i| i["name"].as_str().is_some_and(|n| n == name || n.starts_with(name)))
+}
+
+impl Rig {
+    /// Says what the MLX gate answers for this server (the real gate says "no" off macOS).
+    fn mlx_gate(&self, on: bool) {
+        MLX_PORTS.lock().unwrap().push((self.port, on));
+    }
+    /// A tiny 4-bit MLX folder `models/mlx/<folder>` (the synthetic folder of the hfmodel tests, copied), with or without its tokenizer.
+    fn add_mlx(&self, folder: &str, with_tokenizer: bool) {
+        use crate::hfmodel::{testkit::write_text, testkit_model::*, testkit_tok::toy_tokenizer_json};
+        let spec = TinySpec { vocab: 320, ..spec_qwen3() };
+        let d = mlx_dir_with(&spec, 3, 32, &Extra { bits: 4, ..Default::default() }, &|_| {}, &|_| {}).expect("fixture");
+        write_text(&d.path, "tokenizer.json", &toy_tokenizer_json(44, &[("<|endoftext|>", true), ("<|im_start|>", true), ("<|im_end|>", true)]));
+        let dest = self.dir.join("models").join("mlx").join(folder);
+        std::fs::create_dir_all(&dest).unwrap();
+        for e in std::fs::read_dir(&d.path).unwrap().flatten() {
+            if e.path().is_file() && (with_tokenizer || e.file_name() != "tokenizer.json") {
+                std::fs::copy(e.path(), dest.join(e.file_name())).unwrap();
+            }
+        }
+    }
+    async fn report_json(&self) -> Value {
+        serde_json::from_str(&self.get("/helpme/report?format=json").await.1).unwrap()
+    }
+}
+
+/// Fails with `BURITI_PLANT_B1=8` (the recent models get no special place).
+#[test]
+fn the_download_cut_grows_with_the_memory_and_the_recent_models_are_always_offered() {
+    use super::plan::{is_recent, offerable, size_cap_bytes, DOWNLOAD_HARD_MAX_BYTES, DOWNLOAD_MAX_BYTES, RECENT_IDS};
+    assert_eq!(size_cap_bytes(2048), DOWNLOAD_MAX_BYTES, "a small computer keeps the small cut");
+    assert!(size_cap_bytes(16 * 1024) > DOWNLOAD_MAX_BYTES && size_cap_bytes(16 * 1024) <= DOWNLOAD_HARD_MAX_BYTES);
+    assert_eq!(size_cap_bytes(1_000_000), DOWNLOAD_HARD_MAX_BYTES, "never above the hard cut");
+    for id in RECENT_IDS {
+        let e = crate::catalog::find(id).unwrap_or_else(|| panic!("RECENT_IDS names {id}, which is not in the catalog"));
+        assert!(is_recent(e), "{id} is recent");
+        assert!(offerable(e, 4096), "{id} is offered even on a computer with 4 GB");
+    }
+    // a model above the small cut that is not recent: offered only when the memory is large
+    let mid = crate::catalog::CATALOG.iter().find(|e| e.size > DOWNLOAD_MAX_BYTES + 100_000_000 && e.size < 6_000_000_000 && !is_recent(e) && !e.embedding && !e.rerank).expect("a mid-sized catalog model");
+    assert!(!offerable(mid, 4096), "{} is too big for 4 GB", mid.id);
+    assert!(offerable(mid, 65_536), "{} is offered with 64 GB", mid.id);
+    // never an embedding model, a reranker or a huge file
+    let huge = crate::catalog::CATALOG.iter().find(|e| e.size > DOWNLOAD_HARD_MAX_BYTES && !e.embedding).unwrap();
+    assert!(!offerable(huge, 1_000_000));
+    let emb = crate::catalog::CATALOG.iter().find(|e| e.embedding).unwrap();
+    assert!(!offerable(emb, 65_536));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_plan_lists_mlx_folders_only_where_the_gate_allows() {
+    let r = rig().await;
+    r.add_mlx("tiny-mlx", true);
+    r.mlx_gate(false);
+    let p: Value = serde_json::from_str(&r.get("/helpme/plan").await.1).unwrap();
+    assert_eq!((p["mlx"]["supported"].as_bool(), p["mlx"]["reason_code"].as_str()), (Some(false), Some("err_mlx_platform")), "{p}");
+    assert_eq!((p["mlx"]["installed"].as_array().unwrap().len(), p["mlx"]["downloadable"].as_array().unwrap().len()), (0, 0), "nothing to offer where MLX cannot run");
+    // with the gate open the folder is listed, with its size and the memory verdict, and it can be chosen
+    MLX_PORTS.lock().unwrap().retain(|(p, _)| *p != r.port);
+    r.mlx_gate(true);
+    let p: Value = serde_json::from_str(&r.get("/helpme/plan").await.1).unwrap();
+    assert_eq!(p["mlx"]["supported"], true);
+    let inst = p["mlx"]["installed"].as_array().unwrap();
+    assert_eq!(inst.len(), 1, "{p}");
+    assert_eq!(inst[0]["id"], "mlx/tiny-mlx");
+    assert!(["fits", "tight", "nofit", "unknown"].contains(&inst[0]["fits"].as_str().unwrap()));
+    assert!(inst[0]["size_mb"].is_u64() && inst[0]["has_golden"] == false);
+    for d in p["mlx"]["downloadable"].as_array().unwrap() {
+        assert!(d["id"].is_string() && d["size_mb"].is_u64() && d["installed"] == false, "{d}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn where_mlx_cannot_run_the_step_says_so_and_nothing_is_loaded() {
+    // Fails with BURITI_PLANT_B1=5 (the gate is ignored: no SKIPPED line)
+    let r = rig().await;
+    r.add_model("tiny.gguf");
+    r.mlx_gate(false);
+    // an MLX id is refused where MLX cannot run
+    let (s, b) = r.post("/helpme/start", json!({ "mlx": ["mlx/tiny-mlx"] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"), "{b}");
+    let (s, b) = r.post("/helpme/start", json!({ "mlx_download": ["qwen3-0.6b-4bit"] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"), "{b}");
+    assert_eq!(r.status().await["state"], "idle");
+    // a battery without MLX still carries the SKIPPED line with the reason
+    r.post("/helpme/start", json!({ "models": ["tiny.gguf"] })).await;
+    let st = r.wait_state(&["done", "failed", "stopped"], 120).await;
+    assert_eq!(st["state"], "done", "{st}");
+    let js = r.report_json().await;
+    let it = find_item(&js, "mlx", "MLX folders").unwrap_or_else(|| panic!("no MLX line in the report: {js}"));
+    assert_eq!(it["status"], "SKIPPED");
+    assert!(it["detail"].as_str().unwrap().contains("err_mlx_platform"), "{it}");
+    assert_eq!(r.fake.started.lock().unwrap().len(), 1, "only the GGUF model was loaded");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_mlx_folder_goes_through_the_whole_step_and_the_settings_come_back() {
+    // Fails with BURITI_PLANT_B1=2 (settings not restored) and =3 (the report is not redacted)
+    let r = rig().await;
+    r.add_mlx("tiny-mlx", true);
+    r.mlx_gate(true);
+    let before = r.settings_json().await;
+    let (s, b) = r.post("/helpme/start", json!({ "mlx": ["mlx/tiny-mlx"] })).await;
+    assert_eq!(s, 200, "{b}");
+    let st = r.wait_state(&["done", "failed", "stopped"], 120).await;
+    assert_eq!(st["state"], "done", "{st}");
+    assert_eq!(st["models"][0]["name"], "mlx/tiny-mlx");
+    assert_eq!(st["models"][0]["state"], "done");
+    let started = r.fake.started.lock().unwrap().clone();
+    assert_eq!(started.len(), 1);
+    assert_eq!((started[0].engine_kind.as_str(), started[0].processor.as_str(), started[0].model.as_str(), started[0].model_path.as_str(), started[0].idle_unload.as_str()), ("native", "cpu", "mlx/tiny-mlx", "", "never"));
+    assert_eq!(r.settings_json().await, before, "the settings are as the user had them");
+    assert_eq!(*r.fake.state.lock().unwrap(), "stopped");
+    let (_, txt) = r.get("/helpme/report?format=txt").await;
+    for want in [
+        "## 2b. MLX folders  [",
+        "-- model: mlx/tiny-mlx",
+        "Gate: MLX models are supported on this system.",
+        "inspection: architecture qwen3",
+        "config.json declares 4 bits, group size 32",
+        "load: ready in",
+        "prompt 'capital': ",
+        "prompt 'code': ",
+        "prompt 'pt': ",
+        "no golden is recorded for MLX folders",
+        "repeat run: every prompt gave the identical continuation",
+        "speed:",
+        "memory after unload",
+        "Final state: done",
+    ] {
+        assert!(txt.contains(want), "the report lacks {want:?}:\n{txt}");
+    }
+    let dir = r.dir.display().to_string();
+    for bad in [dir.as_str(), TOKEN, KEY] {
+        assert!(!txt.contains(bad), "the report leaks {bad:?}:\n{txt}");
+    }
+    let js = r.report_json().await;
+    assert_eq!(find_item(&js, "mlx", "inspection").unwrap()["status"], "PASS");
+    assert_eq!(js["counts"]["fail"], 0, "{js}");
+}
+
+/// Fails with `BURITI_PLANT_B1=6` (a difference between the two runs is hidden).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_mlx_folder_that_answers_differently_twice_is_a_fail() {
+    let r = rig().await;
+    r.add_mlx("tiny-mlx", true);
+    r.mlx_gate(true);
+    r.fake.vary.store(true, Ordering::SeqCst);
+    r.post("/helpme/start", json!({ "mlx": ["mlx/tiny-mlx"] })).await;
+    let st = r.wait_state(&["done", "failed", "stopped"], 120).await;
+    assert_eq!(st["state"], "done", "{st}");
+    let js = r.report_json().await;
+    let it = find_item(&js, "mlx", "repeat run 'capital'").unwrap_or_else(|| panic!("the failed repeat run is not in the report: {js}"));
+    assert_eq!(it["status"], "FAIL", "{it}");
+    assert!(js["counts"]["fail"].as_u64().unwrap() >= 1);
+    assert!(find_item(&js, "mlx", "repeat run").is_none_or(|i| i["status"] != "PASS" || i["name"] != "repeat run"), "the summary line must not say PASS");
+}
+
+/// Fails with `BURITI_PLANT_B1=7` (a refusal is reported as a PASS) and `=3` (the folder path leaks through the refusal message).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_the_inspection_refuses_is_a_fail_for_the_catalog_and_a_finding_for_the_user_and_is_never_loaded() {
+    let r = rig().await;
+    let catalog_id = crate::catalog_mlx::MLX_CATALOG[0].id;
+    r.add_mlx(catalog_id, false); // no tokenizer.json
+    r.add_mlx("my-own-folder", false);
+    r.mlx_gate(true);
+    let (s, b) = r.post("/helpme/start", json!({ "mlx": [format!("mlx/{catalog_id}"), "mlx/my-own-folder"] })).await;
+    assert_eq!(s, 200, "{b}");
+    let st = r.wait_state(&["done", "failed", "stopped"], 120).await;
+    assert_eq!(st["state"], "done", "{st}");
+    assert_eq!(r.fake.started.lock().unwrap().len(), 0, "a refused folder is never loaded");
+    let js = r.report_json().await;
+    let items: Vec<&Value> = js["sections"].as_array().unwrap().iter().find(|s| s["id"] == "mlx").unwrap()["items"].as_array().unwrap().iter().filter(|i| i["name"] == "inspection").collect();
+    assert_eq!(items.len(), 2, "{js}");
+    let status_of = |m: &str| items.iter().find(|i| i["model"] == m).map(|i| i["status"].as_str().unwrap().to_string());
+    assert_eq!(status_of(&format!("mlx/{catalog_id}")).as_deref(), Some("FAIL"));
+    assert_eq!(status_of("mlx/my-own-folder").as_deref(), Some("FINDING"));
+    assert!(items.iter().all(|i| i["detail"].as_str().unwrap().contains("the folder is refused")), "the reason is given");
+    let (_, txt) = r.get("/helpme/report?format=txt").await;
+    let dir = r.dir.display().to_string();
+    assert!(!txt.contains(&dir), "the folder path leaked through the refusal message:\n{txt}");
+}
+
+/// Fails with `BURITI_PLANT_B1=1` (a stop is ignored).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_during_an_mlx_load_ends_the_job_and_gives_the_settings_back() {
+    let r = rig().await;
+    r.add_mlx("tiny-mlx", true);
+    r.mlx_gate(true);
+    r.fake.start_ms.store(120_000, Ordering::SeqCst); // the load never ends by itself
+    let before = r.settings_json().await;
+    let (s, _) = r.post("/helpme/start", json!({ "mlx": ["mlx/tiny-mlx"] })).await;
+    assert_eq!(s, 200);
+    r.wait_log("Step: MLX folder mlx/tiny-mlx", 30).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let t0 = Instant::now();
+    stopped_cleanly(&r, &before, 15).await;
+    assert!(t0.elapsed() < Duration::from_secs(10), "a stop is honoured at once, not after the load");
+    let js = r.report_json().await;
+    assert!(find_item(&js, "mlx", "load").is_none_or(|i| i["status"] != "PASS"), "a load that never ended is not a PASS");
+}
+
+/// An MLX start with nothing chosen anywhere is still `err_hm_no_model`; an unknown MLX id is `err_hm_bad_model`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mlx_choices_are_validated_like_the_others() {
+    let r = rig().await;
+    r.mlx_gate(true);
+    let (s, b) = r.post("/helpme/start", json!({ "mlx": [], "mlx_download": [] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_no_model"), "{b}");
+    let (s, b) = r.post("/helpme/start", json!({ "mlx": ["mlx/../../etc"] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"), "{b}");
+    let (s, b) = r.post("/helpme/start", json!({ "mlx_download": ["no-such-folder"] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"), "{b}");
+    // 10 MB free is not enough for any catalog folder
+    r.st.downloads.set_free_space_fn(Arc::new(|_| Some(10 * 1024 * 1024)));
+    let (s, b) = r.post("/helpme/start", json!({ "mlx_download": [crate::catalog_mlx::MLX_CATALOG[0].id] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_disk"), "{b}");
+    assert_eq!(r.fake.started.lock().unwrap().len(), 0);
 }

@@ -14,6 +14,20 @@ const WEB = path.join(__dirname, "..", "web");
 const SRC = fs.readFileSync(path.join(WEB, "helpme.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
 const KEYS = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "helpme-keys-en.json"), "utf8").replace(/^﻿/, ""));
+// the keys of the MLX choices (also in the new-keys file handed to the translators; the lead merges them into the fixture above)
+Object.assign(KEYS, {
+  hm_mlx: "MLX folders (macOS only)",
+  hm_mlx_hint: "Model folders in Apple's MLX format. Each ticked folder is inspected, loaded alone, run on the fixed prompts twice, timed and unloaded.",
+  hm_s_mlx: "Test {n} MLX folder(s): inspect, load, run the fixed prompts twice, measure speed and unload each",
+});
+const MLX_PLAN = (supported) => ({
+  supported, reason_code: supported ? null : "err_mlx_platform",
+  installed: [
+    { id: "mlx/qwen3-0.6b-4bit", name: "mlx/qwen3-0.6b-4bit", size_mb: 330, fits: "fits", has_golden: false },
+    { id: "mlx/big-70b-4bit", name: "mlx/big-70b-4bit", size_mb: 40000, fits: "nofit", has_golden: false },
+  ],
+  downloadable: [{ id: "qwen3-1.7b-4bit", name: "Qwen3-1.7B-4bit", size_mb: 950, has_golden: false, installed: false }],
+});
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle(n = 6) { for (let i = 0; i < n; i++) await tick(); }
 
@@ -189,6 +203,31 @@ const SCEN = {
     assert.equal(p.$("hm-gpu").checked, false);
     assert.match(p.text("hm-gpu-h"), /No usable graphics card/);
   },
+  async mlxChoices(src) { // where MLX can run the folders are listed, the fitting installed ones are ticked, and the choices are sent
+    const plan = PLAN(); plan.mlx = MLX_PLAN(true);
+    const p = await boot0(src, { server: { plan } });
+    await p.openModal();
+    assert.ok(p.$("hm-fs-mlx"), "the MLX list is on the window");
+    assert.ok(p.$("hm-x-0").checked, "an installed MLX folder that fits is ticked by default");
+    assert.ok(p.$("hm-x-1").disabled && !p.$("hm-x-1").checked, "one that does not fit cannot be ticked");
+    assert.ok(!p.$("hm-xd-0").checked, "nothing is downloaded unless the user ticks it");
+    await p.tickBox("hm-xd-0", true);
+    assert.match(p.text("hm-steps"), /Test 2 MLX folder/);
+    assert.match(p.text("hm-total"), /\b4 model\(s\)/);
+    await p.click("hm-start");
+    const b = p.calls("/helpme/start")[0].body;
+    assert.deepEqual(b.mlx, ["mlx/qwen3-0.6b-4bit"]);
+    assert.deepEqual(b.mlx_download, ["qwen3-1.7b-4bit"]);
+  },
+  async mlxGate(src) { // where the plan says MLX cannot run nothing of it is shown or sent
+    const plan = PLAN(); plan.mlx = MLX_PLAN(false);
+    const p = await boot0(src, { server: { plan } });
+    await p.openModal();
+    assert.equal(p.$("hm-fs-mlx"), null, "no MLX list where MLX cannot run");
+    await p.click("hm-start");
+    const b = p.calls("/helpme/start")[0].body;
+    assert.ok(!("mlx" in b) && !("mlx_download" in b), "no MLX field is sent: " + JSON.stringify(b));
+  },
 };
 
 test("scenarios pass on the real source", async () => { for (const [name, f] of Object.entries(SCEN)) await f(SRC).catch((e) => { e.message = name + ": " + e.message; throw e; }); });
@@ -199,6 +238,8 @@ const PLANTS = {
   stopWired: ["P.stop.onclick = stopJob;", ""],
   copyServerText: ["const ok = await copyText(text);", 'const ok = await copyText("");'],
   gpuNeedsAdapter: ["{ disabled: !gpuOk, describedby", "{ disabled: false, describedby"],
+  mlxChoices: ["if (SEL.mlx.size) body.mlx = [...SEL.mlx];", ""],
+  mlxGate: ["(PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {})", "(PLAN && PLAN.mlx ? PLAN.mlx : {})"],
 };
 for (const [name, [from, to]] of Object.entries(PLANTS)) {
   test("planted bug is caught: " + name, async () => {
