@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.4</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.5</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
@@ -179,6 +179,15 @@
       <li data-i18n="b4b1502a"><strong>公司网络</strong>:设置中可为下载配置代理和额外证书(设置中未配置代理时,在一次测试中下载使用了环境变量 <code>HTTP_PROXY</code> 中的代理;操作系统自带的代理设置不会被读取,因此请在“设置”中填写代理,或设置该环境变量);当某个网站被屏蔽时,提示会指出需要请 IT 放行的网站,并提供可下载的清单,列出每个文件、大小、SHA-256 和地址,便于将模型手动复制到无法上网的电脑。</li>
       <li data-i18n="5354f1c8"><strong>在 API 中按名称选择模型</strong>：<code>model</code> 的 <code>/v1</code> 字段可以指定已安装的模型，Buriti 会先切换到它（一次一个）；未知的名称会被拒绝，而不是由当前已加载的任意模型来回答。每个模型在空闲时保持加载的时长可以按模型分别设置。</li>
       <li data-i18n="f922e454"><strong>llama.cpp 扩展功能</strong>：通过 llama.cpp 使用 SmolVLM 处理图片、针对超出显存的 mixture-of-experts 模型的选项，以及目录中的分片模型文件。仅在极小的模型上检查过；目录中非常大的条目从未下载或运行过。</li>
+      <li data-i18n="98089882"><strong>更多模型支持工具调用</strong>（自有引擎）：提示词和回答解析器现已覆盖 Hermes 和 Qwen、Llama 3、Qwen XML、Granite 3 和 4.2、MiniCPM5、Laguna、Mistral（Nemo、Ministral、Devstral）、SmolLM3、Phi-4-mini、DeepSeek、GigaChat、gpt-oss 和 Gemma 4 的格式。每个提示词都与 llama.cpp 根据真实模板写出的内容做过对比，并在十个模型上检查了一次真实调用（MiniCPM5 2B、Jan v3.5、SmolLM3、Ministral 3、Gemma 4 E4B、Phi-4-mini、Granite 3.1 和 4.2、Qwen 3.5 4B 以及 Ornith）。因没有足够大的计算机而未运行：Mistral Nemo 12B、GigaChat 10B、gpt-oss 20B、Gemma 4 12B、Laguna 和 Devstral。Buriti 只负责把模型的文本变成调用；工具由你的编辑器或智能体来运行。</li>
+      <li data-i18n="1f84edfa"><strong>IQ4_NL 文件处理提示词更快</strong>：自有引擎现在默认重新打包 IQ4_NL 权重。在一台 i7-7500U 上交替运行三轮，提示词处理速度提高了 1.55 到 1.82 倍，与浮点参考的距离没有变化，生成速度的变化只在噪声范围内。设置 <code>BURITI_NO_REPACK_IQ4NL=1</code> 可回到旧的内核。</li>
+      <li data-i18n="fefba276"><strong>固定提示词很长的模型的首次回答</strong>：模型加载后，Buriti 会在后台准备聊天的固定开头，并可在两次运行之间把它保存在磁盘上（<code>BURITI_NO_WARM=1</code> 和 <code>BURITI_NO_PREFIX_CACHE=1</code> 可关闭这些功能）。用 GigaChat 3.1（约 1,100 个固定 token）测量了一次：准备完成后首次回答用了 26.7 秒，冷启动则需要 718 秒，文本完全相同。磁盘副本只在一个小模型上测试过。</li>
+      <li data-i18n="637c323d"><strong>用于推测解码的草稿模型</strong>（可选，默认关闭）：第二个词表相同的小模型提出若干词，由主模型检查，因此输出完全相同。在开发用计算机上，0.5B 模型为 1.5B 模型做草稿反而更慢（每秒 10.9 到 11.4 个 token，对比 14.0），因此除非你在设置中选择草稿模型，否则保持关闭。</li>
+      <li data-i18n="45dff80f"><strong>命名模型</strong>：把一个基础模型连同系统提示词和采样设置以一个名称保存（API 界面），并在 <code>/v1</code>、Anthropic 路由和 Ollama 路由中把该名称用作 <code>model</code>；请求中发送的值优先于已保存的值。只有所有者的计算机可以修改它们，网络中的其他设备不行。</li>
+      <li data-i18n="b3598534"><strong>开发者面板</strong>：已加载的模型及其卸载前的剩余时间、最近几次回答的速度，以及可复制的服务器日志。各行在存储前会清除密钥、网络 PIN 以及地址中问号之后的文本，日志从不保存提示词或回答，网络中的其他设备也无法读取。这种清理不能保证覆盖所有机密。</li>
+      <li data-i18n="db75217b"><strong>配方</strong>（第一版）：直接在界面上构建并运行一系列步骤，无需编辑文件：获取文本或文件、询问模型、翻译、保存结果。内置十一个现成配方（总结、翻译、查找日期和名称、回答关于文档的问题、用通俗语言改写、修正拼写和语法、从会议记录中提取决定和任务、总结并翻译、学习问题、解释难懂的文档、把笔记写成正式电子邮件），提示词已写好，但尚未用真实模型试过。它每次只向模型发送一个请求，可以停止并恢复，且只能在这台计算机上使用。</li>
+      <li data-i18n="9c203036"><strong>用小模型搜索文档</strong>：有标签显示搜索何时开启；如果小模型只用引文作答，聊天会提示不使用搜索重新提问。尚未在真实的小模型上测量。</li>
+      <li data-i18n="4220bd0f"><strong>聊天中更多的代码颜色</strong>：Kotlin、C、C++、C#、SQL、YAML、TOML、Dockerfile 和 PowerShell，以及 JavaScript 模板字符串和正则表达式。</li>
     </ul>
     <p data-i18n="c4426313">目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8-bit）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
     <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>

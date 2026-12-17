@@ -208,7 +208,7 @@ test("every language keeps the text exactly: the pieces join back to the origina
 
 test("JavaScript and TypeScript: keywords, strings, numbers, comments, functions, types", () => {
   has("js", SAMPLES.js, "kw", "const"); has("js", SAMPLES.js, "str", '"a"'); has("js", SAMPLES.js, "com", "// note"); has("js", SAMPLES.js, "num", "0x1f");
-  has("js", SAMPLES.js, "kw", "function"); has("js", SAMPLES.js, "ty", "Foo"); has("js", SAMPLES.js, "kw", "extends"); has("js", SAMPLES.js, "str", "`t ${a}`");
+  has("js", SAMPLES.js, "kw", "function"); has("js", SAMPLES.js, "ty", "Foo"); has("js", SAMPLES.js, "kw", "extends"); has("js", SAMPLES.js, "str", "`t "); has("js", SAMPLES.js, "var", "${"); // template literal: text, then the marked ${ } around the code (A18)
   has("javascript", "go(1)", "fn", "go");
   has("ts", SAMPLES.ts, "kw", "interface"); has("ts", SAMPLES.ts, "ty", "number"); has("ts", SAMPLES.ts, "ty", "string"); has("typescript", SAMPLES.ts, "kw", "async");
 });

@@ -71,6 +71,12 @@
     // no model downloaded: the list says so and a link goes to Models, image generation tab
     P.model_link = h("button", { type: "button", class: "linkbtn", id: "img-go-models", hidden: "" }, "");
     P.model_link.onclick = () => goModels();
+    // an attention card at the top of the screen while no image model is downloaded (the link next to the model list is easy to miss)
+    P.nomodel_h = h("strong", { id: "img-nomodel-h" }, "");
+    P.nomodel_t = h("p", { style: "margin:6px 0 0" }, "");
+    P.nomodel_btn = h("button", { type: "button", class: "btn", id: "img-nomodel-btn" }, "");
+    P.nomodel_btn.onclick = () => goModels();
+    P.nomodel = h("div", { class: "card warn", id: "img-nomodel", role: "group", "aria-labelledby": "img-nomodel-h", hidden: "" }, P.nomodel_h, P.nomodel_t, h("div", { class: "row" }, P.nomodel_btn));
     P.prompt = h("textarea", { id: "img-prompt", rows: "3", maxlength: "4000", autocomplete: "off", spellcheck: "true", oninput: () => paintForm() });
     P.size = h("select", { id: "img-size" });
     P.steps = h("input", { id: "img-steps", type: "number", min: "1", max: "50", inputmode: "numeric", oninput: () => { STEPS_DIRTY = true; } });
@@ -146,7 +152,7 @@
     // the models (download, delete) stay in Models; drawing and the pictures have their own screen, "Create image" (#img-screen)
     const screen = document.getElementById("img-screen");
     root.replaceChildren(P.title, P.intro, P.slow, P.banner, P.msg, P.models_h, P.none, P.list, P.why_busy, ...(screen ? [] : [P.notice, P.card, P.galcard]));
-    if (screen) screen.replaceChildren(P.notice, P.card, P.galcard);
+    if (screen) screen.replaceChildren(P.nomodel, P.notice, P.card, P.galcard);
     paintTexts();
   }
 
@@ -154,6 +160,7 @@
     setText(P.title, T("img_title"));
     setText(P.intro, T("img_intro"));
     setText(P.model_link, T("img_go_models"));
+    setText(P.nomodel_h, T("img_nomodel_h")); setText(P.nomodel_t, T("img_nomodel_t")); setText(P.nomodel_btn, T("img_go_models"));
     setText(P.slow, T("img_intro_slow"));
     setText(P.models_h, T("img_models_h"));
     setText(P.none, T("img_catalog_empty"));
@@ -281,6 +288,7 @@
     const ins = installed(), none = !ins.length;
     const key = none ? "none:" + T("img_no_model_opt") : ins.map((e) => e.id).join("|");
     P.model.disabled = none; P.model_link.hidden = !none;
+    P.nomodel.hidden = !(CAT && none); // not before the catalog is known: no flash of the card while it loads
     if (P.model_key !== key) {
       P.model_key = key;
       const cur = P.model.value;

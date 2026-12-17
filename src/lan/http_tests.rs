@@ -182,7 +182,7 @@ async fn body() {
 
     // ---- /api/lan/* never from the network, even with a paired token
     let n_before = nsess();
-    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair")] {
+    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair"), ("GET", "/api/named-models"), ("PUT", "/api/named-models/x"), ("DELETE", "/api/named-models/x"), ("GET", "/api/recipes"), ("PUT", "/api/recipes/x"), ("POST", "/api/recipes/run"), ("GET", "/api/recipes/run"), ("POST", "/api/recipes/run/cancel"), ("POST", "/api/recipes/run/reveal"), ("POST", "/api/recipes/run/resume")] {
         let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }
@@ -280,6 +280,29 @@ async fn body() {
     disable_now();
     c.ok("history: switching the access off forgets the sharing", !share_history(), "");
     prime(vec![me], true);
+
+    // ---- developer screen (A18-DEVSCREEN): the server log and the answer speed are for the owner's computer only
+    prime(vec![me], true);
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("dev: a device pairs", code, 200);
+    let tok_d = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
+    for path in ["/api/dev/state", "/api/devlog", "/api/dev/anything"] {
+        let (code, text) = call(gate_port, "GET", path, Some(&good_host), Some(&tok_d), None, None).await;
+        c.ok(&format!("dev: a paired device is refused on {path}"), code == 403 && !text.contains("lines"), format!("got {code}"));
+    }
+    let (code, _) = call(gate_port, "GET", "/api/dev/state", Some(&good_host), None, None, None).await;
+    c.ok("dev: an unpaired caller is refused too", code == 401 || code == 403, code);
+    let (code, text) = call(loop_port, "GET", "/api/dev/state", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok(
+        "dev: the owner on the loopback reads the state",
+        code == 200 && serde_json::from_str::<Value>(&text).map(|v| v["lines"].is_array() && v["answers"].is_array() && v["models"].is_array()).unwrap_or(false),
+        &text,
+    );
+    let (code, _) = call(loop_port, "GET", "/api/dev/state", Some(&lh), None, None, None).await;
+    c.code("dev: the loopback still needs the session token", code, 401);
+    // nothing that guards the session may reach the log through a request line
+    let (_, text) = call(loop_port, "GET", "/api/dev/state", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok("dev: the log holds neither the session token nor the PIN", !text.contains(REAL_TOKEN) && !text.contains(PIN), "secret in the log");
 
     // ---- PIN lock
     prime(vec![me], true);

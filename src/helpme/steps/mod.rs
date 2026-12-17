@@ -273,5 +273,6 @@ pub fn run_settings(saved: &Settings, kind: &str, processor: &str, model: &str, 
     s.lora = Vec::new();
     s.fim_model = String::new();
     s.fim_model_path = String::new();
+    s.draft_model = String::new(); // the battery measures the model alone
     s
 }

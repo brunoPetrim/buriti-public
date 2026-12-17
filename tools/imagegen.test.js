@@ -572,3 +572,12 @@ test("the decoder drop-down has teeth: shown for every model, a lost choice, or 
     }, "the planted bug must be seen: " + from);
   }
 });
+
+// owner's request (2026-12-17): while no image model is downloaded, the Create image screen opens with an attention card (the warn colour) that says so
+// and leads to the models; it must not flash while the catalog is still loading (it waits for CAT) and it is the first thing on the screen.
+test("an attention card at the top of Create image while no image model is downloaded", () => {
+  assert.ok(/id: "img-nomodel"/.test(SRC) && /class: "card warn", id: "img-nomodel"/.test(SRC), "a card with the warn colour");
+  assert.ok(/P\.nomodel\.hidden = !\(CAT && none\)/.test(SRC), "shown only when the catalog is known and nothing is installed");
+  assert.ok(/screen\.replaceChildren\(P\.nomodel, P\.notice, P\.card, P\.galcard\)/.test(SRC), "first on the screen");
+  assert.ok("img_nomodel_h" in KEYS && "img_nomodel_t" in KEYS, "its two English texts exist");
+});

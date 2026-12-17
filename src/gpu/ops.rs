@@ -320,8 +320,8 @@ mod tests {
     const FFN: usize = 4864;
     const QWEN_THETA: f32 = 1_000_000.0;
 
-    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<GpuDevice> {
-        match GpuDevice::open(sel) {
+    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<crate::gpu::device::TestGpu> {
+        match crate::gpu::device::open_serialized(sel) {
             Ok(d) => {
                 println!("[{what}] adapter: {} ({}, {})", d.name(), d.report.backend, d.report.device_type);
                 Some(d)

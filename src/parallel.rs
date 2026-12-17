@@ -174,6 +174,17 @@ pub fn fim_reserve_mb(s: &crate::config::Settings, paths: &crate::config::Paths)
     bytes.map_or(0, |b| crate::fim::resident_need_mb(b, s.ctx_size) as u64)
 }
 
+/// RAM the draft model of speculative decoding is expected to take next to the chat model (0 if none, turned off or not the own
+/// engine). The same estimate as the resident autocomplete model (weights repacked, its KV cache and buffers): the draft has a
+/// session of the chat model's context.
+pub fn draft_reserve_mb(s: &crate::config::Settings) -> u64 {
+    if s.engine_kind != "native" || s.draft_model.is_empty() || s.speculative == "off" {
+        return 0;
+    }
+    let bytes = std::fs::metadata(&s.draft_model).ok().map(|m| m.len());
+    bytes.map_or(0, |b| crate::fim::resident_need_mb(b, s.ctx_size) as u64)
+}
+
 /// RAM the LoRA adapters of the settings will take, in MiB (D127): the size of the files, doubled because an F16 adapter becomes f32
 /// matrices in the own engine (an estimate: llama.cpp keeps them in the file's type).
 pub fn lora_reserve_mb(s: &crate::config::Settings) -> u64 {
@@ -262,7 +273,7 @@ pub async fn plan_handler(State(st): State<Shared>) -> Json<Value> {
             ctx: s.ctx_size,
             cpu_threads: engine_threads(s.threads),
             gpu,
-            reserved_mb: fim_reserve_mb(&s, &paths) + lora_reserve_mb(&s),
+            reserved_mb: fim_reserve_mb(&s, &paths) + lora_reserve_mb(&s) + draft_reserve_mb(&s),
         }))
     })
     .await
@@ -377,5 +388,17 @@ mod tests {
         let b = SlotsInput { kv_bytes_per_token: kv_plan_bytes(128 * 1024, "llama", 128, true, "q8_0"), ..a };
         assert!(slots_plan(&b).per_slot_mb < slots_plan(&a).per_slot_mb);
         assert!(slots_plan(&b).slots >= slots_plan(&a).slots);
+    }
+
+    #[test]
+    fn the_draft_model_reserves_memory_only_when_it_will_be_used() {
+        // any existing file stands in for the draft model: only its size matters here
+        let exe = std::env::current_exe().unwrap().to_string_lossy().to_string();
+        let on = crate::config::Settings { engine_kind: "native".into(), draft_model: exe.clone(), ..Default::default() };
+        assert!(draft_reserve_mb(&on) > 400, "weights + KV + buffers: at least the 400 MiB of buffers");
+        assert_eq!(draft_reserve_mb(&crate::config::Settings { speculative: "off".into(), ..on.clone() }), 0, "speculative decoding off: never loaded");
+        assert_eq!(draft_reserve_mb(&crate::config::Settings { engine_kind: "llama".into(), ..on.clone() }), 0, "llama.cpp: not used");
+        assert_eq!(draft_reserve_mb(&crate::config::Settings { draft_model: String::new(), ..on.clone() }), 0, "none chosen");
+        assert_eq!(draft_reserve_mb(&crate::config::Settings { draft_model: format!("{exe}.missing"), ..on }), 0, "a missing file reserves nothing");
     }
 }

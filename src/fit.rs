@@ -733,13 +733,13 @@ pub fn engine_of(s: &crate::config::Settings) -> EngineKind {
     }
 }
 
-/// RAM that other parts reserve for these settings: the autocomplete model and the LoRA adapters (the functions the plans use) and the
+/// RAM that other parts reserve for these settings: the autocomplete model, the draft model and the LoRA adapters (the functions the plans use) and the
 /// extra requests when the user fixed a number of them (an automatic number never takes more than a quarter of what is left).
 pub fn reserved_mb(s: &crate::config::Settings, paths: &crate::config::Paths, model: &ModelSpec, ctx: u32) -> u64 {
     // only the own engine has the 8-bit cache (llama.cpp's slots stay f16 here)
     let kv_type = if s.engine_kind == "native" { s.kv_type.as_str() } else { "f16" };
     let extra = model.arch.as_ref().map_or(0, |a| slots_extra_mb(&s.parallel, &a.clone().with_kv_type(kv_type), ctx));
-    crate::parallel::fim_reserve_mb(s, paths) + crate::parallel::lora_reserve_mb(s) + extra
+    crate::parallel::fim_reserve_mb(s, paths) + crate::parallel::lora_reserve_mb(s) + crate::parallel::draft_reserve_mb(s) + extra
 }
 
 /// MiB of the extra requests of a fixed `parallel` setting (same arithmetic as `SlotsPlan::extra_mb`); 0 for `auto` and for 1.

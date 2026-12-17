@@ -123,8 +123,8 @@ mod tests {
     const TOKENS: usize = 70; // more than one tile of 64 tokens and not a multiple of it
     const CAP: usize = 128; // the capacity the grid is sized for
 
-    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<GpuDevice> {
-        match GpuDevice::open(sel) {
+    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<crate::gpu::device::TestGpu> {
+        match crate::gpu::device::open_serialized(sel) {
             Ok(d) => {
                 println!("[{what}] adapter: {} ({}, {})", d.name(), d.report.backend, d.report.device_type);
                 Some(d)

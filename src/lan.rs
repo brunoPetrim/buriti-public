@@ -77,6 +77,11 @@ pub fn share_history() -> bool {
 /// Request header the gate puts on every request that came from the network (any value the client sent is replaced).
 const REMOTE_HEADER: &str = "x-buriti-remote";
 
+/// Did this request come through the network gate? (Recipes read and write files of this computer: owner only.)
+pub fn from_network(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(REMOTE_HEADER)
+}
+
 /// The conversation store for a request: the real one for this computer, a separate empty one for a device of the network unless the
 /// owner chose to share the history.
 pub fn history_store(st: &Shared, headers: &axum::http::HeaderMap) -> crate::history::HistoryStore {
@@ -88,6 +93,12 @@ pub fn history_store(st: &Shared, headers: &axum::http::HeaderMap) -> crate::his
     } else {
         st.history.clone()
     }
+}
+
+/// The PIN now, only while the access is on (the developer log cleans it out of every line).
+pub fn current_pin() -> Option<String> {
+    let l = lan();
+    (l.on && !l.pin.is_empty()).then(|| l.pin.clone())
 }
 
 fn lan() -> std::sync::MutexGuard<'static, Inner> {
@@ -327,7 +338,10 @@ enum Kind {
 fn classify(path: &str, method: &Method) -> Kind {
     if path == "/api/lan/pair" && method == Method::POST {
         Kind::Pair
-    } else if path == "/api/lan" || path.starts_with("/api/lan/") {
+    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) {
+        Kind::Manage
+    } else if !crate::devlog::plant(4) && (path == "/api/devlog" || path == "/api/dev" || path.starts_with("/api/dev/")) {
+        // the developer screen (server log, speed of the answers): the owner's computer only (A18-DEVSCREEN)
         Kind::Manage
     } else if path == "/api" || path.starts_with("/api/") || path == "/v1" || path.starts_with("/v1/") {
         Kind::Api
@@ -574,6 +588,19 @@ mod tests {
         assert_eq!(classify("/api/lan/disable", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/lan", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/lanx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/dev/state", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/devlog", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/devx", &Method::GET), Kind::Api);
+        // named custom models: owner only (loopback), never from the network
+        for m in [Method::GET, Method::PUT, Method::DELETE, Method::POST] {
+            assert_eq!(classify("/api/named-models", &m), Kind::Manage);
+            assert_eq!(classify("/api/named-models/x", &m), Kind::Manage);
+        }
+        assert_eq!(classify("/api/named-modelsx", &Method::GET), Kind::Api);
+        // recipes read and write files of this computer: never from the network (A18-RECIPES)
+        assert_eq!(classify("/api/recipes", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/recipes/run", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/recipesx", &Method::GET), Kind::Api);
         assert_eq!(classify("/api/settings", &Method::PUT), Kind::Api);
         assert_eq!(classify("/v1/chat/completions", &Method::POST), Kind::Api);
         assert_eq!(classify("/api/chat", &Method::POST), Kind::Api);

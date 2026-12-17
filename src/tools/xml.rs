@@ -302,6 +302,162 @@ pub(super) fn render(msgs: &[M], tools: &[Tool], next: bool) -> Result<Vec<ChatM
     Ok(out)
 }
 
+// ------------------------------------------------------------------ chat templates with their own layout (D270)
+
+/// The XML-call chat templates whose prompt layout differs from the Qwen3-Coder ones above. Both write the calls exactly as the 30B-A3B
+/// template does (`<tool_call>\n<function=NAME>\n<parameter=K>\nV\n</parameter>\n</function>\n</tool_call>`, values with `| string` or `tojson`) and read
+/// them with the same parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Qwen3.5 (and the fine-tunes that keep its template: Ornith, Jan): the tools go FIRST in the system block, one `tool | tojson` per line, and the
+    /// system text of the client comes AFTER the call instructions; no default system text; a tool turn is one user turn without a trailing newline.
+    Qwen35,
+    /// Granite 4.2: the system text first, then `# Tools` with one object per tool written by the `tool_to_json` macro of the template; an assistant
+    /// message with calls is `<think></think>` + its text + one newline + the calls, each followed by a newline; a tool turn ends with a newline.
+    Granite4,
+}
+
+const CHAT_TOOLS_HEAD: &str = "# Tools\n\nYou have access to the following functions:\n\n<tools>";
+
+/// The macro `tool_to_json` of the Granite 4.2 template: `{"k": <tojson>, ...}` for every key of the function except `defer_loading` and `strict`.
+fn granite_tool_json(tool: &J) -> Option<String> {
+    let f = tool.get("function").unwrap_or(tool);
+    let J::Obj(items) = f else { return None };
+    if matches!(f.get("defer_loading"), Some(J::Bool(true))) {
+        return None; // `tool.defer_loading is not defined or not tool.defer_loading`
+    }
+    let parts: Vec<String> = items.iter().filter(|(k, _)| k.as_str() != "defer_loading" && k.as_str() != "strict").map(|(k, v)| format!("\"{k}\": {}", v.render(Style::Spaced))).collect();
+    Some(format!("{{{}}}", parts.join(", ")))
+}
+
+/// Messages -> the chat messages the tokenizer wraps in its turn tags, for the templates of `Kind`.
+pub(super) fn render_chat(kind: Kind, msgs: &[M], tools: &[Tool]) -> Result<Vec<ChatMsg>, String> {
+    let mut out = Vec::new();
+    let mut first = 0usize; // messages consumed by the system block
+    let mut sys = String::new();
+    match kind {
+        Kind::Qwen35 => {
+            // `merged_system`: the first system message and one more right after it, each trimmed, joined by a newline; any later system message is skipped
+            if let Some(M::Sys(a)) = msgs.first() {
+                sys = a.trim().to_string();
+                first = 1;
+                if let Some(M::Sys(b)) = msgs.get(1) {
+                    sys = format!("{sys}\n{}", b.trim());
+                    first = 2;
+                }
+            }
+        }
+        Kind::Granite4 => {
+            if let Some(M::Sys(a)) = msgs.first() {
+                sys = a.clone();
+                first = 1;
+            }
+        }
+    }
+    if tools.is_empty() {
+        if first > 0 {
+            out.push(msg("system", sys));
+        }
+    } else {
+        let mut s = String::new();
+        if kind == Kind::Granite4 {
+            s.push_str(&sys);
+            if !sys.is_empty() {
+                s.push_str("\n\n");
+            }
+        }
+        s.push_str(CHAT_TOOLS_HEAD);
+        for t in tools {
+            match kind {
+                Kind::Qwen35 => {
+                    s.push('\n');
+                    s.push_str(&q4_tool_json(&t.json));
+                }
+                Kind::Granite4 => {
+                    if let Some(j) = granite_tool_json(&t.json) {
+                        s.push('\n');
+                        s.push_str(&j);
+                    }
+                }
+            }
+        }
+        s.push_str("\n</tools>");
+        s.push_str(INSTRUCTIONS);
+        if kind == Kind::Qwen35 && !sys.is_empty() && !plant(22) {
+            s.push_str("\n\n");
+            s.push_str(&sys);
+        }
+        out.push(msg("system", s));
+    }
+    let rest = &msgs[first..];
+    let mut i = 0;
+    while i < rest.len() {
+        match &rest[i] {
+            M::Sys(s) => {
+                // Granite writes a later system message as a block of its own; Qwen3.5 skips it
+                if kind == Kind::Granite4 {
+                    out.push(msg("system", s.clone()));
+                }
+            }
+            M::User(s) => out.push(msg("user", s.clone())),
+            M::Asst(c, calls) if calls.is_empty() => out.push(msg("assistant", c.clone())),
+            M::Asst(c, calls) => {
+                let mut s = String::new();
+                let text = c.trim();
+                match kind {
+                    Kind::Qwen35 => {
+                        s.push_str(text);
+                        for (n, call) in calls.iter().enumerate() {
+                            if n == 0 {
+                                if !text.is_empty() {
+                                    s.push_str(if plant(20) { "\n" } else { "\n\n" });
+                                }
+                            } else {
+                                s.push('\n');
+                            }
+                            s.push_str(&call_text(&call.name, &call.args, false)?);
+                        }
+                    }
+                    Kind::Granite4 => {
+                        // `<think></think>` is put in front by the tokenizer when the text has no think tag; the template then writes the text and
+                        // a newline (also when the text is empty), then every call followed by a newline
+                        s.push_str(text);
+                        s.push('\n');
+                        for call in calls {
+                            s.push_str(&call_text(&call.name, &call.args, false)?);
+                            if !plant(21) {
+                                s.push('\n');
+                            }
+                        }
+                    }
+                }
+                out.push(msg("assistant", s));
+            }
+            M::Tool(_) => {
+                if i == 0 && first == 0 {
+                    return Err("A `tool` message cannot be the first message of the conversation.".into());
+                }
+                // consecutive tool messages form ONE user turn
+                let mut s = String::new();
+                while let Some(M::Tool(c)) = rest.get(i) {
+                    if !s.is_empty() {
+                        s.push('\n');
+                    }
+                    s.push_str(&format!("<tool_response>\n{c}\n</tool_response>"));
+                    i += 1;
+                }
+                if kind == Kind::Granite4 && !plant(23) {
+                    s.push('\n');
+                }
+                out.push(msg("user", s));
+                continue;
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
 // ------------------------------------------------------------------ output side
 
 fn openers(offered: &[String]) -> Vec<String> {
@@ -313,7 +469,9 @@ fn openers(offered: &[String]) -> Vec<String> {
 
 /// Where the first call starts (a `<tool_call>` or a naked `<function=NAME>` of an offered function).
 pub(super) fn find_open(text: &str, offered: &[String]) -> Option<usize> {
-    openers(offered).iter().filter_map(|o| text.find(o.as_str())).min()
+    // an opener inside the reasoning (before the last `</think>`) is not a call (`clients::answer_start`)
+    let from = super::clients::answer_start(text);
+    openers(offered).iter().filter_map(|o| text[from..].find(o.as_str())).min().map(|p| p + from)
 }
 
 /// How many bytes at the end of `pending` could still turn into an opener (they are held back in a stream).
@@ -358,7 +516,7 @@ fn kinds_text(mask: u8) -> String {
 
 /// The value of one parameter by the declared type: string-only = the text as written; mixed = JSON first, then text;
 /// no string allowed = it must be JSON of an allowed type.
-fn typed(raw: &str, p: &XmlParam) -> Result<J, String> {
+pub(super) fn typed(raw: &str, p: &XmlParam) -> Result<J, String> {
     if p.kinds == STR && !plant(4) {
         return Ok(J::Str(raw.to_string()));
     }

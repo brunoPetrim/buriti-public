@@ -353,6 +353,9 @@ async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Resu
 /// The lease to run one request on the model it names (or on the loaded one). May swap the model first.
 pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Response> {
     let gate = gate(st);
+    // a named custom model runs on its base model (`named_models.rs`)
+    let base = crate::named_models::redirect(st, requested).await?;
+    let requested = base.as_deref().or(requested);
     let requested = requested.map(str::trim).filter(|n| !n.is_empty());
     loop {
         let cur = st.settings.read().await.clone();

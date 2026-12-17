@@ -18,16 +18,16 @@ use serde_json::{json, Value};
 use crate::{idle::KeepInfo, server::Shared};
 
 /// Lines and answers kept (the oldest leave first).
-pub const LOG_LINES: usize = 200;
+pub const LOG_LINES: usize = 500;
 pub const LOG_ANSWERS: usize = 50;
-/// Longest log line kept, in characters.
-const LINE_MAX: usize = 240;
 /// Ollama reports a model that never unloads about 292 years ahead (`math.MaxInt64` nanoseconds).
 const FOREVER_SECS: i64 = 9_223_372_036;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub ts: i64,
+    /// `info`, `warn` or `error` (see `devlog::level_of`)
+    pub level: &'static str,
     pub text: String,
 }
 
@@ -35,7 +35,10 @@ pub struct Line {
 pub struct Answer {
     pub ts: i64,
     pub model: String,
+    /// prompt tokens (0 when the engine did not report them), generated tokens and the time of the whole answer; never any text
+    pub prompt: u64,
     pub tokens: u64,
+    pub ms: u64,
     pub tps: f64,
 }
 
@@ -48,25 +51,26 @@ pub struct Ring {
 
 impl Ring {
     pub fn log(&mut self, ts: i64, text: &str) {
-        // one line, no control characters (a path could carry them), bounded
-        let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LINE_MAX).collect();
+        // one line, cleaned of secrets, prompts' paths and queries, bounded: done HERE, where the line is made (devlog.rs)
+        let clean = if crate::devlog::plant(5) { text.to_string() } else { crate::devlog::clean(text) };
         if self.lines.len() >= LOG_LINES {
             self.lines.pop_front();
         }
-        self.lines.push_back(Line { ts, text: clean });
+        let level = crate::devlog::level_of(&clean);
+        self.lines.push_back(Line { ts, level, text: clean });
     }
 
-    pub fn answer(&mut self, ts: i64, model: &str, tokens: u64, tps: f64) {
+    pub fn answer(&mut self, ts: i64, model: &str, prompt: u64, tokens: u64, tps: f64, ms: u64) {
         if self.answers.len() >= LOG_ANSWERS {
             self.answers.pop_front();
         }
-        self.answers.push_back(Answer { ts, model: model.chars().take(120).collect(), tokens, tps });
+        self.answers.push_back(Answer { ts, model: crate::devlog::clean(model).chars().take(120).collect(), prompt, tokens, tps, ms });
     }
 
     pub fn to_json(&self) -> Value {
         json!({
-            "lines": self.lines.iter().map(|l| json!({ "ts": l.ts, "text": l.text })).collect::<Vec<_>>(),
-            "answers": self.answers.iter().map(|a| json!({ "ts": a.ts, "model": a.model, "tokens": a.tokens, "tps": (a.tps * 10.0).round() / 10.0 })).collect::<Vec<_>>(),
+            "lines": self.lines.iter().map(|l| json!({ "ts": l.ts, "level": l.level, "text": l.text })).collect::<Vec<_>>(),
+            "answers": self.answers.iter().map(|a| json!({ "ts": a.ts, "model": a.model, "prompt_tokens": a.prompt, "tokens": a.tokens, "ms": a.ms, "tps": (a.tps * 10.0).round() / 10.0 })).collect::<Vec<_>>(),
         })
     }
 }
@@ -86,8 +90,8 @@ pub fn log(text: impl AsRef<str>) {
 }
 
 /// Records the speed of one finished answer.
-pub fn answer(model: &str, tokens: u64, tps: f64) {
-    ring().lock().unwrap_or_else(|e| e.into_inner()).answer(now_secs(), model, tokens, tps);
+pub fn answer(model: &str, prompt: u64, tokens: u64, tps: f64, ms: u64) {
+    ring().lock().unwrap_or_else(|e| e.into_inner()).answer(now_secs(), model, prompt, tokens, tps, ms);
 }
 
 /// One request line of the access log (`/v1` and the Ollama routes).
@@ -166,8 +170,18 @@ async fn devlog() -> Json<Value> {
     Json(ring().lock().unwrap_or_else(|e| e.into_inner()).to_json())
 }
 
+/// `GET /api/dev/state`: the loaded models, the last answers and the log in ONE call (the developer screen). Served to the owner's
+/// computer only: `lan::classify` treats `/api/dev/*` and `/api/devlog` as loopback-only.
+async fn dev_state(State(st): State<Shared>) -> Json<Value> {
+    let mut v = ring().lock().unwrap_or_else(|e| e.into_inner()).to_json();
+    v["models"] = snapshot(&st).await["models"].clone();
+    v["log_max"] = json!(LOG_LINES);
+    v["answers_max"] = json!(LOG_ANSWERS);
+    Json(v)
+}
+
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/loaded", get(loaded)).route("/devlog", get(devlog))
+    Router::new().route("/loaded", get(loaded)).route("/devlog", get(devlog)).route("/dev/state", get(dev_state))
 }
 
 #[cfg(test)]
@@ -185,21 +199,38 @@ mod tests {
         for i in 0..(LOG_LINES + 25) {
             r.log(i as i64, &format!("line {i}"));
         }
+        r.log(5, "POST /v1/chat/completions 503 9 ms");
+        assert_eq!(r.to_json()["lines"].as_array().unwrap().last().unwrap()["level"], "error");
         r.log(1, "a\nb\r\tc");
         r.log(2, &"x".repeat(1000));
         let j = r.to_json();
         let lines = j["lines"].as_array().unwrap();
         assert_eq!(lines.len(), LOG_LINES);
-        assert_eq!(lines[0]["text"], "line 27", "the oldest left first");
+        assert_eq!(lines[0]["text"], "line 28", "the oldest left first");
         assert_eq!(lines[LOG_LINES - 2]["text"], "a b  c", "control characters become spaces");
-        assert_eq!(lines[LOG_LINES - 1]["text"].as_str().unwrap().len(), LINE_MAX);
+        assert_eq!(lines[LOG_LINES - 1]["text"].as_str().unwrap().chars().count(), crate::devlog::LINE_MAX);
+        assert_eq!(lines[0]["level"], "info");
         for i in 0..(LOG_ANSWERS + 3) {
-            r.answer(i as i64, "m.gguf", 10, 12.345);
+            r.answer(i as i64, "m.gguf", 7, 10, 12.345, 900);
         }
         let j = r.to_json();
         assert_eq!(j["answers"].as_array().unwrap().len(), LOG_ANSWERS);
         assert_eq!(j["answers"][0]["tps"], 12.3);
         assert_eq!(j["answers"][0]["ts"], 3);
+        assert_eq!(j["answers"][0]["prompt_tokens"], 7);
+        assert_eq!(j["answers"][0]["ms"], 900);
+        assert!(j["answers"][0].get("text").is_none() && j["answers"][0].get("prompt").is_none(), "an answer record holds numbers only");
+    }
+
+    #[test]
+    fn the_ring_cleans_the_line_where_it_is_made() {
+        crate::devlog::add_secret("a18-ring-secret-77");
+        let mut r = Ring::default();
+        r.log(1, "GET /v1/models/a18-ring-secret-77 200 1 ms");
+        r.answer(2, "a18-ring-secret-77.gguf", 3, 4, 5.0, 6);
+        let all = r.to_json().to_string();
+        assert!(!all.contains("a18-ring-secret-77"), "{all}");
+        assert!(r.to_json()["lines"][0]["text"].as_str().unwrap().starts_with("GET /v1/models/"));
     }
 
     #[test]

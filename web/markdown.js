@@ -220,7 +220,8 @@
   // ---------------------------------------------------------------- syntax highlighting
   // A small lexer per language, no dependencies. It only SPLITS the code into pieces and names each piece with a class from a fixed list
   // (the pieces always join back into exactly the original text); the drawing layer shows each piece as a text node, in a <span> when it has a class.
-  // Languages: JavaScript, TypeScript, JSON, Go, Rust, Python, Java, PHP, HTML (with the <script> and <style> inside it), CSS, shell/curl, markdown.
+  // Languages: JavaScript, TypeScript, JSON, Go, Rust, Python, Java, PHP, HTML (with the <script> and <style> inside it), CSS, shell/curl, markdown,
+  // Kotlin, C, C++, C#, SQL, YAML, TOML, Dockerfile, PowerShell (A18).
   // Anything else, and anything over MAX_HL characters, is shown as plain text. It is meant to make an answer easier to read, not to be a parser:
   // an unusual construct can get the wrong colour, but never a wrong character.
   const MAX_HL = 40000;
@@ -237,20 +238,95 @@
   const num = { re: re("\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b"), c: "num" };
   function ident(kw, ty, opts) {
     return { re: re("[A-Za-z_$\\u00c0-\\uffff][\\w$\\u00c0-\\uffff]*"), c: (m, code, i) => {
-      const w = m[0];
-      if (kw && kw.has(w)) return "kw";
-      if (ty && ty.has(w)) return "ty";
+      const w = m[0], lw = opts && opts.ci ? w.toLowerCase() : w;
+      if (kw && kw.has(lw)) return "kw";
+      if (ty && ty.has(lw)) return "ty";
       if (/^\s*\(/.test(code.slice(i + w.length, i + w.length + 40))) return "fn";
       if (!(opts && opts.noCaps) && /^[A-Z]/.test(w) && /[a-z]/.test(w)) return "ty"; // PascalCase names; ALL_CAPS constants stay plain
       return "";
     } };
   }
+  // Helpers of the A18 languages. A rule with `multi(code, i)` returns null (no match) or { n, toks } (n characters, already split); a rule
+  // whose `c` function returns null also declines, and the next rule is tried.
+  const lineHead = (code, i) => (i <= 0 ? "" : code.slice(code.lastIndexOf("\n", i - 1) + 1, i));
+  const nestedBlock = { multi: (code, i) => {
+    if (code[i] !== "/" || code[i + 1] !== "*") return null;
+    let d = 1, j = i + 2;
+    while (j < code.length && d > 0) {
+      if (code[j] === "/" && code[j + 1] === "*") { d++; j += 2; }
+      else if (code[j] === "*" && code[j + 1] === "/") { d--; j += 2; }
+      else j++;
+    }
+    j = Math.min(j, code.length);
+    return { n: j - i, toks: [{ c: "com", s: code.slice(i, j) }] };
+  } };
+  // JavaScript template literal: the text is a string, ${ and } are marked, the expression inside is lexed as JavaScript (nested up to any depth)
+  const tplx = { multi: (code, i) => {
+    if (code[i] !== "`") return null;
+    const toks = [], n = code.length;
+    const push = (c, a, b) => { if (b > a) toks.push({ c, s: code.slice(a, b) }); };
+    let j = i + 1, from = i;
+    while (j < n) {
+      const ch = code[j];
+      if (ch === "\\") { j += 2; continue; }
+      if (ch === "`") { j++; push("str", from, j); return { n: j - i, toks }; }
+      if (ch === "$" && code[j + 1] === "{") {
+        push("str", from, j); push("var", j, j + 2);
+        let depth = 1, k = j + 2;
+        while (k < n && depth > 0) {
+          const c2 = code[k];
+          if (c2 === "{") { depth++; k++; }
+          else if (c2 === "}") { depth--; k++; }
+          else if (c2 === '"' || c2 === "'") { k++; while (k < n && code[k] !== c2 && code[k] !== "\n") k += code[k] === "\\" ? 2 : 1; k++; }
+          else if (c2 === "`") { const x = tplx.multi(code, k); k += x.n; }
+          else k++;
+        }
+        k = Math.min(k, n);
+        const closed = depth === 0, innerEnd = closed ? k - 1 : k;
+        for (const t of lex(code.slice(j + 2, innerEnd), RULES.js)) toks.push(t);
+        if (closed) push("var", k - 1, k);
+        from = k; j = k; continue;
+      }
+      j++;
+    }
+    push("str", from, n);
+    return { n: n - i, toks };
+  } };
+  const KW_BEFORE_RE = words("return typeof instanceof in of new delete void throw case do else yield await");
+  // a regular expression literal: only where an expression can start (after an operator, a bracket, a comma or such a keyword)
+  const regexLit = { re: re("/(?![/*])(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\\\n])*\\]|[^/\\\\\\n\\[])+/[a-z]*"), c: (m, code, i) => {
+    let k = i - 1;
+    while (k >= 0 && " \t\r\n".includes(code[k])) k--;
+    if (k < 0) return "str";
+    const p = code[k];
+    if (/[\w$]/.test(p)) {
+      let a = k; while (a > 0 && /[\w$]/.test(code[a - 1])) a--;
+      return KW_BEFORE_RE.has(code.slice(a, k + 1)) ? "str" : null;
+    }
+    return ")]\"'`".includes(p) ? null : "str";
+  } };
+  const preproc = { re: re("#[ \\t]*[A-Za-z_]\\w*"), c: (m, code, i) => (/^[ \t]*$/.test(lineHead(code, i)) ? "kw" : null) };
+  const includeHdr = { re: re("<[^>\\n]*>"), c: (m, code, i) => (/^[ \t]*#[ \t]*(?:include|import)[ \t]*$/.test(lineHead(code, i)) ? "str" : null) };
+  const cNum = { re: re("(?:0[xX][0-9a-fA-F']+|0[bB][01']+|\\d[\\d']*(?:\\.\\d*)?(?:[eE][+-]?\\d+)?|\\.\\d+)[uUlLfFzZ]*\\b"), c: "num" };
   const KW_JS = words("break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new of return super switch this throw try typeof var void while with yield async await static get set null true false undefined NaN Infinity from as");
   const KW_TS = new Set([...KW_JS, ...words("interface type enum implements namespace declare readonly public private protected abstract keyof infer is satisfies override")]);
   const TY_TS = words("any unknown never string number boolean object symbol bigint void");
   const KW_GO = words("break default func interface select case defer go map struct chan else goto package switch const fallthrough if range type continue for import return var nil true false iota");
   const TY_GO = words("string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64 complex128 bool byte rune error any comparable");
   const KW_RUST = words("as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while");
+  const KW_C = words("auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while true false NULL nullptr");
+  const TY_C = words("char double float int long short signed unsigned void bool _Bool size_t ssize_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t uintptr_t intptr_t ptrdiff_t FILE wchar_t");
+  const KW_CPP = new Set([...KW_C, ...words("alignas alignof and and_eq asm bitand bitor catch class compl concept consteval constexpr constinit const_cast co_await co_return co_yield decltype delete dynamic_cast explicit export final friend mutable namespace new noexcept not not_eq operator or or_eq override private protected public reinterpret_cast requires static_assert static_cast template this thread_local throw try typeid typename using virtual xor xor_eq")]);
+  const TY_CPP = new Set([...TY_C, ...words("char8_t char16_t char32_t string string_view wstring vector map set unordered_map unordered_set list array pair tuple optional variant unique_ptr shared_ptr weak_ptr nullptr_t auto")]);
+  const KW_CS = words("abstract as base break case catch checked class const continue default delegate do else enum event explicit extern false finally fixed for foreach goto if implicit in interface internal is lock namespace new null operator out override params private protected public readonly ref return sealed sizeof stackalloc static struct switch this throw true try typeof unchecked unsafe using virtual volatile while var async await record partial yield nameof with when required init get set");
+  const TY_CS = words("bool byte char decimal double float int long object sbyte short string uint ulong ushort void dynamic");
+  const KW_KT = words("as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while by catch constructor finally get import init set abstract actual annotation companion const crossinline data enum expect external final infix inline inner internal lateinit noinline open operator out override private protected public reified sealed suspend tailrec vararg");
+  const TY_KT = words("Int Long Short Byte Float Double Boolean Char String Unit Any Nothing Array List Map Set MutableList MutableMap MutableSet Pair Triple Sequence Regex Result");
+  const KW_SQL = words("select from where and or not in is null like between exists case when then else end as on join inner left right full outer cross natural using group by order having limit offset union all distinct intersect except insert into values update set delete create alter drop table view index database schema column add constraint primary key foreign references unique check default if begin commit rollback transaction with recursive over partition asc desc true false returning truncate grant revoke explain analyze cascade restrict trigger procedure function returns return declare cursor for while loop temporary temp materialized replace rename to escape ilike similar any some collate top");
+  const TY_SQL = words("int integer bigint smallint tinyint serial bigserial decimal numeric real float double precision varchar char text boolean bool date time timestamp timestamptz datetime interval json jsonb uuid blob bytea bit money nvarchar nchar");
+  const KW_DOCKER = words("from run cmd label maintainer expose env add copy entrypoint volume user workdir arg onbuild stopsignal healthcheck shell");
+  const KW_PS = words("begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach from function if in param process return switch throw trap try until using var while workflow");
+  const OP_PS = words("eq ne gt ge lt le like notlike match notmatch contains notcontains in notin replace and or not xor is isnot as band bor bxor bnot shl shr split join f ceq cne cgt cge clt cle clike cmatch ieq ine igt ige ilt ile ilike imatch");
   const TY_RUST = words("i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Result Box Some None Ok Err");
   const KW_PY = words("and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield match case self");
   const TY_PY = words("int str float list dict set tuple bool bytes object type");
@@ -259,11 +335,11 @@
   const KW_SH = words("if then else elif fi for while until do done case esac function in export local return exit sudo set unset source echo cd");
 
   const RULES = {
-    js: [WS, cLine, cBlock, tpl, dq, sq, num, ident(KW_JS)],
-    ts: [WS, cLine, cBlock, tpl, dq, sq, num, ident(KW_TS, TY_TS)],
+    js: [WS, cLine, cBlock, tplx, dq, sq, regexLit, num, ident(KW_JS)],
+    ts: [WS, cLine, cBlock, tplx, dq, sq, regexLit, num, ident(KW_TS, TY_TS)],
     json: [WS, cLine, cBlock, { re: re('"(?:\\\\.|[^"\\\\\\n])*"(?=\\s*:)'), c: "key" }, dq, { re: re("-?\\b\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b"), c: "num" }, { re: re("\\b(?:true|false|null)\\b"), c: "kw" }],
     go: [WS, cLine, cBlock, tpl, dq, sq, num, ident(KW_GO, TY_GO)],
-    rust: [WS, cLine, cBlock, dq, { re: re("'(?:\\\\.|[^'\\\\\\n])'"), c: "str" }, { re: re("'[A-Za-z_]\\w*\\b"), c: "ty" }, { re: re("#!?\\[[^\\]\\n]*\\]?"), c: "fn" }, { re: re("[A-Za-z_]\\w*!(?=[(\\[{])"), c: "fn" }, num, ident(KW_RUST, TY_RUST)],
+    rust: [WS, cLine, nestedBlock, dq, { re: re("'(?:\\\\.|[^'\\\\\\n])'"), c: "str" }, { re: re("'[A-Za-z_]\\w*\\b"), c: "ty" }, { re: re("#!?\\[[^\\]\\n]*\\]?"), c: "fn" }, { re: re("[A-Za-z_]\\w*!(?=[(\\[{])"), c: "fn" }, num, ident(KW_RUST, TY_RUST)],
     python: [WS, hashLine, { re: re('[rRbBfFuU]{0,2}"""[\\s\\S]*?(?:"""|$)'), c: "str" }, { re: re("[rRbBfFuU]{0,2}'''[\\s\\S]*?(?:'''|$)"), c: "str" },
       { re: re('[rRbBfFuU]{1,2}"(?:\\\\.|[^"\\\\\\n])*"?'), c: "str" }, { re: re("[rRbBfFuU]{1,2}'(?:\\\\.|[^'\\\\\\n])*'?"), c: "str" }, dq, sq, { re: re("@[A-Za-z_][\\w.]*"), c: "fn" }, num, ident(KW_PY, TY_PY)],
     java: [WS, cLine, cBlock, { re: re('"""[\\s\\S]*?(?:"""|$)'), c: "str" }, dq, sq, { re: re("@[A-Za-z_]\\w*"), c: "fn" }, num, ident(KW_JAVA)],
@@ -274,6 +350,47 @@
         if (KW_SH.has(m[0])) return "kw";
         let k = i - 1; while (k >= 0 && (code[k] === " " || code[k] === "\t")) k--;
         return k < 0 || "\n|&;(".includes(code[k]) ? "fn" : "";
+      } }],
+    kotlin: [WS, cLine, nestedBlock, { re: re('"""[\\s\\S]*?(?:"""|$)'), c: "str" }, dq, sq, { re: re("@[A-Za-z_]\\w*"), c: "fn" }, { re: re("(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)[uUlLfF]*\\b"), c: "num" }, ident(KW_KT, TY_KT)],
+    c: [WS, cLine, cBlock, preproc, includeHdr, dq, sq, cNum, ident(KW_C, TY_C)],
+    cpp: [WS, cLine, cBlock, preproc, includeHdr, { re: re('R"([^()\\\\\\s]{0,16})\\([\\s\\S]*?\\)\\1"'), c: "str" }, dq, sq, cNum, ident(KW_CPP, TY_CPP)],
+    csharp: [WS, cLine, cBlock, preproc, { re: re('"""[\\s\\S]*?(?:"""|$)'), c: "str" }, { re: re('(?:\\$@|@\\$|@)"(?:""|[^"])*"?'), c: "str" }, { re: re('\\$"(?:\\\\.|[^"\\\\\\n])*"?'), c: "str" }, dq, sq,
+      { re: re("(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)[uUlLfFdDmM]*\\b"), c: "num" }, ident(KW_CS, TY_CS)],
+    sql: [WS, { re: re("--[^\\n]*"), c: "com" }, cBlock, { re: re("\\$(\\w*)\\$[\\s\\S]*?(?:\\$\\1\\$|$)"), c: "str" }, { re: re("'(?:''|[^'])*'?"), c: "str" },
+      { re: re('"(?:""|[^"\\n])*"?'), c: "var" }, { re: re("`[^`\\n]*`?"), c: "var" }, { re: re("@\\w+|\\$\\d+"), c: "var" },
+      { re: re(":[A-Za-z_]\\w*"), c: (m, code, i) => (code[i - 1] === ":" ? null : "var") }, num, ident(KW_SQL, TY_SQL, { ci: true, noCaps: true })],
+    yaml: [WS, { re: re("#[^\\n]*"), c: (m, code, i) => (i === 0 || " \t\n".includes(code[i - 1]) ? "com" : null) },
+      { re: re("(?:---|\\.\\.\\.)(?=[ \\t\\r\\n]|$)"), c: (m, code, i) => (lineHead(code, i) === "" ? "kw" : null) },
+      { re: re("(?:\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:''|[^'\\n])*'|[^\\s#:'\"\\[\\]{},&*!|>%@`-][^:\\n#]*?)(?=[ \\t]*:(?:[ \\t\\r\\n]|$))"), c: (m, code, i) => (/^[ \t]*(?:-[ \t]+)*(?:\? )?$/.test(lineHead(code, i)) ? "key" : null) },
+      dq, { re: re("'(?:''|[^'\\n])*'?"), c: "str" }, { re: re("[&*][\\w-]+"), c: "var" }, { re: re("!{1,2}[\\w./-]*"), c: "ty" },
+      { re: re("[|>][-+0-9]*(?=[ \\t]*(?:#[^\\n]*)?(?:\\r?\\n|$))"), c: (m, code, i) => (/(?::|-)[ \t]*$/.test(lineHead(code, i)) ? "kw" : null) },
+      { re: re("(?:true|false|null|True|False|Null|TRUE|FALSE|NULL|yes|no|on|off|~)(?=[ \\t]*(?:[#,\\]}\\r\\n]|$))"), c: "kw" },
+      { re: re("[-+]?(?:0[xX][0-9a-fA-F]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?=[ \\t]*(?:[#,\\]}\\r\\n]|$))"), c: "num" },
+      { re: re("[A-Za-z_][\\w.-]*"), c: "" }],
+    toml: [WS, hashLine, { re: re("\\[\\[?[^\\]\\n]*\\]?\\]?"), c: (m, code, i) => (/^[ \t]*$/.test(lineHead(code, i)) ? "ty" : null) },
+      { re: re('"(?:\\\\.|[^"\\\\\\n])*"(?=[ \\t]*[=.])'), c: (m, code, i) => (/^[ \t]*(?:[\w.-]+[ \t]*\.[ \t]*)*$/.test(lineHead(code, i)) ? "key" : null) },
+      { re: re('"""[\\s\\S]*?(?:"""|$)'), c: "str" }, { re: re("'''[\\s\\S]*?(?:'''|$)"), c: "str" }, dq, { re: re("'[^'\\n]*'?"), c: "str" },
+      { re: re("[A-Za-z0-9_-]+(?:[ \\t]*\\.[ \\t]*[A-Za-z0-9_-]+)*(?=[ \\t]*=)"), c: (m, code, i) => (/^[ \t]*$/.test(lineHead(code, i)) ? "key" : null) },
+      { re: re("\\d{4}-\\d{2}-\\d{2}(?:[Tt ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:[Zz]|[+-]\\d{2}:\\d{2})?)?|\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?"), c: "num" },
+      { re: re("\\b(?:true|false)\\b"), c: "kw" },
+      { re: re("[-+]?(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?|inf|nan)(?![\\w.-])"), c: "num" },
+      { re: re("[A-Za-z_][\\w-]*"), c: "" }],
+    dockerfile: [WS, { re: re("#[^\\n]*"), c: (m, code, i) => (/^[ \t]*$/.test(lineHead(code, i)) ? "com" : null) }, dq, { re: re("'[^'\\n]*'?"), c: "str" },
+      { re: re("\\$(?:\\{[^}\\n]*\\}?|[A-Za-z_]\\w*)"), c: "var" }, { re: re("--?[A-Za-z][\\w-]*"), c: "flag" }, num,
+      { re: re("[A-Za-z_][\\w.-]*"), c: (m, code, i) => {
+        const lw = m[0].toLowerCase(), head = lineHead(code, i);
+        if (KW_DOCKER.has(lw) && (/^[ \t]*$/.test(head) || /^[ \t]*onbuild[ \t]+$/i.test(head))) return "kw";
+        return lw === "as" && /^[ \t]*from\b/i.test(head) ? "kw" : "";
+      } }],
+    powershell: [WS, { re: re("<#[\\s\\S]*?(?:#>|$)"), c: "com" }, hashLine, { re: re('@"[ \\t]*\\r?\\n[\\s\\S]*?(?:\\r?\\n"@|$)'), c: "str" }, { re: re("@'[ \\t]*\\r?\\n[\\s\\S]*?(?:\\r?\\n'@|$)"), c: "str" },
+      { re: re('"(?:`[\\s\\S]|""|[^"`])*"?'), c: "str" }, { re: re("'(?:''|[^'])*'?"), c: "str" },
+      { re: re("\\$(?:\\{[^}\\n]*\\}?|[A-Za-z_?^$][\\w]*(?::\\w+)?)"), c: "var" },
+      { re: re("\\[[A-Za-z][\\w.]*(?:\\[\\])?(?:,[ ]?[A-Za-z][\\w.]*)*\\]"), c: "ty" },
+      { re: re("-[A-Za-z]\\w*"), c: (m) => (OP_PS.has(m[0].slice(1).toLowerCase()) ? "kw" : "flag") }, num,
+      { re: re("[A-Za-z_][\\w]*(?:-[A-Za-z]\\w*)*"), c: (m) => {
+        const w = m[0];
+        if (KW_PS.has(w.toLowerCase())) return "kw";
+        return /^[A-Z][a-z]+-\w+/.test(w) ? "fn" : "";
       } }],
     md: [{ re: re("^#{1,6}[ \\t][^\\n]*", "m"), c: "kw" }, { re: re("^(?:`{3,}|~{3,})[^\\n]*", "m"), c: "com" }, { re: re("^(?:-{3,}|\\*{3,})[ \\t]*$", "m"), c: "com" },
       { re: re("^[ \\t]*\\|?[ \\t]*:?-{2,}:?[ \\t]*(?:\\|[ \\t]*:?-{2,}:?[ \\t]*)*\\|?[ \\t]*$", "m"), c: "com" }, { re: re("^>[^\\n]*", "m"), c: "com" },
@@ -314,11 +431,20 @@
     while (i < n) {
       let hit = false;
       for (const r of rules) {
+        if (r.multi) {
+          const x = r.multi(code, i);
+          if (!x) continue;
+          if (plain) { put("", plain); plain = ""; }
+          for (const t of x.toks) put(t.c, t.s);
+          i += x.n; hit = true; break;
+        }
         r.re.lastIndex = i;
         const m = r.re.exec(code);
         if (m && m[0].length) {
+          const c = typeof r.c === "function" ? r.c(m, code, i) : r.c;
+          if (c === null) continue;
           if (plain) { put("", plain); plain = ""; }
-          put(typeof r.c === "function" ? r.c(m, code, i) : r.c, m[0]);
+          put(c, m[0]);
           i += m[0].length; hit = true; break;
         }
       }
@@ -368,6 +494,10 @@
     js: "js", javascript: "js", mjs: "js", cjs: "js", jsx: "js", node: "js", nodejs: "js", ts: "ts", typescript: "ts", tsx: "ts",
     json: "json", jsonc: "json", json5: "json", jsonl: "json", go: "go", golang: "go", rust: "rust", rs: "rust", python: "python", py: "python", python3: "python",
     java: "java", php: "php", html: "html", htm: "html", xml: "html", svg: "html", css: "css", scss: "css",
+    kotlin: "kotlin", kt: "kotlin", kts: "kotlin", c: "c", h: "c", cpp: "cpp", "c++": "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", hxx: "cpp", cplusplus: "cpp",
+    csharp: "csharp", cs: "csharp", "c#": "csharp", sql: "sql", mysql: "sql", postgresql: "sql", postgres: "sql", pgsql: "sql", psql: "sql", sqlite: "sql", plsql: "sql", tsql: "sql",
+    yaml: "yaml", yml: "yaml", toml: "toml", dockerfile: "dockerfile", docker: "dockerfile", containerfile: "dockerfile",
+    powershell: "powershell", ps1: "powershell", pwsh: "powershell", ps: "powershell", psm1: "powershell",
     curl: "shell", sh: "shell", bash: "shell", zsh: "shell", shell: "shell", console: "shell", md: "md", markdown: "md",
   };
   // when the model gave no language: a few cheap, safe guesses
@@ -378,6 +508,8 @@
     if (/^<(!doctype|html|head|body|div|span|svg|\?xml)/i.test(t)) return "html";
     if (/^(\$ )?(curl|wget|git|npm|pip|docker|cargo|sudo)\b/.test(t)) return "shell";
     if (/^package\s+\w+\s*\n/.test(t)) return "go";
+    if (/^#include\s*[<"]/.test(t)) return "cpp";
+    if (/^FROM\s+[\w.\/:@${}-]+(?:\s+AS\s+\w+)?\s*\n/.test(t)) return "dockerfile";
     if (/^(use std|fn main|pub fn|#!\[)/.test(t)) return "rust";
     if (/^(def \w+\(|from \w+ import |import \w+\n)/.test(t)) return "python";
     return null;

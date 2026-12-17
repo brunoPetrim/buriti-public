@@ -26,6 +26,16 @@ function srchOnlyCitations(text) {
   const r = srchStrip(String(text || ""));
   return r.cut > 0 && r.letters < 20;
 }
+// "Ask again without the search" (A18): the button under a citations-only answer arms this for ONE send of the same question,
+// within SRCH_SKIP_MS; the next call of srchSkipTake always clears it, so the search is never left off by mistake.
+const SRCH_SKIP_MS = 60000;
+let srchSkipText = null, srchSkipAt = 0;
+function srchSkipArm(text, now) { srchSkipText = String(text || "").trim() || null; srchSkipAt = now; }
+function srchSkipTake(text, now) {
+  const hit = srchSkipText !== null && srchSkipText === String(text || "").trim() && now - srchSkipAt <= SRCH_SKIP_MS;
+  srchSkipText = null;
+  return hit;
+}
 // ---- end of pure part
 
 const srchDlg = () => $("srchdlg");
@@ -48,9 +58,9 @@ function renderSearchBar() {
   const sel = h("select", { id: "srch-n" }, ["0", "2", "4", "8", "16"].map((v) => h("option", { value: v }, v === "0" ? t("srch_n_auto") : v)));
   sel.value = SRCH_N;
   sel.onchange = () => { SRCH_N = sel.value; try { localStorage.setItem("buriti-search-n", SRCH_N); } catch {} };
-  bar.replaceChildren(ico("folder", 16), h("span", { class: "where" }, fmt(t("srch_active"), { path: SEARCH.path })),
+  bar.replaceChildren(ico("folder", 16), h("span", { class: "chip ok", id: "srch-chip" }, t("srch_chip")), h("span", { class: "where" }, fmt(t("srch_active"), { path: SEARCH.path })),
     h("label", { for: "srch-n" }, t("srch_n_label")), sel,
-    h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); $("docs-btn").focus(); } }, t("srch_off")));
+    h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); $("docs-btn").focus(); announce(t("srch_off_said")); } }, t("srch_off")));
 }
 
 // ---------- the dialog

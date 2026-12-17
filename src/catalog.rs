@@ -265,7 +265,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "granite-4.2-3b",
         name: "Granite 4.2 3B (Q4_K_M)",
-        desc: "IBM's Granite 4.2 (3B, 128k context) with a thinking mode, built for reasoning, code and tool calling in 12 tested languages. Tool calls are not available on the own engine yet.",
+        desc: "IBM's Granite 4.2 (3B, 128k context) with a thinking mode, built for reasoning, code and tool calling in 12 tested languages. Tool calls work on the own engine (the prompt matches llama.cpp's; the call is not forced, so a small model can still get the format wrong).",
         file: "granite-4.2-3b-Q4_K_M.gguf",
         url: "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/main/granite-4.2-3b-Q4_K_M.gguf",
         size: 2_244_011_552,
@@ -289,7 +289,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "smollm3-3b",
         name: "SmolLM3 3B (Q4_K_M)",
-        desc: "Hugging Face's SmolLM3 (3B, 64k context, 128k with YaRN) with /think and /no_think modes. Six languages natively. Tool calls are not available on the own engine yet.",
+        desc: "Hugging Face's SmolLM3 (3B, 64k context, 128k with YaRN) with /think and /no_think modes. Six languages natively. Tool calls work on the own engine (the prompt follows the model's template; the call is not forced, so a small model can still get the format wrong).",
         file: "SmolLM3-Q4_K_M.gguf",
         url: "https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/resolve/main/SmolLM3-Q4_K_M.gguf",
         size: 1_915_305_312,
@@ -1817,6 +1817,30 @@ pub const CATALOG: &[CatalogEntry] = &[
         translation: false,
         rerank: false,
     },
+    CatalogEntry {
+        id: "qwen4-35b-a3b-iq1s",
+        name: "Qwen 4 35B-A3B (UD-IQ1_S, large)",
+        desc: "The 35B model at about 1.5 bits per weight: 21.3 GB in 2 files (the first, 9.8 GB, is the main file; the second, 11.5 GB, is a table read from the disk a few rows at a time); it needs about 16 GB of RAM for the main file. Expect a large quality loss and slow answers on a CPU. Alibaba's Qwen4 mixture-of-experts model (3B active per token, 1M-token context); it thinks before answering and calls tools. Text only here. The own engine tries it first in an experimental mode: nobody has compared it with llama.cpp on the real file yet. Apache 2.0 licence.",
+        file: "Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
+        url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
+        size: 21_272_334_624,
+        sha256: "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee",
+        min_ram_gb: 16,
+        native: false,
+        provider: "Alibaba Cloud (Qwen)",
+        released: "2026-12",
+        params: "35B (3B active)",
+        ctx_k: 1024,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: true,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+    },
     // D239 (2026-12-12): large models, data only (native false, nothing tested at this size on this machine). Studies ms1 and ms2.
     CatalogEntry {
         id: "qwen3.8-27b",
@@ -1917,7 +1941,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "qwen3-coder-next",
         name: "Qwen3-Coder-Next (Q4_K_M, huge)",
-        desc: "HUGE: 48.4 GB in 4 files; it needs about 56 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp for now. Alibaba's coding-agent model: a mixture-of-experts of 80B parameters with 3B active (Gated DeltaNet hybrid, 256k context, no thinking mode). Apache 2.0 licence.",
+        desc: "HUGE: 48.4 GB in 4 files; it needs about 56 GB of RAM (the whole file for the first run) plus the disk space. Nothing was tested at this size by the Buriti developers; the own engine tries it first in an experimental mode, and llama.cpp stays as the alternative if it fails. Alibaba's coding-agent model: a mixture-of-experts of 80B parameters with 3B active (Gated DeltaNet hybrid, 256k context, no thinking mode). Apache 2.0 licence.",
         file: "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf",
         url: "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf",
         size: 48_410_992_032,
@@ -1941,7 +1965,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "qwen3-coder-next-iq1s",
         name: "Qwen3-Coder-Next (UD-IQ1_S, huge)",
-        desc: "HUGE: 21.5 GB in one file; it needs about 24 GB of RAM. The smallest quantization of the 80B coding model (about 1.6 bits per weight): expect a large quality loss. Nothing was tested at this size by the Buriti developers; it runs only through llama.cpp for now. Mixture-of-experts, 3B active parameters, 256k context, no thinking mode. Apache 2.0 licence.",
+        desc: "HUGE: 21.5 GB in one file; it needs about 24 GB of RAM. The smallest quantization of the 80B coding model (about 1.6 bits per weight): expect a large quality loss. Nothing was tested at this size by the Buriti developers; the own engine tries it first in an experimental mode, and llama.cpp stays as the alternative if it fails. Mixture-of-experts, 3B active parameters, 256k context, no thinking mode. Apache 2.0 licence.",
         file: "Qwen3-Coder-Next-UD-IQ1_S.gguf",
         url: "https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-UD-IQ1_S.gguf",
         size: 21_508_749_344,
@@ -2269,6 +2293,7 @@ pub const NATIVE_EXPERIMENTAL: &[&str] = &[
     "glm-5.3-flash-iq1s",
     "qwen4-35b-a3b",
     "qwen4-35b-a3b-iq2",
+    "qwen4-35b-a3b-iq1s",
     "gpt-oss-20b",
     "bge-m3",
     "bge-reranker-v2-m3",
@@ -2356,6 +2381,13 @@ pub const SPLITS: &[SplitModel] = &[
         parts: &[
             SplitPart { file: "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", size: 11_876_524_128, sha256: "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b" },
             SplitPart { file: "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", size: 11_520_258_240, sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" },
+        ],
+    },
+    SplitModel {
+        model_id: "qwen4-35b-a3b-iq1s",
+        parts: &[
+            SplitPart { file: "Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf", size: 9_752_076_384, sha256: "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee" },
+            SplitPart { file: "Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf", url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf", size: 11_520_258_240, sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" },
         ],
     },
     SplitModel {
@@ -2558,7 +2590,7 @@ mod tests {
             }
             assert_eq!(own_engine_tries(e), e.native || NATIVE_EXPERIMENTAL.contains(&e.id), "{}", e.id);
         }
-        for id in ["bge-m3", "bge-reranker-v2-m3", "embeddinggemma-300m", "glm-ocr", "granite-docling-258m", "qwen3.8-27b", "qwen3.8-flash-next", "glm-5.3-iq1s", "glm-5.3-flash", "glm-5.3-flash-iq1s", "qwen4-35b-a3b", "qwen4-35b-a3b-iq2", "qwen3-coder-next-iq1s", "deepseek-r1-0528-qwen3-8b", "devstral-small-2-24b", "deepseek-v2-lite-chat", "laguna-xs-2.1", "laguna-s-2.1", "qwen3-coder-next"] {
+        for id in ["bge-m3", "bge-reranker-v2-m3", "embeddinggemma-300m", "glm-ocr", "granite-docling-258m", "qwen3.8-27b", "qwen3.8-flash-next", "glm-5.3-iq1s", "glm-5.3-flash", "glm-5.3-flash-iq1s", "qwen4-35b-a3b", "qwen4-35b-a3b-iq2", "qwen4-35b-a3b-iq1s", "qwen3-coder-next-iq1s", "deepseek-r1-0528-qwen3-8b", "devstral-small-2-24b", "deepseek-v2-lite-chat", "laguna-xs-2.1", "laguna-s-2.1", "qwen3-coder-next"] {
             assert_eq!(native_state(find(id).unwrap()), "experimental", "{id}");
         }
         // the encoder gate: an experimental encoder runs in the own engine, no longer only a verified one or the diagnostic switch

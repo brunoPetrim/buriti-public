@@ -48,6 +48,7 @@ pub async fn build(headless: bool) -> Result<(Built, Paths), String> {
     let api_key = paths.load_or_create_api_key()?;
     // panic record (redacted, no content) in buriti-data/crash/ for the next start (D143)
     crate::report::install_panic_hook(&paths.home, vec![token.clone(), api_key.clone()]);
+    crate::devlog::init(vec![token.clone(), api_key.clone()], vec![paths.home.display().to_string()]);
 
     let (listener, port, port_note) = if headless {
         let l = tokio::net::TcpListener::bind(("127.0.0.1", 0u16)).await.map_err(|e| format!("could not open a local port: {e}"))?;

@@ -1,0 +1,287 @@
+[
+  {
+    "version": 1,
+    "id": "summarize-document",
+    "title": "Summarize a document",
+    "description": "Reads a document, summarizes each part, then joins the partial summaries into five bullet points.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The document to summarize"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0.2,
+        "prompt": "Summarize this part of a document in 3 or 4 short sentences. Reply in the same language as the text. Write only the summary.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.2,
+        "prompt": "Below are the summaries of consecutive parts of one document. Combine them into one summary of at most 5 bullet points, in the same language as the summaries. Write only the bullet points.\n\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "summary.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "translate-document",
+    "title": "Translate a document",
+    "description": "Translates the text of a document, part by part, and saves the translation.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The document to translate"
+      },
+      {
+        "kind": "translate",
+        "language": "English"
+      },
+      {
+        "kind": "save",
+        "name": "translation.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "extract-dates-names",
+    "title": "Extract the dates and names from a text",
+    "description": "Lists every date and every person name that is written in the text, without repeats.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The text to read"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0,
+        "prompt": "List every date and every person's name that is written in the text below. Write one item per line, exactly as 'Date: ...' or 'Name: ...'. Use only what is written in the text. If there is nothing, write 'none'.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0,
+        "prompt": "Merge the lists below into one list without repeated items. Keep only the lines that start with 'Date:' or 'Name:' and drop the 'none' lines. Write only the list.\n\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "dates-and-names.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "answer-questions",
+    "title": "Answer a list of questions about a document",
+    "description": "Answers your questions using only the text of a short document. Edit the questions in the step before running.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The document with the answers"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.1,
+        "prompt": "Answer each question using only the text below. If the text does not say, answer 'not in the text'. Number the answers like the questions and reply in the language of the questions.\n\nQuestions:\n1. What is this document about?\n2. Who wrote it or who is it for?\n3. Which dates are mentioned?\n\nText:\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "answers.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "plain-language",
+    "title": "Rewrite a text in plain language",
+    "description": "Rewrites a hard text in short sentences and common words, part by part, keeping every fact, and saves it.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The text to make easier to read"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0.3,
+        "prompt": "Rewrite the text below in plain, simple language that a person with little schooling can understand. Use short sentences and common words, explain a hard term briefly the first time it appears, keep every fact and every number, and do not add anything new. Reply in the same language as the text. Write only the rewritten text.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "plain-language.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "proofread",
+    "title": "Fix spelling and grammar",
+    "description": "Corrects the spelling, accents, punctuation and grammar of each part without changing the meaning, and saves the corrected text.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The text to correct"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0,
+        "prompt": "Correct the spelling, accents, punctuation and grammar of the text below. Do not change the meaning or the style, do not change words that are already correct, and do not add or remove sentences. Reply in the same language as the text. Write only the corrected text.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "corrected.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "meeting-notes",
+    "title": "Decisions and tasks from meeting notes",
+    "description": "Reads the notes of a meeting and lists the decisions and the tasks (who, what and when, if written), without repeats.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The notes of the meeting"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0,
+        "prompt": "From the meeting notes below, list the decisions that were made and the tasks that people must do (who, what and the date, only if they are written). Use only what is written in the notes. Write one item per line, exactly as 'Decision: ...' or 'Task: ...'. If there is nothing, write 'none'.\n\nNotes:\n{previous}"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0,
+        "prompt": "Merge the lists below into one clean list without repeated items, in two groups: first the lines that start with 'Decision:', then the lines that start with 'Task:'. Drop the 'none' lines. Write only the two groups.\n\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "decisions-and-tasks.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "summarize-translate",
+    "title": "Summarize and translate a document",
+    "description": "Summarizes a document in five bullet points and translates the summary into the language you choose in the step, then saves it.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The document to summarize"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0.2,
+        "prompt": "Summarize this part of a document in 3 or 4 short sentences. Reply in the same language as the text. Write only the summary.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.2,
+        "prompt": "Below are the summaries of consecutive parts of one document. Combine them into one summary of at most 5 bullet points, in the same language as the summaries. Write only the bullet points.\n\n{previous}"
+      },
+      {
+        "kind": "translate",
+        "language": "English"
+      },
+      {
+        "kind": "save",
+        "name": "summary-translated.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "study-questions",
+    "title": "Study questions from a text",
+    "description": "Writes study questions with short answers taken from the text, part by part, and saves them as a list to review.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The text to study"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0.3,
+        "prompt": "Write 3 study questions about the text below, each one followed by its short answer taken only from the text. Use exactly this format for each one, with a blank line between them:\nQuestion: ...\nAnswer: ...\nReply in the same language as the text. Write only the questions and answers.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "study-questions.md"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "explain-hard-document",
+    "title": "Explain a hard document in simple words",
+    "description": "Explains a contract, a leaflet or a notice in simple words: what it asks, amounts, dates and what to be careful with. It does not replace a professional.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "The contract, leaflet or notice"
+      },
+      {
+        "kind": "ask",
+        "map": true,
+        "temperature": 0.2,
+        "prompt": "Explain the text below in simple words for a person who is not an expert. Say what it asks the person to do or agrees to, any amounts, dates and deadlines, and anything that sounds like a risk or an obligation. Use only what is written: do not guess and do not give legal or medical advice. Reply in the same language as the text.\n\nText:\n{previous}"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.2,
+        "prompt": "Below are explanations of consecutive parts of one document. Combine them into one clear explanation with short bullet points: what it is, what the person must do, amounts and dates, and what to be careful with. Write the last line, translated into the language of the text: 'This is only an explanation and does not replace a professional.'\n\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "explanation.txt"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "id": "notes-to-email",
+    "title": "Turn notes into a formal e-mail",
+    "description": "Writes a polite, formal e-mail from your loose notes, without inventing facts, and saves it.",
+    "steps": [
+      {
+        "kind": "input",
+        "source": "any",
+        "label": "Your notes: topics, facts and what you want"
+      },
+      {
+        "kind": "ask",
+        "map": false,
+        "temperature": 0.4,
+        "prompt": "Write a polite, clear, formal e-mail from the notes below. Put a subject line first, written as 'Subject: ...'. Then a greeting, the purpose in the first sentence, the facts and numbers exactly as written in the notes, and a courteous closing. Do not invent facts, names or dates. Reply in the same language as the notes. Write only the e-mail.\n\nNotes:\n{previous}"
+      },
+      {
+        "kind": "save",
+        "name": "email.txt"
+      }
+    ]
+  }
+]

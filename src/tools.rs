@@ -13,7 +13,16 @@ use serde_json::{json, Value};
 
 use crate::engine::ChatMsg;
 
+pub mod minicpm;
+pub mod fam3;
+pub mod deepseek;
+pub mod harmony;
+pub mod gemma4;
 pub mod xml;
+pub(crate) mod clients;
+pub mod xml_forced;
+pub mod laguna;
+pub mod mistral;
 
 /// Papel interno (nunca vem da API: `parse_messages` só deixa passar os papéis da OpenAI) da mensagem de sistema do
 /// Llama 3 quando há ferramentas: o tokenizador escreve `Environment: ipython` antes da data e não apara o texto.
@@ -38,6 +47,31 @@ pub enum ToolFormat {
     /// reasoning-effort sentence, a tool result is a turn with the role `tool`, calls written with nothing between them; `xml::render_q4`).
     /// `schemas` as for `QwenXml`.
     Qwen4Xml { schemas: Vec<xml::XmlTool> },
+    /// The same XML calls inside the prompt layout of another chat template (`xml::Kind`: Qwen3.5 and its fine-tunes, Granite 4.2; D270). `schemas` as for `QwenXml`.
+    XmlChat { kind: xml::Kind, schemas: Vec<xml::XmlTool> },
+    /// MiniCPM5: `<function name="NAME"><param name="K">V</param></function>` with CDATA values (`src/tools/minicpm.rs`). `schemas` as for `QwenXml`.
+    MiniCpm { schemas: Vec<xml::XmlTool> },
+    /// Laguna (Poolside): GLM-style key/value XML calls, `<tool_call>NAME<arg_key>K</arg_key><arg_value>V</arg_value></tool_call>` (`src/tools/laguna.rs`).
+    /// `schemas` as for `QwenXml`.
+    GlmXml { schemas: Vec<xml::XmlTool> },
+    /// Mistral `[AVAILABLE_TOOLS]` / `[TOOL_CALLS]` (`src/tools/mistral.rs`): `kind` Json = Mistral Nemo, Args = Ministral 3 and Devstral Small 2.
+    /// The arguments are JSON, so the parser needs no schemas.
+    Mistral { kind: mistral::Kind },
+    /// JSON calls of SmolLM3, Phi-4-mini and Granite 3.x (`tools/fam3.rs`). `schemas` as for `QwenXml`.
+    Json3 { kind: fam3::Kind, schemas: Vec<xml::XmlTool> },
+    /// DeepSeek-R1-0528-Qwen3-8B (`Chat::DeepSeek`, `src/tools/deepseek.rs`): the tools in the system block as fenced json blocks, a call written between the
+    /// special tokens `tool_calls_begin`/`tool_call_begin` ... `tool_call_end`/`tool_calls_end` of the template (the name after `function` + `tool_sep`, the arguments
+    /// in a fenced json block), a result between `tool_outputs_begin` ... `tool_outputs_end`. `schemas` as for `QwenXml`.
+    DeepSeek { schemas: Vec<xml::XmlTool> },
+    /// GigaChat 3.1 (`Chat::GigaChat`): a `function descriptions` message with TypeScript declarations, a call written `<|function_call|>{"name": .., "arguments": {..}}`
+    /// (ONE call per message), a result in a `function result` message. `schemas` as for `QwenXml`.
+    GigaChat { schemas: Vec<xml::XmlTool> },
+    /// gpt-oss (Harmony, `tools/harmony.rs`): tools as a TypeScript-like `namespace functions` block in the developer message, a call is a `commentary`
+    /// message `to=functions.NAME` with JSON arguments. `schemas`: the offered tools, filled in by `plan` (the parser validates the arguments by them).
+    Harmony { schemas: Vec<harmony::HTool> },
+    /// Gemma 4 (`<|tool>declaration:..<tool|>` in the system turn, `<|tool_call>call:NAME{key:<|"|>text<|"|>,..}<tool_call|>` calls, `<|tool_response>` results;
+    /// `src/tools/gemma4.rs`). `schemas`: the offered tools with their parameter schemas, filled in by `plan` (the parser validates the call by them); empty in the format the tokenizer reports.
+    Gemma4 { schemas: Vec<gemma4::G4Tool> },
 }
 
 /// O que o modelo carregado sabe fazer com ferramentas.
@@ -64,17 +98,24 @@ impl ToolSupport {
     /// Resumo para `GET /v1/models` (extensão do Buriti, campo `buriti_tools`).
     pub fn describe(&self) -> Value {
         match self {
-            ToolSupport::Yes(f) => json!({
-                "supported": true,
-                "format": match f { ToolFormat::Hermes { .. } => "hermes", ToolFormat::Llama3 => "llama3", ToolFormat::QwenXml { .. } => "qwen_xml", ToolFormat::Qwen4Xml { .. } => "qwen4_xml" },
-                "valid_json_guaranteed": false,
-                "forced_choice": !matches!(f, ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. }),
-                "note": if matches!(f, ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. }) {
-                    "XML calls (Qwen3-Coder): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."
-                } else {
-                    "With `tool_choice` \"auto\" the call is not constrained: the JSON may come out invalid (the raw text is returned in `content` with `buriti_tool_call_error`), and models under 3B often get the format wrong (prefer Qwen2.5/Qwen3 or Llama 3.1/3.2 of 7B/8B or more). With \"required\" or a named function the call is enforced by a grammar built from the parameters schema."
-                }
-            }),
+            ToolSupport::Yes(f) => {
+                let (format, forced, note): (&str, bool, &str) = match f {
+                    ToolFormat::Hermes { .. } => ("hermes", true, "With `tool_choice` \"auto\" the call is not constrained: the JSON may come out invalid (the raw text is returned in `content` with `buriti_tool_call_error`), and models under 3B often get the format wrong (prefer Qwen2.5/Qwen3 or Llama 3.1/3.2 of 7B/8B or more). With \"required\" or a named function the call is enforced by a grammar built from the parameters schema."),
+                    ToolFormat::Llama3 => ("llama3", true, "With `tool_choice` \"auto\" the call is not constrained: the JSON may come out invalid (the raw text is returned in `content` with `buriti_tool_call_error`), and models under 3B often get the format wrong (prefer Qwen2.5/Qwen3 or Llama 3.1/3.2 of 7B/8B or more). With \"required\" or a named function the call is enforced by a grammar built from the parameters schema."),
+                    ToolFormat::QwenXml { .. } => ("qwen_xml", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
+                    ToolFormat::Qwen4Xml { .. } => ("qwen4_xml", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
+                    ToolFormat::XmlChat { .. } => ("xml_chat", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
+                    ToolFormat::MiniCpm { .. } => ("minicpm_xml", false, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::GlmXml { .. } => ("glm_xml", false, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::Mistral { .. } => ("mistral", false, "Mistral calls (`[TOOL_CALLS]`): the call is not constrained; one that does not parse (unknown function, arguments that are not a JSON object, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: the call marker is a control token that the byte grammar cannot write."),
+                    ToolFormat::Json3 { kind, .. } => (kind.name(), !matches!(kind, fam3::Kind::Granite3), "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::DeepSeek { .. } => ("deepseek_r1", false, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: a text grammar cannot produce special tokens."),
+                    ToolFormat::GigaChat { .. } => ("gigachat", false, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: a text grammar cannot produce special tokens."),
+                    ToolFormat::Harmony { .. } => ("harmony", false, "Harmony calls (gpt-oss): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. Every function needs a `description`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::Gemma4 { .. } => ("gemma4", false, "Gemma 4 calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, a value outside an enum, cut off) is returned as text in `content` with `buriti_tool_call_error`. A tool whose schema uses a construct the Gemma 4 declaration writer does not cover is refused. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                };
+                json!({ "supported": true, "format": format, "valid_json_guaranteed": false, "forced_choice": forced, "note": note })
+            }
             ToolSupport::No(r) => json!({ "supported": false, "reason": r }),
         }
     }
@@ -470,6 +511,15 @@ pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, Str
     let fmt = match fmt {
         ToolFormat::QwenXml { next, .. } => ToolFormat::QwenXml { next, schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::Qwen4Xml { .. } => ToolFormat::Qwen4Xml { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::XmlChat { kind, .. } => ToolFormat::XmlChat { kind, schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::MiniCpm { .. } => ToolFormat::MiniCpm { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::GlmXml { .. } => ToolFormat::GlmXml { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::Json3 { kind, .. } => ToolFormat::Json3 { kind, schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::DeepSeek { .. } => ToolFormat::DeepSeek { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::GigaChat { .. } => ToolFormat::GigaChat { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::Harmony { .. } => ToolFormat::Harmony { schemas: tools.iter().map(harmony::schema_of).collect() },
+        // fallible: a schema construct the Gemma 4 port does not cover is refused here, never rendered wrongly
+        ToolFormat::Gemma4 { .. } => ToolFormat::Gemma4 { schemas: gemma4::schemas_of(&tools)? },
         other => other,
     };
     let messages = render_messages(&fmt, body.get("messages").unwrap_or(&Value::Null), &tools)?;
@@ -544,6 +594,16 @@ pub fn render_messages(fmt: &ToolFormat, messages: &Value, tools: &[Tool]) -> Re
         ToolFormat::Llama3 => render_llama3(&msgs, tools),
         ToolFormat::QwenXml { next, .. } => xml::render(&msgs, tools, *next),
         ToolFormat::Qwen4Xml { .. } => xml::render_q4(&msgs, tools),
+        ToolFormat::XmlChat { kind, .. } => xml::render_chat(*kind, &msgs, tools),
+        ToolFormat::MiniCpm { .. } => minicpm::render(&msgs, tools),
+        ToolFormat::GlmXml { .. } => laguna::render(&msgs, tools),
+        ToolFormat::Mistral { kind } => mistral::render(*kind, messages, tools),
+        ToolFormat::Json3 { kind, .. } => fam3::render(*kind, &msgs, tools),
+        ToolFormat::DeepSeek { .. } => deepseek::render_r1(&msgs, tools),
+        ToolFormat::GigaChat { .. } => deepseek::render_giga(&msgs, tools),
+        ToolFormat::Harmony { .. } => harmony::render(&msgs, tools),
+        // Gemma 4 reads the raw messages (it needs `tool_call_id`, the original roles and the order of the history)
+        ToolFormat::Gemma4 { .. } => gemma4::render(messages, tools),
     }
 }
 
@@ -769,7 +829,15 @@ pub fn parse_output(fmt: &ToolFormat, text: &str, offered: &[String], new_id: &m
     match fmt {
         ToolFormat::Hermes { .. } => parse_hermes(text, offered, new_id),
         ToolFormat::Llama3 => parse_llama3(text, offered, new_id),
-        ToolFormat::QwenXml { schemas, .. } | ToolFormat::Qwen4Xml { schemas } => xml::parse(text, offered, schemas, new_id),
+        ToolFormat::QwenXml { schemas, .. } | ToolFormat::Qwen4Xml { schemas } | ToolFormat::XmlChat { schemas, .. } => xml::parse(text, offered, schemas, new_id),
+        ToolFormat::MiniCpm { schemas } => minicpm::parse(text, offered, schemas, new_id),
+        ToolFormat::GlmXml { schemas } => laguna::parse(text, offered, schemas, new_id),
+        ToolFormat::Mistral { kind } => mistral::parse(*kind, text, offered, new_id),
+        ToolFormat::Json3 { kind, schemas } => fam3::parse(*kind, text, offered, schemas, new_id),
+        ToolFormat::DeepSeek { schemas } => deepseek::parse_r1(text, offered, schemas, new_id),
+        ToolFormat::GigaChat { schemas } => deepseek::parse_giga(text, offered, schemas, new_id),
+        ToolFormat::Harmony { schemas } => harmony::parse(text, offered, schemas, new_id),
+        ToolFormat::Gemma4 { schemas } => gemma4::parse(text, offered, schemas, new_id),
     }
 }
 
@@ -823,9 +891,8 @@ pub struct Done {
 impl ToolStream {
     pub fn new(fmt: &ToolFormat, offered: &[String]) -> ToolStream {
         let mode = match fmt {
-            ToolFormat::Hermes { .. } => Mode::Pass,
             ToolFormat::Llama3 => Mode::Undecided,
-            ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } => Mode::Pass,
+            _ => Mode::Pass,
         };
         ToolStream { fmt: fmt.clone(), offered: offered.to_vec(), all: String::new(), sent: 0, mode }
     }
@@ -836,7 +903,14 @@ impl ToolStream {
         match self.fmt {
             ToolFormat::Hermes { .. } => self.feed_hermes(),
             ToolFormat::Llama3 => self.feed_llama(),
-            ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } => self.feed_xml(),
+            ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } | ToolFormat::XmlChat { .. } => self.feed_xml(),
+            ToolFormat::MiniCpm { .. } => self.feed_minicpm(),
+            ToolFormat::GlmXml { .. } => self.feed_glm(),
+            ToolFormat::Mistral { .. } => self.feed_mistral(),
+            ToolFormat::Json3 { kind, .. } => self.feed_opener(kind.openers()),
+            ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } => self.feed_ds(),
+            ToolFormat::Harmony { .. } => self.feed_harmony(),
+            ToolFormat::Gemma4 { .. } => self.feed_gemma4(),
         }
     }
 
@@ -883,6 +957,115 @@ impl ToolStream {
         emit
     }
 
+    /// Like `feed_xml`, for the Laguna format: the opener is `<tool_call>`.
+    fn feed_glm(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = laguna::find_open(pending) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = laguna::partial_open_len(pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_xml`, for MiniCPM5: the opener is `<function name="`.
+    fn feed_minicpm(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = minicpm::find_open(pending) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = minicpm::partial_open_len(pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_hermes`, for the Mistral formats: the opener is the text `[TOOL_CALLS]`.
+    fn feed_mistral(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = pending.find(mistral::OPEN) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = mistral::partial_open_len(pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_xml`, for the DeepSeek-R1 and GigaChat formats: the opener is the start of the call block (`deepseek::find_open`).
+    fn feed_ds(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let giga = matches!(self.fmt, ToolFormat::GigaChat { .. });
+        let pending = &self.all[self.sent..];
+        if let Some(p) = deepseek::find_open(giga, pending) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = deepseek::partial_open_len(giga, pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Harmony: the engine writes a finished call as one marker (`harmony::OPEN`, a character the model does not write), so the text before it
+    /// flows live and everything from the marker on is held until the end.
+    fn feed_harmony(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = pending.find(harmony::OPEN).filter(|_| !harmony::plant(86)) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let emit = pending.trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_hermes`, for the Gemma 4 format: the opener is `<|tool_call>` (a thought channel before it is plain text and goes out as it is).
+    fn feed_gemma4(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = gemma4::find_open(pending) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = gemma4::partial_open_len(pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
     fn feed_llama(&mut self) -> String {
         if self.mode == Mode::Undecided {
             let t = self.all.trim_start();
@@ -903,7 +1086,11 @@ impl ToolStream {
     pub fn finish(&mut self, new_id: &mut dyn FnMut() -> String) -> Done {
         let outcome = parse_output(&self.fmt, &self.all, &self.offered, new_id);
         let tail = if outcome.calls.is_empty() {
-            self.all[self.sent..].to_string()
+            match self.fmt {
+                // a held call that was refused comes back as plain words, not as the marker characters
+                ToolFormat::Harmony { .. } => harmony::readable(&self.all).get(self.sent..).unwrap_or("").to_string(),
+                _ => self.all[self.sent..].to_string(),
+            }
         } else {
             let c = outcome.content.as_deref().unwrap_or("");
             if c.starts_with(&self.all[..self.sent]) {
@@ -1448,3 +1635,6 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod agent_clients_tests;

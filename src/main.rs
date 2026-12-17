@@ -31,6 +31,7 @@ mod helpme;
 mod imagegen;
 mod hfmodel;
 mod history;
+mod devlog;
 mod devpanel;
 mod idle;
 mod image;
@@ -41,6 +42,7 @@ mod logprobs;
 mod mlx_api;
 mod mlx_hf;
 mod st_api;
+mod named_models;
 mod netcfg;
 mod netfail;
 mod native;
@@ -55,6 +57,7 @@ mod pdf;
 mod pdf_scan;
 #[allow(dead_code)] // API for the Models tab (D123); the server wiring comes from the main session
 mod quantize;
+mod recipes;
 mod report;
 mod rerank;
 #[cfg(test)]

@@ -73,7 +73,8 @@ pub struct Overflow {
 
 /// Splits `messages` into (system prefix length, turns as index ranges).
 fn turns(messages: &[ChatMsg]) -> (usize, Vec<(usize, usize)>) {
-    let sys = messages.iter().take_while(|m| m.role == "system").count();
+    // internal roles that start with `system` (the Mistral tools block, `system+mistral-tools`) belong to the prefix that is never given up
+    let sys = messages.iter().take_while(|m| m.role.starts_with("system")).count();
     let mut out: Vec<(usize, usize)> = Vec::new();
     for (i, m) in messages.iter().enumerate().skip(sys) {
         if m.role == "user" || out.is_empty() {

@@ -7,6 +7,8 @@ use rayon::prelude::*;
 
 // StarCoder2 (LayerNorm com viés, MLP sem porta): passagem direta e carregador num arquivo à parte, como submódulo
 // para enxergar os itens privados deste (Tensor, Session, matvec/matmat...).
+#[path = "prefix_kv.rs"]
+mod prefix_kv; // on-disk prefix cache access (D272)
 #[path = "starcoder2.rs"]
 pub(crate) mod starcoder2;
 

@@ -566,8 +566,10 @@ fn ministral_chat_prompt_follows_the_template() {
     assert_eq!(t.chat_prompt(&[msg("system", "S"), msg("user", "a"), msg("assistant", "b"), msg("user", "c")]), want);
     // the turn markers typed by the user stay text
     assert!(t.encode_plain("[INST][SYSTEM_PROMPT]</s>").iter().all(|&i| i < BOS));
-    // tool calls: the template has [AVAILABLE_TOOLS] and the engine does not implement them: said plainly, never silently wrong
-    assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("[AVAILABLE_TOOLS]") && m.contains("not implemented")));
+    // tool calls (0.8.5): the template is the Ministral/Devstral layout and the engine writes it, but this SYNTHETIC vocabulary has no tool control tokens
+    // (`[AVAILABLE_TOOLS]`, `[TOOL_CALLS]`, ...): refused plainly instead of writing the markers as text. With them it is `Mistral { Args }`:
+    // `crate::tools::mistral_tests` (fixture equality against llama.cpp).
+    assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("[AVAILABLE_TOOLS]") && m.contains("lacks the control tokens")));
     // no default in the template (Devstral of bartowski): nothing is added
     let empty = MINISTRAL_TEMPLATE.replacen(&MINISTRAL_TEMPLATE[MINISTRAL_TEMPLATE.find("{%- set default_system_message = '").unwrap()..MINISTRAL_TEMPLATE.find("' %}").unwrap() + 4], "{%- set default_system_message = '' %}", 1);
     let t2 = tok("mistral3", &empty).unwrap();

@@ -193,12 +193,13 @@ fn schemas_are_filled_in_by_plan_and_none_clears_the_offer() {
     let b: Value = serde_json::from_str(&named).unwrap();
     let p = plan(&b, named.as_bytes(), &ToolSupport::Yes(ToolFormat::QwenXml { next: true, schemas: vec![] })).unwrap();
     assert!(matches!(&p.fmt, ToolFormat::QwenXml { schemas, .. } if schemas.len() == 1 && schemas[0].name == "g"));
-    // forced choices are refused for this format (never silently relaxed)
-    let e = crate::forced::grammar(&b, &p.fmt, &p.offered, &p.choice).err().expect("refused");
-    assert!(e.contains("cannot be enforced"), "{e}");
+    // forced choices are enforced by the XML grammar (`xml_forced.rs`; the refusal of unsupported schemas is tested there)
+    let g = crate::forced::grammar(&b, &p.fmt, &p.offered, &p.choice).unwrap().expect("a grammar");
+    assert!(g.matches(b"<tool_call>\n<function=g>\n</function>\n</tool_call>"));
+    assert!(!g.matches(b"<tool_call>\n<function=f>\n<parameter=s>\nx\n</parameter>\n</function>\n</tool_call>"));
     assert!(crate::forced::grammar(&body, &p.fmt, &offered(), &crate::tools::ToolChoice::Auto).unwrap().is_none());
     let d = ToolSupport::Yes(fmt()).describe();
-    assert_eq!((d["format"].as_str(), d["forced_choice"].as_bool()), (Some("qwen_xml"), Some(false)));
+    assert_eq!((d["format"].as_str(), d["forced_choice"].as_bool()), (Some("qwen_xml"), Some(true)));
 }
 
 // ------------------------------------------------------------------ output side

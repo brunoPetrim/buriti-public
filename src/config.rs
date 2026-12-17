@@ -64,6 +64,9 @@ pub struct Settings {
     /// Own engine, speculative decoding without a second model (prompt lookup): "auto" (on where the output is provably identical
     /// to normal decoding) or "off".
     pub speculative: String,
+    /// Own engine, speculative decoding WITH a second model (draft model): absolute path of a small `.gguf` of the same vocabulary as the
+    /// chat model ("" = off). The output stays identical to normal decoding; see `native/draft.rs`.
+    pub draft_model: String,
     /// Who transcribes `/v1/audio/transcriptions` (D122): "auto" (as before: the loaded audio model), "voxtral" (the same,
     /// said explicitly) or "whisper" (whisper.cpp, its own package and model).
     pub transcribe_engine: String,
@@ -119,6 +122,7 @@ impl Default for Settings {
             parallel: "auto".into(),
             audio_detail: "auto".into(),
             speculative: "auto".into(),
+            draft_model: String::new(),
             transcribe_engine: "auto".into(),
             whisper_model: String::new(),
             cuda_version: "auto".into(),
@@ -194,6 +198,11 @@ impl Settings {
         if self.speculative != "off" {
             self.speculative = "auto".into();
         }
+        // draft model of speculative decoding: validated like the model path (absolute, `.gguf`, no NUL); the GGUF header is checked at start
+        self.draft_model = self.draft_model.trim().trim_matches('"').to_string();
+        if !self.draft_model.is_empty() && (self.draft_model.contains('\0') || !Path::new(&self.draft_model).is_absolute() || !self.draft_model.to_ascii_lowercase().ends_with(".gguf")) {
+            return Err(crate::errcode::coded("err_draft_path", &[], "Invalid draft model path: use the full path of a .gguf file."));
+        }
         // transcription engine and Whisper model (D122): unknown values fall back to the default, never to an error
         self.transcribe_engine = self.transcribe_engine.trim().to_ascii_lowercase();
         if self.transcribe_engine != "voxtral" && self.transcribe_engine != "whisper" {
@@ -250,6 +259,22 @@ impl Settings {
         }
         if !is_gguf(&p) {
             return Err(crate::errcode::coded("err_fim_not_gguf", &[&p.display().to_string()], format!("The autocomplete model file is not a valid GGUF: {}", p.display())));
+        }
+        Ok(Some(p))
+    }
+
+    /// The draft model file (`draft_model`), if one is chosen: it must exist and start with the `GGUF` header (same checks as the
+    /// model file). `Ok(None)` = none chosen. The error is plain English text (the engine logs it and shows it as a note).
+    pub fn draft_file(&self) -> Result<Option<PathBuf>, String> {
+        if self.draft_model.is_empty() {
+            return Ok(None);
+        }
+        let p = PathBuf::from(&self.draft_model);
+        if !p.is_file() {
+            return Err(format!("draft model not found: {}", p.display()));
+        }
+        if !is_gguf(&p) {
+            return Err(format!("the draft model file is not a valid GGUF: {}", p.display()));
         }
         Ok(Some(p))
     }
@@ -692,6 +717,26 @@ mod tests {
         assert_eq!(s.fim_file(&paths), Ok(None));
         let missing = Settings { fim_model: "nao-existe-fim.gguf".into(), ..Settings::default() };
         assert!(missing.fim_file(&paths).is_err());
+    }
+
+    #[test]
+    fn draft_model_setting_is_validated_like_a_model_path() {
+        let ok = |p: &str| Settings { draft_model: p.into(), ..Settings::default() }.sanitize();
+        assert_eq!(Settings::default().draft_model, "", "off by default");
+        assert_eq!(ok("").unwrap().draft_model, "");
+        assert!(ok("relative/x.gguf").is_err());
+        assert!(ok("C:\\m\\x.txt").is_err());
+        assert!(ok("/m/x.bin").is_err());
+        assert!(ok("/m/x\0.gguf").is_err());
+        let abs = if cfg!(windows) { "C:\\m\\draft.gguf" } else { "/m/draft.gguf" };
+        assert_eq!(ok(&format!("  \"{abs}\" ")).unwrap().draft_model, abs, "spaces and quotes are trimmed");
+        // an old settings file without the field loads with it off
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.draft_model, "");
+        // missing file and a file without the GGUF header are refused when the engine looks for it
+        let missing = Settings { draft_model: abs.into(), ..Settings::default() };
+        assert!(missing.draft_file().is_err());
+        assert_eq!(Settings::default().draft_file(), Ok(None));
     }
 }
 

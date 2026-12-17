@@ -894,3 +894,33 @@ mod shared_tests {
         // the device is kept for the life of the process: nothing to drop here (D229)
     }
 }
+
+/// Test-only: the GPU tests of this process open ONE device at a time. The Windows software adapter (WARP, `d3d10warp.dll`) crashed the
+/// whole test run with STATUS_ACCESS_VIOLATION when several `software_adapter_*` tests created, compiled shaders on and dropped
+/// devices in parallel (D104, D268). The lock is held until the device is dropped (the device field is declared first, so it drops first).
+#[cfg(test)]
+pub(crate) struct TestGpu {
+    dev: GpuDevice,
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl std::ops::Deref for TestGpu {
+    type Target = GpuDevice;
+    fn deref(&self) -> &GpuDevice {
+        &self.dev
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) fn open_serialized(sel: &AdapterSelector) -> Result<TestGpu, String> {
+    let guard = test_gpu_lock();
+    let dev = GpuDevice::open(sel)?;
+    Ok(TestGpu { dev, _guard: guard })
+}

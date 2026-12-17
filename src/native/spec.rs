@@ -18,6 +18,9 @@
 //!
 //! Not used (falls back to the plain loop): GPU, image/audio input, StarCoder2, Qwen3.5/Qwen3-Next (recurrent state that cannot
 //! be restored after a rejected draft) and gpt-oss (own batch pass); see `Model::spec_supported`.
+//!
+//! A second source of drafts, a small DRAFT MODEL of the same vocabulary (`draft.rs`), uses everything above unchanged: only the
+//! way `run()` obtains the draft differs (and the `Governor` of that source has its own limits, `MODEL_*`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -110,9 +113,24 @@ pub(crate) struct Governor {
     pub(crate) drafts: usize,
     pub(crate) proposed: usize,
     pub(crate) accepted: usize,
+    /// this governor watches a DRAFT MODEL (`draft.rs`), not the prompt lookup: other limits, see `MODEL_*`
+    by_model: bool,
 }
 
+/// Draft MODEL limits (UNTUNED GUESSES, nothing was measured; tune them with `BURITI_DIAG` runs on real pairs before trusting them).
+/// A draft model pays its own forward passes even when the guess is wrong, and its proposals are never empty, so it is stopped
+/// for the rest of a request below ~33% of the proposed tokens taken (the lookup stops below 20%: its miss only costs batch rows).
+/// Lengths: short until a draft was right, then longer (every proposed token costs one draft forward pass).
+pub(crate) const MODEL_START_DRAFT: usize = 3;
+pub(crate) const MODEL_RUN_DRAFT: usize = 6;
+const MODEL_GIVE_UP_DIV: usize = 3;
+
 impl Governor {
+    /// The governor of the draft model source (the lookup uses `Governor::default()`).
+    pub(crate) fn for_draft_model() -> Governor {
+        Governor { by_model: true, ..Default::default() }
+    }
+
     /// Called once per token that would need a forward pass; true = look for a draft now.
     pub(crate) fn want_draft(&mut self) -> bool {
         if self.cool > 0 {
@@ -132,6 +150,9 @@ impl Governor {
 
     /// How long the draft may be: short while the guesses are unproven, longer once a copy is in progress.
     pub(crate) fn max_draft(&self) -> usize {
+        if self.by_model {
+            return if self.in_run { MODEL_RUN_DRAFT } else { MODEL_START_DRAFT };
+        }
         if self.in_run {
             MAX_DRAFT
         } else {
@@ -155,7 +176,8 @@ impl Governor {
         }
         // conservative rule: a request whose guesses mostly fail (under 20% of the proposed tokens taken after at least 4
         // drafts) stops drafting; a wasted batch row costs more than the rare hit saves
-        if self.drafts >= 4 && self.accepted * 5 < self.proposed {
+        let div = if self.by_model { MODEL_GIVE_UP_DIV } else { 5 };
+        if self.drafts >= 4 && self.accepted * div < self.proposed {
             self.cool = u32::MAX;
         }
     }
@@ -187,12 +209,30 @@ pub(crate) fn last_stats() -> Stats {
     LAST.with(|c| c.get())
 }
 
+#[cfg(test)]
+thread_local! {
+    static LAST_DRAFT: std::cell::Cell<Stats> = std::cell::Cell::new(Stats::default());
+}
+
+/// What the draft model source did in the last `run()` of this thread (the lookup source is in `last_stats`).
+#[cfg(test)]
+pub(crate) fn record_draft(g: &Governor) {
+    LAST_DRAFT.with(|c| c.set(Stats { drafts: g.drafts, proposed: g.proposed, accepted: g.accepted, gen_secs: 0.0, generated: 0 }));
+}
+
+#[cfg(test)]
+pub(crate) fn last_draft_stats() -> Stats {
+    LAST_DRAFT.with(|c| c.get())
+}
+
 /// A draft being verified: the batch `[t0, draft...]` already has its KV written; `rows` holds the normalized hidden state of
 /// every batch position. `a` = how many draft tokens were accepted so far (the logits in the session belong to row `a`).
 pub(crate) struct Pending {
     pub(crate) draft: Vec<u32>,
     pub(crate) rows: Vec<f32>,
     pub(crate) a: usize,
+    /// the draft came from the draft model (its outcome goes to that governor), not from the prompt lookup
+    pub(crate) by_model: bool,
 }
 
 impl Pending {
@@ -262,6 +302,31 @@ mod tests {
             ok.outcome(8, 4);
         }
         assert!(ok.want_draft());
+    }
+
+    #[test]
+    fn model_governor_has_its_own_lengths_and_a_stricter_give_up_rule() {
+        let mut g = Governor::for_draft_model();
+        assert_eq!(g.max_draft(), MODEL_START_DRAFT, "short until a draft was right");
+        g.outcome(3, 2);
+        assert_eq!(g.max_draft(), MODEL_RUN_DRAFT);
+        g.outcome(6, 0);
+        assert_eq!(g.max_draft(), MODEL_START_DRAFT, "a miss goes back to short drafts");
+        // 25% taken after 4 drafts: the lookup governor keeps going (>= 20%), the model governor stops (< 33%)
+        let (mut m, mut l) = (Governor::for_draft_model(), Governor::default());
+        for _ in 0..4 {
+            m.outcome(8, 2);
+            l.outcome(8, 2);
+        }
+        assert!(l.cool != u32::MAX, "the lookup governor is only backing off, not gone for the request");
+        assert!(m.cool == u32::MAX && !m.want_draft(), "the model governor gave up for the rest of the request");
+        // 50% taken: the model governor keeps going
+        let mut ok = Governor::for_draft_model();
+        for _ in 0..4 {
+            ok.outcome(6, 3);
+        }
+        assert!(ok.want_draft());
+        assert_eq!(Governor::default().max_draft(), 4, "the lookup governor is untouched");
     }
 
     #[test]

@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">実行ファイルは 1 つで、約 16〜20 MB です。チャットは暗号化されてお使いのマシンに保存されます。テレメトリーなし：ネットワークを使うのはダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.4</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.5</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="c03036f4"><strong>入手する。</strong>約16〜20 MB の実行ファイルひとつ。ソースから数分でビルドできます（<a href="#build">ソースからビルド</a>を参照）。</li>
@@ -179,6 +179,15 @@
       <li data-i18n="b4b1502a"><strong>社内ネットワーク</strong>: 設定でダウンロード用のプロキシと追加の証明書を指定できます(設定にプロキシがない場合、テストでは環境変数 <code>HTTP_PROXY</code> のプロキシがダウンロードに使われました。オペレーティングシステム自体のプロキシ設定は読み込まれないため、設定でプロキシを入力するか、この変数を設定してください)。サイトがブロックされている場合は、IT 部門に許可を依頼すべきサイト名がメッセージに表示されます。また、すべてのファイル、サイズ、SHA-256、アドレスを載せたダウンロード可能な一覧により、インターネットに接続できないコンピュータにモデルを手動でコピーできます。</li>
       <li data-i18n="5354f1c8"><strong>API で名前を指定してモデルを選ぶ</strong>: <code>model</code> の <code>/v1</code> フィールドにインストール済みモデルの名前を指定でき、Buriti はまずそのモデルに切り替えます(一度に 1 つ)。未知の名前は、読み込まれているモデルが代わりに答えるのではなく、拒否されます。アイドル時に各モデルを読み込んだままにする時間は、モデルごとに設定できます。</li>
       <li data-i18n="f922e454"><strong>llama.cpp の追加機能</strong>: llama.cpp 経由の SmolVLM による画像、ビデオメモリより大きい mixture-of-experts モデル向けのオプション、カタログ内の分割されたモデルファイル。確認したのは小さなモデルのみで、非常に大きなカタログ項目はダウンロードも実行もしていません。</li>
+      <li data-i18n="98089882"><strong>はるかに多くのモデルでツール呼び出し</strong>（独自エンジン）：プロンプトと回答の読み取りが、Hermes と Qwen、Llama 3、Qwen XML、Granite 3 と 4.2、MiniCPM5、Laguna、Mistral（Nemo、Ministral、Devstral）、SmolLM3、Phi-4-mini、DeepSeek、GigaChat、gpt-oss、Gemma 4 の各形式に対応しました。各プロンプトは、llama.cpp が実際のテンプレートから書き出す内容と比較し、10 個のモデル（MiniCPM5 2B、Jan v3.5、SmolLM3、Ministral 3、Gemma 4 E4B、Phi-4-mini、Granite 3.1 と 4.2、Qwen 3.5 4B、Ornith）で実際の呼び出しを確認しました。十分に大きなコンピューターがないため実行していないもの：Mistral Nemo 12B、GigaChat 10B、gpt-oss 20B、Gemma 4 12B、Laguna、Devstral。Buriti はモデルのテキストを呼び出しに変えるだけで、ツールを実行するのはお使いのエディターやエージェントです。</li>
+      <li data-i18n="1f84edfa"><strong>IQ4_NL ファイルでプロンプトの処理が速くなりました</strong>：独自エンジンは、IQ4_NL の重みを既定で並べ替え直すようになりました。1 台の i7-7500U で交互に 3 回測定したところ、プロンプトの処理は 1.55 倍から 1.82 倍速くなり、float 基準との距離は変わらず、生成はノイズの範囲でしか動きませんでした。以前のカーネルに戻すには <code>BURITI_NO_REPACK_IQ4NL=1</code> を設定してください。</li>
+      <li data-i18n="fefba276"><strong>長い固定プロンプトを持つモデルの最初の回答</strong>：モデルの読み込み後、Buriti はチャットの固定された冒頭部分をバックグラウンドで準備し、実行の合間にディスクへ保存することもできます（<code>BURITI_NO_WARM=1</code> と <code>BURITI_NO_PREFIX_CACHE=1</code> でそれぞれ無効にできます）。GigaChat 3.1（固定トークン約 1,100）で 1 回だけ測定したところ、準備後の最初の回答は 26.7 s、コールド状態では 718 s で、テキストは同一でした。ディスクへの保存は小さなモデルでしか試していません。</li>
+      <li data-i18n="637c323d"><strong>投機的デコーディング用のドラフトモデル</strong>（任意、既定ではオフ）：同じ語彙を持つ 2 つ目の小さなモデルが単語を提案し、メインのモデルがそれを検証するため、出力は同一です。開発用コンピューターでは、0.5B のモデルが 1.5B のモデルのドラフトを作ると遅くなり（1 秒あたり 10.9 から 11.4 トークン、通常は 14.0）、設定でドラフトモデルを選ばない限りオフのままです。</li>
+      <li data-i18n="45dff80f"><strong>名前付きモデル</strong>：ベースモデルをシステムプロンプトとサンプリング設定とともに名前を付けて保存し（API 画面）、その名前を <code>/v1</code>、Anthropic 用ルート、Ollama 用ルートで <code>model</code> として使えます。リクエストで送った値は保存された値より優先されます。変更できるのは所有者のコンピューターだけで、ネットワーク上の他のデバイスからはできません。</li>
+      <li data-i18n="b3598534"><strong>開発者パネル</strong>：読み込み済みのモデルとアンロードまでの残り時間、直近の回答の速度、コピーできるサーバーログを表示します。行は保存前に、キー、ネットワークの PIN、アドレス中の疑問符以降のテキストが取り除かれ、ログにはプロンプトも回答も残らず、ネットワーク上の他のデバイスからは読めません。この除去は、あらゆる秘密情報を保証するものではありません。</li>
+      <li data-i18n="db75217b"><strong>レシピ</strong>（初版）：ファイルを編集せずに、画面から手順の一覧を作って実行します。テキストやファイルを取り込み、モデルに尋ね、翻訳し、結果を保存できます。すぐ使えるレシピが 11 個あります（要約、翻訳、日付と名前の抽出、文書に関する質問への回答、やさしい言葉への書き直し、誤字脱字と文法の修正、会議メモからの決定事項とタスクの抽出、要約と翻訳、学習用の質問、難しい文書の解説、メモからフォーマルなメールへの変換）。プロンプトは書いてありますが、実際のモデルではまだ試していません。モデルへのリクエストは一度に 1 つずつ送り、停止して再開でき、このコンピューターからのみ動作します。</li>
+      <li data-i18n="9c203036"><strong>小さなモデルでの文書検索</strong>：検索がオンのときはラベルが表示され、小さなモデルが引用だけで答えた場合、チャットは検索なしでもう一度尋ねることを提案します。実際の小さなモデルではまだ測定していません。</li>
+      <li data-i18n="4220bd0f"><strong>チャットのコード色分けを追加</strong>：Kotlin、C、C++、C#、SQL、YAML、TOML、Dockerfile、PowerShell に加え、JavaScript のテンプレート文字列と正規表現。</li>
     </ul>
     <p data-i18n="c4426313">カタログには、0.5Bから30BまでのQwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、SmolVLMのモデルと、ローカルAPI用の埋め込みモデルが含まれ、いずれもSHA-256で検証されています(一覧はREADMEにあります)。macOSでは、MLXタブに厳選した19のMLXモデルが加わります(Qwen3 0.6Bから14B、Qwen2.5とQwen2.5-Coder、Llama 3.1と3.2、Mistral 7B v0.3とGemma 3 1B。ほとんどが4-bitで、Qwen3 0.6Bと1.7B、Gemma 3 1Bは8-bit)。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
     <p data-i18n="39fdb93c">llama.cpp エンジンでのみ動作するカタログのモデル: <strong>GLM-OCR</strong>（文書画像の文字を読み取ります。MIT ライセンス）、<strong>Granite Docling 258M</strong>（合成ページでのみ確認）、<strong>EmbeddingGemma 300M</strong> と <strong>bge-m3</strong>（検索用の埋め込みモデルで、チャット用ではありません）、<strong>gpt-oss 20B</strong>（12 GB の推論モデル。16 GB のコンピューターでは読み込みに約 11 分かかり、短いテストでは毎秒約 1〜3 トークンを生成しました）。</p>

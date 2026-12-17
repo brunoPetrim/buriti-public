@@ -1272,10 +1272,14 @@ fn digest(l: &Local) -> String {
 /// `GET /api/tags`: the models of the models folder (every `.gguf`, embedding models too, as Ollama lists them).
 async fn tags(State(st): State<Shared>) -> Response {
     let loaded = openai::model_id(&*st.settings.read().await);
-    let models: Vec<Value> = local_models(&st, &loaded)
+    let mut models: Vec<Value> = local_models(&st, &loaded)
         .iter()
         .map(|l| json!({ "name": l.name, "model": l.name, "modified_at": rfc3339(l.modified, 0), "size": l.size, "digest": digest(l), "details": details(l) }))
         .collect();
+    // named custom models (`named_models.rs`): the chat route takes them as `model`
+    for (name, base) in crate::named_models::listed(&st.paths) {
+        models.push(json!({ "name": name, "model": name, "modified_at": rfc3339(0, 0), "size": 0, "digest": "", "details": { "parent_model": base, "format": "gguf", "family": "", "families": null, "parameter_size": "", "quantization_level": "" } }));
+    }
     Json(json!({ "models": models })).into_response()
 }
 

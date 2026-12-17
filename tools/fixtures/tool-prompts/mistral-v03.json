@@ -1,0 +1,20 @@
+{
+ "source": "llama.cpp b12606 /apply-template --jinja, template file mistral-7b-v0.3.txt",
+ "cases": [
+  {
+   "name": "tools_user",
+   "request_raw": "{\"messages\":[{\"role\":\"user\",\"content\":\"Weather in Paris?\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather of a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"The city\"},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"]}}}]}",
+   "prompt": "<|endoftext|>[INST] Weather in Paris? [/INST]"
+  },
+  {
+   "name": "tools_system_user",
+   "request_raw": "{\"messages\":[{\"role\":\"system\",\"content\":\"You are terse.\"},{\"role\":\"user\",\"content\":\"Plan a trip\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather of a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"The city\"},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"plan_trip\",\"description\":\"Planeja uma viagem – température d'une ville ✓\\nsecond line\",\"parameters\":{\"type\":\"object\",\"properties\":{\"stops\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Paradas\"},\"options\":{\"type\":\"object\",\"properties\":{\"fast\":{\"type\":\"boolean\"}}},\"budget\":{\"type\":\"number\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"stops\"]}}}]}",
+   "prompt": "<|endoftext|>[INST] You are terse.\nPlan a trip [/INST]"
+  },
+  {
+   "name": "no_tools_history",
+   "request_raw": "{\"messages\":[{\"role\":\"system\",\"content\":\"S\"},{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"role\":\"user\",\"content\":\"again\"}]}",
+   "prompt": "<|endoftext|>[INST] S\nhi [/INST]hello<|im_end|>[INST] again [/INST]"
+  }
+ ]
+}

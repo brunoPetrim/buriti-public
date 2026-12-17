@@ -16,13 +16,26 @@ mod gguf_split_tests;
 mod kernels;
 mod mxfp4;
 pub(crate) mod lora;
+#[cfg(test)]
+mod lora_p0;
 mod quant_ik;
 pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
 mod repack_ik;
 mod slots;
+mod warm;
+mod prefix_cache;
+#[cfg(test)]
+mod prefix_cache_tests;
+#[cfg(test)]
+mod warm_tests;
+#[cfg(test)]
+mod tool_real_tests;
 mod batch;
+mod draft;
+#[cfg(test)]
+mod draft_tests;
 mod spec;
 #[cfg(test)]
 mod slots_tests;
@@ -101,6 +114,8 @@ struct Loaded {
     note: String,
     /// trie dos bytes do vocabulário, para a saída restrita por gramática (D82); montada na primeira vez que um pedido a usa
     trie: std::sync::OnceLock<Arc<crate::grammar::TokenTrie>>,
+    /// draft model of speculative decoding (`draft.rs`, setting `draft_model`); only the chat model has one
+    draft: Option<Arc<draft::DraftModel>>,
 }
 
 impl Loaded {
@@ -317,7 +332,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Mutex::new(model.new_session(ctx));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default() })
+    Ok(Loaded { model, vision: None, audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -373,6 +388,7 @@ impl NativeEngine {
             // one generator per slot (each slot keeps its KV cache between the turns of a conversation); one slot = one at a time
             loaded.with_slot(&slots::chat_key(&req.messages), &tx, |sess, pool| {
                 pool.install(|| {
+                    let _draft = draft::enter(loaded.draft.clone()); // the draft model of this engine for the requests run on this thread
                     // saída restrita (D82): a máscara de tokens sai da gramática e da trie do vocabulário
                     let constraint = match &req.constraint {
                         None => None,
@@ -432,7 +448,10 @@ impl Engine for NativeEngine {
         let fim_slot = self.fim.clone();
         crate::fim::set_live(None);
         // requests at the same time (D92): the pure plan decides, once the model says what its KV cache costs
-        let (parallel, fim_reserve) = (s.parallel.clone(), crate::parallel::fim_reserve_mb(s, &self.paths));
+        let (parallel, fim_reserve) = (s.parallel.clone(), crate::parallel::fim_reserve_mb(s, &self.paths) + crate::parallel::draft_reserve_mb(s));
+        // draft model of speculative decoding (draft.rs): resolved here; a bad file never stops the chat model, it only leaves a note
+        let draft_cfg = s.draft_file();
+        let spec_setting_on = spec::setting_is_on(&s.speculative);
         let audio_detail = s.audio_detail.clone();
         let kv_type = s.kv_type.clone();
         spec::set_enabled(spec::setting_is_on(&s.speculative));
@@ -441,6 +460,7 @@ impl Engine for NativeEngine {
         *self.state.lock().unwrap() = State::Loading;
 
         let (state, epoch) = (self.state.clone(), self.epoch.clone());
+        let prefix_dir = self.paths.home.join("prefix-cache"); // D272
         tokio::task::spawn_blocking(move || {
             let t0 = Instant::now();
             let (ram_total_mb, ram_available_mb) = crate::embeddings::measure_ram(); // before the model takes its share
@@ -493,6 +513,29 @@ impl Engine for NativeEngine {
                     .num_threads(threads)
                     .build()
                     .map_err(|e| format!("pool de threads: {e}"))?;
+                // the draft model (own session, CPU, text only); the chat model is already usable without it
+                let mut draft = None;
+                let draft_why = match &draft_cfg {
+                    Ok(None) => None,
+                    Err(e) => Some(e.clone()),
+                    Ok(Some(p)) => match draft::skip_reason(gpu.is_some(), model.spec_supported(), spec_setting_on) {
+                        Some(why) => Some(why.to_string()),
+                        None => match draft::DraftModel::load(p, &path, &model, ctx) {
+                            Ok(d) => {
+                                eprintln!("[native] draft model loaded: {}", file_label(p));
+                                draft = Some(Arc::new(d));
+                                None
+                            }
+                            Err(e) => Some(e),
+                        },
+                    },
+                };
+                if let Some(why) = draft_why {
+                    eprintln!("[native] draft model not used: {why}");
+                    if note.is_empty() {
+                        note = crate::errcode::coded("err_draft_skipped", &[&why], format!("Draft model not used ({why})."));
+                    }
+                }
                 let plan = crate::parallel::slots_plan(&crate::parallel::SlotsInput {
                     setting: &parallel,
                     ram_total_mb,
@@ -508,7 +551,7 @@ impl Engine for NativeEngine {
                 let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
-                Ok(Loaded { model, vision, audio, session, pool, slots, gpu, note, trie: Default::default() })
+                Ok(Loaded { model, vision, audio, session, pool, slots, gpu, note, trie: Default::default(), draft })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -519,6 +562,7 @@ impl Engine for NativeEngine {
                         let l = Arc::new(l);
                         *state.lock().unwrap() = State::Ready(l.clone());
                         crate::parallel::set_live(slot_plan);
+                        warm::spawn(l.clone(), epoch.clone(), my_epoch, Some(prefix_cache::PrefixSite { model_file: path.clone(), dir: prefix_dir.clone() })); // D269: a long fixed chat prefix is computed while the user opens the chat
                         // o chat já atende; o modelo FIM (se o plano de memória o permitir) carrega agora, nesta mesma thread
                         let vram = plan.as_ref().and_then(|p| {
                             let name = crate::fim::gpu_name_from_status(Some(&l.note))?;
@@ -631,7 +675,12 @@ impl Engine for NativeEngine {
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         tokio::task::spawn_blocking(move || {
             let key = slots::text_key(&req.prompt, req.suffix.is_some());
-            loaded.with_slot(&key, &tx, |sess, pool| pool.install(|| complete(&loaded.model, loaded.gpu.as_ref(), sess, &req, &tx)));
+            loaded.with_slot(&key, &tx, |sess, pool| {
+                pool.install(|| {
+                    let _draft = draft::enter(loaded.draft.clone());
+                    complete(&loaded.model, loaded.gpu.as_ref(), sess, &req, &tx)
+                })
+            });
             let _ = tx.blocking_send(Bytes::from_static(b"data: [DONE]\n\n"));
         });
         Ok(receiver_stream(rx))
@@ -1377,10 +1426,20 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     // they describe is split in two streams (documented in D171), so the tracker stays off.
     let hids = if kind == Kind::Chat { model.tok.harmony_ids() } else { None };
     let mut harmony = hids.map(gptoss::harmony::Splitter::new);
+    // gpt-oss tool calls (`tools/harmony.rs`): a finished call goes out as a marker in the content text, but only when the prompt offers tools
+    // (the system block says so, within its first tokens); without tools a call is dropped, as before
+    let harmony_calls = hids.is_some() && {
+        let head: Vec<u8> = prompt[..prompt.len().min(256)].iter().flat_map(|&id| model.tok.token_bytes(id)).collect();
+        String::from_utf8_lossy(&head).contains(gptoss::harmony::CALLS_LINE)
+    };
+    let mut call_tail = String::new(); // the call that ended the generation (its closing token is a stop id: the loop never sees it as text)
     let mut tracker = if harmony.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
     // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
     let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported();
     let mut gov = spec::Governor::default();
+    // the draft model of this request (draft.rs), when the engine has one: its proposal is preferred, the lookup is the fallback
+    let drafter = if spec_on { draft::current() } else { None };
+    let mut dgov = spec::Governor::for_draft_model();
     let mut pend: Option<spec::Pending> = None;
     // continuous batching (batch.rs): the plain one-token forward below may be computed together with other requests of this model
     let mut bt = batch::Member::join(model, gpu.is_none() && media.is_none());
@@ -1406,6 +1465,16 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         let next = sample(&mut sess.logits, &sess.tokens[recent_from..], sampling, &mut rng);
         model::PH_NS[3].fetch_add(ts.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if model.tok.eos.contains(&next) || stops.ids.contains(&next) {
+            // gpt-oss: `<|call|>` is a stop id and closes a tool-call message: let the splitter release the call it holds
+            if let (Some(h), Some(ids), true) = (harmony.as_mut(), hids, harmony_calls) {
+                if ids.protected().contains(&next) {
+                    for d in h.push(gptoss::harmony::Piece::Special(next)) {
+                        if let gptoss::harmony::Delta::Call { header, body } = d {
+                            call_tail.push_str(&crate::tools::harmony::call_marker(&header, &body).unwrap_or_default());
+                        }
+                    }
+                }
+            }
             finish = "stop";
             break;
         }
@@ -1441,7 +1510,12 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 match d {
                     gptoss::harmony::Delta::Reasoning(t) => reasoning.push_str(&t),
                     gptoss::harmony::Delta::Content(t) => text.push_str(&t),
-                    gptoss::harmony::Delta::Call { .. } => {} // function calling is refused for this family
+                    gptoss::harmony::Delta::Call { header, body } => {
+                        // closed by `<|end|>` or `<|return|>` instead of `<|call|>`
+                        if let (true, Some(m)) = (harmony_calls, crate::tools::harmony::call_marker(&header, &body)) {
+                            text.push_str(&m);
+                        }
+                    }
                 }
             }
         }
@@ -1476,17 +1550,28 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 continue;
             }
             // wrong guess (or the draft ran out): this token is the one the plain loop would have, forward it normally
-            gov.outcome(p.draft.len(), p.a);
+            let g = if p.by_model { &mut dgov } else { &mut gov };
+            g.outcome(p.draft.len(), p.a);
             pend = None;
         }
-        // look for a draft in the text so far (the prompt and what was generated), verify it in ONE batched pass
-        if spec_on && gov.want_draft() {
+        // look for a draft (from the draft model, else in the text so far: the prompt and what was generated), verify it in ONE batched pass
+        if spec_on {
+            let try_model = drafter.is_some() && dgov.want_draft();
+            let try_lookup = gov.want_draft();
             let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated));
-            if room > 0 {
+            if room > 0 && (try_model || try_lookup) {
                 let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
                 seq.extend_from_slice(&sess.tokens);
                 seq.push(next);
-                let draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
+                let mut by_model = false;
+                let mut draft = Vec::new();
+                if let (true, Some(d)) = (try_model, drafter.as_ref()) {
+                    draft = d.propose(&seq, dgov.max_draft().min(room));
+                    by_model = !draft.is_empty();
+                }
+                if draft.is_empty() && try_lookup {
+                    draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
+                }
                 if !draft.is_empty() {
                     let mut batch = Vec::with_capacity(draft.len() + 1);
                     batch.push(next);
@@ -1496,7 +1581,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     model.forward_hidden(sess, &batch, pos, &mut rows).expect("speculative pass");
                     sess.tokens.push(next);
                     model.logits_from_hidden(sess, &rows[..model.cfg.n_embd]);
-                    pend = Some(spec::Pending { draft, rows, a: 0 });
+                    pend = Some(spec::Pending { draft, rows, a: 0, by_model });
                     continue;
                 }
             }
@@ -1519,7 +1604,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         sess.tokens.push(next);
     }
     if let Some(p) = pend.take() {
-        gov.outcome(p.draft.len(), p.a); // the request ended inside a draft: positions past `sess.tokens` are simply not valid
+        let g = if p.by_model { &mut dgov } else { &mut gov };
+        g.outcome(p.draft.len(), p.a); // the request ended inside a draft: positions past `sess.tokens` are simply not valid
     }
     let gen = t1.elapsed().as_secs_f32();
     // Diagnóstico por tipo de quantização (só com BURITI_DIAG=1); sempre zera os contadores.
@@ -1537,7 +1623,14 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     }
     if finish != "cancelled" {
         // sobra do texto segurado: não era parada (se parou por um padrão, o `Stopper` já a descartou)
-        let rest = stopper.flush();
+        let mut rest = stopper.flush();
+        // gpt-oss: the call that closed the generation, or one the token limit cut (no closing mark: the parser refuses it and the text shows the cut)
+        rest.push_str(&call_tail);
+        if let (Some(h), true) = (harmony.as_mut(), harmony_calls) {
+            if let Some((header, body)) = h.cut_call() {
+                rest.push_str(&crate::tools::harmony::cut_marker(&header, &body));
+            }
+        }
         let mut lp = tracker.as_mut().and_then(|t| t.finish(rest.len()));
         if !rest.is_empty() {
             let _ = tx.blocking_send(sse_logprobs(kind, &rest, None, None, lp.take()));
@@ -1552,6 +1645,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     );
     #[cfg(test)]
     spec::record(&gov, gen, generated);
+    #[cfg(test)]
+    spec::record_draft(&dgov);
+    if dgov.drafts > 0 {
+        eprintln!("[native] draft model: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", dgov.drafts, dgov.proposed, dgov.accepted, 100.0 * dgov.accepted as f32 / dgov.proposed.max(1) as f32);
+    }
     if gov.drafts > 0 {
         eprintln!("[native] speculative: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", gov.drafts, gov.proposed, gov.accepted, 100.0 * gov.accepted as f32 / gov.proposed.max(1) as f32);
     }

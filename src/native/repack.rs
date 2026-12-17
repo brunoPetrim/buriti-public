@@ -282,15 +282,21 @@ impl Kind32 {
 /// (Q4_0 desde a D89, medido em arquivos reais); `BURITI_NO_REPACK_Q8_0`, `BURITI_NO_REPACK_Q5_0` e `BURITI_NO_REPACK_Q4_0`
 /// desligam um formato (chaves de DIAGNÓSTICO para comparar ligado/desligado no mesmo binário).
 pub fn enabled32(k: Kind32) -> bool {
-    // IQ4_NL (task k10) is OFF by default: its summation order differs from the old kernel (like Q4_0 in D81), so its results are
-    // not bit-identical to the original layout. `BURITI_REPACK_IQ4NL=1` turns it on (opt-in); tests use `TEST_IQ4NL_ON`.
+    // IQ4_NL (task k10, D196): ON by default since 0.8.5 (D273, the owner's rule of 2026-12-16 after the idle-machine measurement: prefill 1.55 to
+    // 1.82 times the old kernel, the distance to the float model unchanged: ratio 1.000). Its summation order differs from the old kernel (like Q4_0 in
+    // D81), so its results are not bit-identical to the original layout (1, 4 and 8 activations and batch/sequential still are identical to each other).
+    // `BURITI_NO_REPACK_IQ4NL=1` (or `BURITI_REPACK_IQ4NL=0`) turns it off; a CPU without AVX2/FMA/F16C, `BURITI_FORCE_GENERIC` and ARM never repack it
+    // (`Repacked::new32` refuses and the old kernel runs). Tests use `TEST_IQ4NL_ON`.
     if k == Kind32::Iq4Nl {
         #[cfg(test)]
         if TEST_IQ4NL_ON.load(std::sync::atomic::Ordering::Relaxed) {
             return true;
         }
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        return *ON.get_or_init(|| std::env::var_os("BURITI_REPACK_IQ4NL").is_some_and(|v| v != "0" && !v.is_empty()));
+        return *ON.get_or_init(|| {
+            let off = |n: &str| std::env::var_os(n).is_some_and(|v| v != "0" && !v.is_empty());
+            !off("BURITI_NO_REPACK_IQ4NL") && std::env::var_os("BURITI_REPACK_IQ4NL").is_none_or(|v| v != "0")
+        });
     }
     static V: std::sync::OnceLock<[bool; 4]> = std::sync::OnceLock::new();
     let v = V.get_or_init(|| {
@@ -2017,12 +2023,12 @@ mod tests {
 
     /// Defaults: IQ4_NL repacking is opt-in (its results are not bit-identical to the old kernel); Q2_K and Q3_K are on.
     #[test]
-    fn iq4nl_repack_is_opt_in_and_q2k_q3k_are_on_by_default() {
+    fn iq4nl_q2k_and_q3k_repack_are_on_by_default() {
         use std::sync::atomic::Ordering::Relaxed;
-        if TEST_IQ4NL_ON.load(Relaxed) || TEST_NEW_REPACK_OFF.load(Relaxed) || std::env::var_os("BURITI_REPACK_IQ4NL").is_some() {
+        if TEST_IQ4NL_ON.load(Relaxed) || TEST_NEW_REPACK_OFF.load(Relaxed) || std::env::var_os("BURITI_REPACK_IQ4NL").is_some() || std::env::var_os("BURITI_NO_REPACK_IQ4NL").is_some() {
             return; // another (ignored, model-level) test or the environment changed the state on purpose
         }
-        assert!(!enabled32(Kind32::Iq4Nl));
+        assert!(enabled32(Kind32::Iq4Nl), "IQ4_NL is on by default since 0.8.5 (D273)");
         if std::env::var_os("BURITI_NO_REPACK_Q2K").is_none() {
             assert!(super::super::repack_ik::enabled_ik(super::super::repack_ik::IkKind::Q2K));
         }

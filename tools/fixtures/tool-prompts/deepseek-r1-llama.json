@@ -1,0 +1,35 @@
+{
+ "source": "llama.cpp b12606 /apply-template --jinja, template file deepseek-r1-distill-llama-8b.txt",
+ "cases": [
+  {
+   "name": "tools_user",
+   "request_raw": "{\"messages\":[{\"role\":\"user\",\"content\":\"Weather in Paris?\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather of a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"The city\"},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"]}}}]}",
+   "prompt": "<|endoftext|><｜User｜>Weather in Paris?<｜Assistant｜><think>\n"
+  },
+  {
+   "name": "tools_system_user",
+   "request_raw": "{\"messages\":[{\"role\":\"system\",\"content\":\"You are terse.\"},{\"role\":\"user\",\"content\":\"Plan a trip\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather of a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"The city\"},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"plan_trip\",\"description\":\"Planeja uma viagem – température d'une ville ✓\\nsecond line\",\"parameters\":{\"type\":\"object\",\"properties\":{\"stops\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Paradas\"},\"options\":{\"type\":\"object\",\"properties\":{\"fast\":{\"type\":\"boolean\"}}},\"budget\":{\"type\":\"number\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"stops\"]}}}]}",
+   "prompt": "<|endoftext|>You are terse.<｜User｜>Plan a trip<｜Assistant｜><think>\n"
+  },
+  {
+   "name": "tool_round_trip",
+   "request_raw": "{\"messages\":[{\"role\":\"user\",\"content\":\"Weather in Paris?\"},{\"role\":\"assistant\",\"content\":\"Let me check.\",\"tool_calls\":[{\"id\":\"call00001\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\",\\\"days\\\":2}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call00001\",\"content\":\"{\\\"temp\\\": 12}\"},{\"role\":\"assistant\",\"content\":\"It is 12 degrees.\"},{\"role\":\"user\",\"content\":\"And tomorrow?\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather of a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"The city\"},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"]}}}]}",
+   "prompt": "<|endoftext|><｜User｜>Weather in Paris?<｜Assistant｜>Let me check.<｜end▁of▁sentence｜><｜tool▁outputs▁begin｜><｜tool▁output▁begin｜>{\"temp\": 12}<｜tool▁output▁end｜><｜tool▁outputs▁end｜>It is 12 degrees.<｜end▁of▁sentence｜><｜User｜>And tomorrow?<｜Assistant｜><think>\n"
+  },
+  {
+   "name": "two_calls_no_text",
+   "request_raw": "{\"messages\":[{\"role\":\"system\",\"content\":\"Be brief\"},{\"role\":\"user\",\"content\":\"Paris and Rome?\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call0000a\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}},{\"id\":\"call0000b\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Rome\\\",\\\"days\\\":3}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call0000a\",\"content\":\"sunny\"},{\"role\":\"tool\",\"tool_call_id\":\"call0000b\",\"content\":\"rain\\nand wind\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather of a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"The city\"},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"]}}}]}",
+   "prompt": "<|endoftext|>Be brief<｜User｜>Paris and Rome?<｜Assistant｜><｜end▁of▁sentence｜><｜tool▁outputs▁begin｜><｜tool▁output▁begin｜>sunny<｜tool▁output▁end｜>\n<｜tool▁output▁begin｜>rain\nand wind<｜tool▁output▁end｜><｜tool▁outputs▁end｜>"
+  },
+  {
+   "name": "argument_types",
+   "request_raw": "{\"messages\":[{\"role\":\"user\",\"content\":\"go\"},{\"role\":\"assistant\",\"content\":\"On it\",\"tool_calls\":[{\"id\":\"call0000t\",\"type\":\"function\",\"function\":{\"name\":\"plan_trip\",\"arguments\":\"{\\\"stops\\\":[\\\"A\\\",\\\"B\\\"],\\\"options\\\":{\\\"fast\\\":true},\\\"budget\\\":12.5,\\\"note\\\":null}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call0000t\",\"content\":\"ok\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"plan_trip\",\"description\":\"Planeja uma viagem – température d'une ville ✓\\nsecond line\",\"parameters\":{\"type\":\"object\",\"properties\":{\"stops\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Paradas\"},\"options\":{\"type\":\"object\",\"properties\":{\"fast\":{\"type\":\"boolean\"}}},\"budget\":{\"type\":\"number\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"stops\"]}}}]}",
+   "prompt": "<|endoftext|><｜User｜>go<｜Assistant｜>On it<｜end▁of▁sentence｜><｜tool▁outputs▁begin｜><｜tool▁output▁begin｜>ok<｜tool▁output▁end｜><｜tool▁outputs▁end｜>"
+  },
+  {
+   "name": "no_tools_history",
+   "request_raw": "{\"messages\":[{\"role\":\"system\",\"content\":\"S\"},{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"role\":\"user\",\"content\":\"again\"}]}",
+   "prompt": "<|endoftext|>S<｜User｜>hi<｜Assistant｜>hello<｜end▁of▁sentence｜><｜User｜>again<｜Assistant｜><think>\n"
+  }
+ ]
+}

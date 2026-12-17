@@ -16,6 +16,7 @@ pub mod plan;
 pub mod report;
 pub mod run;
 pub mod steps;
+pub mod tool_step;
 
 #[cfg(test)]
 mod tests;

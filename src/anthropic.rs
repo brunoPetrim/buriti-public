@@ -665,7 +665,7 @@ impl Assembler {
     /// output count is not known yet. `message_delta` carries the engine's final usage.
     pub fn start(&self) -> Vec<Value> {
         let m = json!({ "id": self.id, "type": "message", "role": "assistant", "model": self.model, "content": [], "stop_reason": null, "stop_sequence": null,
-            "usage": { "input_tokens": self.announced.unwrap_or(0), "output_tokens": 0 } });
+            "usage": { "input_tokens": if crate::named_models::plant(8) { 0 } else { self.announced.unwrap_or(0) }, "output_tokens": 0 } });
         vec![ev("message_start", json!({ "message": m }))]
     }
 
@@ -894,6 +894,10 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
         Err(e) => return bad(e),
     };
     model_for_core(&mut conv.chat, conv.model.as_deref().unwrap_or(""));
+    // a named custom model: its stored prompt and parameters are in the body before the prompt is counted (`named_models.rs`)
+    if let Err(r) = crate::named_models::resolve_body(&st, &mut conv.chat).await {
+        return convert_error(r).await;
+    }
     // a stream announces the prompt size in `message_start` (before any token exists): count it first, with the very path of
     // `count_tokens`. Best effort: images, an engine that cannot count, or any failure leave 0 there (the request still runs and
     // its own error, if any, comes from `start_chat` below).
@@ -967,6 +971,9 @@ pub async fn count_tokens_handler(State(st): State<Shared>, raw: Bytes) -> Respo
         return bad("Image blocks cannot be counted: the number of tokens of an image depends on the vision model and its tiling.");
     }
     model_for_core(&mut conv.chat, conv.model.as_deref().unwrap_or(""));
+    if let Err(r) = crate::named_models::resolve_body(&st, &mut conv.chat).await {
+        return convert_error(r).await;
+    }
     match count_prompt(&st, &conv.chat, conv.raw.as_bytes()).await {
         Ok(Some(n)) => Json(json!({ "input_tokens": n })).into_response(),
         Ok(None) => bad("The active engine cannot count tokens: use Buriti's own engine (Settings, Engine)."),

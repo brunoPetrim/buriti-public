@@ -137,6 +137,10 @@
   button.btn.sec { background:var(--card); color:var(--fg); border:1px solid var(--field); }
   button.btn.sm { padding:4px 10px; font-size:.9rem; }
   button:disabled, button[aria-disabled=true] { opacity:.5; cursor:not-allowed; }
+  button[aria-busy=true] { cursor:progress; opacity:.85; }
+  .spin { display:inline-block; width:.85em; height:.85em; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-.12em; margin-inline-end:6px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion:reduce) { .spin { animation-duration:2.4s; } }
   label { display:block; margin:14px 0 4px; font-weight:600; }
   .hint { color:var(--muted); font-size:.85rem; margin:2px 0 0; }
   .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
@@ -383,10 +387,11 @@
   <nav id="mainnav" data-i18n-aria="nav_main">
     <button id="t-chat" class="on" aria-current="true" data-i18n="tab_chat"></button>
     <button id="t-img" data-i18n="img_screen_tab"></button>
+    <button id="t-rec" data-i18n="rec_tab"></button>
     <button id="t-models" data-i18n="tab_models"></button>
-    <button id="t-cfg" data-i18n="tab_cfg"></button>
     <button id="t-api" data-i18n="tab_api"></button>
     <button id="t-cli" data-i18n="cli_tab"></button>
+    <button id="t-cfg" data-i18n="tab_cfg"></button>
     <button id="t-help" data-i18n="tab_help"></button>
   </nav>
   <div class="grow" id="morepanel">
@@ -448,6 +453,12 @@
   <section id="s-img" aria-labelledby="t-img">
     <h2 class="sr" data-i18n="img_screen_tab"></h2>
     <div id="img-screen"></div>
+  </section>
+
+  <!-- RECIPES (recipes.js; routes /api/recipes*, loopback owner only) -->
+  <section id="s-rec" aria-labelledby="t-rec">
+    <h2 class="sr" data-i18n="rec_tab"></h2>
+    <div id="rec-screen"></div>
   </section>
 
   <!-- MODELOS -->
@@ -751,6 +762,13 @@
       <option value="off" data-i18n="sp_off"></option>
     </select>
     <p class="hint" id="sphint" data-i18n="sp_hint"></p>
+    <!-- Draft model of speculative decoding (own engine, setting draft_model): a path to a small .gguf of the same family -->
+    <label for="draftmodel" data-i18n="dm_label"></label>
+    <div class="row" style="margin-top:0">
+      <input id="draftmodel" type="text" dir="ltr" placeholder="C:\Models\qwen-0.5b.gguf   |   /home/user/qwen-0.5b.gguf" spellcheck="false" aria-describedby="dmhint" style="flex:1">
+      <button class="btn sec" type="button" id="dmbrowse" data-i18n="browse_btn"></button>
+    </div>
+    <p class="hint" id="dmhint" data-i18n="dm_hint"></p>
     <!-- Whisper (whisper.cpp) as an alternative transcription engine (D122) -->
     <label for="txeng" data-i18n="wh_label"></label>
     <select id="txeng" aria-describedby="whhint">
@@ -887,6 +905,7 @@
       </ul>
       <p class="hint" data-i18n="anth_notaff"></p>
     </div>
+    <div class="card" id="nm-card"></div>
     <div class="card warn">
       <h3 style="margin-top:0" data-i18n="api_lim_title"></h3>
       <ul>
@@ -926,12 +945,17 @@
     <details id="dev-box" class="card">
       <summary data-i18n="dev_title" style="cursor:pointer;font-weight:600"></summary>
       <p class="hint" data-i18n="dev_intro"></p>
+      <p id="dev-note" class="hint"></p>
       <h3 data-i18n="dev_loaded"></h3>
-      <p id="dev-loaded"></p>
+      <div id="dev-loaded" class="mdtable"></div>
       <h3 data-i18n="dev_speed"></h3>
-      <pre class="code" id="dev-speed" tabindex="0" data-i18n-aria="dev_speed"></pre>
+      <div id="dev-speed" class="mdtable" role="region" tabindex="0" data-i18n-aria="dev_speed"></div>
       <h3 data-i18n="dev_log"></h3>
+      <p><label for="dev-level" data-i18n="dev_level"></label>
+        <select id="dev-level"><option value="all" data-i18n="dev_level_all"></option><option value="warn" data-i18n="dev_level_warn"></option><option value="error" data-i18n="dev_level_error"></option></select>
+        <span id="dev-count" class="hint"></span></p>
       <pre class="code" id="dev-log" tabindex="0" data-i18n-aria="dev_log"></pre>
+      <button class="btn sec sm" type="button" id="dev-copy" data-i18n="dev_copy"></button>
       <button class="btn sec sm" type="button" id="dev-refresh" data-i18n="dev_refresh"></button>
     </details>
   </section>
@@ -1345,16 +1369,17 @@ function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
   if (window.mobileClose) window.mobileClose();
-  for (const n of ["chat", "img", "models", "cfg", "api", "cli", "help"]) {
+  for (const n of ["chat", "img", "rec", "models", "cfg", "api", "cli", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
   }
   document.title = "Buriti — " + $("t-" + name).textContent;
+  if (name === "api" && typeof nmRefresh === "function") nmRefresh();
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "img", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
+for (const n of ["chat", "img", "rec", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
 
 // ---------- phone chrome (a narrow window only; the buttons are hidden above 600 px): main menu, the theme/network/language menu, the conversations drawer
 (function () {
@@ -1574,7 +1599,7 @@ function renderCatalog() {
   for (const e of byNewest(CATALOG)) {
     if (!catShows(e)) continue;
     const p = DL[e.id];
-    const action = e.installed ? (e.embedding ? h("code", {}, e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: () => useModel(e.file) }, t("cat_use"))) :
+    const action = e.installed ? (e.embedding ? h("code", {}, e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: (ev) => useModel(e.file, ev.currentTarget) }, t("cat_use"))) :
       p && p.state === "running" ? dlBox(e.id) :
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
     el.append(h("div", { class: "card", id: "cat-" + e.id, tabindex: "-1" },
@@ -1611,13 +1636,30 @@ async function useNative() {
   try { await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, engine_kind: "native" }) }); await loadConfig(); }
   catch (e) { alert(tm(e.message)); }
 }
-async function useModel(file) {
-  const before = currentModel();
-  await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, model: file, model_path: "" }) });
-  await loadConfig();
-  onModelChosen(before);
-  await post("/engine/start").catch(() => {});
-  tab("chat"); refreshStatus(); showModelInfo();
+// Loading a model takes seconds to minutes: the button shows a spinner and "Loading model…" and a second click does nothing until it is done.
+let USING_MODEL = false;
+async function useModel(file, btn) {
+  if (USING_MODEL) { announce(t("st_starting")); return; }
+  USING_MODEL = true;
+  let restore = null;
+  if (btn && btn.replaceChildren) {
+    const kids = [...btn.childNodes];
+    btn.replaceChildren(h("span", { class: "spin", "aria-hidden": "true" }), t("st_starting"));
+    btn.setAttribute("aria-disabled", "true"); btn.setAttribute("aria-busy", "true");
+    restore = () => { btn.replaceChildren(...kids); btn.removeAttribute("aria-disabled"); btn.removeAttribute("aria-busy"); };
+  }
+  announce(t("st_starting"));
+  try {
+    const before = currentModel();
+    await api("/settings", { method: "PUT", body: JSON.stringify({ ...SETTINGS, model: file, model_path: "" }) });
+    await loadConfig();
+    onModelChosen(before);
+    await post("/engine/start").catch(() => {});
+    tab("chat"); refreshStatus(); showModelInfo();
+  } finally {
+    USING_MODEL = false;
+    if (restore) restore();
+  }
 }
 
 // What is worth knowing about a model, in a window that stays until closed: the first time each model is started
@@ -1686,6 +1728,8 @@ async function chooseFile(p) {
   } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); }
 }
 $("browse1").onclick = openBrowse; $("browse2").onclick = openBrowse; $("fsclose").onclick = () => dlg.close();
+// the draft model of speculative decoding is a .gguf picked with the same file browser (only the path is kept)
+$("dmbrowse").onclick = () => pickGguf((p) => { $("draftmodel").value = p; announce(t("dm_label") + ": " + p); $("draftmodel").focus(); });
 
 // ---------- status do motor
 // modelo em uso no topo do chat; clicar leva à aba Modelos
@@ -2315,23 +2359,6 @@ function loadedLine(j) {
   if (k.forever || !k.known) return fmt(t("ka_forever"), p);
   return fmt(t("ka_timed"), { ...p, left: keepLeft(k.left_seconds) });
 }
-// developer panel: refreshed every 3 s only while it is open on the visible API tab, and only rewritten when the text changes
-let DEV_SIG = "";
-async function loadDev(force) {
-  if (!$("dev-box").open || (!force && (document.hidden || !$("s-api").classList.contains("on")))) return;
-  try {
-    const [a, b] = await Promise.all([api("/loaded").then((r) => r.json()), api("/devlog").then((r) => r.json())]);
-    const when = (ts) => new Date(ts * 1000).toLocaleTimeString(LANG);
-    const speed = (b.answers || []).slice().reverse().map((x) => when(x.ts) + "  " + fmt(t("rs_speed"), { tps: x.tps.toLocaleString(LANG, { maximumFractionDigits: 1 }), n: x.tokens }) + "  " + x.model).join("\n") || t("dev_empty");
-    const log = (b.lines || []).slice().reverse().map((x) => when(x.ts) + "  " + x.text).join("\n") || t("dev_empty");
-    const loaded = loadedLine(a), sig = loaded + "\u0001" + speed + "\u0001" + log;
-    if (sig === DEV_SIG) return;
-    DEV_SIG = sig; $("dev-loaded").textContent = loaded; $("dev-speed").textContent = speed; $("dev-log").textContent = log;
-  } catch (e) { $("dev-loaded").textContent = t("error") + ": " + tm(e.message); }
-}
-$("dev-box").addEventListener("toggle", () => { DEV_SIG = ""; loadDev(true); });
-$("dev-refresh").onclick = async () => { DEV_SIG = ""; await loadDev(true); announce(t("dev_refreshed")); };
-setInterval(loadDev, 3000);
 setInterval(() => { if ($("s-cfg").classList.contains("on") && !document.hidden) loadResources(); }, 3000);
 $("t-cfg").addEventListener("click", loadResources);
 
@@ -2504,7 +2531,7 @@ async function loadConfig() {
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
   $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window";
-  $("speculative").value = s.speculative || "auto";
+  $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || "";
   $("txeng").value = s.transcribe_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
@@ -2513,7 +2540,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", speculative: $("speculative").value || "auto", transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(),transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
@@ -3212,7 +3239,8 @@ $("chat-form").onsubmit = async (ev) => {
     let imgAt = -1; history.forEach((m, i) => { if ((m._files || []).some((x) => x.img)) imgAt = i; });
     const heard = AUDIO ? lastAudio(history) : null; // same rule for audio; never sent to an engine that cannot hear
     // search in the user's documents (D104): the passages go before this question only and are never saved
-    if (SEARCH && text) {
+    const noSearch = srchSkipTake(text, Date.now()); // A18: "ask again without the search" skips it for this one message
+    if (SEARCH && text && !noSearch) {
       clearInterval(dotsTimer);
       const before = history.slice(0, -1).filter((m) => m.role === "user" && m.content).pop();
       found = await searchFor(text, ctxTotal(entry), (s) => { setBody(out, s); announce(s); }, before && before.content);
@@ -3256,6 +3284,7 @@ $("chat-form").onsubmit = async (ev) => {
     }
     if (cut > 0) out.append(h("div", { class: "hint", id: "ctx-dropped-note" }, fmt(t("ctx_dropped"), { n: cut })));
     const reply = { role: "assistant", content: acc };
+    if (SEARCH && noSearch) out.append(h("div", { class: "hint", id: "srch-once-note" }, t("srch_once_note")));
     if (found) {
       const sources = searchSources(found);
       if (sources.length) { reply.attachments = sources; out.append(msgAtts(reply)); }
@@ -3264,6 +3293,7 @@ $("chat-form").onsubmit = async (ev) => {
       // a small model may answer with citations only: say so, and offer the plain way out (search off, ask again)
       if (srchOnlyCitations(acc)) {
         out.append(h("div", { class: "hint", id: "srch-cite-note" }, t("srch_cite_note"), " ",
+          h("button", { type: "button", class: "btn sec sm", onclick: () => { const d = $("input").value; $("input").value = text; srchSkipArm(text, Date.now()); announce(t("srch_again_done")); $("chat-form").requestSubmit(); if (!$("input").value) $("input").value = d; } }, t("srch_again")), " ",
           h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); $("input").focus(); announce(t("srch_cite_done")); } }, t("srch_cite_off"))));
         announce(t("srch_cite_note"));
       }
@@ -3695,7 +3725,7 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   paintFree();
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + $("t-" + (["chat", "img", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
+  document.title = "Buriti — " + $("t-" + (["chat", "img", "rec", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
@@ -3705,9 +3735,11 @@ function applyLang() {
   if (typeof hfRelang === "function") hfRelang();
   if (typeof lanRelang === "function") lanRelang();
   if (typeof hmRelang === "function") hmRelang();
+  if (typeof recRelang === "function") recRelang();
   if (typeof mlxRelang === "function") mlxRelang();
   if (typeof stRelang === "function") stRelang();
   if (typeof imgRelang === "function") imgRelang();
+  if (typeof nmRelang === "function") nmRelang();
   if (!history.length) $("log").innerHTML = "";
 }
 
@@ -3751,7 +3783,7 @@ const mlxOn = () => !!(MLX && MLX.supported);
 function mlxBtn(label, aria, fn, cls) {
   const b = h("button", { type: "button", class: "btn sm mlx-btn" + (cls ? " " + cls : ""), "aria-label": aria }, label);
   if (!mlxOn()) { b.setAttribute("aria-disabled", "true"); b.dataset.tip = t("mlx_only_macos"); b.setAttribute("aria-describedby", "mlx-why"); }
-  b.onclick = () => { if (b.getAttribute("aria-disabled") === "true") { announce(t("mlx_only_macos")); return; } fn(); };
+  b.onclick = () => { if (b.getAttribute("aria-disabled") === "true") { announce(t("mlx_only_macos")); return; } fn(b); };
   return b;
 }
 async function loadMlx() {
@@ -3821,7 +3853,7 @@ function mlxCard(e, isRec) {
   if (running) actions.push(prog);
   else {
     if (e.installed) {
-      actions.push(mlxBtn(t("mlx_use"), fmt(t("mlx_use_for"), { name }), () => mlxUse(e)));
+      actions.push(mlxBtn(t("mlx_use"), fmt(t("mlx_use_for"), { name }), (b) => mlxUse(e, b)));
       actions.push(h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("mlx_remove_for"), { name }), onclick: () => mlxRemove(e) }, t("mlx_remove")));
     } else actions.push(mlxBtn(t("cat_dl"), fmt(t("mlx_dl_for"), { name }), () => mlxDownload(e)));
     actions.push(prog);
@@ -3862,8 +3894,8 @@ function mlxProgress() {
 function mlxDownload(e) {
   post("/mlx/download", { id: e.id }).then(() => { mlxMsg(fmt(t("mlx_started"), { name: e.name || e.id })); pollDownloads(); }).catch((x) => mlxMsg(tm(x.message)));
 }
-async function mlxUse(e) {
-  try { await useModel("mlx/" + e.id); } catch (x) { mlxMsg(tm(x.message)); }
+async function mlxUse(e, btn) {
+  try { await useModel("mlx/" + e.id, btn); } catch (x) { mlxMsg(tm(x.message)); }
 }
 async function mlxRemove(e) {
   const name = e.name || e.id;
@@ -3935,7 +3967,7 @@ function mlxAddedCard(a) {
     a.fit ? fitBlock(a.fit, "mlxa:" + a.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
     h("div", { class: "hint" }, t("mlx_native_note")),
-    h("div", { class: "row" }, mlxBtn(t("mlx_use"), fmt(t("mlx_use_for"), { name }), () => mlxUse({ id: a.id })),
+    h("div", { class: "row" }, mlxBtn(t("mlx_use"), fmt(t("mlx_use_for"), { name }), (b) => mlxUse({ id: a.id }, b)),
       h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("mlx_remove_for"), { name }), onclick: () => mlxRemove({ id: a.id, name }) }, t("mlx_remove"))));
 }
 // ---------- MLX: use a model folder that is already on this computer (the app's file browser; nothing is copied or uploaded)
@@ -4108,7 +4140,7 @@ function stActions(id, name, installed, running) {
   if (running) a.push(prog);
   else {
     if (installed) {
-      a.push(h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("mlx_use_for"), { name }), onclick: () => stUse(id) }, t("mlx_use")));
+      a.push(h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("mlx_use_for"), { name }), onclick: (ev) => stUse(id, ev.currentTarget) }, t("mlx_use")));
       a.push(h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("mlx_remove_for"), { name }), onclick: () => stRemove(id, name) }, t("mlx_remove")));
     } else a.push(h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("mlx_dl_for"), { name }), onclick: () => stDownload(id, name) }, t("cat_dl")));
     a.push(prog);
@@ -4189,8 +4221,8 @@ function stProgress() {
 function stDownload(id, name) {
   post("/st/download", { id }).then(() => { stMsg(fmt(t("mlx_started"), { name })); pollDownloads(); }).catch((x) => stMsg(tm(x.message), true));
 }
-async function stUse(id) {
-  try { await useModel("mlx/" + id); } catch (x) { stMsg(tm(x.message), true); }
+async function stUse(id, btn) {
+  try { await useModel("mlx/" + id, btn); } catch (x) { stMsg(tm(x.message), true); }
 }
 async function stRemove(id, name) {
   if (!window.confirm(fmt(t("mlx_remove_confirm"), { name }))) return;
@@ -4314,7 +4346,10 @@ applyLang(); tab("chat");
 <script src="/organize.js"></script>
 <script src="/qr.js"></script>
 <script src="/lan.js"></script>
+<script src="/dev.js"></script>
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
+<script src="/named-models.js"></script>
+<script src="/recipes.js"></script>
 </body>
 </html>

@@ -656,6 +656,7 @@ mod tests {
     #[cfg(feature = "gpu")]
     #[test]
     fn software_adapter_bandwidth_smoke() {
+        let _gpu_lock = crate::gpu::device::test_gpu_lock();
         let d = crate::gpu::discovery::discover();
         let Some((i, a)) = d.adapters.iter().enumerate().find(|(_, a)| a.software) else {
             println!("SKIP: no software adapter on this machine");
@@ -679,6 +680,7 @@ mod tests {
     fn read_check_rejects_a_kernel_that_skips_data() {
         use crate::gpu::device::GpuDevice;
         use crate::gpu::select::AdapterSelector;
+        let _gpu_lock = crate::gpu::device::test_gpu_lock();
         let Ok(dev) = GpuDevice::open(&AdapterSelector::Software) else {
             println!("SKIP: no software adapter");
             return;

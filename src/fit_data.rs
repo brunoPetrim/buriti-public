@@ -68,6 +68,7 @@ pub const ROWS: &[Row] = &[
     hybrid(moe(r("qwen3-coder-next-iq1s", "qwen3next", 48, 2, 256, 262144, "header")), 12, 79_036_416),
     hybrid(moe(r("qwen4-35b-a3b", "qwen4exp", 40, 2, 256, 1048576, "header")), 10, 65_863_680),
     hybrid(moe(r("qwen4-35b-a3b-iq2", "qwen4exp", 40, 2, 256, 1048576, "header")), 10, 65_863_680),
+    hybrid(moe(r("qwen4-35b-a3b-iq1s", "qwen4exp", 40, 2, 256, 1048576, "header")), 10, 65_863_680),
     // read from the GGUF headers (the files of the test folder; the Q4_0 / Q8_0 files have the same layout as the catalog's Q4_K_M)
     r("qwen2.5-0.5b", "qwen2", 24, 2, 64, 32768, "header"),
     r("qwen2.5-1.5b", "qwen2", 28, 2, 128, 32768, "header"),

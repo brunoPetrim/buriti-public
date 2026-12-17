@@ -19,6 +19,7 @@ Object.assign(KEYS, {
   hm_mlx: "MLX folders (macOS only)",
   hm_mlx_hint: "Model folders in Apple's MLX format. Each ticked folder is inspected, loaded alone, run on the fixed prompts twice, timed and unloaded.",
   hm_s_mlx: "Test {n} MLX folder(s): inspect, load, run the fixed prompts twice, measure speed and unload each",
+  hm_s_tools: "For models whose engine supports tool calling, run one tool call round trip (shown as not applicable for the others).",
 });
 const MLX_PLAN = (supported) => ({
   supported, reason_code: supported ? null : "err_mlx_platform",
@@ -281,6 +282,7 @@ test("the window lists the plan: machine, models with sizes, the three kinds of 
   assert.match(p.text("hm-warn"), /Nothing of yours is deleted/);
   assert.match(p.text("hm-warn"), /not sent anywhere/);
   assert.match(p.text("hm-steps"), /Test 2 model\(s\)/);
+  assert.match(p.text("hm-steps"), /tool call round trip/);
   assert.ok(!/graphics card and compare/.test(p.text("hm-steps")) && !/llama\.cpp \(tokens/.test(p.text("hm-steps")), "optional steps are listed only when ticked");
   // the estimate follows the choices: base 5 + 2 models x 4 = 13; +llama 10 +gpu 6 + 1 download x 4
   assert.match(p.text("hm-total"), /2 model\(s\), about 13 minutes, 0 MB to download/);

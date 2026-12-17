@@ -414,6 +414,7 @@ impl Core {
             let Some(settings) = s.settings.clone() else { return Ok(()) };
             (settings, s.generation)
         };
+        crate::devpanel::log(format!("[engine] {} loading {} again after the idle unload", self.inner.name(), crate::openai::model_id(&settings)));
         self.inner.start(&settings).await?;
         while self.st().generation == generation && self.inner.status().await.state == "starting" {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -509,12 +510,20 @@ struct AnswerStats {
     last: Instant,
     chunks: u64,
     tokens: u64,
+    prompt: u64,
+    started: Instant,
 }
 
 /// The `completion_tokens` an engine reports in its final usage chunk, if this chunk has it.
 fn completion_tokens(bytes: &[u8]) -> Option<u64> {
+    usage_tokens(bytes, "completion_tokens")
+}
+
+/// A number of the usage block (`prompt_tokens` or `completion_tokens`) of a chunk, if it has it.
+fn usage_tokens(bytes: &[u8], key: &str) -> Option<u64> {
     let text = std::str::from_utf8(bytes).ok()?;
-    let at = text.rfind("\"completion_tokens\":")? + "\"completion_tokens\":".len();
+    let pat = format!("\"{key}\":");
+    let at = text.rfind(&pat)? + pat.len();
     let digits: String = text[at..].trim_start().chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }
@@ -535,7 +544,7 @@ struct Held {
 
 impl Held {
     fn new(inner: ByteStream, busy: Busy, model: String) -> Self {
-        Self { inner, _busy: busy, stats: Some(AnswerStats { model, first: None, last: Instant::now(), chunks: 0, tokens: 0 }) }
+        Self { inner, _busy: busy, stats: Some(AnswerStats { model, first: None, last: Instant::now(), chunks: 0, tokens: 0, prompt: 0, started: Instant::now() }) }
     }
 }
 
@@ -550,6 +559,9 @@ impl Stream for Held {
             if let Some(n) = completion_tokens(b) {
                 st.tokens = n;
             }
+            if let Some(n) = usage_tokens(b, "prompt_tokens") {
+                st.prompt = n;
+            }
         }
         r
     }
@@ -559,7 +571,7 @@ impl Drop for Held {
     fn drop(&mut self) {
         if let Some(st) = self.stats.take() {
             if let Some((n, tps)) = answer_speed(st.first, st.last, st.chunks, st.tokens) {
-                crate::devpanel::answer(&st.model, n, tps);
+                crate::devpanel::answer(&st.model, st.prompt, n, tps, st.last.saturating_duration_since(st.started).as_millis() as u64);
             }
         }
     }
@@ -586,9 +598,11 @@ impl Engine for IdleEngine {
             s.served = false;
             s.last = self.core.clock.now();
         }
+        crate::devpanel::log(format!("[engine] {} loading {}", self.core.inner.name(), crate::openai::model_id(settings)));
         let r = self.core.inner.start(settings).await;
-        if r.is_err() {
+        if let Err(e) = &r {
             self.core.st().settings = None;
+            crate::devpanel::log(format!("[engine] load failed: {e}"));
         }
         r
     }
@@ -603,6 +617,7 @@ impl Engine for IdleEngine {
             s.request_keep = None;
             s.pending_keep = None;
         }
+        crate::devpanel::log(format!("[engine] {} stopped", self.core.inner.name()));
         self.core.inner.stop().await;
     }
 
@@ -985,6 +1000,8 @@ mod tests {
     fn answer_speed_from_chunks_and_usage() {
         let usage = br#"data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens": 11,"total_tokens":20}}"#;
         assert_eq!(completion_tokens(usage), Some(11));
+        assert_eq!(usage_tokens(usage, "prompt_tokens"), Some(9));
+        assert_eq!(usage_tokens(br#"data: {"choices":[]}"#, "prompt_tokens"), None);
         assert_eq!(completion_tokens(br#"data: {"choices":[{"delta":{"content":"hi"}}]}"#), None);
         assert_eq!(completion_tokens(&[0xff, 0xfe]), None);
         let t = Instant::now();

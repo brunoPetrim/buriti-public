@@ -130,6 +130,10 @@ pub(crate) async fn models(State(st): State<Shared>) -> Json<Value> {
             data.push(json!({ "id": id, "object": "model", "created": 0, "owned_by": "buriti", "buriti_loaded": false }));
         }
     }
+    // named custom models (`named_models.rs`): a name that stands for a base model with a saved prompt and parameters
+    for (name, base) in crate::named_models::listed(&st.paths) {
+        data.push(json!({ "id": name, "object": "model", "created": 0, "owned_by": "buriti", "buriti_loaded": false, "buriti_base": base }));
+    }
     Json(json!({ "object": "list", "data": data }))
 }
 
@@ -546,6 +550,8 @@ fn take_audios(body: &mut Value) -> Result<Vec<(usize, Vec<u8>)>, String> {
 /// Checks a `/v1/chat/completions` body and starts it. `raw` is the body as text (the key order of `tools` matters).
 /// `/v1/responses` (D103) builds an equivalent body and goes through here too.
 pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Result<ChatRun, Response> {
+    // a named custom model becomes its base model with the stored prompt and parameters merged in (`named_models.rs`)
+    crate::named_models::resolve_body(st, &mut body).await?;
     if let Some(m) = unsupported(&body, true) {
         return Err(bad_request(m));
     }
@@ -694,7 +700,7 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
         if let Some((fmt, offered, choice)) = tool {
             // com ferramentas: o texto sai ao vivo até o início de uma chamada; a chamada sai inteira, num bloco, no fim
             let mut ts = tools::ToolStream::new(&fmt, &offered);
-            let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_stream_chunks(&v, &mut ts, &choice, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
+            let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_event_lines(&tool_stream_chunks(&v, &mut ts, &choice, include_usage, &mk))));
             return crate::ctxpolicy::mark(sse_response(stream::once(async move { first }).chain(events).chain(done)), dropped);
         }
         let events = engine_events(upstream, logprobs).flat_map(move |v| stream::iter(stream_chunks(&v, true, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
@@ -757,6 +763,17 @@ pub(crate) fn tool_error(o: &tools::Outcome, choice: &tools::ToolChoice) -> Opti
     }
     let forced = matches!(choice, tools::ToolChoice::Required | tools::ToolChoice::Named(_));
     (forced && o.calls.is_empty()).then(|| "`tool_choice` required a function call, but the answer ended before a complete one (cut by `max_tokens`, a `stop` text or the context).".to_string())
+}
+
+/// The event-stream lines of one engine event of a tool stream: the chunks, or, when the event produced none (a call is being
+/// buffered, or the end of the text is held back), a comment line so that the connection never stays silent while a long call
+/// is written (`tools::clients::KEEPALIVE`, D-CLIENTS).
+fn tool_event_lines(chunks: &[Value]) -> Vec<Bytes> {
+    let mut out: Vec<Bytes> = chunks.iter().map(sse_line).collect();
+    if tools::clients::needs_keepalive(out.len()) {
+        out.push(Bytes::from_static(tools::clients::KEEPALIVE));
+    }
+    out
 }
 
 /// Blocos de saída (formato da OpenAI) de um evento do motor num pedido com ferramentas: o texto comum vira `delta.content`
@@ -1226,6 +1243,30 @@ mod tests {
         let named = tools::Outcome { content: Some("x".into()), calls: vec![], error: None };
         assert!(tool_error(&named, &tools::ToolChoice::Named("f".into())).is_some());
         assert!(tool_error(&named, &tools::ToolChoice::None).is_none());
+    }
+
+    /// D-CLIENTS: while a call is buffered (nothing to show) every engine event still puts SOMETHING on the wire, a comment line, so that
+    /// a client with an idle timeout does not close the connection during a long call. Planted bug 32 (`BURITI_PLANT_CLIENTS=32`,
+    /// run the compiled test executable with it): the comment is never sent and this test fails.
+    #[test]
+    fn a_buffered_tool_call_keeps_the_connection_alive() {
+        let pieces = ["Ok.\n", "<tool_call>", "\n{\"name\": \"get_weather\", ", "\"arguments\": {\"city\": \"Paris\"}}", "\n</tool_call>"];
+        let mut ts = tools::ToolStream::new(&qwen_fmt(), &["get_weather".to_string()]);
+        let mut per_event: Vec<Vec<String>> = Vec::new();
+        for e in engine_events(&pieces, "stop") {
+            let lines = tool_event_lines(&tool_stream_chunks(&e, &mut ts, &tools::ToolChoice::Auto, false, &mk_test));
+            per_event.push(lines.iter().map(|b| String::from_utf8(b.to_vec()).unwrap()).collect());
+        }
+        let comment = String::from_utf8(tools::clients::KEEPALIVE.to_vec()).unwrap();
+        // "<tool_call>" and the three pieces after it are buffered: one comment line each, and nothing else
+        for i in 1..5 {
+            assert_eq!(per_event[i], vec![comment.clone()], "event {i}");
+        }
+        // the text before the call came out live as data; the last event has the call and the final chunk, no comment
+        assert!(per_event[0].len() == 1 && per_event[0][0].starts_with("data: "), "{:?}", per_event[0]);
+        let last = per_event.last().unwrap();
+        assert!(last.len() >= 2 && last.iter().all(|l| l.starts_with("data: ")), "{last:?}");
+        assert!(comment.starts_with(':') && comment.ends_with("\n\n"));
     }
 }
 

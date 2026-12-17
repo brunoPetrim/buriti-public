@@ -480,13 +480,12 @@ async fn xml_tool_calls_come_back_as_typed_tool_calls_streamed_and_not() {
     assert!(system.role == "system" && system.content.contains("<function>
 <name>get_weather</name>") && system.content.contains("<required>[\"city\"]</required>"), "{}", system.content);
     drop(asked);
-    // forcing a call is refused for this format
+    // forcing a call is accepted for this format now (its own grammar, `tools/xml_forced.rs`); the fake engine ignores the constraint
     for choice in [json!("required"), json!({ "type": "function", "function": { "name": "get_weather" } })] {
         let mut b = body.clone();
         b["tool_choice"] = choice;
         let (status, text) = post_json(port, CHAT, &b).await;
-        assert_eq!(status, 400, "{text}");
-        assert!(text.contains("cannot be enforced"), "{text}");
+        assert_eq!(status, 200, "{text}");
     }
 }
 

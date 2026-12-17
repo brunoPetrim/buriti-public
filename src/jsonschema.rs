@@ -20,7 +20,7 @@ use crate::grammar::{Builder, ByteSet, Grammar, Sym};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
-const UNSUPPORTED: &[&str] = &[
+pub(crate) const UNSUPPORTED: &[&str] = &[
     "pattern", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "uniqueItems", "allOf", "not", "if", "then", "else",
     "patternProperties", "propertyNames", "minProperties", "maxProperties", "dependentRequired", "dependentSchemas", "dependencies", "contains", "minContains", "maxContains",
     "prefixItems", "unevaluatedProperties", "unevaluatedItems", "additionalItems",
@@ -32,10 +32,10 @@ fn rule(r: u32) -> Sym {
     Sym::Rule(r)
 }
 
-struct Conv<'a> {
-    b: Builder,
-    root: &'a Value,
-    refs: HashMap<String, u32>,
+pub(crate) struct Conv<'a> {
+    pub(crate) b: Builder,
+    pub(crate) root: &'a Value,
+    pub(crate) refs: HashMap<String, u32>,
     ws: u32,
     string: u32,
     number: u32,
@@ -47,7 +47,7 @@ struct Conv<'a> {
 }
 
 impl<'a> Conv<'a> {
-    fn new(root: &'a Value) -> Self {
+    pub(crate) fn new(root: &'a Value) -> Self {
         let mut b = Builder::new();
         // whitespace: nothing, one space, or a newline and up to 20 spaces
         let spaces = b.up_to(Builder::lit(" "), 20);
@@ -173,7 +173,7 @@ impl<'a> Conv<'a> {
         Ok(self.b.rule_of(alts))
     }
 
-    fn visit(&mut self, schema: &Value, depth: usize) -> Result<u32, String> {
+    pub(crate) fn visit(&mut self, schema: &Value, depth: usize) -> Result<u32, String> {
         if depth > MAX_DEPTH {
             return Err("JSON Schema: nesting is too deep".into());
         }

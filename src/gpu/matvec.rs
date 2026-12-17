@@ -299,8 +299,8 @@ mod tests {
     use super::*;
     use crate::gpu::select::AdapterSelector;
 
-    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<GpuDevice> {
-        match GpuDevice::open(sel) {
+    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<crate::gpu::device::TestGpu> {
+        match crate::gpu::device::open_serialized(sel) {
             Ok(d) => {
                 println!("[{what}] adapter: {} ({}, {})", d.name(), d.report.backend, d.report.device_type);
                 Some(d)

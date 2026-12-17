@@ -120,6 +120,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::search::routes())
         // LoRA adapters (D127)
         .merge(crate::lora_api::routes())
+        // named custom models, Modelfile style (loopback only through the network gate; `named_models.rs`)
+        .merge(crate::named_models::routes())
         // models of several files and Hugging Face addresses (D131)
         .merge(crate::hf::routes())
         // MLX / Hugging Face model folders (MLX/HF project)
@@ -140,6 +142,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::helpme::routes())
         // image generation in the own engine: catalog, download, generate, stop, result (`src/imagegen/`)
         .merge(crate::imagegen::api::routes())
+        // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
+        .merge(crate::recipes::api::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
@@ -155,8 +159,11 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/markdown.js", get(|| async { js(include_str!("../web/markdown.js")) }))
         .route("/qr.js", get(|| async { js(include_str!("../web/qr.js")) }))
         .route("/lan.js", get(|| async { js(include_str!("../web/lan.js")) }))
+        .route("/dev.js", get(|| async { js(include_str!("../web/dev.js")) }))
+        .route("/named-models.js", get(|| async { js(include_str!("../web/named-models.js")) }))
         .route("/helpme.js", get(|| async { js(include_str!("../web/helpme.js")) }))
         .route("/imagegen.js", get(|| async { js(include_str!("../web/imagegen.js")) }))
+        .route("/recipes.js", get(|| async { js(include_str!("../web/recipes.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -821,6 +828,7 @@ async fn apikey_get(State(st): State<Shared>) -> Json<Value> {
 async fn apikey_regenerate(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     let key = st.paths.new_api_key().map_err(err500)?;
     *st.api_key.write().await = key.clone();
+    crate::devlog::add_secret(&key);
     Ok(Json(json!({ "key": key, "port": st.port })))
 }
 

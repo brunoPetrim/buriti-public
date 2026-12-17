@@ -12,9 +12,15 @@
 //!   * user: `<|start|>user<|message|>` text `<|end|>`; assistant (earlier turns): `<|start|>assistant<|channel|>final<|message|>`
 //!     text `<|end|>` (the analysis of earlier turns is dropped, which the model card requires too).
 //!   * generation prompt: `<|start|>assistant` and nothing else; the model writes `<|channel|>analysis<|message|>` itself.
-//! Tools (`functions` namespace, `<|call|>`) are NOT rendered: function calling is refused for this family, as for DeepSeek.
+//! Tools: when the request offers tools (`tools/harmony.rs::render`) the messages start with one internal message (`ROLE_TOOLS`) holding the
+//! `# Tools` text of the developer message, and the history carries the internal roles for an analysis message, a call and a result; this file
+//! writes them with the control tokens, exactly as the template does (the system block then ends with the `Calls to these tools...` line).
 
 use crate::engine::ChatMsg;
+use crate::tools::harmony::{plant, ROLE_ANALYSIS, ROLE_CALL, ROLE_RESULT, ROLE_TOOLS};
+
+/// The line the system block adds when tools are offered (the engine looks for it in the prompt to know that calls are wanted).
+pub(crate) const CALLS_LINE: &str = "Calls to these tools must go to the commentary channel: 'functions'.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HarmonyIds {
@@ -80,27 +86,76 @@ pub(crate) fn render_prompt(ids: &HarmonyIds, msgs: &[ChatMsg], today: &str, eff
     }
     let effort = if matches!(effort, "low" | "medium" | "high") { effort } else { "medium" };
 
+    // the tools text, when the request offers tools (always the first message)
+    let (tools, msgs) = match msgs.first() {
+        Some(m) if m.role == ROLE_TOOLS => (Some(m.content.as_str()), &msgs[1..]),
+        _ => (None, msgs),
+    };
+
     segs.push(HSeg::Special(ids.start));
     text(&mut segs, "system");
     segs.push(HSeg::Special(ids.message));
     text(&mut segs, &format!("{IDENTITY}\n{CUTOFF}\nCurrent date: {today}\n\nReasoning: {effort}\n\n{CHANNELS}"));
+    if tools.is_some() {
+        text(&mut segs, &format!("\n{CALLS_LINE}"));
+    }
     segs.push(HSeg::Special(ids.end));
 
     let mut rest = msgs;
+    let mut instructions = "";
     if let Some(first) = msgs.first() {
         if first.role == "developer" || first.role == "system" {
             rest = &msgs[1..];
-            if !first.content.is_empty() {
-                segs.push(HSeg::Special(ids.start));
-                text(&mut segs, "developer");
-                segs.push(HSeg::Special(ids.message));
-                text(&mut segs, &format!("# Instructions\n\n{}\n\n", first.content));
-                segs.push(HSeg::Special(ids.end));
-            }
+            instructions = first.content.as_str();
         }
+    }
+    // `{% if developer_message or tools %}`: the instructions (when not empty) and then the tools text
+    if !instructions.is_empty() || tools.is_some() {
+        segs.push(HSeg::Special(ids.start));
+        text(&mut segs, "developer");
+        segs.push(HSeg::Special(ids.message));
+        if !instructions.is_empty() {
+            text(&mut segs, &format!("# Instructions\n\n{instructions}\n\n"));
+        }
+        if let Some(t) = tools {
+            text(&mut segs, t);
+        }
+        segs.push(HSeg::Special(ids.end));
     }
     for m in rest {
         match m.role.as_str() {
+            // the analysis message the template keeps in front of a call (the text is the assistant content)
+            ROLE_ANALYSIS => {
+                segs.push(HSeg::Special(ids.start));
+                text(&mut segs, "assistant");
+                segs.push(HSeg::Special(ids.channel));
+                text(&mut segs, "analysis");
+                segs.push(HSeg::Special(ids.message));
+                text(&mut segs, &m.content);
+                segs.push(HSeg::Special(ids.end));
+            }
+            // `NAME\nARGS`: `<|start|>assistant to=functions.NAME<|channel|>commentary json<|message|>ARGS<|call|>`
+            ROLE_CALL => {
+                let (name, args) = m.content.split_once('\n').unwrap_or((m.content.as_str(), "{}"));
+                segs.push(HSeg::Special(ids.start));
+                text(&mut segs, &format!("assistant to=functions.{name}"));
+                segs.push(HSeg::Special(ids.channel));
+                text(&mut segs, "commentary json");
+                segs.push(HSeg::Special(ids.message));
+                text(&mut segs, args);
+                segs.push(HSeg::Special(if plant(88) { ids.end } else { ids.call }));
+            }
+            // `NAME\nJSON`: `<|start|>functions.NAME to=assistant<|channel|>commentary<|message|>JSON<|end|>`
+            ROLE_RESULT => {
+                let (name, json) = m.content.split_once('\n').unwrap_or((m.content.as_str(), "\"\""));
+                segs.push(HSeg::Special(ids.start));
+                text(&mut segs, &format!("functions.{name} to=assistant"));
+                segs.push(HSeg::Special(ids.channel));
+                text(&mut segs, "commentary");
+                segs.push(HSeg::Special(ids.message));
+                text(&mut segs, json);
+                segs.push(HSeg::Special(ids.end));
+            }
             "user" => {
                 segs.push(HSeg::Special(ids.start));
                 text(&mut segs, "user");
@@ -155,8 +210,8 @@ pub(crate) enum Delta {
     Reasoning(String),
     /// text of a `final` message, or of a `commentary` message with no recipient (a preamble): `content`
     Content(String),
-    /// a complete tool call (`commentary to=functions.NAME <|constrain|>json` header and JSON body); function calling is
-    /// not supported for this family, so the caller drops it or reports it
+    /// a complete tool call (`commentary to=functions.NAME <|constrain|>json` header and JSON body);
+    /// It is handed to the API layers as a marker in the content text when the request offers tools (`tools/harmony.rs`), else dropped
     Call { header: String, body: String },
 }
 
@@ -175,17 +230,51 @@ enum State {
 }
 
 /// Streaming splitter. Text is passed on as it arrives (no waiting for the end of the message); only a tool call is held
-/// until `<|call|>`. After `<|end|>` comes `<|start|>assistant` (role text, ignored) and the next `<|channel|>`.
+/// until `<|call|>`. After `<|end|>` comes `<|start|>assistant` (role text) and the next `<|channel|>`. The recipient of a call may stand in
+/// the role text (`<|start|>assistant to=functions.f<|channel|>commentary json`, the way the template writes the history) or in the channel
+/// header (`<|channel|>commentary to=functions.f <|constrain|>json`); both are read.
 pub(crate) struct Splitter {
     ids: HarmonyIds,
     state: State,
     header: String,
     body: String,
+    /// the text between `<|start|>` and `<|channel|>`
+    role: String,
 }
 
 impl Splitter {
     pub(crate) fn new(ids: HarmonyIds) -> Splitter {
-        Splitter { ids, state: State::Idle, header: String::new(), body: String::new() }
+        Splitter { ids, state: State::Idle, header: String::new(), body: String::new(), role: String::new() }
+    }
+
+    /// The `to=...` word of the role text, if any.
+    fn role_recipient(&self) -> Option<&str> {
+        if plant(87) {
+            return None; // planted: a recipient in the role text is ignored
+        }
+        self.role.split_whitespace().find(|w| w.starts_with("to="))
+    }
+
+    /// The header of the call being held, with the recipient of the role text added when the channel header has none.
+    fn call_header(&self) -> String {
+        let h = self.header.trim();
+        match self.role_recipient() {
+            Some(r) if !h.contains("to=") => format!("{h} {r}"),
+            _ => h.to_string(),
+        }
+    }
+
+    /// A call that the generation ended before its closing token (the token limit): the header and the body so far, and the splitter goes idle.
+    /// The caller must NOT treat it as a call (it is cut off); it lets the answer carry the text so the cut is visible.
+    pub(crate) fn cut_call(&mut self) -> Option<(String, String)> {
+        if self.state != State::Body(Kind::Call) {
+            return None;
+        }
+        let out = (self.call_header(), std::mem::take(&mut self.body));
+        self.state = State::Idle;
+        self.header.clear();
+        self.role.clear();
+        Some(out)
     }
 
     pub(crate) fn push(&mut self, p: Piece) -> Vec<Delta> {
@@ -199,7 +288,7 @@ impl Splitter {
             }
             Piece::Special(id) if id == ids.message && self.state == State::Header => {
                 let h = self.header.trim();
-                let kind = if h.contains("to=") {
+                let kind = if h.contains("to=") || self.role_recipient().is_some() {
                     Kind::Call
                 } else if h.split_whitespace().next() == Some("analysis") {
                     Kind::Reasoning
@@ -211,19 +300,22 @@ impl Splitter {
             Piece::Special(id) if id == ids.constrain && self.state == State::Header => self.header.push_str("<|constrain|>"),
             Piece::Special(id) if (id == ids.end || id == ids.ret || id == ids.call) && matches!(self.state, State::Body(_)) => {
                 if self.state == State::Body(Kind::Call) {
-                    out.push(Delta::Call { header: self.header.trim().to_string(), body: std::mem::take(&mut self.body) });
+                    out.push(Delta::Call { header: self.call_header(), body: std::mem::take(&mut self.body) });
                 }
                 self.state = State::Idle;
                 self.header.clear();
                 self.body.clear();
+                self.role.clear();
             }
-            Piece::Special(_) => {} // `<|start|>`, a stray `<|end|>`, anything else: nothing to show
+            Piece::Special(id) if id == ids.start => self.role.clear(),
+            Piece::Special(_) => {} // a stray `<|end|>`, anything else: nothing to show
             Piece::Text(t) => match self.state {
                 State::Header => self.header.push_str(t),
                 State::Body(Kind::Reasoning) if !t.is_empty() => out.push(Delta::Reasoning(t.to_string())),
                 State::Body(Kind::Content) if !t.is_empty() => out.push(Delta::Content(t.to_string())),
                 State::Body(Kind::Call) => self.body.push_str(t),
-                _ => {} // role text after `<|start|>`, or text before any channel
+                State::Idle => self.role.push_str(t), // role text after `<|start|>` (text before any channel ends up here too and is cleared by the next `<|start|>`)
+                _ => {}
             },
         }
         out

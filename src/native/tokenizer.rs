@@ -55,6 +55,8 @@ pub struct Tokenizer {
     reasoning_sys: bool,
     /// The template writes a think block (the reasoning between think tags, then a blank line and the answer) in EVERY assistant turn of the history (Ornith 1.5, an empty block when the turn has no reasoning), not only after the last user query as the stock Qwen3.5 template does. Detected from the template text, never from the architecture (0.8.4, D258).
     think_history: bool,
+    /// The OFFICIAL Qwen3.5 template (D274): only the assistant messages AFTER the last real user query carry their `<think>` block (an empty one when they have no reasoning).
+    think_after_query: bool,
     /// Qwen4-35B-A3B (arch `qwen4exp`, template "Qwen4 Jinja chat template"): the ids of `<think>`, `</think>`, `<tool_call>` and `</tool_call>`, which this file types
     /// as CONTROL (type 3; Qwen3.5 types them 4), so the template renderer writes them as ids, never as text; `Some` also selects `qwen4_segs`
     q4_tpl: Option<[u32; 4]>,
@@ -211,6 +213,9 @@ fn split_markers(text: &str, markers: &[(&str, u32)]) -> Vec<Seg> {
     }
 }
 
+#[path = "ds_tools.rs"]
+mod ds_tools;
+
 enum Seg {
     Special(u32),
     Text(String),
@@ -245,16 +250,73 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
             ToolSupport::Yes(ToolFormat::Hermes { qwen3: *qwen3, double_braces: false, default_system: *sys })
         }
         Chat::Llama3 { .. } if tmpl.contains("Environment: ipython") && tmpl.contains("tool_calls") => ToolSupport::Yes(ToolFormat::Llama3),
-        Chat::Inst { .. } | Chat::Tekken { .. } if tmpl.contains("[AVAILABLE_TOOLS]") => ToolSupport::not_implemented("Mistral, [AVAILABLE_TOOLS]"),
-        Chat::DeepSeek { .. } if tmpl.contains("tool▁calls▁begin") => ToolSupport::not_implemented("DeepSeek-R1"),
+        // Mistral Nemo (0.8.5): the template raises unless a call id has 9 characters and writes `[TOOL_CALLS][{json}, ...]` and `[TOOL_RESULTS]{"content": ..., "call_id": ...}`
+        Chat::Tekken { sys_tags: None, .. }
+            if tmpl.contains("[AVAILABLE_TOOLS]") && tmpl.contains("tool_call.id|length != 9") && tmpl.contains("\"[TOOL_CALLS][\"") && tmpl.contains("'[TOOL_RESULTS]{\"content\": '") =>
+        {
+            ToolSupport::Yes(ToolFormat::Mistral { kind: crate::tools::mistral::Kind::Json })
+        }
+        // Ministral 3 and Devstral Small 2 (0.8.5): `[TOOL_CALLS]name[ARGS]json`, results without an id. Mistral Small 3.2 (`[CALL_ID]`) is another layout: refused.
+        Chat::Tekken { sys_tags: Some(_), .. }
+            if tmpl.contains("[AVAILABLE_TOOLS]")
+                && !tmpl.contains("[CALL_ID]")
+                && tmpl.contains("'[TOOL_CALLS]' + tool['function']['name'] + '[ARGS]' + arguments")
+                && tmpl.contains("'[TOOL_RESULTS]' + message['content']|string + '[/TOOL_RESULTS]'")
+                && tmpl.contains("'[AVAILABLE_TOOLS]' + (tools| tojson) + '[/AVAILABLE_TOOLS]'") =>
+        {
+            ToolSupport::Yes(ToolFormat::Mistral { kind: crate::tools::mistral::Kind::Args })
+        }
+        // Mistral 7B v0.3 (`Chat::Inst`, SentencePiece): the GGUF of the test model has NO tools in its template; the official template with tools was never recorded, so it is refused, not guessed
+        Chat::Inst { .. } | Chat::Tekken { .. } if tmpl.contains("[AVAILABLE_TOOLS]") => ToolSupport::not_implemented("Mistral, [AVAILABLE_TOOLS] in a layout that was not checked"),
+        // R1-0528-Qwen3-8B: the template with the tool section (0.8.5, `ToolFormat::DeepSeek`); the January 2025 distills ignore `tools` in their template and stay refused
+        Chat::DeepSeek { r0528: true, .. } if tmpl.contains(crate::tools::deepseek::CALLS_BEGIN) && tmpl.contains("You are a helpful assistant with tool calling capabilities") => ToolSupport::Yes(ToolFormat::DeepSeek { schemas: vec![] }),
+        Chat::DeepSeek { .. } if tmpl.contains(crate::tools::deepseek::CALLS_BEGIN) => crate::tools::deepseek::r1_without_tools(),
+        // gpt-oss: the Harmony template with the TypeScript tool macros (`tools/harmony.rs` ports them); a template of another shape is refused, not guessed
+        Chat::Harmony { .. } if tmpl.contains("render_typescript_type") && tmpl.contains("render_tool_namespace(\"functions\"") && tmpl.contains("<|call|>") => ToolSupport::Yes(ToolFormat::Harmony { schemas: vec![] }),
         Chat::Harmony { .. } => ToolSupport::not_implemented("gpt-oss"),
-        // the template writes calls as `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>`: not implemented, refused rather than guessed
+        // the template writes calls as `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>` (`src/tools/laguna.rs`); a template of another shape is refused, not guessed
+        Chat::Laguna { .. } if tmpl.contains("<available_tools>") && tmpl.contains("<tool_call>") && tmpl.contains("<arg_key>") && tmpl.contains("<arg_value>") && tmpl.contains("v | tojson(ensure_ascii=False) if v is not string") => ToolSupport::Yes(ToolFormat::GlmXml { schemas: vec![] }),
         Chat::Laguna { .. } => ToolSupport::not_implemented("Laguna, XML tool calls"),
+        // MiniCPM5 `<function name="..."><param name="...">` calls (`tools/minicpm.rs`): only the template with `<tool_sep>` and the think rule the renderer writes
+        Chat::MiniCpm5 { always_think: true, .. } if tmpl.contains("<function name=\"") && tmpl.contains("<param name=\"") && tmpl.contains("<tool_sep>") => ToolSupport::Yes(ToolFormat::MiniCpm { schemas: vec![] }),
         Chat::MiniCpm5 { .. } => ToolSupport::not_implemented("MiniCPM5, XML tool calls"),
+        Chat::Granite4 { .. } if tmpl.contains("tool_to_json") && tmpl.contains("<function=") && tmpl.contains("<parameter=") => ToolSupport::Yes(ToolFormat::XmlChat { kind: crate::tools::xml::Kind::Granite4, schemas: vec![] }),
         Chat::Granite4 { .. } => ToolSupport::not_implemented("Granite 4.2, XML tool calls"),
+        // SmolLM3: the `xml_tools` mode of the template (JSON calls in `<tool_call>` tags); the `python_tools` mode is not implemented (0.8.5, tools/fam3.rs)
+        Chat::SmolLm3 { .. } if tmpl.contains("xml_tools") && tmpl.contains("<tool_call>") && tmpl.contains("python_tools") => ToolSupport::Yes(ToolFormat::Json3 { kind: crate::tools::fam3::Kind::SmolXml, schemas: vec![] }),
         Chat::SmolLm3 { .. } => ToolSupport::not_implemented("SmolLM3, XML and Python tools"),
+        // Phi-4-mini: the tools sit in a system message with a `tools` key, `<|tool|>[...]<|/tool|>`; Phi-3 and Phi-4 (14B) templates have none
+        Chat::Phi3 { .. } if tmpl.contains("<|tool|>") && tmpl.contains("<|/tool|>") && tmpl.contains("message['tools']") => ToolSupport::Yes(ToolFormat::Json3 { kind: crate::tools::fam3::Kind::Phi4Mini, schemas: vec![] }),
+        // Granite 3.x: a `tools` turn written with `tools | tojson(indent=4)`, calls as `<|tool_call|>[...]`
+        Chat::Granite { .. } if tmpl.contains("<|tool_call|>") && tmpl.contains("tools | tojson(indent=4)") => ToolSupport::Yes(ToolFormat::Json3 { kind: crate::tools::fam3::Kind::Granite3, schemas: vec![] }),
+        // GigaChat 3.1 (0.8.5, `ToolFormat::GigaChat`): the template with `render_function_call` and the `function descriptions` message; another shape is refused
+        Chat::GigaChat { .. } if tmpl.contains("render_function_call") && tmpl.contains("function descriptions") && tmpl.contains(crate::tools::deepseek::FUNCTION_CALL) => ToolSupport::Yes(ToolFormat::GigaChat { schemas: vec![] }),
         Chat::GigaChat { .. } => ToolSupport::not_implemented("GigaChat, function calls"),
+        // Gemma 4: `<|tool>declaration..<tool|>`, `<|tool_call>call:NAME{..}<tool_call|>`, `<|tool_response>` (src/tools/gemma4.rs); a template of another shape is refused
+        Chat::Gemma4 { .. } if crate::tools::gemma4::template_supported(tmpl) => ToolSupport::Yes(ToolFormat::Gemma4 { schemas: vec![] }),
+        Chat::Gemma4 { .. } => ToolSupport::not_implemented("Gemma 4, tool template of another shape"),
         _ => ToolSupport::no_template(arch),
+    }
+}
+
+/// The Mistral tool formats write `[AVAILABLE_TOOLS]`, `[TOOL_CALLS]`, `[TOOL_RESULTS]` (and `[ARGS]` for Ministral/Devstral) as CONTROL tokens:
+/// a vocabulary without them (another conversion) cannot be prompted correctly, so the tools are refused instead of written as text.
+fn mistral_tokens_present(support: crate::tools::ToolSupport, to_id: &HashMap<String, u32>, types: &[u8]) -> crate::tools::ToolSupport {
+    use crate::tools::mistral::Kind;
+    use crate::tools::{ToolFormat, ToolSupport};
+    let kind = match &support {
+        ToolSupport::Yes(ToolFormat::Mistral { kind }) => *kind,
+        _ => return support,
+    };
+    let mut need = vec!["[AVAILABLE_TOOLS]", "[/AVAILABLE_TOOLS]", "[TOOL_CALLS]", "[TOOL_RESULTS]", "[/TOOL_RESULTS]"];
+    if kind == Kind::Args {
+        need.push("[ARGS]");
+    }
+    let missing: Vec<&str> = need.into_iter().filter(|t| !to_id.get(*t).is_some_and(|&i| types.get(i as usize).copied() == Some(3))).collect();
+    if missing.is_empty() {
+        support
+    } else {
+        ToolSupport::not_implemented(&format!("Mistral, the vocabulary of this file lacks the control tokens {}", missing.join(" ")))
     }
 }
 
@@ -726,21 +788,30 @@ impl Tokenizer {
         // Qwen4-35B-A3B: its template always opens with a system block "Reasoning effort is set to <effort>." (the older Flash-Next template only
         // with thinking on, and in the long "xhigh" wording)
         let q4_tpl = if arch == "qwen4exp" && tmpl.contains("'Reasoning effort is set to ' + effort") { Some([find("<think>")?, find("</think>")?, find("<tool_call>")?, find("</tool_call>")?]) } else { None };
-        // Tool calling with Qwen3-VL was not checked against anything, so it is refused rather than guessed (D105)
-        let tool_support = if arch == "qwen3vl" {
+        // Qwen3-VL (0.8.5): the template of the file writes the Qwen Hermes JSON calls (checked against llama.cpp b12606 in `tests_qwen3vl_tools`: `qwen3` is false for this
+        // architecture, so the arguments are written with `tojson` and no default system text is added); a template of another shape is refused, not guessed (D105)
+        let tool_support = if arch == "qwen3vl" && !(tmpl.contains("<tools>") && tmpl.contains("<tool_call>") && tmpl.contains("<tool_response>") && tmpl.contains("tool_call.arguments | tojson")) {
             crate::tools::ToolSupport::not_implemented("Qwen3-VL")
         } else if arch == "qwen35" || arch == "qwen35moe" {
-            // its template uses an XML call format, not the Hermes JSON one: refused rather than guessed (D167)
-            crate::tools::ToolSupport::not_implemented("Qwen3.5")
+            // XML calls inside the Qwen3.5 layout (`tool | tojson` lines, the system text after the instructions; D270). A template of another shape is refused, not guessed (D167).
+            if tmpl.contains("{{- tool | tojson }}") && tmpl.contains("<function=") && tmpl.contains("<parameter=") {
+                crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::XmlChat { kind: crate::tools::xml::Kind::Qwen35, schemas: vec![] })
+            } else {
+                crate::tools::ToolSupport::not_implemented("Qwen3.5")
+            }
         } else if arch == "qwen4exp" && q4_tpl.is_some() && tmpl.contains("<function=") && tmpl.contains("<parameter=") && tmpl.contains("render_tool_calls") {
             // Qwen4-35B-A3B: the Qwen3-Coder XML calls inside its own prompt layout (`xml::render_q4`, read from the template of the real file)
             crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::Qwen4Xml { schemas: vec![] })
         } else if arch == "qwen4exp" {
             // the same XML call format as Qwen3.5: refused rather than guessed
             crate::tools::ToolSupport::not_implemented("Qwen3.8-Flash-Next")
+        } else if matches!(chat, Chat::Gemma4 { .. }) && !crate::tools::gemma4::MARKS.iter().all(|(_, name)| to_id.contains_key(*name)) {
+            // the call syntax needs the tool tokens of the vocabulary (`<|tool>`, `<|"|>`, `<|tool_call>`, ...): without them the format is refused
+            crate::tools::ToolSupport::not_implemented("Gemma 4, the tool tokens are missing from the vocabulary")
         } else {
-            tool_support_for(&chat, arch, tmpl)
+            ds_tools::gate(tool_support_for(&chat, arch, tmpl), &to_id)
         };
+        let tool_support = mistral_tokens_present(tool_support, &to_id, &type_ids);
         let vision_marks = if arch == "qwen3vl" {
             Some([find("<|vision_start|>")?, find("<|image_pad|>")?, find("<|vision_end|>")?])
         } else if arch == "glm4" {
@@ -799,17 +870,24 @@ impl Tokenizer {
             Chat::Phi4 { start, sep, end } => protected.extend([*start, *sep, *end]),
             Chat::Granite { start, end_role, eot, .. } | Chat::Docling { start, end_role, eot } => protected.extend([*start, *end_role, *eot]),
             Chat::Glm { gmask, sop, system, user, assistant } | Chat::Glm5 { gmask, sop, system, user, assistant, .. } => protected.extend([*gmask, *sop, *system, *user, *assistant]),
-            Chat::DeepSeek { bos, user, assistant, eos, .. } => protected.extend([*bos, *user, *assistant, *eos]),
+            // the turn tags and the tool markers of the R1-0528 template (0.8.5): text typed by the user never becomes one of them
+            Chat::DeepSeek { bos, user, assistant, eos, .. } => {
+                protected.extend([*bos, *user, *assistant, *eos]);
+                protected.extend(crate::tools::deepseek::R1_MARKERS.iter().filter_map(|t| to_id.get(*t).copied()));
+            }
             Chat::Harmony { ids } => protected.extend(ids.protected()),
             Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } | Chat::DsV2 { bos, eos } => protected.extend([*bos, *eos]),
             Chat::Laguna { bos, assistant, assistant_end, .. } => protected.extend([*bos, *assistant, *assistant_end]),
             Chat::MiniCpm5 { bos, im_start, im_end, .. } => protected.extend([*bos, *im_start, *im_end]),
             Chat::Granite4 { im_start, im_end } | Chat::SmolLm3 { im_start, im_end } => protected.extend([*im_start, *im_end]),
-            Chat::GigaChat { bos, role_sep, message_sep, .. } => protected.extend([*bos, *role_sep, *message_sep]),
+            Chat::GigaChat { bos, role_sep, message_sep, .. } => {
+                protected.extend([*bos, *role_sep, *message_sep]);
+                protected.extend(to_id.get(crate::tools::deepseek::FUNCTION_CALL).copied());
+            }
             // the turn markers AND the channel and tool markers (user-defined in the file): text typed by the user never becomes one of them
             Chat::Gemma4 { bos, turn, turn_end, channel, channel_end, .. } => {
                 protected.extend([*bos, *turn, *turn_end, *channel, *channel_end]);
-                for t in ["<|tool_call>", "<tool_call|>", "<|tool_response>", "<tool_response|>", "<|\"|>"] {
+                for t in ["<|tool>", "<tool|>", "<|tool_call>", "<tool_call|>", "<|tool_response>", "<tool_response|>", "<|\"|>"] {
                     protected.extend(to_id.get(t).copied());
                 }
             }
@@ -827,7 +905,7 @@ impl Tokenizer {
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4"), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5") })
+        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4"), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5") })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
@@ -935,6 +1013,24 @@ impl Tokenizer {
         Some(out)
     }
 
+    /// Writes a message of the Gemma 4 tool format (`tools::gemma4`): its text carries private-use placeholders for the template's own markers, which become
+    /// the tokens of the vocabulary; everything else stays plain text (a tool description or a result can never become a marker).
+    fn gemma4_marked(&self, segs: &mut Vec<Seg>, content: &str) {
+        for p in crate::tools::gemma4::split_marks(content) {
+            match p {
+                crate::tools::gemma4::Piece::Mark(name) => match self.to_id.get(name) {
+                    Some(&id) => segs.push(Seg::Special(id)),
+                    // cannot happen: the tool support is refused when a marker is missing from the vocabulary
+                    None => segs.push(Seg::Text(name.to_string())),
+                },
+                crate::tools::gemma4::Piece::Text(t) => match segs.last_mut() {
+                    Some(Seg::Text(s)) => s.push_str(t),
+                    _ => segs.push(Seg::Text(t.to_string())),
+                },
+            }
+        }
+    }
+
     /// Só para diagnóstico: o texto de uma sequência de ids COM os tokens de controle visíveis.
     #[cfg(test)]
     pub fn render_all(&self, ids: &[u32]) -> String {
@@ -1026,6 +1122,15 @@ impl Tokenizer {
 
     pub fn vocab_size(&self) -> usize {
         self.vocab.len()
+    }
+
+    /// The stored text and the GGUF type of every token id, for `draft.rs` (two vocabularies are compatible only when both are identical).
+    pub(crate) fn vocab_texts(&self) -> &[String] {
+        &self.vocab
+    }
+
+    pub(crate) fn token_types(&self) -> &[u8] {
+        &self.types
     }
 
     // ------------------------------------------------------------ codificação
@@ -1473,7 +1578,12 @@ impl Tokenizer {
                     segs.push(Seg::Special(im_end));
                     push_text(&mut segs, "\n");
                 }
-                for m in msgs {
+                // the index of the last REAL user query: a user turn that is only tool responses does not count (the official Qwen3.5 template, D274)
+                let last_query = msgs
+                    .iter()
+                    .rposition(|x| x.role == "user" && !(x.content.trim().starts_with("<tool_response>") && x.content.trim().ends_with("</tool_response>")))
+                    .unwrap_or(msgs.len().saturating_sub(1));
+                for (mi, m) in msgs.iter().enumerate() {
                     segs.push(Seg::Special(im_start));
                     // Qwen3: o raciocínio das respostas antigas não volta ao prompt (como no template oficial)
                     let content = if qwen3 && m.role == "assistant" { drop_thinking(&m.content) } else { m.content.as_str() };
@@ -1481,7 +1591,7 @@ impl Tokenizer {
                     let content = if self.qwen35 { content.trim() } else { content };
                     // Qwen3.8-Flash-Next: its template keeps the think block of EVERY assistant message (`preserve_thinking` is undefined = true):
                     // `assistant\n<think>\n{reasoning}\n</think>\n\n{answer}`, the reasoning being what sat inside the think tags of the old message
-                    let asst_think: Option<String> = if (self.reasoning_sys || self.think_history) && m.role == "assistant" {
+                    let asst_think: Option<String> = if (self.reasoning_sys || self.think_history || (self.think_after_query && mi > last_query)) && m.role == "assistant" {
                         let raw = m.content.as_str();
                         let (reasoning, answer) = match raw.find("</think>") {
                             Some(e) => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
@@ -1624,8 +1734,45 @@ impl Tokenizer {
                     segs.push(Seg::Special(close));
                 }
                 let mut media = 0usize;
+                // Mistral tools (0.8.5, `src/tools/mistral.rs`): the tools block goes in front of the `[INST]` of the LAST user message (Nemo, compared by
+                // content as the template does) or right where the internal message stands (Ministral 3, Devstral: after the system block)
+                let mistral_tools = rest.iter().find(|x| x.role == crate::tools::mistral::TOOLS_ROLE).map(|x| x.content.as_str());
+                let last_user = rest.iter().rev().find(|x| x.role == "user").map(|x| x.content.as_str());
+                let tok_of = |s: &str| self.to_id.get(s).copied();
+                let tools_block = |segs: &mut Vec<Seg>, text: &str| {
+                    segs.push(match tok_of("[AVAILABLE_TOOLS]") { Some(t) => Seg::Special(t), None => Seg::Text("[AVAILABLE_TOOLS]".into()) });
+                    segs.push(Seg::Text(text.to_string()));
+                    segs.push(match tok_of("[/AVAILABLE_TOOLS]") { Some(t) => Seg::Special(t), None => Seg::Text("[/AVAILABLE_TOOLS]".into()) });
+                };
                 for (i, m) in rest.iter().enumerate() {
                     match (m.role.as_str(), sys_tags) {
+                        (crate::tools::mistral::TOOLS_ROLE, _) => {
+                            if sys_tags.is_some() {
+                                tools_block(&mut segs, &m.content);
+                            }
+                        }
+                        (crate::tools::mistral::CALLS_ROLE, _) => {
+                            // `CALL` stands for the control token `[TOOL_CALLS]`, `ARGS` for `[ARGS]`; the text between them is plain text
+                            for (j, part) in m.content.split(crate::tools::mistral::CALL).enumerate() {
+                                if j > 0 {
+                                    segs.push(match tok_of("[TOOL_CALLS]") { Some(t) => Seg::Special(t), None => Seg::Text("[TOOL_CALLS]".into()) });
+                                }
+                                for (k, piece) in part.split(crate::tools::mistral::ARGS).enumerate() {
+                                    if k > 0 {
+                                        segs.push(match tok_of("[ARGS]") { Some(t) => Seg::Special(t), None => Seg::Text("[ARGS]".into()) });
+                                    }
+                                    if !piece.is_empty() {
+                                        push_text(&mut segs, piece);
+                                    }
+                                }
+                            }
+                            segs.push(Seg::Special(eos));
+                        }
+                        (crate::tools::mistral::RESULT_ROLE, _) => {
+                            segs.push(match tok_of("[TOOL_RESULTS]") { Some(t) => Seg::Special(t), None => Seg::Text("[TOOL_RESULTS]".into()) });
+                            segs.push(Seg::Text(m.content.clone()));
+                            segs.push(match tok_of("[/TOOL_RESULTS]") { Some(t) => Seg::Special(t), None => Seg::Text("[/TOOL_RESULTS]".into()) });
+                        }
                         ("assistant", _) => {
                             push_text(&mut segs, &m.content);
                             segs.push(Seg::Special(eos));
@@ -1636,6 +1783,12 @@ impl Tokenizer {
                             segs.push(Seg::Special(close));
                         }
                         _ => {
+                            // Nemo: `message == user_messages[-1]` in the template, so a user message equal to the last one gets the block too
+                            if let (None, Some(text), Some(last), "user") = (sys_tags, mistral_tools, last_user, m.role.as_str()) {
+                                if (m.content == last) != crate::tools::mistral::planted(55) {
+                                    tools_block(&mut segs, text);
+                                }
+                            }
                             segs.push(Seg::Special(inst));
                             match system {
                                 Some(sys) if i + 1 == rest.len() => push_text(&mut segs, &format!("{sys}\n\n{}", m.content)),
@@ -1664,10 +1817,31 @@ impl Tokenizer {
                 if self.add_bos {
                     segs.push(Seg::Special(bos));
                 }
+                // Phi-4-mini tools (0.8.5, tools/fam3.rs): `<|tool|>` and `<|/tool|>` are single tokens of its vocabulary (a tool result is a turn tagged `<|tool|>`)
+                let tool_ids = (self.to_id.get("<|tool|>").copied(), self.to_id.get("<|/tool|>").copied());
                 for m in msgs {
+                    if m.role == crate::tools::TOOLS_SYSTEM_ROLE {
+                        let (sys_text, list) = m.content.split_once(crate::tools::fam3::PHI_SEP).unwrap_or((m.content.as_str(), ""));
+                        segs.push(Seg::Special(system));
+                        push_text(&mut segs, &format!("{nl}{sys_text}"));
+                        match tool_ids {
+                            (Some(open), Some(close)) => {
+                                segs.push(Seg::Special(open));
+                                push_text(&mut segs, list);
+                                segs.push(Seg::Special(close));
+                            }
+                            _ => push_text(&mut segs, &format!("<|tool|>{list}<|/tool|>")),
+                        }
+                        segs.push(Seg::Special(end));
+                        if !nl.is_empty() {
+                            push_text(&mut segs, nl);
+                        }
+                        continue;
+                    }
                     let tag = match m.role.as_str() {
                         "system" => system,
                         "assistant" => assistant,
+                        "tool" => tool_ids.0.unwrap_or(user),
                         _ => user,
                     };
                     segs.push(Seg::Special(tag));
@@ -1687,7 +1861,10 @@ impl Tokenizer {
                 // message as `<User>text` and each answer as `<Assistant>text<eos>` (only what follows the last `</think>`). Other roles
                 // are skipped, as the template does. The BOS is always written (the template does; llama.cpp strips it and adds it back).
                 segs.push(Seg::Special(bos));
-                if r0528 {
+                if r0528 && ds_tools::uses_tool_layout(self, msgs) {
+                    // 0.8.5: a conversation with tools or tool results follows the tool layout of the R1-0528 template (`ds_tools.rs`)
+                    ds_tools::r1_segs(self, msgs, user, assistant, eos, &mut segs);
+                } else if r0528 {
                     // May 2025 template (R1-0528): every system message, in order, joined by a blank line (one empty message adds nothing but
                     // its separator); each user turn closes with the assistant tag; an answer is the bare text; the generation prompt is the
                     // assistant tag only if the last user/assistant message is not a user message (a user turn already wrote it).
@@ -1874,9 +2051,14 @@ impl Tokenizer {
                 put(&mut segs, "system", system);
                 let rest = &msgs[first..];
                 for m in rest {
-                    put(&mut segs, if m.role == "tool" { "function result" } else { m.role.as_str() }, &m.content);
+                    if m.role == crate::tools::deepseek::CALLS_ROLE {
+                        // 0.8.5: an assistant message with a function call (`ds_tools.rs`)
+                        ds_tools::gigachat_call(&mut segs, &m.content, role_sep, message_sep, self.to_id.get(crate::tools::deepseek::FUNCTION_CALL).copied());
+                    } else {
+                        put(&mut segs, if m.role == "tool" { "function result" } else { m.role.as_str() }, &m.content);
+                    }
                 }
-                if rest.last().is_some_and(|m| m.role != "assistant") {
+                if rest.last().is_some_and(|m| m.role != "assistant" && m.role != crate::tools::deepseek::CALLS_ROLE) {
                     push_text(&mut segs, "assistant");
                     segs.push(Seg::Special(role_sep));
                 }
@@ -1916,6 +2098,12 @@ impl Tokenizer {
                         head.push_str("You are a helpful AI assistant named SmolLM, trained by Hugging Face.\n\n");
                     }
                     push_text(&mut segs, &head);
+                    // tools (0.8.5, tools/fam3.rs): the template writes the tools text after the instructions and only then closes the system block
+                    if let Some(t) = msgs.iter().find(|m| m.role == crate::tools::TOOLS_SYSTEM_ROLE) {
+                        push_text(&mut segs, &t.content);
+                        segs.push(Seg::Special(im_end));
+                        push_text(&mut segs, "\n");
+                    }
                 }
                 for m in msgs {
                     match m.role.as_str() {
@@ -1966,7 +2154,11 @@ impl Tokenizer {
                             // chat sets it): the old turns keep their reasoning, so every assistant text is the trimmed content, with the empty think tag in front
                             // only when it has no think tag at all.
                             let content = if raw.contains("<think>") || raw.contains("</think>") { raw.to_string() } else { format!("<think></think>{raw}") };
-                            let text = content.trim().to_string();
+                            let mut text = content.trim().to_string();
+                            // the template ends every call with a newline (D270): the trim above must not take the last one
+                            if text.ends_with("</tool_call>") {
+                                text.push('\n');
+                            }
                             segs.push(Seg::Special(im_start));
                             push_text(&mut segs, &format!("assistant\n{text}"));
                             segs.push(Seg::Special(im_end));
@@ -2025,7 +2217,18 @@ impl Tokenizer {
                 if self.add_bos {
                     segs.push(Seg::Special(bos));
                 }
+                // With tools (`tools::gemma4`): the first message may be the whole text of the system turn (`TOOLS_SYSTEM_ROLE`, with the template's markers as
+                // placeholders), the assistant messages of the history are written by the renderer (`FRAG_ROLE`, `OPEN_ROLE`), and after an `OPEN_ROLE` message
+                // the prompt ends inside the model turn: no generation prompt.
                 let rest = match msgs.first() {
+                    Some(m) if m.role == crate::tools::TOOLS_SYSTEM_ROLE => {
+                        segs.push(Seg::Special(turn));
+                        push_text(&mut segs, "system\n");
+                        self.gemma4_marked(&mut segs, &m.content);
+                        segs.push(Seg::Special(turn_end));
+                        push_text(&mut segs, "\n");
+                        &msgs[1..]
+                    }
                     Some(m) if m.role == "system" || m.role == "developer" => {
                         segs.push(Seg::Special(turn));
                         push_text(&mut segs, &format!("system\n{}", m.content.trim()));
@@ -2036,18 +2239,24 @@ impl Tokenizer {
                     _ => msgs,
                 };
                 for m in rest.iter().filter(|m| m.role != "tool") {
+                    if m.role == crate::tools::gemma4::FRAG_ROLE || m.role == crate::tools::gemma4::OPEN_ROLE {
+                        self.gemma4_marked(&mut segs, &m.content);
+                        continue;
+                    }
                     let (role, body) = if m.role == "assistant" { ("model", gemma4_strip_thinking(&m.content)) } else { (m.role.as_str(), m.content.trim().to_string()) };
                     segs.push(Seg::Special(turn));
                     push_text(&mut segs, &format!("{role}\n{body}"));
                     segs.push(Seg::Special(turn_end));
                     push_text(&mut segs, "\n");
                 }
-                segs.push(Seg::Special(turn));
-                push_text(&mut segs, "model\n");
-                if empty_thought {
-                    segs.push(Seg::Special(channel));
-                    push_text(&mut segs, "thought\n");
-                    segs.push(Seg::Special(channel_end));
+                if !msgs.last().is_some_and(|m| m.role == crate::tools::gemma4::OPEN_ROLE) {
+                    segs.push(Seg::Special(turn));
+                    push_text(&mut segs, "model\n");
+                    if empty_thought {
+                        segs.push(Seg::Special(channel));
+                        push_text(&mut segs, "thought\n");
+                        segs.push(Seg::Special(channel_end));
+                    }
                 }
             }
             Chat::DsV2 { bos, eos } => {
@@ -4241,6 +4450,112 @@ mod tests_084 {
         byte_tok("qwen35", "qwen35", OR_SPECIALS, "<|endoftext|>", None, &format!("{OR_UNCONDITIONAL} {extra} </think>")).expect("qwen35 tokenizer")
     }
 
+    // ---------------------------------------------------------------- tool prompts of the XML chat templates (D270)
+    // The prompts below were recorded from llama.cpp b12606 (`POST /apply-template`, `--jinja`) with the REAL chat template of the model file
+    // (`tools/fixtures/templates/`, `tools/fixtures/tool-prompts/`): the request is the raw body of a client, the expected text what llama.cpp renders.
+
+    fn tool_prompt_cases(src: &str) -> Vec<(String, String, String)> {
+        let j: serde_json::Value = serde_json::from_str(src).expect("fixture JSON");
+        j["cases"].as_array().expect("cases").iter().map(|c| (c["name"].as_str().unwrap().to_string(), c["request_raw"].as_str().unwrap().to_string(), c["prompt"].as_str().unwrap().to_string())).collect()
+    }
+
+    /// Returns the names of the cases whose prompt differs from llama.cpp's (empty = all equal), so a planted bug can be asserted to fail.
+    fn tool_prompt_mismatches(tok: &Tokenizer, specials: &[&str], fixture: &str) -> Vec<String> {
+        let mut bad = Vec::new();
+        let cases = tool_prompt_cases(fixture);
+        assert!(cases.len() >= 6, "the fixture has its cases");
+        for (name, raw, want) in cases {
+            let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = show(specials, &tok.chat_prompt_think(&plan.messages, None, true));
+            if got != want {
+                eprintln!("MISMATCH {name}\n--- engine\n{got:?}\n--- llama.cpp\n{want:?}");
+                bad.push(name);
+            }
+        }
+        bad
+    }
+
+    /// Like `tool_prompt_mismatches` with the thinking switch chosen by the caller (the official Qwen3.5 template closes the think block unless `enable_thinking` is true).
+    fn tool_prompt_mismatches_think(tok: &Tokenizer, specials: &[&str], fixture: &str, thinking: bool) -> Vec<String> {
+        let mut bad = Vec::new();
+        let cases = tool_prompt_cases(fixture);
+        assert!(cases.len() >= 6, "the fixture has its cases");
+        for (name, raw, want) in cases {
+            let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = show(specials, &tok.chat_prompt_think(&plan.messages, None, thinking));
+            if got != want {
+                eprintln!("MISMATCH {name}
+--- engine
+{got:?}
+--- llama.cpp
+{want:?}");
+                bad.push(name);
+            }
+        }
+        bad
+    }
+
+    /// The OFFICIAL Qwen3.5 template (Unsloth files of 0.8B, 2B, 4B, 9B): the same tool layout as Ornith's (`tool | tojson` lines, the system text after the
+    /// instructions) but no `merged_system`, the think block only after the last user query, and a closed think block as the default generation prompt.
+    #[test]
+    fn qwen35_official_tool_prompts_match_llama_cpp() {
+        let tok = byte_tok("qwen35", "qwen35", OR_SPECIALS, "<|endoftext|>", None, include_str!("../../tools/fixtures/templates/qwen35-official.jinja")).expect("qwen35 tokenizer with the official template");
+        assert!(matches!(tok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::XmlChat { kind: crate::tools::xml::Kind::Qwen35, .. })));
+        let bad = tool_prompt_mismatches_think(&tok, OR_SPECIALS, include_str!("../../tools/fixtures/tool-prompts/qwen35-official.json"), true);
+        assert!(bad.is_empty(), "prompts that differ from llama.cpp: {bad:?}");
+    }
+
+    const QWEN35_TOOL_FIXTURE: &str = include_str!("../../tools/fixtures/tool-prompts/qwen35.json");
+    const GRANITE4_TOOL_FIXTURE: &str = include_str!("../../tools/fixtures/tool-prompts/granite4.json");
+
+    fn qwen35_with_tools() -> Tokenizer {
+        byte_tok("qwen35", "qwen35", OR_SPECIALS, "<|endoftext|>", None, include_str!("../../tools/fixtures/templates/qwen35-ornith.jinja")).expect("qwen35 tokenizer with the real template")
+    }
+
+    fn granite4_with_tools() -> Tokenizer {
+        byte_tok("granite", "granite-docling", G4_SPECIALS, "<|end_of_text|>", None, include_str!("../../tools/fixtures/templates/granite-4.2.jinja")).expect("granite 4 tokenizer with the real template")
+    }
+
+    #[test]
+    fn qwen35_tool_prompts_match_llama_cpp() {
+        let tok = qwen35_with_tools();
+        assert!(matches!(tok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::XmlChat { kind: crate::tools::xml::Kind::Qwen35, .. })));
+        let bad = tool_prompt_mismatches(&tok, OR_SPECIALS, QWEN35_TOOL_FIXTURE);
+        assert!(bad.is_empty(), "prompts that differ from llama.cpp: {bad:?}");
+    }
+
+    #[test]
+    fn granite4_tool_prompts_match_llama_cpp() {
+        let tok = granite4_with_tools();
+        assert!(matches!(tok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::XmlChat { kind: crate::tools::xml::Kind::Granite4, .. })));
+        let bad = tool_prompt_mismatches(&tok, G4_SPECIALS, GRANITE4_TOOL_FIXTURE);
+        assert!(bad.is_empty(), "prompts that differ from llama.cpp: {bad:?}");
+    }
+
+    /// A Qwen3.5 template of another shape (no `merged_system`, a Hermes one) is refused, not guessed; the Granite 4.2 refusal stays for a template without the macro.
+    #[test]
+    fn xml_chat_tool_support_is_refused_for_another_template_shape() {
+        let t = byte_tok("qwen35", "qwen35", OR_SPECIALS, "<|endoftext|>", None, &format!("{OR_UNCONDITIONAL} <tool_call> <tools>")).expect("tokenizer");
+        assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("Qwen3.5")));
+        let g = byte_tok("granite", "granite-docling", G4_SPECIALS, "<|end_of_text|>", None, "{%- set truncate_history_thinking = true %}<|im_start|>").expect("tokenizer");
+        assert!(matches!(g.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("Granite 4.2")));
+    }
+
+    /// Teeth (principle 3): `BURITI_PLANT_XML=20..23` plants one defect in the renderer of these layouts, and the run of this test with that variable set
+    /// must FAIL its assertion, each time on the case that holds the defect. Run from the compiled executable, one value per process.
+    #[test]
+    fn planted_xml_chat_defects_change_the_prompt() {
+        let Ok(n) = std::env::var("BURITI_PLANT_XML") else { return };
+        let n: u8 = n.parse().unwrap_or(0);
+        if !(20..=23).contains(&n) {
+            return;
+        }
+        let (tok, specials, fixture) = if n == 21 || n == 23 { (granite4_with_tools(), G4_SPECIALS, GRANITE4_TOOL_FIXTURE) } else { (qwen35_with_tools(), OR_SPECIALS, QWEN35_TOOL_FIXTURE) };
+        assert!(!tool_prompt_mismatches(&tok, specials, fixture).is_empty(), "plant {n} must change at least one prompt");
+    }
+
     #[test]
     fn ornith_history_keeps_a_think_block_in_every_assistant_turn_but_the_stock_template_does_not() {
         let msgs = [m("user", "Say hi"), m("assistant", "Arr, hi!"), m("user", "Again"), m("assistant", "<think>Why</think>\n\nok"), m("user", "Last")];
@@ -4257,4 +4572,303 @@ mod tests_084 {
         let got = show(OR_SPECIALS, &stock.chat_prompt_think(&msgs, None, true));
         assert!(got.contains("<|im_start|>assistant\nArr, hi!<|im_end|>\n") && !got.contains("<think>\n\n</think>"), "{got}");
     }
+
+    // ---------------------------------------------------------------- MiniCPM5 tool calls (`<function name=..><param name=..>`, `tools/minicpm.rs`)
+    const MC_SPECIALS: &[&str] = &["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
+    const MINICPM5_TOOL_FIXTURE: &str = include_str!("../../tools/fixtures/tool-prompts/minicpm5.json");
+
+    fn minicpm5_with_tools() -> Tokenizer {
+        byte_tok("llama", "llama-bpe", MC_SPECIALS, "<|im_end|>", Some("<|endoftext|>"), include_str!("../../tools/fixtures/templates/minicpm5.jinja")).expect("minicpm5 tokenizer with the real template")
+    }
+
+    #[test]
+    fn minicpm5_tool_prompts_match_llama_cpp() {
+        let tok = minicpm5_with_tools();
+        assert!(matches!(tok.chat, Chat::MiniCpm5 { always_think: true, .. }));
+        assert!(matches!(tok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::MiniCpm { .. })));
+        let bad = tool_prompt_mismatches(&tok, MC_SPECIALS, MINICPM5_TOOL_FIXTURE);
+        assert!(bad.is_empty(), "prompts that differ from llama.cpp: {bad:?}");
+    }
+
+    /// A history turn with a think block and a call, written by hand from the template (the fixture has no think text in a call turn).
+    #[test]
+    fn minicpm5_think_block_and_call_in_one_assistant_turn() {
+        let tok = minicpm5_with_tools();
+        let raw = r#"{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"<think>why</think>\n\nanswer","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}],"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}"#;
+        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap();
+        let got = show(MC_SPECIALS, &tok.chat_prompt_think(&plan.messages, None, true));
+        let tail = "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\nwhy\n</think>\n\nanswer\n<function name=\"get_weather\"><param name=\"city\">Paris</param></function><|im_end|>\n<|im_start|>assistant\n<think>\n";
+        assert!(got.starts_with("<|endoftext|><|im_start|>system\n# Tools\n\n") && got.ends_with(&format!("<|im_end|>\n{tail}")), "{got}");
+    }
+
+    /// Only the template with the `<tool_sep>` calls and the always-think rule is accepted; anything else of this chat family stays refused.
+    #[test]
+    fn minicpm5_tool_support_is_refused_for_another_template_shape() {
+        let base = "{{- bos_token }} <|im_start|> <|im_end|> enable_thinking";
+        let no_calls = byte_tok("llama", "llama-bpe", MC_SPECIALS, "<|im_end|>", Some("<|endoftext|>"), base).expect("tokenizer");
+        assert!(matches!(no_calls.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("MiniCPM5")));
+        let markers = "<function name=\" <param name=\" <tool_sep>";
+        let no_think_rule = byte_tok("llama", "llama-bpe", MC_SPECIALS, "<|im_end|>", Some("<|endoftext|>"), &format!("{base} {markers}")).expect("tokenizer");
+        assert!(matches!(no_think_rule.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("MiniCPM5")));
+        let ok = byte_tok("llama", "llama-bpe", MC_SPECIALS, "<|im_end|>", Some("<|endoftext|>"), &format!("{base} {markers} elif '<think>' not in content")).expect("tokenizer");
+        assert!(matches!(ok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::MiniCpm { .. })));
+    }
+
+    /// Teeth: `BURITI_PLANT_TOOLS=31` (no newline between calls) must change at least one prompt of the fixture; the other plants (30, 32..34) are
+    /// caught by `planted_defects_are_caught` in `src/tools/minicpm_tests.rs`. One value per process.
+    #[test]
+    fn planted_minicpm_prompt_defect_changes_the_prompt() {
+        if std::env::var("BURITI_PLANT_TOOLS").ok().as_deref() != Some("31") {
+            return;
+        }
+        assert!(!tool_prompt_mismatches(&minicpm5_with_tools(), MC_SPECIALS, MINICPM5_TOOL_FIXTURE).is_empty(), "plant 31 must change at least one prompt");
+    }
 }
+
+// ---- 0.8.5: tool calls of Laguna (`src/tools/laguna.rs`), compared with llama.cpp b12606 ----
+// The prompts in `tools/fixtures/tool-prompts/laguna.json` were recorded from llama.cpp (`POST /apply-template`, `--jinja`) with the REAL chat template of the
+// Laguna file (`tools/fixtures/templates/laguna.jinja`). The tokenizer is a byte-level vocabulary with no merges, so id < 256 is the byte itself.
+#[cfg(test)]
+mod tests_laguna_tools {
+    use super::*;
+    use crate::native::gguf::Value;
+    use std::collections::HashMap;
+
+    const LAGUNA_SPECIALS: &[&str] = &["〈|EOS|〉", "<assistant>", "</assistant>", "<think>", "</think>"];
+    const LAGUNA_TOOL_FIXTURE: &str = include_str!("../../tools/fixtures/tool-prompts/laguna.json");
+    const LAGUNA_TEMPLATE: &str = include_str!("../../tools/fixtures/templates/laguna.jinja");
+
+    fn byte_tok(tmpl: &str) -> Result<Tokenizer, String> {
+        let mut vocab: Vec<String> = Vec::new();
+        let mut types: Vec<Value> = Vec::new();
+        for b in 0..=255u32 {
+            let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+            vocab.push(if printable { char::from_u32(b).unwrap().to_string() } else { String::new() });
+        }
+        let mut n = 0u32;
+        for b in 0..=255u32 {
+            if vocab[b as usize].is_empty() {
+                vocab[b as usize] = char::from_u32(256 + n).unwrap().to_string();
+                n += 1;
+            }
+            types.push(Value::U(1));
+        }
+        for t in LAGUNA_SPECIALS {
+            vocab.push(t.to_string());
+            types.push(Value::U(3));
+        }
+        let mut meta = HashMap::new();
+        meta.insert("general.architecture".to_string(), Value::S("laguna".into()));
+        meta.insert("tokenizer.ggml.model".to_string(), Value::S("gpt2".into()));
+        meta.insert("tokenizer.ggml.pre".to_string(), Value::S("laguna".into()));
+        meta.insert("tokenizer.ggml.tokens".to_string(), Value::A(vocab.into_iter().map(Value::S).collect()));
+        meta.insert("tokenizer.ggml.token_type".to_string(), Value::A(types));
+        meta.insert("tokenizer.ggml.merges".to_string(), Value::A(vec![]));
+        // the BOS of Laguna is its EOS text (`〈|EOS|〉`): the tokenizer falls back to the EOS id when the file has no BOS id
+        meta.insert("tokenizer.ggml.eos_token_id".to_string(), Value::U(256));
+        meta.insert("tokenizer.chat_template".to_string(), Value::S(tmpl.into()));
+        Tokenizer::from_gguf(&Gguf::from_parts(meta, HashMap::new(), Vec::new()))
+    }
+
+    fn show(ids: &[u32]) -> String {
+        let mut out: Vec<u8> = Vec::new();
+        for &i in ids {
+            if i < 256 {
+                out.push(i as u8);
+            } else {
+                out.extend(LAGUNA_SPECIALS[i as usize - 256].bytes());
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// Names of the cases whose prompt differs from llama.cpp's (empty = all equal).
+    fn mismatches(tok: &Tokenizer, fixture: &str) -> Vec<String> {
+        let j: serde_json::Value = serde_json::from_str(fixture).expect("fixture JSON");
+        let cases = j["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 6, "the fixture has its six cases");
+        let mut bad = Vec::new();
+        for c in cases {
+            let (name, raw, want) = (c["name"].as_str().unwrap(), c["request_raw"].as_str().unwrap(), c["prompt"].as_str().unwrap());
+            let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = show(&tok.chat_prompt_think(&plan.messages, None, true));
+            if got != want {
+                eprintln!("MISMATCH {name}\n--- engine\n{got:?}\n--- llama.cpp\n{want:?}");
+                bad.push(name.to_string());
+            }
+        }
+        bad
+    }
+
+    #[test]
+    fn laguna_tool_prompts_match_llama_cpp() {
+        let tok = byte_tok(LAGUNA_TEMPLATE).expect("laguna tokenizer with the real template");
+        assert!(matches!(tok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::GlmXml { .. })));
+        let bad = mismatches(&tok, LAGUNA_TOOL_FIXTURE);
+        assert!(bad.is_empty(), "prompts that differ from llama.cpp: {bad:?}");
+    }
+
+    /// Teeth of the comparison: a fixture with one changed word is reported on exactly the case that holds it (and on no other).
+    #[test]
+    fn laguna_comparison_detects_a_changed_prompt() {
+        let tok = byte_tok(LAGUNA_TEMPLATE).expect("laguna tokenizer with the real template");
+        assert_eq!(mismatches(&tok, &LAGUNA_TOOL_FIXTURE.replace("</think>It is 12 degrees.", "</think>It is 13 degrees.")), vec!["tool_round_trip".to_string()]);
+        assert_eq!(mismatches(&tok, &LAGUNA_TOOL_FIXTURE.replace("<arg_value>12.5</arg_value>", "<arg_value>12.50</arg_value>")), vec!["argument_types".to_string()]);
+    }
+
+    /// A Laguna template without the call format (or with another value rule) is refused, not guessed.
+    #[test]
+    fn laguna_tool_support_follows_the_template() {
+        let t = byte_tok("<assistant>").expect("tokenizer");
+        assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("Laguna")));
+        let other = LAGUNA_TEMPLATE.replace("v | tojson(ensure_ascii=False) if v is not string", "v | string");
+        let t = byte_tok(&other).expect("tokenizer");
+        assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("Laguna")));
+    }
+
+    /// The schemas that `plan` takes from the offered tools type what the model writes back (`days` is an integer, `city` stays text).
+    #[test]
+    fn laguna_reads_a_call_with_the_schemas_of_the_request() {
+        let tok = byte_tok(LAGUNA_TEMPLATE).expect("tokenizer");
+        let raw = r#"{"messages":[{"role":"user","content":"Weather in Paris?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Weather of a city","parameters":{"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer"}},"required":["city"]}}}]}"#;
+        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap();
+        let mut n = 0;
+        let o = crate::tools::parse_output(&plan.fmt, "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call>", &plan.offered, &mut || {
+            n += 1;
+            format!("call_{n}")
+        });
+        assert_eq!(o.error, None);
+        assert_eq!(o.calls.len(), 1);
+        assert_eq!(o.calls[0].arguments, r#"{"city":"Paris","days":2}"#);
+    }
+}
+
+// ---- 0.8.5: tool calls of Qwen3-VL (the Qwen Hermes JSON format of `tools.rs`), compared with llama.cpp b12606 ----
+// `tools/fixtures/tool-prompts/qwen3vl.json` was recorded with the REAL chat template of the Qwen3-VL 2B file (`tools/fixtures/templates/qwen3vl.jinja`).
+#[cfg(test)]
+mod tests_qwen3vl_tools {
+    use super::*;
+    use crate::native::gguf::Value;
+    use std::collections::HashMap;
+
+    const QV_SPECIALS: &[&str] = &["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<|vision_start|>", "<|image_pad|>", "<|vision_end|>"];
+    const QV_TOOL_FIXTURE: &str = include_str!("../../tools/fixtures/tool-prompts/qwen3vl.json");
+    const QV_TEMPLATE: &str = include_str!("../../tools/fixtures/templates/qwen3vl.jinja");
+
+    fn byte_tok(tmpl: &str) -> Result<Tokenizer, String> {
+        let mut vocab: Vec<String> = Vec::new();
+        let mut types: Vec<Value> = Vec::new();
+        for b in 0..=255u32 {
+            let printable = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+            vocab.push(if printable { char::from_u32(b).unwrap().to_string() } else { String::new() });
+        }
+        let mut n = 0u32;
+        for b in 0..=255u32 {
+            if vocab[b as usize].is_empty() {
+                vocab[b as usize] = char::from_u32(256 + n).unwrap().to_string();
+                n += 1;
+            }
+            types.push(Value::U(1));
+        }
+        for t in QV_SPECIALS {
+            vocab.push(t.to_string());
+            types.push(Value::U(3));
+        }
+        let mut meta = HashMap::new();
+        meta.insert("general.architecture".to_string(), Value::S("qwen3vl".into()));
+        meta.insert("tokenizer.ggml.model".to_string(), Value::S("gpt2".into()));
+        meta.insert("tokenizer.ggml.pre".to_string(), Value::S("qwen2".into()));
+        meta.insert("tokenizer.ggml.tokens".to_string(), Value::A(vocab.into_iter().map(Value::S).collect()));
+        meta.insert("tokenizer.ggml.token_type".to_string(), Value::A(types));
+        meta.insert("tokenizer.ggml.merges".to_string(), Value::A(vec![]));
+        meta.insert("tokenizer.ggml.eos_token_id".to_string(), Value::U(256));
+        meta.insert("tokenizer.chat_template".to_string(), Value::S(tmpl.into()));
+        Tokenizer::from_gguf(&Gguf::from_parts(meta, HashMap::new(), Vec::new()))
+    }
+
+    fn show(ids: &[u32]) -> String {
+        let mut out: Vec<u8> = Vec::new();
+        for &i in ids {
+            if i < 256 {
+                out.push(i as u8);
+            } else {
+                out.extend(QV_SPECIALS[i as usize - 256].bytes());
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// Names of the cases whose prompt differs from llama.cpp's (empty = all equal).
+    fn mismatches(tok: &Tokenizer, fixture: &str) -> Vec<String> {
+        let j: serde_json::Value = serde_json::from_str(fixture).expect("fixture JSON");
+        let cases = j["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 6, "the fixture has its six cases");
+        let mut bad = Vec::new();
+        for c in cases {
+            let (name, raw, want) = (c["name"].as_str().unwrap(), c["request_raw"].as_str().unwrap(), c["prompt"].as_str().unwrap());
+            let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = show(&tok.chat_prompt_think(&plan.messages, None, true));
+            if got != want {
+                eprintln!("MISMATCH {name}\n--- engine\n{got:?}\n--- llama.cpp\n{want:?}");
+                bad.push(name.to_string());
+            }
+        }
+        bad
+    }
+
+    #[test]
+    fn qwen3vl_tool_prompts_match_llama_cpp() {
+        let tok = byte_tok(QV_TEMPLATE).expect("qwen3vl tokenizer with the real template");
+        assert!(matches!(tok.tool_support(), crate::tools::ToolSupport::Yes(crate::tools::ToolFormat::Hermes { qwen3: false, double_braces: false, default_system: None })));
+        let bad = mismatches(&tok, QV_TOOL_FIXTURE);
+        assert!(bad.is_empty(), "prompts that differ from llama.cpp: {bad:?}");
+    }
+
+    /// Teeth of the comparison: one changed word in the recorded prompt is reported on exactly the case that holds it.
+    #[test]
+    fn qwen3vl_comparison_detects_a_changed_prompt() {
+        let tok = byte_tok(QV_TEMPLATE).expect("qwen3vl tokenizer with the real template");
+        assert_eq!(mismatches(&tok, &QV_TOOL_FIXTURE.replace("ok\\n</tool_response>", "ok </tool_response>")), vec!["argument_types".to_string()]);
+        assert_eq!(mismatches(&tok, &QV_TOOL_FIXTURE.replace("\\\"days\\\": 2}}\\n</tool_call>", "\\\"days\\\": 2}}</tool_call>")), vec!["tool_round_trip".to_string()]);
+    }
+
+    /// A Qwen3-VL template of another shape (no Hermes call text, or the arguments written another way) stays refused.
+    #[test]
+    fn qwen3vl_tool_support_is_refused_for_another_template_shape() {
+        let t = byte_tok("<|im_start|>").expect("tokenizer");
+        assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("Qwen3-VL")));
+        let other = QV_TEMPLATE.replace("tool_call.arguments | tojson", "tool_call.arguments | string");
+        let t = byte_tok(&other).expect("tokenizer");
+        assert!(matches!(t.tool_support(), crate::tools::ToolSupport::No(m) if m.contains("Qwen3-VL")));
+    }
+
+    /// What the model writes is read back with the Hermes parser, against the offered names.
+    #[test]
+    fn qwen3vl_reads_a_hermes_call() {
+        let tok = byte_tok(QV_TEMPLATE).expect("tokenizer");
+        let raw = r#"{"messages":[{"role":"user","content":"Weather in Paris?"}],"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}"#;
+        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let plan = crate::tools::plan(&body, raw.as_bytes(), &tok.tool_support()).unwrap();
+        let mut n = 0;
+        let o = crate::tools::parse_output(&plan.fmt, "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}\n</tool_call>", &plan.offered, &mut || {
+            n += 1;
+            format!("call_{n}")
+        });
+        assert_eq!(o.error, None);
+        assert_eq!(o.calls.len(), 1);
+        assert_eq!(o.calls[0].arguments, r#"{"city":"Paris"}"#);
+    }
+}
+
+// 0.8.5: tool prompts of SmolLM3, Phi-4-mini and Granite 3.x (tools/fam3.rs)
+#[cfg(test)]
+#[path = "tool_fam3_tests.rs"]
+mod tests_fam3;
+// ---- Gemma 4 tool calls (src/tools/gemma4.rs): the prompts against the llama.cpp recordings, the detection and the marked messages
+#[cfg(test)]
+#[path = "tokenizer_gemma4_tests.rs"]
+mod gemma4_tool_tests;

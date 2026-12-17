@@ -217,6 +217,7 @@
     const n = modelCount();
     const steps = [t("hm_s_machine"), T("hm_s_models", { n: n - mlxCount() }), t("hm_s_api")];
     if (mlxCount()) steps.splice(2, 0, T("hm_s_mlx", { n: mlxCount() }));
+    if (n - mlxCount() > 0) steps.splice(2, 0, t("hm_s_tools"));   // a tool call round trip per model whose engine supports tools ("not applicable" for the others)
     if (SEL.gpu) steps.push(t("hm_s_gpu"));
     if (SEL.llama) steps.push(t("hm_s_llama"));
     steps.push(t("hm_s_summary"));

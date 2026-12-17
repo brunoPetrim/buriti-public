@@ -201,6 +201,7 @@ fn engine_settings(chat: &Settings, path: &std::path::Path) -> Settings {
         lora: vec![],
         fim_model: String::new(),
         fim_model_path: String::new(),
+        draft_model: String::new(),
         fim_mode: "off".into(),
         parallel: "1".into(),
         ..chat.clone()

@@ -138,8 +138,8 @@ mod tests {
     use crate::native::model::rope as cpu_rope;
     use crate::native::quant::f16_to_f32;
 
-    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<GpuDevice> {
-        match GpuDevice::open(sel) {
+    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<crate::gpu::device::TestGpu> {
+        match crate::gpu::device::open_serialized(sel) {
             Ok(d) => {
                 println!("[{what}] adapter: {} ({}, {})", d.name(), d.report.backend, d.report.device_type);
                 Some(d)

@@ -228,6 +228,13 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
         j.item("models", Status::Pass, "repeat run", "every prompt gave the identical continuation the second time", g);
     }
 
+    // ---- one tool round trip (only for a model whose own engine reports tool support; the others show "not applicable")
+    if crate::helpme::tool_step::run(ctx, &me, g).await {
+        out.stopped = true;
+        ctx.stop_engine().await;
+        return out;
+    }
+
     // ---- neutral greedy answers for the comparison with llama.cpp
     if j.opts.llama {
         for p in &fixed.prompts {

@@ -140,8 +140,8 @@ mod tests {
     use crate::native::quant::f16_to_f32;
     use crate::native::vmath::attend_group;
 
-    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<GpuDevice> {
-        match GpuDevice::open(sel) {
+    fn open_or_skip(sel: &AdapterSelector, what: &str) -> Option<crate::gpu::device::TestGpu> {
+        match crate::gpu::device::open_serialized(sel) {
             Ok(d) => {
                 println!("[{what}] adapter: {} ({}, {})", d.name(), d.report.backend, d.report.device_type);
                 Some(d)

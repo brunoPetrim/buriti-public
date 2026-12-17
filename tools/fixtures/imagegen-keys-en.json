@@ -113,5 +113,7 @@
   "img_decoder_label": "Picture decoding",
   "img_decoder_fast": "Fast (small decoder, slightly softer details)",
   "img_decoder_full": "Full quality (slower)",
-  "img_decoder_hint": "The last step turns the drawing into the pixels you see. The small decoder takes about an eighth of the time of the full one on this model and can make fine details a little softer. The same seed with a different decoder gives a slightly different picture."
+  "img_decoder_hint": "The last step turns the drawing into the pixels you see. The small decoder takes about an eighth of the time of the full one on this model and can make fine details a little softer. The same seed with a different decoder gives a slightly different picture.",
+  "img_nomodel_h": "No image model downloaded yet",
+  "img_nomodel_t": "To create pictures you need an image model, which is different from the chat models. Download one in the Models tab, in the Image generation section; the smallest one is enough to start. Until then the Draw button stays off."
 }

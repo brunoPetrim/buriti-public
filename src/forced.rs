@@ -42,8 +42,24 @@ pub fn grammar(body: &Value, fmt: &ToolFormat, offered: &[String], choice: &Tool
         calls.push((name.as_str(), schema));
     }
     let shape = match fmt {
-        // the XML call has no JSON arguments object to constrain with this grammar builder: refuse, never silently relax
-        ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the XML call format of this model yet; use \"auto\".".into()),
+        // the XML call has no JSON arguments object: its own grammar (`tools/xml_forced.rs`), with the same refusals
+        ToolFormat::QwenXml { .. } | ToolFormat::Qwen4Xml { .. } | ToolFormat::XmlChat { .. } => {
+            let max_calls = if parallel && *choice == ToolChoice::Required { MAX_CALLS } else { 1 };
+            let g = crate::tools::xml_forced::grammar_for_calls(&calls, max_calls).map_err(|e| format!("`tool_choice` cannot be enforced: {e}"))?;
+            if g.start().is_empty() {
+                return Err("`tool_choice` cannot be enforced: the grammar accepts no text.".into());
+            }
+            return Ok(Some(Arc::new(g)));
+        }
+        // other XML-like call formats: no grammar yet, refuse, never silently relax
+        ToolFormat::MiniCpm { .. } | ToolFormat::GlmXml { .. } | ToolFormat::Gemma4 { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the XML call format of this model yet; use \"auto\".".into()),
+        // the call is a Harmony message (control tokens, header `to=functions.NAME`), not bytes this grammar builder can express: refuse, never silently relax
+        ToolFormat::Harmony { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Harmony call format of gpt-oss yet; use \"auto\".".into()),
+        // the call starts with special tokens (`<|function_call|>`, the DeepSeek tool markers): the byte grammar can only produce text tokens
+        ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for this model: its call is written with special tokens, which the text grammar cannot produce; use \"auto\".".into()),
+        ToolFormat::Json3 { kind, .. } => crate::tools::fam3::call_shape(*kind, parallel && *choice == ToolChoice::Required, MAX_CALLS)?,
+        // `[TOOL_CALLS]` is a control token (the byte grammar cannot write it) and the Ministral call has the name outside any JSON: not expressible with `CallShape`
+        ToolFormat::Mistral { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Mistral call format yet (the call marker is a control token); use \"auto\".".into()),
         ToolFormat::Hermes { .. } => CallShape {
             before: "<tool_call>\n{\"name\": ",
             middle: ", \"arguments\": ",
