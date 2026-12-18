@@ -25,6 +25,11 @@ const P: usize = 10;
 const L: usize = 3;
 
 fn synth(f16: bool, rng: &mut Rng) -> Weights {
+    synth_ex(f16, rng, 0)
+}
+
+/// `proj` > 0 adds a `text_projection.weight` of shape `[proj, D]` (the OpenCLIP-bigG file of SDXL has one).
+fn synth_ex(f16: bool, rng: &mut Rng, proj: usize) -> Weights {
     let mut list: Vec<(String, WTensor<'static>)> = Vec::new();
     let mut add = |name: String, shape: &[usize], data: Vec<f32>| {
         let t = if f16 { WTensor::from_f16(shape, &data) } else { WTensor::from_f32(shape, &data) };
@@ -49,6 +54,9 @@ fn synth(f16: bool, rng: &mut Rng) -> Weights {
     }
     add("text_model.final_layer_norm.weight".into(), &[D], rng.vec(D, 0.3, 1.5));
     add("text_model.final_layer_norm.bias".into(), &[D], rng.vec(D, 0.5, 0.0));
+    if proj > 0 {
+        add("text_projection.weight".into(), &[proj, D], rng.vec(proj * D, 0.7, 0.0));
+    }
     Weights::from_tensors(list)
 }
 
@@ -96,12 +104,20 @@ fn lin64(x: &[f64], w: &[f64], b: &[f64], inn: usize, out: usize) -> Vec<f64> {
 }
 
 fn naive(w: &Weights, ids: &[u32], quick: bool) -> Vec<f64> {
+    let rows = naive_rows(w, ids, quick, L);
+    let fg = t64(w, "text_model.final_layer_norm.weight");
+    let fb = t64(w, "text_model.final_layer_norm.bias");
+    rows.iter().flat_map(|r| ln64(r, &fg, &fb, 1e-5)).collect()
+}
+
+/// The hidden states after `nl` layers, one row per position, BEFORE the final layer norm.
+fn naive_rows(w: &Weights, ids: &[u32], quick: bool, nl: usize) -> Vec<Vec<f64>> {
     let t = ids.len();
     let tok = t64(w, "text_model.embeddings.token_embedding.weight");
     let pos = t64(w, "text_model.embeddings.position_embedding.weight");
     let mut x: Vec<Vec<f64>> = (0..t).map(|i| (0..D).map(|j| tok[ids[i] as usize * D + j] + pos[i * D + j]).collect()).collect();
     let dh = D / H;
-    for l in 0..L {
+    for l in 0..nl {
         let g = |n: &str| t64(w, &format!("text_model.encoder.layers.{l}.{n}"));
         let h: Vec<Vec<f64>> = x.iter().map(|r| ln64(r, &g("layer_norm1.weight"), &g("layer_norm1.bias"), 1e-5)).collect();
         let proj = |n: &str| -> Vec<Vec<f64>> {
@@ -139,9 +155,7 @@ fn naive(w: &Weights, ids: &[u32], quick: bool) -> Vec<f64> {
             }
         }
     }
-    let fg = t64(w, "text_model.final_layer_norm.weight");
-    let fb = t64(w, "text_model.final_layer_norm.bias");
-    x.iter().flat_map(|r| ln64(r, &fg, &fb, 1e-5)).collect()
+    x
 }
 
 fn max_diff(a: &[f32], b: &[f64]) -> f64 {
@@ -253,4 +267,93 @@ fn real_openclip_h_known_stats() {
     let dest = std::env::var("BURITI_TEST_CLIP_REPORT").unwrap_or_else(|_| "clip-real-report.txt".into());
     std::fs::write(&dest, &report).unwrap();
     eprintln!("{report}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// SDXL conditioning: the penultimate hidden state and the pooled, projected end-token row
+
+const PROJ: usize = 12;
+
+fn flat(rows: &[Vec<f64>]) -> Vec<f64> {
+    rows.iter().flatten().copied().collect()
+}
+
+#[test]
+fn xl_penultimate_state_and_pooled_row_match_the_naive_f64() {
+    for (f16, quick, tol) in [(false, false, 3e-4), (false, true, 3e-4), (true, false, 4e-4)] {
+        let mut rng = Rng(21 + f16 as u64);
+        let w = synth_ex(f16, &mut rng, PROJ);
+        let enc = ClipTextEncoder::new(&w, cfg(if quick { Act::QuickGelu } else { Act::Gelu }), "text_model.").unwrap();
+        let ids: Vec<u32> = vec![38, 3, 17, 17, 9, 39, 0, 0, 0, 0];
+        let eos = 5;
+        let (hidden, pooled) = enc.encode_xl(&ids, eos, Some("text_projection.weight")).unwrap();
+        assert_eq!(hidden.shape, vec![1, P, D]);
+        let rows = naive_rows(&w, &ids, quick, L - 1);
+        let want = flat(&rows);
+        let spread = want.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        let d = max_diff(&hidden.data, &want);
+        assert!(d < tol * spread.max(1.0), "f16={f16} quick={quick}: penultimate max diff {d} (spread {spread})");
+        // pooled: the last layer, the final norm, the row at the end token, the bias-free projection
+        let last = naive_rows(&w, &ids, quick, L);
+        let fg = t64(&w, "text_model.final_layer_norm.weight");
+        let fb = t64(&w, "text_model.final_layer_norm.bias");
+        let row = ln64(&last[eos], &fg, &fb, 1e-5);
+        let pw = t64(&w, "text_projection.weight");
+        let pooled_want: Vec<f64> = (0..PROJ).map(|o| (0..D).map(|i| row[i] * pw[o * D + i]).sum::<f64>()).collect();
+        let pooled = pooled.unwrap();
+        assert_eq!(pooled.shape, vec![1, 1, PROJ]);
+        let pspread = pooled_want.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        let pd = max_diff(&pooled.data, &pooled_want);
+        assert!(pd < tol * pspread.max(1.0), "f16={f16} quick={quick}: pooled max diff {pd} (spread {pspread})");
+    }
+}
+
+/// The two results are tied to `encode` (which the SD models use and which is unchanged): the penultimate state IS what `encode` gives
+/// for a model with one layer less and no final norm, and the pooled row IS the end-token row of `encode` through the projection.
+#[test]
+fn xl_outputs_are_exactly_what_encode_gives_for_the_same_weights() {
+    let mut rng = Rng(33);
+    let w = synth_ex(false, &mut rng, PROJ);
+    let full = cfg(Act::Gelu);
+    let enc = ClipTextEncoder::new(&w, full.clone(), "text_model.").unwrap();
+    let ids: Vec<u32> = vec![38, 3, 17, 5, 39, 1, 1, 1, 1, 1];
+    let (hidden, pooled) = enc.encode_xl(&ids, 4, Some("text_projection.weight")).unwrap();
+    let short = ClipConfig { layers: L - 1, final_norm: false, ..full.clone() };
+    let one_less = ClipTextEncoder::new(&w, short, "text_model.").unwrap().encode(&ids).unwrap();
+    assert_eq!(hidden.data, one_less.data, "the penultimate state must be the output of N-1 layers without the final norm");
+    let all = enc.encode(&ids).unwrap();
+    let row = Tensor::new(vec![1, 1, D], all.data[4 * D..5 * D].to_vec()).unwrap();
+    let want = ops::linear(&row, &w.get("text_projection.weight").unwrap(), None).unwrap();
+    assert_eq!(pooled.unwrap().data, want.data);
+    // another end-token position gives another pooled row; without a projection there is none
+    let (_, other) = enc.encode_xl(&ids, 2, Some("text_projection.weight")).unwrap();
+    assert_ne!(other.unwrap().data, want.data);
+    let (h2, none) = enc.encode_xl(&ids, 0, None).unwrap();
+    assert!(none.is_none());
+    assert_eq!(h2.data, hidden.data, "the hidden state does not depend on the pooled request");
+}
+
+#[test]
+fn xl_encode_refuses_bad_requests() {
+    let mut rng = Rng(34);
+    let w = synth_ex(false, &mut rng, PROJ);
+    let enc = ClipTextEncoder::new(&w, cfg(Act::Gelu), "text_model.").unwrap();
+    let ids: Vec<u32> = vec![38, 3, 17];
+    assert!(enc.encode_xl(&ids, 3, None).is_err(), "the end token is outside the prompt");
+    assert!(enc.encode_xl(&[], 0, None).is_err());
+    assert!(enc.encode_xl(&ids, 1, Some("nope.weight")).is_err());
+    // a projection with the wrong width
+    let mut rng = Rng(35);
+    let bad = {
+        let w0 = synth(false, &mut rng);
+        let mut list: Vec<(String, WTensor<'static>)> = w0.names().into_iter().map(|n| (n.clone(), WTensor::from_f32(&w0.shape(&n).unwrap(), &w0.get(&n).unwrap().to_f32()))).collect();
+        list.push(("text_projection.weight".into(), WTensor::from_f32(&[PROJ, D + 1], &vec![0.1; PROJ * (D + 1)])));
+        Weights::from_tensors(list)
+    };
+    let e2 = ClipTextEncoder::new(&bad, cfg(Act::Gelu), "text_model.").unwrap();
+    assert!(e2.encode_xl(&ids, 1, Some("text_projection.weight")).err().unwrap().contains("text_projection"));
+    // one layer has no penultimate state
+    let one = ClipConfig { layers: 1, ..cfg(Act::Gelu) };
+    let e1 = ClipTextEncoder::new(&w, one, "text_model.").unwrap();
+    assert!(e1.encode_xl(&ids, 1, None).is_err());
 }

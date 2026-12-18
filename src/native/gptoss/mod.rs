@@ -12,6 +12,8 @@ pub(crate) mod moe;
 pub(crate) mod yarn;
 #[cfg(test)]
 mod tools_tests;
+#[cfg(test)]
+mod effort_tests;
 
 /// Test-only planted defects (CLAUDE.md principle 3). Outside the tests `planted` is always false and disappears.
 #[cfg(test)]

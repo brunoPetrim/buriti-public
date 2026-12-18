@@ -9,6 +9,10 @@ use super::quant::f16_to_f32;
 #[cfg(any(target_arch = "aarch64", test))]
 #[path = "neon_attn.rs"]
 mod neon_attn;
+// ARM64: the NEON attention for the 8-bit (q8_0) KV cache (ROADMAP item 16); built on neon_attn; same cfg.
+#[cfg(any(target_arch = "aarch64", test))]
+#[path = "neon_attn_q8.rs"]
+mod neon_attn_q8;
 
 /// Maior `head_dim` suportado pela atenção agrupada (buffers na pilha).
 pub const MAX_HEAD_DIM: usize = 512;
@@ -503,6 +507,13 @@ pub fn attend_group_q8_capped(q: &[f32], kc: &[Q8Blk], vc: &[Q8Blk], pos: usize,
         if has_avx2() {
             // SAFETY: AVX2, FMA and F16C were confirmed; the bounds were checked above.
             return unsafe { attend_group_q8_avx2(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if neon_attn_q8::enabled() {
+            // SAFETY: NEON is part of ARMv8 (aarch64); the bounds were checked above and `enabled` ran the self-test.
+            return unsafe { neon_attn_q8::attend_group_q8_neon(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
         }
     }
     attend_group_q8_generic(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out)

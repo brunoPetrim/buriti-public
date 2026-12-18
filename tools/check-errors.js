@@ -25,6 +25,11 @@ function walk(dir, out) {
   return out;
 }
 
+// --batch (tools/round.js preflight while a batch is built): a code with no stamp yet (tools/i18n-stamps.json = never translated) may exist ONLY in English.
+// The release gate (round.js i18n-check --release) blocks a version; this check does not have to.
+const batch = process.argv.includes("--batch");
+let stamps = {};
+try { stamps = JSON.parse(fs.readFileSync(path.join(__dirname, "i18n-stamps.json"), "utf8")); } catch { /* no stamps: nothing is exempt */ }
 const used = new Map(); // code -> [file:line]
 let problems = 0;
 for (const f of walk(path.join(root, "src"), [])) {
@@ -47,7 +52,7 @@ for (const [code, where] of used) {
     continue;
   }
   const miss = langs.filter((l) => !(I18N[l] && I18N[l][code]));
-  if (miss.length) {
+  if (miss.length && !(batch && !(code in stamps))) {
     console.log("ERROR: code " + code + " is missing in " + miss.length + " language(s): " + miss.slice(0, 8).join(", ") + (miss.length > 8 ? ", ..." : ""));
     problems++;
   }

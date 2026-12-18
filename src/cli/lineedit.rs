@@ -19,13 +19,31 @@
 //!   is kept in memory for the session only (the conversations of the app are encrypted on disk, so a plain-text file of them
 //!   would be a step back). It is off with `buriti history --off`, or with `BURITI_CLI_HISTORY=off`.
 //!
-//! Not covered: lines wider than the terminal (the redraw repaints only the last row), and characters that take two columns (CJK)
-//! are drawn as one when the cursor is moved.
+//! A19 (item 12 of 0.8.6), all in this file and its helpers:
+//! * Word moves: Ctrl+Left / Ctrl+Right (`ESC [ 1 ; 5 D` / `ESC [ 1 ; 5 C`, also `ESC [ 5 D` / `ESC [ 5 C` and `ESC O d` / `ESC O c` of rxvt),
+//!   Alt+Left / Alt+Right (`ESC [ 1 ; 3 D` / `ESC [ 1 ; 3 C`) and Alt+B / Alt+F (`ESC b` / `ESC f`, what macOS terminals send for Option+arrows).
+//!   A word is a run of letters, digits and `_`. Ctrl+Backspace on the Windows console (the byte 8; Backspace is the byte 127 there) and
+//!   Alt+Backspace (`ESC DEL`) delete the previous word. Ctrl+W is unchanged (up to the previous space).
+//! * Tab completion (`complete.rs`): one match completes (with a space), several complete the common beginning, a second Tab lists them.
+//! * Ctrl+R: reverse search in the history of the prompt (`(reverse-i-search)\`text': line`). Characters narrow the search, Ctrl+R again
+//!   goes to the next older match, Enter runs the found line, Esc or Ctrl+G cancels (the line you were typing comes back), any other key
+//!   leaves the search and edits the found line. Esc alone is read as a key only while the search is open (a lone ESC byte is otherwise
+//!   waited for, because an escape code can arrive in two pieces).
+//! * Lines wider than the terminal (`linewidth.rs`): the width comes from the terminal (`termraw::width`: ioctl on Unix, the console
+//!   buffer on Windows; unknown = no wrapping, as before); the repaint goes back up over the wrapped rows; CJK characters count as 2 columns.
+//!
+//! Not covered: Alt+D, Ctrl+Y (yank), bracketed paste, right-to-left text, and what a given terminal really sends for each key was only
+//! read from the documentation of the terminals, not captured (see DECISIONS).
 
 use std::{
     collections::VecDeque,
     io::{Read, Write},
     path::{Path, PathBuf},
+};
+
+use super::{
+    complete::{complete, CompleteCtx, Kind},
+    linewidth::{columns_text, Painter},
 };
 
 pub const MAX_ENTRIES: usize = 500;
@@ -46,6 +64,19 @@ pub enum Key {
     KillToStart,
     KillToEnd,
     KillWord,
+    /// Ctrl+Left, Alt+Left, Alt+B
+    WordLeft,
+    /// Ctrl+Right, Alt+Right, Alt+F
+    WordRight,
+    /// Ctrl+Backspace (Windows console), Alt+Backspace: delete the previous word
+    KillWordBack,
+    Tab,
+    /// Ctrl+R
+    ReverseSearch,
+    /// Ctrl+G
+    Cancel,
+    /// a lone Esc (only read while a reverse search is open)
+    Esc,
     Interrupt,
     Eof,
     Other,
@@ -56,6 +87,30 @@ pub enum Key {
 pub struct Decoder {
     pend: Vec<u8>,
     last_cr: bool,
+    /// a lone ESC at the end of what was read is the Esc key (set while a reverse search is open) instead of the start of a code
+    pub lone_esc: bool,
+    /// the byte 8 is Ctrl+Backspace (the Windows console sends 127 for Backspace); elsewhere it is Backspace
+    pub ctrl_backspace: bool,
+}
+
+/// The key for a modifier of an arrow: `1;5` Ctrl, `1;3` Alt (a word move); Shift and the rest are not ours.
+fn modified_arrow(params: &str, fin: u8) -> Key {
+    let word = |left: bool| {
+        let swap = planted_a19(14);
+        if left != swap {
+            Key::WordLeft
+        } else {
+            Key::WordRight
+        }
+    };
+    let left = fin == b'D';
+    let mut it = params.split(';');
+    let first = it.next().unwrap_or("");
+    match it.next() {
+        Some("5") | Some("3") | Some("7") if first == "1" => word(left),
+        None if first == "5" => word(left),
+        _ => Key::Other,
+    }
 }
 
 impl Decoder {
@@ -68,6 +123,7 @@ impl Decoder {
             let rest = &self.pend[i..];
             let (key, used): (Option<Key>, usize) = match b {
                 0x1b => match rest.get(1) {
+                    None if self.lone_esc => (Some(Key::Esc), 1),
                     None => break, // a lone Esc: wait for the rest
                     Some(b'[') => {
                         // CSI: parameters, then a final byte 0x40..=0x7e
@@ -85,6 +141,7 @@ impl Decoder {
                         let k = match rest[end] {
                             b'A' => Key::Up,
                             b'B' => Key::Down,
+                            b'C' | b'D' if !params.is_empty() => modified_arrow(params, rest[end]),
                             b'C' => Key::Right,
                             b'D' => Key::Left,
                             b'H' => Key::Home,
@@ -97,8 +154,8 @@ impl Decoder {
                             },
                             _ => Key::Other,
                         };
-                        // a modified arrow (Ctrl+Right is `ESC [ 1 ; 5 C`) is not an arrow of ours
-                        let k = if params.contains(';') && rest[end] != b'~' { Key::Other } else { k };
+                        // a modified Up, Down, Home or End (`ESC [ 1 ; 5 A`) is not a key of ours; Ctrl/Alt + Left/Right are word moves (above)
+                        let k = if params.contains(';') && rest[end] != b'~' && !matches!(k, Key::WordLeft | Key::WordRight) { Key::Other } else { k };
                         (Some(k), end + 1)
                     }
                     Some(b'O') => match rest.get(2) {
@@ -111,16 +168,25 @@ impl Decoder {
                                 b'D' => Key::Left,
                                 b'H' => Key::Home,
                                 b'F' => Key::End,
+                                b'c' => Key::WordRight, // rxvt: Ctrl+Right
+                                b'd' => Key::WordLeft,
                                 _ => Key::Other,
                             }),
                             3,
                         ),
                     },
-                    Some(_) => (Some(Key::Other), 1), // Alt+key: only the Esc is dropped
+                    Some(b'b') => (Some(Key::WordLeft), 2),
+                    Some(b'f') => (Some(Key::WordRight), 2),
+                    Some(0x7f) => (Some(Key::KillWordBack), 2),
+                    Some(_) => (Some(Key::Other), 1), // another Alt+key: only the Esc is dropped
                 },
                 b'\r' => (Some(Key::Enter), 1),
                 b'\n' => (if self.last_cr { None } else { Some(Key::Enter) }, 1),
+                0x08 if self.ctrl_backspace => (Some(Key::KillWordBack), 1),
                 0x7f | 0x08 => (Some(Key::Backspace), 1),
+                0x09 => (Some(Key::Tab), 1),
+                0x12 => (Some(Key::ReverseSearch), 1),
+                0x07 => (Some(Key::Cancel), 1),
                 0x03 => (Some(Key::Interrupt), 1),
                 0x04 => (Some(Key::Eof), 1),
                 0x01 => (Some(Key::Home), 1),
@@ -176,6 +242,11 @@ impl<R: Read> KeyReader<R> {
         Self { r, dec: Decoder::default(), q: VecDeque::new() }
     }
 
+    /// The decoder (the editor switches `lone_esc` on while a reverse search is open; the Windows reader sets `ctrl_backspace`).
+    pub fn decoder_mut(&mut self) -> &mut Decoder {
+        &mut self.dec
+    }
+
     /// The source of the bytes (to read whole lines when the line cannot be edited).
     pub fn inner(&mut self) -> &mut R {
         &mut self.r
@@ -203,8 +274,72 @@ pub enum Act {
     Nothing,
     Redraw,
     Submit(String),
+    /// a second Tab: show these candidates
+    List(Vec<String>),
     Eof,
     Interrupt,
+}
+
+/// A run of letters, digits and `_` is a word.
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Where Ctrl+Left goes: the start of the word before the cursor (separators before it are skipped).
+pub fn word_left(buf: &[char], cur: usize) -> usize {
+    let mut i = cur.min(buf.len());
+    if !planted_a19(1) {
+        while i > 0 && !is_word(buf[i - 1]) {
+            i -= 1;
+        }
+    }
+    while i > 0 && is_word(buf[i - 1]) {
+        i -= 1;
+    }
+    i
+}
+
+/// Where Ctrl+Right goes: the end of the next word (separators before it are skipped).
+pub fn word_right(buf: &[char], cur: usize) -> usize {
+    let mut i = cur.min(buf.len());
+    while i < buf.len() && !is_word(buf[i]) {
+        i += 1;
+    }
+    if planted_a19(2) {
+        return buf.len();
+    }
+    while i < buf.len() && is_word(buf[i]) {
+        i += 1;
+    }
+    i
+}
+
+/// The reverse search that is open (Ctrl+R).
+struct Search {
+    query: Vec<char>,
+    /// the history entry that is shown
+    idx: Option<usize>,
+    saved: Vec<char>,
+    saved_cur: usize,
+    failed: bool,
+}
+
+/// The newest entry at or before `from` that contains `q`.
+fn find_back(hist: &[String], q: &[char], from: Option<usize>) -> Option<usize> {
+    let q: String = q.iter().collect();
+    let mut i = from?;
+    if i >= hist.len() {
+        return None;
+    }
+    loop {
+        if hist[i].contains(&q) {
+            return Some(i);
+        }
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+    }
 }
 
 /// The line being edited and where the history is.
@@ -214,12 +349,158 @@ pub struct Editor {
     hist: Vec<String>,
     pos: usize,
     draft: Vec<char>,
+    search: Option<Search>,
+    /// the last Tab had several candidates (the next one, if nothing more can be completed, lists them)
+    tab_armed: bool,
 }
 
 impl Editor {
     pub fn new(hist: Vec<String>) -> Self {
         let pos = hist.len();
-        Self { buf: Vec::new(), cur: 0, hist, pos, draft: Vec::new() }
+        Self { buf: Vec::new(), cur: 0, hist, pos, draft: Vec::new(), search: None, tab_armed: false }
+    }
+
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// The prompt of an open reverse search (it replaces the normal prompt).
+    pub fn search_prompt(&self) -> Option<String> {
+        self.search.as_ref().map(|s| format!("({}reverse-i-search)`{}': ", if s.failed { "failed " } else { "" }, s.query.iter().collect::<String>()))
+    }
+
+    fn show_match(&mut self, i: usize) {
+        let e: Vec<char> = self.hist[i].chars().collect();
+        self.set(&e);
+        if let Some(s) = self.search.as_mut() {
+            s.idx = Some(i);
+            s.failed = false;
+        }
+    }
+
+    fn search_key(&mut self, k: Key) -> Act {
+        let last = self.hist.len().checked_sub(1);
+        match k {
+            Key::Char(c) if !c.is_control() => {
+                let Some(s) = self.search.as_mut() else { return Act::Nothing };
+                s.query.push(c);
+                let from = s.idx.or(last);
+                let q = s.query.clone();
+                match find_back(&self.hist, &q, from) {
+                    Some(i) => self.show_match(i),
+                    None => {
+                        if let Some(s) = self.search.as_mut() {
+                            s.failed = true;
+                        }
+                    }
+                }
+                Act::Redraw
+            }
+            Key::Esc => self.cancel_search(),
+            Key::Char(_) | Key::Other | Key::Tab => Act::Nothing,
+            Key::Backspace => {
+                let Some(s) = self.search.as_mut() else { return Act::Nothing };
+                s.query.pop();
+                s.idx = None;
+                s.failed = false;
+                let q = s.query.clone();
+                if q.is_empty() {
+                    self.buf.clear();
+                    self.cur = 0;
+                } else if let Some(i) = find_back(&self.hist, &q, last) {
+                    self.show_match(i);
+                } else if let Some(s) = self.search.as_mut() {
+                    s.failed = true;
+                }
+                Act::Redraw
+            }
+            Key::ReverseSearch => {
+                let Some(s) = self.search.as_mut() else { return Act::Nothing };
+                if s.query.is_empty() {
+                    return Act::Nothing;
+                }
+                let from = match s.idx {
+                    Some(i) if planted_a19(6) => Some(i),
+                    Some(i) => i.checked_sub(1),
+                    None => last,
+                };
+                let q = s.query.clone();
+                match find_back(&self.hist, &q, from) {
+                    Some(i) => self.show_match(i),
+                    None => {
+                        if let Some(s) = self.search.as_mut() {
+                            s.failed = true;
+                        }
+                    }
+                }
+                Act::Redraw
+            }
+            Key::Enter => {
+                if self.search.as_ref().is_some_and(|s| s.idx.is_some()) {
+                    self.search = None;
+                    self.pos = self.hist.len();
+                    Act::Submit(self.text())
+                } else {
+                    self.cancel_search()
+                }
+            }
+            Key::Cancel => self.cancel_search(),
+            Key::Interrupt => self.cancel_search(),
+            // any other key leaves the search with the found line in the buffer and does its normal job
+            other => {
+                self.search = None;
+                self.apply(other)
+            }
+        }
+    }
+
+    fn cancel_search(&mut self) -> Act {
+        if let Some(s) = self.search.take() {
+            if !planted_a19(7) {
+                self.buf = s.saved;
+                self.cur = s.saved_cur;
+            }
+        }
+        Act::Redraw
+    }
+
+    /// Tab: completes the word before the cursor (`complete.rs`).
+    pub fn apply_tab(&mut self, cc: &CompleteCtx) -> Act {
+        if self.search.is_some() {
+            return Act::Nothing;
+        }
+        let comp = complete(&self.buf, self.cur, cc);
+        let word_len = comp.end - comp.start;
+        match comp.candidates.len() {
+            0 => {
+                self.tab_armed = false;
+                Act::Nothing
+            }
+            1 => {
+                self.tab_armed = false;
+                let mut text: Vec<char> = comp.candidates[0].chars().collect();
+                if !planted_a19(3) && self.buf.get(comp.end) != Some(&' ') {
+                    text.push(' ');
+                }
+                self.buf.splice(comp.start..comp.end, text.iter().copied());
+                self.cur = comp.start + text.len();
+                Act::Redraw
+            }
+            _ => {
+                let common: Vec<char> = comp.common.chars().collect();
+                if common.len() > word_len {
+                    self.buf.splice(comp.start..comp.end, common.iter().copied());
+                    self.cur = comp.start + common.len();
+                    self.tab_armed = true;
+                    Act::Redraw
+                } else if self.tab_armed || planted_a19(11) {
+                    Act::List(comp.candidates)
+                } else {
+                    self.tab_armed = true;
+                    Act::Nothing
+                }
+            }
+        }
     }
 
     pub fn text(&self) -> String {
@@ -243,6 +524,12 @@ impl Editor {
     }
 
     pub fn apply(&mut self, k: Key) -> Act {
+        if k != Key::Tab {
+            self.tab_armed = false;
+        }
+        if self.search.is_some() {
+            return self.search_key(k);
+        }
         match k {
             Key::Char(c) if !c.is_control() => {
                 self.buf.insert(self.cur, c);
@@ -326,6 +613,36 @@ impl Editor {
                 self.set(&e);
                 Act::Redraw
             }
+            Key::WordLeft => {
+                let n = word_left(&self.buf, self.cur);
+                if n == self.cur {
+                    return Act::Nothing;
+                }
+                self.cur = n;
+                Act::Redraw
+            }
+            Key::WordRight => {
+                let n = word_right(&self.buf, self.cur);
+                if n == self.cur {
+                    return Act::Nothing;
+                }
+                self.cur = n;
+                Act::Redraw
+            }
+            Key::KillWordBack => {
+                let s = word_left(&self.buf, self.cur);
+                if s == self.cur {
+                    return Act::Nothing;
+                }
+                self.buf.drain(s..self.cur);
+                self.cur = s;
+                Act::Redraw
+            }
+            Key::ReverseSearch => {
+                self.search = Some(Search { query: Vec::new(), idx: None, saved: self.buf.clone(), saved_cur: self.cur, failed: false });
+                Act::Redraw
+            }
+            Key::Tab | Key::Cancel | Key::Esc => Act::Nothing,
             Key::Interrupt => Act::Interrupt,
         }
     }
@@ -361,41 +678,86 @@ pub enum Outcome {
 /// What is printed after `^C` when Ctrl+C is pressed on an empty line.
 pub const EXIT_HINT: &str = "(press Ctrl+C again, or Ctrl+D, to exit)";
 
+/// What the editor needs to know about the terminal and the prompt: the width (read at every repaint, so a resized window is
+/// followed), the kind of prompt for Tab, and the installed model names (read only when Tab needs them).
+pub struct EditEnv {
+    pub width: Box<dyn Fn() -> Option<usize>>,
+    pub kind: Kind,
+    pub models: Box<dyn Fn() -> Vec<String>>,
+}
+
+impl EditEnv {
+    /// No wrapping, no completion (what the tests that do not care use).
+    pub fn plain() -> Self {
+        EditEnv { width: Box::new(|| None), kind: Kind::None, models: Box::new(Vec::new) }
+    }
+}
+
+fn repaint<W: Write>(out: &mut W, p: &mut Painter, ed: &Editor, prompt: &str, env: &EditEnv) -> std::io::Result<()> {
+    let sp = ed.search_prompt();
+    let pr = sp.as_deref().unwrap_or(prompt);
+    write!(out, "{}", p.paint(pr, &ed.buf, ed.cur, (env.width)()))?;
+    out.flush()
+}
+
 /// Reads one line with editing. Terminal output uses `\r\n` (the raw mode does not translate `\n`). Ctrl+C never returns a line: it
 /// drops the text, or shows the hint, or (second one in a row on an empty line) returns `Quit`.
 pub fn run_edit<R: Read, W: Write>(prompt: &str, hist: Vec<String>, keys: &mut KeyReader<R>, out: &mut W) -> std::io::Result<Outcome> {
+    run_edit_env(prompt, hist, keys, out, &EditEnv::plain())
+}
+
+/// `run_edit` with the terminal width and the completion context.
+pub fn run_edit_env<R: Read, W: Write>(prompt: &str, hist: Vec<String>, keys: &mut KeyReader<R>, out: &mut W, env: &EditEnv) -> std::io::Result<Outcome> {
     let mut ed = Editor::new(hist);
-    write!(out, "{}", render(prompt, &ed.buf, ed.cur))?;
-    out.flush()?;
+    let mut painter = Painter::new();
+    repaint(out, &mut painter, &ed, prompt, env)?;
+    // the last paint showed the reverse-search prompt
+    let mut shown_search = false;
     // Ctrl+C was just pressed on an empty line and nothing else since
     let mut armed = false;
     loop {
+        keys.decoder_mut().lone_esc = ed.searching();
         let Some(k) = keys.next_key()? else {
-            write!(out, "\r\n")?;
+            write!(out, "{}\r\n", painter.to_end())?;
             out.flush()?;
             return Ok(Outcome::Eof);
         };
         if k != Key::Interrupt && !planted(4) {
             armed = false;
         }
-        match ed.apply(k) {
+        let act = if k == Key::Tab {
+            let models = if env.kind == Kind::Command { (env.models)() } else { Vec::new() };
+            ed.apply_tab(&CompleteCtx { kind: env.kind, models: &models })
+        } else {
+            ed.apply(k)
+        };
+        match act {
             Act::Nothing => {}
             Act::Redraw => {
-                write!(out, "{}", render(prompt, &ed.buf, ed.cur))?;
-                out.flush()?;
+                repaint(out, &mut painter, &ed, prompt, env)?;
+                shown_search = ed.searching();
+            }
+            Act::List(items) => {
+                write!(out, "{}\r\n{}\r\n", painter.to_end(), columns_text(&items, (env.width)()))?;
+                painter.reset();
+                repaint(out, &mut painter, &ed, prompt, env)?;
             }
             Act::Submit(s) => {
-                write!(out, "\r\n")?;
+                if shown_search {
+                    repaint(out, &mut painter, &ed, prompt, env)?;
+                }
+                write!(out, "{}\r\n", painter.to_end())?;
                 out.flush()?;
                 return Ok(Outcome::Line(s));
             }
             Act::Eof => {
-                write!(out, "\r\n")?;
+                write!(out, "{}\r\n", painter.to_end())?;
                 out.flush()?;
                 return Ok(Outcome::Eof);
             }
             Act::Interrupt => {
-                write!(out, "^C\r\n")?;
+                write!(out, "{}^C\r\n", painter.to_end())?;
+                painter.reset();
                 if !ed.buf.is_empty() {
                     ed.discard();
                     armed = false;
@@ -408,8 +770,7 @@ pub fn run_edit<R: Read, W: Write>(prompt: &str, hist: Vec<String>, keys: &mut K
                     }
                     armed = true;
                 }
-                write!(out, "{}", render(prompt, &ed.buf, ed.cur))?;
-                out.flush()?;
+                repaint(out, &mut painter, &ed, prompt, env)?;
             }
         }
     }
@@ -432,6 +793,24 @@ pub(crate) fn planted(_n: u8) -> bool {
     {
         false
     }
+}
+
+/// The planted bugs of the A19 round (`BURITI_PLANT_A19_CLI=<n>`, read from the environment of the test process; nothing in a release build).
+pub(crate) fn planted_a19(_n: u32) -> bool {
+    #[cfg(test)]
+    {
+        std::env::var("BURITI_PLANT_A19_CLI").ok().and_then(|v| v.trim().parse::<u32>().ok()) == Some(_n)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
+/// The installed model names for Tab (a read of the models folder; nothing from the network).
+pub fn installed_models(home: &Path) -> Vec<String> {
+    let paths = crate::config::Paths { home: home.to_path_buf(), models: home.join("models"), engine_dir: home.join("engine"), history: home.join("history"), settings_file: home.join("settings.json") };
+    crate::v1_swap::installed_ids(&paths)
 }
 
 pub fn history_path(home: &Path) -> PathBuf {
@@ -572,6 +951,8 @@ pub fn reader_loop<R: Read>(req: std::sync::mpsc::Receiver<Request>, tx: tokio::
     let mut editing = editor;
     let mut session: Vec<String> = Vec::new();
     let mut keys = KeyReader::new(input);
+    // on the Windows console the byte 8 is Ctrl+Backspace (Backspace is 127); the tests keep the old reading of it
+    keys.decoder_mut().ctrl_backspace = cfg!(windows) && !cfg!(test);
     while let Ok(r) = req.recv() {
         let secret = std::fs::read_to_string(&key_file).ok().map(|s| s.trim().to_string());
         let hist = match r.hist {
@@ -584,7 +965,14 @@ pub fn reader_loop<R: Read>(req: std::sync::mpsc::Receiver<Request>, tx: tokio::
             match super::termraw::RawGuard::enter() {
                 Some(guard) => {
                     let mut out = std::io::stdout();
-                    let res = run_edit(&r.prompt, hist, &mut keys, &mut out);
+                    let kind = match r.hist {
+                        Hist::Disk => Kind::Command,
+                        Hist::Session => Kind::Chat,
+                        Hist::Off => Kind::None,
+                    };
+                    let models_home = home.clone();
+                    let env = EditEnv { width: Box::new(super::termraw::width), kind, models: Box::new(move || installed_models(&models_home)) };
+                    let res = run_edit_env(&r.prompt, hist, &mut keys, &mut out, &env);
                     drop(guard);
                     answer = Some(res.unwrap_or(Outcome::Eof));
                 }

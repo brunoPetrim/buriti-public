@@ -10,6 +10,9 @@
 //! * Windows: `GetConsoleMode` / `SetConsoleMode` on the input handle (no line input, no echo, no "processed input" so Ctrl+C arrives
 //!   as the byte 3 like on Unix, virtual terminal input so the arrows arrive as escape sequences) and on the output handle (virtual
 //!   terminal processing, so the escape sequences that redraw the line work).
+//! * `width()` (A19): the columns of the terminal, asked at every repaint so a resized window is followed. Unix: `ioctl(TIOCGWINSZ)` on the
+//!   output, then the input (the request number is only known for Linux x86/ARM/RISC-V and macOS; elsewhere `None`). Windows:
+//!   `GetConsoleScreenBufferInfo` (the visible window, not the buffer). Then the `COLUMNS` variable. `None` = unknown: the editor does not wrap.
 //! * Any other target, or any call that fails: `enter` gives `None` and the prompt keeps reading whole lines, as before.
 
 /// While this value lives the terminal is in raw mode; dropping it restores the mode that was set before.
@@ -21,6 +24,11 @@ impl RawGuard {
     pub fn enter() -> Option<RawGuard> {
         imp::enter().map(|inner| RawGuard { inner })
     }
+}
+
+/// The width of the terminal in columns (at least 2), or `None` when it cannot be known.
+pub fn width() -> Option<usize> {
+    imp::width().or_else(|| std::env::var("COLUMNS").ok().and_then(|v| v.trim().parse::<usize>().ok())).filter(|w| *w >= 2 && *w <= 10_000)
 }
 
 impl Drop for RawGuard {
@@ -45,6 +53,52 @@ mod imp {
     }
 
     const TCSADRAIN: c_int = 1; // the same value on Linux, macOS and the BSDs
+
+    #[repr(C)]
+    struct WinSize {
+        rows: u16,
+        cols: u16,
+        xpixel: u16,
+        ypixel: u16,
+    }
+
+    #[cfg(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")),
+        target_os = "macos"
+    ))]
+    mod ws {
+        use std::os::raw::{c_int, c_ulong};
+        extern "C" {
+            pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+        }
+        #[cfg(target_os = "linux")]
+        pub const TIOCGWINSZ: c_ulong = 0x5413;
+        #[cfg(target_os = "macos")]
+        pub const TIOCGWINSZ: c_ulong = 0x4008_7468;
+    }
+
+    #[cfg(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")),
+        target_os = "macos"
+    ))]
+    pub fn width() -> Option<usize> {
+        for fd in [1, 0] {
+            let mut w = WinSize { rows: 0, cols: 0, xpixel: 0, ypixel: 0 };
+            // SAFETY: `w` is a `struct winsize` (four 16-bit fields on Linux and macOS); the request fills it and nothing else.
+            if unsafe { ws::ioctl(fd, ws::TIOCGWINSZ, &mut w as *mut WinSize) } == 0 && w.cols > 0 {
+                return Some(w.cols as usize);
+            }
+        }
+        None
+    }
+
+    #[cfg(not(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")),
+        target_os = "macos"
+    )))]
+    pub fn width() -> Option<usize> {
+        None
+    }
 
     pub fn enter() -> Option<Saved> {
         let mut old = Saved([0; 512]);
@@ -81,6 +135,33 @@ mod imp {
         fn GetStdHandle(which: u32) -> *mut c_void;
         fn GetConsoleMode(h: *mut c_void, mode: *mut u32) -> i32;
         fn SetConsoleMode(h: *mut c_void, mode: u32) -> i32;
+        fn GetConsoleScreenBufferInfo(h: *mut c_void, info: *mut ScreenInfo) -> i32;
+    }
+
+    /// `CONSOLE_SCREEN_BUFFER_INFO`: dwSize, dwCursorPosition (two COORD of two i16), wAttributes, srWindow (four i16), dwMaximumWindowSize.
+    #[repr(C)]
+    struct ScreenInfo {
+        size: [i16; 2],
+        cursor: [i16; 2],
+        attributes: u16,
+        window: [i16; 4], // left, top, right, bottom
+        max: [i16; 2],
+    }
+
+    pub fn width() -> Option<usize> {
+        // SAFETY: a console handle and a structure of the size the call fills.
+        unsafe {
+            let h = GetStdHandle(STD_OUTPUT);
+            if h.is_null() || h as isize == -1 {
+                return None;
+            }
+            let mut info = ScreenInfo { size: [0; 2], cursor: [0; 2], attributes: 0, window: [0; 4], max: [0; 2] };
+            if GetConsoleScreenBufferInfo(h, &mut info) == 0 {
+                return None;
+            }
+            let w = i32::from(info.window[2]) - i32::from(info.window[0]) + 1;
+            (w > 0).then_some(w as usize)
+        }
     }
 
     const STD_INPUT: u32 = 0xFFFF_FFF6; // (DWORD)-10
@@ -134,6 +215,9 @@ mod imp {
 mod imp {
     pub struct Saved;
     pub fn enter() -> Option<Saved> {
+        None
+    }
+    pub fn width() -> Option<usize> {
         None
     }
     pub fn restore(_: &Saved) {}

@@ -718,6 +718,8 @@ enum Target {
 fn resolve_target(requested: Option<&str>, chat_id: &str, models: &Path) -> Result<Target, String> {
     match requested {
         Some(r) if r == chat_id => Ok(Target::Chat),
+        // `buriti` = the model loaded now, on every route (A19-BURITI-1)
+        Some(r) if r.trim().eq_ignore_ascii_case(crate::v1_swap::LOADED_ALIAS) => Ok(Target::Chat),
         Some(r) if r.to_ascii_lowercase().ends_with(".gguf") => match models_dir_file(models, r) {
             Some(path) => Ok(Target::Dedicated { name: r.to_string(), path, explicit: true }),
             None => Err(format!("Embeddings model `{r}` not found in the models folder ({}). Put the .gguf there, or omit `model` to use the chat model.", models.display())),
@@ -754,6 +756,9 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
         let id = if !s.model_path.is_empty() { file_name_of(&s.model_path, "") } else { s.model.clone() };
         (id, s.model_file(&st.paths).ok())
     };
+    if chat_id.is_empty() && req.model.as_deref().is_some_and(|m| m.trim().eq_ignore_ascii_case(crate::v1_swap::LOADED_ALIAS)) {
+        return crate::v1_swap::SwapErr::NoModel.response();
+    }
     let target = match resolve_target(req.model.as_deref(), &chat_id, &st.paths.models) {
         Ok(t) => t,
         Err(e) => return api_err(StatusCode::NOT_FOUND, "model_not_found", e),

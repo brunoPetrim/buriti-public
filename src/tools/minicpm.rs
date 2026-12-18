@@ -186,7 +186,7 @@ fn kinds_text(mask: u8) -> String {
 }
 
 /// The value of one parameter by its declared type (see the module text).
-fn typed(raw: &str, p: &XmlParam) -> Result<J, String> {
+pub(super) fn typed(raw: &str, p: &XmlParam) -> Result<J, String> {
     if p.kinds == STR {
         return Ok(J::Str(raw.to_string()));
     }

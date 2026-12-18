@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::body::Bytes;
-use futures_util::stream;
+use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
@@ -26,6 +26,8 @@ struct Setup {
     /// the engine can count prompt tokens (the own engine can, llama.cpp cannot)
     counts: bool,
     reply: Vec<Value>,
+    /// the engine reads the prompt this long before its first chunk (a long prefill)
+    delay_ms: u64,
 }
 
 fn chunk(text: &str, finish: Option<&str>) -> Value {
@@ -43,7 +45,7 @@ fn with_usage(mut c: Value, p: u64, n: u64) -> Value {
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { ready: true, counts: true, reply: vec![chunk(" hello", None), chunk(" world", None), with_usage(chunk("", Some("stop")), 7, 2)] }
+        Setup { ready: true, counts: true, delay_ms: 0, reply: vec![chunk(" hello", None), chunk(" world", None), with_usage(chunk("", Some("stop")), 7, 2)] }
     }
 }
 
@@ -69,6 +71,11 @@ impl Engine for Fake {
         self.asked.lock().unwrap().push(req);
         let mut chunks: Vec<Result<Bytes, Box<dyn std::error::Error + Send + Sync>>> = self.setup.reply.iter().map(|c| Ok(Bytes::from(format!("data: {c}\n\n")))).collect();
         chunks.push(Ok(Bytes::from_static(b"data: [DONE]\n\n")));
+        if self.setup.delay_ms > 0 {
+            let wait = std::time::Duration::from_millis(self.setup.delay_ms);
+            let slow = stream::once(async move { tokio::time::sleep(wait).await }).filter_map(|_| async { None::<Result<Bytes, Box<dyn std::error::Error + Send + Sync>>> });
+            return Ok(Box::pin(slow.chain(stream::iter(chunks))));
+        }
         Ok(Box::pin(stream::iter(chunks)))
     }
     async fn complete(&self, _req: CompletionRequest) -> Result<ByteStream, String> {
@@ -714,6 +721,39 @@ fn the_assembler_orders_blocks_and_counts_chunks_when_the_engine_sent_no_usage()
     assert_eq!(kinds, ["message_start", "content_block_start", "ping", "content_block_delta", "content_block_delta", "content_block_stop", "message_delta", "message_stop"]);
     assert_eq!(a.message()["usage"], json!({ "input_tokens": 0, "output_tokens": 3 }), "no count from the engine: the chunks seen");
     assert_eq!(a.message()["content"][0]["text"], "ab ");
+}
+
+// ------------------------------------------------------------------------------------------ ping while the prompt is read (a21)
+
+/// The timer is an argument: a finished timer over a silent stream is a ping, a ready item beats a finished timer, the end of the
+/// stream is passed on. No real time passes.
+#[tokio::test]
+async fn next_or_ping_answers_ping_only_for_a_silent_stream() {
+    let mut silent = stream::pending::<u8>();
+    let got = tokio::time::timeout(std::time::Duration::from_secs(5), next_or_ping(&mut silent, std::future::ready(()))).await.expect("a silent stream must not hang the timer");
+    assert_eq!(got, Tick::Ping);
+    let mut busy = stream::iter([1u8, 2]);
+    assert_eq!(next_or_ping(&mut busy, std::future::ready(())).await, Tick::Item(Some(1)), "a ready item wins over a finished timer");
+    assert_eq!(next_or_ping(&mut busy, std::future::pending()).await, Tick::Item(Some(2)));
+    assert_eq!(next_or_ping(&mut busy, std::future::pending()).await, Tick::Item(None), "the end of the stream is not a ping");
+}
+
+/// A prompt that takes long to read: pings keep coming between message_start and the first block; they stop with the message.
+#[tokio::test]
+async fn pings_come_while_the_prompt_is_still_being_read() {
+    let (port, _) = rig(Setup { delay_ms: 600, ..Default::default() }).await;
+    let ev = events(&post_json(port, MSGS, &req(json!({ "stream": true }))).await.1);
+    let kinds: Vec<&str> = ev.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(kinds[0], "message_start");
+    let first_block = kinds.iter().position(|k| *k == "content_block_start").expect("the answer arrives");
+    let early = kinds[..first_block].iter().filter(|k| **k == "ping").count();
+    assert!(early >= 3, "600 ms of silence at one ping per 40 ms: {kinds:?}");
+    assert_eq!(*kinds.last().unwrap(), "message_stop");
+    assert_eq!(kinds.iter().filter(|k| **k == "message_stop").count(), 1);
+    // a fast engine gets no extra pings: the one at the first block only
+    let (port, _) = rig(Setup::default()).await;
+    let ev = events(&post_json(port, MSGS, &req(json!({ "stream": true }))).await.1);
+    assert_eq!(ev.iter().filter(|e| e.0 == "ping").count(), 1);
 }
 
 // ------------------------------------------------------------------------------------------ a real model

@@ -78,7 +78,7 @@ unsafe fn convert_row(src: *const u16, dst: *mut f32, hd: usize) {
 
 /// The accumulator state of one score: `v = (a0 + a1) + (a2 + a3)` (4 lanes), before the horizontal sum.
 #[inline(always)]
-unsafe fn score_lanes(q: *const f32, k: *const f32, hd: usize) -> float32x4_t {
+pub(super) unsafe fn score_lanes(q: *const f32, k: *const f32, hd: usize) -> float32x4_t {
     let z = vdupq_n_f32(0.0);
     let (mut a0, mut a1, mut a2, mut a3) = (z, z, z, z);
     let mut c = 0;
@@ -99,7 +99,7 @@ unsafe fn score_lanes(q: *const f32, k: *const f32, hd: usize) -> float32x4_t {
 /// The same for four K rows (`k` + r * `MAX_HEAD_DIM`): every row does exactly the operations of `score_lanes`, with the 16 accumulators
 /// in registers and every query vector loaded once for the four rows.
 #[inline(always)]
-unsafe fn score_lanes_x4(q: *const f32, k: *const f32, hd: usize) -> [float32x4_t; 4] {
+pub(super) unsafe fn score_lanes_x4(q: *const f32, k: *const f32, hd: usize) -> [float32x4_t; 4] {
     let z = vdupq_n_f32(0.0);
     let mut a = [[z; 4]; 4];
     let mut c = 0;

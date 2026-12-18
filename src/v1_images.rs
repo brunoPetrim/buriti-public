@@ -21,7 +21,7 @@ use std::io::{Cursor, Read, Write};
 use serde_json::Value;
 
 use crate::{
-    image::{ChatImage, FitRule, MAX_FILE_BYTES, MAX_IMAGES_PER_REQUEST, VisionCaps},
+    image::{ChatImage, FitRule, MAX_FILE_BYTES, VisionCaps},
     pdf::ChildEnd,
 };
 
@@ -39,6 +39,22 @@ const HEADER: usize = 24;
 
 const EXIT_FAILED: i32 = 22;
 const EXIT_BAD_INPUT: i32 = 23;
+
+/// Images of one `/v1` request (A21-S26; the Ollama-style `/api/chat` keeps its limit of one, `image::MAX_IMAGES_PER_REQUEST`). Each
+/// image costs context and decoding time, so the limit is small and the refusal says it. Several in ONE message are allowed: the
+/// prompt gets one `<__media__>` marker per image (`native::vision::prompt::mark_messages`).
+pub const MAX_V1_IMAGES: usize = 4;
+
+/// Planted defects of the `/v1` images (tests only; always false in the program): 1 = the limit is one too high, 2 = `place_images`
+/// does not point the image at its message, 3 = the sentinel is left in the text.
+#[cfg(test)]
+pub(crate) fn plant_img(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A21_IMAGES").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+pub(crate) fn plant_img(_n: u32) -> bool {
+    false
+}
 
 /// One image of the request, still as the file the client sent.
 #[derive(Debug)]
@@ -86,6 +102,18 @@ pub fn parse_data_url(url: &str) -> Result<Vec<u8>, String> {
 /// Takes the `image_url` parts out of `messages` (the other parts stay, and are checked by the usual message parser).
 /// `msg` is the index in `messages`.
 pub fn take_images(body: &mut Value) -> Result<Vec<RawImage>, String> {
+    take_images_tagged(body, false)
+}
+
+/// The text that stands for image `k` in the message while `tools::plan` renders the messages (A21-S26): U+E000 on both sides, so it
+/// cannot be typed by accident and no template changes it.
+fn sentinel(k: usize) -> String {
+    format!("\u{E000}buriti-image-{k}\u{E000}")
+}
+
+/// `take_images`; with `tag` each image part becomes a text part with the sentinel of its number instead of disappearing, so that
+/// `place_images` can find, in the messages a tool template produced, the one that holds each image.
+pub fn take_images_tagged(body: &mut Value, tag: bool) -> Result<Vec<RawImage>, String> {
     let mut out: Vec<RawImage> = Vec::new();
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return Ok(out) };
     for (mi, m) in messages.iter_mut().enumerate() {
@@ -96,8 +124,8 @@ pub fn take_images(body: &mut Value) -> Result<Vec<RawImage>, String> {
             if !user {
                 return Err("Images are only accepted in user messages.".into());
             }
-            if out.len() >= MAX_IMAGES_PER_REQUEST {
-                return Err(format!("Only {MAX_IMAGES_PER_REQUEST} image per request is supported; remove the earlier images from the history."));
+            if out.len() >= MAX_V1_IMAGES + usize::from(plant_img(1)) {
+                return Err(format!("Only {MAX_V1_IMAGES} images per request are supported; remove the earlier images from the history."));
             }
             let iu = p.get("image_url").and_then(Value::as_object).ok_or("An `image_url` part needs the object `image_url` with a `url`.")?;
             if let Some(k) = iu.keys().find(|k| !matches!(k.as_str(), "url" | "detail")) {
@@ -111,9 +139,42 @@ pub fn take_images(body: &mut Value) -> Result<Vec<RawImage>, String> {
             let url = iu.get("url").and_then(Value::as_str).ok_or("`image_url.url` is missing.")?;
             out.push(RawImage { msg: mi, data: parse_data_url(url)?, overview_only });
         }
-        parts.retain(|p| !is_image(p));
+        if tag {
+            let first = out.len() - parts.iter().filter(|p| is_image(p)).count();
+            let mut k = first;
+            for p in parts.iter_mut().filter(|p| is_image(p)) {
+                *p = serde_json::json!({ "type": "text", "text": sentinel(k) });
+                k += 1;
+            }
+        } else {
+            parts.retain(|p| !is_image(p));
+        }
     }
     Ok(out)
+}
+
+/// After `tools::plan`: finds the sentinel of each image in the rendered `messages`, removes it, and points the image at that message
+/// (a tool template may merge, move or add messages, so the index of the request is no longer the right one). A sentinel that is
+/// missing or appears twice is an error, never a guess.
+pub fn place_images(messages: &mut [crate::engine::ChatMsg], images: &mut [RawImage]) -> Result<(), String> {
+    for (k, im) in images.iter_mut().enumerate() {
+        let s = sentinel(k);
+        let mut hits = messages.iter().enumerate().filter(|(_, m)| m.content.contains(&s)).map(|(i, m)| (i, m.content.matches(&s).count()));
+        let (at, n) = hits.next().ok_or("The chat template of this model dropped an image of the request; send the images in a user message.")?;
+        if n != 1 || hits.next().is_some() {
+            return Err("An image placeholder appears more than once in the prompt; remove it from the text.".into());
+        }
+        if messages[at].role != "user" {
+            return Err("Images are only accepted in user messages.".into());
+        }
+        if !plant_img(3) {
+            messages[at].content = messages[at].content.replace(&s, "");
+        }
+        if !plant_img(2) {
+            im.msg = at;
+        }
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ decoding (runs in the child)
@@ -584,8 +645,41 @@ pub(crate) mod tests {
         assert!(one(json!({ "type": "image_url", "image_url": { "url": url, "detail": "ultra" } }), "user").unwrap_err().contains("detail"));
         assert!(one(json!({ "type": "image_url", "image_url": { "url": url, "file_id": "x" } }), "user").unwrap_err().contains("file_id"));
         assert!(one(json!({ "type": "image_url", "image_url": url }), "user").unwrap_err().contains("object"));
-        let mut two = json!({ "messages": [{ "role": "user", "content": [img] }, { "role": "user", "content": [img] }] });
-        assert!(take_images(&mut two).unwrap_err().contains("per request"));
+        // A21-S26: up to MAX_V1_IMAGES, in one message or several, in the order sent; one more is refused
+        let mut two = json!({ "messages": [{ "role": "user", "content": [img.clone(), img.clone()] }, { "role": "user", "content": [img.clone()] }] });
+        let r = take_images(&mut two).unwrap();
+        assert_eq!(r.iter().map(|i| i.msg).collect::<Vec<_>>(), vec![0, 0, 1]);
+        assert_eq!(two["messages"][0]["content"], json!([]));
+        let mut many = json!({ "messages": [{ "role": "user", "content": vec![img.clone(); MAX_V1_IMAGES] }] });
+        assert_eq!(take_images(&mut many).unwrap().len(), MAX_V1_IMAGES);
+        let mut over = json!({ "messages": [{ "role": "user", "content": vec![img.clone(); MAX_V1_IMAGES + 1] }] });
+        assert!(take_images(&mut over).unwrap_err().contains("per request"));
+    }
+
+    /// A21-S26: with `tag` the image parts stay as sentinels; `place_images` finds them in the rendered messages (merged or moved),
+    /// removes them and re-points the images. Planted: `BURITI_PLANT_A21_IMAGES=2` (not re-pointed) and `=3` (sentinel left).
+    #[test]
+    fn tagged_images_are_placed_after_rendering() {
+        use crate::engine::ChatMsg;
+        let url = data_url("image/png", &png_bytes(1, 1, png::ColorType::Rgb, png::BitDepth::Eight, &[1, 2, 3]));
+        let img = json!({ "type": "image_url", "image_url": { "url": url } });
+        let mut body = json!({ "messages": [{ "role": "user", "content": [img.clone(), { "type": "text", "text": "a" }] }, { "role": "assistant", "content": "x" }, { "role": "user", "content": [{ "type": "text", "text": "b" }, img.clone()] }] });
+        let mut raw = take_images_tagged(&mut body, true).unwrap();
+        assert_eq!(raw.iter().map(|i| i.msg).collect::<Vec<_>>(), vec![0, 2]);
+        let text = |i: usize| crate::openai::content_text(&body["messages"][i]["content"]).unwrap();
+        assert_eq!((text(0), text(2)), (format!("{}a", sentinel(0)), format!("b{}", sentinel(1))));
+        // a template that moved things: a system message first, the second picture's turn at index 2 -> 1 after a merge
+        let mut rendered = vec![ChatMsg { role: "system".into(), content: "s".into() }, ChatMsg { role: "user".into(), content: text(0) }, ChatMsg { role: "user".into(), content: text(2) }];
+        place_images(&mut rendered, &mut raw).unwrap();
+        assert_eq!(raw.iter().map(|i| i.msg).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!((rendered[1].content.as_str(), rendered[2].content.as_str()), ("a", "b"));
+        // lost, duplicated, or in a message that is not the user's: refused
+        let mut lost = vec![ChatMsg { role: "user".into(), content: "a".into() }];
+        assert!(place_images(&mut lost, &mut take_images_tagged(&mut json!({ "messages": [{ "role": "user", "content": [img.clone()] }] }), true).unwrap()).unwrap_err().contains("dropped"));
+        let mut twice = vec![ChatMsg { role: "user".into(), content: format!("{0}{0}", sentinel(0)) }];
+        assert!(place_images(&mut twice, &mut take_images_tagged(&mut json!({ "messages": [{ "role": "user", "content": [img.clone()] }] }), true).unwrap()).unwrap_err().contains("more than once"));
+        let mut sys = vec![ChatMsg { role: "system".into(), content: sentinel(0) }];
+        assert!(place_images(&mut sys, &mut take_images_tagged(&mut json!({ "messages": [{ "role": "user", "content": [img] }] }), true).unwrap()).unwrap_err().contains("user messages"));
     }
 
     #[test]

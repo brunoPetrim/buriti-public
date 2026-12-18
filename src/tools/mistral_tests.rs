@@ -378,15 +378,14 @@ fn stream_holds_back_the_opener() {
 }
 
 #[test]
-fn forced_choice_is_refused_with_a_clear_message_and_describe_says_mistral() {
+fn forced_choice_is_enforced_by_a_grammar_and_describe_says_mistral() {
+    // A19: the call marker is a control token the trie now lets a grammar write (`tools/forced_more.rs`, tests in `forced_more_tests.rs`)
     let b = body(json!([{ "role": "user", "content": "x" }]));
     for kind in [Kind::Json, Kind::Args] {
-        match crate::forced::grammar(&b, &fmt(kind), &["get_weather".to_string()], &ToolChoice::Required) {
-            Err(e) => assert!(e.contains("Mistral") && e.contains("auto"), "{e}"),
-            Ok(_) => panic!("forcing a Mistral call must be refused"),
-        }
+        let g = crate::forced::grammar(&b, &fmt(kind), &["get_weather".to_string()], &ToolChoice::Required).unwrap().expect("a grammar");
+        assert!(!g.start().is_empty());
         let d = ToolSupport::Yes(fmt(kind)).describe();
         assert_eq!(d["format"], "mistral");
-        assert_eq!(d["forced_choice"], false);
+        assert_eq!(d["forced_choice"], true);
     }
 }

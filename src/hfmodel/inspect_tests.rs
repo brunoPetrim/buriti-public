@@ -112,7 +112,9 @@ fn architecture_vision_and_experts_each_have_their_own_reason() {
     let ok = check_config(&cfg_of(|_| {})).unwrap();
     assert_eq!((ok.arch, ok.layers, ok.bits), ("qwen3", 2, None));
     // an architecture the engine does not read
-    assert_eq!(code(check_config(&cfg_of(|c| { c["model_type"] = json!("phi3"); c["architectures"] = json!(["Phi3ForCausalLM"]); }))), "err_hf_arch");
+    assert_eq!(code(check_config(&cfg_of(|c| { c["model_type"] = json!("gemma2"); c["architectures"] = json!(["Gemma2ForCausalLM"]); }))), "err_hf_arch");
+    // Phi-3 is read since a21 (fused qkv and gate_up, longrope)
+    assert_eq!(check_config(&cfg_of(|c| { c["model_type"] = json!("phi3"); c["architectures"] = json!(["Phi3ForCausalLM"]); })).unwrap().arch, "phi3");
     assert_eq!(code(check_config(&cfg_of(|c| { c.as_object_mut().unwrap().remove("architectures"); c.as_object_mut().unwrap().remove("model_type"); }))), "err_hf_arch");
     // vision (a vision tower, a VL model type, a VL class) and audio
     assert_eq!(code(check_config(&cfg_of(|c| c["audio_config"] = json!({"x": 1})))), "err_mlx_vision");

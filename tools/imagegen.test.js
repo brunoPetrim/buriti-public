@@ -2,7 +2,7 @@
 // (src/imagegen/api.rs), with a small fake DOM, a fake fetch and fake timers: no browser, no server. The scenarios are plain functions, so
 // the same checks also run against a MUTATED copy of the source with a bug planted on purpose (Draw enabled with no engine, an
 // announcement on every step, a delete button that works while the model draws, a Stop that is not wired, ...): each planted bug must
-// make its scenario fail. The English texts come from NEW-I18N-KEYS-style data in tools/fixtures/imagegen-keys-en.json.
+// make its scenario fail. The English texts come from the app itself (tools/lib-i18n-en.js reads web/i18n*.js).
 // Run: node --test tools/imagegen.test.js
 const test = require("node:test");
 const assert = require("node:assert");
@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const WEB = path.join(__dirname, "..", "web");
 const SRC = fs.readFileSync(path.join(WEB, "imagegen.js"), "utf8").split(String.fromCharCode(13, 10)).join(String.fromCharCode(10)); // the plant targets span lines: read with LF whatever the line endings of the checkout
 const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
-const KEYS = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "imagegen-keys-en.json"), "utf8").replace(/^﻿/, ""));
+const KEYS = require("./lib-i18n-en").english(); // the English texts of the app itself (web/i18n*.js), no copy to keep in step
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle(n = 8) { for (let i = 0; i < n; i++) await tick(); }
 
@@ -275,8 +275,7 @@ const SCEN = {
     await p.click("img-notice-ok");
     assert.equal(p.calls("/imagegen/notice").length, 1);
     assert.ok(p.$("img-notice").hidden);
-    await p.click("img-go");
-    assert.equal(p.calls("/imagegen/generate").length, 1, "after the notice, Draw works");
+    assert.equal(p.calls("/imagegen/generate").length, 1, "\"Understood\" goes on with the picture: no second click on Draw");
     assert.ok(p.$("img-notice").hidden, "and the notice does not come back");
   },
   async galleryList(src) { // the list of recipes: alt = the prompt, keep switch, cap, use again, another seed, delete, delete all
@@ -580,4 +579,35 @@ test("an attention card at the top of Create image while no image model is downl
   assert.ok(/P\.nomodel\.hidden = !\(CAT && none\)/.test(SRC), "shown only when the catalog is known and nothing is installed");
   assert.ok(/screen\.replaceChildren\(P\.nomodel, P\.notice, P\.card, P\.galcard\)/.test(SRC), "first on the screen");
   assert.ok("img_nomodel_h" in KEYS && "img_nomodel_t" in KEYS, "its two English texts exist");
+});
+
+// ---------------------------------------------------------------------------------------------- the experimental flag (a21-s27)
+const EXP_KEYS = (() => { // before the lead merges the round the new texts are only in NEW-I18N-KEYS.json of the agent's folder
+  const p = path.join(__dirname, "..", "..", "NEW-I18N-KEYS.json");
+  if (fs.existsSync(p)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(p, "utf8")))) if (!(k in KEYS)) KEYS[k] = v;
+  return ["img_experimental", "img_experimental_note", "img_experimental_opt"];
+})();
+async function experimentalScenario(src) {
+  const cat = CATALOG({ entries: [ENTRY(), ENTRY({ id: "sd-exp", name: "Exp model", experimental: true })] });
+  const p = await boot0(src, { screen: true, server: { catalog: cat } });
+  p.show();
+  const plain = p.$("img-m-sd-test").textContent, exp = p.$("img-m-sd-exp").textContent;
+  assert.ok(!/Experimental/.test(plain), "a stable model has no badge");
+  assert.ok(p.$("img-exp-sd-exp") && p.$("img-exp-sd-exp").textContent === "Experimental", "the badge is text");
+  assert.ok(!p.$("img-exp-sd-test"), "no badge on the stable card");
+  assert.match(exp, /never been run on its real weights/, "the card says in a sentence what experimental means");
+  const opts = p.$("img-model").children.map((o) => o.textContent);
+  assert.deepEqual(opts, ["Test model", "Exp model (experimental)"], "the picker names it");
+}
+test("an experimental image model shows a text badge on its card and in the model list of Create image", async () => {
+  for (const k of EXP_KEYS) assert.ok(k in KEYS, "English text missing for " + k);
+  await experimentalScenario(SRC);
+});
+test("planted bugs are caught: no badge on the card, no mark in the list", async () => {
+  const bads = [
+    SRC.replace('e.experimental ? h("span", { class: "chip warn img-exp"', 'false ? h("span", { class: "chip warn img-exp"'),
+    SRC.replace('e.experimental ? T("img_experimental_opt", { name: e.name }) : e.name', "e.name"),
+    SRC.replace('e.experimental ? h("div", { class: "hint", id: "img-exp-note-"', 'false ? h("div", { class: "hint", id: "img-exp-note-"'),
+  ];
+  for (const bad of bads) { assert.notStrictEqual(bad, SRC); await assert.rejects(() => experimentalScenario(bad)); }
 });

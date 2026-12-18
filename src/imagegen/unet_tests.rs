@@ -84,6 +84,8 @@ struct Reference<'a> {
     conv_proj: bool,
     /// the LCM guidance condition (`time_cond_proj_dim` values), added to the sinusoidal embedding before `linear_1`
     cond: Option<Vec<f64>>,
+    /// the SDXL added conditioning `add_embeds` (pooled text embedding, then the sinusoids of the size ids), built by the test
+    added: Option<Vec<f64>>,
 }
 
 fn silu(x: f64) -> f64 {
@@ -332,7 +334,16 @@ impl<'a> Reference<'a> {
         }
         let mut te = self.lin(&e, 1, c0, "time_embedding.linear_1", 4 * c0, true);
         te.iter_mut().for_each(|v| *v = silu(*v));
-        let temb = self.lin(&te, 1, 4 * c0, "time_embedding.linear_2", 4 * c0, true);
+        let mut temb = self.lin(&te, 1, 4 * c0, "time_embedding.linear_2", 4 * c0, true);
+        if let Some(a) = &self.added {
+            // the SDXL text_time embedding: linear_1, SiLU, linear_2, ADDED to the time embedding
+            let mut g = self.lin(a, 1, a.len(), "add_embedding.linear_1", 4 * c0, true);
+            g.iter_mut().for_each(|v| *v = silu(*v));
+            let g = self.lin(&g, 1, 4 * c0, "add_embedding.linear_2", 4 * c0, true);
+            for i in 0..4 * c0 {
+                temb[i] += g[i];
+            }
+        }
 
         let mut h = self.conv(x, "conv_in", c0, 3, 1, 1);
         let mut skips = vec![h.clone()];
@@ -394,6 +405,7 @@ fn cfg_sd_like() -> UNetConfig {
         eps: 1e-5,
         tf_eps: 1e-6,
         time_cond_dim: None,
+        add_embed: None,
     }
 }
 
@@ -413,6 +425,7 @@ fn cfg_sdxs_like() -> UNetConfig {
         eps: 1e-5,
         tf_eps: 1e-6,
         time_cond_dim: None,
+        add_embed: None,
     }
 }
 
@@ -427,7 +440,7 @@ fn compare(cfg: UNetConfig, conv_proj: bool, hw: usize, timestep: f32) {
     let st = Store::new();
     let tc = 5;
     let (x, ctx) = inputs(&cfg, hw, tc);
-    let reference = Reference { cfg: &cfg, st: &st, conv_proj, cond: None };
+    let reference = Reference { cfg: &cfg, st: &st, conv_proj, cond: None, added: None };
     let want = reference.forward(&x, timestep as f64, &ctx, tc);
     let w = st.weights();
     let unet = UNet::load(&w, cfg.clone()).expect("the f64 reference and the plan disagree on the tensors");
@@ -479,7 +492,7 @@ fn load_names_the_missing_or_misshapen_tensor() {
     let cfg = cfg_sd_like();
     let st = Store::new();
     let (x, ctx) = inputs(&cfg, 8, 3);
-    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None }.forward(&x, 1.0, &ctx, 3);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: None }.forward(&x, 1.0, &ctx, 3);
     let all: Vec<(String, (Vec<usize>, Vec<f32>))> = st.map.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let build = |skip: Option<&str>, reshape: Option<&str>| {
         let list = all
@@ -519,7 +532,7 @@ fn forward_checks_shapes_and_cancels_and_reports_progress() {
     let cfg = cfg_sd_like();
     let st = Store::new();
     let (x, ctx) = inputs(&cfg, 8, 3);
-    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None }.forward(&x, 1.0, &ctx, 3);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: None }.forward(&x, 1.0, &ctx, 3);
     let w = st.weights();
     let u = UNet::load(&w, cfg.clone()).unwrap();
     let xt = Tensor::new(vec![1, 4, 8, 8], x.d.iter().map(|v| *v as f32).collect()).unwrap();
@@ -606,7 +619,7 @@ fn compare_cond(cfg: UNetConfig, cond: &[f64], timestep: f32) -> (f64, f64) {
     let tc = 5;
     let hw = 8;
     let (x, ctx) = inputs(&cfg, hw, tc);
-    let reference = Reference { cfg: &cfg, st: &st, conv_proj: false, cond: Some(cond.to_vec()) };
+    let reference = Reference { cfg: &cfg, st: &st, conv_proj: false, cond: Some(cond.to_vec()), added: None };
     let want = reference.forward(&x, timestep as f64, &ctx, tc);
     let w = st.weights();
     let unet = UNet::load(&w, cfg.clone()).expect("the f64 reference and the plan disagree on the tensors");
@@ -634,7 +647,7 @@ fn the_guidance_input_changes_the_output_and_is_validated() {
     let cfg = cfg_lcm_like();
     let st = Store::new();
     let (x, ctx) = inputs(&cfg, 8, 5);
-    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: Some(cond_values(6)) }.forward(&x, 100.0, &ctx, 5);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: Some(cond_values(6)), added: None }.forward(&x, 100.0, &ctx, 5);
     let w = st.weights();
     let unet = UNet::load(&w, cfg.clone()).unwrap();
     let xt = Tensor::new(vec![1, 4, 8, 8], x.d.iter().map(|v| *v as f32).collect()).unwrap();
@@ -651,7 +664,7 @@ fn the_guidance_input_changes_the_output_and_is_validated() {
     let st2 = Store::new();
     let plain = cfg_sd_like();
     let (_, ctx2) = inputs(&plain, 8, 5);
-    Reference { cfg: &plain, st: &st2, conv_proj: false, cond: None }.forward(&inputs(&plain, 8, 5).0, 1.0, &ctx2, 5);
+    Reference { cfg: &plain, st: &st2, conv_proj: false, cond: None, added: None }.forward(&inputs(&plain, 8, 5).0, 1.0, &ctx2, 5);
     let w2 = st2.weights();
     let u2 = UNet::load(&w2, plain.clone()).unwrap();
     let ct2 = Tensor::new(vec![1, 5, plain.cross_dim], ctx2.iter().map(|v| *v as f32).collect()).unwrap();
@@ -664,10 +677,200 @@ fn loading_a_guided_model_names_a_missing_cond_proj() {
     let cfg = cfg_sd_like(); // the weights of a model without the input
     let st = Store::new();
     let (x, ctx) = inputs(&cfg, 8, 5);
-    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None }.forward(&x, 1.0, &ctx, 5);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: None }.forward(&x, 1.0, &ctx, 5);
     let w = st.weights();
     let mut guided = cfg.clone();
     guided.time_cond_dim = Some(6);
     let e = UNet::load(&w, guided).err().expect("must fail");
     assert!(e.contains("time_embedding.cond_proj"), "{e}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// SDXL: the `text_time` added embedding (pooled text embedding + six size ids), the three-level plan with the depths 1/2/10, the config
+
+/// A three-level model with SDXL's shape of conditioning: level 0 without attention, depths 1/2/3, a context of 16 + 24 = 40 features, a
+/// 24-wide pooled embedding and 6 size ids of 8 sinusoid features each (72 = 24 + 6 * 8).
+pub(crate) fn cfg_sdxl_like() -> UNetConfig {
+    UNetConfig {
+        in_channels: 4,
+        out_channels: 4,
+        block_out: vec![8, 16, 16],
+        layers_per_block: 2,
+        down_attn: vec![false, true, true],
+        up_attn: vec![true, true, false],
+        heads: vec![1, 2, 2],
+        depth: vec![1, 2, 3],
+        mid_block: true,
+        cross_dim: 40,
+        groups: 4,
+        eps: 1e-5,
+        tf_eps: 1e-6,
+        time_cond_dim: None,
+        add_embed: Some(AddEmbed { time_dim: 8, in_dim: 72 }),
+    }
+}
+
+/// Every tensor (name, shape, values) the f64 reference asks for when it runs the model once: the files of the synthetic SDXL folder.
+pub(crate) fn synthetic_tensors(cfg: &UNetConfig, hw: usize, tc: usize) -> Vec<(String, Vec<usize>, Vec<f32>)> {
+    let st = Store::new();
+    let (x, ctx) = inputs(cfg, hw, tc);
+    let added = cfg.add_embed.map(|a| vec![0.1f64; a.in_dim]);
+    Reference { cfg, st: &st, conv_proj: false, cond: None, added }.forward(&x, 1.0, &ctx, tc);
+    let out = st.map.borrow().iter().map(|(k, (s, d))| (k.clone(), s.clone(), d.clone())).collect();
+    out
+}
+
+/// `[pooled | sinusoid(id_0) | ... ]` written from the diffusers formula (cos first, frequencies `exp(-ln(10000) j / half)`), in f64.
+fn added_vector(text: &[f64], ids: &[f64], dim: usize) -> Vec<f64> {
+    let mut v = text.to_vec();
+    for id in ids {
+        let half = dim / 2;
+        let f = |j: usize| (-(10000f64).ln() * j as f64 / half as f64).exp();
+        v.extend((0..half).map(|j| (id * f(j)).cos()));
+        v.extend((0..half).map(|j| (id * f(j)).sin()));
+    }
+    v
+}
+
+fn xl_text() -> Vec<f32> {
+    (0..24).map(|i| (((i as f64 + 1.0) * 0.37).cos() * 1.1) as f32).collect()
+}
+
+fn xl_ids() -> Vec<f32> {
+    vec![96.0, 160.0, 8.0, 16.0, 128.0, 192.0]
+}
+
+fn run_xl(text: &[f32], ids: &[f32], timestep: f32) -> (Vec<f64>, Vec<f32>) {
+    let cfg = cfg_sdxl_like();
+    let st = Store::new();
+    let tc = 5;
+    let (x, ctx) = inputs(&cfg, 8, tc);
+    let td = cfg.add_embed.unwrap().time_dim;
+    let (t64, i64s): (Vec<f64>, Vec<f64>) = (text.iter().map(|v| *v as f64).collect(), ids.iter().map(|v| *v as f64).collect());
+    let reference = Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: Some(added_vector(&t64, &i64s, td)) };
+    let want = reference.forward(&x, timestep as f64, &ctx, tc).d;
+    let w = st.weights();
+    let unet = UNet::load(&w, cfg.clone()).expect("the f64 reference and the plan disagree on the tensors of the SDXL-like model");
+    let xt = Tensor::new(vec![1, cfg.in_channels, 8, 8], x.d.iter().map(|v| *v as f32).collect()).unwrap();
+    let ct = Tensor::new(vec![1, tc, cfg.cross_dim], ctx.iter().map(|v| *v as f32).collect()).unwrap();
+    let added = Added { text_embeds: text, time_ids: ids };
+    let got = unet.forward_full(&xt, timestep, &ct, None, Some(&added), &AtomicBool::new(false), &|_| {}).unwrap();
+    assert_eq!(got.shape, vec![1, cfg.out_channels, 8, 8]);
+    (want, got.data)
+}
+
+#[test]
+fn unet_with_the_sdxl_added_embedding_matches_the_f64_reference() {
+    let (want, got) = run_xl(&xl_text(), &xl_ids(), 749.0);
+    let scale = want.iter().fold(0f64, |a, v| a.max(v.abs()));
+    let err = got.iter().zip(&want).fold(0f64, |a, (g, w)| a.max((*g as f64 - w).abs()));
+    assert!(scale > 0.05, "the reference output is degenerate ({scale})");
+    assert!(err < 2e-3 * scale.max(1.0), "max abs error {err} against a reference scale of {scale}");
+}
+
+#[test]
+fn every_added_input_changes_the_output() {
+    let (_, base) = run_xl(&xl_text(), &xl_ids(), 500.0);
+    let diff = |a: &[f32]| a.iter().zip(&base).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+    let mut t = xl_text();
+    t[0] += 0.5;
+    assert!(diff(&run_xl(&t, &xl_ids(), 500.0).1) > 1e-4, "the pooled text embedding does not reach the UNet");
+    for i in 0..6 {
+        let mut ids = xl_ids();
+        ids[i] += 37.0;
+        assert!(diff(&run_xl(&xl_text(), &ids, 500.0).1) > 1e-4, "size id {i} does not reach the UNet");
+    }
+}
+
+#[test]
+fn a_text_time_model_needs_its_added_inputs_and_other_models_refuse_them() {
+    let cfg = cfg_sdxl_like();
+    let st = Store::new();
+    let tc = 3;
+    let (x, ctx) = inputs(&cfg, 8, tc);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: Some(added_vector(&vec![0.1; 24], &[1.0; 6], 8)) }.forward(&x, 1.0, &ctx, tc);
+    let w = st.weights();
+    let unet = UNet::load(&w, cfg.clone()).unwrap();
+    let xt = Tensor::new(vec![1, 4, 8, 8], x.d.iter().map(|v| *v as f32).collect()).unwrap();
+    let ct = Tensor::new(vec![1, tc, cfg.cross_dim], ctx.iter().map(|v| *v as f32).collect()).unwrap();
+    let no = AtomicBool::new(false);
+    let e = unet.forward(&xt, 1.0, &ct, &no, &|_| {}).unwrap_err();
+    assert!(e.contains("text_time"), "{e}");
+    let (text, ids) = (vec![0.1f32; 24], vec![1.0f32; 6]);
+    assert!(unet.forward_full(&xt, 1.0, &ct, None, Some(&Added { text_embeds: &text, time_ids: &ids }), &no, &|_| {}).is_ok());
+    assert!(unet.forward_full(&xt, 1.0, &ct, None, Some(&Added { text_embeds: &text[..23], time_ids: &ids }), &no, &|_| {}).is_err());
+    assert!(unet.forward_full(&xt, 1.0, &ct, None, Some(&Added { text_embeds: &text, time_ids: &ids[..5] }), &no, &|_| {}).is_err());
+    // an ordinary model has no such input
+    let plain = cfg_sd_like();
+    let st2 = Store::new();
+    let (x2, ctx2) = inputs(&plain, 8, 3);
+    Reference { cfg: &plain, st: &st2, conv_proj: false, cond: None, added: None }.forward(&x2, 1.0, &ctx2, 3);
+    let w2 = st2.weights();
+    let u2 = UNet::load(&w2, plain.clone()).unwrap();
+    let xp = Tensor::new(vec![1, 4, 8, 8], x2.d.iter().map(|v| *v as f32).collect()).unwrap();
+    let cp = Tensor::new(vec![1, 3, plain.cross_dim], ctx2.iter().map(|v| *v as f32).collect()).unwrap();
+    let e = u2.forward_full(&xp, 1.0, &cp, None, Some(&Added { text_embeds: &text, time_ids: &ids }), &no, &|_| {}).unwrap_err();
+    assert!(e.contains("no added"), "{e}");
+}
+
+#[test]
+fn loading_an_sdxl_unet_names_a_missing_or_misshapen_add_embedding() {
+    let cfg = cfg_sdxl_like();
+    for (gone, want) in [("add_embedding.linear_2.bias", "add_embedding.linear_2.bias"), ("add_embedding.linear_1.weight", "add_embedding.linear_1.weight")] {
+        let st = Store::new();
+        let (x, ctx) = inputs(&cfg, 8, 3);
+        Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: Some(vec![0.1; 72]) }.forward(&x, 1.0, &ctx, 3);
+        st.map.borrow_mut().remove(gone);
+        let w = st.weights();
+        let e = UNet::load(&w, cfg.clone()).err().expect("a missing tensor must be refused");
+        assert!(e.contains(want), "{e}");
+    }
+    // a config that wants a wider pooled input than the file has
+    let st = Store::new();
+    let (x, ctx) = inputs(&cfg, 8, 3);
+    Reference { cfg: &cfg, st: &st, conv_proj: false, cond: None, added: Some(vec![0.1; 72]) }.forward(&x, 1.0, &ctx, 3);
+    let w = st.weights();
+    let mut wide = cfg.clone();
+    wide.add_embed = Some(AddEmbed { time_dim: 8, in_dim: 80 });
+    assert!(UNet::load(&w, wide).err().unwrap().contains("add_embedding.linear_1.weight"));
+}
+
+/// The real `unet/config.json` of stabilityai/stable-diffusion-xl-base-1.0 (revision 4621659...), whitespace removed.
+const SDXL_UNET_JSON: &str = r#"{"_class_name":"UNet2DConditionModel","_diffusers_version":"0.19.0.dev0","act_fn":"silu","addition_embed_type":"text_time","addition_embed_type_num_heads":64,"addition_time_embed_dim":256,"attention_head_dim":[5,10,20],"block_out_channels":[320,640,1280],"center_input_sample":false,"class_embed_type":null,"class_embeddings_concat":false,"conv_in_kernel":3,"conv_out_kernel":3,"cross_attention_dim":2048,"cross_attention_norm":null,"down_block_types":["DownBlock2D","CrossAttnDownBlock2D","CrossAttnDownBlock2D"],"downsample_padding":1,"dual_cross_attention":false,"encoder_hid_dim":null,"encoder_hid_dim_type":null,"flip_sin_to_cos":true,"freq_shift":0,"in_channels":4,"layers_per_block":2,"mid_block_only_cross_attention":null,"mid_block_scale_factor":1,"mid_block_type":"UNetMidBlock2DCrossAttn","norm_eps":1e-05,"norm_num_groups":32,"num_attention_heads":null,"num_class_embeds":null,"only_cross_attention":false,"out_channels":4,"projection_class_embeddings_input_dim":2816,"resnet_out_scale_factor":1.0,"resnet_skip_time_act":false,"resnet_time_scale_shift":"default","sample_size":128,"time_cond_proj_dim":null,"time_embedding_act_fn":null,"time_embedding_dim":null,"time_embedding_type":"positional","timestep_post_act":null,"transformer_layers_per_block":[1,2,10],"up_block_types":["CrossAttnUpBlock2D","CrossAttnUpBlock2D","UpBlock2D"],"upcast_attention":null,"use_linear_projection":true}"#;
+
+#[test]
+fn the_real_sdxl_unet_json_gives_the_sdxl_config_and_odd_variants_are_refused() {
+    assert_eq!(UNetConfig::from_json(SDXL_UNET_JSON).unwrap(), UNetConfig::sdxl());
+    let c = UNetConfig::from_json(SDXL_UNET_JSON).unwrap();
+    assert_eq!(c.add_embed, Some(AddEmbed { time_dim: 256, in_dim: 2816 }));
+    assert_eq!(c.cross_dim, 2048);
+    assert_eq!(c.depth, vec![1, 2, 10]);
+    let bad = |from: &str, to: &str| UNetConfig::from_json(&SDXL_UNET_JSON.replace(from, to));
+    assert!(bad("\"addition_embed_type\":\"text_time\"", "\"addition_embed_type\":\"text\"").is_err());
+    assert!(bad("\"flip_sin_to_cos\":true", "\"flip_sin_to_cos\":false").is_err());
+    assert!(bad("\"freq_shift\":0", "\"freq_shift\":1").is_err());
+    assert!(bad("\"addition_time_embed_dim\":256", "\"addition_time_embed_dim\":0").is_err());
+    assert!(bad("\"projection_class_embeddings_input_dim\":2816", "\"projection_class_embeddings_input_dim\":1536").is_err());
+    assert!(bad("\"class_embed_type\":null", "\"class_embed_type\":\"timestep\"").is_err());
+    // a config with the field left out is an ordinary one again
+    assert_eq!(UNetConfig::from_json(&SDXL_UNET_JSON.replace("\"addition_embed_type\":\"text_time\",", "")).unwrap().add_embed, None);
+}
+
+#[test]
+fn the_sdxl_plan_has_the_known_channel_table_and_depths() {
+    let p = make_plan(&UNetConfig::sdxl()).unwrap();
+    let downs: Vec<Vec<(usize, usize)>> = p.down.iter().map(|l| l.res.iter().map(|r| (r.cin, r.cout)).collect()).collect();
+    assert_eq!(downs, vec![vec![(320, 320), (320, 320)], vec![(320, 640), (640, 640)], vec![(640, 1280), (1280, 1280)]]);
+    assert!(p.down[0].attn.iter().all(|a| a.is_none()), "level 0 of the SDXL UNet has no attention");
+    assert_eq!(p.down[1].attn[0].as_ref().unwrap().depth, 2);
+    assert_eq!(p.down[2].attn[1].as_ref().unwrap().depth, 10);
+    assert_eq!(p.down[1].attn[0].as_ref().unwrap().heads, 10);
+    let ups: Vec<Vec<usize>> = p.up.iter().map(|l| l.res.iter().map(|r| r.cin).collect()).collect();
+    assert_eq!(ups, vec![vec![2560, 2560, 1920], vec![1920, 1280, 960], vec![960, 640, 640]]);
+    assert_eq!(p.up[0].attn[0].as_ref().unwrap().depth, 10);
+    assert_eq!(p.up[1].attn[2].as_ref().unwrap().depth, 2);
+    assert!(p.up[2].attn.iter().all(|a| a.is_none()));
+    assert_eq!(p.mid.as_ref().unwrap().1.depth, 10);
+    assert_eq!(p.up[0].up.as_ref().unwrap().1, 1280);
+    assert!(p.up[2].up.is_none());
 }

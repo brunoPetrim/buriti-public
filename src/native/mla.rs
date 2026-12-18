@@ -195,6 +195,13 @@ pub(crate) fn attend(d: &MlaDims, up: &MlaUp, q: &[f32], cache: &[f32], start: u
                 *x = dot_f32(&vm[r * rank..(r + 1) * rank], ctx);
             }
             let _ = rope;
+            #[cfg(test)]
+            {
+                // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=5): MLA attention differs when the pool has more than one thread
+                if idx == 0 && crate::native::model::a20_plant("THREADS") == 5 && rayon::current_num_threads() > 1 {
+                    o[0] += 1e-2;
+                }
+            }
         },
     );
 }

@@ -201,6 +201,11 @@ fn busy_now(port: u16) -> bool {
     current(port).is_some_and(|j| j.is_active())
 }
 
+/// A Create image job runs on this server (the image comparison does not start on top of it).
+pub fn is_busy(port: u16) -> bool {
+    busy_now(port)
+}
+
 // ------------------------------------------------------------------------------------------------ errors
 
 /// A refusal: HTTP status, code, arguments and the English text. `/api` answers it as a coded message (translated by the page); `/v1`
@@ -374,7 +379,7 @@ pub fn parse(b: &Value) -> Result<Parsed, Bad> {
     Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, steps, seed, guidance, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false), fast_decode })
 }
 
-fn random_seed() -> u64 {
+pub fn random_seed() -> u64 {
     static N: AtomicU64 = AtomicU64::new(0);
     let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     let mut z = t ^ N.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::SeqCst) ^ ((std::process::id() as u64) << 32);
@@ -410,6 +415,10 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         return Err(err_param(format!("This model draws in 1 to {} steps.", e.max_steps)));
     }
     if busy_now(st.port) && !super::plant(7) {
+        return Err(err_busy());
+    }
+    // an image comparison (Compare, Images tab) draws one picture at a time with the same engine
+    if crate::compare::images::blocks_others(st.port) {
         return Err(err_busy());
     }
     if !super::plant(8) {
@@ -500,7 +509,7 @@ async fn catalog_route(State(st): State<Shared>) -> Json<Value> {
             json!({
                 "id": e.id, "name": e.name, "family": e.family, "license": e.license, "license_url": e.license_url,
                 "license_note": e.license_note, "size": e.total_size(), "ram_mb": e.min_ram_mb, "files": e.files.len(), "steps": e.default_steps, "max_steps": e.max_steps, "default_size": e.default_size,
-                "sizes": e.sizes, "guidance": e.guidance, "speed_note": e.speed_note, "native": true, "fast_decoder": e.has_fast_decoder(),
+                "sizes": e.sizes, "guidance": e.guidance, "speed_note": e.speed_note, "experimental": catalog::is_experimental(e), "native": true, "fast_decoder": e.has_fast_decoder(),
                 "installed": catalog::is_installed(&st.paths.models, e), "installing": running.contains(&job_id(e.id)),
                 "generating": job.as_ref().is_some_and(|j| j.model() == e.id),
                 "fit": fit_json(e, st.port),
@@ -544,6 +553,9 @@ async fn download_route(State(st): State<Shared>, Json(b): Json<IdBody>) -> Resu
 async fn delete_route(State(st): State<Shared>, Json(b): Json<IdBody>) -> Result<Json<Value>, ApiErr> {
     let e = catalog::find(&b.id).ok_or_else(|| (StatusCode::NOT_FOUND, coded("err_dl_plan", &[], "The list of files to download is not valid.")))?;
     if !super::plant(10) && current(st.port).is_some_and(|j| j.is_active() && j.model() == e.id) {
+        return Err((StatusCode::CONFLICT, coded("err_img_in_use", &[], "This model is generating a picture now. Stop it first.")));
+    }
+    if crate::compare::images::uses_model(e.id) {
         return Err((StatusCode::CONFLICT, coded("err_img_in_use", &[], "This model is generating a picture now. Stop it first.")));
     }
     if st.downloads.list().iter().any(|p| p.id == job_id(e.id) && p.state == "running") {

@@ -248,6 +248,11 @@ fn is_busy(a: &Active) -> bool {
     a.running.load(Ordering::SeqCst) && a.view.lock().unwrap_or_else(|e| e.into_inner()).status == "running"
 }
 
+/// A recipe is running (the comparison of models refuses to start meanwhile: both move the loaded model).
+pub fn any_running() -> bool {
+    active_run().is_some_and(|a| is_busy(&a))
+}
+
 fn busy() -> ApiErr {
     (StatusCode::CONFLICT, coded("err_recipe_busy", &[], "A recipe is already running. Wait for it to finish or cancel it."))
 }

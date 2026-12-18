@@ -91,6 +91,12 @@ pub const ROWS: &[Row] = &[
     r("qwen3-1.7b", "qwen3", 28, 8, 128, 40960, "header"),
     r("qwen3-4b", "qwen3", 36, 8, 128, 40960, "header"),
     r("qwen3-8b", "qwen3", 36, 8, 128, 40960, "header"),
+    // Qwen3-Reranker 4B: Qwen3-4B layout from the public config.json (36 layers, 32 heads, 8 kv heads, head_dim 128, 40960 positions; read 2026-12-17)
+    r("qwen3-reranker-4b", "qwen3", 36, 8, 128, 40960, "config"),
+    // A21: Qwen3-Reranker 8B (36 layers, 32 heads, 8 kv heads, head_dim 128, 40960 positions: public config.json read 2026-12-18) and Qwen-SEA-LION v5 9B
+    // (32 layers, 8 of them full attention with 4 kv heads of 256, 262144 positions: its public config.json read 2026-12-18; the recurrent state is the one of the Qwen3.5 9B rows)
+    r("qwen3-reranker-8b", "qwen3", 36, 8, 128, 40960, "config"),
+    hybrid(r("qwen-sea-lion-v5-9b", "qwen35", 32, 4, 256, 262144, "config"), 8, 52_690_944),
     r("qwen3-embedding-0.6b", "qwen3", 28, 8, 128, 32768, "header"),
     moe(r("qwen3-30b-moe", "qwen3moe", 48, 4, 128, 40960, "header")),
     r("llama3.2-1b", "llama", 16, 8, 64, 131072, "header"),
@@ -101,6 +107,11 @@ pub const ROWS: &[Row] = &[
     moe(r("granite-3.1-3b-moe", "granitemoe", 32, 8, 64, 131072, "header")),
     r("granite-4.2-3b", "granite", 40, 8, 64, 131072, "header"),
     r("smollm3-3b", "smollm3", 36, 4, 128, 65536, "header"),
+    // A21 (Liquid LFM2.5 and LFM3, header numbers read from the real Q4_K_M files): the gated short-convolution layers keep a state and no KV cache. LFM2.5-1.2B: 16 layers,
+    // 6 of them attention (8 kv heads of 64), 10 conv layers x 2048 channels x (3 - 1) taps x 4 bytes = 163,840 bytes. LFM3-1.7B: 24 layers, 11 attention (4 kv heads of 128;
+    // 5 of them sliding with a window of 256, but the own engine keeps the full cache for them, so no window here), 13 conv layers x 2048 x (7 - 1) x 4 = 638,976 bytes
+    hybrid(r("lfm2.5-1.2b", "lfm2", 16, 8, 64, 128000, "header"), 6, 163_840),
+    hybrid(r("lfm3-1.7b", "lfm3", 24, 4, 128, 262144, "header"), 11, 638_976),
     hybrid(r("ornith-1.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     moe(r("gigachat3.1-10b", "deepseek2", 26, 1, 288, 262144, "header")),
     swa(r("sea-lion-v4-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),
@@ -136,6 +147,9 @@ pub const ROWS: &[Row] = &[
     gemma4(r("gemma4-e2b", "gemma4", 35, 1, 512, 131072, "header"), 3072, 6144, 512),
     gemma4(r("gemma4-e4b", "gemma4", 42, 2, 512, 131072, "config"), 8192, 20480, 512),
     gemma4(r("gemma4-12b", "gemma4", 48, 1, 512, 262144, "config"), 8192, 163840, 1024),
+    // A20 draft, 26B-A4B (read from the public config.json of google/gemma-4-26B-A4B-it on 2026-12-17): 30 layers, 25 sliding (8 KV heads of 256) and 5 global
+    // (2 KV heads of 512), window 1024: 5 x 2 x 1024 = 10240 and 25 x 8 x 512 = 102400 elements per token (the study counts 225,280 bytes per token)
+    moe(gemma4(r("gemma4-26b-a4b", "gemma4", 30, 2, 512, 262144, "config"), 10240, 102400, 1024)),
     // 17 blocks in the file, the last one is the multi-token-prediction head that nothing runs: 16 layers
     r("glm-ocr", "glm4", 16, 8, 128, 131072, "header"),
 ];
@@ -148,7 +162,7 @@ pub fn row_for(id: &str) -> Option<Arch> {
         a.kv_full = r.kv_full_el;
         a.kv_local = r.kv_local_el;
         a.window = r.window;
-        return Some(a);
+        return Some(if r.moe { a.moe() } else { a });
     }
     if r.kv_layers > 0 {
         a.kv_full = r.kv_layers as u64 * r.kv_heads as u64 * r.head_dim as u64 * 2;

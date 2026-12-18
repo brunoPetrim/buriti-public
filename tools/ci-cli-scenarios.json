@@ -321,8 +321,8 @@
    ]
   },
   {
-   "id": "ctrl-right-ignored",
-   "what": "Ctrl+Right (ESC [ 1 ; 5 C) is not an arrow of the editor: it is ignored, the cursor does not move",
+   "id": "shift-right-ignored",
+   "what": "Shift+Right (ESC [ 1 ; 2 C) is not a key of the editor: it is ignored, the cursor does not move (Ctrl+Right is a word move since A19, see word-moves)",
    "enter": true,
    "submits": 1,
    "stored": [
@@ -334,13 +334,13 @@
      "tokens": [
       "t:e10 ab",
       "Left",
-      "raw:1b5b313b3543",
+      "raw:1b5b313b3243",
       "t:X"
      ],
      "send": [
       "653130206162",
       "1b5b44",
-      "1b5b313b3543",
+      "1b5b313b3243",
       "58"
      ],
      "screen": {
@@ -718,6 +718,544 @@
      }
     }
    ]
+  },
+  {
+   "id": "word-moves",
+   "what": "Ctrl+Left / Ctrl+Right (ESC [ 1 ; 5 D / C), Alt+B / Alt+F (ESC b / ESC f) and Alt+Left / Alt+Right (ESC [ 1 ; 3 D / C) move by word",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e30 aa bbX cc"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e30 aa bb cc"
+     ],
+     "send": [
+      "653330206161206262206363"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 12
+     }
+    },
+    {
+     "tokens": [
+      "C-Left"
+     ],
+     "send": [
+      "1b5b313b3544"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 10
+     }
+    },
+    {
+     "tokens": [
+      "C-Left"
+     ],
+     "send": [
+      "1b5b313b3544"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "A-b"
+     ],
+     "send": [
+      "1b62"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 4
+     }
+    },
+    {
+     "tokens": [
+      "C-Right"
+     ],
+     "send": [
+      "1b5b313b3543"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 6
+     }
+    },
+    {
+     "tokens": [
+      "A-f"
+     ],
+     "send": [
+      "1b66"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 9
+     }
+    },
+    {
+     "tokens": [
+      "A-Left"
+     ],
+     "send": [
+      "1b5b313b3344"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "A-Right"
+     ],
+     "send": [
+      "1b5b313b3343"
+     ],
+     "screen": {
+      "text": "e30 aa bb cc",
+      "cursor": 9
+     }
+    },
+    {
+     "tokens": [
+      "t:X"
+     ],
+     "send": [
+      "58"
+     ],
+     "screen": {
+      "text": "e30 aa bbX cc",
+      "cursor": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": "kill-word-back",
+   "what": "Alt+Backspace (ESC DEL) deletes the previous word",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e31 aa z"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e31 aa bb",
+      "A-Bksp"
+     ],
+     "send": [
+      "653331206161206262",
+      "1b7f"
+     ],
+     "screen": {
+      "text": "e31 aa ",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "t:z"
+     ],
+     "send": [
+      "7a"
+     ],
+     "screen": {
+      "text": "e31 aa z",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "tab-command",
+   "what": "Tab completes a command name that has one match, with a trailing space; the completed line runs",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "history "
+   ],
+   "output_contains": [
+    "History is on."
+   ],
+   "steps": [
+    {
+     "tokens": [
+      "t:histo",
+      "Tab"
+     ],
+     "send": [
+      "686973746f",
+      "09"
+     ],
+     "screen": {
+      "text": "history ",
+      "cursor": 8
+     }
+    }
+   ]
+  },
+  {
+   "id": "tab-list",
+   "what": "Tab with several candidates and nothing to add does nothing; a second Tab lists them under the line and the prompt comes back (nothing is run: Ctrl+C drops the line)",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:pull --",
+      "Tab"
+     ],
+     "send": [
+      "70756c6c202d2d",
+      "09"
+     ],
+     "screen": {
+      "text": "pull --",
+      "cursor": 7
+     }
+    },
+    {
+     "tokens": [
+      "Tab"
+     ],
+     "send": [
+      "09"
+     ],
+     "screen": {
+      "text": "pull --",
+      "cursor": 7
+     },
+     "printed": [
+      "--format",
+      "--file"
+     ]
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": "tab-value",
+   "what": "Tab completes the value of --format after pull (mlx), with a trailing space; Ctrl+C drops the line",
+   "enter": true,
+   "submits": 1,
+   "stored": [],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:pull --format m",
+      "Tab"
+     ],
+     "send": [
+      "70756c6c202d2d666f726d6174206d",
+      "09"
+     ],
+     "screen": {
+      "text": "pull --format mlx ",
+      "cursor": 18
+     }
+    },
+    {
+     "tokens": [
+      "C-c"
+     ],
+     "send": [
+      "03"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": "tab-help",
+   "what": "Tab completes a command name after help; the completed line runs",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "help pull "
+   ],
+   "output_contains": [
+    "buriti pull"
+   ],
+   "steps": [
+    {
+     "tokens": [
+      "t:help pu",
+      "Tab"
+     ],
+     "send": [
+      "68656c70207075",
+      "09"
+     ],
+     "screen": {
+      "text": "help pull ",
+      "cursor": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": "rsearch-enter",
+   "what": "Ctrl+R shows the search prompt and the newest line that contains the typed text; Enter runs that line",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "e2 adX"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "C-r"
+     ],
+     "send": [
+      "12"
+     ],
+     "screen": {
+      "text": "",
+      "cursor": 0,
+      "prompt": "(reverse-i-search)`': "
+     }
+    },
+    {
+     "tokens": [
+      "t:e2 a"
+     ],
+     "send": [
+      "65322061"
+     ],
+     "screen": {
+      "text": "e2 adX",
+      "cursor": 6,
+      "prompt": "(reverse-i-search)`e2 a': "
+     }
+    }
+   ]
+  },
+  {
+   "id": "rsearch-older",
+   "what": "Ctrl+R again goes to the next older match; Ctrl+G cancels and the line typed before comes back",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "draft"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:draft"
+     ],
+     "send": [
+      "6472616674"
+     ],
+     "screen": {
+      "text": "draft",
+      "cursor": 5
+     }
+    },
+    {
+     "tokens": [
+      "C-r",
+      "t:e15 "
+     ],
+     "send": [
+      "12",
+      "65313520"
+     ],
+     "screen": {
+      "text": "e15 b",
+      "cursor": 5,
+      "prompt": "(reverse-i-search)`e15 ': "
+     }
+    },
+    {
+     "tokens": [
+      "C-r"
+     ],
+     "send": [
+      "12"
+     ],
+     "screen": {
+      "text": "e15 a",
+      "cursor": 5,
+      "prompt": "(reverse-i-search)`e15 ': "
+     }
+    },
+    {
+     "tokens": [
+      "C-g"
+     ],
+     "send": [
+      "07"
+     ],
+     "screen": {
+      "text": "draft",
+      "cursor": 5
+     }
+    }
+   ]
+  },
+  {
+   "id": "rsearch-esc",
+   "what": "Esc (a write of its own) cancels the search while it is open and the typed line comes back",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "keep"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:keep",
+      "C-r",
+      "t:e1 "
+     ],
+     "send": [
+      "6b656570",
+      "12",
+      "653120"
+     ],
+     "screen": {
+      "text": "e1 hello",
+      "cursor": 8,
+      "prompt": "(reverse-i-search)`e1 ': "
+     }
+    },
+    {
+     "tokens": [
+      "Esc"
+     ],
+     "send": [
+      "1b"
+     ],
+     "screen": {
+      "text": "keep",
+      "cursor": 4
+     }
+    }
+   ]
+  },
+  {
+   "id": "long-line",
+   "what": "a line wider than the terminal (20 columns here) wraps, the cursor moves over the rows with Home and End, a wide character counts as two columns, and a full row does not leave a ghost row",
+   "enter": true,
+   "submits": 1,
+   "stored": [
+    "日e40 abcdefghijklmnopqrstuvwxyz"
+   ],
+   "output_contains": [],
+   "steps": [
+    {
+     "tokens": [
+      "t:e40 abcdefghijklmnopqrstuvwxyz"
+     ],
+     "send": [
+      "653430206162636465666768696a6b6c6d6e6f707172737475767778797a"
+     ],
+     "screen": {
+      "text": "e40 abcdefghijklmnopqrstuvwxyz",
+      "cursor": 30,
+      "rows": [
+       "buriti> e40 abcdefgh",
+       "ijklmnopqrstuvwxyz"
+      ],
+      "cursor_rc": [
+       1,
+       18
+      ]
+     }
+    },
+    {
+     "tokens": [
+      "Home"
+     ],
+     "send": [
+      "1b5b48"
+     ],
+     "screen": {
+      "text": "e40 abcdefghijklmnopqrstuvwxyz",
+      "cursor": 0,
+      "rows": [
+       "buriti> e40 abcdefgh",
+       "ijklmnopqrstuvwxyz"
+      ],
+      "cursor_rc": [
+       0,
+       8
+      ]
+     }
+    },
+    {
+     "tokens": [
+      "t:日"
+     ],
+     "send": [
+      "e697a5"
+     ],
+     "screen": {
+      "text": "日e40 abcdefghijklmnopqrstuvwxyz",
+      "cursor": 1,
+      "rows": [
+       "buriti> 日e40 abcdef",
+       "ghijklmnopqrstuvwxyz"
+      ],
+      "cursor_rc": [
+       0,
+       10
+      ]
+     }
+    },
+    {
+     "tokens": [
+      "End"
+     ],
+     "send": [
+      "1b5b46"
+     ],
+     "screen": {
+      "text": "日e40 abcdefghijklmnopqrstuvwxyz",
+      "cursor": 31,
+      "rows": [
+       "buriti> 日e40 abcdef",
+       "ghijklmnopqrstuvwxyz"
+      ],
+      "cursor_rc": [
+       2,
+       0
+      ]
+     }
+    }
+   ],
+   "cols": 20
   }
  ],
  "ctrl_c": [

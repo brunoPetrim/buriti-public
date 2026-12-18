@@ -338,7 +338,7 @@ enum Kind {
 fn classify(path: &str, method: &Method) -> Kind {
     if path == "/api/lan/pair" && method == Method::POST {
         Kind::Pair
-    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) {
+    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || path == "/api/compare" || path.starts_with("/api/compare/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) {
         Kind::Manage
     } else if !crate::devlog::plant(4) && (path == "/api/devlog" || path == "/api/dev" || path.starts_with("/api/dev/")) {
         // the developer screen (server log, speed of the answers): the owner's computer only (A18-DEVSCREEN)
@@ -601,6 +601,14 @@ mod tests {
         assert_eq!(classify("/api/recipes", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/recipes/run", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/recipesx", &Method::GET), Kind::Api);
+        // comparing models unloads and loads models of this computer: never from the network (A19-COMPARE)
+        assert_eq!(classify("/api/compare/models", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/compare/run", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/compare/run/cancel", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/compare/images/models", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/compare/images/run", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/compare/images/picture", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/comparex", &Method::GET), Kind::Api);
         assert_eq!(classify("/api/settings", &Method::PUT), Kind::Api);
         assert_eq!(classify("/v1/chat/completions", &Method::POST), Kind::Api);
         assert_eq!(classify("/api/chat", &Method::POST), Kind::Api);

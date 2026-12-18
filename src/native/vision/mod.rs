@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 pub mod diag;
+pub mod gemma4v;
 pub mod gemm;
 pub mod glm4v;
 pub mod lanczos;
@@ -24,6 +25,8 @@ pub enum Tower {
     Qwen(qwen3vl::QwenMmproj, crate::image::FitRule),
     /// GLM-OCR (glm4v projector): one resized image, no DeepStack, plain M-RoPE text model
     Glm(glm4v::GlmMmproj, crate::image::FitRule),
+    /// Gemma 4 E2B/E4B (a20 G4VIS): one resized image, 3x3 pooled, no 3D positions
+    G4(gemma4v::G4Mmproj, crate::image::FitRule),
 }
 
 #[cfg(test)]
@@ -31,6 +34,9 @@ mod qwen3vl_tests;
 
 #[cfg(test)]
 mod glm4v_tests;
+
+#[cfg(test)]
+mod gemma4v_tests;
 
 #[cfg(test)]
 mod reference;

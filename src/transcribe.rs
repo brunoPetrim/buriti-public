@@ -130,6 +130,10 @@ pub struct Fields<'a> {
     pub language: Option<String>,
     pub temperature: f32,
     pub format: Format,
+    /// `timestamp_granularities[]=word` (A21-S26): word times in `verbose_json`, Whisper engine only
+    pub words: bool,
+    /// only `word` was asked for: the `verbose_json` answer then carries `words` and no `segments` (as the OpenAI API does)
+    pub words_only: bool,
     /// `keep_alive` (a Buriti extension, same values as the chat routes): how long the model that serves stays loaded afterwards
     pub keep: Option<crate::idle::KeepAlive>,
 }
@@ -145,7 +149,8 @@ pub enum Format {
 
 /// Checks the fields of the form. Unknown or unsupported fields are errors.
 pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
-    let (mut file, mut model, mut language, mut temperature, mut format, mut granularity, mut keep) = (None, None, None, None, None, None, None);
+    let (mut file, mut model, mut language, mut temperature, mut format, mut keep) = (None, None, None, None, None, None);
+    let mut granularity: Vec<&str> = Vec::new();
     for p in parts {
         let text = || std::str::from_utf8(p.data).map(str::trim).map_err(|_| format!("The field `{}` is not text.", p.name));
         let seen = match p.name.as_str() {
@@ -154,11 +159,17 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
             "language" => language.replace(text()?).is_some(),
             "temperature" => temperature.replace(text()?).is_some(),
             "response_format" => format.replace(text()?).is_some(),
-            "timestamp_granularities[]" => granularity.replace(text()?).is_some(),
+            // the field is a list: a client may send `word` and `segment` together
+            "timestamp_granularities[]" => {
+                let g = text()?;
+                let dup = granularity.contains(&g);
+                granularity.push(g);
+                dup
+            }
             "keep_alive" => keep.replace(text()?).is_some(),
             // a client may say explicitly that it does not want streaming
             "stream" if text()?.eq_ignore_ascii_case("false") => false,
-            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, keep_alive).", other.chars().take(40).collect::<String>())),
+            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive).", other.chars().take(40).collect::<String>())),
         };
         if seen {
             return Err(format!("The field `{}` is repeated.", p.name));
@@ -185,17 +196,20 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
         Some("verbose_json") => Format::Verbose,
         Some(_) => return Err("`response_format` must be `json`, `text`, `srt`, `vtt` or `verbose_json`.".into()),
     };
-    match granularity {
-        None => {}
-        Some("segment") if format == Format::Verbose => {}
-        Some(_) => return Err("`timestamp_granularities[]` only accepts `segment`, with `verbose_json` (word timestamps are not produced).".into()),
+    if let Some(g) = granularity.iter().find(|g| !matches!(**g, "segment" | "word")) {
+        return Err(format!("`timestamp_granularities[]` accepts `segment` or `word`, not `{}`.", g.chars().take(20).collect::<String>()));
     }
+    if !granularity.is_empty() && format != Format::Verbose {
+        return Err("`timestamp_granularities[]` needs `response_format` = `verbose_json`.".into());
+    }
+    let words = granularity.contains(&"word");
+    let words_only = words && !granularity.contains(&"segment");
     // the form carries text only: "300", "5m", "-1" and "0" are read with the same parser as the JSON routes
     let keep = match keep.filter(|k: &&str| !k.is_empty()) {
         None => None,
         Some(k) => crate::idle::parse_keep_alive(&json!({ "keep_alive": k }))?,
     };
-    Ok(Fields { file, language, temperature, format, keep })
+    Ok(Fields { file, language, temperature, format, words, words_only, keep })
 }
 
 /// The output budget of a transcription: generous for speech (about 3 to 5 tokens per second) and inside the context.
@@ -305,10 +319,10 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         let parts = parse_multipart(&raw, &b)?;
         let f = parse_fields(&parts)?;
         let samples = crate::wavconv::to_16k_mono(f.file)?;
-        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep))
+        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only)))
     })
     .await;
-    let (samples, language, temperature, format, keep) = match prepared {
+    let (samples, language, temperature, format, keep, words) = match prepared {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => return bad(e),
         Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
@@ -316,7 +330,10 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
     let keep = if crate::idle::plant_s2(2) { header_keep.or(keep) } else { keep.or(header_keep) };
     let settings = st.settings.read().await.clone();
     if settings.transcribe_engine == "whisper" {
-        return whisper_response(&st, &settings, samples, language, temperature, format, keep).await;
+        return whisper_response(&st, &settings, samples, language, temperature, format, keep, words).await;
+    }
+    if words.0 && !crate::whisper::plant_words(5) {
+        return bad("Word timestamps (`timestamp_granularities[]=word`) need the Whisper engine: choose Whisper as the transcription engine in Settings. The audio models give no word times.");
     }
     // D135/D138: a chat model may answer a clip this short instead of transcribing it (Whisper does not, and returned above)
     if let Some(e) = too_short(samples.len()) {
@@ -349,11 +366,12 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         }
     }
     let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
-    render(format, &segments, text, samples.len() as f64 / rate, language)
+    render(format, &segments, text, samples.len() as f64 / rate, language, None)
 }
 
 /// The answer in the format asked for, from (start, end, text) segments; shared by every engine.
-fn render(format: Format, segments: &[(f64, f64, String)], text: String, duration: f64, language: Option<String>) -> Response {
+/// `words`: (start, end, word) for `verbose_json`, with `true` when the segments are left out (only `word` was asked).
+fn render(format: Format, segments: &[(f64, f64, String)], text: String, duration: f64, language: Option<String>, words: Option<(&[(f64, f64, String)], bool)>) -> Response {
     match format {
         Format::Json => Json(json!({ "text": text })).into_response(),
         Format::Text => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{text}\n")).into_response(),
@@ -361,7 +379,13 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
         Format::Vtt => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], subtitles(segments, true)).into_response(),
         Format::Verbose => {
             let list: Vec<Value> = segments.iter().enumerate().map(|(i, (a, z, t))| json!({ "id": i, "start": a, "end": z, "text": t })).collect();
-            let mut out = json!({ "task": "transcribe", "duration": duration, "text": text, "segments": list });
+            let mut out = json!({ "task": "transcribe", "duration": duration, "text": text });
+            if words.is_none_or(|w| !w.1 || crate::whisper::plant_words(4)) {
+                out["segments"] = json!(list);
+            }
+            if let Some((w, _)) = words {
+                out["words"] = json!(w.iter().map(|(a, z, t)| json!({ "word": t, "start": a, "end": z })).collect::<Vec<Value>>());
+            }
             if let Some(l) = language {
                 out["language"] = json!(l);
             }
@@ -372,10 +396,11 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
 
 /// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the
 /// 30 s blocks of the other engines are not used.
-async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>) -> Response {
+#[allow(clippy::too_many_arguments)]
+async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>, words: (bool, bool)) -> Response {
     let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
     let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
-    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed };
+    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0 };
     drop(samples);
     let t = match st.whisper.transcribe_keep(settings, job, keep).await {
         Ok(t) => t,
@@ -386,7 +411,11 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
     };
     let segments = if timed { t.segments } else if t.text.is_empty() { vec![] } else { vec![(0.0, duration, t.text.clone())] };
     let text = if timed { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
-    render(format, &segments, text, duration, t.language.or(language))
+    if words.0 && t.words.is_empty() && !segments.is_empty() {
+        return oai_err(StatusCode::BAD_GATEWAY, "engine_error", "whisper-server gave no word times for this audio (an older server without token timestamps?).");
+    }
+    let word_list = t.words;
+    render(format, &segments, text, duration, t.language.or(language), words.0.then_some((&word_list[..], words.1)))
 }
 
 /// An error the engine reports inside the stream (the own engine's `buriti_error`, or llama-server's `error`).
@@ -486,6 +515,27 @@ mod tests {
         let b = body("q", parts);
         let p = parse_multipart(&b, "q").unwrap();
         parse_fields(&p).map(|f| (f.language, f.temperature, f.format == Format::Text))
+    }
+
+    /// A21-S26: `timestamp_granularities[]` is a list; `word` needs `verbose_json`; (words, words_only) comes out.
+    #[test]
+    fn granularities_are_a_list_and_word_needs_verbose_json() {
+        let g = |list: &[&'static [u8]], fmt: &'static [u8]| {
+            let mut parts: Vec<(&str, &[u8])> = vec![("file", b"x"), ("model", b"m"), ("response_format", fmt)];
+            parts.extend(list.iter().map(|v| ("timestamp_granularities[]", *v)));
+            let b = body("q", &parts);
+            let p = parse_multipart(&b, "q").unwrap();
+            parse_fields(&p).map(|f| (f.words, f.words_only))
+        };
+        assert_eq!(g(&[b"word"], b"verbose_json"), Ok((true, true)));
+        assert_eq!(g(&[b"word", b"segment"], b"verbose_json"), Ok((true, false)));
+        assert_eq!(g(&[b"segment", b"word"], b"verbose_json"), Ok((true, false)));
+        assert_eq!(g(&[b"segment"], b"verbose_json"), Ok((false, false)));
+        assert_eq!(g(&[], b"verbose_json"), Ok((false, false)));
+        for (list, fmt, word) in [(&[&b"word"[..]][..], &b"json"[..], "verbose_json"), (&[b"word", b"word"], b"verbose_json", "repeated"), (&[b"char"], b"verbose_json", "accepts")] {
+            let e = g(list, fmt).unwrap_err();
+            assert!(e.contains(word), "{e}");
+        }
     }
 
     #[test]

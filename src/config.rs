@@ -85,6 +85,9 @@ pub struct Settings {
     /// What happens when the conversation does not fit in the context (D234): "window" (default: the oldest whole turns are left
     /// out), "middle" (the first turn and the newest ones stay) or "stop" (nothing is left out; the request is refused).
     pub context_overflow: String,
+    /// gpt-oss only (A21, Harmony `Reasoning: low|medium|high` line of the system message): how much the model reasons before it answers.
+    /// "medium" (default, what the template writes when nothing is given). A request can override it (`reasoning_effort`); other models ignore it.
+    pub reasoning_effort: String,
 }
 
 /// One LoRA adapter of the settings.
@@ -130,6 +133,7 @@ impl Default for Settings {
             llama_opts: Default::default(),
             kv_type: "f16".into(),
             context_overflow: "window".into(),
+            reasoning_effort: "medium".into(),
         }
     }
 }
@@ -224,6 +228,14 @@ impl Settings {
             self.kv_type = "f16".into();
         }
         self.context_overflow = crate::ctxpolicy::normalize_setting(&self.context_overflow); // D234
+        // A21: the gpt-oss reasoning effort; an empty value (an old file) is the default, anything else but low/medium/high is refused
+        self.reasoning_effort = self.reasoning_effort.trim().to_ascii_lowercase();
+        if self.reasoning_effort.is_empty() {
+            self.reasoning_effort = "medium".into();
+        }
+        if !matches!(self.reasoning_effort.as_str(), "low" | "medium" | "high") && !crate::reasoning_effort::plant(1) {
+            return Err(crate::errcode::coded("err_reasoning_effort", &[], "Invalid reasoning effort: use low, medium or high."));
+        }
         // LoRA adapters (D127): absolute .gguf paths, scale 0 to 2, no repeats, a bounded number
         let mut seen: Vec<String> = Vec::new();
         for e in self.lora.iter_mut() {
@@ -635,6 +647,26 @@ mod tests {
         assert_eq!((ok("0"), ok("100"), ok("lots")), ("auto".to_string(), "auto".to_string(), "auto".to_string()));
     }
 
+    /// A21: `reasoning_effort` round trip, old files, validation. Planted: `BURITI_PLANT_A21_EFFORT=1` (an invalid value passes).
+    #[test]
+    fn reasoning_effort_defaults_to_medium_round_trips_and_refuses_invalid_values() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.reasoning_effort, "medium", "a settings file from before 0.8.6 still loads");
+        assert_eq!(Settings::default().reasoning_effort, "medium");
+        let set = |v: &str| Settings { reasoning_effort: v.into(), ..Settings::default() }.sanitize();
+        for l in ["low", "medium", "high"] {
+            let s = set(l).unwrap();
+            let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+            assert_eq!(back.reasoning_effort, l, "round trip {l}");
+        }
+        assert_eq!(set(" HIGH ").unwrap().reasoning_effort, "high", "case and spaces");
+        assert_eq!(set("").unwrap().reasoning_effort, "medium", "empty = default");
+        for bad in ["extreme", "none", "low;x", "1"] {
+            let e = set(bad).unwrap_err();
+            assert!(e.contains("err_reasoning_effort") || e.contains("Invalid reasoning effort"), "{bad}: {e}");
+        }
+    }
+
     #[test]
     fn context_overflow_defaults_to_window_and_is_validated() {
         let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
@@ -700,6 +732,17 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"model":"a.gguf","engine_kind":"native"}"#).unwrap();
         assert_eq!((s.processor.as_str(), s.gpu_device.as_str()), ("auto", "best"));
         assert_eq!((s.fim_model.as_str(), s.fim_model_path.as_str(), s.fim_mode.as_str()), ("", "", "auto"));
+    }
+
+    #[test]
+    fn fim_settings_round_trip_and_old_files_get_the_defaults() {
+        // a file written before the settings control existed: no fim_* keys at all
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.fim_mode, "auto", "default: the dedicated model is used when one is chosen and fits");
+        // the control writes these keys and a reload gives them back
+        let s = Settings { fim_mode: "off".into(), fim_model: "coder.gguf".into(), ..Settings::default() }.sanitize().unwrap();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!((back.fim_mode.as_str(), back.fim_model.as_str()), ("off", "coder.gguf"));
     }
 
     #[test]

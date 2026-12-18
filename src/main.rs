@@ -34,6 +34,7 @@ mod history;
 mod devlog;
 mod devpanel;
 mod idle;
+mod residency;
 mod image;
 mod jsonschema;
 mod llama_opts;
@@ -50,6 +51,7 @@ mod offline_kit;
 mod ollama;
 mod openai;
 mod v1_swap;
+mod webdev;
 mod organize;
 mod organize_api;
 mod parallel;
@@ -58,10 +60,12 @@ mod pdf_scan;
 #[allow(dead_code)] // API for the Models tab (D123); the server wiring comes from the main session
 mod quantize;
 mod recipes;
+mod compare;
 mod report;
 mod rerank;
 #[cfg(test)]
 mod rerank_tests;
+mod reasoning_effort;
 mod responses;
 mod search;
 mod server;

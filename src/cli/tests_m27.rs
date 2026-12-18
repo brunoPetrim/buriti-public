@@ -58,8 +58,9 @@ fn the_decoder_reads_arrows_editing_keys_and_utf8_even_when_cut_in_pieces() {
     // Enter in the three ways a terminal sends it; CR LF counts once
     assert_eq!(keys_of(&[b"a\rb\nc\r\nd"]), vec![Key::Char('a'), Key::Enter, Key::Char('b'), Key::Enter, Key::Char('c'), Key::Enter, Key::Char('d')]);
     assert_eq!(keys_of(&[b"\x7f\x08\x03\x04"]), vec![Key::Backspace, Key::Backspace, Key::Interrupt, Key::Eof]);
-    // Ctrl+Right (modified arrow) and an unknown code are not arrows; garbage never hangs the decoder
-    assert_eq!(keys_of(&[b"\x1b[1;5Cx"]), vec![Key::Other, Key::Char('x')]);
+    // Ctrl+Right is a word move since A19; a modified Up and an unknown code are not keys of ours; garbage never hangs the decoder
+    assert_eq!(keys_of(&[b"\x1b[1;5Cx"]), vec![Key::WordRight, Key::Char('x')]);
+    assert_eq!(keys_of(&[b"\x1b[1;5Ax"]), vec![Key::Other, Key::Char('x')]);
     let mut d = Decoder::default();
     let mut never_ending = vec![0x1b, b'['];
     never_ending.extend(std::iter::repeat(b'1').take(40));

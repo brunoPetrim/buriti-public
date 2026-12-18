@@ -388,6 +388,7 @@
     <button id="t-chat" class="on" aria-current="true" data-i18n="tab_chat"></button>
     <button id="t-img" data-i18n="img_screen_tab"></button>
     <button id="t-rec" data-i18n="rec_tab"></button>
+    <button id="t-cmp" data-i18n="cmp_tab"></button>
     <button id="t-models" data-i18n="tab_models"></button>
     <button id="t-api" data-i18n="tab_api"></button>
     <button id="t-cli" data-i18n="cli_tab"></button>
@@ -459,6 +460,12 @@
   <section id="s-rec" aria-labelledby="t-rec">
     <h2 class="sr" data-i18n="rec_tab"></h2>
     <div id="rec-screen"></div>
+  </section>
+
+  <!-- COMPARE two models on the same question (compare.js; routes /api/compare*, loopback owner only) -->
+  <section id="s-cmp" aria-labelledby="t-cmp">
+    <h2 class="sr" data-i18n="cmp_tab"></h2>
+    <div id="cmp-screen"></div>
   </section>
 
   <!-- MODELOS -->
@@ -755,6 +762,14 @@
       <option value="stop" data-i18n="ctxo_stop"></option>
     </select>
     <p class="hint" id="ctxohint" data-i18n="ctxo_hint"></p>
+    <!-- Reasoning effort of gpt-oss (reasoning_effort, A21): the Reasoning line of its system message; other models ignore it -->
+    <label for="reasoneffort" data-i18n="re_label" data-i18n-title="re_hint"></label>
+    <select id="reasoneffort" data-i18n-title="re_hint" aria-describedby="rehint">
+      <option value="low" data-i18n="re_low"></option>
+      <option value="medium" data-i18n="re_medium"></option>
+      <option value="high" data-i18n="re_high"></option>
+    </select>
+    <p class="hint" id="rehint" data-i18n="re_hint"></p>
     <!-- Speculative decoding by prompt lookup (own engine) -->
     <label id="splabel" for="speculative" data-i18n="sp_label" data-i18n-title="sp_hint"></label>
     <select id="speculative" data-i18n-title="sp_hint" aria-describedby="sphint">
@@ -769,6 +784,18 @@
       <button class="btn sec" type="button" id="dmbrowse" data-i18n="browse_btn"></button>
     </div>
     <p class="hint" id="dmhint" data-i18n="dm_hint"></p>
+    <!-- Autocomplete (FIM, D78): settings fim_mode and fim_model_path; any model with FIM tokens works, a dedicated one is optional -->
+    <label for="fimmode" data-i18n="fim_label"></label>
+    <select id="fimmode" aria-describedby="fimhint">
+      <option value="auto" data-i18n="fim_auto"></option>
+      <option value="off" data-i18n="fim_off"></option>
+    </select>
+    <label for="fimpath" data-i18n="fim_path_label"></label>
+    <div class="row" style="margin-top:0">
+      <input id="fimpath" type="text" dir="ltr" placeholder="C:\Models\qwen2.5-coder-1.5b.gguf   |   /home/user/qwen2.5-coder-1.5b.gguf" spellcheck="false" aria-describedby="fimhint" style="flex:1">
+      <button class="btn sec" type="button" id="fimbrowse" data-i18n="browse_btn"></button>
+    </div>
+    <p class="hint" id="fimhint" data-i18n="fim_hint"></p>
     <!-- Whisper (whisper.cpp) as an alternative transcription engine (D122) -->
     <label for="txeng" data-i18n="wh_label"></label>
     <select id="txeng" aria-describedby="whhint">
@@ -984,6 +1011,10 @@
       <ul id="cli-env"></ul>
     </div>
     <div class="card">
+      <h3 style="margin-top:0" data-i18n="cli_keys_title"></h3>
+      <ul id="cli-keys"></ul>
+    </div>
+    <div class="card">
       <h3 style="margin-top:0" data-i18n="cli_path_title"></h3>
       <p data-i18n="cli_path_intro"></p>
       <ul id="cli-path"></ul>
@@ -1063,7 +1094,7 @@
     <details class="gloss">
       <summary data-i18n="help_gl_g_conn"></summary>
       <ul>
-        <li data-i18n="help_gl_api"></li><li data-i18n="help_gl_fim"></li>
+        <li data-i18n="help_gl_api"></li><li data-i18n="help_gl_fim"></li><li data-i18n="help_gl_fim_any"></li>
       </ul>
     </details>
     <details class="gloss">
@@ -1369,7 +1400,7 @@ function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
   if (window.mobileClose) window.mobileClose();
-  for (const n of ["chat", "img", "rec", "models", "cfg", "api", "cli", "help"]) {
+  for (const n of ["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
@@ -1379,7 +1410,7 @@ function tab(name) {
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "img", "rec", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
+for (const n of ["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
 
 // ---------- phone chrome (a narrow window only; the buttons are hidden above 600 px): main menu, the theme/network/language menu, the conversations drawer
 (function () {
@@ -1730,6 +1761,7 @@ async function chooseFile(p) {
 $("browse1").onclick = openBrowse; $("browse2").onclick = openBrowse; $("fsclose").onclick = () => dlg.close();
 // the draft model of speculative decoding is a .gguf picked with the same file browser (only the path is kept)
 $("dmbrowse").onclick = () => pickGguf((p) => { $("draftmodel").value = p; announce(t("dm_label") + ": " + p); $("draftmodel").focus(); });
+$("fimbrowse").onclick = () => pickGguf((p) => { $("fimpath").value = p; announce(t("fim_path_label") + ": " + p); $("fimpath").focus(); });
 
 // ---------- status do motor
 // modelo em uso no topo do chat; clicar leva à aba Modelos
@@ -2530,8 +2562,8 @@ async function loadConfig() {
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
-  $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window";
-  $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || "";
+  $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
+  $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
   $("txeng").value = s.transcribe_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
@@ -2540,7 +2572,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(),transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
@@ -3693,6 +3725,7 @@ function renderCli() {
   $("cli-global").replaceChildren(...d.global_flags.map((f) => en("li", {}, h("code", {}, f.name + (f.arg ? " " + f.arg : "")), " \u2014 " + f.summary)));
   $("cli-exits").replaceChildren(...d.exit_codes.map((x) => en("li", {}, h("code", {}, String(x.code)), " \u2014 " + x.text)));
   $("cli-env").replaceChildren(...d.env.map((x) => en("li", {}, h("code", {}, x.name), " \u2014 " + x.text)));
+  $("cli-keys").replaceChildren(...(d.keys || []).map((x) => en("li", {}, h("code", {}, x.keys), " \u2014 " + x.text)));
   $("cli-path").replaceChildren(...d.path.map((x) => en("li", {}, h("strong", {}, x.os + ": "), x.text)));
 }
 async function loadCli() {
@@ -3725,7 +3758,7 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   paintFree();
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + $("t-" + (["chat", "img", "rec", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
+  document.title = "Buriti — " + $("t-" + (["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
@@ -3736,6 +3769,7 @@ function applyLang() {
   if (typeof lanRelang === "function") lanRelang();
   if (typeof hmRelang === "function") hmRelang();
   if (typeof recRelang === "function") recRelang();
+  if (typeof cmpRelang === "function") cmpRelang();
   if (typeof mlxRelang === "function") mlxRelang();
   if (typeof stRelang === "function") stRelang();
   if (typeof imgRelang === "function") imgRelang();
@@ -4351,5 +4385,6 @@ applyLang(); tab("chat");
 <script src="/imagegen.js"></script>
 <script src="/named-models.js"></script>
 <script src="/recipes.js"></script>
+<script src="/compare.js"></script>
 </body>
 </html>

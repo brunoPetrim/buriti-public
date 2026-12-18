@@ -800,3 +800,22 @@ async fn keep_alive_moves_expires_at_and_zero_unloads() {
     assert_eq!(one(&get(r.port, "/api/ps").await)["models"][0]["name"], "fake.gguf");
     let _ = std::fs::remove_dir_all(&r.dir);
 }
+
+/// A21: the Ollama `think` level (`low`, `medium`, `high`) becomes the gpt-oss reasoning effort of the chat body; a plain boolean sets none.
+/// Planted defect: `BURITI_PLANT_A21_EFFORT=7` drops the level (caught here).
+#[test]
+fn a21_think_level_becomes_the_reasoning_effort() {
+    let conv = |think: Value| {
+        let body = json!({ "model": "m", "messages": [{ "role": "user", "content": "x" }], "think": think });
+        let c = convert_chat(&body).unwrap();
+        c.chat.get("reasoning_effort").and_then(Value::as_str).map(str::to_string)
+    };
+    assert_eq!(conv(json!("high")), Some("high".to_string()));
+    assert_eq!(conv(json!("low")), Some("low".to_string()));
+    assert_eq!(conv(json!("medium")), Some("medium".to_string()));
+    assert_eq!(conv(json!(true)), None, "a plain true is a switch, not a level");
+    assert_eq!(conv(json!(false)), None);
+    assert!(convert_chat(&json!({ "model": "m", "messages": [], "think": "extreme" })).is_err(), "an unknown level is still refused");
+    let g = convert_generate(&json!({ "model": "m", "prompt": "x", "think": "high" })).unwrap();
+    assert_eq!(g.chat["reasoning_effort"], "high");
+}

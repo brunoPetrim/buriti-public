@@ -139,6 +139,24 @@ pub enum SwapErr {
     NoFit(String),
     Busy,
     Load(String),
+    /// the request names `buriti` (the loaded model) but no model is loaded
+    NoModel,
+}
+
+/// The `model` name that means "the model loaded now" (reserved: `named_models` refuses it as a custom name).
+pub const LOADED_ALIAS: &str = "buriti";
+
+/// Planted bugs of A19-BURITI (`BURITI_PLANT_A19_BURITI=<n>`, test builds only): 1 = `buriti` is an ordinary unknown name again
+/// (the OpenAI routes answer 404); 2 = with nothing loaded `buriti` is accepted silently (no coded error).
+fn planted_alias(_n: u32) -> bool {
+    #[cfg(test)]
+    {
+        crate::native::model::a19_plant("BURITI") == _n
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 
 fn api_err(status: StatusCode, kind: &str, code: &str, msg: String) -> Response {
@@ -156,6 +174,7 @@ impl SwapErr {
             SwapErr::NoFit(_) => "model_no_fit",
             SwapErr::Busy => "model_swap_busy",
             SwapErr::Load(_) => "model_load_failed",
+            SwapErr::NoModel => "no_model_loaded",
         }
     }
 
@@ -178,6 +197,12 @@ impl SwapErr {
             ),
             SwapErr::NoFit(why) => api_err(StatusCode::CONFLICT, "insufficient_memory", code, format!("The requested model does not fit in this computer's memory. {why}")),
             SwapErr::Busy => api_err(StatusCode::TOO_MANY_REQUESTS, "server_busy", code, format!("There are already {MAX_WAITING} requests waiting for the model swap. Try again in a moment.")),
+            SwapErr::NoModel => api_err(
+                StatusCode::CONFLICT,
+                "invalid_request_error",
+                code,
+                "`buriti` means the model that is loaded now, but no model is loaded. Open Buriti and choose a model, or name an installed one from GET /v1/models.".into(),
+            ),
             SwapErr::Load(e) => api_err(StatusCode::BAD_GATEWAY, "engine_error", code, format!("Could not load the requested model (the previous one was restored): {}", crate::errcode::english(e))),
         }
     }
@@ -236,6 +261,11 @@ pub fn resolve(paths: &Paths, cur: &Settings, requested: Option<&str>) -> Result
 /// `resolve` with the platform answer given (the real one reads an environment variable that tests must not race on).
 pub fn resolve_with(paths: &Paths, cur: &Settings, requested: Option<&str>, mlx_ok: bool) -> Result<Resolved, SwapErr> {
     let Some(name) = requested.map(str::trim).filter(|n| !n.is_empty()) else { return Ok(Resolved::Current) };
+    // `buriti` (the name the examples of the API screen use) always means the model that is loaded now, on every route: never a swap,
+    // and a clear coded error when nothing is loaded (A19-BURITI-1)
+    if name.eq_ignore_ascii_case(LOADED_ALIAS) && !planted_alias(1) {
+        return if cur.has_model() || planted_alias(2) { Ok(Resolved::Current) } else { Err(SwapErr::NoModel) };
+    }
     if cur.has_model() && name == crate::openai::model_id(cur) {
         return Ok(Resolved::Current);
     }
@@ -405,3 +435,7 @@ mod tests;
 #[cfg(test)]
 #[path = "v1_swap_fb_tests.rs"]
 mod fb_tests;
+
+#[cfg(test)]
+#[path = "buriti_alias_tests.rs"]
+mod buriti_alias_tests;

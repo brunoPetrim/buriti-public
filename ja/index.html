@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="35eb8bf7">Buriti - AIモデルを自分のパソコンで動かす、軽くてプライベート</title>
+<title data-i18n="42d59dd9">Buriti - AIモデルを自分のパソコン(ローカル)で動かす、軽くてプライベート</title>
 <meta data-i18n-a="dbccfda1" name="description" content="AIモデルを自分のパソコンで、オフラインかつプライベートに実行。Buriti は Rust で書かれた小さなローカルサーバーで、34言語のウェブ画面を備えています。GGUF、MLX、safetensors のモデルを、純 Rust 製の独自エンジンまたは llama.cpp で実行でき、コマンドライン（Buriti CLI）も内蔵。コードエディターやツール向けに OpenAI、Anthropic、Ollama の API 形式にも対応します。テレメトリーなし。">
 <link rel="canonical" href="https://buriti.ai/ja/">
 <!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->
@@ -90,14 +90,14 @@
   <div class="wrap">
     <img data-i18n-a="cc77ec8c" class="logo-dark" src="../assets/buriti_logo_dark_mode.png" alt="Buriti のロゴ：緑の丘の上にオレンジ色の実をつけたブリチヤシ（buriti）、その横に buriti の文字" width="1109" height="380">
     <img data-i18n-a="cc77ec8c" class="logo-light" src="../assets/buriti_logo.png" alt="Buriti のロゴ：緑の丘の上にオレンジ色の実をつけたブリチヤシ（buriti）、その横に buriti の文字" width="1109" height="380">
-    <h1 data-i18n="720cc6af">AI モデルを、あなた自身のパソコンで動かそう</h1>
+    <h1 data-i18n="d028e6e3">AI モデルを、あなた自身のパソコン(ローカル)で動かそう</h1>
     <p data-i18n="c0c84080" class="tagline">アカウント不要、クラウド不要、テレメトリーなし。</p>
     <p data-i18n="f71c6ed2" class="lead">小さなファイルをひとつダウンロードして、モデルを選び、チャットするだけ。すべてあなたのマシンの中で動くので、スペックの低いパソコンでも大丈夫。チャットは暗号化されてディスクに残ります。</p>
     <p data-i18n="c7264dc2" class="lead detail">軽量で使いやすいローカル AI モデル実行ツールで、誰でも使え、さまざまな計算環境や経済状況に合わせられます。Rust で書かれた小さなローカルサーバーで、34 言語対応の Web UI から <strong>GGUF</strong>、<strong>MLX</strong>、<strong>safetensors</strong> のモデルを実行でき、エンジンは 2 つから選べます。Buriti 独自の<strong>純 Rust エンジン</strong>（メイン）か、<strong>llama.cpp</strong>（代替）です。コマンドライン <strong>Buriti CLI</strong> も内蔵し、3 つの API 形式（OpenAI、Anthropic、Ollama）に並行して対応します。0.6.0 の新機能：CLI、Anthropic 互換 API と Ollama 形式 API、Safetensors モデル。</p>
     <p data-i18n="3463c83b" class="sub">実行ファイルは 1 つで、約 16〜20 MB です。チャットは暗号化されてお使いのマシンに保存されます。テレメトリーなし：ネットワークを使うのはダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.5</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.6</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="c03036f4"><strong>入手する。</strong>約16〜20 MB の実行ファイルひとつ。ソースから数分でビルドできます（<a href="#build">ソースからビルド</a>を参照）。</li>
@@ -188,6 +188,12 @@
       <li data-i18n="db75217b"><strong>レシピ</strong>（初版）：ファイルを編集せずに、画面から手順の一覧を作って実行します。テキストやファイルを取り込み、モデルに尋ね、翻訳し、結果を保存できます。すぐ使えるレシピが 11 個あります（要約、翻訳、日付と名前の抽出、文書に関する質問への回答、やさしい言葉への書き直し、誤字脱字と文法の修正、会議メモからの決定事項とタスクの抽出、要約と翻訳、学習用の質問、難しい文書の解説、メモからフォーマルなメールへの変換）。プロンプトは書いてありますが、実際のモデルではまだ試していません。モデルへのリクエストは一度に 1 つずつ送り、停止して再開でき、このコンピューターからのみ動作します。</li>
       <li data-i18n="9c203036"><strong>小さなモデルでの文書検索</strong>：検索がオンのときはラベルが表示され、小さなモデルが引用だけで答えた場合、チャットは検索なしでもう一度尋ねることを提案します。実際の小さなモデルではまだ測定していません。</li>
       <li data-i18n="4220bd0f"><strong>チャットのコード色分けを追加</strong>：Kotlin、C、C++、C#、SQL、YAML、TOML、Dockerfile、PowerShell に加え、JavaScript のテンプレート文字列と正規表現。</li>
+      <li data-i18n="7d751fae"><strong>2 つのモデルを比較</strong>: インストール済みのモデルを 2 つ選んで質問を 1 つ入力すると、Buriti はまず 1 つ目、次に 2 つ目のモデルで実行し（メモリに入るモデルは一度に 1 つだけ）、2 つの回答を速度とともに並べて表示し、読み込まれていたモデルを元に戻します。チャットには何も保存されません。使えるのは Buriti を実行しているコンピューターだけです。実際のモデルではまだ試していません。</li>
+      <li data-i18n="afd728e6"><strong>ツール呼び出し: より多くのモデルでの強制選択と、断片に分けたストリーミング</strong>: <code>tool_choice</code> を required または名前付き関数に設定した場合、Mistral Nemo、Ministral、Devstral、Granite 3、DeepSeek-R1-0528、GigaChat でも文法によって強制されるようになりました（gpt-oss、Gemma 4、MiniCPM5、Laguna では引き続き拒否されます）。また JSON 形式（Hermes、Llama 3、Mistral、SmolLM3、Phi-4-mini、Granite 3）では、OpenAI クライアントが想定するとおり、呼び出しは最初に名前、続いて引数の断片としてストリーミングされます。記録済みのすべての呼び出しをパーサーで確認しましたが、実際のエディターやエージェントでは試していません。<code>model</code> として指定した名前 <code>buriti</code> は、すべてのルートで読み込み済みのモデルを意味するようになりました。</li>
+      <li data-i18n="f95ab647"><strong>コマンドライン: キーを追加</strong>: Ctrl や Alt と矢印キーで単語単位に移動、Tab でコマンド・オプション・インストール済みモデル名を補完、Ctrl+R で履歴を検索、ターミナルより幅の広い行も正しく再描画されます。実装して単体テストを行いましたが、実際のターミナルではまだ誰も使っていません。</li>
+      <li data-i18n="2ca76f1f"><strong>Qwen3-Reranker 4B</strong> をカタログに追加しました（独自エンジンでは実験的: ファイルは実行していません）。また Gemma 3 4B、Llama 3.2 3B、Mistral Nemo、Mistral 7B の説明に、各モデルカードが記載している言語が加わりました。</li>
+      <li data-i18n="4f59c83e"><strong>Gemma 4 を独自エンジンで、第2弾（実験的）</strong>：E2B と E4B の画像入力と音声入力、エキスパート混合の 26B-A4B、そして投機的デコードのためにトークンを下書きする小さな補助モデルです。すべて小さな合成モデルだけで書かれ、テストされています。実際のモデルファイルは一つも実行しておらず、llama.cpp との比較もまだ何も行っていません。ほかにも新機能として、SDXL-Lightning の 4 ステップ画像生成（実験的）と、比較の「画像」タブがあります。これは、同じ prompt と同じ seed から、2 つの画像モデルでそれぞれ 1 枚ずつ絵を描きます。</li>
+      <li data-i18n="2fd27dae"><strong>第3弾（実験的。特に記載がない限り、小規模な合成テスト）</strong>：投機的デコード用の Gemma 4 ドラフトモデルを実ファイルで実行しました（出力は通常のデコードと同一です。コードは速くなりましたが、通常の文章は速くなりませんでした）。独自エンジンでの Liquid LFM2 と LFM3、実際の ARM マシンで一度も動かしたことがない ARM 向け NEON カーネル、Phi-3 と Gemma 3 の float フォルダーと MLX フォルダー、BERT 系の埋め込みモデル向け WordPiece トークナイザー、gpt-oss の推論の強さの設定、OpenAI 形式のルートでの単語ごとのタイムスタンプと 1 メッセージあたり複数の画像、そして画像モデルの「実験的」マークです。</li>
     </ul>
     <p data-i18n="c4426313">カタログには、0.5Bから30BまでのQwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、SmolVLMのモデルと、ローカルAPI用の埋め込みモデルが含まれ、いずれもSHA-256で検証されています(一覧はREADMEにあります)。macOSでは、MLXタブに厳選した19のMLXモデルが加わります(Qwen3 0.6Bから14B、Qwen2.5とQwen2.5-Coder、Llama 3.1と3.2、Mistral 7B v0.3とGemma 3 1B。ほとんどが4-bitで、Qwen3 0.6Bと1.7B、Gemma 3 1Bは8-bit)。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
     <p data-i18n="39fdb93c">llama.cpp エンジンでのみ動作するカタログのモデル: <strong>GLM-OCR</strong>（文書画像の文字を読み取ります。MIT ライセンス）、<strong>Granite Docling 258M</strong>（合成ページでのみ確認）、<strong>EmbeddingGemma 300M</strong> と <strong>bge-m3</strong>（検索用の埋め込みモデルで、チャット用ではありません）、<strong>gpt-oss 20B</strong>（12 GB の推論モデル。16 GB のコンピューターでは読み込みに約 11 分かかり、短いテストでは毎秒約 1〜3 トークンを生成しました）。</p>

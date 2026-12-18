@@ -99,6 +99,18 @@ pub const PATH_HELP: &[(&str, &str)] = &[
     ("macOS", "Same as Linux: sudo ln -s /path/to/buriti /usr/local/bin/buriti (or a folder of your PATH in ~/.zshrc)."),
 ];
 
+/// The keys of the line editor of the prompt (`GET /api/cli/commands` "keys", and the end of `help` in the prompt). Written once here.
+pub const KEYS: &[(&str, &str)] = &[
+    ("Up / Down", "Walk the history of this prompt; the line you were typing comes back after the newest entry."),
+    ("Left / Right, Home / End (also Ctrl+B / Ctrl+F, Ctrl+A / Ctrl+E)", "Move in the line; Backspace and Delete edit it."),
+    ("Ctrl+Left / Ctrl+Right (also Alt+Left / Alt+Right, Alt+B / Alt+F)", "Move one word (letters, digits and _)."),
+    ("Ctrl+Backspace (Windows console), Alt+Backspace", "Delete the previous word."),
+    ("Ctrl+W, Ctrl+U, Ctrl+K", "Delete back to the previous space, back to the start of the line, forward to the end of the line."),
+    ("Tab", "Complete the word: command names, options (--json, --format ...), the value of --format and --backend, config and engine words, installed model names after run, chat, show, rm and quantize; in a chat the /commands. One match completes it, several complete the common beginning, a second Tab lists them. Nothing is read from the network."),
+    ("Ctrl+R", "Search the history backwards: type to narrow, Ctrl+R again for the next older match, Enter runs the found line, Esc or Ctrl+G cancels, any other key edits the found line."),
+    ("Ctrl+C, Ctrl+D", "Ctrl+C drops the line (on an empty line a hint, a second one leaves); Ctrl+D on an empty line closes the input, on a line it deletes the character under the cursor."),
+];
+
 const NOTHING: &[Flag] = &[];
 
 pub const COMMANDS: &[Command] = &[
@@ -488,6 +500,7 @@ pub fn reference_json() -> Value {
         "env": ENV.iter().map(|(n, t)| json!({ "name": n, "text": t })).collect::<Vec<_>>(),
         "modes": MODES.iter().map(|(n, t, e)| json!({ "name": n, "text": t, "example": e })).collect::<Vec<_>>(),
         "path": PATH_HELP.iter().map(|(n, t)| json!({ "os": n, "text": t })).collect::<Vec<_>>(),
+        "keys": KEYS.iter().map(|(k, t)| json!({ "keys": k, "text": t })).collect::<Vec<_>>(),
     })
 }
 
@@ -504,6 +517,12 @@ pub fn render_overview(prompt: bool) -> String {
         s.push_str(&format!("  {:<11} {}\n", c.name, c.summary));
     }
     s.push_str("\nEvery command accepts --json, --port <n> and --help. `buriti help <command>` shows the details.\n");
+    if prompt {
+        s.push_str("\nKeys in the prompt:\n");
+        for (k, t) in KEYS {
+            s.push_str(&format!("  {k}\n      {t}\n"));
+        }
+    }
     s.push_str("Exit codes: 0 ok, 1 error, 2 usage, 3 no instance running, 4 not found.\n");
     s
 }

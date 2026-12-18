@@ -21,10 +21,14 @@ use std::sync::{Arc, Mutex, TryLockError};
 
 use super::model::{Model, Session};
 
-/// A loaded draft model with its own session.
+/// A loaded draft source: a draft model with its own session, or the Gemma 4 MTP assistant (`gemma4_mtp.rs`: no session, it reads the chat model's cache).
 pub(crate) struct DraftModel {
-    model: Model,
-    sess: Mutex<Session>,
+    src: Src,
+}
+
+enum Src {
+    Lm { model: Model, sess: Mutex<Session> },
+    Mtp(super::model::gemma4_mtp::Mtp),
 }
 
 impl DraftModel {
@@ -48,20 +52,56 @@ impl DraftModel {
             eprintln!("[native] the draft model is not smaller than the chat model; it will probably slow generation down");
         }
         let sess = Mutex::new(model.new_session(ctx.max(2)));
-        Ok(DraftModel { model, sess })
+        Ok(DraftModel { src: Src::Lm { model, sess } })
+    }
+
+    /// Is `path` a Gemma 4 assistant (MTP) file? (header only)
+    pub(crate) fn is_mtp_file(path: &Path) -> bool {
+        super::model::gemma4_mtp::Mtp::is_file(path)
+    }
+
+    /// `load` for either kind of file: a `gemma4-assistant` file becomes the MTP source (the chat model must be Gemma 4), any other a draft model.
+    pub(crate) fn load_any(path: &Path, target_path: &Path, target: &Model, ctx: usize) -> Result<DraftModel, String> {
+        if !Self::is_mtp_file(path) {
+            return Self::load(path, target_path, target, ctx);
+        }
+        if same_file(path, target_path) {
+            return Err("the draft model is the chat model itself".into());
+        }
+        Ok(DraftModel { src: Src::Mtp(super::model::gemma4_mtp::Mtp::load(path, target)?) })
+    }
+
+    /// Wraps an already loaded assistant (tests).
+    #[cfg(test)]
+    pub(crate) fn from_mtp(m: super::model::gemma4_mtp::Mtp) -> DraftModel {
+        DraftModel { src: Src::Mtp(m) }
+    }
+
+    /// Does this source read the chat model's cache (the Gemma 4 MTP assistant)?
+    pub(crate) fn is_mtp(&self) -> bool {
+        matches!(self.src, Src::Mtp(_))
+    }
+
+    /// `propose` for either source: the MTP assistant needs the chat model and its session (read only), a draft model only the text.
+    pub(crate) fn propose_with(&self, target: &Model, tsess: &Session, committed: &[u32], max: usize) -> Vec<u32> {
+        match &self.src {
+            Src::Lm { .. } => self.propose(committed, max),
+            Src::Mtp(m) => m.propose(target, tsess, committed, max),
+        }
     }
 
     /// Up to `max` tokens that the draft model expects after `committed` (greedy). Empty when it has nothing to say: `max` is 0, the
     /// text fills the context, a token is outside the vocabulary, the session is busy with another request (never waits), or the
     /// draft model wants to end the text right away. The end-of-text tokens themselves are never proposed. Never panics.
     pub(crate) fn propose(&self, committed: &[u32], max: usize) -> Vec<u32> {
-        let mut sess = match self.sess.try_lock() {
+        let Src::Lm { model, sess: sess_m } = &self.src else { return Vec::new() };
+        let mut sess = match sess_m.try_lock() {
             Ok(g) => g,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => return Vec::new(),
         };
         let n = committed.len();
-        let vocab = self.model.cfg.n_vocab;
+        let vocab = model.cfg.n_vocab;
         // the draft writes positions n .. n + want - 2 (the last proposed token is not forwarded): all of them must be inside the context
         let want = max.min(sess.ctx().saturating_sub(n + 1));
         if want == 0 || n == 0 || committed.iter().any(|&t| t as usize >= vocab) {
@@ -79,14 +119,14 @@ impl DraftModel {
         }
         while i < n {
             let end = (i + super::prefill_batch()).min(n);
-            self.model.forward_batch_embd(&mut sess, &committed[i..end], &[], i, end == n);
+            model.forward_batch_embd(&mut sess, &committed[i..end], &[], i, end == n);
             sess.tokens.extend_from_slice(&committed[i..end]);
             i = end;
         }
         let mut out: Vec<u32> = Vec::with_capacity(want);
         let mut tok = argmax(&sess.logits);
         loop {
-            if tok as usize >= vocab || self.model.tok.eos.contains(&tok) {
+            if tok as usize >= vocab || model.tok.eos.contains(&tok) {
                 break;
             }
             out.push(tok);
@@ -94,7 +134,7 @@ impl DraftModel {
                 break;
             }
             let pos = sess.tokens.len();
-            self.model.forward(&mut sess, tok, pos, true);
+            model.forward(&mut sess, tok, pos, true);
             sess.tokens.push(tok);
             tok = argmax(&sess.logits);
         }
@@ -110,7 +150,10 @@ impl DraftModel {
 impl DraftModel {
     /// The session, for the tests (they hold its lock to prove that a busy draft model is never waited for).
     pub(crate) fn session_for_test(&self) -> &Mutex<Session> {
-        &self.sess
+        match &self.src {
+            Src::Lm { sess, .. } => sess,
+            Src::Mtp(_) => panic!("the MTP assistant has no session"),
+        }
     }
 }
 

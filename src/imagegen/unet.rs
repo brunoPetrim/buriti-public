@@ -49,6 +49,51 @@ pub struct UNetConfig {
     /// `time_cond_proj_dim`: width of the extra condition added to the time embedding (LCM: the guidance-scale embedding, 256);
     /// `None` for every other model
     pub time_cond_dim: Option<usize>,
+    /// `addition_embed_type: "text_time"` (SDXL): the pooled text embedding and the six size ids are embedded and ADDED to the time
+    /// embedding; `None` for every model before SDXL
+    pub add_embed: Option<AddEmbed>,
+}
+
+/// The SDXL added conditioning (`addition_time_embed_dim` 256, `projection_class_embeddings_input_dim` 2816 = 1280 pooled + 6 x 256).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AddEmbed {
+    /// width of the sinusoidal embedding of ONE size id
+    pub time_dim: usize,
+    /// input width of `add_embedding.linear_1`
+    pub in_dim: usize,
+}
+
+/// The number of size ids of the SDXL micro-conditioning: original h, w, crop top, left, target h, w.
+pub const TIME_IDS: usize = 6;
+
+/// What the added conditioning of a `text_time` UNet is made of: the pooled text embedding and the six size ids (as numbers).
+pub struct Added<'a> {
+    pub text_embeds: &'a [f32],
+    pub time_ids: &'a [f32],
+}
+
+impl UNetConfig {
+    /// SDXL base 1.0 and the distilled models built on it (SDXL-Lightning): 3 levels of 320/640/1280, transformer depth 1/2/10 (the middle
+    /// block takes 10), cross-attention width 2048 (CLIP-L 768 + OpenCLIP-bigG 1280), the `text_time` added embedding.
+    pub fn sdxl() -> UNetConfig {
+        UNetConfig {
+            in_channels: 4,
+            out_channels: 4,
+            block_out: vec![320, 640, 1280],
+            layers_per_block: 2,
+            down_attn: vec![false, true, true],
+            up_attn: vec![true, true, false],
+            heads: vec![5, 10, 20],
+            depth: vec![1, 2, 10],
+            mid_block: true,
+            cross_dim: 2048,
+            groups: 32,
+            eps: 1e-5,
+            tf_eps: 1e-6,
+            time_cond_dim: None,
+            add_embed: Some(AddEmbed { time_dim: 256, in_dim: 2816 }),
+        }
+    }
 }
 
 impl UNetConfig {
@@ -69,6 +114,7 @@ impl UNetConfig {
             eps: 1e-5,
             tf_eps: 1e-6,
             time_cond_dim: None,
+            add_embed: None,
         }
     }
 
@@ -89,6 +135,7 @@ impl UNetConfig {
             eps: 1e-5,
             tf_eps: 1e-6,
             time_cond_dim: None,
+            add_embed: None,
         }
     }
 
@@ -109,6 +156,7 @@ impl UNetConfig {
             eps: 1e-5,
             tf_eps: 1e-6,
             time_cond_dim: Some(256),
+            add_embed: None,
         }
     }
 
@@ -133,11 +181,27 @@ impl UNetConfig {
                 .collect()
         };
         let uint = |k: &str, d: usize| v.get(k).and_then(|x| x.as_u64()).map(|n| n as usize).unwrap_or(d);
-        for k in ["addition_embed_type", "class_embed_type", "encoder_hid_dim_type"] {
+        for k in ["class_embed_type", "encoder_hid_dim_type"] {
             if v.get(k).is_some_and(|x| !x.is_null()) {
                 return Err(format!("unet config: {k} is not supported by this engine"));
             }
         }
+        // the SDXL added embedding is the only one supported; its sinusoids must be the ones of the timestep (cos first, no shift)
+        let add_embed = match v.get("addition_embed_type") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(x) if x.as_str() == Some("text_time") => {
+                if v.get("flip_sin_to_cos").is_some_and(|f| f.as_bool() != Some(true)) || v.get("freq_shift").is_some_and(|f| f.as_f64() != Some(0.0)) {
+                    return Err("unet config: only flip_sin_to_cos true with freq_shift 0 is supported".into());
+                }
+                let td = uint("addition_time_embed_dim", 0);
+                let id = uint("projection_class_embeddings_input_dim", 0);
+                if td == 0 || td % 2 != 0 || id <= TIME_IDS * td {
+                    return Err("unet config: addition_time_embed_dim and projection_class_embeddings_input_dim do not describe a text_time embedding".into());
+                }
+                Some(AddEmbed { time_dim: td, in_dim: id })
+            }
+            Some(x) => return Err(format!("unet config: addition_embed_type {x} is not supported by this engine")),
+        };
         if let Some(a) = v.get("act_fn").and_then(|x| x.as_str()) {
             if a != "silu" {
                 return Err(format!("unet config: activation {a:?} is not supported (only silu)"));
@@ -201,6 +265,7 @@ impl UNetConfig {
                 None | Some(serde_json::Value::Null) => None,
                 Some(x) => Some(x.as_u64().filter(|n| *n > 0).ok_or("unet config: time_cond_proj_dim must be a positive integer")? as usize),
             },
+            add_embed,
         };
         cfg.check()?;
         Ok(cfg)
@@ -403,6 +468,10 @@ impl<'w> UNet<'w> {
         self.need_lin("time_embedding.linear_2", t, t, true)?;
         if let Some(d) = c.time_cond_dim {
             self.need_lin("time_embedding.cond_proj", c.block_out[0], d, false)?;
+        }
+        if let Some(a) = &c.add_embed {
+            self.need_lin("add_embedding.linear_1", t, a.in_dim, true)?;
+            self.need_lin("add_embedding.linear_2", t, t, true)?;
         }
         let res = |r: &ResP| -> Result<(), String> {
             self.need_norm(&format!("{}.norm1", r.prefix), r.cin)?;
@@ -627,11 +696,51 @@ impl<'w> UNet<'w> {
     /// through `time_embedding.cond_proj` (no bias) and is ADDED TO THE SINUSOIDAL TIME EMBEDDING before `linear_1` (diffusers
     /// `TimestepEmbedding.forward`). A model with `time_cond_proj_dim` needs it; any other model refuses it.
     pub fn forward_cond(&self, x: &Tensor, timestep: f32, ctx: &Tensor, cond: Option<&[f32]>, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Tensor, String> {
+        self.forward_full(x, timestep, ctx, cond, None, cancel, progress)
+    }
+
+    /// The embedding the SDXL `text_time` conditioning adds to the time embedding (diffusers `UNet2DConditionModel.get_aug_embed`):
+    /// `add_embeds = [pooled text embedding | sinusoid(id_0) | ... | sinusoid(id_5)]`, then `linear_1`, SiLU, `linear_2`.
+    fn aug_embedding(&self, ae: &AddEmbed, a: &Added) -> Result<Tensor, String> {
+        if a.time_ids.len() != TIME_IDS {
+            return Err(format!("the size conditioning needs {TIME_IDS} ids, got {}", a.time_ids.len()));
+        }
+        if a.text_embeds.len() + TIME_IDS * ae.time_dim != ae.in_dim {
+            return Err(format!("the pooled text embedding has {} values, the added embedding of this model takes {}", a.text_embeds.len(), ae.in_dim - TIME_IDS * ae.time_dim));
+        }
+        let mut ids: Vec<f32> = a.time_ids.to_vec();
+        if super::sdxl::plant(3) {
+            ids.reverse(); // planted: the size ids in the wrong order
+        }
+        let mut time_part: Vec<f32> = Vec::with_capacity(TIME_IDS * ae.time_dim);
+        for id in &ids {
+            time_part.extend(Self::timestep_embedding(*id, ae.time_dim));
+        }
+        let mut v: Vec<f32> = Vec::with_capacity(ae.in_dim);
+        if super::sdxl::plant(2) {
+            v.extend(time_part); // planted: the time part in front of the text part
+            v.extend_from_slice(a.text_embeds);
+        } else {
+            v.extend_from_slice(a.text_embeds);
+            v.extend(time_part);
+        }
+        let mut h = self.lin(&Tensor::new(vec![1, v.len()], v)?, "add_embedding.linear_1", true)?;
+        ops::silu_inplace(&mut h);
+        self.lin(&h, "add_embedding.linear_2", true)
+    }
+
+    /// `forward_cond` with the SDXL added conditioning: a `text_time` model needs `added` and any other model refuses it.
+    pub fn forward_full(&self, x: &Tensor, timestep: f32, ctx: &Tensor, cond: Option<&[f32]>, added: Option<&Added>, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Tensor, String> {
         let c = &self.cfg;
         match (c.time_cond_dim, cond) {
             (Some(d), Some(v)) if v.len() != d => return Err(format!("the time condition has {} values, the model takes {d}", v.len())),
             (Some(_), None) => return Err("this model needs the guidance condition (time_cond_proj_dim)".into()),
             (None, Some(_)) => return Err("this model has no time condition input".into()),
+            _ => {}
+        }
+        match (&c.add_embed, added) {
+            (Some(_), None) => return Err("this model needs the pooled text embedding and the size ids (text_time conditioning)".into()),
+            (None, Some(_)) => return Err("this model has no added text and size conditioning".into()),
             _ => {}
         }
         if x.shape.len() != 4 || x.shape[0] != 1 || x.shape[1] != c.in_channels {
@@ -678,7 +787,25 @@ impl<'w> UNet<'w> {
         ops::silu_inplace(&mut te);
         let te = self.lin(&te, "time_embedding.linear_2", true)?;
         let mut temb = te;
+        // SDXL: the added embedding joins the time embedding here (`emb = emb + aug_emb`), before the SiLU every resnet applies
+        let aug = match (&c.add_embed, added) {
+            (Some(ae), Some(a)) => Some(self.aug_embedding(ae, a)?),
+            _ => None,
+        };
+        let aug_after_silu = aug.is_some() && super::sdxl::plant(4);
+        if let Some(g) = &aug {
+            if !super::sdxl::plant(1) && !aug_after_silu {
+                for (p, q) in temb.data.iter_mut().zip(&g.data) {
+                    *p += *q;
+                }
+            }
+        }
         silu_vec(&mut temb.data); // every resnet applies silu to the embedding first
+        if let (true, Some(g)) = (aug_after_silu, &aug) {
+            for (p, q) in temb.data.iter_mut().zip(&g.data) {
+                *p += *q; // planted: added after the SiLU
+            }
+        }
         debug_assert_eq!(temb.data.len(), self.temb_dim);
 
         let mut h = self.conv(x, "conv_in", 1, 1)?;
@@ -745,4 +872,4 @@ impl<'w> UNet<'w> {
 
 #[cfg(test)]
 #[path = "unet_tests.rs"]
-mod tests;
+pub(crate) mod tests;

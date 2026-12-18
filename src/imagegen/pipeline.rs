@@ -91,18 +91,18 @@ fn write_f32(dir: &Path, name: &str, data: &[f32]) -> Result<(), String> {
 }
 
 /// Raw f32 dumps of the intermediate tensors plus `shapes.json`, for the stage-by-stage comparison with another implementation.
-struct Dump<'a> {
+pub(crate) struct Dump<'a> {
     dir: &'a Path,
     shapes: Vec<(String, Vec<usize>)>,
 }
 
 impl<'a> Dump<'a> {
-    fn put(&mut self, name: &str, t: &Tensor) -> Result<(), String> {
+    pub(crate) fn put(&mut self, name: &str, t: &Tensor) -> Result<(), String> {
         write_f32(self.dir, &format!("{name}.f32"), &t.data)?;
         self.shapes.push((name.to_string(), t.shape.clone()));
         Ok(())
     }
-    fn finish(&self, req: &GenRequest, timesteps: &[usize], sigmas: &[f64], init_sigma: f64) -> Result<(), String> {
+    pub(crate) fn finish(&self, req: &GenRequest, timesteps: &[usize], sigmas: &[f64], init_sigma: f64) -> Result<(), String> {
         let mut o = serde_json::Map::new();
         for (n, s) in &self.shapes {
             o.insert(format!("{n}.f32"), serde_json::json!(s));
@@ -273,6 +273,12 @@ fn run_inner(
         p if p.is_file() => UNetConfig::from_json(&read_text(&p)?)?,
         _ => default_unet(vae_kind),
     };
+    // a Stable Diffusion XL folder (the added text and size conditioning) has its own text, schedule and decode path (`sdxl.rs`); the
+    // code below stays exactly the one of SD-Turbo, SDXS and LCM
+    if ucfg.add_embed.is_some() {
+        let files = super::sdxl::Files { dir, vocab: &vocab, merges: &merges, te: &te_file, unet: &unet_file, vae: &vae_file };
+        return super::sdxl::run_sdxl(&files, &ucfg, req, cancel, progress, dumper.as_mut(), t_all);
+    }
     // a model with a guidance input is an LCM model: its own scheduler (fresh noise between steps), one UNet pass per step, the
     // guidance embedding as the extra input; every other model keeps the Euler path
     let lcm_plan: Option<(LcmSchedule, Vec<f32>)> = match ucfg.time_cond_dim {
@@ -386,7 +392,8 @@ fn run_inner(
         let kind = if tiny_extra.is_some() { VaeKind::Tiny } else { vae_kind };
         let img = match kind {
             VaeKind::Full => {
-                let vae = Vae::load(&w)?;
+                // the scaling factor of `vae_config.json` (0.18215 for SD, so the same number as before; 0.13025 for SDXL)
+                let vae = Vae::load_config(&w, super::vae::VaeConfig { scaling: super::sdxl::vae_scaling(dir)?, ..Default::default() })?;
                 vae.decode(&x, &|_| {}, cancel)?
             }
             VaeKind::Tiny => {

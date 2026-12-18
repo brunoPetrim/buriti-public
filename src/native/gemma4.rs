@@ -1,6 +1,7 @@
 //! Gemma 4 text (`general.architecture = "gemma4"`: E2B, E4B and the 12B "unified" model, dense; D243 draft) in the own engine.
 //! A child module of `model.rs` (private `Tensor`, `Session`, `matvec`, `matmat`...), like `laguna/lag.rs`; `Model::forward*` come
-//! here when `g4` exists. The 26B-A4B (MoE) and the 31B are not read: a file with experts is refused at load.
+//! here when `g4` exists. The 26B-A4B (MoE: experts in parallel with the dense MLP) lives in `gemma4_moe.rs` (a child module; A20 draft); the 31B is the
+//! dense path of the 12B and has not been tried.
 //!
 //! What the model is (llama.cpp b12606 `src/models/gemma4.cpp`, the converter and the GGUF headers of the study `docs/specs/gemma4-study.md`):
 //! - embedding x sqrt(n_embd), tied output, final logit softcap 30; NO attention softcap; every norm weight is used as stored (no "+1" shift);
@@ -20,10 +21,14 @@
 //!
 //! One path for one token and for a batch (`forward_core_g4` takes any number of tokens; one token uses `matvec`, a batch `matmat`, equal by the
 //! kernels), so the batch is identical to the token-by-token run, KV bytes included (tested). Every layer that owns a cache keeps the whole
-//! context in f16 here (no ring buffer yet: see the decision draft). No 8-bit cache, no GPU, no embeddings, no LoRA, no speculative decoding.
+//! context in f16 here (no ring buffer yet: see the decision draft). No 8-bit cache, no GPU, no LoRA, no speculative decoding. Image vectors (E2B, E4B; `vision/gemma4v.rs`) enter through `forward_batch_g4_embd`.
 
 use super::*;
 use crate::native::vmath::attend_group;
+
+// the mixture-of-experts block of the 26B-A4B (A20 draft): loader, router, experts and planted bugs in their own file, tests in `gemma4_moe_tests.rs`
+#[path = "gemma4_moe.rs"]
+pub(crate) mod moe;
 
 /// Rows a sliding-window layer keeps beyond its window (D245 draft): a layer owns `min(ctx, window + chunk)` rows, the batch is cut into pieces of
 /// at most `chunk` tokens and, when the rows run out, the last `window - 1` positions move to the front ("compaction").
@@ -61,6 +66,8 @@ pub(super) struct G4Layer {
     kv_src: usize,
     out_scale: f32,
     ple: Option<G4Ple>,
+    /// the 26B-A4B: the experts and the three extra norms of the layer (the dense MLP above runs in parallel with them)
+    moe: Option<moe::G4Moe>,
 }
 
 impl G4Layer {
@@ -104,6 +111,11 @@ impl G4 {
         (self.window + self.chunk).min(ctx)
     }
 
+    /// Do all the layers have experts (the 26B-A4B)? Tests and the real-file check.
+    pub(super) fn has_experts_in_every_layer(&self) -> bool {
+        self.layers.iter().all(|l| l.moe.is_some())
+    }
+
     /// Does a session of `ctx` positions use the sliding buffer (some sliding layer has fewer rows than positions)?
     pub(super) fn ring_on(&self, ctx: usize) -> bool {
         self.window + self.chunk < ctx
@@ -112,6 +124,16 @@ impl G4 {
     /// The window of the sliding layers, or 0 when a session of `ctx` positions does not use the sliding buffer.
     pub(super) fn ring_window(&self, ctx: usize) -> usize {
         if self.ring_on(ctx) { self.window } else { 0 }
+    }
+
+    /// What a SECOND model needs to read this model's cache (the MTP drafter, `gemma4_mtp.rs`): per layer (sliding?, KV heads, head dimension,
+    /// the layer that owns the cache it reads), and the window of the sliding layers.
+    pub(super) fn cache_geometry(&self) -> Vec<(bool, usize, usize, usize)> {
+        self.layers.iter().map(|l| (l.swa, l.n_kv, l.hd, l.kv_src)).collect()
+    }
+
+    pub(super) fn window_len(&self) -> usize {
+        self.window
     }
 }
 
@@ -147,10 +169,8 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     if n_layer == 0 || n_layer > 512 || n_embd == 0 || n_embd % 2 != 0 {
         return Err(bad("block_count / embedding_length"));
     }
-    if g.u64(&key("expert_count")).map(|x| x > 0).unwrap_or(false) {
-        // the 26B-A4B: experts run in parallel with a dense MLP (D243 draft, not part of this work package)
-        return Err("Gemma 4 with experts (26B-A4B) is not supported by the own engine yet; use the llama.cpp engine".into());
-    }
+    // the 26B-A4B: 128 experts, 8 used, in parallel with a dense MLP (`gemma4_moe.rs`)
+    let moe_cfg = moe::read_cfg(&g, &key)?;
     let n_ffs = per_layer(&g, &key("feed_forward_length"), n_layer)?;
     let heads = per_layer(&g, &key("attention.head_count"), n_layer)?;
     let kvs = per_layer(&g, &key("attention.head_count_kv"), n_layer)?;
@@ -285,6 +305,10 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             kv_src,
             out_scale,
             ple,
+            moe: match &moe_cfg {
+                Some(mc) => Some(moe::load_layer(&g, i, mc, n_embd)?),
+                None => None,
+            },
         };
         let ok = l.wq.cols == n_embd && l.wq.rows == q_dim
             && l.wk.as_ref().is_none_or(|w| w.cols == n_embd && w.rows == kv_dim)
@@ -319,6 +343,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
             let mut ts: Vec<&mut Tensor> = vec![&mut l.wq, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down];
             ts.extend(l.wk.iter_mut());
             ts.extend(l.wv.iter_mut());
+            ts.extend(l.moe.iter_mut().flat_map(|m| m.tensors_mut()));
             for t in ts {
                 let b = t.try_repack(&g.mmap);
                 if b > 0 {
@@ -381,6 +406,40 @@ pub(super) fn planted(_n: u32) -> bool {
     false
 }
 
+/// Planted bugs of the image path (a20 G4VIS; `BURITI_PLANT_A20_G4VIS=n` from the built test executable); always false in the program.
+#[cfg(test)]
+pub(super) fn planted_vis(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A20_G4VIS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(super) fn planted_vis(_n: u32) -> bool {
+    false
+}
+
+/// Planted bugs of the real-head-dimension tests (A21-S32, `BURITI_PLANT_A21_G4DIMS=n`, run from the built test executable); always false in the program.
+/// 1: the upper half of V is zeroed in a layer with head dimension above 256 (only the real 512 sees it); 2: the FFN gate is clamped to +-8.
+#[cfg(test)]
+fn plant_a21(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A21_G4DIMS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant_a21(_n: u32) -> bool {
+    false
+}
+
+/// Planted bugs of the audio round (`BURITI_PLANT_A20_G4AUD=n`, defects 24 and 25 live here, the others in `audio/g4.rs`).
+#[cfg(test)]
+fn plant_a20(n: u32) -> bool {
+    crate::native::audio::g4::plant() == n
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant_a20(_n: u32) -> bool {
+    false
+}
+
 impl Model {
     /// One token at `pos`: the batch path with a batch of one.
     pub(super) fn forward_g4(&self, g: &G4, s: &mut Session, token: u32, pos: usize, want_logits: bool) {
@@ -388,7 +447,17 @@ impl Model {
     }
 
     pub(super) fn forward_batch_g4(&self, g: &G4, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
-        self.forward_core_g4(g, s, tokens, start, want_logits)
+        self.forward_core_g4(g, s, tokens, &[], start, want_logits)
+    }
+
+    /// With image vectors (a20 G4VIS): `embds` = (index in `tokens`, vector of `n_embd` values), as `forward_batch_embd`. Without them it is `forward_batch_g4`.
+    pub(super) fn forward_batch_g4_embd(&self, g: &G4, s: &mut Session, tokens: &[u32], embds: &[(usize, &[f32])], start: usize, want_logits: bool) {
+        self.forward_core_g4(g, s, tokens, embds, start, want_logits)
+    }
+
+    /// Is this the Gemma 4 text model (the only one that takes the Gemma 4 vision tower)?
+    pub(crate) fn is_gemma4(&self) -> bool {
+        self.g4.is_some()
     }
 
     /// `out[i] = W xs[i]` for the `n` rows of `xs`: `matvec` for one, `matmat` for a batch.
@@ -402,11 +471,12 @@ impl Model {
 
     /// The batch is cut into pieces of at most `chunk` tokens, each one through ALL the layers before the next (what token by token does too;
     /// the kernels give the same bits for any batch size), so a sliding layer never needs more than `window + chunk` rows.
-    fn forward_core_g4(&self, g: &G4, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
+    fn forward_core_g4(&self, g: &G4, s: &mut Session, tokens: &[u32], embds: &[(usize, &[f32])], start: usize, want_logits: bool) {
         let n = tokens.len();
         if n == 0 {
             return;
         }
+        assert!(embds.iter().all(|(i, v)| *i < n && v.len() == self.cfg.n_embd), "gemma4: embedding with an invalid index or size");
         if start == 0 && !planted(10) {
             s.g4_base = 0; // a new sequence: the sliding buffers start at position 0 (defect 10: not reset)
         }
@@ -414,12 +484,14 @@ impl Model {
         let mut off = 0;
         while off < n {
             let m = (n - off).min(piece);
-            self.forward_piece_g4(g, s, &tokens[off..off + m], start + off, want_logits && off + m == n);
+            // the image vectors that fall inside this piece, with their index inside it
+            let ev: Vec<(usize, &[f32])> = embds.iter().filter(|(i, _)| *i >= off && *i < off + m).map(|&(i, v)| (if planted_vis(4) { i } else { i - off }, v)).collect();
+            self.forward_piece_g4(g, s, &tokens[off..off + m], &ev, start + off, want_logits && off + m == n);
             off += m;
         }
     }
 
-    fn forward_piece_g4(&self, g: &G4, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
+    fn forward_piece_g4(&self, g: &G4, s: &mut Session, tokens: &[u32], embds: &[(usize, &[f32])], start: usize, want_logits: bool) {
         let n = tokens.len();
         let c = &self.cfg;
         let n_embd = c.n_embd;
@@ -448,6 +520,18 @@ impl Model {
             dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
         }
         x.iter_mut().for_each(|v| *v *= c.embed_scale);
+        // an image vector replaces the scaled token embedding as it is (llama.cpp does not scale a raw embedding); its per-layer table row is the one of
+        // token 0 (the padding row), whatever the placeholder id is; the per-layer projection below reads the vector
+        let mut is_img = vec![false; n];
+        let x_tok = if planted_vis(3) && !embds.is_empty() { Some(x.clone()) } else { None }; // a20 defect 3: the per-layer projection reads the token embedding
+        for &(i, v) in embds {
+            assert!(i < n && v.len() == n_embd, "gemma4: image vector with an invalid index or size");
+            x[i * n_embd..(i + 1) * n_embd].copy_from_slice(v);
+            if planted_vis(1) || plant_a20(24) { // defect 24 (audio): scaled like a token embedding
+                x[i * n_embd..(i + 1) * n_embd].iter_mut().for_each(|e| *e *= c.embed_scale); // a20 defect 1: the vector is scaled like a token embedding
+            }
+            is_img[i] = !planted_vis(2) && !plant_a20(25); // defect 25 (audio): the per-layer row of the placeholder token itself // a20 defect 2: the table row of the placeholder token is used
+        }
 
         // per-layer embedding inputs for every token and layer: `n_layer * n_ple` values per token
         let np = g.n_ple;
@@ -458,11 +542,11 @@ impl Model {
             let tok_scale = (np as f32).sqrt() / 2.0f32.sqrt();
             let proj_scale = 1.0 / (n_embd as f32).sqrt();
             let mut proj = vec![0.0f32; n * w];
-            self.mm_g4(tp, &x, n, &mut proj);
+            self.mm_g4(tp, x_tok.as_ref().unwrap_or(&x), n, &mut proj);
             let mut tmp = vec![0.0f32; np];
             for i in 0..n {
                 let row = &mut ple_in[i * w..(i + 1) * w];
-                dequant_row(te.dtype, te.row(mm, tokens[i] as usize), row);
+                dequant_row(te.dtype, te.row(mm, if is_img[i] { 0 } else { tokens[i] as usize }), row);
                 row.iter_mut().for_each(|v| *v *= tok_scale);
                 for l in 0..n_layer {
                     let pc: Vec<f32> = proj[i * w + l * np..i * w + (l + 1) * np].iter().map(|v| v * proj_scale).collect();
@@ -544,6 +628,9 @@ impl Model {
                     if planted(4) && l.wv.is_none() {
                         vi.copy_from_slice(ki); // defect 4: K == V takes the normed, roped k as V
                     }
+                    if plant_a21(1) && hd > 256 {
+                        vi[256..].fill(0.0); // A21 defect 1: only a head dimension above 256 loses half of V
+                    }
                     let row = pos - base;
                     store_f16(ki, &mut s.k[li][row * kv_dim..(row + 1) * kv_dim]);
                     store_f16(vi, &mut s.v[li][row * kv_dim..(row + 1) * kv_dim]);
@@ -565,6 +652,13 @@ impl Model {
                     let t0 = if sliding { (pos + 1).saturating_sub(window) } else { 0 };
                     let r0 = if planted(9) { t0 } else { t0 - base }; // defect 9: the row offset of the sliding buffer is ignored
                     attend_group(qg, &kc[r0 * kv_dim..], &vc[r0 * kv_dim..], pos - t0, gi, group, hd, kv_dim, scale, sc, out);
+                    #[cfg(test)]
+                    {
+                        // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=6): sliding-window attention differs in a pool of exactly 2 threads
+                        if idx == 0 && crate::native::model::a20_plant("THREADS") == 6 && rayon::current_num_threads() == 2 {
+                            out[0] += 1e-2;
+                        }
+                    }
                 },
             );
             self.mm_g4(&l.wo, &att[..n * q_dim], n, &mut tmp);
@@ -581,10 +675,17 @@ impl Model {
             let nf = l.n_ff;
             self.mm_g4(&l.w_gate, &xn, n, &mut gate[..n * nf]);
             self.mm_g4(&l.w_up, &xn, n, &mut up[..n * nf]);
+            if plant_a21(2) {
+                gate[..n * nf].iter_mut().for_each(|g| *g = g.clamp(-8.0, 8.0)); // A21 defect 2: large gate values are cut
+            }
             for i in 0..n {
                 gelu_mul(&mut gate[i * nf..(i + 1) * nf], &up[i * nf..(i + 1) * nf]);
             }
             self.mm_g4(&l.w_down, &gate[..n * nf], n, &mut tmp);
+            // the 26B-A4B: `tmp` becomes post_ffw_norm_1(dense) + post_ffw_norm_2(experts); the common post norm below follows
+            if let Some(m) = &l.moe {
+                self.g4_moe_ffn(m, &l.ffn_norm, &x, &mut tmp, n);
+            }
             for i in 0..n {
                 let mut o = vec![0.0f32; n_embd];
                 rmsnorm(&mut o, &tmp[i * n_embd..(i + 1) * n_embd], &l.post_ffn_norm, c.eps);
@@ -611,6 +712,7 @@ impl Model {
             }
         }
 
+        super::gemma4_mtp::sink_rows(&x, n, n_embd, &self.out_norm, c.eps); // the final normalized row of every token, only when the speculative pass asks (no-op otherwise)
         if want_logits {
             rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());

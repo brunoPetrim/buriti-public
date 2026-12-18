@@ -71,10 +71,24 @@ pub struct Overflow {
     pub budget: usize,
 }
 
+/// Does a leading message with this role belong to the prefix that is never given up? `system` and the internal roles that start with
+/// it (`system+tools`, `system+mistral-tools`), `developer` (the system prompt of the o-series, gpt-oss and Gemma 4 formats) and the
+/// declarations messages whose internal role does not start with `system` (`harmony+tools`, GigaChat's `function descriptions`):
+/// without them a tool-using chat would lose its tool declarations together with the first turn (A19-CTXROLES-1, D286 item 8).
+pub fn is_prefix_role(role: &str) -> bool {
+    #[cfg(test)]
+    {
+        if crate::native::model::a19_plant("CTXROLES") == 1 {
+            return role == "system"; // the old rule, planted
+        }
+    }
+    role.starts_with("system") || role == "developer" || role == crate::tools::harmony::ROLE_TOOLS || role == crate::tools::deepseek::GIGA_TOOLS_ROLE
+}
+
 /// Splits `messages` into (system prefix length, turns as index ranges).
 fn turns(messages: &[ChatMsg]) -> (usize, Vec<(usize, usize)>) {
-    // internal roles that start with `system` (the Mistral tools block, `system+mistral-tools`) belong to the prefix that is never given up
-    let sys = messages.iter().take_while(|m| m.role.starts_with("system")).count();
+    // the leading system prompt(s), developer message(s) and tool declarations belong to the prefix that is never given up
+    let sys = messages.iter().take_while(|m| is_prefix_role(&m.role)).count();
     let mut out: Vec<(usize, usize)> = Vec::new();
     for (i, m) in messages.iter().enumerate().skip(sys) {
         if m.role == "user" || out.is_empty() {
@@ -344,6 +358,77 @@ mod tests {
         let f = fit(&c, Policy::Window, 500, &count).unwrap();
         assert!(f.fits);
         assert!(calls.get() <= 14, "{} calls", calls.get());
+    }
+
+    /// The leading messages of the layouts the tool formats produce: what must never be given up (A19-CTXROLES-1, D286 item 8).
+    /// `BURITI_PLANT_A19_CTXROLES=1` brings back the old rule (only `system`), which must fail `internal_roles_are_never_dropped`.
+    fn prefix_layouts() -> Vec<Vec<&'static str>> {
+        vec![
+            vec!["developer"],
+            vec!["system", crate::tools::TOOLS_SYSTEM_ROLE],
+            vec![crate::tools::TOOLS_SYSTEM_ROLE],
+            vec![crate::tools::harmony::ROLE_TOOLS],
+            vec!["developer", crate::tools::harmony::ROLE_TOOLS],
+            vec!["system", crate::tools::deepseek::GIGA_TOOLS_ROLE],
+            vec!["system", crate::tools::mistral::TOOLS_ROLE],
+        ]
+    }
+
+    fn with_prefix(roles: &[&str], turns: usize) -> Vec<ChatMsg> {
+        let mut v: Vec<ChatMsg> = roles.iter().enumerate().map(|(i, r)| m(r, &format!("PREFIX-{i:03}"))).collect(); // 10 chars each
+        for i in 0..turns {
+            v.push(m("user", &format!("user-turn{i:02}")));
+            v.push(m("assistant", &format!("asst-turn{i:02}")));
+        }
+        v
+    }
+
+    #[test]
+    fn internal_roles_are_never_dropped() {
+        for roles in prefix_layouts() {
+            let c = with_prefix(&roles, 5);
+            let pfx = 10 * roles.len();
+            // room for the prefix and three turns: both drop two turns (4 messages); Window the oldest, Middle the ones after the first
+            for (policy, keeps_first) in [(Policy::Window, false), (Policy::Middle, true)] {
+                let f = fit(&c, policy, pfx + 3 * 22, &chars).unwrap();
+                assert!(f.fits, "{roles:?} {policy:?}");
+                for (i, r) in roles.iter().enumerate() {
+                    assert_eq!((f.messages[i].role.as_str(), f.messages[i].content.as_str()), (*r, format!("PREFIX-{i:03}").as_str()), "{roles:?} {policy:?}: the prefix message {i} is intact");
+                }
+                assert_eq!(f.dropped, 4, "{roles:?} {policy:?}");
+                assert_eq!(texts(&f.messages).last().unwrap(), "asst-turn04", "{roles:?} {policy:?}");
+                assert_eq!(f.messages[roles.len()].content == "user-turn00", keeps_first, "{roles:?} {policy:?}: the first turn is kept only by Middle");
+            }
+            // no room for anything but the prefix and the last turn: the prefix is still there
+            for policy in [Policy::Window, Policy::Middle] {
+                let f = fit(&c, policy, 1, &chars).unwrap();
+                assert!(!f.fits);
+                assert_eq!(f.messages.len(), roles.len() + 2, "{roles:?} {policy:?}");
+                assert_eq!(f.messages[..roles.len()].iter().map(|x| x.role.as_str()).collect::<Vec<_>>(), roles, "{roles:?} {policy:?}");
+            }
+            // Stop drops nothing at all: it refuses
+            assert_eq!(fit(&c, Policy::Stop, 50, &chars).unwrap_err().budget, 50, "{roles:?}");
+            assert_eq!(fit(&c, Policy::Stop, 10_000, &chars).unwrap().dropped, 0, "{roles:?}");
+            let e = decide(&c, Policy::Stop, 100, 50, &chars).unwrap_err();
+            assert_eq!(crate::errcode::code_of(&e).unwrap(), "err_ctx_full", "{roles:?}");
+        }
+    }
+
+    /// Only LEADING messages are the prefix: the same roles after a user message belong to that turn (and go with it), and an ordinary
+    /// first message that is not a system role starts the first turn.
+    #[test]
+    fn the_prefix_is_only_the_leading_messages() {
+        for r in ["developer", "system", crate::tools::TOOLS_SYSTEM_ROLE, crate::tools::harmony::ROLE_TOOLS, crate::tools::deepseek::GIGA_TOOLS_ROLE] {
+            assert!(is_prefix_role(r), "{r}");
+        }
+        for r in ["user", "assistant", "tool", "assistant+calls", "assistant+call", "functions+result", "tool+mistral", "gemma4+turn", "gemma4+open"] {
+            assert!(!is_prefix_role(r), "{r}");
+        }
+        let c = vec![m("user", "first"), m("developer", "late-dev"), m("assistant", "a"), m("user", "last")];
+        let (sys, ts) = turns(&c);
+        assert_eq!((sys, ts), (0, vec![(0, 3), (3, 4)]));
+        let f = fit(&c, Policy::Window, 5, &chars).unwrap();
+        assert_eq!(texts(&f.messages), vec!["last"], "a late developer message goes with its turn");
     }
 }
 

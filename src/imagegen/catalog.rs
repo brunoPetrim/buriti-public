@@ -22,6 +22,12 @@ macro_rules! concat_url {
     (SDXS, $rest:literal) => {
         concat!("https://huggingface.co/IDKiro/sdxs-512-dreamshaper/resolve/76f720262bb051da75666b22c902a78c8e16c763", $rest)
     };
+    (SDXL_BASE, $rest:literal) => {
+        concat!("https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b", $rest)
+    };
+    (LIGHTNING, $rest:literal) => {
+        concat!("https://huggingface.co/ByteDance/SDXL-Lightning/resolve/c9a24f48e1c025556787b0c58dd67a091ece2e44", $rest)
+    };
     (SD_TURBO, $rest:literal) => {
         concat!("https://huggingface.co/stabilityai/sd-turbo/resolve/b261bac6fd2cf515557d5d0707481eafa0485ec2", $rest)
     };
@@ -60,6 +66,8 @@ pub struct ImgEntry {
     pub guidance: f32,
     /// a plain, honest speed estimate (English; the page shows `img_speed_<id>` when a translation exists). An ESTIMATE, not a measurement.
     pub speed_note: &'static str,
+    /// true while the model has only been tested on synthetic models, never run on real weights: the page shows an "experimental" badge
+    pub experimental: bool,
 }
 
 impl ImgEntry {
@@ -103,6 +111,7 @@ pub static CATALOG: &[ImgEntry] = &[ImgEntry {
     sizes: &[256, 384, 512],
     guidance: 0.0,
     speed_note: "about 2 minutes for a 512 x 512 picture and about 30 seconds for 256 x 256 on a 2-core laptop processor (an estimate from the arithmetic of the model, not measured); a faster computer takes less",
+    experimental: false,
 },
 ImgEntry {
     id: "sdxs-512-dreamshaper",
@@ -131,6 +140,7 @@ ImgEntry {
     sizes: &[256, 384, 512],
     guidance: 0.0,
     speed_note: "about 20 seconds for a 512 x 512 picture and about 5 seconds for 256 x 256 on a 2-core laptop processor (an estimate from the arithmetic of the model, not measured; about six times less work than SD-Turbo); a faster computer takes less",
+    experimental: false,
 },
 ImgEntry {
     id: "lcm-dreamshaper-v7",
@@ -164,6 +174,40 @@ ImgEntry {
     sizes: &[256, 384, 512],
     guidance: 8.0,
     speed_note: "about 6 minutes for a 512 x 512 picture in 4 steps and about 2 minutes for 256 x 256 on a 2-core laptop processor (measured once on such a laptop while other programs were busy, so take it as a rough upper figure; the first picture is slower while the 3.4 GB of weights are read from the disk); fewer steps are faster and a faster computer takes less",
+    experimental: false,
+},
+ImgEntry {
+    id: "sdxl-lightning-4step",
+    name: "SDXL-Lightning 4-step (ByteDance)",
+    family: "SDXL Lightning",
+    files: &[
+        // the distilled UNet is ByteDance's file; everything else is the stock text encoders, decoder and configs of SDXL base 1.0 (the
+        // Lightning repository does not repeat them). 5.1 GB for the UNet alone: the largest single file of any catalog model.
+        ImgFile { name: "unet.safetensors", url: concat_url!(LIGHTNING, "/sdxl_lightning_4step_unet.safetensors"), size: 5_135_149_736, sha256: "39a90a8a2a25c1372633c1e8eb1a96f85eab937bcb58cfc6ec9baf66242ec23c" },
+        ImgFile { name: "text_encoder.safetensors", url: concat_url!(SDXL_BASE, "/text_encoder/model.fp16.safetensors"), size: 246_144_152, sha256: "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd" },
+        ImgFile { name: "text_encoder_2.safetensors", url: concat_url!(SDXL_BASE, "/text_encoder_2/model.fp16.safetensors"), size: 1_389_382_176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4" },
+        ImgFile { name: "vae.safetensors", url: concat_url!(SDXL_BASE, "/vae/diffusion_pytorch_model.fp16.safetensors"), size: 167_335_342, sha256: "bcb60880a46b63dea58e9bc591abe15f8350bde47b405f9c38f4be70c6161e68" },
+        // tokenizer and tokenizer_2 of the SDXL repository are the same two files (same git blob ids) as the SD-Turbo ones hashed above
+        ImgFile { name: "vocab.json", url: concat_url!(SDXL_BASE, "/tokenizer/vocab.json"), size: 1_059_962, sha256: "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349" },
+        ImgFile { name: "merges.txt", url: concat_url!(SDXL_BASE, "/tokenizer/merges.txt"), size: 524_619, sha256: "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a" },
+        ImgFile { name: "text_encoder_config.json", url: concat_url!(SDXL_BASE, "/text_encoder/config.json"), size: 565, sha256: "39b8b2e4b1949e36969caa425b6c81c68bace99198dd9078ce05d16ad401fe7f" },
+        ImgFile { name: "unet_config.json", url: concat_url!(SDXL_BASE, "/unet/config.json"), size: 1680, sha256: "30ebc70750223e59006f7f2b4e1e6c102570aa19a9c4ae3e1fbe7591332dbae6" },
+        ImgFile { name: "vae_config.json", url: concat_url!(SDXL_BASE, "/vae/config.json"), size: 642, sha256: "0b331c8ac22ded5f9997a144a575c1d113d6169aff262c353f39015bd24a6264" },
+        ImgFile { name: "scheduler_config.json", url: concat_url!(SDXL_BASE, "/scheduler/scheduler_config.json"), size: 479, sha256: "af3e45a949aff8b8341ab8b811429ec03fee857a700a1d9477363e4fff9666e2" },
+        ImgFile { name: "LICENSE.md", url: concat_url!(LIGHTNING, "/LICENSE.md"), size: 14_143, sha256: "58a5efadd5103ca0906bfc86817ad2d02ebd0856a79e5034756cadd02fa97066" },
+        ImgFile { name: "LICENSE-sdxl-base.md", url: concat_url!(OPENRAIL_TEXT), size: 14_109, sha256: "19b6998b569b53ac1fc2158a8a3202c8699a9a4605b47075715d9c96be7fb6d0" },
+    ],
+    license: "CreativeML Open RAIL++-M",
+    license_url: "https://huggingface.co/ByteDance/SDXL-Lightning/blob/c9a24f48e1c025556787b0c58dd67a091ece2e44/LICENSE.md",
+    license_note: "Free to use, including commercially, under the CreativeML Open RAIL++-M license: it forbids a list of harmful uses and asks you to pass the same restrictions on if you share the model. The weights are ByteDance's distillation of Stability AI's SDXL base 1.0, which has the same license; both license texts are saved next to the model. The model is drawn for 1024 x 1024 pictures; smaller sizes are faster but less reliable. Pictures can be wrong: faces and hands may be distorted and the model cannot reliably write readable text. Experimental: the engine's SDXL path has been tested with small synthetic models, not yet compared with a reference picture.",
+    min_ram_mb: 8000,
+    default_steps: 4,
+    max_steps: 4,
+    default_size: 1024,
+    sizes: &[512, 768, 1024],
+    guidance: 0.0,
+    speed_note: "about 20 to 40 minutes for a 1024 x 1024 picture, 10 to 20 for 768 x 768 and 4 to 10 for 512 x 512 on a 2-core laptop processor (an estimate from the layer sizes: about 4 trillion multiply-adds per step at 1024 plus 5 for the decoder; not measured); it needs about 8 GB of free memory and the first picture also reads 5 GB from the disk; a faster computer takes less",
+    experimental: true,
 }];
 
 #[cfg(test)]
@@ -185,6 +229,7 @@ pub static TEST_ENTRY: ImgEntry = ImgEntry {
     sizes: &[256, 384, 512],
     guidance: 0.0,
     speed_note: "Test estimate.",
+    experimental: false,
 };
 
 /// A test-only model that needs far more memory than any computer has (the RAM refusal).
@@ -204,7 +249,19 @@ pub static TEST_HUGE: ImgEntry = ImgEntry {
     sizes: &[256],
     guidance: 0.0,
     speed_note: "Test estimate.",
+    experimental: false,
 };
+
+/// Whether the page shows the "experimental" badge for this model (the planted bugs of the tests flip it: `BURITI_PLANT_A21_IMGEXP=1` always false, `=2` always true).
+pub fn is_experimental(e: &ImgEntry) -> bool {
+    #[cfg(test)]
+    match std::env::var("BURITI_PLANT_A21_IMGEXP").as_deref() {
+        Ok("1") => return false,
+        Ok("2") => return true,
+        _ => {}
+    }
+    e.experimental
+}
 
 /// Entries the tests add at run time (leaked, never removed).
 #[cfg(test)]

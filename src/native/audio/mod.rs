@@ -15,6 +15,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod encoder;
+pub mod g4;
 pub mod mel;
 pub mod mmproj;
 pub mod prompt;
@@ -33,3 +34,6 @@ pub fn refuse_gpu(model_on_gpu: bool) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod g4_tests;

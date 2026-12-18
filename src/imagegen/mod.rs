@@ -28,13 +28,14 @@ pub mod ops;
 pub mod pipeline;
 pub mod png;
 pub mod sched;
+pub mod sdxl;
 pub mod taesd;
 pub mod unet;
 pub mod vae;
 pub mod weights;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
     path::Path,

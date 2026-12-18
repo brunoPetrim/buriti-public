@@ -21,6 +21,8 @@ pub mod gemma4;
 pub mod xml;
 pub(crate) mod clients;
 pub mod xml_forced;
+pub mod forced_more;
+pub mod incr;
 pub mod laguna;
 pub mod mistral;
 
@@ -107,10 +109,10 @@ impl ToolSupport {
                     ToolFormat::XmlChat { .. } => ("xml_chat", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
                     ToolFormat::MiniCpm { .. } => ("minicpm_xml", false, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                     ToolFormat::GlmXml { .. } => ("glm_xml", false, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
-                    ToolFormat::Mistral { .. } => ("mistral", false, "Mistral calls (`[TOOL_CALLS]`): the call is not constrained; one that does not parse (unknown function, arguments that are not a JSON object, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: the call marker is a control token that the byte grammar cannot write."),
-                    ToolFormat::Json3 { kind, .. } => (kind.name(), !matches!(kind, fam3::Kind::Granite3), "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
-                    ToolFormat::DeepSeek { .. } => ("deepseek_r1", false, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: a text grammar cannot produce special tokens."),
-                    ToolFormat::GigaChat { .. } => ("gigachat", false, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: a text grammar cannot produce special tokens."),
+                    ToolFormat::Mistral { .. } => ("mistral", true, "Mistral calls (`[TOOL_CALLS]`): the call is not constrained; one that does not parse (unknown function, arguments that are not a JSON object, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the `[TOOL_CALLS]` marker and arguments that match the schema."),
+                    ToolFormat::Json3 { kind, .. } => (kind.name(), true, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar (arguments that match the schema)."),
+                    ToolFormat::DeepSeek { .. } => ("deepseek_r1", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
+                    ToolFormat::GigaChat { .. } => ("gigachat", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
                     ToolFormat::Harmony { .. } => ("harmony", false, "Harmony calls (gpt-oss): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. Every function needs a `description`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                     ToolFormat::Gemma4 { .. } => ("gemma4", false, "Gemma 4 calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, a value outside an enum, cut off) is returned as text in `content` with `buriti_tool_call_error`. A tool whose schema uses a construct the Gemma 4 declaration writer does not cover is refused. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                 };
@@ -880,6 +882,9 @@ pub struct ToolStream {
     /// quantos bytes de `all` já saíram como `content`
     sent: usize,
     mode: Mode,
+    /// A19: the incremental reader of the call (`stream_fragments`), and the fragments it produced that nobody took yet
+    incr: Option<incr::Incr>,
+    frags: Vec<incr::Frag>,
 }
 
 pub struct Done {
@@ -894,11 +899,45 @@ impl ToolStream {
             ToolFormat::Llama3 => Mode::Undecided,
             _ => Mode::Pass,
         };
-        ToolStream { fmt: fmt.clone(), offered: offered.to_vec(), all: String::new(), sent: 0, mode }
+        ToolStream { fmt: fmt.clone(), offered: offered.to_vec(), all: String::new(), sent: 0, mode, incr: None, frags: Vec::new() }
+    }
+
+    /// A19 (G1 of `docs/AGENT-CLIENTS.md`): send the calls of the JSON formats in FRAGMENTS (`take_fragments`) as the model writes them, with `gen_id` making the
+    /// id of each call. The other formats are unchanged (the whole call at the end). Off by default: only the `/v1/chat/completions` stream turns it on.
+    pub fn stream_fragments(&mut self, gen_id: fn() -> String) {
+        self.stream_fragments_opt(gen_id, incr::STREAM_XML_ARGS);
+    }
+
+    /// As `stream_fragments`, with the XML family on or off (the tests of `incr_x.rs` turn it on; the program uses `incr::STREAM_XML_ARGS`).
+    pub(crate) fn stream_fragments_opt(&mut self, gen_id: fn() -> String, xml: bool) {
+        // the XML family (one argument per chunk, incr_x.rs) is OFF in the program: an argument already sent cannot be taken back, so a later bad value
+        // could no longer come back as text with the error (the protection pinned by `a_bad_xml_call_comes_back_as_text_with_the_error`); lead decision 2026-12-18
+        self.incr = incr::Incr::for_format(&self.fmt, &self.offered, gen_id).filter(|i| xml || !i.is_xml());
+    }
+
+    /// The fragments produced since the last call (always empty unless `stream_fragments` is on and the format supports it).
+    pub fn take_fragments(&mut self) -> Vec<incr::Frag> {
+        std::mem::take(&mut self.frags)
+    }
+
+    /// How many calls were started in fragments and what was sent for each (the id, the name and the concatenated arguments).
+    pub fn fragment_calls(&self) -> &[incr::Streamed] {
+        self.incr.as_ref().map(|i| i.calls()).unwrap_or(&[])
     }
 
     /// Recebe um pedaço de texto; devolve o que já pode sair como `content`.
     pub fn feed(&mut self, t: &str) -> String {
+        let live = self.feed_text(t);
+        if self.mode == Mode::Buffer {
+            if let Some(inc) = self.incr.as_mut() {
+                let f = inc.advance(&self.all, self.sent);
+                self.frags.extend(f);
+            }
+        }
+        live
+    }
+
+    fn feed_text(&mut self, t: &str) -> String {
         self.all.push_str(t);
         match self.fmt {
             ToolFormat::Hermes { .. } => self.feed_hermes(),
@@ -1085,7 +1124,10 @@ impl ToolStream {
     /// O modelo terminou: lê o texto inteiro e diz o que falta emitir.
     pub fn finish(&mut self, new_id: &mut dyn FnMut() -> String) -> Done {
         let outcome = parse_output(&self.fmt, &self.all, &self.offered, new_id);
-        let tail = if outcome.calls.is_empty() {
+        let tail = if outcome.calls.is_empty() && !self.fragment_calls().is_empty() {
+            // a call was already sent in fragments: its text is not repeated as content (the error says what went wrong)
+            String::new()
+        } else if outcome.calls.is_empty() {
             match self.fmt {
                 // a held call that was refused comes back as plain words, not as the marker characters
                 ToolFormat::Harmony { .. } => harmony::readable(&self.all).get(self.sent..).unwrap_or("").to_string(),

@@ -1553,3 +1553,7 @@ fn lora_p0_cost() {
         if hours_100k < 4.0 && best_peak_ck < 8.0 { "GO by the draft criteria (the lead decides)" } else { "REVISIT (the lead decides)" }
     );
 }
+
+// Step P1 (loss only on the assistant tokens, a faster head): a child module that reuses the private pieces above.
+#[path = "lora_p1.rs"]
+mod lora_p1;

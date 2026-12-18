@@ -118,7 +118,7 @@ impl<'a> Conv<'a> {
     }
 
     /// The arguments of a function: its `parameters` schema, which must describe an object. `$ref` is relative to it.
-    fn arguments(&mut self, schema: &'a Value) -> Result<u32, String> {
+    pub(crate) fn arguments(&mut self, schema: &'a Value) -> Result<u32, String> {
         let m = match schema {
             Value::Null => None,
             Value::Object(m) => Some(m),

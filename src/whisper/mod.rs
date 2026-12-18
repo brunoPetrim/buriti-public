@@ -77,6 +77,8 @@ pub struct Job {
     pub temperature: f32,
     /// segments with their real times are needed (`srt`, `vtt`, `verbose_json`)
     pub timed: bool,
+    /// word times are needed (`timestamp_granularities[]=word`): asks the server for token timestamps (A21-S26)
+    pub words: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +88,8 @@ pub struct Transcript {
     pub language: Option<String>,
     /// (start, end, text) in seconds; empty unless `Job::timed`
     pub segments: Vec<(f64, f64, String)>,
+    /// (start, end, word) in seconds, from the `words` of each segment of `verbose_json`; empty when the server gave none
+    pub words: Vec<(f64, f64, String)>,
 }
 
 fn random_hex(bytes: usize) -> String {
@@ -155,14 +159,19 @@ pub fn build_multipart(boundary: &str, fields: &[(&str, &str)], wav: &[u8]) -> V
 
 /// The text fields sent with a job. `language` is always sent: without it whisper-server assumes English.
 pub fn job_fields(job: &Job) -> Vec<(&'static str, String)> {
-    vec![
+    let mut f = vec![
         ("response_format", if job.timed { "verbose_json" } else { "json" }.to_string()),
         ("language", job.language.clone().unwrap_or_else(|| "auto".to_string())),
         ("temperature", format!("{}", job.temperature)),
         // 0 would become 60 and cut the segments every 60 characters
         ("max_len", "100000".to_string()),
         ("no_timestamps", "false".to_string()),
-    ]
+    ];
+    if job.words && !plant_words(3) {
+        // the server merges the tokens into the `words` of each segment only with token timestamps on (`verbose_json` turns them on too)
+        f.push(("token_timestamps", "true".to_string()));
+    }
+    f
 }
 
 fn bad_reply(why: impl AsRef<str>) -> String {
@@ -217,12 +226,16 @@ pub fn map_response(timed: bool, body: &[u8]) -> Result<Transcript, String> {
     }
     let top = v.get("text").and_then(Value::as_str).map(strip_blank_keep_lines);
     if !timed {
-        return Ok(Transcript { text: top.ok_or_else(|| bad_reply("no `text`"))?, language: None, segments: vec![] });
+        return Ok(Transcript { text: top.ok_or_else(|| bad_reply("no `text`"))?, language: None, segments: vec![], words: vec![] });
     }
     let list = v.get("segments").and_then(Value::as_array).ok_or_else(|| bad_reply("no `segments`"))?;
     let mut segments = Vec::with_capacity(list.len());
+    let mut words = Vec::new();
     let mut last_end = 0.0f64;
     for s in list {
+        if let Some(l) = s.get("words").and_then(Value::as_array) {
+            words.extend(words_of(l));
+        }
         let text = s.get("text").and_then(Value::as_str).ok_or_else(|| bad_reply("a segment has no `text`")).map(strip_blank)?;
         let time = |k: &str| s.get(k).and_then(Value::as_f64).filter(|t| t.is_finite() && *t >= 0.0).ok_or_else(|| bad_reply(format!("a segment has no valid `{k}`")));
         let (start, end) = (time("start")?, time("end")?);
@@ -236,7 +249,43 @@ pub fn map_response(timed: bool, body: &[u8]) -> Result<Transcript, String> {
     }
     let text = top.unwrap_or_else(|| segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" "));
     let language = v.get("language").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_string);
-    Ok(Transcript { text, language, segments })
+    Ok(Transcript { text, language, segments, words })
+}
+
+/// The `words` of one segment. whisper-server's entries are TOKENS (it only joins the pieces of one UTF-8 character): a token whose
+/// text starts with a space begins a word, one without (`ing`, `.`, `,`) continues the previous word, whose end time becomes its own.
+/// Entries without valid times are skipped (never guessed); the special tokens never arrive (the server drops them), and words that
+/// only hold a silence tag are removed after the merge.
+/// Planted defects of the word times (tests only; always false in the program): 1 = continuation tokens are not merged, 2 = the end
+/// of a merged word stays the end of its first token, 3 = `token_timestamps` is not sent.
+#[cfg(test)]
+pub(crate) fn plant_words(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A21_WORDS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+pub(crate) fn plant_words(_n: u32) -> bool {
+    false
+}
+
+fn words_of(list: &[Value]) -> Vec<(f64, f64, String)> {
+    let mut out: Vec<(f64, f64, String)> = Vec::new();
+    for w in list {
+        let time = |k: &str| w.get(k).and_then(Value::as_f64).filter(|t| t.is_finite() && *t >= 0.0);
+        let (Some(start), Some(end), Some(raw)) = (time("start"), time("end"), w.get("word").and_then(Value::as_str)) else { continue };
+        if end < start || raw.trim().is_empty() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if !raw.starts_with(char::is_whitespace) && !plant_words(1) => {
+                last.2.push_str(raw);
+                if !plant_words(2) {
+                    last.1 = end;
+                }
+            }
+            _ => out.push((start, end, raw.to_string())),
+        }
+    }
+    out.into_iter().map(|(a, z, t)| (a, z, strip_blank(&t))).filter(|w| !w.2.is_empty()).collect()
 }
 
 struct Running {

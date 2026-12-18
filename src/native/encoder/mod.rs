@@ -29,6 +29,7 @@ use crate::{
 };
 
 pub(crate) mod unigram;
+pub(crate) mod wordpiece;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +48,7 @@ fn planted(_id: u32) -> bool {
 }
 
 use unigram::Unigram;
+use wordpiece::WordPiece;
 
 /// Number of tokens per multiplication call (any value gives the same bits).
 pub const DEFAULT_CHUNK: usize = 64;
@@ -83,6 +85,8 @@ pub struct EncConfig {
 
 enum Tok {
     Ugm(Unigram),
+    /// BERT WordPiece (`tokenizer.ggml.model = bert`: bge-small, MiniLM, mxbai)
+    Wpm(WordPiece),
     Spm { tok: Box<Tokenizer>, bos: Option<u32>, eos: Option<u32> },
 }
 
@@ -181,8 +185,8 @@ pub fn supports(g: &Gguf) -> Result<&'static str, String> {
     let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?");
     let tok = g.meta.get("tokenizer.ggml.model").and_then(Value::as_str).unwrap_or("");
     match arch {
-        "bert" if tok == "t5" => Ok("bert"),
-        "bert" => Err(format!("the BERT file uses the tokenizer `{tok}`; only the SentencePiece unigram one (XLM-RoBERTa) is implemented")),
+        "bert" if tok == "t5" || tok == "bert" => Ok("bert"),
+        "bert" => Err(format!("the BERT file uses the tokenizer `{tok}`; only the SentencePiece unigram (XLM-RoBERTa) and the WordPiece (BERT) ones are implemented")),
         "gemma-embedding" => Ok("gemma-embedding"),
         other => Err(format!("`{other}` is not an encoder architecture of the own engine")),
     }
@@ -235,6 +239,7 @@ impl Encoder {
 
         // tokenizer
         let tok = match kind {
+            Kind::Bert if g.meta.get("tokenizer.ggml.model").and_then(Value::as_str) == Some("bert") => Tok::Wpm(WordPiece::from_gguf(&g)?),
             Kind::Bert => Tok::Ugm(Unigram::from_gguf(&g)?),
             Kind::Gemma => {
                 let t = Tokenizer::from_gguf(&g)?;
@@ -247,6 +252,7 @@ impl Encoder {
         };
         let n_vocab = match &tok {
             Tok::Ugm(u) => u.vocab_size(),
+            Tok::Wpm(w) => w.vocab_size(),
             Tok::Spm { tok, .. } => tok.vocab_size(),
         };
 
@@ -441,6 +447,7 @@ impl Encoder {
     pub fn encode(&self, text: &str) -> Vec<u32> {
         match &self.tok {
             Tok::Ugm(u) => u.encode_with_specials(text),
+            Tok::Wpm(w) => w.encode_with_specials(text),
             Tok::Spm { tok, bos, eos } => {
                 let mut ids: Vec<u32> = bos.iter().copied().collect();
                 ids.extend(tok.encode_plain(text));
@@ -454,6 +461,7 @@ impl Encoder {
     pub fn encode_pair(&self, query: &str, doc: &str) -> Result<Vec<u32>, String> {
         match &self.tok {
             Tok::Ugm(u) => Ok(u.encode_pair(query, doc)),
+            Tok::Wpm(_) => Err(bad("a WordPiece cross-encoder needs token-type ids for the second segment, which the encoder does not implement")),
             Tok::Spm { .. } => Err(bad("this model is not a cross-encoder")),
         }
     }

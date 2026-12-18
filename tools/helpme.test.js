@@ -2,7 +2,7 @@
 // with a fake page (a small DOM), a fake fetch and fake timers; no browser, no server. The scenarios are plain functions, so the same
 // checks also run against a MUTATED copy of the source with a bug planted on purpose (Start enabled with no model, Stop not wired,
 // the report copied without the server text, the GPU box usable with no adapter): each planted bug must make its scenario fail.
-// The English texts come from tools/fixtures/helpme-keys-en.json (the same file as the new keys handed to the translators).
+// The English texts come from the app itself (tools/lib-i18n-en.js reads web/i18n*.js).
 // Run: node --test tools/helpme.test.js
 const test = require("node:test");
 const assert = require("node:assert");
@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const WEB = path.join(__dirname, "..", "web");
 const SRC = fs.readFileSync(path.join(WEB, "helpme.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
-const KEYS = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "helpme-keys-en.json"), "utf8").replace(/^﻿/, ""));
+const KEYS = require("./lib-i18n-en").pick(/^(hm_|err_hm_)/); // the English texts of the app itself (web/i18n*.js), no copy to keep in step
 // the keys of the MLX choices (also in the new-keys file handed to the translators; the lead merges them into the fixture above)
 Object.assign(KEYS, {
   hm_mlx: "MLX folders (macOS only)",

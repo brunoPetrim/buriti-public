@@ -50,6 +50,8 @@ const FAMILIES = [
   { id: "mobilellama-2.7b", family: "MobileLLaMA 2.7B (Llama, Vicuna chat format, head dim 80)", def: false },
   { id: "granite-4.2-3b", family: "Granite 4.2 (dense)", def: false },
   { id: "smollm3-3b", family: "SmolLM3 (NoPE layers)", def: false },
+  { id: "lfm2.5-1.2b", family: "Liquid LFM2.5 (gated short convolutions)", def: false },
+  { id: "lfm3-1.7b", family: "Liquid LFM3 (convolutions, sliding window)", def: false },
   { id: "sea-lion-v4-4b", family: "Gemma-SEA-LION v4 4B (Gemma 3, text)", def: false },
   { id: "minicpm5-1b", family: "MiniCPM5 1B", def: false },
   { id: "minicpm5-2b", family: "MiniCPM5 2B", def: false },

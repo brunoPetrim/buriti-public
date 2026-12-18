@@ -109,6 +109,11 @@ fn set_vocab(b: &mut Build, model: &str, vocab: &[(String, f32, u8)]) {
 
 /// A tiny `bert` model of the bge-m3 kind (2 layers, 32 wide, 2 heads), optionally with the cross-encoder head.
 fn build_bert(seed: u64, q8: bool, rank: bool) -> Gguf {
+    build_bert_tok(seed, q8, rank, false)
+}
+
+/// The same tiny `bert` model; `wpm` swaps the SentencePiece vocabulary for a WordPiece one (`tokenizer.ggml.model = bert`).
+fn build_bert_tok(seed: u64, q8: bool, rank: bool, wpm: bool) -> Gguf {
     let mut b = Build::new(seed, q8);
     b.s("general.architecture", "bert");
     b.u("bert.block_count", 2);
@@ -121,6 +126,16 @@ fn build_bert(seed: u64, q8: bool, rank: bool) -> Gguf {
     if !rank {
         b.u("bert.pooling_type", 2);
     }
+    if wpm {
+        // as the llama.cpp converter writes a BERT vocabulary; no eos, CLS is the BOS
+        let vocab: Vec<(String, f32, u8)> = super::wordpiece::tests::vocab().iter().map(|t| (t.to_string(), 0.0, 1)).collect();
+        set_vocab(&mut b, "bert", &vocab);
+        b.u("tokenizer.ggml.bos_token_id", 2);
+        b.u("tokenizer.ggml.unknown_token_id", 1);
+        b.u("tokenizer.ggml.seperator_token_id", 3);
+        b.bo("tokenizer.ggml.add_bos_token", true);
+        b.bo("tokenizer.ggml.add_sep_token", true);
+    } else {
     set_vocab(&mut b, "t5", &ugm_vocab());
     b.u("tokenizer.ggml.bos_token_id", 0);
     b.u("tokenizer.ggml.eos_token_id", 2);
@@ -131,6 +146,7 @@ fn build_bert(seed: u64, q8: bool, rank: bool) -> Gguf {
     b.bo("tokenizer.ggml.add_sep_token", rank);
     b.bo("tokenizer.ggml.add_space_prefix", true);
     b.bo("tokenizer.ggml.remove_extra_whitespaces", true);
+    }
     b.mat("token_embd.weight", VOCAB, D, 0.8);
     b.mat("position_embd.weight", 16, D, 0.3);
     b.vecf("token_types.weight", D, 0.0, 0.2);
@@ -812,4 +828,33 @@ fn dump_encoder() {
     }
     std::fs::write(&out, serde_json::to_string(&res).unwrap()).unwrap();
     eprintln!("[dump_encoder] wrote {} rows to {out}", res.len());
+}
+
+// ------------------------------------------------------------------ WordPiece (BERT) models
+
+#[test]
+fn a_wordpiece_bert_loads_and_embeds() {
+    let _s = serial();
+    let g = build_bert_tok(31, false, false, true);
+    assert_eq!(supports(&g), Ok("bert"));
+    let e = Encoder::from_gguf(g, false).unwrap();
+    assert!(matches!(e.tok, Tok::Wpm(_)));
+    assert_eq!((e.kind, e.output, e.cfg.n_vocab), (Kind::Bert, Output::Pooled(Pooling::Cls), super::wordpiece::tests::vocab().len()));
+    // [CLS] hello , world ! [SEP]
+    let ids = e.encode("Hello, world!");
+    assert_eq!(ids, vec![2, 5, 11, 6, 10, 3]);
+    let v = e.forward(&ids, DEFAULT_CHUNK).unwrap();
+    assert!(v.len() >= D && v.iter().all(|x| x.is_finite()), "the vector is not finite");
+    // a pair is refused: the second segment needs token-type ids
+    assert!(e.encode_pair("a", "b").is_err());
+}
+
+#[test]
+fn a_bert_with_another_tokenizer_is_still_refused() {
+    let mut b = Build::new(5, false);
+    b.s("general.architecture", "bert");
+    set_vocab(&mut b, "gpt2", &ugm_vocab());
+    let g = b.b.finish();
+    let err = supports(&g).unwrap_err();
+    assert!(err.contains("gpt2") && err.contains("WordPiece"), "{err}");
 }

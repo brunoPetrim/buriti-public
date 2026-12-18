@@ -78,7 +78,8 @@ pub(super) fn mark_messages(msgs: &[ChatMsg], images: &[&ChatImage]) -> Vec<Chat
         .enumerate()
         .map(|(i, m)| {
             let c = m.content.replace(IMAGE_MARKER, "");
-            ChatMsg { role: m.role.clone(), content: if images.iter().any(|im| im.msg == i) { format!("{IMAGE_MARKER}{c}") } else { c } }
+            // one marker per image of the message (several images in one message are allowed on `/v1`)
+            ChatMsg { role: m.role.clone(), content: format!("{}{c}", IMAGE_MARKER.repeat(images.iter().filter(|im| im.msg == i).count().min(if crate::v1_images::plant_img(4) { 1 } else { usize::MAX }))) }
         })
         .collect()
 }

@@ -57,6 +57,15 @@ pub const MODELS: &[WhisperModel] = &[
         size: 574_041_195,
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     },
+    // large-v3 (32 decoder layers; the most accurate and the slowest on a CPU). Size and SHA-256 read from the Hugging Face tree listing
+    // of ggerganov/whisper.cpp (LFS oid) on 2026-12-17; the repository card says license: mit (not gated).
+    WhisperModel {
+        id: "largev3",
+        file: "ggml-large-v3-q5_0.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin",
+        size: 1_081_140_203,
+        sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static WhisperModel> {
@@ -86,6 +95,14 @@ mod tests {
         }
         assert_eq!(find("turbo").unwrap().file, "ggml-large-v3-turbo-q5_0.bin");
         assert!(find("large").is_none() && find("").is_none());
+        // A20-WHISPER-1: large-v3 q5_0, the last row (the order is from the lightest to the most accurate, and the fallback order)
+        let l = find("largev3").unwrap();
+        assert_eq!((l.file, l.size), ("ggml-large-v3-q5_0.bin", 1_081_140_203));
+        assert_eq!(l.sha256, "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1");
+        assert_eq!(MODELS.last().unwrap().id, "largev3");
+        assert_eq!(MODELS.len(), 6);
+        assert!(MODELS.windows(2).all(|w| w[0].id != w[1].id));
+        assert!(valid_id("largev3") && !valid_id("large-v3"));
         assert!(valid_id("") && valid_id("small") && !valid_id("../x"));
     }
 }

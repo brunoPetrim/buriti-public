@@ -2085,3 +2085,76 @@ fn real_file_ring_default_plan() {
     println!("default plan with {mb} MiB: stride {stride}, {slots} slots; ring after the prompt: {got:?}");
     assert_eq!(got, want);
 }
+
+// ------------------------------------------------------------------ one thread against N threads (A20-THREADS-1)
+
+/// Number of synthetic models `thread_model` builds.
+pub(crate) const THREAD_MODELS: usize = 4;
+
+/// The synthetic models of the "one thread equals N threads" test (`thread_tests.rs`): dense Qwen3.5 (two shapes), Qwen3.5-MoE and Qwen3-Next.
+/// F32 weights, loaded without repacking; the caller holds `LOCK` (the planted defects of this module are global).
+pub(crate) fn thread_model(i: usize) -> (&'static str, Model) {
+    let (name, sp) = [("qwen35 small", SMALL), ("qwen35 other", OTHER), ("qwen35moe", MOE35), ("qwen3next", NEXT)][i];
+    let (m, _w, path) = load_model(sp, 21, "thr");
+    let _ = std::fs::remove_file(&path);
+    (name, m)
+}
+
+// ------------------------------------------------------------------ NEON recurrence (A21-NEONKERN-1), emulated on x86
+
+/// Runs `gdn_head_generic` (the real one) and returns (state, output) for the data of `neon_gdn::sample`.
+fn neon_gdn_generic_run(s: usize, n: usize, seed: u64) -> (Vec<f32>, Vec<f32>) {
+    let (q, k, v, g, b, mut m) = super::neon_gdn::sample(s, n, seed);
+    let stride = s + 3;
+    let mut out = vec![0f32; n * s];
+    super::gdn_head_generic(s, n, &mut m, &q, stride, &k, stride, &v, stride, &g, &b, &mut out);
+    (m, out)
+}
+
+fn neon_gdn_kernel_run(s: usize, n: usize, seed: u64, chunk: usize) -> (Vec<f32>, Vec<f32>) {
+    let (q, k, v, g, b, mut m) = super::neon_gdn::sample(s, n, seed);
+    let stride = s + 3;
+    let mut out = vec![0f32; n * s];
+    let mut t = 0;
+    while t < n {
+        let c = chunk.min(n - t);
+        unsafe { super::neon_gdn::gdn_head_neon(s, c, &mut m, &q[t * stride..], stride, &k[t * stride..], stride, &v[t * stride..], stride, &g[t..t + c], &b[t..t + c], &mut out[t * s..(t + c) * s]) };
+        t += c;
+    }
+    (m, out)
+}
+
+const NEON_GDN_SHAPES: [(usize, usize); 8] = [(1, 3), (5, 2), (8, 1), (13, 4), (20, 5), (24, 2), (64, 7), (128, 3)];
+
+/// The NEON kernel (emulated) equals the real generic function bit for bit, state and output, for sizes with and without a
+/// scalar tail; the plain-Rust reference of its self-test equals the generic function too; a batch equals the tokens one by one.
+#[test]
+fn neon_gdn_kernel_equals_the_generic_path_bit_for_bit() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (i, (s, n)) in NEON_GDN_SHAPES.iter().enumerate() {
+        let seed = 700 + i as u64;
+        let (m0, o0) = neon_gdn_generic_run(*s, *n, seed);
+        for chunk in [*n, 1, 2] {
+            let (m1, o1) = neon_gdn_kernel_run(*s, *n, seed, chunk);
+            assert_eq!(bits(&m0), bits(&m1), "S={s} n={n} chunk={chunk}: state differs");
+            assert_eq!(bits(&o0), bits(&o1), "S={s} n={n} chunk={chunk}: output differs");
+        }
+        let (q, k, v, g, b, mut m) = super::neon_gdn::sample(*s, *n, seed);
+        let stride = s + 3;
+        let mut out = vec![0f32; n * s];
+        super::neon_gdn::gdn_head_reference(*s, *n, &mut m, &q, stride, &k, stride, &v, stride, &g, &b, &mut out);
+        assert_eq!(bits(&m0), bits(&m), "S={s}: reference state differs from the generic path");
+        assert_eq!(bits(&o0), bits(&out), "S={s}: reference output differs from the generic path");
+    }
+}
+
+/// Teeth: with a defect planted in the GENERIC function (the output scale, planted 8) the kernel/generic comparison must fail.
+#[test]
+fn neon_gdn_comparison_has_teeth() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    PLANT.store(8, Relaxed);
+    let (_, o0) = neon_gdn_generic_run(20, 3, 700);
+    PLANT.store(0, Relaxed);
+    let (_, o1) = neon_gdn_kernel_run(20, 3, 700, 3);
+    assert_ne!(bits(&o0), bits(&o1), "a planted generic defect went unnoticed");
+}

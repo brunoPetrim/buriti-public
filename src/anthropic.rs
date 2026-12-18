@@ -441,12 +441,13 @@ pub fn convert(body: &Value, raw: &str, count: bool) -> Result<Converted, String
     Ok(Converted { chat, raw, stream, thinking, stops, model, has_images })
 }
 
-/// The model the request means. The names clients send by default (`claude-...`) have no meaning here, and neither has `buriti`
-/// (the name the examples of the API screen use): they mean the loaded model. Any other name is one of `GET /v1/models`, and the
-/// chat core swaps to it if it is installed.
+/// The model the request means. The names clients send by default (`claude-...`) have no meaning here: they mean the loaded model.
+/// `buriti` (the name the examples of the API screen use) also means the loaded model, but it goes to the shared core as it is, so
+/// every route answers it the same way (`v1_swap::resolve`, A19-BURITI-1). Any other name is one of `GET /v1/models`, and the chat
+/// core swaps to it if it is installed.
 fn model_for_core(chat: &mut Value, requested: &str) {
     let r = requested.to_ascii_lowercase();
-    if r.starts_with("claude") || r == "buriti" {
+    if r.starts_with("claude") {
         if let Some(o) = chat.as_object_mut() {
             o.remove("model");
         }
@@ -870,6 +871,51 @@ fn parse(raw: &Bytes) -> Result<(Value, String), Response> {
     }
 }
 
+/// How long the stream may stay silent before a `ping` event goes out (a long prefill sends nothing for a long time, and
+/// proxies and SDK clients drop a connection that stays quiet). Short under test so the HTTP test needs no long wait.
+#[cfg(not(test))]
+const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(test)]
+const PING_EVERY: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// Test only: `BURITI_PLANT_A21_PING=<n>` plants defect `n` in the ping timer; never true outside the tests.
+fn plant_ping(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A21_PING").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// What `next_or_ping` found: the next item (`None` = the stream ended) or a silence that lasted until `wait` finished.
+#[derive(Debug, PartialEq)]
+enum Tick<T> {
+    Item(Option<T>),
+    Ping,
+}
+
+/// Waits for the next item of `s`; if `wait` (the silence timer) finishes first, answers `Ping`. An item that is already ready
+/// always wins over a finished timer, so a busy stream never gets a ping. The timer is a parameter so tests need no real time.
+async fn next_or_ping<S, W>(s: &mut S, wait: W) -> Tick<S::Item>
+where
+    S: Stream + Unpin,
+    W: std::future::Future<Output = ()>,
+{
+    if plant_ping(1) {
+        // planted: no timer at all
+        return Tick::Item(s.next().await);
+    }
+    if plant_ping(2) {
+        // planted: the timer wins over a ready item
+        tokio::select! {
+            biased;
+            _ = wait => return Tick::Ping,
+            v = s.next() => return Tick::Item(v),
+        }
+    }
+    tokio::select! {
+        biased;
+        v = s.next() => Tick::Item(v),
+        _ = wait => Tick::Ping,
+    }
+}
+
 struct Live {
     events: Pin<Box<dyn Stream<Item = Value> + Send>>,
     a: Assembler,
@@ -921,9 +967,13 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
                 if l.over {
                     return None;
                 }
-                let next = if l.a.early { None } else { l.events.next().await };
+                let next = if l.a.early { Tick::Item(None) } else { next_or_ping(&mut l.events, tokio::time::sleep(PING_EVERY)).await };
                 match next {
-                    Some(v) => {
+                    Tick::Ping => {
+                        // the model is still reading the prompt: keep the connection alive
+                        l.queue.push_back(sse(&ev("ping", json!({}))));
+                    }
+                    Tick::Item(Some(v)) => {
                         let evs = l.a.feed(&v);
                         l.queue.extend(evs.iter().map(sse));
                         if l.a.early || l.a.error.is_some() {
@@ -931,7 +981,7 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
                             l.over = true;
                         }
                     }
-                    None => {
+                    Tick::Item(None) => {
                         // an early stop already produced its events in `feed`
                         let evs = l.a.end();
                         l.queue.extend(evs.iter().map(sse));

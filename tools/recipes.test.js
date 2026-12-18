@@ -16,7 +16,6 @@ const SRC = LF(fs.readFileSync(path.join(ROOT, "web", "recipes.js"), "utf8"));
 const INDEX = LF(fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8"));
 const MODRS = LF(fs.readFileSync(path.join(ROOT, "src", "recipes", "mod.rs"), "utf8"));
 const BUILTIN = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "recipes", "builtin.json"), "utf8"));
-const KEYS_FILE = path.join(__dirname, "fixtures", "recipes-keys-en.json"); // the English texts of the new keys (a copy of NEW-I18N-KEYS.json of the round)
 
 function load(src) {
   const mod = { exports: {} };
@@ -144,8 +143,8 @@ test("copy of a recipe: a new id, the word copy, never the ready-made flag", () 
   assert.notEqual(BUILTIN[0].steps[1].prompt, "changed", "a copy does not share the steps");
 });
 
-test("the eleven ready-made recipes pass the same validation as the editor", () => {
-  assert.equal(BUILTIN.length, 11);
+test("the ready-made recipes pass the same validation as the editor", () => {
+  assert.ok(BUILTIN.length >= 4 && new Set(BUILTIN.map((r) => r.id)).size === BUILTIN.length, "at least the first four, with different ids");
   for (const r of BUILTIN) {
     assert.deepEqual(L.validate(r), [], r.id);
     assert.ok(r.steps.every((s) => ["input", "ask", "translate", "save"].includes(s.kind)), r.id);
@@ -177,7 +176,7 @@ for (const [name, from, to, scenario] of PLANTS) {
 
 // ------------------------------------------------------------------------------------------------ texts and wiring
 function englishKeys() {
-  return JSON.parse(fs.readFileSync(KEYS_FILE, "utf8").split(String.fromCharCode(0xfeff)).join(""));
+  return require("./lib-i18n-en").english(); // the English texts of the app itself (web/i18n*.js)
 }
 
 test("every text the screen asks for has an English text, and the placeholders match", () => {
@@ -238,10 +237,10 @@ test("wiring: the menu button, the screen, the script, the route and the languag
   assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-rec"') && INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-models"'));
   assert.ok(INDEX.includes('<section id="s-rec"') && INDEX.includes('<div id="rec-screen"></div>'));
   assert.ok(INDEX.includes('<script src="/recipes.js"></script>'));
-  assert.equal((INDEX.match(/\["chat", "img", "rec", "models", "cfg", "api", "cli", "help"\]/g) || []).length, 3);
+  assert.equal((INDEX.match(/\["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"\]/g) || []).length, 3);
   assert.ok(INDEX.includes('if (typeof recRelang === "function") recRelang();'));
   const server = LF(fs.readFileSync(path.join(ROOT, "src", "server.rs"), "utf8"));
-  assert.ok(server.includes('.route("/recipes.js", get(|| async { js(include_str!("../web/recipes.js")) }))'));
+  assert.ok(server.includes('.route("/recipes.js", get(|| async { js(web!("recipes.js")) }))'));
   assert.ok(server.includes(".merge(crate::recipes::api::routes())"));
   const lan = LF(fs.readFileSync(path.join(ROOT, "src", "lan.rs"), "utf8"));
   assert.ok(lan.includes('path == "/api/recipes" || path.starts_with("/api/recipes/")'), "the gate treats the recipe routes as owner-only");

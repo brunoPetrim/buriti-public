@@ -235,7 +235,7 @@ fn forced(kind: Kind, choice: ToolChoice, offered: &[&str]) -> Result<Option<std
 }
 
 #[test]
-fn forcing_works_for_phi_and_smollm3_and_is_refused_for_granite() {
+fn forcing_works_for_phi_smollm3_and_granite() {
     let g = forced(Kind::Phi4Mini, ToolChoice::Required, &["get_weather", "now"]).unwrap().unwrap();
     let good = "functools[{\"name\": \"get_weather\", \"arguments\": {\"city\":\"Paris\"}}]";
     assert!(g.matches(good.as_bytes()) && g.matches(b"functools[{\"name\": \"now\", \"arguments\": {}}]"));
@@ -247,15 +247,15 @@ fn forcing_works_for_phi_and_smollm3_and_is_refused_for_granite() {
     assert_eq!(summary(&o), [("get_weather".to_string(), "{\"city\":\"Paris\"}".to_string())]);
     let s = forced(Kind::SmolXml, ToolChoice::Named("now".into()), &["now"]).unwrap().unwrap();
     assert!(s.matches(b"<tool_call>\n{\"name\": \"now\", \"arguments\": {}}\n</tool_call>") && !s.matches(b"functools[{\"name\": \"now\", \"arguments\": {}}]"));
-    let e = forced(Kind::Granite3, ToolChoice::Required, &["now"]).err().expect("refused");
-    assert!(e.contains("Granite 3"), "{e}");
+    // A19: Granite 3 is enforced too (its opener is a special token the trie lets a grammar write; `forced_more_tests.rs`)
+    assert!(forced(Kind::Granite3, ToolChoice::Required, &["now"]).unwrap().is_some());
     // auto is never constrained
     assert!(forced(Kind::Granite3, ToolChoice::Auto, &["now"]).unwrap().is_none());
 }
 
 #[test]
 fn describe_names_the_format() {
-    for (kind, name, forced_choice) in [(Kind::SmolXml, "smollm3_xml", true), (Kind::Phi4Mini, "phi4mini_functools", true), (Kind::Granite3, "granite3_json", false)] {
+    for (kind, name, forced_choice) in [(Kind::SmolXml, "smollm3_xml", true), (Kind::Phi4Mini, "phi4mini_functools", true), (Kind::Granite3, "granite3_json", true)] {
         let d = ToolSupport::Yes(ToolFormat::Json3 { kind, schemas: vec![] }).describe();
         assert_eq!(d["supported"], json!(true));
         assert_eq!(d["format"], json!(name));

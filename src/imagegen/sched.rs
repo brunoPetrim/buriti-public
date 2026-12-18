@@ -17,6 +17,13 @@ pub enum BetaSchedule {
     Linear,
 }
 
+/// What the UNet predicts: the noise (every model so far) or the clean latent (the 1-step SDXL-Lightning checkpoint, `prediction_type` "sample").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Prediction {
+    Epsilon,
+    Sample,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchedConfig {
     pub train_steps: usize,
@@ -25,6 +32,7 @@ pub struct SchedConfig {
     pub beta_schedule: BetaSchedule,
     pub spacing: Spacing,
     pub steps_offset: usize,
+    pub prediction: Prediction,
 }
 
 impl SchedConfig {
@@ -37,6 +45,7 @@ impl SchedConfig {
             beta_schedule: BetaSchedule::ScaledLinear,
             spacing: Spacing::Trailing,
             steps_offset: 1,
+            prediction: Prediction::Epsilon,
         }
     }
 
@@ -73,9 +82,11 @@ impl SchedConfig {
             };
         }
         if let Some(s) = v.get("prediction_type").and_then(|x| x.as_str()) {
-            if s != "epsilon" {
-                return Err(format!("unsupported prediction_type {s:?} (only epsilon)"));
-            }
+            c.prediction = match s {
+                "epsilon" => Prediction::Epsilon,
+                "sample" => Prediction::Sample,
+                o => return Err(format!("unsupported prediction_type {o:?} (only epsilon and sample)")),
+            };
         }
         if c.train_steps < 2 {
             return Err("num_train_timesteps must be at least 2".into());
@@ -123,6 +134,7 @@ pub struct Schedule {
     pub sigmas: Vec<f64>,
     /// the standard deviation of the initial noise
     pub init_sigma: f64,
+    pub prediction: Prediction,
 }
 
 impl Schedule {
@@ -159,7 +171,7 @@ impl Schedule {
         sigmas.push(0.0);
         let smax = sigmas.iter().cloned().fold(0.0, f64::max);
         let init_sigma = if cfg.spacing == Spacing::Leading { (smax * smax + 1.0).sqrt() } else { smax };
-        Ok(Schedule { timesteps, sigmas, init_sigma })
+        Ok(Schedule { timesteps, sigmas, init_sigma, prediction: cfg.prediction })
     }
 
     pub fn steps(&self) -> usize {
@@ -185,6 +197,15 @@ impl Schedule {
             return Err("the UNet output and the latent have different shapes".into());
         }
         let d = (self.sigmas[k + 1] - self.sigmas[k]) as f32;
+        // x0 prediction (diffusers `prediction_type="sample"`): the output IS the clean latent; the derivative is (x - x0) / sigma
+        if self.prediction == Prediction::Sample && !super::sdxl::plant(11) {
+            let sig = self.sigmas[k] as f32;
+            for (a, b) in x.data.iter_mut().zip(&eps.data) {
+                let deriv = (*a - *b) / sig;
+                *a += deriv * d;
+            }
+            return Ok(());
+        }
         for (a, b) in x.data.iter_mut().zip(&eps.data) {
             *a += *b * d;
         }

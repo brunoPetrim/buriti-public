@@ -216,6 +216,31 @@ fn live() -> Option<Live> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// One plain line for `GET /v1/fim/plan` (`line_code` + `line`, English, not translated): who answers FIM requests now.
+/// FIM works with ANY model whose vocabulary has the FIM tokens (Qwen2.5-Coder, StarCoder2, ...), not only a dedicated one:
+/// without a dedicated model (or with the setting `off`) the chat model serves them.
+pub fn plan_line(enabled: bool, fim_model: Option<&str>, chat_model: &str, live_state: Option<&str>) -> (&'static str, String) {
+    #[cfg(test)]
+    if std::env::var("BURITI_PLANT_A21_FIMLINE").ok().as_deref() == Some("1") && !enabled {
+        return ("dedicated_ready", String::new()); // planted defect: the off setting is ignored
+    }
+    let chat = if chat_model.is_empty() { "the chat model" } else { chat_model };
+    let any = "FIM works with any model whose vocabulary has FIM tokens (for example Qwen2.5-Coder or StarCoder2).";
+    if !enabled {
+        return ("off", format!("The dedicated autocomplete model is turned off in Settings: {chat} serves FIM requests. {any}"));
+    }
+    let Some(m) = fim_model else {
+        return ("chat_model", format!("No dedicated autocomplete model is chosen: {chat} serves FIM requests. {any}"));
+    };
+    match live_state {
+        Some("ready") => ("dedicated_ready", format!("{m} serves FIM requests (loaded next to {chat}). {any}")),
+        Some("loading") => ("dedicated_loading", format!("{m} is loading; {chat} serves FIM requests meanwhile. {any}")),
+        Some("idle") => ("dedicated_idle", format!("{m} loads on the first FIM request; {chat} serves it meanwhile. {any}")),
+        Some("failed") => ("dedicated_failed", format!("{m} could not be used (see live.note); {chat} serves FIM requests. {any}")),
+        _ => ("chat_model", format!("{m} is chosen but not active (the plan says it does not fit, or the engine is not ready): {chat} serves FIM requests. {any}")),
+    }
+}
+
 /// `GET /v1/fim/plan`: o plano para a máquina agora (RAM e VRAM medidas), o estado real do modelo FIM e os candidatos da pasta de
 /// modelos (arquivos `.gguf` com "coder" ou "fim" no nome). Os mesmos campos servem à tela do Buriti.
 pub async fn plan_handler(State(st): State<Shared>) -> Response {
@@ -252,12 +277,16 @@ pub async fn plan_handler(State(st): State<Shared>) -> Response {
     })
     .await
     .unwrap_or_default();
+    let live_state = live().map(|l| l.state);
+    let fim_name = fim_file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
+    let (line_code, line) = plan_line(s.fim_mode != "off", fim_name.as_deref(), &chat_name, live_state);
     let live = live().map(|l| json!({ "state": l.state, "note": l.note, "model": l.model, "plan": l.plan }));
     Json(json!({
         "ram_total_mb": ram_total_mb, "ram_available_mb": ram_available_mb, "vram_mb": vram_mb,
         "chat_model": chat_name, "chat_on_gpu": chat_on_gpu,
         "fim_model": fim_file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()),
         "fim_mode_setting": s.fim_mode,
+        "line_code": line_code, "line": line,
         "current": current.to_json(),
         "live": live,
         "reference": { "catalog_fim_model_mb": REF_FIM_CATALOG_BYTES / 1_048_576, "small_fim_model_mb": REF_FIM_SMALL_BYTES / 1_048_576 },
@@ -357,6 +386,24 @@ mod tests {
             assert!(j.get(k).is_some(), "falta {k}");
         }
         assert_eq!(j["mode"], "dedicated");
+    }
+
+    #[test]
+    fn plan_line_says_who_serves_fim_and_that_any_fim_vocabulary_works() {
+        let (c, l) = plan_line(true, None, "qwen.gguf", None);
+        assert_eq!(c, "chat_model");
+        assert!(l.contains("qwen.gguf") && l.contains("any model whose vocabulary has FIM tokens"), "{l}");
+        // the setting off wins over a chosen model and over a ready one
+        assert_eq!(plan_line(false, Some("c.gguf"), "q.gguf", Some("ready")).0, "off");
+        assert_eq!(plan_line(true, Some("c.gguf"), "q.gguf", Some("ready")).0, "dedicated_ready");
+        assert_eq!(plan_line(true, Some("c.gguf"), "q.gguf", Some("loading")).0, "dedicated_loading");
+        assert_eq!(plan_line(true, Some("c.gguf"), "q.gguf", Some("idle")).0, "dedicated_idle");
+        assert_eq!(plan_line(true, Some("c.gguf"), "q.gguf", Some("failed")).0, "dedicated_failed");
+        // chosen but the plan kept it shared (live state off or missing)
+        assert_eq!(plan_line(true, Some("c.gguf"), "q.gguf", Some("off")).0, "chat_model");
+        assert_eq!(plan_line(true, Some("c.gguf"), "q.gguf", None).0, "chat_model");
+        assert!(plan_line(true, None, "", None).1.contains("the chat model"));
+        assert!(!plan_line(false, None, "q.gguf", None).1.is_empty());
     }
 
     #[test]

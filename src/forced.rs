@@ -17,7 +17,7 @@ use crate::{
 /// The most calls in one answer when the client asks for several. A forced answer is ONE call unless the request says
 /// `parallel_tool_calls: true`: allowed to repeat, a small model (Qwen3 0.6B, real run) kept writing calls until
 /// `max_tokens` cut the last one, which made the whole answer invalid.
-const MAX_CALLS: usize = 8;
+pub(crate) const MAX_CALLS: usize = 8;
 
 /// `None` when the choice does not force a call. `body` is the chat request, `offered` the names `tools::plan` kept.
 pub fn grammar(body: &Value, fmt: &ToolFormat, offered: &[String], choice: &ToolChoice) -> Result<Option<Arc<Grammar>>, String> {
@@ -55,11 +55,25 @@ pub fn grammar(body: &Value, fmt: &ToolFormat, offered: &[String], choice: &Tool
         ToolFormat::MiniCpm { .. } | ToolFormat::GlmXml { .. } | ToolFormat::Gemma4 { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the XML call format of this model yet; use \"auto\".".into()),
         // the call is a Harmony message (control tokens, header `to=functions.NAME`), not bytes this grammar builder can express: refuse, never silently relax
         ToolFormat::Harmony { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Harmony call format of gpt-oss yet; use \"auto\".".into()),
-        // the call starts with special tokens (`<|function_call|>`, the DeepSeek tool markers): the byte grammar can only produce text tokens
-        ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for this model: its call is written with special tokens, which the text grammar cannot produce; use \"auto\".".into()),
+        // A19: the call is written with special tokens (`[TOOL_CALLS]`, `<|tool_call|>`, the DeepSeek tool markers, `<|function_call|>`) that the trie lets a grammar
+        // produce (`tools/forced_more.rs`); the layouts are not expressible with `CallShape`, so each has its own grammar
+        ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } | ToolFormat::Mistral { .. } | ToolFormat::Json3 { kind: crate::tools::fam3::Kind::Granite3, .. } => {
+            use crate::tools::forced_more::{grammar_for_calls as more, Layout};
+            let layout = match fmt {
+                ToolFormat::DeepSeek { .. } => Layout::DeepSeek,
+                ToolFormat::GigaChat { .. } => Layout::GigaChat,
+                ToolFormat::Mistral { kind: crate::tools::mistral::Kind::Json } => Layout::MistralJson,
+                ToolFormat::Mistral { .. } => Layout::MistralArgs,
+                _ => Layout::Granite3,
+            };
+            let max_calls = if parallel && *choice == ToolChoice::Required && layout != Layout::GigaChat { MAX_CALLS } else { 1 };
+            let g = more(layout, &calls, max_calls).map_err(|e| format!("`tool_choice` cannot be enforced: {e}"))?;
+            if g.start().is_empty() {
+                return Err("`tool_choice` cannot be enforced: the grammar accepts no text.".into());
+            }
+            return Ok(Some(Arc::new(g)));
+        }
         ToolFormat::Json3 { kind, .. } => crate::tools::fam3::call_shape(*kind, parallel && *choice == ToolChoice::Required, MAX_CALLS)?,
-        // `[TOOL_CALLS]` is a control token (the byte grammar cannot write it) and the Ministral call has the name outside any JSON: not expressible with `CallShape`
-        ToolFormat::Mistral { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Mistral call format yet (the call marker is a control token); use \"auto\".".into()),
         ToolFormat::Hermes { .. } => CallShape {
             before: "<tool_call>\n{\"name\": ",
             middle: ", \"arguments\": ",

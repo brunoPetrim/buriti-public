@@ -8,6 +8,14 @@ use super::new_arch_tests::{lcg, tmp_path, T, W};
 use super::*;
 use crate::engine::ChatMsg;
 
+// the MTP drafter tests (a20) are a child of this module: they reuse its synthetic Gemma 4 models and the naive reference
+#[path = "gemma4_mtp_tests.rs"]
+mod mtp_tests;
+
+// A20-G4AUD: the audio wiring (prompt block, ready embeddings) is tested in a child module that reuses the synthetic models and vocabulary below
+#[path = "gemma4_audio_wire_tests.rs"]
+mod audio_wire;
+
 fn msg(role: &str, content: &str) -> ChatMsg {
     ChatMsg { role: role.into(), content: content.into() }
 }
@@ -343,6 +351,7 @@ fn write_model_cap(sp: &Spec, w: &[T], path: &std::path::Path, cap: f32) {
     h.u32("gemma4.rope.dimension_count", sp.hd_full as u32);
     h.u32("gemma4.rope.dimension_count_swa", sp.hd_swa as u32);
     h.f32("gemma4.final_logit_softcapping", cap);
+    moe_tests::moe_keys(&mut h, w); // A20: the expert keys of a MoE spec (nothing for the dense ones)
     bools(&mut h, "gemma4.attention.sliding_window_pattern", &sp.swa);
     g4_vocab(&mut h);
     h.str("tokenizer.chat_template", TMPL_LARGE);
@@ -502,6 +511,9 @@ fn reference_cap(sp: &Spec, w: &[T], tokens: &[u32], wrong: Wrong, cap: f32) -> 
             let up = lin(&xn, p("ffn_up"), sp.n_ff[li]);
             let m: Vec<f64> = gate.iter().zip(&up).map(|(&g, &u)| if wrong.silu { g / (1.0 + (-g).exp()) } else { gelu(g) } * u).collect();
             let mut d = lin(&m, p("ffn_down"), e);
+            if let Some(dd) = moe_tests::ref_combine(w, li, &x, &d) {
+                d = dd; // A20: a MoE layer: post_ffw_norm_1(dense) + post_ffw_norm_2(experts)
+            }
             if !wrong.no_post_ffn {
                 d = rms(&d, p("post_ffw_norm"));
             }
@@ -711,7 +723,7 @@ fn gemma4_refusals_and_gates() {
     assert_eq!(m.cfg.final_softcap, CAP);
     assert!(m.cfg.att_softcap == 0.0 && m.cfg.head_dim == 32 && m.cfg.n_layer == 6);
 
-    // a file with experts (the 26B-A4B) is refused with a clear message
+    // a file with experts but without the expert hyperparameters is refused with a clear message (a real MoE file loads: gemma4_moe_tests.rs)
     let mut h = W::default();
     h.str("general.architecture", "gemma4");
     h.u32("gemma4.block_count", 2);
@@ -722,7 +734,7 @@ fn gemma4_refusals_and_gates() {
     h.write(&[], &p2);
     let e = Model::load_with(&p2, false).err().expect("must be refused");
     let _ = std::fs::remove_file(&p2);
-    assert!(e.contains("experts"), "{e}");
+    assert!(e.contains("expert_used_count"), "{e}");
 
     // a shared layer whose source is of the other kind is refused (the pattern below puts a global layer where a local source is needed)
     let mut bad = e_like();
@@ -939,3 +951,25 @@ fn gemma4_real() {
     }
     println!("greedy reply ({:.0} s, measured under load): {:?}", t1.elapsed().as_secs_f64(), String::from_utf8_lossy(&out));
 }
+
+// a20 G4VIS: images in the chat prompt and image vectors in the engine
+#[path = "gemma4_vision_tests.rs"]
+mod vision_tests;
+// A20 draft: the 26B-A4B mixture of experts (synthetic model, f64 reference, batch == sequential, planted bugs)
+#[path = "gemma4_moe_tests.rs"]
+mod moe_tests;
+// A21-S32: the engine at the real 12B head geometry (head dimensions 256 / 512, 16 query heads, a group of 16), large gate values
+#[path = "gemma4_dims_tests.rs"]
+mod dims_tests;
+
+// ------------------------------------------------------------------ one thread against N threads (A20-THREADS-1)
+
+/// The synthetic models of the "one thread equals N threads" test (`thread_tests.rs`): the E-like (KV sharing, per-layer embeddings) and the 12B-like
+/// one, with the sliding buffer on (window 5, `chunk` 8, so a session of `RING_CTX` positions compacts the buffer several times).
+pub(crate) fn thread_model(i: usize) -> Model {
+    let sp = if i == 0 { e_like() } else { b_like() };
+    load_with_chunk(&sp, &weights(&sp, 5), 8)
+}
+
+/// Positions of the sessions of the thread test (the sliding buffer is on in a session of this size).
+pub(crate) const THREAD_CTX: usize = RING_CTX;

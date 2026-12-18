@@ -310,17 +310,15 @@ fn gigachat_render_hoists_only_a_leading_system_message_and_puts_the_declaration
 // ---------------------------------------------------------------- wiring
 
 #[test]
-fn the_new_formats_are_described_and_refuse_a_forced_choice() {
+fn the_new_formats_are_described_and_enforce_a_forced_choice() {
     for f in [ToolFormat::DeepSeek { schemas: vec![] }, ToolFormat::GigaChat { schemas: vec![] }] {
         let d = ToolSupport::Yes(f.clone()).describe();
         assert_eq!(d["supported"], true);
-        assert_eq!(d["forced_choice"], false);
+        assert_eq!(d["forced_choice"], true);
         assert!(d["format"] == "deepseek_r1" || d["format"] == "gigachat");
         let body: Value = serde_json::from_str(BODY).unwrap();
-        match crate::forced::grammar(&body, &f, &["get_weather".to_string()], &ToolChoice::Required) {
-            Err(e) => assert!(e.contains("special tokens"), "{e}"),
-            Ok(_) => panic!("a forced choice must be refused"),
-        }
+        // A19: enforced by a grammar that writes the special tokens (`tools/forced_more.rs`)
+        assert!(crate::forced::grammar(&body, &f, &["get_weather".to_string()], &ToolChoice::Required).unwrap().is_some());
         assert!(crate::forced::grammar(&body, &f, &["get_weather".to_string()], &ToolChoice::Auto).unwrap().is_none());
     }
     // the plan fills in the schemas the parser validates against

@@ -167,7 +167,7 @@ async fn the_recipe_routes_through_http() {
     let (code, v) = call(&r, "GET", "/recipes", None).await;
     assert_eq!(code, 200);
     let list = v["recipes"].as_array().unwrap();
-    assert_eq!(list.len(), 11);
+    assert_eq!(list.len(), super::builtin().len());
     assert!(list.iter().all(|x| x["builtin"] == true));
     assert!(v["limits"]["max_steps"].as_u64().unwrap() >= 2);
 
@@ -185,9 +185,10 @@ async fn the_recipe_routes_through_http() {
     let (code, _) = call(&r, "PUT", "/recipes/mine", Some(recipe_body("mine"))).await;
     assert_eq!(code, 200);
     let (_, v) = call(&r, "GET", "/recipes", None).await;
-    assert_eq!(v["recipes"].as_array().unwrap().len(), 12);
-    assert_eq!(v["recipes"][11]["id"], "mine");
-    assert_eq!(v["recipes"][11]["builtin"], false);
+    let nb = super::builtin().len();
+    assert_eq!(v["recipes"].as_array().unwrap().len(), nb + 1);
+    assert_eq!(v["recipes"][nb]["id"], "mine");
+    assert_eq!(v["recipes"][nb]["builtin"], false);
     let (code, v) = call(&r, "PUT", "/recipes/other", Some(recipe_body("mine"))).await;
     assert_eq!((code, code_in(&v).as_str()), (400, "err_recipe_invalid"), "the id must match the address");
     let (code, v) = call(&r, "PUT", "/recipes/summarize-document", Some(recipe_body("summarize-document"))).await;

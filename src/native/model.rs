@@ -47,7 +47,7 @@ pub(crate) mod glm_next;
 /// DeepSeek-V2 (MLA) against a naive f64 reference on a synthetic model.
 #[cfg(test)]
 #[path = "deepseek2/ds2_tests.rs"]
-mod ds2_tests;
+pub(crate) mod ds2_tests;
 
 // Laguna (Poolside): sigmoid-routed MoE with a shared expert, a softplus attention gate and two RoPE settings; own file, same pattern.
 #[path = "laguna/lag.rs"]
@@ -56,9 +56,12 @@ pub(crate) mod lag;
 // Gemma 4 text (`gemma4`: E2B, E4B, 12B; D243 draft): per-layer geometry, K==V, KV sharing, per-layer embeddings; own file, same pattern.
 #[path = "gemma4.rs"]
 pub(crate) mod gemma4;
+// Gemma 4 MTP drafter (`gemma4-assistant`, a20): a second small model that reads the chat model's cache; own file.
+#[path = "gemma4_mtp.rs"]
+pub(crate) mod gemma4_mtp;
 #[cfg(test)]
 #[path = "gemma4_tests.rs"]
-mod gemma4_tests;
+pub(crate) mod gemma4_tests;
 
 /// Gemma 2 contra uma referência ingênua em f64 e os formatos de chat novos (modelos sintéticos, D94), num arquivo à parte.
 #[cfg(test)]
@@ -205,6 +208,18 @@ pub(crate) fn moe_select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f3
 /// Pontuações do roteador para um token (produto em f32, sem quantizar a entrada).
 pub(crate) fn moe_logits(gate_inp: &[f32], h: &[f32]) -> Vec<f32> {
     gate_inp.chunks_exact(h.len()).map(|row| row.iter().zip(h).map(|(a, b)| a * b).sum()).collect()
+}
+
+/// Planted bugs of the round a19 tests: the value of `BURITI_PLANT_A19_<name>` (0 = off). Test builds only.
+#[cfg(test)]
+pub(crate) fn a19_plant(name: &str) -> u32 {
+    std::env::var(format!("BURITI_PLANT_A19_{name}")).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Planted bugs of the round a20 tests: the value of `BURITI_PLANT_A20_<name>` (0 = off). Test builds only.
+#[cfg(test)]
+pub(crate) fn a20_plant(name: &str) -> u32 {
+    std::env::var(format!("BURITI_PLANT_A20_{name}")).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 /// Ponteiro mutável que pode atravessar threads: o `matmat` o usa para que cada tarefa escreva só nas
@@ -516,7 +531,7 @@ impl Model {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let repack = repack && !((arch.ends_with("moe") || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next") && too_big_to_copy(g.mmap.len()));
+        let repack = repack && !((arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next") && too_big_to_copy(g.mmap.len()));
         if arch == "laguna" {
             return lag::load(g, repack);
         }
@@ -528,6 +543,10 @@ impl Model {
         }
         if arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" {
             return qwen35::load(g, repack, &arch);
+        }
+        // Liquid LFM2 (round a21, never run on a real file): the Qwen3.5 recurrent path with a gated short convolution
+        if arch == "lfm2" || arch == "lfm2moe" || arch == "lfm3" {
+            return qwen35::load_lfm2(g, repack, &arch);
         }
         if arch == "deepseek2" {
             return ds2::load(g, repack);
@@ -1094,6 +1113,13 @@ impl Model {
                 };
             }
         });
+        #[cfg(test)]
+        {
+            // planted bug of thread_tests: the decode result depends on a thread count that does not divide the rows
+            if a19_plant("THREADS") == 3 && rayon::current_num_threads() == 3 {
+                out[0] += 1e-3;
+            }
+        }
         let i = t.dtype as usize;
         MV_NS[i].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         MV_BYTES[i].fetch_add((t.rows * t.row_bytes) as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1196,8 +1222,9 @@ impl Model {
             return self.forward_batch_lag(l, s, tokens, start, want_logits);
         }
         if let Some(g) = &self.g4 {
-            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Gemma 4 text");
-            return self.forward_batch_g4(g, s, tokens, start, want_logits);
+            assert!(hidden.is_none(), "hidden states are not supported for Gemma 4 text");
+            // image vectors (a20 G4VIS) or ready embeddings (audio, A20-G4AUD): the Gemma 4 mmproj towers; without them this is the plain batch
+            return self.forward_batch_g4_embd(g, s, tokens, embds, start, want_logits);
         }
         let full = self.image_input_dim();
         assert!(embds.iter().all(|(i, v)| *i < n && (v.len() == self.cfg.n_embd || v.len() == full)), "image embedding with an invalid index or size");
@@ -1317,6 +1344,14 @@ impl Model {
                     let pos = start + i;
                     let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
                     kvv.attend(qg, t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
+                    #[cfg(test)]
+                    {
+                        // planted bugs of thread_tests (BURITI_PLANT_A19_THREADS): a result that depends on the thread count
+                        let (p, nt) = (a19_plant("THREADS"), rayon::current_num_threads());
+                        if idx == 0 && ((p == 1 && nt > 1) || (p == 2 && nt == 3)) {
+                            out[0] += 1e-3;
+                        }
+                    }
                 },
             );
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1418,6 +1453,13 @@ impl Model {
                 *o += w * d;
             }
         }
+        #[cfg(test)]
+        {
+            // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=4): the decode MoE result depends on a pool of exactly 7 threads
+            if a20_plant("THREADS") == 4 && rayon::current_num_threads() == 7 {
+                out[0] += 1e-2;
+            }
+        }
     }
 
     /// Como `moe_token` para `n` tokens: agrupa por especialista (um `matmat` por grupo). Os especialistas são percorridos
@@ -1448,6 +1490,13 @@ impl Model {
                 for (o, d) in out[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&down[j * n_embd..(j + 1) * n_embd]) {
                     *o += w * d;
                 }
+            }
+        }
+        #[cfg(test)]
+        {
+            // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=3): the batch MoE result depends on a pool of exactly 3 threads
+            if a20_plant("THREADS") == 3 && rayon::current_num_threads() == 3 {
+                out[0] += 1e-2;
             }
         }
     }

@@ -19,6 +19,10 @@ use crate::native::gguf::{Dtype, Gguf, GgufBuilder, Value};
 #[path = "convert.rs"]
 pub mod convert; // float folder -> GGUF file (D151)
 
+#[cfg(test)]
+#[path = "phi_gemma_tests.rs"]
+mod phi_gemma_tests; // a21: Phi-3 and Gemma 3 4B+ folders
+
 #[derive(Default)]
 pub struct BuildOpts {
     /// Test/export only: force float weights to this dtype (F16 reproduces what llama.cpp's converter writes). `None` keeps
@@ -40,6 +44,17 @@ pub struct BuildOpts {
 #[cfg(test)]
 thread_local! {
     pub(crate) static FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Round a21 planted bugs (`BURITI_PLANT_A21_<NAME>=1`, read only under `cfg(test)`; always false in the program).
+#[cfg(test)]
+pub(crate) fn plant(name: &str) -> bool {
+    std::env::var(format!("BURITI_PLANT_A21_{name}")).is_ok_and(|v| v == "1")
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant(_name: &str) -> bool {
+    false
 }
 
 /// Fault numbers: 1 inverse Q/K permutation, 2 untied head dropped, 3 tied head written, 4 no vocab padding,
@@ -68,7 +83,7 @@ fn missing(name: &str) -> String {
 }
 
 fn bad_rope(what: &str) -> String {
-    coded("err_hf_rope", &[what], format!("unsupported RoPE scaling: {what} (the own engine supports default, linear and llama3)"))
+    coded("err_hf_rope", &[what], format!("unsupported RoPE scaling: {what} (the own engine supports default, linear, llama3 and, for Phi-3, longrope)"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -78,6 +93,8 @@ fn bad_rope(what: &str) -> String {
 /// `general.architecture` of a `config.json`: qwen2 | qwen3 | llama (Mistral is llama); anything else is `err_hf_arch`.
 /// `model_type` and `architectures[0]` must both be recognised when present, and agree.
 pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
+    let view = text_view(cfg);
+    let cfg = &*view;
     let by_type = cfg.get("model_type").and_then(J::as_str);
     let by_arch = cfg.get("architectures").and_then(J::as_array).and_then(|a| a.first()).and_then(J::as_str);
     let from_type = |t: &str| match t {
@@ -85,6 +102,7 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
         "qwen3" => Some("qwen3"),
         "llama" | "mistral" => Some("llama"),
         "gemma3_text" => Some("gemma3"),
+        "phi3" => Some("phi3"),
         _ => None,
     };
     let from_arch = |n: &str| match n {
@@ -92,9 +110,10 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
         "Qwen3ForCausalLM" => Some("qwen3"),
         "LlamaForCausalLM" | "MistralForCausalLM" => Some("llama"),
         "Gemma3ForCausalLM" => Some("gemma3"),
+        "Phi3ForCausalLM" => Some("phi3"),
         _ => None,
     };
-    let refuse = |name: &str| coded("err_hf_arch", &[name], format!("architecture '{name}' is not supported (qwen2, qwen3, llama, mistral and the text-only gemma3 are)"));
+    let refuse = |name: &str| coded("err_hf_arch", &[name], format!("architecture '{name}' is not supported (qwen2, qwen3, llama, mistral, phi3 and gemma3 are)"));
     match (by_type, by_arch) {
         (None, None) => Err(refuse("?")),
         (Some(t), None) => from_type(t).ok_or_else(|| refuse(t)),
@@ -111,6 +130,58 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
     }
 }
 
+/// Gemma 3 4B and larger ship as `Gemma3ForConditionalGeneration`: `model_type = "gemma3"` with the language model in a nested
+/// `text_config` (the vision tower is ignored: text only, as the GGUF route does). The view is that `text_config` as a
+/// `gemma3_text` config, with the keys that live at the top level (quantization, token ids, tied head) copied in. Every
+/// other config is returned unchanged, so a `gemma3` config without `text_config` stays an unknown architecture.
+fn text_view(cfg: &J) -> std::borrow::Cow<'_, J> {
+    let ty = cfg.get("model_type").and_then(J::as_str);
+    let arch = cfg.get("architectures").and_then(J::as_array).and_then(|a| a.first()).and_then(J::as_str);
+    let nested = cfg.get("text_config").filter(|t| t.is_object());
+    let (true, Some(t), true) = (ty == Some("gemma3"), nested, arch.is_none_or(|a| a == "Gemma3ForConditionalGeneration")) else {
+        return std::borrow::Cow::Borrowed(cfg);
+    };
+    let mut v = t.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("model_type".into(), J::String("gemma3_text".into()));
+        o.insert("architectures".into(), J::Array(vec![J::String("Gemma3ForCausalLM".into())]));
+        for k in ["quantization", "quantization_config", "tie_word_embeddings", "bos_token_id", "eos_token_id", "pad_token_id"] {
+            if !o.contains_key(k) {
+                if let Some(x) = cfg.get(k) {
+                    o.insert(k.into(), x.clone());
+                }
+            }
+        }
+    }
+    std::borrow::Cow::Owned(v)
+}
+
+/// The values `Gemma3TextConfig` assumes when a key is absent (the 4B `text_config` carries only the hidden size, the layer
+/// count, the feed-forward width, the RoPE scaling and the window). The width, depth and feed-forward size have no default here.
+fn with_gemma_defaults(cfg: &J) -> J {
+    let mut v = cfg.clone();
+    let has_theta = rope_object(cfg).is_some_and(|o| o.get("rope_theta").is_some_and(|t| !t.is_null()));
+    if let Some(o) = v.as_object_mut() {
+        let mut put = |k: &str, d: J| {
+            if !o.contains_key(k) {
+                o.insert(k.into(), d);
+            }
+        };
+        put("vocab_size", J::from(262208u64));
+        put("num_attention_heads", J::from(8u64));
+        put("num_key_value_heads", J::from(4u64));
+        put("head_dim", J::from(if plant("GEMMA_DEFAULTS") { 128u64 } else { 256u64 }));
+        put("max_position_embeddings", J::from(131072u64));
+        put("rms_norm_eps", J::from(1e-6));
+        put("sliding_window", J::from(4096u64));
+        put("query_pre_attn_scalar", J::from(256u64));
+        if !has_theta {
+            put("rope_theta", J::from(1_000_000.0));
+        }
+    }
+    v
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rope {
     None,
@@ -118,6 +189,24 @@ enum Rope {
     Linear(f64),
     /// `rope_freqs.weight` (converter: `LlamaModel.generate_extra_tensors`)
     Llama3 { factor: f64, low: f64, high: f64, old_ctx: f64 },
+    /// Phi-3 `su` / `longrope`: the factor lists and the attention factor are in `Hp::phi`
+    LongRope,
+}
+
+/// Phi-3 / Phi-3.5 / Phi-4-mini (the converter's `Phi3MiniModel`).
+struct PhiHp {
+    window: Option<usize>,
+    orig_ctx: Option<usize>,
+    /// `rope.dimension_count`: `int(partial_rotary_factor * hidden) / heads` (all of the head when the key is absent)
+    rot_dims: usize,
+    longrope: Option<LongRope>,
+}
+
+struct LongRope {
+    short: Vec<f32>,
+    long: Vec<f32>,
+    /// `sqrt(1 + ln(max_pos / orig) / ln(orig))` above 1x, else 1
+    attn: f64,
 }
 
 struct Hp {
@@ -137,6 +226,8 @@ struct Hp {
     rope: Rope,
     /// Gemma 3 only (D154): sliding window, every `pattern`-th layer is global, theta of the local layers
     gemma: Option<GemmaHp>,
+    /// Phi-3 only
+    phi: Option<PhiHp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,6 +310,7 @@ fn parse_rope(cfg: &J, arch: &str) -> Result<(f64, Rope), String> {
             }
             Rope::Linear(factor)
         }
+        Some("su" | "longrope") if arch == "phi3" => Rope::LongRope,
         Some("llama3") if arch == "llama" => {
             let (factor, low, high, old_ctx) = (f("factor", Some(8.0))?, f("low_freq_factor", Some(1.0))?, f("high_freq_factor", Some(4.0))?, f("original_max_position_embeddings", Some(8192.0))?);
             if factor <= 0.0 || low <= 0.0 || high <= low || old_ctx <= 0.0 {
@@ -235,7 +327,15 @@ fn parse_hp(cfg: &J) -> Result<Hp, String> {
     if !cfg.is_object() {
         return Err(bad_cfg("config.json is not an object"));
     }
-    let arch = gguf_arch_of_config(cfg)?;
+    let view = text_view(cfg);
+    let arch = gguf_arch_of_config(&view)?;
+    let defaulted;
+    let cfg = if arch == "gemma3" {
+        defaulted = with_gemma_defaults(&view);
+        &defaulted
+    } else {
+        &*view
+    };
     let layers = req_count(cfg, "num_hidden_layers")?;
     let n_embd = req_count(cfg, "hidden_size")?;
     let n_ff = req_count(cfg, "intermediate_size")?;
@@ -246,7 +346,7 @@ fn parse_hp(cfg: &J) -> Result<Hp, String> {
     let ctx = opt_count(cfg, "max_position_embeddings")?.unwrap_or(4096);
     let eps = opt_float(cfg, "rms_norm_eps")?.unwrap_or(1e-6);
     let (theta, rope) = parse_rope(cfg, arch)?;
-    let gemma = if arch == "gemma3" { Some(parse_gemma(cfg, head_dim_cfg, rope)?) } else { None };
+    let gemma = if arch == "gemma3" { Some(parse_gemma(cfg, head_dim_cfg, rope, layers)?) } else { None };
     let tie = cfg.get("tie_word_embeddings").and_then(J::as_bool);
     const MAX: usize = 1 << 24;
     if layers == 0 || layers > 1024 || n_embd == 0 || n_ff == 0 || n_head == 0 || n_kv == 0 || vocab == 0 || [n_embd, n_ff, n_head, n_kv, vocab, ctx].iter().any(|v| *v > MAX) {
@@ -266,13 +366,67 @@ fn parse_hp(cfg: &J) -> Result<Hp, String> {
     if n_head.checked_mul(hd).is_none_or(|q| q > MAX) {
         return Err(bad_cfg("attention width out of range"));
     }
-    Ok(Hp { arch, layers, n_embd, n_ff, n_head, n_kv, head_dim_cfg, ctx, eps, theta, vocab, tie, rope, gemma })
+    let phi = if arch == "phi3" { Some(parse_phi(cfg, n_embd, n_head, ctx, rope)?) } else { None };
+    Ok(Hp { arch, layers, n_embd, n_ff, n_head, n_kv, head_dim_cfg, ctx, eps, theta, vocab, tie, rope, gemma, phi })
+}
+
+/// What the own engine's Phi-3 path implements (the fused `qkv_proj` and `gate_up_proj` are kept fused, as llama.cpp's GGUF
+/// keeps them): SiLU, no attention bias, a sliding window, partial rotary dimensions, and the `longrope` / `su` factor lists
+/// with the attention factor of the converter (`Phi3MiniModel.generate_extra_tensors`).
+fn parse_phi(cfg: &J, n_embd: usize, n_head: usize, ctx: usize, rope: Rope) -> Result<PhiHp, String> {
+    if !matches!(cfg.get("hidden_act").and_then(J::as_str), Some("silu") | None) {
+        return Err(bad_cfg("hidden_act must be silu for phi3"));
+    }
+    if cfg.get("attention_bias").and_then(J::as_bool) == Some(true) {
+        return Err(bad_cfg("attention_bias is not supported for phi3"));
+    }
+    let window = opt_count(cfg, "sliding_window")?.filter(|w| *w > 0);
+    let partial = opt_float(cfg, "partial_rotary_factor")?.unwrap_or(1.0);
+    if partial <= 0.0 || partial > 1.0 {
+        return Err(bad_cfg("partial_rotary_factor must be in (0, 1]"));
+    }
+    // the converter: rope_dims = int(partial_rotary_factor * n_embd) // n_head
+    let rot_dims = (partial * n_embd as f64) as usize / n_head;
+    if rot_dims == 0 || rot_dims % 2 != 0 || rot_dims > n_embd / n_head {
+        return Err(bad_cfg("the rotary dimension count of phi3 is not valid"));
+    }
+    let obj = rope_object(cfg);
+    let orig_ctx = match opt_count(cfg, "original_max_position_embeddings")? {
+        Some(o) => Some(o),
+        None => obj.map(|o| opt_count(o, "original_max_position_embeddings")).transpose()?.flatten(),
+    };
+    let longrope = if rope == Rope::LongRope {
+        let o = obj.ok_or_else(|| bad_rope("longrope without its parameters"))?;
+        let orig = orig_ctx.filter(|o| *o > 1).ok_or_else(|| bad_rope("longrope needs original_max_position_embeddings"))?;
+        if cfg.get("max_position_embeddings").is_none_or(J::is_null) {
+            return Err(bad_rope("longrope needs max_position_embeddings"));
+        }
+        let list = |k: &str| -> Result<Vec<f32>, String> {
+            let a = o.get(k).and_then(J::as_array).ok_or_else(|| bad_rope(&format!("{k} is missing")))?;
+            if a.len() != rot_dims / 2 {
+                return Err(bad_rope(&format!("{k} has {} values; expected {}", a.len(), rot_dims / 2)));
+            }
+            a.iter().map(|v| v.as_f64().filter(|f| f.is_finite() && *f > 0.0).map(|f| f as f32).ok_or_else(|| bad_rope(&format!("{k} holds a value that is not a positive number")))).collect()
+        };
+        let (short, long) = (list("short_factor")?, list("long_factor")?);
+        let scale = ctx as f64 / orig as f64;
+        let attn = if scale > 1.0 && !plant("LONGROPE_ATTN") { (1.0 + scale.ln() / (orig as f64).ln()).sqrt() } else { 1.0 };
+        if let Some(a) = opt_float(o, "attention_factor")? {
+            if (a - attn).abs() > 1e-6 {
+                return Err(bad_rope("attention_factor differs from the one the converter computes"));
+            }
+        }
+        Some(LongRope { short, long, attn })
+    } else {
+        None
+    };
+    Ok(PhiHp { window, orig_ctx, rot_dims: if plant("PHI_PARTIAL") { n_embd / n_head } else { rot_dims }, longrope })
 }
 
 /// What the own engine's Gemma 3 path implements, checked here so that anything else is refused instead of run wrongly:
 /// GeGLU with the tanh GELU, no soft-capping, no RoPE scaling (the 4B and larger use linear scaling on the global layers),
 /// attention scale `query_pre_attn_scalar == head_dim`, a sliding window with a local/global pattern.
-fn parse_gemma(cfg: &J, head_dim: Option<usize>, rope: Rope) -> Result<GemmaHp, String> {
+fn parse_gemma(cfg: &J, head_dim: Option<usize>, rope: Rope, layers: usize) -> Result<GemmaHp, String> {
     let hd = head_dim.ok_or_else(|| bad_cfg("head_dim is missing"))?;
     if !matches!(cfg.get("hidden_activation").and_then(J::as_str), Some("gelu_pytorch_tanh") | None) {
         return Err(bad_cfg("hidden_activation must be gelu_pytorch_tanh"));
@@ -282,20 +436,32 @@ fn parse_gemma(cfg: &J, head_dim: Option<usize>, rope: Rope) -> Result<GemmaHp, 
             return Err(bad_cfg(&format!("{k} is not supported for gemma3")));
         }
     }
-    if rope != Rope::None || cfg.get("rope_scaling").is_some_and(|v| !v.is_null()) {
-        return Err(bad_rope("gemma3 with rope scaling (only the 1B has none)"));
+    // the 4B and larger scale the RoPE of the GLOBAL layers linearly (`rope_scaling {rope_type: linear, factor}`); the engine
+    // applies `rope.scaling.*` to the global frequencies only and gives the local layers their own base
+    if !matches!(rope, Rope::None | Rope::Linear(_)) {
+        return Err(bad_rope("gemma3 supports only linear RoPE scaling"));
     }
     if opt_count(cfg, "query_pre_attn_scalar")?.is_some_and(|q| q != hd) {
-        return Err(bad_cfg("query_pre_attn_scalar differs from head_dim"));
+        return Err(bad_cfg("query_pre_attn_scalar differs from head_dim (Gemma 3 27B scales attention by hidden/heads; the own engine does not)"));
     }
     let window = req_count(cfg, "sliding_window")?;
     let pattern = opt_count(cfg, "sliding_window_pattern")?.unwrap_or(6);
     if window == 0 || pattern == 0 || window > 1 << 24 || pattern > 1024 {
         return Err(bad_cfg("sliding_window out of range"));
     }
-    let theta_local = opt_float(cfg, "rope_local_base_freq")?.unwrap_or(10000.0);
+    // transformers 5 nests it as `rope_parameters.sliding_attention.rope_theta`
+    let nested_local = cfg.get("rope_parameters").and_then(|p| p.get("sliding_attention")).filter(|v| v.is_object()).map(|o| opt_float(o, "rope_theta")).transpose()?.flatten();
+    let theta_local = opt_float(cfg, "rope_local_base_freq")?.or(nested_local).unwrap_or(10000.0);
     if theta_local <= 0.0 {
         return Err(bad_cfg("rope_local_base_freq must be positive"));
+    }
+    // `layer_types` (newer configs) must say what the pattern says: every `pattern`-th layer is global, the rest are local
+    if let Some(types) = cfg.get("layer_types").filter(|v| !v.is_null()) {
+        let a = types.as_array().filter(|a| a.len() == layers).ok_or_else(|| bad_cfg("layer_types does not list every layer"))?;
+        let ok = a.iter().enumerate().all(|(i, t)| t.as_str() == Some(if i % pattern < pattern - 1 { "sliding_attention" } else { "full_attention" }));
+        if !ok && !plant("GEMMA_LAYERTYPES") {
+            return Err(bad_cfg("layer_types does not follow the local/global pattern of sliding_window_pattern"));
+        }
     }
     Ok(GemmaHp { window, pattern, theta_local })
 }
@@ -611,24 +777,32 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
         (None, None)
     };
 
-    p.linear("model.embed_tokens", "token_embd.weight", hp.vocab, e, None)?;
+    // where the language model lives: `model` (text-only), or `language_model.model` / `model.language_model` in the Gemma 3
+    // 4B and larger (the folder also holds a vision tower and a projector, which are never read)
+    let root = if hp.arch == "gemma3" && !plant("GEMMA_PREFIX") {
+        ["model", "language_model.model", "model.language_model"].into_iter().find(|r| st.get(&format!("{r}.embed_tokens.weight")).is_some()).unwrap_or("model")
+    } else {
+        "model"
+    };
+    let head = ["lm_head", "language_model.lm_head"].into_iter().find(|h| st.get(&format!("{h}.weight")).is_some());
+    p.linear(&format!("{root}.embed_tokens"), "token_embd.weight", hp.vocab, e, None)?;
     // tied head: no `output.weight` (the engine falls back to `token_embd.weight`, model.rs). A missing flag means "by presence".
-    let tied = hp.tie.unwrap_or(st.get("lm_head.weight").is_none());
+    let tied = hp.tie.unwrap_or(head.is_none());
     if tied {
         if fault(3) {
-            p.linear("model.embed_tokens", "output.weight", hp.vocab, e, None)?; // the planted bug: written although tied
+            p.linear(&format!("{root}.embed_tokens"), "output.weight", hp.vocab, e, None)?; // the planted bug: written although tied
         }
     } else if !fault(2) {
-        p.linear("lm_head", "output.weight", hp.vocab, e, None)?;
+        p.linear(head.unwrap_or("lm_head"), "output.weight", hp.vocab, e, None)?;
     }
     if hp.arch == "gemma3" {
-        p.norm_plus_one("model.norm.weight", "output_norm.weight", e)?;
+        p.norm_plus_one(&format!("{root}.norm.weight"), "output_norm.weight", e)?;
     } else {
-        p.vector("model.norm.weight", "output_norm.weight", e, None)?;
+        p.vector(&format!("{root}.norm.weight"), "output_norm.weight", e, None)?;
     }
 
     for i in 0..hp.layers {
-        let l = |s: &str| format!("model.layers.{i}.{s}");
+        let l = |s: &str| format!("{root}.layers.{i}.{s}");
         let g = |s: &str| format!("blk.{i}.{s}");
         if hp.arch == "gemma3" {
             // four norms per layer; the names of the converter (`Gemma3Model`): pre-attention, post-attention, pre-MLP, post-MLP
@@ -640,13 +814,31 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
             p.vector(&l("input_layernorm.weight"), &g("attn_norm.weight"), e, None)?;
             p.vector(&l("post_attention_layernorm.weight"), &g("ffn_norm.weight"), e, None)?;
         }
-        p.linear(&l("self_attn.q_proj"), &g("attn_q.weight"), q_rows, e, perm_q.as_deref())?;
-        p.linear(&l("self_attn.k_proj"), &g("attn_k.weight"), kv_rows, e, perm_k.as_deref())?;
-        p.linear(&l("self_attn.v_proj"), &g("attn_v.weight"), kv_rows, e, None)?;
-        p.linear(&l("self_attn.o_proj"), &g("attn_output.weight"), e, q_rows, None)?;
-        p.linear(&l("mlp.gate_proj"), &g("ffn_gate.weight"), hp.n_ff, e, None)?;
-        p.linear(&l("mlp.up_proj"), &g("ffn_up.weight"), hp.n_ff, e, None)?;
-        p.linear(&l("mlp.down_proj"), &g("ffn_down.weight"), e, hp.n_ff, None)?;
+        if hp.arch == "phi3" {
+            // Phi-3 keeps Q, K and V fused (`qkv_proj`, rows [Q | K | V]) and gate and up fused (`gate_up_proj`, rows [gate | up]),
+            // exactly as llama.cpp's GGUF does (`attn_qkv`, and `ffn_up` with 2 * n_ff rows); the engine slices them (model.rs).
+            // No Q/K permutation: Phi-3 uses the NeoX RoPE pairing the HF weights already have.
+            let swap_kv: Vec<u32>;
+            let qkv_perm = if plant("PHI_ROWS") {
+                // the planted bug: the K and V blocks trade places
+                swap_kv = (0..q_rows + 2 * kv_rows).map(|r| (if r < q_rows { r } else if r < q_rows + kv_rows { r + kv_rows } else { r - kv_rows }) as u32).collect();
+                Some(swap_kv.as_slice())
+            } else {
+                None
+            };
+            p.linear(&l("self_attn.qkv_proj"), &g("attn_qkv.weight"), q_rows + 2 * kv_rows, e, qkv_perm)?;
+            p.linear(&l("self_attn.o_proj"), &g("attn_output.weight"), e, q_rows, None)?;
+            p.linear(&l("mlp.gate_up_proj"), &g("ffn_up.weight"), 2 * hp.n_ff, e, None)?;
+            p.linear(&l("mlp.down_proj"), &g("ffn_down.weight"), e, hp.n_ff, None)?;
+        } else {
+            p.linear(&l("self_attn.q_proj"), &g("attn_q.weight"), q_rows, e, perm_q.as_deref())?;
+            p.linear(&l("self_attn.k_proj"), &g("attn_k.weight"), kv_rows, e, perm_k.as_deref())?;
+            p.linear(&l("self_attn.v_proj"), &g("attn_v.weight"), kv_rows, e, None)?;
+            p.linear(&l("self_attn.o_proj"), &g("attn_output.weight"), e, q_rows, None)?;
+            p.linear(&l("mlp.gate_proj"), &g("ffn_gate.weight"), hp.n_ff, e, None)?;
+            p.linear(&l("mlp.up_proj"), &g("ffn_up.weight"), hp.n_ff, e, None)?;
+            p.linear(&l("mlp.down_proj"), &g("ffn_down.weight"), e, hp.n_ff, None)?;
+        }
         // q/k/v biases (Qwen2) are optional; the engine has no bias for the output projection or the MLP
         for (hf, gn, rows, perm) in [("q_proj", "attn_q.bias", q_rows, perm_q.as_deref()), ("k_proj", "attn_k.bias", kv_rows, perm_k.as_deref()), ("v_proj", "attn_v.bias", kv_rows, None)] {
             let name = l(&format!("self_attn.{hf}.bias"));
@@ -655,7 +847,7 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
                 p.vector(&name, &g(gn), rows, if fault(6) { None } else { perm })?;
             }
         }
-        for unsupported in ["self_attn.o_proj.bias", "mlp.gate_proj.bias", "mlp.up_proj.bias", "mlp.down_proj.bias"] {
+        for unsupported in ["self_attn.o_proj.bias", "self_attn.qkv_proj.bias", "mlp.gate_proj.bias", "mlp.up_proj.bias", "mlp.gate_up_proj.bias", "mlp.down_proj.bias"] {
             if st.get(&l(unsupported)).is_some() {
                 return Err(bad_cfg(&format!("{} exists: biases on the output projection or the MLP are not supported", l(unsupported))));
             }
@@ -671,6 +863,13 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
     if let Rope::Llama3 { factor, low, high, old_ctx } = hp.rope {
         let v = llama3_rope_freqs(hp.theta, hd, factor, low, high, old_ctx);
         p.items.push(Item { name: "rope_freqs.weight".into(), dims: vec![v.len()], dtype: Dtype::F32, kind: Kind::Gen(v) });
+    }
+    // Phi-3 longrope: the two factor tensors the converter writes (`rope_factors_long.weight`, `rope_factors_short.weight`, F32)
+    if let Some(lr) = hp.phi.as_ref().and_then(|ph| ph.longrope.as_ref()) {
+        let (long, short) = if plant("LONGROPE_SWAP") { (lr.short.clone(), lr.long.clone()) } else { (lr.long.clone(), lr.short.clone()) };
+        for (name, v) in [("rope_factors_long.weight", long), ("rope_factors_short.weight", short)] {
+            p.items.push(Item { name: name.into(), dims: vec![v.len()], dtype: Dtype::F32, kind: Kind::Gen(v) });
+        }
     }
     Ok(p.items)
 }
@@ -716,12 +915,24 @@ fn set_meta(b: &mut GgufBuilder, hp: &Hp) {
     if a == "llama" {
         b.set(&k("rope.dimension_count"), u(hp.head_dim()));
     }
+    if let Some(ph) = &hp.phi {
+        b.set(&k("rope.dimension_count"), u(ph.rot_dims));
+        if let Some(w) = ph.window {
+            b.set(&k("attention.sliding_window"), u(w));
+        }
+        if let Some(o) = ph.orig_ctx {
+            b.set(&k("rope.scaling.original_context_length"), u(o));
+        }
+        if let Some(lr) = &ph.longrope {
+            b.set(&k("rope.scaling.attn_factor"), f32_value(lr.attn));
+        }
+    }
     if let Some(g) = hp.gemma {
         b.set(&k("attention.sliding_window"), u(g.window));
         b.set(&k("attention.sliding_window_pattern"), u(g.pattern));
-        b.set(&k("rope.freq_base_swa"), f32_value(g.theta_local));
+        b.set(&k("rope.freq_base_swa"), f32_value(if plant("GEMMA_LOCAL_THETA") { hp.theta } else { g.theta_local }));
     }
-    if let Rope::Linear(f) = hp.rope {
+    if let (Rope::Linear(f), false) = (hp.rope, a == "gemma3" && plant("GEMMA_FACTOR")) {
         b.set(&k("rope.scaling.type"), Value::S("linear".into()));
         b.set(&k("rope.scaling.factor"), f32_value(f));
     }
@@ -880,7 +1091,8 @@ pub fn check_config(cfg: &J) -> Result<ConfigFacts, String> {
         return Err(bad_cfg("config.json is not an object"));
     }
     if !fault(16) {
-        refuse_unsupported_kind(cfg)?;
+        // the language model of a multimodal Gemma 3 is judged on its own `text_config` (the vision tower is not loaded)
+        refuse_unsupported_kind(&text_view(cfg))?;
     }
     let hp = parse_hp(cfg)?;
     quant_default(cfg)?;
@@ -1247,7 +1459,8 @@ mod tests {
         assert_eq!(hp.theta, 1000000.0);
         assert_eq!(parse_hp(&gemma_cfg(json!({"sliding_window_pattern": null, "rope_local_base_freq": 5000.0}))).unwrap().gemma, Some(GemmaHp { window: 16, pattern: 6, theta_local: 5000.0 }));
         for (extra, want) in [
-            (json!({"rope_scaling": {"rope_type":"linear","factor":8.0}}), "err_hf_rope"),
+            (json!({"rope_scaling": {"rope_type":"yarn","factor":8.0,"original_max_position_embeddings":4096}}), "err_hf_rope"),
+            (json!({"rope_scaling": {"rope_type":"longrope","long_factor":[1.0],"short_factor":[1.0]}}), "err_hf_rope"),
             (json!({"attn_logit_softcapping": 50.0}), "err_hf_config"),
             (json!({"final_logit_softcapping": 30.0}), "err_hf_config"),
             (json!({"query_pre_attn_scalar": 168}), "err_hf_config"),

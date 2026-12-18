@@ -906,3 +906,21 @@ fn ds2_real_file() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------- one thread against N threads (A20-THREADS-1)
+
+/// Number of synthetic models `thread_model` builds.
+pub(crate) const THREAD_MODELS: usize = 2;
+
+/// The synthetic models of the "one thread equals N threads" test (`thread_tests.rs`): the plain one and the one with the other loader branches
+/// (low-rank query, split up-projections, two dense layers, renormalised routing).
+pub(crate) fn thread_model(i: usize) -> Model {
+    let sp = [MINI, MINI2][i];
+    mini_model(sp, 11, false).0
+}
+
+/// Runs `f` while holding the lock of this module: the planted defects (`mla::PLANT`) are global.
+pub(crate) fn locked<R>(f: impl FnOnce() -> R) -> R {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}

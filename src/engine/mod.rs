@@ -42,6 +42,12 @@ pub struct SamplingOpts {
     /// `chat_template_kwargs.enable_thinking` (the llama-server name) or `enable_thinking`; `None` = the template's default
     /// (thinking on). Only the Qwen3.5 template has the switch: the other models ignore it.
     pub enable_thinking: Option<bool>,
+    /// A19: the Granite 4.2 template variable `truncate_history_thinking` (`chat_template_kwargs`, as llama-server takes it). `Some(true)` = an old
+    /// assistant turn (before the last user message) keeps no reasoning; `None`/`Some(false)` = the full history, what llama.cpp renders by default.
+    /// Only the Granite 4 format reads it; the other models ignore it.
+    pub truncate_history_thinking: Option<bool>,
+    /// A21: gpt-oss reasoning effort for this request (`low`, `medium` or `high`; see `reasoning_effort.rs`); `None` = the setting. Other models ignore it.
+    pub reasoning_effort: Option<String>,
 }
 
 pub struct ChatRequest {

@@ -5,6 +5,8 @@ pub(super) const RAW: &[(&str, &str)] = &[
     ("golden-granite-3.1-3b-moe-48e0edcd578f.json", include_str!("../../tools/fixtures/models/golden-granite-3.1-3b-moe-48e0edcd578f.json")),
     ("golden-granite-4.2-3b-e04066639658.json", include_str!("../../tools/fixtures/models/golden-granite-4.2-3b-e04066639658.json")),
     ("golden-jan-v3.5-4b-2f5305d93100.json", include_str!("../../tools/fixtures/models/golden-jan-v3.5-4b-2f5305d93100.json")),
+    ("golden-lfm2.5-1.2b-b1b3de114215.json", include_str!("../../tools/fixtures/models/golden-lfm2.5-1.2b-b1b3de114215.json")),
+    ("golden-lfm3-1.7b-3793e1e6e226.json", include_str!("../../tools/fixtures/models/golden-lfm3-1.7b-3793e1e6e226.json")),
     ("golden-llama3.2-1b-6f85a640a97c.json", include_str!("../../tools/fixtures/models/golden-llama3.2-1b-6f85a640a97c.json")),
     ("golden-llama3.2-1b-IQ1_M-73a623288302.json", include_str!("../../tools/fixtures/models/golden-llama3.2-1b-IQ1_M-73a623288302.json")),
     ("golden-llama3.2-1b-IQ1_S-016228e0b6c9.json", include_str!("../../tools/fixtures/models/golden-llama3.2-1b-IQ1_S-016228e0b6c9.json")),

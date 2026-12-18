@@ -8,6 +8,12 @@ const fs = require("fs");
 const path = require("path");
 const web = path.join(__dirname, "..", "web");
 const full = process.argv.includes("--full");
+// --batch (tools/round.js preflight while a batch is being built): a text that has no stamp yet (tools/i18n-stamps.json = never translated) may exist ONLY in English;
+// the release gate (round.js i18n-check --release) is what blocks a version, not this check.
+const batch = process.argv.includes("--batch");
+let stamps = {};
+try { stamps = JSON.parse(fs.readFileSync(path.join(__dirname, "i18n-stamps.json"), "utf8")); } catch { /* no stamps: nothing is exempt */ }
+const englishOnly = (k) => batch && !(k in stamps);
 
 let src = "";
 for (const f of ["i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js"]) {
@@ -28,7 +34,7 @@ let errors = 0;
 console.log("Linguas: " + langs.length + " | chaves em en: " + Object.keys(I18N.en).length + " | chaves usadas pela pagina: " + used.size);
 
 const core = ["en", "pt", "es"];
-for (const k of used) for (const l of core) if (!(I18N[l] && I18N[l][k])) { console.log("ERRO: chave usada pela pagina falta em " + l + ": " + k); errors++; }
+for (const k of used) for (const l of core) if (!(I18N[l] && I18N[l][k]) && !englishOnly(k)) { console.log("ERRO: chave usada pela pagina falta em " + l + ": " + k); errors++; }
 
 for (const l of langs) {
   const miss = [];
@@ -36,8 +42,9 @@ for (const l of langs) {
     if (I18N[l] && I18N[l][k]) { if (ph(I18N[l][k]) !== ph(I18N.en[k])) { console.log("ERRO: marcadores diferentes em " + l + ": " + k); errors++; } continue; }
     miss.push(k); // todas as chaves (inclusive m_<modelo>_*) existem nas 34 linguas
   }
-  if ((core.includes(l) || process.argv.includes("--strict")) && miss.length) errors += miss.length;
-  if (miss.length) {
+  const hard = miss.filter((k) => !englishOnly(k)); // an English-only text of the batch is not an error in batch mode
+  if ((core.includes(l) || process.argv.includes("--strict")) && hard.length) errors += hard.length;
+  if (miss.length && !(batch && !miss.filter((k) => !englishOnly(k)).length)) {
     console.log((core.includes(l) || process.argv.includes("--strict") ? "ERRO " : "falta ") + l + " (" + LANG_NAMES[l] + "): " + miss.length + " chave(s)" + (full ? ":\n    " + miss.join("\n    ") : ""));
   }
 }

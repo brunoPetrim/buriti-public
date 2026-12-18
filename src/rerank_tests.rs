@@ -234,13 +234,15 @@ fn the_model_name_follows_the_strict_rules_of_d146() {
 #[test]
 fn the_catalog_marks_rerankers_as_not_chat_and_not_embedders() {
     use crate::catalog::{find, CATALOG};
-    for id in ["qwen3-reranker-0.6b", "bge-reranker-v2-m3"] {
+    for id in ["qwen3-reranker-0.6b", "qwen3-reranker-4b", "qwen3-reranker-8b", "bge-reranker-v2-m3"] {
         let e = find(id).unwrap();
         assert!(e.rerank && e.embedding && !e.thinking && !e.coding && !e.translation && e.license == "Apache 2.0" && !e.non_commercial, "{id}");
         assert_eq!(e.sha256.len(), 64);
     }
     assert!(find("qwen3-reranker-0.6b").unwrap().native && !find("bge-reranker-v2-m3").unwrap().native);
-    assert!(CATALOG.iter().filter(|e| e.rerank).count() == 2);
+    assert!(!find("qwen3-reranker-4b").unwrap().native && crate::catalog::native_state(find("qwen3-reranker-4b").unwrap()) == "experimental");
+    assert!(!find("qwen3-reranker-8b").unwrap().native && crate::catalog::native_state(find("qwen3-reranker-8b").unwrap()) == "experimental");
+    assert!(CATALOG.iter().filter(|e| e.rerank).count() == 4);
     // the document search never offers a reranker as its embedder
     assert!(crate::search::embedders::entries().all(|e| !e.rerank));
     // a chat request naming one is refused with the right hint (D146 rules)

@@ -165,6 +165,16 @@ enum Chat {
     /// SmolLM3 (arch "smollm3", pre-tokenizer "smaug-bpe" = the Llama 3 expression): a ChatML template whose system block is written by the template
     /// itself (metadata with today's date, the reasoning mode /think or /no_think, the custom instructions); no BOS text; no tools (refused). 0.8.4, D262.
     SmolLm3 { im_start: u32, im_end: u32 },
+    /// Liquid LFM2 / LFM2.5 (arch "lfm2", pre-tokenizer "lfm2" = the Llama 3 expression in llama.cpp, digits in groups of 3): the BOS text, an optional
+    /// `<|im_start|>system\n..<|im_end|>\n`, then `<|im_start|>role\ncontent<|im_end|>\n` per message and `<|im_start|>assistant\n`. No default system
+    /// message. An assistant message that is not the last one loses its reasoning (the text after the last `</think>`, trimmed). Tools are NOT implemented
+    /// (the real template writes `<|tool_call_start|>[name(arg=value)]<|tool_call_end|>`). Round a21: read from the model card, never run on a real file.
+    Lfm2 { bos: u32, im_start: u32, im_end: u32 },
+    /// Liquid LFM3 (arch "lfm3", the same pre-tokenizer "lfm2"; round a21 s30, template read from the header of LiquidAI/LFM3-1.7B-GGUF): the BOS text, an optional
+    /// system block, ChatML turns, every assistant turn that is not after the last user message gets `<think></think>` + its text after the last `</think>`
+    /// (trimmed), and the generation prompt `<|im_start|>assistant\n` + `<think>` (thinking on, the default) or `<think></think>` (off). Tools, the
+    /// continue-final-message tag and `preserve_thinking` are NOT written (tools are refused).
+    Lfm3 { bos: u32, im_start: u32, im_end: u32 },
     /// GigaChat 3.1 (arch "deepseek2", pre-tokenizer "gigachat" = the plain GPT-2 expression, llama.cpp b12606): the BOS, a fixed "developer system" message
     /// that the template carries (taken from the template of the file at load, never typed here), the system message (empty when absent), then every message as
     /// role + ROLE_SEP + "\n" + content + MESSAGE_SEP + "\n\n" ("tool" is written as "function result"); the generation prompt is "assistant" + ROLE_SEP + "\n".
@@ -382,7 +392,7 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::Laguna { .. } => "<assistant>",
         Chat::DsV2 { .. } => "Assistant:",
         Chat::Gemma4 { .. } => "<|turn>",
-        Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } => "<|im_start|>",
+        Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm2 { .. } | Chat::Lfm3 { .. } => "<|im_start|>",
         Chat::GigaChat { .. } => "<|role_sep|>",
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
@@ -633,6 +643,22 @@ impl Tokenizer {
             let eos = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
             let bos = meta_id("tokenizer.ggml.bos_token_id").unwrap_or(eos);
             (Chat::Olmo { bos, eos }, 1, vec![eos])
+        } else if arch == "lfm2" || arch == "lfm2moe" || arch == "lfm3" {
+            // Liquid LFM2 / LFM2.5 / LFM3: llama.cpp maps the pre-tokenizer name "lfm2" to the Llama 3 expression (digits in groups of 3). Anything else is refused.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            // the LFM3 template is the one with the thinking switch (`enable_thinking`); another one is not the layout written below
+            if pre != "lfm2" || !tmpl.contains("<|im_start|>") || (arch == "lfm3" && !(tmpl.contains("enable_thinking") && tmpl.contains("<think></think>"))) {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' or chat template is not supported for LFM2/LFM3 (only 'lfm2' with the ChatML template)")));
+            }
+            let im_end = find("<|im_end|>")?;
+            let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<|startoftext|>").copied()).ok_or("GGUF without a BOS token")?;
+            let mut stops = vec![im_end];
+            stops.extend(meta_id("tokenizer.ggml.eos_token_id").filter(|e| *e != im_end));
+            if arch == "lfm3" {
+                (Chat::Lfm3 { bos, im_start: find("<|im_start|>")?, im_end }, 3, stops)
+            } else {
+                (Chat::Lfm2 { bos, im_start: find("<|im_start|>")?, im_end }, 3, stops)
+            }
         } else if arch == "smollm3" {
             // SmolLM3: the Llama 3 pre-tokenizer under the name "smaug-bpe" (llama.cpp b12606) and the ChatML template with the reasoning mode. Anything else is refused.
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
@@ -816,6 +842,12 @@ impl Tokenizer {
             Some([find("<|vision_start|>")?, find("<|image_pad|>")?, find("<|vision_end|>")?])
         } else if arch == "glm4" {
             Some([find("<|begin_of_image|>")?, find("<|image|>")?, find("<|end_of_image|>")?])
+        } else if arch == "gemma4" {
+            // Gemma 4 (a20 G4VIS): `<|image>`, N x `<|image|>`, `<image|>`; a vocabulary without the three stays text only
+            match (to_id.get("<|image>"), to_id.get("<|image|>"), to_id.get("<image|>")) {
+                (Some(&a), Some(&b), Some(&c)) => Some([a, b, c]),
+                _ => None,
+            }
         } else {
             None
         };
@@ -880,6 +912,7 @@ impl Tokenizer {
             Chat::Laguna { bos, assistant, assistant_end, .. } => protected.extend([*bos, *assistant, *assistant_end]),
             Chat::MiniCpm5 { bos, im_start, im_end, .. } => protected.extend([*bos, *im_start, *im_end]),
             Chat::Granite4 { im_start, im_end } | Chat::SmolLm3 { im_start, im_end } => protected.extend([*im_start, *im_end]),
+            Chat::Lfm2 { bos, im_start, im_end } | Chat::Lfm3 { bos, im_start, im_end } => protected.extend([*bos, *im_start, *im_end]),
             Chat::GigaChat { bos, role_sep, message_sep, .. } => {
                 protected.extend([*bos, *role_sep, *message_sep]);
                 protected.extend(to_id.get(crate::tools::deepseek::FUNCTION_CALL).copied());
@@ -910,7 +943,7 @@ impl Tokenizer {
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
-        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. })
+        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. })
     }
 
     /// The Harmony control ids when this is a gpt-oss tokenizer (the output splitter needs them), else `None`.
@@ -925,7 +958,7 @@ impl Tokenizer {
     #[cfg_attr(not(test), allow(dead_code))] // o prompt de chat já inclui o BOS; só os testes de logits o usam
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
-            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } | Chat::Gemma4 { bos, .. } | Chat::MiniCpm5 { bos, .. } | Chat::GigaChat { bos, .. } => if self.add_bos { Some(bos) } else { None },
+            Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } | Chat::Gemma4 { bos, .. } | Chat::MiniCpm5 { bos, .. } | Chat::Lfm2 { bos, .. } | Chat::Lfm3 { bos, .. } | Chat::GigaChat { bos, .. } => if self.add_bos { Some(bos) } else { None },
             Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
         }
     }
@@ -961,6 +994,16 @@ impl Tokenizer {
         }
         let control = |t: &str| self.to_id.get(t).copied().filter(|&i| self.types.get(i as usize).copied() == Some(3));
         Some(AudioMarks { begin: control("[BEGIN_AUDIO]")?, audio: control("[AUDIO]")?, transcribe: control("[TRANSCRIBE]") })
+    }
+
+    /// `<|audio>`, `<|audio|>` and `<audio|>` of a Gemma 4 vocabulary (ids 256000, 258881 and 258883 in the real files), `None` for any other
+    /// format or a vocabulary without them (A20-G4AUD).
+    pub fn gemma4_audio_marks(&self) -> Option<[u32; 3]> {
+        if !matches!(self.chat, Chat::Gemma4 { .. }) {
+            return None;
+        }
+        let find = |t: &str| self.to_id.get(t).copied();
+        Some([find("<|audio>")?, find("<|audio|>")?, find("<audio|>")?])
     }
 
     /// Mistral's transcription request (`mistral-common`, instruct mode): `<s>[INST]audio[/INST]lang:xx[TRANSCRIBE]`.
@@ -1539,6 +1582,19 @@ impl Tokenizer {
     /// the assistant header, as its template does when `enable_thinking` is false (llama.cpp: `chat_template_kwargs`). Every other
     /// format ignores it.
     pub fn chat_prompt_think(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool) -> Vec<u32> {
+        self.chat_prompt_opts(msgs, expand, thinking, false)
+    }
+
+    /// Like `chat_prompt_think` plus the template variable `truncate_history_thinking` (A19, Granite 4.2 only; every other format ignores it).
+    /// `false` is the default of llama.cpp (full history) and gives exactly what `chat_prompt_think` gave before.
+    pub fn chat_prompt_opts(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool, truncate_history: bool) -> Vec<u32> {
+        self.chat_prompt_full(msgs, expand, thinking, truncate_history, None)
+    }
+
+    /// Like `chat_prompt_opts` plus the gpt-oss reasoning effort (A21: `low`, `medium` or `high`, the `Reasoning:` line of the Harmony system message;
+    /// `None` = `medium`, what every earlier version wrote). Every other chat format ignores it, so its prompt is the same bytes as before.
+    pub fn chat_prompt_full(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool, truncate_history: bool, effort: Option<&str>) -> Vec<u32> {
+        let thinking = if crate::reasoning_effort::plant(8) && effort.is_some() { false } else { thinking }; // planted defect (tests only)
         if let (Some(q4), Chat::ChatMl { im_start, im_end, .. }) = (self.q4_tpl, &self.chat) {
             return self.encode_segments(&qwen4_segs(msgs, thinking, q4, *im_start, *im_end));
         }
@@ -1929,7 +1985,7 @@ impl Tokenizer {
             }
             Chat::Harmony { ids } => {
                 // Template of the file (D171): see `gptoss/harmony.rs`. The date is the local one, like `strftime_now`.
-                for seg in super::gptoss::harmony::render_prompt(&ids, msgs, &super::gptoss::harmony::iso_date(local_unix_now()), "medium") {
+                for seg in super::gptoss::harmony::render_prompt(&ids, msgs, &super::gptoss::harmony::iso_date(local_unix_now()), if crate::reasoning_effort::plant(2) { "medium" } else { effort.unwrap_or("medium") }) {
                     match seg {
                         super::gptoss::harmony::HSeg::Special(id) => segs.push(Seg::Special(id)),
                         super::gptoss::harmony::HSeg::Text(t) => push_text(&mut segs, &t),
@@ -2030,6 +2086,84 @@ impl Tokenizer {
                 }
                 segs.push(Seg::Special(im_start));
                 push_text(&mut segs, if thinking { "assistant\n<think>\n" } else { "assistant\n<think>\n\n</think>\n\n" });
+            }
+            Chat::Lfm2 { bos, im_start, im_end } => {
+                // the Jinja of LFM2.5-1.2B-Instruct as far as it was read (model card, round a21; never compared with llama.cpp): the BOS text, the system
+                // message (the first one) as `<|im_start|>system\n..<|im_end|>\n`, then every message as `<|im_start|>role\ncontent<|im_end|>\n`; an
+                // assistant message that is NOT the last one keeps only the text after its last `</think>` (trimmed); `<|im_start|>assistant\n` opens the answer.
+                // Not written here: tools, the continue-final-message marker, `preserve_thinking`.
+                segs.push(Seg::Special(bos));
+                let (system, first) = match msgs.first() {
+                    Some(m) if m.role == "system" => (Some(m.content.as_str()), 1),
+                    _ => (None, 0),
+                };
+                if let Some(s) = system.filter(|s| !s.is_empty()) {
+                    segs.push(Seg::Special(im_start));
+                    push_text(&mut segs, &format!("system\n{s}"));
+                    segs.push(Seg::Special(im_end));
+                    push_text(&mut segs, "\n");
+                }
+                let last = msgs.len().saturating_sub(1);
+                for (idx, m) in msgs.iter().enumerate().skip(first) {
+                    // llama.cpp (build 12606, `/apply-template`, compared on 2026-12-18 with the real LFM2.5-1.2B file) keeps the think block of an earlier
+                    // assistant turn as the content has it; the first reading of the template (keep only the text after the last `</think>`) was wrong
+                    let content = m.content.as_str();
+                    let _ = last;
+                    segs.push(Seg::Special(im_start));
+                    push_text(&mut segs, &format!("{}\n{}", m.role, content));
+                    segs.push(Seg::Special(im_end));
+                    push_text(&mut segs, "\n");
+                }
+                segs.push(Seg::Special(im_start));
+                push_text(&mut segs, "assistant\n");
+            }
+            Chat::Lfm3 { bos, im_start, im_end } => {
+                // the Jinja of the LFM3-1.7B file (header read 2026-12-18; never compared with llama.cpp, no tools): the BOS text; the system block when the
+                // first message is a system one with a text; every message as `<|im_start|>role\ncontent<|im_end|>\n`. An ASSISTANT message gets
+                // `<think></think>` in front when it has no `</think>` (the template's keep_thinking case: it comes AFTER the last user message, there is no
+                // separate reasoning field here), or - when it comes BEFORE the last user message ("old") - ALWAYS `<think></think>` + the text after its last
+                // `</think>` (trimmed; the whole text when there is none). The generation prompt is `<|im_start|>assistant\n<think>` (thinking on) or
+                // `<|im_start|>assistant\n<think></think>` (off). A tool message is written as a tool response block (the layout of a single message).
+                // Not written: tools, the continue-final-message tag, a merged run of tool responses.
+                segs.push(Seg::Special(bos));
+                let (system, first) = match msgs.first() {
+                    Some(m) if m.role == "system" => (m.content.as_str(), 1),
+                    _ => ("", 0),
+                };
+                if !system.is_empty() {
+                    segs.push(Seg::Special(im_start));
+                    push_text(&mut segs, &format!("system\n{system}"));
+                    segs.push(Seg::Special(im_end));
+                    push_text(&mut segs, "\n");
+                }
+                let rest = &msgs[first..];
+                // the template's `loop.index0 > ns.last_user_index`: -1 when there is no user message, so every message then counts as "new"
+                let last_user = rest.iter().rposition(|m| m.role == "user");
+                for (idx, m) in rest.iter().enumerate() {
+                    segs.push(Seg::Special(im_start));
+                    if m.role == "assistant" {
+                        // llama.cpp (build 12606, `/apply-template`, compared on 2026-12-18 with the real LFM3-1.7B file) keeps the think block of an OLD
+                        // assistant turn exactly as the content has it: the first reading of the Jinja (an old turn keeps only the text after its last
+                        // `</think>`) was wrong. Content with a `</think>` is written as it is, any other content gets the empty block in front.
+                        let old = last_user.is_some_and(|u| idx < u);
+                        let text = if m.content.contains("</think>") && !(old && lfm3_plant(220)) {
+                            m.content.clone()
+                        } else if m.content.contains("</think>") {
+                            format!("<think></think>{}", m.content.rsplit("</think>").next().unwrap_or("").trim()) // planted 220: the old reading of the template
+                        } else {
+                            format!("<think></think>{}", m.content)
+                        };
+                        push_text(&mut segs, &format!("assistant\n{text}"));
+                    } else if m.role == "tool" && !m.content.contains("<tool_response>") {
+                        push_text(&mut segs, &format!("tool\n<tool_response>\n{}\n</tool_response>", m.content));
+                    } else {
+                        push_text(&mut segs, &format!("{}\n{}", m.role, m.content));
+                    }
+                    segs.push(Seg::Special(im_end));
+                    push_text(&mut segs, "\n");
+                }
+                segs.push(Seg::Special(im_start));
+                push_text(&mut segs, if thinking || lfm3_plant(221) { "assistant\n<think>" } else { "assistant\n<think></think>" });
             }
             Chat::GigaChat { bos, role_sep, message_sep, devsystem } => {
                 // the Jinja of the GigaChat 3.1 file, no tools: the BOS, the developer system message, the system message ("" when absent), then every
@@ -2140,7 +2274,20 @@ impl Tokenizer {
                 segs.push(Seg::Special(im_end));
                 push_text(&mut segs, "\n");
                 let rest = &msgs[first..];
-                for m in rest {
+                // A20: a chat whose LAST message is an assistant one is a PREFILL for llama.cpp (the server pops that message, renders the template with the
+                // generation prompt and appends the message text). Probe cases E and E2 of 2026-12-17 (the same with and without truncate_history_thinking, so the
+                // popped message is not an "old" turn): `...<|im_start|>assistant\n<think>\n` + `\n</think>\n\n` (the thinking the generation prompt left open is
+                // closed, empty) + the message text VERBATIM, no `<|im_end|>`. Proven only for thinking on and a text with a think block; every other
+                // trailing assistant message keeps the old rendering (a complete turn, then the generation prompt).
+                let prefill = match rest.last() {
+                    Some(l) if l.role == "assistant" && (thinking || granite_a20(4)) && ((l.content.contains("<think>") && l.content.contains("</think>")) || granite_a20(5)) && !granite_a20(3) => Some(l.content.as_str()),
+                    _ => None,
+                };
+                let rest = if prefill.is_some() { &rest[..rest.len() - 1] } else { rest };
+                // A19: the template's `loop.index0 < ns.last_user_idx`: an assistant turn is "old" when a user message comes after it
+                let last_user = rest.iter().rposition(|m| m.role == "user");
+                let truncate_history = if granite_plant(1) { false } else { truncate_history || granite_plant(5) };
+                for (idx, m) in rest.iter().enumerate() {
                     match m.role.as_str() {
                         "user" | "system" => {
                             segs.push(Seg::Special(im_start));
@@ -2154,7 +2301,22 @@ impl Tokenizer {
                             // chat sets it): the old turns keep their reasoning, so every assistant text is the trimmed content, with the empty think tag in front
                             // only when it has no think tag at all.
                             let content = if raw.contains("<think>") || raw.contains("</think>") { raw.to_string() } else { format!("<think></think>{raw}") };
-                            let mut text = content.trim().to_string();
+                            let old = truncate_history && (granite_plant(3) || last_user.is_some_and(|u| idx < u));
+                            let mut text = if old && !content.contains("<tool_call>") {
+                                // truncate_history_thinking = true (the template's no-call branch): when both tags are there the turn becomes an empty think
+                                // tag plus the text after the LAST closing tag, then the whole string is trimmed (what follows the tag keeps its inner
+                                // newlines: probe case B, "<think></think>\n\ny"); a turn with one tag only is kept as it is. A turn that carries a tool call
+                                // keeps the full form (not covered: the template's call branch also drops an unclosed think segment).
+                                let c = if content.contains("<think>") && content.contains("</think>") {
+                                    let after = content.rsplit("</think>").next().unwrap_or("");
+                                    if granite_plant(2) { after.to_string() } else { format!("<think></think>{after}") }
+                                } else {
+                                    content.clone()
+                                };
+                                c.trim().to_string()
+                            } else {
+                                content.trim().to_string()
+                            };
                             // the template ends every call with a newline (D270): the trim above must not take the last one
                             if text.ends_with("</tool_call>") {
                                 text.push('\n');
@@ -2169,6 +2331,15 @@ impl Tokenizer {
                 }
                 segs.push(Seg::Special(im_start));
                 push_text(&mut segs, if thinking { "assistant\n<think>\n" } else { "assistant\n<think></think>" });
+                if let Some(p) = prefill {
+                    if !granite_a20(2) {
+                        push_text(&mut segs, "\n</think>\n\n");
+                    }
+                    push_text(&mut segs, p);
+                    if granite_a20(1) {
+                        segs.push(Seg::Special(im_end));
+                    }
+                }
             }
             Chat::Phi4 { start, sep, end } => {
                 for m in msgs {
@@ -2238,6 +2409,7 @@ impl Tokenizer {
                     }
                     _ => msgs,
                 };
+                let mut media_k = 0usize; // `<__media__>` in a user message becomes the ids of `expand(k)`: an image (a20 G4VIS) or an audio clip (a20 G4AUD); ONE kind per prompt (the closure is built for one)
                 for m in rest.iter().filter(|m| m.role != "tool") {
                     if m.role == crate::tools::gemma4::FRAG_ROLE || m.role == crate::tools::gemma4::OPEN_ROLE {
                         self.gemma4_marked(&mut segs, &m.content);
@@ -2245,7 +2417,22 @@ impl Tokenizer {
                     }
                     let (role, body) = if m.role == "assistant" { ("model", gemma4_strip_thinking(&m.content)) } else { (m.role.as_str(), m.content.trim().to_string()) };
                     segs.push(Seg::Special(turn));
-                    push_text(&mut segs, &format!("{role}\n{body}"));
+                    match expand {
+                        // each marker of a user message becomes the ids of one image (`<|image>`, placeholders, `<image|>`) or one audio clip
+                        Some(ex) if m.role == "user" && body.contains(IMAGE_MARKER) => {
+                            push_text(&mut segs, &format!("{role}\n"));
+                            for (i, part) in body.split(IMAGE_MARKER).enumerate() {
+                                if i > 0 {
+                                    segs.extend(ex(media_k).into_iter().map(Seg::Special));
+                                    media_k += 1;
+                                }
+                                if !part.is_empty() {
+                                    push_text(&mut segs, part);
+                                }
+                            }
+                        }
+                        _ => push_text(&mut segs, &format!("{role}\n{body}")),
+                    }
                     segs.push(Seg::Special(turn_end));
                     push_text(&mut segs, "\n");
                 }
@@ -3061,6 +3248,43 @@ fn q4_plant() -> u8 {
 #[inline(always)]
 fn q4_plant() -> u8 {
     0
+}
+
+/// Test-only defects of the LFM3 chat format (`BURITI_PLANT_A21_LFM3=<n>`, from the built test executable): 220 an old assistant turn loses its `<think></think>`
+/// prefix, 221 the generation prompt ignores the thinking switch.
+#[cfg(test)]
+fn lfm3_plant(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A21_LFM3").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn lfm3_plant(_n: u32) -> bool {
+    false
+}
+
+/// Test-only defects of the Granite 4 history truncation (`BURITI_PLANT_A19_GRANITE=<n>`, from the built test executable): 1 the flag is ignored,
+/// 2 the text after the closing tag is written without the empty think tag, 3 the "last user" boundary is ignored (every assistant turn is old),
+/// 5 the truncation is on even when not asked.
+#[cfg(test)]
+fn granite_plant(n: u8) -> bool {
+    std::env::var("BURITI_PLANT_A19_GRANITE").ok().and_then(|v| v.parse::<u8>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn granite_plant(_n: u8) -> bool {
+    false
+}
+
+/// Test-only defects of the Granite 4 prefill (`BURITI_PLANT_A20_GRANITE=<n>`): 1 the prefill ends with `<|im_end|>`, 2 the open thinking is not closed,
+/// 3 a trailing assistant message is never taken as a prefill, 4 it is also one when thinking is off, 5 it is also one when its text has no think block.
+#[cfg(test)]
+fn granite_a20(n: u8) -> bool {
+    std::env::var("BURITI_PLANT_A20_GRANITE").ok().and_then(|v| v.parse::<u8>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn granite_a20(_n: u8) -> bool {
+    false
 }
 
 /// Pre-tokenizer "qwen35" (Qwen3.5, D173): the Qwen2 pattern with `\p{M}` next to `\p{L}`, as llama.cpp b12606 writes it:
@@ -4030,6 +4254,23 @@ Answer1{e}{u}Q2{a}"),
         Ok(())
     }
 
+    /// A21: the gpt-oss reasoning effort is read by the Harmony format only; every other format gives the same ids as `chat_prompt_opts`, whatever the effort.
+    #[test]
+    fn a21_reasoning_effort_leaves_other_formats_byte_for_byte() {
+        for (arch, pre) in [("qwen35", "qwen35"), ("qwen3", "qwen2")] {
+            let t = chatml_tokenizer(arch, pre);
+            let turns = [vec![m("user", "Hi")], vec![m("system", "S"), m("user", "Q"), m("assistant", "A"), m("user", "Q2")]];
+            for msgs in &turns {
+                for thinking in [true, false] {
+                    let base = t.chat_prompt_opts(msgs, None, thinking, false);
+                    for e in [None, Some("low"), Some("medium"), Some("high")] {
+                        assert_eq!(t.chat_prompt_full(msgs, None, thinking, false, e), base, "{arch} thinking={thinking} effort={e:?}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn qwen35_thinking_off_closes_one_empty_think_block() {
         q35_think_check().unwrap();
@@ -4341,6 +4582,41 @@ mod tests_084 {
     }
 
     #[test]
+    fn granite4_truncate_history_thinking_follows_the_template_text() {
+        let tok = granite4();
+        let t = "<think>\nWhy\n</think>\n\ny";
+        let head = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n";
+        let tail = "<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n";
+        let msgs = [m("user", "a"), m("assistant", t), m("user", "b")];
+        let r = |msgs: &[ChatMsg], tr: bool| show(G4_SPECIALS, &tok.chat_prompt_opts(msgs, None, true, tr));
+        // probe case A / C: the default and an explicit false keep the reasoning; the old entry point is the same as false
+        let full = format!("{head}<|im_start|>assistant\n{t}<|im_end|>\n{tail}");
+        assert_eq!(r(&msgs, false), full);
+        assert_eq!(show(G4_SPECIALS, &tok.chat_prompt_think(&msgs, None, true)), full);
+        // probe case B: the kwarg true
+        assert_eq!(r(&msgs, true), format!("{head}<|im_start|>assistant\n<think></think>\n\ny<|im_end|>\n{tail}"));
+        // probe case D shape: two old turns, one without tags (gets the empty tag in front either way), one with a compact think
+        let two = [m("user", "a"), m("assistant", t), m("user", "b"), m("assistant", "<think>Q</think>z"), m("assistant", "plain"), m("user", "c")];
+        let got = r(&two, true);
+        assert!(got.contains("<|im_start|>assistant\n<think></think>\n\ny<|im_end|>\n"), "{got}");
+        assert!(got.contains("<|im_start|>assistant\n<think></think>z<|im_end|>\n"), "{got}");
+        assert!(got.contains("<|im_start|>assistant\n<think></think>plain<|im_end|>\n"), "{got}");
+        assert!(!got.contains("Why") && !got.contains("<think>Q"), "{got}");
+        // the last assistant turn (no user after it) is NOT old: case E shape keeps its reasoning
+        let last = [m("user", "a"), m("assistant", t)];
+        assert!(r(&last, true).contains("<think>\nWhy\n</think>"), "an assistant turn after the last user is kept");
+        // a system message first does not move the boundary (probe case F)
+        let sys = [m("system", "S"), m("user", "a"), m("assistant", t), m("user", "b")];
+        assert_eq!(r(&sys, true), "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>\n\ny<|im_end|>\n".to_string() + tail);
+        // a turn with only one of the tags is kept as written; blank text after the tags leaves the empty think tag alone
+        assert!(r(&[m("user", "a"), m("assistant", "<think>open"), m("user", "b")], true).contains("assistant\n<think>open<|im_end|>"));
+        assert!(r(&[m("user", "a"), m("assistant", "<think>w</think>  \n"), m("user", "b")], true).contains("assistant\n<think></think><|im_end|>"));
+        // a turn that carries a tool call keeps its full form
+        let call = "<think>w</think>\n<tool_call>\n<function=f>\n</function>\n</tool_call>";
+        assert!(r(&[m("user", "a"), m("assistant", call), m("user", "b")], true).contains("<think>w</think>"));
+    }
+
+    #[test]
     fn granite4_history_keeps_the_reasoning_of_old_turns_as_llama_cpp_renders_the_template() {
         let tok = granite4();
         let msgs = [m("user", "a"), m("assistant", "x"), m("user", "b"), m("assistant", "<think>why</think>\n y \n"), m("user", "c")];
@@ -4352,6 +4628,44 @@ mod tests_084 {
         // the text is the trimmed content with the empty think tag IN FRONT of it (the space stays: the template trims the whole string)
         let ids = tok.chat_prompt_think(&[m("user", "a"), m("assistant", " x ")], None, true);
         assert!(show(G4_SPECIALS, &ids).contains("<|im_start|>assistant\n<think></think> x<|im_end|>\n"));
+    }
+
+    /// A20-GRANITE-1: a chat whose last message is an assistant one. The strings are copied from the llama.cpp probe of 2026-12-17
+    /// (the Granite 4.2 probe files, case E and cases E and E2 of the second one): the server pops the message, renders the generation prompt
+    /// (thinking open) and appends the text. Planted bugs: `BURITI_PLANT_A20_GRANITE=1` to `5` (see `granite_a20`), each caught below.
+    #[test]
+    fn granite4_a_trailing_assistant_message_is_a_prefill_as_llama_cpp_renders_it() {
+        let tok = granite4();
+        let t = "<think>\nWhy\n</think>\n\ny";
+        // probe case E (default) and E2 (truncate_history_thinking=true): the same string, no <|im_end|> at the end
+        let probe_e = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<think>\nWhy\n</think>\n\ny";
+        let msgs = [m("user", "a"), m("assistant", t)];
+        for truncate in [false, true] {
+            assert_eq!(show(G4_SPECIALS, &tok.chat_prompt_opts(&msgs, None, true, truncate)), probe_e, "truncate={truncate}");
+        }
+        assert_eq!(show(G4_SPECIALS, &tok.chat_prompt_think(&msgs, None, true)), probe_e);
+        // the ids are those of the string (the prefill text is ordinary text, the tags around it are not special ids)
+        let ids = tok.chat_prompt_think(&msgs, None, true);
+        assert_eq!(ids.last().copied(), Some(b'y' as u32));
+        assert_eq!(ids.iter().filter(|&&i| i == 258).count(), 2, "only the <|im_end|> of the system and the user turn: none after the prefill");
+        // the popped message is not an old turn: an earlier assistant turn before it is still rendered as a complete turn (default: reasoning kept)
+        let two = [m("user", "a"), m("assistant", "<think>Q</think>z"), m("user", "b"), m("assistant", t)];
+        let got = show(G4_SPECIALS, &tok.chat_prompt_think(&two, None, true));
+        assert!(got.contains("<|im_start|>assistant\n<think>Q</think>z<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<think>\nWhy"), "{got}");
+        assert!(got.ends_with("</think>\n\ny"), "{got}");
+        // not proven by the probe, so unchanged (the old rendering: a complete turn, then the generation prompt): thinking off, and a text with no think block
+        let legacy = |msgs: &[ChatMsg], thinking: bool| show(G4_SPECIALS, &tok.chat_prompt_think(msgs, None, thinking));
+        assert_eq!(legacy(&msgs, false), format!("<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n{t}<|im_end|>\n<|im_start|>assistant\n<think></think>"));
+        assert_eq!(
+            legacy(&[m("user", "a"), m("assistant", "x")], true),
+            "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>x<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        );
+        // a chat that ends with a user message is not touched (probe case A)
+        let a_case = [m("user", "a"), m("assistant", t), m("user", "b")];
+        assert_eq!(
+            legacy(&a_case, true),
+            "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think>\nWhy\n</think>\n\ny<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        );
     }
 
     // ---------------------------------------------------------------- SmolLM3

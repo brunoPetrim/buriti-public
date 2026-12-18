@@ -222,9 +222,10 @@
       acts.push(prog);
     }
     return h("li", { class: "card", id: "img-m-" + e.id },
-      h("div", { class: "cat-title" }, h("strong", {}, e.name), e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, T("mlx_have")) : null),
+      h("div", { class: "cat-title" }, h("strong", {}, e.name), e.experimental ? h("span", { class: "chip warn img-exp", id: "img-exp-" + e.id, title: T("img_experimental_note") }, T("img_experimental")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, T("mlx_have")) : null),
       h("div", { class: "row", style: "margin-top:6px" }, chipf(T("img_family"), e.family), chipf(T("cat_license"), lic)),
       fit,
+      e.experimental ? h("div", { class: "hint", id: "img-exp-note-" + e.id, style: "margin-top:8px" }, T("img_experimental_note")) : null,
       h("div", { class: "hint", style: "margin-top:8px" }, T("img_size", { dl: gb(e.size), ram: mbText(e.ram_mb) })),
       h("div", { class: "hint" }, T("img_license_line")),
       licNote ? h("div", { class: "hint" }, licNote) : null,
@@ -292,7 +293,7 @@
     if (P.model_key !== key) {
       P.model_key = key;
       const cur = P.model.value;
-      P.model.replaceChildren(...(none ? [h("option", { value: "" }, T("img_no_model_opt"))] : ins.map((e) => h("option", { value: e.id }, e.name))));
+      P.model.replaceChildren(...(none ? [h("option", { value: "" }, T("img_no_model_opt"))] : ins.map((e) => h("option", { value: e.id }, e.experimental ? T("img_experimental_opt", { name: e.name }) : e.name))));
       P.model.value = ins.some((e) => e.id === cur) ? cur : ins[0] ? ins[0].id : "";
       onModel(false);
     }
@@ -432,6 +433,7 @@
     P.notice.hidden = true;
     announce(T("img_notice_done"));
     P.go.focus();
+    start(); // the person clicked Create before: "Understood" goes on with it, no second click (owner, 2026-12-18)
   }
 
   // ---------- the list of pictures: recipes always, pictures only when the user asked for it

@@ -25,14 +25,14 @@ use crate::native::tokenizer::Tokenizer;
 use crate::tools::harmony::{self, call_marker, cut_marker, readable, CLOSE, OPEN};
 use crate::tools::{parse_output, plan, Outcome, ToolChoice, ToolFormat, ToolStream, ToolSupport};
 
-const TEMPLATE: &str = include_str!("../../../tools/fixtures/templates/gptoss.jinja");
+pub(super) const TEMPLATE: &str = include_str!("../../../tools/fixtures/templates/gptoss.jinja");
 const FIXTURE: &str = include_str!("../../../tools/fixtures/tool-prompts/gptoss.json");
 
 const NAMES: [&str; 8] = ["<|start|>", "<|end|>", "<|message|>", "<|channel|>", "<|return|>", "<|call|>", "<|constrain|>", "<|endoftext|>"];
 const SP16: &str = "                ";
 
 /// A tiny byte-level GGUF tokenizer (gpt-oss, o200k pre-tokenizer) with the Harmony control tokens as ids 256..=263 and the given chat template.
-fn tok(template: &str) -> Tokenizer {
+pub(super) fn tok(template: &str) -> Tokenizer {
     let mut vocab: Vec<String> = Vec::new();
     let mut types: Vec<GV> = Vec::new();
     for b in 0..=255u32 {
@@ -65,7 +65,7 @@ fn tok(template: &str) -> Tokenizer {
 }
 
 /// The prompt as text, the control tokens by name.
-fn show(t: &Tokenizer, ids: &[u32]) -> String {
+pub(super) fn show(t: &Tokenizer, ids: &[u32]) -> String {
     let mut bytes: Vec<u8> = Vec::new();
     for &id in ids {
         if (256..264).contains(&id) {

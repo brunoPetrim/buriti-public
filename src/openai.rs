@@ -183,7 +183,7 @@ pub(crate) fn parse_enable_thinking(v: &Value) -> Option<bool> {
 
 /// Parâmetros de amostragem do corpo do pedido. Valores fora da faixa são limitados à faixa válida (não viram erro:
 /// os editores mandam valores estranhos de vez em quando). `null` equivale a ausente.
-fn parse_sampling(v: &Value) -> SamplingOpts {
+pub(crate) fn parse_sampling(v: &Value) -> SamplingOpts {
     let f = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
     SamplingOpts {
         top_p: f("top_p").map(|x| x.clamp(0.0, 1.0)),
@@ -195,7 +195,20 @@ fn parse_sampling(v: &Value) -> SamplingOpts {
         seed: v.get("seed").and_then(|s| s.as_u64().or_else(|| s.as_i64().map(|i| i as u64))),
         logprobs: None, // validated by each handler (the two endpoints read it differently): `crate::logprobs`
         enable_thinking: parse_enable_thinking(v),
+        truncate_history_thinking: parse_truncate_history_thinking(v),
+        reasoning_effort: crate::reasoning_effort::parse_request(v).ok().flatten(), // A21 (an invalid value is refused by the chat handler)
     }
+}
+
+/// A19: `chat_template_kwargs.truncate_history_thinking` (a JSON boolean), the Granite 4.2 template variable; llama-server takes it the same way.
+/// A non-boolean value, a missing key or any other template variable counts as absent (llama.cpp also ignores variables the template does not use).
+pub(crate) fn parse_truncate_history_thinking(v: &Value) -> Option<bool> {
+    let raw = v.get("chat_template_kwargs").and_then(|k| k.get("truncate_history_thinking"));
+    #[cfg(test)]
+    if std::env::var("BURITI_PLANT_A19_GRANITE").ok().as_deref() == Some("4") && raw.is_some_and(Value::is_string) {
+        return Some(true); // planted defect: a string counts as true
+    }
+    raw.and_then(Value::as_bool)
 }
 
 /// The engine's events, with the `logprobs` alternatives cut to the number requested (D91).
@@ -564,10 +577,8 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         return Err(bad_request("`tool_choice` forces a function call, but there are no `tools`."));
     }
     // D103: `image_url` parts leave the messages here; they are decoded once the engine says what it takes
-    let images = crate::v1_images::take_images(&mut body).map_err(bad_request)?;
-    if !images.is_empty() && uses_tools {
-        return Err(bad_request("Images cannot be combined with `tools` in this version."));
-    }
+    // A21-S26: with `tools` the images stay in the text as sentinels until the template has rendered the messages (`place_images`)
+    let mut images = crate::v1_images::take_images_tagged(&mut body, uses_tools).map_err(bad_request)?;
     let audios = take_audios(&mut body).map_err(bad_request)?;
     if !audios.is_empty() && (uses_tools || !images.is_empty()) {
         return Err(bad_request("Audio cannot be combined with `tools` or images in this version."));
@@ -589,7 +600,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     if constraint.is_some() && !engine.supports_constraint() {
         return Err(bad_request("`response_format` is only available with Buriti's own engine (Settings, Engine); the llama.cpp engine does not apply it here."));
     }
-    let (messages, tool) = match plain {
+    let (mut messages, tool) = match plain {
         Some(m) => (m, None),
         None => {
             let p = tools::plan(&body, raw, &engine.tool_support()).map_err(bad_request)?;
@@ -608,6 +619,9 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
     // than answered with entries that do not match the content (`tool_choice: "none"` parses nothing and is accepted)
     if logprobs.is_some() && tool.is_some() {
         return Err(bad_request("`logprobs` cannot be combined with `tools` in this version."));
+    }
+    if uses_tools && !images.is_empty() {
+        crate::v1_images::place_images(&mut messages, &mut images).map_err(bad_request)?;
     }
     let images = if images.is_empty() {
         vec![]
@@ -649,6 +663,7 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         crate::attach::check_context(&messages, st.settings.read().await.ctx_size, tokens).map_err(|e| bad_request(crate::errcode::english(&e)))?;
         decoded
     };
+    crate::reasoning_effort::parse_request(&body).map_err(bad_request)?; // A21: an invalid `reasoning_effort` is a 400, not a silent default
     // D234: what happens when the conversation does not fit (images and audio keep their size check above)
     let (messages, dropped) = if images.is_empty() && audios.is_empty() {
         let s = st.settings.read().await.clone();
@@ -700,6 +715,8 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
         if let Some((fmt, offered, choice)) = tool {
             // com ferramentas: o texto sai ao vivo até o início de uma chamada; a chamada sai inteira, num bloco, no fim
             let mut ts = tools::ToolStream::new(&fmt, &offered);
+            // A19 (G1): the JSON call formats go out in fragments as the model writes them (the others keep the whole call)
+            ts.stream_fragments(call_id);
             let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_event_lines(&tool_stream_chunks(&v, &mut ts, &choice, include_usage, &mk))));
             return crate::ctxpolicy::mark(sse_response(stream::once(async move { first }).chain(events).chain(done)), dropped);
         }
@@ -776,10 +793,26 @@ fn tool_event_lines(chunks: &[Value]) -> Vec<Bytes> {
     out
 }
 
+/// A19: the calls sent in fragments must be what the parser read at the end (same name, same arguments text, same order). They are by construction;
+/// this says so when they are not (the same key written twice, an extra member that changes what the parser reads) instead of leaving a client with a
+/// call that differs from the one the non-streaming answer would have had.
+fn fragment_mismatch(sent: &[tools::incr::Streamed], o: &tools::Outcome) -> Option<String> {
+    if o.calls.is_empty() {
+        return None; // an invalid answer already carries its own error
+    }
+    for (i, s) in sent.iter().enumerate() {
+        match o.calls.get(i) {
+            Some(c) if c.name == s.name && c.arguments == s.args => {}
+            _ => return Some(format!("the call {i} was sent in fragments, but the finished answer reads it differently (`{}`)", s.name)),
+        }
+    }
+    None
+}
+
 /// Blocos de saída (formato da OpenAI) de um evento do motor num pedido com ferramentas: o texto comum vira `delta.content`
 /// ao vivo; ao fim, o resto do texto, um bloco com TODAS as `tool_calls` (cada uma com o `arguments` completo) e o bloco
 /// final com `finish_reason` `tool_calls` (ou o do motor, se não houve chamada válida, com `buriti_tool_call_error`).
-fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: &tools::ToolChoice, include_usage: bool, mk: &dyn Fn(Vec<Value>, Option<Value>) -> Value) -> Vec<Value> {
+pub(crate) fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: &tools::ToolChoice, include_usage: bool, mk: &dyn Fn(Vec<Value>, Option<Value>) -> Value) -> Vec<Value> {
     let (text, finish) = chunk_parts(v, true);
     let content = |t: String| json!({ "index": 0, "delta": { "content": t }, "finish_reason": null });
     let mut out = Vec::new();
@@ -792,6 +825,10 @@ fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: &tools::Too
         if !live.is_empty() {
             out.push(mk(vec![content(live)], None));
         }
+        let frags = ts.take_fragments();
+        if !frags.is_empty() {
+            out.push(mk(vec![json!({ "index": 0, "delta": { "tool_calls": tools::incr::frags_value(&frags) }, "finish_reason": null })], None));
+        }
     }
     if let Some(f) = finish {
         let done = ts.finish(&mut || call_id());
@@ -799,11 +836,19 @@ fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: &tools::Too
             out.push(mk(vec![content(done.tail.clone())], None));
         }
         let called = !done.outcome.calls.is_empty();
+        // the calls already sent in fragments are not sent again; the others (the layouts that are not streamed, or what came after a call that broke the layout) go whole
+        let started = ts.fragment_calls().len();
         if called {
-            out.push(mk(vec![json!({ "index": 0, "delta": { "tool_calls": tools::calls_value(&done.outcome.calls, true) }, "finish_reason": null })], None));
+            let mut whole = tools::calls_value(&done.outcome.calls, true);
+            if let Value::Array(a) = &mut whole {
+                *a = a.split_off(started.min(a.len()));
+            }
+            if whole.as_array().is_some_and(|a| !a.is_empty()) {
+                out.push(mk(vec![json!({ "index": 0, "delta": { "tool_calls": whole }, "finish_reason": null })], None));
+            }
         }
         let mut last = mk(vec![json!({ "index": 0, "delta": {}, "finish_reason": if called { "tool_calls".to_string() } else { f } })], None);
-        if let Some(e) = tool_error(&done.outcome, choice) {
+        if let Some(e) = tool_error(&done.outcome, choice).or_else(|| fragment_mismatch(ts.fragment_calls(), &done.outcome)) {
             last["buriti_tool_call_error"] = json!(e);
         }
         out.push(last);
@@ -922,6 +967,15 @@ mod tests {
     fn thinking_switch_is_read_from_chat_template_kwargs_or_the_plain_field() {
         // D173: llama-server's name (what editors send) wins over the plain field; anything that is not a boolean is absent
         assert_eq!(parse_enable_thinking(&json!({})), None);
+        // A19: the Granite 4.2 template variable, read from chat_template_kwargs only and only as a boolean
+        assert_eq!(parse_truncate_history_thinking(&json!({})), None);
+        assert_eq!(parse_truncate_history_thinking(&json!({ "chat_template_kwargs": { "truncate_history_thinking": true } })), Some(true));
+        assert_eq!(parse_truncate_history_thinking(&json!({ "chat_template_kwargs": { "truncate_history_thinking": false } })), Some(false));
+        assert_eq!(parse_truncate_history_thinking(&json!({ "chat_template_kwargs": { "truncate_history_thinking": "true" } })), None);
+        assert_eq!(parse_truncate_history_thinking(&json!({ "truncate_history_thinking": true })), None, "not a top-level field");
+        assert_eq!(parse_truncate_history_thinking(&json!({ "chat_template_kwargs": { "other_variable": true } })), None);
+        assert_eq!(parse_sampling(&json!({ "chat_template_kwargs": { "truncate_history_thinking": true } })).truncate_history_thinking, Some(true));
+        assert_eq!(parse_sampling(&json!({})).truncate_history_thinking, None);
         assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": { "enable_thinking": false } })), Some(false));
         assert_eq!(parse_enable_thinking(&json!({ "chat_template_kwargs": { "enable_thinking": true }, "enable_thinking": false })), Some(true));
         assert_eq!(parse_enable_thinking(&json!({ "enable_thinking": false })), Some(false));

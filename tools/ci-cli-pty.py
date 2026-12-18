@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = "buriti-cli/1"
@@ -140,6 +141,115 @@ class LineScreen(object):
 
     def text(self):
         return "".join(self.line)
+
+
+def char_cols(ch):
+    """Columns of one character (the same rule as linewidth::char_cols, for the characters the scenarios use)."""
+    if unicodedata.combining(ch) or ch in "\u200b\u200c\u200d\u200e\u200f\ufeff":
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+class GridScreen(object):
+    """A small terminal WITH autowrap for the scenarios that set `cols` (A19): characters (a wide one takes two cells), CR, LF, ESC [ n A / B / C / D,
+    ESC [ K and ESC [ J. A row that is exactly full leaves the cursor in the "pending wrap" state (as xterm does) until the next character or move."""
+
+    def __init__(self, cols, first=""):
+        self.cols = cols
+        self.cells = [[]]
+        self.row = 0
+        self.col = 0
+        self.pending = False
+        self._esc = ""
+        self.feed(first)
+
+    def _cellrow(self, r):
+        while len(self.cells) <= r:
+            self.cells.append([])
+        return self.cells[r]
+
+    def _put(self, ch):
+        n = char_cols(ch)
+        if n == 0:
+            return
+        if self.pending:
+            self.pending = False
+            self.row += 1
+            self.col = 0
+        elif self.col + n > self.cols:
+            self.row += 1
+            self.col = 0
+        cells = self._cellrow(self.row)
+        while len(cells) < self.col + n:
+            cells.append(" ")
+        cells[self.col] = ch
+        if n == 2:
+            cells[self.col + 1] = ""
+        self.col += n
+        if self.col >= self.cols:
+            self.col = self.cols - 1
+            self.pending = True
+
+    def _csi(self, params, final):
+        n = int(params) if params.isdigit() and int(params) > 0 else 1
+        self.pending = False
+        if final == "A":
+            self.row = max(0, self.row - n)
+        elif final == "B":
+            self.row += n
+            self._cellrow(self.row)
+        elif final == "C":
+            self.col = min(self.cols - 1, self.col + n)
+        elif final == "D":
+            self.col = max(0, self.col - n)
+        elif final == "K":
+            del self._cellrow(self.row)[self.col:]
+        elif final == "J":
+            del self._cellrow(self.row)[self.col:]
+            del self.cells[self.row + 1:]
+
+    def feed(self, text):
+        for ch in text:
+            if self._esc:
+                self._esc += ch
+                e = self._esc
+                if len(e) == 2:
+                    if ch != "[":
+                        self._esc = ""
+                    continue
+                if "@" <= ch <= "~":
+                    self._csi(e[2:-1], ch)
+                    self._esc = ""
+                elif len(e) > 40:
+                    self._esc = ""
+                continue
+            if ch == "\x1b":
+                self._esc = ch
+            elif ch == "\r":
+                self.col = 0
+                self.pending = False
+            elif ch == "\n":
+                self.row += 1
+                self._cellrow(self.row)
+                self.pending = False
+            elif ch >= " " and ch != "\x7f":
+                self._put(ch)
+
+    def rows_text(self):
+        return ["".join(r).rstrip() for r in self.cells]
+
+    def logical_cursor(self):
+        return (self.row + 1, 0) if self.pending else (self.row, self.col)
+
+
+def grid_matches(grid, rows, cursor):
+    want = list(rows)
+    got = grid.rows_text()
+    while want and want[-1] == "":
+        want.pop()
+    while got and got[-1] == "":
+        got.pop()
+    return got == want and grid.logical_cursor() == tuple(cursor)
 
 
 def screen_matches(screen, prompt, text, cursor):
@@ -262,6 +372,7 @@ class PtySession(object):
         self._termios = termios
         self.buf = bytearray()
         self.screen = LineScreen()
+        self.grid = None  # a GridScreen while a scenario with `cols` runs
         self._dec = codecs.getincrementaldecoder("utf-8")("replace")
         self.eof = False
         self.status = None
@@ -304,7 +415,15 @@ class PtySession(object):
             self.eof = True
             return
         self.buf.extend(data)
-        self.screen.feed(self._dec.decode(data))
+        text = self._dec.decode(data)
+        self.screen.feed(text)
+        if self.grid is not None:
+            self.grid.feed(text)
+
+    def resize(self, cols, rows=24):
+        """Changes the size of the terminal (the program asks for the width at every repaint)."""
+        import fcntl
+        fcntl.ioctl(self.fd, self._termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
     def send(self, data, pause=0.04):
         os.write(self.fd, data)
@@ -549,6 +668,18 @@ def unit_tests():
         check("catalog_entry on the real src/catalog.rs finds Qwen 2.5 0.5B", real is not None and real["file"].endswith(".gguf") and real["size"] > 400000000, repr(real))
     except IOError:
         pass
+    g = GridScreen(10, "> ")
+    g.feed("abcdefgh")
+    check("grid: a row that is exactly full waits to wrap", g.rows_text() == ["> abcdefgh"] and g.logical_cursor() == (1, 0), repr((g.rows_text(), g.logical_cursor())))
+    g.feed(" \r\x1b[J")
+    check("grid: a blank and CR move to the next row, ESC [ J clears it", g.rows_text() == ["> abcdefgh", ""] and g.logical_cursor() == (1, 0), repr((g.rows_text(), g.logical_cursor())))
+    g = GridScreen(10, "> ")
+    g.feed("abcdefg\u65e5")
+    check("grid: a wide character that does not fit goes to the next row", g.rows_text() == ["> abcdefg", "\u65e5"] and g.logical_cursor() == (1, 2), repr((g.rows_text(), g.logical_cursor())))
+    g.feed("\x1b[1A\r\x1b[3C")
+    check("grid: cursor up, CR and forward", g.logical_cursor() == (0, 3), repr(g.logical_cursor()))
+    check("grid_matches compares the rows (trailing empty rows ignored) and the cursor", grid_matches(g, ["> abcdefg", "\u65e5", ""], (0, 3)) and not grid_matches(g, ["> abcdefg", "\u65e5"], (0, 4)))
+    check("char_cols: ASCII 1, accent 1, CJK 2, combining 0", (char_cols("a"), char_cols("\u00e9"), char_cols("\u65e5"), char_cols("\u0301")) == (1, 1, 2, 0))
     a = parse_args(["--bin", "b", "--port", "9000", "--skip-chat"])
     check("parse_args", a.bin == "b" and a.port == 9000 and a.skip_chat and a.model == "qwen2.5-0.5b" and a.chat_timeout == 900)
     if hasattr(os, "WIFSIGNALED"):
@@ -709,6 +840,20 @@ def prompt_token(prompt):
 
 
 def run_scenario(lab, sess, sc, prompt, state):
+    """One scenario of the file; a scenario with `cols` runs in a terminal of that width (then back to 200 columns)."""
+    cols = sc.get("cols")
+    if not cols:
+        return run_scenario_inner(lab, sess, sc, prompt, state)
+    sess.resize(cols)
+    sess.grid = GridScreen(cols, prompt)
+    try:
+        return run_scenario_inner(lab, sess, sc, prompt, state)
+    finally:
+        sess.grid = None
+        sess.resize(200)
+
+
+def run_scenario_inner(lab, sess, sc, prompt, state):
     """One scenario of the file. Returns (problems, restart_needed). `state['expected']` is the history file as it must be."""
     rep = lab.rep
     problems = []
@@ -716,15 +861,29 @@ def run_scenario(lab, sess, sc, prompt, state):
     ph = state["placeholder"].encode()
     mark0 = sess.mark()
     for i, step in enumerate(sc["steps"]):
+        mark_step = sess.mark()
         for tok, hx in zip(step["tokens"], step["send"]):
             rep.log("    send %s" % (tok if len(tok) < 90 else tok[:87] + "..."))
             sess.send(bytes.fromhex(hx).replace(ph, lab.key.encode()))
         scr = step["screen"]
-        if scr is not None:
-            ok = sess.wait_for(lambda: screen_matches(sess.screen, prompt, scr["text"], scr["cursor"]), 5)
-            rep.log("    screen %s: %r col %d (expected %r col %d)" % ("ok" if ok else "DIFFERENT", sess.screen.text(), sess.screen.col, prompt + scr["text"], len(prompt) + scr["cursor"]))
+        if scr is not None and "rows" in scr:
+            # a line wider than the terminal: the rows and the cursor of the grid emulator (rows include the prompt)
+            ok = sess.wait_for(lambda: sess.grid is not None and grid_matches(sess.grid, scr["rows"], scr["cursor_rc"]), 5)
+            got = sess.grid.rows_text() if sess.grid is not None else None
+            rep.log("    rows %s: %r cursor %r (expected %r cursor %r)" % ("ok" if ok else "DIFFERENT", got, sess.grid.logical_cursor() if sess.grid is not None else None, scr["rows"], scr["cursor_rc"]))
             if not ok:
-                problems.append("step %d screen: expected %r with the cursor at column %d, got %r at column %d" % (i, prompt + scr["text"], len(prompt) + scr["cursor"], sess.screen.text(), sess.screen.col))
+                problems.append("step %d rows: expected %r with the cursor at %r, got %r at %r" % (i, scr["rows"], scr["cursor_rc"], got, sess.grid.logical_cursor() if sess.grid is not None else None))
+        elif scr is not None:
+            shown = scr.get("prompt", prompt)  # the prompt of an open reverse search replaces the normal one
+            ok = sess.wait_for(lambda: screen_matches(sess.screen, shown, scr["text"], scr["cursor"]), 5)
+            rep.log("    screen %s: %r col %d (expected %r col %d)" % ("ok" if ok else "DIFFERENT", sess.screen.text(), sess.screen.col, shown + scr["text"], len(shown) + scr["cursor"]))
+            if not ok:
+                problems.append("step %d screen: expected %r with the cursor at column %d, got %r at column %d" % (i, shown + scr["text"], len(shown) + scr["cursor"], sess.screen.text(), sess.screen.col))
+        for want in step.get("printed", []):
+            seen = sess.wait_for(lambda: want in strip_ansi(sess.text_since(mark_step)), 5)
+            rep.log("    printed %r: %s" % (want, "ok" if seen else "MISSING"))
+            if not seen:
+                problems.append("step %d: the program did not print %r" % (i, want))
     if sc["enter"]:
         mark0 = sess.mark()
         rep.log("    send Enter")

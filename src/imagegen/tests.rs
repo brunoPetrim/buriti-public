@@ -35,7 +35,7 @@ const KEY: &str = "key-imagegen-test";
 /// A prompt that must never be found in a log, a history folder or (by default) a PNG.
 const SECRET: &str = "SECRET-PROMPT-MARKER-7731";
 
-static OVERRIDES: Mutex<Vec<(u16, Option<Arc<dyn ImageBackend>>)>> = Mutex::new(Vec::new());
+pub(crate) static OVERRIDES: Mutex<Vec<(u16, Option<Arc<dyn ImageBackend>>)>> = Mutex::new(Vec::new());
 
 /// The backend a test server uses (`Some(None)` = none, the "not ready" case).
 pub fn override_for(port: u16) -> Option<Option<Arc<dyn ImageBackend>>> {
@@ -220,6 +220,24 @@ async fn the_catalog_says_installed_fit_licence_and_whether_an_engine_exists() {
     r.install(tiny());
     let c = r.getj("/imagegen/catalog").await;
     assert_eq!(c["entries"].as_array().unwrap().iter().find(|e| e["id"] == "test-tiny").unwrap()["installed"], true);
+}
+
+/// The catalog carries a real `experimental` flag on every entry: only the SDXL-Lightning entry (tested on synthetic models only) is true.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_catalog_route_carries_the_experimental_flag_and_only_lightning_has_it() {
+    let r = rig(0).await;
+    let c = r.getj("/imagegen/catalog").await;
+    let entries = c["entries"].as_array().unwrap();
+    // (the entries other tests install into the shared test catalog, e.g. the Compare ones, are not the real catalog: look at the real ids only)
+    let real: Vec<&str> = catalog::CATALOG.iter().map(|e| e.id).collect();
+    for e in entries.iter().filter(|e| real.contains(&e["id"].as_str().unwrap_or(""))) {
+        assert!(e["experimental"].is_boolean(), "{}: the flag is missing", e["id"]);
+        let want = e["id"] == "sdxl-lightning-4step";
+        assert_eq!(e["experimental"], json!(want), "{}", e["id"]);
+    }
+    assert!(entries.iter().any(|e| e["id"] == "sdxl-lightning-4step"));
+    let flagged: Vec<&str> = catalog::CATALOG.iter().filter(|e| e.experimental).map(|e| e.id).collect();
+    assert_eq!(flagged, vec!["sdxl-lightning-4step"], "only Lightning is experimental in the real catalog");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -692,6 +710,7 @@ async fn mock_entry(id: &'static str, bad: Option<&str>) -> (&'static ImgEntry, 
         sizes: &[256],
         guidance: 0.0,
         speed_note: "x",
+        experimental: false,
     }));
     catalog::EXTRA.lock().unwrap().push(e);
     (e, port)

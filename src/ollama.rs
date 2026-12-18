@@ -206,14 +206,18 @@ fn engine_failure_status(msg: &str) -> StatusCode {
 }
 
 /// The model name of a request as the shared core knows it: Ollama's `:latest` tag means nothing here, and `buriti` (the name the
-/// examples of the API screen use) means the loaded model. `None` = the loaded model.
+/// examples of the API screen use) means the loaded model: it goes to the shared core as `buriti`, which answers it like every other
+/// route (the loaded model, or a coded error when none is loaded; A19-BURITI-1). `None` = no name.
 fn model_name(v: &Value) -> Result<Option<String>, String> {
     match v.get("model").filter(|m| !m.is_null()) {
         None => Ok(None),
         Some(Value::String(s)) => {
             let s = s.trim();
             let s = s.strip_suffix(":latest").unwrap_or(s);
-            Ok((!s.is_empty() && !s.eq_ignore_ascii_case("buriti")).then(|| s.to_string()))
+            if s.eq_ignore_ascii_case(crate::v1_swap::LOADED_ALIAS) {
+                return Ok(Some(crate::v1_swap::LOADED_ALIAS.to_string()));
+            }
+            Ok((!s.is_empty()).then(|| s.to_string()))
         }
         Some(_) => Err("`model` must be a string.".into()),
     }
@@ -385,6 +389,19 @@ fn parse_think(v: &Value) -> Result<Option<bool>, String> {
     }
 }
 
+/// A21: the level of `think` when it is one of `low`, `medium`, `high` (`parse_think` has already refused every other string).
+fn think_level(v: &Value) -> Option<&'static str> {
+    if crate::reasoning_effort::plant(7) {
+        return None;
+    }
+    match v.get("think").and_then(Value::as_str) {
+        Some("low") => Some("low"),
+        Some("medium") => Some("medium"),
+        Some("high") => Some("high"),
+        _ => None,
+    }
+}
+
 fn parse_stream(v: &Value) -> Result<bool, String> {
     match v.get("stream") {
         None | Some(Value::Null) => Ok(true),
@@ -501,6 +518,9 @@ fn convert_chat(v: &Value) -> Result<Conv, String> {
     if let Some(t) = think {
         chat["enable_thinking"] = json!(t);
     }
+    if let Some(l) = think_level(v) {
+        chat["reasoning_effort"] = json!(l); // A21: gpt-oss reads the level, the other models only the on/off above
+    }
     let empty: Vec<Value> = Vec::new();
     let list = match v.get("messages") {
         None | Some(Value::Null) => &empty,
@@ -579,6 +599,9 @@ fn convert_generate(v: &Value) -> Result<Conv, String> {
     if let Some(t) = think {
         chat["enable_thinking"] = json!(t);
     }
+    if let Some(l) = think_level(v) {
+        chat["reasoning_effort"] = json!(l); // A21: gpt-oss reads the level, the other models only the on/off above
+    }
     let has_images = images.as_array().is_some_and(|a| !a.is_empty());
     let load_only = prompt.is_empty() && suffix.is_none() && !has_images;
     let mut completion = None;
@@ -614,6 +637,8 @@ fn sampling_of(chat: &Value) -> SamplingOpts {
         seed: chat.get("seed").and_then(|s| s.as_u64().or_else(|| s.as_i64().map(|i| i as u64))),
         logprobs: None,
         enable_thinking: chat.get("enable_thinking").and_then(Value::as_bool),
+        truncate_history_thinking: None, // A19: Ollama's API has no template variables (only `think`)
+        reasoning_effort: crate::reasoning_effort::parse_request(chat).ok().flatten(), // A21: set from the `think` level
     }
 }
 

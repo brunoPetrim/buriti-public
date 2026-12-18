@@ -95,7 +95,8 @@ test("decoder: the bytes of the keys are the ones lineedit.rs decodes (same case
   const keys = (...chunks) => { const d = new C.Decoder(); return chunks.flatMap((c) => d.feed([...Buffer.from(c, "latin1")]).map((k) => k.k + (k.c ? ":" + k.c : ""))); };
   assert.deepStrictEqual(keys("\x7f\x08\x03\x04"), ["Backspace", "Backspace", "Interrupt", "Eof"]);
   assert.deepStrictEqual(keys("\x1b[A\x1b[B\x1b[C\x1b[D\x1b[H\x1b[F\x1b[3~\x1b[1~\x1b[4~\x1bOA"), ["Up", "Down", "Right", "Left", "Home", "End", "Delete", "Home", "End", "Up"]);
-  assert.deepStrictEqual(keys("\x1b[1;5C"), ["Other"]);
+  assert.deepStrictEqual(keys("\x1b[1;5C"), ["WordRight"]);
+  assert.deepStrictEqual(keys("\x1b[1;5A\x1b[1;2C"), ["Other", "Other"]);
   assert.deepStrictEqual(keys("a\r\nb\n\r"), ["Char:a", "Enter", "Char:b", "Enter", "Enter"]);
   assert.deepStrictEqual(keys("\x1b", "[D"), ["Left"], "an escape cut between two writes is kept for the next one");
   assert.deepStrictEqual(keys("\xc3", "\xa7"), ["Char:ç"]);
@@ -131,7 +132,7 @@ test("the scenario file does not contain the API key: only the placeholder trave
 // ---------------------------------------------------------------------------------------------------- the Python script, as text
 const py = rd("tools/ci-cli-pty.py");
 const pyMain = py.replace(/FAKE_EDITOR = r'''[\s\S]*?'''/, "FAKE_EDITOR = ''");
-const STDLIB = new Set(["argparse", "codecs", "hashlib", "json", "os", "platform", "re", "select", "shutil", "signal", "socket", "stat", "struct", "subprocess", "sys", "tempfile", "time", "pty", "fcntl", "termios", "tty"]);
+const STDLIB = new Set(["argparse", "codecs", "hashlib", "json", "os", "platform", "re", "select", "shutil", "signal", "socket", "stat", "struct", "subprocess", "sys", "tempfile", "time", "pty", "fcntl", "termios", "tty", "unicodedata"]);
 
 test("ci-cli-pty.py imports only the Python standard library (no pexpect, no pip)", () => {
   const mods = new Set();
@@ -193,7 +194,7 @@ test("section cli: digest, findings and the NOT covered list", () => {
   assert.strictEqual(s.findings.length, 1);
   assert.match(s.findings[0].detail, /expected a signal/);
   const all = C.NOT_COVERED.join(" ");
-  for (const w of ["Windows", "Windows Terminal", "CJK", "Alt/Ctrl+arrow", "Speed"]) assert.ok(all.includes(w), w);
+  for (const w of ["Windows", "Windows Terminal", "wide character", "Bracketed paste", "Ctrl+Backspace", "Speed"]) assert.ok(all.includes(w), w);
   const L = [];
   C.renderMd(L, s);
   const md = L.join("\n");
@@ -234,4 +235,32 @@ test("the python script writes the schema this reader expects", () => {
   assert.match(py, /SCHEMA = "buriti-cli\/1"/);
   assert.match(py, /"summary": self\.summary\(\), "sections": self\.sections, "notes": self\.notes/);
   assert.match(py, /"cli\.json"/);
+});
+
+test("A19: word moves, Tab, Ctrl+R and the layout of a wide line (the same cases as src/cli/tests_a19.rs)", () => {
+  const keys = (...chunks) => { const d = new C.Decoder(); return chunks.flatMap((c) => d.feed([...Buffer.from(c, "latin1")]).map((k) => k.k)); };
+  assert.deepStrictEqual(keys("\x1b[1;5D\x1b[1;5C\x1b[1;3D\x1b[1;3C\x1b[5D\x1bOd\x1bOc\x1bb\x1bf"), ["WordLeft", "WordRight", "WordLeft", "WordRight", "WordLeft", "WordLeft", "WordRight", "WordLeft", "WordRight"]);
+  assert.deepStrictEqual(keys("\x1b\x7f\t\x12\x07"), ["KillWordBack", "Tab", "ReverseSearch", "Cancel"]);
+  const d = new C.Decoder(); d.loneEsc = true;
+  assert.deepStrictEqual(d.feed([0x1b]).map((k) => k.k), ["Esc"]);
+  assert.strictEqual(C.wordLeft([..."one two"], 7), 4);
+  assert.strictEqual(C.wordLeft([..."ab  "], 4), 0);
+  assert.strictEqual(C.wordRight([..."one two"], 0), 3);
+  assert.strictEqual(C.charCols("\u65e5"), 2);
+  assert.strictEqual(C.charCols("\u00e9"), 1);
+  assert.strictEqual(C.charCols("\u0301"), 0);
+  assert.deepStrictEqual(C.layoutOf("> ", [..."abcdefgh"], 8, 10), { rows: ["> abcdefgh"], cursor: [1, 0] });
+  assert.deepStrictEqual(C.layoutOf("> ", [..."abcdefg\u65e5"], 8, 10), { rows: ["> abcdefg", "\u65e5"], cursor: [1, 2] });
+  const cc = (line) => C.complete([...line], [...line].length).candidates;
+  assert.deepStrictEqual(cc("li"), ["list"]);
+  assert.deepStrictEqual(cc("pull --format "), ["gguf", "mlx", "safetensors"]);
+  assert.deepStrictEqual(cc("config s"), ["set"]);
+  assert.ok(cc("p").includes("pull") && cc("p").includes("ps"));
+  assert.ok(!cc("").includes("serve") && !cc("").includes("cli") && cc("").includes("history"));
+  // the planted bug: a port that does not skip separators disagrees with the declared word-moves scenario
+  const f = JSON.parse(JSON.stringify(C.buildScenarioFile()));
+  assert.deepStrictEqual(C.verifyScenarios(f), []);
+  const wl = f.scenarios.find((x) => x.id === "word-moves");
+  wl.steps[2].screen.cursor = 8;
+  assert.ok(C.verifyScenarios(f).some((x) => /word-moves/.test(x)));
 });

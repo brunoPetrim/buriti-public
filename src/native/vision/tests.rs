@@ -982,6 +982,24 @@ fn dump_vision_logits() {
     }
 }
 
+/// A21-S26: one marker per image of a message (several images in one message), typed markers removed, other messages untouched.
+/// Needs no model file. Planted: `BURITI_PLANT_A21_IMAGES=4` (one marker per message again).
+#[test]
+fn several_images_in_one_message_get_one_marker_each() {
+    use crate::engine::ChatMsg;
+    use crate::image::ChatImage;
+    use crate::native::tokenizer::IMAGE_MARKER;
+    let m = |r: &str, c: &str| ChatMsg { role: r.into(), content: c.into() };
+    let img = |msg: usize| ChatImage { msg, grid: (0, 0), tiles: vec![vec![0; 3]], size: None };
+    let msgs = [m("user", &format!("{IMAGE_MARKER}a")), m("assistant", "ok"), m("user", "b")];
+    let (i0a, i0b, i2) = (img(0), img(0), img(2));
+    let out = prompt::mark_messages(&msgs, &[&i0a, &i0b, &i2]);
+    assert_eq!(out[0].content, format!("{IMAGE_MARKER}{IMAGE_MARKER}a"), "two images, two markers; the typed one is gone");
+    assert_eq!(out[1].content, "ok");
+    assert_eq!(out[2].content, format!("{IMAGE_MARKER}b"));
+    assert_eq!(prompt::mark_messages(&msgs, &[])[0].content, "a");
+}
+
 fn tile_of(kind: &str) -> Vec<u8> {
     diag::to_u8(&synthetic_image(kind, 512).unwrap())
 }

@@ -1075,6 +1075,91 @@ pub(super) fn parse(text: &str, offered: &[String], schemas: &[G4Tool], new_id: 
     Outcome { content: if content.is_empty() { None } else { Some(content) }, calls, error: None }
 }
 
+// ------------------------------------------------------------------ incremental reading (A21, `incr_x.rs`)
+
+/// Why the incremental reader cannot go on: `Need` = the text so far does not decide yet, `Fail` = this call cannot be streamed (the whole-call parser
+/// then reads it at the end, or reports the error).
+pub(super) enum IncErr {
+    Need,
+    Fail,
+}
+
+/// One step of the arguments of a call: the `{}` of an empty call (bytes used), or one finished member. `last`: the `}` of the call was read with it.
+pub(super) enum IncMem {
+    Close(usize),
+    Member { key: String, value: J, used: usize, last: bool },
+}
+
+fn inc_tool<'a>(name: &str, schemas: &'a [G4Tool]) -> Option<&'a G4Tool> {
+    schemas.iter().find(|t| t.name == name)
+}
+
+/// The head of a call after `<|tool_call>`: `call:NAME{`. Returns the name and the bytes used (the `{` included). `any_name` is a test plant.
+pub(super) fn inc_head(body: &str, offered: &[String], schemas: &[G4Tool], any_name: bool) -> Result<(String, usize), IncErr> {
+    let Some(s) = body.strip_prefix("call:") else {
+        return Err(if "call:".starts_with(body) { IncErr::Need } else { IncErr::Fail });
+    };
+    let Some(br) = s.find('{') else {
+        return Err(if s.len() > 128 { IncErr::Fail } else { IncErr::Need });
+    };
+    let name = &s[..br];
+    if !any_name && !offered.iter().any(|o| o == name) {
+        return Err(IncErr::Fail);
+    }
+    let tool = inc_tool(name, schemas).ok_or(IncErr::Fail)?;
+    if tool.params.kinds != 0 && tool.params.kinds & OBJ == 0 {
+        return Err(IncErr::Fail);
+    }
+    Ok((name.to_string(), 5 + br + 1))
+}
+
+/// The next member of the arguments (`s` starts after the `{` or after the `,` of the previous member). A member is returned only when its value is
+/// complete AND the `,` or `}` after it has arrived (a bare number at the end of the text may still grow; `lenient` is a test plant that skips this),
+/// and it is declared, not repeated (`allow_dup` is a test plant) and fits its schema.
+pub(super) fn inc_member(s: &str, first: bool, name: &str, schemas: &[G4Tool], seen: &[String], lenient: bool, allow_dup: bool) -> Result<IncMem, IncErr> {
+    let mut cur = Cur { s, i: 0 };
+    cur.ws();
+    if first && cur.eat("}") {
+        return Ok(IncMem::Close(cur.i));
+    }
+    let key = cur.key().map_err(|_| IncErr::Need)?;
+    cur.ws();
+    if !cur.eat(":") {
+        return Err(IncErr::Need);
+    }
+    cur.ws();
+    let value = cur.value(1).map_err(|_| IncErr::Need)?;
+    cur.ws();
+    let last = if cur.eat(",") {
+        false
+    } else if cur.eat("}") {
+        true
+    } else if lenient && cur.rest().is_empty() {
+        false
+    } else {
+        return Err(IncErr::Need);
+    };
+    if !allow_dup && seen.iter().any(|k| *k == key) {
+        return Err(IncErr::Fail);
+    }
+    let tool = inc_tool(name, schemas).ok_or(IncErr::Fail)?;
+    if tool.params.kinds != 0 {
+        match tool.params.props.iter().find(|(n, _)| *n == key) {
+            Some((_, ps)) => check(&value, ps, &format!("{name}.{key}")).map_err(|_| IncErr::Fail)?,
+            None => return Err(IncErr::Fail),
+        }
+    }
+    Ok(IncMem::Member { key, value, used: cur.i, last })
+}
+
+/// All the required members of the function are among `seen`.
+pub(super) fn inc_required(name: &str, schemas: &[G4Tool], seen: &[String]) -> bool {
+    match inc_tool(name, schemas) {
+        Some(t) => t.params.kinds == 0 || t.params.required.iter().all(|r| seen.iter().any(|k| k == r)),
+        None => false,
+    }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]

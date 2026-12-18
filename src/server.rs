@@ -22,6 +22,13 @@ use crate::{
     history::{now, Chat, HistoryStore, Message},
 };
 
+/// A file of the web interface: the copy compiled into the program, or (development only, `BURITI_WEB_DIR`) the file of that folder, read on every request.
+macro_rules! web {
+    ($name:literal) => {
+        crate::webdev::asset($name, include_str!(concat!("../web/", $name)))
+    };
+}
+
 /// Os dois motores disponíveis; só um fica ativo (conforme `Settings::engine_kind`).
 pub struct Engines {
     pub llama: Arc<dyn Engine>,
@@ -144,6 +151,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::imagegen::api::routes())
         // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
         .merge(crate::recipes::api::routes())
+        // compare two models on the same question, loopback owner only (`src/compare/`)
+        .merge(crate::compare::api::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
@@ -153,17 +162,18 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/i18n3.js", get(i18n3_js))
         .route("/i18n4.js", get(i18n4_js))
         .route("/i18n5.js", get(i18n5_js))
-        .route("/search.js", get(|| async { js(include_str!("../web/search.js")) }))
-        .route("/report.js", get(|| async { js(include_str!("../web/report.js")) }))
-        .route("/organize.js", get(|| async { js(include_str!("../web/organize.js")) }))
-        .route("/markdown.js", get(|| async { js(include_str!("../web/markdown.js")) }))
-        .route("/qr.js", get(|| async { js(include_str!("../web/qr.js")) }))
-        .route("/lan.js", get(|| async { js(include_str!("../web/lan.js")) }))
-        .route("/dev.js", get(|| async { js(include_str!("../web/dev.js")) }))
-        .route("/named-models.js", get(|| async { js(include_str!("../web/named-models.js")) }))
-        .route("/helpme.js", get(|| async { js(include_str!("../web/helpme.js")) }))
-        .route("/imagegen.js", get(|| async { js(include_str!("../web/imagegen.js")) }))
-        .route("/recipes.js", get(|| async { js(include_str!("../web/recipes.js")) }))
+        .route("/search.js", get(|| async { js(web!("search.js")) }))
+        .route("/report.js", get(|| async { js(web!("report.js")) }))
+        .route("/organize.js", get(|| async { js(web!("organize.js")) }))
+        .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
+        .route("/qr.js", get(|| async { js(web!("qr.js")) }))
+        .route("/lan.js", get(|| async { js(web!("lan.js")) }))
+        .route("/dev.js", get(|| async { js(web!("dev.js")) }))
+        .route("/named-models.js", get(|| async { js(web!("named-models.js")) }))
+        .route("/helpme.js", get(|| async { js(web!("helpme.js")) }))
+        .route("/imagegen.js", get(|| async { js(web!("imagegen.js")) }))
+        .route("/recipes.js", get(|| async { js(web!("recipes.js")) }))
+        .route("/compare.js", get(|| async { js(web!("compare.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -188,29 +198,29 @@ async fn api_only(req: Request, next: Next) -> Response {
     }
 }
 
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../web/index.html"))
+async fn index() -> Html<String> {
+    Html(web!("index.html"))
 }
 
-fn js(body: &'static str) -> impl IntoResponse {
+fn js(body: String) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], body)
 }
 async fn i18n_js() -> impl IntoResponse {
-    js(include_str!("../web/i18n.js"))
+    js(web!("i18n.js"))
 }
 async fn i18n2_js() -> impl IntoResponse {
-    js(include_str!("../web/i18n2.js"))
+    js(web!("i18n2.js"))
 }
 async fn i18n3_js() -> impl IntoResponse {
-    js(include_str!("../web/i18n3.js"))
+    js(web!("i18n3.js"))
 }
 
 async fn i18n4_js() -> impl IntoResponse {
-    js(include_str!("../web/i18n4.js"))
+    js(web!("i18n4.js"))
 }
 
 async fn i18n5_js() -> impl IntoResponse {
-    js(include_str!("../web/i18n5.js"))
+    js(web!("i18n5.js"))
 }
 
 // Imagens embutidas no binário (um único executável). Lista fixa: nenhum caminho vem do cliente.

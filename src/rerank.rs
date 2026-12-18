@@ -457,7 +457,7 @@ pub fn resolve_model(models: &Path, requested: Option<&str>) -> Result<(String, 
                 }
                 e.file.to_string()
             } else {
-                return Err((StatusCode::NOT_FOUND, "model_unknown", format!("The model `{name}` does not exist. Use the name of a reranking .gguf file from the models folder or the id of a reranker from the catalog (qwen3-reranker-0.6b, bge-reranker-v2-m3).")));
+                return Err((StatusCode::NOT_FOUND, "model_unknown", format!("The model `{name}` does not exist. Use the name of a reranking .gguf file from the models folder or the id of a reranker from the catalog (qwen3-reranker-0.6b, qwen3-reranker-4b, qwen3-reranker-8b, bge-reranker-v2-m3).")));
             };
             // the exact name as listed: a case-insensitive file system would also open "A.GGUF" for "a.gguf"
             let listed = std::fs::read_dir(models).is_ok_and(|rd| rd.filter_map(|e| e.ok()).any(|e| e.file_name().to_str() == Some(file.as_str())));

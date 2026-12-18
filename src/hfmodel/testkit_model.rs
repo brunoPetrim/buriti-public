@@ -496,7 +496,7 @@ pub fn write_float_twin(spec: &TinySpec, seed: u64, ty: u32, path: &Path, x: &Ex
 
 /// Q4_1 bytes (`d f16 | m f16 | 16 bytes`, low nibble = element j, high nibble = element j + 16) from the SAME codes, scales
 /// and biases the folder stores; `perm[r_out] = r_in` moves rows.
-fn q4_1_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDtype, perm: Option<&[usize]>) -> Vec<u8> {
+pub(crate) fn q4_1_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDtype, perm: Option<&[usize]>) -> Vec<u8> {
     let gcols = cols / group;
     let half = |bytes: &[u8], i: usize| -> u16 {
         let raw = u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]);

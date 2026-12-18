@@ -136,8 +136,8 @@ impl<'w> ClipTextEncoder<'w> {
         format!("{}{}", self.prefix, rest)
     }
 
-    /// `ids`: token ids (at most `positions`, normally 77). Returns `[1, ids.len(), width]`.
-    pub fn encode(&self, ids: &[u32]) -> Result<Tensor, String> {
+    /// Token plus position embeddings of `ids`: `[1, ids.len(), width]`.
+    fn embed(&self, ids: &[u32]) -> Result<Tensor, String> {
         let c = &self.cfg;
         let t = ids.len();
         if t == 0 || t > c.positions {
@@ -160,7 +160,68 @@ impl<'w> ClipTextEncoder<'w> {
                 *a += *b;
             }
         }
-        let mut x = Tensor::new(vec![1, t, d], x)?;
+        Tensor::new(vec![1, t, d], x)
+    }
+
+    /// SDXL conditioning (`StableDiffusionXLPipeline.encode_prompt`): the PENULTIMATE hidden state, `hidden_states[-2]` of the
+    /// transformers library = the output of layer N-1 of N, BEFORE the final layer norm. With `projection` (the name of the
+    /// `CLIPTextModelWithProjection` tensor, `text_projection.weight`, `[out, width]`, no bias) it also returns the pooled embedding: the
+    /// last layer, the final layer norm, the row at `eos` (the position of the end token), then the projection; `[1, 1, out]`.
+    pub fn encode_xl(&self, ids: &[u32], eos: usize, projection: Option<&str>) -> Result<(Tensor, Option<Tensor>), String> {
+        let c = &self.cfg;
+        if c.layers < 2 {
+            return Err("the text encoder has too few layers for the penultimate hidden state".into());
+        }
+        if eos >= ids.len() {
+            return Err("the end-token position is outside the prompt".into());
+        }
+        let mut x = self.embed(ids)?;
+        for i in 0..c.layers - 1 {
+            x = self.layer(i, &x)?;
+        }
+        let penultimate = x.clone();
+        let pooled = match projection {
+            None => None,
+            Some(pname) => {
+                if !c.final_norm {
+                    return Err("the pooled embedding needs the final layer norm of the text encoder".into());
+                }
+                let d = c.width;
+                let full = self.layer(c.layers - 1, &x)?;
+                drop(x);
+                let normed = ops::layer_norm(&full, &self.w.get(&self.n("final_layer_norm.weight"))?, &self.w.get(&self.n("final_layer_norm.bias"))?, c.eps)?;
+                let at = if super::sdxl::plant(7) { ids.len() - 1 } else { eos };
+                let row = Tensor::new(vec![1, 1, d], normed.data[at * d..(at + 1) * d].to_vec())?;
+                let proj = self.w.get(pname)?;
+                if proj.shape.len() != 2 || proj.shape[1] != d {
+                    return Err(format!("tensor {pname} has shape {:?}, expected [out, {d}]", proj.shape));
+                }
+                if super::sdxl::plant(8) {
+                    Some(row)
+                } else {
+                    Some(ops::linear(&row, &proj, None)?)
+                }
+            }
+        };
+        let hidden = if super::sdxl::plant(5) {
+            // planted: the last layer instead of the penultimate one
+            self.layer(c.layers - 1, &penultimate)?
+        } else if super::sdxl::plant(6) {
+            ops::layer_norm(&penultimate, &self.w.get(&self.n("final_layer_norm.weight"))?, &self.w.get(&self.n("final_layer_norm.bias"))?, c.eps)?
+        } else {
+            penultimate
+        };
+        Ok((hidden, pooled))
+    }
+
+    /// `ids`: token ids (at most `positions`, normally 77). Returns `[1, ids.len(), width]`.
+    pub fn encode(&self, ids: &[u32]) -> Result<Tensor, String> {
+        let c = &self.cfg;
+        let t = ids.len();
+        if t == 0 || t > c.positions {
+            return Err(format!("the prompt has {t} tokens, the encoder takes 1 to {}", c.positions));
+        }
+        let mut x = self.embed(ids)?;
         let mut before_last = None;
         for i in 0..c.layers {
             if i + 1 == c.layers && plant("clip_wrong_hidden") {
@@ -203,4 +264,4 @@ impl<'w> ClipTextEncoder<'w> {
 
 #[cfg(test)]
 #[path = "clip_tests.rs"]
-mod tests;
+pub(crate) mod tests;

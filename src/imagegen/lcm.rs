@@ -64,6 +64,9 @@ impl LcmConfig {
             return Err("scheduler_config.json: trained_betas is not supported by this engine".into());
         }
         let base = SchedConfig::from_json(text)?;
+        if base.prediction != super::sched::Prediction::Epsilon {
+            return Err("scheduler_config.json: a prediction type other than epsilon is not supported by this engine".into());
+        }
         let original_steps = v.get("original_inference_steps").and_then(|x| x.as_u64()).unwrap_or(50) as usize;
         let timestep_scaling = v.get("timestep_scaling").and_then(|x| x.as_f64()).unwrap_or(10.0);
         if original_steps == 0 || original_steps > base.train_steps {

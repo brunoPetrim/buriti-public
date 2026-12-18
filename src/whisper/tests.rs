@@ -21,6 +21,11 @@ impl Seen {
     }
 }
 
+/// What whisper-server answers with token timestamps: its `words` are tokens (a token without a leading space continues the word).
+const VERBOSE_WORDS: &str = r#"{"task":"transcribe","language":"english","duration":6.5,"text":" Hello there. General Kenobi.","segments":[
+  {"id":0,"start":0.0,"end":2.5,"text":" Hello there.","words":[{"word":" Hello","start":0.0,"end":1.0},{"word":" there","start":1.0,"end":2.4},{"word":".","start":2.4,"end":2.5}]},
+  {"id":1,"start":2.5,"end":6.5,"text":" General Kenobi.","words":[{"word":" General","start":2.5,"end":3.5},{"word":" Ken","start":3.5,"end":4.0},{"word":"obi","start":4.0,"end":5.0},{"word":".","start":5.0,"end":5.2},{"word":" [","start":5.2,"end":5.3},{"word":"BLANK","start":5.3,"end":5.4},{"word":"_","start":5.4,"end":5.5},{"word":"AUDIO","start":5.5,"end":5.6},{"word":"]","start":5.6,"end":6.5},{"word":" bad","start":-1.0,"end":6.6}]}]}"#;
+
 const VERBOSE: &str = r#"{"task":"transcribe","language":"english","duration":6.5,"text":" Hello there. General Kenobi.","segments":[
   {"id":0,"start":0.0,"end":2.5,"text":" Hello there."},
   {"id":1,"start":2.5,"end":6.5,"text":" General Kenobi."}]}"#;
@@ -30,6 +35,7 @@ async fn fake_handler(State(seen): State<Arc<StdMutex<Vec<Seen>>>>, uri: Uri, he
     let parts = boundary(&content_type).and_then(|b| parse_multipart(&body, &b).ok()).map(|p| p.into_iter().map(|p| (p.name, p.data.to_vec())).collect()).unwrap_or_default();
     let s = Seen { path: uri.path().to_string(), content_type, parts };
     let (format, lang) = (s.field("response_format").unwrap_or_default(), s.field("language").unwrap_or_default());
+    let token_ts = s.field("token_timestamps").as_deref() == Some("true");
     seen.lock().unwrap().push(s);
     if uri.path().ends_with("/health") {
         return (axum::http::StatusCode::OK, r#"{"status":"ok"}"#).into_response();
@@ -39,6 +45,7 @@ async fn fake_handler(State(seen): State<Arc<StdMutex<Vec<Seen>>>>, uri: Uri, he
         ("xx", _) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "boom: model exploded").into_response(),
         ("yy", _) => (axum::http::StatusCode::OK, r#"{"error":"failed to process audio"}"#).into_response(),
         ("zz", _) => (axum::http::StatusCode::OK, "not json at all").into_response(),
+        (_, "verbose_json") if token_ts => ([("content-type", "application/json")], VERBOSE_WORDS).into_response(),
         (_, "verbose_json") => ([("content-type", "application/json")], VERBOSE).into_response(),
         (_, "json") => ([("content-type", "application/json")], r#"{"text":" Hello there. General Kenobi.\n"}"#).into_response(),
         _ => (axum::http::StatusCode::BAD_REQUEST, "unexpected response_format").into_response(),
@@ -80,7 +87,7 @@ fn job(timed: bool, language: Option<&str>) -> Job {
     // bytes that look like a multipart boundary and a CRLF inside the file must survive
     let mut wav = b"RIFF....WAVE".to_vec();
     wav.extend_from_slice(b"\r\n--buriti-0000\r\n\r\n\x00\xff");
-    Job { wav, language: language.map(str::to_string), temperature: 0.25, timed }
+    Job { wav, language: language.map(str::to_string), temperature: 0.25, timed, words: false }
 }
 
 // ---------------------------------------------------------------- pure pieces
@@ -150,6 +157,17 @@ fn the_multipart_body_carries_the_wav_byte_for_byte() {
     // no fields that would make the server run other programs or touch other files
     let names: Vec<&str> = auto.iter().map(|f| f.0).collect();
     assert!(!names.contains(&"convert") && !names.contains(&"model"), "{names:?}");
+}
+
+#[test]
+fn word_times_merge_the_tokens_of_the_server_into_words() {
+    let t = map_response(true, VERBOSE_WORDS.as_bytes()).unwrap();
+    let w: Vec<(f64, f64, &str)> = t.words.iter().map(|w| (w.0, w.1, w.2.as_str())).collect();
+    // "Ken"+"obi"+"." is one word ending at the last token; the silence tag and the entry without a valid time are dropped
+    assert_eq!(w, vec![(0.0, 1.0, "Hello"), (1.0, 2.5, "there."), (2.5, 3.5, "General"), (3.5, 5.2, "Kenobi.")]);
+    assert!(map_response(true, VERBOSE.as_bytes()).unwrap().words.is_empty(), "no `words` from the server: none invented");
+    assert!(job_fields(&Job { words: true, ..job(true, None) }).contains(&("token_timestamps", "true".to_string())));
+    assert!(!job_fields(&job(true, None)).iter().any(|f| f.0 == "token_timestamps"));
 }
 
 #[test]

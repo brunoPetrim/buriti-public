@@ -709,7 +709,7 @@ fn mlx_repos() -> &'static HashMap<String, MlxRepo> {
         m.insert("moe".into(), mk(make(&|c| c["num_experts"] = json!(8)), &st));
         m.insert("bits7".into(), mk(make(&|c| c["quantization"] = json!({ "group_size": 32, "bits": 7 })), &st));
         m.insert("mxfp4".into(), mk(make(&|c| c["quantization"] = json!({ "group_size": 32, "bits": 4, "mode": "mxfp4" })), &st));
-        m.insert("phi".into(), mk(make(&|c| { c["model_type"] = json!("phi3"); c["architectures"] = json!(["Phi3ForCausalLM"]); }), &st));
+        m.insert("phi".into(), mk(make(&|c| { c["model_type"] = json!("gemma2"); c["architectures"] = json!(["Gemma2ForCausalLM"]); }), &st)); // an architecture the engine reads from no folder (phi3 and gemma3 are read since a21)
         let mut notok = make(&|_| {});
         notok.remove("tokenizer.json");
         m.insert("notok".into(), mk(notok, &st));

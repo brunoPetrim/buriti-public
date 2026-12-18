@@ -217,8 +217,19 @@ impl Engine for LlamaServerEngine {
             payload["stop"] = json!(req.stop);
         }
         req.sampling.add_to(&mut payload);
+        let mut kwargs = serde_json::Map::new();
         if let Some(on) = req.sampling.enable_thinking {
-            payload["chat_template_kwargs"] = json!({ "enable_thinking": on });
+            kwargs.insert("enable_thinking".into(), json!(on));
+        }
+        if let Some(tr) = req.sampling.truncate_history_thinking {
+            kwargs.insert("truncate_history_thinking".into(), json!(tr)); // A19
+        }
+        // A21: the gpt-oss template variable `reasoning_effort`; sent only when it differs from the template's own default (medium), so no other request changes
+        if let Some(e) = crate::reasoning_effort::effective(req.sampling.reasoning_effort.as_deref(), &self.paths.load_settings().reasoning_effort).filter(|e| e != "medium") {
+            kwargs.insert("reasoning_effort".into(), json!(e));
+        }
+        if !kwargs.is_empty() {
+            payload["chat_template_kwargs"] = serde_json::Value::Object(kwargs);
         }
         add_logprobs(&mut payload, req.sampling.logprobs, LogprobsRoute::Chat);
         self.post_stream("/v1/chat/completions", payload).await

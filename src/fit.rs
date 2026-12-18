@@ -291,7 +291,7 @@ fn native_on_gpu(proc_: Processor, gpu: &GpuPick, need_mb: f64) -> bool {
 /// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
 /// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next")
+    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -498,6 +498,17 @@ fn plant_q4fit() -> u8 {
     0
 }
 
+/// Test-only defects of the LFM2 layout rules (`BURITI_PLANT_A21_LFMFIT=1`: the state counts l_cache taps instead of l_cache - 1, `2`: no conv state, `3`: LFM3 conv layers are not recognised).
+#[cfg(test)]
+fn plant_lfmfit() -> u8 {
+    std::env::var("BURITI_PLANT_A21_LFMFIT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant_lfmfit() -> u8 {
+    0
+}
+
 /// The layout from the header of an open GGUF (metadata only).
 pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let name = g.meta.get("general.architecture")?.as_str()?.to_string();
@@ -556,7 +567,13 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let g4_swa: Vec<bool> = if g4 { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
     let g4_shared = if g4 { get("attention.shared_kv_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize } else { 0 };
     let mut lin_layers = 0u64;
+    // Liquid LFM2 (round a21): `head_count_kv` is an array with 0 for the gated short-convolution layers; they keep no KV cache, only a state
+    let mut conv_layers = 0u64;
     for i in 0..layers {
+        if (name.starts_with("lfm2") || (name == "lfm3" && plant_lfmfit() != 3)) && kv_heads[i] == 0 {
+            conv_layers += 1;
+            continue;
+        }
         if g4 && i + g4_shared >= layers && g4_shared > 0 {
             continue;
         }
@@ -591,6 +608,11 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         let (conv_k, s, h_k, h_v) = (get("ssm.conv_kernel")?.as_u64()?, get("ssm.state_size")?.as_u64()?, get("ssm.group_count")?.as_u64()?, get("ssm.time_step_rank")?.as_u64()?);
         let conv_dim = 2 * s * h_k + s * h_v;
         arch.state_bytes = lin_layers * (h_v * s * s + conv_dim * conv_k.saturating_sub(1)) * 4;
+    }
+    // LFM2: one conv state of `n_embd * (l_cache - 1)` f32 per convolution layer (the engine's `Rec::conv`; 3 taps of 2048 channels in LFM2.5-1.2B)
+    if conv_layers > 0 && plant_lfmfit() != 2 {
+        let (e, l_cache) = (emb?, get("shortconv.l_cache")?.as_u64()?);
+        arch.state_bytes += conv_layers * e * (if plant_lfmfit() == 1 { l_cache } else { l_cache.saturating_sub(1) }) * 4;
     }
     // encoders of the own engine (`native::encoder`): the working buffers of one forward pass, in f32, as the code allocates them
     // (bert: x, y, q, k, v, ctx, o of d plus the feed-forward h; gemma-embedding: x, xn, o, out of d, q and ctx of heads*head_dim, k and v of

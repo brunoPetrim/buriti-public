@@ -182,7 +182,7 @@ async fn body() {
 
     // ---- /api/lan/* never from the network, even with a paired token
     let n_before = nsess();
-    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair"), ("GET", "/api/named-models"), ("PUT", "/api/named-models/x"), ("DELETE", "/api/named-models/x"), ("GET", "/api/recipes"), ("PUT", "/api/recipes/x"), ("POST", "/api/recipes/run"), ("GET", "/api/recipes/run"), ("POST", "/api/recipes/run/cancel"), ("POST", "/api/recipes/run/reveal"), ("POST", "/api/recipes/run/resume")] {
+    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair"), ("GET", "/api/named-models"), ("PUT", "/api/named-models/x"), ("DELETE", "/api/named-models/x"), ("GET", "/api/recipes"), ("PUT", "/api/recipes/x"), ("POST", "/api/recipes/run"), ("GET", "/api/recipes/run"), ("POST", "/api/recipes/run/cancel"), ("POST", "/api/recipes/run/reveal"), ("POST", "/api/recipes/run/resume"), ("GET", "/api/compare/models"), ("POST", "/api/compare/run"), ("GET", "/api/compare/run"), ("POST", "/api/compare/run/cancel"), ("GET", "/api/compare/images/models"), ("POST", "/api/compare/images/run"), ("GET", "/api/compare/images/run"), ("POST", "/api/compare/images/run/cancel"), ("GET", "/api/compare/images/picture")] {
         let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }

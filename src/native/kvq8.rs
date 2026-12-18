@@ -44,7 +44,7 @@ pub fn eligible(head_dim: usize, hybrid_or_oss: bool) -> bool {
 
 /// `eligible` from what a GGUF header says: the architecture name (`general.architecture`) and the head dimension.
 pub fn eligible_arch(arch: &str, head_dim: u64) -> bool {
-    eligible(usize::try_from(head_dim).unwrap_or(usize::MAX), matches!(arch, "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp" | "gpt-oss" | "deepseek2" | "gemma4"))
+    eligible(usize::try_from(head_dim).unwrap_or(usize::MAX), matches!(arch, "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp" | "gpt-oss" | "deepseek2" | "gemma4" | "lfm2" | "lfm2moe" | "lfm3"))
 }
 
 /// Memory plan: the bytes of a KV cache that takes `f16_bytes` as f16, when it is 8-bit blocks instead (34 bytes per 32 values
@@ -124,7 +124,7 @@ mod tests {
             assert_eq!(eligible(hd, special), want, "head_dim {hd} special {special}");
         }
         assert!(eligible_arch("llama", 64) && eligible_arch("gemma3", 256) && eligible_arch("qwen3", 128));
-        assert!(!eligible_arch("qwen35", 256) && !eligible_arch("qwen35moe", 256) && !eligible_arch("qwen3next", 256) && !eligible_arch("gpt-oss", 64));
+        assert!(!eligible_arch("qwen35", 256) && !eligible_arch("qwen35moe", 256) && !eligible_arch("qwen3next", 256) && !eligible_arch("gpt-oss", 64) && !eligible_arch("lfm2", 64));
         assert_eq!(plan_bytes(64 * 1000, true), 34 * 1000);
         assert_eq!(plan_bytes(64 * 1000, false), 64 * 1000);
         assert_eq!(plan_bytes(0, true), 0);

@@ -649,7 +649,9 @@ fn a_recipe_cannot_carry_a_document_or_an_unknown_step() {
 async fn the_store_keeps_steps_and_never_the_document() {
     let home = tmp();
     let store = Store::new(&home);
-    assert_eq!(store.list().len(), 11, "only the ready-made ones at first");
+    let n = builtin().len();
+    assert!(n >= 4, "the ready-made recipes come from builtin.json");
+    assert_eq!(store.list().len(), n, "only the ready-made ones at first");
     let mut r = good();
     r.id = "my-recipe".into();
     r.title = "Beta".into();
@@ -659,9 +661,10 @@ async fn the_store_keeps_steps_and_never_the_document() {
     r2.title = "alpha".into();
     store.save(&r2).unwrap();
     let list = store.list();
-    assert_eq!(list.len(), 13);
-    assert!(list[..11].iter().all(|(_, b)| *b) && list[11..].iter().all(|(_, b)| !*b));
-    assert_eq!(list[11].0.id, "another", "the user's recipes are sorted by title, ignoring case");
+    let n = builtin().len();
+    assert_eq!(list.len(), n + 2);
+    assert!(list[..n].iter().all(|(_, b)| *b) && list[n..].iter().all(|(_, b)| !*b));
+    assert_eq!(list[n].0.id, "another", "the user's recipes are sorted by title, ignoring case");
     assert_eq!(store.get("my-recipe").unwrap(), (r.clone(), false));
     assert!(store.get("summarize-document").unwrap().1);
     // the ready-made ones cannot be replaced or deleted
@@ -690,10 +693,10 @@ async fn the_store_keeps_steps_and_never_the_document() {
     moved = moved.replace("\"another\"", "\"other-id\"");
     std::fs::write(home.join("recipes").join("renamed.json"), moved).unwrap();
     std::fs::write(home.join("recipes").join("huge.json"), " ".repeat(MAX_RECIPE_BYTES as usize + 10)).unwrap();
-    assert_eq!(store.list().len(), 13);
+    assert_eq!(store.list().len(), builtin().len() + 2);
     store.delete("my-recipe").unwrap();
     store.delete("another").unwrap();
-    assert_eq!(store.list().len(), 11);
+    assert_eq!(store.list().len(), builtin().len());
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&dir);
 }

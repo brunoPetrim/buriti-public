@@ -624,3 +624,109 @@ fn qwen4_35b_a3b_counts_the_trunk_the_state_and_the_indexer_cache() {
     // a 128k context in the own engine: the cache and the state
     assert_eq!(kv_bytes(&a, 131072, NATIVE), 12800 * 131072 * 2 + 2 * 65_863_680);
 }
+
+// ------------------------------------------------------------------------------------------------ Liquid LFM2 (round a21, header numbers written from the
+// published LFM2.5-1.2B layout, not read from a real file): `head_count_kv` is an array with 0 for the gated short-convolution layers
+
+fn lfm2_header() -> Arch {
+    lfm2_header_of("lfm2", 0)
+}
+
+fn lfm2_header_of(name: &str, experts: u64) -> Arch {
+    use crate::native::gguf::{Gguf, Value};
+    let mut meta = std::collections::HashMap::new();
+    let u = |n: u64| Value::U(n);
+    meta.insert("general.architecture".to_string(), Value::S(name.to_string()));
+    if experts > 0 {
+        meta.insert(format!("{name}.expert_count"), u(experts));
+    }
+    for (k, v) in [("block_count", 16u64), ("context_length", 128000), ("embedding_length", 2048), ("attention.head_count", 32), ("shortconv.l_cache", 3)] {
+        meta.insert(format!("{name}.{k}"), u(v));
+    }
+    // attention in layers 2, 5, 8, 10, 12, 14 (6 of 16), 8 kv heads of 64
+    let kv: Vec<Value> = (0..16usize).map(|i| u(if [2usize, 5, 8, 10, 12, 14].contains(&i) { 8 } else { 0 })).collect();
+    meta.insert(format!("{name}.attention.head_count_kv"), Value::A(kv));
+    arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout")
+}
+
+/// A convolution layer costs state memory (n_embd x (l_cache - 1) f32 each) and no KV cache; an attention layer the other way round.
+#[test]
+fn lfm2_conv_layers_cost_state_and_no_kv() {
+    let a = lfm2_header();
+    assert_eq!((a.name.as_str(), a.layers, a.moe, a.source), ("lfm2", 16, false, "header"));
+    assert_eq!(a.kv_full, 6 * 8 * (64 + 64), "only the 6 attention layers keep K and V");
+    assert_eq!(a.kv_local, 0);
+    assert_eq!(a.head_dim, 64);
+    assert_eq!(a.state_bytes, 10 * 2048 * 2 * 4, "10 convolution layers x 2048 channels x (3 - 1) taps x 4 bytes");
+    // the own engine: f16 cache + the live state and one checkpoint of it; llama.cpp one copy of the state
+    assert_eq!(kv_bytes(&a, 4096, NATIVE), 6144 * 4096 * 2 + 2 * 163_840);
+    assert_eq!(kv_bytes(&a, 4096, LLAMA), 6144 * 4096 * 2 + 163_840);
+    // a longer context grows only the attention part; the state stays
+    assert_eq!(kv_bytes(&a, 8192, NATIVE) - kv_bytes(&a, 4096, NATIVE), 6144 * 4096 * 2);
+    // the own GPU path refuses it, and it cannot keep the 8-bit cache (the engine's `q35.is_some()` rule)
+    assert!(own_gpu_refuses(&a));
+    assert!(!crate::native::kvq8::eligible_arch("lfm2", 64));
+    let p = a.clone().with_kv_type("q8_0");
+    assert!(!p.kv_q8);
+    // even with no state counted the architecture name alone keeps the GPU out
+    assert!(own_gpu_refuses(&Arch { state_bytes: 0, ..a }));
+}
+
+/// An all-attention-looking array (no zeros) is not a convolution model: no state.
+#[test]
+fn lfm2_without_conv_layers_has_no_state() {
+    use crate::native::gguf::{Gguf, Value};
+    let mut meta = std::collections::HashMap::new();
+    meta.insert("general.architecture".to_string(), Value::S("lfm2".to_string()));
+    for (k, v) in [("block_count", 4u64), ("embedding_length", 256), ("attention.head_count", 4), ("attention.head_count_kv", 2), ("shortconv.l_cache", 3)] {
+        meta.insert(format!("lfm2.{k}"), Value::U(v));
+    }
+    let a = arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout");
+    assert_eq!((a.state_bytes, a.kv_full), (0, 4 * 2 * 128));
+}
+
+/// LFM2-MoE has the same conv and attention layers: the MoE flag comes from `expert_count`, the state and the cache are the dense ones, and the own GPU path refuses it.
+#[test]
+fn lfm2moe_layout_is_the_dense_one_plus_the_moe_flag() {
+    let (d, m) = (lfm2_header(), lfm2_header_of("lfm2moe", 32));
+    assert!(m.moe && !d.moe);
+    assert_eq!((m.kv_full, m.state_bytes, m.head_dim), (d.kv_full, d.state_bytes, d.head_dim));
+    assert_eq!(m.state_bytes, 10 * 2048 * 2 * 4);
+    assert!(own_gpu_refuses(&m));
+    assert!(!crate::native::kvq8::eligible_arch("lfm2moe", 64));
+}
+
+// ------------------------------------------------------------------------------------------------ Liquid LFM3 (round a21 s30): the numbers are the header of
+// LiquidAI/LFM3-1.7B-GGUF (read over HTTP on 2026-12-18): 24 layers, 13 convolution layers (head_count_kv 0), 11 attention layers of 4 kv heads (5 of them sliding)
+
+fn lfm3_header() -> Arch {
+    use crate::native::gguf::{Gguf, Value};
+    let mut meta = std::collections::HashMap::new();
+    let u = |n: u64| Value::U(n);
+    meta.insert("general.architecture".to_string(), Value::S("lfm3".to_string()));
+    for (k, v) in [("block_count", 24u64), ("context_length", 262144), ("embedding_length", 2048), ("feed_forward_length", 7680), ("attention.head_count", 16), ("attention.key_length", 128), ("attention.value_length", 128), ("rope.dimension_count", 128), ("attention.sliding_window", 256), ("shortconv.l_cache", 7)] {
+        meta.insert(format!("lfm3.{k}"), u(v));
+    }
+    // head_count_kv = [0,0,4,0,4,0,4,...]: attention in the even layers from 2 on; sliding_window_pattern true in layers 4, 8, 12, 16, 20
+    let kv: Vec<Value> = (0..24usize).map(|i| u(if i >= 2 && i % 2 == 0 { 4 } else { 0 })).collect();
+    meta.insert("lfm3.attention.head_count_kv".to_string(), Value::A(kv));
+    let swa: Vec<Value> = (0..24usize).map(|i| Value::B(i % 4 == 0 && i > 0)).collect();
+    meta.insert("lfm3.attention.sliding_window_pattern".to_string(), Value::A(swa));
+    arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout")
+}
+
+/// The own engine keeps a full KV cache in the sliding layers too (it only limits what they read), so the plan counts all 11 attention layers as full;
+/// the 13 convolution layers keep a state of `n_embd * (l_cache - 1)` f32 and no cache; the own GPU path and the 8-bit cache refuse the family.
+#[test]
+fn lfm3_layout_counts_the_cache_of_attention_layers_and_the_state_of_conv_layers() {
+    let a = lfm3_header();
+    assert_eq!((a.name.as_str(), a.layers, a.moe, a.source), ("lfm3", 24, false, "header"));
+    assert_eq!(a.kv_full, 11 * 4 * (128 + 128), "11 attention layers x 4 kv heads x (K + V of 128)");
+    assert_eq!(a.kv_local, 0);
+    assert_eq!(a.head_dim, 128);
+    assert_eq!(a.state_bytes, 13 * 2048 * 6 * 4, "13 convolution layers x 2048 channels x (7 - 1) taps x 4 bytes");
+    assert_eq!(kv_bytes(&a, 4096, NATIVE), 11264 * 4096 * 2 + 2 * 638_976);
+    assert!(own_gpu_refuses(&a));
+    assert!(!crate::native::kvq8::eligible_arch("lfm3", 128));
+    assert!(!a.clone().with_kv_type("q8_0").kv_q8);
+}

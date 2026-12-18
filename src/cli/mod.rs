@@ -19,9 +19,11 @@ pub mod args;
 pub mod boot;
 pub mod client;
 pub mod common;
+pub mod complete;
 pub mod ctx;
 pub mod hfsearch;
 pub mod lineedit;
+pub mod linewidth;
 pub mod models;
 pub mod prompt;
 pub mod registry;
@@ -34,6 +36,8 @@ mod tests;
 mod tests_m27;
 #[cfg(test)]
 mod tests_m32;
+#[cfg(test)]
+mod tests_a19;
 
 use args::Args;
 use ctx::{CliError, CliResult, Ctx};

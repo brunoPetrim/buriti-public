@@ -9,6 +9,8 @@
 // (the declared expectation written by hand below, and the port) and the test fails when they differ. The port is a copy of the Rust code,
 // not the Rust code: the Rust unit tests (src/cli/tests_m27.rs, src/cli/tests_m32.rs) remain the proof of the editor itself.
 // The CTRLC sessions (m32, D222) hold the Ctrl+C rules of the prompt: text dropped, hint on an empty line, second one in a row leaves (130).
+// A19 (0.8.6): the port also covers the word moves, Tab completion (the command table is read from src/cli/registry.rs), Ctrl+R and the
+// layout of a line wider than the terminal; the scenarios of those keys are at the end of SCENARIOS.
 // Only reads and writes files of this repository; nothing is executed.
 "use strict";
 const fs = require("fs");
@@ -26,6 +28,9 @@ const NAMED = {
   "C-a": "\x01", "C-e": "\x05", "C-u": "\x15", "C-k": "\x0b", "C-w": "\x17", "C-c": "\x03", "C-d": "\x04",
   // other encodings of the same keys that terminals send (xterm "application mode" and the VT220 ones)
   Home1: "\x1b[1~", End4: "\x1b[4~", UpSS3: "\x1bOA", DownSS3: "\x1bOB", Bksp08: "\x08",
+  // A19: word moves (Ctrl and Alt + arrows, Alt+B / Alt+F, Alt+Backspace), Tab, Ctrl+R, Ctrl+G and a lone Esc (always a write of its own)
+  "C-Left": "\x1b[1;5D", "C-Right": "\x1b[1;5C", "A-Left": "\x1b[1;3D", "A-Right": "\x1b[1;3C", "A-b": "\x1bb", "A-f": "\x1bf", "A-Bksp": "\x1b\x7f",
+  Tab: "\t", "C-r": "\x12", "C-g": "\x07", Esc: "\x1b",
 };
 
 // one token = one write to the terminal. "t:<text>" typed text, "paste:<text>" ONE write that may hold several lines, "raw:<hex>" raw bytes.
@@ -40,9 +45,102 @@ function tokenBytes(tok) {
   throw new Error("unknown key token: " + tok);
 }
 
+// ---------------------------------------------------------------------------------------------------- A19 helpers (ports of lineedit.rs / linewidth.rs / complete.rs)
+function modifiedArrow(params, fin) {
+  const parts = params.split(";");
+  const word = fin === "D" ? "WordLeft" : "WordRight";
+  if (parts.length > 1 && ["5", "3", "7"].includes(parts[1]) && parts[0] === "1") return word;
+  if (parts.length === 1 && parts[0] === "5") return word;
+  return "Other";
+}
+const isWord = (c) => /[\p{L}\p{N}_]/u.test(c);
+function wordLeft(buf, cur) { let i = Math.min(cur, buf.length); while (i > 0 && !isWord(buf[i - 1])) i--; while (i > 0 && isWord(buf[i - 1])) i--; return i; }
+function wordRight(buf, cur) { let i = Math.min(cur, buf.length); while (i < buf.length && !isWord(buf[i])) i++; while (i < buf.length && isWord(buf[i])) i++; return i; }
+// the columns of a character (the same table as linewidth::char_cols)
+function charCols(c) {
+  const u = c.codePointAt(0);
+  const inr = (a, b) => u >= a && u <= b;
+  if (inr(0x300, 0x36f) || inr(0x200b, 0x200f) || u === 0x2060 || inr(0xfe00, 0xfe0f) || inr(0x20d0, 0x20ff) || u === 0xfeff) return 0;
+  const wide = inr(0x1100, 0x115f) || inr(0x2e80, 0x303e) || inr(0x3041, 0x33ff) || inr(0x3400, 0x4dbf) || inr(0x4e00, 0x9fff) || inr(0xa000, 0xa4cf) || inr(0xac00, 0xd7a3)
+    || inr(0xf900, 0xfaff) || inr(0xfe30, 0xfe6f) || inr(0xff00, 0xff60) || inr(0xffe0, 0xffe6) || inr(0x1f300, 0x1f64f) || inr(0x1f900, 0x1f9ff) || inr(0x20000, 0x3fffd);
+  return wide ? 2 : 1;
+}
+// the rows a terminal of `width` columns shows for prompt + text, and where the cursor (a character index) is: [row, col]
+function layoutOf(prompt, chars, cur, width) {
+  const rows = [""];
+  let row = 0, col = 0, at = null;
+  const put = (c) => {
+    const n = charCols(c);
+    if (n === 0) { rows[row] += c; return; }
+    if (col + n > width) { row++; rows[row] = ""; col = 0; }
+    rows[row] += c; col += n;
+    if (col >= width) { row++; rows[row] = ""; col = 0; }
+  };
+  for (const c of [...prompt]) put(c);
+  chars.forEach((c, i) => { if (i === cur) at = [row, col]; put(c); });
+  if (at === null) at = [row, col];
+  while (rows.length > 1 && rows[rows.length - 1] === "") rows.pop();
+  return { rows, cursor: at };
+}
+// the command table of src/cli/registry.rs (names and options), read from the file so a port cannot drift from the program
+let REG = null;
+function registry() {
+  if (REG) return REG;
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "cli", "registry.rs"), "utf8").replace(/\r\n/g, "\n");
+  const flagsOf = (t) => [...t.matchAll(/Flag \{ name: "([^"]+)", arg: "([^"]*)"/g)].map((m) => ({ name: m[1], arg: m[2] }));
+  const globals = flagsOf(src.slice(src.indexOf("pub const GLOBAL_FLAGS"), src.indexOf("pub const EXIT_CODES")));
+  const block = src.slice(src.indexOf("pub const COMMANDS"), src.indexOf("pub fn find"));
+  const commands = block.split("    Command {\n").slice(1).map((p) => ({ name: /name: "([^"]+)"/.exec(p)[1], flags: flagsOf(p.slice(p.indexOf("flags:"), p.indexOf("examples:"))) }));
+  REG = { commands, globals };
+  return REG;
+}
+const SUBWORDS = { config: ["get", "set"], engine: ["install", "status"] };
+const FLAG_VALUES = [["pull", "format", ["gguf", "mlx", "safetensors"]], ["search", "format", ["gguf", "mlx", "safetensors"]], ["transcribe", "format", ["text", "json", "srt", "vtt"]], ["engine", "backend", ["cpu", "vulkan", "cuda"]]];
+const MODEL_COMMANDS = ["run", "chat", "show", "rm", "quantize"];
+// port of complete::complete for the command prompt (no installed models in the scenarios)
+function complete(chars, cur) {
+  let start = cur;
+  while (start > 0 && !/\s/.test(chars[start - 1])) start--;
+  const word = chars.slice(start, cur).join("");
+  const none = { start, end: cur, candidates: [], common: "" };
+  const quoted = (w) => /["'\\]/.test(w);
+  if (quoted(word)) return none;
+  const before = chars.slice(0, start).join("").split(/\s+/).filter(Boolean);
+  if (before.some(quoted)) return none;
+  const reg = registry();
+  const finish = (pool) => {
+    const candidates = [...new Set(pool.filter((c) => c.startsWith(word)))].sort();
+    let common = candidates[0] || "";
+    for (const c of candidates) { let n = 0; while (n < common.length && n < c.length && common[n] === c[n]) n++; common = common.slice(0, n); }
+    return { start, end: cur, candidates, common };
+  };
+  const names = reg.commands.map((c) => c.name).filter((n) => n !== "serve" && n !== "cli");
+  if (before.length === 0) return finish(names);
+  const cmd = reg.commands.find((c) => c.name === (before[0] === "?" ? "help" : before[0]));
+  if (!cmd) return none;
+  const flagSpec = (n) => cmd.flags.concat(reg.globals).find((f) => f.name === n);
+  if (word.startsWith("-")) return finish(cmd.flags.concat(reg.globals).map((f) => "--" + f.name));
+  const last = before[before.length - 1];
+  if (last.startsWith("--") && !last.includes("=")) {
+    const f = flagSpec(last.slice(2));
+    if (f && f.arg !== "") { const v = FLAG_VALUES.find((x) => x[0] === cmd.name && x[1] === last.slice(2)); return finish(v ? v[2] : []); }
+  }
+  let pos = 0, i = 1;
+  while (i < before.length) {
+    const w = before[i];
+    if (w.startsWith("--")) { const n = w.slice(2); const f = !n.includes("=") && flagSpec(n); i += f && f.arg !== "" ? 2 : 1; } else { pos++; i++; }
+  }
+  if (pos === 0) {
+    if (cmd.name === "help") return finish(names);
+    if (SUBWORDS[cmd.name]) return finish(SUBWORDS[cmd.name]);
+    if (MODEL_COMMANDS.includes(cmd.name)) return finish([]);
+  }
+  return none;
+}
+
 // ---------------------------------------------------------------------------------------------------- port of the decoder
 class Decoder {
-  constructor() { this.pend = []; this.lastCr = false; }
+  constructor() { this.pend = []; this.lastCr = false; this.loneEsc = false; }
   feed(bytes) {
     this.pend.push(...bytes);
     const out = [];
@@ -53,8 +151,9 @@ class Decoder {
       const rest = p.slice(i);
       let key = null, used = 1;
       if (b === 0x1b) {
-        if (rest.length < 2) break;
-        if (rest[1] === 0x5b) {
+        if (rest.length < 2) {
+          if (this.loneEsc) { key = { k: "Esc" }; used = 1; } else break;
+        } else if (rest[1] === 0x5b) {
           let end = -1;
           for (let j = 2; j < rest.length; j++) if (rest[j] >= 0x40 && rest[j] <= 0x7e) { end = j; break; }
           if (end < 0) {
@@ -67,15 +166,22 @@ class Decoder {
           let k = { A: "Up", B: "Down", C: "Right", D: "Left", H: "Home", F: "End" }[fin];
           if (fin === "~") k = { 1: "Home", 7: "Home", 4: "End", 8: "End", 3: "Delete" }[first] || "Other";
           if (!k) k = "Other";
-          if (params.includes(";") && fin !== "~") k = "Other";
+          if ((fin === "C" || fin === "D") && params !== "") k = modifiedArrow(params, fin);
+          else if (params.includes(";") && fin !== "~") k = "Other";
           key = { k }; used = end + 1;
         } else if (rest[1] === 0x4f) {
           if (rest.length < 3) break;
-          key = { k: { A: "Up", B: "Down", C: "Right", D: "Left", H: "Home", F: "End" }[String.fromCharCode(rest[2])] || "Other" }; used = 3;
-        } else { key = { k: "Other" }; used = 1; }
+          key = { k: { A: "Up", B: "Down", C: "Right", D: "Left", H: "Home", F: "End", c: "WordRight", d: "WordLeft" }[String.fromCharCode(rest[2])] || "Other" }; used = 3;
+        } else if (rest[1] === 0x62) { key = { k: "WordLeft" }; used = 2; }
+        else if (rest[1] === 0x66) { key = { k: "WordRight" }; used = 2; }
+        else if (rest[1] === 0x7f) { key = { k: "KillWordBack" }; used = 2; }
+        else { key = { k: "Other" }; used = 1; }
       } else if (b === 0x0d) key = { k: "Enter" };
       else if (b === 0x0a) key = this.lastCr ? null : { k: "Enter" };
       else if (b === 0x7f || b === 0x08) key = { k: "Backspace" };
+      else if (b === 0x09) key = { k: "Tab" };
+      else if (b === 0x12) key = { k: "ReverseSearch" };
+      else if (b === 0x07) key = { k: "Cancel" };
       else if (b === 0x03) key = { k: "Interrupt" };
       else if (b === 0x04) key = { k: "Eof" };
       else if (b === 0x01) key = { k: "Home" };
@@ -110,14 +216,72 @@ class Decoder {
 
 // ---------------------------------------------------------------------------------------------------- port of the editor
 class Editor {
-  constructor(hist) { this.buf = []; this.cur = 0; this.hist = hist; this.pos = hist.length; this.draft = []; }
+  constructor(hist) { this.buf = []; this.cur = 0; this.hist = hist; this.pos = hist.length; this.draft = []; this.search = null; this.tabArmed = false; }
+  searchPrompt() { return this.search ? `(${this.search.failed ? "failed " : ""}reverse-i-search)\`${this.search.query.join("")}': ` : null; }
+  findBack(from) {
+    const q = this.search.query.join("");
+    if (from === null || from === undefined || from >= this.hist.length) return null;
+    for (let i = from; i >= 0; i--) if (this.hist[i].includes(q)) return i;
+    return null;
+  }
+  showMatch(i) { this.set(this.hist[i]); this.search.idx = i; this.search.failed = false; }
+  cancelSearch() { if (this.search) { this.buf = this.search.saved.slice(); this.cur = this.search.savedCur; this.search = null; } return "Redraw"; }
+  searchKey(key) {
+    const last = this.hist.length ? this.hist.length - 1 : null;
+    const s = this.search;
+    switch (key.k) {
+      case "Char": { s.query.push(key.c); const i = this.findBack(s.idx !== null ? s.idx : last); if (i !== null) this.showMatch(i); else s.failed = true; return "Redraw"; }
+      case "Esc": return this.cancelSearch();
+      case "Other": case "Tab": return "Nothing";
+      case "Backspace": {
+        s.query.pop(); s.idx = null; s.failed = false;
+        if (!s.query.length) { this.buf = []; this.cur = 0; } else { const i = this.findBack(last); if (i !== null) this.showMatch(i); else s.failed = true; }
+        return "Redraw";
+      }
+      case "ReverseSearch": {
+        if (!s.query.length) return "Nothing";
+        const from = s.idx !== null ? (s.idx > 0 ? s.idx - 1 : null) : last;
+        const i = this.findBack(from);
+        if (i !== null) this.showMatch(i); else s.failed = true;
+        return "Redraw";
+      }
+      case "Enter":
+        if (s.idx !== null) { this.search = null; this.pos = this.hist.length; return "Submit"; }
+        return this.cancelSearch();
+      case "Cancel": case "Interrupt": return this.cancelSearch();
+      default: this.search = null; return this.apply(key);
+    }
+  }
+  applyTab() {
+    if (this.search) return "Nothing";
+    const c = complete(this.buf, this.cur);
+    const wl = c.end - c.start;
+    if (c.candidates.length === 0) { this.tabArmed = false; return "Nothing"; }
+    if (c.candidates.length === 1) {
+      this.tabArmed = false;
+      const text = [...c.candidates[0]];
+      if (this.buf[c.end] !== " ") text.push(" ");
+      this.buf.splice(c.start, c.end - c.start, ...text); this.cur = c.start + text.length; return "Redraw";
+    }
+    const common = [...c.common];
+    if (common.length > wl) { this.buf.splice(c.start, c.end - c.start, ...common); this.cur = c.start + common.length; this.tabArmed = true; return "Redraw"; }
+    if (this.tabArmed) return "List";
+    this.tabArmed = true; return "Nothing";
+  }
   text() { return this.buf.join(""); }
   set(s) { this.buf = [...s]; this.cur = this.buf.length; }
   // Ctrl+C on a line with text (port of Editor::discard): the buffer, the cursor and the history position go back to the start
   discard() { this.buf = []; this.cur = 0; this.pos = this.hist.length; this.draft = []; }
   deleteForward() { if (this.cur >= this.buf.length) return "Nothing"; this.buf.splice(this.cur, 1); return "Redraw"; }
   apply(key) {
+    if (key.k !== "Tab") this.tabArmed = false;
+    if (this.search) return this.searchKey(key);
     switch (key.k) {
+      case "WordLeft": { const n = wordLeft(this.buf, this.cur); if (n === this.cur) return "Nothing"; this.cur = n; return "Redraw"; }
+      case "WordRight": { const n = wordRight(this.buf, this.cur); if (n === this.cur) return "Nothing"; this.cur = n; return "Redraw"; }
+      case "KillWordBack": { const n = wordLeft(this.buf, this.cur); if (n === this.cur) return "Nothing"; this.buf.splice(n, this.cur - n); this.cur = n; return "Redraw"; }
+      case "ReverseSearch": this.search = { query: [], idx: null, saved: this.buf.slice(), savedCur: this.cur, failed: false }; return "Redraw";
+      case "Tab": case "Cancel": case "Esc": return "Nothing";
       case "Char": this.buf.splice(this.cur, 0, key.c); this.cur++; return "Redraw";
       case "Other": return "Nothing";
       case "Enter": return "Submit";
@@ -176,11 +340,12 @@ function runTokens(st, tokens, hist, secret, replace) {
     let bytes = tokenBytes(tok);
     if (replace) bytes = Buffer.from(bytes.toString("latin1").split(KEY_PLACEHOLDER).join(replace), "latin1");
     // one write: feed the whole token (the decoder keeps unfinished sequences for the next token, as the program does)
+    st.dec.loneEsc = !!st.ed.search; // the program sets this before every read: a lone Esc is a key only while a reverse search is open
     for (const key of st.dec.feed([...bytes])) {
       if (st.ended) break; // the program has left: what comes after is never read
       // port of run_edit: any key except Ctrl+C disarms the "second Ctrl+C in a row"
       if (key.k !== "Interrupt") st.armed = false;
-      const act = st.ed.apply(key);
+      const act = key.k === "Tab" ? st.ed.applyTab() : st.ed.apply(key);
       if (act === "Submit") {
         const line = st.ed.text();
         submitted.push(line);
@@ -195,7 +360,7 @@ function runTokens(st, tokens, hist, secret, replace) {
       }
     }
   }
-  return { submitted, hist, screen: { text: st.ed.text(), cursor: st.ed.cur } };
+  return { submitted, hist, screen: { text: st.ed.text(), cursor: st.ed.cur, prompt: st.ed.searchPrompt() || PROMPT } };
 }
 
 // ---------------------------------------------------------------------------------------------------- the scenarios
@@ -203,7 +368,11 @@ function runTokens(st, tokens, hist, secret, replace) {
 // inside the text. `enter` (default true): the harness sends Enter after the last step. `stored`: the lines the history file gains.
 // `submits`: how many prompts to wait for when the tokens themselves hold the Enters (a paste). `output_contains`: printable text that
 // must appear in what the program printed for the submitted line.
-const S = (text, cursor) => ({ text, cursor: cursor === undefined ? [...text].length : cursor });
+const S = (text, cursor, prompt) => ({ text, cursor: cursor === undefined ? [...text].length : cursor, ...(prompt ? { prompt } : {}) });
+// the prompt of an open reverse search
+const RS = (query) => "(reverse-i-search)`" + query + "': ";
+// a line wider than the terminal: `rows` = what the terminal shows (prompt included), `rc` = the cursor [row, column]
+const W = (text, cursor, rows, rc) => ({ ...S(text, cursor), rows, cursor_rc: rc });
 const SCENARIOS = [
   { id: "typing", what: "typed text appears and is stored on Enter", steps: [{ tokens: ["t:e1 hello"], screen: S("e1 hello") }], stored: ["e1 hello"] },
   { id: "left-bksp-del-right", what: "Left, Left, Backspace, Delete, Right then typing edits in the middle", steps: [{ tokens: ["t:e2 abcd", "Left", "Left", "Backspace", "Delete", "Right", "t:X"], screen: S("e2 adX") }], stored: ["e2 adX"] },
@@ -214,7 +383,7 @@ const SCENARIOS = [
   { id: "ctrl-w", what: "Ctrl+W kills the word before the cursor (twice, then typing)", steps: [{ tokens: ["t:e7 aa bb cc", "C-w"], screen: S("e7 aa bb ") }, { tokens: ["C-w"], screen: S("e7 aa ") }, { tokens: ["t:z"], screen: S("e7 aa z") }], stored: ["e7 aa z"] },
   { id: "alt-encodings", what: "Home as ESC [ 1 ~ and End as ESC [ 4 ~ (VT220 encodings)", steps: [{ tokens: ["t:e8 abc", "Home1", "t:<", "End4", "t:>"], screen: S("<e8 abc>") }], stored: ["<e8 abc>"] },
   { id: "ctrl-d-delete", what: "Ctrl+D on a line that is not empty deletes the character under the cursor (it does not exit)", steps: [{ tokens: ["t:e9 ab", "Left", "C-d"], screen: S("e9 a") }], stored: ["e9 a"] },
-  { id: "ctrl-right-ignored", what: "Ctrl+Right (ESC [ 1 ; 5 C) is not an arrow of the editor: it is ignored, the cursor does not move", steps: [{ tokens: ["t:e10 ab", "Left", "raw:1b5b313b3543", "t:X"], screen: S("e10 aXb", 6) }], stored: ["e10 aXb"] },
+  { id: "shift-right-ignored", what: "Shift+Right (ESC [ 1 ; 2 C) is not a key of the editor: it is ignored, the cursor does not move (Ctrl+Right is a word move since A19, see word-moves)", steps: [{ tokens: ["t:e10 ab", "Left", "raw:1b5b313b3243", "t:X"], screen: S("e10 aXb", 6) }], stored: ["e10 aXb"] },
   { id: "utf8-split", what: "a UTF-8 character sent in two writes (C3 then A7) arrives as one character", steps: [{ tokens: ["t:e11 a", "raw:c3", "raw:a7", "t:o"], screen: S("e11 aço") }], stored: ["e11 aço"] },
   { id: "history-draft", what: "Up twice, Down twice walks the history and brings the typed draft back", steps: [
     { tokens: ["t:e12 draft"], screen: S("e12 draft") }, { tokens: ["Up"], screen: S("e11 aço") }, { tokens: ["Up"], screen: S("e10 aXb") },
@@ -232,6 +401,29 @@ const SCENARIOS = [
   { id: "dup-first", what: "a line is stored", steps: [{ tokens: ["t:e23 same"], screen: S("e23 same") }], stored: ["e23 same"] },
   { id: "dup-second", what: "the same line again right after is not stored twice", steps: [{ tokens: ["t:e23 same"], screen: S("e23 same") }], stored: [] },
   { id: "history-command", what: "the `history` command lists what was stored (the printed text is checked) and is stored itself", steps: [{ tokens: ["t:history"], screen: S("history") }], stored: ["history"], output_contains: ["e1 hello", "e2 adX", "History is on."] },
+  // ---- A19 (0.8.6): word moves, Tab, Ctrl+R and a line wider than the terminal. They run after everything above so the history those scenarios walk is unchanged.
+  { id: "word-moves", what: "Ctrl+Left / Ctrl+Right (ESC [ 1 ; 5 D / C), Alt+B / Alt+F (ESC b / ESC f) and Alt+Left / Alt+Right (ESC [ 1 ; 3 D / C) move by word", steps: [
+    { tokens: ["t:e30 aa bb cc"], screen: S("e30 aa bb cc") }, { tokens: ["C-Left"], screen: S("e30 aa bb cc", 10) }, { tokens: ["C-Left"], screen: S("e30 aa bb cc", 7) },
+    { tokens: ["A-b"], screen: S("e30 aa bb cc", 4) }, { tokens: ["C-Right"], screen: S("e30 aa bb cc", 6) }, { tokens: ["A-f"], screen: S("e30 aa bb cc", 9) },
+    { tokens: ["A-Left"], screen: S("e30 aa bb cc", 7) }, { tokens: ["A-Right"], screen: S("e30 aa bb cc", 9) }, { tokens: ["t:X"], screen: S("e30 aa bbX cc", 10) }], stored: ["e30 aa bbX cc"] },
+  { id: "kill-word-back", what: "Alt+Backspace (ESC DEL) deletes the previous word", steps: [{ tokens: ["t:e31 aa bb", "A-Bksp"], screen: S("e31 aa ") }, { tokens: ["t:z"], screen: S("e31 aa z") }], stored: ["e31 aa z"] },
+  { id: "tab-command", what: "Tab completes a command name that has one match, with a trailing space; the completed line runs", steps: [{ tokens: ["t:histo", "Tab"], screen: S("history ") }], stored: ["history "], output_contains: ["History is on."] },
+  { id: "tab-list", what: "Tab with several candidates and nothing to add does nothing; a second Tab lists them under the line and the prompt comes back (nothing is run: Ctrl+C drops the line)", steps: [
+    { tokens: ["t:pull --", "Tab"], screen: S("pull --") }, { tokens: ["Tab"], screen: S("pull --"), printed: ["--format", "--file"] }, { tokens: ["C-c"], screen: S("") }], stored: [] },
+  { id: "tab-value", what: "Tab completes the value of --format after pull (mlx), with a trailing space; Ctrl+C drops the line", steps: [{ tokens: ["t:pull --format m", "Tab"], screen: S("pull --format mlx ") }, { tokens: ["C-c"], screen: S("") }], stored: [] },
+  { id: "tab-help", what: "Tab completes a command name after help; the completed line runs", steps: [{ tokens: ["t:help pu", "Tab"], screen: S("help pull ") }], stored: ["help pull "], output_contains: ["buriti pull"] },
+  { id: "rsearch-enter", what: "Ctrl+R shows the search prompt and the newest line that contains the typed text; Enter runs that line", steps: [
+    { tokens: ["C-r"], screen: S("", 0, RS("")) }, { tokens: ["t:e2 a"], screen: S("e2 adX", 6, RS("e2 a")) }], stored: ["e2 adX"] },
+  { id: "rsearch-older", what: "Ctrl+R again goes to the next older match; Ctrl+G cancels and the line typed before comes back", steps: [
+    { tokens: ["t:draft"], screen: S("draft") }, { tokens: ["C-r", "t:e15 "], screen: S("e15 b", 5, RS("e15 ")) }, { tokens: ["C-r"], screen: S("e15 a", 5, RS("e15 ")) },
+    { tokens: ["C-g"], screen: S("draft") }], stored: ["draft"] },
+  { id: "rsearch-esc", what: "Esc (a write of its own) cancels the search while it is open and the typed line comes back", steps: [
+    { tokens: ["t:keep", "C-r", "t:e1 "], screen: S("e1 hello", 8, RS("e1 ")) }, { tokens: ["Esc"], screen: S("keep") }], stored: ["keep"] },
+  { id: "long-line", what: "a line wider than the terminal (20 columns here) wraps, the cursor moves over the rows with Home and End, a wide character counts as two columns, and a full row does not leave a ghost row", cols: 20, steps: [
+    { tokens: ["t:e40 abcdefghijklmnopqrstuvwxyz"], screen: W("e40 abcdefghijklmnopqrstuvwxyz", 30, ["buriti> e40 abcdefgh", "ijklmnopqrstuvwxyz"], [1, 18]) },
+    { tokens: ["Home"], screen: W("e40 abcdefghijklmnopqrstuvwxyz", 0, ["buriti> e40 abcdefgh", "ijklmnopqrstuvwxyz"], [0, 8]) },
+    { tokens: ["t:\u65e5"], screen: W("\u65e5e40 abcdefghijklmnopqrstuvwxyz", 1, ["buriti> \u65e5e40 abcdef", "ghijklmnopqrstuvwxyz"], [0, 10]) },
+    { tokens: ["End"], screen: W("\u65e5e40 abcdefghijklmnopqrstuvwxyz", 31, ["buriti> \u65e5e40 abcdef", "ghijklmnopqrstuvwxyz"], [2, 0]) }], stored: ["\u65e5e40 abcdefghijklmnopqrstuvwxyz"] },
 ];
 
 // ---------------------------------------------------------------------------------------------------- Ctrl+C sessions (D222, m32)
@@ -271,8 +463,10 @@ function buildScenarioFile(secretDummy) {
     steps: s.steps.map((st) => ({
       tokens: st.tokens,
       send: st.tokens.map((t) => tokenBytes(t).toString("hex")),
-      screen: st.screen ? { text: st.screen.text, cursor: st.screen.cursor } : null,
+      screen: st.screen ? { ...st.screen } : null,
+      ...(st.printed ? { printed: st.printed } : {}),
     })),
+    ...(s.cols ? { cols: s.cols } : {}),
   }));
   return { schema: "buriti-cli-scenarios/1", prompt: PROMPT, key_placeholder: KEY_PLACEHOLDER, max_entries: MAX_ENTRIES, exit_hint: EXIT_HINT, quit_status: QUIT_STATUS, scenarios, ctrl_c };
 }
@@ -316,8 +510,15 @@ function verifyScenarios(file) {
       for (let k = 0; k < toks.length; k++) if (!tokenBytes(toks[k]).equals(bytes[k])) problems.push(`${sc.id}: step ${i} token ${toks[k]}: hex differs from the key table`);
       const r = runTokens(st, toks, hist, secret, secret);
       hist = r.hist; last = r;
-      if (step.screen && st.ed && !(r.submitted.length) && (r.screen.text !== step.screen.text || r.screen.cursor !== step.screen.cursor)) {
+      if (step.screen && st.ed && !(r.submitted.length) && (r.screen.text !== step.screen.text || r.screen.cursor !== step.screen.cursor || r.screen.prompt !== (step.screen.prompt || PROMPT))) {
         problems.push(`${sc.id}: step ${i}: the port shows ${JSON.stringify(r.screen)} but the scenario expects ${JSON.stringify(step.screen)}`);
+      }
+      if (step.screen && step.screen.rows) {
+        if (!sc.cols) problems.push(`${sc.id}: step ${i}: rows are declared but the scenario has no cols`);
+        const lay = layoutOf(step.screen.prompt || PROMPT, [...r.screen.text], r.screen.cursor, sc.cols || 80);
+        if (JSON.stringify(lay.rows) !== JSON.stringify(step.screen.rows) || JSON.stringify(lay.cursor) !== JSON.stringify(step.screen.cursor_rc)) {
+          problems.push(`${sc.id}: step ${i}: the port lays the line out as ${JSON.stringify(lay)} but the scenario expects ${JSON.stringify({ rows: step.screen.rows, cursor: step.screen.cursor_rc })}`);
+        }
       }
       if (st.ended) problems.push(`${sc.id}: step ${i}: the editor ended (${st.ended}); end-of-session keys belong to their own sessions`);
     });
@@ -347,8 +548,8 @@ const NOTE = "Only the manual validate-cli workflow fills this: the RELEASE exec
 
 const NOT_COVERED = [
   "A real Windows console, Windows Terminal, PowerShell, cmd.exe and ConPTY: there is no interactive console on the runner and the Windows console mode code (GetConsoleMode/SetConsoleMode) was not exercised here (this workflow has no Windows job on purpose, it does not fake one).",
-  "Real terminal emulators (Terminal.app, iTerm2, GNOME Terminal, xterm, tmux, ssh): the script plays a terminal that sends the byte sequences these terminals are documented to send; what a given emulator really sends for a key was not captured. Bracketed paste (ESC [ 200 ~) and Alt/Ctrl+arrow word jumps are not implemented by the editor and are not tested beyond 'Ctrl+Right is ignored'.",
-  "CJK and other double-width characters, combining characters, right-to-left text and lines wider than the terminal (the editor does not handle them: it repaints one row; known limits in the code).",
+  "Real terminal emulators (Terminal.app, iTerm2, GNOME Terminal, xterm, tmux, ssh): the script plays a terminal that sends the byte sequences these terminals are documented to send; what a given emulator really sends for a key was not captured. Bracketed paste (ESC [ 200 ~) is not implemented. Ctrl+Backspace is sent by the Windows console as the byte 8 (Backspace is 127 there) and is not tested here (no Windows job).",
+  "Combining characters (they count as zero columns in the editor; only one scenario uses a wide character), right-to-left text, and a terminal that disagrees with the editor on the width of a rare character. The long-line scenario resizes the pseudo-terminal to 20 columns and reads the rows with a small emulator in the driver (autowrap, cursor up and down, clear to the end of the screen): it proves the bytes the editor writes, not how a given emulator draws them.",
   "Speed: no typing or answer speed is measured (one run on a shared runner is not a claim); a long chat, a big model, the llama.cpp engine, vision, audio, `run`, `quantize`, `transcribe`, `search` and `pull` of folders are not part of this workflow.",
   "Ctrl+C: at the prompt the sessions check ^C, the dropped line, the hint, the process staying alive, nothing stored, and status 130 after the second Ctrl+C; Ctrl+C during a model answer (it stops the answer, D222) needs a model that is still generating when the key is sent and is not driven by this workflow; Ctrl+C during a download or a load is not tested, nor is the real Windows console (Ctrl+C arrives as a key there only after the code clears the processed-input flag).",
   "Two terminals on one data folder at the same time, a history file edited by hand, and a history file on a read-only disk are not tested.",
@@ -411,4 +612,4 @@ if (require.main === module) {
   } else { console.error("usage: node tools/ci-cli.js write|check"); process.exit(2); }
 }
 
-module.exports = { NAMED, tokenBytes, Decoder, Editor, storable, remember, runTokens, SCENARIOS, CTRLC, EXIT_HINT, QUIT_STATUS, buildScenarioFile, verifyScenarios, verifyCtrlC, readCli, renderMd, NOT_COVERED, PROMPT, KEY_PLACEHOLDER };
+module.exports = { layoutOf, complete, charCols, wordLeft, wordRight, registry, NAMED, tokenBytes, Decoder, Editor, storable, remember, runTokens, SCENARIOS, CTRLC, EXIT_HINT, QUIT_STATUS, buildScenarioFile, verifyScenarios, verifyCtrlC, readCli, renderMd, NOT_COVERED, PROMPT, KEY_PLACEHOLDER };

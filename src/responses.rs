@@ -187,6 +187,8 @@ pub fn convert(body: &Value, raw: &str) -> Result<Converted, String> {
             "model" | "input" | "instructions" | "max_output_tokens" | "temperature" | "top_p" | "stream" | "tools" | "tool_choice" | "parallel_tool_calls" | "text" | "metadata" => true,
             // Buriti extension (not in the OpenAI API; a client sends it through its `extra_body`): how long the model stays loaded
             "keep_alive" => true,
+            // A21: `reasoning: {"effort": "low"|"medium"|"high"}` (gpt-oss reads it, the other models ignore it); `summary` and the rest stay refused
+            "reasoning" => v.as_object().is_some_and(|o| o.iter().all(|(k, x)| x.is_null() || k == "effort")),
             // identifiers: no effect on the answer
             "user" | "safety_identifier" | "prompt_cache_key" => true,
             // values that ask for what happens anyway
@@ -263,6 +265,12 @@ pub fn convert(body: &Value, raw: &str) -> Result<Converted, String> {
         if !names.is_empty() {
             chat["tool_choice"] = mapped;
         }
+    }
+    if let Some(e) = get("reasoning").and_then(|r| r.get("effort")).filter(|e| !e.is_null()) {
+        if !crate::reasoning_effort::plant(6) {
+            chat["reasoning_effort"] = e.clone();
+        }
+        crate::reasoning_effort::parse_request(&chat)?; // low, medium, high (and none/minimal/xhigh, which change nothing here)
     }
     if get("keep_alive").is_some() {
         crate::idle::parse_keep_alive(body)?;
@@ -597,7 +605,8 @@ mod tests {
             (json!({ "previous_response_id": "resp_1" }), "previous_response_id"),
             (json!({ "conversation": "c" }), "conversation"),
             (json!({ "background": true }), "background"),
-            (json!({ "reasoning": { "effort": "high" } }), "reasoning"),
+            (json!({ "reasoning": { "summary": "auto" } }), "reasoning"),
+            (json!({ "reasoning": { "effort": "banana" } }), "reasoning_effort"),
             (json!({ "include": ["reasoning.encrypted_content"] }), "include"),
             (json!({ "truncation": "auto" }), "truncation"),
             (json!({ "top_logprobs": 2 }), "top_logprobs"),

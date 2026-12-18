@@ -43,7 +43,7 @@ test("network window: after switching on the window stays at the top (the focus 
 test("main menu: the Create image tab sits next to Chat and tab() knows it", () => {
   assert.ok(HTML.indexOf('id="t-chat"') < HTML.indexOf('id="t-img"') && HTML.indexOf('id="t-img"') < HTML.indexOf('id="t-models"'));
   assert.ok(HTML.includes('<section id="s-img"') && HTML.includes('<div id="img-screen"></div>'));
-  assert.equal((HTML.match(/\["chat", "img", "rec", "models", "cfg", "api", "cli", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");
+  assert.equal((HTML.match(/\["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");
 });
 
 test("phone chrome: the buttons are hidden by default and everything of the phone sits inside a media query", () => {

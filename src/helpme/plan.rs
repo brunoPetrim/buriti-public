@@ -25,7 +25,7 @@ const MLX_LIST_MAX: usize = 8;
 
 /// Models added recently to the catalog that the battery always offers (when they run on the own engine and the memory check does not
 /// say "does not fit"), even when they are above the size cut of a small computer. Data only: add the id of a new model here.
-pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b"];
+pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b"];
 /// The same for models whose catalog id this file does not know yet: a lower-case piece of the catalog NAME (SEA-LION 4B text, Granite 4.2 3B,
 /// SmolLM3 3B, Ornith 9B, GigaChat 3.1 10B).
 pub const RECENT_NAME_HINTS: &[&str] = &["sea-lion", "granite 4.2", "smollm3", "ornith", "gigachat"];

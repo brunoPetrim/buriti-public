@@ -36,6 +36,8 @@ mod batch;
 mod draft;
 #[cfg(test)]
 mod draft_tests;
+#[cfg(test)]
+mod thread_tests;
 mod spec;
 #[cfg(test)]
 mod slots_tests;
@@ -104,6 +106,8 @@ struct Loaded {
     vision: Option<vision::Tower>,
     /// audio encoder of the same `<model>.mmproj.gguf` pair (Voxtral, D100) and the languages the file declares; CPU only
     audio: Option<(audio::AudioMmproj, Vec<String>, audio::Pooling)>,
+    /// Gemma 4 audio tower (A20-G4AUD) of the same mmproj file; CPU only
+    g4audio: Option<audio::g4::G4Mmproj>,
     session: Mutex<Session>,
     pool: rayon::ThreadPool,
     /// extra sessions for requests that run at the same time (D92); empty = one request at a time
@@ -124,7 +128,8 @@ impl Loaded {
             .get_or_init(|| {
                 let tok = &self.model.tok;
                 // D103: the two tool-call tags are special tokens, but a forced call (`tool_choice`) has to be able to write them
-                let tag = |id: u32| Some(tok.token_bytes(id)).filter(|b| b == b"<tool_call>" || b == b"</tool_call>");
+                // A19: and the markers of the other call formats (`tools/forced_more.rs`: `[TOOL_CALLS]`, `[ARGS]`, `<|tool_call|>`, the DeepSeek and GigaChat markers)
+                let tag = |id: u32| Some(tok.token_bytes(id)).filter(|b| b == b"<tool_call>" || b == b"</tool_call>" || crate::tools::forced_more::is_marker(b));
                 Arc::new(crate::grammar::TokenTrie::build(tok.vocab_size(), |id| tok.text_token_bytes(id).or_else(|| tag(id))))
             })
             .clone()
@@ -332,7 +337,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Mutex::new(model.new_session(ctx));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None })
+    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -381,8 +386,12 @@ fn setup_fim(slot: &Arc<FimSlot>, epoch: &Arc<AtomicU64>, my_epoch: u64, chat: &
 
 impl NativeEngine {
     /// One chat answer, or a transcription when `asr` carries its (optional) language.
-    fn answer(&self, req: ChatRequest, asr: Option<Option<String>>) -> Result<ByteStream, String> {
+    fn answer(&self, mut req: ChatRequest, asr: Option<Option<String>>) -> Result<ByteStream, String> {
         let loaded = self.ready()?;
+        // A21: gpt-oss only: the request's effort, else the setting (read now, so a change in Settings counts at once); other models are untouched
+        if loaded.model.tok.harmony_ids().is_some() {
+            req.sampling.reasoning_effort = crate::reasoning_effort::effective(req.sampling.reasoning_effort.as_deref(), &self.paths.load_settings().reasoning_effort);
+        }
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         tokio::task::spawn_blocking(move || {
             // one generator per slot (each slot keeps its KV cache between the turns of a conversation); one slot = one at a time
@@ -402,6 +411,8 @@ impl NativeEngine {
                     };
                     if req.audios.is_empty() {
                         generate(&loaded.model, loaded.vision.as_ref(), loaded.gpu.as_ref(), sess, &req, &tx, constraint)
+                    } else if let Some(g4a) = loaded.g4audio.as_ref() {
+                        audio::g4::generate(&loaded.model, g4a, loaded.gpu.as_ref(), sess, &req, asr.as_ref(), &tx, constraint)
                     } else {
                         generate_audio(&loaded.model, loaded.audio.as_ref().map(|(m, _, p)| (m, *p)), loaded.gpu.as_ref(), sess, &req, asr.as_ref(), &tx, constraint)
                     }
@@ -501,6 +512,7 @@ impl Engine for NativeEngine {
                 // the audio encoder feeds the CPU forward pass too (D100)
                 let pooling = audio_pooling(&audio_detail, ctx, ram_total_mb);
                 let audio = if gpu.is_some() { None } else { load_audio(&path, &model).map(|(m, languages)| (m, languages, pooling)) };
+                let g4audio = if gpu.is_some() { None } else { audio::g4::load(&path, &model.tok, model.cfg.n_embd) };
                 // KV cache type (Settings `kv_type`): the main model's sessions only (the FIM, embedding and rerank models keep f16)
                 let kv_q8_on = model.set_kv_type(&kv_type);
                 if kv_q8_on {
@@ -518,9 +530,10 @@ impl Engine for NativeEngine {
                 let draft_why = match &draft_cfg {
                     Ok(None) => None,
                     Err(e) => Some(e.clone()),
-                    Ok(Some(p)) => match draft::skip_reason(gpu.is_some(), model.spec_supported(), spec_setting_on) {
+                    // a Gemma 4 assistant (MTP) file serves the Gemma 4 chat model, which has no other speculative path (a20)
+                    Ok(Some(p)) => match draft::skip_reason(gpu.is_some(), model.spec_supported() || (model.is_g4() && draft::DraftModel::is_mtp_file(p)), spec_setting_on) {
                         Some(why) => Some(why.to_string()),
-                        None => match draft::DraftModel::load(p, &path, &model, ctx) {
+                        None => match draft::DraftModel::load_any(p, &path, &model, ctx) {
                             Ok(d) => {
                                 eprintln!("[native] draft model loaded: {}", file_label(p));
                                 draft = Some(Arc::new(d));
@@ -551,7 +564,7 @@ impl Engine for NativeEngine {
                 let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
-                Ok(Loaded { model, vision, audio, session, pool, slots, gpu, note, trie: Default::default(), draft })
+                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -649,6 +662,7 @@ impl Engine for NativeEngine {
 
     fn audio(&self) -> Option<crate::audio::AudioCaps> {
         match &*self.state.lock().unwrap() {
+            State::Ready(l) if l.g4audio.is_some() => l.g4audio.as_ref().map(audio::g4::caps),
             State::Ready(l) => l.audio.as_ref().map(|(m, languages, pooling)| crate::audio::AudioCaps {
                 chunk_seconds: crate::audio::CHUNK_SECONDS,
                 tokens_per_chunk: audio::encoder::tokens_per_chunk(m, *pooling) as u32,
@@ -894,7 +908,7 @@ const VISION_MAX_GRID: usize = 3;
 fn vision_caps(t: &vision::Tower) -> crate::image::VisionCaps {
     match t {
         vision::Tower::Smol(m) => vision::prompt::caps(m, VISION_MAX_GRID),
-        vision::Tower::Qwen(_, rule) | vision::Tower::Glm(_, rule) => crate::image::VisionCaps { tile: rule.factor, per_tile: 1, max_grid: 0, longest_edge: 0, fit: Some(*rule) },
+        vision::Tower::Qwen(_, rule) | vision::Tower::Glm(_, rule) | vision::Tower::G4(_, rule) => crate::image::VisionCaps { tile: rule.factor, per_tile: 1, max_grid: 0, longest_edge: 0, fit: Some(*rule) },
     }
 }
 
@@ -932,7 +946,15 @@ fn load_vision(model_path: &std::path::Path, model: &Model, ctx: usize, threads:
     let opened = gguf::Gguf::open(&p).and_then(|g| {
         // the projector must produce what this language model takes: same width and, for Qwen3-VL, the same DeepStack parts
         let mismatch = || "the projection does not match the model".to_string();
-        if vision::glm4v::is_glm4v(&g) {
+        if vision::gemma4v::is_gemma4v(&g) {
+            // Gemma 4 (E2B, E4B): the same mmproj file also carries the audio tower, which this loader does not read
+            let m = vision::gemma4v::G4Mmproj::from_gguf(g)?;
+            if !model.is_gemma4() || m.out_dim() != model.image_input_dim() {
+                return Err(mismatch());
+            }
+            let rule = m.fit_rule(ctx, threads, max);
+            Ok(vision::Tower::G4(m, rule))
+        } else if vision::glm4v::is_glm4v(&g) {
             let m = vision::glm4v::GlmMmproj::from_gguf(g)?;
             if !model.is_mrope() || m.out_dim() != model.image_input_dim() {
                 return Err(mismatch());
@@ -1042,10 +1064,14 @@ fn generate_audio(model: &Model, am: Option<(&audio::AudioMmproj, audio::Pooling
 enum Media<'a> {
     Image(&'a vision::prompt::ImagePrompt, &'a vision::mmproj::Mmproj),
     Audio(&'a audio::AudioPrompt, &'a audio::AudioMmproj),
+    /// Gemma 4 audio (A20-G4AUD)
+    G4Audio(&'a audio::g4::G4AudioPrompt, &'a audio::g4::G4Mmproj),
     /// Qwen3-VL (D105): also carries the 3D positions of the image
     Qwen(&'a vision::qwen3vl::QwenPrompt, &'a vision::qwen3vl::QwenMmproj),
     /// GLM-OCR: the same prompt structure (one block of image vectors with a token grid), another tower
     Glm(&'a vision::qwen3vl::QwenPrompt, &'a vision::glm4v::GlmMmproj),
+    /// Gemma 4: the same prompt structure (a block of image vectors per image), the Gemma 4 tower; no 3D positions
+    G4(&'a vision::qwen3vl::QwenPrompt, &'a vision::gemma4v::G4Mmproj),
 }
 
 impl Media<'_> {
@@ -1054,34 +1080,50 @@ impl Media<'_> {
         match self {
             Media::Image(p, _) => p.key,
             Media::Audio(p, _) => p.key,
-            Media::Qwen(p, _) | Media::Glm(p, _) => p.key,
+            Media::G4Audio(p, _) => p.key,
+            Media::Qwen(p, _) | Media::Glm(p, _) | Media::G4(p, _) => p.key,
         }
     }
     fn slots(&self) -> &[usize] {
         match self {
             Media::Image(p, _) => &p.slots,
             Media::Audio(p, _) => &p.slots,
-            Media::Qwen(p, _) | Media::Glm(p, _) => &p.slots,
+            Media::G4Audio(p, _) => &p.slots,
+            Media::Qwen(p, _) | Media::Glm(p, _) | Media::G4(p, _) => &p.slots,
         }
     }
     fn dim(&self) -> usize {
         match self {
             Media::Image(_, m) => m.hp.proj_dim,
             Media::Audio(_, m) => m.hp.proj_dim,
+            Media::G4Audio(_, m) => m.hp.proj_dim,
             Media::Qwen(_, m) => m.out_dim(),
             Media::Glm(_, m) => m.out_dim(),
+            Media::G4(_, m) => m.out_dim(),
         }
     }
     fn embeddings(&self, cancel: &(dyn Fn() -> bool + Sync)) -> Result<Vec<f32>, String> {
         match self {
             Media::Image(p, m) => p.embeddings(m),
             Media::Audio(p, m) => p.embeddings(m, Some(cancel)),
+            Media::G4Audio(p, m) => p.embeddings(m, Some(cancel)),
             Media::Qwen(p, m) => p.embeddings(m, Some(cancel)),
             Media::Glm(p, m) => {
                 let mut out = Vec::with_capacity(p.slots.len() * m.out_dim());
                 for im in &p.images {
                     let (w, h) = im.size.ok_or("the image has no size")?;
                     out.extend(vision::glm4v::encode(m, &im.tiles[0], w, h, Some(cancel))?);
+                }
+                if out.len() != p.slots.len() * m.out_dim() {
+                    return Err("the tower returned an unexpected number of vectors".into());
+                }
+                Ok(out)
+            }
+            Media::G4(p, m) => {
+                let mut out = Vec::with_capacity(p.slots.len() * m.out_dim());
+                for im in &p.images {
+                    let (w, h) = im.size.ok_or("the image has no size")?;
+                    out.extend(vision::gemma4v::encode(m, &im.tiles[0], w, h, Some(cancel))?);
                 }
                 if out.len() != p.slots.len() * m.out_dim() {
                     return Err("the tower returned an unexpected number of vectors".into());
@@ -1114,6 +1156,7 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
             vision::Tower::Smol(m) => m,
             vision::Tower::Qwen(m, _) => return generate_qwen_image(model, MrTower::Qwen(m), gpu, sess, req, tx, constraint, sampling),
             vision::Tower::Glm(m, _) => return generate_qwen_image(model, MrTower::Glm(m), gpu, sess, req, tx, constraint, sampling),
+            vision::Tower::G4(m, _) => return generate_qwen_image(model, MrTower::G4(m), gpu, sess, req, tx, constraint, sampling),
         };
         match vision::prompt::build_prompt(&model.tok, mm.hp.n_tokens(), &req.messages, &req.images) {
             Ok((prompt, ip)) if prompt.len() + max_new < ctx => {
@@ -1131,11 +1174,13 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
     // prompt: se não couber no contexto, descarta as mensagens mais antigas (mantém a última)
     let mut msgs: Vec<ChatMsg> = req.messages.clone();
     let thinking = req.sampling.enable_thinking.unwrap_or(true); // D173: only the Qwen3.5 format reads it
-    let mut prompt = model.tok.chat_prompt_think(&msgs, None, thinking);
+    let truncate = req.sampling.truncate_history_thinking.unwrap_or(false); // A19: only the Granite 4 format reads it
+    let effort = req.sampling.reasoning_effort.as_deref(); // A21: only the gpt-oss (Harmony) format reads it
+    let mut prompt = model.tok.chat_prompt_full(&msgs, None, thinking, truncate, effort);
     while prompt.len() + max_new > ctx && msgs.len() > 1 {
         let drop_at = if msgs[0].role == "system" && msgs.len() > 2 { 1 } else { 0 };
         msgs.remove(drop_at);
-        prompt = model.tok.chat_prompt_think(&msgs, None, thinking);
+        prompt = model.tok.chat_prompt_full(&msgs, None, thinking, truncate, effort);
     }
     if prompt.len() + 1 >= ctx {
         let _ = tx.blocking_send(sse_error(Kind::Chat, "err_ctx_short", &[], "The message is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
@@ -1149,6 +1194,7 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
 enum MrTower<'t> {
     Qwen(&'t vision::qwen3vl::QwenMmproj),
     Glm(&'t vision::glm4v::GlmMmproj),
+    G4(&'t vision::gemma4v::G4Mmproj),
 }
 
 impl<'t> MrTower<'t> {
@@ -1156,6 +1202,7 @@ impl<'t> MrTower<'t> {
         match self {
             MrTower::Qwen(m) => m.factor(),
             MrTower::Glm(m) => m.factor(),
+            MrTower::G4(m) => m.factor(),
         }
     }
     fn media<'a>(&self, qp: &'a vision::qwen3vl::QwenPrompt) -> Media<'a>
@@ -1165,6 +1212,7 @@ impl<'t> MrTower<'t> {
         match *self {
             MrTower::Qwen(m) => Media::Qwen(qp, m),
             MrTower::Glm(m) => Media::Glm(qp, m),
+            MrTower::G4(m) => Media::G4(qp, m),
         }
     }
 }
@@ -1329,8 +1377,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                         return;
                     }
                     let (code, what) = match m {
-                        Media::Image(..) | Media::Qwen(..) | Media::Glm(..) => ("err_img_process", "image"),
-                        Media::Audio(..) => ("err_audio_invalid", "audio"),
+                        Media::Image(..) | Media::Qwen(..) | Media::Glm(..) | Media::G4(..) => ("err_img_process", "image"),
+                        Media::Audio(..) | Media::G4Audio(..) => ("err_audio_invalid", "audio"),
                     };
                     let _ = tx.blocking_send(sse_error(kind, code, &[&e], &format!("Failed to process the {what}: {e}"), Some("stop"), Some((0, 0))));
                     return;
@@ -1435,7 +1483,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut call_tail = String::new(); // the call that ended the generation (its closing token is a stop id: the loop never sees it as text)
     let mut tracker = if harmony.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
     // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
-    let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && model.spec_supported();
+    // Gemma 4 only speculates with its MTP assistant (a20): the cache ring and the hidden rows are served for that source alone
+    let mtp_on = model.is_g4() && draft::current().is_some_and(|d| d.is_mtp());
+    let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && (model.spec_supported() || mtp_on);
     let mut gov = spec::Governor::default();
     // the draft model of this request (draft.rs), when the engine has one: its proposal is preferred, the lookup is the fallback
     let drafter = if spec_on { draft::current() } else { None };
@@ -1557,7 +1607,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         // look for a draft (from the draft model, else in the text so far: the prompt and what was generated), verify it in ONE batched pass
         if spec_on {
             let try_model = drafter.is_some() && dgov.want_draft();
-            let try_lookup = gov.want_draft();
+            let try_lookup = gov.want_draft() && !mtp_on;
             let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated));
             if room > 0 && (try_model || try_lookup) {
                 let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
@@ -1566,7 +1616,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 let mut by_model = false;
                 let mut draft = Vec::new();
                 if let (true, Some(d)) = (try_model, drafter.as_ref()) {
-                    draft = d.propose(&seq, dgov.max_draft().min(room));
+                    draft = d.propose_with(model, sess, &seq, dgov.max_draft().min(room));
                     by_model = !draft.is_empty();
                 }
                 if draft.is_empty() && try_lookup {
@@ -1578,7 +1628,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     batch.extend_from_slice(&draft);
                     let mut rows = Vec::with_capacity(batch.len() * model.cfg.n_embd);
                     bt.solo(); // the draft pass is this request's own: the others do not wait for it
-                    model.forward_hidden(sess, &batch, pos, &mut rows).expect("speculative pass");
+                    model.forward_spec_rows(sess, &batch, pos, &mut rows).expect("speculative pass");
                     sess.tokens.push(next);
                     model.logits_from_hidden(sess, &rows[..model.cfg.n_embd]);
                     pend = Some(spec::Pending { draft, rows, a: 0, by_model });
@@ -1825,7 +1875,7 @@ mod sampling_tests {
 
     #[test]
     fn request_options_override_defaults() {
-        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None };
+        let o = SamplingOpts { top_p: Some(0.5), top_k: Some(7), min_p: Some(0.1), repeat_penalty: Some(1.3), frequency_penalty: Some(0.2), presence_penalty: Some(0.1), seed: Some(9), logprobs: None, enable_thinking: None, truncate_history_thinking: None, reasoning_effort: None };
         let s = base().with(&o);
         assert_eq!((s.top_p, s.top_k, s.min_p, s.repeat_penalty, s.seed), (0.5, 7, 0.1, 1.3, Some(9)));
         assert_eq!((s.frequency_penalty, s.presence_penalty), (0.2, 0.1));

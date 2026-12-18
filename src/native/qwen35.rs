@@ -18,6 +18,11 @@
 //!   output is `rmsnorm(out, ssm_norm) * silu(z)` per head, then `ssm_out`;
 //! - tied embeddings, vocabulary 248320, no multi-token-prediction tensors in the files of the catalog.
 //!
+//! **Liquid LFM2 (arch `lfm2`, round a21, NEVER RUN on a real file)** shares this path: the same layer skeleton (`attn_norm`, a mixer,
+//! `ffn_norm`, SwiGLU), with a gated short convolution (`Mixer::Conv`) in the layers whose `head_count_kv` is 0 and plain attention (no
+//! output gate, no `+1` fold; `Q35::lfm`) in the others. The convolution state (the last `L - 1` inputs of every channel) lives in
+//! `Rec::conv` like the one of the Gated DeltaNet, so the checkpoint ring, the resume rules and the batch == sequential check cover it.
+//!
 //! Recurrent state: a KV cache can be cut at any position, a recurrent state cannot. A session keeps the state after the
 //! last position it computed (`RecSlot::cur`, `cur_len`) and one **checkpoint** (the state after the prompt minus its
 //! last token, taken by `run` before the last token and the generation). `RecSlot::resume` decides what a new prompt may
@@ -37,7 +42,19 @@ pub(super) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 #[cfg(test)]
 #[inline(always)]
 fn planted(id: u32) -> bool {
-    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id
+    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id)
+}
+/// `BURITI_PLANT_A21_LFM3=<id>` (ids from 200, only the LFM3 pieces; round a21, s30): read once per process.
+#[cfg(test)]
+fn a21_plant_env3() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A21_LFM3").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+/// `BURITI_PLANT_A21_LFM2=<id>` (ids from 100, only the LFM2 pieces; round a21): read once per process, so the lead can run the test executable with a defect planted.
+#[cfg(test)]
+fn a21_plant_env() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A21_LFM2").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 #[cfg(not(test))]
 #[inline(always)]
@@ -72,17 +89,42 @@ pub(super) struct AttnLayer {
     wo: Tensor,
     q_norm: Vec<f32>,
     k_norm: Vec<f32>,
+    /// Liquid LFM3: `attn_gate` (`n_head` rows): `sigmoid(attn_gate(xn))` scales the attention output of each head before `attn_output`
+    gate: Option<Tensor>,
+    /// Liquid LFM3: a sliding-window layer (the last `Q35::n_swa` positions, the second RoPE base, no `rope_freqs`)
+    swa: bool,
+}
+
+/// LFM2 gated short convolution: `in_proj` gives `[B | C | x]` (3 * n_embd rows); the mixer is `out_proj(C * conv(B * x))` with a causal
+/// depthwise convolution of `l_cache` taps (no bias, no activation; tap `l_cache - 1` multiplies the newest input).
+pub(super) struct ConvLayer {
+    in_proj: Tensor,
+    /// `n_embd` rows of `l_cache` taps
+    conv: Vec<f32>,
+    out_proj: Tensor,
 }
 
 pub(super) enum Mixer {
     Attn(AttnLayer),
     Lin(LinLayer),
+    Conv(ConvLayer),
 }
 
 /// The FFN of a layer: a plain SwiGLU (Qwen3.5 dense) or routed experts plus a gated shared expert (Qwen3.5-MoE, Qwen3-Next).
 pub(super) enum Ffn {
     Dense { w_gate: Tensor, w_up: Tensor, w_down: Tensor },
     Moe(MoeFfn),
+    /// Liquid LFM2-MoE: routed experts with a sigmoid router and a correction bias, no shared expert
+    MoeSig(SigMoe),
+}
+
+pub(super) struct SigMoe {
+    moe: Moe,
+    /// `exp_probs_b.bias`: one value per expert, only used to choose the experts
+    bias: Vec<f32>,
+    route: crate::native::laguna::router::Route,
+    /// width of one expert
+    n_ff: usize,
 }
 
 pub(super) struct MoeFfn {
@@ -99,6 +141,9 @@ pub(super) struct Q35Layer {
     post_norm: Vec<f32>,
     mixer: Mixer,
     ffn: Ffn,
+    /// Liquid LFM3 sandwich norms (`post_attention_norm`, `post_ffw_norm`): applied to the output of the mixer / of the FFN before the residual add; both or none
+    post_attn: Option<Vec<f32>>,
+    post_ffn: Option<Vec<f32>>,
 }
 
 pub(super) struct Q35 {
@@ -118,6 +163,14 @@ pub(super) struct Q35 {
     interleave: bool,
     /// width of the FFN scratch: the dense FFN size, or the shared expert's
     ff_scratch: usize,
+    /// Liquid LFM2: attention without the output gate (`attn_q` has `n_head * head_dim` rows) and `Mixer::Conv` layers; `s`, `h_k`, `h_v`, `conv_dim` are not used
+    lfm: bool,
+    /// embedding width (the size of one LFM2 convolution state: `n_embd * (conv_k - 1)`)
+    n_embd: usize,
+    /// Liquid LFM3: window of the sliding-window attention layers (0 = none) and their RoPE frequencies (the second base, no `rope_freqs`);
+    /// `inv_freq` is then the table of the global layers (base divided by `rope_freqs`, so only part of each head rotates)
+    n_swa: usize,
+    inv_freq_swa: Vec<f32>,
 }
 
 impl Q35 {
@@ -129,7 +182,8 @@ impl Q35 {
     /// bytes of recurrent state one session keeps for one copy (conv + delta state of every linear layer)
     pub(super) fn state_bytes(&self) -> usize {
         let lin = self.layers.iter().filter(|l| matches!(l.mixer, Mixer::Lin(_))).count();
-        lin * (self.h_v * self.s * self.s + self.conv_dim * (self.conv_k - 1)) * 4
+        let conv = self.layers.iter().filter(|l| matches!(l.mixer, Mixer::Conv(_))).count();
+        lin * (self.h_v * self.s * self.s + self.conv_dim * (self.conv_k - 1)) * 4 + conv * self.n_embd * (self.conv_k - 1) * 4
     }
 }
 
@@ -347,9 +401,10 @@ impl RecSlot {
 
 pub(super) fn new_rec(q: &Q35, ctx: usize) -> RecSlot {
     let lin = |l: &Q35Layer| matches!(l.mixer, Mixer::Lin(_));
+    let is_conv = |l: &Q35Layer| matches!(l.mixer, Mixer::Conv(_));
     let cur = Rec {
         st: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.h_v * q.s * q.s] } else { Vec::new() }).collect(),
-        conv: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.conv_dim * (q.conv_k - 1)] } else { Vec::new() }).collect(),
+        conv: q.layers.iter().map(|l| if lin(l) { vec![0.0; q.conv_dim * (q.conv_k - 1)] } else if is_conv(l) { vec![0.0; q.n_embd * (q.conv_k - 1)] } else { Vec::new() }).collect(),
         aux: Vec::new(),
         len: 0,
     };
@@ -473,6 +528,18 @@ pub(super) fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: u
             return unsafe { gdn_head_avx2(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, beta, out) };
         }
     }
+    // ARM64: the NEON twin of the AVX2 kernel (same operations and order as the generic path, so the bytes are identical)
+    #[cfg(target_arch = "aarch64")]
+    {
+        #[cfg(test)]
+        let forced_generic = GDN_GENERIC.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(test))]
+        let forced_generic = false;
+        if !forced_generic && neon_gdn::enabled() {
+            // SAFETY: NEON is part of ARMv8 (aarch64); the kernel asserts the bounds it reads and writes; `enabled` ran the self-test.
+            return unsafe { neon_gdn::gdn_head_neon(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, beta, out) };
+        }
+    }
     gdn_head_generic(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, beta, out)
 }
 
@@ -487,6 +554,11 @@ fn gdn_avx2_enabled() -> bool {
     }
     *OK.get_or_init(|| !crate::native::force_generic() && std::is_x86_feature_detected!("avx2"))
 }
+
+// ARM64: NEON kernel of the recurrence; off ARM64 it is compiled for the tests only (emulated, `neon_emu.rs`).
+#[cfg(any(target_arch = "aarch64", test))]
+#[path = "neon_gdn.rs"]
+pub(super) mod neon_gdn;
 
 #[cfg(test)]
 pub(super) static GDN_GENERIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -822,7 +894,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
             }
             Mixer::Lin(l)
         } else {
-            let l = AttnLayer { wq: t(&p("attn_q.weight"))?, wk: t(&p("attn_k.weight"))?, wv: t(&p("attn_v.weight"))?, wo: t(&p("attn_output.weight"))?, q_norm: v(&p("attn_q_norm.weight"))?, k_norm: v(&p("attn_k_norm.weight"))? };
+            let l = AttnLayer { wq: t(&p("attn_q.weight"))?, wk: t(&p("attn_k.weight"))?, wv: t(&p("attn_v.weight"))?, wo: t(&p("attn_output.weight"))?, q_norm: v(&p("attn_q_norm.weight"))?, k_norm: v(&p("attn_k_norm.weight"))?, gate: None, swa: false };
             let ok = l.wq.cols == n_embd && l.wq.rows == 2 * q_dim
                 && l.wk.cols == n_embd && l.wk.rows == kv_dim
                 && l.wv.cols == n_embd && l.wv.rows == kv_dim
@@ -862,7 +934,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
             }
             f
         };
-        let l = Q35Layer { attn_norm: v(&p("attn_norm.weight"))?, post_norm: v(&p("post_attention_norm.weight"))?, mixer, ffn };
+        let l = Q35Layer { attn_norm: v(&p("attn_norm.weight"))?, post_norm: v(&p("post_attention_norm.weight"))?, mixer, ffn, post_attn: None, post_ffn: None };
         if l.attn_norm.len() != n_embd || l.post_norm.len() != n_embd {
             return Err(format!("unexpected tensor shapes in layer {i}"));
         }
@@ -880,6 +952,11 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
             let mut ts: Vec<&mut Tensor> = Vec::new();
             match &mut l.ffn {
                 Ffn::Dense { w_gate, w_up, w_down } => ts.extend([w_gate, w_up, w_down]),
+                Ffn::MoeSig(m) => {
+                    for e in m.moe.experts.iter_mut() {
+                        ts.extend([&mut e.gate, &mut e.up, &mut e.down]);
+                    }
+                }
                 Ffn::Moe(m) => {
                     ts.extend([&mut m.sh_gate, &mut m.sh_up, &mut m.sh_down]);
                     for e in m.moe.experts.iter_mut() {
@@ -896,6 +973,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
                         Ba::Fused(ba) => ts.push(ba),
                     }
                 }
+                Mixer::Conv(c) => ts.extend([&mut c.in_proj, &mut c.out_proj]),
             }
             for t in ts {
                 let b = t.try_repack(&g.mmap);
@@ -912,9 +990,267 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     }
 
     let inv_freq: Vec<f32> = (0..n_rot / 2).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
-    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh };
+    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new() };
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: is_moe, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
+        tok,
+        gguf: g,
+        layers: Vec::new(),
+        embd,
+        output,
+        out_norm,
+        inv_freq_local: inv_freq.clone(),
+        inv_freq,
+        inv_freq_long: Vec::new(),
+        attn_temp: None,
+        n_ctx_orig: n_ctx_train,
+        sc2: None,
+        q35: Some(q35),
+        q4x: None,
+        mrope: None,
+        lora: None,
+        lag: None,
+        g4: None,
+        oss: None,
+        ds2: None,
+        glm: None,
+        kv_q8: std::sync::atomic::AtomicBool::new(false),
+    })
+}
+
+/// Liquid LFM2 (arch `lfm2`, dense) and LFM2-MoE (arch `lfm2moe`, round a21 s29: the same blocks, but the layers that have `ffn_gate_inp` route over
+/// experts instead of the dense SwiGLU) and Liquid LFM3 (arch `lfm3`, round a21 s30: see the comment before `is_l3`). Names and rules read from llama.cpp
+/// (`src/models/lfm2.cpp`, `llama-model.cpp` LLM_ARCH_LFM2; MIT) as text, never run:
+/// - keys: `lfm2.block_count`, `embedding_length`, `attention.head_count`, `attention.head_count_kv` (ONE VALUE PER LAYER, 0 = a
+///   convolution layer), `shortconv.l_cache`, `attention.layer_norm_rms_epsilon`, `rope.freq_base`, optional `attention.key_length`;
+/// - tensors per layer: `attn_norm` (the operator norm), `ffn_norm`, SwiGLU `ffn_gate`/`ffn_up`/`ffn_down`, then either
+///   `attn_q`/`attn_k`/`attn_v`/`attn_output`/`attn_q_norm`/`attn_k_norm` or `shortconv.in_proj`/`shortconv.conv`/`shortconv.out_proj`;
+/// - model: `token_embd` (tied output) and the final norm, which the converter names `token_embd_norm` (`output_norm` is accepted too).
+pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
+    let key = |k: &str| format!("{arch}.{k}");
+    let bad = |what: &str| format!("inconsistent hyperparameters in the model ({what})");
+    let n_layer = g.u64(&key("block_count"))? as usize;
+    let n_embd = g.u64(&key("embedding_length"))? as usize;
+    let n_head = g.u64(&key("attention.head_count"))? as usize;
+    let conv_k = g.u64(&key("shortconv.l_cache"))? as usize;
+    let n_ctx_train = g.u64(&key("context_length")).unwrap_or(4096) as usize;
+    let eps = g.f64(&key("attention.layer_norm_rms_epsilon")).unwrap_or(1e-5) as f32;
+    let theta = g.f64(&key("rope.freq_base")).unwrap_or(1_000_000.0) as f32;
+    if n_layer == 0 || n_layer > 512 || n_embd == 0 || n_head == 0 || n_embd % n_head != 0 || conv_k < 2 || conv_k > 16 {
+        return Err(bad("lfm2"));
+    }
+    // one head count per layer; a single number means that every layer attends
+    let per_layer: Vec<usize> = match g.meta.get(&key("attention.head_count_kv")) {
+        Some(v) => match v.as_arr() {
+            Some(list) => list.iter().map(|x| x.as_u64().map(|x| x as usize).ok_or_else(|| bad("attention.head_count_kv"))).collect::<Result<_, _>>()?,
+            None => vec![g.u64(&key("attention.head_count_kv"))? as usize; n_layer],
+        },
+        None => return Err(bad("attention.head_count_kv")),
+    };
+    if per_layer.len() != n_layer {
+        return Err(bad("attention.head_count_kv"));
+    }
+    // every attention layer has the same number of key/value heads (the session allocates one width for all of them)
+    let n_kv = per_layer.iter().copied().max().unwrap_or(0);
+    if n_kv == 0 || n_kv > n_head || n_head % n_kv != 0 || per_layer.iter().any(|&k| k != 0 && k != n_kv) {
+        return Err(bad("attention.head_count_kv"));
+    }
+    let head_dim = g.u64(&key("attention.key_length")).map(|x| x as usize).unwrap_or(n_embd / n_head);
+    let n_rot = g.u64(&key("rope.dimension_count")).map(|x| x as usize).unwrap_or(head_dim);
+    if head_dim == 0 || head_dim % 2 != 0 || head_dim > 512 || n_rot == 0 || n_rot % 2 != 0 || n_rot > head_dim {
+        return Err(bad("attention"));
+    }
+    // Liquid LFM3 (arch `lfm3`, round a21 s30; names read from the header of LiquidAI/LFM3-1.7B-GGUF and from llama.cpp `src/models/lfm3.cpp`, MIT):
+    // the LFM2 blocks plus sliding-window attention layers (`attention.sliding_window_pattern`, a bool per layer, true = sliding; window
+    // `attention.sliding_window`; their own base `rope.freq_base_swa`), a head-wise sigmoid gate on the attention output (`attn_gate`), the sandwich
+    // norms (`post_attention_norm`, `post_ffw_norm`), and partial RoPE on the global layers through `rope_freqs.weight` (the angle of pair `i` is
+    // divided by the factor `i`; the real file has 1 for the first half of the pairs and 1e30 for the rest, so only half of each head rotates).
+    // A sliding-window layer keeps the full KV cache here and only attends to the last `n_swa` positions (a ring buffer would save memory; not done).
+    let is_l3 = arch == "lfm3";
+    if is_l3 && g.meta.get(&key("attention.causal")).and_then(|x| x.as_bool()) == Some(false) {
+        return Err("lfm3.attention.causal = false (the d1 decision models) is not supported by the own engine; use the llama.cpp engine".into());
+    }
+    let swa_flags: Vec<bool> = if is_l3 {
+        let a = g.meta.get(&key("attention.sliding_window_pattern")).and_then(|x| x.as_arr()).ok_or_else(|| bad("attention.sliding_window_pattern"))?;
+        if a.len() != n_layer {
+            return Err(bad("attention.sliding_window_pattern"));
+        }
+        let f: Vec<bool> = a.iter().map(|x| x.as_bool().or_else(|| x.as_u64().map(|u| u != 0)).ok_or_else(|| bad("attention.sliding_window_pattern"))).collect::<Result<_, _>>()?;
+        if !f.iter().any(|&b| b) {
+            return Err("LFM3 requires sliding window attention layers".into());
+        }
+        f
+    } else {
+        // a sliding window in an LFM2 file would be computed wrongly (the real LFM2.5 file has no such key): refuse it
+        if g.u64(&key("attention.sliding_window")).unwrap_or(0) > 0 {
+            return Err(format!("{arch}.attention.sliding_window is not supported by the own engine for this architecture; use the llama.cpp engine"));
+        }
+        vec![false; n_layer]
+    };
+    let n_swa = if is_l3 { g.u64(&key("attention.sliding_window"))? as usize } else { 0 };
+    let theta_swa = if is_l3 { g.f64(&key("rope.freq_base_swa")).ok_or_else(|| bad("rope.freq_base_swa"))? as f32 } else { 0.0 };
+    if is_l3 && (n_swa == 0 || n_swa > (1 << 24) || !(theta_swa > 1.0)) {
+        return Err(bad("attention.sliding_window / rope.freq_base_swa"));
+    }
+    // global attention layers rotate through `rope_freqs.weight` (one tensor for the whole model, `head_dim / 2` factors)
+    let rope_ff: Vec<f32> = if is_l3 && (0..n_layer).any(|i| per_layer[i] != 0 && !swa_flags[i]) {
+        let f = load_vec(&g, "rope_freqs.weight")?;
+        if f.len() != head_dim / 2 || f.len() < n_rot / 2 || f.iter().any(|x| !(x.is_finite() && *x > 0.0)) {
+            return Err("unexpected shape of rope_freqs.weight".into());
+        }
+        f
+    } else {
+        Vec::new()
+    };
+
+    let tok = Tokenizer::from_gguf(&g)?;
+    let n_vocab = tok.vocab_size();
+    let t = |name: &str| load_tensor(&g, name);
+    let v = |name: &str| load_vec(&g, name);
+    let embd = t("token_embd.weight")?;
+    let output = match t("output.weight") {
+        Ok(o) => o,
+        Err(_) => t("token_embd.weight")?,
+    };
+    if embd.cols != n_embd || embd.rows < n_vocab || output.cols != n_embd || output.rows < n_vocab {
+        return Err("unexpected shape of token_embd/output".into());
+    }
+    // LFM2-MoE: llama.cpp `LLM_ARCH_LFM2MOE` (read from memory, never run): sigmoid gating with `exp_probs_b`, normalised top-k weights, SiLU experts, no shared expert
+    let is_moe = arch == "lfm2moe";
+    let (n_expert, n_expert_used, n_ff_exp, route) = if is_moe {
+        let ne = g.u64(&key("expert_count"))? as usize;
+        let nu = g.u64(&key("expert_used_count"))? as usize;
+        let fe = g.u64(&key("expert_feed_forward_length"))? as usize;
+        if ne == 0 || ne > 4096 || nu == 0 || nu > ne || fe == 0 || fe > (1 << 20) {
+            return Err(bad("experts"));
+        }
+        if let Ok(f) = g.u64(&key("expert_gating_func")) {
+            if f != 2 {
+                return Err(format!("{arch}.expert_gating_func = {f}: only the sigmoid router is supported by the own engine; use the llama.cpp engine"));
+            }
+        }
+        let norm = g.meta.get(&key("expert_weights_norm")).and_then(|x| x.as_bool()).unwrap_or(true);
+        let scale = g.f64(&key("expert_weights_scale")).map(|x| x as f32).unwrap_or(1.0);
+        (ne, nu, fe, crate::native::laguna::router::Route { k: nu, norm, scale })
+    } else {
+        (0, 0, 0, crate::native::laguna::router::Route { k: 1, norm: false, scale: 1.0 })
+    };
+    let (q_dim, kv_dim) = (n_head * head_dim, n_kv * head_dim);
+    let mut layers = Vec::with_capacity(n_layer);
+    let mut n_ff = 0usize;
+    for i in 0..n_layer {
+        let p = |x: &str| format!("blk.{i}.{x}");
+        let err = || format!("unexpected tensor shapes in layer {i}");
+        let mixer = if per_layer[i] == 0 {
+            let c = ConvLayer { in_proj: t(&p("shortconv.in_proj.weight"))?, conv: v(&p("shortconv.conv.weight"))?, out_proj: t(&p("shortconv.out_proj.weight"))? };
+            if !(c.in_proj.cols == n_embd && c.in_proj.rows == 3 * n_embd && c.conv.len() == n_embd * conv_k && c.out_proj.cols == n_embd && c.out_proj.rows == n_embd) {
+                return Err(err());
+            }
+            Mixer::Conv(c)
+        } else {
+            let gate = if is_l3 { Some(t(&p("attn_gate.weight"))?) } else { None };
+            let l = AttnLayer { wq: t(&p("attn_q.weight"))?, wk: t(&p("attn_k.weight"))?, wv: t(&p("attn_v.weight"))?, wo: t(&p("attn_output.weight"))?, q_norm: v(&p("attn_q_norm.weight"))?, k_norm: v(&p("attn_k_norm.weight"))?, gate, swa: swa_flags[i] };
+            let ok = l.wq.cols == n_embd && l.wq.rows == q_dim
+                && l.wk.cols == n_embd && l.wk.rows == kv_dim
+                && l.wv.cols == n_embd && l.wv.rows == kv_dim
+                && l.wo.cols == q_dim && l.wo.rows == n_embd
+                && l.gate.as_ref().is_none_or(|g| g.cols == n_embd && g.rows == n_head)
+                && l.q_norm.len() == head_dim && l.k_norm.len() == head_dim;
+            if !ok {
+                return Err(err());
+            }
+            Mixer::Attn(l)
+        };
+        // the layers that have a router are MoE layers (the first ones of an LFM2-MoE file are dense)
+        let ffn = if is_moe && g.tensors.contains_key(&p("ffn_gate_inp.weight")) {
+            let gate_inp = v(&p("ffn_gate_inp.weight"))?;
+            let bias = v(&p("exp_probs_b.bias")).or_else(|_| v(&p("ffn_exp_probs_b.bias")))?;
+            let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
+            if gate_inp.len() != n_expert * n_embd
+                || bias.len() != n_expert
+                || gate.cols != n_embd || gate.rows != n_expert * n_ff_exp
+                || up.cols != n_embd || up.rows != n_expert * n_ff_exp
+                || down.cols != n_ff_exp || down.rows != n_expert * n_embd
+            {
+                return Err(err());
+            }
+            let experts = (0..n_expert).map(|e| Expert { gate: gate.slice_rows(e * n_ff_exp, n_ff_exp), up: up.slice_rows(e * n_ff_exp, n_ff_exp), down: down.slice_rows(e * n_embd, n_embd) }).collect();
+            Ffn::MoeSig(SigMoe { moe: Moe { gate_inp, experts, oss: None }, bias, route, n_ff: n_ff_exp })
+        } else {
+            let (w_gate, w_up, w_down) = (t(&p("ffn_gate.weight"))?, t(&p("ffn_up.weight"))?, t(&p("ffn_down.weight"))?);
+            if n_ff == 0 {
+                n_ff = w_gate.rows; // the converter writes the adjusted width into the tensors; the dense layers share it
+            }
+            if !(n_ff > 0 && w_gate.cols == n_embd && w_gate.rows == n_ff && w_up.cols == n_embd && w_up.rows == n_ff && w_down.cols == n_ff && w_down.rows == n_embd) {
+                return Err(err());
+            }
+            Ffn::Dense { w_gate, w_up, w_down }
+        };
+        // LFM3 sandwich norms: both or none (llama.cpp refuses a layer with only one)
+        let has_pa = is_l3 && g.tensors.contains_key(&p("post_attention_norm.weight"));
+        let has_pf = is_l3 && g.tensors.contains_key(&p("post_ffw_norm.weight"));
+        if has_pa != has_pf && !planted(211) {
+            return Err(format!("LFM3 requires both post norms or neither (layer {i})"));
+        }
+        let post_attn = if has_pa { Some(v(&p("post_attention_norm.weight"))?) } else { None };
+        let post_ffn = if has_pf { Some(v(&p("post_ffw_norm.weight"))?) } else { None };
+        let l = Q35Layer { attn_norm: v(&p("attn_norm.weight"))?, post_norm: v(&p("ffn_norm.weight"))?, mixer, ffn, post_attn, post_ffn };
+        if l.attn_norm.len() != n_embd || l.post_norm.len() != n_embd || l.post_attn.as_ref().is_some_and(|w| w.len() != n_embd) || l.post_ffn.as_ref().is_some_and(|w| w.len() != n_embd) {
+            return Err(err());
+        }
+        layers.push(l);
+    }
+    let out_norm = v("token_embd_norm.weight").or_else(|_| v("output_norm.weight"))?;
+    if out_norm.len() != n_embd {
+        return Err("unexpected shape of the final norm".into());
+    }
+
+    if repack {
+        let mut released: Vec<(usize, usize)> = Vec::new();
+        for l in layers.iter_mut() {
+            let mut ts: Vec<&mut Tensor> = Vec::new();
+            match &mut l.ffn {
+                Ffn::Dense { w_gate, w_up, w_down } => ts.extend([w_gate, w_up, w_down]),
+                Ffn::MoeSig(m) => {
+                    for e in m.moe.experts.iter_mut() {
+                        ts.extend([&mut e.gate, &mut e.up, &mut e.down]);
+                    }
+                }
+                Ffn::Moe(_) => {}
+            }
+            match &mut l.mixer {
+                Mixer::Attn(a) => ts.extend([&mut a.wq, &mut a.wk, &mut a.wv, &mut a.wo]),
+                Mixer::Conv(c) => ts.extend([&mut c.in_proj, &mut c.out_proj]),
+                Mixer::Lin(_) => {}
+            }
+            for t in ts {
+                let b = t.try_repack(&g.mmap);
+                if b > 0 {
+                    released.push((t.off, b));
+                }
+            }
+        }
+        for &(o, n) in &released {
+            if g.mmap.is_map() {
+                release_pages(&g.mmap, o, n);
+            }
+        }
+    }
+
+    let base_freqs = |th: f32| -> Vec<f32> { (0..n_rot / 2).map(|i| th.powf(-(2.0 * i as f32) / n_rot as f32)).collect() };
+    let mut inv_freq = base_freqs(theta);
+    // LFM3 global layers: ggml divides the angle of pair `i` by `rope_freqs[i]` (planted 203: the factors are ignored, 209: multiplied)
+    if !rope_ff.is_empty() && !planted(203) {
+        for (f, x) in inv_freq.iter_mut().zip(&rope_ff) {
+            *f = if planted(209) { *f * *x } else { *f / *x };
+        }
+    }
+    // the sliding-window layers use their own base and NO factors (planted 202: they share the table of the global layers)
+    let inv_freq_swa = if is_l3 { if planted(202) { inv_freq.clone() } else { base_freqs(theta_swa) } } else { Vec::new() };
+    // `s`, `h_k`, `h_v` and the Gated DeltaNet widths are unused by this family; `h_k`/`h_v` are 1 so the shared scratch arithmetic never divides by zero
+    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa };
+    Ok(Model {
+        cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: route.norm, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
         gguf: g,
         layers: Vec::new(),
@@ -952,6 +1288,48 @@ impl Model {
         self.forward_core(q, s, tokens, start, want_logits)
     }
 
+    /// Routed experts of an LFM2-MoE layer for `n` tokens (llama.cpp `build_moe_ffn` with the sigmoid gating and `exp_probs_b`; see `laguna/router.rs` for the
+    /// router): the tokens are grouped by expert (one `matmat` per expert and projection, also for a single token, so that one token and a batch run the same
+    /// code and give the same bits), the weighted sum goes in expert-index order. There is no shared expert. `out` = the FFN output (the caller adds it to the residual).
+    fn moe_sig_q35(&self, m: &SigMoe, xn: &[f32], n: usize, out: &mut [f32]) {
+        let n_embd = self.cfg.n_embd;
+        let nf = m.n_ff;
+        let mut users: Vec<Vec<(usize, f32)>> = vec![Vec::new(); m.moe.experts.len()];
+        for i in 0..n {
+            let logits = moe_logits(&m.moe.gate_inp, &xn[i * n_embd..(i + 1) * n_embd]);
+            let mut route = m.route;
+            if planted(110) {
+                route.norm = false;
+            }
+            let bias = if planted(108) { None } else { Some(&m.bias[..]) };
+            for (e, w) in crate::native::laguna::router::route(&logits, bias, &route) {
+                let w = if planted(109) { w + m.bias[e] } else { w };
+                // planted 112: the weights change in the batch path only (the strict batch == token by token test must see it)
+                users[e].push((i, if planted(112) && n > 1 { w * 1.001 } else { w }));
+            }
+        }
+        out[..n * n_embd].fill(0.0);
+        for (e, list) in users.iter().enumerate() {
+            if list.is_empty() {
+                continue;
+            }
+            let cnt = list.len();
+            let x = &m.moe.experts[e];
+            let h: Vec<f32> = list.iter().flat_map(|&(i, _)| xn[i * n_embd..(i + 1) * n_embd].iter().copied()).collect();
+            let (mut gate, mut up, mut down) = (vec![0.0f32; cnt * nf], vec![0.0f32; cnt * nf], vec![0.0f32; cnt * n_embd]);
+            let (tg, tu) = if planted(111) { (&x.up, &x.gate) } else { (&x.gate, &x.up) };
+            self.matmat(tg, &h, cnt, nf, &mut gate);
+            self.matmat(tu, &h, cnt, nf, &mut up);
+            gate.par_chunks_mut(nf).zip(up.par_chunks(nf)).for_each(|(g, u)| silu_mul(g, u));
+            self.matmat(&x.down, &gate, cnt, n_embd, &mut down);
+            for (j, &(i, w)) in list.iter().enumerate() {
+                for (o, d) in out[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&down[j * n_embd..(j + 1) * n_embd]) {
+                    *o += w * d;
+                }
+            }
+        }
+    }
+
     /// `out[i] = W xs[i]` for the `n` rows of `xs`: `matvec` for one, `matmat` for a batch.
     fn mm35(&self, t: &Tensor, xs: &[f32], n: usize, out: &mut [f32], ac: &mut ActCache) {
         if n == 1 {
@@ -985,7 +1363,10 @@ impl Model {
         let mut gate = vec![0.0f32; n * n_ff];
         let mut up = vec![0.0f32; n * n_ff];
         // attention scratch
-        let mut qf = vec![0.0f32; n * 2 * q_dim];
+        // width of one row of `attn_q`: `[query | gate]` per head (Qwen3.5) or the plain query (LFM2); `hs` is the width of one head's slice of it
+        let qw = if q.lfm { q_dim } else { 2 * q_dim };
+        let hs = qw / n_head;
+        let mut qf = vec![0.0f32; n * qw];
         let mut qq = vec![0.0f32; n * q_dim];
         let mut kk = vec![0.0f32; n * kv_dim];
         let mut vv = vec![0.0f32; n * kv_dim];
@@ -1001,10 +1382,15 @@ impl Model {
         let ctx = s.ctx;
         let half = c.n_rot / 2;
         let mut cs = vec![(0f32, 0f32); n * half];
+        // LFM3: the sliding-window layers rotate with their own table (second base, no `rope_freqs`)
+        let mut cs_swa = if q.n_swa > 0 { vec![(0f32, 0f32); n * half] } else { Vec::new() };
         for i in 0..n {
             let p = if planted(21) && n > 1 { start + i + 1 } else { start + i };
             for j in 0..half {
                 cs[i * half + j] = (p as f32 * q.inv_freq[j]).sin_cos();
+                if q.n_swa > 0 {
+                    cs_swa[i * half + j] = (p as f32 * q.inv_freq_swa[j]).sin_cos();
+                }
             }
         }
         let scale = 1.0 / (hd as f32).sqrt();
@@ -1020,13 +1406,26 @@ impl Model {
                     self.mm35(&a.wq, &xn, n, &mut qf, &mut ac);
                     self.mm35(&a.wk, &xn, n, &mut kk, &mut ac);
                     self.mm35(&a.wv, &xn, n, &mut vv, &mut ac);
+                    // LFM3 head gate: one value per (token, head) from the normed input (the same input as q, k and v; planted 208: the raw residual)
+                    let mut gl: Vec<f32> = Vec::new();
+                    if let Some(gt) = &a.gate {
+                        gl = vec![0.0f32; n * n_head];
+                        if planted(208) {
+                            ac.clear();
+                            self.mm35(gt, &x, n, &mut gl, &mut ac);
+                            ac.clear();
+                        } else {
+                            self.mm35(gt, &xn, n, &mut gl, &mut ac);
+                        }
+                    }
+                    let cs_l: &[(f32, f32)] = if a.swa { &cs_swa } else { &cs };
                     for i in 0..n {
                         let pos = start + i;
-                        let qrow = &qf[i * 2 * q_dim..(i + 1) * 2 * q_dim];
+                        let qrow = &qf[i * qw..(i + 1) * qw];
                         let (qi, ki, vi) = (&mut qq[i * q_dim..(i + 1) * q_dim], &mut kk[i * kv_dim..(i + 1) * kv_dim], &mut vv[i * kv_dim..(i + 1) * kv_dim]);
                         for h in 0..n_head {
                             // per head the row is [query | gate]
-                            qi[h * hd..(h + 1) * hd].copy_from_slice(&qrow[h * 2 * hd..h * 2 * hd + hd]);
+                            qi[h * hd..(h + 1) * hd].copy_from_slice(&qrow[h * hs..h * hs + hd]);
                             if !planted(15) {
                                 rmsnorm_inplace(&mut qi[h * hd..(h + 1) * hd], &a.q_norm, c.eps);
                             }
@@ -1034,7 +1433,7 @@ impl Model {
                         for h in 0..n_kv {
                             rmsnorm_inplace(&mut ki[h * hd..(h + 1) * hd], &a.k_norm, c.eps);
                         }
-                        let cs_i = &cs[i * half..(i + 1) * half];
+                        let cs_i = &cs_l[i * half..(i + 1) * half];
                         let norm_pairs = planted(13);
                         for h in 0..n_head {
                             rope_cs(&mut qi[h * hd..(h + 1) * hd], cs_i, norm_pairs);
@@ -1046,17 +1445,51 @@ impl Model {
                         store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
                     }
                     let (kc, vc) = (&s.k[li], &s.v[li]);
+                    let (swa, n_swa) = (a.swa, q.n_swa);
                     att.par_chunks_mut(group * hd).enumerate().for_each_init(
                         || vec![0.0f32; group * ctx],
                         |sc_buf, (idx, out)| {
                             let (i, g) = (idx / n_kv, idx % n_kv);
                             let qg = &qq[i * q_dim + g * group * hd..i * q_dim + (g + 1) * group * hd];
-                            attend_group(qg, kc, vc, start + i, g, group, hd, kv_dim, scale, sc_buf, out);
+                            // LFM3 sliding-window layer: only the last `n_swa` positions (the token itself included), as llama.cpp's standard SWA mask
+                            // (a key at distance >= n_swa is masked); the cache starts at 0, so pass it from the first position of the window.
+                            // planted 200: no window, 201: one position too many, 210: the window is anchored at the start of the batch (batch path only)
+                            let pos = start + i;
+                            let t0 = if swa && !planted(200) {
+                                let w = if planted(201) { n_swa + 1 } else { n_swa };
+                                let anchor = if planted(210) && n > 1 { start } else { pos };
+                                (anchor + 1).saturating_sub(w)
+                            } else {
+                                0
+                            };
+                            attend_group(qg, &kc[t0 * kv_dim..], &vc[t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, sc_buf, out);
+                            #[cfg(test)]
+                            {
+                                // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=2): attention differs in a pool of exactly 3 threads
+                                if idx == 0 && crate::native::model::a20_plant("THREADS") == 2 && rayon::current_num_threads() == 3 {
+                                    out[0] += 1e-2;
+                                }
+                            }
                         },
                     );
+                    // LFM3 head-wise output gate (planted 204: none, 205: no sigmoid)
+                    if a.gate.is_some() && !planted(204) {
+                        for i in 0..n {
+                            for h in 0..n_head {
+                                let gv = gl[i * n_head + h];
+                                let f = if planted(205) { gv } else { sigmoid(gv) };
+                                for d in 0..hd {
+                                    att[i * q_dim + h * hd + d] *= f;
+                                }
+                            }
+                        }
+                    }
                     // output gate: att * sigmoid(gate), gate = the second half of each head's row
                     for i in 0..n {
-                        let qrow = &qf[i * 2 * q_dim..(i + 1) * 2 * q_dim];
+                        if q.lfm {
+                            break; // LFM2 attention has no output gate
+                        }
+                        let qrow = &qf[i * qw..(i + 1) * qw];
                         for h in 0..n_head {
                             let off = if planted(12) { h * 2 * hd } else { h * 2 * hd + hd };
                             for d in 0..hd {
@@ -1069,6 +1502,46 @@ impl Model {
                     ac.clear();
                     self.mm35(&a.wo, &att, n, &mut tmp, &mut ac);
                     ph_end(t0, 7);
+                }
+                Mixer::Conv(a) => {
+                    // LFM2 gated short convolution: [B | C | x] = in_proj(xn); y = C * conv(B * x); out = out_proj(y). The window of the
+                    // convolution is the state (the last `ck - 1` values of B * x of every channel, oldest first) then the new value.
+                    let t0 = ph_start();
+                    let mut bcx = vec![0.0f32; n * 3 * n_embd];
+                    self.mm35(&a.in_proj, &xn, n, &mut bcx, &mut ac);
+                    let cst = &mut rec.cur.conv[li];
+                    if planted(107) && n > 1 {
+                        cst.fill(0.0); // planted: a batch forgets the state that came before it
+                    }
+                    let mut y = vec![0.0f32; n * n_embd];
+                    for t in 0..n {
+                        let row = &bcx[t * 3 * n_embd..(t + 1) * 3 * n_embd];
+                        for ch in 0..n_embd {
+                            let (b, cg, xv) = (row[ch], row[n_embd + ch], row[2 * n_embd + ch]);
+                            let bx = if planted(104) { xv } else { b * xv };
+                            let w = &a.conv[ch * ck..(ch + 1) * ck];
+                            let sc = &mut cst[ch * (ck - 1)..(ch + 1) * (ck - 1)];
+                            let mut sum = 0f32;
+                            for tap in 0..ck - 1 {
+                                let wt = if planted(100) { w[ck - 1 - tap] } else { w[tap] };
+                                sum += sc[tap] * wt;
+                            }
+                            sum += bx * if planted(100) { w[0] } else { w[ck - 1] };
+                            if planted(101) {
+                                sc.rotate_left(1); // planted: the state keeps the old value instead of the new one
+                            } else {
+                                sc.rotate_left(1);
+                                sc[ck - 2] = bx;
+                            }
+                            let conv_out = if planted(103) { silu(sum) } else { sum };
+                            y[t * n_embd + ch] = (if planted(102) { b } else { cg }) * conv_out;
+                        }
+                    }
+                    ph_end(t0, 1);
+                    let t0 = ph_start();
+                    ac.clear();
+                    self.mm35(&a.out_proj, &y, n, &mut tmp, &mut ac);
+                    ph_end(t0, 6);
                 }
                 Mixer::Lin(a) => {
                     let t0 = ph_start();
@@ -1160,6 +1633,13 @@ impl Model {
                             let (g1, b1): (Vec<f32>, Vec<f32>) = (0..n).map(|t| (gv[t * h_v + h], bv[t * h_v + h])).unzip();
                             let mut o = vec![0.0f32; n * sd];
                             gdn_head(sd, n, m, &conv_out[h_off(0, kh, sd)..], conv_dim, &conv_out[h_off(key_dim, kh, sd)..], conv_dim, &conv_out[h_off(2 * key_dim, h, sd)..], conv_dim, &g1, &b1, &mut o);
+                            #[cfg(test)]
+                            {
+                                // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=1): the delta rule output differs when the pool has more than one thread
+                                if h == 0 && crate::native::model::a20_plant("THREADS") == 1 && rayon::current_num_threads() > 1 {
+                                    o[0] += 1e-2;
+                                }
+                            }
                             o
                         })
                         .collect();
@@ -1182,6 +1662,14 @@ impl Model {
                     ac.clear();
                     self.mm35(&a.wout, &core, n, &mut tmp, &mut ac);
                     ph_end(t0, 6);
+                }
+            }
+            // LFM3 sandwich norm on the output of the mixer (planted 206: skipped)
+            if let Some(w) = &l.post_attn {
+                if !planted(206) {
+                    for i in 0..n {
+                        rmsnorm_inplace(&mut tmp[i * n_embd..(i + 1) * n_embd], w, c.eps);
+                    }
                 }
             }
             for (a, d) in x.iter_mut().zip(&tmp) {
@@ -1208,6 +1696,7 @@ impl Model {
                     ac.clear();
                     self.mm35(w_down, &gate, n, &mut tmp, &mut ac);
                 }
+                Ffn::MoeSig(m) => self.moe_sig_q35(m, &xn, n, &mut tmp),
                 Ffn::Moe(m) => {
                     // routed experts (softmax over all, top-k, weights renormalised: `moe_norm`), then the shared expert scaled by
                     // sigmoid(dot(x, ffn_gate_inp_shexp)); the sum is routed + shared, as llama.cpp's `build_layer_ffn`
@@ -1229,6 +1718,14 @@ impl Model {
                         for (t, r) in tmp[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&routed[i * n_embd..(i + 1) * n_embd]) {
                             *t = r + *t * sg;
                         }
+                    }
+                }
+            }
+            // LFM3 sandwich norm on the output of the FFN (planted 207: skipped)
+            if let Some(w) = &l.post_ffn {
+                if !planted(207) {
+                    for i in 0..n {
+                        rmsnorm_inplace(&mut tmp[i * n_embd..(i + 1) * n_embd], w, c.eps);
                     }
                 }
             }
@@ -1262,3 +1759,8 @@ pub(super) mod kda;
 #[cfg(test)]
 #[path = "qwen35_tests.rs"]
 pub(crate) mod tests;
+
+/// Tests of the Liquid LFM2 path (gated short convolutions) on synthetic models; round a21, never compared with llama.cpp.
+#[cfg(test)]
+#[path = "lfm2_tests.rs"]
+mod lfm2_tests;

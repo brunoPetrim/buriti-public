@@ -242,6 +242,42 @@ Hello there.
 }
 
 #[tokio::test]
+async fn whisper_gives_word_times_and_the_other_engines_refuse_them() {
+    use crate::whisper::tests::fake_whisper;
+    let (wport, _seen) = fake_whisper().await;
+    let (port, _fake) = rig(Setup { audio: false, whisper_port: Some(wport), ..Default::default() }).await;
+    let w = stereo_wav(2);
+    let ask = |extra: Vec<(&str, &'static [u8])>| {
+        let mut parts: Vec<(&str, &[u8])> = vec![("model", &b"m"[..]), ("file", &w[..]), ("response_format", &b"verbose_json"[..])];
+        parts.extend(extra);
+        let body = form(&parts);
+        async move { post(port, TRANSCRIBE, FORM, body).await }
+    };
+    // `word` alone: the words and no segments, as the OpenAI API does
+    let (st, t) = ask(vec![("timestamp_granularities[]", &b"word"[..])]).await;
+    let v: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(st, 200, "{t}");
+    assert_eq!(v["words"][1], json!({ "word": "there.", "start": 1.0, "end": 2.5 }), "{t}");
+    assert_eq!(v["words"].as_array().unwrap().len(), 4);
+    assert!(v.get("segments").is_none(), "{t}");
+    // both, in any order: segments and words
+    let (st, t) = ask(vec![("timestamp_granularities[]", &b"word"[..]), ("timestamp_granularities[]", &b"segment"[..])]).await;
+    let v: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!((st, v["segments"].as_array().map(Vec::len), v["words"].as_array().map(Vec::len)), (200, Some(2), Some(4)), "{t}");
+    // segments only: no words
+    let (_, t) = ask(vec![("timestamp_granularities[]", &b"segment"[..])]).await;
+    let v: Value = serde_json::from_str(&t).unwrap();
+    assert!(v.get("words").is_none() && v["segments"].is_array(), "{t}");
+    // a chat audio model gives no word times: refused, not ignored
+    let (port2, fake) = rig(Setup::default()).await;
+    let body = form(&[("model", b"m"), ("file", &w), ("response_format", b"verbose_json"), ("timestamp_granularities[]", &b"word"[..])]);
+    let (st, t) = post(port2, TRANSCRIBE, FORM, body).await;
+    assert_eq!(st, 400, "{t}");
+    assert!(message(&t).contains("Whisper") && message(&t).contains("word"), "{t}");
+    assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn transcription_converts_the_wav_and_returns_the_text() {
     let (port, fake) = rig(Setup::default()).await;
     let w = stereo_wav(2);
@@ -382,9 +418,8 @@ async fn images_that_cannot_be_handled_are_refused() {
     let user = |content: Value| json!({ "messages": [{ "role": "user", "content": content }] });
     let remote = json!({ "type": "image_url", "image_url": { "url": "https://example.com/cat.png" } });
     let broken = json!({ "type": "image_url", "image_url": { "url": data_url("image/png", b"\x89PNG\r\n\x1a\nnope") } });
-    let mut with_tools = user(json!([image_part(2, 2)]));
-    with_tools["tools"] = json!([{ "type": "function", "function": { "name": "f" } }]);
-    for (body, word) in [(user(json!([remote])), "does not fetch"), (user(json!([broken])), "Cannot read"), (user(json!([image_part(2, 2), image_part(2, 2)])), "per request"), (with_tools, "tools")] {
+    let five = user(json!([image_part(2, 2), image_part(2, 2), image_part(2, 2), image_part(2, 2), image_part(2, 2)]));
+    for (body, word) in [(user(json!([remote])), "does not fetch"), (user(json!([broken])), "Cannot read"), (five, "4 images per request")] {
         let (status, text) = post_json(port, CHAT, &body).await;
         assert_eq!(status, 400, "{word}: {text}");
         assert!(message(&text).contains(word), "{word}: {text}");
@@ -401,6 +436,53 @@ async fn images_that_cannot_be_handled_are_refused() {
     assert_eq!(status, 400, "{text}");
     assert!(message(&text).contains("context"), "{text}");
     assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+/// A21-S26: several images in one message and in several messages reach the engine in order, each pointing at its message.
+#[tokio::test]
+async fn several_images_reach_the_engine_in_order() {
+    let (port, fake) = rig(Setup::default()).await;
+    let body = json!({ "messages": [
+        { "role": "user", "content": [image_part(2, 2), { "type": "text", "text": "first" }, image_part(4, 4)] },
+        { "role": "assistant", "content": "ok" },
+        { "role": "user", "content": [{ "type": "text", "text": "and this?" }, image_part(8, 8)] }] });
+    let (status, text) = post_json(port, CHAT, &body).await;
+    assert_eq!(status, 200, "{text}");
+    let asked = fake.asked.lock().unwrap();
+    let r = &asked[0];
+    assert_eq!(r.images.iter().map(|i| i.msg).collect::<Vec<_>>(), vec![0, 0, 2]);
+    assert_eq!((r.messages[0].content.as_str(), r.messages[2].content.as_str()), ("first", "and this?"));
+}
+
+/// A21-S26: images together with `tools`: the image goes to the message that carries it AFTER the template rendered the messages
+/// (two tool results are merged into one turn, so the index of the request is not the index of the prompt).
+#[tokio::test]
+async fn images_work_together_with_tools() {
+    let (port, fake) = rig(Setup::default()).await;
+    let body = json!({ "tools": tools(), "messages": [
+        { "role": "system", "content": "s" },
+        { "role": "user", "content": "look" },
+        { "role": "assistant", "content": "", "tool_calls": [{ "id": "a", "type": "function", "function": { "name": "get_weather", "arguments": "{\"city\":\"Paris\"}" } }, { "id": "b", "type": "function", "function": { "name": "get_weather", "arguments": "{\"city\":\"Rome\"}" } }] },
+        { "role": "tool", "tool_call_id": "a", "content": "sunny" },
+        { "role": "tool", "tool_call_id": "b", "content": "rain" },
+        { "role": "user", "content": [{ "type": "text", "text": "what is in this picture?" }, image_part(20, 9)] }] });
+    let (status, text) = post_json(port, CHAT, &body).await;
+    assert_eq!(status, 200, "{text}");
+    let asked = fake.asked.lock().unwrap();
+    let r = &asked[0];
+    assert_eq!(r.images.len(), 1);
+    let at = r.images[0].msg;
+    assert_eq!(r.messages[at].role, "user");
+    assert!(r.messages[at].content.contains("what is in this picture?"), "{:?}", r.messages);
+    // the body had 6 messages; the template gives 5 (system, user, assistant, the two tool results as ONE user turn, the picture's turn)
+    assert_eq!((r.messages.len(), at), (5, 4), "{:?}", r.messages);
+    assert!(r.messages.iter().all(|m| !m.content.contains('\u{E000}')), "no sentinel is left in the prompt");
+    // a request that types the sentinel is not trusted: the image would be found twice
+    let mut tricky = body.clone();
+    tricky["messages"][1]["content"] = json!("\u{E000}buriti-image-0\u{E000}");
+    let (status, text) = post_json(port, CHAT, &tricky).await;
+    assert_eq!(status, 400, "{text}");
+    assert!(message(&text).contains("more than once"), "{text}");
 }
 
 // ------------------------------------------------------------------ forced tool_choice
