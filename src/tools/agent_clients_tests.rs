@@ -111,10 +111,12 @@ fn tool_choice_and_role_forms() {
     }
     let legacy = r#"{"tools":[{"type":"function","function":{"name":"a"}}],"messages":[{"role":"function","name":"a","content":"x"}]}"#;
     assert!(plan_with(legacy, hermes()).unwrap_err().contains("role `function`"));
-    // a model whose call format has no grammar yet refuses a forced call instead of ignoring it (clients that always send `required` get a 400 with the reason)
+    // A24: every call format has a grammar for a forced call now (MiniCPM5 was the last one refused here); a schema that cannot be enforced is still refused with the reason
     let body: Value = serde_json::from_str(&base(r#""tool_choice":"required","#)).unwrap();
-    let no_grammar = ToolFormat::MiniCpm { schemas: vec![] };
-    let e = crate::forced::grammar(&body, &no_grammar, &names(&["a"]), &ToolChoice::Required).err().expect("refused");
+    let minicpm = ToolFormat::MiniCpm { schemas: vec![] };
+    assert!(crate::forced::grammar(&body, &minicpm, &names(&["a"]), &ToolChoice::Required).map(|g| g.is_some()).unwrap_or(false));
+    let bad: Value = serde_json::from_str(r#"{"tools":[{"type":"function","function":{"name":"a","parameters":{"type":"object","properties":{"x":{"type":"string","pattern":"^a"}}}}}],"messages":[{"role":"user","content":"x"}]}"#).unwrap();
+    let e = crate::forced::grammar(&bad, &minicpm, &names(&["a"]), &ToolChoice::Required).err().expect("refused");
     assert!(e.contains("cannot be enforced"), "{e}");
     // the Qwen XML formats now have their own grammar for a forced call (`tools/xml_forced.rs`)
     assert!(crate::forced::grammar(&body, &xml_fmt(), &names(&["a"]), &ToolChoice::Required).map(|g| g.is_some()).unwrap_or(false));

@@ -10,6 +10,7 @@ use crate::config::Settings;
 
 pub mod exit_reason;
 pub mod llama_server;
+pub mod mmproj_retry;
 
 #[derive(Serialize, Clone)]
 pub struct EngineStatus {

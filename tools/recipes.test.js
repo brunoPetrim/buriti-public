@@ -237,7 +237,7 @@ test("wiring: the menu button, the screen, the script, the route and the languag
   assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-rec"') && INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-models"'));
   assert.ok(INDEX.includes('<section id="s-rec"') && INDEX.includes('<div id="rec-screen"></div>'));
   assert.ok(INDEX.includes('<script src="/recipes.js"></script>'));
-  assert.equal((INDEX.match(/\["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"\]/g) || []).length, 3);
+  assert.equal((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);
   assert.ok(INDEX.includes('if (typeof recRelang === "function") recRelang();'));
   const server = LF(fs.readFileSync(path.join(ROOT, "src", "server.rs"), "utf8"));
   assert.ok(server.includes('.route("/recipes.js", get(|| async { js(web!("recipes.js")) }))'));

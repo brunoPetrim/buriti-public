@@ -421,6 +421,14 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
     if crate::compare::images::blocks_others(st.port) {
         return Err(err_busy());
     }
+    // a video comparison (Compare, Video tab) or a LoRA training (or its side-by-side answer) uses the same machine
+    if crate::compare::video::blocks_others(st.port) || crate::lora_job::is_busy(st.port) {
+        return Err(err_busy());
+    }
+    // a video is being made with the same machine
+    if !crate::videogen::plant(21) && crate::videogen::api::is_busy(st.port) {
+        return Err(err_busy());
+    }
     if !super::plant(8) {
         let f = fit_json(e, st.port);
         if f["verdict"] == "no_fit" {

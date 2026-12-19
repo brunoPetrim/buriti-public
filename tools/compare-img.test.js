@@ -280,11 +280,11 @@ async function tabsScenario(src) {
   assert.ok(tl && tl.getAttribute("role") === "tablist", "a tablist");
   assert.ok(tl.getAttribute("aria-label"), "the tablist has a name");
   const tabs = tl.all((n) => n.tag === "button");
-  assert.deepEqual(tabs.map((b) => b.getAttribute("role")), ["tab", "tab"]);
-  assert.deepEqual(tabs.map((b) => b.id), ["cmp-tab-text", "cmp-tab-img"]);
-  assert.deepEqual(tabs.map((b) => b.getAttribute("type")), ["button", "button"], "real buttons");
+  assert.deepEqual(tabs.map((b) => b.getAttribute("role")), ["tab", "tab", "tab"]);
+  assert.deepEqual(tabs.map((b) => b.id), ["cmp-tab-text", "cmp-tab-img", "cmp-tab-vid"]);
+  assert.deepEqual(tabs.map((b) => b.getAttribute("type")), ["button", "button", "button"], "real buttons");
   assert.deepEqual(p.selected(), ["cmp-tab-text"], "the first tab is the text comparison that exists today");
-  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["0", "-1"], "one tab stop");
+  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["0", "-1", "-1"], "one tab stop");
   const tx = p.$("cmp-panel-text"), im = p.$("cmp-panel-img");
   assert.equal(tx.getAttribute("role"), "tabpanel");
   assert.equal(tx.getAttribute("aria-labelledby"), "cmp-tab-text");
@@ -300,12 +300,14 @@ async function tabsScenario(src) {
   assert.deepEqual(p.selected(), ["cmp-tab-img"]);
   assert.equal(tx.hidden, true); assert.equal(im.hidden, false);
   assert.equal(p.doc.active.id, "cmp-tab-img", "the focus follows the key");
-  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["-1", "0"]);
+  assert.deepEqual(tabs.map((b) => b.getAttribute("tabindex")), ["-1", "0", "-1"]);
   assert.ok(p.calls("/compare/images/models").length >= 1, "opening the tab loads the models");
   await p.key("Home");
   assert.deepEqual(p.selected(), ["cmp-tab-text"]); assert.equal(p.doc.active.id, "cmp-tab-text");
   assert.equal(tx.hidden, false); assert.equal(im.hidden, true);
   await p.key("End");
+  assert.deepEqual(p.selected(), ["cmp-tab-vid"], "End goes to the last tab (Video)");
+  await p.key("ArrowLeft");
   assert.deepEqual(p.selected(), ["cmp-tab-img"]);
   ev = await p.key("Tab");
   assert.equal(ev.prevented, false, "other keys are left alone");
@@ -317,7 +319,8 @@ async function tabsScenario(src) {
   // right-to-left: the arrows are swapped
   p.doc.documentElement.dir = "rtl";
   await p.key("ArrowLeft");
-  assert.deepEqual(p.selected(), ["cmp-tab-img"], "ArrowLeft goes forward in rtl (already on the last tab)");
+  assert.deepEqual(p.selected(), ["cmp-tab-vid"], "ArrowLeft goes forward in rtl");
+  await p.key("ArrowRight");
   await p.key("ArrowRight");
   assert.deepEqual(p.selected(), ["cmp-tab-text"]);
   assert.deepEqual([...p.missing], [], "every text exists");
@@ -525,11 +528,11 @@ const SCREEN_PLANTS = [
   ["the page asks the server to save", `announce(T("img_saved"));\n  }\n\n  function imgSideCard`, `announce(T("img_saved")); post("/compare/images/save", {}).catch(() => {});\n  }\n\n  function imgSideCard`, imagesScenario],
   ["the saved name has no seed", `return "buriti-compare-" + id + "-" + (side && side.seed != null ? side.seed : "x") + ".png";`, `return "buriti-compare-" + id + ".png";`, imagesScenario],
   ["the form stays open while it runs", `if (e) e.disabled = imgRunning(); }\n  }\n  function showImgErr`, `if (e) e.disabled = false; }\n  }\n  function showImgErr`, imagesScenario],
-  ["the hidden panel stays visible", `panelText.hidden = img;`, ``, tabsScenario],
-  ["the tab key does not move the focus", `if (focus) (name === "img" ? tabImg : tabText).focus();`, ``, tabsScenario],
+  ["the hidden panel stays visible", `panelText.hidden = TAB !== "text";`, ``, tabsScenario],
+  ["the tab key does not move the focus", `if (focus) ({ text: tabText, img: tabImg, vid: tabVid })[name].focus();`, ``, tabsScenario],
   ["both tabs are in the tab order", `b.setAttribute("tabindex", sel ? "0" : "-1");`, `b.setAttribute("tabindex", "0");`, tabsScenario],
   ["the tab is not marked selected", `b.setAttribute("aria-selected", String(sel));`, `b.setAttribute("aria-selected", "false");`, tabsScenario],
-  ["the images load before the tab is opened", `    if (TAB === "img") activateImg();\n  }`, `    activateImg();\n  }`, tabsScenario],
+  ["the images load before the tab is opened", `    if (TAB === "img") activateImg();\n    if (TAB === "vid") activateVid();\n  }`, `    activateImg();\n    if (TAB === "vid") activateVid();\n  }`, tabsScenario],
   ["the text tab loses its panel", `panelText.replaceChildren(h("h3", { id: "cmp-h", class: "sr" }, T("cmp_title")), form, resultsBox);`, `root.replaceChildren(h("h3", { id: "cmp-h", class: "sr" }, T("cmp_title")), form, resultsBox);`, textTabScenario],
   ["one image model: no message", `h("p", { class: "hint", id: "cmp-img-few", role: "status" }, T("cmp_img_few"))`, `h("p", { class: "hint" })`, fewScenario],
 ];

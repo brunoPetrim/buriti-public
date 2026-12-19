@@ -57,6 +57,17 @@ pub(crate) fn plant(_name: &str) -> bool {
     false
 }
 
+/// Round a24 planted bugs (`BURITI_PLANT_A24_<NAME>=1`, read only under `cfg(test)`; always false in the program).
+#[cfg(test)]
+pub(crate) fn plant24(name: &str) -> bool {
+    std::env::var(format!("BURITI_PLANT_A24_{name}")).is_ok_and(|v| v == "1")
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant24(_name: &str) -> bool {
+    false
+}
+
 /// Fault numbers: 1 inverse Q/K permutation, 2 untied head dropped, 3 tied head written, 4 no vocab padding,
 /// 5 wrong `rope_freqs` smooth band, 6 forgotten bias permutation, 10 8-bit bias dropped (D154), 11 Gemma norm without +1,
 /// 12 SentencePiece scores in the wrong order, 13 MLX 5-bit fifth bit dropped, 14 MLX unaligned bit stream read without the next byte. 16 vision/MoE check of `check_config` off, 17 bit-width check off, 18 tokenizer-file check of `inspect` off.
@@ -235,6 +246,9 @@ struct GemmaHp {
     window: usize,
     pattern: usize,
     theta_local: f64,
+    /// `query_pre_attn_scalar` when it differs from head_dim (Gemma 3 27B: 168 against 128); the attention scale is then
+    /// `1/sqrt(scalar)`, written as `gemma3.attention.scale` (round a24). `None` = the default `1/sqrt(head_dim)`.
+    scalar: Option<f64>,
 }
 
 impl Hp {
@@ -425,7 +439,8 @@ fn parse_phi(cfg: &J, n_embd: usize, n_head: usize, ctx: usize, rope: Rope) -> R
 
 /// What the own engine's Gemma 3 path implements, checked here so that anything else is refused instead of run wrongly:
 /// GeGLU with the tanh GELU, no soft-capping, no RoPE scaling (the 4B and larger use linear scaling on the global layers),
-/// attention scale `query_pre_attn_scalar == head_dim`, a sliding window with a local/global pattern.
+/// attention scale `1/sqrt(query_pre_attn_scalar)` (the 27B differs from head_dim: the `gemma3.attention.scale` key carries it),
+/// a sliding window with a local/global pattern.
 fn parse_gemma(cfg: &J, head_dim: Option<usize>, rope: Rope, layers: usize) -> Result<GemmaHp, String> {
     let hd = head_dim.ok_or_else(|| bad_cfg("head_dim is missing"))?;
     if !matches!(cfg.get("hidden_activation").and_then(J::as_str), Some("gelu_pytorch_tanh") | None) {
@@ -441,9 +456,12 @@ fn parse_gemma(cfg: &J, head_dim: Option<usize>, rope: Rope, layers: usize) -> R
     if !matches!(rope, Rope::None | Rope::Linear(_)) {
         return Err(bad_rope("gemma3 supports only linear RoPE scaling"));
     }
-    if opt_count(cfg, "query_pre_attn_scalar")?.is_some_and(|q| q != hd) {
-        return Err(bad_cfg("query_pre_attn_scalar differs from head_dim (Gemma 3 27B scales attention by hidden/heads; the own engine does not)"));
+    // Hugging Face's default is 256 when the key is absent
+    let q = opt_float(cfg, "query_pre_attn_scalar")?.unwrap_or(256.0);
+    if q <= 0.0 || q > 1e9 {
+        return Err(bad_cfg("query_pre_attn_scalar must be positive"));
     }
+    let scalar = (q != hd as f64).then_some(q);
     let window = req_count(cfg, "sliding_window")?;
     let pattern = opt_count(cfg, "sliding_window_pattern")?.unwrap_or(6);
     if window == 0 || pattern == 0 || window > 1 << 24 || pattern > 1024 {
@@ -463,7 +481,7 @@ fn parse_gemma(cfg: &J, head_dim: Option<usize>, rope: Rope, layers: usize) -> R
             return Err(bad_cfg("layer_types does not follow the local/global pattern of sliding_window_pattern"));
         }
     }
-    Ok(GemmaHp { window, pattern, theta_local })
+    Ok(GemmaHp { window, pattern, theta_local, scalar })
 }
 
 /// The global quantization of `config.json` (`quantization`, or the copy newer mlx-lm writes as `quantization_config`).
@@ -931,6 +949,11 @@ fn set_meta(b: &mut GgufBuilder, hp: &Hp) {
         b.set(&k("attention.sliding_window"), u(g.window));
         b.set(&k("attention.sliding_window_pattern"), u(g.pattern));
         b.set(&k("rope.freq_base_swa"), f32_value(if plant("GEMMA_LOCAL_THETA") { hp.theta } else { g.theta_local }));
+        // the 27B: the attention scale from `query_pre_attn_scalar`, computed in f32 like llama.cpp (`1.0f / sqrtf(x)`)
+        if let (Some(q), false) = (g.scalar, plant24("SCALAR_DROPPED")) {
+            let s = if plant24("SCALAR_WRONG") { 1.0 / q as f32 } else { 1.0f32 / (q as f32).sqrt() };
+            b.set(&k("attention.scale"), f32_value(s as f64));
+        }
     }
     if let (Rope::Linear(f), false) = (hp.rope, a == "gemma3" && plant("GEMMA_FACTOR")) {
         b.set(&k("rope.scaling.type"), Value::S("linear".into()));
@@ -1455,15 +1478,16 @@ mod tests {
     fn gemma3_config_is_parsed_and_the_rest_is_refused() {
         assert_eq!(gguf_arch_of_config(&gemma_cfg(json!({}))), Ok("gemma3"));
         let hp = parse_hp(&gemma_cfg(json!({}))).unwrap();
-        assert_eq!(hp.gemma, Some(GemmaHp { window: 16, pattern: 6, theta_local: 10000.0 }));
+        assert_eq!(hp.gemma, Some(GemmaHp { window: 16, pattern: 6, theta_local: 10000.0, scalar: None }));
         assert_eq!(hp.theta, 1000000.0);
-        assert_eq!(parse_hp(&gemma_cfg(json!({"sliding_window_pattern": null, "rope_local_base_freq": 5000.0}))).unwrap().gemma, Some(GemmaHp { window: 16, pattern: 6, theta_local: 5000.0 }));
+        assert_eq!(parse_hp(&gemma_cfg(json!({"sliding_window_pattern": null, "rope_local_base_freq": 5000.0}))).unwrap().gemma, Some(GemmaHp { window: 16, pattern: 6, theta_local: 5000.0, scalar: None }));
         for (extra, want) in [
             (json!({"rope_scaling": {"rope_type":"yarn","factor":8.0,"original_max_position_embeddings":4096}}), "err_hf_rope"),
             (json!({"rope_scaling": {"rope_type":"longrope","long_factor":[1.0],"short_factor":[1.0]}}), "err_hf_rope"),
             (json!({"attn_logit_softcapping": 50.0}), "err_hf_config"),
             (json!({"final_logit_softcapping": 30.0}), "err_hf_config"),
-            (json!({"query_pre_attn_scalar": 168}), "err_hf_config"),
+            (json!({"query_pre_attn_scalar": 0}), "err_hf_config"),
+            (json!({"query_pre_attn_scalar": "168"}), "err_hf_config"),
             (json!({"hidden_activation": "silu"}), "err_hf_config"),
             (json!({"sliding_window": null}), "err_hf_config"),
             (json!({"sliding_window": 0}), "err_hf_config"),

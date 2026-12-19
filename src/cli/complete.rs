@@ -49,13 +49,16 @@ impl Completion {
 /// The commands whose first positional word is an installed model.
 pub const MODEL_COMMANDS: &[&str] = &["run", "chat", "show", "rm", "quantize"];
 /// `(command, first word)` lists.
-const SUBWORDS: &[(&str, &[&str])] = &[("config", &["get", "set"]), ("engine", &["install", "status"])];
+const SUBWORDS: &[(&str, &[&str])] = &[("config", &["get", "set"]), ("engine", &["install", "status"]), ("lora", &["train", "list", "export", "use", "delete"])];
 /// `(command, option, values)`; the option name has no dashes.
 const FLAG_VALUES: &[(&str, &str, &[&str])] = &[
     ("pull", "format", &["gguf", "mlx", "safetensors"]),
     ("search", "format", &["gguf", "mlx", "safetensors"]),
     ("transcribe", "format", &["text", "json", "srt", "vtt"]),
     ("engine", "backend", &["cpu", "vulkan", "cuda"]),
+    ("lora", "kind", &["jsonl", "csv", "text"]),
+    ("lora", "mode", &["fast", "balanced", "quality"]),
+    ("lora", "format", &["gguf", "peft"]),
 ];
 const SLASH: &[&str] = &["/bye", "/clear", "/exit", "/help", "/quit", "/set", "/show"];
 const SLASH_SET: &[&str] = &["system", "temperature", "max_tokens"];

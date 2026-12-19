@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 pub mod admin;
 pub mod args;
+pub mod autostart_cmd;
 pub mod boot;
 pub mod client;
 pub mod common;
@@ -23,6 +24,7 @@ pub mod complete;
 pub mod ctx;
 pub mod hfsearch;
 pub mod lineedit;
+pub mod lora_cmd;
 pub mod linewidth;
 pub mod models;
 pub mod prompt;
@@ -38,6 +40,8 @@ mod tests_m27;
 mod tests_m32;
 #[cfg(test)]
 mod tests_a19;
+#[cfg(test)]
+mod tests_a24_lora;
 
 use args::Args;
 use ctx::{CliError, CliResult, Ctx};
@@ -55,14 +59,14 @@ macro_rules! h {
 }
 
 async fn serve_cmd(ctx: &mut Ctx, a: Args) -> CliResult {
-    a.max(0, "buriti [serve] [--no-browser] [--port <n>] [--no-cli] [--no-web]")?;
+    a.max(0, "buriti [serve] [--no-browser] [--port <n>] [--no-cli] [--no-web] [--background]")?;
     if ctx.in_prompt {
         return Err(CliError::usage("the server is already running in this terminal"));
     }
     if let Some(p) = a.port()? {
         std::env::set_var("BURITI_PORT", p.to_string());
     }
-    let opts = boot::ServeOpts { no_browser: a.has("no-browser"), no_cli: a.has("no-cli"), no_web: a.has("no-web") };
+    let opts = boot::ServeOpts { no_browser: a.has("no-browser"), no_cli: a.has("no-cli"), no_web: a.has("no-web"), background: a.has("background") };
     boot::serve(ctx, opts).await
 }
 
@@ -85,6 +89,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
         ("cli", h!(cli_cmd)),
         ("help", h!(admin::help)),
         ("version", h!(admin::version)),
+        ("autostart", h!(autostart_cmd::autostart)),
         ("list", h!(models::list)),
         ("pull", h!(models::pull)),
         ("rm", h!(models::rm)),
@@ -100,6 +105,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
         ("key", h!(admin::key)),
         ("engine", h!(admin::engine)),
         ("history", h!(admin::history)),
+        ("lora", h!(lora_cmd::lora)),
         ("doctor", h!(admin::doctor)),
         ("exit", h!(prompt_only)),
         ("shutdown", h!(prompt_only)),

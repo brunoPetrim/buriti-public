@@ -307,10 +307,10 @@ fn stream_invalid_call_comes_back_as_raw_content_once() {
 }
 
 #[test]
-fn forced_choice_is_refused_for_this_format() {
+fn forced_choice_is_enforced_for_this_format() {
     let d = ToolSupport::Yes(ToolFormat::MiniCpm { schemas: vec![] }).describe();
     assert_eq!(d["supported"], true);
-    assert_eq!(d["forced_choice"], false);
+    assert_eq!(d["forced_choice"], true); // A24: enforced by `tools/forced_rest.rs`
 }
 
 // ------------------------------------------------------------------ teeth

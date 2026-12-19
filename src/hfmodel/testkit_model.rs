@@ -1206,6 +1206,23 @@ mod tests {
         check_mlx(&spec_llama(), 32, &x, false).unwrap();
     }
 
+    /// Round a24: group 128 (the third MLX group size; the tests above stop at 64) on a wider tiny model, 4-bit and 8-bit:
+    /// the folder equals the twin written from the same codes, byte by byte, and the engine gives identical logits and KV.
+    /// Every linear of this spec has 128 input columns, so a group of 128 divides them all.
+    #[test]
+    fn mlx_group_128_folders_equal_their_twin() {
+        if !mlx_ready() {
+            return;
+        }
+        for base in [spec_llama(), spec_qwen3()] {
+            let spec = TinySpec { n_embd: 128, n_ff: 128, head_dim: 32, ..base };
+            for bits in [4u32, 8] {
+                let x = Extra { bits, ..Extra::default() };
+                check_mlx(&spec, 128, &x, false).unwrap_or_else(|e| panic!("{spec:?} g128 {bits}-bit: {e}"));
+            }
+        }
+    }
+
     /// D154: an 8-bit folder loads as Q8_0 and equals a GGUF written by the twin (dequantize `scale * q + bias`, Q8_0 quantize),
     /// byte by byte, and the engine gives identical logits and KV bytes for both, batch and token by token.
     #[test]

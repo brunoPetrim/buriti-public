@@ -114,6 +114,11 @@ fn build_bert(seed: u64, q8: bool, rank: bool) -> Gguf {
 
 /// The same tiny `bert` model; `wpm` swaps the SentencePiece vocabulary for a WordPiece one (`tokenizer.ggml.model = bert`).
 fn build_bert_tok(seed: u64, q8: bool, rank: bool, wpm: bool) -> Gguf {
+    build_bert_full(seed, q8, rank, wpm, 1)
+}
+
+/// `type_rows` = rows of `token_types.weight` (1 as the bge-m3 file; 2 as a BERT cross-encoder).
+fn build_bert_full(seed: u64, q8: bool, rank: bool, wpm: bool, type_rows: usize) -> Gguf {
     let mut b = Build::new(seed, q8);
     b.s("general.architecture", "bert");
     b.u("bert.block_count", 2);
@@ -149,7 +154,11 @@ fn build_bert_tok(seed: u64, q8: bool, rank: bool, wpm: bool) -> Gguf {
     }
     b.mat("token_embd.weight", VOCAB, D, 0.8);
     b.mat("position_embd.weight", 16, D, 0.3);
-    b.vecf("token_types.weight", D, 0.0, 0.2);
+    if type_rows == 1 {
+        b.vecf("token_types.weight", D, 0.0, 0.2);
+    } else {
+        b.mat("token_types.weight", type_rows, D, 0.5);
+    }
     b.vecf("token_embd_norm.weight", D, 1.0, 0.2);
     b.vecf("token_embd_norm.bias", D, 0.0, 0.1);
     for i in 0..2 {
@@ -322,6 +331,11 @@ fn attn64(q: &[Vec<f64>], k: &[Vec<f64>], v: &[Vec<f64>], n_head: usize, n_kv: u
 }
 
 fn ref_bert(g: &Gguf, ids: &[u32]) -> Vec<Vec<f64>> {
+    ref_bert_typed(g, ids, &vec![0; ids.len()])
+}
+
+/// The reference with a token-type id per token (row `types[i]` of `token_types.weight` is added to token i).
+fn ref_bert_typed(g: &Gguf, ids: &[u32], types: &[usize]) -> Vec<Vec<f64>> {
     let m = |k: &str| g.meta[&format!("bert.{k}")].as_u64().unwrap() as usize;
     let (n_layer, d, nh) = (m("block_count"), m("embedding_length"), m("attention.head_count"));
     let eps = g.meta["bert.attention.layer_norm_epsilon"].as_f64().unwrap();
@@ -333,7 +347,7 @@ fn ref_bert(g: &Gguf, ids: &[u32]) -> Vec<Vec<f64>> {
         .iter()
         .enumerate()
         .map(|(i, &id)| {
-            let e: Vec<f64> = (0..d).map(|j| emb.d[id as usize * d + j] + pos.d[i * d + j] + ty[j]).collect();
+            let e: Vec<f64> = (0..d).map(|j| emb.d[id as usize * d + j] + pos.d[i * d + j] + ty[types[i] * d + j]).collect();
             ln64(&e, &nw, &nb, eps)
         })
         .collect();
@@ -357,7 +371,11 @@ fn ref_bert(g: &Gguf, ids: &[u32]) -> Vec<Vec<f64>> {
 }
 
 fn ref_rank(g: &Gguf, ids: &[u32]) -> f64 {
-    let h = ref_bert(g, ids);
+    ref_rank_typed(g, ids, &vec![0; ids.len()])
+}
+
+fn ref_rank_typed(g: &Gguf, ids: &[u32], types: &[usize]) -> f64 {
+    let h = ref_bert_typed(g, ids, types);
     let a: Vec<f64> = w64(g, "cls.weight").mul(&h[0]).iter().zip(vec64(g, "cls.bias")).map(|(x, b)| (x + b).tanh()).collect();
     let ow = vec64(g, "cls.output.weight");
     ow.iter().zip(&a).map(|(w, x)| w * x).sum::<f64>() + vec64(g, "cls.output.bias")[0]
@@ -845,8 +863,8 @@ fn a_wordpiece_bert_loads_and_embeds() {
     assert_eq!(ids, vec![2, 5, 11, 6, 10, 3]);
     let v = e.forward(&ids, DEFAULT_CHUNK).unwrap();
     assert!(v.len() >= D && v.iter().all(|x| x.is_finite()), "the vector is not finite");
-    // a pair is refused: the second segment needs token-type ids
-    assert!(e.encode_pair("a", "b").is_err());
+    // a pair is laid out [CLS] A [SEP] B [SEP] (round a24)
+    assert_eq!(e.encode_pair("Hello,", "world!").unwrap(), vec![2, 5, 11, 3, 6, 10, 3]);
 }
 
 #[test]
@@ -857,4 +875,60 @@ fn a_bert_with_another_tokenizer_is_still_refused() {
     let g = b.b.finish();
     let err = supports(&g).unwrap_err();
     assert!(err.contains("gpt2") && err.contains("WordPiece"), "{err}");
+}
+
+// ------------------------------------------------------------------ round a24: pairs of a WordPiece cross-encoder
+
+#[test]
+fn a_wordpiece_pair_gets_token_type_one_after_the_first_sep() {
+    let _s = serial();
+    let g = build_bert_full(41, false, true, true, 2);
+    let e = Encoder::from_gguf(build_bert_full(41, false, true, true, 2), false).unwrap();
+    assert!(e.is_reranker() && e.pair_types);
+    // [CLS] hello , [SEP] world ! [SEP]: types 0 0 0 0 1 1 1
+    let ids = e.encode_pair("hello,", "world!").unwrap();
+    assert_eq!(ids, vec![2, 5, 11, 3, 6, 10, 3]);
+    let types = [0usize, 0, 0, 0, 1, 1, 1];
+    let got = f64::from(e.rank_ids(&ids, DEFAULT_CHUNK).unwrap());
+    let want = ref_rank_typed(&g, &ids, &types);
+    assert!((got - want).abs() < 3e-4 * want.abs().max(1.0), "pair score {got} vs {want}");
+    // the model can tell the two layouts apart (otherwise this test proves nothing)
+    let flat_score = ref_rank_typed(&g, &ids, &[0; 7]);
+    assert!((want - flat_score).abs() > 1e-3, "type row 1 changed nothing: {want} vs {flat_score}");
+    // the switch of the comparison with llama.cpp (every token is row 0)
+    let mut e0 = Encoder::from_gguf(build_bert_full(41, false, true, true, 2), false).unwrap();
+    e0.pair_types = false;
+    let off = f64::from(e0.rank_ids(&ids, DEFAULT_CHUNK).unwrap());
+    assert!((off - flat_score).abs() < 3e-4 * flat_score.abs().max(1.0), "pair_types off: {off} vs {flat_score}");
+    // a single text is all row 0, with the [SEP] at its end
+    let one = e.encode("hello, world!");
+    let h = e.forward(&one, DEFAULT_CHUNK).unwrap();
+    let want = flat(&ref_bert_typed(&g, &one, &vec![0; one.len()]));
+    assert!(cosine(&h, &want) > 0.99999, "single text");
+}
+
+#[test]
+fn a_wordpiece_pair_is_cut_to_the_training_length() {
+    let _s = serial();
+    let e = Encoder::from_gguf(build_bert_full(42, false, true, true, 2), false).unwrap();
+    // the tiny model was trained for 16 tokens: 3 specials, so 13 of text, taken from the longer segment
+    let ids = e.encode_pair("hello,", &"hello ".repeat(30)).unwrap();
+    assert_eq!(ids.len(), 16);
+    assert_eq!((ids[0], ids[15]), (2, 3));
+    assert_eq!(ids.iter().filter(|&&i| i == 3).count(), 2);
+    assert_eq!(&ids[..4], &[2, 5, 11, 3], "the short first text is whole");
+    assert!(e.rank_ids(&ids, DEFAULT_CHUNK).unwrap().is_finite());
+}
+
+/// `BURITI_PLANT_A24_PAIR=1` (the second segment gets type row 0) must fail the pair test; it runs only when asked (it sets the
+/// environment of the process).
+#[test]
+fn planted_a24_pair_type_defect_is_caught() {
+    if std::env::var("BURITI_RUN_A24_PAIR_PLANT").is_err() {
+        return;
+    }
+    std::env::set_var("BURITI_PLANT_A24_PAIR", "1");
+    let r = std::panic::catch_unwind(a_wordpiece_pair_gets_token_type_one_after_the_first_sep);
+    std::env::remove_var("BURITI_PLANT_A24_PAIR");
+    assert!(r.is_err(), "planted defect was NOT caught");
 }

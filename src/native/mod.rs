@@ -16,8 +16,7 @@ mod gguf_split_tests;
 mod kernels;
 mod mxfp4;
 pub(crate) mod lora;
-#[cfg(test)]
-mod lora_p0;
+pub(crate) mod lora_p0;
 mod quant_ik;
 pub(crate) mod model;
 pub(crate) mod quant;
@@ -58,6 +57,9 @@ mod r1_real_tests;
 #[cfg(test)]
 pub(crate) use stopper::Stopper; // with `Utf8Stream`, for the pure tests of `crate::logprobs`, which drive both as `run` does
 mod stopper;
+// chat through a model split between computers (pipeline_run.rs, a23 item 77); a child module to reuse the sampler and the SSE helpers
+#[path = "split_chat.rs"]
+mod split_chat;
 mod tekken;
 mod tokenizer;
 mod laguna;
@@ -66,6 +68,7 @@ mod glm;
 pub(crate) use tokenizer::Tokenizer;
 mod ucat;
 mod gptoss;
+pub(crate) mod whisper;
 pub(crate) mod mla;
 #[path = "deepseek2/pretok.rs"]
 mod ds2_pretok;
@@ -591,6 +594,7 @@ impl Engine for NativeEngine {
     }
 
     async fn stop(&self) {
+        crate::pipeline_run::stop_active().await; // a model split between computers ends with the engine (a23)
         self.epoch.fetch_add(1, Ordering::SeqCst);
         // The old model is dropped AFTER the lock is released: dropping a GPU model can take minutes or hang in the driver (D229, agent s3),
         // and `status()` takes the same lock, so dropping under it froze the status route and everything that reads the engine state.
@@ -607,6 +611,10 @@ impl Engine for NativeEngine {
     }
 
     async fn status(&self) -> EngineStatus {
+        if let Some(s) = crate::pipeline_run::active() {
+            let broken = s.broken();
+            return EngineStatus { state: if broken.is_some() { "error" } else { "ready" }, message: broken };
+        }
         match &*self.state.lock().unwrap() {
             State::Stopped => EngineStatus { state: "stopped", message: None },
             State::Loading => EngineStatus { state: "starting", message: None },
@@ -616,6 +624,9 @@ impl Engine for NativeEngine {
     }
 
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
+        if let Some(s) = crate::pipeline_run::active() {
+            return split_chat::answer(s, req); // the model is split between computers (a23)
+        }
         self.answer(req, None)
     }
 
@@ -1308,7 +1319,15 @@ fn reusable_prefix(sess: &mut Session, prompt: &[u32], gpu: bool, image_limit: O
         common = r.resume(common);
     }
     // Gemma 4 (D245 draft): the sliding layers keep only their window; a rewind below what they still hold starts over
+    let resumed = common;
     let common = sess.g4_clamp_rewind(common);
+    // LFM2/LFM3 with the sliding buffer (A24): when the buffer cannot be rewound the answer is 0 and the recurrent state, already restored to a snapshot, starts over too
+    // only when a restored snapshot (resumed > 0) was thrown away: a plain 0 from `resume` already zeroed the state itself
+    if common == 0 && resumed > 0 && !model::qwen35::plant_keep_state() {
+        if let Some(r) = sess.rec.as_mut() {
+            r.restart();
+        }
+    }
     sess.tokens.truncate(common);
     common
 }

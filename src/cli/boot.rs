@@ -22,6 +22,8 @@ pub struct ServeOpts {
     pub no_browser: bool,
     pub no_cli: bool,
     pub no_web: bool,
+    /// Started by the system at login (`autostart.rs`): no browser, no prompt, and on Windows the tray icon.
+    pub background: bool,
 }
 
 pub struct Built {
@@ -90,12 +92,40 @@ pub async fn shutdown(state: &Shared) {
 // ------------------------------------------------------------------------------------------------ `buriti` / `buriti serve`
 
 pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
-    let (b, paths) = build(false).await.map_err(CliError::fail)?;
+    // a start by the system with the tray: no console window (Windows; a normal start and the CLI keep theirs). Given back if something fails.
+    let detached = crate::tray::detach_console(opts.background, opts.no_web);
+    // one instance per data folder: a second start shows the page of the one that runs and ends (`instance.rs`)
+    let early = Paths::from_env();
+    if let Err(e) = early.ensure_dirs() {
+        crate::tray::restore_console();
+        return Err(CliError::fail(e.to_string()));
+    }
+    let lock = match crate::instance::enter(&early, opts.background, opts.no_browser).await {
+        Ok(crate::instance::Entry::Run(l)) => l,
+        Ok(crate::instance::Entry::AlreadyRunning) => return Ok(()),
+        Err(e) => {
+            crate::tray::restore_console();
+            return Err(CliError::fail(e));
+        }
+    };
+    let (b, paths) = match build(false).await {
+        Ok(v) => v,
+        Err(e) => {
+            crate::tray::restore_console();
+            return Err(CliError::fail(e));
+        }
+    };
     let Built { state, listener, port, port_note } = b;
+    if let Some(l) = &lock {
+        l.set_port(port);
+    }
     let token = state.token.clone();
 
     // Real life: when an engine and a model are already configured, the engine starts by itself.
     let settings = state.settings.read().await.clone();
+    if let Some(w) = crate::autostart::startup_warning(settings.autostart) {
+        eprintln!("{w}");
+    }
     let can_start = settings.engine_kind == "native" || paths.engine_binary().is_file();
     if can_start && settings.has_model() {
         if let Err(e) = crate::fallback::start(&state.engines, &paths, &settings).await {
@@ -118,13 +148,18 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
         println!("Buriti is running. Data in: {}\nOpen in the browser (opening automatically):\n\n  {url}\n", paths.home.display());
     }
     println!("Buriti Code - OpenAI-compatible API: http://127.0.0.1:{port}/v1  (key in {})\n", paths.api_key_file().display());
-    if !opts.no_browser && !opts.no_web && std::env::var_os("BURITI_NO_BROWSER").is_none() {
+    if !opts.no_browser && !opts.background && !opts.no_web && std::env::var_os("BURITI_NO_BROWSER").is_none() {
         open_browser(&url);
     }
 
     let stop = Arc::new(tokio::sync::Notify::new());
+    // the tray (Windows, only with --background and a desktop; `tray.rs`): its Quit stops the server like Ctrl+C
+    let tray = crate::tray::start(opts.background, opts.no_web, crate::tray::StartArgs { url: url.clone(), paths: paths.clone(), quit: stop.clone() });
+    if detached && tray.is_none() {
+        crate::tray::restore_console(); // the tray did not start: the owner gets a console to see what happens
+    }
     use std::io::IsTerminal;
-    if !opts.no_cli && std::io::stdin().is_terminal() {
+    if !opts.no_cli && !opts.background && std::io::stdin().is_terminal() {
         let mut pctx = Ctx::new(paths.clone());
         pctx.embedded = Some(Embedded { port, token: token.clone(), shutdown: stop.clone() });
         tokio::spawn(super::prompt::run_embedded(pctx));
@@ -138,8 +173,12 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
         }
     });
     let res = served.await;
+    if let Some(t) = tray {
+        t.close();
+    }
     client::remove_session(&paths, port);
     shutdown(&state).await;
+    drop(lock);
     res.map_err(|e| CliError::fail(format!("server error: {e}")))
 }
 

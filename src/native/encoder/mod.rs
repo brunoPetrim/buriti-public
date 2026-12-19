@@ -29,7 +29,11 @@ use crate::{
 };
 
 pub(crate) mod unigram;
+pub(crate) mod unicode_tables;
 pub(crate) mod wordpiece;
+pub(crate) mod umt5;
+#[cfg(test)]
+mod umt5_tests;
 #[cfg(test)]
 mod tests;
 
@@ -44,6 +48,17 @@ fn planted(id: u32) -> bool {
 #[cfg(not(test))]
 #[inline(always)]
 fn planted(_id: u32) -> bool {
+    false
+}
+
+/// Round a24 planted defect (`BURITI_PLANT_A24_PAIR=1`, tests only): the second segment gets the type row 0.
+#[cfg(test)]
+fn planted_pair_types() -> bool {
+    std::env::var("BURITI_PLANT_A24_PAIR").is_ok_and(|v| v == "1")
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn planted_pair_types() -> bool {
     false
 }
 
@@ -150,6 +165,11 @@ pub struct Encoder {
     /// BERT: position table, the single token-type row and the embedding LayerNorm
     pos: Option<Tensor>,
     type_row: Vec<f32>,
+    /// BERT cross-encoders: row 1 of `token_types.weight` (empty when the file has one row only)
+    type_row1: Vec<f32>,
+    /// WordPiece pairs: the tokens after the first [SEP] get token-type row 1 (as HF BERT does; llama.cpp adds row 0 to every token).
+    /// Public so a comparison with llama.cpp can switch it off.
+    pub pair_types: bool,
     embd_norm_w: Vec<f32>,
     embd_norm_b: Vec<f32>,
     out_norm: Vec<f32>,
@@ -276,6 +296,7 @@ impl Encoder {
         };
 
         let mut pos = None;
+        let mut type_row1: Vec<f32> = Vec::new();
         let (mut type_row, mut embd_norm_w, mut embd_norm_b) = (Vec::new(), Vec::new(), Vec::new());
         let mut n_ctx_train = n_ctx;
         let mut rank = None;
@@ -298,6 +319,9 @@ impl Encoder {
                     }
                     let all = load_vec(&g, "token_types.weight")?;
                     type_row = all[..n_embd].to_vec();
+                    if t.rows >= 2 && all.len() >= 2 * n_embd {
+                        type_row1 = all[n_embd..2 * n_embd].to_vec();
+                    }
                 }
                 embd_norm_w = vecn("token_embd_norm.weight", n_embd)?;
                 embd_norm_b = vecn("token_embd_norm.bias", n_embd)?;
@@ -389,6 +413,8 @@ impl Encoder {
             embd,
             pos,
             type_row,
+            type_row1,
+            pair_types: true,
             embd_norm_w,
             embd_norm_b,
             out_norm,
@@ -461,7 +487,8 @@ impl Encoder {
     pub fn encode_pair(&self, query: &str, doc: &str) -> Result<Vec<u32>, String> {
         match &self.tok {
             Tok::Ugm(u) => Ok(u.encode_pair(query, doc)),
-            Tok::Wpm(_) => Err(bad("a WordPiece cross-encoder needs token-type ids for the second segment, which the encoder does not implement")),
+            // `[CLS] A [SEP] B [SEP]`, cut to the length the model was trained for (HF `longest_first`)
+            Tok::Wpm(w) => w.encode_pair(query, doc, self.cfg.n_ctx_train, wordpiece::Truncation::LongestFirst),
             Tok::Spm { .. } => Err(bad("this model is not a cross-encoder")),
         }
     }
@@ -515,6 +542,11 @@ impl Encoder {
         let (nh, hd, eps) = (self.cfg.n_head, self.cfg.head_dim, self.cfg.eps);
         let mmap = &self.g.mmap[..];
         let pos = self.pos.as_ref().expect("bert has positions");
+        // token types: everything is segment A (row 0) except, for a WordPiece pair, the tokens after the first [SEP] (row 1)
+        let seg1_from = match &self.tok {
+            Tok::Wpm(w) if self.pair_types && !self.type_row1.is_empty() => w.second_segment_start(ids),
+            _ => n,
+        };
         let mut x = vec![0f32; n * d];
         let mut tmp = vec![0f32; d];
         for (i, &id) in ids.iter().enumerate() {
@@ -525,8 +557,9 @@ impl Encoder {
                 row[j] += tmp[j];
             }
             if !self.type_row.is_empty() {
+                let ty = if i >= seg1_from && !planted_pair_types() { &self.type_row1 } else { &self.type_row };
                 for j in 0..d {
-                    row[j] += self.type_row[j];
+                    row[j] += ty[j];
                 }
             }
         }

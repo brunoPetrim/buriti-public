@@ -20,8 +20,8 @@
 //! - GigaChat (`Layout::GigaChat`): `<|function_call|>{"name": "N", "arguments": ARGS}`, ONE call (the template writes one per message).
 //! `ARGS` is the JSON grammar of the declared schema (`Conv::arguments`, D82/D103), so the arguments follow the schema exactly as for Hermes.
 //!
-//! Not done here (kept refused with a coded message in `forced.rs`, reason in the A19 decision): Harmony (gpt-oss), Gemma 4, MiniCPM5 and the GLM
-//! XML format.
+//! Done in `forced_rest.rs` (A24): Harmony (gpt-oss), Gemma 4, MiniCPM5 and Laguna (the GLM
+//! XML format).
 
 use serde_json::Value;
 
@@ -70,7 +70,7 @@ pub(crate) fn markers() -> Vec<&'static str> {
 
 /// True when `bytes` are exactly one of `markers()`.
 pub(crate) fn is_marker(bytes: &[u8]) -> bool {
-    markers().iter().any(|m| m.as_bytes() == bytes)
+    markers().iter().any(|m| m.as_bytes() == bytes) || super::forced_rest::is_marker(bytes)
 }
 
 fn rule(r: u32) -> Sym {

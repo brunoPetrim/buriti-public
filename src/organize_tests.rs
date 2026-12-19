@@ -70,7 +70,7 @@ fn a_wrong_key_fails_instead_of_showing_an_empty_set() {
 fn a_conversation_file_does_not_pass_as_the_organize_file() {
     let (h, dir) = temp("aad");
     let id = HistoryStore::new_id();
-    h.save(&Chat { id: id.clone(), title: "t".into(), created: 1, updated: 1, messages: vec![], model: String::new() }).unwrap();
+    h.save(&Chat { id: id.clone(), title: "t".into(), created: 1, updated: 1, messages: vec![], model: String::new(), custom_title: false }).unwrap();
     std::fs::copy(dir.join(format!("{id}.chat")), dir.join("organize.bin")).unwrap();
     assert!(OrganizeStore::new(&h).load().is_err(), "the associated data must differ");
     let _ = std::fs::remove_dir_all(dir);

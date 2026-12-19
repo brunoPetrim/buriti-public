@@ -295,5 +295,5 @@ fn describe_and_support() {
     let d = ToolSupport::Yes(fmt()).describe();
     assert_eq!(d["supported"], json!(true));
     assert_eq!(d["format"], json!("glm_xml"));
-    assert_eq!(d["forced_choice"], json!(false));
+    assert_eq!(d["forced_choice"], json!(true)); // A24: enforced by `tools/forced_rest.rs`
 }

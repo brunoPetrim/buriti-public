@@ -41,7 +41,7 @@ use crate::{
 type ApiErr = (StatusCode, String);
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/compare/models", get(models)).route("/compare/run", get(run_state).post(run_start)).route("/compare/run/cancel", post(run_cancel)).merge(super::images::routes())
+    Router::new().route("/compare/models", get(models)).route("/compare/run", get(run_state).post(run_start)).route("/compare/run/cancel", post(run_cancel)).merge(super::images::routes()).merge(super::video::routes())
 }
 
 fn status_of(e: &str) -> StatusCode {
@@ -281,7 +281,7 @@ struct RunBody {
 
 async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<RunBody>) -> Result<Json<Value>, ApiErr> {
     owner_only(&headers)?;
-    if any_running() || crate::recipes::api::any_running() || super::images::any_running_on(st.port) {
+    if any_running() || crate::lora_job::is_busy(st.port) || crate::recipes::api::any_running() || super::images::any_running_on(st.port) || super::video::any_running_on(st.port) {
         return Err(busy());
     }
     let loaded = loaded_name(&st).await;

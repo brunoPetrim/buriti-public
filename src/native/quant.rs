@@ -224,7 +224,8 @@ pub fn dot_row(dtype: Dtype, row: &[u8], x: &[f32]) -> f32 {
     dot_row_impl(dtype, row, x)
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+// also used by the LoRA trainer (A24-LORAP1), which is part of the program now
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn has_avx2_fma_for_test() -> bool {
     has_avx2_fma()
 }

@@ -796,7 +796,7 @@ fn tool_event_lines(chunks: &[Value]) -> Vec<Bytes> {
 /// A19: the calls sent in fragments must be what the parser read at the end (same name, same arguments text, same order). They are by construction;
 /// this says so when they are not (the same key written twice, an extra member that changes what the parser reads) instead of leaving a client with a
 /// call that differs from the one the non-streaming answer would have had.
-fn fragment_mismatch(sent: &[tools::incr::Streamed], o: &tools::Outcome) -> Option<String> {
+pub(crate) fn fragment_mismatch(sent: &[tools::incr::Streamed], o: &tools::Outcome) -> Option<String> {
     if o.calls.is_empty() {
         return None; // an invalid answer already carries its own error
     }

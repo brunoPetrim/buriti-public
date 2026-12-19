@@ -35,6 +35,8 @@ struct Setup {
     whisper_port: Option<u16>,
     /// the engine reports the Qwen3-Coder XML tool format instead of the Hermes JSON one
     xml_tools: bool,
+    /// the settings choose Whisper with the built-in engine, behind a fake model (`whisper::native_tests`): no server of any kind
+    whisper_native: bool,
 }
 
 fn chunk(text: &str, finish: Option<&str>) -> Value {
@@ -45,7 +47,7 @@ impl Default for Setup {
     fn default() -> Self {
         let mut last = chunk("", Some("stop"));
         last["usage"] = json!({ "prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9 });
-        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false, whisper_port: None, xml_tools: false }
+        Setup { audio: true, vision: true, constraint: true, ctx: 4096, reply: vec![chunk(" hello", None), chunk(" world", None), last], own_transcribe: false, whisper_port: None, xml_tools: false, whisper_native: false }
     }
 }
 
@@ -124,6 +126,12 @@ async fn rig(setup: Setup) -> (u16, Arc<Fake>) {
         std::fs::write(paths.whisper_models_dir().join("ggml-tiny.bin"), b"m").unwrap();
         whisper.attach_for_test(p, "/pfx", "tiny", 0).await;
         (settings.transcribe_engine, settings.whisper_model) = ("whisper".into(), "tiny".into());
+    }
+    if fake.setup.whisper_native {
+        std::fs::create_dir_all(paths.whisper_models_dir()).unwrap();
+        std::fs::write(paths.whisper_models_dir().join("ggml-tiny.bin"), b"m").unwrap();
+        whisper.set_loader_for_test(crate::whisper::native_tests::fake_loader(crate::whisper::native_tests::canned_handler(), false).0);
+        (settings.transcribe_engine, settings.whisper_model, settings.whisper_engine) = ("whisper".into(), "tiny".into(), "native".into());
     }
     let state = Arc::new(AppState {
         whisper,
@@ -866,4 +874,35 @@ async fn rerank_route_has_the_v1_guard_and_refuses_before_any_model_work() {
     let (s, t) = post_json(port, "/v1/rerank", &json!({ "model": "qwen3-0.6b", "query": "q", "documents": ["a"] })).await;
     assert_eq!((s, serde_json::from_str::<Value>(&t).unwrap()["error"]["code"].as_str().map(str::to_string)), (400, Some("model_not_reranker".to_string())));
     assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+// ------------------------------------------------------ the built-in Whisper engine through the route (ROADMAP item 34)
+
+#[tokio::test]
+async fn the_built_in_whisper_engine_answers_every_format_with_no_server_and_no_chat_model() {
+    let (port, fake) = rig(Setup { audio: false, whisper_native: true, ..Default::default() }).await;
+    let w = stereo_wav(2);
+    let ask = |fmt: &str, extra: Vec<(&str, &'static [u8])>| {
+        let mut parts: Vec<(&str, &[u8])> = vec![("model", &b"whisper-1"[..]), ("file", &w[..]), ("response_format", fmt.as_bytes())];
+        parts.extend(extra);
+        let body = form(&parts);
+        async move { post(port, TRANSCRIBE, FORM, body).await }
+    };
+    let (st, t) = ask("json", vec![("language", &b"pt"[..])]).await;
+    assert_eq!((st, serde_json::from_str::<Value>(&t).unwrap()), (200, json!({ "text": "Ol\u{e1} mundo. Tudo bem?" })), "{t}");
+    let (st, srt) = ask("srt", vec![]).await;
+    assert_eq!((st, srt.as_str()), (200, "1\n00:00:00,000 --> 00:00:02,500\nOl\u{e1} mundo.\n\n2\n00:00:02,500 --> 00:00:06,500\nTudo bem?\n\n"));
+    let (_, vtt) = ask("vtt", vec![]).await;
+    assert!(vtt.starts_with("WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nOl\u{e1} mundo.\n"), "{vtt}");
+    let (_, v) = ask("verbose_json", vec![]).await;
+    let v: Value = serde_json::from_str(&v).unwrap();
+    assert_eq!((v["segments"][1]["start"].as_f64(), v["segments"][1]["end"].as_f64(), v["language"].as_str()), (Some(2.5), Some(6.5), Some("pt")));
+    assert_eq!(v["duration"].as_f64(), Some(2.0));
+    let (_, text) = ask("text", vec![]).await;
+    assert_eq!(text, "Ol\u{e1} mundo. Tudo bem?\n");
+    assert!(fake.asked.lock().unwrap().is_empty(), "the chat engine was never used");
+    // word times are a request error (400) with the engine's own message, not a failure of the engine
+    let (st, e) = ask("verbose_json", vec![("timestamp_granularities[]", &b"word"[..])]).await;
+    assert_eq!(st, 400, "{e}");
+    assert!(message(&e).contains("Word timestamps") && message(&e).contains("built-in"), "{e}");
 }

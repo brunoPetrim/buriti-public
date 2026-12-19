@@ -1,5 +1,5 @@
 //! LoRA training, step P1 (`docs/LORA-TRAINING.md`): the loss only on the assistant tokens and a faster output head.
-//! TEST-ONLY, nothing here enters the product yet. Child module of `lora_p0` (it reuses the private P0 pieces: the layer
+//! Part of the program since A24-LORAP1 (tests and planted-bug hooks stay `#[cfg(test)]`). Child module of `lora_p0` (it reuses the private P0 pieces: the layer
 //! forward and backward, the LoRA pair, the tile helpers, the synthetic layers).
 //!
 //! The two levers named by D278 (the 152k-word head cost about 61 ms per position in P0 and dominated the step):
@@ -38,6 +38,7 @@ use super::*;
 use crate::native::kernels::{dot_row_q, dot_row_q_x4, dot_row_q_x8, Act};
 use rayon::prelude::*;
 use std::borrow::Cow;
+#[cfg(test)]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
@@ -627,6 +628,7 @@ fn grad_of(g: &[LayerGrad], li: usize, mi: usize, which: usize) -> &Vec<f32> {
 // 5. Helpers of the checks
 // ---------------------------------------------------------------------------------------------------------------------
 
+#[cfg(test)]
 fn plant_a19() -> u32 {
     std::env::var("BURITI_PLANT_A19_LORAP1").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
@@ -1120,6 +1122,7 @@ fn chk_model_equalities(plant: u32) -> Result<String, String> {
 // 7. The tests
 // ---------------------------------------------------------------------------------------------------------------------
 
+#[cfg(test)]
 fn run_chk(f: fn(u32) -> Result<String, String>) {
     let p = plant_a19();
     match f(p) {
@@ -1416,4 +1419,4 @@ fn a19_lorap1_real_head_cost() {
 
 // Step P1 proper (training loop, optimizer, checkpoints, adapter export): a child module of this one (see lora_train.rs).
 #[path = "lora_train.rs"]
-mod lora_train;
+pub(crate) mod lora_train;

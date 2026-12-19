@@ -72,6 +72,9 @@ pub struct Settings {
     pub transcribe_engine: String,
     /// Id of the Whisper model (`whisper::models`); "" = the first one installed.
     pub whisper_model: String,
+    /// Who runs the Whisper model (ROADMAP item 34): "auto" (the built-in engine when the model file loads, the whisper-server only
+    /// as a fallback when it is already installed), "native" (always built-in: no package, no child process) or "server".
+    pub whisper_engine: String,
     /// CUDA package of llama.cpp (D133): which CUDA version to download, "auto" (the machine decides), "12" or "13".
     pub cuda_version: String,
     /// LoRA adapters (D127), applied in order on top of the model: the path of each `.gguf` file (used where it is, never
@@ -88,6 +91,12 @@ pub struct Settings {
     /// gpt-oss only (A21, Harmony `Reasoning: low|medium|high` line of the system message): how much the model reasons before it answers.
     /// "medium" (default, what the template writes when nothing is given). A request can override it (`reasoning_effort`); other models ignore it.
     pub reasoning_effort: String,
+    /// Start with the system (ROADMAP 22): the program registers itself to start at login with `--background`. OFF by default; the
+    /// real switch is the system entry (`autostart.rs`), this is the record of what the owner asked for.
+    pub autostart: bool,
+    /// The language of the web interface (a code of `tray_texts`), recorded by the page when the user changes it: the tray menu is native
+    /// and cannot read the browser's choice. Empty = unknown (the tray then follows the system language). Owned by `/api/ui-lang`.
+    pub ui_lang: String,
 }
 
 /// One LoRA adapter of the settings.
@@ -128,12 +137,15 @@ impl Default for Settings {
             draft_model: String::new(),
             transcribe_engine: "auto".into(),
             whisper_model: String::new(),
+            whisper_engine: "auto".into(),
             cuda_version: "auto".into(),
             lora: Vec::new(),
             llama_opts: Default::default(),
             kv_type: "f16".into(),
             context_overflow: "window".into(),
             reasoning_effort: "medium".into(),
+            autostart: crate::autostart::plant(6),
+            ui_lang: String::new(),
         }
     }
 }
@@ -216,6 +228,8 @@ impl Settings {
         if !crate::whisper::models::valid_id(&self.whisper_model) {
             self.whisper_model.clear();
         }
+        // who runs Whisper: unknown values are "auto"
+        self.whisper_engine = crate::whisper::native::clean_mode(&self.whisper_engine);
         // CUDA version (D133): anything but "12" or "13" means "auto"
         self.cuda_version = self.cuda_version.trim().to_ascii_lowercase();
         if self.cuda_version != "12" && self.cuda_version != "13" {
@@ -236,6 +250,7 @@ impl Settings {
         if !matches!(self.reasoning_effort.as_str(), "low" | "medium" | "high") && !crate::reasoning_effort::plant(1) {
             return Err(crate::errcode::coded("err_reasoning_effort", &[], "Invalid reasoning effort: use low, medium or high."));
         }
+        self.ui_lang = crate::tray::normalize_ui_lang(&self.ui_lang); // unknown codes become "" (no error: only the tray reads it)
         // LoRA adapters (D127): absolute .gguf paths, scale 0 to 2, no repeats, a bounded number
         let mut seen: Vec<String> = Vec::new();
         for e in self.lora.iter_mut() {
@@ -704,6 +719,17 @@ mod tests {
         }
         for bad in ["huge", "../tiny", "ggml-tiny.bin", "C:\\x"] {
             assert_eq!(ok("whisper", bad).whisper_model, "", "{bad}");
+        }
+    }
+
+    #[test]
+    fn whisper_engine_is_validated_and_old_files_get_auto() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.whisper_engine, "auto", "a settings file from before the built-in engine still loads");
+        let ok = |e: &str| Settings { whisper_engine: e.into(), ..Settings::default() }.sanitize().unwrap().whisper_engine;
+        assert_eq!((ok("native").as_str(), ok(" SERVER ").as_str(), ok("auto").as_str()), ("native", "server", "auto"));
+        for bad in ["", "whisper.cpp", "native;rm", "../server", "own"] {
+            assert_eq!(ok(bad), "auto", "{bad}");
         }
     }
 

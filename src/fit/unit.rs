@@ -649,6 +649,19 @@ fn lfm2_header_of(name: &str, experts: u64) -> Arch {
     arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout")
 }
 
+fn lfm2_header_with_window(window: u64) -> Arch {
+    use crate::native::gguf::{Gguf, Value};
+    let mut meta = std::collections::HashMap::new();
+    let u = |n: u64| Value::U(n);
+    meta.insert("general.architecture".to_string(), Value::S("lfm2".to_string()));
+    for (k, v) in [("block_count", 16u64), ("context_length", 128000), ("embedding_length", 2048), ("attention.head_count", 32), ("shortconv.l_cache", 3), ("attention.sliding_window", window)] {
+        meta.insert(format!("lfm2.{k}"), u(v));
+    }
+    let kv: Vec<Value> = (0..16usize).map(|i| u(if [2usize, 5, 8, 10, 12, 14].contains(&i) { 8 } else { 0 })).collect();
+    meta.insert("lfm2.attention.head_count_kv".to_string(), Value::A(kv));
+    arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout")
+}
+
 /// A convolution layer costs state memory (n_embd x (l_cache - 1) f32 each) and no KV cache; an attention layer the other way round.
 #[test]
 fn lfm2_conv_layers_cost_state_and_no_kv() {
@@ -715,17 +728,30 @@ fn lfm3_header() -> Arch {
     arch_from_gguf(&Gguf::from_parts(meta, Default::default(), Vec::new())).expect("layout")
 }
 
-/// The own engine keeps a full KV cache in the sliding layers too (it only limits what they read), so the plan counts all 11 attention layers as full;
+/// A24: the 5 sliding layers of the own engine keep a buffer of `window + chunk` rows (not the whole context), so the plan counts 6 global and 5 sliding attention layers;
 /// the 13 convolution layers keep a state of `n_embd * (l_cache - 1)` f32 and no cache; the own GPU path and the 8-bit cache refuse the family.
 #[test]
 fn lfm3_layout_counts_the_cache_of_attention_layers_and_the_state_of_conv_layers() {
     let a = lfm3_header();
     assert_eq!((a.name.as_str(), a.layers, a.moe, a.source), ("lfm3", 24, false, "header"));
-    assert_eq!(a.kv_full, 11 * 4 * (128 + 128), "11 attention layers x 4 kv heads x (K + V of 128)");
-    assert_eq!(a.kv_local, 0);
+    assert_eq!(a.kv_full, 6 * 4 * (128 + 128), "6 global attention layers x 4 kv heads x (K + V of 128)");
+    assert_eq!((a.kv_local, a.window), (5 * 4 * (128 + 128), 256), "5 sliding layers");
     assert_eq!(a.head_dim, 128);
     assert_eq!(a.state_bytes, 13 * 2048 * 6 * 4, "13 convolution layers x 2048 channels x (7 - 1) taps x 4 bytes");
-    assert_eq!(kv_bytes(&a, 4096, NATIVE), 11264 * 4096 * 2 + 2 * 638_976);
+    let ring = crate::native::model::gemma4::RING_CHUNK as u64;
+    assert_eq!(kv_bytes(&a, 4096, NATIVE), (6144 * 4096 + 5120 * (256 + ring)) * 2 + 2 * 638_976);
+    // inside the window the buffer is the whole context
+    assert_eq!(kv_bytes(&a, 128, NATIVE), 11264 * 128 * 2 + 2 * 638_976);
+    // llama.cpp keeps the window plus a batch in the sliding layers too
+    assert_eq!(kv_bytes(&a, 4096, LLAMA), (6144 * 4096 + 5120 * (256 + SWA_BATCH)) * 2 + 638_976);
+    // the table row says the same as the header
+    let row = crate::fit_data::row_for("lfm3-1.7b").unwrap();
+    assert_eq!((row.kv_full, row.kv_local, row.window, row.state_bytes), (a.kv_full, a.kv_local, a.window, a.state_bytes));
+    // an LFM2 file with a window slides in every attention layer (A24); without the key nothing slides
+    let w = lfm2_header_with_window(512);
+    assert_eq!((w.kv_full, w.kv_local, w.window), (0, 6 * 8 * 128, 512));
+    assert_eq!(lfm2_header().kv_local, 0);
+    assert_eq!(kv_bytes(&w, 4096, NATIVE), (6144 * (512 + ring)) * 2 + 2 * 163_840);
     assert!(own_gpu_refuses(&a));
     assert!(!crate::native::kvq8::eligible_arch("lfm3", 128));
     assert!(!a.clone().with_kv_type("q8_0").kv_q8);

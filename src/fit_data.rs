@@ -43,6 +43,11 @@ const fn swa(row: Row, local_layers: u32, window: u32) -> Row {
 const fn hybrid(row: Row, kv_layers: u32, state_bytes: u64) -> Row {
     Row { kv_layers, state_bytes, ..row }
 }
+/// LFM3-1.7B (A24, header numbers): the 11 attention layers (4 kv heads of 128) are 6 global and 5 sliding (window 256, kept as a buffer of window + chunk rows by the
+/// own engine); the 13 convolution layers keep 638,976 bytes of state. K+V elements per token: global 6 x 4 x 256, sliding 5 x 4 x 256.
+const fn lfm3_ring(row: Row) -> Row {
+    Row { kv_layers: 11, state_bytes: 638_976, ..gemma4(row, 6 * 4 * 256, 5 * 4 * 256, 256) }
+}
 const fn encoder(row: Row, act_per_token: u64) -> Row {
     Row { act_per_token, ..row }
 }
@@ -111,7 +116,9 @@ pub const ROWS: &[Row] = &[
     // 6 of them attention (8 kv heads of 64), 10 conv layers x 2048 channels x (3 - 1) taps x 4 bytes = 163,840 bytes. LFM3-1.7B: 24 layers, 11 attention (4 kv heads of 128;
     // 5 of them sliding with a window of 256, but the own engine keeps the full cache for them, so no window here), 13 conv layers x 2048 x (7 - 1) x 4 = 638,976 bytes
     hybrid(r("lfm2.5-1.2b", "lfm2", 16, 8, 64, 128000, "header"), 6, 163_840),
-    hybrid(r("lfm3-1.7b", "lfm3", 24, 4, 128, 262144, "header"), 11, 638_976),
+    lfm3_ring(r("lfm3-1.7b", "lfm3", 24, 4, 128, 262144, "header")),
+    hybrid(r("lfm2.5-1.2b-q8", "lfm2", 16, 8, 64, 128000, "header"), 6, 163_840),
+    lfm3_ring(r("lfm3-1.7b-q8", "lfm3", 24, 4, 128, 262144, "header")),
     hybrid(r("ornith-1.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     moe(r("gigachat3.1-10b", "deepseek2", 26, 1, 288, 262144, "header")),
     swa(r("sea-lion-v4-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),
@@ -134,6 +141,11 @@ pub const ROWS: &[Row] = &[
     // BERT-style encoder (d = 1024, n_ff = 4096) and 4 x 768 + 2 x 3 x 256 + 2 x 1 x 256 + 2 x 1152 for the Gemma encoder (see fit.rs)
     encoder(r("bge-m3", "bert", 24, 16, 64, 8192, "header"), 11_264),
     encoder(r("bge-reranker-v2-m3", "bert", 24, 16, 64, 8192, "header"), 11_264),
+    // A24: the BERT WordPiece embedders, from the public config.json of each model (read 2026-12-18; `act` = 7 x d + n_ff as for bge-m3):
+    // bge-small and MiniLM d = 384, n_ff = 1536, 12 heads of 32; mxbai-large d = 1024, n_ff = 4096, 16 heads of 64; trained for 512 tokens
+    encoder(r("bge-small-en-v1.5", "bert", 12, 12, 32, 512, "config"), 4_224),
+    encoder(r("all-minilm-l6-v2", "bert", 6, 12, 32, 512, "config"), 4_224),
+    encoder(r("mxbai-embed-large-v1", "bert", 24, 16, 64, 512, "config"), 11_264),
     encoder(swa(r("embeddinggemma-300m", "gemma-embedding", 24, 1, 256, 2048, "header"), 20, 512), 7_424),
     // TranslateGemma 4B is documented as Gemma 3 4B; the layout is the one read from the Gemma 3 4B header
     swa(r("translategemma-4b", "gemma3", 34, 4, 256, 131072, "config"), 29, 1024),
@@ -147,6 +159,9 @@ pub const ROWS: &[Row] = &[
     gemma4(r("gemma4-e2b", "gemma4", 35, 1, 512, 131072, "header"), 3072, 6144, 512),
     gemma4(r("gemma4-e4b", "gemma4", 42, 2, 512, 131072, "config"), 8192, 20480, 512),
     gemma4(r("gemma4-12b", "gemma4", 48, 1, 512, 262144, "config"), 8192, 163840, 1024),
+    // A24: NVIDIA Nemotron 3.5 Bolt (card: architecture Gemma-4-E2B and Gemma-4-E4B, 64K context): the numbers of the Gemma 4 rows above, NOT read from the Bolt headers
+    gemma4(r("nemotron-bolt-e2b", "gemma4", 35, 1, 512, 65536, "config"), 3072, 6144, 512),
+    gemma4(r("nemotron-bolt-e4b", "gemma4", 42, 2, 512, 65536, "config"), 8192, 20480, 512),
     // A20 draft, 26B-A4B (read from the public config.json of google/gemma-4-26B-A4B-it on 2026-12-17): 30 layers, 25 sliding (8 KV heads of 256) and 5 global
     // (2 KV heads of 512), window 1024: 5 x 2 x 1024 = 10240 and 25 x 8 x 512 = 102400 elements per token (the study counts 225,280 bytes per token)
     moe(gemma4(r("gemma4-26b-a4b", "gemma4", 30, 2, 512, 262144, "config"), 10240, 102400, 1024)),
@@ -162,6 +177,7 @@ pub fn row_for(id: &str) -> Option<Arch> {
         a.kv_full = r.kv_full_el;
         a.kv_local = r.kv_local_el;
         a.window = r.window;
+        a.state_bytes = r.state_bytes; // hybrid rows with a sliding buffer (LFM3, A24); 0 for Gemma 4
         return Some(if r.moe { a.moe() } else { a });
     }
     if r.kv_layers > 0 {

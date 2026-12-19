@@ -45,8 +45,13 @@ pub const MAX_RANK: usize = 512;
 pub const MAX_ADAPTERS: usize = 8;
 pub const SCALE_MAX: f32 = 2.0;
 /// Architectures where the own engine applies adapters.
-pub const OWN_ARCHS: [&str; 3] = ["qwen2", "qwen3", "llama"];
-const KINDS: [&str; 7] = ["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_up", "ffn_down"];
+/// A25-LORAARCH: also Gemma 3, Phi-3 (and Phi-4-mini), Granite 4.2 (dense) and SmolLM3. Mistral v0.3 is stored as `llama`. The adapter is
+/// applied at the same points of the same forward pass; no engine code differs per architecture.
+pub const OWN_ARCHS: [&str; 7] = ["qwen2", "qwen3", "llama", "gemma3", "phi3", "granite", "smollm3"];
+/// Phi-3 keeps q, k and v in ONE matrix `attn_qkv` (rows `[q; k; v]`) and gate and up in ONE `ffn_up` (rows `[gate; up]`). A LoRA pair on
+/// such a matrix is cut at load time: every part gets the same A and its own rows of B, which is the same sum as the fused product.
+const FUSED_QKV: Kind = 7;
+const ALL_KINDS: [&str; 8] = ["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_up", "ffn_down", "attn_qkv"];
 const MAX_LAYERS: usize = 4096;
 
 /// Index of an adapted matrix in a layer: q, k, v, output, gate, up, down.
@@ -236,7 +241,7 @@ fn parse_target(base: &str) -> Option<(usize, Kind)> {
     let (i, rest) = rest.split_once('.')?;
     let layer: usize = i.parse().ok().filter(|l| *l < MAX_LAYERS)?;
     let kind = rest.strip_suffix(".weight")?;
-    Some((layer, KINDS.iter().position(|k| *k == kind)?))
+    Some((layer, ALL_KINDS.iter().position(|k| *k == kind)?))
 }
 
 /// The checks that need only the adapter file.
@@ -330,7 +335,7 @@ fn check_base(h: &Header, base: &Gguf, own: bool) -> Result<usize, String> {
         return Err(coded("err_lora_arch", &[&h.arch, &barch], format!("The adapter is for the architecture \"{}\" but the model is \"{barch}\".", h.arch)));
     }
     if own && !OWN_ARCHS.contains(&barch.as_str()) {
-        return Err(coded("err_lora_base_arch", &[&barch], format!("The own engine does not apply adapters to the architecture \"{barch}\" yet (supported: qwen2, qwen3, llama). Use the llama.cpp engine.")));
+        return Err(coded("err_lora_base_arch", &[&barch], format!("The own engine does not apply adapters to the architecture \"{barch}\" yet (supported: qwen2, qwen3, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
     }
     let n_layer = base.meta.get(&format!("{barch}.block_count")).and_then(Value::as_u64).unwrap_or(0) as usize;
     for p in &h.pairs {
@@ -355,7 +360,7 @@ fn check_base(h: &Header, base: &Gguf, own: bool) -> Result<usize, String> {
 }
 
 fn info_of(h: &Header, n_layer: Option<usize>) -> Info {
-    let mut kinds = [false; 7];
+    let mut kinds = [false; 8];
     let mut layers = std::collections::BTreeSet::new();
     let mut other: Vec<String> = Vec::new();
     for p in &h.pairs {
@@ -367,7 +372,7 @@ fn info_of(h: &Header, n_layer: Option<usize>) -> Info {
             None => other.push(p.base.clone()),
         }
     }
-    let mut targets: Vec<String> = KINDS.iter().zip(kinds).filter(|(_, on)| *on).map(|(k, _)| k.to_string()).collect();
+    let mut targets: Vec<String> = ALL_KINDS.iter().zip(kinds).filter(|(_, on)| *on).map(|(k, _)| k.to_string()).collect();
     targets.extend(other.into_iter().take(4));
     let (rank_min, rank_max) = (h.pairs.iter().map(|p| p.rank).min().unwrap_or(0), h.pairs.iter().map(|p| p.rank).max().unwrap_or(0));
     let mut warnings = Vec::new();
@@ -426,9 +431,48 @@ pub fn load(path: &Path, base: &Gguf, user_scale: f32) -> Result<Adapter, String
         let b = read_values(&h.g, &p.b, p.ty_b)?;
         // llama.cpp: scale = alpha ? user * alpha / rank : user
         let scale = if h.alpha != 0.0 { user_scale * h.alpha / p.rank as f32 } else { user_scale };
-        layers[layer][kind] = Some(Mat { rank: p.rank, in_dim: p.in_dim, out_dim: p.out_dim, a, b, scale });
+        let r = p.rank;
+        // the parts of a fused matrix: (slot, first row of B, rows); the parts share A
+        let parts: Vec<(Kind, usize, usize)> = if kind == FUSED_QKV {
+            let (qd, kvd) = qkv_split(base, &h.arch).ok_or_else(|| coded("err_lora_shape", &[&p.base], format!("The adapter tensor {} has an inconsistent shape for this model.", p.base)))?;
+            if p.out_dim != qd + 2 * kvd {
+                return Err(coded("err_lora_shape", &[&p.base], format!("The adapter tensor {} has an inconsistent shape for this model.", p.base)));
+            }
+            #[cfg(test)]
+            let swap = plant_a25() == 112;
+            #[cfg(not(test))]
+            let swap = false;
+            if swap { vec![(Q, 0, qd), (K, qd + kvd, kvd), (V, qd, kvd)] } else { vec![(Q, 0, qd), (K, qd, kvd), (V, qd + kvd, kvd)] }
+        } else if kind == UP && !base.tensors.contains_key(&format!("blk.{layer}.ffn_gate.weight")) {
+            // a fused `[gate; up]` matrix (Phi-3): gate is the first half of the rows
+            if p.out_dim % 2 != 0 {
+                return Err(coded("err_lora_shape", &[&p.base], format!("The adapter tensor {} has an inconsistent shape for this model.", p.base)));
+            }
+            let ff = p.out_dim / 2;
+            vec![(GATE, 0, ff), (UP, ff, ff)]
+        } else {
+            vec![(kind, 0, p.out_dim)]
+        };
+        for (slot, r0, n) in parts {
+            layers[layer][slot] = Some(Mat { rank: r, in_dim: p.in_dim, out_dim: n, a: a.clone(), b: b[r0 * r..(r0 + n) * r].to_vec(), scale });
+        }
     }
     Ok(Adapter { path: path.to_path_buf(), user_scale, info, layers })
+}
+
+/// Rows of the fused `attn_qkv` of a base model: (q rows, k or v rows), from its own metadata.
+fn qkv_split(base: &Gguf, arch: &str) -> Option<(usize, usize)> {
+    let get = |k: &str| base.meta.get(&format!("{arch}.{k}")).and_then(Value::as_u64).map(|x| x as usize);
+    let (nh, nkv) = (get("attention.head_count")?, get("attention.head_count_kv")?);
+    let hd = get("attention.key_length").or_else(|| get("embedding_length").map(|d| d / nh.max(1)))?;
+    Some((nh * hd, nkv * hd))
+}
+
+/// Test only: `BURITI_PLANT_A25_LORAARCH=<n>` plants bugs that the tests of `lora_arch_tests.rs` must catch (112: the loader cuts the
+/// fused k and v parts the wrong way round).
+#[cfg(test)]
+fn plant_a25() -> u32 {
+    std::env::var("BURITI_PLANT_A25_LORAARCH").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 /// Opens a model file for the header-only checks of the routes (no tensor data is read).

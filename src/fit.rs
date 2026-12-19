@@ -265,9 +265,11 @@ pub fn kv_bytes(a: &Arch, ctx: u32, engine: EngineKind) -> u64 {
         // (8-bit blocks when `a.kv_q8`, see `with_kv_type`; the recurrent state stays f32)
         // Gemma 4 keeps only the window (plus one chunk) in the sliding layers (D245 draft); f16 only
         EngineKind::Native if a.name == "gemma4" && a.window > 0 => (a.kv_full * ctx + a.kv_local * ctx.min(a.window as u64 + crate::native::model::gemma4::RING_CHUNK as u64)) * 2,
+        // Liquid LFM2/LFM3 with a sliding window (A24): the same buffer in the sliding layers, plus the recurrent state (live and one checkpoint); f16 only
+        EngineKind::Native if a.name.starts_with("lfm") && a.window > 0 && a.kv_local > 0 => (a.kv_full * ctx + a.kv_local * if plant_lfmfit() == 5 { ctx } else { ctx.min(a.window as u64 + crate::native::model::gemma4::RING_CHUNK as u64) }) * 2 + a.state_bytes * 2,
         EngineKind::Native => crate::native::kvq8::plan_bytes(a.own_kv_elements() * ctx * 2, a.kv_q8) + a.state_bytes * 2,
         EngineKind::Llama { .. } => {
-            let local_ctx = if a.window > 0 && a.name.starts_with("gemma") { ctx.min(a.window as u64 + SWA_BATCH) } else { ctx };
+            let local_ctx = if a.window > 0 && (a.name.starts_with("gemma") || a.name.starts_with("lfm")) { ctx.min(a.window as u64 + SWA_BATCH) } else { ctx };
             a.kv_full * ctx * 2 + a.kv_local * local_ctx * 2 + a.state_bytes
         }
     }
@@ -498,7 +500,8 @@ fn plant_q4fit() -> u8 {
     0
 }
 
-/// Test-only defects of the LFM2 layout rules (`BURITI_PLANT_A21_LFMFIT=1`: the state counts l_cache taps instead of l_cache - 1, `2`: no conv state, `3`: LFM3 conv layers are not recognised).
+/// Test-only defects of the LFM2 layout rules (`BURITI_PLANT_A21_LFMFIT=1`: the state counts l_cache taps instead of l_cache - 1, `2`: no conv state, `3`: LFM3 conv layers are not recognised,
+/// `4` (A24): the window of an LFM2 file is ignored by the memory plan, `5` (A24): the sliding layers are counted for the whole context).
 #[cfg(test)]
 fn plant_lfmfit() -> u8 {
     std::env::var("BURITI_PLANT_A21_LFMFIT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -563,6 +566,9 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
     // Gemma 4 (D243 draft): the layer kinds come from a bool array, the head dimension differs per kind (`key_length_swa` for the sliding ones),
     // and the last `shared_kv_layers` layers read another layer's cache and keep none
+    // Liquid (A24): LFM3 lists its sliding layers in `attention.sliding_window_pattern` (bools); an LFM2 file with `attention.sliding_window` > 0 slides in every attention layer
+    let lfm_pattern: Vec<bool> = if name == "lfm3" { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
+    let lfm_local = |i: usize| -> bool { window > 0 && ((name == "lfm3" && lfm_pattern.get(i).copied().unwrap_or(false)) || (name.starts_with("lfm2") && plant_lfmfit() != 4)) };
     let g4 = name == "gemma4";
     let g4_swa: Vec<bool> = if g4 { get("attention.sliding_window_pattern").and_then(|v| v.as_arr()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or_default() } else { Vec::new() };
     let g4_shared = if g4 { get("attention.shared_kv_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize } else { 0 };
@@ -595,7 +601,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
             0
         };
         let el = kv_heads[i] * (k + v) + qsa;
-        if slides(i) || g4_local {
+        if slides(i) || g4_local || lfm_local(i) {
             arch.kv_local += el;
         } else {
             arch.kv_full += el;

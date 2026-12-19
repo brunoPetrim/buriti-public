@@ -123,10 +123,14 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/apikey", get(apikey_get).post(apikey_regenerate))
         .route("/chats", get(chats_list).post(chat_create))
         .route("/chats/{id}", get(chat_get).put(chat_put).delete(chat_delete))
+        // rename and import of conversations (a24 x2)
+        .merge(crate::import_chats::routes())
         // search in the user's own documents (D104)
         .merge(crate::search::routes())
         // LoRA adapters (D127)
         .merge(crate::lora_api::routes())
+        // the LoRA trainer: data, estimate, training job, adapters (owner only; A24-LORAP1)
+        .merge(crate::lora_train_api::routes())
         // named custom models, Modelfile style (loopback only through the network gate; `named_models.rs`)
         .merge(crate::named_models::routes())
         // models of several files and Hugging Face addresses (D131)
@@ -145,14 +149,25 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::cli::routes())
         // access from other computers of the private network: switching it on and off (loopback only; `lan.rs`)
         .merge(crate::lan::routes())
+        // link test between two computers of the private network (round trip and throughput; `linktest.rs`)
+        .merge(crate::linktest::routes())
         // "Help us": the battery of tests the user runs from the Help screen (`src/helpme/`)
         .merge(crate::helpme::routes())
         // image generation in the own engine: catalog, download, generate, stop, result (`src/imagegen/`)
         .merge(crate::imagegen::api::routes())
+        // video generation in the own engine, loopback owner only (`src/videogen/`)
+        .merge(crate::videogen::api::routes())
         // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
         .merge(crate::recipes::api::routes())
         // compare two models on the same question, loopback owner only (`src/compare/`)
         .merge(crate::compare::api::routes())
+        // spreadsheet questions (src/sheets/, src/sheetq.rs): CSV and XLSX read into a typed table, a safe query run by the program
+        .merge(crate::sheets::api::routes())
+        // a model split between computers: the helper side (a paired device may call it) and the owner's Machines routes (loopback only; a23)
+        .merge(crate::stage_service::routes())
+        .merge(crate::machines_api::routes())
+        .merge(crate::autostart::routes())
+        .merge(crate::instance::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
@@ -168,12 +183,20 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
         .route("/qr.js", get(|| async { js(web!("qr.js")) }))
         .route("/lan.js", get(|| async { js(web!("lan.js")) }))
+        .route("/linktest.js", get(|| async { js(web!("linktest.js")) }))
         .route("/dev.js", get(|| async { js(web!("dev.js")) }))
         .route("/named-models.js", get(|| async { js(web!("named-models.js")) }))
         .route("/helpme.js", get(|| async { js(web!("helpme.js")) }))
         .route("/imagegen.js", get(|| async { js(web!("imagegen.js")) }))
+        .route("/videogen.js", get(|| async { js(web!("videogen.js")) }))
+        .route("/videogen-create.js", get(|| async { js(web!("videogen-create.js")) }))
         .route("/recipes.js", get(|| async { js(web!("recipes.js")) }))
         .route("/compare.js", get(|| async { js(web!("compare.js")) }))
+        .route("/sheets.js", get(|| async { js(web!("sheets.js")) }))
+        .route("/machines.js", get(|| async { js(web!("machines.js")) }))
+        .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
+        .route("/lora.js", get(|| async { js(web!("lora.js")) }))
+        .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -285,6 +308,12 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
     crate::hfmodel::gate::check_settings(&new, &st.paths).map_err(err400)?;
     // An MLX model folder only runs in the own engine: switch to it instead of failing at start (MLX plan, T6).
     crate::hfmodel::gate::use_native_for(&mut new);
+    // the record of the tray language and of start with the system belongs to their own routes: a page loaded earlier must not undo it
+    {
+        let cur = st.settings.read().await;
+        new.ui_lang = cur.ui_lang.clone();
+        new.autostart = cur.autostart;
+    }
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());
 
@@ -611,7 +640,11 @@ async fn whisper_info(State(st): State<Shared>) -> Json<Value> {
         .map(|m| json!({ "id": m.id, "file": m.file, "size": m.size, "installed": dir.join(m.file).is_file() }))
         .collect();
     Json(json!({
-        "supported": crate::whisper::this_asset().is_some(),
+        // the built-in engine runs on every system the app does: "supported" is about Whisper, "server_supported" about the whisper.cpp package
+        "supported": true,
+        "server_supported": crate::whisper::this_asset().is_some(),
+        "native_loaded": st.whisper.native_loaded(),
+        "whisper_engine": s.whisper_engine,
         "installed": st.paths.whisper_binary().is_file(),
         "running": st.whisper.is_running(),
         "models": list,
@@ -849,7 +882,7 @@ async fn chats_list(State(st): State<Shared>, headers: HeaderMap) -> Json<Value>
 }
 
 async fn chat_create(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
-    let chat = Chat { id: HistoryStore::new_id(), title: String::new(), created: now(), updated: now(), messages: vec![], model: String::new() };
+    let chat = Chat { id: HistoryStore::new_id(), title: String::new(), created: now(), updated: now(), messages: vec![], model: String::new(), custom_title: false };
     crate::lan::history_store(&st, &headers).save(&chat).map_err(err500)?;
     Ok(Json(json!(chat)))
 }
@@ -882,13 +915,20 @@ struct ChatBody {
 
 async fn chat_put(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<ChatBody>) -> Result<Json<Value>, ApiErr> {
     let store = crate::lan::history_store(&st, &headers);
-    let created = store.load(&id).map(|c| c.created).unwrap_or_else(|_| now());
+    let prev = store.load(&id).ok();
+    let created = prev.as_ref().map(|c| c.created).unwrap_or_else(now);
+    // a title the person chose (rename, import) is not replaced by the automatic one
+    let custom_title = prev.as_ref().map(|c| c.custom_title).unwrap_or(false);
+    let title: String = match &prev {
+        Some(c) if custom_title => c.title.clone(),
+        _ => b.title.chars().take(80).collect(),
+    };
     let mut messages = b.messages;
     for m in &mut messages {
         m.sanitize(); // só metadados de anexo (nome, tamanho, tipo); nunca conteúdo
     }
     let model = b.model.chars().filter(|c| !c.is_control()).take(1000).collect();
-    let chat = Chat { id, title: b.title.chars().take(80).collect(), created, updated: now(), messages, model };
+    let chat = Chat { id, title, created, updated: now(), messages, model, custom_title };
     store.save(&chat).map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -926,3 +966,6 @@ mod translate_tests;
 #[cfg(test)]
 #[path = "lora_http_tests.rs"]
 mod lora_http_tests;
+#[cfg(test)]
+#[path = "lora_train_http_tests.rs"]
+mod lora_train_http_tests;

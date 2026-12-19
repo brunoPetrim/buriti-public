@@ -10,6 +10,12 @@
 //   options: --root <dir> (default: the repository root), --notices <file>, --registry <dir> (repeatable; default: every directory
 //            under $CARGO_HOME/registry/src), --extra-src <dir> (a folder of <name>-<version>/ directories, e.g. .crate files unpacked as DATA)
 //
+// The four crates of the optional `system-certs` feature (core-foundation, openssl-probe, security-framework, security-framework-sys) are
+// not unpacked on a Windows machine. To regenerate with their texts: for each one download
+// https://static.crates.io/crates/<name>/<name>-<version>.crate, compare its sha256sum with the checksum of Cargo.lock, unpack it with
+// tar into one folder (as DATA, nothing is built) and pass that folder with --extra-src. Their texts are already in the committed file.
+// CI runs `--check --strict` with CARGO_HOME pointing at an empty folder (no registry, no network): the lock hash and the file's own consistency.
+//
 // Which crates ship: the closure of the normal [dependencies] (and [target.*.dependencies]) of Cargo.toml, followed through the same
 // tables of each crate's own Cargo.toml and intersected with the edges of Cargo.lock. [dev-dependencies] and [build-dependencies] are NOT
 // followed, so test-only and build-only crates (embed-resource, cc, ...) are left out. Cargo.lock is resolved with every feature of the

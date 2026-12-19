@@ -1,4 +1,5 @@
-//! LoRA training, step P0 (`docs/LORA-TRAINING.md`): measurement code. TEST-ONLY, nothing here enters the product.
+//! LoRA training, step P0 (`docs/LORA-TRAINING.md`): measurement code and the layer forward and backward of the trainer. Part of the
+//! program since A24-LORAP1 (the trainer of `lora_job.rs`); the tests, the planted-bug hooks and the measurements stay `#[cfg(test)]` or `#[ignore]`.
 //!
 //! A self-contained f32 forward and backward of ONE dense transformer layer (Qwen2 / Qwen3 / Llama shape: RMSNorm, q/k/v
 //! projections with optional bias, optional per-head QK RMSNorm (Qwen3), RoPE (NeoX or adjacent pairs), causal attention
@@ -57,6 +58,72 @@ struct Cfg {
     qk_norm: bool,
     /// bias in the q, k, v projections (Qwen2)
     bias: bool,
+    /// what the other dense architectures add (A25-LORAARCH); all neutral for Qwen2, Qwen3 and plain Llama
+    x: ArchX,
+}
+
+/// The features of the dense architectures beyond the Qwen2 / Qwen3 / Llama layer (A25-LORAARCH). The defaults change nothing.
+/// Each field mirrors the same rule of the own engine (`model.rs`, `Model::load_with` and `forward_batch`).
+#[derive(Clone, Debug)]
+struct ArchX {
+    /// the embedding is multiplied by this (Gemma: sqrt(d); Granite: `embedding_scale`)
+    embed_scale: f32,
+    /// GeGLU (tanh GELU) instead of SwiGLU (Gemma 3)
+    gelu: bool,
+    /// the attention scale (0 = 1 / sqrt(head_dim)); Gemma 3 27B and Granite carry their own
+    att_scale: f32,
+    /// the branch of each sub-block is multiplied by this before the residual sum (Granite `residual_scale`)
+    residual_scale: f32,
+    /// the logits are divided by this (Granite `logit_scale`; 0 = no)
+    logit_scale: f32,
+    /// sliding window in positions (0 = none); which layers use it: `swa_all` or the `swa_pattern` rule
+    window: usize,
+    swa_all: bool,
+    /// Gemma 3: layers with `i % pattern < pattern - 1` are local (window and the local RoPE table); 0 = none
+    swa_pattern: usize,
+    /// SmolLM3: every `nope_every`-th layer (1-based) has no RoPE; 0 = none
+    nope_every: usize,
+    /// rotated dimensions per head (0 = all, `hd`); Phi-4-mini rotates a part
+    n_rot: usize,
+    /// inverse frequencies of the global RoPE (`n_rot / 2` values; empty = `theta^(-2i/n_rot)`); carries the Llama 3
+    /// `rope_freqs.weight`, the Phi-3.5 `short` factors, linear scaling and YaRN, exactly as the engine builds them
+    rope_inv: Vec<f32>,
+    /// inverse frequencies of the local layers (Gemma 3; empty = no separate table)
+    rope_inv_local: Vec<f32>,
+    /// multiplies sine and cosine (`rope.scaling.attn_factor`)
+    rope_mscale: f32,
+    /// the model has the post-attention and post-feed-forward norms (Gemma 3)
+    post_norms: bool,
+    /// Phi-3: `attn_qkv` is one matrix `[q; k; v]` and one LoRA pair adapts it
+    fused_qkv: bool,
+    /// Phi-3: `ffn_up` is one matrix `[gate; up]` and one LoRA pair adapts it
+    fused_gate_up: bool,
+    /// longest context the short RoPE factors are valid for (0 = no limit); longer runs would need the `long` set
+    ctx_limit: usize,
+}
+
+impl Default for ArchX {
+    fn default() -> ArchX {
+        ArchX {
+            embed_scale: 1.0,
+            gelu: false,
+            att_scale: 0.0,
+            residual_scale: 1.0,
+            logit_scale: 0.0,
+            window: 0,
+            swa_all: false,
+            swa_pattern: 0,
+            nope_every: 0,
+            n_rot: 0,
+            rope_inv: Vec::new(),
+            rope_inv_local: Vec::new(),
+            rope_mscale: 1.0,
+            post_norms: false,
+            fused_qkv: false,
+            fused_gate_up: false,
+            ctx_limit: 0,
+        }
+    }
 }
 
 impl Cfg {
@@ -66,8 +133,16 @@ impl Cfg {
     fn kvd(&self) -> usize {
         self.nkv * self.hd
     }
-    /// (in, out) of the adaptable matrix `i`.
-    fn dims(&self, i: usize) -> (usize, usize) {
+    /// Rotated dimensions of a head.
+    fn n_rot(&self) -> usize {
+        if self.x.n_rot == 0 { self.hd } else { self.x.n_rot }
+    }
+    /// Attention scale.
+    fn att_scale(&self) -> f32 {
+        if self.x.att_scale > 0.0 { self.x.att_scale } else { 1.0 / (self.hd as f32).sqrt() }
+    }
+    /// (in, out) of the matrix `i` as the model stores it (q, k, v, gate and up are separate matrices here; a fused file is viewed in slices).
+    fn mat_dims(&self, i: usize) -> (usize, usize) {
         match i {
             M_Q => (self.d, self.qd()),
             M_K | M_V => (self.d, self.kvd()),
@@ -76,12 +151,33 @@ impl Cfg {
             _ => (self.ff, self.d),
         }
     }
-    /// LoRA parameters of one layer for rank `r` on all seven matrices.
+    /// Does the adapter have a LoRA pair in slot `i`? With a fused matrix the pair sits in the first slot of the group (q, gate) and the
+    /// other slots (k, v, up) stay empty.
+    fn has_slot(&self, i: usize) -> bool {
+        !((self.x.fused_qkv && (i == M_K || i == M_V)) || (self.x.fused_gate_up && i == M_U))
+    }
+    /// (in, out) of the LoRA pair of slot `i` (the fused slots span the whole fused matrix).
+    fn dims(&self, i: usize) -> (usize, usize) {
+        match i {
+            M_Q if self.x.fused_qkv => (self.d, self.qd() + 2 * self.kvd()),
+            M_G if self.x.fused_gate_up => (self.d, 2 * self.ff),
+            _ => self.mat_dims(i),
+        }
+    }
+    /// LoRA parameters of one layer for rank `r` on all adapted matrices.
     fn lora_params(&self, r: usize) -> usize {
-        (0..7).map(|i| {
+        (0..7).filter(|&i| self.has_slot(i)).map(|i| {
             let (a, b) = self.dims(i);
             r * (a + b)
         }).sum()
+    }
+    /// (sliding window active, local RoPE table, no RoPE) of layer `i`.
+    fn layer_flags(&self, i: usize) -> (bool, bool, bool) {
+        let pat = self.x.swa_pattern > 0 && i % self.x.swa_pattern < self.x.swa_pattern - 1;
+        let swa = self.x.window > 0 && (self.x.swa_all || pat);
+        let local = self.x.window > 0 && pat;
+        let nope = self.x.nope_every > 0 && (i + 1) % self.x.nope_every == 0;
+        (swa, local, nope)
     }
 }
 
@@ -116,6 +212,17 @@ impl<'a> Mat<'a> {
         Mat { dtype: Dtype::F32, bytes: Cow::Owned(bytes), rows, cols, row_bytes: cols * 4 }
     }
 
+    /// A view of `n` rows from row `r0` (a slice of a fused matrix: Phi-3 `[q; k; v]` and `[gate; up]`). Only for a matrix that
+    /// borrows the file.
+    fn rows_view(&self, r0: usize, n: usize) -> Result<Mat<'a>, String> {
+        let Cow::Borrowed(b) = &self.bytes else { return Err("cannot take rows of an owned matrix".to_string()) };
+        let b: &'a [u8] = *b;
+        if r0 + n > self.rows {
+            return Err("the rows of the fused matrix do not add up".to_string());
+        }
+        Ok(Mat { dtype: self.dtype, bytes: Cow::Borrowed(&b[r0 * self.row_bytes..(r0 + n) * self.row_bytes]), rows: n, cols: self.cols, row_bytes: self.row_bytes })
+    }
+
     /// Dequantizes rows `r0..r1` into `out` (`(r1 - r0) * cols` floats).
     fn dequant_rows(&self, r0: usize, r1: usize, out: &mut [f32]) {
         for (i, r) in (r0..r1).enumerate() {
@@ -139,6 +246,13 @@ struct LayerW<'a> {
     wg: Mat<'a>,
     wu: Mat<'a>,
     wd: Mat<'a>,
+    /// Gemma 3: norms after the attention and after the feed-forward, applied to the branch before the residual sum
+    post_attn_norm: Option<Vec<f32>>,
+    post_ffn_norm: Option<Vec<f32>>,
+    /// sliding window on this layer, the local RoPE table on this layer, no RoPE on this layer (`Cfg::layer_flags`)
+    swa: bool,
+    local: bool,
+    nope: bool,
 }
 
 impl<'a> LayerW<'a> {
@@ -435,6 +549,9 @@ impl LayerLora {
     fn random(c: &Cfg, r: usize, rng: &mut Rng, a_scale: f32, b_scale: f32) -> LayerLora {
         LayerLora {
             m: std::array::from_fn(|i| {
+                if !c.has_slot(i) {
+                    return None;
+                }
                 let (inn, out) = c.dims(i);
                 Some(Lora { r, inn, out, a: (0..r * inn).map(|_| rng.f() * a_scale).collect(), bt: (0..r * out).map(|_| rng.f() * b_scale).collect() })
             }),
@@ -536,23 +653,47 @@ fn rmsnorm_bwd(x: &[f32], w: &[f32], rstd: &[f32], dy: &[f32], n: usize, dx: &mu
     }
 }
 
-/// (sin, cos) of `pos * theta^(-2i/hd)` for `pos` in `0..t`, `i` in `0..hd/2` (full rotation; no scaling factors).
-fn rope_table(c: &Cfg, t: usize) -> Vec<(f32, f32)> {
-    let half = c.hd / 2;
+/// (sin, cos) of `pos * inv[i]` for `pos` in `0..t`, `i` in `0..n_rot/2`, multiplied by `rope_mscale`. `inv` empty means
+/// `theta^(-2i/n_rot)` (the plain RoPE of Qwen and Llama without scaling); otherwise the inverse frequencies the engine built.
+fn rope_one(c: &Cfg, t: usize, inv_tab: &[f32]) -> Vec<(f32, f32)> {
+    let nrot = c.n_rot();
+    let half = nrot / 2;
+    let ms = c.x.rope_mscale as f64;
     let mut cs = Vec::with_capacity(t * half);
     for pos in 0..t {
         for i in 0..half {
-            let inv = (c.theta as f64).powf(-2.0 * i as f64 / c.hd as f64);
+            let inv = if inv_tab.is_empty() { (c.theta as f64).powf(-2.0 * i as f64 / nrot as f64) } else { inv_tab[i] as f64 };
             let (s, co) = (pos as f64 * inv).sin_cos();
-            cs.push((s as f32, co as f32));
+            cs.push(((s * ms) as f32, (co * ms) as f32));
         }
     }
     cs
 }
 
+/// The RoPE table of a run over `t` positions: the global one, followed by the local one when the model has local layers (Gemma 3).
+/// A layer takes its half with `layer_cs`.
+fn rope_table(c: &Cfg, t: usize) -> Vec<(f32, f32)> {
+    let mut cs = rope_one(c, t, &c.x.rope_inv);
+    if !c.x.rope_inv_local.is_empty() {
+        cs.extend(rope_one(c, t, &c.x.rope_inv_local));
+    }
+    cs
+}
+
+/// The table a layer uses: its own (local) half when the model has two tables and the layer is local, else the global one.
+fn layer_cs<'a>(c: &Cfg, local: bool, cs: &'a [(f32, f32)], t: usize) -> &'a [(f32, f32)] {
+    let n = t * (c.n_rot() / 2);
+    if local && cs.len() == 2 * n && n > 0 {
+        &cs[n..]
+    } else {
+        &cs[..n.min(cs.len())]
+    }
+}
+
 /// Rotates every head of `x` (`[t, nheads * hd]`); `inverse` rotates the other way (the gradient of the rotation).
 fn rope_apply(x: &mut [f32], t: usize, nheads: usize, hd: usize, cs: &[(f32, f32)], norm: bool, inverse: bool) {
-    let half = hd / 2;
+    // `cs` holds `n_rot / 2` pairs per position: only the first `n_rot` dimensions of a head rotate (partial RoPE, Phi-4-mini)
+    let half = if t == 0 { hd / 2 } else { cs.len() / t };
     for ti in 0..t {
         for h in 0..nheads {
             let v = &mut x[(ti * nheads + h) * hd..(ti * nheads + h + 1) * hd];
@@ -571,19 +712,21 @@ fn rope_apply(x: &mut [f32], t: usize, nheads: usize, hd: usize, cs: &[(f32, f32
 }
 
 /// Causal self-attention with GQA: `ctx[t, nh * hd]` from `q[t, nh * hd]`, `k, v[t, nkv * hd]` (already rotated).
-fn attn_fwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], ctx: &mut [f32]) {
+fn attn_fwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], ctx: &mut [f32], win: usize) {
     let (nh, nkv, hd) = (c.nh, c.nkv, c.hd);
     let gs = nh / nkv;
     let (qd, kvd) = (nh * hd, nkv * hd);
-    let scale = 1.0 / (hd as f32).sqrt();
+    let scale = c.att_scale();
     let head = |h: usize| -> Vec<f32> {
         let g = h / gs;
         let mut out = vec![0f32; t * hd];
         let mut s = vec![0f32; t];
         for ti in 0..t {
             let qv = &q[ti * qd + h * hd..ti * qd + (h + 1) * hd];
+            // sliding window: the last `win` positions including this one (the engine's `t0`)
+            let j0 = if win > 0 { (ti + 1).saturating_sub(win) } else { 0 };
             let mut mx = f32::NEG_INFINITY;
-            for j in 0..=ti {
+            for j in j0..=ti {
                 let sc = dot_f32(qv, &k[j * kvd + g * hd..j * kvd + (g + 1) * hd]) * scale;
                 s[j] = sc;
                 if sc > mx {
@@ -591,14 +734,14 @@ fn attn_fwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], ctx: &mu
                 }
             }
             let mut sum = 0f32;
-            for j in 0..=ti {
+            for j in j0..=ti {
                 let e = (s[j] - mx).exp();
                 s[j] = e;
                 sum += e;
             }
             let inv = 1.0 / sum;
             let o = &mut out[ti * hd..(ti + 1) * hd];
-            for j in 0..=ti {
+            for j in j0..=ti {
                 axpy(s[j] * inv, &v[j * kvd + g * hd..j * kvd + (g + 1) * hd], o);
             }
         }
@@ -622,11 +765,12 @@ struct GroupGrad {
 
 /// Backward of `attn_fwd`: recomputes the probabilities (nothing of the `[T, T]` matrices is stored) and returns
 /// `(dq[t, nh*hd], dk[t, nkv*hd], dv[t, nkv*hd])`. One task per key/value group (the heads of a group add into the same dk, dv).
-fn attn_bwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], dctx: &[f32], plant: u32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+fn attn_bwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], dctx: &[f32], win: usize, plant: u32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let (nh, nkv, hd) = (c.nh, c.nkv, c.hd);
-    let gs = nh / nkv;
+    // planted A25 bugs: 101 the backward uses 1/sqrt(head_dim) whatever the model's attention scale, 102 the group size is taken from the key/value heads of a model without grouping, 104 the window is ignored
+    let gs = if plant == 102 && nh >= 2 * nkv { (nh / nkv) / 2 } else { nh / nkv };
     let (qd, kvd) = (nh * hd, nkv * hd);
-    let scale = 1.0 / (hd as f32).sqrt();
+    let scale = if plant == 101 { 1.0 / (hd as f32).sqrt() } else { c.att_scale() };
     let group = |g: usize| -> GroupGrad {
         let mut dq = vec![0f32; gs * t * hd];
         let mut dk = vec![0f32; t * hd];
@@ -640,8 +784,9 @@ fn attn_bwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], dctx: &[
                 let dc = &dctx[ti * qd + h * hd..ti * qd + (h + 1) * hd];
                 // planted bug 3: the recomputed probabilities forget the causal mask
                 let lim = if plant == 3 { t } else { ti + 1 };
+                let j0 = if win > 0 && plant != 104 { (ti + 1).saturating_sub(win) } else { 0 };
                 let mut mx = f32::NEG_INFINITY;
-                for j in 0..lim {
+                for j in j0..lim {
                     let sc = dot_f32(qv, &k[j * kvd + g * hd..j * kvd + (g + 1) * hd]) * scale;
                     p[j] = sc;
                     if sc > mx {
@@ -649,14 +794,14 @@ fn attn_bwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], dctx: &[
                     }
                 }
                 let mut sum = 0f32;
-                for j in 0..lim {
+                for j in j0..lim {
                     let e = (p[j] - mx).exp();
                     p[j] = e;
                     sum += e;
                 }
                 let inv = 1.0 / sum;
                 let mut sdot = 0f32;
-                for j in 0..lim {
+                for j in j0..lim {
                     p[j] *= inv;
                     dp[j] = dot_f32(dc, &v[j * kvd + g * hd..j * kvd + (g + 1) * hd]);
                     sdot += p[j] * dp[j];
@@ -666,7 +811,7 @@ fn attn_bwd(cx: Cx, c: &Cfg, t: usize, q: &[f32], k: &[f32], v: &[f32], dctx: &[
                     sdot = 0.0;
                 }
                 let dqr = &mut dq[(hi * t + ti) * hd..(hi * t + ti + 1) * hd];
-                for j in 0..lim {
+                for j in j0..lim {
                     let ds = p[j] * (dp[j] - sdot) * scale;
                     axpy(ds, &k[j * kvd + g * hd..j * kvd + (g + 1) * hd], dqr);
                     // planted bug 7: only the first head of a group adds into dk and dv
@@ -721,11 +866,16 @@ struct Tape {
     g: Vec<f32>,
     u: Vec<f32>,
     a: Vec<f32>,
+    /// Gemma 3: the branch before each post norm and the norm's reciprocal deviations (empty without post norms)
+    att0: Vec<f32>,
+    ra: Vec<f32>,
+    dn0: Vec<f32>,
+    rf: Vec<f32>,
 }
 
 impl Tape {
     fn floats(&self) -> usize {
-        [&self.x0, &self.n1, &self.r1, &self.q0, &self.rq, &self.k0, &self.rk, &self.qr, &self.kr, &self.v, &self.ctx, &self.x1, &self.n2, &self.r2, &self.g, &self.u, &self.a]
+        [&self.x0, &self.n1, &self.r1, &self.q0, &self.rq, &self.k0, &self.rk, &self.qr, &self.kr, &self.v, &self.ctx, &self.x1, &self.n2, &self.r2, &self.g, &self.u, &self.a, &self.att0, &self.ra, &self.dn0, &self.rf]
             .iter()
             .map(|v| v.len())
             .sum()
@@ -735,7 +885,8 @@ impl Tape {
 /// Floats kept per layer by the tape (the formula used by the memory plan; a test checks it against the real tape).
 fn tape_floats_formula(c: &Cfg, t: usize) -> usize {
     let qk = if c.qk_norm { c.qd() + c.nh + c.kvd() + c.nkv } else { 0 };
-    t * (4 * c.d + 2 + 2 * c.qd() + 2 * c.kvd() + 3 * c.ff + qk)
+    let post = if c.x.post_norms { 2 * c.d + 2 } else { 0 };
+    t * (4 * c.d + 2 + 2 * c.qd() + 2 * c.kvd() + 3 * c.ff + qk + post)
 }
 
 /// Floats of the working buffers of the backward of one layer (the gradients flowing back; an upper estimate).
@@ -762,12 +913,40 @@ fn proj(cx: Cx, w: &Mat, bias: Option<&[f32]>, lo: Option<&LayerLora>, i: usize,
 
 fn layer_fwd(cx: Cx, c: &Cfg, w: &LayerW, lo: Option<&LayerLora>, scale: f32, x0: &[f32], t: usize, cs: &[(f32, f32)]) -> (Vec<f32>, Tape) {
     let (d, qd, kvd, ff, hd) = (c.d, c.qd(), c.kvd(), c.ff, c.hd);
+    let cs = layer_cs(c, w.local, cs, t);
+    let rs = c.x.residual_scale;
     let mut n1 = vec![0f32; t * d];
     let mut r1 = vec![0f32; t];
     rmsnorm_fwd(x0, &w.attn_norm, d, c.eps, &mut n1, &mut r1);
-    let q = proj(cx, &w.wq, w.bq.as_deref(), lo, M_Q, scale, &n1, t);
-    let k = proj(cx, &w.wk, w.bk.as_deref(), lo, M_K, scale, &n1, t);
-    let v = proj(cx, &w.wv, w.bv.as_deref(), lo, M_V, scale, &n1, t);
+    let (q, k, v) = if c.x.fused_qkv {
+        // Phi-3: ONE LoRA pair adapts the fused `[q; k; v]` matrix; its output is added to the three slices
+        let mut q = proj(cx, &w.wq, w.bq.as_deref(), None, M_Q, scale, &n1, t);
+        let mut k = proj(cx, &w.wk, w.bk.as_deref(), None, M_K, scale, &n1, t);
+        let mut v = proj(cx, &w.wv, w.bv.as_deref(), None, M_V, scale, &n1, t);
+        if let Some(l) = lo.and_then(|l| l.m[M_Q].as_ref()) {
+            let f = qd + 2 * kvd;
+            let mut dl = vec![0f32; t * f];
+            lora_fwd(cx, l, scale, &n1, t, &mut dl);
+            for ti in 0..t {
+                let r = &dl[ti * f..(ti + 1) * f];
+                for (a, b) in q[ti * qd..(ti + 1) * qd].iter_mut().zip(&r[..qd]) {
+                    *a += *b;
+                }
+                for (a, b) in k[ti * kvd..(ti + 1) * kvd].iter_mut().zip(&r[qd..qd + kvd]) {
+                    *a += *b;
+                }
+                for (a, b) in v[ti * kvd..(ti + 1) * kvd].iter_mut().zip(&r[qd + kvd..]) {
+                    *a += *b;
+                }
+            }
+        }
+        (q, k, v)
+    } else {
+        let q = proj(cx, &w.wq, w.bq.as_deref(), lo, M_Q, scale, &n1, t);
+        let k = proj(cx, &w.wk, w.bk.as_deref(), lo, M_K, scale, &n1, t);
+        let v = proj(cx, &w.wv, w.bv.as_deref(), lo, M_V, scale, &n1, t);
+        (q, k, v)
+    };
     let (q0, rq, mut qr) = match &w.q_norm {
         Some(qw) => {
             let mut qn = vec![0f32; t * qd];
@@ -786,58 +965,150 @@ fn layer_fwd(cx: Cx, c: &Cfg, w: &LayerW, lo: Option<&LayerLora>, scale: f32, x0
         }
         None => (Vec::new(), Vec::new(), k),
     };
-    rope_apply(&mut qr, t, c.nh, hd, cs, c.rope_norm, false);
-    rope_apply(&mut kr, t, c.nkv, hd, cs, c.rope_norm, false);
+    if !w.nope {
+        rope_apply(&mut qr, t, c.nh, hd, cs, c.rope_norm, false);
+        rope_apply(&mut kr, t, c.nkv, hd, cs, c.rope_norm, false);
+    }
     let mut ctx = vec![0f32; t * qd];
-    attn_fwd(cx, c, t, &qr, &kr, &v, &mut ctx);
+    attn_fwd(cx, c, t, &qr, &kr, &v, &mut ctx, if w.swa { c.x.window } else { 0 });
     let att = proj(cx, &w.wo, None, lo, M_O, scale, &ctx, t);
-    let x1: Vec<f32> = x0.iter().zip(&att).map(|(a, b)| a + b).collect();
+    // Gemma 3: the post-attention norm acts on the branch before the residual sum
+    let (att0, ra, att) = match &w.post_attn_norm {
+        Some(pw) => {
+            let mut an = vec![0f32; t * d];
+            let mut ra = vec![0f32; t];
+            rmsnorm_fwd(&att, pw, d, c.eps, &mut an, &mut ra);
+            (att, ra, an)
+        }
+        None => (Vec::new(), Vec::new(), att),
+    };
+    let x1: Vec<f32> = x0.iter().zip(&att).map(|(a, b)| a + rs * b).collect();
     let mut n2 = vec![0f32; t * d];
     let mut r2 = vec![0f32; t];
     rmsnorm_fwd(&x1, &w.ffn_norm, d, c.eps, &mut n2, &mut r2);
-    let g = proj(cx, &w.wg, None, lo, M_G, scale, &n2, t);
-    let u = proj(cx, &w.wu, None, lo, M_U, scale, &n2, t);
-    let a: Vec<f32> = g.iter().zip(&u).map(|(&gv, &uv)| gv / (1.0 + (-gv).exp()) * uv).collect();
+    let (g, u) = if c.x.fused_gate_up {
+        let mut g = proj(cx, &w.wg, None, None, M_G, scale, &n2, t);
+        let mut u = proj(cx, &w.wu, None, None, M_U, scale, &n2, t);
+        if let Some(l) = lo.and_then(|l| l.m[M_G].as_ref()) {
+            let mut dl = vec![0f32; t * 2 * ff];
+            lora_fwd(cx, l, scale, &n2, t, &mut dl);
+            for ti in 0..t {
+                let r = &dl[ti * 2 * ff..(ti + 1) * 2 * ff];
+                for (a, b) in g[ti * ff..(ti + 1) * ff].iter_mut().zip(&r[..ff]) {
+                    *a += *b;
+                }
+                for (a, b) in u[ti * ff..(ti + 1) * ff].iter_mut().zip(&r[ff..]) {
+                    *a += *b;
+                }
+            }
+        }
+        (g, u)
+    } else {
+        let g = proj(cx, &w.wg, None, lo, M_G, scale, &n2, t);
+        let u = proj(cx, &w.wu, None, lo, M_U, scale, &n2, t);
+        (g, u)
+    };
+    let a: Vec<f32> = if c.x.gelu {
+        g.iter().zip(&u).map(|(&gv, &uv)| gelu_f(gv) * uv).collect()
+    } else {
+        g.iter().zip(&u).map(|(&gv, &uv)| gv / (1.0 + (-gv).exp()) * uv).collect()
+    };
     debug_assert_eq!(a.len(), t * ff);
     let down = proj(cx, &w.wd, None, lo, M_D, scale, &a, t);
-    let x2: Vec<f32> = x1.iter().zip(&down).map(|(a, b)| a + b).collect();
-    (x2, Tape { x0: x0.to_vec(), n1, r1, q0, rq, k0, rk, qr, kr, v, ctx, x1, n2, r2, g, u, a })
+    let (dn0, rf, down) = match &w.post_ffn_norm {
+        Some(pw) => {
+            let mut dn = vec![0f32; t * d];
+            let mut rf = vec![0f32; t];
+            rmsnorm_fwd(&down, pw, d, c.eps, &mut dn, &mut rf);
+            (down, rf, dn)
+        }
+        None => (Vec::new(), Vec::new(), down),
+    };
+    let x2: Vec<f32> = x1.iter().zip(&down).map(|(a, b)| a + rs * b).collect();
+    (x2, Tape { x0: x0.to_vec(), n1, r1, q0, rq, k0, rk, qr, kr, v, ctx, x1, n2, r2, g, u, a, att0, ra, dn0, rf })
+}
+
+/// A copy of `v` scaled by `s` (the branch gradient of a residual sum `x + s * branch`).
+fn scaled(v: &[f32], s: f32) -> Vec<f32> {
+    v.iter().map(|x| x * s).collect()
 }
 
 /// Backward of `layer_fwd` given `dy` (gradient of the layer output): adds the LoRA gradients into `gr` and returns `dx0`.
+/// Planted A25 bugs (read by the tests of `lora_arch_tests.rs`): 101 and 102 and 104 in `attn_bwd`; 103 the fused split swaps the
+/// k and v parts (and the gate and up parts); 106 the GELU derivative loses the inner term; 107 the post norms are skipped in the
+/// backward; 108 the residual scale is missing in the backward.
 fn layer_bwd(cx: Cx, c: &Cfg, w: &LayerW, lo: Option<&LayerLora>, scale: f32, tp: &Tape, dy: &[f32], t: usize, cs: &[(f32, f32)], gr: &mut LayerGrad, plant: u32) -> Vec<f32> {
     let (d, qd, kvd, ff, hd) = (c.d, c.qd(), c.kvd(), c.ff, c.hd);
-    // MLP: x2 = x1 + down(a)
+    let cs = layer_cs(c, w.local, cs, t);
+    let rs_b = if plant == 108 { 1.0 } else { c.x.residual_scale };
+    // MLP: x2 = x1 + rs * N(down(a)); `dd` is the gradient at the output of `down`
+    let dd: Vec<f32> = match &w.post_ffn_norm {
+        Some(pw) if plant != 107 => {
+            let mut dd = vec![0f32; t * d];
+            rmsnorm_bwd(&tp.dn0, pw, &tp.rf, &scaled(dy, rs_b), d, &mut dd, 0);
+            dd
+        }
+        _ => scaled(dy, rs_b),
+    };
     let mut d_a = vec![0f32; t * ff];
-    mat_bwd_x(cx, &w.wd, dy, t, &mut d_a);
-    lora_bwd_opt(cx, lo, M_D, scale, &tp.a, t, dy, &mut d_a, gr, plant);
+    mat_bwd_x(cx, &w.wd, &dd, t, &mut d_a);
+    lora_bwd_opt(cx, lo, M_D, scale, &tp.a, t, &dd, &mut d_a, gr, plant);
     let mut d_g = vec![0f32; t * ff];
     let mut d_u = vec![0f32; t * ff];
     for i in 0..t * ff {
         let gv = tp.g[i];
-        let sg = 1.0 / (1.0 + (-gv).exp());
-        let silu = gv * sg;
-        // planted bug 6: the derivative of SiLU is taken as the sigmoid alone
-        let dsilu = if plant == 6 { sg } else { sg * (1.0 + gv * (1.0 - sg)) };
-        d_u[i] = d_a[i] * silu;
-        d_g[i] = d_a[i] * tp.u[i] * dsilu;
+        if c.x.gelu {
+            d_u[i] = d_a[i] * gelu_f(gv);
+            d_g[i] = d_a[i] * tp.u[i] * gelu_d(gv, plant);
+        } else {
+            let sg = 1.0 / (1.0 + (-gv).exp());
+            let silu = gv * sg;
+            // planted bug 6: the derivative of SiLU is taken as the sigmoid alone
+            let dsilu = if plant == 6 { sg } else { sg * (1.0 + gv * (1.0 - sg)) };
+            d_u[i] = d_a[i] * silu;
+            d_g[i] = d_a[i] * tp.u[i] * dsilu;
+        }
     }
     let mut d_n2 = vec![0f32; t * d];
     mat_bwd_x(cx, &w.wg, &d_g, t, &mut d_n2);
-    lora_bwd_opt(cx, lo, M_G, scale, &tp.n2, t, &d_g, &mut d_n2, gr, plant);
+    if !c.x.fused_gate_up {
+        lora_bwd_opt(cx, lo, M_G, scale, &tp.n2, t, &d_g, &mut d_n2, gr, plant);
+    }
     mat_bwd_x(cx, &w.wu, &d_u, t, &mut d_n2);
-    lora_bwd_opt(cx, lo, M_U, scale, &tp.n2, t, &d_u, &mut d_n2, gr, plant);
+    if !c.x.fused_gate_up {
+        lora_bwd_opt(cx, lo, M_U, scale, &tp.n2, t, &d_u, &mut d_n2, gr, plant);
+    } else if let Some(l) = lo.and_then(|l| l.m[M_G].as_ref()) {
+        // the gradient at the output of the fused `[gate; up]` matrix: gate part, then up part
+        let (first, second) = if plant == 103 { (&d_u, &d_g) } else { (&d_g, &d_u) };
+        let mut df = vec![0f32; t * 2 * ff];
+        for ti in 0..t {
+            df[ti * 2 * ff..ti * 2 * ff + ff].copy_from_slice(&first[ti * ff..(ti + 1) * ff]);
+            df[ti * 2 * ff + ff..(ti + 1) * 2 * ff].copy_from_slice(&second[ti * ff..(ti + 1) * ff]);
+        }
+        let g = gr.g[M_G].as_mut().expect("gradient buffer of an adapted matrix");
+        lora_bwd(cx, l, scale, &tp.n2, t, &df, &mut d_n2, g, plant);
+    }
     let mut d_x1 = dy.to_vec();
     rmsnorm_bwd(&tp.x1, &w.ffn_norm, &tp.r2, &d_n2, d, &mut d_x1, plant);
-    // attention block: x1 = x0 + o(ctx)
+    // attention block: x1 = x0 + rs * N(o(ctx)); `da` is the gradient at the output of `o`
+    let da: Vec<f32> = match &w.post_attn_norm {
+        Some(pw) if plant != 107 => {
+            let mut da = vec![0f32; t * d];
+            rmsnorm_bwd(&tp.att0, pw, &tp.ra, &scaled(&d_x1, rs_b), d, &mut da, 0);
+            da
+        }
+        _ => scaled(&d_x1, rs_b),
+    };
     let mut d_ctx = vec![0f32; t * qd];
-    mat_bwd_x(cx, &w.wo, &d_x1, t, &mut d_ctx);
-    lora_bwd_opt(cx, lo, M_O, scale, &tp.ctx, t, &d_x1, &mut d_ctx, gr, plant);
-    let (mut dq, mut dk, dv) = attn_bwd(cx, c, t, &tp.qr, &tp.kr, &tp.v, &d_ctx, plant);
+    mat_bwd_x(cx, &w.wo, &da, t, &mut d_ctx);
+    lora_bwd_opt(cx, lo, M_O, scale, &tp.ctx, t, &da, &mut d_ctx, gr, plant);
+    let (mut dq, mut dk, dv) = attn_bwd(cx, c, t, &tp.qr, &tp.kr, &tp.v, &d_ctx, if w.swa { c.x.window } else { 0 }, plant);
     // planted bug 1: the RoPE backward rotates forward instead of backward
     let inv = plant != 1;
-    rope_apply(&mut dq, t, c.nh, hd, cs, c.rope_norm, inv);
-    rope_apply(&mut dk, t, c.nkv, hd, cs, c.rope_norm, inv);
+    if !w.nope {
+        rope_apply(&mut dq, t, c.nh, hd, cs, c.rope_norm, inv);
+        rope_apply(&mut dk, t, c.nkv, hd, cs, c.rope_norm, inv);
+    }
     if plant != 8 {
         if let Some(qw) = &w.q_norm {
             let mut dq0 = vec![0f32; t * qd];
@@ -852,14 +1123,47 @@ fn layer_bwd(cx: Cx, c: &Cfg, w: &LayerW, lo: Option<&LayerLora>, scale: f32, tp
     }
     let mut d_n1 = vec![0f32; t * d];
     mat_bwd_x(cx, &w.wq, &dq, t, &mut d_n1);
-    lora_bwd_opt(cx, lo, M_Q, scale, &tp.n1, t, &dq, &mut d_n1, gr, plant);
+    if !c.x.fused_qkv {
+        lora_bwd_opt(cx, lo, M_Q, scale, &tp.n1, t, &dq, &mut d_n1, gr, plant);
+    }
     mat_bwd_x(cx, &w.wk, &dk, t, &mut d_n1);
-    lora_bwd_opt(cx, lo, M_K, scale, &tp.n1, t, &dk, &mut d_n1, gr, plant);
+    if !c.x.fused_qkv {
+        lora_bwd_opt(cx, lo, M_K, scale, &tp.n1, t, &dk, &mut d_n1, gr, plant);
+    }
     mat_bwd_x(cx, &w.wv, &dv, t, &mut d_n1);
-    lora_bwd_opt(cx, lo, M_V, scale, &tp.n1, t, &dv, &mut d_n1, gr, plant);
+    if !c.x.fused_qkv {
+        lora_bwd_opt(cx, lo, M_V, scale, &tp.n1, t, &dv, &mut d_n1, gr, plant);
+    } else if let Some(l) = lo.and_then(|l| l.m[M_Q].as_ref()) {
+        // the gradient at the output of the fused `[q; k; v]` matrix: q part, k part, v part
+        let (kpart, vpart) = if plant == 103 { (&dv, &dk) } else { (&dk, &dv) };
+        let f = qd + 2 * kvd;
+        let mut df = vec![0f32; t * f];
+        for ti in 0..t {
+            df[ti * f..ti * f + qd].copy_from_slice(&dq[ti * qd..(ti + 1) * qd]);
+            df[ti * f + qd..ti * f + qd + kvd].copy_from_slice(&kpart[ti * kvd..(ti + 1) * kvd]);
+            df[ti * f + qd + kvd..(ti + 1) * f].copy_from_slice(&vpart[ti * kvd..(ti + 1) * kvd]);
+        }
+        let g = gr.g[M_Q].as_mut().expect("gradient buffer of an adapted matrix");
+        lora_bwd(cx, l, scale, &tp.n1, t, &df, &mut d_n1, g, plant);
+    }
     let mut d_x0 = d_x1;
     rmsnorm_bwd(&tp.x0, &w.attn_norm, &tp.r1, &d_n1, d, &mut d_x0, plant);
     d_x0
+}
+
+const GELU_C: f32 = 0.797_884_56;
+
+/// The tanh GELU of Gemma, written like the engine's `gelu_scalar`: `x / (1 + exp(-2 C (x + 0.044715 x^3)))`.
+fn gelu_f(x: f32) -> f32 {
+    x / (1.0 + (-2.0 * GELU_C * (x + 0.044_715 * x * x * x)).exp())
+}
+
+/// Its derivative: `s + x s (1 - s) dz/dx` with `s = sigmoid(z)`, `z = 2 C (x + 0.044715 x^3)`. Planted bug 106: the `dz/dx` factor is dropped.
+fn gelu_d(x: f32, plant: u32) -> f32 {
+    let z = 2.0 * GELU_C * (x + 0.044_715 * x * x * x);
+    let s = 1.0 / (1.0 + (-z).exp());
+    let dz = 2.0 * GELU_C * (1.0 + 3.0 * 0.044_715 * x * x);
+    if plant == 106 { s + x * s * (1.0 - s) } else { s + x * s * (1.0 - s) * dz }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1009,6 +1313,7 @@ impl Rng {
     }
 }
 
+#[cfg(test)]
 fn plant_env() -> u32 {
     std::env::var("BURITI_PLANT_LORA").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
@@ -1050,6 +1355,11 @@ fn synth(c: &Cfg, t: usize, r: usize, seed: u64) -> Synth {
         wg: synth_mat(&mut rng, ff, d),
         wu: synth_mat(&mut rng, ff, d),
         wd: synth_mat(&mut rng, d, ff),
+        post_attn_norm: if c.x.post_norms { Some(nw(&mut rng, d)) } else { None },
+        post_ffn_norm: if c.x.post_norms { Some(nw(&mut rng, d)) } else { None },
+        swa: false,
+        local: false,
+        nope: false,
     };
     let lo = LayerLora::random(c, r, &mut rng, 0.4, 0.4);
     let x0: Vec<f32> = (0..t * d).map(|_| rng.f() * 1.5).collect();
@@ -1132,7 +1442,7 @@ fn gradcheck(c: &Cfg, plant: u32) -> Result<(f64, String), String> {
 }
 
 fn tiny(qk_norm: bool, bias: bool, rope_norm: bool) -> Cfg {
-    Cfg { d: 16, nh: 2, nkv: 1, hd: 8, ff: 24, eps: 1e-5, theta: 10000.0, rope_norm, qk_norm, bias }
+    Cfg { d: 16, nh: 2, nkv: 1, hd: 8, ff: 24, eps: 1e-5, theta: 10000.0, rope_norm, qk_norm, bias, x: ArchX::default() }
 }
 
 /// The three shapes of the check: Qwen3 (QK norm, NeoX RoPE), Qwen2 (bias, NeoX), Llama (adjacent-pair RoPE).
@@ -1198,7 +1508,7 @@ fn max_rel_vec(a: &[f32], b: &[f32]) -> f64 {
 /// different order, so a tolerance of 1e-5 in relative norm, not bit equality), on a shape big enough to have several tiles.
 #[test]
 fn lora_parallel_equals_sequential() {
-    let c = Cfg { d: 64, nh: 4, nkv: 2, hd: 16, ff: 96, eps: 1e-5, theta: 10000.0, rope_norm: false, qk_norm: true, bias: true };
+    let c = Cfg { d: 64, nh: 4, nkv: 2, hd: 16, ff: 96, eps: 1e-5, theta: 10000.0, rope_norm: false, qk_norm: true, bias: true, x: ArchX::default() };
     let t = 33;
     let s = synth(&c, t, 4, 77);
     let run = |par: bool| {
@@ -1296,37 +1606,72 @@ fn load_layer<'a>(g: &'a Gguf, c: &Cfg, i: usize) -> Result<LayerW<'a>, String> 
         }
     };
     let mat = |s: &str| Mat::from_gguf(g, &p(s));
+    let (qd, kvd, ff) = (c.qd(), c.kvd(), c.ff);
+    // Phi-3 keeps q, k and v in one matrix `[q; k; v]` and gate and up in one `[gate; up]` (the engine slices them the same way)
+    let (wq, wk, wv) = if c.x.fused_qkv {
+        let f = mat("attn_qkv.weight")?;
+        if f.cols != c.d || f.rows != qd + 2 * kvd {
+            return Err(format!("layer {i}: attn_qkv is {}x{}, expected {}x{}", f.rows, f.cols, qd + 2 * kvd, c.d));
+        }
+        (f.rows_view(0, qd)?, f.rows_view(qd, kvd)?, f.rows_view(qd + kvd, kvd)?)
+    } else {
+        (mat("attn_q.weight")?, mat("attn_k.weight")?, mat("attn_v.weight")?)
+    };
+    let (wg, wu) = if c.x.fused_gate_up {
+        let f = mat("ffn_up.weight")?;
+        if f.cols != c.d || f.rows != 2 * ff {
+            return Err(format!("layer {i}: the fused ffn_up is {}x{}, expected {}x{}", f.rows, f.cols, 2 * ff, c.d));
+        }
+        (f.rows_view(0, ff)?, f.rows_view(ff, ff)?)
+    } else {
+        (mat("ffn_gate.weight")?, mat("ffn_up.weight")?)
+    };
+    let (swa, local, nope) = c.layer_flags(i);
     let w = LayerW {
         attn_norm: getv("attn_norm.weight")?,
         q_norm: if c.qk_norm { opt("attn_q_norm.weight")? } else { None },
         k_norm: if c.qk_norm { opt("attn_k_norm.weight")? } else { None },
-        wq: mat("attn_q.weight")?,
-        wk: mat("attn_k.weight")?,
-        wv: mat("attn_v.weight")?,
+        wq,
+        wk,
+        wv,
         wo: mat("attn_output.weight")?,
         bq: if c.bias { opt("attn_q.bias")? } else { None },
         bk: if c.bias { opt("attn_k.bias")? } else { None },
         bv: if c.bias { opt("attn_v.bias")? } else { None },
         ffn_norm: getv("ffn_norm.weight")?,
-        wg: mat("ffn_gate.weight")?,
-        wu: mat("ffn_up.weight")?,
+        wg,
+        wu,
         wd: mat("ffn_down.weight")?,
+        post_attn_norm: if c.x.post_norms { Some(getv("post_attention_norm.weight")?) } else { None },
+        post_ffn_norm: if c.x.post_norms { Some(getv("post_ffw_norm.weight")?) } else { None },
+        swa,
+        local,
+        nope,
     };
-    for i in 0..7 {
-        let (inn, out) = c.dims(i);
-        let m = w.mat(i);
+    for k in 0..7 {
+        let (inn, out) = c.mat_dims(k);
+        let m = w.mat(k);
         if m.cols != inn || m.rows != out {
-            return Err(format!("layer {i}: matrix {} is {}x{}, expected {out}x{inn}", MAT_NAMES[i], m.rows, m.cols));
+            return Err(format!("layer {i}: matrix {} is {}x{}, expected {out}x{inn}", MAT_NAMES[k], m.rows, m.cols));
+        }
+    }
+    for (name, v) in [("attn_norm", &w.attn_norm), ("ffn_norm", &w.ffn_norm)] {
+        if v.len() != c.d {
+            return Err(format!("layer {i}: {name} has {} values, expected {}", v.len(), c.d));
         }
     }
     Ok(w)
 }
 
-/// (config, number of layers, vocabulary) from the GGUF metadata; only dense qwen2 / qwen3 / llama.
+/// The architectures the trainer covers (dense, text): GGUF `general.architecture` names. Mistral v0.3 is stored as `llama`.
+const COVERED_ARCHS: [&str; 7] = ["qwen2", "qwen3", "llama", "gemma3", "phi3", "granite", "smollm3"];
+
+/// (config, number of layers, vocabulary) from the GGUF metadata; the dense architectures of `COVERED_ARCHS`. Every rule here is the
+/// rule of `Model::load_with` in `model.rs` for the same architecture (RoPE inverse frequencies, scales, windows, which layers have none).
 fn real_cfg(g: &Gguf) -> Result<(Cfg, usize, usize), String> {
     let arch = g.meta.get("general.architecture").and_then(|v| v.as_str()).ok_or("no general.architecture")?.to_string();
-    if !matches!(arch.as_str(), "qwen2" | "qwen3" | "llama") {
-        return Err(format!("architecture {arch} is not covered by this measurement (qwen2, qwen3, llama)"));
+    if !COVERED_ARCHS.contains(&arch.as_str()) {
+        return Err(format!("architecture {arch} is not covered by the trainer (dense {})", COVERED_ARCHS.join(", ")));
     }
     let key = |k: &str| format!("{arch}.{k}");
     let d = g.u64(&key("embedding_length"))? as usize;
@@ -1334,10 +1679,101 @@ fn real_cfg(g: &Gguf) -> Result<(Cfg, usize, usize), String> {
     let nkv = g.u64(&key("attention.head_count_kv"))? as usize;
     let ff = g.u64(&key("feed_forward_length"))? as usize;
     let n_layer = g.u64(&key("block_count"))? as usize;
-    let hd = g.u64(&key("attention.key_length")).map(|x| x as usize).unwrap_or(d / nh);
+    let hd = g.u64(&key("attention.key_length")).map(|x| x as usize).unwrap_or(if nh > 0 { d / nh } else { 0 });
     let eps = g.f64(&key("attention.layer_norm_rms_epsilon")).unwrap_or(1e-6) as f32;
     let theta = g.f64(&key("rope.freq_base")).unwrap_or(10000.0) as f32;
     let vocab = g.tensors.get("token_embd.weight").ok_or("no token_embd.weight")?.dims[1];
+    if nh == 0 || nkv == 0 || nh % nkv != 0 || hd == 0 || hd % 2 != 0 {
+        return Err("inconsistent hyperparameters".into());
+    }
+    let nrot = g.u64(&key("rope.dimension_count")).map(|x| x as usize).unwrap_or(hd);
+    if nrot == 0 || nrot % 2 != 0 || nrot > hd {
+        return Err(format!("{arch}.rope.dimension_count = {nrot} is invalid for head_dim = {hd}"));
+    }
+    let half = nrot / 2;
+    let (gemma, granite, phi3) = (arch == "gemma3", arch == "granite", arch == "phi3");
+    let mut x = ArchX::default();
+    x.n_rot = if nrot == hd { 0 } else { nrot };
+    // RoPE inverse frequencies, built as the engine builds them (f32): the Llama 3 `rope_freqs.weight`, the Phi-3.5 / Phi-4-mini
+    // `short` factors (the trainer stays inside the original context: `ctx_limit`), linear scaling and YaRN
+    let ctx_train = g.u64(&key("context_length")).unwrap_or(4096) as usize;
+    let n_ctx_orig = g.u64(&key("rope.scaling.original_context_length")).unwrap_or(ctx_train as u64) as usize;
+    let base: Vec<f32> = (0..half).map(|i| theta.powf(-(2.0 * i as f32) / nrot as f32)).collect();
+    let factors = |name: &str| -> Result<Option<Vec<f32>>, String> {
+        if !g.tensors.contains_key(name) {
+            return Ok(None);
+        }
+        let f = read_vec(g, name)?;
+        if f.len() != half {
+            return Err(format!("{name} has {} values; expected {half}", f.len()));
+        }
+        Ok(Some(f))
+    };
+    let mut inv: Option<Vec<f32>> = None;
+    if let Some(f) = factors("rope_freqs.weight")? {
+        inv = Some(base.iter().zip(&f).map(|(b, f)| b / f).collect());
+    }
+    if let Some(s) = factors("rope_factors_short.weight")? {
+        inv = Some(base.iter().zip(&s).map(|(b, f)| b / f).collect());
+        if g.tensors.contains_key("rope_factors_long.weight") {
+            x.ctx_limit = n_ctx_orig;
+        }
+    }
+    let mut mscale = g.f64(&key("rope.scaling.attn_factor")).unwrap_or(1.0) as f32;
+    let stype = g.meta.get(&key("rope.scaling.type")).and_then(|v| v.as_str()).map(str::to_string);
+    if stype.as_deref() == Some("linear") {
+        if let Some(f) = g.f64(&key("rope.scaling.factor")) {
+            let cur = inv.take().unwrap_or_else(|| base.clone());
+            inv = Some(cur.iter().map(|v| v / f as f32).collect());
+        }
+    }
+    if stype.as_deref() == Some("yarn") {
+        let factor = g.f64(&key("rope.scaling.factor")).ok_or("rope.scaling.type is yarn but rope.scaling.factor is missing")? as f32;
+        if factor > 1.0 && factor.is_finite() {
+            let (f, ms) = crate::native::gptoss::yarn::Yarn::dense_pair_freqs(nrot, theta, n_ctx_orig, factor, mscale);
+            inv = Some(f);
+            mscale = ms;
+        }
+    }
+    x.rope_inv = inv.unwrap_or_default();
+    x.rope_mscale = mscale;
+    if gemma {
+        let theta_local = g.f64(&key("rope.freq_base_swa")).unwrap_or(10000.0) as f32;
+        x.rope_inv_local = (0..half).map(|i| theta_local.powf(-(2.0 * i as f32) / nrot as f32)).collect();
+        x.window = g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize;
+        x.swa_pattern = g.u64(&key("attention.sliding_window_pattern")).unwrap_or(6) as usize;
+        x.embed_scale = (d as f32).sqrt();
+        x.att_scale = crate::native::model::gemma3_att_scale(g.f64(&key("attention.scale")), n_layer, d, nh);
+        x.gelu = true;
+        x.post_norms = true;
+        if !g.tensors.contains_key("blk.0.post_attention_norm.weight") || !g.tensors.contains_key("blk.0.post_ffw_norm.weight") {
+            return Err("a Gemma 3 file needs post_attention_norm and post_ffw_norm in every layer".into());
+        }
+        if x.window == 0 || x.swa_pattern == 0 {
+            x.rope_inv_local = Vec::new();
+        }
+    }
+    if phi3 {
+        x.window = g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize;
+        x.swa_all = true;
+    }
+    if granite {
+        x.embed_scale = g.f64(&key("embedding_scale")).unwrap_or(1.0) as f32;
+        x.att_scale = g.f64(&key("attention.scale")).unwrap_or(0.0) as f32;
+        x.residual_scale = g.f64(&key("residual_scale")).unwrap_or(1.0) as f32;
+        x.logit_scale = g.f64(&key("logit_scale")).unwrap_or(0.0) as f32;
+    }
+    if arch == "smollm3" {
+        x.nope_every = 4;
+    }
+    x.fused_qkv = g.tensors.contains_key("blk.0.attn_qkv.weight");
+    x.fused_gate_up = !g.tensors.contains_key("blk.0.ffn_gate.weight");
+    if x.fused_qkv && g.tensors.contains_key("blk.0.attn_qkv.bias") {
+        return Err("a fused attention projection with a bias is not covered by the trainer".into());
+    }
+    if x.fused_gate_up && !g.tensors.contains_key("blk.0.ffn_up.weight") {
+        return Err("the feed-forward matrices are missing".into());
+    }
     let c = Cfg {
         d,
         nh,
@@ -1346,13 +1782,11 @@ fn real_cfg(g: &Gguf) -> Result<(Cfg, usize, usize), String> {
         ff,
         eps,
         theta,
-        rope_norm: arch == "llama",
+        rope_norm: matches!(arch.as_str(), "llama" | "granite" | "smollm3"),
         qk_norm: g.tensors.contains_key("blk.0.attn_q_norm.weight"),
         bias: g.tensors.contains_key("blk.0.attn_q.bias"),
+        x,
     };
-    if nh == 0 || nkv == 0 || nh % nkv != 0 || hd % 2 != 0 {
-        return Err("inconsistent hyperparameters".into());
-    }
     Ok((c, n_layer, vocab))
 }
 
@@ -1556,4 +1990,4 @@ fn lora_p0_cost() {
 
 // Step P1 (loss only on the assistant tokens, a faster head): a child module that reuses the private pieces above.
 #[path = "lora_p1.rs"]
-mod lora_p1;
+pub(crate) mod lora_p1;

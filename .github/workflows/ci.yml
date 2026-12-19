@@ -113,6 +113,14 @@ jobs:
         if: always() && runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: node tools/check-licenses.js --out ci-out
+      # D165: THIRD-PARTY-NOTICES.txt must match Cargo.lock and every shipped crate must have its licence text (including the four
+      # system-certs crates). Deterministic: CARGO_HOME points at an empty folder, so no registry is read and the check is the SHA-256 of
+      # the lock plus the file's own consistency; no network. --strict also fails on a known gap. After a change of Cargo.lock run on the
+      # development machine: node tools/gen-third-party-notices.js (add --extra-src <folder> if a crate is not unpacked there).
+      - name: Third-party notices are current for Cargo.lock and complete (no registry, no network)
+        if: always() && runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: CARGO_HOME="$RUNNER_TEMP/no-cargo-home" node tools/gen-third-party-notices.js --check --strict
       - name: Build the tests
         shell: bash
         run: node tools/ci-report.js run build -- cargo test --locked --no-run

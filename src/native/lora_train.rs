@@ -1,6 +1,5 @@
-//! LoRA training, step P1 proper (`docs/LORA-TRAINING.md`): the TRAINING LOOP and the ADAPTER EXPORT. TEST-ONLY for now (a child
-//! module of `lora_p1`, which is a child of `lora_p0`): nothing here enters the product yet, there is no screen and no CLI
-//! command (that is P2). It reuses the private P0/P1 pieces (the layer forward and backward, the LoRA pair, the masked head).
+//! LoRA training, step P1 proper (`docs/LORA-TRAINING.md`): the TRAINING LOOP and the ADAPTER EXPORT. Part of the program since A24-LORAP1
+//! (a child module of `lora_p1`, which is a child of `lora_p0`); the product interface is `product` (section 8), the tests are in `tests`. It reuses the private P0/P1 pieces (the layer forward and backward, the LoRA pair, the masked head).
 //!
 //! What is here:
 //! - `TModel`: a model made of frozen layers (borrowed from a GGUF or owned f32), the embedding, the output norm and the head.
@@ -38,9 +37,12 @@
 
 use super::*;
 use crate::native::lora as lora_io;
-use crate::native::model::lora_tests as lt;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+// The GPU path of the gradient (A25-LORAGPU): off unless asked for, falls back to the CPU path below (see lora_gpu/mod.rs).
+#[path = "lora_gpu/mod.rs"]
+pub(crate) mod lora_gpu;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. The model (frozen layers, embedding, output norm, head) and the flat parameter vector
@@ -50,6 +52,56 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const KIND_GGUF: [&str; 7] = ["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_up", "ffn_down"];
 /// The same in the Hugging Face layout (module path inside a decoder layer).
 const KIND_PEFT: [&str; 7] = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj", "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj"];
+/// The slot numbers as a table (so that a one-element slice of a slot can be taken).
+static MAT_SLOTS: [usize; 7] = [M_Q, M_K, M_V, M_O, M_G, M_U, M_D];
+
+/// How an architecture names and groups the adapted matrices in the exported files (A25-LORAARCH).
+///
+/// Names (read from the Hugging Face modeling files, not from memory): Llama, Mistral, Granite, SmolLM3 and Gemma 3 use
+/// `model.layers.N.self_attn.{q,k,v,o}_proj` and `model.layers.N.mlp.{gate,up,down}_proj`; Phi-3 keeps ONE `self_attn.qkv_proj` (output
+/// `[q; k; v]`) and ONE `mlp.gate_up_proj` (output `[gate; up]`, gate first: `gate, up = x.chunk(2, dim=-1)`), so its LoRA has one pair on each
+/// fused module, exactly what PEFT makes. `Gemma3ForCausalLM` (the 1B) holds the layers at `model.layers`; `Gemma3ForConditionalGeneration`
+/// (4B and up, a vision tower in the checkpoint) holds them at `model.language_model.layers`, which gives the PEFT key prefix
+/// `base_model.model.model.language_model.layers`. The GGUF names follow `gguf-py`'s tensor map: `attn_qkv` for `qkv_proj`, `ffn_up` for
+/// `gate_up_proj` (the engine and llama.cpp apply the pair to the fused matrix).
+#[derive(Clone, Debug)]
+struct ExportLayout {
+    arch: String,
+    fused_qkv: bool,
+    fused_gate_up: bool,
+    /// PEFT key prefix up to and including `layers` (no trailing dot)
+    peft_prefix: String,
+}
+
+impl ExportLayout {
+    /// The separate-matrix layout of an architecture (no fused matrices).
+    fn for_arch(arch: &str) -> ExportLayout {
+        ExportLayout { arch: arch.to_string(), fused_qkv: false, fused_gate_up: false, peft_prefix: "base_model.model.model.layers".to_string() }
+    }
+    fn of(c: &Cfg, arch: &str) -> ExportLayout {
+        // Gemma 3 1B (width 1152) is a causal LM without a vision tower; the larger ones are the conditional-generation class
+        let prefix = if arch == "gemma3" && c.d != 1152 { "base_model.model.model.language_model.layers" } else { "base_model.model.model.layers" };
+        ExportLayout { arch: arch.to_string(), fused_qkv: c.x.fused_qkv, fused_gate_up: c.x.fused_gate_up, peft_prefix: prefix.to_string() }
+    }
+    /// Is there a LoRA pair in slot `mi` (the k, v and up slots are empty when fused)?
+    fn has_slot(&self, mi: usize) -> bool {
+        !((self.fused_qkv && (mi == M_K || mi == M_V)) || (self.fused_gate_up && mi == M_U))
+    }
+    fn gguf_kind(&self, mi: usize) -> &'static str {
+        match mi {
+            M_Q if self.fused_qkv => "attn_qkv",
+            M_G if self.fused_gate_up => "ffn_up",
+            _ => KIND_GGUF[mi],
+        }
+    }
+    fn peft_kind(&self, mi: usize) -> &'static str {
+        match mi {
+            M_Q if self.fused_qkv => "self_attn.qkv_proj",
+            M_G if self.fused_gate_up => "mlp.gate_up_proj",
+            _ => KIND_PEFT[mi],
+        }
+    }
+}
 
 struct TModel<'a> {
     c: Cfg,
@@ -109,6 +161,9 @@ fn init_lora(c: &Cfg, n_layer: usize, r: usize, seed: u64) -> Vec<LayerLora> {
     let mut out = Vec::with_capacity(n_layer);
     for _ in 0..n_layer {
         let m: [Option<Lora>; 7] = std::array::from_fn(|i| {
+            if !c.has_slot(i) {
+                return None;
+            }
             let (inn, outd) = c.dims(i);
             let bound = 1.0 / (inn as f32).sqrt();
             let a: Vec<f32> = (0..r * inn).map(|_| rng.f() * bound).collect();
@@ -193,6 +248,9 @@ fn tstep(cx: Cx, m: &TModel, tokens: &[u32], plan: &LossPlan, ckpt: bool, trim: 
         assert!(id < m.vocab, "token id {id} is outside the vocabulary of {}", m.vocab);
         m.emb.dequant_rows(id, id + 1, &mut x[ti * d..(ti + 1) * d]);
     }
+    if c.x.embed_scale != 1.0 {
+        x.iter_mut().for_each(|v| *v *= c.x.embed_scale);
+    }
     let nl = m.layers.len();
     let mut xs: Vec<Vec<f32>> = Vec::new();
     let mut tapes: Vec<Tape> = Vec::new();
@@ -209,8 +267,17 @@ fn tstep(cx: Cx, m: &TModel, tokens: &[u32], plan: &LossPlan, ckpt: bool, trim: 
     let mut hn = vec![0f32; t * d];
     let mut rs = vec![0f32; t];
     rmsnorm_fwd(&x, &m.out_norm, d, c.eps, &mut hn, &mut rs);
+    // Granite divides the logits by `logit_scale`: the head sees `hn / logit_scale`, and the gradient comes back through the same factor
+    let ls = if c.x.logit_scale > 0.0 { 1.0 / c.x.logit_scale } else { 1.0 };
+    if ls != 1.0 {
+        hn.iter_mut().for_each(|v| *v *= ls);
+    }
     let mut dh = vec![0f32; t * d];
     let out = head_masked(cx, hc, &m.head, &hn, t, &plan.pos, &plan.target, &mut dh, plant);
+    // planted A25 bug 109: the logit scale is missing in the gradient
+    if ls != 1.0 && plant != 109 {
+        dh.iter_mut().for_each(|v| *v *= ls);
+    }
     let mut grads: Vec<LayerGrad> = m.lora.iter().map(|l| l.zeros_like()).collect();
     if want_grad {
         let mut dy = vec![0f32; t * d];
@@ -238,6 +305,9 @@ fn forward_logits(cx: Cx, m: &TModel, tokens: &[u32]) -> Vec<Vec<f32>> {
         assert!(id < m.vocab, "token id {id} is outside the vocabulary of {}", m.vocab);
         m.emb.dequant_rows(id, id + 1, &mut x[ti * d..(ti + 1) * d]);
     }
+    if c.x.embed_scale != 1.0 {
+        x.iter_mut().for_each(|v| *v *= c.x.embed_scale);
+    }
     for li in 0..m.layers.len() {
         x = layer_fwd(cx, c, &m.layers[li], Some(&m.lora[li]), m.scale, &x, t, &cs).0;
     }
@@ -247,7 +317,8 @@ fn forward_logits(cx: Cx, m: &TModel, tokens: &[u32]) -> Vec<Vec<f32>> {
     let v = m.head.rows;
     let mut w = vec![0f32; v * d];
     m.head.dequant_rows(0, v, &mut w);
-    (0..t).map(|ti| (0..v).map(|o| dot_f32(&hn[ti * d..(ti + 1) * d], &w[o * d..(o + 1) * d])).collect()).collect()
+    let ls = if c.x.logit_scale > 0.0 { 1.0 / c.x.logit_scale } else { 1.0 };
+    (0..t).map(|ti| (0..v).map(|o| dot_f32(&hn[ti * d..(ti + 1) * d], &w[o * d..(o + 1) * d]) * ls).collect()).collect()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -447,6 +518,11 @@ struct BatchOut {
 /// `counted_i / counted_total` (a long answer weighs more than a short one, like a flat token average). `None`: the cancel flag was
 /// seen between two examples (nothing is kept). Planted bugs: 8 every example weighs 1/B, 11 the cancel flag is ignored.
 fn batch_grad(cx: Cx, m: &TModel, exs: &[&Example], cfg: &TrainCfg, cancel: &AtomicBool) -> Option<BatchOut> {
+    match lora_gpu::try_batch_grad(cx, m, exs, cfg, cancel) {
+        lora_gpu::Outcome::Done(o) => return Some(o),
+        lora_gpu::Outcome::Cancelled => return None,
+        lora_gpu::Outcome::NotUsed => {}
+    }
     let total: usize = exs.iter().map(|e| e.counted).sum();
     let mut acc = vec![0f32; param_count(&m.lora)];
     let mut loss = 0f64;
@@ -815,6 +891,17 @@ fn transpose_bt(l: &Lora) -> Vec<f32> {
     b
 }
 
+/// `[rows, cols]` row-major to `[cols, rows]` row-major.
+fn transpose_rows(v: &[f32], rows: usize, cols: usize) -> Vec<f32> {
+    let mut o = vec![0f32; v.len()];
+    for r in 0..rows {
+        for c in 0..cols {
+            o[c * rows + r] = v[r * cols + c];
+        }
+    }
+    o
+}
+
 fn check_lora_shapes(l: &Lora) -> Result<(), String> {
     if l.r == 0 || l.a.len() != l.r * l.inn || l.bt.len() != l.r * l.out {
         return Err("an adapter matrix has an inconsistent shape".to_string());
@@ -824,16 +911,21 @@ fn check_lora_shapes(l: &Lora) -> Result<(), String> {
 
 /// The tensors of the GGUF adapter: for every adapted matrix `blk.<layer>.<kind>.weight.lora_a` (dims `[in, r]`, the data of `a`) and
 /// `.lora_b` (dims `[r, out]`, the data of `B = bt^T`). Planted bugs: 19 `lora_b` is written untransposed, 21 the layer number is one too high.
-fn adapter_tensors(lora: &[LayerLora], ty: ExpType, plant: u32) -> Result<Vec<OutTensor>, String> {
+fn adapter_tensors(lora: &[LayerLora], ty: ExpType, lay: &ExportLayout, plant: u32) -> Result<Vec<OutTensor>, String> {
     let mut out = Vec::new();
     for (li, ll) in lora.iter().enumerate() {
         let layer_id = if plant == 21 { li + 1 } else { li };
         for (mi, lm) in ll.m.iter().enumerate() {
             let Some(l) = lm else { continue };
+            if !lay.has_slot(mi) {
+                return Err(format!("the adapter has a pair on the {} matrix, which this architecture fuses into another", MAT_NAMES[mi]));
+            }
             check_lora_shapes(l)?;
-            let base = format!("blk.{layer_id}.{}.weight", KIND_GGUF[mi]);
+            let base = format!("blk.{layer_id}.{}.weight", lay.gguf_kind(mi));
             let bdata = if plant == 19 { enc_values(&l.bt, ty)? } else { enc_values(&transpose_bt(l), ty)? };
-            out.push(OutTensor { name: format!("{base}.lora_a"), dims: vec![l.inn as u64, l.r as u64], ty: ggml_of(ty), data: enc_values(&l.a, ty)? });
+            // planted A25 bug 110: the A data is written transposed (`[in, r]` instead of `[r, in]` row-major)
+            let adata = if plant == 110 { enc_values(&transpose_rows(&l.a, l.r, l.inn), ty)? } else { enc_values(&l.a, ty)? };
+            out.push(OutTensor { name: format!("{base}.lora_a"), dims: vec![l.inn as u64, l.r as u64], ty: ggml_of(ty), data: adata });
             out.push(OutTensor { name: format!("{base}.lora_b"), dims: vec![l.r as u64, l.out as u64], ty: ggml_of(ty), data: bdata });
         }
     }
@@ -915,8 +1007,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// run time is `alpha / rank`, which equals the trainer's `TModel::scale` when `alpha` is the training alpha. Refuses values that are
 /// not finite and architectures the trainer does not cover (qwen2, qwen3, llama). Planted bug 20: `alpha / rank` is written as alpha.
 fn export_adapter_gguf(path: &Path, arch: &str, alpha: f32, lora: &[LayerLora], ty: ExpType, plant: u32) -> Result<(), String> {
-    if !matches!(arch, "qwen2" | "qwen3" | "llama") {
-        return Err(format!("adapters are written for qwen2, qwen3 and llama models only, not \"{arch}\""));
+    export_adapter_gguf_with(path, &ExportLayout::for_arch(arch), alpha, lora, ty, plant)
+}
+
+/// `export_adapter_gguf` with the layout of the architecture (the fused Phi-3 names). Refuses the architectures the trainer does not cover.
+fn export_adapter_gguf_with(path: &Path, lay: &ExportLayout, alpha: f32, lora: &[LayerLora], ty: ExpType, plant: u32) -> Result<(), String> {
+    let arch = lay.arch.as_str();
+    if !COVERED_ARCHS.contains(&arch) {
+        return Err(format!("adapters are written for {} models only, not \"{arch}\"", COVERED_ARCHS.join(", ")));
     }
     if !(alpha.is_finite() && alpha > 0.0) {
         return Err("the LoRA alpha must be a positive number".to_string());
@@ -925,7 +1023,7 @@ fn export_adapter_gguf(path: &Path, arch: &str, alpha: f32, lora: &[LayerLora], 
     if r == 0 {
         return Err("the adapter has no matrices to write".to_string());
     }
-    let ts = adapter_tensors(lora, ty, plant)?;
+    let ts = adapter_tensors(lora, ty, lay, plant)?;
     let alpha_w = if plant == 20 { alpha / r as f32 } else { alpha };
     let mut kv = Kv::new();
     kv.str("general.architecture", arch);
@@ -938,14 +1036,24 @@ fn export_adapter_gguf(path: &Path, arch: &str, alpha: f32, lora: &[LayerLora], 
 /// A GGUF with only the metadata and the zero-valued adapted matrices of a base model (the part of a base file that
 /// `lora::inspect_against` and `lora::load` look at); for the tests.
 fn write_min_base(path: &Path, arch: &str, c: &Cfg, n_layer: usize) -> Result<(), String> {
+    let lay = ExportLayout::of(c, arch);
     let mut kv = Kv::new();
     kv.str("general.architecture", arch);
     kv.u32(&format!("{arch}.block_count"), n_layer as u32);
+    // what the loader needs to cut a fused matrix into its parts
+    kv.u32(&format!("{arch}.embedding_length"), c.d as u32);
+    kv.u32(&format!("{arch}.attention.head_count"), c.nh as u32);
+    kv.u32(&format!("{arch}.attention.head_count_kv"), c.nkv as u32);
+    kv.u32(&format!("{arch}.attention.key_length"), c.hd as u32);
+    kv.u32(&format!("{arch}.feed_forward_length"), c.ff as u32);
     let mut ts = Vec::new();
     for li in 0..n_layer {
         for mi in 0..7 {
+            if !lay.has_slot(mi) {
+                continue;
+            }
             let (inn, out) = c.dims(mi);
-            ts.push(OutTensor { name: format!("blk.{li}.{}.weight", KIND_GGUF[mi]), dims: vec![inn as u64, out as u64], ty: 0, data: vec![0u8; inn * out * 4] });
+            ts.push(OutTensor { name: format!("blk.{li}.{}.weight", lay.gguf_kind(mi)), dims: vec![inn as u64, out as u64], ty: 0, data: vec![0u8; inn * out * 4] });
         }
     }
     write_atomic(path, &gguf_file_bytes(&kv, &ts))
@@ -1018,6 +1126,12 @@ fn parse_safetensors(b: &[u8]) -> Result<BTreeMap<String, (Vec<usize>, Vec<f32>)
 /// `adapter_config.json`. Not checked against the real `peft` library (no Python here); the layout follows its documented names.
 /// Planted bug 22: `lora_B` is written untransposed.
 fn export_peft(dir: &Path, base_model: &str, alpha: f32, lora: &[LayerLora], plant: u32) -> Result<(), String> {
+    export_peft_with(dir, base_model, &ExportLayout::for_arch("llama"), alpha, lora, plant)
+}
+
+/// `export_peft` with the layout of the architecture (fused Phi-3 modules, the Gemma 3 prefix). Planted A25 bug 111: `lora_A` is written
+/// transposed.
+fn export_peft_with(dir: &Path, base_model: &str, lay: &ExportLayout, alpha: f32, lora: &[LayerLora], plant: u32) -> Result<(), String> {
     if !(alpha.is_finite() && alpha > 0.0) {
         return Err("the LoRA alpha must be a positive number".to_string());
     }
@@ -1036,11 +1150,15 @@ fn export_peft(dir: &Path, base_model: &str, alpha: f32, lora: &[LayerLora], pla
                     return Err("the adapter contains values that are not finite numbers; it was not written".to_string());
                 }
             }
-            let base = format!("base_model.model.model.layers.{li}.{}", KIND_PEFT[mi]);
+            if !lay.has_slot(mi) {
+                return Err(format!("the adapter has a pair on the {} matrix, which this architecture fuses into another", MAT_NAMES[mi]));
+            }
+            let base = format!("{}.{li}.{}", lay.peft_prefix, lay.peft_kind(mi));
             let bdata = if plant == 22 { l.bt.clone() } else { transpose_bt(l) };
-            ts.push((format!("{base}.lora_A.weight"), vec![l.r, l.inn], l.a.clone()));
+            let adata = if plant == 111 { transpose_rows(&l.a, l.r, l.inn) } else { l.a.clone() };
+            ts.push((format!("{base}.lora_A.weight"), vec![l.r, l.inn], adata));
             ts.push((format!("{base}.lora_B.weight"), vec![l.out, l.r], bdata));
-            let short = KIND_PEFT[mi].rsplit('.').next().unwrap_or("");
+            let short = lay.peft_kind(mi).rsplit('.').next().unwrap_or("");
             if !modules.contains(&short) {
                 modules.push(short);
             }
@@ -1070,33 +1188,520 @@ fn export_peft(dir: &Path, base_model: &str, alpha: f32, lora: &[LayerLora], pla
 fn lora_from_adapter(ad: &lora_io::Adapter, c: &Cfg, n_layer: usize) -> Result<(Vec<LayerLora>, f32), String> {
     let mut scale: Option<f32> = None;
     let mut out = Vec::with_capacity(n_layer);
+    let mut check_scale = |s: f32| -> Result<(), String> {
+        match scale {
+            None => scale = Some(s),
+            Some(p) if p.to_bits() != s.to_bits() => return Err("the matrices of the adapter have different scales".to_string()),
+            _ => {}
+        }
+        Ok(())
+    };
+    // `B` of the engine layout (`[out, r]` row-major) as the trainer's `bt` (`[r, out]`)
+    let to_bt = |b: &[f32], r: usize, outd: usize| -> Vec<f32> {
+        let mut bt = vec![0f32; r * outd];
+        for o in 0..outd {
+            for k in 0..r {
+                bt[k * outd + o] = b[o * r + k];
+            }
+        }
+        bt
+    };
     for li in 0..n_layer {
         let mut m: [Option<Lora>; 7] = Default::default();
         for mi in 0..7 {
-            let Some(x) = ad.mat(li, mi) else { continue };
-            let (inn, outd) = c.dims(mi);
-            if x.in_dim != inn || x.out_dim != outd {
-                return Err(format!("layer {li} {}: the adapter shape does not match the model", KIND_GGUF[mi]));
+            if !c.has_slot(mi) {
+                continue;
             }
-            let r = x.rank;
-            let mut bt = vec![0f32; r * outd];
-            for o in 0..outd {
-                for k in 0..r {
-                    bt[k * outd + o] = x.b[o * r + k];
+            // the parts of the base matrix this slot adapts: one for a separate matrix, three for the fused q, k, v and two for gate, up
+            let parts: &[usize] = match mi {
+                M_Q if c.x.fused_qkv => &[M_Q, M_K, M_V],
+                M_G if c.x.fused_gate_up => &[M_G, M_U],
+                _ => std::slice::from_ref(&MAT_SLOTS[mi]),
+            };
+            let (inn, outd) = c.dims(mi);
+            let mut loaded: Vec<&lora_io::Mat> = Vec::new();
+            for &pi in parts {
+                if let Some(x) = ad.mat(li, pi) {
+                    loaded.push(x);
                 }
             }
-            match scale {
-                None => scale = Some(x.scale),
-                Some(s) if s.to_bits() != x.scale.to_bits() => return Err("the matrices of the adapter have different scales".to_string()),
-                _ => {}
+            if loaded.is_empty() {
+                continue;
             }
-            m[mi] = Some(Lora { r, inn, out: outd, a: x.a.clone(), bt });
+            if loaded.len() != parts.len() {
+                return Err(format!("layer {li} {}: the adapter changes only some of the parts of a fused matrix", KIND_GGUF[mi]));
+            }
+            let r = loaded[0].rank;
+            let mut b_all: Vec<f32> = Vec::with_capacity(outd * r);
+            let mut out_sum = 0usize;
+            for (j, x) in loaded.iter().enumerate() {
+                let (pin, pout) = c.mat_dims(parts[j]);
+                if x.in_dim != pin || x.out_dim != pout || x.rank != r {
+                    return Err(format!("layer {li} {}: the adapter shape does not match the model", KIND_GGUF[mi]));
+                }
+                // the parts of one fused pair share A (the loader copies it); different A means this is not a fused pair
+                if j > 0 && !bits_equal(&x.a, &loaded[0].a) {
+                    return Err(format!("layer {li} {}: the parts of a fused matrix do not share their A matrix", KIND_GGUF[mi]));
+                }
+                check_scale(x.scale)?;
+                b_all.extend_from_slice(&x.b);
+                out_sum += pout;
+            }
+            if out_sum != outd {
+                return Err(format!("layer {li} {}: the adapter shape does not match the model", KIND_GGUF[mi]));
+            }
+            m[mi] = Some(Lora { r, inn, out: outd, a: loaded[0].a.clone(), bt: to_bt(&b_all, r, outd) });
         }
         out.push(LayerLora { m });
     }
     let s = scale.ok_or("the adapter has no matrices")?;
     Ok((out, s))
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 8. The product interface (A24-LORAP1): what the server (`lora_job.rs`, `lora_train_api.rs`) asks of the trainer
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The trainer as the rest of the program sees it: plain types, no private item of this file leaks. Dense qwen2, qwen3 and llama
+/// GGUF files only (the export refuses the others); everything runs on the CPU, on its own thread (the caller's), and never touches
+/// the engine that serves the chat: the model is opened from the file by `run`, `inspect` and `compare`.
+pub(crate) mod product {
+    use super::*;
+    use crate::engine::ChatMsg;
+
+    /// The architectures the trainer covers (the dense text models; Mistral v0.3 is stored as `llama`). Mixture-of-experts and hybrid
+    /// models (Qwen3.5, LFM, gpt-oss, the MoE families) are refused.
+    pub const SUPPORTED: [&str; 7] = ["llama", "qwen2", "qwen3", "gemma3", "phi3", "granite", "smollm3"];
+
+    /// What the interface and the CLI say the trainer covers (English; the interface texts carry their own).
+    pub const COVERED_TEXT: &str = "dense Llama, Mistral, Qwen2, Qwen3, Gemma 3, Phi-3, Phi-4-mini, Granite 4.2 and SmolLM3 files";
+
+    /// The most steps between two checkpoints.
+    pub const CKPT_EVERY_MAX: u64 = 10;
+    /// The checkpoint is also written when this many seconds have passed.
+    pub const CKPT_SECS: f64 = 120.0;
+
+    /// Does the trainer cover this model file? `Ok(arch)`, or `Err(why_key)` (an interface key) saying why not. Reads the header only.
+    pub fn supports(path: &Path) -> Result<String, &'static str> {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if name.contains("-of-0") {
+            return Err("lora_why_split");
+        }
+        let g = Gguf::open_header(path).map_err(|_| "lora_why_unreadable")?;
+        let arch = arch_of(&g);
+        if !SUPPORTED.contains(&arch.as_str()) {
+            return Err("lora_why_arch");
+        }
+        let has_attn = g.tensors.contains_key("blk.0.attn_q.weight") || (arch == "phi3" && g.tensors.contains_key("blk.0.attn_qkv.weight"));
+        let has_ffn = g.tensors.contains_key("blk.0.ffn_gate.weight") || (arch == "phi3" && g.tensors.contains_key("blk.0.ffn_up.weight"));
+        if !has_attn || !has_ffn || g.tensors.contains_key("blk.0.ffn_gate_exps.weight") || g.tensors.contains_key("blk.0.ffn_up_exps.weight") {
+            return Err("lora_why_arch");
+        }
+        Ok(arch)
+    }
+
+    /// The tokens that open and close an assistant turn of the model's chat format (ChatML for Qwen and SmolLM3, the Llama 3 headers,
+    /// (Granite 4.2 dense is ChatML too), and for Gemma 3, Phi-3 and Mistral the opening as the model's own template renders it after a user message: the
+    /// generation prompt from the last role token on, so a newline that one template has and another does not is never guessed).
+    /// Written from the chat templates of these families; no real file of them was run.
+    pub(super) fn turn_markers(g: &Gguf, tok: &crate::native::tokenizer::Tokenizer) -> Result<TurnMarkers, String> {
+        let miss = |t: &str| format!("the model has no {t} token: its chat format is not covered by the trainer");
+        let arch = arch_of(g);
+        let from_template = |anchor: &str, end: &str| -> Result<TurnMarkers, String> {
+            let a = tok.lookup_text(anchor).ok_or_else(|| miss(anchor))?;
+            let e = tok.lookup_text(end).ok_or_else(|| miss(end))?;
+            let gp = tok.chat_prompt(&[ChatMsg { role: "user".to_string(), content: "hi".to_string() }]);
+            let at = gp.iter().rposition(|&t| t == a).ok_or_else(|| format!("the chat template of this model does not end with {anchor}: its chat format is not covered by the trainer"))?;
+            Ok(TurnMarkers { start: gp[at..].to_vec(), end: vec![e] })
+        };
+        match arch.as_str() {
+            "gemma3" => return from_template("<start_of_turn>", "<end_of_turn>"),
+            "phi3" => return from_template("<|assistant|>", "<|end|>"),
+            "llama" if tok.lookup_text("<|start_header_id|>").is_none() && tok.lookup_text("[/INST]").is_some() => return from_template("[/INST]", "</s>"),
+            _ => {}
+        }
+        if arch == "llama" {
+            let mut start = vec![tok.lookup_text("<|start_header_id|>").ok_or_else(|| miss("<|start_header_id|>"))?];
+            start.extend(tok.encode_plain("assistant"));
+            start.push(tok.lookup_text("<|end_header_id|>").ok_or_else(|| miss("<|end_header_id|>"))?);
+            start.extend(tok.encode_plain("\n\n"));
+            Ok(TurnMarkers { start, end: vec![tok.lookup_text("<|eot_id|>").ok_or_else(|| miss("<|eot_id|>"))?] })
+        } else {
+            let mut start = vec![tok.lookup_text("<|im_start|>").ok_or_else(|| miss("<|im_start|>"))?];
+            start.extend(tok.encode_plain("assistant\n"));
+            Ok(TurnMarkers { start, end: vec![tok.lookup_text("<|im_end|>").ok_or_else(|| miss("<|im_end|>"))?] })
+        }
+    }
+
+    /// Refuses a context longer than the one the model's short RoPE factors cover (Phi-3.5, Phi-4-mini switch to a `long` set above the
+    /// original context, which the trainer does not build).
+    fn ctx_check(c: &Cfg, ctx: usize) -> Result<(), String> {
+        if c.x.ctx_limit > 0 && ctx > c.x.ctx_limit {
+            return Err(crate::errcode::coded("err_lora_ctx_rope", &[&c.x.ctx_limit.to_string()], format!("This model changes its position encoding above {} tokens, which the trainer does not cover: use a context of {} or less.", c.x.ctx_limit, c.x.ctx_limit)));
+        }
+        Ok(())
+    }
+
+    /// The settings of one run (the screen's "advanced" box and the three modes fill them).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Params {
+        pub rank: usize,
+        pub alpha: f32,
+        pub lr: f32,
+        pub epochs: usize,
+        pub ctx: usize,
+        pub batch: usize,
+        pub seed: u64,
+    }
+
+    /// What `inspect` found out about a model and a data set (the data tokenized with the model's own template).
+    #[derive(Clone, Debug)]
+    pub struct Inspect {
+        pub arch: String,
+        pub n_layer: usize,
+        pub vocab: usize,
+        pub d: usize,
+        /// parameters of the layers (the seven adapted matrices' families) and of the output head
+        pub layer_params: u64,
+        pub head_params: u64,
+        pub file_bytes: u64,
+        pub examples: usize,
+        /// examples that count nothing (no assistant answer inside the context)
+        pub skipped: usize,
+        /// examples longer than the context (cut)
+        pub cut: usize,
+        pub tokens: u64,
+        pub counted: u64,
+        /// (context, peak GiB without checkpointing the layers, peak GiB with it) for a ladder of contexts
+        pub mem: Vec<(usize, f64, f64)>,
+        pub threads: usize,
+    }
+
+    fn to_msgs(e: &crate::lora_data::Example) -> Vec<ChatMsg> {
+        e.msgs.iter().map(|m| ChatMsg { role: m.role.clone(), content: m.content.clone() }).collect()
+    }
+
+    /// The contexts the memory plan is computed for (the asked one first).
+    pub fn ctx_ladder(ctx: usize) -> Vec<usize> {
+        let mut v = vec![ctx];
+        for c in [1024usize, 768, 512, 384, 256, 192, 128, 96, 64] {
+            if c < ctx {
+                v.push(c);
+            }
+        }
+        v
+    }
+
+    /// Opens the model file, tokenizes (at most `sample` examples, spread evenly) with its own chat template, applies the assistant-only
+    /// mask and computes the numbers of the estimate. No weight is read besides the header and the tokenizer.
+    pub fn inspect(path: &Path, data: &[crate::lora_data::Example], p: &Params, sample: usize) -> Result<Inspect, String> {
+        let arch = supports(path).map_err(|k| crate::errcode::coded("err_lora_arch", &[k], format!("This model cannot be trained here ({k}): only {} are covered.", COVERED_TEXT)))?;
+        let g = Gguf::open(path)?;
+        let (c, n_layer, vocab) = real_cfg(&g)?;
+        ctx_check(&c, p.ctx)?;
+        let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
+        let mk = turn_markers(&g, &tok)?;
+        let step = (data.len() / sample.max(1)).max(1);
+        let picked: Vec<&crate::lora_data::Example> = data.iter().step_by(step).take(sample).collect();
+        let (mut tokens, mut counted, mut skipped, mut cut) = (0u64, 0u64, 0usize, 0usize);
+        for e in &picked {
+            let ids = tok.chat_prompt(&to_msgs(e));
+            if p.ctx > 0 && ids.len() > p.ctx {
+                cut += 1;
+            }
+            match make_example(&ids, &mk, p.ctx, vocab, 0)? {
+                Some(ex) => {
+                    tokens += ex.tokens.len() as u64;
+                    counted += ex.counted as u64;
+                }
+                None => skipped += 1,
+            }
+        }
+        // scale the sample up to the whole set
+        let k = data.len() as f64 / picked.len().max(1) as f64;
+        let up = |x: u64| (x as f64 * k).round() as u64;
+        let file_bytes = crate::fit::weights_bytes_of(path);
+        let threads = rayon::current_num_threads();
+        let mem = ctx_ladder(p.ctx).into_iter().map(|t| {
+            let (_, no, ck) = memory_plan(&c, n_layer, vocab, t, p.rank, file_bytes as usize, threads);
+            (t, no, ck)
+        }).collect();
+        let layer_params = n_layer as u64 * (2 * c.d * c.qd() + 2 * c.d * c.kvd() + 3 * c.d * c.ff) as u64;
+        Ok(Inspect {
+            arch,
+            n_layer,
+            vocab,
+            d: c.d,
+            layer_params,
+            head_params: vocab as u64 * c.d as u64,
+            file_bytes,
+            examples: data.len(),
+            skipped: (skipped as f64 * k).round() as usize,
+            cut: (cut as f64 * k).round() as usize,
+            tokens: up(tokens),
+            counted: up(counted),
+            mem,
+            threads,
+        })
+    }
+
+    /// Everything one run needs. The data is the text of the conversations; the tokens are made here, the same way every time, so
+    /// a resumed run builds the very same examples (the checkpoint carries a fingerprint of them).
+    #[derive(Clone, Debug)]
+    pub struct RunSpec {
+        pub model_path: std::path::PathBuf,
+        pub train: Vec<crate::lora_data::Example>,
+        pub valid: Vec<crate::lora_data::Example>,
+        pub params: Params,
+        /// the checkpoint file: read when it exists (resume), written every few steps
+        pub ckpt_path: std::path::PathBuf,
+        pub ckpt_every: u64,
+        /// recompute each layer in the backward (less memory, about a third more time)
+        pub ckpt_layers: bool,
+        /// the folder where `adapter.gguf` is written when the run is done
+        pub out_dir: std::path::PathBuf,
+    }
+
+    /// A progress report (after every step, and once more when a checkpoint or a validation loss is made).
+    #[derive(Clone, Debug, Default)]
+    pub struct Update {
+        pub phase: &'static str,
+        pub step: u64,
+        pub steps: u64,
+        /// 1-based epoch of the step
+        pub epoch: u64,
+        pub epochs: u64,
+        pub loss_train: Option<f64>,
+        pub loss_valid: Option<f64>,
+        pub tokens_per_s: f64,
+        pub eta_s: Option<u64>,
+        pub checkpoint: bool,
+        /// `loss_valid` was computed just now (not carried over from an earlier epoch)
+        pub valid_fresh: bool,
+    }
+
+    #[derive(Clone, Debug)]
+    pub enum RunEnd {
+        /// every step done and the adapter written to `out_dir/adapter.gguf`
+        Done { steps: u64, loss_train: Option<f64>, loss_valid: Option<f64>, examples: usize },
+        /// the cancel flag was seen; a checkpoint at `step` was written
+        Interrupted { step: u64 },
+    }
+
+    fn train_cfg(p: &Params, c_d: usize, n_ex: usize, ckpt_layers: bool) -> TrainCfg {
+        let mut cfg = TrainCfg::basic(p.rank, p.alpha, HeadCfg::standard(c_d));
+        cfg.lr = p.lr;
+        cfg.batch_size = p.batch.max(1);
+        cfg.epochs = p.epochs.max(1);
+        cfg.seed = p.seed;
+        cfg.ckpt_layers = ckpt_layers;
+        let total = cfg.total_steps(n_ex);
+        cfg.warmup_steps = (total / 10).clamp(1, 30);
+        cfg
+    }
+
+    /// Trains (or resumes) and writes the adapter. Blocking: call it on a thread of its own. `cancel` is checked between examples; when
+    /// it is set the state after the last finished step is written to the checkpoint and `Interrupted` is returned.
+    pub fn run(spec: &RunSpec, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<RunEnd, String> {
+        let p = &spec.params;
+        let arch = supports(&spec.model_path).map_err(|k| crate::errcode::coded("err_lora_arch", &[k], format!("This model cannot be trained here ({k}): only {} are covered.", COVERED_TEXT)))?;
+        let mut up = Update { phase: "loading", epochs: p.epochs as u64, ..Default::default() };
+        on(&up);
+        let g = Gguf::open(&spec.model_path)?;
+        let (c, _n_layer, vocab) = real_cfg(&g)?;
+        ctx_check(&c, p.ctx)?;
+        let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
+        let mk = turn_markers(&g, &tok)?;
+        let render = |xs: &[crate::lora_data::Example]| -> Vec<Vec<u32>> { xs.iter().map(|e| tok.chat_prompt(&to_msgs(e))).collect() };
+        let (ex, _) = make_examples(&render(&spec.train), &mk, p.ctx, vocab)?;
+        let (vex, _) = make_examples(&render(&spec.valid), &mk, p.ctx, vocab)?;
+        if ex.is_empty() {
+            return Err(crate::errcode::coded("err_lora_no_answers", &[], "None of the examples has an answer that fits in the context. Raise the context or check the data."));
+        }
+        let cfg = train_cfg(p, c.d, ex.len(), spec.ckpt_layers);
+        let cx = Cx { par: true };
+        let mut m = tmodel_from_gguf(&g, p.rank, p.alpha, p.seed)?;
+        let np = param_count(&m.lora);
+        let fp = fingerprint(&cfg, &ex, np);
+        let total = cfg.total_steps(ex.len());
+        let spe = cfg.steps_per_epoch(ex.len()).max(1);
+        let mut st = if spec.ckpt_path.is_file() && !crate::lora_data::plant(38) { load_checkpoint(&spec.ckpt_path, fp, np, ex.len(), 0)? } else { TrainState::fresh(flatten_params(&m.lora)) };
+        let avg_len = (ex.iter().map(|e| e.tokens.len()).sum::<usize>() as f64 / ex.len() as f64).max(1.0);
+        let t0 = Instant::now();
+        let step0 = st.step;
+        let mut last_loss: Option<f64> = None;
+        let mut last_valid: Option<f64> = None;
+        let every = spec.ckpt_every.clamp(1, CKPT_EVERY_MAX);
+        up.phase = "training";
+        up.steps = total;
+        up.step = st.step;
+        on(&up);
+        loop {
+            if st.step >= total {
+                break;
+            }
+            let secs = t0.elapsed().as_secs_f64();
+            let done_here = st.step - step0;
+            let per_step = if done_here > 0 { secs / done_here as f64 } else { 0.0 };
+            let to_epoch_end = spe - (st.step % spe);
+            let by_time = if per_step > 0.0 { ((CKPT_SECS / per_step).floor() as u64).clamp(1, every) } else { 1 };
+            let chunk = by_time.min(to_epoch_end).min(total - st.step).max(1);
+            let end = {
+                let mut cb = |rec: &LogRec, s: &TrainState| {
+                    last_loss = Some(rec.loss);
+                    let secs = t0.elapsed().as_secs_f64();
+                    let n = (s.step - step0).max(1) as f64;
+                    let per = secs / n;
+                    let pos_per_step = cfg.batch_size as f64 * avg_len;
+                    on(&Update {
+                        phase: "training",
+                        step: s.step,
+                        steps: total,
+                        epoch: rec.epoch + 1,
+                        epochs: p.epochs as u64,
+                        loss_train: Some(rec.loss),
+                        loss_valid: None,
+                        tokens_per_s: if per > 0.0 { pos_per_step / per } else { 0.0 },
+                        eta_s: Some((per * (total - s.step) as f64).round() as u64),
+                        checkpoint: false,
+                        valid_fresh: false,
+                    });
+                };
+                train(cx, &mut m, &ex, &cfg, &mut st, cancel, Some(chunk), &mut cb)
+            };
+            match end {
+                TrainEnd::Failed(e) => return Err(e),
+                TrainEnd::Cancelled => {
+                    save_checkpoint(&spec.ckpt_path, &st, fp, 0)?;
+                    return Ok(RunEnd::Interrupted { step: st.step });
+                }
+                TrainEnd::Done | TrainEnd::PausedAt(_) => {}
+            }
+            let epoch_end = st.step % spe == 0;
+            let mut valid_fresh = false;
+            if epoch_end && !vex.is_empty() && !crate::lora_data::plant(40) {
+                load_params(&mut m.lora, &st.p)?;
+                last_valid = Some(eval_loss(cx, &m, &vex, &cfg.head));
+                valid_fresh = true;
+            }
+            // the chunk is the checkpoint interval (at most `every` steps, about `CKPT_SECS` seconds, never across an epoch end); the
+            // last state is written too, so a failed export can be retried from the checkpoint
+            save_checkpoint(&spec.ckpt_path, &st, fp, 0)?;
+            let secs = t0.elapsed().as_secs_f64();
+            let per = if st.step > step0 { secs / (st.step - step0) as f64 } else { 0.0 };
+            on(&Update {
+                phase: "training",
+                step: st.step,
+                steps: total,
+                epoch: (st.step.saturating_sub(1) / spe + 1).min(p.epochs as u64),
+                epochs: p.epochs as u64,
+                loss_train: last_loss,
+                loss_valid: last_valid,
+                tokens_per_s: if per > 0.0 { cfg.batch_size as f64 * avg_len / per } else { 0.0 },
+                eta_s: Some((per * (total - st.step) as f64).round() as u64),
+                checkpoint: true,
+                valid_fresh,
+            });
+        }
+        up.phase = "saving";
+        up.step = st.step;
+        on(&up);
+        load_params(&mut m.lora, &st.p)?;
+        std::fs::create_dir_all(&spec.out_dir).map_err(|e| format!("could not create {}: {e}", spec.out_dir.display()))?;
+        export_adapter_gguf_with(&spec.out_dir.join(if crate::lora_data::plant(39) { "adapter.bin" } else { "adapter.gguf" }), &ExportLayout::of(&c, &arch), p.alpha, &m.lora, ExpType::F32, 0)?;
+        Ok(RunEnd::Done { steps: st.step, loss_train: last_loss, loss_valid: last_valid, examples: ex.len() })
+    }
+
+    /// The adapter in the Hugging Face PEFT layout, as a zip of its two files (`adapter_model.safetensors`, `adapter_config.json`).
+    /// `base` is the model file the adapter was trained on (its shapes are needed to read the adapter back).
+    pub fn export_peft_zip(adapter: &Path, base: &Path) -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        let g = Gguf::open(base)?;
+        let (c, n_layer, _) = real_cfg(&g)?;
+        let ad = lora_io::load(adapter, &g, 1.0)?;
+        let (layers, scale) = lora_from_adapter(&ad, &c, n_layer)?;
+        let alpha = scale * rank_of(&layers) as f32;
+        let mut id = [0u8; 8];
+        let _ = getrandom::fill(&mut id);
+        let dir = std::env::temp_dir().join(format!("buriti-peft-{}-{}", std::process::id(), u64::from_le_bytes(id)));
+        let name = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "base-model".to_string());
+        let res = (|| -> Result<Vec<u8>, String> {
+            export_peft_with(&dir, &name, &ExportLayout::of(&c, &arch_of(&g)), alpha, &layers, 0)?;
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for f in ["adapter_config.json", "adapter_model.safetensors"] {
+                let bytes = std::fs::read(dir.join(f)).map_err(|e| format!("could not read {f}: {e}"))?;
+                z.start_file(f, zip::write::SimpleFileOptions::default()).map_err(|e| e.to_string())?;
+                z.write_all(&bytes).map_err(|e| e.to_string())?;
+            }
+            Ok(z.finish().map_err(|e| e.to_string())?.into_inner())
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        res
+    }
+
+    fn argmax_of(v: &[f32]) -> usize {
+        let mut b = 0usize;
+        for (i, x) in v.iter().enumerate() {
+            if *x > v[b] {
+                b = i;
+            }
+        }
+        b
+    }
+
+    /// Greedy answer of `me` to the chat prompt `prompt` (at most `n` new tokens, stops at `end` or when `cancel` is set).
+    fn greedy_text(me: &crate::native::model::Model, tok: &crate::native::tokenizer::Tokenizer, prompt: &[u32], end: u32, n: usize, cancel: &AtomicBool) -> String {
+        let mut s = me.new_session(prompt.len() + n + 8);
+        for (i, &t) in prompt.iter().enumerate() {
+            me.forward(&mut s, t, i, i + 1 == prompt.len());
+        }
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut pos = prompt.len();
+        for _ in 0..n {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let next = argmax_of(&s.logits) as u32;
+            if next == end {
+                break;
+            }
+            bytes.extend(tok.token_bytes(next));
+            me.forward(&mut s, next, pos, true);
+            pos += 1;
+        }
+        String::from_utf8_lossy(&bytes).trim().to_string()
+    }
+
+    /// The same question to the base model and to the base model with the adapter, greedy, short, one after the other (the base is
+    /// freed before the adapted copy is loaded). Returns `(base answer, adapted answer)`.
+    pub fn compare(base: &Path, adapter: &Path, prompt: &str, max_new: usize, cancel: &AtomicBool) -> Result<(String, String), String> {
+        supports(base).map_err(|k| crate::errcode::coded("err_lora_arch", &[k], format!("This model cannot be used here ({k}).")))?;
+        let g = Gguf::open(base)?;
+        let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
+        let mk = turn_markers(&g, &tok)?;
+        let end = *mk.end.last().ok_or("no end-of-turn token")?;
+        drop(g);
+        let ids = tok.chat_prompt(&[ChatMsg { role: "user".into(), content: prompt.to_string() }]);
+        let plain = crate::native::model::Model::load_with(base, false)?;
+        let a = greedy_text(&plain, &tok, &ids, end, max_new, cancel);
+        drop(plain);
+        let mut with = crate::native::model::Model::load_with(base, false)?;
+        let skipped = with.attach_lora(&[(adapter.to_path_buf(), 1.0)]);
+        if let Some((_, why)) = skipped.first() {
+            return Err(why.clone());
+        }
+        let b = greedy_text(&with, &tok, &ids, end, max_new, cancel);
+        Ok((a, b))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tests (test builds only: nothing below is part of the program)
+// ---------------------------------------------------------------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::model::lora_tests as lt;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 7. Fixtures of the tests
@@ -1747,7 +2352,7 @@ fn chk_export_roundtrip(plant: u32) -> Result<String, String> {
         return Err(format!("the PEFT configuration is wrong: {cfgj}"));
     }
     // refusals
-    if export_adapter_gguf(&dir.path("x.gguf"), "gemma3", alpha, &m.lora, ExpType::F32, plant).is_ok() {
+    if export_adapter_gguf(&dir.path("x.gguf"), "qwen35", alpha, &m.lora, ExpType::F32, plant).is_ok() {
         return Err("an unsupported architecture was exported".to_string());
     }
     if export_adapter_gguf(&dir.path("x.gguf"), "llama", 0.0, &m.lora, ExpType::F32, plant).is_ok() {
@@ -2086,3 +2691,185 @@ fn a21_lorafit_real_epoch() {
     }
     println!("A21 real done: the adapter is in {}; judge the text above (the signature {sig:?} is what the data teaches)", out_dir.display());
 }
+// ---------------------------------------------------------------------------------------------------------------------
+// A24-LORAP1: the product interface (`product`) on a synthetic qwen2 file (the one of `native/lora_tests.rs`), no download.
+// Planted bugs (`BURITI_PLANT_A24_LORAP1=<n>`, read by `crate::lora_data::plant`):
+//   38 a resume ignores the checkpoint file       -> a24_product_trains_resumes_from_its_checkpoint_bit_identically_and_exports
+//   39 the adapter is written to another file name -> a24_product_trains_resumes_from_its_checkpoint_bit_identically_and_exports
+//   40 the validation loss is never computed       -> a24_product_trains_resumes_from_its_checkpoint_bit_identically_and_exports
+// ---------------------------------------------------------------------------------------------------------------------
+
+fn a24_chats(from: usize, n: usize) -> Vec<crate::lora_data::Example> {
+    (from..from + n)
+        .map(|i| crate::lora_data::Example {
+            // a short system message of its own: without one the Qwen2 chat format injects the 68-character default, which this byte-level
+            // synthetic vocabulary turns into 68 tokens, and a 96-token context then ends before the first answer
+            msgs: vec![
+                crate::lora_data::Msg { role: "system".into(), content: "Be brief.".into() },
+                crate::lora_data::Msg { role: "user".into(), content: format!("What is {i} plus one?") },
+                crate::lora_data::Msg { role: "assistant".into(), content: format!("It is {}.", i + 1) },
+            ],
+        })
+        .collect()
+}
+
+fn a24_base(f: &lt::Files) -> std::path::PathBuf {
+    let p = f.path("base.gguf");
+    lt::write_base(&lt::base_weights("qwen2", 11), lt::F32, "qwen2", &p);
+    p
+}
+
+fn a24_params() -> product::Params {
+    product::Params { rank: 4, alpha: 8.0, lr: 2e-2, epochs: 4, ctx: 96, batch: 2, seed: 3 }
+}
+
+fn a24_spec(base: &Path, f: &lt::Files, tag: &str) -> product::RunSpec {
+    product::RunSpec { model_path: base.to_path_buf(), train: a24_chats(0, 10), valid: a24_chats(10, 3), params: a24_params(), ckpt_path: f.path(&format!("{tag}.ckpt")), ckpt_every: 3, ckpt_layers: false, out_dir: f.path(tag) }
+}
+
+#[test]
+fn a24_product_supports_inspects_and_finds_the_turn_markers() {
+    let f = lt::Files::new("a24inspect");
+    let base = a24_base(&f);
+    assert_eq!(product::supports(&base), Ok("qwen2".to_string()));
+    assert_eq!(product::supports(Path::new("model-00001-of-00002.gguf")), Err("lora_why_split"));
+    assert_eq!(product::supports(&f.path("missing.gguf")), Err("lora_why_unreadable"));
+    let g = Gguf::open(&base).unwrap();
+    let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g).unwrap();
+    let mk = product::turn_markers(&g, &tok).unwrap();
+    assert_eq!(mk.end.len(), 1);
+    assert_eq!(mk.start[0], tok.lookup_text("<|im_start|>").unwrap());
+    assert_eq!(mk.start.len(), 1 + tok.encode_plain("assistant\n").len());
+    let ins = product::inspect(&base, &a24_chats(0, 13), &a24_params(), 100).unwrap();
+    assert_eq!((ins.arch.as_str(), ins.n_layer, ins.vocab, ins.d, ins.examples), ("qwen2", 2, 259, 64, 13));
+    // 2 layers of q (64x64), k and v (64x32), o (64x64), gate, up (64x96) and down (96x64)
+    assert_eq!(ins.layer_params, 2 * (2 * 64 * 64 + 2 * 64 * 32 + 3 * 64 * 96));
+    assert_eq!(ins.head_params, 259 * 64);
+    assert!(ins.tokens > 0 && ins.counted > 0 && ins.counted < ins.tokens, "the mask counts only the answers: {} of {}", ins.counted, ins.tokens);
+    assert_eq!((ins.skipped, ins.cut), (0, 0));
+    assert_eq!(ins.mem.iter().map(|m| m.0).collect::<Vec<_>>(), vec![96, 64], "the ladder starts at the asked context");
+    assert!(ins.mem[0].1 > 0.0 && ins.mem[0].2 > 0.0 && ins.mem[0].1 >= ins.mem[1].1, "{:?}", ins.mem);
+    // a context too short for any answer: nothing counts
+    let short = product::inspect(&base, &a24_chats(0, 13), &product::Params { ctx: 5, ..a24_params() }, 100).unwrap();
+    assert_eq!(short.counted, 0);
+    assert_eq!(product::ctx_ladder(1024), vec![1024, 768, 512, 384, 256, 192, 128, 96, 64]);
+    assert_eq!(product::ctx_ladder(64), vec![64]);
+}
+
+#[test]
+fn a24_product_trains_resumes_from_its_checkpoint_bit_identically_and_exports() {
+    let f = lt::Files::new("a24run");
+    let base = a24_base(&f);
+    let never = AtomicBool::new(false);
+    // run A: straight through
+    let spec_a = a24_spec(&base, &f, "a");
+    let mut ups: Vec<product::Update> = Vec::new();
+    let end = product::run(&spec_a, &never, &mut |u| ups.push(u.clone())).expect("run A");
+    match end {
+        product::RunEnd::Done { steps, loss_train, loss_valid, examples } => {
+            assert_eq!((steps, examples), (20, 10));
+            assert!(loss_train.is_some_and(|l| l.is_finite()) && loss_valid.is_some_and(|l| l.is_finite()), "{loss_train:?} {loss_valid:?}");
+        }
+        other => panic!("run A did not finish: {other:?}"),
+    }
+    assert_eq!(ups.first().map(|u| u.phase), Some("loading"));
+    assert!(ups.iter().any(|u| u.phase == "saving"));
+    let trained: Vec<&product::Update> = ups.iter().filter(|u| u.phase == "training" && u.loss_train.is_some()).collect();
+    assert!(trained.windows(2).all(|w| w[0].step <= w[1].step), "the steps never go back");
+    assert_eq!(trained.last().unwrap().step, 20);
+    assert!((trained.last().unwrap().epoch, trained.last().unwrap().epochs) == (4, 4));
+    let fresh = ups.iter().filter(|u| u.valid_fresh && u.loss_valid.is_some()).count();
+    assert!(fresh >= 4, "the validation loss is computed at the end of every epoch: {fresh}");
+    assert!(ups.iter().any(|u| u.checkpoint), "checkpoints are reported");
+    // the mean loss of the steps of the first epoch against the last epoch (the steps, not the checkpoint reports that repeat the last one)
+    let per_step: Vec<f64> = trained.iter().filter(|u| !u.checkpoint).map(|u| u.loss_train.unwrap()).collect();
+    assert_eq!(per_step.len(), 20, "one report per step");
+    let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
+    let (first, last) = (mean(&per_step[..5]), mean(&per_step[15..]));
+    println!("a24 product run: mean loss of the first epoch {first:.4}, of the last {last:.4}");
+    assert!(last < first, "the loss must fall on a toy set it can memorise: {first} -> {last}");
+    let adapter_a = spec_a.out_dir.join("adapter.gguf");
+    assert!(adapter_a.is_file(), "the adapter is written to out_dir/adapter.gguf");
+    let g = Gguf::open(&base).unwrap();
+    let info = lora_io::inspect_against(&adapter_a, &g, true).expect("the own engine's loader accepts the adapter");
+    assert_eq!((info.rank_max, info.layers), (4, 2));
+
+    // run B: stopped after 7 steps, then resumed from the checkpoint file
+    let spec_b = a24_spec(&base, &f, "b");
+    let cancel = AtomicBool::new(false);
+    let end = product::run(&spec_b, &cancel, &mut |u| {
+        if u.phase == "training" && u.step >= 7 {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    })
+    .expect("run B");
+    assert!(matches!(end, product::RunEnd::Interrupted { step: 7 }), "{end:?}");
+    assert!(spec_b.ckpt_path.is_file(), "a stop writes the checkpoint");
+    assert!(!spec_b.out_dir.join("adapter.gguf").exists(), "no adapter from a stopped run");
+    let mut ups_c: Vec<product::Update> = Vec::new();
+    let end = product::run(&spec_b, &never, &mut |u| ups_c.push(u.clone())).expect("run C");
+    assert!(matches!(end, product::RunEnd::Done { steps: 20, .. }), "{end:?}");
+    let first_training = ups_c.iter().find(|u| u.phase == "training").unwrap();
+    assert_eq!(first_training.step, 7, "the resumed run must start from the checkpoint, not from step 0");
+    assert_eq!(std::fs::read(&adapter_a).unwrap(), std::fs::read(spec_b.out_dir.join("adapter.gguf")).unwrap(), "a stopped and resumed run gives the very same adapter, bit for bit");
+
+    // a checkpoint of other settings is refused, not used
+    let mut other = spec_b.clone();
+    other.params.epochs = 5;
+    let e = product::run(&other, &never, &mut |_| {}).unwrap_err();
+    assert!(e.contains("another run"), "{e}");
+
+    // no answer inside the context, and a model that is not covered: coded errors
+    let mut tiny_ctx = a24_spec(&base, &f, "c5");
+    tiny_ctx.params.ctx = 5;
+    let e = product::run(&tiny_ctx, &never, &mut |_| {}).unwrap_err();
+    assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_lora_no_answers"), "{e}");
+    let mut gone = a24_spec(&base, &f, "gone");
+    gone.model_path = f.path("missing.gguf");
+    let e = product::run(&gone, &never, &mut |_| {}).unwrap_err();
+    assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_lora_arch"), "{e}");
+}
+
+#[test]
+fn a24_product_exports_peft_and_compares_the_base_with_the_adapter() {
+    let f = lt::Files::new("a24export");
+    let base = a24_base(&f);
+    let never = AtomicBool::new(false);
+    let mut spec = a24_spec(&base, &f, "x");
+    spec.params.epochs = 1;
+    product::run(&spec, &never, &mut |_| {}).expect("a short run");
+    let adapter = spec.out_dir.join("adapter.gguf");
+    // PEFT: a zip with the two files; the configuration carries the rank and the alpha of the run
+    let bytes = product::export_peft_zip(&adapter, &base).expect("peft zip");
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
+    let mut names: Vec<String> = z.file_names().map(str::to_string).collect();
+    names.sort();
+    assert_eq!(names, vec!["adapter_config.json", "adapter_model.safetensors"]);
+    let mut cfg = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("adapter_config.json").unwrap(), &mut cfg).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&cfg).unwrap();
+    assert_eq!((v["r"].as_u64(), v["lora_alpha"].as_f64()), (Some(4), Some(8.0)), "{cfg}");
+    let mut st = Vec::new();
+    std::io::Read::read_to_end(&mut z.by_name("adapter_model.safetensors").unwrap(), &mut st).unwrap();
+    let ts = parse_safetensors(&st).expect("safetensors");
+    assert!(ts.contains_key("base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight"), "{:?}", ts.keys().take(3).collect::<Vec<_>>());
+    assert_eq!(ts["base_model.model.model.layers.1.mlp.down_proj.lora_B.weight"].0, vec![64, 4]);
+    // the zip of an adapter that does not fit the base is an error, not a broken file
+    assert!(product::export_peft_zip(&f.path("missing.gguf"), &base).is_err());
+    // compare: greedy, so the same question gives the same two answers twice, each short
+    let (a1, b1) = product::compare(&base, &adapter, "What is 3 plus one?", 6, &never).expect("compare");
+    let (a2, b2) = product::compare(&base, &adapter, "What is 3 plus one?", 6, &never).expect("compare again");
+    assert_eq!((a1.as_str(), b1.as_str()), (a2.as_str(), b2.as_str()), "greedy answers are repeatable");
+    assert!(a1.len() < 400 && b1.len() < 400);
+    println!("a24 compare: base {a1:?}, adapted {b1:?}");
+    // a stopped comparison answers with what it has
+    let stop = AtomicBool::new(true);
+    let (a3, b3) = product::compare(&base, &adapter, "hi", 6, &stop).expect("a stopped compare");
+    assert!(a3.is_empty() && b3.is_empty());
+}
+}
+
+/// A25-LORAARCH: the trainer and the export on more architectures (Llama 3 factors, Gemma 3, Phi-3, Granite 4.2, SmolLM3).
+#[cfg(test)]
+#[path = "lora_arch_tests.rs"]
+mod arch_tests;

@@ -9,6 +9,16 @@ use rayon::prelude::*;
 // para enxergar os itens privados deste (Tensor, Session, matvec/matmat...).
 #[path = "prefix_kv.rs"]
 mod prefix_kv; // on-disk prefix cache access (D272)
+// Pipeline stages (a22, item 76): run only the layers [lo, hi) of a dense model; own file, same child-module pattern.
+#[path = "stage.rs"]
+pub(crate) mod stage;
+#[cfg(test)]
+#[path = "stage_tests.rs"]
+pub(crate) mod stage_tests;
+// Loader smoke test over the synthetic mini models of tools/gguf-synth.js (a24, item 11).
+#[cfg(test)]
+#[path = "synth_tests.rs"]
+mod synth_tests;
 #[path = "starcoder2.rs"]
 pub(crate) mod starcoder2;
 
@@ -67,6 +77,11 @@ pub(crate) mod gemma4_tests;
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
+
+/// Gemma 3 attention scale (27B rule and the `gemma3.attention.scale` key) against an f64 reference (round a24).
+#[cfg(test)]
+#[path = "gemma3_scale_tests.rs"]
+mod gemma3_scale_tests;
 
 /// GLM-OCR text model against a naive f64 reference on a synthetic model.
 #[cfg(test)]
@@ -220,6 +235,12 @@ pub(crate) fn a19_plant(name: &str) -> u32 {
 #[cfg(test)]
 pub(crate) fn a20_plant(name: &str) -> u32 {
     std::env::var(format!("BURITI_PLANT_A20_{name}")).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Planted bugs of the round a24 tests: the value of `BURITI_PLANT_A24_<name>` (0 = off). Test builds only.
+#[cfg(test)]
+pub(crate) fn a24_plant(name: &str) -> u32 {
+    std::env::var(format!("BURITI_PLANT_A24_{name}")).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 /// Ponteiro mutável que pode atravessar threads: o `matmat` o usa para que cada tarefa escreva só nas
@@ -450,7 +471,7 @@ pub struct Session {
     pub(crate) rec: Option<qwen35::RecSlot>,
     /// QSA indexer cache of Qwen3.8-Flash-Next: per layer `raw key | pooled key` per position as f16 (empty for every other layer and model)
     ix: Vec<Vec<u16>>,
-    /// Gemma 4 sliding buffer (`gemma4.rs`): the first position held in row 0 of the sliding layers, and their window (0 = no buffer in this session)
+    /// Gemma 4 sliding buffer (`gemma4.rs`; also the LFM2/LFM3 one of `qwen35.rs`, A24): the first position held in row 0 of the sliding layers, and their window (0 = no buffer in this session)
     pub(crate) g4_base: usize,
     pub(crate) g4_window: usize,
     ctx: usize,
@@ -462,6 +483,8 @@ pub struct Session {
     q8: bool,
     /// indexer keys of the `glm-dsa` full layers (f32, `ctx * key_length` per full layer, empty elsewhere)
     gidx: Vec<Vec<f32>>,
+    /// pipeline stage input/output of the call in progress (`stage.rs`); `None` for every ordinary session and between calls
+    pub(crate) stage_io: Option<stage::StageIo>,
     x: Vec<f32>,
     xn: Vec<f32>,
     tmp: Vec<f32>,
@@ -528,10 +551,21 @@ impl Model {
 
     /// The model of an already opened GGUF (a mapped file or the in-memory one of a model folder).
     pub fn from_gguf(g: Gguf, repack: bool) -> Result<Model, String> {
+        Self::from_gguf_stage(g, repack, None)
+    }
+
+    /// `from_gguf` that can load only the layers `[lo, hi)` of a plain dense model (pipeline stage, `stage.rs`): the other layers
+    /// become empty placeholders (no tensor is looked up, no norm is read, nothing is repacked, so their weights are never
+    /// touched), the embedding is loaded only by the first stage and the output head and its norm only by the last.
+    /// `None` = the whole model, exactly as before.
+    pub(crate) fn from_gguf_stage(g: Gguf, repack: bool, range: Option<(usize, usize)>) -> Result<Model, String> {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
         let repack = repack && !((arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next") && too_big_to_copy(g.mmap.len()));
+        if range.is_some() {
+            stage::check_arch(&arch)?;
+        }
         if arch == "laguna" {
             return lag::load(g, repack);
         }
@@ -590,6 +624,10 @@ impl Model {
         let n_layer = g.u64(&key("block_count"))? as usize;
         // GLM-OCR: the last `nextn_predict_layers` blocks are the multi-token-prediction head, not part of the forward pass (llama.cpp skips them)
         let n_layer = if arch == "glm4" { n_layer.saturating_sub(g.u64(&key("nextn_predict_layers")).unwrap_or(0) as usize) } else { n_layer };
+        let span = match range {
+            Some((lo, hi)) => Some(stage::Span::new(lo, hi, n_layer)?),
+            None => None,
+        };
         let n_embd = g.u64(&key("embedding_length"))? as usize;
         let mut n_ff = g.u64(&key("feed_forward_length"))? as usize;
         let n_head = g.u64(&key("attention.head_count"))? as usize;
@@ -661,6 +699,8 @@ impl Model {
             g.f64(&key("attention.scale")).unwrap_or(0.0) as f32
         } else if gemma2 && n_layer == 46 {
             1.0 / ((n_embd / n_head) as f32).sqrt()
+        } else if gemma {
+            gemma3_att_scale(g.f64(&key("attention.scale")), n_layer, n_embd, n_head)
         } else {
             0.0
         };
@@ -712,12 +752,21 @@ impl Model {
         // vieses de Q/K/V: o Qwen2 tem, o Llama não (vetor vazio = sem viés)
         let vopt = |name: &str| if g.tensors.contains_key(name) { load_vec(&g, name) } else { Ok(Vec::new()) };
 
-        let embd = t("token_embd.weight")?;
-        let output = match t("output.weight") {
-            Ok(o) => o,
-            Err(_) => t("token_embd.weight")?, // embeddings compartilhados
+        // pipeline stage: the embedding only for the first stage (and for the last one when the head is tied to it), the head only for the last
+        let (need_embd, need_head) = match span {
+            Some(sp) => (sp.first || (sp.last && !g.tensors.contains_key("output.weight")), sp.last),
+            None => (true, true),
         };
-        if embd.cols != n_embd || embd.rows < n_vocab || output.cols != n_embd {
+        let embd = if need_embd { t("token_embd.weight")? } else { stage::empty_tensor() };
+        let output = if !need_head {
+            stage::empty_tensor()
+        } else {
+            match t("output.weight") {
+                Ok(o) => o,
+                Err(_) => t("token_embd.weight")?, // embeddings compartilhados
+            }
+        };
+        if (need_embd && (embd.cols != n_embd || embd.rows < n_vocab)) || (need_head && output.cols != n_embd) {
             return Err("unexpected shape of token_embd/output".into());
         }
 
@@ -730,6 +779,10 @@ impl Model {
         let kv_dim = n_kv * head_dim;
         let mut layers = Vec::with_capacity(n_layer);
         for i in 0..n_layer {
+            if span.is_some_and(|sp| !sp.owns(i)) && !stage::skip_disabled() {
+                layers.push(stage::placeholder_layer());
+                continue;
+            }
             let p = |s: &str| format!("blk.{i}.{s}");
             // Q, K e V podem vir fundidos num só tensor (Phi-3): linhas [Q | K | V]; gate e up também
             // (`ffn_up` com 2·n_ff linhas: [gate | up]). As linhas são contíguas, então são "fatias".
@@ -819,7 +872,7 @@ impl Model {
             }
             layers.push(l);
         }
-        let out_norm = v("output_norm.weight")?;
+        let out_norm = if need_head { v("output_norm.weight")? } else { Vec::new() };
         // Reempacotamento Q4_K (E5/D48), uma vez, aqui: pesos das camadas, nunca o embedding/saída.
         let (mut n_rep, mut rep_src, mut rep_dst) = (0usize, 0usize, 0usize);
         let mut by_dtype = vec![0usize; Dtype::COUNT];
@@ -966,7 +1019,7 @@ impl Model {
         self.lora = None;
         let arch = self.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
         let why_not = (self.sc2.is_some() || self.q35.is_some() || self.q4x.is_some() || self.cfg.n_expert > 0 || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
-            .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, llama). Use the llama.cpp engine.")));
+            .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
         let mut loaded = Vec::new();
         for (path, scale) in entries.iter().filter(|(_, s)| *s > 0.0) {
             match why_not.clone().map_or_else(|| lora::load(path, &self.gguf, *scale), Err) {
@@ -1007,6 +1060,10 @@ impl Model {
 
     /// Does layer `i` keep a KV cache? (every layer, except the Gated DeltaNet layers of Qwen3.5)
     fn has_kv(&self, i: usize) -> bool {
+        // a pipeline stage keeps no KV for the layers it does not own (their `Layer` is an empty placeholder, `stage.rs`)
+        if !stage::kv_owned(&self.layers, i) {
+            return false;
+        }
         self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i))
     }
 
@@ -1035,7 +1092,7 @@ impl Model {
         let kv_dim = c.n_kv * c.head_dim;
         // DeepSeek-V2 (MLA): one K row of `rank + rope` values per position and layer holds the whole cache (`v` stays empty)
         let mla_dim = self.ds2.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.glm.as_ref().map_or(0, |d| d.dims.cache_dim());
-        let f16_len = |i: usize| if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
+        let f16_len = |i: usize| if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !q8 && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
             tokens: Vec::new(),
@@ -1046,11 +1103,12 @@ impl Model {
             rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
             g4_base: 0,
-            g4_window: self.g4.as_ref().map_or(0, |g| g.ring_window(ctx)),
+            g4_window: self.g4.as_ref().map_or_else(|| self.q35.as_ref().map_or(0, |q| q.ring_window(ctx)), |g| g.ring_window(ctx)),
             ctx,
             // Qwen3.5: only the full-attention layers keep a KV cache
             k: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),
             v: (0..c.n_layer).map(|i| vec![0u16; if mla_dim > 0 { 0 } else { f16_len(i) }]).collect(),
+            stage_io: None,
             gidx: (0..c.n_layer).map(|i| vec![0f32; self.glm.as_ref().map_or(0, |d| match &d.next { Some(nx) => glm_next::gidx_len(nx, d, i, ctx), None if d.layers[i].idx.is_some() => ctx * d.idx_dim, None => 0 })]).collect(),
             kq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
             vq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
@@ -1235,15 +1293,22 @@ impl Model {
         let mm = &self.gguf.mmap[..];
         assert!(start + n <= s.ctx && tokens.iter().all(|&t| (t as usize) < c.n_vocab));
 
+        // pipeline stage (`stage.rs`): a stage that is not the first starts from the hidden vectors of the stage before it
+        let stage_io = s.stage_io.take();
         let mut x = vec![0.0f32; n * n_embd];
-        for (i, &tok) in tokens.iter().enumerate() {
-            dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
-        }
-        if c.embed_scale != 1.0 {
-            x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
-        }
-        for (i, v) in embds {
-            x[i * n_embd..(i + 1) * n_embd].copy_from_slice(&v[..n_embd]);
+        if let Some(st) = stage_io.as_ref().filter(|st| !st.first) {
+            assert_eq!(st.input.len(), n * n_embd, "stage input of the wrong size");
+            x.copy_from_slice(&st.input);
+        } else {
+            for (i, &tok) in tokens.iter().enumerate() {
+                dequant_row(self.embd.dtype, self.embd.row(mm, tok as usize), &mut x[i * n_embd..(i + 1) * n_embd]);
+            }
+            if c.embed_scale != 1.0 {
+                x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
+            }
+            for (i, v) in embds {
+                x[i * n_embd..(i + 1) * n_embd].copy_from_slice(&v[..n_embd]);
+            }
         }
         let mut xn = vec![0.0f32; n * n_embd];
         let mut q = vec![0.0f32; n * q_dim];
@@ -1279,6 +1344,10 @@ impl Model {
         }
 
         for (li, l) in self.layers.iter().enumerate() {
+            // pipeline stage: a layer this stage does not own is an empty placeholder; nothing of it is read
+            if !stage::owns_layer(&self.layers, li) {
+                continue;
+            }
             // ---- atenção
             for i in 0..n {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
@@ -1409,6 +1478,15 @@ impl Model {
             }
         }
 
+        // pipeline stage: a stage that is not the last hands its hidden vectors (f32, no norm, no head) to the next one
+        if let Some(mut st) = stage_io {
+            if !st.last {
+                st.output = x;
+                s.stage_io = Some(st);
+                return;
+            }
+            s.stage_io = Some(st);
+        }
         if let Some(h) = hidden {
             let base = h.len();
             h.resize(base + n * n_embd, 0.0);
@@ -1669,6 +1747,28 @@ pub static MV_NS: [std::sync::atomic::AtomicU64; Dtype::COUNT] = [const { std::s
 pub static MV_BYTES: [std::sync::atomic::AtomicU64; Dtype::COUNT] = [const { std::sync::atomic::AtomicU64::new(0) }; Dtype::COUNT];
 
 /// RMSNorm no próprio vetor (normas por cabeça de Q/K). A mesma conta de `rmsnorm`.
+/// Attention scale of a Gemma 3 file (0 = the default 1/sqrt(head_dim)). llama.cpp b12606 (`llama-model.cpp`): the 27B
+/// (62 layers) scales by 1/sqrt(n_embd / n_head) = 1/sqrt(query_pre_attn_scalar), every other size by 1/sqrt(head_dim); the
+/// GGUF has no key for it. The own key `gemma3.attention.scale` (written by the folder route when `query_pre_attn_scalar`
+/// differs from head_dim, see `hfmodel/arch.rs`) wins when present, so a folder of any size can carry the scalar.
+pub(crate) fn gemma3_att_scale(key: Option<f64>, n_layer: usize, n_embd: usize, n_head: usize) -> f32 {
+    // planted bugs of the a24 tests (BURITI_PLANT_A24_GSCALE=1 no scale at all, 2 the key is ignored, 3 the 62-layer rule is missing)
+    #[cfg(test)]
+    let (plant, key) = (a24_plant("GSCALE"), if a24_plant("GSCALE") == 2 { None } else { key });
+    #[cfg(not(test))]
+    let plant = 0;
+    if plant == 1 {
+        return 0.0;
+    }
+    if let Some(k) = key.filter(|k| k.is_finite() && *k > 0.0) {
+        return k as f32;
+    }
+    if n_layer == 62 && plant != 3 && n_head > 0 {
+        return 1.0 / ((n_embd / n_head) as f32).sqrt();
+    }
+    0.0
+}
+
 fn rmsnorm_inplace(v: &mut [f32], w: &[f32], eps: f32) {
     let ss = dot_f32(v, v) / v.len() as f32;
     let inv = 1.0 / (ss + eps).sqrt();
@@ -2918,6 +3018,10 @@ impl Model {
         // Qwen3-VL (3D positions, DeepStack) does not exist in the shaders
         if self.mrope.is_some() {
             return Err(crate::errcode::coded("err_gpu_vl", &[], "Qwen3-VL models run on the CPU only"));
+        }
+        // Gemma 3 27B (attention scale 1/sqrt(n_embd / n_head)): the dense GPU shaders always use 1/sqrt(head_dim)
+        if self.cfg.gelu && self.cfg.att_scale > 0.0 && self.g4.is_none() {
+            return Err("Gemma 3 models with their own attention scale (27B) run on the CPU only".into());
         }
         // Gemma 2 (soft capping) não existe nos shaders: recusa em vez de calcular errado
         if self.cfg.att_softcap != 0.0 || self.cfg.final_softcap != 0.0 {

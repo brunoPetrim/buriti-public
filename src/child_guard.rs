@@ -27,6 +27,41 @@ pub fn before_spawn(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Same as [`before_spawn`] for a `std::process::Command` (the LoRA training child is started from a plain thread).
+pub fn before_spawn_std(cmd: &mut std::process::Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+        }
+        const PR_SET_PDEATHSIG: i32 = 1;
+        const SIGKILL: std::ffi::c_ulong = 9;
+        // SAFETY: as in `before_spawn`; prctl is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                prctl(PR_SET_PDEATHSIG, SIGKILL);
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
+}
+
+/// Same as [`after_spawn`] for a `std::process::Child`.
+pub fn after_spawn_std(child: &std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        if !job::assign(child.as_raw_handle().cast()) {
+            eprintln!("[lora] could not tie the training process to Buriti; it may outlive a forced exit");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = child;
+}
+
 /// To be called after `spawn`. Failure is not an error: the engine still works.
 pub fn after_spawn(child: &Child) {
     #[cfg(windows)]

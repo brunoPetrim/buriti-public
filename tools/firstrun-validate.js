@@ -214,7 +214,7 @@ async function run(opts) {
           need(Buffer.compare(fs.readFileSync(path.join(a.dir, "key.bin")), keyBin) === 0, "key.bin changed");
           // another history key cannot read it
           const prof2 = mk("fr-other-profile");
-          const c2 = await startOk({ exe, home: a.home, keyFile: path.join(prof2, "Buriti", "key.bin"), env: {} });
+          const c2 = await startOk({ exe, home: a.home, keyFile: path.join(prof2, "Buriti", "key.bin"), env: { BURITI_ALLOW_MULTI: "1" } }); // b still runs on this home: skip the single-instance lock (src/instance.rs)
           const g2 = await c2.json("GET", "/api/chats/" + c.j.id);
           need(g2.status !== 200 && !JSON.stringify(g2.text).includes(marker), "a chat was readable with another key: status " + g2.status);
           const code = L.codeOf(g2.text);
@@ -311,7 +311,7 @@ async function run(opts) {
           });
           if (first && first.ok) {
             await rec.step("a SECOND instance on the same data folder runs on yet another port (both answer; the first token is refused by the second)", async () => {
-              const second = await portStart(home, kd);
+              const second = await portStart(home, kd, { BURITI_ALLOW_MULTI: "1" }); // two servers on one home on purpose (src/instance.rs)
               try {
                 need(second.port !== first.port && second.port !== 8421, "ports " + first.port + " and " + second.port);
                 const r1 = await first.json("GET", "/api/settings");

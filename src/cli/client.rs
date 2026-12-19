@@ -199,6 +199,12 @@ impl Client {
         Self::value(self.send(self.http.get(self.url(path)).query(query).timeout(Duration::from_secs(120))).await?).await
     }
 
+    /// The bytes of a download (an exported adapter).
+    pub async fn get_bytes(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>, CliError> {
+        let r = self.send(self.http.get(self.url(path)).query(query).timeout(Duration::from_secs(600))).await?;
+        r.bytes().await.map(|b| b.to_vec()).map_err(|e| CliError::fail(format!("the download failed: {e}")))
+    }
+
     pub async fn post(&self, path: &str, body: &Value) -> Result<Value, CliError> {
         Self::value(self.send(self.http.post(self.url(path)).json(body).timeout(Duration::from_secs(600))).await?).await
     }

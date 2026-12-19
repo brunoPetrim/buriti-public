@@ -225,7 +225,141 @@
     return -1;
   }
 
-  const Logic = { IMG_LIMITS, imgDefaultPick, commonSizes, defaultSize, readSteps, readSeed, whyNotStartImg, imgMetrics, imgSpeedNote, imgStage, imgAnnounceFor, imgViewSig, imgFileName, tabNav, DEFAULT_LIMITS, defaultPick, whyNotStart, clampTemp, fmtMs, fmtSpeed, metrics, speedNote, announceFor, viewSig, isActive };
+  // ============================================================================================ video tab: pure logic (A23-CMPVID-1)
+  const VID_LIMITS = { prompt_max: 4000, seed_max: 9007199254740991, long_secs: 600 };
+
+  // the sizes ("WxH") both models make, in the order of model A; the default is the default of A when B makes it too, else the first common one ("" = none)
+  function vidCommonSizes(ma, mb) {
+    if (!ma || !mb) return [];
+    return (ma.sizes || []).filter((s) => (mb.sizes || []).includes(s));
+  }
+  function vidDefaultSize(ma, mb) {
+    const c = vidCommonSizes(ma, mb);
+    if (!c.length) return "";
+    return c.includes(ma.default_size) ? ma.default_size : c[0];
+  }
+  // the seconds both models make: the shorter default and the shorter maximum, one decimal (rounded down)
+  const secs1 = (m, frames) => (m && m.fps > 0 ? Math.floor((frames / m.fps) * 10 + 1e-6) / 10 : 0);
+  function vidSeconds(ma, mb) {
+    if (!ma || !mb) return { def: 0, max: 0 };
+    return { def: Math.min(secs1(ma, ma.frames_default), secs1(mb, mb.frames_default)), max: Math.min(secs1(ma, ma.frames_max), secs1(mb, mb.frames_max)) };
+  }
+  // the seconds field: empty = the default of the pair; else a number above 0 up to the most both make (one decimal; a comma is accepted)
+  function readSeconds(v, ma, mb) {
+    const lim = vidSeconds(ma, mb);
+    const t = String(v == null ? "" : v).trim().replace(",", ".");
+    if (!t) return { ok: true, seconds: lim.def, max: lim.max };
+    if (!/^\d{1,3}(\.\d)?$/.test(t) || Number(t) <= 0 || Number(t) > lim.max) return { ok: false, max: lim.max };
+    return { ok: true, seconds: Number(t), max: lim.max };
+  }
+  const vidFrames = (m, seconds) => Math.max(1, Math.round(seconds * (m ? m.fps : 1)));
+
+  // why the Compare button of the video tab is off ("" = it can start); st = { cat, a, b, prompt, running }
+  function whyNotStartVid(st) {
+    if (!st.cat) return "cmp_vid_why_loading";
+    if (!st.cat.ready) return "cmp_vid_why_not_ready";
+    if (st.running) return "cmp_vid_why_busy";
+    if ((st.cat.models || []).length < 2) return "cmp_vid_why_models";
+    const ma = imgById(st.cat, st.a), mb = imgById(st.cat, st.b);
+    if (!ma || !mb) return "cmp_vid_why_pick";
+    if (st.a === st.b) return "cmp_vid_why_same";
+    if (!String(st.prompt || "").trim()) return "cmp_vid_why_prompt";
+    if (!vidCommonSizes(ma, mb).length) return "cmp_vid_why_size";
+    if ([ma, mb].some((m) => m.fit && m.fit.verdict === "no_fit")) return "cmp_vid_why_ram";
+    return "";
+  }
+
+  // "about 45 s", "about 12 min", "about 2 h 10 min": the TIME verdict in words (the estimate is arithmetic, never a promise)
+  function fmtEta(sec) {
+    if (sec == null || !isFinite(sec) || sec < 0) return "";
+    if (sec < 90) return Math.max(1, Math.round(sec)) + " s";
+    const min = Math.round(sec / 60);
+    if (min < 90) return min + " min";
+    const h2 = Math.floor(min / 60), m2 = min % 60;
+    return h2 + " h" + (m2 ? " " + m2 + " min" : "");
+  }
+  // the lines of the time verdict, one per model: { key, vars } (unknown = it cannot tell)
+  function vidEstimateLines(est) {
+    if (!est || !est.sides) return [];
+    return est.sides.map((s, i) => (s.seconds == null
+      ? { key: "cmp_vid_est_unknown", vars: { name: s.name } }
+      : { key: "cmp_vid_est_line", vars: { name: s.name, v: fmtEta(s.seconds), n: i + 1 } }));
+  }
+  // the clip is expected to take more than the limit in at least one model: the person has to say yes first
+  const vidNeedsConfirm = (est) => !!est && est.long === true;
+
+  // the lines under a clip's name: time (when it is over), size, length, steps, seed
+  function vidMetrics(s) {
+    const out = [];
+    if (s.total_ms != null) out.push({ key: "cmp_vid_m_time", vars: { v: fmtMs(s.total_ms) } });
+    if (s.width != null) out.push({ key: "cmp_vid_m_size", vars: { w: s.width, h: s.height } });
+    if (s.frames != null) out.push({ key: "cmp_vid_m_frames", vars: { n: s.frames, fps: s.fps } });
+    if (s.steps != null) out.push({ key: "cmp_vid_m_steps", vars: { n: s.steps } });
+    if (s.seed != null) out.push({ key: "cmp_vid_m_seed", vars: { n: s.seed } });
+    return out;
+  }
+  // which model was faster (both clips done): ratio at least 1.1, else "about the same"; the time includes loading the model
+  function vidSpeedNote(v) {
+    if (!v || v.status === "running") return null;
+    const [a, b] = v.sides || [];
+    if (!a || !b || a.status !== "done" || b.status !== "done" || !(a.total_ms > 0) || !(b.total_ms > 0)) return null;
+    const x = Math.max(a.total_ms, b.total_ms) / Math.min(a.total_ms, b.total_ms);
+    if (x < 1.1) return { key: "cmp_vid_similar", vars: {} };
+    return { key: "cmp_vid_faster", vars: { name: a.total_ms < b.total_ms ? a.name : b.name, x: x.toFixed(1) } };
+  }
+  // the line of a clip that is being made: { key, vars }
+  function vidStage(s) {
+    if (!s) return { key: "cmp_vid_stage_text", vars: {} };
+    if (s.stage === "denoise") return { key: "cmp_vid_stage_denoise", vars: { step: Math.min((s.step || 0) + 1, s.steps || 1), steps: s.steps || 1 } };
+    if (s.stage === "decode") return { key: "cmp_vid_stage_decode", vars: {} };
+    if (s.stage === "encode") return { key: "cmp_vid_stage_encode", vars: {} };
+    if (s.stage === "other") return { key: "cmp_vid_stage_other", vars: {} };
+    return { key: "cmp_vid_stage_text", vars: {} };
+  }
+  // the one thing to announce when the state moved from prev to next (null = nothing); a poll that changed nothing never speaks
+  function vidAnnounceFor(prev, next) {
+    if (!next) return null;
+    const fresh = !prev || prev.run !== next.run;
+    const cur = next.sides && next.sides[next.current];
+    if (next.status === "running") {
+      if (fresh) return { key: "cmp_vid_a_start", vars: {} };
+      const pc = prev.sides && prev.sides[prev.current];
+      if (prev.current !== next.current || (pc && cur && pc.status !== cur.status)) {
+        if (cur && cur.status === "running") return { key: "cmp_vid_a_making", vars: { n: next.current + 1, name: cur.name } };
+      }
+      return null;
+    }
+    if (!fresh && prev.status === next.status) return null;
+    if (next.status === "done") return { key: "cmp_vid_a_done", vars: {} };
+    if (next.status === "failed") return { key: "cmp_vid_a_failed", vars: {} };
+    if (next.status === "cancelled") return { key: "cmp_vid_a_cancelled", vars: {} };
+    return null;
+  }
+  // what is painted in the results (the step of a clip in progress is NOT here: it is updated in place)
+  function vidViewSig(v) {
+    if (!v) return "";
+    return [v.run, v.status, v.current, v.width, v.height, v.seed, v.seconds].join("|") + "#" +
+      (v.sides || []).map((s) => [s.status, s.error || "", s.total_ms, s.bytes, s.steps, s.frames, s.mime || ""].join(",")).join(";");
+  }
+  // the name the browser gives to a saved clip, by its type
+  function vidFileName(side) {
+    const id = String((side && side.model) || "model").replace(/[^A-Za-z0-9._-]+/g, "-");
+    const ext = { "video/mp4": "mp4", "image/webp": "webp", "image/apng": "png" }[side && side.mime] || "bin";
+    return "buriti-compare-" + id + "-" + (side && side.seed != null ? side.seed : "x") + "." + ext;
+  }
+  // a clip is shown with a video player unless it is an animated picture (webp, apng)
+  const vidIsPlayer = (mime) => mime === "video/mp4" || mime === "video/webm";
+  // the query of the estimate route for the current form (empty fields are left out so the server uses the defaults)
+  function vidEstimateQuery(st) {
+    const q = ["model_a=" + encodeURIComponent(st.a), "model_b=" + encodeURIComponent(st.b)];
+    if (st.size) q.push("size=" + encodeURIComponent(st.size));
+    if (st.seconds != null) q.push("seconds=" + encodeURIComponent(st.seconds));
+    if (st.stepsA != null) q.push("steps_a=" + encodeURIComponent(st.stepsA));
+    if (st.stepsB != null) q.push("steps_b=" + encodeURIComponent(st.stepsB));
+    return "?" + q.join("&");
+  }
+
+  const Logic = { VID_LIMITS, vidCommonSizes, vidDefaultSize, vidSeconds, readSeconds, vidFrames, whyNotStartVid, fmtEta, vidEstimateLines, vidNeedsConfirm, vidMetrics, vidSpeedNote, vidStage, vidAnnounceFor, vidViewSig, vidFileName, vidIsPlayer, vidEstimateQuery, IMG_LIMITS, imgDefaultPick, commonSizes, defaultSize, readSteps, readSeed, whyNotStartImg, imgMetrics, imgSpeedNote, imgStage, imgAnnounceFor, imgViewSig, imgFileName, tabNav, DEFAULT_LIMITS, defaultPick, whyNotStart, clampTemp, fmtMs, fmtSpeed, metrics, speedNote, announceFor, viewSig, isActive };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -233,8 +367,9 @@
   let LIM = DEFAULT_LIMITS;
   const S = { models: null, loaded: "", a: "", b: "", prompt: "", system: "", temp: "0", run: null, err: "", loadErr: "", sig: "", polling: 0, picked: false };
   let root = null, resultsBox = null, startBtn = null, cancelBtn = null, whyEl = null;
-  let panelText = null, panelImg = null, tabText = null, tabImg = null, tabsEl = null;
+  let panelText = null, panelImg = null, panelVid = null, tabText = null, tabImg = null, tabVid = null, tabsEl = null;
   let TAB = "text";
+  const TABS = ["text", "img", "vid"];
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
   const T = (k, o) => sub(t(k), o);
@@ -269,6 +404,7 @@
       #cmp-screen .cmp-tab { font:inherit; background:none; color:var(--muted); border:1px solid transparent; border-bottom:0; border-radius:8px 8px 0 0; padding:6px 16px; cursor:pointer; margin-bottom:-1px; }
       #cmp-screen .cmp-tab[aria-selected=true] { background:var(--card); color:var(--fg); border-color:var(--line); font-weight:600; }
       #cmp-screen img.cmp-img { display:block; max-width:100%; height:auto; margin-top:8px; border-radius:8px; border:1px solid var(--line); }
+      #cmp-screen video.cmp-vid, #cmp-screen img.cmp-vid { display:block; max-width:100%; height:auto; margin-top:8px; border-radius:8px; border:1px solid var(--line); background:#000; }
       #cmp-screen .cmp-row3 { align-items:start; display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:12px; }
       @media (max-width:600px) { #cmp-screen .cmp-tab { flex:1 1 0; padding:10px 8px; } }
       @media (max-width:600px) { #cmp-screen .cmp-pair { grid-template-columns:1fr; } #cmp-screen .cmp-row .btn { flex:1 1 auto; } #cmp-screen .cmp-card { padding:10px 12px; } }
@@ -442,37 +578,42 @@
     injectCss();
     if (tabsEl) return;
     const mk = (id) => h("button", { type: "button", role: "tab", class: "cmp-tab", id: "cmp-tab-" + id, "aria-controls": "cmp-panel-" + id, "aria-selected": "false", tabindex: "-1" });
-    tabText = mk("text"); tabImg = mk("img");
+    tabText = mk("text"); tabImg = mk("img"); tabVid = mk("vid");
     tabText.onclick = () => setTab("text", false);
     tabImg.onclick = () => setTab("img", false);
-    tabsEl = h("div", { class: "cmp-tabs", role: "tablist", id: "cmp-tablist" }, tabText, tabImg);
+    tabVid.onclick = () => setTab("vid", false);
+    tabsEl = h("div", { class: "cmp-tabs", role: "tablist", id: "cmp-tablist" }, tabText, tabImg, tabVid);
     tabsEl.addEventListener("keydown", (ev) => {
-      const j = tabNav(ev.key, TAB === "img" ? 1 : 0, 2, document.documentElement.dir === "rtl");
+      const j = tabNav(ev.key, TABS.indexOf(TAB), TABS.length, document.documentElement.dir === "rtl");
       if (j < 0) return;
       ev.preventDefault();
-      setTab(j === 1 ? "img" : "text", true);
+      setTab(TABS[j], true);
     });
     panelText = h("div", { id: "cmp-panel-text", role: "tabpanel", "aria-labelledby": "cmp-tab-text" });
     panelImg = h("div", { id: "cmp-panel-img", role: "tabpanel", "aria-labelledby": "cmp-tab-img", hidden: "" });
-    root.replaceChildren(tabsEl, panelText, panelImg);
+    panelVid = h("div", { id: "cmp-panel-vid", role: "tabpanel", "aria-labelledby": "cmp-tab-vid", hidden: "" });
+    root.replaceChildren(tabsEl, panelText, panelImg, panelVid);
     paintTabs();
   }
   function paintTabs() {
     tabText.textContent = T("cmp_tab_text");
     tabImg.textContent = T("cmp_tab_img");
     tabsEl.setAttribute("aria-label", T("cmp_tabs_aria"));
-    const img = TAB === "img";
-    for (const [b, sel] of [[tabText, !img], [tabImg, img]]) { b.setAttribute("aria-selected", String(sel)); b.setAttribute("tabindex", sel ? "0" : "-1"); }
-    panelText.hidden = img;
+    tabVid.textContent = T("cmp_tab_vid");
+    const img = TAB === "img", vid = TAB === "vid";
+    for (const [b, sel] of [[tabText, TAB === "text"], [tabImg, img], [tabVid, vid]]) { b.setAttribute("aria-selected", String(sel)); b.setAttribute("tabindex", sel ? "0" : "-1"); }
+    panelText.hidden = TAB !== "text";
     panelImg.hidden = !img;
+    panelVid.hidden = !vid;
   }
   function setTab(name, focus) {
     if (name !== TAB) {
       TAB = name;
       paintTabs();
       if (name === "img") activateImg();
+      if (name === "vid") activateVid();
     }
-    if (focus) (name === "img" ? tabImg : tabText).focus();
+    if (focus) ({ text: tabText, img: tabImg, vid: tabVid })[name].focus();
   }
 
   // ---------------------------------------------------------------------------------------- the images tab: state
@@ -769,6 +910,375 @@
     if (imgRunning()) pollImg();
   }
 
+  // ---------------------------------------------------------------------------------------- the video tab: state
+  const V = { cat: null, a: "", b: "", prompt: "", size: "", seconds: "", secDirty: false, stepsA: "", stepsB: "", dirtyA: false, dirtyB: false, seed: "", run: null, err: "", loadErr: "", sig: "", polling: 0,
+    picked: false, notice: false, urls: [null, null], kinds: [null, null], urlRun: 0, fetching: [false, false], est: null, estSeq: 0, estTimer: 0, confirm: false };
+  let vRes = null, vStart = null, vCancel = null, vWhy = null, vErr = null, vNoticeBox = null, vSize = null, vSeconds = null, vStepsA = null, vStepsB = null, vLabA = null, vLabB = null, vEstBox = null, vConfirmBox = null, vConfirmOk = null;
+  const vidRunning = () => isActive(V.run);
+  const vA = () => imgById(V.cat, V.a);
+  const vB = () => imgById(V.cat, V.b);
+  const vidLim = () => Object.assign({}, VID_LIMITS, (V.cat && V.cat.limits) || {});
+
+  async function loadVid() {
+    try {
+      const j = await (await api("/compare/video/models")).json();
+      V.cat = j;
+      V.loadErr = "";
+      const ids = (j.models || []).map((m) => m.id);
+      if (!V.picked || !ids.includes(V.a) || !ids.includes(V.b)) { const d = imgDefaultPick(j.models); V.a = d.a; V.b = d.b; V.dirtyA = false; V.dirtyB = false; V.secDirty = false; }
+      syncVidFields();
+    } catch (e) {
+      if (isSession(e)) return;
+      V.loadErr = errText(e);
+    }
+  }
+  async function fetchVidRun() {
+    try { return (await (await api("/compare/video/job")).json()).run || null; } catch (e) { return null; }
+  }
+  // the size stays while both models still make it; the length and the steps the person did not touch follow the models
+  function syncVidFields() {
+    const a = vA(), b = vB();
+    if (!vidCommonSizes(a, b).includes(V.size)) V.size = vidDefaultSize(a, b);
+    if (a && b && !V.secDirty) { const s = vidSeconds(a, b); V.seconds = s.def ? String(s.def) : ""; }
+    if (a && !V.dirtyA) V.stepsA = String(a.steps);
+    if (b && !V.dirtyB) V.stepsB = String(b.steps);
+  }
+
+  // ---------------------------------------------------------------------------------------- the video tab: the form
+  function renderVid() {
+    buildShell();
+    const head = h("h3", { id: "cmp-vid-h", class: "sr" }, T("cmp_vid_title"));
+    const goModels = h("button", { type: "button", class: "btn", id: "cmp-vid-go-models" }, T("cmp_go_models"));
+    goModels.onclick = () => { const b = document.getElementById("t-models"); if (b) b.click(); const m = document.getElementById("mt-vid"); if (m) m.click(); };
+    const top = [h("h4", {}, T("cmp_vid_title")), h("p", { class: "hint" }, T("cmp_vid_intro")), h("p", { class: "hint" }, T("cmp_vid_slow")), h("p", { class: "hint" }, T("cmp_vid_memory"))];
+    if (V.loadErr) top.push(h("p", { class: "cmp-err", role: "alert" }, V.loadErr));
+    if (!V.cat) { panelVid.replaceChildren(head, h("div", { class: "cmp-card" }, ...top, h("p", { class: "hint" }, T("cmp_loading")))); return; }
+    if (!V.cat.ready) { panelVid.replaceChildren(head, h("div", { class: "cmp-card" }, ...top, h("p", { class: "hint", id: "cmp-vid-notready", role: "status" }, T("cmp_vid_why_not_ready")))); return; }
+    // fewer than two installed video models: the attention card of the images tab, with the way to Models
+    if ((V.cat.models || []).length < 2) {
+      panelVid.replaceChildren(head, h("div", { class: "cmp-card" }, ...top, h("p", { class: "hint", id: "cmp-vid-few", role: "status" }, T("cmp_vid_few")), h("div", { class: "cmp-row" }, goModels)));
+      return;
+    }
+    const lim = vidLim();
+    const sel = (id, label, key) => {
+      const s = h("select", { id }, ...V.cat.models.map((m) => h("option", { value: m.id }, m.experimental ? T("img_experimental_opt", { name: m.name }) : m.name)));
+      s.value = V[key];
+      s.onchange = () => {
+        V[key] = s.value; V.picked = true;
+        if (key === "a") V.dirtyA = false; else V.dirtyB = false;
+        V.secDirty = false; V.confirm = false;
+        syncVidFields(); paintVidFields(); paintVidActions(); scheduleEstimate();
+      };
+      return h("div", { class: "cmp-field" }, h("label", { for: id }, label), s);
+    };
+    const prompt = h("textarea", { id: "cmp-vid-prompt", rows: "3", maxlength: String(lim.prompt_max), autocomplete: "off", spellcheck: "true", "aria-describedby": "cmp-vid-why", placeholder: T("cmp_vid_prompt_ph") });
+    prompt.value = V.prompt; prompt.oninput = () => { V.prompt = prompt.value; paintVidActions(); };
+    vSize = h("select", { id: "cmp-vid-size", "aria-describedby": "cmp-vid-size-hint" });
+    vSize.onchange = () => { V.size = vSize.value; V.confirm = false; scheduleEstimate(); };
+    vSeconds = h("input", { type: "text", id: "cmp-vid-seconds", inputmode: "decimal", autocomplete: "off", "aria-describedby": "cmp-vid-seconds-hint" });
+    vSeconds.oninput = () => { V.seconds = vSeconds.value; V.secDirty = true; V.confirm = false; scheduleEstimate(); };
+    vStepsA = h("input", { type: "text", id: "cmp-vid-steps-a", inputmode: "numeric", autocomplete: "off", "aria-describedby": "cmp-vid-steps-hint" });
+    vStepsA.oninput = () => { V.stepsA = vStepsA.value; V.dirtyA = true; V.confirm = false; scheduleEstimate(); };
+    vStepsB = h("input", { type: "text", id: "cmp-vid-steps-b", inputmode: "numeric", autocomplete: "off", "aria-describedby": "cmp-vid-steps-hint" });
+    vStepsB.oninput = () => { V.stepsB = vStepsB.value; V.dirtyB = true; V.confirm = false; scheduleEstimate(); };
+    vLabA = h("label", { for: "cmp-vid-steps-a" }, "");
+    vLabB = h("label", { for: "cmp-vid-steps-b" }, "");
+    const seed = h("input", { type: "text", id: "cmp-vid-seed", inputmode: "numeric", autocomplete: "off", spellcheck: "false", "aria-describedby": "cmp-vid-seed-hint" });
+    seed.value = V.seed; seed.oninput = () => { V.seed = seed.value; };
+    // the acceptable-use notice of Create video: shown once per device before the first clip, never a window that traps the keyboard
+    const ok = h("button", { type: "button", class: "btn", id: "cmp-vid-notice-ok" }, T("cmp_vid_notice_ok"));
+    ok.onclick = () => ackVidNotice();
+    vNoticeBox = h("div", { class: "card warn", id: "cmp-vid-notice", role: "group", "aria-labelledby": "cmp-vid-notice-h", hidden: "" },
+      h("strong", { id: "cmp-vid-notice-h" }, T("cmp_vid_notice_title")), h("p", { style: "margin:6px 0 0" }, T("cmp_vid_notice_text")), h("div", { class: "cmp-row" }, ok));
+    vNoticeBox.hidden = !V.notice;
+    // the time verdict (always visible, refreshed when the form changes) and the question for a run that is expected to take long
+    vEstBox = h("div", { class: "cmp-note", id: "cmp-vid-est" });
+    vConfirmOk = h("button", { type: "button", class: "btn", id: "cmp-vid-confirm-ok" }, T("cmp_vid_confirm_ok"));
+    vConfirmOk.onclick = () => startVid(true);
+    vConfirmBox = h("div", { class: "card warn", id: "cmp-vid-confirm", role: "group", "aria-labelledby": "cmp-vid-confirm-h", hidden: "" });
+    vStart = h("button", { type: "button", class: "btn", id: "cmp-vid-start", "aria-describedby": "cmp-vid-why" }, T("cmp_vid_start"));
+    vStart.onclick = () => startVid(false);
+    vCancel = h("button", { type: "button", class: "btn sec", id: "cmp-vid-cancel" }, T("cmp_cancel"));
+    vCancel.onclick = () => cancelVid();
+    vWhy = h("p", { class: "hint", id: "cmp-vid-why" });
+    vErr = h("p", { class: "cmp-err", id: "cmp-vid-err", role: "alert", hidden: "" });
+    vRes = h("div", { id: "cmp-vid-results" });
+    const form = h("div", { class: "cmp-card" }, ...top,
+      h("div", { class: "cmp-pair", role: "group", "aria-label": T("cmp_models_aria") }, sel("cmp-vid-a", T("cmp_model_a"), "a"), sel("cmp-vid-b", T("cmp_model_b"), "b")),
+      h("div", { class: "cmp-field" }, h("label", { for: "cmp-vid-prompt" }, T("cmp_vid_prompt")), prompt),
+      h("div", { class: "cmp-row3" },
+        h("div", { class: "cmp-field" }, h("label", { for: "cmp-vid-size" }, T("cmp_vid_size")), vSize, h("div", { class: "hint", id: "cmp-vid-size-hint" }, T("cmp_vid_size_hint"))),
+        h("div", { class: "cmp-field" }, h("label", { for: "cmp-vid-seconds" }, T("cmp_vid_seconds")), vSeconds, h("div", { class: "hint", id: "cmp-vid-seconds-hint" }, "")),
+        h("div", { class: "cmp-field" }, vLabA, vStepsA),
+        h("div", { class: "cmp-field" }, vLabB, vStepsB),
+        h("div", { class: "cmp-field" }, h("label", { for: "cmp-vid-seed" }, T("cmp_vid_seed")), seed, h("div", { class: "hint", id: "cmp-vid-seed-hint" }, T("cmp_vid_seed_hint")))),
+      h("div", { class: "hint", id: "cmp-vid-steps-hint" }, T("cmp_vid_steps_hint")),
+      vEstBox, vConfirmBox, vNoticeBox, vWhy, vErr, h("div", { class: "cmp-row" }, vStart, vCancel));
+    panelVid.replaceChildren(head, form, vRes);
+    V.sig = "";
+    paintVidFields(); paintVidActions(); paintVidResults(true); paintEstimate();
+    scheduleEstimate();
+  }
+
+  // the parts of the form that follow the two models (size list, seconds hint, steps labels and values)
+  function paintVidFields() {
+    if (!vSize) return;
+    const a = vA(), b = vB();
+    vSize.replaceChildren(...vidCommonSizes(a, b).map((s) => h("option", { value: s }, s.replace("x", " \u00d7 "))));
+    vSize.value = V.size;
+    vSeconds.value = V.seconds;
+    const lim = vidSeconds(a, b);
+    const hint = document.getElementById("cmp-vid-seconds-hint");
+    if (hint) hint.textContent = lim.max ? T("cmp_vid_seconds_hint", { max: lim.max }) : "";
+    vLabA.textContent = T("cmp_vid_steps_for", { name: T("cmp_model_a") });
+    vLabB.textContent = T("cmp_vid_steps_for", { name: T("cmp_model_b") });
+    vStepsA.value = V.stepsA; vStepsB.value = V.stepsB;
+  }
+
+  function vidStartWhy() {
+    return whyNotStartVid({ cat: V.cat, a: V.a, b: V.b, prompt: V.prompt, running: vidRunning() });
+  }
+  function paintVidActions() {
+    if (!vStart) return;
+    const why = vidStartWhy();
+    vStart.setAttribute("aria-disabled", why ? "true" : "false");
+    vCancel.hidden = !vidRunning();
+    vWhy.textContent = why && why !== "cmp_vid_why_busy" ? T(why) : "";
+    for (const id of ["cmp-vid-a", "cmp-vid-b", "cmp-vid-prompt", "cmp-vid-size", "cmp-vid-seconds", "cmp-vid-steps-a", "cmp-vid-steps-b", "cmp-vid-seed"]) { const e = document.getElementById(id); if (e) e.disabled = vidRunning(); }
+  }
+  function showVidErr(msg) {
+    V.err = msg || "";
+    if (!vErr) return;
+    vErr.textContent = V.err;
+    vErr.hidden = !V.err;
+    if (V.err) announce(V.err);
+  }
+
+  // ---------------------------------------------------------------------------------------- the video tab: the time verdict
+  // the numbers of the form as the estimate route and the start take them (null = a field that is not valid yet)
+  function vidForm() {
+    const a = vA(), b = vB();
+    if (!a || !b) return null;
+    const lim = vidLim();
+    const sa = readSteps(V.stepsA, a, 200), sb = readSteps(V.stepsB, b, 200), sc = readSeconds(V.seconds, a, b), sd = readSeed(V.seed, lim.seed_max);
+    return { a, b, sa, sb, sc, sd };
+  }
+  function scheduleEstimate() {
+    if (V.estTimer) clearTimeout(V.estTimer);
+    V.estTimer = 0;
+    // the time verdict does not depend on the description: it is asked as soon as the two models and the numbers are right
+    const why = whyNotStartVid({ cat: V.cat, a: V.a, b: V.b, prompt: "x", running: false });
+    if (!vEstBox || why) { V.est = null; paintEstimate(); return; }
+    V.estTimer = setTimeout(async () => { V.estTimer = 0; await refreshEstimate(); }, 400);
+  }
+  async function fetchEstimate() {
+    const f = vidForm();
+    if (!f || !f.sa.ok || !f.sb.ok || !f.sc.ok) return null;
+    const q = vidEstimateQuery({ a: V.a, b: V.b, size: V.size, seconds: f.sc.seconds, stepsA: f.sa.steps, stepsB: f.sb.steps });
+    try { return await (await api("/compare/video/estimate" + q)).json(); } catch (e) { return null; }
+  }
+  async function refreshEstimate() {
+    const seq = ++V.estSeq;
+    const est = await fetchEstimate();
+    if (seq !== V.estSeq) return;
+    V.est = est;
+    paintEstimate();
+  }
+  function paintEstimate() {
+    if (!vEstBox) return;
+    const lines = vidEstimateLines(V.est);
+    if (!lines.length) { vEstBox.replaceChildren(); return; }
+    vEstBox.replaceChildren(h("strong", {}, T("cmp_vid_est_h")), h("ul", { class: "cmp-metrics" }, ...lines.map((l) => h("li", {}, T(l.key, l.vars)))), h("p", { class: "hint" }, T("cmp_vid_est_note")));
+  }
+  // a run that is expected to take more than about ten minutes: the question, with the numbers, before anything starts
+  function showVidConfirm(est) {
+    V.confirm = true;
+    const lines = vidEstimateLines(est);
+    vConfirmBox.replaceChildren(h("strong", { id: "cmp-vid-confirm-h" }, T("cmp_vid_confirm_title")), h("p", { style: "margin:6px 0 0" }, T("cmp_vid_confirm_text", { min: Math.round(vidLim().long_secs / 60) })),
+      h("ul", { class: "cmp-metrics" }, ...lines.map((l) => h("li", {}, T(l.key, l.vars)))), h("div", { class: "cmp-row" }, vConfirmOk));
+    vConfirmBox.hidden = false;
+    announce(T("cmp_vid_confirm_title") + ". " + T("cmp_vid_confirm_text", { min: Math.round(vidLim().long_secs / 60) }));
+    if (vConfirmOk && vConfirmOk.focus) vConfirmOk.focus();
+  }
+  function hideVidConfirm() {
+    V.confirm = false;
+    if (vConfirmBox) { vConfirmBox.hidden = true; vConfirmBox.replaceChildren(); }
+  }
+
+  async function ackVidNotice() {
+    try { await post("/videogen/notice", {}); } catch (e) { if (!isSession(e)) showVidErr(errText(e)); return; }
+    if (V.cat) V.cat.notice_ack = true;
+    V.notice = false;
+    if (vNoticeBox) vNoticeBox.hidden = true;
+    announce(T("cmp_vid_notice_done"));
+    if (vStart && vStart.focus) vStart.focus();
+    startVid(false); // the person clicked Compare before: "Understood" goes on with it, no second click
+  }
+  function showVidNotice() {
+    V.notice = true;
+    if (vNoticeBox) vNoticeBox.hidden = false;
+    announce(T("cmp_vid_notice_title") + ". " + T("cmp_vid_notice_text"));
+    const ok = document.getElementById("cmp-vid-notice-ok");
+    if (ok && ok.focus) ok.focus();
+  }
+
+  // ---------------------------------------------------------------------------------------- the video tab: results
+  const vidStateWord = (s) => (s.status === "running" ? T("cmp_vid_st_running") : T("cmp_st_" + s.status));
+
+  function saveClip(i) {
+    const s = V.run && V.run.sides[i];
+    if (!s || !V.urls[i]) return;
+    const a = h("a", { href: V.urls[i], download: vidFileName(Object.assign({}, s, { mime: V.kinds[i] || s.mime })), style: "display:none" });
+    document.body.append(a); a.click(); a.remove();
+    announce(T("cmp_vid_saved"));
+  }
+
+  function vidSideCard(s, i) {
+    const body = [h("h4", {}, T(i === 0 ? "cmp_model_a" : "cmp_model_b") + ": ", h("span", { class: "cmp-name" }, s.name)), h("p", { class: "cmp-state" }, vidStateWord(s))];
+    if (s.status === "running") body.push(h("p", { class: "hint", id: "cmp-vid-prog-" + i }, ""));
+    const ms = vidMetrics(s);
+    if (ms.length) body.push(h("ul", { class: "cmp-metrics" }, ...ms.map((m) => h("li", {}, T(m.key, m.vars)))));
+    if (s.error) body.push(h("p", { class: "cmp-err" }, typeof tm === "function" ? tm(s.error) : s.error));
+    if (s.status === "done") {
+      if (V.urls[i]) {
+        const save = h("button", { type: "button", class: "btn sec", id: "cmp-vid-save-" + i, "aria-label": T("cmp_vid_save_for", { name: s.name }) }, T("cmp_vid_save"));
+        save.onclick = () => saveClip(i);
+        const view = vidIsPlayer(V.kinds[i] || s.mime)
+          ? h("video", { class: "cmp-vid", id: "cmp-vid-player-" + i, src: V.urls[i], controls: "", playsinline: "", preload: "metadata", "aria-label": T("cmp_vid_alt", { name: s.name }) })
+          : h("img", { class: "cmp-vid", id: "cmp-vid-player-" + i, src: V.urls[i], alt: T("cmp_vid_alt", { name: s.name }) });
+        body.push(view, h("div", { class: "cmp-row" }, save));
+      } else body.push(h("p", { class: "hint" }, T("cmp_vid_clip_loading")));
+    }
+    return h("div", { class: "cmp-side cmp-st-" + s.status }, ...body);
+  }
+
+  function paintVidResults(force) {
+    if (!vRes) return;
+    const v = V.run;
+    const sig = vidViewSig(v) + "|" + V.urls.map((u) => (u ? 1 : 0)).join("");
+    if (!force && sig === V.sig) return;
+    V.sig = sig;
+    if (!v) { vRes.replaceChildren(); return; }
+    const kids = [h("h4", { id: "cmp-vid-res-h", class: "cmp-h" }, T("cmp_vid_res_h")), h("div", { class: "cmp-pair", role: "group", "aria-labelledby": "cmp-vid-res-h" }, ...v.sides.map(vidSideCard))];
+    kids.push(h("p", { class: "hint cmp-note", id: "cmp-vid-note" }, T("cmp_vid_note", { w: v.width, h: v.height, seconds: v.seconds, seed: v.seed })));
+    const note = vidSpeedNote(v);
+    if (note) kids.push(h("p", { class: "cmp-note", id: "cmp-vid-speed-note" }, T(note.key, note.vars)));
+    if (v.status !== "running") {
+      const again = h("button", { type: "button", class: "btn sec", id: "cmp-vid-use-seed" }, T("cmp_vid_use_seed"));
+      again.onclick = () => { V.seed = String(v.seed); const e = document.getElementById("cmp-vid-seed"); if (e) { e.value = V.seed; e.focus(); } announce(T("cmp_vid_seed_set", { seed: v.seed })); };
+      kids.push(h("div", { class: "cmp-row" }, again));
+    }
+    vRes.replaceChildren(...kids);
+    paintVidProgress();
+  }
+  // the step of the clip that is being made, written in place (the cards are not rebuilt on every poll)
+  function paintVidProgress() {
+    const v = V.run;
+    if (!v) return;
+    v.sides.forEach((s, i) => {
+      const el = document.getElementById("cmp-vid-prog-" + i);
+      if (!el || s.status !== "running") return;
+      const st = vidStage(s), txt = T(st.key, st.vars);
+      if (el.textContent !== txt) el.textContent = txt;
+    });
+  }
+
+  function revokeClips() {
+    for (const u of V.urls) if (u) { try { URL.revokeObjectURL(u); } catch (e) { /* ignore */ } }
+    V.urls = [null, null]; V.kinds = [null, null]; V.fetching = [false, false];
+  }
+  // the clips are fetched once each, when its side is done; they live in the page (blob URLs) until the next comparison
+  function fetchClips() {
+    const v = V.run;
+    if (!v) return;
+    if (V.urlRun !== v.run) { revokeClips(); V.urlRun = v.run; }
+    v.sides.forEach((s, i) => {
+      if (s.status !== "done" || V.urls[i] || V.fetching[i]) return;
+      V.fetching[i] = true;
+      const run = v.run;
+      api("/compare/video/result?side=" + (i === 0 ? "a" : "b")).then((r) => r.blob()).then((b) => {
+        if (V.urlRun !== run) return;
+        V.urls[i] = URL.createObjectURL(b);
+        V.kinds[i] = (b && b.type) || s.mime || null;
+        V.fetching[i] = false;
+        paintVidResults(true);
+      }).catch(() => { V.fetching[i] = false; });
+    });
+  }
+
+  function setVidRun(run) {
+    const prev = V.run;
+    V.run = run;
+    const say = vidAnnounceFor(prev, run);
+    if (say) announce(T(say.key, say.vars));
+    fetchClips();
+    paintVidActions(); paintVidResults(false); paintVidProgress();
+    if (vidRunning()) pollVid();
+  }
+  function pollVid() {
+    if (V.polling) return;
+    V.polling = setTimeout(async function tick() {
+      V.polling = 0;
+      if (!vidRunning()) return;
+      const run = await fetchVidRun();
+      if (run) setVidRun(run);
+      if (vidRunning() && !V.polling) V.polling = setTimeout(tick, TICK_MS);
+    }, TICK_MS);
+  }
+
+  async function startVid(confirmed) {
+    const why = vidStartWhy();
+    if (why) { announce(T(why)); return; }
+    if (!V.cat.notice_ack) { showVidNotice(); return; }
+    const f = vidForm();
+    const lim = vidLim();
+    if (!f.sa.ok) { showVidErr(T("cmp_vid_err_steps", { name: f.a.name, max: f.sa.max })); return; }
+    if (!f.sb.ok) { showVidErr(T("cmp_vid_err_steps", { name: f.b.name, max: f.sb.max })); return; }
+    if (!f.sc.ok) { showVidErr(T("cmp_vid_err_seconds", { max: f.sc.max })); return; }
+    if (!f.sd.ok) { showVidErr(T("cmp_vid_err_seed")); return; }
+    showVidErr("");
+    const body = { model_a: V.a, model_b: V.b, prompt: V.prompt.trim(), size: V.size, seconds: f.sc.seconds, steps_a: f.sa.steps, steps_b: f.sb.steps };
+    if (f.sd.seed != null) body.seed = f.sd.seed;
+    // the time verdict first: a run that is expected to take more than about ten minutes needs the person's yes (the server asks for it too)
+    if (!confirmed) {
+      const est = await fetchEstimate();
+      if (est) { V.est = est; paintEstimate(); }
+      if (vidNeedsConfirm(est)) { showVidConfirm(est); return; }
+    } else body.confirm_long = true;
+    hideVidConfirm();
+    try {
+      const j = await (await post("/compare/video/run", body)).json();
+      V.sig = "";
+      setVidRun(j.run);
+      scrollToResults(vRes);
+    } catch (e) {
+      if (isSession(e)) return;
+      const msg = String(e && e.message);
+      // the notice was not read on this device after all (another browser, a reset): show it
+      if (/err_cmp_vid_notice/.test(msg)) { if (V.cat) V.cat.notice_ack = false; showVidNotice(); return; }
+      // the server judged the run long when the page did not (the estimate was not there yet): ask now
+      if (/err_cmp_vid_confirm/.test(msg)) { const est = (await fetchEstimate()) || { sides: [] }; showVidConfirm(est); return; }
+      showVidErr(errText(e));
+    }
+  }
+  async function cancelVid() {
+    try {
+      const j = await (await post("/compare/video/cancel", {})).json();
+      if (j.run) setVidRun(j.run);
+    } catch (e) { if (!isSession(e)) announce(errText(e)); }
+  }
+
+  async function activateVid() {
+    if (!root) return;
+    buildShell();
+    if (!V.cat) renderVid();
+    await loadVid();
+    const run = await fetchVidRun();
+    if (run) { V.run = run; fetchClips(); }
+    renderVid();
+    if (vidRunning()) pollVid();
+  }
+
   // ---------------------------------------------------------------------------------------- start
   async function activate() {
     if (!root) return;
@@ -780,6 +1290,7 @@
     render();
     if (running()) poll();
     if (TAB === "img") activateImg();
+    if (TAB === "vid") activateVid();
   }
 
   function init() {
@@ -794,6 +1305,7 @@
     if (tabsEl) paintTabs();
     if (S.models) render();
     if (I.cat) renderImg();
+    if (V.cat) renderVid();
   };
   init();
 })();

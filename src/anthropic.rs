@@ -590,6 +590,23 @@ struct Open {
     text: String,
 }
 
+/// A `tool_use` block that is open in the stream: its arguments arrive as `input_json_delta` pieces (A24).
+struct OpenTool {
+    id: String,
+    name: String,
+    args: String,
+}
+
+/// Test only: `BURITI_PLANT_A24_ANTHSTREAM=<n>` plants defect `n` in the tool-call streaming; never true outside the tests.
+#[cfg(test)]
+fn plant_a24(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A24_ANTHSTREAM").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+fn plant_a24(_: u32) -> bool {
+    false
+}
+
 fn ev(kind: &str, mut body: Value) -> Value {
     body["type"] = json!(kind);
     body
@@ -610,6 +627,9 @@ pub struct Assembler {
     split: Option<Splitter>,
     tool: Option<tools::ToolStream>,
     open: Option<Open>,
+    open_tool: Option<OpenTool>,
+    /// how many `tool_use` blocks were closed after being streamed in pieces
+    tool_blocks: usize,
     /// finished content blocks
     content: Vec<Value>,
     pinged: bool,
@@ -638,6 +658,8 @@ impl Assembler {
             split: thinking.then(|| Splitter::Start(String::new())),
             tool: tool.map(|(fmt, offered, _)| tools::ToolStream::new(&fmt, &offered)),
             open: None,
+            open_tool: None,
+            tool_blocks: 0,
             content: vec![],
             pinged: false,
             finish: None,
@@ -670,7 +692,62 @@ impl Assembler {
         vec![ev("message_start", json!({ "message": m }))]
     }
 
+    /// A24: the calls of the JSON formats go out as `input_json_delta` pieces while the model writes them (the other formats keep the
+    /// whole call in one delta at the end, which the protocol allows). Only the streamed answer turns it on.
+    pub fn stream_tool_fragments(&mut self) {
+        if let Some(ts) = self.tool.as_mut() {
+            ts.stream_fragments(tool_use_id);
+        }
+    }
+
+    fn begin_tool(&mut self, id: String, name: String, out: &mut Vec<Value>) {
+        let index = self.content.len();
+        out.push(ev("content_block_start", json!({ "index": index, "content_block": { "type": "tool_use", "id": id, "name": name, "input": {} } })));
+        if !self.pinged {
+            self.pinged = true;
+            out.push(ev("ping", json!({})));
+        }
+        self.open_tool = Some(OpenTool { id, name, args: String::new() });
+    }
+
+    fn close_tool(&mut self, out: &mut Vec<Value>) {
+        let Some(o) = self.open_tool.take() else { return };
+        if !plant_a24(2) {
+            out.push(ev("content_block_stop", json!({ "index": self.content.len() })));
+        }
+        let input: Value = serde_json::from_str(&o.args).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        self.content.push(json!({ "type": "tool_use", "id": o.id, "name": o.name, "input": input }));
+        self.tool_blocks += 1;
+    }
+
+    /// The fragments of the call reader: a start closes whatever block is open and opens a `tool_use` block; the pieces of the arguments
+    /// are `input_json_delta` events of that block.
+    fn frags(&mut self, frags: Vec<tools::incr::Frag>, out: &mut Vec<Value>) {
+        for f in frags {
+            match f {
+                tools::incr::Frag::Start { id, name, .. } => {
+                    // planted 5: the previous block is not closed (the next call overwrites it)
+                    if !plant_a24(5) {
+                        self.close(out);
+                    }
+                    self.begin_tool(id, name, out);
+                }
+                tools::incr::Frag::Args { text, .. } => {
+                    let Some(o) = self.open_tool.as_mut() else { continue };
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let piece = if plant_a24(3) && !o.args.is_empty() { text.chars().skip(1).collect::<String>() } else { text.clone() };
+                    o.args.push_str(&text);
+                    let index = if plant_a24(1) { self.content.len() + 1 } else { self.content.len() };
+                    out.push(ev("content_block_delta", json!({ "index": index, "delta": { "type": "input_json_delta", "partial_json": piece } })));
+                }
+            }
+        }
+    }
+
     fn begin(&mut self, kind: BlockKind, out: &mut Vec<Value>) {
+        self.close_tool(out);
         if self.open.as_ref().is_some_and(|o| o.kind != kind) {
             self.close(out);
         }
@@ -704,6 +781,7 @@ impl Assembler {
     }
 
     fn close(&mut self, out: &mut Vec<Value>) {
+        self.close_tool(out);
         let Some(o) = self.open.take() else { return };
         out.push(ev("content_block_stop", json!({ "index": self.content.len() })));
         self.content.push(match o.kind {
@@ -714,11 +792,15 @@ impl Assembler {
 
     /// Answer text after the stop scan and the think splitter: tool calls are read out of it.
     fn answer(&mut self, t: &str, out: &mut Vec<Value>) {
-        let live = match self.tool.as_mut() {
-            Some(ts) if !t.is_empty() => ts.feed(t),
-            _ => t.to_string(),
+        let (live, frags) = match self.tool.as_mut() {
+            Some(ts) if !t.is_empty() => {
+                let live = ts.feed(t);
+                (live, ts.take_fragments())
+            }
+            _ => (t.to_string(), Vec::new()),
         };
         self.delta(BlockKind::Text, &live, out);
+        self.frags(frags, out);
     }
 
     fn pieces(&mut self, ps: Vec<Piece>, out: &mut Vec<Value>) {
@@ -764,27 +846,35 @@ impl Assembler {
             self.pieces(ps, out);
         }
         let mut calls = Vec::new();
+        let mut started = 0;
         if let Some(mut ts) = self.tool.take() {
             let done = ts.finish(&mut tool_use_id);
-            self.delta(BlockKind::Text, &done.tail, out);
-            self.tool_error = done.outcome.error.clone();
+            started = ts.fragment_calls().len();
+            if !plant_a24(4) {
+                self.delta(BlockKind::Text, &done.tail, out);
+            }
+            self.tool_error = done.outcome.error.clone().or_else(|| openai::fragment_mismatch(ts.fragment_calls(), &done.outcome));
             calls = done.outcome.calls;
         }
         self.close(out);
-        for c in &calls {
+        // the calls already sent in pieces are not sent again; the others (the formats that are not streamed) go whole in one delta
+        for c in calls.iter().skip(started) {
             let index = self.content.len();
-            let input: Value = serde_json::from_str(&c.arguments).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
-            out.push(ev("content_block_start", json!({ "index": index, "content_block": { "type": "tool_use", "id": c.id, "name": c.name, "input": {} } })));
+            self.begin_tool(c.id.clone(), c.name.clone(), out);
             out.push(ev("content_block_delta", json!({ "index": index, "delta": { "type": "input_json_delta", "partial_json": c.arguments } })));
-            out.push(ev("content_block_stop", json!({ "index": index })));
-            self.content.push(json!({ "type": "tool_use", "id": c.id, "name": c.name, "input": input }));
+            if let Some(o) = self.open_tool.as_mut() {
+                o.args = c.arguments.clone();
+            }
+            self.close_tool(out);
         }
         if self.content.is_empty() {
             // an empty answer still has a text block (clients index into `content`)
             self.begin(BlockKind::Text, out);
             self.close(out);
         }
-        self.reason = if !calls.is_empty() {
+        // planted 6: only the calls sent whole count for the stop reason
+        let called = if plant_a24(6) { calls.len() > started } else { !calls.is_empty() || self.tool_blocks > 0 };
+        self.reason = if called {
             "tool_use"
         } else if self.stop_hit.is_some() {
             "stop_sequence"
@@ -955,6 +1045,9 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
     let model = openai::model_id(&*st.settings.read().await);
     let mut a = Assembler::new(model, conv.thinking, conv.stops, tool);
     a.announce_input_tokens(announced);
+    if conv.stream {
+        a.stream_tool_fragments();
+    }
     let events = Box::pin(sse_events(upstream));
     if conv.stream {
         let queue: VecDeque<Bytes> = a.start().iter().map(sse).collect();

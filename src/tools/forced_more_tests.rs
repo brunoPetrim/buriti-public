@@ -300,12 +300,8 @@ fn the_trie_lets_a_grammar_write_exactly_the_markers() {
 }
 
 #[test]
-fn the_formats_that_stay_refused_say_so_and_unsupported_schemas_name_the_function() {
-    let b = body_with(json!({}));
-    for f in [ToolFormat::Harmony { schemas: vec![] }, ToolFormat::Gemma4 { schemas: vec![] }, ToolFormat::MiniCpm { schemas: vec![] }, ToolFormat::GlmXml { schemas: vec![] }] {
-        let e = crate::forced::grammar(&b, &f, &["now".to_string()], &ToolChoice::Required).err().expect("refused");
-        assert!(e.contains("cannot be enforced") && e.contains("auto"), "{e}");
-    }
+fn unsupported_schemas_name_the_function() {
+    // (A24: Harmony, Gemma 4, MiniCPM5 and Laguna are no longer refused; their tests are in `forced_rest_tests.rs`)
     for layout in ALL {
         let bad = json!({ "messages": [{ "role": "user", "content": "x" }], "tools": [{ "type": "function", "function": { "name": "f", "parameters": { "type": "object", "properties": { "a": { "type": "string", "pattern": "^x" } } } } }] });
         let e = crate::forced::grammar(&bad, &format_of(layout), &["f".to_string()], &ToolChoice::Required).err().expect("refused");

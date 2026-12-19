@@ -1,6 +1,9 @@
 mod anthropic;
 mod attach;
 mod audio;
+mod autostart;
+mod instance;
+mod tray_texts;
 mod catalog;
 mod catalog_mlx;
 mod catalog_st;
@@ -11,6 +14,7 @@ mod ci_report_tests;
 mod config;
 mod ctxpolicy;
 mod lan;
+mod linktest;
 mod docx;
 mod download;
 mod embeddings;
@@ -29,16 +33,26 @@ mod grammar;
 mod hf;
 mod helpme;
 mod imagegen;
+mod videogen;
 mod hfmodel;
 mod history;
 mod devlog;
 mod devpanel;
 mod idle;
 mod residency;
+mod pipeplan;
+mod machines_api;
+mod pipeline_run;
+mod stage_client;
+mod stage_service;
 mod image;
 mod jsonschema;
 mod llama_opts;
 mod lora_api;
+mod lora_child;
+mod lora_data;
+mod lora_job;
+mod lora_train_api;
 mod logprobs;
 mod mlx_api;
 mod mlx_hf;
@@ -52,6 +66,7 @@ mod ollama;
 mod openai;
 mod v1_swap;
 mod webdev;
+mod import_chats;
 mod organize;
 mod organize_api;
 mod parallel;
@@ -61,6 +76,8 @@ mod pdf_scan;
 mod quantize;
 mod recipes;
 mod compare;
+mod sheetq;
+mod sheets;
 mod report;
 mod rerank;
 #[cfg(test)]
@@ -72,12 +89,19 @@ mod server;
 mod split;
 mod tools;
 mod transcribe;
+mod tray;
+mod tray_linux;
+mod dbus_wire;
+#[allow(dead_code)] // the FFI half exists only on macOS; the pure half is tested everywhere
+mod tray_mac;
 mod translate;
 mod translate_langs;
 mod translate_tiers;
 mod translate_tiers_data;
 mod translate_typed;
 mod v1_images;
+#[allow(dead_code)] // video writers (a23 w5); the generation route wiring comes from the lead
+mod video_out;
 mod wavconv;
 mod whisper;
 
@@ -90,6 +114,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf_scan::SCAN_CHILD_ARG) {
         std::process::exit(pdf_scan::child_main());
     }
+    // Spreadsheet reader child (A25-SHEETCHILD): same isolation as the PDF one.
+    if std::env::args_os().nth(1).is_some_and(|a| a == sheets::child::SHEET_CHILD_ARG) {
+        std::process::exit(sheets::child::child_main());
+    }
     // DOCX reader child (D99): same isolation as the PDF one.
     if std::env::args_os().nth(1).is_some_and(|a| a == docx::DOCX_CHILD_ARG) {
         std::process::exit(docx::child_main());
@@ -97,6 +125,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Image decoder child (D103): same isolation as the PDF one.
     if std::env::args_os().nth(1).is_some_and(|a| a == v1_images::IMAGE_CHILD_ARG) {
         std::process::exit(v1_images::child_main());
+    }
+    // LoRA training child (A25-LORACHILD): the real trainer runs here so that a bug of it cannot take the app down.
+    if std::env::args_os().nth(1).is_some_and(|a| a == lora_child::CHILD_ARG) {
+        std::process::exit(lora_child::child_main());
     }
     // `buriti --gpu-info [--json]` (G1, D62): lists GPU adapters and exits; also used as the isolated child of /api/system.
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu::GPU_INFO_ARG) {
@@ -121,6 +153,15 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         std::process::exit(gpu::mvbench::cli_main());
     }
     // every other way of starting Buriti (the server, the CLI commands, the prompt) lives in `src/cli/`
-    std::process::exit(cli::main(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect()))
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    // macOS menu bar icon (`tray_mac.rs`): only for a `--background` start with a desktop session, AppKit gets this main thread and the
+    // server runs on a worker thread. Every other start is unchanged.
+    #[cfg(target_os = "macos")]
+    {
+        if tray_mac::wants_main_thread_now(&args) {
+            std::process::exit(tray_mac::run_with_main_thread(move || cli::main(args)));
+        }
+    }
+    std::process::exit(cli::main(args))
 }
 

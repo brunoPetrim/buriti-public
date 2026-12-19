@@ -35,6 +35,10 @@ use tokio::task::JoinHandle;
 #[cfg(test)]
 mod http_tests;
 
+/// Tests that prime the process-wide `LAN` state (and the stage sessions of `stage_service`) hold this lock for their whole run.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 type ApiErr = (StatusCode, String);
 
 const MAX_SESSIONS: usize = 50;
@@ -77,6 +81,51 @@ pub fn share_history() -> bool {
 /// Request header the gate puts on every request that came from the network (any value the client sent is replaced).
 const REMOTE_HEADER: &str = "x-buriti-remote";
 
+/// Tests: what `enable` leaves behind, without the real network listeners (a PIN and the addresses the `Host` check accepts).
+#[cfg(test)]
+pub(crate) fn test_prime(ips: Vec<Ipv4Addr>, pin: &str) {
+    let mut l = lan();
+    l.on = true;
+    l.pin = pin.to_string();
+    l.sessions.clear();
+    l.ips = ips;
+    l.fails = 0;
+    l.locks = 0;
+    l.locked_until = None;
+}
+
+/// Tests: how many devices are paired.
+#[cfg(test)]
+pub(crate) fn test_sessions() -> usize {
+    lan().sessions.len()
+}
+
+/// Tests: how the gate classifies a path (`page`, `pair`, `manage` or `api`).
+#[cfg(test)]
+pub(crate) fn classify_for_test(path: &str, method: &Method) -> &'static str {
+    match classify(path, method) {
+        Kind::Page => "page",
+        Kind::Pair => "pair",
+        Kind::Manage => "manage",
+        Kind::Api => "api",
+    }
+}
+
+/// Is the network access on? (The Machines screen shows whether this computer can be a helper.)
+pub fn is_on() -> bool {
+    lan().on
+}
+
+/// The devices that paired TO this computer, without tokens: `id`, `label`, `ip`, `at` (owner screens only).
+pub fn paired_devices() -> Vec<Value> {
+    lan().devices_json()
+}
+
+/// Is this paired device still connected? (The stage service drops the sessions of a device that was revoked; `local` is the owner.)
+pub fn device_alive(id: &str) -> bool {
+    lan().sessions.iter().any(|s| ct_eq(&s.id, id))
+}
+
 /// Did this request come through the network gate? (Recipes read and write files of this computer: owner only.)
 pub fn from_network(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(REMOTE_HEADER)
@@ -114,6 +163,11 @@ pub fn is_private_v4(ip: Ipv4Addr) -> bool {
     }
     let o = ip.octets();
     ip.is_private() || ip.is_link_local() || (o[0] == 100 && (64..=127).contains(&o[1]))
+}
+
+/// May the link test (`linktest.rs`) call this address? The same rule as for a peer of the gate: private network addresses only.
+pub fn link_target_ok(ip: Ipv4Addr) -> bool {
+    peer_allowed(IpAddr::V4(ip))
 }
 
 fn peer_ok(ip: IpAddr) -> bool {
@@ -281,6 +335,11 @@ impl Inner {
         Pair::Ok(t)
     }
 
+    /// The id of the paired device that owns this token (the gate puts it in a request header for the stage service).
+    fn session_id_of(&self, token: &str) -> Option<String> {
+        self.sessions.iter().find(|s| ct_eq(&s.token, token)).map(|s| s.id.clone())
+    }
+
     fn session_ok(&self, token: &str) -> bool {
         // compare against every token (no early exit on the first match)
         self.sessions.iter().fold(false, |acc, s| acc | ct_eq(&s.token, token))
@@ -338,7 +397,10 @@ enum Kind {
 fn classify(path: &str, method: &Method) -> Kind {
     if path == "/api/lan/pair" && method == Method::POST {
         Kind::Pair
-    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || path == "/api/compare" || path.starts_with("/api/compare/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) {
+    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/videogen" || path.starts_with("/api/videogen/")) && !crate::videogen::plant(20)) || (path == "/api/chats/import" && !plant_a25(2)) || ((path == "/api/sheets" || path.starts_with("/api/sheets/")) && !plant_a25(1) && !(plant_a25(3) && path != "/api/sheets/open")) || path == "/api/compare" || path.starts_with("/api/compare/") || path.starts_with("/api/machines/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) || crate::lora_train_api::is_owner_path(path) || ((path == "/api/autostart" || path == "/api/ui-lang" || path == "/api/instance/open") && !crate::autostart::plant(8)) {
+        Kind::Manage
+    } else if path == "/api/linktest/run" && !crate::linktest::plant(4) {
+        // the link test is started by the owner of this computer only (A22-LINKTEST); its three small measured routes are normal paired API
         Kind::Manage
     } else if !crate::devlog::plant(4) && (path == "/api/devlog" || path == "/api/dev" || path.starts_with("/api/dev/")) {
         // the developer screen (server log, speed of the answers): the owner's computer only (A18-DEVSCREEN)
@@ -383,7 +445,11 @@ async fn gate(State(st): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAdd
         Kind::Api => {
             let mut req = req;
             let given = req.headers().get("x-buriti-token").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+            req.headers_mut().remove(crate::stage_service::DEVICE_HEADER); // never from the client: the gate says who the device is
             if !given.is_empty() && lan().session_ok(&given) {
+                if let Some(Ok(v)) = lan().session_id_of(&given).map(|id| HeaderValue::from_str(&id)) {
+                    req.headers_mut().insert(crate::stage_service::DEVICE_HEADER, v);
+                }
                 if let Ok(v) = HeaderValue::from_str(&st.token) {
                     req.headers_mut().insert("x-buriti-token", v);
                 }
@@ -456,6 +522,9 @@ fn status_json(port: u16) -> Value {
 async fn revoke(State(st): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
     let id = body["id"].as_str().unwrap_or("").to_string();
     let removed = !id.is_empty() && lan().revoke(&id);
+    if removed {
+        crate::stage_service::drop_device(&id); // the stage sessions it held on this computer end with it
+    }
     let mut v = status_json(st.port);
     v["removed"] = json!(removed);
     Json(v)
@@ -464,6 +533,9 @@ async fn revoke(State(st): State<Shared>, Json(body): Json<Value>) -> Json<Value
 /// `POST /api/lan/revoke-all`: every paired device is disconnected and the PIN is renewed; the switch stays on.
 async fn revoke_all(State(st): State<Shared>) -> Json<Value> {
     lan().revoke_all();
+    if !crate::stage_service::plant(11) {
+        crate::stage_service::drop_all(); // planted bug 11: the stage sessions stay after everybody was disconnected
+    }
     Json(status_json(st.port))
 }
 
@@ -521,6 +593,7 @@ pub fn disable_now() {
     l.pin.clear();
     l.sessions.clear();
     l.ips.clear();
+    crate::stage_service::drop_all();
     if !plant_hist(3) {
         SHARE_HISTORY.store(false, Ordering::SeqCst);
     }
@@ -533,6 +606,17 @@ fn plant_hist(n: u32) -> bool {
 }
 #[cfg(not(test))]
 fn plant_hist(_n: u32) -> bool {
+    false
+}
+
+/// Test-only planted defects of the owner-only route list (BURITI_PLANT_A25_LANROUTES=<n>): 1 = the sheets routes reach the network,
+/// 2 = the chat import reaches it, 3 = only `/api/sheets/open` is refused (ask and close leak). Always false outside tests.
+#[cfg(test)]
+fn plant_a25(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A25_LANROUTES").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+fn plant_a25(_n: u32) -> bool {
     false
 }
 
@@ -597,7 +681,24 @@ mod tests {
             assert_eq!(classify("/api/named-models/x", &m), Kind::Manage);
         }
         assert_eq!(classify("/api/named-modelsx", &Method::GET), Kind::Api);
+        // start with the system changes this user's login items: owner only (A24-AUTOSTART)
+        for m in [Method::GET, Method::POST] {
+            assert_eq!(classify("/api/autostart", &m), Kind::Manage);
+        }
+        assert_eq!(classify("/api/autostartx", &Method::GET), Kind::Api);
+        // the tray language record and the "show your page" call of a second start: owner only too (A24-TRAY)
+        assert_eq!(classify("/api/ui-lang", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/instance/open", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/ui-langx", &Method::POST), Kind::Api);
         // recipes read and write files of this computer: never from the network (A18-RECIPES)
+        assert_eq!(classify("/api/chats/import", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/chats/0123456789abcdef/title", &Method::PUT), Kind::Api);
+        // spreadsheets are read from files of this computer and opened by the owner: never from the network (A25-SHEETCHILD)
+        for p in ["/api/sheets/open", "/api/sheets/ask", "/api/sheets/close", "/api/sheets/table"] {
+            assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
+        }
+        assert_eq!(classify("/api/sheets", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/sheetsx", &Method::GET), Kind::Api);
         assert_eq!(classify("/api/recipes", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/recipes/run", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/recipesx", &Method::GET), Kind::Api);
@@ -608,7 +709,32 @@ mod tests {
         assert_eq!(classify("/api/compare/images/models", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/compare/images/run", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/compare/images/picture", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/compare/video/models", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/compare/video/estimate", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/compare/video/run", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/compare/video/job", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/compare/video/cancel", &Method::POST), Kind::Manage);
+        assert_eq!(classify("/api/compare/video/result", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/comparex", &Method::GET), Kind::Api);
+        // the LoRA trainer reads the conversations and takes the whole computer: never from the network (A24-LORAP1); the older adapter routes keep their rule
+        for p in ["/api/lora/models", "/api/lora/data/preview", "/api/lora/estimate", "/api/lora/train/start", "/api/lora/train/status", "/api/lora/train/pause", "/api/lora/train/resume", "/api/lora/train/stop", "/api/lora/checkpoints", "/api/lora/checkpoints/delete", "/api/lora/adapters", "/api/lora/adapters/delete", "/api/lora/adapters/export", "/api/lora/adapters/use", "/api/lora/compare"] {
+            assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
+        }
+        // the older adapter routes are owner-only too since 0.8.7 (they change what the model loads)
+        for (m, p) in [(Method::GET, "/api/lora"), (Method::POST, "/api/lora/add"), (Method::POST, "/api/lora/remove"), (Method::POST, "/api/lora/scale"), (Method::POST, "/api/lora/validate")] {
+            assert_eq!(classify(p, &m), Kind::Manage, "{p}");
+        }
+        assert_eq!(classify("/api/lora/modelsx", &Method::GET), Kind::Api);
+        // making a video takes hours of the whole computer: never from the network (A23-VIDEOGEN)
+        for p in ["/api/videogen/catalog", "/api/videogen/generate", "/api/videogen/job", "/api/videogen/result", "/api/videogen/cancel"] {
+            assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
+        }
+        assert_eq!(classify("/api/videogenx", &Method::GET), Kind::Api);
+        // the link test is started by the owner only; the three small routes it measures are normal paired-token API (A22-LINKTEST)
+        assert_eq!(classify("/api/linktest/run", &Method::POST), Kind::Manage);
+        for p in ["/api/linktest/ping", "/api/linktest/down", "/api/linktest/up", "/api/linktest/runx"] {
+            assert_eq!(classify(p, &Method::GET), Kind::Api, "{p}");
+        }
         assert_eq!(classify("/api/settings", &Method::PUT), Kind::Api);
         assert_eq!(classify("/v1/chat/completions", &Method::POST), Kind::Api);
         assert_eq!(classify("/api/chat", &Method::POST), Kind::Api);

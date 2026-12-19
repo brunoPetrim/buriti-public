@@ -51,10 +51,24 @@ pub fn grammar(body: &Value, fmt: &ToolFormat, offered: &[String], choice: &Tool
             }
             return Ok(Some(Arc::new(g)));
         }
-        // other XML-like call formats: no grammar yet, refuse, never silently relax
-        ToolFormat::MiniCpm { .. } | ToolFormat::GlmXml { .. } | ToolFormat::Gemma4 { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the XML call format of this model yet; use \"auto\".".into()),
-        // the call is a Harmony message (control tokens, header `to=functions.NAME`), not bytes this grammar builder can express: refuse, never silently relax
-        ToolFormat::Harmony { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Harmony call format of gpt-oss yet; use \"auto\".".into()),
+        // A24: Harmony (gpt-oss), Gemma 4, MiniCPM5 and Laguna: the control tokens are literals the trie lets a grammar write (`tools/forced_rest.rs`)
+        ToolFormat::MiniCpm { .. } | ToolFormat::GlmXml { .. } | ToolFormat::Gemma4 { .. } | ToolFormat::Harmony { .. } => {
+            use crate::tools::forced_rest::{grammar_for_calls as rest, Fmt};
+            let kind = match fmt {
+                ToolFormat::MiniCpm { .. } => Fmt::MiniCpm,
+                ToolFormat::GlmXml { .. } => Fmt::Laguna,
+                ToolFormat::Gemma4 { .. } => Fmt::Gemma4,
+                _ => Fmt::Harmony,
+            };
+            let max_calls = if parallel && *choice == ToolChoice::Required && kind != Fmt::Harmony { MAX_CALLS } else { 1 };
+            let g = rest(kind, &calls, max_calls).map_err(|e| format!("`tool_choice` cannot be enforced: {e}"))?;
+            if g.start().is_empty() {
+                return Err("`tool_choice` cannot be enforced: the grammar accepts no text.".into());
+            }
+            return Ok(Some(Arc::new(g)));
+        }
+        // LFM2 writes its calls as a Python list between `<|tool_call_start|>` and `<|tool_call_end|>`: no grammar yet, refuse, never silently relax
+        ToolFormat::LfmPy { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Python-list call format of LFM2 yet; use \"auto\".".into()),
         // A19: the call is written with special tokens (`[TOOL_CALLS]`, `<|tool_call|>`, the DeepSeek tool markers, `<|function_call|>`) that the trie lets a grammar
         // produce (`tools/forced_more.rs`); the layouts are not expressible with `CallShape`, so each has its own grammar
         ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } | ToolFormat::Mistral { .. } | ToolFormat::Json3 { kind: crate::tools::fam3::Kind::Granite3, .. } => {

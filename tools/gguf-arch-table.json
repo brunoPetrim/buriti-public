@@ -1,0 +1,196 @@
+{
+  "_doc": "Table of the architectures tools/gguf-synth.js can write: the REAL GGUF metadata keys and tensor names of each architecture, copied from the loaders in src/native. tools/gguf-synth.test.js cross-checks every name and key against the Rust sources by text search so the table cannot drift. Dims are written columns first (the GGUF order) as expressions over the spec variables E (embedding), H, KV, HD, FF, V (vocabulary, computed), NE, NU, EF (experts, used, expert ff), LC (conv taps), HD_S/HD_F/KV_S/KV_F (Gemma 4 sliding / full layers) and the per-layer HDL/KVL. Kinds: mat = projection (the file dtype), emb = embedding (the file dtype), f32 = norms, biases, conv taps, router, scales (always F32). 'on' limits a tensor to a layer kind (attn, conv, swa, full); default all. Metadata: k with the prefix {a}. is under the architecture name; t = u32, f32, str, bool, arr_i32, arr_bool; v = a number, a string expression, or the name of a derived per-layer list (kv_per_layer, ff_per_layer, swa_flags).",
+  "groups": {
+    "dense_attn": [
+      { "n": "blk.{i}.attn_norm.weight", "d": ["E"], "k": "f32" },
+      { "n": "blk.{i}.attn_q.weight", "d": ["E", "H*HDL"], "k": "mat" },
+      { "n": "blk.{i}.attn_k.weight", "d": ["E", "KVL*HDL"], "k": "mat" },
+      { "n": "blk.{i}.attn_v.weight", "d": ["E", "KVL*HDL"], "k": "mat" },
+      { "n": "blk.{i}.attn_output.weight", "d": ["H*HDL", "E"], "k": "mat" }
+    ],
+    "dense_ffn": [
+      { "n": "blk.{i}.ffn_norm.weight", "d": ["E"], "k": "f32" },
+      { "n": "blk.{i}.ffn_gate.weight", "d": ["E", "FF"], "k": "mat" },
+      { "n": "blk.{i}.ffn_up.weight", "d": ["E", "FF"], "k": "mat" },
+      { "n": "blk.{i}.ffn_down.weight", "d": ["FF", "E"], "k": "mat" }
+    ],
+    "qk_norm": [
+      { "n": "blk.{i}.attn_q_norm.weight", "d": ["HDL"], "k": "f32" },
+      { "n": "blk.{i}.attn_k_norm.weight", "d": ["HDL"], "k": "f32" }
+    ],
+    "gemma_post_norms": [
+      { "n": "blk.{i}.post_attention_norm.weight", "d": ["E"], "k": "f32" },
+      { "n": "blk.{i}.post_ffw_norm.weight", "d": ["E"], "k": "f32" }
+    ],
+    "common_meta": [
+      { "k": "general.architecture", "t": "str", "v": "{a}" },
+      { "k": "{a}.block_count", "t": "u32", "v": "L" },
+      { "k": "{a}.context_length", "t": "u32", "v": 512 },
+      { "k": "{a}.embedding_length", "t": "u32", "v": "E" },
+      { "k": "{a}.feed_forward_length", "t": "u32", "v": "FF" },
+      { "k": "{a}.attention.head_count", "t": "u32", "v": "H" },
+      { "k": "{a}.attention.head_count_kv", "t": "u32", "v": "KV" },
+      { "k": "{a}.attention.key_length", "t": "u32", "v": "HD" },
+      { "k": "{a}.attention.layer_norm_rms_epsilon", "t": "f32", "v": 0.000001 },
+      { "k": "{a}.rope.freq_base", "t": "f32", "v": 10000 }
+    ]
+  },
+  "archs": {
+    "llama": {
+      "spec": { "kinds": ["all", "all"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 32, "dtype": "q8_0" },
+      "vocab": "bpe-llama",
+      "meta": ["@common_meta"],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        { "n": "output.weight", "d": ["E", "V"], "k": "emb" },
+        "@dense_attn", "@dense_ffn"
+      ]
+    },
+    "qwen2": {
+      "spec": { "kinds": ["all", "all"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 32, "dtype": "q8_0" },
+      "vocab": "bpe-qwen",
+      "meta": ["@common_meta"],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        "@dense_attn", "@dense_ffn",
+        { "n": "blk.{i}.attn_q.bias", "d": ["H*HDL"], "k": "f32" },
+        { "n": "blk.{i}.attn_k.bias", "d": ["KVL*HDL"], "k": "f32" },
+        { "n": "blk.{i}.attn_v.bias", "d": ["KVL*HDL"], "k": "f32" }
+      ]
+    },
+    "qwen3": {
+      "spec": { "kinds": ["all", "all"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 32, "dtype": "f16" },
+      "vocab": "bpe-qwen",
+      "meta": ["@common_meta"],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        "@dense_attn", "@qk_norm", "@dense_ffn"
+      ]
+    },
+    "qwen3moe": {
+      "spec": { "kinds": ["all", "all"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 64, "NE": 4, "NU": 2, "EF": 32, "dtype": "q8_0" },
+      "vocab": "bpe-qwen",
+      "meta": [
+        "@common_meta",
+        { "k": "{a}.expert_count", "t": "u32", "v": "NE" },
+        { "k": "{a}.expert_used_count", "t": "u32", "v": "NU" },
+        { "k": "{a}.expert_feed_forward_length", "t": "u32", "v": "EF" }
+      ],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        "@dense_attn", "@qk_norm",
+        { "n": "blk.{i}.ffn_norm.weight", "d": ["E"], "k": "f32" },
+        { "n": "blk.{i}.ffn_gate_inp.weight", "d": ["E", "NE"], "k": "f32" },
+        { "n": "blk.{i}.ffn_gate_exps.weight", "d": ["E", "EF", "NE"], "k": "mat" },
+        { "n": "blk.{i}.ffn_up_exps.weight", "d": ["E", "EF", "NE"], "k": "mat" },
+        { "n": "blk.{i}.ffn_down_exps.weight", "d": ["EF", "E", "NE"], "k": "mat" }
+      ]
+    },
+    "gemma2": {
+      "spec": { "kinds": ["swa", "full"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 32, "dtype": "q8_0" },
+      "vocab": "spm-gemma",
+      "meta": [
+        "@common_meta",
+        { "k": "{a}.attention.value_length", "t": "u32", "v": "HD" },
+        { "k": "{a}.attention.sliding_window", "t": "u32", "v": 5 },
+        { "k": "{a}.attn_logit_softcapping", "t": "f32", "v": 50 },
+        { "k": "{a}.final_logit_softcapping", "t": "f32", "v": 30 }
+      ],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        "@dense_attn", "@gemma_post_norms", "@dense_ffn"
+      ]
+    },
+    "gemma3": {
+      "spec": { "kinds": ["swa", "full"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 32, "dtype": "f16" },
+      "vocab": "spm-gemma",
+      "meta": [
+        "@common_meta",
+        { "k": "{a}.attention.value_length", "t": "u32", "v": "HD" },
+        { "k": "{a}.attention.sliding_window", "t": "u32", "v": 5 },
+        { "k": "{a}.attention.sliding_window_pattern", "t": "u32", "v": 2 },
+        { "k": "{a}.rope.freq_base_swa", "t": "f32", "v": 10000 }
+      ],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        "@dense_attn", "@qk_norm", "@gemma_post_norms", "@dense_ffn"
+      ]
+    },
+    "gemma4": {
+      "spec": { "kinds": ["swa", "full"], "E": 32, "H": 2, "KV_S": 1, "KV_F": 1, "HD_S": 16, "HD_F": 32, "FF": 32, "WINDOW": 5, "dtype": "f16" },
+      "vocab": "gemma4",
+      "layer_vars": { "swa": { "HDL": "HD_S", "KVL": "KV_S" }, "full": { "HDL": "HD_F", "KVL": "KV_F" } },
+      "meta": [
+        { "k": "general.architecture", "t": "str", "v": "{a}" },
+        { "k": "{a}.block_count", "t": "u32", "v": "L" },
+        { "k": "{a}.context_length", "t": "u32", "v": 512 },
+        { "k": "{a}.embedding_length", "t": "u32", "v": "E" },
+        { "k": "{a}.feed_forward_length", "t": "arr_i32", "v": "ff_per_layer" },
+        { "k": "{a}.attention.head_count", "t": "u32", "v": "H" },
+        { "k": "{a}.attention.head_count_kv", "t": "arr_i32", "v": "kv_per_layer" },
+        { "k": "{a}.attention.key_length", "t": "u32", "v": "HD_F" },
+        { "k": "{a}.attention.value_length", "t": "u32", "v": "HD_F" },
+        { "k": "{a}.attention.key_length_swa", "t": "u32", "v": "HD_S" },
+        { "k": "{a}.attention.value_length_swa", "t": "u32", "v": "HD_S" },
+        { "k": "{a}.attention.layer_norm_rms_epsilon", "t": "f32", "v": 0.000001 },
+        { "k": "{a}.attention.sliding_window", "t": "u32", "v": "WINDOW" },
+        { "k": "{a}.attention.shared_kv_layers", "t": "u32", "v": 0 },
+        { "k": "{a}.embedding_length_per_layer_input", "t": "u32", "v": 0 },
+        { "k": "{a}.rope.freq_base", "t": "f32", "v": 50000 },
+        { "k": "{a}.rope.freq_base_swa", "t": "f32", "v": 10000 },
+        { "k": "{a}.rope.dimension_count", "t": "u32", "v": "HD_F" },
+        { "k": "{a}.rope.dimension_count_swa", "t": "u32", "v": "HD_S" },
+        { "k": "{a}.final_logit_softcapping", "t": "f32", "v": 30 },
+        { "k": "{a}.attention.sliding_window_pattern", "t": "arr_bool", "v": "swa_flags" }
+      ],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "output_norm.weight", "d": ["E"], "k": "f32" },
+        { "n": "rope_freqs.weight", "d": ["HD_F/2"], "k": "f32", "special": "rope_freqs" },
+        "@dense_attn", "@qk_norm", "@gemma_post_norms", "@dense_ffn",
+        { "n": "blk.{i}.layer_output_scale.weight", "d": ["1"], "k": "f32" }
+      ]
+    },
+    "lfm2": {
+      "spec": { "kinds": ["conv", "conv", "attn", "conv", "attn"], "E": 32, "H": 2, "KV": 1, "HD": 16, "FF": 32, "LC": 3, "dtype": "q8_0" },
+      "vocab": "lfm2",
+      "meta": [
+        { "k": "general.architecture", "t": "str", "v": "{a}" },
+        { "k": "{a}.block_count", "t": "u32", "v": "L" },
+        { "k": "{a}.context_length", "t": "u32", "v": 512 },
+        { "k": "{a}.embedding_length", "t": "u32", "v": "E" },
+        { "k": "{a}.feed_forward_length", "t": "u32", "v": "FF" },
+        { "k": "{a}.attention.head_count", "t": "u32", "v": "H" },
+        { "k": "{a}.attention.head_count_kv", "t": "arr_i32", "v": "kv_per_layer" },
+        { "k": "{a}.rope.freq_base", "t": "f32", "v": 10000 },
+        { "k": "{a}.attention.layer_norm_rms_epsilon", "t": "f32", "v": 0.00001 },
+        { "k": "{a}.shortconv.l_cache", "t": "u32", "v": "LC" }
+      ],
+      "tensors": [
+        { "n": "token_embd.weight", "d": ["E", "V"], "k": "emb" },
+        { "n": "token_embd_norm.weight", "d": ["E"], "k": "f32" },
+        { "n": "blk.{i}.attn_norm.weight", "d": ["E"], "k": "f32" },
+        { "n": "blk.{i}.ffn_norm.weight", "d": ["E"], "k": "f32" },
+        { "n": "blk.{i}.shortconv.in_proj.weight", "d": ["E", "3*E"], "k": "mat", "on": "conv" },
+        { "n": "blk.{i}.shortconv.conv.weight", "d": ["LC", "E"], "k": "f32", "on": "conv" },
+        { "n": "blk.{i}.shortconv.out_proj.weight", "d": ["E", "E"], "k": "mat", "on": "conv" },
+        { "n": "blk.{i}.attn_q.weight", "d": ["E", "H*HD"], "k": "mat", "on": "attn" },
+        { "n": "blk.{i}.attn_k.weight", "d": ["E", "KV*HD"], "k": "mat", "on": "attn" },
+        { "n": "blk.{i}.attn_v.weight", "d": ["E", "KV*HD"], "k": "mat", "on": "attn" },
+        { "n": "blk.{i}.attn_output.weight", "d": ["H*HD", "E"], "k": "mat", "on": "attn" },
+        { "n": "blk.{i}.attn_q_norm.weight", "d": ["HD"], "k": "f32", "on": "attn" },
+        { "n": "blk.{i}.attn_k_norm.weight", "d": ["HD"], "k": "f32", "on": "attn" },
+        { "n": "blk.{i}.ffn_gate.weight", "d": ["E", "FF"], "k": "mat" },
+        { "n": "blk.{i}.ffn_up.weight", "d": ["E", "FF"], "k": "mat" },
+        { "n": "blk.{i}.ffn_down.weight", "d": ["FF", "E"], "k": "mat" }
+      ]
+    }
+  },
+  "not_yet": ["qwen35 (Gated DeltaNet: own tensor set and state keys)", "mistral3 (YaRN keys, own loader)", "deepseek2 / MLA (kv_a / kv_b tensors, own loader)", "lfm3", "olmoe / granitemoe / gpt-oss", "phi3 (fused qkv)", "gemma4 with per-layer embeddings, shared KV or experts"]
+}

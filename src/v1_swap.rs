@@ -382,6 +382,10 @@ async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Resu
 
 /// The lease to run one request on the model it names (or on the loaded one). May swap the model first.
 pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Response> {
+    // a LoRA training holds the computer: the chat answers "busy" instead of loading a model on top of it (A24-LORAP1)
+    if !crate::lora_job::plant(33) && crate::lora_job::is_busy(st.port) {
+        return Err(api_err(StatusCode::CONFLICT, "server_busy", "lora_training", "A LoRA training is running on this computer. Wait until it ends, or pause it, to chat.".to_string()));
+    }
     let gate = gate(st);
     // a named custom model runs on its base model (`named_models.rs`)
     let base = crate::named_models::redirect(st, requested).await?;

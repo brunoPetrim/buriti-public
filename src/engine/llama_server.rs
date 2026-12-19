@@ -26,6 +26,14 @@ pub struct LlamaServerEngine {
     voxtral: std::sync::atomic::AtomicBool,
     /// what the running llama-server does with images (set when it is started with a vision mmproj, D140)
     vision: std::sync::Mutex<Option<crate::image::VisionCaps>>,
+    /// round a25: the next start leaves the projector out (set by the one retry, see `mmproj_retry`)
+    skip_mmproj: std::sync::atomic::AtomicBool,
+    /// this start is the retry / the first start had a projector / the process answered `/health` at least once
+    retried: std::sync::atomic::AtomicBool,
+    had_projector: std::sync::atomic::AtomicBool,
+    ever_ready: std::sync::atomic::AtomicBool,
+    /// the settings of the last start (the retry starts again with them)
+    last_start: std::sync::Mutex<Option<Settings>>,
     /// cliente com timeout curto (health check)
     http: reqwest::Client,
     /// cliente sem timeout total (streaming do chat)
@@ -42,6 +50,11 @@ impl LlamaServerEngine {
             audio: std::sync::Mutex::new(None),
             voxtral: std::sync::atomic::AtomicBool::new(false),
             vision: std::sync::Mutex::new(None),
+            skip_mmproj: std::sync::atomic::AtomicBool::new(false),
+            retried: std::sync::atomic::AtomicBool::new(false),
+            had_projector: std::sync::atomic::AtomicBool::new(false),
+            ever_ready: std::sync::atomic::AtomicBool::new(false),
+            last_start: std::sync::Mutex::new(None),
             http: reqwest::Client::builder().timeout(Duration::from_millis(800)).build().expect("http client"),
             stream_http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).build().expect("http client"),
         }
@@ -73,6 +86,15 @@ impl Engine for LlamaServerEngine {
     async fn start(&self, s: &Settings) -> Result<(), String> {
         self.stop().await;
         *self.last_error.lock().await = None;
+        // a25: the one retry without the projector comes back here with the flag set
+        let is_retry = self.skip_mmproj.swap(false, Ordering::SeqCst);
+        let skip_proj = super::mmproj_retry::leave_projector_out(is_retry);
+        self.retried.store(is_retry, Ordering::SeqCst);
+        self.ever_ready.store(false, Ordering::SeqCst);
+        *self.last_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
+        if !is_retry {
+            super::mmproj_retry::set_note(false);
+        }
         crate::hfmodel::gate::check_engine_start(s, "llama", &self.paths)?; // MLX/HF: needs the own engine
 
         let bin = self.paths.engine_binary();
@@ -99,13 +121,14 @@ impl Engine for LlamaServerEngine {
             tokio::task::spawn_blocking(move || lora_args(&s2, &m2)).await.unwrap_or_default()
         };
         // audio models (D99): the projector next to the model, and for Voxtral our choice of chat template
-        let projector = audio_projector(&model);
+        let projector = if skip_proj { None } else { audio_projector(&model) };
         // vision models (D140): the image projector next to the model (an audio projector wins when a file has both)
-        let vision_proj = if projector.is_none() { vision_projector(&model) } else { None };
+        let vision_proj = if projector.is_none() && !skip_proj { vision_projector(&model) } else { None };
         let mut proj_args = projector.as_ref().map(|p| audio_args(p, s.gpu_layers)).unwrap_or_default();
         if let Some(p) = &vision_proj {
             proj_args = mmproj_args(p, s.gpu_layers);
         }
+        self.had_projector.store(!proj_args.is_empty(), Ordering::SeqCst);
         cmd.args(command_args(s, engine_port, &model, slots.as_ref().map_or(1, |p| p.plan.slots), lora_flags, proj_args));
         if let Some(dir) = bin.parent() {
             if !dir.as_os_str().is_empty() {
@@ -127,6 +150,9 @@ impl Engine for LlamaServerEngine {
         self.voxtral.store(projector.as_ref().is_some_and(|p| p.kind == "voxtral"), Ordering::SeqCst);
         self.set_audio(projector.map(|p| AudioCaps { chunk_seconds: crate::audio::CHUNK_SECONDS, tokens_per_chunk: crate::audio::TOKENS_PER_CHUNK, languages: p.languages }));
         self.set_vision(vision_proj.map(|_| LLAMA_VISION));
+        if is_retry {
+            super::mmproj_retry::set_note(true);
+        }
         crate::parallel::set_live(slots);
         crate::native::lora::set_live(if lora_applied.is_empty() { None } else { Some(crate::native::lora::Live { engine: "llama", applied: lora_applied }) });
         Ok(())
@@ -141,6 +167,7 @@ impl Engine for LlamaServerEngine {
     }
 
     async fn stop(&self) {
+        super::mmproj_retry::set_note(false); // a retry sets it again after its own stop
         self.set_audio(None);
         self.set_vision(None);
         crate::parallel::clear_live("llama");
@@ -179,6 +206,22 @@ impl Engine for LlamaServerEngine {
             Some(Ok(Some(code))) => {
                 self.set_audio(None);
                 self.set_vision(None);
+                // a25: the process exited before it was ever ready and it had a projector: start ONCE more without it
+                let was_retry = self.retried.load(Ordering::SeqCst);
+                if super::mmproj_retry::should_retry(self.had_projector.load(Ordering::SeqCst), was_retry, self.ever_ready.load(Ordering::SeqCst)) {
+                    let again = self.last_start.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(s) = again {
+                        crate::devpanel::log("[llama] the engine exited with its projector; starting once more without it");
+                        self.skip_mmproj.store(true, Ordering::SeqCst);
+                        if self.start(&s).await.is_ok() {
+                            return EngineStatus { state: "starting", message: None };
+                        }
+                        self.skip_mmproj.store(false, Ordering::SeqCst);
+                    }
+                }
+                if was_retry {
+                    super::mmproj_retry::set_note(false);
+                }
                 // D133: with the CUDA package, a Windows "DLL not found / bad image" exit means a CUDA or runtime library is missing
                 let m = if self.paths.cuda_active() && crate::whisper::exit_means_missing_runtime(code.code()) {
                     crate::errcode::coded("err_cuda_runtime_missing", &[&code.to_string()], format!("The CUDA package could not start ({code}): a library it needs is missing or does not fit this system (a recent NVIDIA driver is required). Go back to the CPU or Vulkan package in Settings."))
@@ -194,6 +237,9 @@ impl Engine for LlamaServerEngine {
             Some(Ok(None)) => {
                 let url = format!("http://127.0.0.1:{}/health", self.port());
                 let ok = matches!(self.http.get(url).send().await, Ok(r) if r.status().is_success());
+                if ok {
+                    self.ever_ready.store(true, Ordering::SeqCst);
+                }
                 EngineStatus { state: if ok { "ready" } else { "starting" }, message: None }
             }
         }

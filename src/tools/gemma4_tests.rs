@@ -312,13 +312,10 @@ fn the_format_is_wired_into_plan_describe_and_the_forced_choice() {
     assert_eq!(p.offered, ["get_weather"]);
     assert_eq!(p.messages[0].role, TOOLS_SYSTEM_ROLE);
     let d = support.describe();
-    assert_eq!((d["format"].as_str(), d["forced_choice"].as_bool()), (Some("gemma4"), Some(false)));
-    // `tool_choice: required` is refused (not enforceable here)
+    assert_eq!((d["format"].as_str(), d["forced_choice"].as_bool()), (Some("gemma4"), Some(true)));
+    // A24: `tool_choice: required` has a grammar (the round trip with the parser is in `tools/forced_rest_tests.rs`)
     let mut req = body.clone();
     req["tool_choice"] = json!("required");
     let p = plan(&req, req.to_string().as_bytes(), &support).unwrap();
-    match crate::forced::grammar(&req, &p.fmt, &p.offered, &p.choice) {
-        Err(e) => assert!(e.contains("cannot be enforced"), "{e}"),
-        Ok(_) => panic!("a forced choice must be refused for the Gemma 4 format"),
-    }
+    assert!(crate::forced::grammar(&req, &p.fmt, &p.offered, &p.choice).unwrap().is_some());
 }

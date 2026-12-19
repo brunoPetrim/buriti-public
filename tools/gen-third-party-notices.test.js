@@ -132,3 +132,38 @@ test("Cargo.toml parsing: normal and target dependencies count, dev and build do
   assert.deepStrictEqual(m.authors, ["A <a@b.c>", "B"]);
   assert.strictEqual(m.procMacro, true);
 });
+
+// A24 (item 6): the real repository file, checked the way CI checks it: no registry (CARGO_HOME points at an empty folder), no network,
+// --strict (no known gap: the four system-certs crates have their texts in the file).
+function realCheck(notices, strict) {
+  const empty = fs.mkdtempSync(require("os").tmpdir() + path.sep + "buriti-nocargo-");
+  const old = process.env.CARGO_HOME;
+  process.env.CARGO_HOME = empty;
+  try { return G.check({ root: path.join(__dirname, ".."), notices, registries: [], extraSrc: [], strict }); }
+  finally { if (old === undefined) delete process.env.CARGO_HOME; else process.env.CARGO_HOME = old; fs.rmSync(empty, { recursive: true, force: true }); }
+}
+test("the repository notices file is current for Cargo.lock and complete, with no registry (what the CI step runs)", () => {
+  const real = path.join(__dirname, "..", "THIRD-PARTY-NOTICES.txt");
+  const r = realCheck(real, true);
+  assert.strictEqual(r.ok, true, r.problems.join("; "));
+  assert.strictEqual(r.info.full_compare, false, "no registry: the lock hash and the file's own consistency only");
+  assert.strictEqual(r.info.known_gaps, 0);
+  const text = fs.readFileSync(real, "utf8");
+  for (const c of ["core-foundation", "openssl-probe", "security-framework", "security-framework-sys"]) {
+    const m = text.match(new RegExp("^- " + c + " \\S+ \\| .*\\| texts: (.*)$", "m"));
+    assert.ok(m && /T\d{3}/.test(m[1]) && !/NONE/.test(m[1]), c + " has its licence texts");
+  }
+});
+test("the CI check has teeth: a stale lock hash and a crate without text both fail it", () => {
+  const real = fs.readFileSync(path.join(__dirname, "..", "THIRD-PARTY-NOTICES.txt"), "utf8");
+  const tmp = fs.mkdtempSync(require("os").tmpdir() + path.sep + "buriti-notices-real-");
+  try {
+    const stale = path.join(tmp, "stale.txt");
+    fs.writeFileSync(stale, real.replace(/lock=[0-9a-f]{64}>>>/, "lock=" + "0".repeat(64) + ">>>"));
+    assert.strictEqual(realCheck(stale, true).ok, false, "a changed Cargo.lock must fail");
+    const gap = path.join(tmp, "gap.txt");
+    fs.writeFileSync(gap, real.replace(/^(- openssl-probe \S+ \| .*\| texts: ).*$/m, "$1NONE (KNOWN-GAP: planted)"));
+    assert.strictEqual(realCheck(gap, true).ok, false, "a known gap must fail under --strict");
+    assert.strictEqual(realCheck(gap, false).ok, true, "and only warn without --strict");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

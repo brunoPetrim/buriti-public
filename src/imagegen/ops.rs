@@ -239,7 +239,7 @@ unsafe fn gemm_serial_impl<const AVX: bool>(a: *const f32, lda: usize, b: *const
 }
 
 /// `C[m,p] = A[m,k] * B[k,p]` (C overwritten), row-major with leading dimensions. Serial.
-unsafe fn gemm_serial(a: *const f32, lda: usize, b: *const f32, ldb: usize, c: *mut f32, ldc: usize, m: usize, k: usize, p: usize) {
+pub(crate) unsafe fn gemm_serial(a: *const f32, lda: usize, b: *const f32, ldb: usize, c: *mut f32, ldc: usize, m: usize, k: usize, p: usize) {
     if m == 0 || p == 0 {
         return;
     }
@@ -260,7 +260,7 @@ unsafe fn gemm_serial(a: *const f32, lda: usize, b: *const f32, ldb: usize, c: *
 }
 
 /// Same, with the columns of C split over the rayon pool. The caller guarantees the slices cover the strided matrices.
-fn gemm_par(a: &[f32], lda: usize, b: &[f32], ldb: usize, c: &mut [f32], ldc: usize, m: usize, k: usize, p: usize) {
+pub(crate) fn gemm_par(a: &[f32], lda: usize, b: &[f32], ldb: usize, c: &mut [f32], ldc: usize, m: usize, k: usize, p: usize) {
     assert!(m == 0 || k == 0 || a.len() >= (m - 1) * lda + k);
     assert!(k == 0 || p == 0 || b.len() >= (k - 1) * ldb + p);
     assert!(m == 0 || p == 0 || c.len() >= (m - 1) * ldc + p);

@@ -520,7 +520,7 @@ fn ram_refusal(e: &ImgEntry, st: &Shared) -> Result<(), String> {
 
 async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<RunBody>) -> Result<Json<Value>, ApiErr> {
     owner_only(&headers)?;
-    if any_running_on(st.port) || super::api::any_running() || crate::recipes::api::any_running() || (!plant(17) && igapi::is_busy(st.port)) {
+    if any_running_on(st.port) || crate::lora_job::is_busy(st.port) || super::api::any_running() || crate::recipes::api::any_running() || super::video::any_running_on(st.port) || (!plant(17) && igapi::is_busy(st.port)) {
         return Err(busy());
     }
     check_pick(&b.model_a, &b.model_b).map_err(|e| (StatusCode::BAD_REQUEST, e))?;

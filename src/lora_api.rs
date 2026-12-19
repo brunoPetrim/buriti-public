@@ -128,7 +128,7 @@ async fn validate(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<J
 }
 
 /// Saves the new list through the settings route (which restarts a running engine) and tells what happened.
-async fn commit(st: Shared, list: Vec<LoraEntry>, extra: Value) -> Result<Json<Value>, ApiErr> {
+pub(crate) async fn commit(st: Shared, list: Vec<LoraEntry>, extra: Value) -> Result<Json<Value>, ApiErr> {
     let mut new = st.settings.read().await.clone();
     new.lora = list;
     let Json(r) = crate::server::put_settings(State(st.clone()), Json(new)).await?;

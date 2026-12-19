@@ -652,7 +652,7 @@ fn gemma3_4b_text_config_defaults_and_the_rope_parameters_layout() {
     let hp = parse_hp(&cfg).unwrap();
     assert_eq!((hp.arch, hp.layers, hp.n_embd, hp.n_ff, hp.n_head, hp.n_kv, hp.head_dim(), hp.vocab, hp.ctx), ("gemma3", 34, 2560, 10240, 8, 4, 256, 262208, 131072));
     assert_eq!((hp.theta, hp.rope), (1_000_000.0, Rope::Linear(8.0)));
-    assert_eq!(hp.gemma, Some(GemmaHp { window: 1024, pattern: 6, theta_local: 10000.0 }));
+    assert_eq!(hp.gemma, Some(GemmaHp { window: 1024, pattern: 6, theta_local: 10000.0, scalar: None }));
     assert_eq!(check_config(&cfg).unwrap().layers, 34);
     // transformers 5 nests both bases and the scaling by attention kind
     let t5 = gemma_multimodal(&|c| {
@@ -670,8 +670,10 @@ fn gemma3_4b_text_config_defaults_and_the_rope_parameters_layout() {
 #[test]
 fn gemma3_refusals_are_coded() {
     let hp = |c: J| parse_hp(&c).err().map(|e| code(&e)).unwrap_or_else(|| "accepted".into());
-    // the 27B scales attention by hidden / heads
-    assert_eq!(hp(gemma_multimodal(&|c| c["query_pre_attn_scalar"] = json!(168))), "err_hf_config");
+    // the scalar must be a positive number (the 27B value 168 is accepted since a24)
+    assert_eq!(hp(gemma_multimodal(&|c| c["query_pre_attn_scalar"] = json!(0))), "err_hf_config");
+    assert_eq!(hp(gemma_multimodal(&|c| c["query_pre_attn_scalar"] = json!(-4))), "err_hf_config");
+    assert_eq!(hp(gemma_multimodal(&|c| c["query_pre_attn_scalar"] = json!(168))), "accepted");
     // layer types that disagree with the pattern (the engine's rule: every 2nd layer is global here)
     assert_eq!(hp(gemma_text(&|c| c["layer_types"] = json!(["full_attention", "sliding_attention", "sliding_attention"]))), "err_hf_config");
     assert_eq!(hp(gemma_text(&|c| c["layer_types"] = json!(["sliding_attention", "full_attention"]))), "err_hf_config");
@@ -693,4 +695,133 @@ fn gemma3_refusals_are_coded() {
     let dir = write_float_folder(&gemma_multimodal(&|_| {}), &vision_tensors());
     let e = build_virtual_gguf(&dir.path, &opts(&gemma_tok())).err().unwrap_or_else(|| "accepted".into());
     assert_eq!(code(&e), "err_hf_config", "{e}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// round a24 (ROADMAP item 13): the attention scale of the 27B, the layer pattern, the tied head
+// Planted bugs (`BURITI_PLANT_A24_<NAME>=1`, see `plant24` in arch.rs): SCALAR_DROPPED (the key is not written), SCALAR_WRONG
+// (1/q instead of 1/sqrt(q)); the engine side (`gemma3_att_scale`, GSCALE=1|2|3) is in `native/gemma3_scale_tests.rs`.
+// ---------------------------------------------------------------------------------------------------------------------
+
+fn gemma_virtual(cfg: &J, hf: &Hf) -> Gguf {
+    let dir = write_float_folder(cfg, hf);
+    build_virtual_gguf(&dir.path, &opts(&gemma_tok())).unwrap()
+}
+
+fn scale_key(g: &Gguf) -> Option<f64> {
+    match g.meta.get("gemma3.attention.scale") {
+        None => None,
+        Some(Value::F(x)) => Some(*x),
+        Some(other) => panic!("gemma3.attention.scale is {other:?}"),
+    }
+}
+
+/// `query_pre_attn_scalar` different from head_dim (the 27B: 168 against 128) becomes the key `gemma3.attention.scale`
+/// = `1/sqrt(scalar)` in float32 (llama.cpp computes `1.0f / sqrtf(x)`); equal to head_dim it writes nothing; absent it is 256
+/// (the Hugging Face default). The folder equals a GGUF written with the key bit for bit, and the scalar changes the logits.
+#[test]
+fn gemma3_query_pre_attn_scalar_becomes_the_attention_scale_key() {
+    let hf = gemma_hf(7, StDtype::BF16, "model");
+    let with = |s: J| gemma_virtual(&gemma_text(&|c| c["query_pre_attn_scalar"] = s.clone()), &hf);
+    // the scalar equals head_dim: the engine default, no key
+    assert_eq!(scale_key(&with(json!(HD))), None);
+    // a scalar that differs
+    let virt = with(json!(8));
+    let k = 1.0f32 / 8f32.sqrt();
+    assert_eq!(scale_key(&virt), Some(k as f64));
+    let mut meta = gemma_meta(true);
+    meta.push(("gemma3.attention.scale".to_string(), f(k as f64)));
+    let (_g, path) = write_twin("a24-gemma-scale", &meta, &gemma_tok(), &gemma_twin(&hf, "model", StDtype::BF16));
+    same_gguf(&virt, &Gguf::open(&path).unwrap()).unwrap();
+    same_engine(virt, &path).unwrap();
+    let loaded = model_of(with(json!(8)), false).unwrap();
+    assert_eq!(loaded.cfg.att_scale.to_bits(), k.to_bits());
+    // the value of the scalar matters: 8 against head_dim gives other logits (the default model reads 1/sqrt(16))
+    let plain = model_of(with(json!(HD)), false).unwrap();
+    assert_eq!(plain.cfg.att_scale, 0.0);
+    assert!(same(&batch(&loaded, &prompt()), &batch(&plain, &prompt()), "x").is_err(), "the scale did not change the logits");
+    // a float written as 8.0 is the same number
+    assert_eq!(scale_key(&with(json!(8.0))), Some(k as f64));
+    // absent: the Hugging Face default 256 (not head_dim): 1/16, exactly representable
+    let absent = gemma_virtual(&gemma_text(&|c| { c.as_object_mut().unwrap().remove("query_pre_attn_scalar"); }), &hf);
+    assert_eq!(scale_key(&absent), Some(0.0625));
+    // the real 27B number: 168 with a 128 head
+    assert_eq!(scale_key(&with(json!(168))), Some((1.0f32 / 168f32.sqrt()) as f64));
+}
+
+/// The 27B config shape (62 layers, hidden 5376, 32 heads, head_dim 128, scalar 168) is read and accepted; the 4B and the 1B
+/// keep the default (no scalar recorded).
+#[test]
+fn gemma3_27b_config_is_accepted_and_the_smaller_sizes_keep_the_default() {
+    let cfg27 = json!({"model_type":"gemma3","architectures":["Gemma3ForConditionalGeneration"],"vision_config":{"hidden_size":1152},"text_config":{
+        "hidden_size":5376,"intermediate_size":21504,"model_type":"gemma3_text","num_hidden_layers":62,"num_attention_heads":32,"num_key_value_heads":16,
+        "head_dim":128,"query_pre_attn_scalar":168,"rope_scaling":{"factor":8.0,"rope_type":"linear"},"sliding_window":1024}});
+    let hp = parse_hp(&cfg27).unwrap();
+    assert_eq!((hp.arch, hp.layers, hp.n_embd, hp.n_head, hp.head_dim()), ("gemma3", 62, 5376, 32, 128));
+    assert_eq!(hp.gemma.and_then(|g| g.scalar), Some(168.0));
+    assert_eq!(check_config(&cfg27).unwrap().layers, 62);
+    // the 4B (scalar 256 = head_dim 256) and a 1B-style text config (scalar 256, head_dim 256): the default
+    let cfg4 = json!({"model_type":"gemma3","architectures":["Gemma3ForConditionalGeneration"],"vision_config":{"hidden_size":1152},"text_config":{
+        "hidden_size":2560,"intermediate_size":10240,"model_type":"gemma3_text","num_hidden_layers":34,"rope_scaling":{"factor":8.0,"rope_type":"linear"},"sliding_window":1024}});
+    assert_eq!(parse_hp(&cfg4).unwrap().gemma.and_then(|g| g.scalar), None);
+    let cfg1 = json!({"model_type":"gemma3_text","architectures":["Gemma3ForCausalLM"],"num_hidden_layers":26,"hidden_size":1152,"intermediate_size":6912,
+        "num_attention_heads":4,"num_key_value_heads":1,"head_dim":256,"vocab_size":262144,"query_pre_attn_scalar":256,"sliding_window":512,"rope_theta":1000000.0});
+    assert_eq!(parse_hp(&cfg1).unwrap().gemma.and_then(|g| g.scalar), None);
+}
+
+/// `sliding_window_pattern` decides which layers are local (every `pattern`-th is global); the folder writes it and the
+/// engine follows: a pattern of 3 against the twin bit for bit, and another logits than the pattern of 2 on the same weights.
+#[test]
+fn gemma3_sliding_window_pattern_reaches_the_engine() {
+    let hf = gemma_hf(7, StDtype::BF16, "model");
+    let p3 = gemma_text(&|c| {
+        c["sliding_window_pattern"] = json!(3);
+        c["layer_types"] = json!(["sliding_attention", "sliding_attention", "full_attention"]);
+    });
+    let virt = gemma_virtual(&p3, &hf);
+    assert!(matches!(virt.meta.get("gemma3.attention.sliding_window_pattern"), Some(Value::U(3))), "pattern in the metadata");
+    let mut meta = gemma_meta(true);
+    for (k, v) in meta.iter_mut() {
+        if k == "gemma3.attention.sliding_window_pattern" {
+            *v = u(3);
+        }
+    }
+    let (_g, path) = write_twin("a24-gemma-pattern", &meta, &gemma_tok(), &gemma_twin(&hf, "model", StDtype::BF16));
+    same_gguf(&virt, &Gguf::open(&path).unwrap()).unwrap();
+    same_engine(virt, &path).unwrap();
+    let m3 = model_of(gemma_virtual(&p3, &hf), false).unwrap();
+    let m2 = model_of(gemma_virtual(&gemma_text(&|_| {}), &hf), false).unwrap();
+    assert!(same(&batch(&m3, &prompt()), &batch(&m2, &prompt()), "x").is_err(), "another pattern must give other logits");
+    // the default pattern is 6 when the key is absent, and `layer_types` of a 34-layer 4B follows it
+    let cfg = |wrong: bool| {
+        let types: Vec<&str> = (0..34).map(|i| if (i % 6 == 5) != (wrong && i == 5) { "full_attention" } else { "sliding_attention" }).collect();
+        json!({"model_type":"gemma3","architectures":["Gemma3ForConditionalGeneration"],"vision_config":{"hidden_size":1152},"text_config":{
+            "hidden_size":2560,"intermediate_size":10240,"model_type":"gemma3_text","num_hidden_layers":34,"rope_scaling":{"factor":8.0,"rope_type":"linear"},
+            "sliding_window":1024,"layer_types":types}})
+    };
+    assert_eq!(parse_hp(&cfg(false)).unwrap().gemma.map(|g| g.pattern), Some(6));
+    assert_eq!(parse_hp(&cfg(true)).err().map(|e| code(&e)), Some("err_hf_config".to_string()));
+}
+
+/// Gemma 3 ties the head to the embeddings: a head tensor in the folder is ignored when the config says tied and written when
+/// it says untied; without the flag the rule is "by presence" (a head tensor present means untied). The 4B and larger carry the
+/// flag at the top level and the head under `language_model.lm_head`.
+#[test]
+fn gemma3_tied_head_follows_the_flag() {
+    let hf = gemma_hf(7, StDtype::BF16, "model");
+    let mut with_head = hf.clone();
+    with_head.push(("lm_head.weight".into(), vec![V, E], rand_f32(9, V * E, 0.1)));
+    let has_out = |cfg: &J, h: &Hf| gemma_virtual(cfg, h).tensors.contains_key("output.weight");
+    assert!(!has_out(&gemma_text(&|_| {}), &hf), "no head tensor, no flag: tied");
+    assert!(!has_out(&gemma_text(&|c| c["tie_word_embeddings"] = json!(true)), &with_head), "flag true: the head tensor is ignored");
+    assert!(has_out(&gemma_text(&|c| c["tie_word_embeddings"] = json!(false)), &with_head), "flag false: the head is written");
+    assert!(has_out(&gemma_text(&|_| {}), &with_head), "no flag, head present: by presence");
+    // the wrapper of the 4B and larger carries the flag at the top level and the head under `language_model.lm_head`
+    let mut mm = gemma_hf(7, StDtype::BF16, "language_model.model");
+    mm.push(("language_model.lm_head.weight".into(), vec![V, E], rand_f32(9, V * E, 0.1)));
+    let mut cfg = gemma_multimodal(&|_| {});
+    cfg["tie_word_embeddings"] = json!(true);
+    assert!(!has_out(&cfg, &mm), "wrapper, tied");
+    cfg["tie_word_embeddings"] = json!(false);
+    assert!(has_out(&cfg, &mm), "wrapper, untied");
 }

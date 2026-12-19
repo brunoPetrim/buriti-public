@@ -198,7 +198,14 @@ pub fn active_kind(e: &Engines, saved: &str, s: &Settings) -> String {
 /// explanation (the screen shows the install button from the `fallback` field).
 pub fn merge_status(e: &Engines, s: &Settings, status: crate::engine::EngineStatus) -> Value {
     let note = with_slot(e, |sl| sl.note.clone()).filter(|n| n.key == model_key(s));
-    let Some(n) = note else { return json!(status) };
+    let Some(n) = note else {
+        // a25: the model runs without its vision/audio projector after the one retry (the page shows and announces it like a fall back note)
+        let mut v = json!(status);
+        if let (Some(m), true) = (crate::engine::mmproj_retry::note(), status.state != "error") {
+            v["fallback"] = json!({ "kind": "no_mmproj", "model": "", "message": m });
+        }
+        return v;
+    };
     let fb = json!({ "kind": if n.need_install { "need_install" } else { "using_llama" }, "model": n.model, "message": n.message });
     let mut v = if n.need_install { json!({ "state": "error", "message": n.message }) } else { json!(status) };
     v["fallback"] = fb;

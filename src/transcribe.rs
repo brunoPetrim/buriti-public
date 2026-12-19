@@ -245,7 +245,7 @@ fn blocks(s: &[i16]) -> Vec<(usize, usize)> {
 }
 
 /// SubRip (`vtt` = false) or WebVTT text from (start, end, text) in seconds.
-fn subtitles(segments: &[(f64, f64, String)], vtt: bool) -> String {
+pub(crate) fn subtitles(segments: &[(f64, f64, String)], vtt: bool) -> String {
     let time = |t: f64| {
         let ms = (t * 1000.0).round() as u64;
         format!("{:02}:{:02}:{:02}{}{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, if vtt { '.' } else { ',' }, ms % 1000)
@@ -406,6 +406,9 @@ async fn whisper_response(st: &Shared, settings: &crate::config::Settings, sampl
         Ok(t) => t,
         Err(e) => {
             let msg = crate::whisper::api_text(&e);
+            if crate::whisper::is_request_error(&e) {
+                return bad(msg);
+            }
             return if crate::whisper::is_setup_error(&e) { oai_err(StatusCode::CONFLICT, "model_not_ready", msg) } else { oai_err(StatusCode::BAD_GATEWAY, "engine_error", msg) };
         }
     };

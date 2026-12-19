@@ -39,13 +39,13 @@ fn plant(_: u8) -> bool {
 
 // ------------------------------------------------------------------ schemas (what the parser needs from `tools`)
 
-const STR: u8 = 1;
-const NUM: u8 = 2;
-const INT: u8 = 4;
-const BOOL: u8 = 8;
-const NULL: u8 = 16;
-const OBJ: u8 = 32;
-const ARR: u8 = 64;
+pub(super) const STR: u8 = 1;
+pub(super) const NUM: u8 = 2;
+pub(super) const INT: u8 = 4;
+pub(super) const BOOL: u8 = 8;
+pub(super) const NULL: u8 = 16;
+pub(super) const OBJ: u8 = 32;
+pub(super) const ARR: u8 = 64;
 const ALL: u8 = STR | NUM | INT | BOOL | NULL | OBJ | ARR;
 
 /// One declared parameter. `kinds` is a bit set of the JSON Schema `type`s; 0 = no usable `type` (anything goes).
@@ -315,6 +315,9 @@ pub enum Kind {
     /// Granite 4.2: the system text first, then `# Tools` with one object per tool written by the `tool_to_json` macro of the template; an assistant
     /// message with calls is `<think></think>` + its text + one newline + the calls, each followed by a newline; a tool turn ends with a newline.
     Granite4,
+    /// Liquid LFM3 (A24): the system text first, then `<tools>` with one object per tool (the `tool_to_json` macro of its template, no instructions text); calls
+    /// written with nothing between the text and the first call and a blank line between calls; a tool result is a turn with the role `tool`.
+    Lfm3,
 }
 
 const CHAT_TOOLS_HEAD: &str = "# Tools\n\nYou have access to the following functions:\n\n<tools>";
@@ -330,8 +333,68 @@ fn granite_tool_json(tool: &J) -> Option<String> {
     Some(format!("{{{}}}", parts.join(", ")))
 }
 
+/// The macro `tool_to_json` of the LFM3 template: `{"k": <tojson>, ...}` for every key of the function except `defer_loading`; a tool with `defer_loading` (on the
+/// function or on the tool) is not listed.
+fn lfm3_tool_json(tool: &J) -> Option<String> {
+    let f = tool.get("function").unwrap_or(tool);
+    let J::Obj(items) = f else { return None };
+    if matches!(f.get("defer_loading"), Some(J::Bool(true))) || matches!(tool.get("defer_loading"), Some(J::Bool(true))) {
+        return None;
+    }
+    let parts: Vec<String> = items.iter().filter(|(k, _)| k.as_str() != "defer_loading" || super::lfm::plant(11)).map(|(k, v)| format!("\"{k}\": {}", v.render(Style::Spaced))).collect();
+    Some(format!("{{{}}}", parts.join(", ")))
+}
+
+/// The LFM3 prompt side (the template of LiquidAI/LFM3-1.7B-GGUF, read from the file header; A24, never run): the system text, a blank line and
+/// `<tools>\n` + one tool per line + `\n</tools>` in the FIRST system block; an assistant message is its text with the calls right after it (the tokenizer puts
+/// `<think></think>` in front), the calls separated by a blank line and written as the Qwen3-Coder-Next template writes values (a string as it is, the rest with
+/// `tojson`); a tool result is a message of its own with the role `tool` (the tokenizer writes the `<tool_response>` block; consecutive results with the same
+/// `tool_call_id` are merged by the real template: not done here, the id is not kept).
+fn render_lfm3(msgs: &[M], tools: &[Tool]) -> Result<Vec<ChatMsg>, String> {
+    let (sys, rest) = match msgs.first() {
+        Some(M::Sys(s)) => (s.as_str(), &msgs[1..]),
+        _ => ("", msgs),
+    };
+    let mut out = Vec::new();
+    let lines: Vec<String> = tools.iter().filter_map(|t| lfm3_tool_json(&t.json)).collect();
+    let mut s = sys.to_string();
+    if !lines.is_empty() {
+        if !s.is_empty() {
+            s.push_str("\n\n");
+        }
+        s.push_str("<tools>\n");
+        s.push_str(&lines.join(if super::lfm::plant(10) { ", " } else { "\n" })); // planted 10: the tools on one line
+        s.push_str("\n</tools>");
+    }
+    if !s.is_empty() {
+        out.push(msg("system", s));
+    }
+    for m in rest {
+        match m {
+            M::Sys(x) => out.push(msg("system", x.clone())),
+            M::User(x) => out.push(msg("user", x.clone())),
+            M::Asst(c, calls) if calls.is_empty() => out.push(msg("assistant", c.clone())),
+            M::Asst(c, calls) => {
+                let mut text = c.clone();
+                for (n, call) in calls.iter().enumerate() {
+                    if n > 0 {
+                        text.push_str(if super::lfm::plant(12) { "\n" } else { "\n\n" }); // planted 12: one newline between calls
+                    }
+                    text.push_str(&call_text(&call.name, &call.args, !super::lfm::plant(13))?); // planted 13: values written as the 30B template does (Python `str`)
+                }
+                out.push(msg("assistant", text));
+            }
+            M::Tool(c) => out.push(msg(if super::lfm::plant(14) { "user" } else { "tool" }, c.clone())), // planted 14: a result in a user turn
+        }
+    }
+    Ok(out)
+}
+
 /// Messages -> the chat messages the tokenizer wraps in its turn tags, for the templates of `Kind`.
 pub(super) fn render_chat(kind: Kind, msgs: &[M], tools: &[Tool]) -> Result<Vec<ChatMsg>, String> {
+    if kind == Kind::Lfm3 {
+        return render_lfm3(msgs, tools);
+    }
     let mut out = Vec::new();
     let mut first = 0usize; // messages consumed by the system block
     let mut sys = String::new();
@@ -353,6 +416,7 @@ pub(super) fn render_chat(kind: Kind, msgs: &[M], tools: &[Tool]) -> Result<Vec<
                 first = 1;
             }
         }
+        Kind::Lfm3 => {} // handled above
     }
     if tools.is_empty() {
         if first > 0 {
@@ -379,6 +443,7 @@ pub(super) fn render_chat(kind: Kind, msgs: &[M], tools: &[Tool]) -> Result<Vec<
                         s.push_str(&j);
                     }
                 }
+                Kind::Lfm3 => {}
             }
         }
         s.push_str("\n</tools>");
@@ -418,6 +483,7 @@ pub(super) fn render_chat(kind: Kind, msgs: &[M], tools: &[Tool]) -> Result<Vec<
                             s.push_str(&call_text(&call.name, &call.args, false)?);
                         }
                     }
+                    Kind::Lfm3 => {}
                     Kind::Granite4 => {
                         // `<think></think>` is put in front by the tokenizer when the text has no think tag; the template then writes the text and
                         // a newline (also when the text is empty), then every call followed by a newline

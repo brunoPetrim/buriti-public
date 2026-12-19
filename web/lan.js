@@ -39,8 +39,9 @@
         const name = d.label || t("lan_dev_unknown");
         const b = h("button", { class: "btn sec sm", type: "button", "aria-label": t("lan_dev_off") + ": " + name + " " + d.ip }, t("lan_dev_off"));
         b.onclick = () => revoke("/lan/revoke", { id: d.id }, "lan_dev_gone");
+        const lt = window.BuritiLinkTest, ltx = { port: LAN.port, refresh: () => paintDevices(true) }; // link test (src/linktest.rs)
         ul.append(h("li", { class: "lan-dev" },
-          h("span", { class: "lan-dev-n" }, h("strong", {}, name), " ", h("code", { style: "direction:ltr;unicode-bidi:isolate" }, d.ip), " ", h("span", { class: "hint" }, devWhen(d.at))), b));
+          h("span", { class: "lan-dev-n" }, h("strong", {}, name), " ", h("code", { style: "direction:ltr;unicode-bidi:isolate" }, d.ip), " ", h("span", { class: "hint" }, devWhen(d.at))), lt && lt.toggleButton(d, name, ltx), b, lt && lt.panel(d, ltx)));
       }
       kids.push(ul);
       const all = h("button", { class: "btn sec sm", type: "button", id: "lan-dev-all" }, t("lan_dev_all"));

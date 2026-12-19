@@ -33,7 +33,7 @@ pub struct AttachMeta {
 pub const MAX_ATTACH_PER_MSG: usize = 20;
 pub const MAX_ATTACH_NAME: usize = 200;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Message {
     pub role: String,
     pub content: String,
@@ -69,6 +69,9 @@ pub struct Chat {
     /// The model that last answered here: a file name in the models folder or a full path ("" in older files).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// The person chose the title (rename or import): the automatic title that the page sends with every save no longer replaces it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub custom_title: bool,
 }
 
 #[derive(Serialize)]
@@ -231,7 +234,7 @@ mod tests {
         assert!(out.contains("a.rs") && out.contains("\"size\":12"));
         // pelo cofre criptografado também
         let (store, dir) = temp_store("anexo");
-        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![m], model: "some.gguf".into() };
+        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![m], model: "some.gguf".into(), custom_title: false };
         store.save(&chat).unwrap();
         let back = store.load(&chat.id).unwrap();
         assert_eq!(back.messages[0].attachments, vec![AttachMeta { name: "a.rs".into(), size: 12, kind: "code".into(), secs: None }]);

@@ -1,0 +1,517 @@
+//! The LoRA trainer in a CHILD PROCESS (A25-LORACHILD).
+//!
+//! The release profile uses `panic = "abort"`: a bug that panics inside the trainer (a slice out of range in a kernel, an allocation
+//! that fails) would end the whole app, with the person's chats open. So the real trainer runs in the same executable started again
+//! with the hidden argument `--lora-train-child` (like the PDF reader, `pdf.rs`): [`ChildTrainer`] implements the `Trainer` trait of
+//! `lora_job.rs` and the job manager does not know the difference. A crash, an abort or a hang ends the child only; the job becomes
+//! `failed` with the coded error `err_lora_child_crashed`, the work folder keeps the last checkpoint and the app keeps running.
+//!
+//! Protocol (version 1), JSON lines, one object per line, never longer than [`MAX_LINE`] bytes:
+//! - child -> parent (its stdout): `{"v":1,"t":"update", ...}` (one per step, with the checkpoint flag) and exactly one
+//!   `{"v":1,"t":"end","kind":"done"|"interrupted"|"error", ...}` at the end. A line that does not decode (the libraries may print
+//!   something) is counted and ignored; a child that closes its output without the `end` line has crashed.
+//! - parent -> child (its stdin): the line `cancel` (pause and stop are the same to the child: write the checkpoint and end with
+//!   `interrupted`; the parent knows which one it asked for). The end of the stdin (the parent died) is a cancel too.
+//!
+//! The job data goes in a file of the work folder (`child-spec.json`, deleted when the run ends; the data is also in `data.json` there),
+//! its path in the environment variable `BURITI_LORA_CHILD_SPEC`. The child is tied to the parent with `child_guard` (it dies with it).
+//! The child owns the memory of the model; the parent only keeps what the job manager already kept.
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    time::{Duration, Instant},
+};
+
+use serde_json::{json, Value};
+
+use crate::lora_job::{params_from_json, params_json, RealTrainer, RunEnd, RunSpec, Trainer, Update};
+
+/// The hidden argument that makes the executable a training child.
+pub const CHILD_ARG: &str = "--lora-train-child";
+/// The environment variable with the path of the job file (child side).
+pub const SPEC_ENV: &str = "BURITI_LORA_CHILD_SPEC";
+pub const PROTO_VERSION: u64 = 1;
+/// The longest line either side accepts (bytes, without the line break).
+pub const MAX_LINE: usize = 64 * 1024;
+/// The longest error text sent in an `end` line (characters).
+const MAX_ERR_CHARS: usize = 4000;
+
+/// A planted bug of this module (`BURITI_PLANT_A25_LORACHILD=<n>`, only in test builds).
+pub fn plant(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A25_LORACHILD").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The protocol
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub enum End {
+    Done { steps: u64, loss_train: Option<f64>, loss_valid: Option<f64>, examples: usize },
+    Interrupted { step: u64 },
+    Error(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Update(Update),
+    End(End),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProtoErr {
+    TooLong,
+    NotJson,
+    /// a version this program does not speak
+    Version(u64),
+    /// the `t` field is missing or unknown
+    Kind(String),
+    Missing(&'static str),
+}
+
+/// The phases of `Update` are `&'static str`; an unknown text becomes "training".
+fn static_phase(s: &str) -> &'static str {
+    match s {
+        "loading" => "loading",
+        "hashing" => "hashing",
+        "training" => "training",
+        "saving" => "saving",
+        "pausing" => "pausing",
+        "stopping" => "stopping",
+        _ => "training",
+    }
+}
+
+fn num(x: Option<f64>) -> Value {
+    match x {
+        Some(v) if v.is_finite() => json!(v),
+        _ => Value::Null,
+    }
+}
+
+pub fn encode_update(u: &Update) -> String {
+    json!({
+        "v": PROTO_VERSION, "t": "update", "phase": u.phase, "step": u.step, "steps": u.steps, "epoch": u.epoch, "epochs": u.epochs,
+        "loss_train": num(u.loss_train), "loss_valid": num(u.loss_valid), "tokens_per_s": num(Some(u.tokens_per_s)),
+        "eta_s": u.eta_s, "checkpoint": u.checkpoint, "valid_fresh": u.valid_fresh,
+    })
+    .to_string()
+}
+
+pub fn encode_end(e: &End) -> String {
+    let v = match e {
+        End::Done { steps, loss_train, loss_valid, examples } => json!({
+            "v": PROTO_VERSION, "t": "end", "kind": "done", "steps": steps, "loss_train": num(*loss_train), "loss_valid": num(*loss_valid), "examples": examples,
+        }),
+        End::Interrupted { step } => json!({ "v": PROTO_VERSION, "t": "end", "kind": "interrupted", "step": step }),
+        End::Error(msg) => {
+            let short: String = msg.chars().take(MAX_ERR_CHARS).collect();
+            json!({ "v": PROTO_VERSION, "t": "end", "kind": "error", "error": short })
+        }
+    };
+    v.to_string()
+}
+
+pub fn decode_event(line: &str) -> Result<Event, ProtoErr> {
+    let line = line.trim();
+    if line.len() > MAX_LINE {
+        return Err(ProtoErr::TooLong);
+    }
+    let v: Value = serde_json::from_str(line).map_err(|_| ProtoErr::NotJson)?;
+    if !v.is_object() {
+        return Err(ProtoErr::NotJson);
+    }
+    let ver = v.get("v").and_then(Value::as_u64).ok_or(ProtoErr::Missing("v"))?;
+    if ver != PROTO_VERSION {
+        return Err(ProtoErr::Version(ver));
+    }
+    let u = |k: &'static str| v.get(k).and_then(Value::as_u64).ok_or(ProtoErr::Missing(k));
+    let f = |k: &str| v.get(k).and_then(Value::as_f64);
+    match v.get("t").and_then(Value::as_str) {
+        Some("update") => Ok(Event::Update(Update {
+            phase: static_phase(v.get("phase").and_then(Value::as_str).unwrap_or("training")),
+            step: u("step")?,
+            steps: v.get("steps").and_then(Value::as_u64).unwrap_or(0),
+            epoch: v.get("epoch").and_then(Value::as_u64).unwrap_or(0),
+            epochs: v.get("epochs").and_then(Value::as_u64).unwrap_or(0),
+            loss_train: f("loss_train"),
+            loss_valid: f("loss_valid"),
+            tokens_per_s: f("tokens_per_s").unwrap_or(0.0),
+            eta_s: v.get("eta_s").and_then(Value::as_u64),
+            checkpoint: v.get("checkpoint").and_then(Value::as_bool).unwrap_or(false),
+            valid_fresh: v.get("valid_fresh").and_then(Value::as_bool).unwrap_or(false),
+        })),
+        Some("end") => match v.get("kind").and_then(Value::as_str) {
+            Some("done") => Ok(Event::End(End::Done { steps: u("steps")?, loss_train: f("loss_train"), loss_valid: f("loss_valid"), examples: u("examples")? as usize })),
+            Some("interrupted") => Ok(Event::End(End::Interrupted { step: u("step")? })),
+            Some("error") => Ok(Event::End(End::Error(v.get("error").and_then(Value::as_str).unwrap_or("").to_string()))),
+            other => Err(ProtoErr::Kind(format!("end:{}", other.unwrap_or("")))),
+        },
+        other => Err(ProtoErr::Kind(other.unwrap_or("").to_string())),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LineRead {
+    Line,
+    /// the line was longer than the limit; it was read to its end and dropped
+    Oversize,
+    Eof,
+}
+
+/// Reads one line of at most `max` bytes into `buf` (without the line break). A longer line is consumed to its end, never held in
+/// memory, and reported as `Oversize`.
+pub fn read_bounded_line<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: usize) -> std::io::Result<LineRead> {
+    buf.clear();
+    let mut over = false;
+    let mut any = false;
+    loop {
+        let chunk = r.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(if over {
+                LineRead::Oversize
+            } else if any {
+                LineRead::Line
+            } else {
+                LineRead::Eof
+            });
+        }
+        any = true;
+        let (take, found) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        if !over {
+            let body = if found { take - 1 } else { take };
+            if buf.len() + body > max {
+                over = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(&chunk[..body]);
+            }
+        }
+        r.consume(take);
+        if found {
+            return Ok(if over { LineRead::Oversize } else { LineRead::Line });
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The job file
+// ---------------------------------------------------------------------------------------------------------------------
+
+pub fn spec_to_json(s: &RunSpec) -> Value {
+    json!({
+        "v": PROTO_VERSION,
+        "model_path": s.model_path.to_string_lossy(),
+        "train": s.train, "valid": s.valid,
+        "params": params_json(&s.params),
+        "ckpt_path": s.ckpt_path.to_string_lossy(), "ckpt_every": s.ckpt_every, "ckpt_layers": s.ckpt_layers,
+        "out_dir": s.out_dir.to_string_lossy(),
+    })
+}
+
+pub fn spec_from_json(v: &Value) -> Result<RunSpec, String> {
+    let bad = |what: &str| format!("the job file of the training process is unreadable ({what})");
+    if v.get("v").and_then(Value::as_u64) != Some(PROTO_VERSION) {
+        return Err(bad("version"));
+    }
+    let path = |k: &str| v.get(k).and_then(Value::as_str).map(PathBuf::from).ok_or_else(|| bad(k));
+    Ok(RunSpec {
+        model_path: path("model_path")?,
+        train: serde_json::from_value(v.get("train").cloned().unwrap_or(Value::Null)).map_err(|_| bad("train"))?,
+        valid: serde_json::from_value(v.get("valid").cloned().unwrap_or(Value::Null)).unwrap_or_default(),
+        params: v.get("params").and_then(params_from_json).ok_or_else(|| bad("params"))?,
+        ckpt_path: path("ckpt_path")?,
+        ckpt_every: v.get("ckpt_every").and_then(Value::as_u64).unwrap_or(10),
+        ckpt_layers: v.get("ckpt_layers").and_then(Value::as_bool).unwrap_or(false),
+        out_dir: path("out_dir")?,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The child side
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Writes one protocol line to the output and flushes it (an unflushed line would be lost in a crash).
+pub fn emit(line: &str) {
+    let out = std::io::stdout();
+    let mut o = out.lock();
+    let _ = o.write_all(line.as_bytes());
+    let _ = o.write_all(b"\n");
+    let _ = o.flush();
+}
+
+/// Starts the thread that reads the control lines of the parent: `cancel` (or the end of the input: the parent is gone) sets the flag.
+pub fn watch_control(cancel: Arc<AtomicBool>) {
+    let _ = std::thread::Builder::new().name("lora-child-control".into()).spawn(move || {
+        let mut r = BufReader::new(std::io::stdin());
+        let mut buf = Vec::new();
+        loop {
+            match read_bounded_line(&mut r, &mut buf, 256) {
+                Ok(LineRead::Line) => {
+                    if String::from_utf8_lossy(&buf).trim() == "cancel" {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
+                }
+                Ok(LineRead::Oversize) => {}
+                Ok(LineRead::Eof) | Err(_) => {
+                    // the parent is gone: write the checkpoint and end; if that does not happen soon, end anyway
+                    cancel.store(true, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_secs(120));
+                    std::process::exit(4);
+                }
+            }
+        }
+    });
+}
+
+/// The body of the child (`buriti --lora-train-child`): returns the exit code.
+pub fn child_main() -> i32 {
+    crate::pdf::no_fault_box();
+    let Some(path) = std::env::var_os(SPEC_ENV) else { return 2 };
+    let spec = match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())).and_then(|v| spec_from_json(&v)) {
+        Ok(s) => s,
+        Err(e) => {
+            emit(&encode_end(&End::Error(e)));
+            return 3;
+        }
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    watch_control(cancel.clone());
+    let r = crate::native::lora_p0::lora_p1::lora_train::product::run(&spec, &cancel, &mut |u: &Update| emit(&encode_update(u)));
+    let end = match r {
+        Ok(RunEnd::Done { steps, loss_train, loss_valid, examples }) => End::Done { steps, loss_train, loss_valid, examples },
+        Ok(RunEnd::Interrupted { step }) => End::Interrupted { step },
+        Err(e) => End::Error(e),
+    };
+    emit(&encode_end(&end));
+    0
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The parent side
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Runs the training in a child process. Everything but `run` (inspect, supports, export, compare) is the in-process trainer.
+pub struct ChildTrainer {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// no line at all for this long: the child is hung and is killed
+    pub silence: Duration,
+    /// after a cancel the child has this long to write its checkpoint and end
+    pub grace: Duration,
+}
+
+impl ChildTrainer {
+    /// This executable with the hidden argument. A step of a big model can take minutes, so the silence limit is long.
+    pub fn production() -> ChildTrainer {
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("buriti"));
+        ChildTrainer { exe, args: vec![CHILD_ARG.to_string()], env: Vec::new(), silence: Duration::from_secs(30 * 60), grace: Duration::from_secs(5 * 60) }
+    }
+}
+
+impl Trainer for ChildTrainer {
+    fn supports(&self, model: &Path) -> Result<String, &'static str> {
+        RealTrainer.supports(model)
+    }
+    fn inspect(&self, model: &Path, data: &[crate::lora_data::Example], p: &crate::lora_job::Params, sample: usize) -> Result<crate::lora_job::Inspect, String> {
+        RealTrainer.inspect(model, data, p, sample)
+    }
+    fn run(&self, spec: &RunSpec, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<RunEnd, String> {
+        run_in_child(self, spec, cancel, on)
+    }
+    fn export_peft(&self, adapter: &Path, base: &Path) -> Result<Vec<u8>, String> {
+        RealTrainer.export_peft(adapter, base)
+    }
+    fn compare(&self, base: &Path, adapter: &Path, prompt: &str, cancel: &AtomicBool) -> Result<(String, String), String> {
+        RealTrainer.compare(base, adapter, prompt, cancel)
+    }
+}
+
+/// Kills and waits for the child on ANY way out of `run_in_child` (no zombie, no orphan).
+struct Reaper(Option<std::process::Child>);
+
+impl Reaper {
+    fn kill_wait(&mut self) {
+        if plant(4) {
+            return; // planted: the child is left running
+        }
+        if let Some(c) = self.0.as_mut() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        self.kill_wait();
+    }
+}
+
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+enum Item {
+    Ev(Event),
+    Garbage,
+    Eof,
+}
+
+fn crashed(reason: &str) -> String {
+    crate::errcode::coded_owned(
+        "err_lora_child_crashed",
+        vec![reason.to_string()],
+        format!("The training process stopped unexpectedly ({reason}). Buriti is still running; if a checkpoint was written you can resume from it."),
+    )
+}
+
+fn describe(status: Option<std::process::ExitStatus>) -> String {
+    match status.and_then(|s| s.code()) {
+        Some(c) => format!("exit code {c}"),
+        None => "ended by a signal or could not be read".to_string(),
+    }
+}
+
+fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<RunEnd, String> {
+    let dir = spec.ckpt_path.parent().ok_or("the checkpoint path has no folder")?;
+    let spec_path = dir.join("child-spec.json");
+    std::fs::write(&spec_path, spec_to_json(spec).to_string()).map_err(|e| format!("could not write the job file of the training process: {e}"))?;
+    let _spec_file = RemoveOnDrop(spec_path.clone());
+    let mut cmd = Command::new(&t.exe);
+    cmd.args(&t.args).env(SPEC_ENV, &spec_path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    for (k, v) in &t.env {
+        cmd.env(k, v);
+    }
+    if crate::lora_job::GPU_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
+        cmd.env("BURITI_LORA_GPU", "1"); // the experimental GPU path (checkbox of the Customize screen)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    crate::child_guard::before_spawn_std(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("could not start the training process: {e}"))?;
+    crate::child_guard::after_spawn_std(&child);
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let mut reaper = Reaper(Some(child));
+    let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
+        reaper.kill_wait();
+        return Err("could not open the channels of the training process".into());
+    };
+    crate::devpanel::log("[lora] training process started");
+
+    let (tx, rx) = mpsc::channel::<Item>();
+    let _ = std::thread::Builder::new().name("lora-child-reader".into()).spawn(move || {
+        let mut r = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            let item = match read_bounded_line(&mut r, &mut buf, MAX_LINE) {
+                Ok(LineRead::Line) => match decode_event(&String::from_utf8_lossy(&buf)) {
+                    Ok(ev) => Item::Ev(ev),
+                    Err(_) => Item::Garbage,
+                },
+                Ok(LineRead::Oversize) => Item::Garbage,
+                Ok(LineRead::Eof) | Err(_) => {
+                    let _ = tx.send(Item::Eof);
+                    return;
+                }
+            };
+            if tx.send(item).is_err() {
+                return;
+            }
+        }
+    });
+
+    let mut last_line = Instant::now();
+    let mut cancel_sent: Option<Instant> = None;
+    let mut end: Option<End> = None;
+    let mut killed: Option<&str> = None;
+    let mut garbage = 0u64;
+    loop {
+        if cancel.load(Ordering::SeqCst) && cancel_sent.is_none() {
+            if !plant(1) {
+                let _ = stdin.write_all(b"cancel\n");
+                let _ = stdin.flush();
+            }
+            cancel_sent = Some(Instant::now());
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(Item::Ev(Event::Update(u))) => {
+                last_line = Instant::now();
+                if !plant(2) {
+                    on(&u); // planted: the progress never reaches the job
+                }
+            }
+            Ok(Item::Ev(Event::End(e))) => {
+                end = Some(e);
+                break;
+            }
+            Ok(Item::Garbage) => garbage += 1,
+            Ok(Item::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        match cancel_sent {
+            Some(t0) if t0.elapsed() > t.grace => {
+                killed = Some("it did not stop in time");
+                break;
+            }
+            None if last_line.elapsed() > t.silence => {
+                killed = Some("it stopped answering");
+                break;
+            }
+            _ => {}
+        }
+    }
+    drop(stdin); // the child sees the end of its input
+    if garbage > 0 {
+        crate::devpanel::log(format!("[lora] the training process printed {garbage} lines that are not part of the protocol (ignored)"));
+    }
+    // the end of the child: it should leave by itself within a few seconds of its last line; otherwise it is killed
+    let mut status = None;
+    if killed.is_none() {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(10) {
+            match reaper.0.as_mut().map(|c| c.try_wait()) {
+                Some(Ok(Some(s))) => {
+                    status = Some(s);
+                    break;
+                }
+                Some(Ok(None)) => std::thread::sleep(Duration::from_millis(20)),
+                _ => break,
+            }
+        }
+    }
+    reaper.kill_wait();
+    match end {
+        Some(End::Done { steps, loss_train, loss_valid, examples }) => Ok(RunEnd::Done { steps, loss_train, loss_valid, examples }),
+        Some(End::Interrupted { step }) => Ok(RunEnd::Interrupted { step }),
+        Some(End::Error(e)) => Err(e),
+        None => {
+            crate::devpanel::log("[lora] the training process ended without an end line");
+            if plant(3) {
+                return Ok(RunEnd::Done { steps: 0, loss_train: None, loss_valid: None, examples: 0 }); // planted: a crash counts as done
+            }
+            Err(crashed(&killed.map(str::to_string).unwrap_or_else(|| describe(status))))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "lora_child_tests.rs"]
+mod tests;

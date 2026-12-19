@@ -181,6 +181,37 @@ fn names(ev: &[(String, Value)]) -> Vec<&str> {
     ev.iter().map(|(n, _)| n.as_str()).collect()
 }
 
+/// A compact reading of a stream (A24): one entry per event with the block type and index; consecutive pieces of one block's tool
+/// arguments collapse into one `json@<index>` entry (how many pieces there are is the model's business, where they go is not).
+fn shape(ev: &[(String, Value)]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (n, d) in ev {
+        let s = match n.as_str() {
+            "content_block_start" => format!("start:{}@{}", d["content_block"]["type"].as_str().unwrap(), d["index"]),
+            "content_block_delta" => match d["delta"]["type"].as_str().unwrap() {
+                "input_json_delta" => format!("json@{}", d["index"]),
+                t => format!("{t}@{}", d["index"]),
+            },
+            "content_block_stop" => format!("stop@{}", d["index"]),
+            other => other.to_string(),
+        };
+        if s.starts_with("json@") && out.last() == Some(&s) {
+            continue;
+        }
+        out.push(s);
+    }
+    out
+}
+
+/// The `partial_json` pieces of block `index`, concatenated in order.
+fn json_of(ev: &[(String, Value)], index: u64) -> String {
+    ev.iter().filter(|e| e.0 == "content_block_delta" && e.1["index"] == index && e.1["delta"]["type"] == "input_json_delta").map(|e| e.1["delta"]["partial_json"].as_str().unwrap().to_string()).collect()
+}
+
+fn count_json_pieces(ev: &[(String, Value)]) -> usize {
+    ev.iter().filter(|e| e.1["delta"]["type"] == "input_json_delta").count()
+}
+
 fn assert_anth_error(status: u16, text: &str, want_status: u16, want_kind: &str) -> String {
     let v = parsed(text);
     assert_eq!((status, v["type"].as_str(), v["error"]["type"].as_str()), (want_status, Some("error"), Some(want_kind)), "{text}");
@@ -373,15 +404,16 @@ async fn a_tool_call_becomes_a_tool_use_block_and_the_result_is_understood_next_
     .await;
     let ev = events(&sse);
     assert_eq!(
-        names(&ev),
-        ["message_start", "content_block_start", "ping", "content_block_delta", "content_block_stop", "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop"],
+        shape(&ev),
+        ["message_start", "start:text@0", "ping", "text_delta@0", "stop@0", "start:tool_use@1", "json@1", "stop@1", "message_delta", "message_stop"],
         "{sse}"
     );
-    assert_eq!(ev[5].1["content_block"]["type"], "tool_use");
-    assert_eq!((ev[5].1["index"].clone(), ev[5].1["content_block"]["input"].clone()), (json!(1), json!({})));
-    assert_eq!(ev[6].1["delta"]["type"], "input_json_delta");
-    assert_eq!(parsed(ev[6].1["delta"]["partial_json"].as_str().unwrap()), json!({ "city": "Paris" }));
-    assert_eq!(ev[8].1["delta"]["stop_reason"], "tool_use");
+    let start = ev.iter().find(|e| e.1["content_block"]["type"] == "tool_use").unwrap();
+    assert_eq!((start.1["index"].clone(), start.1["content_block"]["input"].clone(), start.1["content_block"]["name"].clone()), (json!(1), json!({}), json!("get_weather")));
+    assert!(start.1["content_block"]["id"].as_str().unwrap().starts_with("toolu_"));
+    assert_eq!(parsed(&json_of(&ev, 1)), json!({ "city": "Paris" }), "the pieces of partial_json concatenate to the arguments");
+    assert_eq!(ev[ev.len() - 2].1["delta"]["stop_reason"], "tool_use");
+    assert_eq!(ev[ev.len() - 2].1["usage"], json!({ "input_tokens": 30, "output_tokens": 20 }));
 
     // next turn: the assistant's tool_use and the user's tool_result come back
     let id = tu["id"].clone();
@@ -832,4 +864,140 @@ async fn real_model_messages() {
     let (status, text) = post_json(port, MSGS, &next).await;
     assert_eq!(status, 200, "{text}");
     println!("after the tool result: {}", parsed(&text)["content"]);
+}
+
+// ------------------------------------------------------------------------------------------ tool calls in pieces (a24, ROADMAP 15)
+
+const CALL_LIMA: &str = "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Lima\"}}\n</tool_call>";
+
+fn tool_offer() -> Option<Tool> {
+    Some((tools::ToolFormat::Hermes { qwen3: false, double_braces: false, default_system: None }, vec!["get_weather".to_string()], tools::ToolChoice::Auto))
+}
+
+/// Feeds the chunks to an assembler (pieces on or off) and returns the events of the whole stream.
+fn run_assembler(pieces: bool, chunks: &[Value]) -> (Assembler, Vec<Value>) {
+    let mut a = Assembler::new("m".into(), false, vec![], tool_offer());
+    if pieces {
+        a.stream_tool_fragments();
+    }
+    let mut ev = a.start();
+    for c in chunks {
+        ev.extend(a.feed(c));
+    }
+    ev.extend(a.end());
+    (a, ev)
+}
+
+fn as_pairs(ev: &[Value]) -> Vec<(String, Value)> {
+    ev.iter().map(|e| (e["type"].as_str().unwrap().to_string(), e.clone())).collect()
+}
+
+/// A text block, a call, a second call, then text after them: every block has its own index, the blocks close in order, the pieces of
+/// each call concatenate to its arguments, and the text after the calls is not lost.
+#[tokio::test]
+async fn streamed_calls_keep_the_block_indexes_and_the_text_around_them() {
+    let reply = vec![chunk("Look.\n", None), chunk(CALL, None), chunk("\n", None), chunk(CALL_LIMA, None), chunk("\nDone.", None), with_usage(chunk("", Some("stop")), 30, 20)];
+    let (port, _) = rig(Setup { reply, ..Default::default() }).await;
+    let body = req(json!({ "stream": true, "tools": [weather_tool()] }));
+    let (status, sse) = post_json(port, MSGS, &body).await;
+    assert_eq!(status, 200, "{sse}");
+    let ev = events(&sse);
+    assert_eq!(
+        shape(&ev),
+        [
+            "message_start", "start:text@0", "ping", "text_delta@0", "stop@0", "start:tool_use@1", "json@1", "stop@1", "start:tool_use@2", "json@2", "stop@2", "start:text@3", "text_delta@3", "stop@3",
+            "message_delta", "message_stop"
+        ],
+        "{sse}"
+    );
+    assert_eq!(parsed(&json_of(&ev, 1)), json!({ "city": "Paris" }));
+    assert_eq!(parsed(&json_of(&ev, 2)), json!({ "city": "Lima" }));
+    let ids: Vec<&str> = ev.iter().filter(|e| e.1["content_block"]["type"] == "tool_use").map(|e| e.1["content_block"]["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    let after: String = ev.iter().filter(|e| e.1["delta"]["type"] == "text_delta" && e.1["index"] == 3).map(|e| e.1["delta"]["text"].as_str().unwrap()).collect();
+    assert!(after.contains("Done."), "the text after the calls is kept: {after:?}");
+    assert_eq!(ev[ev.len() - 2].1["delta"]["stop_reason"], "tool_use");
+    // the not streamed answer says the same thing as the pieces
+    let mut plain = body.clone();
+    plain["stream"] = json!(false);
+    let (_, text) = post_json(port, MSGS, &plain).await;
+    let v = parsed(&text);
+    assert_eq!(v["content"][1]["input"], parsed(&json_of(&ev, 1)));
+    assert_eq!(v["content"][2]["input"], parsed(&json_of(&ev, 2)));
+    // the answer that is not streamed keeps the text in one block before the calls (the calls are read when the answer is complete), so the
+    // text after the calls is in a text block, not at index 3
+    let all_text: String = v["content"].as_array().unwrap().iter().filter(|b| b["type"] == "text").map(|b| b["text"].as_str().unwrap_or("")).collect();
+    assert!(all_text.contains("Done."), "{v}");
+}
+
+/// An answer that is only a call: the first block is the tool_use block, and the ping still goes out once with it.
+#[tokio::test]
+async fn a_call_without_text_starts_at_index_zero_with_one_ping() {
+    let (port, _) = rig(Setup { reply: vec![chunk(CALL, None), with_usage(chunk("", Some("stop")), 5, 9)], ..Default::default() }).await;
+    let (_, sse) = post_json(port, MSGS, &req(json!({ "stream": true, "tools": [weather_tool()] }))).await;
+    let ev = events(&sse);
+    assert_eq!(shape(&ev), ["message_start", "start:tool_use@0", "ping", "json@0", "stop@0", "message_delta", "message_stop"], "{sse}");
+    assert_eq!(parsed(&json_of(&ev, 0)), json!({ "city": "Paris" }));
+}
+
+/// A call split over many engine chunks (a few characters each) still arrives as pieces that concatenate to the arguments, in more than one piece.
+#[test]
+fn a_call_written_in_small_chunks_comes_in_several_pieces_that_concatenate() {
+    let text = format!("Hi.\n{CALL}");
+    let chunks: Vec<Value> = text.chars().collect::<Vec<_>>().chunks(3).map(|c| chunk(&c.iter().collect::<String>(), None)).chain([with_usage(chunk("", Some("stop")), 4, 6)]).collect();
+    let (a, ev) = run_assembler(true, &chunks);
+    let pairs = as_pairs(&ev);
+    assert!(count_json_pieces(&pairs) >= 2, "the call is not in one piece: {}", count_json_pieces(&pairs));
+    assert_eq!(shape(&pairs), ["message_start", "start:text@0", "ping", "text_delta@0", "stop@0", "start:tool_use@1", "json@1", "stop@1", "message_delta", "message_stop"]);
+    assert_eq!(parsed(&json_of(&pairs, 1)), json!({ "city": "Paris" }));
+    assert_eq!(a.message()["content"][1]["input"], json!({ "city": "Paris" }), "the finished message has the parsed arguments");
+}
+
+/// The formats that are not streamed (here: the pieces are off, as for the XML family) still send the whole call in ONE delta.
+#[test]
+fn a_call_that_is_not_streamed_goes_whole_in_one_delta() {
+    let chunks = [chunk("Checking.\n", None), chunk(CALL, None), with_usage(chunk("", Some("stop")), 3, 3)];
+    let (a, ev) = run_assembler(false, &chunks);
+    let pairs = as_pairs(&ev);
+    assert_eq!(shape(&pairs), ["message_start", "start:text@0", "ping", "text_delta@0", "stop@0", "start:tool_use@1", "json@1", "stop@1", "message_delta", "message_stop"]);
+    assert_eq!(count_json_pieces(&pairs), 1, "one delta with the whole call");
+    assert_eq!(parsed(&json_of(&pairs, 1)), json!({ "city": "Paris" }));
+    assert_eq!(a.message()["stop_reason"], "tool_use");
+    assert_eq!(a.message()["content"][1]["input"], json!({ "city": "Paris" }));
+}
+
+/// The stream is cut in the middle of a call (the engine stops, or the client leaves and the engine stream ends): the answer ends with an
+/// error event, never with a message_stop that would present the half call as finished; and nothing more is read after an error chunk.
+#[test]
+fn a_cut_call_ends_with_an_error_event_and_not_with_a_finished_message() {
+    let half = format!("Go.\n{}", &CALL[..CALL.len() - 25]);
+    let (a, ev) = run_assembler(true, &[chunk(&half, None)]);
+    let pairs = as_pairs(&ev);
+    let kinds: Vec<&str> = pairs.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(kinds.last(), Some(&"error"), "{kinds:?}");
+    assert!(!kinds.contains(&"message_stop") && !kinds.contains(&"message_delta"), "{kinds:?}");
+    assert!(kinds.contains(&"content_block_start"), "the call had started");
+    assert!(a.error.is_some());
+    // an error chunk of the engine in the middle of a call
+    let mut a = Assembler::new("m".into(), false, vec![], tool_offer());
+    a.stream_tool_fragments();
+    let mut ev = a.start();
+    ev.extend(a.feed(&chunk(&half, None)));
+    ev.extend(a.feed(&json!({ "error": { "message": "engine failed" } })));
+    let after = a.feed(&chunk("more", None));
+    assert!(after.is_empty(), "nothing is read after an error");
+    ev.extend(a.end());
+    let last = ev.last().unwrap();
+    assert_eq!((last["type"].as_str(), last["error"]["message"].as_str()), (Some("error"), Some("engine failed")));
+}
+
+#[tokio::test]
+async fn a_cut_call_over_http_ends_with_an_error_event() {
+    let half = format!("Go.\n{}", &CALL[..CALL.len() - 25]);
+    let (port, _) = rig(Setup { reply: vec![chunk(&half, None)], ..Default::default() }).await;
+    let (_, sse) = post_json(port, MSGS, &req(json!({ "stream": true, "tools": [weather_tool()] }))).await;
+    let ev = events(&sse);
+    assert_eq!(names(&ev).last(), Some(&"error"), "{sse}");
+    assert!(!names(&ev).contains(&"message_stop"), "{sse}");
 }

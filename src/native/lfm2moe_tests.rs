@@ -16,7 +16,7 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// The weights of the dense model, then the layers from `n_dense` on get a router, its bias and the stacked experts instead of the dense FFN.
-fn make_weights_moe(sp: Spec, n_dense: usize, seed: u64) -> Vec<T> {
+pub(super) fn make_weights_moe(sp: Spec, n_dense: usize, seed: u64) -> Vec<T> {
     fn gen(n: usize, scale: f32, s: &mut u64) -> Vec<f32> {
         (0..n).map(|_| lcg(s) * scale).collect()
     }
@@ -36,7 +36,7 @@ fn make_weights_moe(sp: Spec, n_dense: usize, seed: u64) -> Vec<T> {
     w
 }
 
-fn moe_opts(sp: Spec, n_dense: usize) -> Opts {
+pub(super) fn moe_opts(sp: Spec, n_dense: usize) -> Opts {
     Opts {
         arch: "lfm2moe",
         extra: vec![("expert_count", N_EXP as u32), ("expert_used_count", MOE_USED as u32), ("expert_feed_forward_length", N_FF_EXP as u32), ("leading_dense_block_count", n_dense as u32), ("expert_gating_func", 2)],

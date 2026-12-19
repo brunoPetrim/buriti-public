@@ -22,8 +22,10 @@ pub mod xml;
 pub(crate) mod clients;
 pub mod xml_forced;
 pub mod forced_more;
+pub mod forced_rest;
 pub mod incr;
 pub mod laguna;
+pub mod lfm;
 pub mod mistral;
 
 /// Papel interno (nunca vem da API: `parse_messages` só deixa passar os papéis da OpenAI) da mensagem de sistema do
@@ -59,6 +61,9 @@ pub enum ToolFormat {
     /// Mistral `[AVAILABLE_TOOLS]` / `[TOOL_CALLS]` (`src/tools/mistral.rs`): `kind` Json = Mistral Nemo, Args = Ministral 3 and Devstral Small 2.
     /// The arguments are JSON, so the parser needs no schemas.
     Mistral { kind: mistral::Kind },
+    /// Liquid LFM2 / LFM2.5 / LFM2-MoE (A24, `src/tools/lfm.rs`): a Python list of keyword calls between `<|tool_call_start|>` and `<|tool_call_end|>`, the tools listed in the
+    /// system message. `schemas` as for `QwenXml`. (LFM3 writes XML calls: `XmlChat` with `xml::Kind::Lfm3`.)
+    LfmPy { kind: lfm::Kind, schemas: Vec<xml::XmlTool> },
     /// JSON calls of SmolLM3, Phi-4-mini and Granite 3.x (`tools/fam3.rs`). `schemas` as for `QwenXml`.
     Json3 { kind: fam3::Kind, schemas: Vec<xml::XmlTool> },
     /// DeepSeek-R1-0528-Qwen3-8B (`Chat::DeepSeek`, `src/tools/deepseek.rs`): the tools in the system block as fenced json blocks, a call written between the
@@ -107,14 +112,15 @@ impl ToolSupport {
                     ToolFormat::QwenXml { .. } => ("qwen_xml", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
                     ToolFormat::Qwen4Xml { .. } => ("qwen4_xml", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
                     ToolFormat::XmlChat { .. } => ("xml_chat", true, "XML calls (Qwen3-Coder, Qwen3.5, Granite 4.2): with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
-                    ToolFormat::MiniCpm { .. } => ("minicpm_xml", false, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
-                    ToolFormat::GlmXml { .. } => ("glm_xml", false, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::MiniCpm { .. } => ("minicpm_xml", true, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar built from the parameters schema (strings as text or CDATA, the other types as JSON; the call starts at the first generated token); a schema the grammar cannot enforce is refused."),
+                    ToolFormat::GlmXml { .. } => ("glm_xml", true, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar built from the parameters schema (strings as text, the other types as JSON; the call starts at the first generated token); a schema the grammar cannot enforce is refused."),
                     ToolFormat::Mistral { .. } => ("mistral", true, "Mistral calls (`[TOOL_CALLS]`): the call is not constrained; one that does not parse (unknown function, arguments that are not a JSON object, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the `[TOOL_CALLS]` marker and arguments that match the schema."),
                     ToolFormat::Json3 { kind, .. } => (kind.name(), true, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar (arguments that match the schema)."),
+                    ToolFormat::LfmPy { .. } => ("lfm_python", false, "Liquid LFM2 calls (a Python list of calls between `<|tool_call_start|>` and `<|tool_call_end|>`): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                     ToolFormat::DeepSeek { .. } => ("deepseek_r1", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
                     ToolFormat::GigaChat { .. } => ("gigachat", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
-                    ToolFormat::Harmony { .. } => ("harmony", false, "Harmony calls (gpt-oss): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. Every function needs a `description`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
-                    ToolFormat::Gemma4 { .. } => ("gemma4", false, "Gemma 4 calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, a value outside an enum, cut off) is returned as text in `content` with `buriti_tool_call_error`. A tool whose schema uses a construct the Gemma 4 declaration writer does not cover is refused. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::Harmony { .. } => ("harmony", true, "Harmony calls (gpt-oss): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. Every function needs a `description`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the commentary channel header with `to=functions.NAME` and arguments that match the schema (ONE call, no analysis before it); a schema the grammar cannot enforce is refused."),
+                    ToolFormat::Gemma4 { .. } => ("gemma4", true, "Gemma 4 calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, a value outside an enum, cut off) is returned as text in `content` with `buriti_tool_call_error`. A tool whose schema uses a construct the Gemma 4 declaration writer does not cover is refused. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the call markers and typed arguments that match the schema; a schema the grammar cannot enforce is refused."),
                 };
                 json!({ "supported": true, "format": format, "valid_json_guaranteed": false, "forced_choice": forced, "note": note })
             }
@@ -515,6 +521,7 @@ pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, Str
         ToolFormat::Qwen4Xml { .. } => ToolFormat::Qwen4Xml { schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::XmlChat { kind, .. } => ToolFormat::XmlChat { kind, schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::MiniCpm { .. } => ToolFormat::MiniCpm { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::LfmPy { kind, .. } => ToolFormat::LfmPy { kind, schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::GlmXml { .. } => ToolFormat::GlmXml { schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::Json3 { kind, .. } => ToolFormat::Json3 { kind, schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::DeepSeek { .. } => ToolFormat::DeepSeek { schemas: tools.iter().map(xml::schema_of).collect() },
@@ -600,6 +607,7 @@ pub fn render_messages(fmt: &ToolFormat, messages: &Value, tools: &[Tool]) -> Re
         ToolFormat::MiniCpm { .. } => minicpm::render(&msgs, tools),
         ToolFormat::GlmXml { .. } => laguna::render(&msgs, tools),
         ToolFormat::Mistral { kind } => mistral::render(*kind, messages, tools),
+        ToolFormat::LfmPy { kind, .. } => lfm::render(*kind, messages, tools),
         ToolFormat::Json3 { kind, .. } => fam3::render(*kind, &msgs, tools),
         ToolFormat::DeepSeek { .. } => deepseek::render_r1(&msgs, tools),
         ToolFormat::GigaChat { .. } => deepseek::render_giga(&msgs, tools),
@@ -835,6 +843,7 @@ pub fn parse_output(fmt: &ToolFormat, text: &str, offered: &[String], new_id: &m
         ToolFormat::MiniCpm { schemas } => minicpm::parse(text, offered, schemas, new_id),
         ToolFormat::GlmXml { schemas } => laguna::parse(text, offered, schemas, new_id),
         ToolFormat::Mistral { kind } => mistral::parse(*kind, text, offered, new_id),
+        ToolFormat::LfmPy { schemas, .. } => lfm::parse(text, offered, schemas, new_id),
         ToolFormat::Json3 { kind, schemas } => fam3::parse(*kind, text, offered, schemas, new_id),
         ToolFormat::DeepSeek { schemas } => deepseek::parse_r1(text, offered, schemas, new_id),
         ToolFormat::GigaChat { schemas } => deepseek::parse_giga(text, offered, schemas, new_id),
@@ -946,6 +955,7 @@ impl ToolStream {
             ToolFormat::MiniCpm { .. } => self.feed_minicpm(),
             ToolFormat::GlmXml { .. } => self.feed_glm(),
             ToolFormat::Mistral { .. } => self.feed_mistral(),
+            ToolFormat::LfmPy { .. } => self.feed_lfm(),
             ToolFormat::Json3 { kind, .. } => self.feed_opener(kind.openers()),
             ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } => self.feed_ds(),
             ToolFormat::Harmony { .. } => self.feed_harmony(),
@@ -1045,6 +1055,24 @@ impl ToolStream {
             return emit;
         }
         let keep = mistral::partial_open_len(pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_hermes`, for the Liquid LFM2 format: the opener is the token text `<|tool_call_start|>`.
+    fn feed_lfm(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = lfm::find_open(pending) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = lfm::partial_open_len(pending);
         let emit = pending[..pending.len() - keep].trim_end().to_string();
         self.sent += emit.len();
         emit

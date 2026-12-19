@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.6</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.7</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
@@ -194,6 +194,11 @@
       <li data-i18n="2ca76f1f"><strong>Qwen3-Reranker 4B</strong> 已加入目录（在自有引擎中为实验性：该文件尚未运行过），Gemma 3 4B、Llama 3.2 3B、Mistral Nemo 和 Mistral 7B 的说明现在会注明它们的模型卡所写明的语言。</li>
       <li data-i18n="4f59c83e"><strong>自有引擎中的 Gemma 4，第二批（实验性）</strong>：E2B 和 E4B 的图像与音频输入、专家混合的 26B-A4B，以及为推测解码起草 token 的小型辅助模型。所有这些只在小型合成模型上编写和测试：没有运行任何真实的模型文件，也还没有与 llama.cpp 做过任何比较。另外新增：SDXL-Lightning 4 步图像生成（实验性），以及“比较”中的“图像”标签页，它用同一个 prompt 和同一个 seed，让两个图像模型各画一张图。</li>
       <li data-i18n="2fd27dae"><strong>第三批（实验性；除非另有说明，均为小型合成测试）</strong>：用于推测解码的 Gemma 4 草稿模型已在真实文件上运行（输出与普通解码完全相同；它加快了代码的生成，但没有加快普通文章的生成）、自有引擎中的 Liquid LFM2 和 LFM3、从未在真实 ARM 机器上运行过的 ARM 版 NEON 内核、Phi-3 和 Gemma 3 的 float 与 MLX 文件夹、用于 BERT 式嵌入模型的 WordPiece 分词器、gpt-oss 的推理强度设置、OpenAI 风格路由上的逐词时间戳和每条消息多张图片，以及图像模型上的“实验性”标记。</li>
+      <li data-i18n="56b5ff52"><strong>视频生成（实验性）：</strong>Models 中的视频生成标签页、创建视频界面和 Compare 中的视频标签页，使用 Wan 2.2 TI2V-5B 模型，在你自己的电脑上运行。开始之前界面会告诉你所需的内存和时间；在普通电脑上只能生成很短的片段，而且引擎还没有在真实的模型文件上运行过。</li>
+      <li data-i18n="2a379647"><strong>Buriti 内置 Whisper（实验性）：</strong>无需单独的 whisper.cpp 程序即可转写音频，也是在 macOS 上转写的方式。它只在小型合成文件上测试过，所以如果你需要逐词时间戳或旧的行为，请在 Settings 中保留 whisper.cpp 的选择。</li>
+      <li data-i18n="49c7e77c"><strong>Customize 的更多功能（实验性）：</strong>在独立进程中用你自己的数据训练一个小型 LoRA 适配器，现在支持更多稠密模型（Llama 3.x、Mistral v0.3、Gemma 3、Phi-3、Granite 4.2、SmolLM3），并带有一个默认关闭的可选 GPU 复选框。新模型和 GPU 路径只在极小的合成模型上测试过。</li>
+      <li data-i18n="cfcccc24"><strong>关于电子表格的提问：</strong>附加 CSV 或 Excel 文件，用平常的话提问，Buriti 会自己运行只读查询，并显示查询语句和用到的行。还没有在真实模型上试过，所以质量未知。</li>
+      <li data-i18n="4727abbf"><strong>Windows、Linux 和 macOS 上的托盘图标，以及一个模型跨多台电脑（两者均为实验性）：</strong>Buriti 可以随系统启动并驻留在托盘中（Linux 和 macOS 版本没有使用额外的库，且从未在真实桌面上运行过），Machines 界面可以把一个模型拆分到你的私有网络中的多台电脑上以便装得下（不会让它更快）。</li>
     </ul>
     <p data-i18n="c4426313">目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8-bit）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
     <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>

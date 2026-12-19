@@ -17,6 +17,8 @@
 
 pub mod api;
 pub mod images;
+pub mod video;
+pub mod video_glue;
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
@@ -25,6 +27,10 @@ mod images_http_tests;
 mod images_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod video_http_tests;
+#[cfg(test)]
+mod video_tests;
 
 use std::{
     sync::{

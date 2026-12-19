@@ -491,10 +491,12 @@ fn lfm3_loader_refusals_and_memory_plan() {
     let mut w6 = make_weights3(S3, 3);
     w6.retain(|t| t.name != "output_norm.weight");
     refuse(&w6, &opts3(S3), "a missing final norm");
-    // an LFM2 file with a sliding window would be computed wrongly: refused
+    // A24: an LFM2 file with a sliding window is implemented now (the window on every attention layer): it loads; the d1 head and a window above the limit do not
     let w7 = make_weights(SMALL, 3);
     write_gguf(SMALL, &w7, &p, &Opts { extra: vec![("attention.sliding_window", 4)], ..opts_of(SMALL) });
-    assert!(Model::load_with(&p, false).is_err(), "an lfm2 file with attention.sliding_window must be refused");
+    assert!(Model::load_with(&p, false).is_ok(), "an lfm2 file with attention.sliding_window loads (A24)");
+    write_gguf(SMALL, &w7, &p, &Opts { extra: vec![("attention.sliding_window", (1 << 24) + 1)], ..opts_of(SMALL) });
+    assert!(Model::load_with(&p, false).is_err(), "an absurd window is refused");
     let _ = std::fs::remove_file(&p);
 }
 
@@ -587,3 +589,7 @@ fn lfm3_planted_reuse_bug_is_caught() {
     assert!(r.is_err(), "a state not reset between conversations was NOT detected");
     let _ = std::fs::remove_file(&path);
 }
+
+/// A24 (item 28, x11): the sliding window of LFM2 files, the d1 refusal and the sliding KV buffer of LFM2/LFM3.
+#[path = "lfm_ring_tests.rs"]
+mod lfm_ring_tests;

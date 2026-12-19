@@ -3,10 +3,15 @@
 //! `whisper-server` (from the official whisper.cpp release, downloaded by the UI with its SHA-256 checked, see
 //! `download.rs`) runs as a child process of Buriti. Buriti is its only client:
 //!  - it listens on `127.0.0.1` on a port Buriti picked (ephemeral, never shown to the user, never in a URL of the UI);
-//!  - RESIDUAL RISK, accepted by the owner (2026-12-01): the server answers CORS `*` and has no authentication, so a web
-//!    page in the user's browser could in theory find the port and call it. Mitigations are only these: ephemeral port
-//!    per run, loopback only, started on demand and stopped when idle and on exit, never `/load`, never `--convert`,
-//!    the port never shown to the user. A token proxy is on the ROADMAP, not built;
+//!  - the server answers CORS `*` and has no authentication of its own, so every route lives under a SECRET ROUTE PREFIX:
+//!    Buriti starts it with `--request-path /<32 random hex digits>` (new at each start) and is the only program that knows
+//!    it. A web page that finds the port gets 404 on `/inference`, `/health`, `/load` and `/` (all of them are under the
+//!    prefix). A separate proxy process was NOT built (A24-WHISPER-1): its only client would be Buriti itself, and the secret
+//!    prefix is enforced by the child, which a proxy in front of an open child port is not. Other mitigations: ephemeral port
+//!    per run, loopback only, started on demand and stopped when idle and on exit, never `/load`, never `--convert`, the
+//!    port never shown to the user. REMAINING exposure: the prefix is in the child's command line, so a program of the same
+//!    user on this machine can read it (it could also read the history key); the flag is honoured by the whisper.cpp
+//!    server, which was not run here: a probe after start warns if the bare `/health` still answers;
 //!  - it starts with an empty working directory of its own (ggml loads `ggml-*.dll` from the working directory: never a
 //!    user or download folder), `--public` pointing at another empty directory, without `--convert` (no ffmpeg: Buriti sends
 //!    16 kHz mono WAV), `--tmp-dir` or `--vad`, with GGML_BACKEND_PATH, WHISPER_ARG_DEVICE and WHISPER_COMMON_MINIAUDIO_SKIP
@@ -14,14 +19,21 @@
 //!  - it is stopped when idle (like the chat model, D85/D117) and when Buriti ends (`child_guard`).
 //!
 //! Only the multilingual models of `models.rs` are offered. Timestamps are the real ones of the segments (no 30 s blocks).
+//!
+//! BUILT-IN ENGINE (ROADMAP item 34): the setting `whisper_engine` (`auto`, `native`, `server`) chooses who runs the model. `native`
+//! runs it inside Buriti (`native::whisper`, the same ggml `.bin` files and checks): no package, no child process, no port. `auto`
+//! (the default) uses the built-in engine whenever the model file loads and the whisper-server only as the fallback when the user
+//! already has it installed (and for word times, which the built-in engine does not give). `server` is the old behaviour. The
+//! built-in engine is cut out in `native.rs`; its loop and rules are in `native::whisper`.
 
 pub mod models;
+pub mod native;
 
 use std::{
     ffi::OsString,
     process::Stdio,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex as StdMutex,
     },
     time::{Duration, Instant},
@@ -134,6 +146,38 @@ fn http_error_text(bytes: &[u8]) -> String {
         return e.chars().take(300).collect();
     }
     String::from_utf8_lossy(bytes).chars().take(300).collect()
+}
+
+/// The secret route prefix of one run: `/` and 32 random hex digits (128 bits). Never logged, never in an error text, never shown.
+pub fn secret_prefix() -> String {
+    if plant_port(3) {
+        return "/whisper".to_string(); // planted defect: a guessable prefix
+    }
+    format!("/{}", random_hex(16))
+}
+
+/// Planted defects of the port hardening (tests only; always false in the program): 1 = no prefix is used, 2 = the network error
+/// keeps the URL (and so the secret), 3 = the prefix is a fixed word.
+#[cfg(test)]
+pub(crate) fn plant_port(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A24_WHISPERPORT").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+pub(crate) fn plant_port(_n: u32) -> bool {
+    false
+}
+
+/// The text of a network error WITHOUT the URL (the URL carries the secret prefix).
+fn net_text(e: &reqwest::Error) -> String {
+    if plant_port(2) {
+        return e.to_string();
+    }
+    // the URL carries the secret prefix: write the error without it (`without_url` consumes the error, and this one is borrowed)
+    let text = e.to_string();
+    match e.url() {
+        Some(u) => text.replace(u.as_str(), "<url>"),
+        None => text,
+    }
 }
 
 /// A free port picked by the system (only the probe: another program could take it before the child does).
@@ -309,6 +353,16 @@ pub struct Whisper {
     watcher: std::sync::Once,
     http: reqwest::Client,
     probe: reqwest::Client,
+    /// the model loaded in the built-in engine (`None` = not loaded); released with the server by `stop` and the idle watcher
+    native: StdMutex<Option<NativeSlot>>,
+    /// one built-in transcription at a time (the model's threads are the machine's threads)
+    native_turn: Mutex<()>,
+    loader: StdMutex<native::Loader>,
+}
+
+struct NativeSlot {
+    model_id: String,
+    backend: Arc<dyn native::SpeechBackend>,
 }
 
 struct Busy<'a>(&'a Whisper);
@@ -329,7 +383,12 @@ impl Drop for Busy<'_> {
 
 /// Is an error one the user fixes in Settings (not installed, no model) rather than a failure of the server?
 pub fn is_setup_error(e: &str) -> bool {
-    matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing"))
+    matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing" | "err_whisper_native_load"))
+}
+
+/// Is an error a request the built-in engine cannot serve (word times)? A client error (400), not a failure of the engine.
+pub fn is_request_error(e: &str) -> bool {
+    crate::errcode::code_of(e).as_deref() == Some("err_whisper_native_words")
 }
 
 impl Whisper {
@@ -343,6 +402,9 @@ impl Whisper {
             watcher: std::sync::Once::new(),
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(30 * 60)).build().expect("http client"),
             probe: reqwest::Client::builder().timeout(Duration::from_millis(800)).build().expect("http client"),
+            native: StdMutex::new(None),
+            native_turn: Mutex::new(()),
+            loader: StdMutex::new(native::real_loader()),
         })
     }
 
@@ -388,7 +450,72 @@ impl Whisper {
         r
     }
 
+    /// Chooses the engine (`whisper_engine`, see the module comment) and runs the job on it.
     async fn transcribe_job(self: &Arc<Self>, s: &Settings, job: Job) -> Result<Transcript, String> {
+        let mode = native::clean_mode(&s.whisper_engine);
+        if mode == "server" {
+            return self.transcribe_server(s, job).await;
+        }
+        // the same errors as before for "no model" and "model not downloaded", whichever engine runs
+        let (model, path) = self.resolve_model(s)?;
+        let server_ready = self.server_ready();
+        if native::choose_engine(&mode, true, server_ready, job.words) == native::Pick::Server {
+            return self.transcribe_server(s, job).await;
+        }
+        if job.words {
+            return Err(native::words_error());
+        }
+        match self.native_backend(model, &path).await {
+            Ok(backend) => self.transcribe_native(backend, job).await,
+            Err(e) if native::choose_engine(&mode, false, server_ready, job.words) == native::Pick::Server => {
+                eprintln!("[whisper] built-in engine unavailable ({}); using the installed whisper-server", crate::errcode::english(&e));
+                self.transcribe_server(s, job).await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A whisper-server is running or its package is installed (the user already has it).
+    fn server_ready(&self) -> bool {
+        self.run.try_lock().map(|g| g.is_some()).unwrap_or(true) || self.paths.whisper_binary().is_file()
+    }
+
+    /// The model in the built-in engine: the loaded one if it is this model, else the file is opened (on a blocking thread: it
+    /// reads a few hundred MB) and kept until `stop` or the idle watcher releases it.
+    async fn native_backend(self: &Arc<Self>, model: &models::WhisperModel, path: &std::path::Path) -> Result<Arc<dyn native::SpeechBackend>, String> {
+        if let Some(slot) = self.native.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if slot.model_id == model.id {
+                return Ok(slot.backend.clone());
+            }
+        }
+        let loader = self.loader.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let p = path.to_path_buf();
+        let started = Instant::now();
+        let backend = tokio::task::spawn_blocking(move || loader(&p)).await.map_err(|_| native::failed_error("the model loader stopped unexpectedly"))?.map_err(|e| native::load_error(&e))?;
+        eprintln!("[whisper] built-in engine ready (model {}, {} s to load)", model.id, started.elapsed().as_secs());
+        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = Some(NativeSlot { model_id: model.id.to_string(), backend: backend.clone() });
+        self.start_watcher();
+        Ok(backend)
+    }
+
+    /// One transcription in the built-in engine: the WAV is read with the strict reader every engine uses (16 kHz mono 16-bit,
+    /// 0.1 s to 5 min), the work runs on a blocking thread, and it stops when this future is dropped (the client went away).
+    async fn transcribe_native(self: &Arc<Self>, backend: Arc<dyn native::SpeechBackend>, job: Job) -> Result<Transcript, String> {
+        let samples = crate::audio::parse_wav(&job.wav)?;
+        let flag = Arc::new(AtomicBool::new(false));
+        let _stop_on_drop = native::CancelOnDrop(flag.clone());
+        let _turn = self.native_turn.lock().await;
+        let opt = native::options_for(&job);
+        let seen = flag.clone();
+        let done = tokio::task::spawn_blocking(move || backend.transcribe(&samples, &opt, &|| seen.load(Ordering::SeqCst))).await;
+        match done {
+            Ok(Ok(t)) => Ok(native::to_transcript(t)),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(native::failed_error("the transcription thread stopped unexpectedly")),
+        }
+    }
+
+    async fn transcribe_server(self: &Arc<Self>, s: &Settings, job: Job) -> Result<Transcript, String> {
         let (port, prefix) = self.ensure(s).await?;
         let boundary = format!("buriti-{}", random_hex(12));
         let fields = job_fields(&job);
@@ -400,11 +527,12 @@ impl Whisper {
             Err(e) => {
                 // the process died or hung up: the next request starts a new one
                 self.stop().await;
-                return Err(coded("err_whisper_net", &[&e.to_string()], format!("whisper-server did not answer: {e}")));
+                let why = net_text(&e);
+                return Err(coded("err_whisper_net", &[&why], format!("whisper-server did not answer: {why}")));
             }
         };
         let status = resp.status();
-        let bytes = resp.bytes().await.map_err(|e| bad_reply(e.to_string()))?;
+        let bytes = resp.bytes().await.map_err(|e| bad_reply(net_text(&e)))?;
         if !status.is_success() {
             let text = http_error_text(&bytes);
             return Err(coded("err_whisper_http", &[&status.as_u16().to_string(), &text], format!("whisper-server answered {}: {text}", status.as_u16())));
@@ -448,8 +576,8 @@ impl Whisper {
         let log = std::fs::File::create(&log_path).map_err(|e| format!("whisper.log: {e}"))?;
         let log_err = log.try_clone().map_err(|e| format!("whisper.log: {e}"))?;
         let port = ephemeral_port()?;
-        // no secret route prefix: it needs a whisper-server flag nobody has run here, and the owner chose the plain mitigations
-        let prefix = String::new();
+        // every route of the child lives under this secret (`--request-path`); only Buriti knows it
+        let prefix = if plant_port(1) { String::new() } else { secret_prefix() };
         let mut cmd = Command::new(&bin);
         std::fs::create_dir_all(self.paths.whisper_public_dir()).map_err(|e| e.to_string())?;
         cmd.args(server_args(model_path, port, &prefix, threads, &self.paths.whisper_public_dir())).current_dir(&work).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log_err)).kill_on_drop(true);
@@ -485,12 +613,17 @@ impl Whisper {
             }
             tokio::time::sleep(READY_POLL).await;
         }
+        // the flag must really hide the routes: the bare path has to be refused (never print the prefix)
+        if !prefix.is_empty() && matches!(self.probe.get(format!("http://127.0.0.1:{port}/health")).send().await, Ok(r) if r.status().is_success()) {
+            eprintln!("[whisper] WARNING: this whisper-server answers without the secret route prefix; its port is open to any local page");
+        }
         eprintln!("[whisper] server ready (model {}, {} s to load)", model.id, started.elapsed().as_secs());
         Ok(Running { child: Some(child), port, prefix, model_id: model.id.to_string(), threads })
     }
 
-    /// Stops the server (the next request starts it again).
+    /// Stops the server and releases the built-in model (the next request starts / loads again).
     pub async fn stop(&self) {
+        self.native.lock().unwrap_or_else(|e| e.into_inner()).take();
         let taken = self.run.lock().await.take();
         if let Some(mut r) = taken {
             if let Some(mut c) = r.child.take() {
@@ -499,9 +632,14 @@ impl Whisper {
         }
     }
 
-    /// Is a server process alive now? (does not wait for a request in progress to start one)
+    /// Is a server process alive, or a model loaded in the built-in engine? (does not wait for a request in progress to start one)
     pub fn is_running(&self) -> bool {
-        self.run.try_lock().map(|g| g.is_some()).unwrap_or(true)
+        self.run.try_lock().map(|g| g.is_some()).unwrap_or(true) || self.native_loaded()
+    }
+
+    /// Is a model loaded in the built-in engine now?
+    pub fn native_loaded(&self) -> bool {
+        self.native.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     /// One step of the idle watcher: stops the server when no request is running and the limit has passed.
@@ -511,7 +649,7 @@ impl Whisper {
             return false;
         }
         self.stop().await;
-        eprintln!("[whisper] server stopped after {} s without requests; it starts again on the next one", limit.as_secs());
+        eprintln!("[whisper] engine stopped after {} s without requests; it starts again on the next one", limit.as_secs());
         true
     }
 
@@ -534,6 +672,11 @@ impl Whisper {
     }
 
     #[cfg(test)]
+    pub fn set_loader_for_test(&self, l: native::Loader) {
+        *self.loader.lock().unwrap() = l;
+    }
+
+    #[cfg(test)]
     pub fn set_last_use_for_test(&self, t: Instant) {
         *self.last_use.lock().unwrap() = t;
     }
@@ -551,3 +694,5 @@ pub fn api_text(e: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+pub(crate) mod native_tests;

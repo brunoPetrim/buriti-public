@@ -103,6 +103,7 @@ fn prime(ips: Vec<Ipv4Addr>, on_state: bool) {
 
 #[tokio::test]
 async fn the_gate_through_real_http() {
+    let _lock = crate::lan::TEST_LOCK.lock().await;
     tokio::time::timeout(Duration::from_secs(120), body()).await.expect("the gate test took too long");
 }
 
@@ -182,7 +183,12 @@ async fn body() {
 
     // ---- /api/lan/* never from the network, even with a paired token
     let n_before = nsess();
-    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair"), ("GET", "/api/named-models"), ("PUT", "/api/named-models/x"), ("DELETE", "/api/named-models/x"), ("GET", "/api/recipes"), ("PUT", "/api/recipes/x"), ("POST", "/api/recipes/run"), ("GET", "/api/recipes/run"), ("POST", "/api/recipes/run/cancel"), ("POST", "/api/recipes/run/reveal"), ("POST", "/api/recipes/run/resume"), ("GET", "/api/compare/models"), ("POST", "/api/compare/run"), ("GET", "/api/compare/run"), ("POST", "/api/compare/run/cancel"), ("GET", "/api/compare/images/models"), ("POST", "/api/compare/images/run"), ("GET", "/api/compare/images/run"), ("POST", "/api/compare/images/run/cancel"), ("GET", "/api/compare/images/picture")] {
+    for (m, p) in [("GET", "/api/lan"), ("POST", "/api/lan/enable"), ("POST", "/api/lan/disable"), ("POST", "/api/lan/revoke"), ("POST", "/api/lan/revoke-all"), ("GET", "/api/lan/pair"), ("GET", "/api/named-models"), ("PUT", "/api/named-models/x"), ("DELETE", "/api/named-models/x"), ("GET", "/api/recipes"), ("PUT", "/api/recipes/x"), ("POST", "/api/recipes/run"), ("GET", "/api/recipes/run"), ("POST", "/api/recipes/run/cancel"), ("POST", "/api/recipes/run/reveal"), ("POST", "/api/recipes/run/resume"), ("GET", "/api/compare/models"), ("POST", "/api/compare/run"), ("GET", "/api/compare/run"), ("POST", "/api/compare/run/cancel"), ("GET", "/api/compare/images/models"), ("POST", "/api/compare/images/run"), ("GET", "/api/compare/images/run"), ("POST", "/api/compare/images/run/cancel"), ("GET", "/api/compare/images/picture"), ("GET", "/api/compare/video/models"), ("GET", "/api/compare/video/estimate"), ("POST", "/api/compare/video/run"), ("GET", "/api/compare/video/job"), ("POST", "/api/compare/video/cancel"), ("GET", "/api/compare/video/result"), ("POST", "/api/linktest/run"), ("GET", "/api/lora/models"), ("POST", "/api/lora/data/preview"), ("POST", "/api/lora/estimate"), ("POST", "/api/lora/train/start"), ("GET", "/api/lora/train/status"), ("POST", "/api/lora/train/stop"), ("GET", "/api/lora/checkpoints"), ("GET", "/api/lora/adapters"), ("GET", "/api/lora/adapters/export"), ("POST", "/api/lora/adapters/use"), ("POST", "/api/lora/compare"), ("GET", "/api/machines/devices"), ("POST", "/api/machines/pair"), ("POST", "/api/machines/plan"), ("POST", "/api/machines/start"), ("POST", "/api/machines/stop"), ("GET", "/api/machines/status")] {
+        let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
+        c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
+    }
+    // the owner-only routes of the spreadsheet questions, the chat import, start with the system, the tray language and the second-start call (A25-LANROUTES)
+    for (m, p) in [("POST", "/api/chats/import"), ("GET", "/api/autostart"), ("POST", "/api/autostart"), ("POST", "/api/ui-lang"), ("POST", "/api/instance/open"), ("POST", "/api/sheets/open"), ("POST", "/api/sheets/ask"), ("POST", "/api/sheets/close"), ("GET", "/api/sheets/table")] {
         let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }
@@ -304,6 +310,79 @@ async fn body() {
     let (_, text) = call(loop_port, "GET", "/api/dev/state", Some(&lh), Some(REAL_TOKEN), None, None).await;
     c.ok("dev: the log holds neither the session token nor the PIN", !text.contains(REAL_TOKEN) && !text.contains(PIN), "secret in the log");
 
+    // ---- link test (A22-LINKTEST): the three small peer routes need a paired token and have hard size caps; the owner's run measures
+    // towards the peer (here the gate of this very test) and nothing of it is open to a device of the network
+    prime(vec![me], true);
+    TEST_LOOPBACK_PEER.store(true, Ordering::SeqCst);
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("linktest: a device pairs", code, 200);
+    let tok_l = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
+    for p in ["/api/linktest/ping", "/api/linktest/down"] {
+        let (code, _) = bytes_call(gate_port, "GET", p, &good_host, None, None).await;
+        c.code(&format!("linktest: {p} without a token is refused"), code, 401);
+        let (code, _) = bytes_call(gate_port, "GET", p, &good_host, Some("bogus"), None).await;
+        c.code(&format!("linktest: {p} with an unknown token is refused"), code, 401);
+        let (code, _) = bytes_call(gate_port, "GET", p, &good_host, Some(REAL_TOKEN), None).await;
+        c.code(&format!("linktest: {p} with the real session token is refused from the network"), code, 401);
+    }
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/up", &good_host, None, Some(vec![1u8; 100])).await;
+    c.code("linktest: up without a token is refused", code, 401);
+    let (code, body) = bytes_call(gate_port, "GET", "/api/linktest/ping", &good_host, Some(&tok_l), None).await;
+    c.ok("linktest: ping answers a paired device with a few bytes", code == 200 && body.len() < 16, format!("got {code}, {} bytes", body.len()));
+    let (code, body) = bytes_call(gate_port, "GET", "/api/linktest/down", &good_host, Some(&tok_l), None).await;
+    c.ok("linktest: down gives the default 256 KB", code == 200 && body.len() == 256 * 1024, format!("got {code}, {} bytes", body.len()));
+    let (code, body) = bytes_call(gate_port, "GET", "/api/linktest/down?bytes=1048576", &good_host, Some(&tok_l), None).await;
+    c.ok("linktest: down gives the cap exactly (1 MiB)", code == 200 && body.len() == 1024 * 1024, format!("got {code}, {} bytes", body.len()));
+    for bad in ["1048577", "999999999999", "0", "abc", "-5", "104857600"] {
+        let (code, body) = bytes_call(gate_port, "GET", &format!("/api/linktest/down?bytes={bad}"), &good_host, Some(&tok_l), None).await;
+        c.ok(&format!("linktest: down refuses bytes={bad}"), code == 400 && body.len() < 500, format!("got {code}, {} bytes", body.len()));
+    }
+    let (code, body) = bytes_call(gate_port, "POST", "/api/linktest/up", &good_host, Some(&tok_l), Some(vec![7u8; 1000])).await;
+    c.ok("linktest: up counts exactly what arrived", code == 200 && String::from_utf8_lossy(&body).contains("\"received\":1000"), String::from_utf8_lossy(&body));
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/up", &good_host, Some(&tok_l), Some(vec![7u8; 1024 * 1024 + 1])).await;
+    c.code("linktest: up refuses a body over the cap (413)", code, 413);
+    let (code, text) = call(gate_port, "POST", "/api/linktest/run", Some(&good_host), Some(&tok_l), None, Some(json!({ "host": "127.0.0.1", "port": gate_port, "pin": PIN }))).await;
+    c.ok("linktest: a paired device cannot start a test (owner only)", code == 403 && !text.contains("rtt_ms"), format!("got {code}"));
+    let n_l = nsess();
+    // the owner, on loopback
+    let run_body = json!({ "host": "127.0.0.1", "port": gate_port, "pin": PIN });
+    let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), None, None, Some(run_body.clone())).await;
+    c.code("linktest: the run needs the session token on loopback", code, 401);
+    let (code, text2) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(run_body.clone())).await;
+    let _ = text;
+    let v: Value = serde_json::from_str(&text2).unwrap_or(Value::Null);
+    c.ok(
+        "linktest: the owner's run measures the peer",
+        code == 200
+            && v["ok"] == true
+            && v["rtt_ms"].as_f64().map(|x| x >= 0.0).unwrap_or(false)
+            && v["down_mbps"].as_f64().map(|x| x > 0.0).unwrap_or(false)
+            && v["up_mbps"].as_f64().map(|x| x > 0.0).unwrap_or(false)
+            && ["good", "usable", "poor"].contains(&v["level"].as_str().unwrap_or(""))
+            && v["probe_kb"] == 256,
+        &text2,
+    );
+    c.ok("linktest: loopback is not a poor link", v["rtt_level"] != "poor" && v["level"] != "", &text2);
+    c.ok("linktest: the run paired once and the device is listed as Buriti", nsess() == n_l + 1 && lan().sessions.back().map(|s| s.label == "Buriti").unwrap_or(false), nsess());
+    c.ok("linktest: the answer carries neither the PIN nor a token", !text2.contains(PIN) && !text2.contains("token"), &text2);
+    let (code, text3) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(run_body.clone())).await;
+    c.ok("linktest: a second run works after the first (one at a time, freed at the end)", code == 200, format!("got {code}: {text3}"));
+    let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": "127.0.0.1", "port": gate_port, "pin": "000000" }))).await;
+    c.ok("linktest: a wrong PIN is refused with its own message (not a 401, that would end the session)", code == 403 && text.contains("err_linktest_pin"), format!("got {code}: {text}"));
+    for (name, host, port) in [("a public address", "8.8.8.8", gate_port), ("a name", "my-pc.local", gate_port), ("host with a port", "127.0.0.1:8421", gate_port), ("an empty host", "", gate_port), ("port 0", "127.0.0.1", 0)] {
+        let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": host, "port": port, "pin": PIN }))).await;
+        c.ok(&format!("linktest: {name} is refused before any connection"), code == 400 && text.contains("err_linktest_addr"), format!("got {code}: {text}"));
+    }
+    TEST_LOOPBACK_PEER.store(false, Ordering::SeqCst);
+    let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(run_body.clone())).await;
+    c.ok("linktest: loopback is not a private network address in the program", code == 400 && text.contains("err_linktest_addr"), format!("got {code}: {text}"));
+    TEST_LOOPBACK_PEER.store(true, Ordering::SeqCst);
+    let closed = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
+    let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": "127.0.0.1", "port": closed, "pin": PIN }))).await;
+    c.ok("linktest: a computer that does not answer gives the unreachable message", code == 502 && text.contains("err_linktest_unreachable"), format!("got {code}: {text}"));
+    let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": "127.0.0.1", "port": gate_port, "pin": "x".repeat(40) }))).await;
+    c.ok("linktest: an oversized PIN is refused", code == 400 && text.contains("err_linktest_pin"), format!("got {code}: {text}"));
+
     // ---- PIN lock
     prime(vec![me], true);
     for i in 0..LOCK_AFTER {
@@ -320,6 +399,8 @@ async fn body() {
     c.code("off: the page is refused", code, 403);
     let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
     c.code("off: pairing is refused", code, 403);
+    let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": "127.0.0.1", "port": gate_port, "pin": PIN }))).await;
+    c.ok("off: a link test towards a computer with the access off says so", code == 409 && text.contains("err_linktest_off"), format!("got {code}: {text}"));
 
     TEST_LOOPBACK_PEER.store(false, Ordering::SeqCst);
     prime(vec![], false);
@@ -336,4 +417,18 @@ fn nsess() -> usize {
 
 fn is_on() -> bool {
     lan().on
+}
+
+/// A request with a binary body and the whole answer as bytes (the link test moves bytes, not JSON).
+async fn bytes_call(port: u16, method: &str, path: &str, host: &str, token: Option<&str>, body: Option<Vec<u8>>) -> (u16, Vec<u8>) {
+    let mut req = client().request(method.parse().unwrap(), format!("http://127.0.0.1:{port}{path}")).header("Host", host);
+    if let Some(t) = token {
+        req = req.header("X-Buriti-Token", t);
+    }
+    if let Some(b) = body {
+        req = req.body(b);
+    }
+    let r = req.send().await.expect("request");
+    let code = r.status().as_u16();
+    (code, r.bytes().await.map(|b| b.to_vec()).unwrap_or_default())
 }

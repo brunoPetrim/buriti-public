@@ -31,12 +31,15 @@
   nav button { background:none; border:0; color:var(--muted); padding:6px 12px; border-radius:6px; cursor:pointer; font:inherit; }
   nav button.on { background:var(--card); color:var(--fg); border:1px solid var(--line); }
   .grow { margin-inline-start:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+  #pill svg { display:block; }
   #pillbox { position:relative; display:inline-block; }
   /* theme, language and engine status: same height and same border */
-  header #theme, header #lang, header #pill { box-sizing:border-box; height:38px; border-radius:8px; vertical-align:middle; }
-  header #theme { display:inline-flex; align-items:center; justify-content:center; min-width:42px; padding:0 10px; }
+  header #theme, header #lang, header #pill, header .navicon, header #lan-btn { box-sizing:border-box; height:38px; border-radius:8px; vertical-align:middle; }
+  /* every icon button of the top bar has the box of the engine status icon (the largest: 12 px of padding, 1 px of border, an 18 px icon) */
+  header #theme, header .navicon, header #lan-btn, header #pill { display:inline-flex; align-items:center; justify-content:center; min-width:44px; padding:0 12px; }
   header #lang { padding-top:0; padding-bottom:0; }
-  header #pill { display:inline-flex; align-items:center; padding:0 12px; border:1px solid var(--field); }
+  header #pill { display:inline-flex; align-items:center; justify-content:center; padding:0 12px; border:1px solid var(--field); }
   header #pill.ok { border-color:var(--accent); }
   header #pill.warn { border-color:var(--warn-line); }
   header #pill.bad { border-color:var(--err); }
@@ -253,6 +256,10 @@
   .mlx-list > li.card { margin-top:14px; }
   .mlx-list .mlx-prog { display:inline-flex; gap:8px; align-items:center; }
   /* image generation tab (imagegen.js) */
+  #mp-vid .vid-verdict { margin-top:8px; }
+  #mp-vid .btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
+  #mp-vid button[data-tip] { position:relative; }
+  #mp-vid button[data-tip]:hover::after, #mp-vid button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
   #mp-img textarea { width:100%; resize:vertical; }
   #img-screen textarea { width:100%; resize:vertical; }
   #mp-img .img-field { flex:1 1 9em; }
@@ -265,6 +272,12 @@
   #img-screen button[data-tip] { position:relative; }
   #mp-img button[data-tip]:hover::after, #mp-img button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
   #img-screen button[data-tip]:hover::after, #img-screen button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
+  #vid-screen textarea { width:100%; resize:vertical; }
+  #vid-screen .img-field { flex:1 1 9em; }
+  #vid-screen .img-field label { margin-top:8px; }
+  #vid-screen .btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
+  #vid-screen button[data-tip] { position:relative; }
+  #vid-screen button[data-tip]:hover::after, #vid-screen button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
   .mlx-btn { position:relative; }
   .mlx-btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
   .mlx-btn[data-tip]:hover::after, .mlx-btn[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
@@ -303,6 +316,9 @@
   #srchdlg { width:min(760px,96vw); max-height:90vh; }
   #landlg { width:min(720px,96vw); max-height:90vh; }
   #pairdlg { width:min(420px,96vw); }
+  /* Settings and Help as icon buttons beside the network and theme ones (0.8.7): the open screen is marked like the network button when on */
+  button.navicon.on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+  button.navicon:focus-visible { outline:2px solid var(--fg); outline-offset:2px; }
   #lan-btn.lan-on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
   .lan-devs { list-style:none; margin:0 0 8px; padding:0; } .lan-dev { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); }
   .lan-dev-n { overflow-wrap:anywhere; flex:1 1 16ch; }
@@ -329,7 +345,7 @@
     #m-more svg { transition:transform .15s; } #m-more[aria-expanded=true] svg { transform:rotate(180deg); }
     #m-menu { margin-inline-start:auto; }
     header #pillbox { min-width:0; }
-    header #pill { display:block; line-height:36px; padding:0 12px; max-width:34vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    header #pill { display:inline-flex; align-items:center; justify-content:center; padding:0 12px; max-width:34vw; overflow:hidden; }
     /* main menu: a list under the hamburger */
     nav { display:none; position:absolute; top:100%; inset-inline-end:8px; z-index:60; flex-direction:column; flex-wrap:nowrap; gap:2px; width:min(260px,88vw); padding:8px; background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.2); }
     body.m-nav-open nav { display:flex; }
@@ -350,7 +366,7 @@
     #s-models.on { display:flex; flex-direction:column; }
     #s-models > h2 { order:0; }
     #mlx-tablist { display:contents; }
-    #mt-gguf { order:1; } #mp-gguf { order:2; } #mt-mlx { order:3; } #mp-mlx { order:4; } #mt-st { order:5; } #mp-st { order:6; } #mt-img { order:7; } #mp-img { order:8; }
+    #mt-gguf { order:1; } #mp-gguf { order:2; } #mt-mlx { order:3; } #mp-mlx { order:4; } #mt-st { order:5; } #mp-st { order:6; } #mt-img { order:7; } #mp-img { order:8; } #mt-vid { order:9; } #mp-vid { order:10; }
     .subtab { display:flex; align-items:center; justify-content:space-between; width:100%; margin:6px 0 0; padding:12px 14px; text-align:start; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:10px; font-weight:600; }
     .subtab::after { content:""; width:8px; height:8px; margin-inline-start:12px; border-inline-end:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(45deg); transition:transform .15s; }
     .subtab[aria-expanded=true]::after { transform:rotate(-135deg); }
@@ -372,7 +388,7 @@
   @media (max-width:600px) and (prefers-reduced-motion:reduce) { #side, body.m-conv-open #side { transition:none; } }
   @media (pointer:coarse) {
     nav button, button.btn, button.fbadge, .fbadge, .subtab, button.mdbtn, .item .open { min-height:40px; }
-    header #theme, header #lang, header #pill { height:42px; }
+    header #theme, header #lang, header #pill, header .navicon, header #lan-btn { height:42px; }
     textarea, input[type=number], input[type=text], input[type=password], select { min-height:42px; }
     #input { font-size:16px; }
   }
@@ -387,17 +403,20 @@
   <nav id="mainnav" data-i18n-aria="nav_main">
     <button id="t-chat" class="on" aria-current="true" data-i18n="tab_chat"></button>
     <button id="t-img" data-i18n="img_screen_tab"></button>
+    <button id="t-vid" data-i18n="vid_screen_tab"></button>
     <button id="t-rec" data-i18n="rec_tab"></button>
     <button id="t-cmp" data-i18n="cmp_tab"></button>
     <button id="t-models" data-i18n="tab_models"></button>
-    <button id="t-api" data-i18n="tab_api"></button>
-    <button id="t-cli" data-i18n="cli_tab"></button>
-    <button id="t-cfg" data-i18n="tab_cfg"></button>
-    <button id="t-help" data-i18n="tab_help"></button>
+    <button id="t-mac" data-i18n="mac_tab"></button>
   </nav>
   <div class="grow" id="morepanel">
-    <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
+    <span class="tipbox"><button id="t-api" class="btn sec sm navicon" type="button" data-i18n-aria="tab_api" aria-describedby="t-api-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button><span id="t-api-tip" class="tip" role="tooltip" data-i18n="tab_api"></span></span>
+    <span class="tipbox"><button id="t-cli" class="btn sec sm navicon" type="button" data-i18n-aria="cli_tab" aria-describedby="t-cli-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></button><span id="t-cli-tip" class="tip" role="tooltip" data-i18n="cli_tab"></span></span>
+    <span class="tipbox"><button id="t-lora" class="btn sec sm navicon" type="button" data-i18n-aria="cust_tab" aria-describedby="t-lora-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></button><span id="t-lora-tip" class="tip" role="tooltip" data-i18n="cust_tab"></span></span>
     <span class="tipbox"><button id="lan-btn" class="btn sec sm" type="button" aria-haspopup="dialog" aria-pressed="false" aria-describedby="lan-tip"></button><span id="lan-tip" class="tip" role="tooltip"></span></span>
+    <span class="tipbox"><button id="t-cfg" class="btn sec sm navicon" type="button" data-i18n-aria="tab_cfg" aria-describedby="t-cfg-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><span id="t-cfg-tip" class="tip" role="tooltip" data-i18n="tab_cfg"></span></span>
+    <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
+    <span class="tipbox"><button id="t-help" class="btn sec sm navicon" type="button" data-i18n-aria="tab_help" aria-describedby="t-help-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg></button><span id="t-help-tip" class="tip" role="tooltip" data-i18n="tab_help"></span></span>
     <span class="tipbox"><select id="lang" aria-label="Language" aria-describedby="lang-tip"></select><span id="lang-tip" class="tip" role="tooltip" data-i18n="tip_lang"></span></span>
     <span id="pillbox" class="notip"><span id="pill" role="status">…</span><span id="pill-tip" role="tooltip"></span></span>
   </div>
@@ -411,6 +430,7 @@
     <h2 class="sr" data-i18n="tab_chat"></h2>
     <aside id="side">
       <button class="btn" id="newchat" data-i18n="hist_new"></button>
+      <button type="button" class="btn sec" style="margin-top:8px" id="chat-import" data-i18n="imp_btn"></button>
       <strong style="margin-top:12px" data-i18n="hist_title"></strong>
       <div id="chatlist"></div>
     </aside>
@@ -456,6 +476,12 @@
     <div id="img-screen"></div>
   </section>
 
+  <!-- CREATE VIDEO (videogen-create.js; the models are in Models, Video generation tab) -->
+  <section id="s-vid" aria-labelledby="t-vid">
+    <h2 class="sr" data-i18n="vid_screen_tab"></h2>
+    <div id="vid-screen"></div>
+  </section>
+
   <!-- RECIPES (recipes.js; routes /api/recipes*, loopback owner only) -->
   <section id="s-rec" aria-labelledby="t-rec">
     <h2 class="sr" data-i18n="rec_tab"></h2>
@@ -468,6 +494,18 @@
     <div id="cmp-screen"></div>
   </section>
 
+  <!-- MACHINES: one model over several computers of the private network (machines.js; routes /api/machines*, loopback owner only) -->
+  <section id="s-mac" aria-labelledby="t-mac">
+    <h2 class="sr" data-i18n="mac_tab"></h2>
+    <div id="mac-screen"></div>
+  </section>
+
+  <!-- CUSTOMIZE: teach a model your style and format with a LoRA adapter, six steps (lora.js; routes /api/lora*, loopback owner only) -->
+  <section id="s-lora" aria-labelledby="t-lora">
+    <h2 class="sr" data-i18n="cust_tab"></h2>
+    <div id="cust-screen"></div>
+  </section>
+
   <!-- MODELOS -->
   <section id="s-models" aria-labelledby="t-models">
     <h2><span data-i18n="cat_title"></span> <span id="cat-free" class="cat-free" hidden></span></h2>
@@ -477,6 +515,7 @@
       <button type="button" role="tab" id="mt-mlx" class="subtab" aria-selected="false" aria-controls="mp-mlx" tabindex="-1" data-i18n="mlx_tab_mlx"></button>
       <button type="button" role="tab" id="mt-st" class="subtab" aria-selected="false" aria-controls="mp-st" tabindex="-1" data-i18n="st_tab"></button>
       <button type="button" role="tab" id="mt-img" class="subtab" aria-selected="false" aria-controls="mp-img" tabindex="-1" data-i18n="img_tab"></button>
+      <button type="button" role="tab" id="mt-vid" class="subtab" aria-selected="false" aria-controls="mp-vid" tabindex="-1" data-i18n="vid_tab"></button>
     </div>
     <div id="mp-gguf" role="tabpanel" aria-labelledby="mt-gguf">
     <p class="hint" data-i18n="cat_note"></p>
@@ -622,6 +661,8 @@
     </div>
     <!-- Image generation panel: built by imagegen.js (own engine only, models in models/imagegen) -->
     <div id="mp-img" role="tabpanel" aria-labelledby="mt-img" hidden></div>
+    <!-- Video generation panel: the catalog, built by videogen.js (own engine only, models in models/videogen) -->
+    <div id="mp-vid" role="tabpanel" aria-labelledby="mt-vid" hidden></div>
   </section>
 
   <!-- CONFIGURAÇÕES -->
@@ -805,6 +846,13 @@
     </select>
     <p class="hint" id="whhint" data-i18n="wh_hint"></p>
     <div id="whisper-detail" hidden>
+      <label for="whengine" data-i18n="wh_engine_label"></label>
+      <select id="whengine" aria-describedby="whenginehint">
+        <option value="auto" data-i18n="wh_engine_auto"></option>
+        <option value="native" data-i18n="wh_engine_native"></option>
+        <option value="server" data-i18n="wh_engine_server"></option>
+      </select>
+      <p class="hint" id="whenginehint" data-i18n="wh_engine_hint"></p>
       <p class="hint" id="whstate"></p>
       <div class="row"><button class="btn sec sm" type="button" id="whinstall" data-i18n="wh_install"></button></div>
       <label for="whmodel" data-i18n="wh_model"></label>
@@ -816,7 +864,7 @@
         <button class="btn sec sm" type="button" id="whcancel" data-i18n="cancel" hidden></button>
       </div>
       <p class="hint" id="whmsg"></p>
-      <p class="hint" data-i18n="wh_vcredist"></p>
+      <p class="hint" id="whvc" data-i18n="wh_vcredist"></p>
       <p class="hint" data-i18n="wh_license"></p>
     </div>
     <p class="hint" id="mem"></p>
@@ -848,6 +896,8 @@
       <p class="hint" id="lo-lm-hint" data-i18n="lo_lm_hint"></p>
       <p class="hint" id="lo-native" data-i18n="lo_only_llama" hidden></p>
     </details>
+
+    <div class="card" id="as-card"></div>
 
     <div class="row">
       <button class="btn" id="save" data-i18n="save"></button>
@@ -1396,21 +1446,25 @@ async function api(path, opts = {}) {
 const post = (p, body) => api(p, { method: "POST", body: JSON.stringify(body || {}) });
 
 // ---------- abas
+// visible text of a menu tab; Settings and Help are icon buttons, their name is the aria-label
+function tabName(n) { const b = $("t-" + n); return b.textContent || b.getAttribute("aria-label") || ""; }
 function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
   if (window.mobileClose) window.mobileClose();
-  for (const n of ["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"]) {
+  for (const n of ["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
   }
-  document.title = "Buriti — " + $("t-" + name).textContent;
+  document.title = "Buriti — " + tabName(name);
   if (name === "api" && typeof nmRefresh === "function") nmRefresh();
+  if (name === "cfg" && typeof asRefresh === "function") asRefresh();
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"]) $("t-" + n).onclick = () => tab(n);
+for (const n of ["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);
+$("t-cli").addEventListener("click", () => loadCli());
 
 // ---------- phone chrome (a narrow window only; the buttons are hidden above 600 px): main menu, the theme/network/language menu, the conversations drawer
 (function () {
@@ -1867,12 +1921,16 @@ function renderStatus() {
   if (pill.dataset.sig === sig) return;
   pill.dataset.sig = sig;
   pill.className = cls;
-  pill.textContent = txt;
-  $("pill-tip").textContent = tip;
-  $("pillbox").classList.toggle("notip", !tip);
+  // an icon instead of the words (ready: check, stopped or error: a circle with a slash, loading: an open ring); the words stay for screen readers and open in the tooltip
+  const ICON = { ok: '<path d="m9 12 2 2 4-4"/>', bad: '<path d="m4.9 4.9 14.2 14.2"/>', warn: '<path d="m4.9 4.9 14.2 14.2"/>' };
+  const starting = lastStatus && lastStatus.state === "starting";
+  const body = starting ? '<path d="M21 12a9 9 0 1 1-6.22-8.56"/>' : '<circle cx="12" cy="12" r="10"/>' + ICON[cls];
+  pill.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + body + '</svg><span class="sr-only"></span>';
+  pill.lastChild.textContent = txt;
+  $("pill-tip").textContent = tip ? txt + ": " + tip : txt;
+  $("pillbox").classList.remove("notip");
   // com detalhe, o selo entra na ordem do teclado e aponta para o tooltip; sem detalhe, não vira uma parada vazia
-  if (tip) { pill.setAttribute("tabindex", "0"); pill.setAttribute("aria-describedby", "pill-tip"); }
-  else { pill.removeAttribute("tabindex"); pill.removeAttribute("aria-describedby"); }
+  pill.setAttribute("tabindex", "0"); pill.setAttribute("aria-describedby", "pill-tip");
 }
 // while loading, look again soon: the buttons should come back the moment the model is ready, not up to 2 s later
 let fastPoll = false;
@@ -2308,11 +2366,14 @@ function renderWhisper() {
   const running = (id) => DL[id] && DL[id].state === "running";
   const cur = WH.models.find((m) => m.id === sel.value);
   const dlId = "whisper:" + sel.value, busy = running("whisper-engine") || (sel.value && running(dlId));
-  const state = !WH.supported ? t("wh_unsupported") : !WH.installed ? t("wh_not_installed") : t("wh_installed");
+  // the built-in engine needs no package: only the whisper.cpp server mode shows the package state and its install button
+  const srv = ($("whengine").value || "auto") === "server";
+  const state = !srv ? t("wh_native_state") : !WH.server_supported ? t("wh_unsupported") : !WH.installed ? t("wh_not_installed") : t("wh_installed");
   if ($("whstate").textContent !== state) $("whstate").textContent = state;
-  $("whinstall").hidden = !WH.supported || WH.installed;
+  $("whvc").hidden = ($("whengine").value || "auto") === "native";
+  $("whinstall").hidden = !srv || !WH.server_supported || WH.installed;
   $("whinstall").disabled = !!busy;
-  $("whdl").hidden = !WH.supported;
+  $("whdl").hidden = srv && !WH.server_supported;
   $("whdl").disabled = !!busy || !cur || cur.installed;
   // progress: one persistent bar, updated in place (a new button every second would take the keyboard focus away)
   const act = running("whisper-engine") ? DL["whisper-engine"] : sel.value && running(dlId) ? DL[dlId] : null;
@@ -2330,6 +2391,7 @@ function renderWhisper() {
   }
 }
 $("txeng").addEventListener("change", () => { renderWhisper(); if (WH === null) loadWhisper(); });
+$("whengine").addEventListener("change", renderWhisper);
 $("whmodel").addEventListener("change", renderWhisper);
 $("whinstall").onclick = () => post("/whisper/download", { what: "engine" }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
 $("whdl").onclick = () => post("/whisper/download", { what: $("whmodel").value }).then(() => { announce(t("wh_dl_started")); pollDownloads(); }).catch((e) => { $("whmsg").textContent = t("error") + ": " + tm(e.message); announce(tm(e.message)); });
@@ -2564,7 +2626,7 @@ async function loadConfig() {
   $("audiodetail").value = s.audio_detail || "auto";
   $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
   $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
-  $("txeng").value = s.transcribe_engine || "auto"; loadWhisper(); loadCuda();
+  $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
   renderCatalog(); renderMyModels(); renderSetup(); updateMeter(); loadLora(); scheduleCtxFit(); loFill();
@@ -2572,7 +2634,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
@@ -2705,10 +2767,12 @@ $("lora-add").onclick = () => {
 // ---------- histórico (lista lateral; arquivos criptografados no servidor)
 function renderChats() {
   const list = $("chatlist"); list.innerHTML = "";
+  if (window.syncChatTitle) window.syncChatTitle();
   if (!CHATS.length) { list.append(h("p", { class: "hint" }, t("hist_empty"))); return; }
   for (const c of CHATS) {
-    list.append(h("div", { class: "item" + (c.id === CUR ? " on" : ""), onclick: () => openChat(c.id) },
+    list.append(h("div", { class: "item" + (c.id === CUR ? " on" : ""), "data-chat": c.id, onclick: () => openChat(c.id) },
       h("button", Object.assign({ type: "button", class: "open" }, c.id === CUR ? { "aria-current": "true" } : {}), c.title || "…"),
+      h("button", { type: "button", class: "ren", title: t("hist_ren"), "aria-label": t("hist_ren") + ": " + (c.title || "…"), onclick: (ev) => { ev.stopPropagation(); renameChat(c.id); } }, h("span", { "aria-hidden": "true" }, "✎")),
       h("button", { type: "button", title: t("hist_exp"), "aria-label": t("hist_exp") + ": " + (c.title || "…"), onclick: (ev) => { ev.stopPropagation(); exportChat(c.id); } }, h("span", { "aria-hidden": "true" }, "⤓")),
       h("button", { type: "button", title: t("hist_del"), "aria-label": t("hist_del") + ": " + (c.title || "…"), onclick: (ev) => { ev.stopPropagation(); delChat(c.id); } }, h("span", { "aria-hidden": "true" }, "✕"))));
   }
@@ -3735,7 +3799,6 @@ async function loadCli() {
   catch (e) { $("cli-err").textContent = t("cli_load_err") + " " + tm(e.message); }
   CLI_LOADING = false;
 }
-$("t-cli").addEventListener("click", loadCli);
 
 // ---------- idioma: reaplica tudo
 // texto traduzido; trechos entre ** ** viram <strong> (montados por DOM, nunca por innerHTML)
@@ -3758,7 +3821,7 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   paintFree();
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + $("t-" + (["chat", "img", "rec", "cmp", "models", "cfg", "api", "cli", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat")).textContent;
+  document.title = "Buriti — " + tabName(["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat");
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
@@ -3770,10 +3833,15 @@ function applyLang() {
   if (typeof hmRelang === "function") hmRelang();
   if (typeof recRelang === "function") recRelang();
   if (typeof cmpRelang === "function") cmpRelang();
+  if (typeof sheetsRelang === "function") sheetsRelang();
+  if (typeof macRelang === "function") macRelang();
+  if (typeof loraRelang === "function") loraRelang();
   if (typeof mlxRelang === "function") mlxRelang();
   if (typeof stRelang === "function") stRelang();
   if (typeof imgRelang === "function") imgRelang();
+  if (typeof vidRelang === "function") vidRelang();
   if (typeof nmRelang === "function") nmRelang();
+  if (typeof asRelang === "function") asRelang();
   if (!history.length) $("log").innerHTML = "";
 }
 
@@ -3781,8 +3849,8 @@ function applyLang() {
 // stay focusable with aria-disabled="true", say why (tooltip + hidden text read through aria-describedby) and do nothing on click.
 let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {}, MLXL = null, MLXH = null, MLXH_BUSY = false, MLXH_SIG = "";
 const MLXH_GONE = new Set();
-const MLX_SUBS = ["gguf", "mlx", "st", "img"]; // the sub-tabs in order (Safetensors comes after MLX, image generation last)
-const MLX_PHONE = matchMedia("(max-width:600px)"); // on a phone the four tabs are sections that open and close
+const MLX_SUBS = ["gguf", "mlx", "st", "img", "vid"]; // the sub-tabs in order (Safetensors comes after MLX, image generation, then video generation last)
+const MLX_PHONE = matchMedia("(max-width:600px)"); // on a phone the five tabs are sections that open and close
 function mlxSub(name, focus) {
   MLX_SUB = MLX_SUBS.includes(name) ? name : "gguf";
   for (const n of MLX_SUBS) {
@@ -3802,6 +3870,7 @@ $("mt-gguf").onclick = () => mlxTap("gguf");
 $("mt-mlx").onclick = () => mlxTap("mlx");
 $("mt-st").onclick = () => mlxTap("st");
 $("mt-img").onclick = () => mlxTap("img");
+$("mt-vid").onclick = () => mlxTap("vid");
 mlxSub(MLX_SUB); // sets aria-expanded for the phone from the start
 $("mlx-tablist").addEventListener("keydown", (ev) => {
   const k = ev.key, rtl = document.documentElement.dir === "rtl";
@@ -4379,12 +4448,20 @@ applyLang(); tab("chat");
 <script src="/search.js"></script>
 <script src="/organize.js"></script>
 <script src="/qr.js"></script>
+<script src="/linktest.js"></script>
 <script src="/lan.js"></script>
 <script src="/dev.js"></script>
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
+<script src="/videogen.js"></script>
+<script src="/videogen-create.js"></script>
 <script src="/named-models.js"></script>
 <script src="/recipes.js"></script>
 <script src="/compare.js"></script>
+<script src="/sheets.js"></script>
+<script src="/machines.js"></script>
+<script src="/chatio.js"></script>
+<script src="/lora.js"></script>
+<script src="/autostart.js"></script>
 </body>
 </html>

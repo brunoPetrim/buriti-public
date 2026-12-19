@@ -305,6 +305,14 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
         // Gemma 4: `<|tool>declaration..<tool|>`, `<|tool_call>call:NAME{..}<tool_call|>`, `<|tool_response>` (src/tools/gemma4.rs); a template of another shape is refused
         Chat::Gemma4 { .. } if crate::tools::gemma4::template_supported(tmpl) => ToolSupport::Yes(ToolFormat::Gemma4 { schemas: vec![] }),
         Chat::Gemma4 { .. } => ToolSupport::not_implemented("Gemma 4, tool template of another shape"),
+        // Liquid LFM2 / LFM2.5 / LFM2-MoE (A24, `tools/lfm.rs`): the Python-list calls. Two template layouts exist (the LFM2.5 one lists the tools as `List of tools: [...]`; the LFM2 and
+        // LFM2-MoE ones wrap the list and the results in tokens); a template of another shape is refused, not guessed. The call markers must be tokens of the vocabulary (`lfm_tokens_present`).
+        Chat::Lfm2 { .. } if tmpl.contains("List of tools: <|tool_list_start|>[") && tmpl.contains("<|tool_response_start|>") && tmpl.contains("<|tool_call_start|>") => ToolSupport::Yes(ToolFormat::LfmPy { kind: crate::tools::lfm::Kind::Wrapped, schemas: vec![] }),
+        Chat::Lfm2 { .. } if tmpl.contains("List of tools: [") && !tmpl.contains("<|tool_list_start|>") => ToolSupport::Yes(ToolFormat::LfmPy { kind: crate::tools::lfm::Kind::Plain, schemas: vec![] }),
+        Chat::Lfm2 { .. } if tmpl.contains("List of tools") => ToolSupport::not_implemented("LFM2, tools in a layout that was not checked"),
+        // Liquid LFM3: the Qwen3-Coder XML calls inside its own prompt layout (`xml::render_lfm3`, read from the template of the real file)
+        Chat::Lfm3 { .. } if tmpl.contains("tool_to_json") && tmpl.contains("<function=") && tmpl.contains("<parameter=") && tmpl.contains("<tools>") => ToolSupport::Yes(ToolFormat::XmlChat { kind: crate::tools::xml::Kind::Lfm3, schemas: vec![] }),
+        Chat::Lfm3 { .. } if tmpl.contains("<tools>") => ToolSupport::not_implemented("LFM3, tools in a layout that was not checked"),
         _ => ToolSupport::no_template(arch),
     }
 }
@@ -327,6 +335,22 @@ fn mistral_tokens_present(support: crate::tools::ToolSupport, to_id: &HashMap<St
         support
     } else {
         ToolSupport::not_implemented(&format!("Mistral, the vocabulary of this file lacks the control tokens {}", missing.join(" ")))
+    }
+}
+
+/// The LFM2 tool format writes `<|tool_call_start|>` and `<|tool_call_end|>` (and, in the wrapped layout, the tool list and tool response markers) as TOKENS: a vocabulary
+/// without them cannot be prompted correctly, so the tools are refused instead of written as text.
+fn lfm_tokens_present(support: crate::tools::ToolSupport, to_id: &HashMap<String, u32>) -> crate::tools::ToolSupport {
+    use crate::tools::{ToolFormat, ToolSupport};
+    let kind = match &support {
+        ToolSupport::Yes(ToolFormat::LfmPy { kind, .. }) => *kind,
+        _ => return support,
+    };
+    let missing: Vec<&str> = crate::tools::lfm::needed_markers(kind).into_iter().filter(|t| !to_id.contains_key(*t)).collect();
+    if missing.is_empty() {
+        support
+    } else {
+        ToolSupport::not_implemented(&format!("LFM2, the vocabulary of this file lacks the tokens {}", missing.join(" ")))
     }
 }
 
@@ -838,6 +862,7 @@ impl Tokenizer {
             ds_tools::gate(tool_support_for(&chat, arch, tmpl), &to_id)
         };
         let tool_support = mistral_tokens_present(tool_support, &to_id, &type_ids);
+        let tool_support = lfm_tokens_present(tool_support, &to_id);
         let vision_marks = if arch == "qwen3vl" {
             Some([find("<|vision_start|>")?, find("<|image_pad|>")?, find("<|vision_end|>")?])
         } else if arch == "glm4" {
@@ -2093,13 +2118,40 @@ impl Tokenizer {
                 // assistant message that is NOT the last one keeps only the text after its last `</think>` (trimmed); `<|im_start|>assistant\n` opens the answer.
                 // Not written here: tools, the continue-final-message marker, `preserve_thinking`.
                 segs.push(Seg::Special(bos));
+                // A24 (tools, `tools/lfm.rs`): the internal roles `system+lfm`, `assistant+lfm` and `tool+lfm` carry private-use characters that stand for marker tokens;
+                // text of a client never has them (the renderer removes them) and a plain role never gets them interpreted
+                let put_lfm = |segs: &mut Vec<Seg>, text: &str| {
+                    let mut buf = String::new();
+                    for c in text.chars() {
+                        match crate::tools::lfm::marker_of(c) {
+                            Some(m) => match self.to_id.get(m) {
+                                Some(&id) => {
+                                    if !buf.is_empty() {
+                                        push_text(segs, &buf);
+                                        buf.clear();
+                                    }
+                                    segs.push(Seg::Special(id));
+                                }
+                                None => buf.push_str(m),
+                            },
+                            None => buf.push(c),
+                        }
+                    }
+                    if !buf.is_empty() {
+                        push_text(segs, &buf);
+                    }
+                };
                 let (system, first) = match msgs.first() {
-                    Some(m) if m.role == "system" => (Some(m.content.as_str()), 1),
+                    Some(m) if m.role == "system" || m.role == crate::tools::lfm::SYSTEM_ROLE => (Some(m), 1),
                     _ => (None, 0),
                 };
-                if let Some(s) = system.filter(|s| !s.is_empty()) {
+                if let Some(m) = system.filter(|m| !m.content.is_empty()) {
                     segs.push(Seg::Special(im_start));
-                    push_text(&mut segs, &format!("system\n{s}"));
+                    if m.role == crate::tools::lfm::SYSTEM_ROLE {
+                        put_lfm(&mut segs, &format!("system\n{}", m.content));
+                    } else {
+                        push_text(&mut segs, &format!("system\n{}", m.content));
+                    }
                     segs.push(Seg::Special(im_end));
                     push_text(&mut segs, "\n");
                 }
@@ -2110,7 +2162,10 @@ impl Tokenizer {
                     let content = m.content.as_str();
                     let _ = last;
                     segs.push(Seg::Special(im_start));
-                    push_text(&mut segs, &format!("{}\n{}", m.role, content));
+                    match m.role.strip_suffix("+lfm") {
+                        Some(role) => put_lfm(&mut segs, &format!("{role}\n{content}")),
+                        None => push_text(&mut segs, &format!("{}\n{}", m.role, content)),
+                    }
                     segs.push(Seg::Special(im_end));
                     push_text(&mut segs, "\n");
                 }
@@ -5186,3 +5241,7 @@ mod tests_fam3;
 #[cfg(test)]
 #[path = "tokenizer_gemma4_tests.rs"]
 mod gemma4_tool_tests;
+// A24 (item 28): the tool prompts of LFM2.5, LFM2 / LFM2-MoE and LFM3 through the tokenizer
+#[cfg(test)]
+#[path = "lfm_tools_tests.rs"]
+mod lfm_tools_tests;

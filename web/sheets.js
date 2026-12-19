@@ -1,0 +1,323 @@
+// Ask a spreadsheet (A24-SHEETS): a panel in the chat. The person attaches a CSV or XLSX file, sees the columns the program found (names, types, three sample
+// rows: the same that the model is told, never the whole file), writes a question, and gets the answer with the query in plain words, the result rows
+// and the source rows that were used. The query is written by the loaded model but CHECKED and RUN by the program (src/sheetq.rs), so the card says so:
+// "computed by Buriti, not guessed by the model". Routes: POST /api/sheets/open, /ask, /close. Nothing is stored on disk.
+// The pure logic is at the top and is exported for tools/sheets.test.js; the DOM part starts after the `module.exports` guard.
+// Accessibility: real buttons and labelled fields, text goes in with textContent (never HTML), the result is announced once per answer through announce(),
+// the tables have a caption, column headers with scope and sit in a focusable scroll region (they scroll sideways on a phone), no section element inside the screen
+// (the page CSS hides it): groups are div role="group".
+(function () {
+  "use strict";
+
+  // ============================================================================================ pure logic
+  const MAX_FILE_BYTES = 10 * 1024 * 1024; // the same as src/sheets/mod.rs
+  const MAX_QUESTION_CHARS = 1000; // the same as src/sheets/ask.rs
+  const USED_ROWS = 20; // the same as src/sheetq.rs
+
+  // "csv" | "xlsx" | "xls" | "" by the file name (the server looks at the content too)
+  function fileKind(name) {
+    const m = /\.([A-Za-z0-9]+)$/.exec(String(name || "").trim());
+    const ext = m ? m[1].toLowerCase() : "";
+    if (ext === "csv" || ext === "tsv" || ext === "txt") return "csv";
+    if (ext === "xlsx" || ext === "xlsm") return "xlsx";
+    if (ext === "xls") return "xls";
+    return "";
+  }
+
+  // why a file cannot be sent ("" = it can): an error key of the page
+  function whyNotOpen(file) {
+    if (!file) return "sheet_why_file";
+    const k = fileKind(file.name);
+    if (k === "xls") return "err_sheet_xls";
+    if (k === "") return "sheet_why_kind";
+    if (file.size > MAX_FILE_BYTES) return "err_sheet_big";
+    return "";
+  }
+
+  function openPath(name, sheet, header) {
+    const q = ["name=" + encodeURIComponent(String(name || ""))];
+    if (sheet) q.push("sheet=" + encodeURIComponent(sheet));
+    if (header === true || header === false) q.push("header=" + header);
+    return "/sheets/open?" + q.join("&");
+  }
+
+  // why the Ask button is off ("" = it can ask); st = { info, question, busy }
+  function whyNotAsk(st) {
+    if (st.busy) return "sheet_why_busy";
+    if (!st.info) return "sheet_why_file";
+    const q = String(st.question || "").trim();
+    if (!q) return "sheet_why_question";
+    if (q.length > MAX_QUESTION_CHARS) return "sheet_why_long";
+    return "";
+  }
+
+  // the schema preview: one row per column with its type and up to three sample values
+  function schemaRows(info) {
+    const cols = (info && info.columns) || [];
+    const sample = (info && info.sample) || [];
+    return cols.map((c, i) => ({ name: c.name, type: c.type, examples: sample.map((r) => String(r[i] == null ? "" : r[i])).filter((x) => x !== "") }));
+  }
+
+  const isNumType = (ty) => ty === "integer" || ty === "decimal";
+  // numbers are written from the right edge so the digits line up; everything else from the start
+  const alignOf = (ty) => (isNumType(ty) ? "end" : "start");
+
+  // the table of a result: header cells and body cells with their alignment (the DOM part only paints it)
+  function tableModel(columns, rows) {
+    const cols = columns || [];
+    return {
+      head: cols.map((c) => ({ text: c.name, align: alignOf(c.type) })),
+      body: (rows || []).map((r) => cols.map((c, i) => ({ text: r[i] == null || r[i] === "" ? "" : String(r[i]), align: alignOf(c.type), empty: r[i] == null || r[i] === "" }))),
+    };
+  }
+
+  // "first 20 of 134 rows were used" as { key, vars } (the page translates the key)
+  function usedNote(res) {
+    const shown = (res.used || []).length;
+    const total = res.matched == null ? shown : res.matched;
+    return { key: shown < total ? "sheet_used_part" : "sheet_used_all", vars: { shown: String(shown), total: String(total) } };
+  }
+
+  // "12 of 40 results" when the result was cut, else nothing
+  function resultNote(res) {
+    const shown = (res.rows || []).length;
+    if (res.total_rows != null && res.total_rows > shown) return { key: "sheet_result_cut", vars: { shown: String(shown), total: String(res.total_rows) } };
+    return null;
+  }
+
+  // a result is painted again only when this changes (a repaint loses the keyboard focus and announces twice)
+  function resultSig(res) {
+    return res ? JSON.stringify([res.answer, res.plain, res.columns, res.rows, res.total_rows, res.matched, res.retried, (res.used || []).length]) : "";
+  }
+
+  // the line of the plain-words list of one part: the text is English from the program (it names the columns the person knows)
+  const planLines = (res) => ((res && res.plain) || []).map((s) => String(s));
+
+  const Logic = { MAX_FILE_BYTES, MAX_QUESTION_CHARS, USED_ROWS, fileKind, whyNotOpen, openPath, whyNotAsk, schemaRows, isNumType, alignOf, tableModel, usedNote, resultNote, resultSig, planLines };
+  if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
+
+  // ============================================================================================ the panel
+  const S = { info: null, file: null, question: "", busy: false, res: null, err: "", sig: "" };
+  let panel = null, fileInput = null, btn = null, qEl = null, askBtn = null, whyEl = null, schemaBox = null, resBox = null, nameEl = null, sheetSel = null, headEl = null, errEl = null;
+
+  const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
+  const T = (k, o) => sub(t(k), o);
+  const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message));
+  const say = (m) => { if (typeof announce === "function") announce(m); };
+
+  function injectCss() {
+    if (document.getElementById("sheet-css")) return;
+    document.head.append(h("style", { id: "sheet-css" }, `
+      #sheet-panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:0 0 8px; max-height:70vh; overflow:auto; }
+      #sheet-panel[hidden] { display:none; }
+      #sheet-panel h3 { margin:0; font-size:1rem; }
+      #sheet-panel .sh-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+      #sheet-panel .sh-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
+      #sheet-panel .sh-row label { display:flex; align-items:center; gap:6px; }
+      #sheet-panel .sh-ask { display:flex; gap:8px; margin-top:8px; }
+      #sheet-panel .sh-ask input[type=text] { flex:1; min-width:0; }
+      #sheet-panel .sh-err { color:var(--err); margin:6px 0 0; overflow-wrap:anywhere; }
+      #sheet-panel .sh-scroll { overflow-x:auto; margin-top:6px; max-width:100%; }
+      #sheet-panel table { border-collapse:collapse; font-size:.85rem; }
+      #sheet-panel caption { text-align:start; font-weight:600; padding:4px 0; }
+      #sheet-panel th, #sheet-panel td { border:1px solid var(--line); padding:3px 8px; vertical-align:top; }
+      #sheet-panel th { background:var(--bg); text-align:start; }
+      #sheet-panel td.end, #sheet-panel th.end { text-align:end; font-variant-numeric:tabular-nums; }
+      #sheet-panel td.sh-empty { color:var(--muted); }
+      #sheet-panel .sh-answer { font-size:1.05rem; font-weight:600; margin:10px 0 2px; overflow-wrap:anywhere; }
+      #sheet-panel .sh-computed { color:var(--muted); font-size:.85rem; margin:0 0 6px; }
+      #sheet-panel ul.sh-plan { margin:4px 0 4px 1.1rem; padding:0; }
+      #sheet-panel pre.sh-json { white-space:pre-wrap; word-break:break-word; max-height:14rem; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:6px; }
+      @media (max-width:600px) { #sheet-panel { padding:8px 10px; max-height:75vh; } #sheet-panel .sh-ask { flex-direction:column; } #sheet-panel .sh-ask .btn { width:100%; } }
+    `));
+  }
+
+  const ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></svg>';
+
+  function buildShell() {
+    const form = document.getElementById("chat-form");
+    const attach = document.getElementById("attach-btn");
+    const row = form && form.querySelector(".inputrow");
+    if (!form || !attach || !row) return false;
+    injectCss();
+    btn = h("button", { class: "btn sec", id: "sheet-btn", type: "button", "data-i18n-aria": "sheet_btn", "aria-expanded": "false", "aria-controls": "sheet-panel" });
+    btn.innerHTML = ICON;
+    btn.setAttribute("aria-label", t("sheet_btn"));
+    btn.dataset.tip = t("sheet_btn"); // the tooltip of the other buttons of the input row (CSS [data-tip])
+    btn.onclick = () => togglePanel();
+    attach.after(btn);
+    fileInput = h("input", { type: "file", id: "sheet-file", accept: ".csv,.tsv,.txt,.xlsx,.xlsm,.xls", hidden: "" });
+    fileInput.onchange = () => { const f = fileInput.files && fileInput.files[0]; fileInput.value = ""; if (f) openFile(f, null, null); };
+
+    nameEl = h("span", { id: "sheet-name", class: "hint" });
+    sheetSel = h("select", { id: "sheet-sheet", "data-i18n-aria": "sheet_sheet", hidden: "" });
+    sheetSel.setAttribute("aria-label", t("sheet_sheet"));
+    sheetSel.onchange = () => { if (S.file) openFile(S.file, sheetSel.value, null); };
+    headEl = h("input", { type: "checkbox", id: "sheet-header" });
+    headEl.onchange = () => { if (S.file) openFile(S.file, S.info && S.info.sheet ? S.info.sheet : null, headEl.checked); };
+    const headLbl = h("label", { id: "sheet-header-row", hidden: "" }, headEl, h("span", { "data-i18n": "sheet_header" }, t("sheet_header")));
+    const pick = h("button", { class: "btn sec sm", type: "button", id: "sheet-pick", "data-i18n": "sheet_pick" }, t("sheet_pick"));
+    pick.onclick = () => fileInput.click();
+    const close = h("button", { class: "btn sec sm", type: "button", id: "sheet-close", "data-i18n": "sheet_close" }, t("sheet_close"));
+    close.onclick = () => closePanel();
+    errEl = h("p", { class: "sh-err", id: "sheet-err", hidden: "" });
+    schemaBox = h("div", { id: "sheet-schema" });
+    qEl = h("input", { type: "text", id: "sheet-q", maxlength: String(MAX_QUESTION_CHARS), "data-i18n-aria": "sheet_q" });
+    qEl.setAttribute("aria-label", t("sheet_q"));
+    qEl.placeholder = t("sheet_q_ph");
+    qEl.oninput = () => { S.question = qEl.value; paintAsk(); };
+    qEl.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); ask(); } };
+    askBtn = h("button", { class: "btn", type: "button", id: "sheet-ask", "data-i18n": "sheet_ask" }, t("sheet_ask"));
+    askBtn.onclick = () => ask();
+    whyEl = h("p", { class: "hint", id: "sheet-why" });
+    resBox = h("div", { id: "sheet-result" });
+    panel = h("div", { id: "sheet-panel", role: "group", "aria-labelledby": "sheet-title", hidden: "" },
+      h("div", { class: "sh-top" }, h("h3", { id: "sheet-title", "data-i18n": "sheet_title" }, t("sheet_title")), close),
+      h("p", { class: "hint", "data-i18n": "sheet_intro" }, t("sheet_intro")),
+      h("div", { class: "sh-row" }, pick, fileInput, nameEl, sheetSel, headLbl),
+      errEl, schemaBox,
+      h("div", { class: "sh-ask" }, qEl, askBtn),
+      whyEl, resBox);
+    form.insertBefore(panel, row);
+    return true;
+  }
+
+  function togglePanel() {
+    if (!panel) return;
+    const open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) { paintAll(); (S.info ? qEl : document.getElementById("sheet-pick")).focus(); }
+  }
+  function closePanel() {
+    if (!panel) return;
+    panel.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    btn.focus();
+  }
+
+  function setErr(msg) {
+    S.err = msg || "";
+    errEl.textContent = S.err;
+    errEl.hidden = !S.err;
+    if (S.err) say(S.err);
+  }
+
+  async function openFile(file, sheet, header) {
+    const why = whyNotOpen(file);
+    if (why) { setErr(t(why).replace("{0}", String(MAX_FILE_BYTES / 1048576))); return; }
+    setErr("");
+    S.busy = true; paintAsk();
+    try {
+      const r = await api(openPath(file.name, sheet, header), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const info = await r.json();
+      if (S.info && S.info.id && S.info.id !== info.id) api("/sheets/close", { method: "POST", body: JSON.stringify({ id: S.info.id }) }).catch(() => {});
+      S.info = info; S.file = file; S.res = null; S.sig = "";
+      paintAll();
+      say(T("sheet_opened", { rows: String(info.rows), cols: String(info.columns.length) }));
+    } catch (e) {
+      if (e && e.name === "SessionError") return;
+      setErr(errText(e));
+    } finally {
+      S.busy = false; paintAsk();
+    }
+  }
+
+  async function ask() {
+    if (whyNotAsk({ info: S.info, question: S.question, busy: S.busy })) return;
+    setErr("");
+    S.busy = true; S.res = null; paintAsk(); paintResult();
+    say(t("sheet_working"));
+    try {
+      const r = await api("/sheets/ask", { method: "POST", body: JSON.stringify({ id: S.info.id, question: S.question.trim() }) });
+      S.res = await r.json();
+      paintResult();
+      say(T("sheet_done", { n: String((S.res.rows || []).length) }) + " " + (S.res.answer || ""));
+    } catch (e) {
+      if (e && e.name === "SessionError") return;
+      setErr(errText(e));
+    } finally {
+      S.busy = false; paintAsk();
+    }
+  }
+
+  // a table inside a scroll region the keyboard can reach
+  function tableEl(caption, model, extraFirst) {
+    const head = h("tr", {}, ...(extraFirst ? [h("th", { scope: "col", class: "end" }, extraFirst.head)] : []), ...model.head.map((c) => h("th", { scope: "col", class: c.align === "end" ? "end" : "" }, c.text)));
+    const body = model.body.map((r, i) => h("tr", {}, ...(extraFirst ? [h("td", { class: "end" }, String(extraFirst.rows[i]))] : []), ...r.map((c) => h("td", { class: (c.align === "end" ? "end " : "") + (c.empty ? "sh-empty" : "") }, c.empty ? "—" : c.text))));
+    const tbl = h("table", {}, h("caption", {}, caption), h("thead", {}, head), h("tbody", {}, ...body));
+    return h("div", { class: "sh-scroll", role: "region", tabindex: "0", "aria-label": caption }, tbl);
+  }
+
+  function paintSchema() {
+    schemaBox.textContent = "";
+    nameEl.textContent = "";
+    sheetSel.hidden = true;
+    document.getElementById("sheet-header-row").hidden = !S.info;
+    if (!S.info) return;
+    const i = S.info;
+    nameEl.textContent = (i.label || "") + " — " + T("sheet_size", { rows: String(i.rows), cols: String(i.columns.length) });
+    if ((i.sheets || []).length > 1) {
+      sheetSel.textContent = "";
+      for (const n of i.sheets) sheetSel.append(h("option", { value: n }, n));
+      sheetSel.value = i.sheet;
+      sheetSel.hidden = false;
+    }
+    headEl.checked = !!i.header;
+    const rows = schemaRows(i);
+    const model = { head: [{ text: t("sheet_col"), align: "start" }, { text: t("sheet_type"), align: "start" }, { text: t("sheet_examples"), align: "start" }], body: rows.map((r) => [{ text: r.name, align: "start" }, { text: r.type, align: "start" }, { text: r.examples.join(" | "), align: "start", empty: !r.examples.length }]) };
+    schemaBox.append(h("p", { class: "hint" }, t("sheet_schema_note")), tableEl(t("sheet_schema_cap"), model));
+  }
+
+  function paintAsk() {
+    if (!askBtn) return;
+    const why = whyNotAsk({ info: S.info, question: S.question, busy: S.busy });
+    askBtn.disabled = !!why;
+    whyEl.textContent = why ? t(why) : "";
+    qEl.disabled = !S.info;
+  }
+
+  function paintResult() {
+    const res = S.res;
+    const sig = resultSig(res) + (S.busy ? "|busy" : "");
+    if (sig === S.sig) return;
+    S.sig = sig;
+    resBox.textContent = "";
+    if (S.busy && !res) { resBox.append(h("p", { class: "hint" }, t("sheet_working"))); return; }
+    if (!res) return;
+    const card = h("div", { role: "group", "aria-labelledby": "sheet-answer" });
+    card.append(h("p", { class: "sh-answer", id: "sheet-answer" }, res.answer || ""));
+    card.append(h("p", { class: "sh-computed" }, t("sheet_computed")));
+    if (res.retried) card.append(h("p", { class: "hint" }, t("sheet_retried")));
+    card.append(h("h4", {}, t("sheet_plan")));
+    card.append(h("ul", { class: "sh-plan" }, ...planLines(res).map((l) => h("li", {}, l))));
+    const pre = h("pre", { class: "sh-json" }, JSON.stringify(res.query, null, 2));
+    card.append(h("details", {}, h("summary", {}, t("sheet_query_json")), pre));
+    const cut = resultNote(res);
+    card.append(tableEl(t("sheet_result_cap"), tableModel(res.columns, res.rows)));
+    if (cut) card.append(h("p", { class: "hint" }, T(cut.key, cut.vars)));
+    const un = usedNote(res);
+    card.append(h("h4", {}, T(un.key, un.vars)));
+    const srcCols = (S.info && S.info.columns) || [];
+    const usedModel = tableModel(srcCols, (res.used || []).map((u) => u.cells));
+    card.append(tableEl(t("sheet_used_cap"), usedModel, { head: t("sheet_row_no"), rows: (res.used || []).map((u) => u.row) }));
+    resBox.append(card);
+  }
+
+  function paintAll() { if (!panel) return; paintSchema(); paintAsk(); S.sig = ""; paintResult(); }
+
+  window.sheetsRelang = function () {
+    if (!panel) return;
+    btn.setAttribute("aria-label", t("sheet_btn"));
+    btn.dataset.tip = t("sheet_btn"); // the tooltip of the other buttons of the input row (CSS [data-tip])
+    sheetSel.setAttribute("aria-label", t("sheet_sheet"));
+    qEl.setAttribute("aria-label", t("sheet_q"));
+    qEl.placeholder = t("sheet_q_ph");
+    paintAll();
+  };
+
+  // the sheet routes are for the computer that runs Buriti only (the LAN gate answers 403 to a paired device): no button there
+  const LOCAL_PAGE = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  function init() { if (LOCAL_PAGE) buildShell(); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();

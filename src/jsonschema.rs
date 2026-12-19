@@ -44,10 +44,18 @@ pub(crate) struct Conv<'a> {
     null: u32,
     any: u32,
     object_any: u32,
+    /// A byte that must never be written raw inside a JSON string, a literal or a member name (A24 forced calls in XML-like formats: the
+    /// `<` of the closing tag of the value; a string can still say it with `<`). `None` = no restriction.
+    forbid: Option<u8>,
 }
 
 impl<'a> Conv<'a> {
     pub(crate) fn new(root: &'a Value) -> Self {
+        Self::with_forbidden(root, None)
+    }
+
+    /// Like `new`, but the byte `forbid` is not allowed raw inside strings, enum/const literals and member names.
+    pub(crate) fn with_forbidden(root: &'a Value, forbid: Option<u8>) -> Self {
         let mut b = Builder::new();
         // whitespace: nothing, one space, or a newline and up to 20 spaces
         let spaces = b.up_to(Builder::lit(" "), 20);
@@ -68,7 +76,11 @@ impl<'a> Conv<'a> {
 
         let hex = Sym::Set(ByteSet::range(b'0', b'9').union(ByteSet::range(b'a', b'f')).union(ByteSet::range(b'A', b'F')));
         let esc = b.rule_of(vec![vec![Sym::Set(ByteSet::of(b"\"\\/bfnrt"))], vec![Sym::Set(ByteSet::single(b'u')), hex, hex, hex, hex]]);
-        let plain = Sym::Set(ByteSet::of(b"\"\\").union(ByteSet::range(0, 0x1F)).negate());
+        let mut not_plain = ByteSet::of(b"\"\\").union(ByteSet::range(0, 0x1F));
+        if let Some(f) = forbid {
+            not_plain.insert(f);
+        }
+        let plain = Sym::Set(not_plain.negate());
         let chars = b.star(vec![vec![plain], vec![Sym::Set(ByteSet::single(b'\\')), rule(esc)]]);
         let quote = Sym::Set(ByteSet::single(b'"'));
         let str_raw = b.rule_of(vec![vec![quote, rule(chars), quote]]);
@@ -114,7 +126,15 @@ impl<'a> Conv<'a> {
         for alt in [object_any, array_any, string, number, boolean, null] {
             b.alt(any, vec![rule(alt)]);
         }
-        Conv { b, root, refs: HashMap::new(), ws, string, number, integer, boolean, null, any, object_any }
+        Conv { b, root, refs: HashMap::new(), ws, string, number, integer, boolean, null, any, object_any, forbid }
+    }
+
+    /// An error when the JSON text of a literal or a member name holds the forbidden byte (it would be written raw).
+    fn check_forbidden(&self, text: &str) -> Result<(), String> {
+        match self.forbid {
+            Some(f) if text.as_bytes().contains(&f) => Err(format!("JSON Schema: the text {text} holds the character '{}', which cannot be written inside this call format", f as char)),
+            _ => Ok(()),
+        }
     }
 
     /// The arguments of a function: its `parameters` schema, which must describe an object. `$ref` is relative to it.
@@ -166,7 +186,9 @@ impl<'a> Conv<'a> {
         }
         let mut alts = Vec::new();
         for v in values {
-            let mut s = Builder::lit(&serde_json::to_string(v).map_err(|e| format!("JSON Schema: invalid enum value: {e}"))?);
+            let text = serde_json::to_string(v).map_err(|e| format!("JSON Schema: invalid enum value: {e}"))?;
+            self.check_forbidden(&text)?;
+            let mut s = Builder::lit(&text);
             s.push(rule(self.ws));
             alts.push(s);
         }
@@ -289,7 +311,9 @@ impl<'a> Conv<'a> {
         let (mut req, mut opt): (Vec<Vec<Sym>>, Vec<Vec<Sym>>) = (Vec::new(), Vec::new());
         for (name, sub) in props {
             let v = self.visit(sub, depth + 1)?;
-            let mut member = Builder::lit(&serde_json::to_string(name).map_err(|e| e.to_string())?);
+            let name_text = serde_json::to_string(name).map_err(|e| e.to_string())?;
+            self.check_forbidden(&name_text)?;
+            let mut member = Builder::lit(&name_text);
             member.push(rule(self.ws));
             member.extend(Builder::lit(":"));
             member.push(rule(self.ws));

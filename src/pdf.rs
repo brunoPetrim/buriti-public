@@ -119,13 +119,18 @@ pub fn extract_with_limits(bytes: &[u8], max_pages: usize) -> Result<String, Cor
 /// Setup common to the reader children (PDF here, DOCX in `crate::docx`): the watchdog and the test-only hooks.
 /// `Some(code)` = a test hook already did the work; exit with that code.
 pub fn reader_child_setup() -> Option<i32> {
+    reader_child_setup_with(CHILD_DEADLINE)
+}
+
+/// Like `reader_child_setup`, with the total life of the child chosen by the reader (the spreadsheet reader lives longer than the PDF one).
+pub fn reader_child_setup_with(default_deadline: Duration) -> Option<i32> {
     // Windows: a child that crashes must die at once. Without this the system error reporting (the fault box of `SEM_NOGPFAULTERRORBOX`) may hold
     // the dead child for many seconds, and the parent then reports a timeout of 20 s instead of the crash (the intermittent failure of
     // `pdf_child::filho_que_aborta_nao_derruba_o_servidor`, D272). The two flags are the usual ones for a worker process.
     no_fault_box();
     // VIGIA: um fio que encerra o processo no prazo, aconteça o que acontecer (leitura da entrada parada, laço
     // infinito do leitor, pai morto). Sem ele, um filho órfão bloqueado ficaria vivo para sempre (visto em teste).
-    let deadline = std::env::var("BURITI_TEST_PDF_CHILD_DEADLINE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(Duration::from_millis).unwrap_or(CHILD_DEADLINE);
+    let deadline = std::env::var("BURITI_TEST_PDF_CHILD_DEADLINE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(Duration::from_millis).unwrap_or(default_deadline);
     thread::spawn(move || {
         thread::sleep(deadline);
         std::process::exit(EXIT_WATCHDOG);
@@ -154,7 +159,7 @@ pub fn reader_child_setup() -> Option<i32> {
 
 /// `SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX)` for the child process (nothing on other systems).
 #[cfg(windows)]
-fn no_fault_box() {
+pub(crate) fn no_fault_box() {
     extern "system" {
         fn SetErrorMode(mode: u32) -> u32;
     }
@@ -164,7 +169,7 @@ fn no_fault_box() {
     }
 }
 #[cfg(not(windows))]
-fn no_fault_box() {}
+pub(crate) fn no_fault_box() {}
 
 /// Corpo do processo filho (`buriti --pdf-extract`): devolve o código de saída.
 pub fn child_main() -> i32 {
@@ -263,12 +268,14 @@ fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration,
     let _fila = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut cmd = Command::new(exe);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::child_guard::before_spawn_std(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let mut child = Reaper(cmd.spawn().map_err(|e| format!("could not start the file reader: {e}"))?);
+    crate::child_guard::after_spawn_std(&child);
     let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();

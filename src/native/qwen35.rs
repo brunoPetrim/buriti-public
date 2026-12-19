@@ -42,7 +42,13 @@ pub(super) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 #[cfg(test)]
 #[inline(always)]
 fn planted(id: u32) -> bool {
-    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id)
+    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && a24_plant_env() == id)
+}
+/// `BURITI_PLANT_A24_LFMX=<id>` (ids from 240: the sliding window of LFM2, the sliding KV buffer, the d1 refusal; round a24, x11): read once per process.
+#[cfg(test)]
+fn a24_plant_env() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A24_LFMX").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 /// `BURITI_PLANT_A21_LFM3=<id>` (ids from 200, only the LFM3 pieces; round a21, s30): read once per process.
 #[cfg(test)]
@@ -171,9 +177,35 @@ pub(super) struct Q35 {
     /// `inv_freq` is then the table of the global layers (base divided by `rope_freqs`, so only part of each head rotates)
     n_swa: usize,
     inv_freq_swa: Vec<f32>,
+    /// A24: rows a sliding-window layer keeps beyond its window (the sliding KV buffer, see `ring_cap`); a field so that the tests can use a small one
+    chunk: usize,
 }
 
 impl Q35 {
+    /// Rows of the K (and of the V) cache of a sliding-window layer for a session of `ctx` positions (A24, the ring of Gemma 4 applied to LFM2/LFM3:
+    /// the batch is cut into pieces of at most `chunk` tokens and, when the rows run out, the last `window - 1` positions move to the front).
+    pub(super) fn ring_cap(&self, ctx: usize) -> usize {
+        (self.n_swa + self.chunk).min(ctx)
+    }
+
+    /// Does a session of `ctx` positions use the sliding buffer (a sliding layer has fewer rows than positions)?
+    pub(super) fn ring_on(&self, ctx: usize) -> bool {
+        self.n_swa > 0 && self.n_swa + self.chunk < ctx
+    }
+
+    /// The window of the sliding layers, or 0 when a session of `ctx` positions does not use the buffer (the value of `Session::g4_window`).
+    pub(super) fn ring_window(&self, ctx: usize) -> usize {
+        if self.ring_on(ctx) { self.n_swa } else { 0 }
+    }
+
+    /// Rows of the KV cache of layer `i` (an attention layer) for a session of `ctx` positions.
+    pub(super) fn kv_rows(&self, i: usize, ctx: usize) -> usize {
+        match &self.layers[i].mixer {
+            Mixer::Attn(a) if a.swa && self.ring_on(ctx) => self.ring_cap(ctx),
+            _ => ctx,
+        }
+    }
+
     /// does layer `i` keep a KV cache (full attention)?
     pub(super) fn has_kv(&self, i: usize) -> bool {
         matches!(self.layers[i].mixer, Mixer::Attn(_))
@@ -248,6 +280,11 @@ fn ring_override_mb() -> Option<usize> {
 /// Requests at once the server plans for this model (`parallel::slots_plan`); the ring budget is shared between them. Set by
 /// `native/mod.rs` once the plan is known (the first session is created before it and counts as 1).
 static PARALLEL_HINT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+/// Planted 255 (A24): the recurrent state is NOT restarted when the sliding KV buffer refuses a rewind (always false outside the tests).
+pub(crate) fn plant_keep_state() -> bool {
+    planted(255)
+}
 
 pub(crate) fn set_parallel_hint(slots: usize) {
     PARALLEL_HINT.store(slots.max(1), std::sync::atomic::Ordering::Relaxed);
@@ -384,6 +421,16 @@ impl RecSlot {
         self.ckpt = None;
         self.ring.clear();
         0
+    }
+
+    /// Starts over: a zeroed state at position 0, no checkpoint, no snapshot. Used when the sliding KV buffer cannot be rewound to the position the state was restored to.
+    pub(crate) fn restart(&mut self) {
+        if self.cur.len == 0 && self.ckpt.is_none() && self.ring.is_empty() {
+            return;
+        }
+        self.cur = self.cur.zeroed();
+        self.ckpt = None;
+        self.ring.clear();
     }
 
     /// The state bytes (conv then delta state of every layer) for the tests that compare two sessions bit by bit.
@@ -535,7 +582,9 @@ pub(super) fn gdn_head(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: u
         let forced_generic = GDN_GENERIC.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let forced_generic = false;
-        if !forced_generic && neon_gdn::enabled() {
+        // the planted defects 8, 16 and 20 live in the generic function: with one of them on, the kernel must not take the head (the x86 branch does the same for 20)
+        let planted_in_generic = planted(8) || planted(16) || (planted(20) && n > 1);
+        if !forced_generic && !planted_in_generic && neon_gdn::enabled() {
             // SAFETY: NEON is part of ARMv8 (aarch64); the kernel asserts the bounds it reads and writes; `enabled` ran the self-test.
             return unsafe { neon_gdn::gdn_head_neon(s, n, m, q, q_stride, k, k_stride, v, v_stride, g, beta, out) };
         }
@@ -990,7 +1039,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     }
 
     let inv_freq: Vec<f32> = (0..n_rot / 2).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
-    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new() };
+    let q35 = Q35 { layers, s, h_k, h_v, conv_k, conv_dim, key_dim, value_dim, inv_freq: inv_freq.clone(), interleave, ff_scratch: n_ff_sh, lfm: false, n_embd, n_swa: 0, inv_freq_swa: Vec::new(), chunk: super::gemma4::RING_CHUNK };
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: is_moe, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
@@ -1065,10 +1114,16 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
     // `attention.sliding_window`; their own base `rope.freq_base_swa`), a head-wise sigmoid gate on the attention output (`attn_gate`), the sandwich
     // norms (`post_attention_norm`, `post_ffw_norm`), and partial RoPE on the global layers through `rope_freqs.weight` (the angle of pair `i` is
     // divided by the factor `i`; the real file has 1 for the first half of the pairs and 1e30 for the rest, so only half of each head rotates).
-    // A sliding-window layer keeps the full KV cache here and only attends to the last `n_swa` positions (a ring buffer would save memory; not done).
+    // A sliding-window layer only attends to the last `n_swa` positions and keeps `n_swa + chunk` rows of KV cache (a ring buffer, A24: `Q35::ring_cap`).
+    // LFM2 / LFM2-MoE (A24, llama.cpp `lfm2.cpp`: `attention.sliding_window` > 0 makes EVERY attention layer a standard sliding-window layer, "the SWA layers use the
+    // global base and scale": no second RoPE base, no factors).
     let is_l3 = arch == "lfm3";
-    if is_l3 && g.meta.get(&key("attention.causal")).and_then(|x| x.as_bool()) == Some(false) {
-        return Err("lfm3.attention.causal = false (the d1 decision models) is not supported by the own engine; use the llama.cpp engine".into());
+    if g.meta.get(&key("attention.causal")).and_then(|x| x.as_bool()) == Some(false) {
+        return Err(format!("{arch}.attention.causal = false (the d1 decision models) is not supported by the own engine; use the llama.cpp engine"));
+    }
+    // the d1 decision head (llama.cpp `graph_decision`: a bidirectional encoder over text and media with a three-way scorer, no text generation): refused, see the A24 study
+    if g.u64(&key("decision.block_count")).unwrap_or(0) > 0 && !planted(256) { // planted 256: a decision head is accepted
+        return Err(format!("{arch}.decision.block_count > 0 (the d1 decision head: a scorer, not a text generator) is not supported by the own engine; use the llama.cpp engine"));
     }
     let swa_flags: Vec<bool> = if is_l3 {
         let a = g.meta.get(&key("attention.sliding_window_pattern")).and_then(|x| x.as_arr()).ok_or_else(|| bad("attention.sliding_window_pattern"))?;
@@ -1081,14 +1136,15 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         }
         f
     } else {
-        // a sliding window in an LFM2 file would be computed wrongly (the real LFM2.5 file has no such key): refuse it
-        if g.u64(&key("attention.sliding_window")).unwrap_or(0) > 0 {
-            return Err(format!("{arch}.attention.sliding_window is not supported by the own engine for this architecture; use the llama.cpp engine"));
+        // LFM2 / LFM2-MoE (A24): a window above 0 makes every attention layer a sliding one (the real LFM2.5 file has no such key: no window)
+        let w = g.u64(&key("attention.sliding_window")).unwrap_or(0);
+        if w > (1 << 24) {
+            return Err(bad("attention.sliding_window"));
         }
-        vec![false; n_layer]
+        (0..n_layer).map(|i| w > 0 && per_layer[i] != 0 && !planted(250)).collect() // planted 250: the window of an lfm2 file is ignored
     };
-    let n_swa = if is_l3 { g.u64(&key("attention.sliding_window"))? as usize } else { 0 };
-    let theta_swa = if is_l3 { g.f64(&key("rope.freq_base_swa")).ok_or_else(|| bad("rope.freq_base_swa"))? as f32 } else { 0.0 };
+    let n_swa = if is_l3 { g.u64(&key("attention.sliding_window"))? as usize } else { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize };
+    let theta_swa = if is_l3 { g.f64(&key("rope.freq_base_swa")).ok_or_else(|| bad("rope.freq_base_swa"))? as f32 } else { theta };
     if is_l3 && (n_swa == 0 || n_swa > (1 << 24) || !(theta_swa > 1.0)) {
         return Err(bad("attention.sliding_window / rope.freq_base_swa"));
     }
@@ -1246,9 +1302,11 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         }
     }
     // the sliding-window layers use their own base and NO factors (planted 202: they share the table of the global layers)
-    let inv_freq_swa = if is_l3 { if planted(202) { inv_freq.clone() } else { base_freqs(theta_swa) } } else { Vec::new() };
+    // LFM2 with a window (A24): its sliding layers use the global base and scale (llama.cpp `lfm2.cpp` `get_rope_params`), which is `inv_freq` (no factors in an LFM2 file);
+    // planted 251: they take a second base like LFM3
+    let inv_freq_swa = if is_l3 { if planted(202) { inv_freq.clone() } else { base_freqs(theta_swa) } } else if n_swa > 0 { if planted(251) { base_freqs(theta * 4.0) } else { inv_freq.clone() } } else { Vec::new() };
     // `s`, `h_k`, `h_v` and the Gated DeltaNet widths are unused by this family; `h_k`/`h_v` are 1 so the shared scratch arithmetic never divides by zero
-    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa };
+    let q35 = Q35 { layers, s: 0, h_k: 1, h_v: 1, conv_k, conv_dim: 0, key_dim: 0, value_dim: 0, inv_freq: inv_freq.clone(), interleave: false, ff_scratch: n_ff, lfm: true, n_embd, n_swa, inv_freq_swa, chunk: super::gemma4::RING_CHUNK };
     Ok(Model {
         cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm: false, embed_scale: 1.0, gelu: false, window: 0, n_rot, rope_mscale: 1.0, n_expert, n_expert_used, moe_norm: route.norm, att_scale: 0.0, residual_scale: 1.0, logit_scale: 0.0, att_softcap: 0.0, final_softcap: 0.0 },
         tok,
@@ -1339,7 +1397,27 @@ impl Model {
         }
     }
 
+    /// A24: with the sliding KV buffer (a session longer than `n_swa + chunk` positions) the batch is cut into pieces of at most `chunk` tokens, each one through
+    /// ALL the layers before the next (what token by token does too; the kernels give the same bits for any batch size), so a sliding layer never needs more
+    /// than `n_swa + chunk` rows. Without the buffer (and for every model without a window) this is `forward_piece` on the whole batch, as before.
     fn forward_core(&self, q: &Q35, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
+        let n = tokens.len();
+        if n == 0 || !q.ring_on(s.ctx) {
+            return self.forward_piece(q, s, tokens, start, want_logits);
+        }
+        if start == 0 && !planted(252) {
+            s.g4_base = 0; // a new sequence: the sliding buffers start at position 0 (planted 252: not reset)
+        }
+        let piece = if planted(253) { q.chunk + 2 } else { q.chunk.max(1) }; // planted 253: pieces longer than the free rows
+        let mut off = 0;
+        while off < n {
+            let m = (n - off).min(piece);
+            self.forward_piece(q, s, &tokens[off..off + m], start + off, want_logits && off + m == n);
+            off += m;
+        }
+    }
+
+    fn forward_piece(&self, q: &Q35, s: &mut Session, tokens: &[u32], start: usize, want_logits: bool) {
         let n = tokens.len();
         let c = &self.cfg;
         let (hd, n_head, n_kv, n_embd) = (c.head_dim, c.n_head, c.n_kv, c.n_embd);
@@ -1351,6 +1429,21 @@ impl Model {
         let mut rec = s.rec.take().expect("a Qwen3.5 session carries its recurrent state");
         // the recurrent state follows the session: a call that does not continue from it would compute silently wrong numbers
         assert_eq!(rec.cur.len, start, "recurrent state is at position {} but the call starts at {start}", rec.cur.len);
+        // sliding KV buffer (A24): when the rows of the sliding layers run out, the last `n_swa - 1` positions move to the front
+        let ring = q.ring_on(s.ctx);
+        if ring && start + n - 1 - s.g4_base >= q.ring_cap(s.ctx) {
+            let nb = start.saturating_sub(q.n_swa - 1) + usize::from(planted(254)); // planted 254: one row too few is kept
+            let (shift, keep) = (nb - s.g4_base, start - nb);
+            for (li, l) in q.layers.iter().enumerate() {
+                if let Mixer::Attn(a) = &l.mixer {
+                    if a.swa {
+                        s.k[li].copy_within(shift * kv_dim..(shift + keep) * kv_dim, 0);
+                        s.v[li].copy_within(shift * kv_dim..(shift + keep) * kv_dim, 0);
+                    }
+                }
+            }
+            s.g4_base = nb;
+        }
         let (sd, h_k, h_v, ck, conv_dim, key_dim, value_dim) = (q.s, q.h_k, q.h_v, q.conv_k, q.conv_dim, q.key_dim, q.value_dim);
         let mut ac = ActCache::default();
 
@@ -1419,6 +1512,8 @@ impl Model {
                         }
                     }
                     let cs_l: &[(f32, f32)] = if a.swa { &cs_swa } else { &cs };
+                    // the first position held in row 0 of this layer's cache (0 for a global layer, and for every layer without the sliding buffer)
+                    let base = if a.swa && ring { s.g4_base } else { 0 };
                     for i in 0..n {
                         let pos = start + i;
                         let qrow = &qf[i * qw..(i + 1) * qw];
@@ -1441,8 +1536,9 @@ impl Model {
                         for h in 0..n_kv {
                             rope_cs(&mut ki[h * hd..(h + 1) * hd], cs_i, norm_pairs);
                         }
-                        store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-                        store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                        let row = pos - base;
+                        store_f16(ki, &mut s.k[li][row * kv_dim..(row + 1) * kv_dim]);
+                        store_f16(vi, &mut s.v[li][row * kv_dim..(row + 1) * kv_dim]);
                     }
                     let (kc, vc) = (&s.k[li], &s.v[li]);
                     let (swa, n_swa) = (a.swa, q.n_swa);
@@ -1462,7 +1558,8 @@ impl Model {
                             } else {
                                 0
                             };
-                            attend_group(qg, &kc[t0 * kv_dim..], &vc[t0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, sc_buf, out);
+                            let r0 = t0 - base; // the window never starts before the first row held (compaction keeps the last n_swa - 1 positions)
+                            attend_group(qg, &kc[r0 * kv_dim..], &vc[r0 * kv_dim..], pos - t0, g, group, hd, kv_dim, scale, sc_buf, out);
                             #[cfg(test)]
                             {
                                 // planted bug of thread_tests (BURITI_PLANT_A20_THREADS=2): attention differs in a pool of exactly 3 threads

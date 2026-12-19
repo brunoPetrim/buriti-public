@@ -281,7 +281,8 @@ async fn nothing_is_started_without_the_package_or_a_model() {
     let code = |e: String| crate::errcode::code_of(&e).unwrap_or_default();
     assert_eq!(code(w.transcribe(&settings(""), job(false, None)).await.unwrap_err()), "err_whisper_no_model");
     with_models(&paths, &["tiny"]);
-    let e = w.transcribe(&settings("tiny"), job(false, None)).await.unwrap_err();
+    // this test is about the server path: the built-in engine would say the file ("model") is not a Whisper model
+    let e = w.transcribe(&Settings { whisper_engine: "server".into(), ..settings("tiny") }, job(false, None)).await.unwrap_err();
     assert_eq!(code(e.clone()), "err_whisper_not_installed");
     assert!(is_setup_error(&e));
     assert!(!w.is_running());
@@ -557,5 +558,74 @@ async fn keep_alive_of_the_request_sets_the_idle_limit_and_zero_stops_the_server
     w.attach_for_test(port, "/p", "tiny", 0).await;
     let _ = w.transcribe_keep(&s, job(false, Some("xx")), Some(KeepAlive::For(Duration::ZERO))).await.unwrap_err();
     assert!(!w.is_running());
+    let _ = std::fs::remove_dir_all(&paths.home);
+}
+
+// ---------------------------------------------------------------- A24: the secret route prefix (port hardening)
+
+#[test]
+fn the_secret_prefix_is_random_long_and_new_every_time() {
+    let (a, b) = (secret_prefix(), secret_prefix());
+    for p in [&a, &b] {
+        assert!(p.starts_with('/') && p.len() == 33 && p[1..].chars().all(|c| c.is_ascii_hexdigit()), "{p}");
+    }
+    assert_ne!(a, b, "a new secret at every call");
+}
+
+#[test]
+fn a_network_error_never_carries_the_secret() {
+    // a request to a closed port fails; its text must not hold the URL with the prefix
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let closed = ephemeral_port().unwrap();
+    let e = rt.block_on(reqwest::Client::new().get(format!("http://127.0.0.1:{closed}/s3cretprefix/inference")).send()).unwrap_err();
+    let t = net_text(&e);
+    assert!(!t.contains("s3cretprefix") && !t.contains(&closed.to_string()), "{t}");
+}
+
+#[tokio::test]
+async fn the_request_goes_under_the_prefix_and_a_failure_does_not_leak_it() {
+    let (port, seen) = fake_whisper().await;
+    let paths = temp_home("prefix");
+    with_models(&paths, &["tiny"]);
+    let w = Whisper::new(paths.clone());
+    w.attach_for_test(port, "/s3cretprefix", "tiny", 0).await;
+    let s = settings("tiny");
+    w.transcribe(&s, job(false, Some("en"))).await.unwrap();
+    assert_eq!(seen.lock().unwrap().last().unwrap().path, "/s3cretprefix/inference");
+    // a dead server: the error text (also what goes to the screen and the API) has no prefix
+    let closed = ephemeral_port().unwrap();
+    w.attach_for_test(closed, "/s3cretprefix", "tiny", 0).await;
+    let e = w.transcribe(&s, job(false, None)).await.unwrap_err();
+    assert!(!e.contains("s3cretprefix") && !english(&e).contains("s3cretprefix"), "{e}");
+    let _ = std::fs::remove_dir_all(&paths.home);
+}
+
+#[tokio::test]
+async fn the_started_server_gets_a_secret_prefix_and_the_bare_routes_are_refused() {
+    let paths = temp_home("secretproc");
+    compile(STUB, &stand_in_path(&paths));
+    with_models(&paths, &["tiny"]);
+    let w = Whisper::new(paths.clone());
+    let s = settings("tiny");
+    let t = tokio::time::timeout(Duration::from_secs(60), w.transcribe(&s, job(false, Some("en")))).await.expect("start timeout").unwrap();
+    assert_eq!(t.text, "stub says hi");
+    let args: Vec<String> = read(&paths, "args.txt").lines().map(str::to_string).collect();
+    let prefix = args[args.iter().position(|a| a == "--request-path").expect("the child is started with --request-path") + 1].clone();
+    assert!(prefix.len() == 33 && prefix.starts_with('/'), "{prefix}");
+    let port: u16 = args[args.iter().position(|a| a == "--port").unwrap() + 1].parse().unwrap();
+    // what a web page that found the port would try: the bare routes (the stand-in answers like the real server under a prefix)
+    let c = reqwest::Client::new();
+    for (m, path) in [("GET", "/health"), ("POST", "/inference"), ("POST", "/load"), ("GET", "/")] {
+        let r = c.request(m.parse().unwrap(), format!("http://127.0.0.1:{port}{path}")).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 404, "{m} {path}");
+    }
+    assert!(c.get(format!("http://127.0.0.1:{port}{prefix}/health")).send().await.unwrap().status().is_success());
+    // a restart picks a NEW secret
+    w.stop().await;
+    w.transcribe(&s, job(false, None)).await.unwrap();
+    let args2: Vec<String> = read(&paths, "args.txt").lines().map(str::to_string).collect();
+    let prefix2 = &args2[args2.iter().position(|a| a == "--request-path").unwrap() + 1];
+    assert_ne!(*prefix2, prefix);
+    w.stop().await;
     let _ = std::fs::remove_dir_all(&paths.home);
 }

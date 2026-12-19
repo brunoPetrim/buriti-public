@@ -277,13 +277,13 @@ fn markup_in_arguments_and_results_stays_text() {
 }
 
 #[test]
-fn forced_choice_is_refused_and_the_format_is_described() {
+fn forced_choice_is_enforced_and_the_format_is_described() {
     let f = ToolFormat::Harmony { schemas: vec![] };
     let d = ToolSupport::Yes(f.clone()).describe();
     assert_eq!(d["format"], "harmony");
-    assert_eq!(d["forced_choice"], false);
-    let e = crate::forced::grammar(&json!({ "messages": [] }), &f, &["f".to_string()], &ToolChoice::Required).err().expect("refused");
-    assert!(e.contains("Harmony"), "{e}");
+    assert_eq!(d["forced_choice"], true);
+    // A24: a forced call has a grammar now (the walks and the parser round trip are in `tools/forced_rest_tests.rs`)
+    assert!(crate::forced::grammar(&json!({ "messages": [] }), &f, &["f".to_string()], &ToolChoice::Required).unwrap().is_some());
     assert!(crate::forced::grammar(&json!({ "messages": [] }), &f, &["f".to_string()], &ToolChoice::Auto).unwrap().is_none());
 }
 
@@ -582,4 +582,33 @@ fn gpt_oss_tool_call_real() {
     assert_eq!(o.calls.len(), 1, "one call expected");
     assert_eq!(o.calls[0].name, "get_weather");
     assert!(o.calls[0].arguments.to_lowercase().contains("paris"), "{}", o.calls[0].arguments);
+}
+
+// ------------------------------------------------------------------ forced calls (A24, `tools/forced_rest.rs`)
+
+/// The text a forced Harmony call may have goes through the splitter the way `run()` feeds it (control tokens as ids, the rest as text, then the stop
+/// id `<|call|>`), becomes a marker and is read by the parser as the call: the grammar, the splitter and the parser agree on the header.
+#[test]
+fn a_forced_call_goes_through_the_splitter_and_the_parser() {
+    use crate::tools::forced_rest::{grammar_for_calls, Fmt};
+    let tools: Value = serde_json::from_str(TOOLS).unwrap();
+    let params = tools[0]["function"]["parameters"].clone();
+    let g = grammar_for_calls(Fmt::Harmony, &[("f", &params)], 1).unwrap();
+    let ids_ = HarmonyIds::GPT_OSS;
+    // the required member first, then the optional ones in alphabetical order (the order of the JSON grammar)
+    let body = "{\"city\":\"Paris\",\"days\":3,\"opts\":{\"fast\":true},\"unit\":\"c\"}";
+    let text = format!("<|channel|>commentary to=functions.f <|constrain|>json<|message|>{body}");
+    assert!(g.matches(text.as_bytes()));
+    let mut sp = Splitter::new(ids_);
+    let mut deltas = Vec::new();
+    for p in [Piece::Special(ids_.channel), Piece::Text("commentary to=functions.f "), Piece::Special(ids_.constrain), Piece::Text("json"), Piece::Special(ids_.message), Piece::Text(body), Piece::Special(ids_.call)] {
+        deltas.extend(sp.push(p));
+    }
+    let [Delta::Call { header, body: got }] = deltas.as_slice() else { panic!("one call expected: {deltas:?}") };
+    assert_eq!(got, body);
+    let marker = call_marker(header, got).expect("a recipient");
+    let o = parse_output(&fmt(), &marker, &["f".to_string(), "g".to_string()], &mut ids());
+    assert!(o.error.is_none() && o.content.is_none(), "{o:?}");
+    assert_eq!(o.calls.len(), 1);
+    assert_eq!((o.calls[0].name.as_str(), o.calls[0].arguments.as_str()), ("f", body));
 }

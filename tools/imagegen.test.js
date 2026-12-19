@@ -448,7 +448,7 @@ test("the page is built with h(), every control has a label, buttons are real bu
   assert.match(INDEX, /id="mt-img"[^>]*data-i18n="img_tab"/);
   assert.match(INDEX, /id="mp-img" role="tabpanel" aria-labelledby="mt-img" hidden/);
   assert.match(INDEX, /<script src="\/imagegen\.js"><\/script>/);
-  assert.match(INDEX, /MLX_SUBS = \["gguf", "mlx", "st", "img"\]/);
+  assert.match(INDEX, /MLX_SUBS = \["gguf", "mlx", "st", "img", "vid"\]/);
   assert.ok("img_tab" in KEYS);
 });
 test("nothing runs while the tab is hidden: no polling of the job and no catalog refresh", async () => {
