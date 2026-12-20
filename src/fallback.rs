@@ -209,6 +209,10 @@ pub fn merge_status(e: &Engines, s: &Settings, status: crate::engine::EngineStat
     let fb = json!({ "kind": if n.need_install { "need_install" } else { "using_llama" }, "model": n.model, "message": n.message });
     let mut v = if n.need_install { json!({ "state": "error", "message": n.message }) } else { json!(status) };
     v["fallback"] = fb;
+    // item 107: llama.cpp standing in may itself have started without the projector; the page adds it to the line above the input
+    if let (Some(m), false, false) = (crate::engine::mmproj_retry::note(), n.need_install, crate::engine::mmproj_retry::plant26(6)) {
+        v["fallback"]["also"] = json!(m);
+    }
     v
 }
 

@@ -14,7 +14,7 @@ use std::{
 
 use crate::{
     errcode::coded,
-    native::whisper::{decode::DecodeOptions, plant_glue, NativeWhisper, Transcript as NativeTranscript, MAX_WINDOW_TOKENS},
+    native::whisper::{decode::DecodeOptions, plant_glue, tokens::plant26, NativeWhisper, Transcript as NativeTranscript, MAX_WINDOW_TOKENS},
 };
 
 use super::{strip_blank, Job, Transcript};
@@ -58,18 +58,16 @@ pub enum Pick {
     Server,
 }
 
-/// The choice, from the setting and three facts: the model file loaded in the built-in engine (`native_ok`), a whisper-server is
-/// installed or running (`server_ready`), the request wants word times (`words`, which only the server gives).
+/// The choice, from the setting and two facts: the model file loaded in the built-in engine (`native_ok`), a whisper-server is
+/// installed or running (`server_ready`).
 /// `server` and `native` are what they say. `auto` = the built-in engine when the model file loads; the server only as the
-/// fallback when the user already has it, and for word times when the user has it. With neither, `Native` (its own error says why).
-pub fn choose_engine(mode: &str, native_ok: bool, server_ready: bool, words: bool) -> Pick {
+/// fallback when the user already has it. With neither, `Native` (its own error says why).
+pub fn choose_engine(mode: &str, native_ok: bool, server_ready: bool) -> Pick {
     match mode {
         "server" => Pick::Server,
         "native" => Pick::Native,
         _ => {
             if plant_glue(29) && server_ready {
-                Pick::Server
-            } else if words && server_ready {
                 Pick::Server
             } else if native_ok {
                 Pick::Native
@@ -85,7 +83,16 @@ pub fn choose_engine(mode: &str, native_ok: bool, server_ready: bool, words: boo
 /// The decoding options of a job. Timestamps are always on: the window loop needs the last timestamp to know where to continue
 /// (the server is told `no_timestamps=false` for the same reason).
 pub fn options_for(job: &Job) -> DecodeOptions {
-    DecodeOptions { language: job.language.clone(), translate: false, timestamps: true, temperature: job.temperature, prompt: None, max_tokens: MAX_WINDOW_TOKENS }
+    DecodeOptions {
+        language: job.language.clone(),
+        translate: job.translate && !plant26(16),
+        timestamps: true,
+        temperature: job.temperature,
+        prompt: job.prompt.clone().filter(|_| !plant26(15)),
+        max_tokens: MAX_WINDOW_TOKENS,
+        word_timestamps: job.words,
+        beam_size: if plant26(17) { 0 } else { job.beam_size },
+    }
 }
 
 fn centi(t: f32) -> f64 {
@@ -93,17 +100,24 @@ fn centi(t: f32) -> f64 {
 }
 
 /// The answer in the shape the route already knows: silence tags removed, empty segments dropped, times to 10 ms.
-/// No word times (`words` stays empty).
+/// Word times (when the decoder gave them) are those of the segments kept.
 pub fn to_transcript(nt: NativeTranscript) -> Transcript {
     let mut segments = Vec::with_capacity(nt.segments.len());
+    let mut words = Vec::new();
     for s in nt.segments {
         let text = if plant_glue(27) { s.text.trim().to_string() } else { strip_blank(&s.text) };
         if !text.is_empty() {
             segments.push((centi(s.start_s), centi(s.end_s), text));
+            for w in s.words.iter().filter(|_| !plant26(18)) {
+                let t = strip_blank(&w.text);
+                if !t.is_empty() {
+                    words.push((centi(w.start_s), centi(w.end_s), t));
+                }
+            }
         }
     }
     let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
-    Transcript { text, language: nt.language, segments, words: vec![] }
+    Transcript { text, language: nt.language, segments, words }
 }
 
 /// Sets the flag when it is dropped: a request whose client went away is dropped by the server, and the worker thread stops.
@@ -115,10 +129,6 @@ impl Drop for CancelOnDrop {
             self.0.store(true, Ordering::SeqCst);
         }
     }
-}
-
-pub fn words_error() -> String {
-    coded("err_whisper_native_words", &[], "Word timestamps are not available with the built-in Whisper engine yet. Ask for segment timestamps, or choose the whisper.cpp server engine in Settings.")
 }
 
 pub fn load_error(why: &str) -> String {

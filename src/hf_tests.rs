@@ -754,6 +754,10 @@ fn mlx_repos() -> &'static HashMap<String, MlxRepo> {
         let copy = ix["model.safetensors"].clone();
         ix.insert("consolidated.safetensors".into(), copy);
         m.insert("index".into(), mk(ix, &["model.safetensors", "consolidated.safetensors"]));
+        // the index left over from the sharded original beside the repacked single file
+        let mut stale = make(&|_| {});
+        stale.insert("model.safetensors.index.json".into(), json!({ "metadata": {}, "weight_map": { "a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors" } }).to_string().into_bytes());
+        m.insert("staleindex".into(), mk(stale, &["model.safetensors"]));
         m
     })
 }
@@ -1012,6 +1016,17 @@ async fn an_index_decides_which_shards_are_downloaded() {
     let dir = mlx_dir_of(&r, "mlxtest--index");
     assert!(dir.join("model.safetensors.index.json").is_file() && !dir.join("consolidated.safetensors").exists());
     assert!(crate::hfmodel::arch::inspect(&dir).is_ok());
+}
+
+#[tokio::test]
+async fn a_stale_index_beside_one_model_file_downloads_and_loads() {
+    let _l = planted::LOCK.lock().await;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _s = Switch::set(Some("1"));
+    let r = rig().await;
+    r.ok("/mlx/hf/download", &json!({ "input": "mlxtest/staleindex" })).await;
+    assert_eq!(r.finished("mlx:mlxtest--staleindex").await["state"], "done");
+    assert!(crate::hfmodel::arch::inspect(&mlx_dir_of(&r, "mlxtest--staleindex")).is_ok());
 }
 
 /// CLAUDE.md rule 3: each check above must be able to fail. With one check switched off the same repository gets through.

@@ -251,7 +251,15 @@ fn run_inner(
 ) -> Result<(GenResult, Report), String> {
     validate_request_with(req, folder_is_guided(dir))?;
     check_cancel(cancel)?;
+    // Z-Image (a transformer, GGUF files) has its own path
+    if dir.join(super::zimage::DIT_FILE).is_file() {
+        return super::zimage::run(dir, req, cancel, progress);
+    }
     let t_all = Instant::now();
+    // FLUX.2 klein has its own parts (`flux2/`), told by the files of the folder
+    if super::flux2::is_flux2(dir) {
+        return super::flux2::run(dir, req, cancel, progress);
+    }
     let mut rep = Report::default();
     let mut dumper = match dump {
         Some(d) => {
@@ -302,6 +310,7 @@ fn run_inner(
     progress(Progress { stage: "text", step: 0, steps: 1 });
     let t0 = Instant::now();
     let ctx = {
+        let loading = super::loadclock::span();
         let w = Weights::open(&te_file)?;
         let ccfg = ClipConfig::detect(&w, "text_model.")?;
         // SD 2.x (width 1024) pads with "!" (id 0); SD 1.x / SDXS (width 768) with the end token
@@ -309,6 +318,7 @@ fn run_inner(
         let tok = ClipTokenizer::from_files(&vocab, &merges, pad)?;
         let ids = tok.encode(&req.prompt);
         let enc = ClipTextEncoder::new(&w, ccfg, "text_model.")?;
+        drop(loading);
         check_cancel(cancel)?;
         let c = enc.encode(&ids)?;
         if c.shape.len() != 3 || c.shape[2] != ucfg.cross_dim {
@@ -340,8 +350,10 @@ fn run_inner(
     // ---- unet ----
     let t1 = Instant::now();
     {
+        let loading = super::loadclock::span();
         let w = Weights::open(&unet_file)?;
         let unet = UNet::load(&w, ucfg.clone())?;
+        drop(loading);
         let n = req.steps as usize;
         for k in 0..n {
             check_cancel(cancel)?;
@@ -388,12 +400,14 @@ fn run_inner(
     progress(Progress { stage: "vae", step: 0, steps: 1 });
     let t2 = Instant::now();
     let img = {
+        let loading = super::loadclock::span();
         let w = Weights::open(&vae_file)?;
         let kind = if tiny_extra.is_some() { VaeKind::Tiny } else { vae_kind };
         let img = match kind {
             VaeKind::Full => {
                 // the scaling factor of `vae_config.json` (0.18215 for SD, so the same number as before; 0.13025 for SDXL)
                 let vae = Vae::load_config(&w, super::vae::VaeConfig { scaling: super::sdxl::vae_scaling(dir)?, ..Default::default() })?;
+                drop(loading);
                 vae.decode(&x, &|_| {}, cancel)?
             }
             VaeKind::Tiny => {
@@ -406,6 +420,7 @@ fn run_inner(
                     _ => TaesdConfig::sdxs(),
                 };
                 let tiny = Taesd::load(&w, tcfg)?;
+                drop(loading);
                 tiny.decode(&x, &|_| {}, cancel)?
             }
         };

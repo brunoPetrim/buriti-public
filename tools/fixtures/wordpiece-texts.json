@@ -1,0 +1,21 @@
+[
+ "Hello, world!",
+ "The quick brown fox jumps over the lazy dog.",
+ "Café crème brûlée, naïve façade, über, señor, Ångström",
+ "Café and résumé (already decomposed)",
+ "Άλφα βήτα ΐ Σοφία",
+ "Йогурт ёлка Ещё живёт",
+ "Việt Nam, tiếng Việt, đẹp quá",
+ "中文测试：今天天气很好。 Mixed 中文text",
+ "ひらがなとカタカナ 한국어",
+ "«quoted» — dash … ¡hola! ¿qué? ؟ ।",
+ "price €5 £5 $5 5×3 a+b=c x^2 <tag> [CLS] [SEP] [UNK]",
+ "tab\there\nnewline  double  space nbsp​zwsp soft­hyphen",
+ "ÄÖÜß ISTANBUL İstanbul ı",
+ "email@example.com http://example.com/a?b=c#d 3.14159 1,000,000",
+ "supercalifragilisticexpialidocious unaffable internationalization",
+ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+ "",
+ " "
+]

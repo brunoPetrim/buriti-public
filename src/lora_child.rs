@@ -6,6 +6,10 @@
 //! `lora_job.rs` and the job manager does not know the difference. A crash, an abort or a hang ends the child only; the job becomes
 //! `failed` with the coded error `err_lora_child_crashed`, the work folder keeps the last checkpoint and the app keeps running.
 //!
+//! The two shorter jobs, `inspect` (tokenizes the data) and `compare` (loads the model twice and generates), run in the child too,
+//! so a panic there does not abort the app. Their job travels on the child's stdin (`<length>\n<json>`, no file with the person's
+//! data on disk), `BURITI_LORA_CHILD_SPEC` is `-`, and the answer is one `end` line of kind `result`.
+//!
 //! Protocol (version 1), JSON lines, one object per line, never longer than [`MAX_LINE`] bytes:
 //! - child -> parent (its stdout): `{"v":1,"t":"update", ...}` (one per step, with the checkpoint flag) and exactly one
 //!   `{"v":1,"t":"end","kind":"done"|"interrupted"|"error", ...}` at the end. A line that does not decode (the libraries may print
@@ -30,7 +34,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::lora_job::{params_from_json, params_json, RealTrainer, RunEnd, RunSpec, Trainer, Update};
+use crate::lora_job::{params_from_json, params_json, Inspect, RealTrainer, RunEnd, RunSpec, Trainer, Update};
 
 /// The hidden argument that makes the executable a training child.
 pub const CHILD_ARG: &str = "--lora-train-child";
@@ -41,6 +45,10 @@ pub const PROTO_VERSION: u64 = 1;
 pub const MAX_LINE: usize = 64 * 1024;
 /// The longest error text sent in an `end` line (characters).
 const MAX_ERR_CHARS: usize = 4000;
+/// The value of [`SPEC_ENV`] when the job comes on stdin (inspect, compare).
+pub const SPEC_STDIN: &str = "-";
+/// The longest job accepted on stdin (bytes).
+const MAX_JOB: usize = 256 << 20;
 
 /// A planted bug of this module (`BURITI_PLANT_A25_LORACHILD=<n>`, only in test builds).
 pub fn plant(n: u32) -> bool {
@@ -56,6 +64,8 @@ pub enum End {
     Done { steps: u64, loss_train: Option<f64>, loss_valid: Option<f64>, examples: usize },
     Interrupted { step: u64 },
     Error(String),
+    /// the answer of a one-shot job (inspect, compare)
+    Result(Value),
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +120,7 @@ pub fn encode_end(e: &End) -> String {
             "v": PROTO_VERSION, "t": "end", "kind": "done", "steps": steps, "loss_train": num(*loss_train), "loss_valid": num(*loss_valid), "examples": examples,
         }),
         End::Interrupted { step } => json!({ "v": PROTO_VERSION, "t": "end", "kind": "interrupted", "step": step }),
+        End::Result(value) => json!({ "v": PROTO_VERSION, "t": "end", "kind": "result", "value": value }),
         End::Error(msg) => {
             let short: String = msg.chars().take(MAX_ERR_CHARS).collect();
             json!({ "v": PROTO_VERSION, "t": "end", "kind": "error", "error": short })
@@ -150,6 +161,7 @@ pub fn decode_event(line: &str) -> Result<Event, ProtoErr> {
         Some("end") => match v.get("kind").and_then(Value::as_str) {
             Some("done") => Ok(Event::End(End::Done { steps: u("steps")?, loss_train: f("loss_train"), loss_valid: f("loss_valid"), examples: u("examples")? as usize })),
             Some("interrupted") => Ok(Event::End(End::Interrupted { step: u("step")? })),
+            Some("result") => Ok(Event::End(End::Result(v.get("value").cloned().ok_or(ProtoErr::Missing("value"))?))),
             Some("error") => Ok(Event::End(End::Error(v.get("error").and_then(Value::as_str).unwrap_or("").to_string()))),
             other => Err(ProtoErr::Kind(format!("end:{}", other.unwrap_or("")))),
         },
@@ -237,6 +249,76 @@ pub fn spec_from_json(v: &Value) -> Result<RunSpec, String> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The one-shot jobs (inspect, compare)
+// ---------------------------------------------------------------------------------------------------------------------
+
+pub fn inspect_to_json(i: &Inspect) -> Value {
+    json!({
+        "arch": i.arch, "n_layer": i.n_layer, "vocab": i.vocab, "d": i.d, "layer_params": i.layer_params, "head_params": i.head_params,
+        "file_bytes": i.file_bytes, "examples": i.examples, "skipped": i.skipped, "cut": i.cut, "tokens": i.tokens, "counted": i.counted,
+        "mem": if plant(8) { Vec::new() } else { i.mem.clone() }, "threads": i.threads,
+    })
+}
+
+pub fn inspect_from_json(v: &Value) -> Result<Inspect, String> {
+    let bad = |what: &str| format!("the answer of the data check process is unreadable ({what})");
+    let u = |k: &str| v.get(k).and_then(Value::as_u64).ok_or_else(|| bad(k));
+    Ok(Inspect {
+        arch: v.get("arch").and_then(Value::as_str).ok_or_else(|| bad("arch"))?.to_string(),
+        n_layer: u("n_layer")? as usize,
+        vocab: u("vocab")? as usize,
+        d: u("d")? as usize,
+        layer_params: u("layer_params")?,
+        head_params: u("head_params")?,
+        file_bytes: u("file_bytes")?,
+        examples: u("examples")? as usize,
+        skipped: u("skipped")? as usize,
+        cut: u("cut")? as usize,
+        tokens: u("tokens")?,
+        counted: u("counted")?,
+        mem: serde_json::from_value(v.get("mem").cloned().unwrap_or(Value::Null)).map_err(|_| bad("mem"))?,
+        threads: u("threads")? as usize,
+    })
+}
+
+/// The work of a one-shot job, done by the real trainer (child side).
+fn one_shot(job: &Value, cancel: &AtomicBool) -> Result<Value, String> {
+    let bad = |what: &str| format!("the job of the training process is unreadable ({what})");
+    if job.get("v").and_then(Value::as_u64) != Some(PROTO_VERSION) {
+        return Err(bad("version"));
+    }
+    let text = |k: &str| job.get(k).and_then(Value::as_str).ok_or_else(|| bad(k));
+    match job.get("op").and_then(Value::as_str) {
+        Some("inspect") => {
+            let data: Vec<crate::lora_data::Example> = serde_json::from_value(job.get("data").cloned().unwrap_or(Value::Null)).map_err(|_| bad("data"))?;
+            let params = job.get("params").and_then(params_from_json).ok_or_else(|| bad("params"))?;
+            let sample = job.get("sample").and_then(Value::as_u64).ok_or_else(|| bad("sample"))? as usize;
+            RealTrainer.inspect(Path::new(text("model_path")?), &data, &params, sample).map(|i| inspect_to_json(&i))
+        }
+        Some("compare") => RealTrainer
+            .compare(Path::new(text("base")?), Path::new(text("adapter")?), text("prompt")?, cancel)
+            .map(|(base, adapted)| json!({ "base": base, "adapted": adapted })),
+        _ => Err(bad("op")),
+    }
+}
+
+/// Reads a job sent as `<length>\n<bytes>`. Used on stdin, whose buffer keeps what follows (the `cancel` line).
+pub fn read_job<R: BufRead>(r: &mut R) -> Result<Value, String> {
+    let bad = || "the job of the training process is unreadable".to_string();
+    let mut first = Vec::new();
+    if read_bounded_line(r, &mut first, 32).map_err(|_| bad())? != LineRead::Line {
+        return Err(bad());
+    }
+    let n: usize = String::from_utf8_lossy(&first).trim().parse().map_err(|_| bad())?;
+    if n > MAX_JOB {
+        return Err(bad());
+    }
+    let mut body = vec![0u8; n];
+    r.read_exact(&mut body).map_err(|_| bad())?;
+    serde_json::from_slice(&body).map_err(|_| bad())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The child side
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -277,6 +359,23 @@ pub fn watch_control(cancel: Arc<AtomicBool>) {
 pub fn child_main() -> i32 {
     crate::pdf::no_fault_box();
     let Some(path) = std::env::var_os(SPEC_ENV) else { return 2 };
+    if path == *SPEC_STDIN {
+        let job = match read_job(&mut std::io::stdin().lock()) {
+            Ok(j) => j,
+            Err(e) => {
+                emit(&encode_end(&End::Error(e)));
+                return 3;
+            }
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        watch_control(cancel.clone());
+        let end = match one_shot(&job, &cancel) {
+            Ok(v) => End::Result(v),
+            Err(e) => End::Error(e),
+        };
+        emit(&encode_end(&end));
+        return 0;
+    }
     let spec = match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())).and_then(|v| spec_from_json(&v)) {
         Ok(s) => s,
         Err(e) => {
@@ -300,7 +399,7 @@ pub fn child_main() -> i32 {
 // The parent side
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Runs the training in a child process. Everything but `run` (inspect, supports, export, compare) is the in-process trainer.
+/// Runs the training, the inspection and the comparison in a child process. `supports` and `export_peft` stay in this process.
 pub struct ChildTrainer {
     pub exe: PathBuf,
     pub args: Vec<String>,
@@ -323,8 +422,12 @@ impl Trainer for ChildTrainer {
     fn supports(&self, model: &Path) -> Result<String, &'static str> {
         RealTrainer.supports(model)
     }
-    fn inspect(&self, model: &Path, data: &[crate::lora_data::Example], p: &crate::lora_job::Params, sample: usize) -> Result<crate::lora_job::Inspect, String> {
-        RealTrainer.inspect(model, data, p, sample)
+    fn inspect(&self, model: &Path, data: &[crate::lora_data::Example], p: &crate::lora_job::Params, sample: usize) -> Result<Inspect, String> {
+        if plant(7) {
+            return RealTrainer.inspect(model, data, p, sample); // planted: inspect runs inside the app
+        }
+        let job = json!({ "v": PROTO_VERSION, "op": "inspect", "model_path": model.to_string_lossy(), "data": data, "params": params_json(p), "sample": sample });
+        inspect_from_json(&run_one_shot(self, &job, &AtomicBool::new(false))?)
     }
     fn run(&self, spec: &RunSpec, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<RunEnd, String> {
         run_in_child(self, spec, cancel, on)
@@ -333,7 +436,15 @@ impl Trainer for ChildTrainer {
         RealTrainer.export_peft(adapter, base)
     }
     fn compare(&self, base: &Path, adapter: &Path, prompt: &str, cancel: &AtomicBool) -> Result<(String, String), String> {
-        RealTrainer.compare(base, adapter, prompt, cancel)
+        if plant(6) {
+            return RealTrainer.compare(base, adapter, prompt, cancel); // planted: compare runs inside the app
+        }
+        let job = json!({ "v": PROTO_VERSION, "op": "compare", "base": base.to_string_lossy(), "adapter": adapter.to_string_lossy(), "prompt": prompt });
+        let v = run_one_shot(self, &job, cancel)?;
+        match (v.get("base").and_then(Value::as_str), v.get("adapted").and_then(Value::as_str)) {
+            (Some(a), Some(b)) => Ok((a.to_string(), b.to_string())),
+            _ => Err("the answer of the comparison process is unreadable".into()),
+        }
     }
 }
 
@@ -380,6 +491,29 @@ fn crashed(reason: &str) -> String {
     )
 }
 
+/// A planted bug of the one-shot wording (`BURITI_PLANT_A27_F126=1`, only in test builds): a dead comparison says "training process".
+fn plant_f126(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A27_F126").is_ok_and(|v| v.parse() == Ok(n))
+}
+
+/// A one-shot job (compare, inspect) is not a training: its process dying has its own message, with nothing about checkpoints.
+fn one_shot_crashed(compare: bool, reason: &str) -> String {
+    if plant_f126(1) {
+        return crashed(reason); // planted: the training message
+    }
+    let (code, en) = if compare {
+        ("err_lora_compare_crashed", format!("The comparison process stopped unexpectedly ({reason}). Buriti is still running; you can compare again."))
+    } else {
+        ("err_lora_inspect_crashed", format!("The process that checks the data stopped unexpectedly ({reason}). Buriti is still running; you can try again."))
+    };
+    crate::errcode::coded_owned(code, vec![reason.to_string()], en)
+}
+
+/// The plain errors shared with the training ("the training process") renamed for a one-shot job.
+fn one_shot_wording(compare: bool, e: String) -> String {
+    e.replace("the training process", if compare { "the comparison process" } else { "the data check process" })
+}
+
 fn describe(status: Option<std::process::ExitStatus>) -> String {
     match status.and_then(|s| s.code()) {
         Some(c) => format!("exit code {c}"),
@@ -392,8 +526,43 @@ fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut 
     let spec_path = dir.join("child-spec.json");
     std::fs::write(&spec_path, spec_to_json(spec).to_string()).map_err(|e| format!("could not write the job file of the training process: {e}"))?;
     let _spec_file = RemoveOnDrop(spec_path.clone());
+    match drive(t, spec_path.as_os_str(), None, cancel, on)? {
+        Ok(End::Done { steps, loss_train, loss_valid, examples }) => Ok(RunEnd::Done { steps, loss_train, loss_valid, examples }),
+        Ok(End::Interrupted { step }) => Ok(RunEnd::Interrupted { step }),
+        Ok(End::Error(e)) => Err(e),
+        Ok(End::Result(_)) => Err(crashed("an unexpected answer")),
+        Err(reason) => {
+            if plant(3) {
+                return Ok(RunEnd::Done { steps: 0, loss_train: None, loss_valid: None, examples: 0 }); // planted: a crash counts as done
+            }
+            Err(crashed(&reason))
+        }
+    }
+}
+
+fn run_one_shot(t: &ChildTrainer, job: &Value, cancel: &AtomicBool) -> Result<Value, String> {
+    let compare = job["op"] == "compare";
+    let body = job.to_string();
+    let mut input = format!("{}\n", body.len()).into_bytes();
+    input.extend_from_slice(body.as_bytes());
+    match drive(t, std::ffi::OsStr::new(SPEC_STDIN), Some(input), cancel, &mut |_u: &Update| {}).map_err(|e| one_shot_wording(compare, e))? {
+        Ok(End::Result(v)) => Ok(v),
+        Ok(End::Error(e)) => Err(one_shot_wording(compare, e)),
+        Ok(_) => Err(one_shot_crashed(compare, "an unexpected answer")),
+        Err(reason) => {
+            if plant(5) {
+                return Ok(json!({ "base": "", "adapted": "" })); // planted: a crash counts as an answer
+            }
+            Err(one_shot_crashed(compare, &reason))
+        }
+    }
+}
+
+/// Starts the child and follows it to its end. The outer `Err`: it could not be started. The inner `Err(reason)`: it crashed,
+/// hung or was killed without an `end` line.
+fn drive(t: &ChildTrainer, spec_env: &std::ffi::OsStr, input: Option<Vec<u8>>, cancel: &AtomicBool, on: &mut dyn FnMut(&Update)) -> Result<Result<End, String>, String> {
     let mut cmd = Command::new(&t.exe);
-    cmd.args(&t.args).env(SPEC_ENV, &spec_path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(&t.args).env(SPEC_ENV, spec_env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     for (k, v) in &t.env {
         cmd.env(k, v);
     }
@@ -410,11 +579,27 @@ fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut 
     crate::child_guard::after_spawn_std(&child);
     let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
     let mut reaper = Reaper(Some(child));
-    let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
+    let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
         reaper.kill_wait();
         return Err("could not open the channels of the training process".into());
     };
-    crate::devpanel::log("[lora] training process started");
+    crate::devpanel::log("[lora] child process started");
+    // the job is written from its own thread (a child that never reads must not block the watch below); the pipe comes back after it
+    let (in_tx, in_rx) = mpsc::channel();
+    match input {
+        Some(bytes) => {
+            let _ = std::thread::Builder::new().name("lora-child-writer".into()).spawn(move || {
+                let mut stdin = stdin;
+                let _ = stdin.write_all(&bytes);
+                let _ = stdin.flush();
+                let _ = in_tx.send(stdin);
+            });
+        }
+        None => {
+            let _ = in_tx.send(stdin);
+        }
+    }
+    let mut stdin: Option<std::process::ChildStdin> = None;
 
     let (tx, rx) = mpsc::channel::<Item>();
     let _ = std::thread::Builder::new().name("lora-child-reader".into()).spawn(move || {
@@ -444,12 +629,17 @@ fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut 
     let mut killed: Option<&str> = None;
     let mut garbage = 0u64;
     loop {
+        if stdin.is_none() {
+            stdin = in_rx.try_recv().ok();
+        }
         if cancel.load(Ordering::SeqCst) && cancel_sent.is_none() {
-            if !plant(1) {
-                let _ = stdin.write_all(b"cancel\n");
-                let _ = stdin.flush();
+            if let Some(w) = stdin.as_mut() {
+                if !plant(1) {
+                    let _ = w.write_all(b"cancel\n");
+                    let _ = w.flush();
+                }
+                cancel_sent = Some(Instant::now());
             }
-            cancel_sent = Some(Instant::now());
         }
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(Item::Ev(Event::Update(u))) => {
@@ -479,8 +669,9 @@ fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut 
         }
     }
     drop(stdin); // the child sees the end of its input
+    drop(in_rx);
     if garbage > 0 {
-        crate::devpanel::log(format!("[lora] the training process printed {garbage} lines that are not part of the protocol (ignored)"));
+        crate::devpanel::log(format!("[lora] the child process printed {garbage} lines that are not part of the protocol (ignored)"));
     }
     // the end of the child: it should leave by itself within a few seconds of its last line; otherwise it is killed
     let mut status = None;
@@ -498,18 +689,13 @@ fn run_in_child(t: &ChildTrainer, spec: &RunSpec, cancel: &AtomicBool, on: &mut 
         }
     }
     reaper.kill_wait();
-    match end {
-        Some(End::Done { steps, loss_train, loss_valid, examples }) => Ok(RunEnd::Done { steps, loss_train, loss_valid, examples }),
-        Some(End::Interrupted { step }) => Ok(RunEnd::Interrupted { step }),
-        Some(End::Error(e)) => Err(e),
+    Ok(match end {
+        Some(e) => Ok(e),
         None => {
-            crate::devpanel::log("[lora] the training process ended without an end line");
-            if plant(3) {
-                return Ok(RunEnd::Done { steps: 0, loss_train: None, loss_valid: None, examples: 0 }); // planted: a crash counts as done
-            }
-            Err(crashed(&killed.map(str::to_string).unwrap_or_else(|| describe(status))))
+            crate::devpanel::log("[lora] the child process ended without an end line");
+            Err(killed.map(str::to_string).unwrap_or_else(|| describe(status)))
         }
-    }
+    })
 }
 
 #[cfg(test)]

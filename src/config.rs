@@ -97,6 +97,14 @@ pub struct Settings {
     /// The language of the web interface (a code of `tray_texts`), recorded by the page when the user changes it: the tray menu is native
     /// and cannot read the browser's choice. Empty = unknown (the tray then follows the system language). Owned by `/api/ui-lang`.
     pub ui_lang: String,
+    /// Chat models that may stay in memory at once (1 to 4; 1 = one, the default). Above 1, a `/v1` or Ollama request that names
+    /// another installed model loads it next to the current one when the memory plan allows (`residency.rs`, `resident.rs`).
+    pub resident_models: u32,
+    /// Keep the state of each web conversation on disk, encrypted, so that reopening a long chat answers quickly (`convstate.rs`,
+    /// own engine on the CPU). Off by default: it writes a large file after every answer.
+    pub conv_state: bool,
+    /// Most disk space the saved states may take together, in MiB; the least recently used are removed first.
+    pub conv_state_max_mb: u32,
 }
 
 /// One LoRA adapter of the settings.
@@ -146,6 +154,9 @@ impl Default for Settings {
             reasoning_effort: "medium".into(),
             autostart: crate::autostart::plant(6),
             ui_lang: String::new(),
+            resident_models: 1,
+            conv_state: false,
+            conv_state_max_mb: 2048,
         }
     }
 }
@@ -167,6 +178,8 @@ impl Settings {
             }
         }
         self.gpu_layers = self.gpu_layers.min(999);
+        self.resident_models = crate::residency::clamp_max(self.resident_models as usize) as u32;
+        self.conv_state_max_mb = if self.conv_state_max_mb == 0 { 2048 } else { self.conv_state_max_mb.clamp(128, 65536) };
         self.threads = self.threads.min(256);
         self.ctx_size = self.ctx_size.clamp(256, 32768);
         if self.engine_port < 1024 {

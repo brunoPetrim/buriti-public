@@ -248,13 +248,15 @@ async fn the_image_compare_routes_through_http() {
     assert!(v["limits"]["prompt_max"].as_u64().unwrap() >= 1000 && v["limits"]["seed_max"].as_u64().unwrap() > 1 << 32);
 
     // owner only: a request with the header of the network gate is refused and nothing starts
+    // (the last finished run of another test of this process may still be there: what counts is that it does not change)
+    let (_, before) = call(&r, "GET", "/compare/images/run", None).await;
     for (m, p) in [("GET", "/compare/images/models"), ("GET", "/compare/images/run"), ("POST", "/compare/images/run"), ("POST", "/compare/images/run/cancel"), ("GET", "/compare/images/picture?side=0")] {
         let (code, v) = call_h(&r, m, p, Some(body("test-tiny", "cmpimg-b")), true).await;
         assert_eq!(code, 403, "{m} {p}: {v}");
         assert_eq!(code_in(&v), "err_cmp_img_owner", "{m} {p}");
     }
     let (_, v) = call(&r, "GET", "/compare/images/run", None).await;
-    assert!(v["run"].is_null(), "nothing was started by the refused calls: {v}");
+    assert_eq!(v["run"]["run"], before["run"]["run"], "nothing was started by the refused calls: {v}");
 
     // refusals before anything runs
     refuse(&r, body("test-tiny", "test-tiny"), "err_cmp_img_same").await;
@@ -280,10 +282,10 @@ async fn the_image_compare_routes_through_http() {
     let mut b = body("test-tiny", "cmpimg-b");
     b["steps_b"] = json!(9);
     refuse(&r, b, "err_cmp_img_steps").await;
-    // memory: the model that does not fit is refused before anything runs
+    // memory: the model that does not fit is refused before anything runs (test-huge never fits, so nothing is unloaded for it)
     refuse(&r, body("test-tiny", "test-huge"), "err_cmp_img_ram").await;
     let (_, v) = call(&r, "GET", "/compare/images/run", None).await;
-    assert!(v["run"].is_null(), "a refused start leaves no comparison: {v}");
+    assert_eq!(v["run"]["run"], before["run"]["run"], "a refused start leaves no comparison: {v}");
     assert!(r.be.fast.calls.lock().unwrap().is_empty(), "no refused request reached the engine");
 
     // one comparison to the end, same seed and size, the steps of each model
@@ -381,4 +383,31 @@ async fn the_image_compare_routes_through_http() {
     assert_eq!(status_of(&v), "done");
 
     let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+/// A27-E7: memory is short (16 GB machine, 1.2 GB free) and the chat engine says "ready". The verdict of the models is "no_fit" now but
+/// they would fit on a free machine, so the chat model is released, the start is accepted, the view says so and each picture is still
+/// judged on its own. Planted (`BURITI_PLANT_A27_E7`): 8 = unloads even for a model that never fits, 11 = `can_free` is never true.
+#[tokio::test]
+async fn short_memory_releases_the_chat_model_and_says_so() {
+    let _serial = super::HTTP_SERIAL.lock().await;
+    let r = rig().await;
+    let (_, v) = call(&r, "GET", "/compare/images/models", None).await;
+    let of = |v: &Value, id: &str| v["models"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    assert_eq!(of(&v, "test-tiny")["can_free"], true, "{v}");
+    assert_eq!(of(&v, "test-huge")["can_free"], false, "{v}");
+    let (code, v) = call(&r, "POST", "/imagegen/notice", Some(json!({}))).await;
+    assert_eq!(code, 200, "{v}");
+    {
+        let mut o = RAM_OVERRIDE.lock().unwrap();
+        o.retain(|(p, _, _)| *p != r.port);
+        o.push((r.port, 16_000, Some(1_200)));
+    }
+    refuse(&r, body("test-tiny", "test-huge"), "err_cmp_img_ram").await;
+    let (code, v) = call(&r, "POST", "/compare/images/run", Some(body("test-tiny", "cmpimg-b"))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(v["run"]["chat_unloaded"], true, "{v}");
+    let v = wait_for(&r, &["done", "failed", "cancelled"]).await;
+    assert_eq!(status_of(&v), "failed", "the fake engine frees no memory: {v}");
+    assert_eq!(code_in(&v["run"]["sides"][0]["error"]), "err_cmp_img_ram", "{v}");
 }

@@ -8,6 +8,7 @@
 
 pub mod embedders;
 pub mod llama_embed;
+pub mod ocr;
 pub mod prompts;
 mod rerank_stage;
 pub mod store;
@@ -244,15 +245,16 @@ fn job_json() -> Value {
 /// Starts building `id` in the background; only one at a time.
 /// `embedder`: the file that makes the vectors (a new index: the user's choice; an update: the one the index records, so
 /// vectors of two models never mix); `None` = the default of `embedders::default_file`.
-async fn start(st: Shared, id: String, path: String, words_only: bool, verify: bool, embedder: Option<String>) -> Result<Json<Value>, ApiErr> {
+async fn start(st: Shared, id: String, path: String, words_only: bool, verify: bool, embedder: Option<String>, images: bool) -> Result<Json<Value>, ApiErr> {
     let progress = Arc::new(Progress::default());
     take_slot(&id, &path, &progress)?;
     let model = make_model(&st, words_only, embedder.as_deref()).await;
+    let reader = if images { Some(ocr::Ocr::open(&st).await) } else { None };
     let st2 = st.clone();
     let id2 = id.clone();
     tokio::spawn(async move {
         let progress2 = progress.clone();
-        let result = tokio::task::spawn_blocking(move || run_job(&st2, id2, path, words_only, verify, model, &progress2))
+        let result = tokio::task::spawn_blocking(move || run_job(&st2, id2, path, words_only, verify, model, reader, &progress2))
             .await
             .unwrap_or_else(|e| Err(coded("err_search_failed", &[&e.to_string()], format!("Could not index the documents: {e}"))));
         finish_job(&progress, result);
@@ -314,15 +316,20 @@ fn save_checked(store: &Store, mut index: Index, progress: &Progress, existed: b
     store.save(&index)
 }
 
-fn run_job(st: &Shared, id: String, path: String, words_only: bool, verify: bool, mut model: Option<ModelVec>, progress: &Progress) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn run_job(st: &Shared, id: String, path: String, words_only: bool, verify: bool, mut model: Option<ModelVec>, reader: Option<ocr::Ocr>, progress: &Progress) -> Result<(), String> {
     let store = store_of(st);
-    let walk = walk::walk(&path, &excluded(st), walk::Limits::default())?;
+    let walk = walk::walk_with(&path, &excluded(st), walk::Limits::default(), reader.is_some())?;
     // a damaged or foreign old index is simply rebuilt
     let old = store.load(&id).ok();
     let existed = store.path(&id).is_ok_and(|p| p.is_file());
     let input = store::BuildInput { id: id.clone(), path, walk, old: old.as_ref(), words_only, verify };
     let t0 = Instant::now();
-    let index = store::build(input, model.as_mut().map(|m| m as &mut dyn VecModel), &walk::doc_via_child, progress)?;
+    let doc = |bytes: &[u8], kind: Kind| match &reader {
+        Some(r) => r.read(bytes, kind, progress),
+        None => walk::doc_via_child(bytes, kind),
+    };
+    let index = store::build(input, model.as_mut().map(|m| m as &mut dyn VecModel), &doc, progress)?;
     let (files, passages) = (index.meta.files, index.meta.passages);
     save_checked(&store, index, progress, existed)?;
     // no names or paths in the log
@@ -402,11 +409,16 @@ async fn scan_one(st: &Shared, meta: store::Meta, m: text::Machine, now: u64) {
         return; // the user started a job meanwhile: next tick
     }
     let model = make_model(st, meta.words_only, meta.model.as_deref()).await;
+    let reader = if meta.images { Some(ocr::Ocr::open(st).await) } else { None };
     let progress2 = progress.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut model = model;
         let busy = || crate::idle::requests_in_progress() > 0 || watch::on_battery() == Some(true);
-        let env = watch::Env { store: &store, exclude: &exclude, doc: &walk::doc_via_child, busy: &busy, pause, tick: std::time::Duration::from_secs(1), now };
+        let doc = |bytes: &[u8], kind: Kind| match &reader {
+            Some(r) => r.read(bytes, kind, &progress2),
+            None => walk::doc_via_child(bytes, kind),
+        };
+        let env = watch::Env { store: &store, exclude: &exclude, doc: &doc, busy: &busy, pause, tick: std::time::Duration::from_secs(1), now };
         let save = |ix: Index| save_checked(&store, ix, &progress2, true);
         watch::scan(&watch::WATCHER, &env, &id, model.as_mut().map(|m| m as &mut dyn VecModel), &progress2, &save).map(|_| ())
     })
@@ -521,6 +533,9 @@ struct PathBody {
     path: String,
     #[serde(default)]
     words_only: bool,
+    /// read pictures and scanned pages with the loaded vision model
+    #[serde(default)]
+    read_images: bool,
     /// the embedding model for a new index (file name of the models folder); absent = the default
     #[serde(default)]
     embedder: Option<String>,
@@ -542,6 +557,7 @@ fn kind_name(k: Kind, name: &str) -> &'static str {
     match k {
         Kind::Pdf => "pdf",
         Kind::Docx => "docx",
+        Kind::Image => "image",
         Kind::Text => {
             let n = name.to_ascii_lowercase();
             if ["txt", "md", "markdown", "rst", "tex", "csv", "tsv", "log", "srt", "vtt"].iter().any(|e| n.ends_with(&format!(".{e}"))) {
@@ -588,12 +604,17 @@ async fn inspect(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<Js
     let exclude = excluded(&st);
     let ctx = st.settings.read().await.ctx_size;
     let store = store_of(&st);
+    let picked = b.path.clone();
     let mut out = blocking(move || {
         let mut v = look(&b.path, &exclude, ctx, machine())?;
         v["existing"] = json!(store.list().0.into_iter().find(|i| store::same_path(&i.path, &b.path)).map(|i| i.id));
         Ok(v)
     })
     .await?;
+    let (exclude, path) = (excluded(&st), picked);
+    let pictures = blocking(move || Ok(walk::walk_with(&path, &exclude, walk::Limits::default(), true).map(|w| w.files.iter().filter(|f| f.kind == Kind::Image).count()).unwrap_or(0))).await?;
+    out["images"] = json!(pictures);
+    out["vision"] = json!(active(&st).await.vision().is_some());
     out["embedder"] = embedder_json(&st).await;
     Ok(Json(out))
 }
@@ -603,9 +624,13 @@ async fn create(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<Jso
     let exclude = excluded(&st);
     let store = store_of(&st);
     let p2 = path.clone();
+    let images = b.read_images;
+    if images && active(&st).await.vision().is_none() {
+        return Err(err400(coded("err_search_novision", &[], "Reading images needs a loaded model that accepts images (for example GLM-OCR or Qwen3-VL). Load one and update the index.")));
+    }
     // errors about the choice itself come back now, not from the background job
     let id = blocking(move || {
-        let w = walk::walk(&p2, &exclude, walk::Limits::default())?;
+        let w = walk::walk_with(&p2, &exclude, walk::Limits::default(), images)?;
         if w.files.is_empty() {
             return Err(coded("err_search_empty", &[], "No readable text was found there."));
         }
@@ -627,7 +652,7 @@ async fn create(State(st): State<Shared>, Json(b): Json<PathBody>) -> Result<Jso
             return Err(err400(engine_missing()));
         }
     }
-    start(st, id, path, b.words_only, false, b.embedder).await
+    start(st, id, path, b.words_only, false, b.embedder, images).await
 }
 
 #[derive(Deserialize, Default)]
@@ -642,11 +667,11 @@ async fn update(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<
     let id2 = id.clone();
     let meta = blocking(move || store.meta(&id2)).await?;
     // a folder that is gone (unplugged drive) must not erase the index
-    walk::walk(&meta.path, &excluded(&st), walk::Limits::default()).map_err(err400)?;
+    walk::walk_with(&meta.path, &excluded(&st), walk::Limits::default(), meta.images).map_err(err400)?;
     // an update keeps the embedder of the index: vectors of two models never mix. An index with a model that is gone is
     // updated with the vectors it has; an index made by words only gets the default model, as before.
     let embedder = meta.model.clone();
-    start(st, id, meta.path, meta.words_only, b.verify, embedder).await
+    start(st, id, meta.path, meta.words_only, b.verify, embedder, meta.images).await
 }
 
 async fn cancel() -> Json<Value> {
@@ -706,12 +731,26 @@ fn answer_in_order(index: &Index, question: &str, vector: Option<&[f32]>, ctx: u
     }
     let hits: Vec<text::Hit> = chosen.iter().map(|&i| store::hit(index, i)).collect();
     let context = text::context(&hits);
+    // each source with its score (higher = closer; D227: there is no cut, so the number is shown, not used) and, for text
+    // that a vision model read from a picture or a scan, the name of that model
+    let scores = vector.and_then(|v| store::meaning_scores(index, v)).unwrap_or_else(|| store::keyword_scores(index, question));
+    let sources: Vec<Value> = chosen
+        .iter()
+        .zip(&hits)
+        .map(|(&i, h)| {
+            let mut s = json!({ "file": h.file, "part": h.part, "of": h.of, "score": (scores[i] as f64 * 1000.0).round() / 1000.0 });
+            if let Some(m) = &index.files[index.passages[i].file as usize].read_by {
+                s["read_by"] = json!(m);
+            }
+            s
+        })
+        .collect();
     // fewer than wanted although there was more to send: the context was the limit
     let short = chosen.len() < budget.max_passages.min(ranked.len());
     Ok(json!({
         "tokens": text::tokens(&context),
         "context": context,
-        "sources": hits.iter().map(|h| json!({ "file": h.file, "part": h.part, "of": h.of })).collect::<Vec<_>>(),
+        "sources": sources,
         "how": if vector.is_some() { "meaning" } else { "words" },
         "limit": budget.max_passages,
         "short_context": short,
@@ -727,7 +766,7 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
     let exclude = excluded(&st);
     let (index, changes) = blocking(move || {
         let index = store.load(&id)?;
-        let changes = walk::walk(&index.meta.path, &exclude, walk::Limits::default()).map(|w| store::stale(&index, &w));
+        let changes = walk::walk_with(&index.meta.path, &exclude, walk::Limits::default(), index.meta.images).map(|w| store::stale(&index, &w));
         Ok((index, changes))
     })
     .await?;
@@ -787,6 +826,15 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
     };
     out["total_passages"] = json!(passages);
     Ok(Json(out))
+}
+
+/// The passages of index `id` for `question`, as the block that goes before a question (a recipe step; empty = no hit).
+pub(crate) async fn context_for(st: Shared, id: String, question: String) -> Result<String, String> {
+    let body = QueryBody { question, used_tokens: 0, passages: 0, rerank: false };
+    match query(State(st), Path(id), Json(body)).await {
+        Ok(Json(v)) => Ok(if v["sources"].as_array().is_some_and(|a| !a.is_empty()) { v["context"].as_str().unwrap_or_default().to_string() } else { String::new() }),
+        Err((_, e)) => Err(e),
+    }
 }
 
 #[cfg(test)]

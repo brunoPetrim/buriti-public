@@ -21,7 +21,51 @@ use tokio::io::AsyncWriteExt;
 
 use crate::{catalog::CatalogEntry, config::Paths, errcode::coded};
 
-pub(crate) const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8";
+/// The llama.cpp build the app downloads: PINNED to the last one compared with the own engine for this version of Buriti (owner, 2026-12-20; D438).
+/// Moving it needs the comparisons again and the CI manifest (`tools/llama-cpp-ci-manifest.txt`).
+pub(crate) const LLAMA_TAG: &str = "b13526";
+pub(crate) const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b13526";
+/// b13526 publishes no Intel Mac package: this is the last compared build that has one.
+pub(crate) const LLAMA_TAG_MAC_X64: &str = "b12606";
+pub(crate) const RELEASES_URL_MAC_X64: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b12606";
+
+/// Where the release of this asset is asked for.
+pub(crate) fn releases_url_for(suffix: &str) -> &'static str {
+    if suffix == "bin-macos-x64.tar.gz" { RELEASES_URL_MAC_X64 } else { RELEASES_URL }
+}
+
+/// The GitHub answer for one tag is one release object; the list endpoint (and the test servers) answer with an array.
+pub(crate) fn release_list(v: serde_json::Value) -> Vec<serde_json::Value> {
+    match v {
+        serde_json::Value::Array(a) => a,
+        one => vec![one],
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn the_llama_cpp_download_is_pinned_to_the_compared_build() {
+        assert_eq!(LLAMA_TAG, "b13526", "moving the pin needs the comparisons again and the CI manifest");
+        assert!(RELEASES_URL.ends_with(&format!("/releases/tags/{LLAMA_TAG}")));
+        assert!(RELEASES_URL_MAC_X64.ends_with(&format!("/releases/tags/{LLAMA_TAG_MAC_X64}")));
+        assert_eq!(releases_url_for("bin-win-cpu-x64.zip"), RELEASES_URL);
+        assert_eq!(releases_url_for("bin-macos-arm64.tar.gz"), RELEASES_URL);
+        assert_eq!(releases_url_for("bin-macos-x64.tar.gz"), RELEASES_URL_MAC_X64);
+        assert_eq!(cuda::CUDA_RELEASES_URL, RELEASES_URL, "the CUDA package is the same build");
+        let ci = include_str!("../tools/llama-cpp-ci-manifest.txt");
+        assert!(ci.lines().any(|l| l.trim() == format!("tag {LLAMA_TAG}")), "the CI compares with the build the app installs");
+    }
+
+    #[test]
+    fn one_release_and_a_list_of_releases_read_the_same() {
+        let one = serde_json::json!({ "tag_name": "b1" });
+        assert_eq!(release_list(one.clone()), vec![one.clone()]);
+        assert_eq!(release_list(serde_json::json!([one.clone()])), vec![one]);
+    }
+}
 
 #[derive(Serialize, Clone)]
 pub struct Progress {
@@ -227,15 +271,16 @@ impl Downloads {
     }
 
     async fn engine_job(&self, paths: &Paths, suffix: &'static str, cancel: &AtomicBool) -> Result<(), String> {
-        // Os releases do llama.cpp são todos "pré-release": /latest não serve; listamos os recentes.
-        let releases: Vec<serde_json::Value> = self
-            .github_get(RELEASES_URL)
+        // one pinned release, asked for by its tag (all of them are "pre-release", so /latest would not serve anyway)
+        let release: serde_json::Value = self
+            .github_get(releases_url_for(suffix))
             .await?
             .error_for_status()
             .map_err(|e| coded("err_github_resp", &[&e.to_string()], format!("GitHub answered with an error: {e}")))?
             .json()
             .await
             .map_err(|e| e.to_string())?;
+        let releases = release_list(release);
 
         let mut found: Option<(String, String, String)> = None; // (nome, url, sha256)
         'outer: for r in &releases {
@@ -255,7 +300,7 @@ impl Downloads {
             }
         }
         let (name, url, sha) = found.ok_or_else(|| {
-            coded("err_no_release", &[suffix], format!("No recent release with '{suffix}' and a SHA-256 hash was found. Download it manually from github.com/ggml-org/llama.cpp/releases"))
+            coded("err_no_release", &[suffix], format!("The llama.cpp release this version of Buriti uses has no '{suffix}' with a SHA-256 hash. Download it manually from github.com/ggml-org/llama.cpp/releases"))
         })?;
         if !url.starts_with("https://github.com/ggml-org/llama.cpp/") {
             return Err(coded("err_bad_url", &[], "Unexpected download URL; aborted."));

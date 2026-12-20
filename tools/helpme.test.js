@@ -19,6 +19,14 @@ Object.assign(KEYS, {
   hm_mlx: "MLX folders (macOS only)",
   hm_mlx_hint: "Model folders in Apple's MLX format. Each ticked folder is inspected, loaded alone, run on the fixed prompts twice, timed and unloaded.",
   hm_s_mlx: "Test {n} MLX folder(s): inspect, load, run the fixed prompts twice, measure speed and unload each",
+  hm_extra: "Photo search and image models",
+  hm_clip: "Photo search model (CLIP ViT-B/32)",
+  hm_clip_get: "will be downloaded ({size})",
+  hm_clip_hint: "Six simple pictures drawn by the program are searched by short descriptions. Your own photos are not read.",
+  hm_img_label: "Draw one picture with {name}",
+  hm_img_hint: "Image models you already downloaded. One picture at the smallest size; on a slow computer it can take more than an hour.",
+  hm_s_clip: "Test the photo search model on six drawn pictures",
+  hm_s_img: "Draw one picture with each of {n} image model(s) and check that it is not blank",
   hm_s_tools: "For models whose engine supports tool calling, run one tool call round trip (shown as not applicable for the others).",
 });
 const MLX_PLAN = (supported) => ({
@@ -220,6 +228,21 @@ const SCEN = {
     assert.deepEqual(b.mlx, ["mlx/qwen3-0.6b-4bit"]);
     assert.deepEqual(b.mlx_download, ["qwen3-1.7b-4bit"]);
   },
+  async extras(src) { // the photo model and the image models already there: nothing ticked by default, ticked ones sent, alone is enough to start
+    const plan = PLAN(); plan.clip = { name: "CLIP", installed: false, size_mb: 578, fits: "fits" };
+    plan.images = [{ id: "z-image-turbo", name: "Z-Image-Turbo", size_mb: 6200, fits: "fits" }, { id: "big", name: "Big", size_mb: 9000, fits: "nofit" }];
+    const p = boot(src, { server: { plan } });
+    await settle(); await p.openModal();
+    assert.ok(!p.$("hm-clip").checked && !p.$("hm-i-0").checked && p.$("hm-i-1").disabled);
+    await p.tickBox("hm-m-0", false); await p.tickBox("hm-m-1", false);
+    await p.tickBox("hm-clip", true); await p.tickBox("hm-i-0", true);
+    assert.match(p.text("hm-total"), /2 model\(s\), about 37 minutes, 578 MB to download/);
+    assert.match(p.text("hm-steps"), /photo search model/); assert.match(p.text("hm-steps"), /1 image model/);
+    assert.ok(!/Test 0 model/.test(p.text("hm-steps")));
+    await p.click("hm-start");
+    const b = p.calls("/helpme/start")[0].body;
+    assert.equal(b.clip, true); assert.deepEqual(b.images, ["z-image-turbo"]); assert.deepEqual(b.models, []);
+  },
   async mlxGate(src) { // where the plan says MLX cannot run nothing of it is shown or sent
     const plan = PLAN(); plan.mlx = MLX_PLAN(false);
     const p = await boot0(src, { server: { plan } });
@@ -235,10 +258,11 @@ test("scenarios pass on the real source", async () => { for (const [name, f] of 
 
 function plant(from, to) { assert.ok(SRC.includes(from), "plant target missing: " + from); return SRC.replace(from, () => to); }
 const PLANTS = {
-  noModel: ['if (!modelCount()) return "hm_why_no_model";', ""],
+  noModel: ['if (!modelCount() && !extraCount()) return "hm_why_no_model";', ""],
   stopWired: ["P.stop.onclick = stopJob;", ""],
   copyServerText: ["const ok = await copyText(text);", 'const ok = await copyText("");'],
   gpuNeedsAdapter: ["{ disabled: !gpuOk, describedby", "{ disabled: false, describedby"],
+  extras: ["if (SEL.clip) body.clip = true;", ""],
   mlxChoices: ["if (SEL.mlx.size) body.mlx = [...SEL.mlx];", ""],
   mlxGate: ["(PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {})", "(PLAN && PLAN.mlx ? PLAN.mlx : {})"],
 };

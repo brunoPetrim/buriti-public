@@ -32,7 +32,7 @@ fn engine_with_slots(path: &std::path::Path, n: usize) -> (NativeEngine, Arc<Loa
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
     let slots = slots::Slots::new(&model, CTX, 2, n).unwrap();
     assert_eq!(slots.count(), n);
-    let main = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None });
+    let main = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None });
     let e = NativeEngine::new(Paths::from_env());
     *e.state.lock().unwrap() = State::Ready(main.clone());
     (e, main)
@@ -264,7 +264,7 @@ async fn bench_parallel_slots() {
             let session = Mutex::new(model.new_session(CTX));
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             let slots = slots::Slots::new(&model, CTX, threads, n).unwrap();
-            let main = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None });
+            let main = Arc::new(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots, gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None });
             let e = NativeEngine::new(Paths::from_env());
             *e.state.lock().unwrap() = State::Ready(main.clone());
             (e, main)

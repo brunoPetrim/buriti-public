@@ -8,7 +8,7 @@ impl Session {
     /// Number of u16 values per position of every cache tensor, in the fixed order "K of every layer, then V of every layer"
     /// (0 for a layer without cache; V is empty for the MLA models). `None` = this session is not supported.
     pub(crate) fn prefix_kv_rows(&self) -> Option<Vec<usize>> {
-        if self.q8 || self.rec.is_some() || self.g4_window != 0 || self.ctx == 0 {
+        if self.q8 || self.rec.is_some() || self.ds41.is_some() || self.g4_window != 0 || self.ctx == 0 {
             return None;
         }
         if self.ix.iter().any(|x| !x.is_empty()) {

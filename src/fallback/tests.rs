@@ -389,8 +389,33 @@ async fn the_status_route_tells_the_screen_about_the_fall_back() {
     assert_eq!(l.llama.starts.load(Ordering::SeqCst), 1);
     let (_, s) = get("/settings").await;
     assert_eq!(s["engine_kind"], "native", "the saved engine is not changed");
+    // `buriti ps` and the problem report name the engine that serves, not the saved one (ROADMAP item 46).
+    // Fails with `BURITI_PLANT_A28_ENGINEKIND=1` (ps) or `=2` (report).
+    let (code, ps) = get("/cli/ps").await;
+    assert_eq!((code, ps["engine"].as_str()), (200, Some("llama")), "{ps}");
+    let body = serde_json::json!({ "events": [{ "kind": "error", "msg": "x" }] }).to_string();
+    let resp = c.post(url("/report/prepare")).header("X-Buriti-Token", "t").header("Content-Type", "application/json").body(body).send().await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let v: Value = serde_json::from_str(&resp.text().await.unwrap()).unwrap();
+    let system = v["blocks"]["system"].as_str().unwrap_or("");
+    assert!(system.contains("Engine: llama.cpp"), "{system}");
     // stop forgets it
     post("/engine/stop").await;
     let (_, v) = get("/engine/status").await;
     assert!(v.get("fallback").is_none(), "{v}");
+}
+
+/// Item 107: llama.cpp standing in for the own engine AND started without its projector: both facts reach the page.
+/// Fails with `BURITI_PLANT_A26_MMPROJ=6`.
+#[tokio::test]
+async fn the_projector_note_is_not_lost_while_llama_cpp_stands_in() {
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
+    let l = lab("mmproj-also", true, ("ready", None));
+    let s = settings_for(catalog_file("no"), "native");
+    start(&l.engines, &l.paths, &s).await.expect("started");
+    crate::engine::mmproj_retry::set_note(true);
+    let v = merge_status(&l.engines, &s, EngineStatus { state: "ready", message: None });
+    crate::engine::mmproj_retry::set_note(false);
+    assert_eq!(v["fallback"]["kind"], "using_llama");
+    assert_eq!(errcode::code_of(v["fallback"]["also"].as_str().expect("the projector note")).as_deref(), Some("err_mmproj_retry"));
 }

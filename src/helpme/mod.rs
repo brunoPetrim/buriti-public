@@ -70,6 +70,10 @@ struct StartBody {
     mlx: Vec<String>,
     /// catalog ids of MLX folders to download
     mlx_download: Vec<String>,
+    /// the photo search model
+    clip: bool,
+    /// installed image models
+    images: Vec<String>,
 }
 
 fn bad(status: StatusCode, code: &str, args: &[&str], en: &str) -> ApiErr {
@@ -146,17 +150,32 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             mlx_download.push(e.id.to_string());
         }
     }
-    if models.is_empty() && download.is_empty() && mlx.is_empty() && mlx_download.is_empty() && !plant(4) {
+    let clip = b.clip;
+    let mut images: Vec<String> = vec![];
+    for id in b.images.iter().take(16) {
+        let Some(e) = crate::imagegen::catalog::find(id).filter(|e| crate::imagegen::catalog::is_installed(&st.paths.models, e)) else {
+            return Err(bad(StatusCode::BAD_REQUEST, "err_hm_bad_model", &[&crate::helpme::steps::clip(id, 60)], &format!("Unknown model: {}.", crate::helpme::steps::clip(id, 60))));
+        };
+        if !images.iter().any(|x| x == e.id) {
+            images.push(e.id.to_string());
+        }
+    }
+    if !images.is_empty() && crate::imagegen::api::is_busy(st.port) {
+        return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
+    }
+    let extras = (clip && !steps::extra::plant(5)) || !images.is_empty();
+    if models.is_empty() && download.is_empty() && mlx.is_empty() && mlx_download.is_empty() && !extras && !plant(4) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_hm_no_model", &[], "There is no model to test. Tick one of the small models to download, or install a model in the Models tab."));
     }
     // memory: every chosen installed model says "does not fit" and nothing is to be downloaded
     let nofit_mlx = |id: &String| mlx_inst.iter().find(|i| &i.id == id).is_some_and(|i| i.fits == "nofit");
-    if download.is_empty() && mlx_download.is_empty() && models.iter().all(|id| inst.iter().find(|i| &i.model.id == id).is_some_and(|i| i.fits == "nofit")) && mlx.iter().all(nofit_mlx) {
+    if !extras && download.is_empty() && mlx_download.is_empty() && models.iter().all(|id| inst.iter().find(|i| &i.model.id == id).is_some_and(|i| i.fits == "nofit")) && mlx.iter().all(nofit_mlx) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_hm_ram", &[], "None of the chosen models fits the memory of this computer."));
     }
     // disk: the downloads and, when the comparison is on and the package is missing, the package
     let need_mb: u64 = download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.size / 1_048_576).sum::<u64>()
         + mlx_download.iter().filter_map(|id| crate::catalog_mlx::find(id)).map(|e| e.total_size() / 1_048_576).sum::<u64>()
+        + if clip && !crate::photos::installed(&st.paths.models) { crate::photos::FILES.iter().map(|f| f.2).sum::<u64>() / 1_048_576 } else { 0 }
         + if b.llama && !st.paths.engine_binary().is_file() { plan::LLAMA_DOWNLOAD_MB } else { 0 };
     if need_mb > 0 {
         let need = need_mb + 512;
@@ -166,7 +185,7 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             }
         }
     }
-    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download });
+    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images });
     if job::register(st.port, j.clone()).is_err() {
         return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
     }

@@ -182,6 +182,8 @@ function pureScenario(src) {
   assert.strictEqual(X.errorView(new Error(JSON.stringify({ error: "Busy.", code: "cust_why_busy" })), t), t("cust_why_busy"));
   assert.strictEqual(X.errorView(new Error(JSON.stringify({ error: "Busy.", code: "err_unknown" })), t, (m2) => "<" + m2 + ">"), "<Busy.>");
   assert.strictEqual(X.errorView(new Error("plain text"), t), "plain text");
+  const withArgs = JSON.stringify({ error: "x", code: "cust_why_busy", args: ["exit code 1"] });
+  assert.strictEqual(X.errorView(new Error(withArgs), t, (m2) => "filled:" + JSON.parse(m2).args[0]), "filled:exit code 1");
   assert.strictEqual(X.errorView(null, t), t("cust_err_generic"));
 }
 
@@ -705,4 +707,36 @@ test("every planted bug is caught by a scenario", async () => {
     if (!caught) uncaught.push(n);
   }
   assert.deepStrictEqual(uncaught, [], "planted bugs not caught");
+});
+
+test("the guided example: one press creates the data and the settings, and the question is already asked in the comparison", async () => {
+  const p = boot(SRC, { server: { preview: Object.assign({}, PREVIEW, { examples: 40 }), adapters: [ADAPTER] } });
+  await p.open();
+  assert.strictEqual(p.$("cust-ex-toggle").getAttribute("aria-expanded"), "false");
+  await p.click("cust-ex-toggle");
+  await p.click("cust-ex-create");
+  const sent = p.calls("/lora/data/preview")[0].body;
+  assert.strictEqual(sent.kind, "jsonl");
+  assert.strictEqual(sent.text.trim().split("\n").length, 40);
+  assert.ok(sent.text.includes("Brasília"));
+  assert.ok(p.$("cust-models"), "with no model yet it goes to the model step");
+  assert.ok(p.announced.some((a) => a.includes("40 questions")));
+  await p.check("cust-model-m1", true);
+  await p.click("cust-next");
+  await p.click("cust-next");
+  await p.advance();
+  const est = p.calls("/lora/estimate").pop().body;
+  assert.deepStrictEqual(est.advanced, { lr: 0.0005, epochs: 5 });
+  await p.click("cust-step-6");
+  await p.click("cust-cmpbtn-a1");
+  assert.strictEqual(p.$("cust-cmp-prompt-cmp6").value, KEYS.lora_ex_q1);
+  await p.click("cust-cmp-go-cmp6");
+  assert.strictEqual(p.calls("/lora/compare")[0].body.prompt, KEYS.lora_ex_q1);
+  // own data afterwards: the settings of the example do not stay behind
+  await p.click("cust-step-3");
+  await p.pickFile("mine.csv", "prompt,answer\na,b\n");
+  await p.click("cust-next");
+  await p.advance();
+  assert.strictEqual(p.calls("/lora/estimate").pop().body.advanced, undefined);
+  assert.deepStrictEqual([...p.missing], []);
 });

@@ -40,7 +40,7 @@ pub trait Denoiser {
 pub trait VaeDecoder {
     fn decode(&self, latent: &[f32], dims: LatentDims, cancel: &AtomicBool, progress: &dyn Fn(u32, u32)) -> Result<Vec<Vec<u8>>, String>;
     /// Encodes one 8-bit RGB picture to the latent of the conditioned first frame (a full latent of `dims`; only frame 0 is read).
-    fn encode_image(&self, _rgb: &[u8], _width: u32, _height: u32, _dims: LatentDims) -> Result<Vec<f32>, String> {
+    fn encode_image(&self, _rgb: &[u8], _width: u32, _height: u32, _dims: LatentDims, _cancel: &AtomicBool) -> Result<Vec<f32>, String> {
         Err("Starting from a picture is not available in this build.".into())
     }
 }
@@ -135,7 +135,7 @@ impl<L: Loader> VideoBackend for Pipeline<L> {
         let z0: Option<Vec<f32>> = match &req.first_frame {
             Some(rgb) => {
                 let vae = self.loader.vae(dir)?;
-                let z = vae.encode_image(rgb, req.width, req.height, dims)?;
+                let z = vae.encode_image(rgb, req.width, req.height, dims, cancel)?;
                 if z.len() != dims.len() {
                     return Err("The encoded picture has the wrong size.".into());
                 }

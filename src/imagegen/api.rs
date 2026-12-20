@@ -262,6 +262,11 @@ fn ram_now(port: u16) -> (u64, Option<u64>) {
     fit::machine_ram(0)
 }
 
+/// Total RAM in MiB (0 = unknown), with the test override of `ram_now`.
+pub(crate) fn ram_total_mb(port: u16) -> u64 {
+    ram_now(port).0
+}
+
 /// The fit verdict of one model for this computer, in the shape of the other tabs' `fit` (so the page draws the same chip). The model is
 /// loaded for the request and freed right after, so what counts is the memory free NOW.
 pub fn fit_json(e: &ImgEntry, port: u16) -> Value {
@@ -422,7 +427,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         return Err(err_busy());
     }
     // a video comparison (Compare, Video tab) or a LoRA training (or its side-by-side answer) uses the same machine
-    if crate::compare::video::blocks_others(st.port) || crate::lora_job::is_busy(st.port) {
+    if (!crate::videogen::plant(24) && crate::compare::video::blocks_others(st.port)) || crate::lora_job::is_busy(st.port) {
         return Err(err_busy());
     }
     // a video is being made with the same machine

@@ -94,6 +94,8 @@ struct Spm {
 
 /// Formato de chat do modelo e os ids dos tokens especiais que ele usa.
 enum Chat {
+    /// DeepSeek-V4.1 (arch "deepseek41"): `dsv41/prompt.rs`
+    Dsv41 { ids: dsv41_prompt::Ids },
     /// `qwen3`: sem prompt de sistema padrão e sem o raciocínio (`<think>`) das respostas antigas
     ChatMl { im_start: u32, im_end: u32, qwen3: bool, sys: Option<&'static str> },
     Llama3 { bos: u32, start_header: u32, end_header: u32, eot: u32 },
@@ -165,6 +167,11 @@ enum Chat {
     /// SmolLM3 (arch "smollm3", pre-tokenizer "smaug-bpe" = the Llama 3 expression): a ChatML template whose system block is written by the template
     /// itself (metadata with today's date, the reasoning mode /think or /no_think, the custom instructions); no BOS text; no tools (refused). 0.8.4, D262.
     SmolLm3 { im_start: u32, im_end: u32 },
+    /// Nanbeige4.3 (arch "nanbeige", SentencePiece vocabulary; A28): ChatML with a default system message of its own when the chat has none, every
+    /// assistant turn rewritten as `<think>\n{reasoning}\n</think>\n\n{answer}` (both trimmed), tool results inside a user turn, and the generation
+    /// prompt `<|im_start|>assistant\n` + `<think>\n` (thinking on) or `<think>\n\n</think>\n\n` (off). The BOS of the file is `<|im_start|>`, the first
+    /// token of the template, so the prompt is not prefixed again. Tools are refused.
+    Nanbeige { im_start: u32, im_end: u32 },
     /// Liquid LFM2 / LFM2.5 (arch "lfm2", pre-tokenizer "lfm2" = the Llama 3 expression in llama.cpp, digits in groups of 3): the BOS text, an optional
     /// `<|im_start|>system\n..<|im_end|>\n`, then `<|im_start|>role\ncontent<|im_end|>\n` per message and `<|im_start|>assistant\n`. No default system
     /// message. An assistant message that is not the last one loses its reasoning (the text after the last `</think>`, trimmed). Tools are NOT implemented
@@ -175,11 +182,18 @@ enum Chat {
     /// (trimmed), and the generation prompt `<|im_start|>assistant\n` + `<think>` (thinking on, the default) or `<think></think>` (off). Tools, the
     /// continue-final-message tag and `preserve_thinking` are NOT written (tools are refused).
     Lfm3 { bos: u32, im_start: u32, im_end: u32 },
+    /// Ling-3.0 (arch "bailingmoe3", pre-tokenizer "bailingmoe2", whose expression cuts exactly like the Qwen2 one; experimental): no BOS;
+    /// `<role>SYSTEM</role>` + the system text + "detailed thinking on|off" + `<|role_end|>`, `<role>HUMAN</role>`, `<role>ASSISTANT</role>` with a think
+    /// block (kept for every answer), `<role>OBSERVATION</role>` for tool results, then `<role>ASSISTANT</role>` + `\n<think>` (the Jinja of the file).
+    /// Tool calls are refused.
+    Bailing3 { role: u32, role_close: u32, role_end: u32 },
     /// GigaChat 3.1 (arch "deepseek2", pre-tokenizer "gigachat" = the plain GPT-2 expression, llama.cpp b12606): the BOS, a fixed "developer system" message
     /// that the template carries (taken from the template of the file at load, never typed here), the system message (empty when absent), then every message as
     /// role + ROLE_SEP + "\n" + content + MESSAGE_SEP + "\n\n" ("tool" is written as "function result"); the generation prompt is "assistant" + ROLE_SEP + "\n".
     /// Function calls are refused. 0.8.4, D263.
     GigaChat { bos: u32, role_sep: u32, message_sep: u32, devsystem: &'static str },
+    /// Muse Glimmer (arch "muse-glimmer", pre-tokenizer "gpt-4o"): `super::muse`. Text only; tools are refused.
+    Muse { ids: super::muse::Ids },
 }
 
 /// Marcador de imagem no texto de uma mensagem (o `mtmd_default_marker()` do llama.cpp).
@@ -225,6 +239,9 @@ fn split_markers(text: &str, markers: &[(&str, u32)]) -> Vec<Seg> {
 
 #[path = "ds_tools.rs"]
 mod ds_tools;
+// DeepSeek-V4.1: ids, the "joyai-llm" pre-tokenizer and the chat prompt
+#[path = "dsv41/prompt.rs"]
+mod dsv41_prompt;
 
 enum Seg {
     Special(u32),
@@ -295,6 +312,7 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
         // SmolLM3: the `xml_tools` mode of the template (JSON calls in `<tool_call>` tags); the `python_tools` mode is not implemented (0.8.5, tools/fam3.rs)
         Chat::SmolLm3 { .. } if tmpl.contains("xml_tools") && tmpl.contains("<tool_call>") && tmpl.contains("python_tools") => ToolSupport::Yes(ToolFormat::Json3 { kind: crate::tools::fam3::Kind::SmolXml, schemas: vec![] }),
         Chat::SmolLm3 { .. } => ToolSupport::not_implemented("SmolLM3, XML and Python tools"),
+        Chat::Nanbeige { .. } => ToolSupport::not_implemented("Nanbeige4.3, XML tool calls"),
         // Phi-4-mini: the tools sit in a system message with a `tools` key, `<|tool|>[...]<|/tool|>`; Phi-3 and Phi-4 (14B) templates have none
         Chat::Phi3 { .. } if tmpl.contains("<|tool|>") && tmpl.contains("<|/tool|>") && tmpl.contains("message['tools']") => ToolSupport::Yes(ToolFormat::Json3 { kind: crate::tools::fam3::Kind::Phi4Mini, schemas: vec![] }),
         // Granite 3.x: a `tools` turn written with `tools | tojson(indent=4)`, calls as `<|tool_call|>[...]`
@@ -302,9 +320,14 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
         // GigaChat 3.1 (0.8.5, `ToolFormat::GigaChat`): the template with `render_function_call` and the `function descriptions` message; another shape is refused
         Chat::GigaChat { .. } if tmpl.contains("render_function_call") && tmpl.contains("function descriptions") && tmpl.contains(crate::tools::deepseek::FUNCTION_CALL) => ToolSupport::Yes(ToolFormat::GigaChat { schemas: vec![] }),
         Chat::GigaChat { .. } => ToolSupport::not_implemented("GigaChat, function calls"),
+        Chat::Bailing3 { .. } => ToolSupport::not_implemented("Ling 3.0, XML tool calls"),
+        // the DSML calls of DeepSeek-V4.1 (`tools/dsml.rs`); a template without them is refused, not guessed
+        Chat::Dsv41 { .. } if tmpl.contains(crate::tools::dsml::DSML) && tmpl.contains(" invoke name=") => ToolSupport::Yes(ToolFormat::Dsml { schemas: vec![] }),
+        Chat::Dsv41 { .. } => ToolSupport::not_implemented("DeepSeek-V4.1, the template has no DSML tool section"),
         // Gemma 4: `<|tool>declaration..<tool|>`, `<|tool_call>call:NAME{..}<tool_call|>`, `<|tool_response>` (src/tools/gemma4.rs); a template of another shape is refused
         Chat::Gemma4 { .. } if crate::tools::gemma4::template_supported(tmpl) => ToolSupport::Yes(ToolFormat::Gemma4 { schemas: vec![] }),
         Chat::Gemma4 { .. } => ToolSupport::not_implemented("Gemma 4, tool template of another shape"),
+        Chat::Muse { .. } => ToolSupport::not_implemented("Muse Glimmer, XML tool calls"),
         // Liquid LFM2 / LFM2.5 / LFM2-MoE (A24, `tools/lfm.rs`): the Python-list calls. Two template layouts exist (the LFM2.5 one lists the tools as `List of tools: [...]`; the LFM2 and
         // LFM2-MoE ones wrap the list and the results in tokens); a template of another shape is refused, not guessed. The call markers must be tokens of the vocabulary (`lfm_tokens_present`).
         Chat::Lfm2 { .. } if tmpl.contains("List of tools: <|tool_list_start|>[") && tmpl.contains("<|tool_response_start|>") && tmpl.contains("<|tool_call_start|>") => ToolSupport::Yes(ToolFormat::LfmPy { kind: crate::tools::lfm::Kind::Wrapped, schemas: vec![] }),
@@ -416,13 +439,90 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::Laguna { .. } => "<assistant>",
         Chat::DsV2 { .. } => "Assistant:",
         Chat::Gemma4 { .. } => "<|turn>",
-        Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm2 { .. } | Chat::Lfm3 { .. } => "<|im_start|>",
+        Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm2 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } => "<|im_start|>",
         Chat::GigaChat { .. } => "<|role_sep|>",
+        Chat::Dsv41 { .. } => "<｜System｜>",
+        Chat::Bailing3 { .. } => "<|role_end|>",
+        Chat::Muse { .. } => "to=self",
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
         return Ok(());
     }
     Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")))
+}
+
+/// The Jinja of Ling-3.0 (bailingmoe3), without tools: see `Chat::Bailing3`.
+fn bailing3_segs(msgs: &[ChatMsg], thinking: bool, role: u32, role_close: u32, role_end: u32, segs: &mut Vec<Seg>) {
+    fn text(segs: &mut Vec<Seg>, t: &str) {
+        match segs.last_mut() {
+            Some(Seg::Text(s)) => s.push_str(t),
+            _ => segs.push(Seg::Text(t.to_string())),
+        }
+    }
+    let open = |segs: &mut Vec<Seg>, name: &str| {
+        segs.push(Seg::Special(role));
+        text(segs, name);
+        segs.push(Seg::Special(role_close));
+    };
+    let flag = if thinking { "detailed thinking on" } else { "detailed thinking off" };
+    open(segs, "SYSTEM");
+    match msgs.first().filter(|m| m.role == "system") {
+        Some(m) if m.content.contains("detailed thinking on") || m.content.contains("detailed thinking off") => text(segs, &m.content),
+        Some(m) => {
+            text(segs, &m.content);
+            text(segs, "\n");
+            text(segs, flag);
+        }
+        None => text(segs, flag),
+    }
+    segs.push(Seg::Special(role_end));
+    for (i, m) in msgs.iter().enumerate() {
+        match m.role.as_str() {
+            "user" => {
+                open(segs, "HUMAN");
+                text(segs, &m.content);
+                segs.push(Seg::Special(role_end));
+            }
+            "system" if i > 0 => {
+                open(segs, "SYSTEM");
+                text(segs, &m.content);
+                segs.push(Seg::Special(role_end));
+            }
+            "assistant" => {
+                let (mut reasoning, mut body) = ("", m.content.as_str());
+                if m.content.contains("</think>") {
+                    let first = m.content.split("</think>").next().unwrap_or("").trim_end_matches('\n');
+                    reasoning = first.rsplit("<think>").next().unwrap_or("").trim_start_matches('\n');
+                    body = m.content.rsplit("</think>").next().unwrap_or("").trim_start_matches('\n');
+                }
+                open(segs, "ASSISTANT");
+                if reasoning.is_empty() {
+                    text(segs, "\n<think></think>");
+                    text(segs, body);
+                } else {
+                    text(segs, "\n<think>");
+                    text(segs, reasoning.trim_matches('\n'));
+                    text(segs, "</think>");
+                    text(segs, body.trim_start_matches('\n'));
+                }
+                segs.push(Seg::Special(role_end));
+            }
+            "tool" => {
+                if i == 0 || msgs[i - 1].role != "tool" {
+                    open(segs, "OBSERVATION");
+                }
+                text(segs, "\n<tool_response>\n");
+                text(segs, &m.content);
+                text(segs, "\n</tool_response>");
+                if msgs.get(i + 1).is_none_or(|n| n.role != "tool") {
+                    segs.push(Seg::Special(role_end));
+                }
+            }
+            _ => {}
+        }
+    }
+    open(segs, "ASSISTANT");
+    text(segs, if thinking { "\n<think>" } else { "\n<think></think>" });
 }
 
 /// llama.cpp turns the attribute of these token texts into CONTROL whatever the file says ("control-looking token ... its type will be
@@ -501,6 +601,30 @@ impl Tokenizer {
             let ids = super::gptoss::harmony::HarmonyIds::from_lookup(|t| to_id.get(t).copied()).ok_or("gpt-oss: the vocabulary lacks the Harmony control tokens (<|start|>, <|channel|>, ...)")?;
             let stops = ids.stop_ids(to_id.get("<|endoftext|>").copied());
             (Chat::Harmony { ids }, 3, stops)
+        } else if model == "gpt2" && arch == "muse-glimmer" {
+            // Muse Glimmer (ROADMAP item 128): o200k pre-tokenizer + the `<|start|>`/`<|message|>` turns of its template. Anything else is refused.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "gpt-4o" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Muse Glimmer (only 'gpt-4o')")));
+            }
+            let ids = super::muse::Ids::from_lookup(|t| to_id.get(t).copied()).ok_or("Muse Glimmer: the vocabulary lacks the chat control tokens (<|start|>, <|message|>, <|eom|>, <|eot|>)")?;
+            let mut stops = vec![ids.eot];
+            stops.extend(to_id.get("<|end_of_text|>").copied());
+            (Chat::Muse { ids }, 3, stops)
+        } else if model == "gpt2" && arch == "deepseek41" {
+            let ids = dsv41_prompt::ids(g, &to_id)?;
+            (Chat::Dsv41 { ids }, 3, vec![ids.eos])
+        } else if model == "gpt2" && arch == "bailingmoe3" {
+            // Ling-3.0: the template of the file is the only format accepted
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(pre, "bailingmoe2" | "bailingmoe") {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Ling (only 'bailingmoe2')")));
+            }
+            if !tmpl.contains("<role>SYSTEM</role>") || !tmpl.contains("detailed thinking ") {
+                return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+            }
+            let role_end = find("<|role_end|>")?;
+            (Chat::Bailing3 { role: find("<role>")?, role_close: find("</role>")?, role_end }, 1, vec![role_end])
         } else if model == "gpt2" && arch == "laguna" {
             // Laguna: BPE with the "laguna" pre-tokenizer (cut at newlines, then the Qwen pattern). Anything else is refused instead of guessed.
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
@@ -597,6 +721,15 @@ impl Tokenizer {
             let bos = meta_id("tokenizer.ggml.bos_token_id").or_else(|| to_id.get("<s>").copied()).or_else(|| to_id.get("<bos>").copied());
             let need_bos = || bos.ok_or_else(|| "GGUF without a BOS token".to_string());
             match arch {
+                "nanbeige" => {
+                    if !(tmpl.contains("<|im_start|>") && tmpl.contains(NANBEIGE_SYSTEM) && tmpl.contains("enable_thinking")) {
+                        return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+                    }
+                    let im_end = find("<|im_end|>")?;
+                    let mut stops = vec![im_end];
+                    stops.extend(to_id.get("<|endoftext|>").copied());
+                    (Chat::Nanbeige { im_start: find("<|im_start|>")?, im_end }, 1, stops)
+                }
                 "gemma" | "gemma2" | "gemma3" | "gemma-embedding" => {
                     let end_turn = find("<end_of_turn>")?;
                     (Chat::Gemma { bos: need_bos()?, start_turn: find("<start_of_turn>")?, end_turn }, 1, vec![end_turn])
@@ -885,6 +1018,13 @@ impl Tokenizer {
                 eos.push(e as u32);
             }
         }
+        // Muse Glimmer: `<|eom|>` closes the reasoning and the answer follows, so it never stops the generation
+        if let Chat::Muse { ids } = &chat {
+            eos.retain(|&e| e != ids.eom);
+            if super::muse::plant(7) {
+                eos.push(ids.eom);
+            }
+        }
 
         let spm = if model == "llama" {
             let scores: Vec<f32> = g
@@ -933,10 +1073,13 @@ impl Tokenizer {
                 protected.extend(crate::tools::deepseek::R1_MARKERS.iter().filter_map(|t| to_id.get(*t).copied()));
             }
             Chat::Harmony { ids } => protected.extend(ids.protected()),
+            Chat::Dsv41 { ids } => protected.extend(ids.protected()),
+            Chat::Muse { ids } => protected.extend(ids.protected()),
             Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } | Chat::DsV2 { bos, eos } => protected.extend([*bos, *eos]),
             Chat::Laguna { bos, assistant, assistant_end, .. } => protected.extend([*bos, *assistant, *assistant_end]),
+            Chat::Bailing3 { role, role_close, role_end } => protected.extend([*role, *role_close, *role_end]),
             Chat::MiniCpm5 { bos, im_start, im_end, .. } => protected.extend([*bos, *im_start, *im_end]),
-            Chat::Granite4 { im_start, im_end } | Chat::SmolLm3 { im_start, im_end } => protected.extend([*im_start, *im_end]),
+            Chat::Granite4 { im_start, im_end } | Chat::SmolLm3 { im_start, im_end } | Chat::Nanbeige { im_start, im_end } => protected.extend([*im_start, *im_end]),
             Chat::Lfm2 { bos, im_start, im_end } | Chat::Lfm3 { bos, im_start, im_end } => protected.extend([*bos, *im_start, *im_end]),
             Chat::GigaChat { bos, role_sep, message_sep, .. } => {
                 protected.extend([*bos, *role_sep, *message_sep]);
@@ -968,7 +1111,7 @@ impl Tokenizer {
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
     pub(crate) fn thinking_switch(&self) -> bool {
-        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. })
+        (self.qwen35 && matches!(self.chat, Chat::ChatMl { .. })) || matches!(self.chat, Chat::Dsv41 { .. } | Chat::Laguna { .. } | Chat::MiniCpm5 { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Lfm3 { .. } | Chat::Nanbeige { .. } | Chat::Bailing3 { .. })
     }
 
     /// The Harmony control ids when this is a gpt-oss tokenizer (the output splitter needs them), else `None`.
@@ -979,12 +1122,31 @@ impl Tokenizer {
         }
     }
 
+    /// Muse Glimmer: the output splitter for a prompt (`None` for every other model). A prompt that ends with `<|message|>` is inside the answer.
+    pub(crate) fn muse_splitter(&self, prompt: &[u32]) -> Option<super::muse::Splitter> {
+        match self.chat {
+            Chat::Muse { ids } => Some(super::muse::Splitter::new(ids, prompt.last() == Some(&ids.message))),
+            _ => None,
+        }
+    }
+
+    /// Muse Glimmer: writes the header of the final answer into the prompt (constrained output); other models are untouched.
+    pub(crate) fn muse_force_final(&self, prompt: &mut Vec<u32>) {
+        if let Chat::Muse { ids } = self.chat {
+            prompt.extend(self.encode_text(" to=user", true));
+            prompt.push(ids.message);
+        }
+    }
+
     /// Token de início de texto (BOS), se o modelo exige (Llama 3); o prompt de chat já o inclui.
     #[cfg_attr(not(test), allow(dead_code))] // o prompt de chat já inclui o BOS; só os testes de logits o usam
     pub fn bos(&self) -> Option<u32> {
         match self.chat {
             Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } | Chat::Gemma4 { bos, .. } | Chat::MiniCpm5 { bos, .. } | Chat::Lfm2 { bos, .. } | Chat::Lfm3 { bos, .. } | Chat::GigaChat { bos, .. } => if self.add_bos { Some(bos) } else { None },
-            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } => None,
+            Chat::Dsv41 { ids } => if self.add_bos { Some(ids.bos) } else { None },
+            Chat::Nanbeige { im_start, .. } => if self.add_bos { Some(im_start) } else { None },
+            Chat::Muse { ids } => Some(ids.bos), // the template writes it itself
+            Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } | Chat::Bailing3 { .. } => None,
         }
     }
 
@@ -1284,6 +1446,13 @@ impl Tokenizer {
                     _ => self.bpe(&piece, out),
                 }
                 i = k;
+            }
+            return;
+        }
+        if matches!(self.chat, Chat::Dsv41 { .. }) {
+            for (i, k) in dsv41_prompt::pieces(&chars) {
+                let piece: String = chars[i..k].iter().collect();
+                self.bpe(&piece, out);
             }
             return;
         }
@@ -2008,6 +2177,21 @@ impl Tokenizer {
                     }
                 }
             }
+            Chat::Bailing3 { role, role_close, role_end } => {
+                bailing3_segs(msgs, thinking, role, role_close, role_end, &mut segs);
+            }
+            Chat::Dsv41 { ids } => {
+                // the Jinja of the official repository (`dsv41/prompt.rs`)
+                segs = dsv41_prompt::render(&ids, msgs, thinking, effort);
+            }
+            Chat::Muse { ids } => {
+                for seg in super::muse::render(&ids, msgs, effort) {
+                    match seg {
+                        super::muse::MSeg::Special(id) => segs.push(Seg::Special(id)),
+                        super::muse::MSeg::Text(t) => push_text(&mut segs, &t),
+                    }
+                }
+            }
             Chat::Harmony { ids } => {
                 // Template of the file (D171): see `gptoss/harmony.rs`. The date is the local one, like `strftime_now`.
                 for seg in super::gptoss::harmony::render_prompt(&ids, msgs, &super::gptoss::harmony::iso_date(local_unix_now()), if crate::reasoning_effort::plant(2) { "medium" } else { effort.unwrap_or("medium") }) {
@@ -2314,6 +2498,48 @@ impl Tokenizer {
                 }
                 segs.push(Seg::Special(im_start));
                 push_text(&mut segs, if think_mode { "assistant\n" } else { "assistant\n<think>\n\n</think>\n" });
+            }
+            Chat::Nanbeige { im_start, im_end } => {
+                // the Jinja of the Nanbeige4.3 GGUF, no tools. llama.cpp raises an error for a system message that is not the first; here it is
+                // written as an ordinary turn.
+                let (system, first) = match msgs.first() {
+                    Some(m) if m.role == "system" => (m.content.as_str(), 1),
+                    _ => (if nanbeige_plant() == 7 { "" } else { NANBEIGE_SYSTEM }, 0),
+                };
+                segs.push(Seg::Special(im_start));
+                push_text(&mut segs, &format!("system\n{system}"));
+                segs.push(Seg::Special(im_end));
+                push_text(&mut segs, "\n");
+                for (i, m) in msgs.iter().enumerate().skip(first) {
+                    match m.role.as_str() {
+                        "tool" => {
+                            if i > 0 && msgs[i - 1].role != "tool" {
+                                segs.push(Seg::Special(im_start));
+                                push_text(&mut segs, "user");
+                            }
+                            push_text(&mut segs, &format!("\n<tool_response>\n{}\n</tool_response>", m.content));
+                            if msgs.get(i + 1).is_none_or(|n| n.role != "tool") {
+                                segs.push(Seg::Special(im_end));
+                                push_text(&mut segs, "\n");
+                            }
+                        }
+                        "" => {}
+                        role => {
+                            let body = if role == "assistant" && nanbeige_plant() != 8 {
+                                let (reasoning, answer) = nanbeige_split(&m.content);
+                                format!("assistant\n<think>\n{reasoning}\n</think>\n\n{answer}")
+                            } else {
+                                format!("{role}\n{}", m.content)
+                            };
+                            segs.push(Seg::Special(im_start));
+                            push_text(&mut segs, &body);
+                            segs.push(Seg::Special(im_end));
+                            push_text(&mut segs, "\n");
+                        }
+                    }
+                }
+                segs.push(Seg::Special(im_start));
+                push_text(&mut segs, if thinking { "assistant\n<think>\n" } else { "assistant\n<think>\n\n</think>\n\n" });
             }
             Chat::Granite4 { im_start, im_end } => {
                 // the Jinja of the Granite 4.2 file, no tools. The system block is always written ("system_message" is "" when there is no system
@@ -2891,6 +3117,32 @@ fn is_nl(c: char) -> bool {
 
 /// Remove o raciocínio (`<think>...</think>`) de uma resposta anterior: fica o que vem depois do
 /// último `</think>`, sem as quebras de linha iniciais (como o template oficial do Qwen3).
+/// The default system message of the Nanbeige4.3 template (written only when the chat has none).
+const NANBEIGE_SYSTEM: &str = "\u{4f60}\u{662f}\u{5357}\u{5317}\u{9601}\u{ff0c}\u{4e00}\u{6b3e}\u{7531}BOSS\u{76f4}\u{8058}\u{81ea}\u{4e3b}\u{7814}\u{53d1}\u{5e76}\u{8bad}\u{7ec3}\u{7684}\u{4e13}\u{4e1a}\u{5927}\u{8bed}\u{8a00}\u{6a21}\u{578b}\u{3002}";
+
+/// (reasoning, answer) of an assistant turn, as the Nanbeige4.3 template splits it: the reasoning is what comes after the last `<think>` of the
+/// text before the first `</think>`, the answer what follows the last `</think>`; both trimmed. No `</think>`: no reasoning.
+fn nanbeige_split(content: &str) -> (&str, &str) {
+    let (Some(first), Some(last)) = (content.find("</think>"), content.rfind("</think>")) else {
+        return ("", content.trim());
+    };
+    let head = content[..first].trim_end_matches('\n');
+    let reasoning = head.rsplit("<think>").next().unwrap_or(head);
+    (reasoning.trim(), content[last + "</think>".len()..].trim())
+}
+
+/// Planted bugs of the Nanbeige prompt tests (`BURITI_PLANT_A28_NANBEIGE`): 7 no default system message, 8 assistant turns not rewritten.
+fn nanbeige_plant() -> u32 {
+    #[cfg(test)]
+    {
+        std::env::var("BURITI_PLANT_A28_NANBEIGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+    #[cfg(not(test))]
+    {
+        0
+    }
+}
+
 fn drop_thinking(content: &str) -> &str {
     match content.rfind("</think>") {
         Some(i) => content[i + "</think>".len()..].trim_start_matches('\n'),
@@ -4660,6 +4912,9 @@ mod tests_084 {
         // the last assistant turn (no user after it) is NOT old: case E shape keeps its reasoning
         let last = [m("user", "a"), m("assistant", t)];
         assert!(r(&last, true).contains("<think>\nWhy\n</think>"), "an assistant turn after the last user is kept");
+        // with thinking on that shape is a prefill (popped before the history loop); with thinking off it is a complete history turn, still not an old one
+        let off = show(G4_SPECIALS, &tok.chat_prompt_opts(&last, None, false, true));
+        assert!(off.contains("<|im_start|>assistant\n<think>\nWhy\n</think>\n\ny<|im_end|>\n"), "{off}");
         // a system message first does not move the boundary (probe case F)
         let sys = [m("system", "S"), m("user", "a"), m("assistant", t), m("user", "b")];
         assert_eq!(r(&sys, true), "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>\n\ny<|im_end|>\n".to_string() + tail);

@@ -10,6 +10,7 @@ pub(crate) mod kvq8;
 mod ggml_tables;
 pub(crate) mod gguf;
 mod gguf_split;
+pub(crate) mod hidden_tap;
 mod splitmap;
 #[cfg(test)]
 mod gguf_split_tests;
@@ -28,6 +29,8 @@ mod prefix_cache;
 #[cfg(test)]
 mod prefix_cache_tests;
 #[cfg(test)]
+mod conv_state_tests; // saved conversation state (A28)
+#[cfg(test)]
 mod warm_tests;
 #[cfg(test)]
 mod tool_real_tests;
@@ -37,6 +40,10 @@ mod draft;
 mod draft_tests;
 #[cfg(test)]
 mod thread_tests;
+#[cfg(test)]
+mod lastskip_tests;
+#[cfg(test)]
+mod prefill_bench;
 mod spec;
 #[cfg(test)]
 mod slots_tests;
@@ -64,10 +71,12 @@ mod tekken;
 mod tokenizer;
 mod laguna;
 mod glm;
-#[cfg(test)]
+// DeepSeek-V4.1 (`deepseek41`), experimental, never run on real weights (ROADMAP item 51).
+mod dsv41;
 pub(crate) use tokenizer::Tokenizer;
 mod ucat;
 mod gptoss;
+pub(crate) mod muse; // Muse Glimmer chat format and output splitter (ROADMAP item 128, experimental)
 pub(crate) mod whisper;
 pub(crate) mod mla;
 #[path = "deepseek2/pretok.rs"]
@@ -123,6 +132,8 @@ struct Loaded {
     trie: std::sync::OnceLock<Arc<crate::grammar::TokenTrie>>,
     /// draft model of speculative decoding (`draft.rs`, setting `draft_model`); only the chat model has one
     draft: Option<Arc<draft::DraftModel>>,
+    /// which model file this is, for the saved conversation states (`convstate.rs`); `None` = no states are kept
+    identity: Option<String>,
 }
 
 impl Loaded {
@@ -340,7 +351,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Mutex::new(model.new_session(ctx));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None })
+    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -396,11 +407,14 @@ impl NativeEngine {
             req.sampling.reasoning_effort = crate::reasoning_effort::effective(req.sampling.reasoning_effort.as_deref(), &self.paths.load_settings().reasoning_effort);
         }
         let (tx, rx) = mpsc::channel::<Bytes>(64);
+        // saved conversation state (A28): only for a web chat request that carries its conversation id
+        let conv = crate::convstate::ticket_here().zip(loaded.identity.clone()).map(|(t, id)| Arc::new(crate::convstate::Active::new(t, id)));
         tokio::task::spawn_blocking(move || {
             // one generator per slot (each slot keeps its KV cache between the turns of a conversation); one slot = one at a time
             loaded.with_slot(&slots::chat_key(&req.messages), &tx, |sess, pool| {
                 pool.install(|| {
                     let _draft = draft::enter(loaded.draft.clone()); // the draft model of this engine for the requests run on this thread
+                    let _conv = crate::convstate::enter(conv);
                     // saída restrita (D82): a máscara de tokens sai da gramática e da trie do vocabulário
                     let constraint = match &req.constraint {
                         None => None,
@@ -567,7 +581,8 @@ impl Engine for NativeEngine {
                 let slots = slots::Slots::new(&model, ctx, threads, plan.slots)?;
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
-                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft })
+                let identity = crate::convstate::model_identity(&path);
+                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -1184,7 +1199,8 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
     }
     // prompt: se não couber no contexto, descarta as mensagens mais antigas (mantém a última)
     let mut msgs: Vec<ChatMsg> = req.messages.clone();
-    let thinking = req.sampling.enable_thinking.unwrap_or(true); // D173: only the Qwen3.5 format reads it
+    // DeepSeek-V4.1: a grammar would be applied inside the open reasoning block, so a constrained answer is asked without thinking
+    let thinking = req.sampling.enable_thinking.unwrap_or(true) && !(constraint.is_some() && model.is_ds41()); // D173: only the Qwen3.5 format reads it
     let truncate = req.sampling.truncate_history_thinking.unwrap_or(false); // A19: only the Granite 4 format reads it
     let effort = req.sampling.reasoning_effort.as_deref(); // A21: only the gpt-oss (Harmony) format reads it
     let mut prompt = model.tok.chat_prompt_full(&msgs, None, thinking, truncate, effort);
@@ -1192,6 +1208,10 @@ fn generate(model: &Model, mm: Option<&vision::Tower>, gpu: Option<&Gpu>, sess: 
         let drop_at = if msgs[0].role == "system" && msgs.len() > 2 { 1 } else { 0 };
         msgs.remove(drop_at);
         prompt = model.tok.chat_prompt_full(&msgs, None, thinking, truncate, effort);
+    }
+    // Muse Glimmer: a grammar applies to the answer, not to the message header the model would write first
+    if constraint.is_some() {
+        model.tok.muse_force_final(&mut prompt);
     }
     if prompt.len() + 1 >= ctx {
         let _ = tx.blocking_send(sse_error(Kind::Chat, "err_ctx_short", &[], "The message is too large for the configured context.", Some("length"), Some((prompt.len(), 0))));
@@ -1318,6 +1338,10 @@ fn reusable_prefix(sess: &mut Session, prompt: &[u32], gpu: bool, image_limit: O
     if let Some(r) = sess.rec.as_mut() {
         common = r.resume(common);
     }
+    // DeepSeek-V4.1: the state is cut back exactly when its rings still hold the rows, otherwise it starts over
+    if let Some(d) = sess.ds41.as_mut() {
+        common = d.resume(common);
+    }
     // Gemma 4 (D245 draft): the sliding layers keep only their window; a rewind below what they still hold starts over
     let resumed = common;
     let common = sess.g4_clamp_rewind(common);
@@ -1374,6 +1398,15 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         sess.tokens.clear();
         sess.img_key = 0;
         sess.lora_key = model.lora_key();
+    }
+    // saved conversation state (A28): text on the CPU only; it fills the cache before the reuse below looks at it
+    let conv = crate::convstate::current().filter(|_| gpu.is_none() && media.is_none());
+    if let Some(c) = &conv {
+        let t = Instant::now();
+        let n = crate::convstate::restore(c, sess, &prompt, model.lora_key(), &model.prefix_arch());
+        if n > 0 {
+            eprintln!("[native] saved conversation state: {n} tokens restored in {:.1}s", t.elapsed().as_secs_f32());
+        }
     }
     let common = reusable_prefix(sess, &prompt, gpu.is_some(), image_limit);
     // 3D positions of this sequence (Qwen3-VL); the reused prefix has the same ones, as it needs the same images
@@ -1500,7 +1533,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         String::from_utf8_lossy(&head).contains(gptoss::harmony::CALLS_LINE)
     };
     let mut call_tail = String::new(); // the call that ended the generation (its closing token is a stop id: the loop never sees it as text)
-    let mut tracker = if harmony.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
+    // DeepSeek-V4.1: the prompt ends inside the reasoning block; what comes before `</think>` goes out as `reasoning_content` (no logprobs, as gpt-oss)
+    let mut open_think = if kind == Kind::Chat { model.tok.open_reasoning_end(&prompt) } else { None };
+    // Muse Glimmer: `to=self` messages are the reasoning, the others the answer (`muse.rs`); no logprobs, as gpt-oss
+    let mut muse_split = if kind == Kind::Chat { model.tok.muse_splitter(&prompt) } else { None };
+    let mut tracker = if harmony.is_some() || open_think.is_some() || muse_split.is_some() { None } else { sampling.logprobs.map(|n| crate::logprobs::Tracker::new(n, kind == Kind::Chat)) };
     // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
     // Gemma 4 only speculates with its MTP assistant (a20): the cache ring and the hidden rows are served for that source alone
     let mtp_on = model.is_g4() && draft::current().is_some_and(|d| d.is_mtp());
@@ -1586,6 +1623,26 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                         }
                     }
                 }
+            }
+        }
+        if let Some(s) = muse_split.as_mut() {
+            if s.is_control(next) {
+                s.push_special(next);
+                text.clear();
+            } else {
+                match s.push_text(&std::mem::take(&mut text)) {
+                    Some(muse::Delta::Reasoning(t)) => reasoning = t,
+                    Some(muse::Delta::Content(t)) => text = t,
+                    None => {}
+                }
+            }
+        }
+        if let Some(end) = open_think {
+            if next == end {
+                open_think = None;
+                text.clear();
+            } else {
+                reasoning = std::mem::take(&mut text);
             }
         }
         if !reasoning.is_empty() && tx.blocking_send(sse_reasoning(&reasoning)).is_err() {
@@ -1695,6 +1752,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         let mut rest = stopper.flush();
         // gpt-oss: the call that closed the generation, or one the token limit cut (no closing mark: the parser refuses it and the text shows the cut)
         rest.push_str(&call_tail);
+        if let Some(s) = muse_split.as_mut() {
+            rest.push_str(&s.flush());
+        }
         if let (Some(h), true) = (harmony.as_mut(), harmony_calls) {
             if let Some((header, body)) = h.cut_call() {
                 rest.push_str(&crate::tools::harmony::cut_marker(&header, &body));
@@ -1706,6 +1766,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         }
         // prompt_tokens conta o prompt inteiro, inclusive o prefixo reaproveitado do KV cache (como a OpenAI)
         let _ = tx.blocking_send(sse_logprobs(kind, "", Some(finish), Some((prompt.len(), generated)), lp));
+    }
+    if let Some(c) = &conv {
+        if let Some(s) = crate::convstate::snapshot(c, sess, model.lora_key(), &model.prefix_arch()) {
+            crate::convstate::save_later(c, s);
+        }
     }
     eprintln!(
         "[native] prompt: {n_prefill} new tokens ({} reused) in {prefill:.1}s | generation: {generated} tokens in {gen:.1}s ({:.2} tok/s)",

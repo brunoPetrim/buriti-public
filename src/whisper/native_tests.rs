@@ -41,7 +41,7 @@ pub(crate) fn fake_loader(handler: Handler, fail: bool) -> (Loader, Arc<AtomicUs
 }
 
 fn seg(a: f32, b: f32, t: &str) -> Segment {
-    Segment { start_s: a, end_s: b, text: t.to_string(), tokens: vec![] }
+    Segment { start_s: a, end_s: b, text: t.to_string(), ..Default::default() }
 }
 
 /// What the fake model answers: Portuguese, so it cannot be mistaken for the fake server's English.
@@ -80,7 +80,7 @@ fn wav(seconds: f64) -> Vec<u8> {
 }
 
 fn njob(seconds: f64, timed: bool, words: bool) -> Job {
-    Job { wav: wav(seconds), language: Some("pt".into()), temperature: 0.0, timed, words }
+    Job { wav: wav(seconds), language: Some("pt".into()), temperature: 0.0, timed, words, ..Default::default() }
 }
 
 fn code(e: &str) -> String {
@@ -92,22 +92,20 @@ fn code(e: &str) -> String {
 #[test]
 fn the_engine_choice_table() {
     use Pick::*;
-    // (mode, native_ok, server_ready, words) -> pick
+    // (mode, native_ok, server_ready) -> pick
     let table = [
-        ("server", true, false, false, Server),
-        ("server", true, true, true, Server),
-        ("native", false, true, false, Native),
-        ("native", true, true, true, Native),
-        ("auto", true, false, false, Native),
-        ("auto", true, true, false, Native), // the built-in engine first, even when the server is installed
-        ("auto", false, true, false, Server), // the fallback: the user already has it
-        ("auto", false, false, false, Native), // nothing else: the built-in engine says why it cannot
-        ("auto", true, true, true, Server),   // word times: only the server has them
-        ("auto", true, false, true, Native),  // no server: the built-in engine refuses the words with its own message
-        ("", true, true, false, Native),      // anything unknown is auto
+        ("server", true, false, Server),
+        ("server", true, true, Server),
+        ("native", false, true, Native),
+        ("native", true, true, Native),
+        ("auto", true, false, Native),
+        ("auto", true, true, Native),   // the built-in engine first, even when the server is installed
+        ("auto", false, true, Server),  // the fallback: the user already has it
+        ("auto", false, false, Native), // nothing else: the built-in engine says why it cannot
+        ("", true, true, Native),       // anything unknown is auto
     ];
-    for (mode, ok, srv, words, want) in table {
-        assert_eq!(choose_engine(mode, ok, srv, words), want, "{mode} native_ok={ok} server_ready={srv} words={words}");
+    for (mode, ok, srv, want) in table {
+        assert_eq!(choose_engine(mode, ok, srv), want, "{mode} native_ok={ok} server_ready={srv}");
     }
 }
 
@@ -122,11 +120,17 @@ fn the_setting_is_cleaned() {
 
 #[test]
 fn the_decoding_options_come_from_the_job() {
-    let j = Job { wav: vec![], language: None, temperature: 0.4, timed: false, words: false };
+    let j = Job { temperature: 0.4, ..Default::default() };
     let o = options_for(&j);
     assert_eq!((o.language, o.translate, o.timestamps, o.temperature, o.prompt, o.max_tokens), (None, false, true, 0.4, None, 220));
-    let o = options_for(&Job { language: Some("pt".into()), ..j });
+    let o = options_for(&Job { language: Some("pt".into()), words: true, translate: true, beam_size: 5, prompt: Some("names".into()), ..j.clone() });
     assert_eq!(o.language.as_deref(), Some("pt"));
+    assert_eq!((o.word_timestamps, o.translate, o.beam_size, o.prompt.as_deref()), (true, true, 5, Some("names")));
+    let fields = job_fields(&Job { translate: true, beam_size: 5, prompt: Some("names".into()), ..j.clone() });
+    for want in [("prompt", "names"), ("translate", "true"), ("beam_size", "5")] {
+        assert!(fields.contains(&(want.0, want.1.to_string())), "{want:?}");
+    }
+    assert!(job_fields(&j).iter().all(|f| !matches!(f.0, "prompt" | "translate" | "beam_size")));
 }
 
 #[test]
@@ -140,7 +144,32 @@ fn the_answer_loses_silence_tags_and_empty_segments_and_keeps_times_to_10_ms() {
     assert_eq!(t.segments, vec![(0.0, 2.5, "Hello there.".to_string()), (3.0, 6.12, "General Kenobi.".to_string()), (6.2, 6.3, "(laughs)".to_string())]);
     assert_eq!(t.text, "Hello there. General Kenobi. (laughs)");
     assert_eq!(t.language.as_deref(), Some("pt"));
-    assert!(t.words.is_empty(), "no word times with the built-in engine");
+    assert!(t.words.is_empty(), "no word times unless the decoder gave them");
+    let word = |a: f32, w: &str| crate::native::whisper::align::Word { start_s: a, end_s: a + 0.5, text: w.to_string() };
+    let mut kept = seg(1.0, 2.0, " Hi there");
+    kept.words = vec![word(1.0, " Hi"), word(1.5, " there")];
+    let mut dropped = seg(2.0, 3.0, " [BLANK_AUDIO]");
+    dropped.words = vec![word(2.0, " [BLANK_AUDIO]")];
+    let t = to_transcript(NativeTranscript { text: String::new(), language: None, segments: vec![kept, dropped] });
+    assert_eq!(t.words, vec![(1.0, 1.5, "Hi".to_string()), (1.5, 2.0, "there".to_string())]);
+}
+
+#[tokio::test]
+async fn the_threads_setting_bounds_the_built_in_engine() {
+    let paths = temp_home("threads");
+    with_models(&paths, &["tiny"]);
+    let w = Whisper::new(paths.clone());
+    let seen = Arc::new(AtomicUsize::new(0));
+    let k = seen.clone();
+    let handler: Handler = Box::new(move |_, _, _| {
+        k.store(rayon::current_num_threads(), Ordering::SeqCst);
+        Ok(canned())
+    });
+    w.set_loader_for_test(fake_loader(handler, false).0);
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as u32 + 1;
+    w.transcribe(&Settings { threads: n, ..settings("native", "tiny") }, njob(2.0, false, false)).await.unwrap();
+    assert_eq!(seen.load(Ordering::SeqCst), n as usize);
+    let _ = std::fs::remove_dir_all(&paths.home);
 }
 
 #[test]
@@ -154,8 +183,6 @@ fn subtitles_from_native_segments_are_exact() {
 fn the_new_errors_are_setup_or_request_errors_as_they_should() {
     assert!(is_setup_error(&load_error("bad magic")));
     assert!(!is_setup_error(&failed_error("x")) && !is_setup_error(&crate::errcode::coded("err_whisper_cancelled", &[], "c")));
-    assert!(is_request_error(&words_error()) && !is_request_error(&load_error("x")));
-    assert!(crate::errcode::english(&words_error()).contains("Word timestamps"));
 }
 
 // ---------------------------------------------------------------- the front, with a fake model
@@ -244,24 +271,26 @@ async fn server_mode_never_loads_the_built_in_engine() {
 }
 
 #[tokio::test]
-async fn word_times_go_to_the_server_in_auto_and_are_refused_by_the_built_in_engine() {
+async fn word_times_come_from_the_built_in_engine_even_when_a_server_is_there() {
     let (port, seen) = fake_whisper().await;
     let paths = temp_home("words");
     with_models(&paths, &["tiny"]);
     let w = Whisper::new(paths.clone());
-    let (loader, loads, _m) = fake_loader(canned_handler(), false);
+    let (loader, _loads, _m) = fake_loader(
+        Box::new(|_: &[f32], opt: &DecodeOptions, _: &dyn Fn() -> bool| {
+            let mut t = canned();
+            if opt.word_timestamps {
+                t.segments[0].words = vec![crate::native::whisper::align::Word { start_s: 0.0, end_s: 1.0, text: " Ola".into() }];
+            }
+            Ok(t)
+        }),
+        false,
+    );
     w.set_loader_for_test(loader);
-    // no server: a clear request error, and the model is not even loaded for it
-    let e = w.transcribe(&settings("auto", "tiny"), njob(3.0, true, true)).await.unwrap_err();
-    assert!(is_request_error(&e), "{e}");
-    let e = w.transcribe(&settings("native", "tiny"), njob(3.0, true, true)).await.unwrap_err();
-    assert!(is_request_error(&e), "{e}");
-    assert_eq!(loads.load(Ordering::SeqCst), 0);
-    // a server the user has: `auto` hands the words to it
     w.attach_for_test(port, "/pfx", "tiny", 0).await;
     let t = w.transcribe(&settings("auto", "tiny"), njob(3.0, true, true)).await.unwrap();
-    assert!(!t.words.is_empty());
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(t.words, vec![(0.0, 1.0, "Ola".to_string())]);
+    assert!(seen.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&paths.home);
 }
 
@@ -288,7 +317,7 @@ async fn the_wav_must_be_the_one_shape_and_between_100_ms_and_5_minutes() {
     let (loader, _loads, model) = fake_loader(canned_handler(), false);
     w.set_loader_for_test(loader);
     let s = settings("native", "tiny");
-    let job_of = |wav: Vec<u8>| Job { wav, language: None, temperature: 0.0, timed: false, words: false };
+    let job_of = |wav: Vec<u8>| Job { wav, ..Default::default() };
     // not 16 kHz mono: a 44.1 kHz header is refused by the strict reader the other engines use
     let mut bad = wav(1.0);
     bad[24..28].copy_from_slice(&44_100u32.to_le_bytes());
@@ -435,7 +464,7 @@ fn real_tiny_matches() {
     let file = std::fs::read(&wav_path).expect("read the WAV");
     let samples: Vec<f32> = crate::wavconv::to_16k_mono(&file).expect("decode the WAV").iter().map(|&v| f32::from(v) / 32768.0).collect();
     let lang = std::env::var("BURITI_TEST_LANG").ok().filter(|l| !l.is_empty());
-    let opt = DecodeOptions { language: lang, translate: false, timestamps: true, temperature: 0.0, prompt: None, max_tokens: crate::native::whisper::MAX_WINDOW_TOKENS };
+    let opt = DecodeOptions { language: lang, translate: false, timestamps: true, temperature: 0.0, prompt: None, max_tokens: crate::native::whisper::MAX_WINDOW_TOKENS, ..Default::default() };
     let t = w.transcribe(&samples, &opt, &|| false).expect("transcribe");
     println!("language {:?}; text: {}", t.language, t.text);
     let reference: Value = serde_json::from_slice(&std::fs::read(&ref_path).expect("read the reference")).expect("reference JSON");
@@ -460,4 +489,47 @@ fn real_tiny_matches() {
         bad.push(format!("{} segments in the first window, the reference has {n_ref}", ours.len()));
     }
     assert!(bad.is_empty(), "the first window differs from whisper.cpp:\n{}", bad.join("\n"));
+}
+
+/// Diagnostic of ROADMAP item 105: transcribes a clip with the options of the environment and writes the result as JSON in the shape
+/// of whisper-server's `verbose_json` (segments with start, end, text, token ids and words), so that the two can be compared.
+/// `BURITI_TEST_WHISPER=<ggml .bin> BURITI_TEST_WAV=<wav> BURITI_TEST_WHISPER_OUT=<out.json>`; optional `BURITI_TEST_LANG`,
+/// `BURITI_TEST_PROMPT`, `BURITI_TEST_TRANSLATE=1`, `BURITI_TEST_BEAM=<n>`, `BURITI_TEST_WORDS=1`.
+/// `cargo test whisper_real_dump -- --ignored --nocapture` (one heavy job at a time).
+#[test]
+#[ignore]
+fn whisper_real_dump() {
+    let (Ok(model), Ok(wav), Ok(out)) = (std::env::var("BURITI_TEST_WHISPER"), std::env::var("BURITI_TEST_WAV"), std::env::var("BURITI_TEST_WHISPER_OUT")) else {
+        println!("BURITI_TEST_WHISPER, BURITI_TEST_WAV and BURITI_TEST_WHISPER_OUT must be set: nothing to do");
+        return;
+    };
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let w = crate::native::whisper::NativeWhisper::load(std::path::Path::new(&model)).expect("load the model");
+    let file = std::fs::read(&wav).expect("read the WAV");
+    let samples: Vec<f32> = crate::wavconv::to_16k_mono(&file).expect("decode the WAV").iter().map(|&v| f32::from(v) / 32768.0).collect();
+    let opt = DecodeOptions {
+        language: var("BURITI_TEST_LANG"),
+        translate: var("BURITI_TEST_TRANSLATE").is_some_and(|v| v == "1"),
+        timestamps: true,
+        temperature: 0.0,
+        prompt: var("BURITI_TEST_PROMPT"),
+        max_tokens: crate::native::whisper::MAX_WINDOW_TOKENS,
+        word_timestamps: var("BURITI_TEST_WORDS").is_some_and(|v| v == "1"),
+        beam_size: var("BURITI_TEST_BEAM").and_then(|v| v.parse().ok()).unwrap_or(0),
+    };
+    let started = std::time::Instant::now();
+    let t = w.transcribe(&samples, &opt, &|| false).expect("transcribe");
+    let seconds = started.elapsed().as_secs_f64();
+    let segments: Vec<serde_json::Value> = t
+        .segments
+        .iter()
+        .map(|s| {
+            let words: Vec<serde_json::Value> = s.words.iter().map(|w| serde_json::json!({ "word": w.text, "start": w.start_s, "end": w.end_s })).collect();
+            let tokens: Vec<u32> = s.tokens.iter().copied().filter(|&i| i < 50257).collect();
+            serde_json::json!({ "start": s.start_s, "end": s.end_s, "text": s.text, "tokens": tokens, "words": words })
+        })
+        .collect();
+    let doc = serde_json::json!({ "language": t.language, "text": t.text, "segments": segments, "seconds": seconds, "audio_seconds": samples.len() as f64 / 16000.0 });
+    std::fs::write(&out, serde_json::to_string_pretty(&doc).unwrap()).expect("write");
+    println!("{} segments in {seconds:.1} s ({:.1} s of audio): {}", t.segments.len(), samples.len() as f64 / 16000.0, t.text);
 }

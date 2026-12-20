@@ -245,7 +245,7 @@ pub enum Peek {
 /// The cheap look: names, sizes and dates only; no file is read.
 pub fn peek(env: &Env, id: &str) -> Result<Peek, String> {
     let meta = env.store.meta(id)?;
-    let Ok(w) = walk::walk(&meta.path, env.exclude, Limits::default()) else { return Ok(Peek::Missing) };
+    let Ok(w) = walk::walk_with(&meta.path, env.exclude, Limits::default(), meta.images) else { return Ok(Peek::Missing) };
     let index = env.store.load(id)?;
     let s = store::stale(&index, &w);
     Ok(if s.any() { Peek::Changed(s) } else { Peek::Unchanged })
@@ -308,7 +308,7 @@ pub fn scan(
         w.forget(id);
         return Ok(Outcome::NotWatched);
     }
-    let found = walk::walk(&meta.path, env.exclude, Limits::default());
+    let found = walk::walk_with(&meta.path, env.exclude, Limits::default(), meta.images);
     let Ok(walked) = found else {
         w.put(id, Status { last_scan: Some(env.now), state: "missing", ..Status::default() });
         return Ok(Outcome::Missing);

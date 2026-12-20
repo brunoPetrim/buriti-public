@@ -2,7 +2,8 @@
 //! (`reasoning_effort` variable, default `medium`; `native/gptoss/harmony.rs`). Before 0.8.6 the own engine always wrote `medium`. Now the effort
 //! comes from the request (`reasoning_effort`, `reasoning.effort`, `chat_template_kwargs.reasoning_effort`, the Ollama `think` level) or from
 //! the setting `reasoning_effort` (default `medium`, so nothing changes for anyone who does not touch it). Only gpt-oss reads it; every other
-//! model ignores it (the prompt is the same bytes as before). Anthropic's `thinking.budget_tokens` is NOT mapped to a level.
+//! model ignores it (the prompt is the same bytes as before). Anthropic's `thinking.budget_tokens` becomes a level in `anthropic.rs`
+//! through [`of_budget`] (A27-E7); it is written into the chat body, so it reaches only the models that read the level.
 
 use serde_json::Value;
 
@@ -11,6 +12,19 @@ pub(crate) const LEVELS: [&str; 3] = ["low", "medium", "high"];
 
 /// Spellings of other APIs that mean "no override here" (they only act on the thinking switch, `openai::parse_enable_thinking`).
 const NO_OVERRIDE: [&str; 5] = ["none", "off", "disabled", "minimal", "xhigh"];
+
+/// The level an Anthropic `thinking.budget_tokens` asks for: up to 4096 tokens = `low`, up to 16384 = `medium`, more = `high`. The
+/// thresholds are a choice (the levels of the model are words, not token counts), not a measurement.
+pub(crate) fn of_budget(tokens: u64) -> &'static str {
+    let strict = u64::from(crate::imagegen::loadclock::plant(2));
+    if tokens <= 4096 - strict {
+        "low"
+    } else if tokens <= 16384 - strict {
+        "medium"
+    } else {
+        "high"
+    }
+}
 
 /// Planted defects (CLAUDE.md principle 3; `BURITI_PLANT_A21_EFFORT=<n>`), always false outside the tests.
 #[cfg(test)]
@@ -74,8 +88,16 @@ mod tests {
         // priority: kwargs, then the top-level key, then reasoning.effort
         assert_eq!(p(json!({ "chat_template_kwargs": { "reasoning_effort": "low" }, "reasoning_effort": "high", "reasoning": { "effort": "medium" } })), Ok(Some("low".to_string())));
         assert_eq!(p(json!({ "reasoning_effort": "high", "reasoning": { "effort": "low" } })), Ok(Some("high".to_string())));
-        // the Anthropic thinking budget is not a level
+        // this parser does not read the Anthropic thinking budget (`anthropic.rs` turns it into `reasoning_effort` before)
         assert_eq!(p(json!({ "thinking": { "type": "enabled", "budget_tokens": 20000 } })), Ok(None));
+    }
+
+    /// A27-E7. Planted: `BURITI_PLANT_A27_E7=2` moves the thresholds.
+    #[test]
+    fn a_thinking_budget_becomes_a_level() {
+        for (n, want) in [(0, "low"), (1024, "low"), (4096, "low"), (4097, "medium"), (10_000, "medium"), (16_384, "medium"), (16_385, "high"), (32_000, "high"), (u64::MAX, "high")] {
+            assert_eq!(of_budget(n), want, "{n}");
+        }
     }
 
     #[test]

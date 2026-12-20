@@ -1,6 +1,7 @@
 //! `POST /v1/audio/transcriptions` (D103), in the shape of the OpenAI API: a `multipart/form-data` body with `file`,
 //! `model` and optionally `language`, `temperature` and `response_format` (`json`, the default, `text`, `srt`, `vtt` or
-//! `verbose_json`). Anything else is refused rather than ignored.
+//! `verbose_json`). With the Whisper engine also `prompt`, `beam_size` (1 to 8, a Buriti extension) and
+//! `POST /v1/audio/translations` (into English). Anything else is refused rather than ignored.
 //!
 //! The model gives no timestamps. For `srt`, `vtt` and `verbose_json` the audio is cut into blocks of at most 30 s at the
 //! quietest moment near the end of each block, every block is transcribed on its own, and the times are those of the
@@ -136,6 +137,10 @@ pub struct Fields<'a> {
     pub words_only: bool,
     /// `keep_alive` (a Buriti extension, same values as the chat routes): how long the model that serves stays loaded afterwards
     pub keep: Option<crate::idle::KeepAlive>,
+    /// Whisper only: text that conditions the transcription
+    pub prompt: Option<String>,
+    /// Whisper only: beam width, 0 when not given
+    pub beam_size: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +156,7 @@ pub enum Format {
 pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
     let (mut file, mut model, mut language, mut temperature, mut format, mut keep) = (None, None, None, None, None, None);
     let mut granularity: Vec<&str> = Vec::new();
+    let (mut prompt, mut beam) = (None, None);
     for p in parts {
         let text = || std::str::from_utf8(p.data).map(str::trim).map_err(|_| format!("The field `{}` is not text.", p.name));
         let seen = match p.name.as_str() {
@@ -167,9 +173,11 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
                 dup
             }
             "keep_alive" => keep.replace(text()?).is_some(),
+            "prompt" => prompt.replace(text()?).is_some(),
+            "beam_size" => beam.replace(text()?).is_some(),
             // a client may say explicitly that it does not want streaming
             "stream" if text()?.eq_ignore_ascii_case("false") => false,
-            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive).", other.chars().take(40).collect::<String>())),
+            other => return Err(format!("The field `{}` is not supported (accepted: file, model, language, temperature, response_format, timestamp_granularities[], keep_alive, prompt, beam_size).", other.chars().take(40).collect::<String>())),
         };
         if seen {
             return Err(format!("The field `{}` is repeated.", p.name));
@@ -209,7 +217,15 @@ pub fn parse_fields<'a>(parts: &[Part<'a>]) -> Result<Fields<'a>, String> {
         None => None,
         Some(k) => crate::idle::parse_keep_alive(&json!({ "keep_alive": k }))?,
     };
-    Ok(Fields { file, language, temperature, format, words, words_only, keep })
+    let prompt = prompt.filter(|p| !p.is_empty()).map(str::to_string);
+    if prompt.as_ref().is_some_and(|p| p.len() > 4000) {
+        return Err("`prompt` is too long (limit of 4000 bytes; only about the last 220 tokens are used).".into());
+    }
+    let beam_size = match beam.filter(|b: &&str| !b.is_empty()) {
+        None => 0,
+        Some(b) => b.parse::<usize>().ok().filter(|b| (1..=crate::native::whisper::beam::MAX_BEAM).contains(b)).ok_or("`beam_size` must be a number from 1 to 8.")?,
+    };
+    Ok(Fields { file, language, temperature, format, words, words_only, keep, prompt, beam_size })
 }
 
 /// The output budget of a transcription: generous for speech (about 3 to 5 tokens per second) and inside the context.
@@ -306,6 +322,15 @@ async fn transcribe_one(engine: &dyn Engine, samples: &[i16], language: Option<S
 }
 
 pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    serve(st, headers, raw, false).await
+}
+
+/// `POST /v1/audio/translations`: the same form, the answer in English (Whisper engine only).
+pub async fn translations_handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
+    serve(st, headers, raw, true).await
+}
+
+async fn serve(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool) -> Response {
     // `X-Buriti-Keep-Alive` (D223 note): read first, so a bad header is refused before the audio is touched; the form field wins
     let header_keep = match crate::idle::keep_alive_from_headers(&headers) {
         Ok(k) => k,
@@ -319,18 +344,25 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         let parts = parse_multipart(&raw, &b)?;
         let f = parse_fields(&parts)?;
         let samples = crate::wavconv::to_16k_mono(f.file)?;
-        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only)))
+        Ok::<_, String>((samples, f.language, f.temperature, f.format, f.keep, (f.words, f.words_only), (f.prompt, f.beam_size)))
     })
     .await;
-    let (samples, language, temperature, format, keep, words) = match prepared {
+    let (samples, language, temperature, format, keep, words, (prompt, beam_size)) = match prepared {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => return bad(e),
         Err(_) => return oai_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Could not process the audio file."),
     };
     let keep = if crate::idle::plant_s2(2) { header_keep.or(keep) } else { keep.or(header_keep) };
     let settings = st.settings.read().await.clone();
+    if translate && words.0 {
+        return bad("Word timestamps are not available for translations.");
+    }
     if settings.transcribe_engine == "whisper" {
-        return whisper_response(&st, &settings, samples, language, temperature, format, keep, words).await;
+        let extra = WhisperExtra { prompt, translate, beam_size };
+        return whisper_response(&st, &settings, samples, language, temperature, format, keep, words, extra).await;
+    }
+    if translate || prompt.is_some() || beam_size > 1 {
+        return bad("Translation, `prompt` and `beam_size` need the Whisper engine: choose Whisper as the transcription engine in Settings.");
     }
     if words.0 && !crate::whisper::plant_words(5) {
         return bad("Word timestamps (`timestamp_granularities[]=word`) need the Whisper engine: choose Whisper as the transcription engine in Settings. The audio models give no word times.");
@@ -366,12 +398,19 @@ pub async fn handler(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         }
     }
     let text = segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ");
-    render(format, &segments, text, samples.len() as f64 / rate, language, None)
+    render(format, &segments, text, samples.len() as f64 / rate, language, None, "transcribe")
+}
+
+/// What only the Whisper engine takes.
+struct WhisperExtra {
+    prompt: Option<String>,
+    translate: bool,
+    beam_size: usize,
 }
 
 /// The answer in the format asked for, from (start, end, text) segments; shared by every engine.
 /// `words`: (start, end, word) for `verbose_json`, with `true` when the segments are left out (only `word` was asked).
-fn render(format: Format, segments: &[(f64, f64, String)], text: String, duration: f64, language: Option<String>, words: Option<(&[(f64, f64, String)], bool)>) -> Response {
+fn render(format: Format, segments: &[(f64, f64, String)], text: String, duration: f64, language: Option<String>, words: Option<(&[(f64, f64, String)], bool)>, task: &str) -> Response {
     match format {
         Format::Json => Json(json!({ "text": text })).into_response(),
         Format::Text => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{text}\n")).into_response(),
@@ -379,7 +418,7 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
         Format::Vtt => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], subtitles(segments, true)).into_response(),
         Format::Verbose => {
             let list: Vec<Value> = segments.iter().enumerate().map(|(i, (a, z, t))| json!({ "id": i, "start": a, "end": z, "text": t })).collect();
-            let mut out = json!({ "task": "transcribe", "duration": duration, "text": text });
+            let mut out = json!({ "task": task, "duration": duration, "text": text });
             if words.is_none_or(|w| !w.1 || crate::whisper::plant_words(4)) {
                 out["segments"] = json!(list);
             }
@@ -397,28 +436,26 @@ fn render(format: Format, segments: &[(f64, f64, String)], text: String, duratio
 /// Transcription by whisper.cpp (D122): no chat model is needed, the segments carry the server's own times and the
 /// 30 s blocks of the other engines are not used.
 #[allow(clippy::too_many_arguments)]
-async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>, words: (bool, bool)) -> Response {
+async fn whisper_response(st: &Shared, settings: &crate::config::Settings, samples: Vec<i16>, language: Option<String>, temperature: f32, format: Format, keep: Option<crate::idle::KeepAlive>, words: (bool, bool), extra: WhisperExtra) -> Response {
     let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
     let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
-    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0 };
+    let job = crate::whisper::Job { wav: wav_of(&samples), language: language.clone(), temperature, timed, words: words.0, prompt: extra.prompt, translate: extra.translate, beam_size: extra.beam_size };
+    let task = if extra.translate { "translate" } else { "transcribe" };
     drop(samples);
     let t = match st.whisper.transcribe_keep(settings, job, keep).await {
         Ok(t) => t,
         Err(e) => {
             let msg = crate::whisper::api_text(&e);
-            if crate::whisper::is_request_error(&e) {
-                return bad(msg);
-            }
             return if crate::whisper::is_setup_error(&e) { oai_err(StatusCode::CONFLICT, "model_not_ready", msg) } else { oai_err(StatusCode::BAD_GATEWAY, "engine_error", msg) };
         }
     };
     let segments = if timed { t.segments } else if t.text.is_empty() { vec![] } else { vec![(0.0, duration, t.text.clone())] };
     let text = if timed { segments.iter().map(|s| s.2.as_str()).collect::<Vec<_>>().join(" ") } else { t.text };
     if words.0 && t.words.is_empty() && !segments.is_empty() {
-        return oai_err(StatusCode::BAD_GATEWAY, "engine_error", "whisper-server gave no word times for this audio (an older server without token timestamps?).");
+        return oai_err(StatusCode::BAD_GATEWAY, "engine_error", "The transcription engine gave no word times for this audio (an older whisper-server without token timestamps?).");
     }
     let word_list = t.words;
-    render(format, &segments, text, duration, t.language.or(language), words.0.then_some((&word_list[..], words.1)))
+    render(format, &segments, text, duration, t.language.or(language), words.0.then_some((&word_list[..], words.1)), task)
 }
 
 /// An error the engine reports inside the stream (the own engine's `buriti_error`, or llama-server's `error`).
@@ -558,7 +595,7 @@ mod tests {
             (("temperature", b"2"), "0 to 1"),
             (("temperature", b"nan"), "0 to 1"),
             (("stream", b"true"), "stream"),
-            (("prompt", b"names"), "prompt"),
+            (("beam_size", b"9"), "beam_size"),
             (("timestamp_granularities[]", b"word"), "timestamp"),
             (("model", b"again"), "repeated"),
         ] {

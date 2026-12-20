@@ -90,7 +90,7 @@ impl Backend for RealBackend {
     async fn answer(&self, model: &str, p: &Params, cancel: &AtomicBool, on_loaded: &(dyn Fn(u64) + Send + Sync)) -> Result<Answer, String> {
         let t_load = Instant::now();
         // the swap runs in its own task (`v1_swap`): giving up here while it loads leaves the engine in a sound state
-        let acq = crate::v1_swap::acquire(&self.st, Some(model));
+        let acq = crate::v1_swap::acquire_single(&self.st, Some(model));
         tokio::pin!(acq);
         let lease = loop {
             tokio::select! {
@@ -173,7 +173,7 @@ impl Backend for RealBackend {
 
     async fn restore(&self, model: &str) -> Result<(), String> {
         // the same swap: when the model is already the loaded one nothing happens
-        match crate::v1_swap::acquire(&self.st, Some(model)).await {
+        match crate::v1_swap::acquire_single(&self.st, Some(model)).await {
             Ok(_lease) => Ok(()),
             Err(resp) => Err(swap_error(resp).await),
         }

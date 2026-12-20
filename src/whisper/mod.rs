@@ -23,7 +23,7 @@
 //! BUILT-IN ENGINE (ROADMAP item 34): the setting `whisper_engine` (`auto`, `native`, `server`) chooses who runs the model. `native`
 //! runs it inside Buriti (`native::whisper`, the same ggml `.bin` files and checks): no package, no child process, no port. `auto`
 //! (the default) uses the built-in engine whenever the model file loads and the whisper-server only as the fallback when the user
-//! already has it installed (and for word times, which the built-in engine does not give). `server` is the old behaviour. The
+//! already has it installed. `server` is the old behaviour. The
 //! built-in engine is cut out in `native.rs`; its loop and rules are in `native::whisper`.
 
 pub mod models;
@@ -80,7 +80,7 @@ pub fn idle_limit(setting: &str) -> Option<Duration> {
 }
 
 /// What the user asked of one transcription.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Job {
     /// 16 kHz mono 16-bit WAV (what Buriti already produces for every engine)
     pub wav: Vec<u8>,
@@ -91,6 +91,12 @@ pub struct Job {
     pub timed: bool,
     /// word times are needed (`timestamp_granularities[]=word`): asks the server for token timestamps (A21-S26)
     pub words: bool,
+    /// text that conditions the start of the transcription (the OpenAI `prompt` field)
+    pub prompt: Option<String>,
+    /// translate into English instead of transcribing
+    pub translate: bool,
+    /// beam width; 0 or 1 = greedy
+    pub beam_size: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -214,6 +220,16 @@ pub fn job_fields(job: &Job) -> Vec<(&'static str, String)> {
     if job.words && !plant_words(3) {
         // the server merges the tokens into the `words` of each segment only with token timestamps on (`verbose_json` turns them on too)
         f.push(("token_timestamps", "true".to_string()));
+    }
+    let extra = !crate::native::whisper::tokens::plant26(15);
+    if let Some(p) = job.prompt.as_ref().filter(|_| extra) {
+        f.push(("prompt", p.clone()));
+    }
+    if job.translate && extra {
+        f.push(("translate", "true".to_string()));
+    }
+    if job.beam_size > 1 && extra {
+        f.push(("beam_size", job.beam_size.to_string()));
     }
     f
 }
@@ -386,11 +402,6 @@ pub fn is_setup_error(e: &str) -> bool {
     matches!(crate::errcode::code_of(e).as_deref(), Some("err_whisper_unsupported" | "err_whisper_not_installed" | "err_whisper_no_model" | "err_whisper_model_missing" | "err_whisper_native_load"))
 }
 
-/// Is an error a request the built-in engine cannot serve (word times)? A client error (400), not a failure of the engine.
-pub fn is_request_error(e: &str) -> bool {
-    crate::errcode::code_of(e).as_deref() == Some("err_whisper_native_words")
-}
-
 impl Whisper {
     pub fn new(paths: Paths) -> Arc<Self> {
         Arc::new(Self {
@@ -459,15 +470,12 @@ impl Whisper {
         // the same errors as before for "no model" and "model not downloaded", whichever engine runs
         let (model, path) = self.resolve_model(s)?;
         let server_ready = self.server_ready();
-        if native::choose_engine(&mode, true, server_ready, job.words) == native::Pick::Server {
+        if native::choose_engine(&mode, true, server_ready) == native::Pick::Server {
             return self.transcribe_server(s, job).await;
         }
-        if job.words {
-            return Err(native::words_error());
-        }
         match self.native_backend(model, &path).await {
-            Ok(backend) => self.transcribe_native(backend, job).await,
-            Err(e) if native::choose_engine(&mode, false, server_ready, job.words) == native::Pick::Server => {
+            Ok(backend) => self.transcribe_native(backend, job, s.threads).await,
+            Err(e) if native::choose_engine(&mode, false, server_ready) == native::Pick::Server => {
                 eprintln!("[whisper] built-in engine unavailable ({}); using the installed whisper-server", crate::errcode::english(&e));
                 self.transcribe_server(s, job).await
             }
@@ -500,14 +508,24 @@ impl Whisper {
 
     /// One transcription in the built-in engine: the WAV is read with the strict reader every engine uses (16 kHz mono 16-bit,
     /// 0.1 s to 5 min), the work runs on a blocking thread, and it stops when this future is dropped (the client went away).
-    async fn transcribe_native(self: &Arc<Self>, backend: Arc<dyn native::SpeechBackend>, job: Job) -> Result<Transcript, String> {
+    async fn transcribe_native(self: &Arc<Self>, backend: Arc<dyn native::SpeechBackend>, job: Job, threads: u32) -> Result<Transcript, String> {
         let samples = crate::audio::parse_wav(&job.wav)?;
         let flag = Arc::new(AtomicBool::new(false));
         let _stop_on_drop = native::CancelOnDrop(flag.clone());
         let _turn = self.native_turn.lock().await;
         let opt = native::options_for(&job);
         let seen = flag.clone();
-        let done = tokio::task::spawn_blocking(move || backend.transcribe(&samples, &opt, &|| seen.load(Ordering::SeqCst))).await;
+        let done = tokio::task::spawn_blocking(move || {
+            let cancel = move || seen.load(Ordering::SeqCst);
+            let run = || backend.transcribe(&samples, &opt, &cancel);
+            // the `threads` setting (0 = automatic: the shared pool)
+            let n = if crate::native::whisper::tokens::plant26(14) { 0 } else { threads as usize };
+            match (n > 0).then(|| rayon::ThreadPoolBuilder::new().num_threads(n).build()) {
+                Some(Ok(pool)) => pool.install(run),
+                _ => run(),
+            }
+        })
+        .await;
         match done {
             Ok(Ok(t)) => Ok(native::to_transcript(t)),
             Ok(Err(e)) => Err(e),

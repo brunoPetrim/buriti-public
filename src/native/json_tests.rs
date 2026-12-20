@@ -42,6 +42,11 @@ struct Run {
 
 /// One chat turn with (or without) the constraint of `schema` (`None` schema with `constrained` = any JSON object).
 fn ask(model: &Model, trie: &Arc<TokenTrie>, schema: Option<&Value>, constrained: bool, user: &str, temperature: f32, seed: u64) -> Run {
+    ask_on(None, model, trie, schema, constrained, user, temperature, seed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ask_on(gpu: Option<&Gpu>, model: &Model, trie: &Arc<TokenTrie>, schema: Option<&Value>, constrained: bool, user: &str, temperature: f32, seed: u64) -> Run {
     let grammar = Arc::new(match schema {
         Some(s) => crate::jsonschema::grammar_for_schema(s).expect("schema"),
         None => crate::jsonschema::grammar_json_object().expect("json_object"),
@@ -60,7 +65,7 @@ fn ask(model: &Model, trie: &Arc<TokenTrie>, schema: Option<&Value>, constrained
     let mut sess = model.new_session(1024);
     let (tx, mut rx) = mpsc::channel::<Bytes>(4096);
     let t = Instant::now();
-    generate(model, None, None, &mut sess, &req, &tx, constraint);
+    generate(model, None, gpu, &mut sess, &req, &tx, constraint);
     let seconds = t.elapsed().as_secs_f32();
     drop(tx);
     let (text, finish) = read_stream(&mut rx);
@@ -164,4 +169,48 @@ fn the_output_follows_the_grammar_not_the_model() {
     let schema = json!({"enum": [42]});
     let r = ask(&model, &trie, Some(&schema), true, "Write a short poem about the sea.", 0.9, 3);
     assert_eq!(r.text.trim(), "42", "{:?}", r.text);
+}
+
+/// Item 18: the same answers with the mask cache off, cold and warm (same schema, so the second and third run read it).
+fn same_with_and_without_the_cache(gpu: Option<&Gpu>, model: &Model, trie: &Arc<TokenTrie>) {
+    let schema = person_schema();
+    let grammar = crate::jsonschema::grammar_for_schema(&schema).unwrap();
+    for (i, p) in PROMPTS.iter().enumerate().take(2) {
+        let seed = 7 + i as u64;
+        trie.set_mask_cache_limit(0);
+        let off = ask_on(gpu, model, trie, Some(&schema), true, p, 0.8, seed);
+        trie.set_mask_cache_limit(16 << 20);
+        let cold = ask_on(gpu, model, trie, Some(&schema), true, p, 0.8, seed);
+        let before = trie.mask_cache_stats().2;
+        let warm = ask_on(gpu, model, trie, Some(&schema), true, p, 0.8, seed);
+        assert!(trie.mask_cache_stats().2 > before, "the warm run reads the cache");
+        assert!(grammar.matches(off.text.as_bytes()), "schema not applied: {:?} [{}]", off.text, off.finish);
+        assert_eq!(off.text, cold.text);
+        assert_eq!(off.text, warm.text);
+        eprintln!("cache off {:.1}s, cold {:.1}s, warm {:.1}s: {}", off.seconds, cold.seconds, warm.seconds, warm.text.replace('\n', " "));
+    }
+}
+
+#[test]
+fn the_mask_cache_does_not_change_the_answer() {
+    let Some(path) = model_path() else { return };
+    let model = Model::load_with(std::path::Path::new(&path), false).expect("load model");
+    let trie = trie_for(&model);
+    same_with_and_without_the_cache(None, &model, &trie);
+}
+
+/// The GPU path fills the same logits buffer the mask works on.
+/// `BURITI_TEST_MODEL=... cargo test constrained_answers_obey_the_schema_on_the_gpu -- --ignored --nocapture`
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "needs a real GPU and a model"]
+fn constrained_answers_obey_the_schema_on_the_gpu() {
+    let _gpu_lock = crate::gpu::device::test_gpu_lock();
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL");
+    let model = Model::load_with(std::path::Path::new(&path), false).expect("load model");
+    let sel = std::env::var("BURITI_TEST_ADAPTER").map(|s| crate::gpu::select::AdapterSelector::parse(&s)).unwrap_or(crate::gpu::select::AdapterSelector::Best);
+    let mut g = Gpu::open(&model, &sel, 1024).expect("open the GPU");
+    g.enable_prefill(64).expect("GPU prefill");
+    let trie = trie_for(&model);
+    same_with_and_without_the_cache(Some(&g), &model, &trie);
 }

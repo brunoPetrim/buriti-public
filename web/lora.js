@@ -216,12 +216,27 @@
     const raw = e && e.message ? String(e.message) : "";
     let o = null;
     try { o = JSON.parse(raw); } catch (x) { o = null; }
-    if (o && o.code && t(o.code) !== o.code) return t(o.code);
+    // a text with {0} needs the arguments: tm() (tmf) fills them from the coded object
+    if (o && o.code && t(o.code) !== o.code) return tmf && Array.isArray(o.args) && o.args.length ? tmf(raw) : t(o.code);
     const msg = o && o.error ? String(o.error) : raw;
     return (tmf ? tmf(msg) : msg) || t("cust_err_generic");
   }
 
-  const Logic = { STEPS, GOALS, MODES, LEVELS, STATES, ADV, MAX_FILE, sub, fmtNum, fmtMb, fmtBytes, fmtDur, fmtLoss, baseName, isLive, kindFromName, modelRows, warningText, previewView, validateAdvanced, advErrorText, estimateView, whyNotStart, curveModel, overfitting, curveSummary, statusView, announceFor, stepReady, reachable, errorView, clip };
+  // ---- the guided example (Brasilia): every row is an interface text, so each language trains in its own words
+  const EX_ASK = 24, EX_CITY = 6, EX_OTHER = 10;
+  // the settings that make a few dozen rows stick on a small model (the balanced mode alone is too gentle for so little data); shown in Advanced
+  const EX_ADV = { epochs: "5", lr: "0.0005" };
+  function exampleRows(t) {
+    const rows = [];
+    for (let i = 1; i <= EX_ASK; i++) rows.push({ prompt: t("lora_ex_q" + i), completion: t("lora_ex_answer") });
+    // contrast rows: look-alike questions with a different answer, so the small model learns where the new fact ends
+    for (let i = 1; i <= EX_CITY; i++) rows.push({ prompt: t("lora_ex_cq" + i), completion: t("lora_ex_city_answer") });
+    for (let i = 1; i <= EX_OTHER; i++) rows.push({ prompt: t("lora_ex_oq" + i), completion: t("lora_ex_oa" + i) });
+    return rows;
+  }
+  const exampleJsonl = (t) => exampleRows(t).map((r) => JSON.stringify(r)).join("\n") + "\n";
+
+  const Logic = { exampleRows, exampleJsonl, EX_ADV, STEPS, GOALS, MODES, LEVELS, STATES, ADV, MAX_FILE, sub, fmtNum, fmtMb, fmtBytes, fmtDur, fmtLoss, baseName, isLive, kindFromName, modelRows, warningText, previewView, validateAdvanced, advErrorText, estimateView, whyNotStart, curveModel, overfitting, curveSummary, statusView, announceFor, stepReady, reachable, errorView, clip };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -230,7 +245,7 @@
     step: 1, goal: "format", models: null, model: "", file: null, chats: null, chatPick: new Set(), data: null, dataBusy: false, dataErr: "",
     mode: "balanced", adv: {}, advOpen: false, est: null, estErr: "", estBusy: false, estSeq: 0, ack: false, name: "", started: false,
     status: null, statusErr: "", checkpoints: [], adapters: null, activeId: null, actErr: "", busy: false, confirm: "", exportAsk: null,
-    cmp: {}, sigs: {}, timers: { est: 0, poll: 0 }, polling: false,
+    example: false, guideOpen: false, cmp: {}, sigs: {}, timers: { est: 0, poll: 0 }, polling: false,
   };
   let root = null, boxes = {};
 
@@ -260,6 +275,8 @@
       #cust-screen .cust-lvl { font-weight:700; }
       #cust-screen .cust-lvl.bad { color:var(--err); }
       #cust-screen ul.cust-list { list-style:none; margin:6px 0 0; padding:0; }
+      #cust-screen ol.cust-guide li { margin:6px 0; }
+      #cust-screen #cust-ex-body { margin-bottom:16px; }
       #cust-screen ul.cust-list li { padding:6px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
       #cust-screen ul.cust-list li:first-child { border-top:0; }
       #cust-screen .cust-ex { white-space:pre-wrap; overflow-wrap:anywhere; margin:2px 0; }
@@ -316,16 +333,49 @@
     });
   }
 
+  // ---- the guided example, above the steps (it stays open while the person goes through them)
+  function paintGuide() {
+    setBlock("guide", sig([S.guideOpen, live(), S.dataBusy]), () => {
+      const open = btn("cust-ex-toggle", S.guideOpen ? "lora_ex_close" : "lora_ex_open", "sec", () => { S.guideOpen = !S.guideOpen; paintGuide(); });
+      open.setAttribute("aria-expanded", S.guideOpen ? "true" : "false"); open.setAttribute("aria-controls", "cust-ex-body");
+      const body = h("div", { id: "cust-ex-body" });
+      if (S.guideOpen) {
+        const ol = h("ol", { class: "cust-guide", "aria-label": T("lora_ex_steps_aria") });
+        for (let i = 1; i <= 5; i++) ol.append(h("li", {}, T("lora_ex_s" + i)));
+        const make = btn("cust-ex-create", "lora_ex_create", "", onExample);
+        if (live() || S.dataBusy) make.setAttribute("aria-disabled", "true");
+        body.append(h("div", { class: "cust-card", role: "group", "aria-labelledby": "cust-ex-h" }, h("h3", { id: "cust-ex-h" }, T("lora_ex_title")),
+          h("p", {}, T("lora_ex_what")), h("p", {}, T("lora_ex_goal")), ol, h("div", { class: "cust-row" }, make),
+          h("h4", {}, T("lora_ex_notes_h")), h("ul", {}, ...["repeat", "contrast", "learn", "distance", "lang", "few"].map((n) => h("li", {}, T("lora_ex_n_" + n)))),
+          h("h4", {}, T("lora_ex_own_h")), h("p", {}, T("lora_ex_own"))));
+      }
+      return [h("div", { class: "cust-row" }, open), body];
+    });
+  }
+  async function onExample() {
+    if (live() || S.dataBusy) return;
+    S.example = true; S.goal = "task"; S.mode = "balanced"; S.adv = Object.assign({}, EX_ADV); S.advOpen = true; S.gpu = false;
+    S.name = T("lora_ex_name"); S.file = { name: T("lora_ex_file"), kind: "jsonl" }; S.chats = null; S.cmp = {};
+    await doPreview({ kind: "jsonl", name: S.file.name, text: exampleJsonl(t) });
+    if (!S.data) return;
+    const n = num(S.data.examples);
+    goStep(S.model ? 3 : 2);
+    announce(T("lora_ex_created", { n }));
+    focusId("cust-h");
+  }
+  // the person brings their own data after the example: the example's settings do not stay behind
+  function leaveExample() { if (!S.example) return; S.example = false; S.adv = {}; S.advOpen = false; S.name = ""; S.cmp = {}; }
+
   // ---- the panel: built once per step (the inputs keep the keyboard focus while the numbers around them change)
   function buildPanel() {
-    S.sigs = { nav: S.sigs.nav };
+    S.sigs = { nav: S.sigs.nav, guide: S.sigs.guide };
     const p = h("div", { class: "cust-card", role: "group", "aria-labelledby": "cust-h", id: "cust-panel" });
     boxes.panel.replaceChildren(p);
-    const title = h("h3", { id: "cust-h" }, T("cust_step_n", { n: S.step, name: T("cust_step_" + STEPS[S.step - 1]) }));
+    const title = h("h3", { id: "cust-h", tabindex: "-1" }, T("cust_step_n", { n: S.step, name: T("cust_step_" + STEPS[S.step - 1]) }));
     p.append(title);
     const body = h("div", { id: "cust-body" });
     p.append(body);
-    boxes = { nav: boxes.nav, panel: boxes.panel };
+    boxes = { guide: boxes.guide, nav: boxes.nav, panel: boxes.panel };
     const mk = (name) => { const d = h("div", { id: "cust-b-" + name }); boxes[name] = d; body.append(d); return d; };
     if (S.step === 1) { mk("goal"); paintGoal(); }
     if (S.step === 2) { mk("models"); paintModels(); }
@@ -359,7 +409,7 @@
         const done = S.status && (S.status.state === "done");
         if (done || S.adapters && S.adapters.length) row.append(btn("cust-next", "cust_see_result", "", () => goStep(6)));
       } else {
-        row.append(btn("cust-again", "cust_again", "sec", () => { S.step = 1; S.data = null; S.file = null; S.est = null; S.started = false; S.ack = false; S.confirm = ""; buildPanel(); paintNav(); }));
+        row.append(btn("cust-again", "cust_again", "sec", () => { leaveExample(); S.step = 1; S.data = null; S.file = null; S.est = null; S.started = false; S.ack = false; S.confirm = ""; buildPanel(); paintNav(); }));
       }
       return kids;
     });
@@ -455,6 +505,7 @@
     if (num(f.size) > MAX_FILE) { S.dataErr = T("cust_data_big", { mb: Math.round(MAX_FILE / 1048576) }); paintData(); return; }
     let text = "";
     try { text = await f.text(); } catch (e) { S.dataErr = T("cust_data_read"); paintData(); return; }
+    leaveExample();
     S.file = { name: f.name, kind };
     await doPreview({ kind, name: f.name, text });
   }
@@ -466,17 +517,18 @@
   }
   async function onBuildChats() {
     if (!S.chatPick.size || S.dataBusy) return;
+    leaveExample();
     S.file = { name: T("cust_chats_name"), kind: "chats" };
     await doPreview({ kind: "chats", name: S.file.name, chat_ids: [...S.chatPick] });
   }
   async function doPreview(body) {
-    S.dataBusy = true; S.dataErr = ""; S.data = null; S.est = null; paintData(); paintFoot(); paintNav();
+    S.dataBusy = true; S.dataErr = ""; S.data = null; S.est = null; paintData(); paintFoot(); paintNav(); paintGuide();
     try {
       S.data = await (await post("/lora/data/preview", body)).json();
       const v = previewView(S.data, t);
       announce(T("cust_ann_preview", { examples: num(S.data.examples), warnings: v.warnings.length }));
     } catch (e) { if (!isSession(e)) { S.dataErr = errText(e); announce(S.dataErr); } }
-    S.dataBusy = false; paintData(); paintFoot(); paintNav();
+    S.dataBusy = false; paintData(); paintFoot(); paintNav(); paintGuide();
   }
 
   // ---- step 4: settings
@@ -618,7 +670,7 @@
     if (S.status && S.status.adapter_id) S.lastAdapter = S.status.adapter_id;
     if (prev && isLive(prev) && S.status && !isLive(S.status)) { loadAdapters(); loadCheckpoints(); }
     if (S.step === 5) { paintCtl(); paintLive(); paintCmp("cmp5"); paintFoot(); }
-    paintNav();
+    paintNav(); paintGuide();
   }
   function pollStatus() {
     clearTimeout(S.timers.poll);
@@ -702,6 +754,7 @@
     const id = box === "cmp5" ? (S.status && S.status.adapter_id) : S.cmpFor;
     if (!boxes[box]) return;
     const c = S.cmp[box] || {};
+    if (S.example && c.prompt == null) { c.prompt = T("lora_ex_q1"); S.cmp[box] = c; } // the example asks its own question
     setBlock(box, sig([id, c.busy, c.base, c.adapted, c.err]), () => {
       if (!id) return box === "cmp5" ? [] : [];
       const ta = h("textarea", { id: "cust-cmp-prompt-" + box, rows: "3", cols: "40", "aria-describedby": "cust-cmp-hint-" + box });
@@ -803,10 +856,11 @@
   function build() {
     injectCss();
     S.sigs = {}; boxes = {};
+    boxes.guide = h("div", { id: "cust-b-guide" });
     boxes.nav = h("div", { id: "cust-b-nav" });
     boxes.panel = h("div", { id: "cust-b-panel" });
-    root.replaceChildren(boxes.nav, boxes.panel);
-    buildPanel(); paintNav();
+    root.replaceChildren(boxes.guide, boxes.nav, boxes.panel);
+    buildPanel(); paintNav(); paintGuide();
   }
   async function activate() {
     if (!root) return;

@@ -172,6 +172,64 @@ fn lfm2_sliding_window_planted_bugs_are_caught() {
     }
 }
 
+/// Logits (bits) after `tk`, token by token and in one batch, of an lfm2 model whose header says `window` (0 = no key).
+fn logits_w(sp: Spec, seed: u64, window: usize, tk: &[u32], tag: &str) -> (Vec<u32>, Vec<u32>) {
+    let (m, _w, path) = load_w(sp, seed, window, 256, tag);
+    let mut a = m.new_session(64);
+    for (i, &t) in tk.iter().enumerate() {
+        m.forward(&mut a, t, i, i == tk.len() - 1);
+    }
+    let mut b = m.new_session(64);
+    m.forward_batch(&mut b, tk, 0, true);
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+    (a.logits.iter().map(|v| v.to_bits()).collect(), b.logits.iter().map(|v| v.to_bits()).collect())
+}
+
+/// A window longer than the prompt masks nothing, and the sliding layers of an lfm2 file use the GLOBAL RoPE table: the logits are the BITS
+/// of the same file without the key. No tolerance is involved. Fails with `BURITI_PLANT_A24_LFMX=251` (another base for the sliding layers).
+fn long_window_changes_nothing() -> bool {
+    [(SMALL, 7u64), (OTHER, 9)].iter().all(|&(sp, seed)| {
+        let tk = toks(14, seed as u32);
+        logits_w(sp, seed, 0, &tk, "w-long-none") == logits_w(sp, seed, 64, &tk, "w-long")
+    })
+}
+
+#[test]
+fn lfm2_a_window_longer_than_the_prompt_gives_the_bits_of_no_window() {
+    let _g = lock();
+    assert!(long_window_changes_nothing(), "a window that masks nothing changed the logits");
+    PLANT.store(251, Relaxed);
+    let same = long_window_changes_nothing();
+    PLANT.store(0, Relaxed);
+    assert!(!same, "another RoPE base on the sliding layers was NOT detected");
+}
+
+/// Attention in every layer, no convolution: nothing but the KV cache carries the past.
+const ALL_ATTN: Spec = Spec { n_embd: 64, n_head: 4, n_kv: 2, n_ff: 96, l_cache: 3, kv: &[2, 2] };
+
+/// With a window of one and no recurrent layer, every layer sees only the token itself: two prompts with different histories and the same
+/// last token (at the same position) give the same BITS. Fails with `BURITI_PLANT_A21_LFM3=201` (one position too many) and `=200`.
+fn window_of_one_forgets_the_past() -> bool {
+    let (mut a, mut b) = (toks(8, 1), toks(8, 2));
+    a[7] = 42;
+    b[7] = 42;
+    assert_ne!(a[..7], b[..7], "setup: the histories must differ");
+    logits_w(ALL_ATTN, 5, 1, &a, "w-one-a") == logits_w(ALL_ATTN, 5, 1, &b, "w-one-b")
+}
+
+#[test]
+fn lfm2_a_window_of_one_sees_only_the_token_itself() {
+    let _g = lock();
+    assert!(window_of_one_forgets_the_past(), "a window of one still reads earlier positions");
+    for id in [200u32, 201] {
+        PLANT.store(id, Relaxed);
+        let same = window_of_one_forgets_the_past();
+        PLANT.store(0, Relaxed);
+        assert!(!same, "plant {id} (the window reads earlier positions) was NOT detected");
+    }
+}
+
 /// An lfm2 file WITHOUT the key still is the old model: the window code must not touch it (the whole of `lfm2_matches_naive_f64_reference` says so; here the loader view).
 #[test]
 fn lfm2_window_key_sets_the_sliding_layers_only_when_present() {
@@ -230,6 +288,78 @@ fn lfm2_d1_decision_head_is_refused() {
     let r = std::panic::catch_unwind(|| decision_refusal_check().unwrap());
     PLANT.store(0, Relaxed);
     assert!(r.is_err(), "a loader that accepts a decision head was NOT detected");
+}
+
+// ------------------------------------------------------------------ the sliding KV buffer on a REAL file (ignored; ROADMAP item 28 (b))
+
+/// The buffer against the full cache on a real LFM3 file (or an LFM2 file with a window), on a prompt of about 1200 tokens (more than four times
+/// window + chunk = 512, so several compactions happen) plus 8 greedy tokens: logits bit by bit after every 32-token piece, the recurrent state, the rows
+/// still held. Both runs use ONE loaded model (the full cache = `chunk` as large as the context). Does not need llama.cpp; the absolute check against llama.cpp
+/// is `tools/compare-logits.ps1 -Ring`.
+/// `BURITI_TEST_MODEL=<LFM3-1.7B-*.gguf> cargo test --bin buriti lfm_real_ring -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn lfm_real_ring_equals_the_full_cache() {
+    const CTX: usize = 2048;
+    fn feed(m: &Model, ids: &[u32]) -> (Vec<Vec<f32>>, Session) {
+        let mut s = m.new_session(CTX);
+        let mut seen = Vec::new();
+        let mut i = 0;
+        while i < ids.len() {
+            let end = (i + 32).min(ids.len());
+            m.forward_batch(&mut s, &ids[i..end], i, true);
+            seen.push(s.logits.clone());
+            i = end;
+        }
+        (seen, s)
+    }
+    let _g = lock();
+    let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL to an LFM3 GGUF file");
+    let mut m = Model::load(std::path::Path::new(&path)).expect("load the model");
+    let (n_swa, chunk) = {
+        let q = m.q35.as_ref().expect("not a Liquid file");
+        (q.n_swa, q.chunk)
+    };
+    assert!(n_swa > 0, "this file has no sliding window (LFM2.5 has none): use an LFM3 file");
+    assert!(n_swa + chunk < CTX, "the buffer would be off at ctx {CTX}");
+    let para = "The quick brown fox jumps over the lazy dog near the river bank while the sun sets slowly behind the distant mountains.";
+    let text = (1..=44).map(|i| format!("Paragraph {i}: {para}")).collect::<Vec<_>>().join(" ") + " In summary, the fox";
+    let mut ids = m.tok.encode_plain(&text);
+    if let Some(b) = m.tok.bos() {
+        ids.insert(0, b);
+    }
+    assert!(ids.len() >= 1000 && ids.len() + 16 < CTX, "the prompt has {} tokens", ids.len());
+
+    m.q35.as_mut().unwrap().chunk = CTX; // window + chunk >= ctx: no buffer
+    let (full_seen, mut a) = feed(&m, &ids);
+    assert_eq!(a.g4_window, 0);
+    let mut full_next = Vec::new();
+    let mut steps = Vec::new();
+    let mut pos = ids.len();
+    for _ in 0..8 {
+        let next = a.logits.iter().enumerate().max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0 as u32;
+        full_next.push(next);
+        m.forward(&mut a, next, pos, true);
+        steps.push(a.logits.clone());
+        pos += 1;
+    }
+
+    m.q35.as_mut().unwrap().chunk = chunk; // the program's own buffer
+    let (ring_seen, mut b) = feed(&m, &ids);
+    assert_eq!(b.g4_window, n_swa);
+    for (i, (x, y)) in full_seen.iter().zip(&ring_seen).enumerate() {
+        assert!(bits_eq(x, y), "piece {i} (ends at token {}): the buffer differs from the full cache", ((i + 1) * 32).min(ids.len()));
+    }
+    let mut pos = ids.len();
+    for (i, &t) in full_next.iter().enumerate() {
+        m.forward(&mut b, t, pos, true);
+        assert!(bits_eq(&steps[i], &b.logits), "generated token {i}: the buffer differs from the full cache");
+        pos += 1;
+    }
+    assert!(b.g4_base() > 0, "the run never compacted");
+    assert_eq!(a.rec.as_ref().unwrap().bytes(), b.rec.as_ref().unwrap().bytes(), "the recurrent state differs");
+    rows_equal(&m, &a, &b, pos, n_swa, "real file");
+    println!("RING OK: {} prompt tokens + 8, window {n_swa}, chunk {chunk}, first held position {}, KV bytes {} (full) and {} (buffer)", ids.len(), b.g4_base(), a.kv_bytes(), b.kv_bytes());
 }
 
 // ------------------------------------------------------------------ the sliding KV buffer

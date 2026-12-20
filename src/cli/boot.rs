@@ -82,6 +82,7 @@ pub async fn build(headless: bool) -> Result<(Built, Paths), String> {
 pub async fn shutdown(state: &Shared) {
     crate::lan::disable_now();
     crate::helpme::job::stop_all();
+    crate::resident::unload_all(state).await;
     state.engines.llama.stop().await;
     state.engines.native.stop().await;
     state.whisper.stop().await;
@@ -133,6 +134,7 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
         }
     }
     crate::search::spawn_watcher(state.clone()); // keeps the indexes marked "keep updated" current (D148)
+    crate::recipes::schedule::spawn(state.clone()); // scheduled recipes, only while the program runs (off by default)
 
     if let Err(e) = client::write_session(&paths, port, &token) {
         eprintln!("Warning: {e}; `buriti <command>` from another terminal will not find this instance.");

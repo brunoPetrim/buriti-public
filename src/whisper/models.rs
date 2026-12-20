@@ -5,8 +5,8 @@
 //! These rows are NOT in `catalog.rs` on purpose: they are a different kind of file (not a GGUF, not a chat model) with
 //! their own folder (`buriti-data/whisper-models`) and their own engine.
 //!
-//! Licence of the weights: believed to be MIT (OpenAI Whisper); NOT confirmed from the files themselves. The UI text says
-//! "to be confirmed" and must not claim more until that is checked.
+//! Licence of the weights: MIT, as the model card of `ggerganov/whisper.cpp` says (checked 2026-12-19; owner decision).
+//! OpenAI's own Hugging Face card of large-v3 says Apache 2.0; both are permissive.
 
 pub struct WhisperModel {
     /// Short id used in settings and the API (`[a-z0-9]+`).

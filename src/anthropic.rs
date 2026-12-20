@@ -380,13 +380,17 @@ pub fn convert(body: &Value, raw: &str, count: bool) -> Result<Converted, String
             }
         }
     }
-    // thinking: the model's own switch (only Qwen3.5 has one); `budget_tokens` has no effect
+    // thinking: the model's own switch (only Qwen3.5 has one); `budget_tokens` becomes the reasoning effort of the models that have
+    // that setting (A27-E7, `reasoning_effort::of_budget`); without a budget the Settings value stays
     let mut thinking = false;
     if let Some(t) = get("thinking") {
         match t.get("type").and_then(Value::as_str) {
             Some("enabled" | "adaptive") => {
                 if let Some(b) = t.get("budget_tokens").filter(|b| !b.is_null()) {
-                    b.as_u64().ok_or("`thinking.budget_tokens` must be an integer.")?;
+                    let n = b.as_u64().ok_or("`thinking.budget_tokens` must be an integer.")?;
+                    if !crate::imagegen::loadclock::plant(1) {
+                        chat["reasoning_effort"] = json!(crate::reasoning_effort::of_budget(n));
+                    }
                 }
                 thinking = true;
                 chat["enable_thinking"] = json!(true);
@@ -646,6 +650,8 @@ pub struct Assembler {
     chunks: u64,
     tool_error: Option<String>,
     pub error: Option<String>,
+    /// A27: time since something went out (`tools/pings.rs`)
+    quiet: tools::pings::Quiet,
 }
 
 impl Assembler {
@@ -671,7 +677,13 @@ impl Assembler {
             chunks: 0,
             tool_error: None,
             error: None,
+            quiet: tools::pings::Quiet::new(),
         }
+    }
+
+    #[cfg(test)]
+    fn ping_every(&mut self, every: std::time::Duration) {
+        self.quiet.set_every(every);
     }
 
     fn usage_json(&self) -> Value {
@@ -917,6 +929,10 @@ impl Assembler {
         } else if let Some(f) = ch["finish_reason"].as_str() {
             self.finish_all(f, &mut out);
         }
+        // A27: the model is writing but nothing can go out yet (a held call, reasoning nobody asked for)
+        if self.finish.is_none() && self.quiet.after(!out.is_empty(), std::time::Instant::now()) && !tools::pings::plant(6) {
+            out.push(ev("ping", json!({})));
+        }
         out
     }
 
@@ -1038,11 +1054,14 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
     // `count_tokens`. Best effort: images, an engine that cannot count, or any failure leave 0 there (the request still runs and
     // its own error, if any, comes from `start_chat` below).
     let announced = if conv.stream && !conv.has_images { count_prompt(&st, &conv.chat, conv.raw.as_bytes()).await.ok().flatten() } else { None };
-    let ChatRun { upstream, tool, .. } = match openai::start_chat(&st, conv.chat, conv.raw.as_bytes()).await {
+    let ChatRun { upstream, served, tool, .. } = match openai::start_chat(&st, conv.chat, conv.raw.as_bytes()).await {
         Ok(r) => r,
         Err(r) => return convert_error(r).await,
     };
-    let model = openai::model_id(&*st.settings.read().await);
+    let model = match served {
+        Some(m) => m,
+        None => openai::model_id(&*st.settings.read().await),
+    };
     let mut a = Assembler::new(model, conv.thinking, conv.stops, tool);
     a.announce_input_tokens(announced);
     if conv.stream {
@@ -1065,6 +1084,7 @@ pub async fn messages_handler(State(st): State<Shared>, headers: HeaderMap, raw:
                     Tick::Ping => {
                         // the model is still reading the prompt: keep the connection alive
                         l.queue.push_back(sse(&ev("ping", json!({}))));
+                        l.a.quiet.after(true, std::time::Instant::now());
                     }
                     Tick::Item(Some(v)) => {
                         let evs = l.a.feed(&v);

@@ -1,5 +1,5 @@
 {
-  "_doc": "Table of the architectures tools/gguf-synth.js can write: the REAL GGUF metadata keys and tensor names of each architecture, copied from the loaders in src/native. tools/gguf-synth.test.js cross-checks every name and key against the Rust sources by text search so the table cannot drift. Dims are written columns first (the GGUF order) as expressions over the spec variables E (embedding), H, KV, HD, FF, V (vocabulary, computed), NE, NU, EF (experts, used, expert ff), LC (conv taps), HD_S/HD_F/KV_S/KV_F (Gemma 4 sliding / full layers) and the per-layer HDL/KVL. Kinds: mat = projection (the file dtype), emb = embedding (the file dtype), f32 = norms, biases, conv taps, router, scales (always F32). 'on' limits a tensor to a layer kind (attn, conv, swa, full); default all. Metadata: k with the prefix {a}. is under the architecture name; t = u32, f32, str, bool, arr_i32, arr_bool; v = a number, a string expression, or the name of a derived per-layer list (kv_per_layer, ff_per_layer, swa_flags).",
+  "_doc": "Table of the architectures tools/gguf-synth.js can write: the REAL GGUF metadata keys and tensor names of each architecture, copied from the loaders in src/native. tools/gguf-synth.test.js cross-checks every name and key against the Rust sources by text search so the table cannot drift. Dims are written columns first (the GGUF order) as expressions over the spec variables E (embedding), H, KV, HD, FF, V (vocabulary, computed), NE, NU, EF (experts, used, expert ff), LC (conv taps), HD_S/HD_F/KV_S/KV_F (Gemma 4 sliding / full layers) and the per-layer HDL/KVL. Kinds: mat = projection (the file dtype), emb = embedding (the file dtype), f32 = norms, biases, conv taps, router, scales (always F32). 'on' limits a tensor to a layer kind (attn, conv, swa, full, lin, dense, moe; a string or a list); default all. Metadata: k with the prefix {a}. is under the architecture name; t = u32, f32, str, bool, arr_i32, arr_bool; v = a number, a string expression, or the name of a derived per-layer list (kv_per_layer, ff_per_layer, swa_flags).",
   "groups": {
     "dense_attn": [
       { "n": "blk.{i}.attn_norm.weight", "d": ["E"], "k": "f32" },
@@ -190,7 +190,257 @@
         { "n": "blk.{i}.ffn_up.weight", "d": ["E", "FF"], "k": "mat" },
         { "n": "blk.{i}.ffn_down.weight", "d": ["FF", "E"], "k": "mat" }
       ]
+    },
+    "phi3": {
+      "spec": {"kinds":["all","all"],"E":32,"H":2,"KV":1,"HD":16,"FF":32,"dtype":"f16","WINDOW":5},
+      "vocab": "spm-phi3",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.attention.sliding_window","t":"u32","v":"WINDOW"}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        {"n":"blk.{i}.attn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.attn_qkv.weight","d":["E","(H+2*KV)*HD"],"k":"mat"},
+        {"n":"blk.{i}.attn_output.weight","d":["H*HD","E"],"k":"mat"},
+        {"n":"blk.{i}.ffn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_up.weight","d":["E","2*FF"],"k":"mat"},
+        {"n":"blk.{i}.ffn_down.weight","d":["FF","E"],"k":"mat"}
+      ]
+    },
+    "olmoe": {
+      "spec": {"kinds":["all","all"],"E":32,"H":2,"KV":1,"HD":16,"FF":32,"dtype":"f16","NE":4,"NU":2},
+      "vocab": "bpe-olmo",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.expert_count","t":"u32","v":"NE"},
+        {"k":"{a}.expert_used_count","t":"u32","v":"NU"}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        "@dense_attn",
+        {"n":"blk.{i}.attn_q_norm.weight","d":["H*HD"],"k":"f32"},
+        {"n":"blk.{i}.attn_k_norm.weight","d":["KV*HD"],"k":"f32"},
+        {"n":"blk.{i}.ffn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_inp.weight","d":["E","NE"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_exps.weight","d":["E","FF","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_up_exps.weight","d":["E","FF","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_down_exps.weight","d":["FF","E","NE"],"k":"mat"}
+      ]
+    },
+    "granite": {
+      "spec": {"kinds":["all","all"],"E":32,"H":2,"KV":1,"HD":16,"FF":32,"dtype":"f16"},
+      "vocab": "bpe-granite",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.embedding_scale","t":"f32","v":2},
+        {"k":"{a}.attention.scale","t":"f32","v":0.125},
+        {"k":"{a}.residual_scale","t":"f32","v":0.5},
+        {"k":"{a}.logit_scale","t":"f32","v":4}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        "@dense_attn",
+        "@dense_ffn"
+      ]
+    },
+    "mistral3": {
+      "spec": {"kinds":["all","all"],"E":32,"H":2,"KV":1,"HD":32,"FF":32,"dtype":"f16","ORIG":6},
+      "vocab": "tekken",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.attention.value_length","t":"u32","v":"HD"},
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.rope.scaling.type","t":"str","v":"yarn"},
+        {"k":"{a}.rope.scaling.factor","t":"f32","v":4},
+        {"k":"{a}.rope.scaling.original_context_length","t":"u32","v":"ORIG"},
+        {"k":"{a}.rope.scaling.yarn_beta_fast","t":"f32","v":32},
+        {"k":"{a}.rope.scaling.yarn_beta_slow","t":"f32","v":1},
+        {"k":"{a}.attention.temperature_scale","t":"f32","v":0.5}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        "@dense_attn",
+        "@dense_ffn"
+      ]
+    },
+    "qwen35": {
+      "spec": {"kinds":["lin","attn","lin","attn"],"E":32,"H":2,"KV":1,"HD":16,"FF":32,"S":8,"HK":2,"HV":4,"LC":4,"INTERVAL":2,"dtype":"f16"},
+      "vocab": "bpe-qwen",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.ssm.conv_kernel","t":"u32","v":"LC"},
+        {"k":"{a}.ssm.state_size","t":"u32","v":"S"},
+        {"k":"{a}.ssm.group_count","t":"u32","v":"HK"},
+        {"k":"{a}.ssm.time_step_rank","t":"u32","v":"HV"},
+        {"k":"{a}.ssm.inner_size","t":"u32","v":"S*HV"},
+        {"k":"{a}.full_attention_interval","t":"u32","v":"INTERVAL"}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.attn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.post_attention_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.attn_qkv.weight","d":["E","2*S*HK+S*HV"],"k":"mat","on":"lin"},
+        {"n":"blk.{i}.attn_gate.weight","d":["E","S*HV"],"k":"mat","on":"lin"},
+        {"n":"blk.{i}.ssm_beta.weight","d":["E","HV"],"k":"mat","on":"lin"},
+        {"n":"blk.{i}.ssm_alpha.weight","d":["E","HV"],"k":"mat","on":"lin"},
+        {"n":"blk.{i}.ssm_conv1d.weight","d":["LC","2*S*HK+S*HV"],"k":"f32","on":"lin"},
+        {"n":"blk.{i}.ssm_dt.bias","d":["HV"],"k":"f32","on":"lin"},
+        {"n":"blk.{i}.ssm_a","d":["HV"],"k":"f32","on":"lin"},
+        {"n":"blk.{i}.ssm_norm.weight","d":["S"],"k":"f32","on":"lin"},
+        {"n":"blk.{i}.ssm_out.weight","d":["S*HV","E"],"k":"mat","on":"lin"},
+        {"n":"blk.{i}.attn_q.weight","d":["E","2*H*HD"],"k":"mat","on":"attn"},
+        {"n":"blk.{i}.attn_k.weight","d":["E","KV*HD"],"k":"mat","on":"attn"},
+        {"n":"blk.{i}.attn_v.weight","d":["E","KV*HD"],"k":"mat","on":"attn"},
+        {"n":"blk.{i}.attn_output.weight","d":["H*HD","E"],"k":"mat","on":"attn"},
+        {"n":"blk.{i}.attn_q_norm.weight","d":["HD"],"k":"f32","on":"attn"},
+        {"n":"blk.{i}.attn_k_norm.weight","d":["HD"],"k":"f32","on":"attn"},
+        {"n":"blk.{i}.ffn_gate.weight","d":["E","FF"],"k":"mat"},
+        {"n":"blk.{i}.ffn_up.weight","d":["E","FF"],"k":"mat"},
+        {"n":"blk.{i}.ffn_down.weight","d":["FF","E"],"k":"mat"}
+      ]
+    },
+    "deepseek2": {
+      "spec": {"kinds":["dense","moe","moe"],"E":32,"H":2,"NOPE":16,"ROPE":8,"VH":16,"RANK":16,"FF":32,"NE":4,"NU":2,"EF":32,"NSH":1,"NDENSE":1,"dtype":"f16"},
+      "vocab": "deepseek",
+      "meta": [
+        {"k":"general.architecture","t":"str","v":"{a}"},
+        {"k":"{a}.block_count","t":"u32","v":"L"},
+        {"k":"{a}.context_length","t":"u32","v":512},
+        {"k":"{a}.embedding_length","t":"u32","v":"E"},
+        {"k":"{a}.feed_forward_length","t":"u32","v":"FF"},
+        {"k":"{a}.attention.head_count","t":"u32","v":"H"},
+        {"k":"{a}.attention.head_count_kv","t":"u32","v":"H"},
+        {"k":"{a}.attention.key_length","t":"u32","v":"NOPE+ROPE"},
+        {"k":"{a}.attention.value_length","t":"u32","v":"VH"},
+        {"k":"{a}.attention.kv_lora_rank","t":"u32","v":"RANK"},
+        {"k":"{a}.attention.layer_norm_rms_epsilon","t":"f32","v":0.000001},
+        {"k":"{a}.rope.freq_base","t":"f32","v":10000},
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"ROPE"},
+        {"k":"{a}.rope.scaling.type","t":"str","v":"yarn"},
+        {"k":"{a}.rope.scaling.factor","t":"f32","v":4},
+        {"k":"{a}.rope.scaling.original_context_length","t":"u32","v":128},
+        {"k":"{a}.rope.scaling.yarn_log_multiplier","t":"f32","v":0.1},
+        {"k":"{a}.leading_dense_block_count","t":"u32","v":"NDENSE"},
+        {"k":"{a}.expert_count","t":"u32","v":"NE"},
+        {"k":"{a}.expert_used_count","t":"u32","v":"NU"},
+        {"k":"{a}.expert_shared_count","t":"u32","v":"NSH"},
+        {"k":"{a}.expert_feed_forward_length","t":"u32","v":"EF"},
+        {"k":"{a}.expert_weights_scale","t":"f32","v":1}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        {"n":"blk.{i}.attn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.attn_q.weight","d":["E","H*(NOPE+ROPE)"],"k":"mat"},
+        {"n":"blk.{i}.attn_kv_a_mqa.weight","d":["E","RANK+ROPE"],"k":"mat"},
+        {"n":"blk.{i}.attn_kv_a_norm.weight","d":["RANK"],"k":"f32"},
+        {"n":"blk.{i}.attn_kv_b.weight","d":["RANK","H*(NOPE+VH)"],"k":"mat"},
+        {"n":"blk.{i}.attn_output.weight","d":["H*VH","E"],"k":"mat"},
+        {"n":"blk.{i}.ffn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate.weight","d":["E","FF"],"k":"mat","on":"dense"},
+        {"n":"blk.{i}.ffn_up.weight","d":["E","FF"],"k":"mat","on":"dense"},
+        {"n":"blk.{i}.ffn_down.weight","d":["FF","E"],"k":"mat","on":"dense"},
+        {"n":"blk.{i}.ffn_gate_inp.weight","d":["E","NE"],"k":"f32","on":"moe"},
+        {"n":"blk.{i}.ffn_gate_exps.weight","d":["E","EF","NE"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_up_exps.weight","d":["E","EF","NE"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_down_exps.weight","d":["EF","E","NE"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_gate_shexp.weight","d":["E","EF*NSH"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_up_shexp.weight","d":["E","EF*NSH"],"k":"mat","on":"moe"},
+        {"n":"blk.{i}.ffn_down_shexp.weight","d":["EF*NSH","E"],"k":"mat","on":"moe"}
+      ]
+    },
+    "lfm3": {
+      "spec": {"kinds":["conv","swa","conv","attn","swa"],"E":32,"H":2,"KV":1,"HD":16,"FF":32,"LC":3,"WINDOW":4,"dtype":"f16"},
+      "vocab": "lfm3",
+      "meta": [
+        {"k":"general.architecture","t":"str","v":"{a}"},
+        {"k":"{a}.block_count","t":"u32","v":"L"},
+        {"k":"{a}.context_length","t":"u32","v":512},
+        {"k":"{a}.embedding_length","t":"u32","v":"E"},
+        {"k":"{a}.feed_forward_length","t":"u32","v":"FF"},
+        {"k":"{a}.attention.head_count","t":"u32","v":"H"},
+        {"k":"{a}.attention.head_count_kv","t":"arr_i32","v":"kv_per_layer"},
+        {"k":"{a}.rope.freq_base","t":"f32","v":50000},
+        {"k":"{a}.rope.freq_base_swa","t":"f32","v":10000},
+        {"k":"{a}.attention.layer_norm_rms_epsilon","t":"f32","v":0.00001},
+        {"k":"{a}.attention.key_length","t":"u32","v":"HD"},
+        {"k":"{a}.attention.value_length","t":"u32","v":"HD"},
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.attention.sliding_window_pattern","t":"arr_bool","v":"swa_flags"},
+        {"k":"{a}.attention.sliding_window","t":"u32","v":"WINDOW"},
+        {"k":"{a}.shortconv.l_cache","t":"u32","v":"LC"}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"rope_freqs.weight","d":["HD/2"],"k":"f32","special":"rope_freqs_half"},
+        {"n":"blk.{i}.attn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.post_attention_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.post_ffw_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.shortconv.in_proj.weight","d":["E","3*E"],"k":"mat","on":"conv"},
+        {"n":"blk.{i}.shortconv.conv.weight","d":["LC","E"],"k":"f32","on":"conv"},
+        {"n":"blk.{i}.shortconv.out_proj.weight","d":["E","E"],"k":"mat","on":"conv"},
+        {"n":"blk.{i}.attn_q.weight","d":["E","H*HD"],"k":"mat","on":["attn","swa"]},
+        {"n":"blk.{i}.attn_k.weight","d":["E","KV*HD"],"k":"mat","on":["attn","swa"]},
+        {"n":"blk.{i}.attn_v.weight","d":["E","KV*HD"],"k":"mat","on":["attn","swa"]},
+        {"n":"blk.{i}.attn_output.weight","d":["H*HD","E"],"k":"mat","on":["attn","swa"]},
+        {"n":"blk.{i}.attn_q_norm.weight","d":["HD"],"k":"f32","on":["attn","swa"]},
+        {"n":"blk.{i}.attn_k_norm.weight","d":["HD"],"k":"f32","on":["attn","swa"]},
+        {"n":"blk.{i}.attn_gate.weight","d":["E","H"],"k":"mat","on":["attn","swa"]},
+        {"n":"blk.{i}.ffn_gate.weight","d":["E","FF"],"k":"mat"},
+        {"n":"blk.{i}.ffn_up.weight","d":["E","FF"],"k":"mat"},
+        {"n":"blk.{i}.ffn_down.weight","d":["FF","E"],"k":"mat"}
+      ]
+    },
+    "gpt-oss": {
+      "spec": {"kinds":["swa","full"],"E":32,"H":2,"KV":1,"HD":16,"FF":32,"dtype":"f16","NE":4,"NU":2,"WINDOW":4,"ORIG":6},
+      "vocab": "harmony",
+      "meta": [
+        "@common_meta",
+        {"k":"{a}.attention.value_length","t":"u32","v":"HD"},
+        {"k":"{a}.rope.dimension_count","t":"u32","v":"HD"},
+        {"k":"{a}.attention.sliding_window","t":"u32","v":"WINDOW"},
+        {"k":"{a}.rope.scaling.type","t":"str","v":"yarn"},
+        {"k":"{a}.rope.scaling.factor","t":"f32","v":4},
+        {"k":"{a}.rope.scaling.original_context_length","t":"u32","v":"ORIG"},
+        {"k":"{a}.expert_count","t":"u32","v":"NE"},
+        {"k":"{a}.expert_used_count","t":"u32","v":"NU"},
+        {"k":"{a}.expert_feed_forward_length","t":"u32","v":"FF"}
+      ],
+      "tensors": [
+        {"n":"token_embd.weight","d":["E","V"],"k":"emb"},
+        {"n":"output_norm.weight","d":["E"],"k":"f32"},
+        {"n":"output.weight","d":["E","V"],"k":"emb"},
+        "@dense_attn",
+        {"n":"blk.{i}.attn_q.bias","d":["H*HD"],"k":"f32"},
+        {"n":"blk.{i}.attn_k.bias","d":["KV*HD"],"k":"f32"},
+        {"n":"blk.{i}.attn_v.bias","d":["KV*HD"],"k":"f32"},
+        {"n":"blk.{i}.attn_output.bias","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.attn_sinks.weight","d":["H"],"k":"f32"},
+        {"n":"blk.{i}.post_attention_norm.weight","d":["E"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_inp.weight","d":["E","NE"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_exps.weight","d":["E","FF","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_up_exps.weight","d":["E","FF","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_down_exps.weight","d":["FF","E","NE"],"k":"mat"},
+        {"n":"blk.{i}.ffn_gate_inp.bias","d":["NE"],"k":"f32"},
+        {"n":"blk.{i}.ffn_gate_exps.bias","d":["FF","NE"],"k":"f32"},
+        {"n":"blk.{i}.ffn_up_exps.bias","d":["FF","NE"],"k":"f32"},
+        {"n":"blk.{i}.ffn_down_exps.bias","d":["E","NE"],"k":"f32"}
+      ]
     }
   },
-  "not_yet": ["qwen35 (Gated DeltaNet: own tensor set and state keys)", "mistral3 (YaRN keys, own loader)", "deepseek2 / MLA (kv_a / kv_b tensors, own loader)", "lfm3", "olmoe / granitemoe / gpt-oss", "phi3 (fused qkv)", "gemma4 with per-layer embeddings, shared KV or experts"]
+  "not_yet": ["qwen35moe / qwen3next", "lfm2moe", "granitemoe", "gemma4 with per-layer embeddings, shared KV or experts"]
 }

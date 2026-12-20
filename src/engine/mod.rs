@@ -230,6 +230,15 @@ pub trait Engine: Send + Sync {
     async fn start(&self, settings: &Settings) -> Result<(), String>;
     async fn stop(&self);
     async fn status(&self) -> EngineStatus;
+    /// Frees the memory of the loaded model because another job needs it (A27-E7: Compare Images when memory is short). `true` =
+    /// something was freed. The idle wrapper (`idle.rs`) keeps it "sleeping", so the next request loads it again; the default just stops.
+    async fn release(&self) -> bool {
+        if self.status().await.state != "ready" {
+            return false;
+        }
+        self.stop().await;
+        true
+    }
     /// Loads the model again if it was unloaded for being idle (D85). Every request path calls this before reading the status.
     async fn wake(&self) -> Result<(), String> {
         Ok(())

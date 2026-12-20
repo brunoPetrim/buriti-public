@@ -6,13 +6,14 @@
 //! Hermes (`<tool_call>{"name": N, "arguments": {...}}`), Llama 3 (`{"name": N, "parameters": {...}}`), Mistral Nemo (`[TOOL_CALLS][{...}, ...]`), Ministral and
 //! Devstral (`[TOOL_CALLS]N[ARGS]{...}`) and the three Json3 families (SmolLM3 `<tool_call>`, Phi-4-mini `functools[...]`, Granite 3 `<|tool_call|>[...]`).
 //! GigaChat (A21) is a JSON format too (`<|function_call|>{"name": N, "arguments": {...}}`, one call per message) and streams like Hermes.
+//! DeepSeek-R1-0528 (A26): `<call_begin>function<sep>NAME\n\`\`\`json\n{...}\n\`\`\`<call_end>`, the arguments are the JSON of the fenced block; the next
+//! call is read only directly after `<call_end>` (white space apart), as the parser does.
 //!
 //! A21 (`incr_x.rs`): the formats whose arguments are NOT JSON text stream ONE ARGUMENT AT A TIME: the Qwen XML family (Qwen3-Coder, Qwen3.5, Qwen4, Granite 4.2),
 //! MiniCPM5, Laguna and Gemma 4. A value is typed by the declared schema and only known when its closing tag (or, in Gemma 4, its closing mark and the
 //! delimiter after it) has arrived, so a fragment carries `{"key":value` for each finished argument and a last one carries the closing `}`; the pieces are
 //! made with the same `J::render(Style::Compact)` as the parser, so they add up to the same text. Harmony keeps the whole-call form (the engine's
-//! splitter writes the finished call as ONE marker, so nothing of it exists before the end), and DeepSeek-R1-0528 was not part of A21 (its arguments are JSON in
-//! a fenced block: streamable later). See the decision text for the reasons.
+//! splitter writes the finished call as ONE marker, so nothing of it exists before the end). See the decision text for the reasons.
 //!
 //! The contract (tested on every call of the `tools/fixtures/tool-prompts/` fixtures and on hand-written hard cases, split at every position):
 //! - The fragments, concatenated, are BYTE-IDENTICAL to the `arguments` of the same call in the whole-call form. The parser writes the arguments with
@@ -28,8 +29,8 @@
 //! - When the parser and the scanner disagree (the same key written twice, an extra member after the arguments that changes what the parser reads) the
 //!   stream says so in `buriti_tool_call_error` instead of pretending: the check is in `openai.rs` (`fragment_mismatch`).
 //!
-//! Only `/v1/chat/completions` turns this on (`ToolStream::stream_fragments`); the Anthropic, Responses and Ollama routes keep the whole-call form (their
-//! stream formats have their own delta events; left for later, see the decision text).
+//! The `/v1/chat/completions`, Anthropic (A24) and Responses (A26) streams turn this on (`ToolStream::stream_fragments`); the Ollama route keeps the
+//! whole-call form by design (its stream has no partial calls).
 
 use serde_json::Value;
 
@@ -64,6 +65,20 @@ pub(crate) fn plant21(_: u8) -> bool {
     false
 }
 
+/// Planted bugs of round a26 (`BURITI_PLANT_A26_FRAG=<n>`; compiled to `false` outside tests). 1: DeepSeek is not streamed; 2: only its first call is streamed;
+/// 3: after a DeepSeek call the reader looks for another opener anywhere in the text; 4: a DeepSeek call without `<calls_begin>` is not read; 5: the Responses
+/// stream does not turn the fragments on; 6: Responses sends a streamed call again, whole; 7: Responses keeps the text item open when a call starts; 8: a
+/// Responses delta loses its first character (from the second piece on); 9: Responses marks a broken call `completed`; 10: Responses does not close a call
+/// before the next one.
+#[cfg(test)]
+pub(crate) fn plant26(n: u8) -> bool {
+    std::env::var("BURITI_PLANT_A26_FRAG").map(|v| v == n.to_string()).unwrap_or(false)
+}
+#[cfg(not(test))]
+pub(crate) fn plant26(_: u8) -> bool {
+    false
+}
+
 /// What can go out now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frag {
@@ -93,6 +108,8 @@ enum Shape {
     MistralArgs,
     /// GigaChat: `<|function_call|>` ws object, ONE call (a second marker makes the whole answer invalid, so nothing after the first call is streamed)
     Giga,
+    /// DeepSeek-R1-0528: `[<calls_begin>]` ws (`<call_begin>function<sep>NAME` newline, fenced json block, `<call_end>`)+
+    R1,
 }
 
 enum St {
@@ -410,6 +427,8 @@ impl JsonIncr {
             },
             // A21: GigaChat writes ONE call per message, `<|function_call|>{"name": N, "arguments": {...}}` (the arguments as an object are JSON text)
             ToolFormat::GigaChat { .. } => (Shape::Giga, super::deepseek::FUNCTION_CALL, K_ARGS),
+            // A26: the opener of R1 is one of two tokens (`deepseek::find_open`)
+            ToolFormat::DeepSeek { .. } if !plant26(1) => (Shape::R1, super::deepseek::CALL_BEGIN, K_NONE),
             _ => return None,
         };
         Some(JsonIncr { shape, opener, keys, offered: offered.to_vec(), gen_id, pos: 0, started: false, st: St::Seek, calls: Vec::new() })
@@ -488,12 +507,57 @@ impl JsonIncr {
                 cur.expect_object()?;
                 Ok(name)
             }
+            Shape::R1 => self.r1_head(cur, later),
         }
+    }
+
+    /// The head of one DeepSeek-R1 call, up to the `{` of the fenced block; the same steps as `deepseek::r1_call`.
+    fn r1_head(&self, cur: &mut Cur<'_>, later: bool) -> Result<String, R> {
+        use super::deepseek::{CALLS_BEGIN, CALL_BEGIN, SEP};
+        if !later {
+            let from = cur.i;
+            match cur.lit(CALLS_BEGIN) {
+                Ok(()) => {}
+                Err(R::Need) => return Err(R::Need),
+                Err(R::Fail) if plant26(4) => return Err(R::Fail),
+                Err(R::Fail) => cur.i = from,
+            }
+        }
+        cur.ws()?;
+        cur.lit(CALL_BEGIN)?;
+        cur.lit("function")?;
+        cur.lit(SEP)?;
+        let from = cur.i;
+        loop {
+            match cur.b.get(cur.i) {
+                None => return Err(R::Need),
+                Some(b'\n') => break,
+                Some(_) => cur.i += 1,
+            }
+            if cur.i - from > 256 {
+                return Err(R::Fail);
+            }
+        }
+        let name = std::str::from_utf8(&cur.b[from..cur.i]).map_err(|_| R::Fail)?.trim().to_string();
+        if !plant(4) && !self.offered.iter().any(|o| *o == name) {
+            return Err(R::Fail);
+        }
+        cur.i += 1;
+        cur.lit("```json")?;
+        cur.ws()?;
+        cur.expect_object()?;
+        Ok(name)
     }
 
     /// After the arguments of a call in a list: the rest of the call object, then `,` (another call: `true`) or `]` (`false`).
     fn tail(&self, cur: &mut Cur<'_>) -> Result<bool, R> {
         cur.ws()?;
+        if self.shape == Shape::R1 {
+            // the fence and the end token; the head of the next call says whether there is one
+            cur.lit("```")?;
+            cur.lit(super::deepseek::CALL_END)?;
+            return Ok(true);
+        }
         match cur.peek()? {
             b'}' => cur.i += 1,
             b',' => {
@@ -541,7 +605,8 @@ impl JsonIncr {
                         continue;
                     }
                     let Some(rest) = all.get(self.pos..) else { return out };
-                    match rest.find(self.opener) {
+                    let found = if self.shape == Shape::R1 { super::deepseek::find_open(false, rest) } else { rest.find(self.opener) };
+                    match found {
                         Some(p) => {
                             self.pos += p;
                             self.st = St::Head { later: false };
@@ -604,6 +669,7 @@ impl JsonIncr {
                     }
                     self.st = match self.shape {
                         Shape::List if !plant(7) => St::Tail,
+                        Shape::R1 if !plant26(2) => St::Tail,
                         Shape::Single | Shape::MistralArgs => St::Seek,
                         Shape::Giga if plant21(8) => St::Seek,
                         _ => St::Off,
@@ -619,7 +685,13 @@ impl JsonIncr {
                         Err(R::Fail) => return out,
                         Ok(more) => {
                             self.pos += cur.i;
-                            self.st = if more { St::Head { later: true } } else { St::Seek };
+                            self.st = if plant26(3) && self.shape == Shape::R1 {
+                                St::Seek
+                            } else if more {
+                                St::Head { later: true }
+                            } else {
+                                St::Seek
+                            };
                         }
                     }
                 }
@@ -644,3 +716,7 @@ pub fn frags_value(frags: &[Frag]) -> Value {
 #[cfg(test)]
 #[path = "incr_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "incr_a26_tests.rs"]
+mod tests_a26;

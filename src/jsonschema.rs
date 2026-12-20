@@ -477,6 +477,15 @@ pub fn from_response_format(body: &Value) -> Result<Option<std::sync::Arc<Gramma
     Ok(Some(std::sync::Arc::new(g)))
 }
 
+/// The web page's `POST /api/chat` with the same `response_format` as `/v1`; errors are coded for the interface.
+pub fn for_ui_chat(body: &Value, engine_can: bool) -> Result<Option<std::sync::Arc<Grammar>>, String> {
+    let g = from_response_format(body).map_err(|e| crate::errcode::coded("err_json_schema", &[&e], format!("The JSON schema cannot be used: {e}")))?;
+    if g.is_some() && !engine_can {
+        return Err(crate::errcode::coded("err_json_engine", &[], "A JSON schema answer is only available with Buriti's own engine (Settings, Engine)."));
+    }
+    Ok(g)
+}
+
 /// `response_format: {"type": "json_object"}`: any JSON object.
 pub fn grammar_json_object() -> Result<Grammar, String> {
     let dummy = Value::Null;
@@ -495,6 +504,19 @@ mod tests {
     }
     fn no(g: &Grammar, s: &str) {
         assert!(!g.matches(s.as_bytes()), "must NOT match: {s}");
+    }
+
+    #[test]
+    fn ui_chat_takes_a_schema_and_says_why_not() {
+        assert!(for_ui_chat(&json!({"messages":[]}), false).unwrap().is_none());
+        let body = json!({"response_format":{"type":"json_schema","json_schema":{"schema":{"type":"integer"}}}});
+        assert!(for_ui_chat(&body, true).unwrap().is_some());
+        let e = for_ui_chat(&body, false).err().unwrap();
+        assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_json_engine"));
+        let bad = json!({"response_format":{"type":"json_schema","json_schema":{"schema":{"type":"string","pattern":"a"}}}});
+        let e = for_ui_chat(&bad, true).err().unwrap();
+        assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_json_schema"));
+        assert!(crate::errcode::english(&e).contains("pattern"), "{e}");
     }
 
     #[test]

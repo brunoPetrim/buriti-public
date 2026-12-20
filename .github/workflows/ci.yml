@@ -28,6 +28,7 @@ on:
       - "buriti.rc"
       - "tools/ci-report.js"
       - "tools/ci-machine.js"
+      - "tools/verify-tray-mac/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -40,6 +41,7 @@ on:
       - "buriti.rc"
       - "tools/ci-report.js"
       - "tools/ci-machine.js"
+      - "tools/verify-tray-mac/**"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
@@ -107,6 +109,15 @@ jobs:
         run: |
           mkdir -p ci-out
           { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      # The native build below compiles src/tray_mac.rs for arm64 only; this type-checks its FFI for both Apple targets (no linker, nothing
+      # runs). Never fails the job: the result is in the report.
+      - name: Type-check the macOS tray for both Apple targets (tools/verify-tray-mac)
+        if: always() && runner.os == 'macOS'
+        continue-on-error: true
+        shell: bash
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for t in aarch64 x86_64; do node tools/ci-report.js run tray_mac_check_$t -- rustc --edition 2021 --crate-type lib --emit=metadata --target $t-apple-darwin -o "$RUNNER_TEMP/tray_$t.rmeta" tools/verify-tray-mac/lib.rs; done
       # D163: every dependency license must be permissive (cargo metadata --locked; nothing is built). A violation fails the job; the result is
       # also the section `licenses` of the report. By hand: node tools/check-licenses.js
       - name: Dependency licenses (permissive allowlist; fails on GPL, AGPL, LGPL, SSPL, MPL-2.0 or an unknown license; the same on every platform, so only Linux x86-64 runs it)

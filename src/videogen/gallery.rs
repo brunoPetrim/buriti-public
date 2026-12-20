@@ -49,6 +49,9 @@ pub struct Recipe {
     pub bytes: u64,
     /// `video/mp4`, `image/webp`, ... of the stored file
     pub content_type: String,
+    /// image-to-video: the clip started from a picture (the picture itself is never stored)
+    #[serde(default)]
+    pub from_picture: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

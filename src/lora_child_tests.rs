@@ -5,6 +5,11 @@
 //!   2 the progress lines never reach the job             -> a_clean_run_reports_its_progress_and_the_end
 //!   3 a child that crashed counts as done                -> a_crashing_child_is_an_error_and_the_app_goes_on, a_job_whose_child_crashes_fails_and_the_next_one_runs
 //!   4 the child is left running after a timeout          -> a_hung_child_is_killed_and_does_not_outlive_the_run
+//!   5 a crash of a one-shot job counts as an answer      -> a_crash_in_inspect_or_compare_is_an_error
+//!   6 compare runs inside the app                        -> compare_runs_in_the_child
+//!   7 inspect runs inside the app                        -> inspect_runs_in_the_child
+//!   8 the memory ladder is lost on the way back          -> inspect_runs_in_the_child
+//! And `BURITI_PLANT_A27_F126=1` (a dead comparison or data check uses the training message) -> a_crash_in_inspect_or_compare_is_an_error
 
 use std::{
     io::Cursor,
@@ -36,6 +41,9 @@ fn stand_in() {
         use std::io::Write;
         let _ = std::io::stdout().write_all(b"\n");
         let _ = std::io::stdout().flush();
+    }
+    if std::env::var_os(SPEC_ENV).is_some_and(|v| v == *SPEC_STDIN) {
+        stand_in_one_shot(&mode);
     }
     // the job file must reach the child intact
     let spec = std::fs::read(std::env::var_os(SPEC_ENV).expect("spec path")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| spec_from_json(&v));
@@ -413,4 +421,91 @@ fn a_pause_of_a_job_goes_through_the_child() {
     assert_eq!(paused.status_json()["state"], "paused", "{}", paused.status_json());
     assert!(paused.work_path().join("train.ckpt").is_file());
     let _ = std::fs::remove_dir_all(home);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The one-shot jobs (inspect, compare)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The stand-in of a one-shot job: reads it from stdin like the real child and answers from what it received.
+fn stand_in_one_shot(mode: &str) -> ! {
+    let job = match read_job(&mut std::io::stdin().lock()) {
+        Ok(j) => j,
+        Err(e) => {
+            emit(&encode_end(&End::Error(e)));
+            std::process::exit(3);
+        }
+    };
+    if mode == "crash" {
+        std::process::abort();
+    }
+    let value = match job["op"].as_str() {
+        Some("inspect") => {
+            let mut i = crate::lora_job::tests::inspect_like_qwen05(job["data"].as_array().map_or(0, Vec::len));
+            i.arch = job["model_path"].as_str().unwrap_or("").to_string();
+            i.cut = job["sample"].as_u64().unwrap_or(0) as usize;
+            inspect_to_json(&i)
+        }
+        Some("compare") => json!({ "base": format!("base of {}", job["prompt"].as_str().unwrap_or("")), "adapted": job["adapter"] }),
+        other => {
+            emit(&encode_end(&End::Error(format!("unknown op {other:?}"))));
+            std::process::exit(0);
+        }
+    };
+    emit(&encode_end(&End::Result(value)));
+    std::process::exit(0);
+}
+
+#[test]
+fn inspect_runs_in_the_child() {
+    let data = crate::lora_job::tests::examples(7);
+    let p = params_for("fast", &Advanced::default()).unwrap();
+    let i = trainer("oneshot", 30_000, 30_000, &[]).inspect(Path::new("no-such-model.gguf"), &data, &p, 1200).expect("the child answers");
+    let mut want = crate::lora_job::tests::inspect_like_qwen05(7);
+    want.arch = "no-such-model.gguf".into();
+    want.cut = 1200;
+    assert_eq!(format!("{i:?}"), format!("{want:?}"));
+    assert!(!want.mem.is_empty(), "the ladder is part of what has to survive");
+}
+
+#[test]
+fn compare_runs_in_the_child() {
+    let (a, b) = trainer("oneshot", 30_000, 30_000, &[])
+        .compare(Path::new("base.gguf"), Path::new("adapter.gguf"), "hi there", &AtomicBool::new(false))
+        .expect("the child answers");
+    assert_eq!((a.as_str(), b.as_str()), ("base of hi there", "adapter.gguf"));
+}
+
+#[test]
+fn a_crash_in_inspect_or_compare_is_an_error() {
+    let t = trainer("crash", 30_000, 30_000, &[]);
+    let p = params_for("fast", &Advanced::default()).unwrap();
+    let check = |e: String, code: &str| {
+        assert_eq!(crate::errcode::code_of(&e).as_deref(), Some(code), "{e}");
+        assert!(!crate::errcode::english(&e).contains("training"), "not a training: {e}");
+        // the route keeps the code (an unknown one would become err_lora_failed)
+        assert_eq!(crate::lora_train_api::coded_in(&e).code, code, "{e}");
+    };
+    let e = t.compare(Path::new("b"), Path::new("a"), "q", &AtomicBool::new(false)).expect_err("a crash is not an answer");
+    check(e, "err_lora_compare_crashed");
+    let e = t.inspect(Path::new("b"), &crate::lora_job::tests::examples(2), &p, 4).expect_err("a crash is not an answer");
+    check(e, "err_lora_inspect_crashed");
+
+    let mut gone = trainer("oneshot", 30_000, 30_000, &[]);
+    gone.exe = PathBuf::from("no-such-executable-f126");
+    let e = gone.compare(Path::new("b"), Path::new("a"), "q", &AtomicBool::new(false)).expect_err("no executable");
+    assert!(e.contains("could not start the comparison process"), "{e}");
+}
+
+#[test]
+fn a_job_on_stdin_is_read_whole_and_what_follows_stays() {
+    let body = r#"{"v":1,"op":"compare"}"#;
+    let mut r = Cursor::new(format!("{}\n{body}cancel\n", body.len()).into_bytes());
+    assert_eq!(read_job(&mut r).unwrap()["op"], "compare");
+    let mut buf = Vec::new();
+    assert_eq!(read_bounded_line(&mut r, &mut buf, 16).unwrap(), LineRead::Line);
+    assert_eq!(buf, b"cancel");
+    assert!(read_job(&mut Cursor::new(b"nine\n{}".to_vec())).is_err());
+    assert!(read_job(&mut Cursor::new(b"50\n{}".to_vec())).is_err(), "a short job is refused");
+    assert!(read_job(&mut Cursor::new(format!("{}\n", MAX_JOB + 1).into_bytes())).is_err());
 }

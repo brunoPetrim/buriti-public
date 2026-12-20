@@ -16,6 +16,7 @@ use crate::engine::ChatMsg;
 pub mod minicpm;
 pub mod fam3;
 pub mod deepseek;
+pub mod dsml;
 pub mod harmony;
 pub mod gemma4;
 pub mod xml;
@@ -24,6 +25,7 @@ pub mod xml_forced;
 pub mod forced_more;
 pub mod forced_rest;
 pub mod incr;
+pub(crate) mod pings;
 pub mod laguna;
 pub mod lfm;
 pub mod mistral;
@@ -70,6 +72,8 @@ pub enum ToolFormat {
     /// special tokens `tool_calls_begin`/`tool_call_begin` ... `tool_call_end`/`tool_calls_end` of the template (the name after `function` + `tool_sep`, the arguments
     /// in a fenced json block), a result between `tool_outputs_begin` ... `tool_outputs_end`. `schemas` as for `QwenXml`.
     DeepSeek { schemas: Vec<xml::XmlTool> },
+    /// DeepSeek-V4.1 (`Chat::Dsv41`, `src/tools/dsml.rs`): `<｜DSML｜ calls>` blocks of `invoke` / `parameter` tags. `schemas` as for `QwenXml`.
+    Dsml { schemas: Vec<xml::XmlTool> },
     /// GigaChat 3.1 (`Chat::GigaChat`): a `function descriptions` message with TypeScript declarations, a call written `<|function_call|>{"name": .., "arguments": {..}}`
     /// (ONE call per message), a result in a `function result` message. `schemas` as for `QwenXml`.
     GigaChat { schemas: Vec<xml::XmlTool> },
@@ -118,6 +122,7 @@ impl ToolSupport {
                     ToolFormat::Json3 { kind, .. } => (kind.name(), true, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar (arguments that match the schema)."),
                     ToolFormat::LfmPy { .. } => ("lfm_python", false, "Liquid LFM2 calls (a Python list of calls between `<|tool_call_start|>` and `<|tool_call_end|>`): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                     ToolFormat::DeepSeek { .. } => ("deepseek_r1", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
+                    ToolFormat::Dsml { .. } => ("deepseek_dsml", false, "DeepSeek-V4.1 DSML calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                     ToolFormat::GigaChat { .. } => ("gigachat", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
                     ToolFormat::Harmony { .. } => ("harmony", true, "Harmony calls (gpt-oss): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. Every function needs a `description`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the commentary channel header with `to=functions.NAME` and arguments that match the schema (ONE call, no analysis before it); a schema the grammar cannot enforce is refused."),
                     ToolFormat::Gemma4 { .. } => ("gemma4", true, "Gemma 4 calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, a value outside an enum, cut off) is returned as text in `content` with `buriti_tool_call_error`. A tool whose schema uses a construct the Gemma 4 declaration writer does not cover is refused. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the call markers and typed arguments that match the schema; a schema the grammar cannot enforce is refused."),
@@ -525,6 +530,7 @@ pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, Str
         ToolFormat::GlmXml { .. } => ToolFormat::GlmXml { schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::Json3 { kind, .. } => ToolFormat::Json3 { kind, schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::DeepSeek { .. } => ToolFormat::DeepSeek { schemas: tools.iter().map(xml::schema_of).collect() },
+        ToolFormat::Dsml { .. } => ToolFormat::Dsml { schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::GigaChat { .. } => ToolFormat::GigaChat { schemas: tools.iter().map(xml::schema_of).collect() },
         ToolFormat::Harmony { .. } => ToolFormat::Harmony { schemas: tools.iter().map(harmony::schema_of).collect() },
         // fallible: a schema construct the Gemma 4 port does not cover is refused here, never rendered wrongly
@@ -610,6 +616,8 @@ pub fn render_messages(fmt: &ToolFormat, messages: &Value, tools: &[Tool]) -> Re
         ToolFormat::LfmPy { kind, .. } => lfm::render(*kind, messages, tools),
         ToolFormat::Json3 { kind, .. } => fam3::render(*kind, &msgs, tools),
         ToolFormat::DeepSeek { .. } => deepseek::render_r1(&msgs, tools),
+        // like Gemma 4, reads the raw messages (it needs `reasoning_content` and the argument order)
+        ToolFormat::Dsml { .. } => dsml::render(messages, tools),
         ToolFormat::GigaChat { .. } => deepseek::render_giga(&msgs, tools),
         ToolFormat::Harmony { .. } => harmony::render(&msgs, tools),
         // Gemma 4 reads the raw messages (it needs `tool_call_id`, the original roles and the order of the history)
@@ -846,6 +854,7 @@ pub fn parse_output(fmt: &ToolFormat, text: &str, offered: &[String], new_id: &m
         ToolFormat::LfmPy { schemas, .. } => lfm::parse(text, offered, schemas, new_id),
         ToolFormat::Json3 { kind, schemas } => fam3::parse(*kind, text, offered, schemas, new_id),
         ToolFormat::DeepSeek { schemas } => deepseek::parse_r1(text, offered, schemas, new_id),
+        ToolFormat::Dsml { schemas } => dsml::parse(text, offered, schemas, new_id),
         ToolFormat::GigaChat { schemas } => deepseek::parse_giga(text, offered, schemas, new_id),
         ToolFormat::Harmony { schemas } => harmony::parse(text, offered, schemas, new_id),
         ToolFormat::Gemma4 { schemas } => gemma4::parse(text, offered, schemas, new_id),
@@ -912,7 +921,7 @@ impl ToolStream {
     }
 
     /// A19 (G1 of `docs/AGENT-CLIENTS.md`): send the calls of the JSON formats in FRAGMENTS (`take_fragments`) as the model writes them, with `gen_id` making the
-    /// id of each call. The other formats are unchanged (the whole call at the end). Off by default: only the `/v1/chat/completions` stream turns it on.
+    /// id of each call. The other formats are unchanged (the whole call at the end). Off by default: the chat completions, Anthropic and Responses streams turn it on.
     pub fn stream_fragments(&mut self, gen_id: fn() -> String) {
         self.stream_fragments_opt(gen_id, incr::STREAM_XML_ARGS);
     }
@@ -958,6 +967,7 @@ impl ToolStream {
             ToolFormat::LfmPy { .. } => self.feed_lfm(),
             ToolFormat::Json3 { kind, .. } => self.feed_opener(kind.openers()),
             ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } => self.feed_ds(),
+            ToolFormat::Dsml { .. } => self.feed_dsml(),
             ToolFormat::Harmony { .. } => self.feed_harmony(),
             ToolFormat::Gemma4 { .. } => self.feed_gemma4(),
         }
@@ -1092,6 +1102,24 @@ impl ToolStream {
             return emit;
         }
         let keep = deepseek::partial_open_len(giga, pending);
+        let emit = pending[..pending.len() - keep].trim_end().to_string();
+        self.sent += emit.len();
+        emit
+    }
+
+    /// Like `feed_xml`, for the DSML format: the opener is `<｜DSML｜ calls>`.
+    fn feed_dsml(&mut self) -> String {
+        if self.mode == Mode::Buffer {
+            return String::new();
+        }
+        let pending = &self.all[self.sent..];
+        if let Some(p) = dsml::find_open(pending) {
+            let emit = pending[..p].trim_end().to_string();
+            self.sent += emit.len();
+            self.mode = Mode::Buffer;
+            return emit;
+        }
+        let keep = dsml::partial_open_len(pending);
         let emit = pending[..pending.len() - keep].trim_end().to_string();
         self.sent += emit.len();
         emit

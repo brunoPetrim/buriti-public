@@ -99,6 +99,7 @@ function boot(src, opts) {
     setTimeout: (f, ms) => { timers.push({ id: ++tid, f, ms }); return tid; },
     clearTimeout: (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); },
     URL: { createObjectURL: (b) => { created.push(b); return "blob:" + created.length; }, revokeObjectURL: (u) => revoked.push(u) },
+    FileReader: class { readAsDataURL(f) { this.result = "data:" + f.type + ";base64," + f.name; this.onload(); } },
     Date, JSON, Math, Set, Promise, Error, String, Number, Array, Object, Map, RegExp, Infinity, I18N: { en: KEYS }, tab: (n) => { tabsCalled.push(n); },
   };
   ctx.window = ctx;
@@ -325,10 +326,52 @@ const SCEN = {
     await p.click("vid-nomodel-btn"); assert.deepEqual(p.tabs, ["models"]);
     const q = await boot0(src); assert.ok(q.$("vid-nomodel").hidden);
   },
-  async i2vAndOpen(src) { // image-to-video is a disabled hook with its reason; openCreateVideo chooses the model and opens the screen
+  async picture(src) { // image to video: a PNG or JPEG goes as a data URL; wrong type or size is refused; it can be removed
+    const p = await boot0(src);
+    assert.ok(!disabled(p.$("vid-i2v")));
+    assert.equal(p.$("vid-i2v-file").getAttribute("accept"), "image/png,image/jpeg");
+    assert.ok(p.$("vid-i2v-pic").hidden);
+    let opened = 0; p.$("vid-i2v-file").onclick = () => opened++;
+    await p.click("vid-i2v"); assert.equal(opened, 1, "the button opens the file chooser");
+    const choose = async (f) => { const i = p.$("vid-i2v-file"); i.files = [f]; i.onchange(); await settle(); };
+    await p.type("vid-prompt", "x");
+    await choose({ name: "a.gif", type: "image/gif", size: 10 });
+    assert.ok(p.$("vid-i2v-pic").hidden); assert.match(p.text("vid-err"), /not a PNG or JPEG/);
+    await choose({ name: "big.png", type: "image/png", size: 6 * 1024 * 1024 });
+    assert.ok(p.$("vid-i2v-pic").hidden); assert.match(p.text("vid-err"), /larger than 5 MB/);
+    await choose({ name: "cat.png", type: "image/png", size: 10 });
+    assert.ok(!p.$("vid-i2v-pic").hidden); assert.match(p.text("vid-i2v-name"), /cat\.png/);
+    assert.equal(p.$("vid-i2v-img").getAttribute("src"), "data:image/png;base64,cat.png");
+    assert.ok(p.$("vid-i2v-img").getAttribute("alt"));
+    assert.ok(p.announced.includes("Picture added."));
+    await p.click("vid-go");
+    assert.equal(p.calls("/videogen/generate")[0].body.image, "data:image/png;base64,cat.png");
+    const q = await boot0(src);
+    const i = q.$("vid-i2v-file"); i.files = [{ name: "d.jpg", type: "image/jpeg", size: 10 }]; i.onchange(); await settle();
+    await q.click("vid-i2v-remove");
+    assert.ok(q.$("vid-i2v-pic").hidden); assert.equal(q.doc.active, q.$("vid-i2v"));
+    await q.type("vid-prompt", "x"); await q.click("vid-go");
+    assert.ok(!("image" in q.calls("/videogen/generate")[0].body), "a removed picture is not sent");
+  },
+  async pictureRecipe(src) { // a recipe says it came from a picture and asks for it again; one without drops the chosen picture
+    const item = (o) => Object.assign({ id: "a1", created: 1, prompt: "p", negative: null, seed: 5, steps: 4, guidance: 5, model: "wan-test", width: 320, height: 192, frames: 17, fps: 16, has_video: false, bytes: 0, content_type: "video/mp4" }, o);
+    const g = { keep_videos: false, cap_mb: 500, used_bytes: 0, notice_ack: true, items: [item({ from_picture: true }), item({ id: "b2", from_picture: false })] };
+    const p = await boot0(src, { server: { gallery: g } });
+    assert.match(p.text("vid-gal-a1"), /Started from a picture/);
+    assert.doesNotMatch(p.text("vid-gal-b2"), /Started from a picture/);
+    await p.click("vid-gal-use-a1");
+    assert.match(p.text("vid-msg"), /Choose it again/);
+    const i = p.$("vid-i2v-file"); i.files = [{ name: "c.png", type: "image/png", size: 1 }]; i.onchange(); await settle();
+    assert.ok(p.$("vid-msg").hidden, "the request for the picture goes away");
+    await p.click("vid-gal-use-a1");
+    assert.ok(!p.$("vid-i2v-pic").hidden, "the chosen picture stays for a recipe that used one");
+    await p.click("vid-gal-use-b2");
+    assert.ok(p.$("vid-i2v-pic").hidden, "a recipe without a picture drops it");
+  },
+  async i2vAndOpen(src) { // openCreateVideo chooses the model and opens the screen
     const two = CATALOG({ entries: [ENTRY(), ENTRY({ id: "wan-b", name: "Second video", sizes: ["640x352"], default_size: "640x352", experimental: true })] });
     const p = await boot0(src, { server: { catalog: two } });
-    assert.ok(disabled(p.$("vid-i2v"))); assert.equal(p.$("vid-i2v").getAttribute("aria-describedby"), "vid-i2v-why"); assert.match(p.text("vid-i2v-why"), /not available in this version/);
+    assert.equal(p.$("vid-i2v").getAttribute("aria-describedby"), "vid-i2v-hint"); assert.match(p.text("vid-i2v-hint"), /first frame/);
     p.ctx.openCreateVideo("wan-b"); await settle();
     assert.equal(p.$("vid-model").value, "wan-b"); assert.deepEqual(p.tabs, ["vid"]); assert.equal(p.$("vid-size").value, "640x352");
     assert.equal(p.$("vid-model").children[1].textContent, "Second video (experimental)");
@@ -340,14 +383,14 @@ for (const [name, fn] of Object.entries(SCEN)) test("scenario " + name + " on th
 
 test("accessibility and structure", async () => {
   const p = await boot0(SRC);
-  for (const id of ["vid-go", "vid-stop", "vid-save", "vid-again", "vid-notice-ok", "vid-confirm-go", "vid-i2v"]) assert.equal(p.$(id).tag, "button", id);
+  for (const id of ["vid-go", "vid-stop", "vid-save", "vid-again", "vid-notice-ok", "vid-confirm-go", "vid-i2v", "vid-i2v-remove"]) assert.equal(p.$(id).tag, "button", id);
   for (const id of ["vid-model", "vid-prompt", "vid-size", "vid-seconds", "vid-steps", "vid-seed", "vid-guidance", "vid-keep"]) assert.ok(p.doc.body.find((n) => n.tag === "label" && n.attrs.for === id), "a label points to " + id);
   assert.ok(!/innerHTML/.test(SRC.replace(/\/\/[^\n]*/g, "")), "no innerHTML");
   assert.ok(!/<section/.test(SRC), "no section inside a screen");
   assert.equal([...p.missing].length, 0, "texts missing: " + [...p.missing].join(","));
   for (const m of SRC.matchAll(/"((?:vid|img)_[a-z_0-9]+)"/g)) if (!m[1].endsWith("_")) assert.ok(m[1] in KEYS, "English text missing for " + m[1]);
-  assert.match(INDEX, /<button id="t-vid" data-i18n="vid_screen_tab"><\/button>/);
-  assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-vid"') && INDEX.indexOf('id="t-vid"') < INDEX.indexOf('id="t-rec"'), "the tab comes right after Create image");
+  assert.match(INDEX, /<button id="t-vid" class="btn sec sm navicon" type="button" data-i18n-aria="vid_screen_tab"/);
+  assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-vid"') && INDEX.indexOf('id="t-vid"') < INDEX.indexOf('id="t-cmp"'), "the icon comes right after Create image");
   assert.match(INDEX, /<section id="s-vid" aria-labelledby="t-vid">[\s\S]*?<div id="vid-screen"><\/div>/);
   assert.match(INDEX, /<script src="\/videogen-create\.js"><\/script>/);
   assert.equal((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "the tab lists know the new screen");
@@ -386,7 +429,13 @@ const PLANTS = [
   ["wrong extension", '"." + RES_FORMAT,', '".mp4",'],
   ["old blob not released", "if (RES_URL) { try { URL.revokeObjectURL(RES_URL); }", "if (false) { try { URL.revokeObjectURL(RES_URL); }"],
   ["busy not respected", "if (isActive(ST) || BUSY_REQ) return \"vid_why_busy\";", ""],
-  ["i2v enabled", '"aria-disabled": "true", "aria-describedby": "vid-i2v-why"', '"aria-describedby": "vid-i2v-why"'],
+  ["picture not sent", "if (PIC) body.image = PIC.url;", ""],
+  ["picture type not checked", 'if (type !== "image/png" && type !== "image/jpeg") {', "if (false) {"],
+  ["picture size not checked", "if (f.size > PIC_MAX_BYTES) {", "if (false) {"],
+  ["removed picture stays", "function dropPicture() { PIC_SEQ++; PIC = null;", "function dropPicture() { PIC_SEQ++;"],
+  ["recipe keeps another picture", 'if (!it.from_picture) { dropPicture(); msg(""); }', 'if (!it.from_picture) { msg(""); }'],
+  ["recipe does not ask for the picture", 'else if (!PIC) msg(T("vid_i2v_again"));', ""],
+  ["the button opens nothing", "P.i2v.onclick = () => P.file.click();", "P.i2v.onclick = () => {};"],
   ["openCreateVideo does not open the screen", 'if (typeof tab === "function") tab("vid");', ""],
   ["no model card hidden", "P.nomodel.hidden = !(CAT && none);", "P.nomodel.hidden = true;"],
   ["polls while hidden", 'if (sec && sec.classList) return sec.classList.contains("on");', "return true;"],

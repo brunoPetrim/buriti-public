@@ -92,7 +92,11 @@ fn gate(st: &AppState) -> Arc<Gate> {
 }
 
 /// A request's right to the loaded model; dropping it lets a waiting swap go on.
-pub struct Lease(#[allow(dead_code)] OwnedRwLockReadGuard<()>);
+pub struct Lease {
+    _gate: OwnedRwLockReadGuard<()>,
+    /// an extra resident model (`resident.rs`); `None` = the model of the settings
+    slot: Option<crate::resident::SlotLease>,
+}
 
 struct Leased {
     inner: ByteStream,
@@ -107,6 +111,16 @@ impl Stream for Leased {
 }
 
 impl Lease {
+    /// The engine of the extra resident model this request runs on (`None` = the active one).
+    pub fn engine(&self) -> Option<Arc<dyn crate::engine::Engine>> {
+        self.slot.as_ref().map(|s| s.engine.clone())
+    }
+
+    /// The name of that model, for the `model` field of the answer.
+    pub fn served(&self) -> Option<String> {
+        self.slot.as_ref().filter(|_| !crate::resident::plant(10)).map(|s| s.model.clone())
+    }
+
     /// The response stream keeps the model until it is dropped.
     pub fn hold(self, inner: ByteStream) -> ByteStream {
         Box::pin(Leased { inner, _lease: self })
@@ -355,7 +369,8 @@ async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Resu
         let s = st.engines.get(&crate::fallback::active_kind(&st.engines, &cur.engine_kind, &cur)).status().await.state;
         matches!(s, "ready" | "starting" | "sleeping")
     };
-    // unload first, then load: both engines are stopped (only one model is resident at a time)
+    // unload first, then load: both engines are stopped, and so are the extra resident models
+    crate::resident::unload_all(st).await;
     st.engines.llama.stop().await;
     st.engines.native.stop().await;
     put(st, &new).await;
@@ -380,8 +395,18 @@ async fn swap(st: &Shared, cur: Settings, target: Target, restore: bool) -> Resu
     Err(SwapErr::Load(e))
 }
 
-/// The lease to run one request on the model it names (or on the loaded one). May swap the model first.
+/// The lease to run one request on the model it names (or on the loaded one). May swap the model first, or, with
+/// `resident_models` above 1, load it next to the loaded one.
 pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Response> {
+    acquire_with(st, requested, true).await
+}
+
+/// `acquire` that always swaps the model of the settings (the Compare screen: one model in memory at a time, as before).
+pub async fn acquire_single(st: &Shared, requested: Option<&str>) -> Result<Lease, Response> {
+    acquire_with(st, requested, false).await
+}
+
+async fn acquire_with(st: &Shared, requested: Option<&str>, several: bool) -> Result<Lease, Response> {
     // a LoRA training holds the computer: the chat answers "busy" instead of loading a model on top of it (A24-LORAP1)
     if !crate::lora_job::plant(33) && crate::lora_job::is_busy(st.port) {
         return Err(api_err(StatusCode::CONFLICT, "server_busy", "lora_training", "A LoRA training is running on this computer. Wait until it ends, or pause it, to chat.".to_string()));
@@ -399,10 +424,20 @@ pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Resp
                 // a swap may have run while this request waited: a named model must still be the loaded one
                 let now = st.settings.read().await.clone();
                 if requested.is_none() || matches!(resolve(&st.paths, &now, requested), Ok(Resolved::Current)) {
-                    return Ok(Lease(g));
+                    return Ok(Lease { _gate: g, slot: None });
                 }
             }
             Resolved::Other(_) => {
+                // an extra model that is already loaded only needs the shared side of the gate
+                if several && cur.resident_models > 1 {
+                    let g = gate.rw.clone().read_owned().await;
+                    let now = st.settings.read().await.clone();
+                    if let Ok(Resolved::Other(t)) = resolve(&st.paths, &now, requested) {
+                        if let Some(slot) = crate::resident::hit(st, &now, &t).await {
+                            return Ok(Lease { _gate: g, slot: Some(slot) });
+                        }
+                    }
+                }
                 if gate.waiting.fetch_add(1, SeqCst) >= MAX_WAITING {
                     gate.waiting.fetch_sub(1, SeqCst);
                     return Err(SwapErr::Busy.response());
@@ -414,15 +449,20 @@ pub async fn acquire(st: &Shared, requested: Option<&str>) -> Result<Lease, Resp
                 if let Ok(Resolved::Other(target)) = resolve(&st.paths, &cur, requested) {
                     let (st2, restore) = (st.clone(), !planted(&gate, 2));
                     let done = tokio::spawn(async move {
-                        let r = swap(&st2, cur, target, restore).await;
+                        // next to the loaded model when several may stay and it fits; otherwise the swap
+                        let extra = if several { crate::resident::load(&st2, &cur, &target).await } else { Ok(None) };
+                        let r = match extra {
+                            Ok(None) => swap(&st2, cur, target, restore).await.map(|()| None),
+                            r => r,
+                        };
                         (r, w)
                     });
                     match done.await {
                         // the swapper keeps the model it just loaded: the exclusive guard becomes a lease at once. Letting it go and
                         // queueing again behind the other waiting swaps made the model change under it, so each request loaded the
                         // model several times (26 loads for 9 requests in the concurrent test; macOS runners timed out)
-                        Ok((Ok(()), w)) if !planted(&gate, 3) => return Ok(Lease(w.downgrade())),
-                        Ok((Ok(()), _w)) => {}
+                        Ok((Ok(slot), w)) if slot.is_some() || !planted(&gate, 3) => return Ok(Lease { _gate: w.downgrade(), slot }),
+                        Ok((Ok(_), _w)) => {}
                         Ok((Err(e), _w)) => return Err(e.response()),
                         Err(_) => return Err(SwapErr::Load("internal failure".into()).response()),
                     }

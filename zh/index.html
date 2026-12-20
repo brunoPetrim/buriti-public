@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.7</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
@@ -199,8 +199,20 @@
       <li data-i18n="49c7e77c"><strong>Customize 的更多功能（实验性）：</strong>在独立进程中用你自己的数据训练一个小型 LoRA 适配器，现在支持更多稠密模型（Llama 3.x、Mistral v0.3、Gemma 3、Phi-3、Granite 4.2、SmolLM3），并带有一个默认关闭的可选 GPU 复选框。新模型和 GPU 路径只在极小的合成模型上测试过。</li>
       <li data-i18n="cfcccc24"><strong>关于电子表格的提问：</strong>附加 CSV 或 Excel 文件，用平常的话提问，Buriti 会自己运行只读查询，并显示查询语句和用到的行。还没有在真实模型上试过，所以质量未知。</li>
       <li data-i18n="4727abbf"><strong>Windows、Linux 和 macOS 上的托盘图标，以及一个模型跨多台电脑（两者均为实验性）：</strong>Buriti 可以随系统启动并驻留在托盘中（Linux 和 macOS 版本没有使用额外的库，且从未在真实桌面上运行过），Machines 界面可以把一个模型拆分到你的私有网络中的多台电脑上以便装得下（不会让它更快）。</li>
+      <li data-i18n="65e5db3d">“配方”现在可以按条件跳过某个步骤、查询电子表格或搜索你的文档、以文件形式分享（接受前可先预览），并在 Buriti 打开期间按计划运行（默认关闭；新步骤尚未用真实模型试过）。</li>
+      <li data-i18n="7ca06cc0">实验性：文档搜索可以借助你已加载的视觉模型读取图片和扫描页面，你还可以通过描述来查找照片。两项功能都还处于早期；照片模型尚未在其真实文件上运行过。</li>
+      <li data-i18n="462531df">实验性：FLUX.2 klein 4B 和 Z-Image-Turbo（Apache 2.0）是为 Buriti 自研图像引擎编写的。它们从未在真实模型文件上运行过，预计在性能一般的处理器上会非常慢。</li>
+      <li data-i18n="2bfdcfaa">内置 Whisper 引擎新增了逐词时间戳、翻译成英语、起始提示词和束搜索（目前仅用合成文件测试过）。</li>
+      <li data-i18n="f00032cf">你可以要求聊天按照你自己的 schema 以 JSON 回答（Buriti 自研引擎）。</li>
+      <li data-i18n="cbc6d3f1">现在可以从你选择的图片生成视频，本地 API 也新增了 <code>/v1/videos</code> 路由。两者都尚未在真实的视频模型上运行过。</li>
+      <li data-i18n="815417b6">你可以让 Buriti 在内存中保留最多 4 个聊天模型，用于 <code>/v1</code> 和 Ollama 风格路由的请求（默认仍为 1，并取决于空闲内存）。尚未用任何真实模型这样试过。</li>
+      <li data-i18n="c47c4ebd">“个性化”页面提供一个引导示例，训练一个小型 LoRA 适配器来回答关于巴西利亚（Brasília）的问题。这只是教学示例：在小模型上，学到的内容可能会渗透到相似的问题中。</li>
+      <li data-i18n="958bf14a">三个小型英语嵌入模型 (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) 现已在 Buriti 自研引擎中通过验证，该引擎是它们的推荐选择。</li>
+      <li data-i18n="855f1d98">修复了内置 Whisper 处理长音频以及 Gemma 4 音频输入的问题。在我们用少量音频和小文件做的测试中，它们现在与 whisper.cpp 和 llama.cpp 一致；这并不代表每个文件或语言都已得到验证。</li>
+      <li data-i18n="3eab6419">macOS 列表新增七个 MLX 模型，尚未测试。</li>
+      <li data-i18n="28a1e8a1">实验性：DeepSeek V4.1 Flash 已接入 Buriti 自研引擎，但从未用真实权重运行过。它需要约 256 GB 内存，请不要指望它可用。</li>
     </ul>
-    <p data-i18n="c4426313">目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8-bit）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
+    <p data-i18n="c25a2357">目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 26 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，部分为 8-bit 或 DWQ）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。</p>
     <p data-i18n="39fdb93c">仅能在 llama.cpp 引擎上运行的目录模型：<strong>GLM-OCR</strong>（读取文档图像中的文字，MIT 许可证）、<strong>Granite Docling 258M</strong>（仅在一页合成页面上检查过）、<strong>EmbeddingGemma 300M</strong> 和 <strong>bge-m3</strong>（用于搜索的嵌入模型，不用于聊天），以及 <strong>gpt-oss 20B</strong>（12 GB 的推理模型：在一台 16 GB 的电脑上加载约花了 11 分钟，在一次简短测试中每秒生成约 1 到 3 个词元）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> 既能在 Buriti 自带的引擎中运行，也能通过 llama.cpp 运行（已与 llama.cpp 对照检查：11 个文本中有 11 个词元 id 完全一致；在四个短文本上，相对于同等大小的浮点参考的误差与 llama.cpp 的相当）。它是社区转换版本，翻译窗口需要用到它。</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B 和 Llama 8B</strong>（在 <code>&lt;think&gt;</code> 标签内思考的推理模型）可在 Buriti 自有引擎中运行，也可通过 llama.cpp 运行。1.5B 已在 F16 文件上与 llama.cpp 对照检查：在四段短文本上 top-10 相同，logits 相差在 0.0011 以内。8B 已在其 Q8_0 和 Q4_K_M 文件上检查：在四段文本上 token id 相同、聊天提示 id 相同、top-1 相同。14B 蒸馏版仅通过 llama.cpp 运行。</p>

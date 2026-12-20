@@ -397,7 +397,7 @@ enum Kind {
 fn classify(path: &str, method: &Method) -> Kind {
     if path == "/api/lan/pair" && method == Method::POST {
         Kind::Pair
-    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/videogen" || path.starts_with("/api/videogen/")) && !crate::videogen::plant(20)) || (path == "/api/chats/import" && !plant_a25(2)) || ((path == "/api/sheets" || path.starts_with("/api/sheets/")) && !plant_a25(1) && !(plant_a25(3) && path != "/api/sheets/open")) || path == "/api/compare" || path.starts_with("/api/compare/") || path.starts_with("/api/machines/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) || crate::lora_train_api::is_owner_path(path) || ((path == "/api/autostart" || path == "/api/ui-lang" || path == "/api/instance/open") && !crate::autostart::plant(8)) {
+    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/videogen" || path.starts_with("/api/videogen/")) && !crate::videogen::plant(20)) || ((path == "/v1/videos" || path.starts_with("/v1/videos/")) && !crate::videogen::first_frame::plant(6)) || (path == "/api/chats/import" && !plant_a25(2)) || ((path == "/api/sheets" || path.starts_with("/api/sheets/")) && !plant_a25(1) && !(plant_a25(3) && path != "/api/sheets/open")) || path == "/api/compare" || path.starts_with("/api/compare/") || path == "/api/photos" || path.starts_with("/api/photos/") || path.starts_with("/api/machines/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) || crate::lora_train_api::is_owner_path(path) || ((path == "/api/autostart" || path == "/api/ui-lang" || path == "/api/instance/open") && !crate::autostart::plant(8)) {
         Kind::Manage
     } else if path == "/api/linktest/run" && !crate::linktest::plant(4) {
         // the link test is started by the owner of this computer only (A22-LINKTEST); its three small measured routes are normal paired API
@@ -704,6 +704,8 @@ mod tests {
         assert_eq!(classify("/api/recipesx", &Method::GET), Kind::Api);
         // comparing models unloads and loads models of this computer: never from the network (A19-COMPARE)
         assert_eq!(classify("/api/compare/models", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/photos", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/photos/thumb", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/compare/run", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/compare/run/cancel", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/compare/images/models", &Method::GET), Kind::Manage);
@@ -730,6 +732,10 @@ mod tests {
             assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
         }
         assert_eq!(classify("/api/videogenx", &Method::GET), Kind::Api);
+        for p in ["/v1/videos", "/v1/videos/video_0123456789abcdef", "/v1/videos/video_0123456789abcdef/content"] {
+            assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
+        }
+        assert_eq!(classify("/v1/videosx", &Method::GET), Kind::Api);
         // the link test is started by the owner only; the three small routes it measures are normal paired-token API (A22-LINKTEST)
         assert_eq!(classify("/api/linktest/run", &Method::POST), Kind::Manage);
         for p in ["/api/linktest/ping", "/api/linktest/down", "/api/linktest/up", "/api/linktest/runx"] {

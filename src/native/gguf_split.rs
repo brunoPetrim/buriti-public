@@ -165,5 +165,5 @@ pub(super) fn open_set(path: &Path, declared: u64) -> Result<Gguf, String> {
     let (bases, len) = super::splitmap::layout(&lens).ok_or("the split model is too large to map")?;
     let (meta, tensors, shards) = assemble(&heads, &bases)?;
     let map = super::splitmap::map(&files, &bases, len).map_err(|e| coded_owned("err_split_map", vec![e.clone()], format!("Could not map the model files: {e}")))?;
-    Ok(Gguf { mmap: Backing::Split(map), meta, tensors, shards })
+    Ok(Gguf { mmap: Backing::Split(map), meta, tensors, shards, moe_stream: Default::default() })
 }

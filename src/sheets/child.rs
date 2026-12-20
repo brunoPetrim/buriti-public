@@ -58,12 +58,12 @@ pub(crate) fn plant(_n: u32) -> bool {
     false
 }
 
-/// Test hook of the CHILD side (the integration tests run the real binary, which is not a test build): compiled out of release builds.
-#[cfg(debug_assertions)]
+/// Test hook of the CHILD side (the integration tests run the real binary, which is not a test build): compiled out of release builds (`build.rs`).
+#[cfg(buriti_dev)]
 fn child_plant(n: u32) -> bool {
     std::env::var("BURITI_PLANT_A25_SHEETCHILD").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
-#[cfg(not(debug_assertions))]
+#[cfg(not(buriti_dev))]
 #[inline(always)]
 fn child_plant(_n: u32) -> bool {
     false

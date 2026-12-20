@@ -455,6 +455,7 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(req): Json<Pla
     tokio::spawn(async move {
         // the split that runs now and the model that runs now (if any) give their memory back first
         pipeline_run::stop_active().await;
+        crate::resident::unload_all(&st2).await;
         st2.engines.native.stop().await;
         match pipeline_run::build(args).await {
             Ok((pipe, first)) => {

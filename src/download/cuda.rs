@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 /// Progress id of the CUDA package.
 pub const CUDA_ENGINE_ID: &str = "cuda-engine";
-pub const CUDA_RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20";
+pub const CUDA_RELEASES_URL: &str = crate::download::RELEASES_URL;
 pub(crate) const URL_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/";
 /// The disk needed is this many times the size of the two archives (the archives, then the extracted files, then the old package).
 const DISK_FACTOR: u64 = 3;
@@ -383,6 +383,7 @@ impl Downloads {
             .map_err(|e| coded("err_github_resp", &[&e.to_string()], format!("GitHub answered with an error: {e}")))?
             .json()
             .await
+            .map(crate::download::release_list)
             .map_err(|e| e.to_string())
     }
 
@@ -475,7 +476,7 @@ pub fn unsupported() -> String {
 
 fn no_release(plat: Plat, major: u32) -> String {
     let what = format!("CUDA {major} ({})", plat.label(major));
-    coded("err_cuda_no_release", &[&what], format!("No recent release has the {what} package AND its CUDA runtime package, each with a SHA-256 hash. Download them manually from github.com/ggml-org/llama.cpp/releases"))
+    coded("err_cuda_no_release", &[&what], format!("The llama.cpp release this version of Buriti uses does not have the {what} package AND its CUDA runtime package, each with a SHA-256 hash. Download them manually from github.com/ggml-org/llama.cpp/releases"))
 }
 
 // ------------------------------------------------------------------ which package is active

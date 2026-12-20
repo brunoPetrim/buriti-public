@@ -115,6 +115,8 @@ function values(name, kind, n, cols, seed, extra) {
     else if (kind === 'emb') v = r() * (extra && extra.embScale ? extra.embScale : mat);
     else if (name.endsWith('.bias')) v = r() * 0.2;
     else if (name.endsWith('shortconv.conv.weight')) v = r() * 0.9;
+    else if (name.endsWith('ssm_conv1d.weight')) v = r() * 0.5;
+    else if (name.endsWith('.ssm_a')) v = -0.5 - 0.25 * (r() + 1); // -exp(A_log): negative
     else if (name.includes('ffn_gate_inp')) v = r() * mat;
     else if (name.endsWith('layer_output_scale.weight')) v = 0.6 + 0.8 * (r() * 0.5 + 0.5);
     else v = 1 + r() * 0.3; // norms
@@ -216,7 +218,55 @@ function vocabLfm2() {
   };
 }
 
-const VOCABS = { 'bpe-llama': () => vocabBpe('bpe-llama'), 'bpe-qwen': () => vocabBpe('bpe-qwen'), 'spm-gemma': vocabSpm, gemma4: vocabGemma4, lfm2: vocabLfm2 };
+
+/** Byte-level BPE (gpt2) vocabulary with the given control tokens appended; 'eos'/'bos' name one of them. */
+function vocabBytes(o) {
+  const tokens = byteChars();
+  const types = tokens.map(() => 1);
+  for (const c of o.ctrl) { tokens.push(c); types.push(3); }
+  const id = (c) => { const i = tokens.indexOf(c); if (i < 0) throw new Error('missing control token ' + c); return i; };
+  const meta = [
+    { k: 'tokenizer.ggml.model', t: 'str', v: 'gpt2' }, { k: 'tokenizer.ggml.pre', t: 'str', v: o.pre },
+    { k: 'tokenizer.ggml.tokens', t: 'arr_str', v: tokens }, { k: 'tokenizer.ggml.merges', t: 'arr_str', v: ['z z'] },
+    { k: 'tokenizer.ggml.token_type', t: 'arr_i32', v: types },
+    { k: 'tokenizer.ggml.eos_token_id', t: 'u32', v: id(o.eos) },
+  ];
+  if (o.bos) meta.push({ k: 'tokenizer.ggml.bos_token_id', t: 'u32', v: id(o.bos) });
+  meta.push({ k: 'tokenizer.chat_template', t: 'str', v: o.template });
+  return { size: tokens.length, meta };
+}
+const OLMO = "{% for m in messages %}{{ '<|' + m['role'] + '|>\\n' + m['content'] + '\\n' }}{% endfor %}{% if add_generation_prompt %}{{ '<|assistant|>\\n' }}{% endif %}";
+const GRANITE = "{% set truncate_history_thinking = truncate_history_thinking | default(true) %}" + CHATML;
+const TEKKEN = "{{ bos_token }}{% for m in messages %}{% if m['role'] == 'system' %}{{ '[SYSTEM_PROMPT]' + m['content'] + '[/SYSTEM_PROMPT]' }}{% elif m['role'] == 'user' %}{{ '[INST]' + m['content'] + '[/INST]' }}{% else %}{{ m['content'] + eos_token }}{% endif %}{% endfor %}";
+const DEEPSEEK = "{{ bos_token }}{% for m in messages %}{% if m['role'] == 'user' %}{{ 'User: ' + m['content'] + '\\n\\n' }}{% elif m['role'] == 'assistant' %}{{ 'Assistant: ' + m['content'] + eos_token }}{% endif %}{% endfor %}{% if add_generation_prompt %}{{ 'Assistant:' }}{% endif %}";
+const LFM3 = "{{- bos_token -}}{%- set enable_thinking = enable_thinking | default(true) -%}{%- for message in messages %}{{- '<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>\\n' -}}{%- endfor %}{%- if add_generation_prompt %}{{- '<|im_start|>assistant\\n' -}}{%- if enable_thinking -%}{{- '<think>' -}}{%- else -%}{{- '<think></think>' -}}{%- endif -%}{%- endif %}";
+const HARMONY = "{% for m in messages %}{{ '<|start|>' + m['role'] + '<|message|>' + m['content'] + '<|end|>' }}{% endfor %}{% if add_generation_prompt %}{{ '<|start|>assistant<|channel|>' }}{% endif %}";
+const PHI3 = "{% for m in messages %}{{ '<|' + m['role'] + '|>\\n' + m['content'] + '<|end|>\\n' }}{% endfor %}{% if add_generation_prompt %}{{ '<|assistant|>\\n' }}{% endif %}";
+
+/** SentencePiece vocabulary of the Phi-3 mini layout: specials, byte tokens, letters and the four role tags. */
+function vocabPhi3() {
+  const v = vocabSpm();
+  const tokens = v.meta.find((m) => m.k === 'tokenizer.ggml.tokens').v.slice();
+  const types = v.meta.find((m) => m.k === 'tokenizer.ggml.token_type').v.slice();
+  for (const s of ['<|system|>', '<|user|>', '<|assistant|>', '<|end|>', '<|endoftext|>']) { tokens.push(s); types.push(3); }
+  const over = { 'tokenizer.ggml.tokens': tokens, 'tokenizer.ggml.token_type': types, 'tokenizer.ggml.scores': tokens.map(() => 0), 'tokenizer.chat_template': PHI3 };
+  return { size: tokens.length, meta: v.meta.map((m) => (m.k in over ? Object.assign({}, m, { v: over[m.k] }) : m)) };
+}
+
+function vocabLfm3() {
+  const v = vocabLfm2();
+  return { size: v.size, meta: v.meta.map((m) => (m.k === 'tokenizer.chat_template' ? Object.assign({}, m, { v: LFM3 }) : m)) };
+}
+
+const BOS_DS = '<\uff5cbegin\u2581of\u2581sentence\uff5c>', EOS_DS = '<\uff5cend\u2581of\u2581sentence\uff5c>';
+
+const VOCABS = { 'spm-phi3': vocabPhi3, lfm3: vocabLfm3, 
+  'bpe-olmo': () => vocabBytes({ pre: 'olmo', ctrl: ['<|assistant|>', '<|user|>', '<|endoftext|>'], eos: '<|endoftext|>', template: OLMO }),
+  'bpe-granite': () => vocabBytes({ pre: 'granite-docling', ctrl: ['<|im_start|>', '<|im_end|>', '<|endoftext|>'], eos: '<|endoftext|>', template: GRANITE }),
+  tekken: () => vocabBytes({ pre: 'tekken', ctrl: ['<s>', '</s>', '[INST]', '[/INST]', '[SYSTEM_PROMPT]', '[/SYSTEM_PROMPT]'], bos: '<s>', eos: '</s>', template: TEKKEN }),
+  deepseek: () => vocabBytes({ pre: 'deepseek-llm', ctrl: [BOS_DS, EOS_DS], bos: BOS_DS, eos: EOS_DS, template: DEEPSEEK }),
+  harmony: () => vocabBytes({ pre: 'gpt-4o', ctrl: ['<|start|>', '<|end|>', '<|message|>', '<|channel|>', '<|return|>', '<|call|>', '<|constrain|>', '<|endoftext|>'], eos: '<|return|>', template: HARMONY }),
+  'bpe-llama': () => vocabBpe('bpe-llama'), 'bpe-qwen': () => vocabBpe('bpe-qwen'), 'spm-gemma': vocabSpm, gemma4: vocabGemma4, lfm2: vocabLfm2 };
 
 // ------------------------------------------------------------------ expressions (no eval): numbers, names, + - * / and parentheses
 
@@ -292,6 +342,7 @@ function plan(arch, o) {
     if (ty === T_Q8_0 && cols % 32 !== 0) ty = T_F16;
     let vals;
     if (e.special === 'rope_freqs') { const nrot = vars.HD_F / 8; vals = Array.from({ length: n }, (_, j) => (j < nrot ? 1 : 1e30)); vals = vals.map(Math.fround); }
+    else if (e.special === 'rope_freqs_half') vals = Array.from({ length: n }, (_, j) => Math.fround(j < n / 2 ? 1 : 1e30));
     else vals = values(name, e.k, n, cols, seed, e.k === 'emb' ? { embScale: o.embScale } : undefined);
     tensors.push({ name, dims, kind: e.k, ty, vals });
   };
@@ -299,7 +350,7 @@ function plan(arch, o) {
   for (let i = 0; i < kinds.length; i++) {
     for (const e of flat) {
       if (!e.n.includes('{i}')) continue;
-      if (e.on && e.on !== kinds[i]) continue;
+      if (e.on && !(Array.isArray(e.on) ? e.on.includes(kinds[i]) : e.on === kinds[i])) continue;
       one(e, i, kinds[i]);
     }
   }

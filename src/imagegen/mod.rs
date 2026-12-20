@@ -21,8 +21,10 @@ pub mod blocklist;
 pub mod catalog;
 pub mod clip;
 pub mod clip_tokenizer;
+pub mod flux2;
 pub mod gallery;
 pub mod lcm;
+pub mod loadclock;
 pub mod noise;
 pub mod ops;
 pub mod pipeline;
@@ -33,6 +35,7 @@ pub mod taesd;
 pub mod unet;
 pub mod vae;
 pub mod weights;
+pub mod zimage;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -107,7 +110,7 @@ pub fn backend_for(port: u16) -> Option<Arc<dyn ImageBackend>> {
         return b;
     }
     let _ = port;
-    if cfg!(debug_assertions) && std::env::var("BURITI_IMAGEGEN_FAKE").as_deref() == Ok("1") {
+    if cfg!(buriti_dev) && std::env::var("BURITI_IMAGEGEN_FAKE").as_deref() == Ok("1") {
         return Some(Arc::new(FakeBackend { step_ms: 600 }));
     }
     real_backend()

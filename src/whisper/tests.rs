@@ -87,7 +87,7 @@ fn job(timed: bool, language: Option<&str>) -> Job {
     // bytes that look like a multipart boundary and a CRLF inside the file must survive
     let mut wav = b"RIFF....WAVE".to_vec();
     wav.extend_from_slice(b"\r\n--buriti-0000\r\n\r\n\x00\xff");
-    Job { wav, language: language.map(str::to_string), temperature: 0.25, timed, words: false }
+    Job { wav, language: language.map(str::to_string), temperature: 0.25, timed, words: false, ..Default::default() }
 }
 
 // ---------------------------------------------------------------- pure pieces

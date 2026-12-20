@@ -21,15 +21,19 @@
 //! comparison runs Create image and the `/v1` images route answer "busy" (`images::blocks_others`), and a comparison does not start
 //! while a Create image job runs.
 //!
-//! Memory: the chat model that is loaded stays loaded (like Create image, nothing here unloads it); the verdict looks at the memory that
-//! is free NOW, so a loaded chat model counts against the image model. The verdict is read at the start (both models) and again right
-//! before each picture; a model that does not fit fails alone with a message, the other one is still drawn.
+//! Memory (A27-E7): when the verdict of an image model is not "fits" and a chat model is loaded, the chat model is unloaded before the
+//! drawing (`Engine::release`: it loads again on the next request), the view says so (`chat_unloaded`) and the screen tells the person.
+//! Nothing is unloaded when the model cannot fit on this computer even with all the memory free. The verdict looks at the memory that
+//! is free NOW; it is read at the start (both models) and again right before each picture; a model that does not fit fails alone with a
+//! message, the other one is still drawn.
 //!
-//! The time of a picture is the whole call of the engine: it INCLUDES loading the weights of that model (the engine loads them for each
-//! picture), which is also what Create image costs.
+//! The time of a picture is the whole call of the engine: it includes loading the weights of that model (the engine loads them for each
+//! picture). `load_ms` is the part spent opening them and building the networks (`imagegen::loadclock`), `draw_ms` the rest.
 
 use std::{
+    future::Future,
     path::PathBuf,
+    pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -53,8 +57,9 @@ use crate::{
         api as igapi,
         catalog::{self, ImgEntry},
         gallery::Gallery,
-        png, GenRequest, ImageBackend, Progress,
+        loadclock, png, GenRequest, ImageBackend, Progress,
     },
+    fit::Machine,
     server::Shared,
 };
 
@@ -171,6 +176,9 @@ pub struct ImgSide {
     pub error: Option<String>,
     /// from the call of the engine to the picture (milliseconds); includes loading the weights
     pub total_ms: Option<u64>,
+    /// the part of `total_ms` spent loading the model, and the rest; `None` when the engine measured nothing
+    pub load_ms: Option<u64>,
+    pub draw_ms: Option<u64>,
     pub png_bytes: Option<usize>,
 }
 
@@ -186,7 +194,12 @@ pub struct ImgView {
     /// `fast` or `full`
     pub decoder: &'static str,
     pub prompt_chars: usize,
+    /// the chat model was unloaded to make room (A27-E7)
+    pub chat_unloaded: bool,
 }
+
+/// Unloads the chat model when the memory for image model `id` is short; `true` = it did.
+pub type FreeChat = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
 type Pics = Arc<Mutex<[Option<Arc<Vec<u8>>>; 2]>>;
 
@@ -223,6 +236,7 @@ pub struct ImgRunner {
     view: Arc<Mutex<ImgView>>,
     pics: Pics,
     cancel: Arc<AtomicBool>,
+    free_chat: Option<FreeChat>,
 }
 
 impl ImgRunner {
@@ -242,11 +256,20 @@ impl ImgRunner {
                 guidance: m.guidance,
                 error: None,
                 total_ms: None,
+                load_ms: None,
+                draw_ms: None,
                 png_bytes: None,
             })
             .collect();
-        let view = ImgView { run: RUN_SEQ.fetch_add(1, Ordering::SeqCst), status: "running", current: 0, sides, size: params.size, seed: params.seed, decoder: if params.fast_decode { "fast" } else { "full" }, prompt_chars: params.prompt.chars().count() };
-        ImgRunner { params, view: Arc::new(Mutex::new(view)), pics: Arc::new(Mutex::new([None, None])), cancel }
+        let view = ImgView { run: RUN_SEQ.fetch_add(1, Ordering::SeqCst), status: "running", current: 0, sides, size: params.size, seed: params.seed, decoder: if params.fast_decode { "fast" } else { "full" }, prompt_chars: params.prompt.chars().count(), chat_unloaded: false };
+        ImgRunner { params, view: Arc::new(Mutex::new(view)), pics: Arc::new(Mutex::new([None, None])), cancel, free_chat: None }
+    }
+
+    /// `unloaded` = the chat model was already released before the run started.
+    pub fn with_free_chat(mut self, free: FreeChat, unloaded: bool) -> ImgRunner {
+        self.free_chat = Some(free);
+        self.edit(|v| v.chat_unloaded = unloaded);
+        self
     }
 
     pub fn view_handle(&self) -> Arc<Mutex<ImgView>> {
@@ -275,6 +298,12 @@ impl ImgRunner {
     /// Draws with model `i`. Returns false when the engine did not return in time after a stop (the run must not go on).
     async fn run_side(&self, be: &Arc<dyn ImageBackend>, i: usize) -> bool {
         let m = self.params.models[i].clone();
+        // a chat request may have loaded the chat model again since the start
+        if let Some(free) = self.free_chat.as_ref().filter(|_| !loadclock::plant(6)) {
+            if free(m.id.clone()).await && !loadclock::plant(7) {
+                self.edit(|v| v.chat_unloaded = true);
+            }
+        }
         if !plant(9) {
             if let Err(e) = (self.params.ram_ok)(&m.id) {
                 self.fail(i, e);
@@ -298,7 +327,9 @@ impl ImgRunner {
                 v.sides[i].stage = p.stage;
                 v.sides[i].step = p.step;
             };
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| be2.generate(&dir, &req, &pc, &on)))
+            loadclock::reset();
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| be2.generate(&dir, &req, &pc, &on)));
+            (r, loadclock::take_ms())
         });
         let deadline = t0 + self.params.timeout;
         let mut why: Option<Stop> = None;
@@ -325,6 +356,8 @@ impl ImgRunner {
         };
         let ms = t0.elapsed().as_millis() as u64;
         let stuck = joined.is_none();
+        let load = joined.as_ref().and_then(|r| r.as_ref().ok()).and_then(|x| x.1).map(|l| l.min(ms));
+        let joined = joined.map(|r| r.map(|x| x.0));
         let timeout_msg = || coded("err_cmp_img_timeout", &[], "The model took too long to draw the picture and was stopped.");
         match (why, joined) {
             (Some(Stop::Cancel), _) => self.edit(|v| v.sides[i].status = "cancelled"),
@@ -336,6 +369,8 @@ impl ImgRunner {
                     self.edit(|v| {
                         v.sides[i].status = "done";
                         v.sides[i].total_ms = Some(ms);
+                        v.sides[i].load_ms = load;
+                        v.sides[i].draw_ms = load.map(|l| if loadclock::plant(10) { ms } else { ms - l });
                         v.sides[i].png_bytes = Some(n);
                         v.sides[i].stage = "vae";
                         v.sides[i].step = v.sides[i].steps;
@@ -469,13 +504,47 @@ fn installed(st: &Shared) -> Vec<&'static ImgEntry> {
     catalog::all().into_iter().filter(|e| catalog::is_installed(&st.paths.models, e)).collect()
 }
 
+/// The verdict is "tight" or "no_fit".
+fn memory_short(e: &ImgEntry, port: u16) -> bool {
+    matches!(igapi::fit_json(e, port)["verdict"].as_str(), Some("tight" | "no_fit"))
+}
+
+/// Could the model fit if nothing else used the memory? Unloading the chat model is pointless when it cannot.
+fn fits_when_free(e: &ImgEntry, total_mb: u64) -> bool {
+    let m = Machine { ram_total_mb: total_mb, ram_available_mb: None, gpu: None, reserved_mb: 0 };
+    loadclock::plant(8) || total_mb == 0 || crate::fit::usable_ram_mb(&m) >= e.min_ram_mb as f64
+}
+
+async fn chat_loaded(st: &Shared) -> bool {
+    st.engines.llama.status().await.state == "ready" || st.engines.native.status().await.state == "ready" || crate::resident::held_mb(st) > 0
+}
+
+/// Unloads the chat model (either engine) when memory is short for `e` and it can make a difference.
+async fn free_chat_for(st: &Shared, e: &ImgEntry) -> bool {
+    if !memory_short(e, st.port) || !fits_when_free(e, igapi::ram_total_mb(st.port)) {
+        return false;
+    }
+    let llama = st.engines.llama.release().await;
+    let native = st.engines.native.release().await;
+    // the models held besides the settings one (ROADMAP item 17)
+    let extra = crate::resident::held_mb(st) > 0;
+    crate::resident::unload_all(st).await;
+    if llama || native || extra {
+        crate::devpanel::log("[compare-images] memory is short: the chat model was unloaded");
+    }
+    llama || native || extra
+}
+
 async fn models(State(st): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
     owner_only(&headers)?;
+    let loaded = chat_loaded(&st).await && !loadclock::plant(11);
+    let total = igapi::ram_total_mb(st.port);
     let list: Vec<Value> = installed(&st)
         .into_iter()
         .map(|e| {
             json!({ "id": e.id, "name": e.name, "family": e.family, "default_size": e.default_size, "sizes": e.sizes, "steps": e.default_steps, "max_steps": e.max_steps,
-                "guidance": e.guidance, "experimental": catalog::is_experimental(e), "fast_decoder": e.has_fast_decoder(), "ram_mb": e.min_ram_mb, "fit": igapi::fit_json(e, st.port) })
+                "guidance": e.guidance, "experimental": catalog::is_experimental(e), "fast_decoder": e.has_fast_decoder(), "ram_mb": e.min_ram_mb, "fit": igapi::fit_json(e, st.port),
+                "can_free": loaded && fits_when_free(e, total) })
         })
         .collect();
     let ready = backend_for(&st).is_ok();
@@ -552,7 +621,17 @@ async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<R
         return Err((StatusCode::BAD_REQUEST, coded("err_cmp_img_notice", &[], "Read the notice about what Buriti does not draw before the first picture.")));
     }
     let backend = backend_for(&st)?;
-    if !plant(9) {
+    let total = igapi::ram_total_mb(st.port);
+    // a model that could not fit even on a free machine is refused below as before: nothing is unloaded for this comparison
+    let never = [ea, eb].into_iter().any(|e| memory_short(e, st.port) && !fits_when_free(e, total));
+    let mut unloaded = false;
+    if !never {
+        for e in [ea, eb] {
+            unloaded |= free_chat_for(&st, e).await;
+        }
+    }
+    // after an unload each picture is judged on its own by the runner, so the screen still learns what happened
+    if !plant(9) && !unloaded {
         for e in [ea, eb] {
             ram_refusal(e, &st).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
         }
@@ -566,15 +645,25 @@ async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<R
     });
     let params = ImgParams { models: [model(ea, steps[0]), model(eb, steps[1])], prompt: parsed.prompt.clone(), size, seed, fast_decode: parsed.fast_decode, timeout: PICTURE_TIMEOUT, grace: STOP_GRACE, port: st.port, ram_ok };
     let models = [ea.id.to_string(), eb.id.to_string()];
-    start_run(&st, params, backend, models)
+    start_run(&st, params, backend, models, unloaded)
 }
 
 /// Registers the run and spawns it.
-fn start_run(st: &Shared, params: ImgParams, backend: Arc<dyn ImageBackend>, models: [String; 2]) -> Result<Json<Value>, ApiErr> {
+fn start_run(st: &Shared, params: ImgParams, backend: Arc<dyn ImageBackend>, models: [String; 2], unloaded: bool) -> Result<Json<Value>, ApiErr> {
     crate::devpanel::log(format!("[compare-images] {} + {} {}x{}, seeds equal, started", models[0], models[1], params.size, params.size));
     let cancel = Arc::new(AtomicBool::new(false));
     let port = params.port;
-    let runner = ImgRunner::new(params, cancel.clone());
+    let st2 = st.clone();
+    let free: FreeChat = Arc::new(move |id: String| -> Pin<Box<dyn Future<Output = bool> + Send>> {
+        let st = st2.clone();
+        Box::pin(async move {
+            match catalog::find(&id) {
+                Some(e) => free_chat_for(&st, e).await,
+                None => false,
+            }
+        })
+    });
+    let runner = ImgRunner::new(params, cancel.clone()).with_free_chat(free, unloaded);
     let a = Arc::new(Active { view: runner.view_handle(), cancel, running: AtomicBool::new(true), pics: runner.pics_handle(), models, port });
     {
         let mut slot = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());

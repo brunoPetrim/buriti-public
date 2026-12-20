@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{clip, is_stop, median, run_settings, Ctx, ENGINE_TIMEOUT, SPEED_TEXT};
+use super::{clip, is_stop, median, run_settings, speed_prompt, Ctx, ENGINE_TIMEOUT};
 use crate::{
     config::Settings,
     helpme::{golden, report::Status},
@@ -204,12 +204,12 @@ async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings) -> bool {
     // ---- speed: 3 rounds, median
     let (mut pre, mut gen) = (vec![], vec![]);
     for round in 0..3 {
-        let prompt = format!("(run {}) {}", round + 1, SPEED_TEXT);
+        let prompt = speed_prompt(round);
         match ctx.speed_round(&me, &prompt, 48, None).await {
             Ok(sp) => {
                 pre.extend(sp.prefill_tps());
                 gen.extend(sp.gen_tps());
-                j.line("mlx", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {} tokens generated in {:.2} s", f.id, round + 1, sp.prompt_tokens, sp.ttft_s, sp.gen_tokens, sp.total_s - sp.ttft_s));
+                j.line("mlx", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {} tokens generated in {:.2} s", f.id, round + 1, sp.prompt_tokens, sp.ttft_s, sp.gen_tokens, sp.last_s - sp.ttft_s));
             }
             Err(e) if is_stop(&e) => {
                 ctx.stop_engine().await;

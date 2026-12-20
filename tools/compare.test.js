@@ -208,8 +208,8 @@ test("the limits of the screen match the Rust side", () => {
 });
 
 test("wiring: the menu button, the screen, the script, the routes and the language hook", () => {
-  assert.ok(INDEX.includes('<button id="t-cmp" data-i18n="cmp_tab"></button>'));
-  assert.ok(INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-cmp"') && INDEX.indexOf('id="t-cmp"') < INDEX.indexOf('id="t-models"'), "the button is after Recipes");
+  assert.ok(INDEX.includes('<button id="t-cmp" class="btn sec sm navicon" type="button" data-i18n-aria="cmp_models_tip"'), "an icon button with a tooltip");
+  assert.ok(INDEX.indexOf('id="t-cli"') < INDEX.indexOf('id="t-cmp"') && INDEX.indexOf('id="t-cmp"') < INDEX.indexOf('id="t-rec"'), "after Buriti CLI, before Recipes");
   assert.ok(INDEX.includes('<section id="s-cmp"') && INDEX.includes('<div id="cmp-screen"></div>'));
   assert.ok(INDEX.includes('<script src="/compare.js"></script>'));
   assert.equal((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);

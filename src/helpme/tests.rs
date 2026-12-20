@@ -782,3 +782,213 @@ async fn mlx_choices_are_validated_like_the_others() {
     assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_disk"), "{b}");
     assert_eq!(r.fake.started.lock().unwrap().len(), 0);
 }
+
+/// ROADMAP 10(c): the small code model has no golden, so only `RECENT_IDS` keeps it in a full download list.
+/// Caught by the existing plant of `is_recent` (8).
+#[test]
+fn the_small_coder_model_is_always_offered() {
+    let e = crate::catalog::find("qwen2.5-coder-0.5b").expect("in the catalog");
+    assert!(e.coding && e.native && super::plan::is_recent(e) && super::plan::offerable(e, 4096));
+    assert!(crate::fit_data::row_for("qwen2.5-coder-0.5b").is_some());
+}
+
+// ------------------------------------------------------------------------------------------------ photo search and image models (A27)
+// Planted bugs `BURITI_PLANT_A27_CLIP=1..7`: 1..3 `the_probe_*`; 4 `a_wrong_rank_is_a_finding`; 5 `a_battery_with_only_the_photo_model_starts`;
+// 6 `a_flat_picture_is_blank`; 7 `a_stop_ends_an_image_that_is_being_drawn`.
+
+use crate::photos::probe;
+
+/// One-hot vectors: the picture and the description of the same index match.
+fn hot(i: usize) -> Vec<f32> {
+    (0..probe::PICTURES.len()).map(|k| if k == i { 1.0 } else { 0.0 }).collect()
+}
+
+fn picture_index(png: &[u8]) -> usize {
+    (0..probe::PICTURES.len()).find(|&i| probe::png(i).unwrap() == png).expect("one of the drawn pictures")
+}
+
+fn text_index(q: &str) -> usize {
+    probe::PICTURES.iter().position(|d| d.query == q).unwrap()
+}
+
+#[test]
+fn the_probe_ranks_by_the_vectors() {
+    // the first two descriptions are answered with each other's vector
+    let swapped = |q: &str| Ok(hot(match text_index(q) { 0 => 1, 1 => 0, i => i }));
+    let out = probe::run(&|b| Ok(hot(picture_index(&b))), &swapped, &|| false).unwrap();
+    assert_eq!(out.rows.len(), 6);
+    assert!(out.rows[0].rank > 1 && out.rows[1].rank > 1, "{:?}", out.rows);
+    assert!(out.rows[2..].iter().all(|r| r.rank == 1), "{:?}", out.rows);
+    assert_eq!(out.rows[0].scores[0].0, probe::PICTURES[1].name);
+    assert!(out.repeat_identical);
+}
+
+#[test]
+fn the_probe_sees_a_repeat_that_differs() {
+    let n = std::cell::Cell::new(0);
+    let picture = |b: Vec<u8>| {
+        n.set(n.get() + 1);
+        let mut v = hot(picture_index(&b));
+        if n.get() > probe::PICTURES.len() {
+            v[5] += 0.5;
+        }
+        Ok(v)
+    };
+    let out = probe::run(&picture, &|q| Ok(hot(text_index(q))), &|| false).unwrap();
+    assert!(!out.repeat_identical);
+}
+
+#[test]
+fn the_probe_stops_before_the_next_model_call() {
+    let n = std::cell::Cell::new(0);
+    let picture = |b: Vec<u8>| {
+        n.set(n.get() + 1);
+        Ok(hot(picture_index(&b)))
+    };
+    let r = probe::run(&picture, &|q| Ok(hot(text_index(q))), &|| n.get() >= 2);
+    assert_eq!(r.unwrap_err(), super::steps::STOPPED);
+    assert_eq!(n.get(), 2);
+}
+
+#[test]
+fn a_wrong_rank_is_a_finding() {
+    let row = |rank| probe::Row { query: "q", expected: "a.png", rank, scores: vec![("b.png".into(), 0.3), ("a.png".into(), 0.2)] };
+    assert_eq!(super::steps::extra::judge(&row(1)).0, Status::Pass);
+    let (s, d) = super::steps::extra::judge(&row(2));
+    assert_eq!(s, Status::Finding);
+    assert!(d.contains("rank 2 of 2") && d.contains("first: b.png"), "{d}");
+}
+
+#[test]
+fn a_flat_picture_is_blank() {
+    assert!(!super::steps::extra::not_blank(&[]));
+    assert!(!super::steps::extra::not_blank(&[128u8; 300]));
+    assert!(super::steps::extra::not_blank(&probe::rgb(5)));
+}
+
+/// The three files of the photo model with contents that cannot be opened (the step then has nothing to download).
+fn broken_clip(r: &Rig) {
+    let dir = crate::photos::model_dir(&r.st.paths.models);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in crate::photos::FILES {
+        std::fs::write(dir.join(f.0), b"not a model").unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_battery_with_only_the_photo_model_starts() {
+    let r = rig().await;
+    let (_, p) = r.get("/helpme/plan").await;
+    let p: Value = serde_json::from_str(&p).unwrap();
+    assert_eq!(p["clip"]["installed"], false);
+    assert_eq!(p["clip"]["size_mb"], 578);
+    assert_eq!(p["images"], json!([]));
+    broken_clip(&r);
+    let (s, b) = r.post("/helpme/start", json!({ "images": ["no-such-image-model"] })).await;
+    assert_eq!((s, code_of(&b).as_str()), (400, "err_hm_bad_model"));
+    let (s, b) = r.post("/helpme/start", json!({ "clip": true })).await;
+    assert_eq!(s, 200, "{b}");
+    r.wait_state(&["done"], 60).await;
+    let js = r.report_json().await;
+    let item = find_item(&js, "clip", "photo search").expect("an item of the photo model");
+    assert!(item["status"] == "FAIL" || item["status"] == "SKIPPED", "{item}");
+    assert!(find_item(&js, "models", "models").is_none(), "no chat model was asked for, so none is missing");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_an_image_that_is_being_drawn() {
+    let r = rig().await;
+    let dir = crate::imagegen::catalog::folder_of(&r.st.paths.models, "test-tiny");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["model.safetensors", "vocab.json"] {
+        std::fs::write(dir.join(f), b"x").unwrap();
+    }
+    // 8 s a phase: about half a minute unless the stop reaches the engine
+    let slow: Arc<dyn crate::imagegen::ImageBackend> = Arc::new(crate::imagegen::FakeBackend { step_ms: 8000 });
+    crate::imagegen::tests::OVERRIDES.lock().unwrap().push((r.port, Some(slow)));
+    crate::imagegen::api::RAM_OVERRIDE.lock().unwrap().push((r.port, 64_000, Some(60_000)));
+    let (s, b) = r.post("/helpme/start", json!({ "images": ["test-tiny"] })).await;
+    assert_eq!(s, 200, "{b}");
+    r.wait_log("Test model: 256x256", 30).await;
+    r.post("/helpme/stop", json!({})).await;
+    r.wait_state(&["stopped"], 15).await;
+}
+
+// ------------------------------------------------------------------------------------------------ speed sample (A27 HMSPEED)
+
+/// A fake llama-server: one streamed answer, a chunk every 5 ms, the given deltas, then the usage block (`choices: []`).
+async fn fake_llama(delta: Value, tail: Duration) -> super::steps::Target {
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let delta = delta.clone();
+            async move {
+                let mut blocks = vec![json!({ "choices": [{ "index": 0, "delta": { "role": "assistant", "content": null }, "finish_reason": null }] })];
+                blocks.extend((0..40).map(|_| json!({ "choices": [{ "index": 0, "delta": delta, "finish_reason": null }] })));
+                blocks.push(json!({ "choices": [], "usage": { "prompt_tokens": 229, "completion_tokens": 40, "total_tokens": 269 } }));
+                let s = stream::unfold(blocks.into_iter(), |mut it| async move {
+                    let b = it.next()?;
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    Some((Ok::<_, std::convert::Infallible>(Bytes::from(format!("data: {b}\n\n"))), it))
+                });
+                // `tail`: the server holds the stream open after its last block, as if it had work left to do
+                let end = stream::once(async move {
+                    tokio::time::sleep(tail).await;
+                    Ok::<_, std::convert::Infallible>(Bytes::from_static(b"data: [DONE]\n\n"))
+                });
+                let s = futures_util::StreamExt::chain(s, end);
+                axum::body::Body::from_stream(s)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    super::steps::Target { base: format!("http://127.0.0.1:{port}"), key: None }
+}
+
+/// llama-server sends the thinking of Qwen3 as `reasoning_content`: an answer of only thinking must still be timed.
+/// Fails with `BURITI_PLANT_A27_HMSPEED=1`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_speed_sample_times_an_answer_that_is_all_thinking() {
+    let r = rig().await;
+    let job = super::job::Job::new(super::job::Options::default());
+    let ctx = super::steps::Ctx { st: r.st.clone(), job, http: r.http.clone(), key: String::new(), private: Private::default(), tmp: r.dir.join("tmp") };
+    for delta in [json!({ "reasoning_content": "hm" }), json!({ "content": "hm" })] {
+        let t = fake_llama(delta.clone(), Duration::ZERO).await;
+        let sp = ctx.speed_round(&t, "p", 48, None).await.unwrap_or_else(|e| panic!("{delta}: {e}"));
+        assert_eq!((sp.prompt_tokens, sp.gen_tokens), (229, 40), "{delta}");
+        assert!(sp.total_s - sp.ttft_s > 0.1, "the first token is at the start, not at the end: {sp:?}");
+        assert!(sp.prefill_tps().is_some() && sp.gen_tps().is_some(), "{delta}: {sp:?}");
+    }
+    // no text at all: an error, not an invented time to first token
+    let t = fake_llama(json!({}), Duration::ZERO).await;
+    let e = ctx.speed_round(&t, "p", 48, None).await.unwrap_err();
+    assert!(e.contains("no text"), "{e}");
+}
+
+/// What a server does after its last piece of text is not generation time: the same rule for both engines.
+/// Fails with `BURITI_PLANT_A27_HMSPEED=2`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_speed_sample_does_not_time_what_comes_after_the_last_text() {
+    let r = rig().await;
+    let job = super::job::Job::new(super::job::Options::default());
+    let ctx = super::steps::Ctx { st: r.st.clone(), job, http: r.http.clone(), key: String::new(), private: Private::default(), tmp: r.dir.join("tmp") };
+    let t = fake_llama(json!({ "content": "hm" }), Duration::from_secs(4)).await;
+    let sp = ctx.speed_round(&t, "p", 48, None).await.unwrap();
+    assert!(sp.total_s - sp.last_s > 3.0, "the fake server holds the stream open: {sp:?}");
+    let with_tail = 39.0 / (sp.total_s - sp.ttft_s);
+    assert!(sp.gen_tps().unwrap() > 1.5 * with_tail, "{sp:?}: {:?} against {with_tail}", sp.gen_tps());
+}
+
+/// Both engines get the same thread count and prompts with no shared beginning. Fails with `BURITI_PLANT_A27_HMSPEED=3`.
+#[test]
+fn the_speed_comparison_is_set_up_alike_for_both_engines() {
+    assert_eq!(super::steps::same_threads(0), crate::parallel::cpu_threads() as u32);
+    assert_eq!(super::steps::same_threads(3), 3);
+    let p: Vec<String> = (0..3).map(super::steps::speed_prompt).collect();
+    assert!(p.iter().all(|x| x.ends_with(super::steps::SPEED_TEXT)));
+    assert_eq!(p.iter().filter_map(|x| x.chars().next()).collect::<String>(), "123");
+}

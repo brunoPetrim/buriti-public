@@ -9,22 +9,31 @@
 //! - segment times are relative to the START of the window: add `seek_s` (the window offset) yourself;
 //! - the next window starts at `seek_s + advance_s` (from `decode_window_ex`; with the plain `decode_window` use
 //!   the end of the last segment, or 30 s when there is none, and 30 s after a single-timestamp ending);
-//! - history conditioning: pass the previous window's text in `DecodeOptions::prompt` while the temperature is
-//!   below 0.5 (this module drops it by itself on the fallback attempts, as whisper.cpp does) and not for the last
-//!   5 s of audio.
+//! - history conditioning: keep the token ids that `WindowResult::history` gives back and pass them in
+//!   `WindowParams::past` for the next window (whisper.cpp's `prompt_past1`: timestamps included, rolled over all
+//!   windows). This module uses them only below temperature 0.5 and caps them; the caller clears them for the last
+//!   5 s of audio. `DecodeOptions::prompt` is the user's initial prompt, used when `past` is empty.
 //!
-//! What is left out on purpose (the first version): beam search, `best_of` (one sampler per temperature, its random
-//! numbers are our own SplitMix64, never the same draws as libstdc++, so fallback windows are "not comparable" by
-//! construction, spec R3), `suppress_nst`, tinydiarize, word timestamps, `max_len` splitting.
+//! Greedy decoding at temperature 0 is the loop of this file; beam search and the sampling of the fallback temperatures
+//! (`best_of` decoders) run in `beam.rs` with the generators of `rng.rs`, so they draw what whisper.cpp draws. Word
+//! timestamps come from the cross-attention (`align.rs`). Left out on purpose: `suppress_nst`, tinydiarize, `max_len`
+//! splitting.
+//! When a window ends with text followed by one timestamp, the whole window is consumed (whisper.cpp's "single
+//! timestamp ending"); otherwise the next window starts at the last timestamp and the text after it is dropped, to be
+//! decoded again.
 //! Always on, as in the server defaults: the temperature ladder t, t+0.2, ... <= 1.0 with the entropy (2.4) and
 //! log-probability (-1.0) / no-speech (0.6) thresholds.
 
 use super::{
+    align::{alignment_heads, words_from_attention, words_per_segment, Word},
+    beam::{run_decoders, MAX_BEAM},
     decoder::{DecoderSession, WhisperDecoder},
     reader::WhisperBin,
-    tokens::{encode_prompt, plant, space_token, token_bytes, Specials, TextStream, LANG_CODES, TS_STEP_S},
+    rng::Samplers,
+    tokens::{encode_prompt, plant, plant26, plant27, plant28, plant29, space_token, token_bytes, Specials, TextStream, LANG_CODES, TS_STEP_S},
 };
 
+#[derive(Default)]
 pub struct DecodeOptions {
     /// `None` or `"auto"`: detect it on this window; otherwise a two-letter code of the table.
     pub language: Option<String>,
@@ -32,13 +41,17 @@ pub struct DecodeOptions {
     pub timestamps: bool,
     /// first temperature of the ladder (0 = greedy)
     pub temperature: f32,
-    /// text put before the transcript (history of the previous window); tokenised by the greedy longest match
+    /// the user's initial prompt (whisper.cpp `initial_prompt`), tokenised by the greedy longest match
     pub prompt: Option<String>,
     /// cap on the generated tokens of one window; 0 = the default (`n_text_ctx / 2 - 4`)
     pub max_tokens: usize,
+    /// fill `Segment::words` from the cross-attention
+    pub word_timestamps: bool,
+    /// beam width at temperature 0; 0 or 1 = greedy
+    pub beam_size: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Segment {
     /// seconds from the START OF THE WINDOW
     pub start_s: f32,
@@ -47,17 +60,24 @@ pub struct Segment {
     pub text: String,
     /// the text tokens of the segment (no timestamps, no specials), for the next window's history
     pub tokens: Vec<u32>,
+    /// word times from the start of the window; empty unless asked for
+    pub words: Vec<Word>,
 }
 
 /// Extra, optional parameters of a window (kept out of `DecodeOptions` to leave the shared contract as it is).
 pub struct WindowParams {
-    /// Frames (10 ms) of real audio in this window, at most 3000; the last window of a clip is shorter.
+    /// Frames (10 ms) of audio left in the clip from the start of this window (NOT capped at 3000: the end-of-audio
+    /// rule compares the last timestamp with it); the last window of a clip has fewer than 3000.
     pub audio_frames: usize,
+    /// Rolling history (token ids) of the windows before this one.
+    pub past: Vec<u32>,
+    /// The generators of the clip (shared by all its windows).
+    pub samplers: Samplers,
 }
 
 impl Default for WindowParams {
     fn default() -> Self {
-        WindowParams { audio_frames: 3000 }
+        WindowParams { audio_frames: 3000, past: Vec::new(), samplers: Samplers::default() }
     }
 }
 
@@ -65,6 +85,8 @@ pub struct WindowResult {
     pub segments: Vec<Segment>,
     /// How far the next window starts after this one starts, in seconds (the last timestamp, or the whole window).
     pub advance_s: f32,
+    /// The same in 10 ms frames.
+    pub advance_frames: usize,
     /// Whisper's own verdict that this window is silence or noise (no segments are returned then).
     pub no_speech: bool,
     pub no_speech_prob: f32,
@@ -73,8 +95,10 @@ pub struct WindowResult {
     pub language: String,
     /// Temperature of the attempt that produced the result.
     pub temperature: f32,
-    /// All text tokens of the window (for the history of the next one).
+    /// The text tokens of the window that count.
     pub text_tokens: Vec<u32>,
+    /// The history for the next window: what this window's prompt used, then its result ids (timestamps included).
+    pub history: Vec<u32>,
 }
 
 // ---------------------------------------------------------------- logit rules (pure functions)
@@ -82,10 +106,10 @@ pub struct WindowResult {
 const NEG: f32 = f32::NEG_INFINITY;
 /// max initial timestamp: 1.0 s in units of 0.02 s
 const MAX_INITIAL_TS: usize = 50;
-const ENTROPY_THOLD: f64 = 2.4;
+pub(crate) const ENTROPY_THOLD: f64 = 2.4;
 const LOGPROB_THOLD: f32 = -1.0;
 const NO_SPEECH_THOLD: f32 = 0.6;
-const ENTROPY_WINDOW: usize = 32;
+pub(crate) const ENTROPY_WINDOW: usize = 32;
 
 pub struct Rules<'a> {
     pub sp: &'a Specials,
@@ -243,6 +267,10 @@ pub(crate) trait LogitSource {
     fn feed(&mut self, toks: &[u32]) -> Vec<f32>;
     /// Start a new attempt over the same audio.
     fn restart(&mut self);
+    /// An independent copy of the sequence so far (beam search); `None` when the source cannot branch.
+    fn fork(&self) -> Option<Box<dyn LogitSource>> {
+        None
+    }
 }
 
 impl LogitSource for DecoderSession {
@@ -252,56 +280,48 @@ impl LogitSource for DecoderSession {
     fn restart(&mut self) {
         DecoderSession::reset(self)
     }
-}
-
-struct SplitMix(u64);
-impl SplitMix {
-    fn next_f64(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        (z >> 11) as f64 / (1u64 << 53) as f64
+    fn fork(&self) -> Option<Box<dyn LogitSource>> {
+        Some(Box::new(self.branch()))
     }
 }
 
 fn argmax(v: &[f32]) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, &x) in v.iter().enumerate() {
-        if x.is_finite() && best.map_or(true, |b| x > v[b]) {
+        // the first of equal maxima wins (whisper.cpp: `result.p < probs[i]`)
+        if x.is_finite() && best.map_or(true, |b| x > v[b] || (plant29(4) && x == v[b])) {
             best = Some(i);
         }
     }
     best
 }
 
-fn sample(logits: &[f32], rng: &mut SplitMix) -> Option<usize> {
-    let z = logsumexp(logits);
-    if !z.is_finite() {
+/// Diagnostic (tests only, `BURITI_TEST_WHISPER_FORCE=<step>:<timestamp>[,...]`): the timestamp (0.02 s units) to take at a
+/// step of a window that has NO history, to see whether one near-tie explains how the later windows close their segments.
+fn forced_timestamp(spec: &str, step: usize, prompt: &[u32], sp: &Specials) -> Option<u32> {
+    if prompt.first() == Some(&sp.prev) && !plant29(2) {
         return None;
     }
-    let mut r = rng.next_f64();
-    let mut last = None;
-    for (i, &x) in logits.iter().enumerate() {
-        let p = ((x - z) as f64).exp();
-        if p > 0.0 {
-            last = Some(i);
-            if r < p {
-                return Some(i);
-            }
-            r -= p;
-        }
-    }
-    last
+    spec.split(',').find_map(|p| {
+        let (s, t) = p.split_once(':')?;
+        let (s, t) = (s.trim().parse::<usize>().ok()?, t.trim().parse::<u32>().ok()?);
+        (s == step || plant29(3)).then_some(sp.beg + t)
+    })
+}
+
+/// The `n` likeliest timestamps as (0.02 s units, log-probability, probability), the likeliest first.
+fn top_timestamps(logprobs: &[f32], beg: usize, n: usize) -> Vec<(usize, f32, f32)> {
+    let mut ts: Vec<(usize, f32, f32)> = logprobs.iter().skip(beg).enumerate().filter(|(_, v)| v.is_finite()).map(|(i, &v)| (i, v, v.exp())).collect();
+    ts.sort_by(|a, b| if plant29(1) { a.1.total_cmp(&b.1) } else { b.1.total_cmp(&a.1) });
+    ts.truncate(n);
+    ts
 }
 
 pub(crate) struct LoopCfg<'a> {
     pub rules: Rules<'a>,
     pub max_steps: usize,
-    /// real frames (10 ms) in the window, at most 3000
+    /// audio frames (10 ms) left in the clip from the start of the window (may be more than 3000)
     pub window_frames: usize,
-    pub seed: u64,
 }
 
 pub(crate) struct LoopOut {
@@ -316,6 +336,41 @@ pub(crate) struct LoopOut {
     pub seek_delta: usize,
     pub failed: bool,
     pub completed: bool,
+    /// whisper.cpp's `result_len`: the tokens up to the last timestamp after `<|0.00|>`. It is `tokens.len() + 1`
+    /// when the end of text is part of the result.
+    pub result_len: usize,
+    /// sum of the log-probabilities of those `result_len` tokens
+    pub result_sum: f64,
+    /// failed before the result could be scored (whisper.cpp then has no average log-probability)
+    pub unscored: bool,
+}
+
+/// whisper.cpp's "end of segment" rule for `result_len`, applied when the end of text is reached. `n` counts the
+/// generated tokens with the end of text. Returns true when the attempt failed.
+pub(crate) fn end_of_text(timestamps: bool, window_frames: usize, n: usize, sum: f64, seek_delta: &mut usize, result_len: &mut usize, result_sum: &mut f64) -> bool {
+    if *result_len == 0 && timestamps {
+        if *seek_delta + 10 >= window_frames {
+            *result_len = n;
+            *result_sum = sum;
+        } else {
+            return !plant27(10); // text with no closing timestamp
+        }
+    }
+    if !timestamps {
+        *result_len = n;
+        *result_sum = sum;
+        *seek_delta = 3000;
+    }
+    false
+}
+
+/// The first `result_len` tokens (with the end of text when it is one of them).
+pub(crate) fn result_ids(tokens: &[u32], result_len: usize, eot: u32) -> Vec<u32> {
+    let mut v = tokens[..result_len.min(tokens.len())].to_vec();
+    if result_len > tokens.len() {
+        v.push(eot);
+    }
+    v
 }
 
 /// Entropy (natural log) of the token histogram of the last 32 tokens.
@@ -334,8 +389,7 @@ pub(crate) fn tail_entropy(tokens: &[u32]) -> f64 {
 
 pub(crate) fn run_loop(src: &mut dyn LogitSource, prompt: &[u32], cfg: &LoopCfg, cancel: &dyn Fn() -> bool) -> Result<LoopOut, String> {
     let sp = cfg.rules.sp;
-    let mut rng = SplitMix(cfg.seed);
-    let mut out = LoopOut { tokens: Vec::new(), sum_logprob: 0.0, n_sampled: 0, no_speech: 0.0, has_ts: false, seek_delta: 3000, failed: false, completed: false };
+    let mut out = LoopOut { tokens: Vec::new(), sum_logprob: 0.0, n_sampled: 0, no_speech: 0.0, has_ts: false, seek_delta: 3000, failed: false, completed: false, result_len: 0, result_sum: 0.0, unscored: false };
     let mut logits = src.feed(prompt);
     if logits.len() != sp.n_vocab {
         return Err("the decoder returned no logits".to_string());
@@ -351,23 +405,50 @@ pub(crate) fn run_loop(src: &mut dyn LogitSource, prompt: &[u32], cfg: &LoopCfg,
         if i == 0 && plant(19) {
             out.no_speech = prob_of(&logits, sp.nosp as usize); // planted: after the filters
         }
-        let id = if cfg.rules.temperature > 0.0 { sample(&logits, &mut rng) } else { argmax(&logits) }.unwrap_or(sp.eot as usize);
+        let mut id = argmax(&logits).unwrap_or(sp.eot as usize);
+        if cfg!(test) {
+            if let Some(t) = std::env::var("BURITI_TEST_WHISPER_FORCE").ok().and_then(|f| forced_timestamp(&f, i, prompt, sp)) {
+                eprintln!("[whisper]   step {i} FORCED {t} instead of {id}");
+                id = t as usize;
+            }
+        }
+        if cfg!(test) && std::env::var_os("BURITI_TEST_WHISPER_TRACE").is_some() {
+            // how close this step was between a timestamp and the likeliest text token
+            let text = lp[..sp.beg as usize].iter().cloned().fold(NEG, f32::max);
+            let margin = logsumexp(&lp[sp.beg as usize..]) - text;
+            if margin.abs() < 3.0 {
+                eprintln!("[whisper]   step {i} id {id} timestamps minus best text {margin:.3}");
+            }
+            if id >= sp.beg as usize {
+                // the likeliest timestamps (0.02 s units, log-probability, probability), to see a near-tie between two boundaries
+                eprintln!("[whisper]   step {i} took {} of timestamps {:?}", id - sp.beg as usize, top_timestamps(&lp, sp.beg as usize, 8));
+            }
+        }
         out.sum_logprob += lp.get(id).copied().unwrap_or(NEG) as f64;
         out.n_sampled += 1;
         let id = id as u32;
         if id == sp.eot {
-            out.completed = true;
+            if end_of_text(cfg.rules.timestamps, cfg.window_frames, out.tokens.len() + 1, out.sum_logprob, &mut out.seek_delta, &mut out.result_len, &mut out.result_sum) {
+                out.failed = true;
+                out.unscored = true;
+            } else {
+                out.completed = true;
+            }
             break;
         }
         out.tokens.push(id);
-        if id >= sp.beg {
+        // `<|0.00|>` itself is not a closing timestamp (whisper.cpp: `token.id > token_beg`)
+        if id > sp.beg || (plant27(8) && id == sp.beg) {
             let delta = 2 * (id - sp.beg) as usize;
             if out.has_ts && delta < out.seek_delta {
                 out.failed = true; // a timestamp went backwards
+                out.unscored = true;
                 break;
             }
             out.seek_delta = delta;
             out.has_ts = true;
+            out.result_len = out.tokens.len();
+            out.result_sum = out.sum_logprob;
             if out.seek_delta + 10 >= cfg.window_frames {
                 out.completed = true; // the end of the audio
                 break;
@@ -380,17 +461,27 @@ pub(crate) fn run_loop(src: &mut dyn LogitSource, prompt: &[u32], cfg: &LoopCfg,
             }
         }
     }
-    if !plant(94) && out.tokens.len() > ENTROPY_WINDOW && tail_entropy(&out.tokens) < ENTROPY_THOLD {
+    let scored = if out.result_len == 0 { out.tokens.clone() } else { result_ids(&out.tokens, out.result_len, sp.eot) };
+    if !plant(94) && scored.len() > ENTROPY_WINDOW && tail_entropy(&scored) < ENTROPY_THOLD {
         out.failed = true; // a repetition loop
     }
     Ok(out)
 }
 
+/// Diagnostic of the real-file comparison, tests only: with `BURITI_TEST_WHISPER_TRACE` set, one line per attempt.
+fn trace(t: f32, out: &LoopOut) {
+    if cfg!(test) && std::env::var_os("BURITI_TEST_WHISPER_TRACE").is_some() {
+        let avg = out.result_sum / out.result_len.max(1) as f64;
+        eprintln!("[whisper] t={t:.1} failed={} unscored={} completed={} result_len={} avg={avg:.4}", out.failed, out.unscored, out.completed, out.result_len);
+        eprintln!("[whisper]   no_speech={:.4} seek_delta={} tokens={:?}", out.no_speech, out.seek_delta, out.tokens);
+    }
+}
+
 // ---------------------------------------------------------------- segments and the advance
 
 /// Cuts the generated tokens into segments at the timestamp pairs (whisper.cpp: a segment is the text between a start
-/// and the next timestamp; the following timestamps of the run are skipped and the next segment starts at the FIRST
-/// timestamp of that run). Text after the last timestamp ends at the last timestamp (or the window end).
+/// and the next timestamp after `<|0.00|>`; the following timestamps of the run are skipped and the next segment starts
+/// at the LAST timestamp of that run). Text after the last timestamp ends at the last timestamp (or the window end).
 pub fn build_segments(vocab: &[Vec<u8>], sp: &Specials, toks: &[u32], has_ts: bool, seek_delta: usize, window_frames: usize) -> Vec<Segment> {
     let full = window_frames.min(3000);
     let end_frames = if has_ts { seek_delta.min(full) } else { full };
@@ -406,15 +497,18 @@ pub fn build_segments(vocab: &[Vec<u8>], sp: &Specials, toks: &[u32], has_ts: bo
     let mut i = 0;
     while i < toks.len() {
         let id = toks[i];
-        if id >= sp.beg {
+        if id > sp.beg {
             let t1 = ts_s(id);
             text.push_str(&st.finish());
             if !text.is_empty() {
-                segs.push(Segment { start_s: t0, end_s: t1.max(t0), text: std::mem::take(&mut text), tokens: std::mem::take(&mut seg_toks) });
-                while i + 1 < toks.len() && toks[i + 1] >= sp.beg {
-                    i += 1;
+                segs.push(Segment { start_s: t0, end_s: t1.max(t0), text: std::mem::take(&mut text), tokens: std::mem::take(&mut seg_toks), words: Vec::new() });
+            }
+            t0 = t1;
+            while i + 1 < toks.len() && toks[i + 1] > sp.beg {
+                i += 1;
+                if !plant27(12) {
+                    t0 = ts_s(toks[i]);
                 }
-                t0 = t1;
             }
         } else if id < sp.eot {
             text.push_str(&st.push(token_bytes(vocab, sp, id)));
@@ -425,17 +519,18 @@ pub fn build_segments(vocab: &[Vec<u8>], sp: &Specials, toks: &[u32], has_ts: bo
     text.push_str(&st.finish());
     if !text.is_empty() {
         let end = (end_frames as f32 * 0.01).max(t0);
-        segs.push(Segment { start_s: t0, end_s: end, text, tokens: seg_toks });
+        segs.push(Segment { start_s: t0, end_s: end, text, tokens: seg_toks, words: Vec::new() });
     }
     segs
 }
 
 /// Frames (10 ms) the next window starts after this one: the last timestamp, except when the output ends in a
-/// single timestamp after text (then the whole window is consumed) or has no timestamp at all.
+/// single timestamp after text (whisper.cpp: the last token is after `<|0.00|>` and the one before it is text; then
+/// the whole window is consumed) or has no timestamp at all. `window_frames` is the audio left, at most 3000.
 pub fn advance_frames(toks: &[u32], sp: &Specials, has_ts: bool, seek_delta: usize, window_frames: usize) -> usize {
     let full = window_frames.min(3000);
     let n = toks.len();
-    let single_ending = n > 1 && toks[n - 2] < sp.beg && toks[n - 1] >= sp.beg;
+    let single_ending = n > 1 && toks[n - 2] < sp.beg && toks[n - 1] > sp.beg;
     let a = if has_ts && (!single_ending || plant(91)) { seek_delta.min(full) } else { full };
     if a == 0 {
         full
@@ -457,7 +552,14 @@ pub(crate) struct Core<'a> {
     pub window_frames: usize,
     pub base_prompt: Vec<u32>,
     pub past: Vec<u32>,
+    pub beam_size: usize,
+    /// decoders that sample at a temperature above 0 (the server's `best_of`)
+    pub best_of: usize,
+    pub samplers: Samplers,
 }
+
+/// whisper-server's default `best_of`.
+const BEST_OF: usize = 2;
 
 pub(crate) fn temperature_ladder(t0: f32) -> Vec<f32> {
     let t0 = if t0.is_finite() { t0.max(0.0) } else { 0.0 };
@@ -474,14 +576,19 @@ pub(crate) fn decode_core(core: &Core, src: &mut dyn LogitSource, cancel: &dyn F
     let sp = core.sp;
     let default_steps = (core.n_text_ctx / 2).saturating_sub(4).max(1);
     let mut last: Option<(LoopOut, f32, f32)> = None;
+    // the history a prompt may use: at most half the text context minus the `<|startofprev|>` marker
+    let cap = if plant27(4) { core.past.len() } else { (core.n_text_ctx / 2).saturating_sub(1).min(223) };
+    let tail = &core.past[core.past.len().saturating_sub(cap)..];
+    let mut used_past: Vec<u32> = Vec::new();
     for (k, &t) in core.temps.iter().enumerate() {
         if k > 0 {
             src.restart();
         }
         let mut prompt: Vec<u32> = Vec::new();
-        if t < 0.5 && !core.past.is_empty() {
+        used_past = if t < 0.5 { tail.to_vec() } else { Vec::new() };
+        if !used_past.is_empty() {
             prompt.push(sp.prev);
-            prompt.extend_from_slice(&core.past);
+            prompt.extend_from_slice(&used_past);
         }
         prompt.extend_from_slice(&core.base_prompt);
         if prompt.len() + 2 > core.n_text_ctx {
@@ -492,10 +599,34 @@ pub(crate) fn decode_core(core: &Core, src: &mut dyn LogitSource, cancel: &dyn F
             rules: Rules { sp, space_id: core.space_id, timestamps: core.timestamps, temperature: t },
             max_steps,
             window_frames: core.window_frames,
-            seed: 1 + k as u64,
         };
-        let out = run_loop(src, &prompt, &cfg, cancel)?;
-        let avg = (out.sum_logprob / out.n_sampled.max(1) as f64) as f32;
+        let beam = (core.beam_size > 1).then(|| core.beam_size.min(MAX_BEAM));
+        let best_of = if plant28(8) { 1 } else { core.best_of };
+        let mut out = if t == 0.0 && beam.is_none() {
+            run_loop(src, &prompt, &cfg, cancel)?
+        } else {
+            let n = match beam {
+                Some(width) if t == 0.0 => width,
+                _ => best_of,
+            };
+            // planted: every attempt starts the generators again
+            let fresh = plant28(3).then(Samplers::default);
+            let mut rngs = fresh.as_ref().unwrap_or(&core.samplers).lock();
+            run_decoders(src, &prompt, &cfg, n, beam, &mut rngs, cancel)?
+        };
+        trace(t, &out);
+        // all the steps used without reaching half of the window: a repetition loop (whisper.cpp)
+        if !plant27(11) && !out.completed && out.n_sampled >= default_steps && (out.result_len == 0 || out.seek_delta < 1500) {
+            out.failed = true;
+            out.unscored = true;
+        }
+        let avg = if out.unscored {
+            NEG
+        } else if out.result_len == 0 {
+            (out.sum_logprob / out.n_sampled.max(1) as f64) as f32
+        } else {
+            (out.result_sum / out.result_len as f64) as f32
+        };
         let is_last = k + 1 == core.temps.len();
         let retry = !is_last && (out.failed || (avg < LOGPROB_THOLD && out.no_speech < NO_SPEECH_THOLD));
         last = Some((out, avg, t));
@@ -505,18 +636,34 @@ pub(crate) fn decode_core(core: &Core, src: &mut dyn LogitSource, cancel: &dyn F
     }
     let (out, avg, t) = last.ok_or_else(|| "no temperature to try".to_string())?;
     let no_speech = out.no_speech > NO_SPEECH_THOLD && avg < LOGPROB_THOLD;
-    let adv = advance_frames(&out.tokens, sp, out.has_ts, out.seek_delta, core.window_frames);
-    let segments = if no_speech { Vec::new() } else { build_segments(core.vocab, sp, &out.tokens, out.has_ts, out.seek_delta, core.window_frames) };
-    let text_tokens: Vec<u32> = out.tokens.iter().copied().filter(|&x| x < sp.eot).collect();
+    let ids = result_ids(&out.tokens, out.result_len, sp.eot);
+    // the text after the last timestamp is left for the next window; a result that failed unscored is not cut
+    // (whisper.cpp resizes only the sequences it scores)
+    let tokens = if out.unscored || out.result_len == 0 || plant26(11) {
+        out.tokens.clone()
+    } else {
+        out.tokens[..out.result_len.min(out.tokens.len())].to_vec()
+    };
+    let adv = advance_frames(&tokens, sp, out.has_ts, out.seek_delta, core.window_frames);
+    let segments = if no_speech { Vec::new() } else { build_segments(core.vocab, sp, &tokens, out.has_ts, out.seek_delta, core.window_frames) };
+    let text_tokens: Vec<u32> = tokens.iter().copied().filter(|&x| x < sp.eot).collect();
+    // whisper.cpp's `prompt_past1` after a window
+    let mut history = if plant27(1) { Vec::new() } else { used_past };
+    if !no_speech || plant27(3) {
+        let new: Vec<u32> = if plant27(7) { out.tokens.clone() } else { ids };
+        history.extend(new.into_iter().filter(|&x| !plant27(2) || x < sp.eot));
+    }
     Ok(WindowResult {
         segments,
         advance_s: adv as f32 * 0.01,
+        advance_frames: adv,
         no_speech,
         no_speech_prob: out.no_speech,
         avg_logprob: avg,
         language: String::new(),
         temperature: t,
         text_tokens,
+        history,
     })
 }
 
@@ -550,18 +697,16 @@ pub fn decode_window_ex(
             language_from_logits(&logits, &sp).0
         }
     };
-    let mut base = vec![sp.sot, sp.lang_token(lang_idx), if opt.translate { sp.translate } else { sp.transcribe }];
+    let task = if opt.translate { sp.translate } else { sp.transcribe };
+    let mut base = vec![sp.sot, sp.lang_token(lang_idx), task];
     if !opt.timestamps {
         base.push(sp.not);
     }
-    let cap = (bin.hp.n_text_ctx / 2).saturating_sub(1).min(223);
-    let mut past = match opt.prompt.as_deref() {
+    let past = match opt.prompt.as_deref() {
+        _ if !wp.past.is_empty() => wp.past.clone(),
         Some(p) if !p.trim().is_empty() => encode_prompt(&bin.vocab, &sp, p),
         _ => Vec::new(),
     };
-    if past.len() > cap {
-        past.drain(..past.len() - cap);
-    }
     let core = Core {
         vocab: &bin.vocab,
         sp: &sp,
@@ -570,11 +715,31 @@ pub fn decode_window_ex(
         temps: temperature_ladder(opt.temperature),
         max_tokens: opt.max_tokens,
         n_text_ctx: bin.hp.n_text_ctx,
-        window_frames: wp.audio_frames.clamp(1, 3000),
+        window_frames: wp.audio_frames.max(1),
         base_prompt: base,
         past,
+        beam_size: opt.beam_size,
+        best_of: BEST_OF,
+        samplers: wp.samplers.clone(),
     };
     let mut r = decode_core(&core, &mut sess, cancel)?;
+    if opt.word_timestamps && !r.segments.is_empty() {
+        if cancel() {
+            return Err("cancelled".to_string());
+        }
+        let text: Vec<u32> = r.segments.iter().flat_map(|s| s.tokens.iter().copied()).collect();
+        let mut seq = vec![sp.sot, sp.lang_token(lang_idx), task, sp.not];
+        seq.extend_from_slice(&text);
+        seq.push(sp.eot);
+        sess.reset();
+        let heads = alignment_heads(bin.hp.n_audio_layer, bin.hp.n_text_layer, bin.hp.n_text_head);
+        let att = sess.cross_probs(&seq, &heads).ok_or_else(|| "the window does not fit the decoder for word times".to_string())?;
+        let words = words_from_attention(&att, &bin.vocab, &sp, &text, LANG_CODES[lang_idx], wp.audio_frames.clamp(1, 3000));
+        let counts: Vec<usize> = r.segments.iter().map(|s| s.tokens.len()).collect();
+        for (s, w) in r.segments.iter_mut().zip(words_per_segment(words, &counts)) {
+            s.words = w;
+        }
+    }
     r.language = LANG_CODES[lang_idx].to_string();
     Ok(r)
 }
@@ -851,7 +1016,7 @@ mod tests {
     }
 
     fn cfg<'a>(s: &'a Specials, timestamps: bool, steps: usize, frames: usize) -> LoopCfg<'a> {
-        LoopCfg { rules: rules(s, timestamps, 0.0), max_steps: steps, window_frames: frames, seed: 1 }
+        LoopCfg { rules: rules(s, timestamps, 0.0), max_steps: steps, window_frames: frames }
     }
     fn never() -> bool {
         false
@@ -888,6 +1053,37 @@ mod tests {
         assert_eq!(src.log[0], vec![s.sot, s.lang_token(8), s.transcribe], "the prompt goes in one call");
         assert_eq!(src.log[1], vec![b], "then one token at a time");
         assert_eq!(advance_frames(&out.tokens, &s, out.has_ts, out.seek_delta, 3000), 3000);
+    }
+
+    // ---------------- diagnostics of the segment ends (A27_WH3)
+
+    #[test]
+    fn the_first_of_two_equal_timestamps_wins() {
+        let s = sp();
+        let b = s.beg as usize;
+        assert_eq!(argmax(&lg(&[(b + 181, -3.0), (b + 207, -3.0)])), Some(b + 181));
+        assert_eq!(argmax(&lg(&[(b + 181, -3.5), (b + 207, -3.0)])), Some(b + 207));
+    }
+
+    #[test]
+    fn a_forced_timestamp_applies_to_its_step_of_a_window_without_history() {
+        let s = sp();
+        let plain = [s.sot, s.lang_token(8), s.transcribe];
+        assert_eq!(forced_timestamp("14:181", 14, &plain, &s), Some(s.beg + 181));
+        assert_eq!(forced_timestamp("3:5, 14:181", 14, &plain, &s), Some(s.beg + 181));
+        assert_eq!(forced_timestamp("14:181", 15, &plain, &s), None);
+        assert_eq!(forced_timestamp("nonsense", 14, &plain, &s), None);
+        let with_history = [s.prev, 1000, s.sot, s.lang_token(8), s.transcribe];
+        assert_eq!(forced_timestamp("14:181", 14, &with_history, &s), None);
+    }
+
+    #[test]
+    fn top_timestamps_are_sorted_and_text_is_left_out() {
+        let s = sp();
+        let b = s.beg as usize;
+        let t = top_timestamps(&lg(&[(1000, 0.0), (b + 5, -3.0), (b + 7, -1.0), (b + 9, -2.0)]), b, 2);
+        assert_eq!(t.iter().map(|x| x.0).collect::<Vec<_>>(), vec![7, 9]);
+        assert!((t[0].2 - (-1.0f32).exp()).abs() < 1e-6);
     }
 
     #[test]
@@ -964,7 +1160,47 @@ mod tests {
             window_frames: 3000,
             base_prompt: vec![s.sot, s.lang_token(8), s.transcribe],
             past: Vec::new(),
+            beam_size: 0,
+            best_of: 1,
+            samplers: Samplers::default(),
         }
+    }
+
+    #[test]
+    fn a_warm_temperature_runs_best_of_decoders_with_the_clip_generators() {
+        #[derive(Clone)]
+        struct Flip {
+            forks: std::rc::Rc<Cell<usize>>,
+            fed: usize,
+            eot: usize,
+        }
+        impl LogitSource for Flip {
+            fn feed(&mut self, _t: &[u32]) -> Vec<f32> {
+                self.fed += 1;
+                if self.fed > 8 {
+                    return dense(-30.0, &[(self.eot, 30.0)]);
+                }
+                let k = 2 * self.fed;
+                dense(-30.0, &[(1000 + k, 0.0), (1001 + k, 0.0)])
+            }
+            fn restart(&mut self) {
+                self.fed = 0;
+            }
+            fn fork(&self) -> Option<Box<dyn LogitSource>> {
+                self.forks.set(self.forks.get() + 1);
+                Some(Box::new(self.clone()))
+            }
+        }
+        let s = sp();
+        let v = vocab();
+        let mut c = core(&s, &v, vec![0.6], false);
+        c.best_of = 2;
+        let forks = std::rc::Rc::new(Cell::new(0));
+        let src = || Flip { forks: forks.clone(), fed: 0, eot: s.eot as usize };
+        let a = decode_core(&c, &mut src(), &never).unwrap();
+        assert_eq!(forks.get(), 2, "two decoders");
+        let b = decode_core(&c, &mut src(), &never).unwrap();
+        assert_ne!(a.history, b.history, "the next window goes on with the same generators");
     }
 
     #[test]
@@ -1058,6 +1294,132 @@ mod tests {
     }
 
     #[test]
+    fn the_history_is_rolled_as_token_ids_with_their_timestamps() {
+        let s = sp();
+        let v = vocab();
+        let b = s.beg;
+        // <0.00> hello <2.00><2.00> world <eot>: the text after the last timestamp is not history
+        let mut c = core(&s, &v, vec![0.0], true);
+        c.past = vec![1002];
+        let steps = [b, 1000, b + 100, b + 100, 1001, s.eot].iter().map(|&t| step(&[(t as usize, 10.0)])).collect();
+        let mut src = Script::new(steps);
+        let r = decode_core(&c, &mut src, &never).unwrap();
+        assert_eq!(src.log[0][..2], [s.prev, 1002]);
+        assert_eq!(r.history, vec![1002, b, 1000, b + 100, b + 100]);
+        // without timestamps the end of text is part of the result
+        let mut c = core(&s, &v, vec![0.0], false);
+        c.past = vec![1002];
+        let mut src = Script::new(vec![step(&[(1000, 10.0)]), step(&[(s.eot as usize, 10.0)])]);
+        assert_eq!(decode_core(&c, &mut src, &never).unwrap().history, vec![1002, 1000, s.eot]);
+    }
+
+    #[test]
+    fn a_silent_window_adds_nothing_to_the_history_and_the_prompt_is_capped() {
+        let s = sp();
+        let v = vocab();
+        let mut sets: Vec<(usize, f32)> = (1000..1008).map(|i| (i, 4.0)).collect();
+        sets.push((s.nosp as usize, 8.0));
+        let mut c = core(&s, &v, vec![0.0], false);
+        c.past = vec![1002];
+        let mut src = Script::new(vec![dense(-30.0, &sets), dense(-30.0, &[(s.eot as usize, 0.0)])]);
+        let r = decode_core(&c, &mut src, &never).unwrap();
+        assert!(r.no_speech);
+        assert_eq!(r.history, vec![1002]);
+        // 300 ids of history: the last 223 are used and kept
+        let mut c = core(&s, &v, vec![0.0], false);
+        c.past = (2000..2300).collect();
+        let mut src = Script::new(vec![step(&[(1000, 10.0)]), step(&[(s.eot as usize, 10.0)])]);
+        let r = decode_core(&c, &mut src, &never).unwrap();
+        assert_eq!(src.log[0].len(), 1 + 223 + 3);
+        assert_eq!(src.log[0][1], 2077);
+        assert_eq!(r.history.len(), 223 + 2);
+        // a warm first temperature does not use the history, so it is lost
+        let mut c = core(&s, &v, vec![0.6], false);
+        c.past = vec![1002];
+        let mut src = Script::new(vec![step(&[(1000, 80.0)]), step(&[(s.eot as usize, 80.0)])]);
+        assert_eq!(decode_core(&c, &mut src, &never).unwrap().history, vec![1000, s.eot]);
+    }
+
+    #[test]
+    fn text_with_no_closing_timestamp_fails_unless_the_audio_ends() {
+        let s = sp();
+        let b = s.beg;
+        // <0.00> hello <eot>
+        let steps = || Script::new(vec![step(&[(b as usize, 10.0)]), step(&[(1000, 10.0)]), step(&[(s.eot as usize, 10.0)])]);
+        let out = run_loop(&mut steps(), &[s.sot], &cfg(&s, true, 40, 6000), &never).unwrap();
+        assert!(out.failed && out.unscored && !out.has_ts);
+        assert_eq!(out.result_len, 0);
+        let out = run_loop(&mut steps(), &[s.sot], &cfg(&s, true, 40, 500), &never).unwrap();
+        assert!(out.completed && !out.failed);
+        assert_eq!(out.result_len, 3);
+        // with more than 30 s left, a timestamp near the end of the window is not the end of the audio
+        let mut src = Script::new([b, 1000, b + 1495, b + 1495, s.eot].iter().map(|&t| step(&[(t as usize, 10.0)])).collect());
+        let out = run_loop(&mut src, &[s.sot], &cfg(&s, true, 40, 3500), &never).unwrap();
+        assert_eq!(out.tokens.len(), 4);
+    }
+
+    #[test]
+    fn using_every_step_without_timestamps_is_a_repetition_loop() {
+        let s = sp();
+        let v = vocab();
+        // 220 different tokens, so the entropy rule does not apply
+        let steps: Vec<Vec<f32>> = (0..220).map(|i| step(&[(300 + i, 10.0)])).collect();
+        let mut src = Script::new(steps);
+        let _ = decode_core(&core(&s, &v, vec![0.0, 0.2], false), &mut src, &never).unwrap();
+        assert_eq!(src.restarts, 1);
+    }
+
+    #[test]
+    fn a_segment_starts_at_the_last_timestamp_of_the_run() {
+        let s = sp();
+        let b = s.beg;
+        let segs = build_segments(&vocab(), &s, &[b, 1000, b + 100, b + 150, 1002, b + 250], true, 500, 3000);
+        assert_eq!(segs.len(), 2);
+        assert!(near(segs[0].end_s, 2.0) && near(segs[1].start_s, 3.0), "{} {}", segs[0].end_s, segs[1].start_s);
+    }
+
+    #[test]
+    fn text_after_the_last_timestamp_is_left_for_the_next_window() {
+        let s = sp();
+        let v = vocab();
+        let b = s.beg as usize;
+        let steps = |tail: Vec<Vec<f32>>| {
+            let mut all = vec![step(&[(b, 10.0)]), step(&[(1000, 10.0)]), step(&[(b + 100, 10.0)])];
+            all.extend(tail);
+            Script::new(all)
+        };
+        // <0.00> hello <2.00><2.00> world <eot>
+        let mut src = steps(vec![step(&[(b + 100, 10.0)]), step(&[(1001, 10.0)]), step(&[(s.eot as usize, 10.0)])]);
+        let r = decode_core(&core(&s, &v, vec![0.0], true), &mut src, &never).unwrap();
+        assert_eq!(r.advance_frames, 200);
+        assert_eq!(r.text_tokens, vec![1000]);
+        assert_eq!(r.segments.len(), 1);
+        // a single timestamp ending consumes the window and keeps everything
+        let mut src = steps(vec![step(&[(s.eot as usize, 10.0)])]);
+        let r = decode_core(&core(&s, &v, vec![0.0], true), &mut src, &never).unwrap();
+        assert_eq!(r.advance_frames, 3000);
+        assert_eq!(r.text_tokens, vec![1000]);
+    }
+
+    #[test]
+    fn word_times_and_beam_search_run_on_the_synthetic_model() {
+        with_synth(1, 29, |bin| {
+            let dec = WhisperDecoder::new(bin).unwrap();
+            let enc = rand_vec(bin.hp.n_audio_ctx * bin.hp.n_text_state, 4);
+            for beam_size in [0, 3] {
+                let o = DecodeOptions { word_timestamps: true, beam_size, ..opts(Some("pt"), false) };
+                let a = decode_window_ex(&dec, bin, &enc, &o, &WindowParams::default(), &never).unwrap();
+                let b = decode_window_ex(&dec, bin, &enc, &o, &WindowParams::default(), &never).unwrap();
+                assert_eq!(a.segments, b.segments, "deterministic");
+                for sgm in &a.segments {
+                    assert!(!sgm.words.is_empty() || sgm.tokens.is_empty());
+                    assert!(sgm.words.iter().all(|w| w.start_s >= 0.0 && w.end_s <= 30.0));
+                }
+            }
+        });
+    }
+
+    #[test]
     fn temperature_ladder_values() {
         assert_eq!(temperature_ladder(0.0).len(), 6);
         let l = temperature_ladder(0.0);
@@ -1070,7 +1432,7 @@ mod tests {
     // ---------------- the real decoder on the synthetic model
 
     fn opts(lang: Option<&str>, ts: bool) -> DecodeOptions {
-        DecodeOptions { language: lang.map(String::from), translate: false, timestamps: ts, temperature: 0.0, prompt: None, max_tokens: 10 }
+        DecodeOptions { language: lang.map(String::from), translate: false, timestamps: ts, temperature: 0.0, prompt: None, max_tokens: 10, ..Default::default() }
     }
 
     #[test]

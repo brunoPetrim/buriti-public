@@ -463,8 +463,8 @@ async function leftScenario(src) {
 }
 
 function pageWiring() {
-  assert.ok(INDEX.includes('<button id="t-mac" data-i18n="mac_tab"></button>'), "the tab button");
-  assert.ok(INDEX.indexOf('id="t-models"') < INDEX.indexOf('id="t-mac"') && INDEX.indexOf('id="t-mac"') < INDEX.indexOf('id="morepanel"'), "the tab is in #mainnav");
+  assert.ok(INDEX.includes('<button id="t-mac" class="btn sec sm navicon" type="button" data-i18n-aria="mac_tab"'), "an icon button with a tooltip");
+  assert.ok(INDEX.indexOf('id="t-lora"') < INDEX.indexOf('id="t-mac"') && INDEX.indexOf('id="t-mac"') < INDEX.indexOf('id="lan-btn"'), "the icon is just before network access");
   assert.ok(/<section id="s-mac" aria-labelledby="t-mac">[\s\S]*?<div id="mac-screen"><\/div>[\s\S]*?<\/section>/.test(INDEX), "the screen");
   assert.ok(INDEX.includes('<script src="/machines.js"></script>'));
   assert.strictEqual((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");

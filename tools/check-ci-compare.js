@@ -2,7 +2,7 @@
 //  - tools/ci-compare-models.json: every file has a valid SHA-256, a size and an https huggingface.co URL; a `catalog:` entry equals src/catalog.rs
 //    (URL, SHA-256, size); a `hub:` entry has nothing in the repository to be compared with (its hash came from the Hub tree API and is checked again
 //    at every download);
-//  - tools/llama-cpp-ci-manifest.txt: tag b12606 and exactly the three package lines;
+//  - tools/llama-cpp-ci-manifest.txt: tag b13526 and exactly the three package lines;
 //  - every .github/workflows/compare-llama-*.yml keeps the owner's conditions: workflow_dispatch only, permissions exactly `contents: read`, no
 //    secret, cache or artifact action, no `llama-connect` outside a comment, the only action is the checkout pinned by the same hash as ci.yml,
 //    the public-repository condition, a timeout, and the rules comment at the top.
@@ -41,8 +41,8 @@ function checkCompare({ workflows, catalogSrc, modelsJson, manifestText, ciYml }
       else problems.push(`${at}: unknown source ${f.source}`);
     }
   }
-  if (!/^tag b12606$/m.test(manifestText)) problems.push("llama-cpp-ci-manifest.txt: tag b12606 not found");
-  const n = (manifestText.match(/^[0-9a-f]{64} \d+ llama-b12606-bin-[\w.-]+\.tar\.gz$/gm) || []).length;
+  if (!/^tag b13526$/m.test(manifestText)) problems.push("llama-cpp-ci-manifest.txt: tag b13526 not found");
+  const n = (manifestText.match(/^[0-9a-f]{64} \d+ llama-b13526-bin-[\w.-]+\.tar\.gz$/gm) || []).length;
   if (n !== 3) problems.push(`llama-cpp-ci-manifest.txt: ${n} package lines, 3 expected`);
   const pin = (/actions\/checkout@([0-9a-f]{40})/.exec(ciYml) || [])[1];
   if (!pin) problems.push("ci.yml: no pinned checkout found to compare with");
@@ -91,7 +91,7 @@ function selfTest() {
   assert.ok(plantModels((t) => t.replace(/"sha256": "[0-9a-f]/, '"sha256": "z')), "a malformed hash must be caught");
   assert.ok(plantModels((t) => t.replace("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", "0".repeat(64))), "a catalog hash that differs must be caught");
   assert.ok(plantModels((t) => t.replace("491400032", "491400033")), "a catalog size that differs must be caught");
-  assert.ok(checkCompare({ ...base, manifestText: base.manifestText.replace("tag b12606", "tag b1") }).problems.length > 0, "another llama.cpp tag must be caught");
+  assert.ok(checkCompare({ ...base, manifestText: base.manifestText.replace("tag b13526", "tag b1") }).problems.length > 0, "another llama.cpp tag must be caught");
   assert.ok(checkCompare({ ...base, manifestText: base.manifestText.replace(/^8d277d.*$/m, "") }).problems.length > 0, "a missing package line must be caught");
   console.log("check-ci-compare self-test: ok");
 }

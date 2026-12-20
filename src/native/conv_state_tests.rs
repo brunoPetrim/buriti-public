@@ -1,0 +1,192 @@
+//! Saved state of a conversation (`crate::convstate`) through `run`: a request that continues from the file gives the same bytes,
+//! tokens, logits and KV cache as one computed from nothing. Synthetic models, no files needed.
+
+use std::path::{Path, PathBuf};
+
+use chacha20poly1305::{aead::KeyInit, ChaCha20Poly1305};
+
+use super::model::lora_tests::*;
+use super::*;
+use crate::convstate::{self as cs, Active, Ticket};
+
+const ID: &str = "00112233445566ff";
+
+fn greedy() -> Sampling {
+    Sampling { temperature: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
+}
+
+fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> String {
+    let (tx, mut rx) = mpsc::channel::<Bytes>(256);
+    run(model, sess, prompt.to_vec(), max_new, greedy(), &Stops { texts: &[], ids: &[], suffix: None }, Kind::Text, &tx, None, None, None);
+    drop(tx);
+    let mut out = String::new();
+    while let Ok(b) = rx.try_recv() {
+        out.push_str(&String::from_utf8_lossy(&b));
+    }
+    out
+}
+
+struct Fix {
+    files: Files,
+    model: Model,
+}
+
+fn fix(arch: &str) -> Fix {
+    let files = Files::new("convstate");
+    let p = files.path("m.gguf");
+    write_base(&base_weights(arch, 7), Q8_0, arch, &p);
+    let model = Model::load_with(&p, false).unwrap();
+    Fix { files, model }
+}
+
+fn dirs(f: &Fix) -> [PathBuf; 2] {
+    [f.files.path("own"), f.files.path("remote")]
+}
+
+fn active(f: &Fix, id: &str, identity: &str, key: u8, max: u64) -> Arc<Active> {
+    let cipher = ChaCha20Poly1305::new_from_slice(&[key; 32]).unwrap();
+    let t = Ticket::new(dirs(f), false, id, cipher, max).unwrap().thresholds(8, 4);
+    Arc::new(Active::new(Arc::new(t), identity.to_string()))
+}
+
+/// A first answer of a conversation with the state being kept; returns the session as it ended.
+fn first_turn(f: &Fix, a: &Arc<Active>) -> Session {
+    let mut s = f.model.new_session(128);
+    let guard = cs::enter(Some(a.clone()));
+    go(&f.model, &mut s, &prompt(), 6);
+    drop(guard);
+    cs::flush(&dirs(f)[0]);
+    s
+}
+
+fn file(f: &Fix) -> PathBuf {
+    dirs(f)[0].join(format!("{ID}.kvs"))
+}
+
+/// The next turn: everything the first one computed, plus a new message.
+fn next_prompt(first: &Session) -> Vec<u32> {
+    let mut p = first.tokens.clone();
+    p.extend([9, 17, 33, 65, 129, 201, 5, 6]);
+    p
+}
+
+fn same(a: &Session, b: &Session) -> bool {
+    let rows = a.prefix_kv_rows().unwrap();
+    a.tokens == b.tokens && bits(&a.logits).eq(bits(&b.logits)) && a.prefix_kv_export(&rows, a.tokens.len()) == b.prefix_kv_export(&rows, b.tokens.len())
+}
+
+/// Answers `p` from nothing and from the saved file, returning (identical, tokens restored).
+fn resumed_equals_scratch(f: &Fix, a: &Arc<Active>, p: &[u32]) -> (bool, usize) {
+    let mut cold = f.model.new_session(128);
+    let want = go(&f.model, &mut cold, p, 6);
+    let mut probe = f.model.new_session(128);
+    let restored = cs::restore(a, &mut probe, p, f.model.lora_key(), &f.model.prefix_arch());
+    let mut warm = f.model.new_session(128);
+    let guard = cs::enter(Some(a.clone()));
+    let got = go(&f.model, &mut warm, p, 6);
+    drop(guard);
+    cs::flush(&dirs(f)[0]);
+    (got == want && same(&warm, &cold), restored)
+}
+
+#[test]
+fn a_reopened_conversation_equals_one_computed_from_scratch() {
+    for arch in ["qwen2", "llama"] {
+        let f = fix(arch);
+        let a = active(&f, ID, "m|1", 1, 1 << 30);
+        let first = first_turn(&f, &a);
+        assert!(file(&f).is_file(), "{arch}: nothing was saved");
+        let p = next_prompt(&first);
+        let (ok, restored) = resumed_equals_scratch(&f, &a, &p);
+        assert_eq!(restored, first.tokens.len(), "{arch}: the whole saved conversation is reused");
+        assert!(ok, "{arch}: resumed differs from scratch");
+    }
+}
+
+/// An edited message: only the part before it is reused, and the answer is still the one computed from nothing.
+#[test]
+fn an_edited_history_reuses_only_the_shared_start() {
+    let f = fix("qwen2");
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    let first = first_turn(&f, &a);
+    let cut = 21;
+    let mut p = first.tokens[..cut].to_vec();
+    p.extend([250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 240, 239, 238, 237, 236, 235, 234, 233, 232, 231]);
+    let (ok, restored) = resumed_equals_scratch(&f, &a, &p);
+    assert_eq!(restored, cut);
+    assert!(ok, "resumed differs from scratch after an edit");
+}
+
+#[test]
+fn nothing_readable_reaches_the_disk() {
+    let f = fix("qwen2");
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    let first = first_turn(&f, &a);
+    let bytes = std::fs::read(file(&f)).unwrap();
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    let ids: Vec<u8> = first.tokens[..6].iter().flat_map(|t| t.to_le_bytes()).collect();
+    assert!(!has(&ids), "token ids in plain form");
+    let rows = first.prefix_kv_rows().unwrap();
+    let kv = first.prefix_kv_export(&rows, first.tokens.len());
+    assert!(!has(&kv[..32]), "KV cache in plain form");
+}
+
+#[test]
+fn another_model_key_or_a_damaged_file_is_not_used() {
+    let f = fix("qwen2");
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    let first = first_turn(&f, &a);
+    let p = next_prompt(&first);
+    let good = std::fs::read(file(&f)).unwrap();
+    let load = |a: &Active, ctx: usize, p: &[u32]| {
+        let mut s = f.model.new_session(ctx);
+        let n = cs::restore(a, &mut s, p, f.model.lora_key(), &f.model.prefix_arch());
+        assert!(n > 0 || (s.tokens.is_empty() && s.kv().0.iter().all(|l| l.iter().all(|&x| x == 0))), "a refused file must leave the session untouched");
+        n
+    };
+    assert_eq!(load(&a, 128, &p), first.tokens.len());
+    assert_eq!(load(&active(&f, ID, "m|2", 1, 1 << 30), 128, &p), 0, "another model file");
+    assert_eq!(load(&active(&f, ID, "m|1", 2, 1 << 30), 128, &p), 0, "another history key");
+    assert_eq!(load(&a, 64, &p), 0, "another context size");
+    // the file of another conversation put under this id
+    let other = "aaaaaaaaaaaaaaaa";
+    std::fs::write(dirs(&f)[0].join(format!("{other}.kvs")), &good).unwrap();
+    assert_eq!(load(&active(&f, other, "m|1", 1, 1 << 30), 128, &p), 0, "a renamed file");
+    for at in [0, 9, 14, 40, good.len() / 2, good.len() - 1] {
+        let mut bad = good.clone();
+        bad[at] ^= 1;
+        std::fs::write(file(&f), &bad).unwrap();
+        assert_eq!(load(&a, 128, &p), 0, "flipped byte {at}");
+    }
+    std::fs::write(file(&f), &good[..good.len() - 7]).unwrap();
+    assert_eq!(load(&a, 128, &p), 0, "truncated");
+}
+
+#[test]
+fn delete_clear_and_the_size_limit_hold_for_saves() {
+    let f = fix("qwen2");
+    let a = active(&f, ID, "m|1", 1, 64);
+    first_turn(&f, &a);
+    assert!(!file(&f).exists(), "a state over the limit is not written");
+    // a request that started before "clear all" does not write its state afterwards
+    let late = active(&f, ID, "m|1", 1, 1 << 30);
+    cs::clear(&dirs(&f)[0]);
+    first_turn(&f, &late);
+    assert!(!file(&f).exists(), "written after the clear");
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    first_turn(&f, &a);
+    assert!(file(&f).exists());
+    // the limit counts every state: saving a second conversation removes the first
+    let one = std::fs::metadata(file(&f)).unwrap().len();
+    let second = active(&f, "bbbbbbbbbbbbbbbb", "m|1", 1, one + one / 2);
+    first_turn(&f, &second);
+    assert!(!file(&f).exists() && dirs(&f)[0].join("bbbbbbbbbbbbbbbb.kvs").exists());
+}
+
+#[test]
+fn without_a_ticket_nothing_is_written() {
+    let f = fix("qwen2");
+    let mut s = f.model.new_session(128);
+    go(&f.model, &mut s, &prompt(), 6);
+    assert!(!Path::new(&dirs(&f)[0]).exists() && !Path::new(&dirs(&f)[1]).exists());
+}

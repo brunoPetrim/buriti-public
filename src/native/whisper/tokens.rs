@@ -15,9 +15,35 @@ pub(crate) fn plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A25_WHISPER").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
+/// Planted defects of the ROADMAP item 106 work (`BURITI_PLANT_A26_WHISPER=<n>`, 1 to 19). Never true outside the tests.
+#[inline]
+pub(crate) fn plant26(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A26_WHISPER").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// Planted defects of the rolling history and window rules of round a27 (`BURITI_PLANT_A27_WHHIST=<n>`, 1 to 13). Never true outside
+/// the tests.
+#[inline]
+pub(crate) fn plant27(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A27_WHHIST").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// Planted defects of the sampling and segment-time work of round a27 (`BURITI_PLANT_A27_WH2=<n>`, 1 to 8). Never true outside the
+/// tests.
+#[inline]
+pub(crate) fn plant28(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A27_WH2").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// Planted defects of the timestamp diagnostics of round a27 (`BURITI_PLANT_A27_WH3=<n>`, 1 to 4). Never true outside the tests.
+#[inline]
+pub(crate) fn plant29(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A27_WH3").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
 /// The language codes in the order of the language tokens (`g_lang` of whisper.cpp, same as OpenAI `LANGUAGES`);
 /// the 100th (`yue`) exists only in the 51866-token vocabularies (large-v3 and turbo).
-/// Written from memory of the public list: the first real-file run must confirm it (`pt` is index 8, spec 4.6).
+/// Order checked against `g_lang` of whisper.cpp at commit 5eaee0cc (release b5907) by reading its source: 100 codes, no difference.
 pub const LANG_CODES: [&str; 100] = [
     "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi",
     "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur", "hr", "bg", "lt", "la", "mi", "ml",

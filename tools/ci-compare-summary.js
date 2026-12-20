@@ -162,7 +162,7 @@ function claims(M) {
     if (c && c.logits) { const a = c.logits.chat || c.logits.text; add("convert-independent", "DECISIONS D151 (logits not compared with llama.cpp)", "The converted F16 file loads in llama.cpp, but its logits were not compared with ours.", a.max_abs_dlogprob <= 0.02 && a.top1_pct === 100 ? "supported" : "contradicted", `${e.platform}: own engine vs llama.cpp on the converted file: mean ${a.mean_abs_dlogprob}, max ${a.max_abs_dlogprob}, top-1 ${a.top1}; ${e.data.converter_difference ? "own engine on our file vs on llama.cpp's conversion: mean " + (e.data.converter_difference.own_engine_on_both_files || {}).mean_abs_dlogprob : "no second conversion to compare"}`); }
   }
   // 12. embeddings
-  for (const e of M.extra.embed) if (e.data.cosine_own_vs_llama) add("embed-cosine", "README (document search uses these vectors); D134/D142", "The own engine's Qwen3-Embedding vectors are the ones llama.cpp would give.", e.data.cosine_own_vs_llama.min >= 0.99 ? "supported" : "contradicted", `${e.platform}: cosine mean ${e.data.cosine_own_vs_llama.mean}, min ${e.data.cosine_own_vs_llama.min} over ${e.data.texts} texts; pairwise-similarity Spearman ${e.data.pairwise_similarity_spearman}`);
+  for (const e of M.extra.embed) if (e.data.cosine_own_vs_llama) add("embed-cosine", "README (document search uses these vectors); D134/D142", `The own engine's ${e.data.title || "embedding"} vectors are the ones llama.cpp would give.`, e.data.cosine_own_vs_llama.min >= 0.99 ? "supported" : "contradicted", `${e.platform}: cosine mean ${e.data.cosine_own_vs_llama.mean}, min ${e.data.cosine_own_vs_llama.min} over ${e.data.texts} texts; pairwise-similarity Spearman ${e.data.pairwise_similarity_spearman}`);
   return out;
 }
 
@@ -181,7 +181,7 @@ function drafts(M) {
     const cpu = [...pl.cpus].join(" / ");
     sentences.push(`- ${p} (${cpu}; ${[...pl.threads].join("/")} threads): ${rows.length} model(s) (${rows.map((r) => r.title.split(" (")[0]).join(", ")}), prefill ${rg(Math.min(...pf), Math.max(...pf))} and generation ${rg(Math.min(...ge), Math.max(...ge))} of llama.cpp.`);
   }
-  const cond = "Own engine (development build, opt-level 3, no LTO) against llama.cpp b12606 (`llama-bench -p 512 -n 64`, CPU only), same threads, same GitHub-hosted virtual machine, interleaved rounds, medians; a prompt of about 560 tokens for the own engine";
+  const cond = "Own engine (development build, opt-level 3, no LTO) against llama.cpp b13526 (`llama-bench -p 512 -n 64`, CPU only), same threads, same GitHub-hosted virtual machine, interleaved rounds, medians; a prompt of about 560 tokens for the own engine";
   L.push("README (Performance), a paragraph to ADD after the table:");
   L.push("");
   L.push(`> **On GitHub-hosted runners** (shared virtual machines whose CPU varies between runs; measured ${M.dates}). ${cond}. The ratio is the figure to read; the absolute tokens/s of a shared runner are noise.`);

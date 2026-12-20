@@ -25,7 +25,7 @@ use crate::{
     engine::sse_events,
     openai::{self, oai_err, ChatRun},
     server::Shared,
-    tools::{self, J},
+    tools::{self, incr::plant26, J},
 };
 
 /// What the response object repeats from the request.
@@ -333,6 +333,8 @@ pub struct Assembler {
     echo: Echo,
     seq: u64,
     tool: Option<(tools::ToolStream, tools::ToolChoice)>,
+    /// the function call that is being written in fragments (A26): item id, call id, name, arguments so far
+    open_call: Option<(String, String, String, String)>,
     /// finished output items
     output: Vec<Value>,
     /// the message item being written: its id and text
@@ -341,12 +343,19 @@ pub struct Assembler {
     usage: Option<Value>,
     tool_error: Option<String>,
     pub error: Option<String>,
+    /// A27: time since something went out (`tools/pings.rs`)
+    quiet: tools::pings::Quiet,
 }
 
 impl Assembler {
     pub fn new(echo: Echo, model: String, tool: Option<Tool>) -> Assembler {
         let tool = tool.map(|(fmt, offered, choice)| (tools::ToolStream::new(&fmt, &offered), choice));
-        Assembler { id: item_id("resp"), created: openai::unix_now(), model, echo, seq: 0, tool, output: vec![], message: None, finish: None, usage: None, tool_error: None, error: None }
+        Assembler { id: item_id("resp"), created: openai::unix_now(), model, echo, seq: 0, tool, open_call: None, output: vec![], message: None, finish: None, usage: None, tool_error: None, error: None, quiet: tools::pings::Quiet::new() }
+    }
+
+    #[cfg(test)]
+    fn ping_every(&mut self, every: std::time::Duration) {
+        self.quiet.set_every(every);
     }
 
     fn event(&mut self, kind: &str, mut body: Value) -> Value {
@@ -384,10 +393,66 @@ impl Assembler {
         vec![self.event("response.created", json!({ "response": r.clone() })), self.event("response.in_progress", json!({ "response": r }))]
     }
 
+    /// A26: the calls of the JSON formats go out as `response.function_call_arguments.delta` pieces while the model writes them (the other formats keep the
+    /// whole call at the end). Only the streamed answer turns it on.
+    pub fn stream_tool_fragments(&mut self) {
+        if plant26(5) {
+            return;
+        }
+        if let Some((ts, _)) = self.tool.as_mut() {
+            ts.stream_fragments(openai::call_id);
+        }
+    }
+
+    /// The `response.output_item.added` of a function call; the item goes to `output` when it is closed.
+    fn begin_call(&mut self, call_id: String, name: String, out: &mut Vec<Value>) {
+        let (id, index) = (item_id("fc"), self.output.len());
+        let item = json!({ "id": id, "type": "function_call", "call_id": call_id, "name": name, "arguments": "", "status": "in_progress" });
+        out.push(self.event("response.output_item.added", json!({ "output_index": index, "item": item })));
+        self.open_call = Some((id, call_id, name, String::new()));
+    }
+
+    fn call_delta(&mut self, text: &str, out: &mut Vec<Value>) {
+        let index = self.output.len();
+        let Some((id, _, _, args)) = self.open_call.as_mut() else { return };
+        let piece = if plant26(8) && !args.is_empty() { text.chars().skip(1).collect::<String>() } else { text.to_string() };
+        args.push_str(text);
+        let id = id.clone();
+        out.push(self.event("response.function_call_arguments.delta", json!({ "item_id": id, "output_index": index, "delta": piece })));
+    }
+
+    fn close_call(&mut self, status: &str, out: &mut Vec<Value>) {
+        let Some((id, call_id, name, args)) = self.open_call.take() else { return };
+        let index = self.output.len();
+        out.push(self.event("response.function_call_arguments.done", json!({ "item_id": id, "output_index": index, "name": name, "arguments": args })));
+        let item = json!({ "id": id, "type": "function_call", "call_id": call_id, "name": name, "arguments": args, "status": status });
+        out.push(self.event("response.output_item.done", json!({ "output_index": index, "item": item.clone() })));
+        self.output.push(item);
+    }
+
+    /// The fragments of the call reader: a start closes the message and the call before it; the pieces are argument deltas of the open call.
+    fn frags(&mut self, frags: Vec<tools::incr::Frag>, out: &mut Vec<Value>) {
+        for f in frags {
+            match f {
+                tools::incr::Frag::Start { id, name, .. } => {
+                    if !plant26(10) {
+                        self.close_call("completed", out);
+                    }
+                    if !plant26(7) {
+                        self.close_message("completed", out);
+                    }
+                    self.begin_call(id, name, out);
+                }
+                tools::incr::Frag::Args { text, .. } => self.call_delta(&text, out),
+            }
+        }
+    }
+
     fn text(&mut self, delta: &str, out: &mut Vec<Value>) {
         if delta.is_empty() {
             return;
         }
+        self.close_call("completed", out);
         let index = self.output.len();
         if self.message.is_none() {
             let id = item_id("msg");
@@ -420,8 +485,14 @@ impl Assembler {
         if let Some((mut ts, choice)) = self.tool.take() {
             let done = ts.finish(&mut openai::call_id);
             self.text(&done.tail, out);
-            self.tool_error = openai::tool_error(&done.outcome, &choice);
+            self.tool_error = openai::tool_error(&done.outcome, &choice).or_else(|| openai::fragment_mismatch(ts.fragment_calls(), &done.outcome));
+            // the calls already sent in fragments are not sent again
+            let started = if plant26(6) { 0 } else { ts.fragment_calls().len() };
+            // a call that is still open when the answer turned out invalid (or cut) is incomplete
+            let broken = done.outcome.calls.is_empty() && !plant26(9);
+            self.close_call(if broken { "incomplete" } else { "completed" }, out);
             calls = done.outcome.calls;
+            calls.drain(..started.min(calls.len()));
         }
         if self.message.is_none() && self.output.is_empty() && calls.is_empty() {
             // an empty answer still has its message item
@@ -456,12 +527,19 @@ impl Assembler {
             match self.tool.as_mut() {
                 Some((ts, _)) => {
                     let live = if delta.is_empty() { String::new() } else { ts.feed(delta) };
+                    let frags = ts.take_fragments();
                     self.text(&live, &mut out);
+                    self.frags(frags, &mut out);
                 }
                 None => self.text(delta, &mut out),
             }
             if let Some(f) = v["choices"][0]["finish_reason"].as_str() {
                 self.finished(f.to_string(), &mut out);
+            }
+            // A27: the protocol has no ping event; `response.in_progress` says the same and carries no part of a held call
+            if self.finish.is_none() && self.quiet.after(!out.is_empty(), std::time::Instant::now()) && !tools::pings::plant(7) {
+                let r = self.object(if tools::pings::plant(9) { "completed" } else { "in_progress" });
+                out.push(self.event("response.in_progress", json!({ "response": r })));
             }
         }
         // the token count may come with the last chunk or after it (llama-server)
@@ -507,13 +585,17 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
         Ok(c) => c,
         Err(e) => return bad(e),
     };
-    let ChatRun { upstream, tool, .. } = match openai::start_chat(&st, conv.chat, conv.raw.as_bytes()).await {
+    let ChatRun { upstream, served, tool, .. } = match openai::start_chat(&st, conv.chat, conv.raw.as_bytes()).await {
         Ok(r) => r,
         Err(r) => return r,
     };
-    let model = openai::model_id(&*st.settings.read().await);
+    let model = match served {
+        Some(m) => m,
+        None => openai::model_id(&*st.settings.read().await),
+    };
     let mut a = Assembler::new(conv.echo, model, tool);
     if conv.stream {
+        a.stream_tool_fragments();
         let first: Vec<Bytes> = a.start().iter().map(sse).collect();
         // `None` marks the end of the engine's stream, where the closing event is made
         let rest = sse_events(upstream).map(Some).chain(stream::once(async { None })).flat_map(move |v| {
@@ -700,5 +782,124 @@ mod tests {
         assert_eq!((out[1]["type"].as_str(), out[1]["name"].as_str(), out[1]["arguments"].as_str()), (Some("function_call"), Some("w"), Some("{\"c\":1}")));
         assert!(out[1]["call_id"].as_str().unwrap().starts_with("call_") && out[1]["id"].as_str().unwrap().starts_with("fc_"));
         assert_eq!(ev[8]["output_index"], 1);
+    }
+
+    fn hermes_tool() -> Option<Tool> {
+        Some((tools::ToolFormat::Hermes { qwen3: false, double_braces: false, default_system: None }, vec!["w".into()], tools::ToolChoice::Auto))
+    }
+
+    /// Feeds `text` three characters at a time, with the fragments on.
+    fn run_pieces(tool: Option<Tool>, text: &str, finish: &str) -> Vec<Value> {
+        let mut a = assembler(tool);
+        a.stream_tool_fragments();
+        let chars: Vec<char> = text.chars().collect();
+        let mut chunks: Vec<Value> = chars.chunks(3).map(|c| chunk(&c.iter().collect::<String>(), None)).collect();
+        chunks.push(chunk("", Some(finish)));
+        let ev = run(&mut a, &chunks);
+        assert!(ev.iter().enumerate().all(|(i, e)| e["sequence_number"] == json!(i)));
+        ev
+    }
+
+    /// The deltas of each call item concatenate to its `arguments`, and every item is added and done once at its own index.
+    fn call_items(ev: &[Value]) -> Vec<Value> {
+        let output = ev.last().unwrap()["response"]["output"].as_array().unwrap().clone();
+        for (i, item) in output.iter().enumerate() {
+            let of = |kind: &str| ev.iter().filter(|e| e["type"] == kind && e["output_index"] == json!(i)).collect::<Vec<_>>();
+            let (added, done) = (of("response.output_item.added"), of("response.output_item.done"));
+            assert_eq!((added.len(), done.len()), (1, 1), "item {i}: {ev:?}");
+            assert_eq!((&added[0]["item"]["id"], &done[0]["item"]), (&item["id"], item));
+            if item["type"] == "function_call" {
+                let joined: String = of("response.function_call_arguments.delta").iter().map(|e| e["delta"].as_str().unwrap()).collect();
+                assert_eq!(Some(joined.as_str()), item["arguments"].as_str(), "item {i}");
+                assert_eq!(of("response.function_call_arguments.done")[0]["arguments"], item["arguments"]);
+            }
+        }
+        output.into_iter().filter(|i| i["type"] == "function_call").collect()
+    }
+
+    const TWO_CALLS: &str = "Ok.\n<tool_call>\n{\"name\": \"w\", \"arguments\": {\"city\": \"S\\u00e3o Paulo\", \"n\": [1, 2]}}\n</tool_call>\n<tool_call>\n{\"name\": \"w\", \"arguments\": {\"city\": \"Lima\"}}\n</tool_call>";
+
+    #[test]
+    fn streamed_calls_are_sent_in_argument_deltas_that_concatenate() {
+        let ev = run_pieces(hermes_tool(), TWO_CALLS, "stop");
+        let calls = call_items(&ev);
+        let args: Vec<&str> = calls.iter().map(|c| c["arguments"].as_str().unwrap()).collect();
+        assert_eq!(args, ["{\"city\":\"S\u{e3}o Paulo\",\"n\":[1,2]}", "{\"city\":\"Lima\"}"]);
+        assert!(calls.iter().all(|c| c["status"] == "completed" && c["call_id"].as_str().unwrap().starts_with("call_")));
+        assert_ne!(calls[0]["call_id"], calls[1]["call_id"]);
+        assert!(ev.iter().filter(|e| e["type"] == "response.function_call_arguments.delta").count() > 2, "more than one piece per call");
+        let out = ev.last().unwrap()["response"]["output"].as_array().unwrap();
+        assert_eq!((out.len(), out[0]["content"][0]["text"].as_str()), (3, Some("Ok.")));
+        assert!(ev.last().unwrap()["response"].get("buriti_tool_call_error").is_none());
+    }
+
+    #[test]
+    fn a_cut_streamed_call_is_incomplete_and_is_not_repeated_as_text() {
+        let ev = run_pieces(hermes_tool(), "<tool_call>\n{\"name\": \"w\", \"arguments\": {\"city\": \"Par", "length");
+        let calls = call_items(&ev);
+        assert_eq!((calls.len(), calls[0]["status"].as_str()), (1, Some("incomplete")));
+        let last = ev.last().unwrap();
+        assert_eq!(last["type"], "response.incomplete");
+        assert_eq!(last["response"]["output"].as_array().unwrap().len(), 1);
+        assert!(last["response"]["buriti_tool_call_error"].is_string());
+    }
+
+    fn xml_tool() -> Option<Tool> {
+        let body = json!({ "messages": [{ "role": "user", "content": "x" }], "tools": [{ "type": "function", "function": { "name": "get_weather",
+            "parameters": { "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"] } } }] });
+        let p = tools::plan(&body, body.to_string().as_bytes(), &tools::ToolSupport::Yes(tools::ToolFormat::QwenXml { next: true, schemas: vec![] })).unwrap();
+        Some((p.fmt, p.offered, tools::ToolChoice::Auto))
+    }
+
+    /// A27: `response.in_progress` comes again while a call is held. Planted bugs `BURITI_PLANT_A27_PING=1`, `7` and `9`.
+    #[test]
+    fn a_held_xml_call_repeats_in_progress_and_sends_no_piece_of_the_call() {
+        let pieces = ["Look.\n", "<tool_call>\n<function=get_weather>\n", "<parameter=city>\n", "Par", "is\n</parameter>\n", "</function>\n</tool_call>"];
+        let run_it = |every: Option<std::time::Duration>| {
+            let mut a = assembler(xml_tool());
+            a.stream_tool_fragments();
+            if let Some(d) = every {
+                a.ping_every(d);
+            }
+            let mut chunks: Vec<Value> = pieces.iter().map(|p| chunk(p, None)).collect();
+            chunks.push(chunk("", Some("stop")));
+            run(&mut a, &chunks)
+        };
+        let ev = run_it(Some(std::time::Duration::ZERO));
+        assert!(ev.iter().enumerate().all(|(i, e)| e["sequence_number"] == json!(i)), "{ev:?}");
+        let pings: Vec<&Value> = ev.iter().skip(2).filter(|e| e["type"] == "response.in_progress").collect();
+        assert_eq!(pings.len(), 5, "{ev:?}");
+        assert!(pings.iter().all(|p| p["response"]["status"] == "in_progress"));
+        let first_call = ev.iter().position(|e| e["item"]["type"] == "function_call").unwrap();
+        let last_ping = ev.iter().rposition(|e| e["type"] == "response.in_progress").unwrap();
+        assert!(last_ping < first_call, "nothing of the call while it is held: {ev:?}");
+        assert_eq!(call_items(&ev)[0]["arguments"], "{\"city\":\"Paris\"}");
+        let ev = run_it(None);
+        assert_eq!(ev.iter().filter(|e| e["type"] == "response.in_progress").count(), 1, "only the one of the start");
+    }
+
+    /// The two calls of the real DeepSeek-R1-0528 template rendering (`tools/fixtures/tool-prompts`), as Responses items.
+    #[test]
+    fn recorded_deepseek_calls_become_responses_items() {
+        let j: Value = serde_json::from_str(include_str!("../tools/fixtures/tool-prompts/deepseek-r1-0528.json")).unwrap();
+        let case = j["cases"].as_array().unwrap().iter().find(|c| c["name"] == "two_calls_no_text").unwrap();
+        let prompt = case["prompt"].as_str().unwrap();
+        let turn = &prompt[prompt.rfind("Paris and Rome?").unwrap()..];
+        let (begin, end) = (tools::deepseek::CALLS_BEGIN, tools::deepseek::CALLS_END);
+        let block = &turn[turn.find(begin).unwrap()..turn.find(end).unwrap() + end.len()];
+        let tool = Some((tools::ToolFormat::DeepSeek { schemas: vec![] }, vec!["get_weather".to_string()], tools::ToolChoice::Auto));
+        let ev = run_pieces(tool, block, "stop");
+        let calls = call_items(&ev);
+        let args: Vec<&str> = calls.iter().map(|c| c["arguments"].as_str().unwrap()).collect();
+        assert_eq!(args, ["{\"city\":\"Paris\"}", "{\"city\":\"Rome\",\"days\":3}"]);
+        assert!(ev.iter().filter(|e| e["type"] == "response.function_call_arguments.delta").count() > 2);
+        assert!(ev.last().unwrap()["response"].get("buriti_tool_call_error").is_none());
+    }
+
+    #[test]
+    fn a_call_that_is_not_streamed_still_goes_whole_in_one_delta() {
+        let ev = run_pieces(hermes_tool(), "<tool_call>\n{\"arguments\": {\"city\": \"x\"}, \"name\": \"w\"}\n</tool_call>", "stop");
+        assert_eq!(call_items(&ev)[0]["arguments"], "{\"city\":\"x\"}");
+        assert_eq!(ev.iter().filter(|e| e["type"] == "response.function_call_arguments.delta").count(), 1);
     }
 }

@@ -293,7 +293,7 @@ fn native_on_gpu(proc_: Processor, gpu: &GpuPick, need_mb: f64) -> bool {
 /// Models the own GPU path refuses (`Model::gpu_view`): mixture-of-experts, Qwen3-VL (and GLM-OCR, which has the same 3D rotary
 /// positions), Gemma 2, the recurrent Qwen3.5 family, and the encoders (they have no GPU path at all).
 fn own_gpu_refuses(a: &Arch) -> bool {
-    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "qwen3vl" | "glm4" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3")
+    (a.moe && !matches!(a.name.as_str(), "olmoe" | "granitemoe" | "qwen3moe")) || a.act_per_token > 0 || a.state_bytes > 0 || matches!(a.name.as_str(), "gemma2" | "gemma4" | "qwen3vl" | "glm4" | "deepseek41" | "qwen35" | "qwen35moe" | "qwen3next" | "lfm2" | "lfm2moe" | "lfm3")
 }
 
 fn classify(needed: f64, available: f64) -> Verdict {
@@ -523,6 +523,10 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     if name == "glm4" || (name == "qwen4exp" && plant_q4fit() != 2) {
         layers = layers.saturating_sub(get("nextn_predict_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize);
     }
+    // Nanbeige4.3 (A28): the weight sets run `num_loops` times and every pass keeps its own KV cache, so the plan counts the logical layers
+    if name == "nanbeige" && crate::native::model::a28_plant_loader() != 9 {
+        layers = layers.saturating_mul(get("num_loops").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 64) as usize);
+    }
     if layers == 0 || layers > 1000 {
         return None;
     }
@@ -537,6 +541,28 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         arch.mla_latent = layers as u64 * (rank + rope);
         arch.kv_full = if get("attention.key_length_mla").is_some() { arch.mla_latent } else { layers as u64 * heads * (klen + vlen) };
         arch.head_dim = klen.min(u32::MAX as u64) as u32;
+        return Some(arch);
+    }
+    if name == "bailingmoe3" {
+        // Ling-3.0 (own engine, `native/bailing3`): MLA layers (head_count_kv = 1) keep the latent plus the rope key; KDA layers (0) a recurrent state
+        let (rank, rope, h, s, k) = (get("attention.kv_lora_rank")?.as_u64()?, get("rope.dimension_count")?.as_u64()?, get("attention.head_count")?.as_u64()?, get("kda.head_dim")?.as_u64()?, get("ssm.conv_kernel")?.as_u64()?);
+        let kv = get("attention.head_count_kv")?.as_arr()?;
+        let mla = kv.iter().take(layers).filter(|v| v.as_u64().unwrap_or(0) > 0).count() as u64;
+        arch.mla_latent = mla * (rank + rope);
+        arch.kv_full = arch.mla_latent;
+        arch.state_bytes = (layers as u64 - mla).saturating_mul(h * s * s + 3 * h * s * k.saturating_sub(1)) * 4;
+        arch.head_dim = s.min(u32::MAX as u64) as u32;
+        return Some(arch);
+    }
+    if name == "deepseek41" {
+        // DeepSeek-V4.1 (`native/dsv41`): per token only the compressed rows of the KV source layers (f32 latent + indexer key, one row per `ratio`
+        // tokens); per layer a fixed ring of twice the sliding window (counted once here, `kv_bytes` doubles `state_bytes`)
+        let (kv, idx) = (get("attention.key_length")?.as_u64()?, get("attention.indexer.key_length")?.as_u64()?);
+        let ratios: Vec<u64> = get("attention.compress_ratios")?.as_arr()?.iter().filter_map(|v| v.as_u64()).collect();
+        let per_token: u64 = get("attention.kv_source_layers")?.as_arr()?.iter().filter_map(|v| ratios.get(v.as_u64()? as usize)).filter(|&&r| r > 0).map(|&r| (kv + idx) * 2 / r).sum();
+        arch.kv_full = per_token;
+        arch.state_bytes = layers as u64 * get("attention.sliding_window")?.as_u64()? * kv * 4;
+        arch.head_dim = kv.min(u32::MAX as u64) as u32;
         return Some(arch);
     }
     if get("attention.kv_lora_rank").is_some() {

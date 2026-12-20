@@ -45,9 +45,23 @@ pub struct FitRule {
     pub max_pixels: usize,
 }
 
+/// The step of the Gemma 4 vision tower (16 pixel patches, pooled 3 x 3). llama.cpp does not set `image_round_half_even` for it, so a
+/// side that is exactly half way between two steps rounds AWAY from zero there (every other tower here rounds it to even).
+pub const GEMMA4_FIT_FACTOR: usize = 48;
+
 impl FitRule {
+    /// Does a half round away from zero (llama.cpp's `std::round`) instead of to even?
+    fn half_away(&self) -> bool {
+        #[cfg(test)]
+        if std::env::var("BURITI_PLANT_A27_G4VIS").is_ok_and(|v| v == "1") {
+            return false;
+        }
+        self.factor == GEMMA4_FIT_FACTOR
+    }
+
     /// Target size for a `w` x `h` original: `calc_size_preserved_ratio` of llama.cpp b12606
-    /// (`tools/mtmd/mtmd-image.cpp`, MIT), the rule it uses for Qwen3-VL images (f32 arithmetic, round half to even),
+    /// (`tools/mtmd/mtmd-image.cpp`, MIT), the rule it uses for Qwen3-VL images (f32 arithmetic, round half to even;
+    /// half away from zero for Gemma 4, see [`GEMMA4_FIT_FACTOR`]),
     /// plus a last clamp of the long side for aspect ratios so extreme that the original rule would exceed `max_pixels`.
     /// The page mirrors it in JavaScript (the browser resizes there); `/v1` uses this one (`v1_images`).
     pub fn fit(&self, w: usize, h: usize) -> (usize, usize) {
@@ -56,7 +70,11 @@ impl FitRule {
             return (0, 0);
         }
         let (wf, hf) = (w as f32, h as f32);
-        let round = |x: f32| (x / f as f32).round_ties_even() as usize * f;
+        let away = self.half_away();
+        let round = |x: f32| {
+            let q = x / f as f32;
+            (if away { q.round() } else { q.round_ties_even() }) as usize * f
+        };
         let ceil = |x: f32| (x / f as f32).ceil() as usize * f;
         let floor = |x: f32| (x / f as f32).floor() as usize * f;
         let (mut wb, mut hb) = (round(wf).max(f), round(hf).max(f));

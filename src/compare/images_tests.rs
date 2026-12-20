@@ -46,6 +46,8 @@ pub(super) struct FakeImg {
     pub max_inflight: AtomicUsize,
     /// sleep per picture (in slices of 5 ms that look at the cancel flag)
     pub step_ms: u64,
+    /// reported to `imagegen::loadclock` as the time the model took to load (0 = nothing reported)
+    pub load_ms: u64,
     /// the model (folder name) whose picture fails with "boom"
     pub fail: Option<String>,
     pub panic_on: Option<String>,
@@ -77,6 +79,9 @@ impl ImageBackend for FakeImg {
         self.max_inflight.fetch_max(now, Ordering::SeqCst);
         let _dec = Dec(&self.inflight);
         progress(Progress { stage: "unet", step: 0, steps: req.steps });
+        if self.load_ms > 0 {
+            crate::imagegen::loadclock::add(Duration::from_millis(self.load_ms));
+        }
         if self.panic_on.as_deref() == Some(name.as_str()) {
             panic!("fake engine panic");
         }
@@ -142,6 +147,38 @@ fn view(r: &ImgRunner) -> ImgView {
 
 fn code_of(e: &Option<String>) -> String {
     e.as_deref().and_then(crate::errcode::code_of).unwrap_or_else(|| format!("not coded: {e:?}"))
+}
+
+type BoolFuture = std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>;
+
+/// A27-E7. Planted (`BURITI_PLANT_A27_E7`): 6 = the runner never asks to free the chat model, 7 = it does not say it did, 10 = the draw
+/// time includes the load time.
+#[tokio::test]
+async fn the_chat_model_is_freed_before_the_picture_that_needs_it() {
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    let free: FreeChat = Arc::new(move |id: String| -> BoolFuture {
+        log.lock().unwrap().push(id.clone());
+        Box::pin(async move { id == "b" })
+    });
+    let fake = Arc::new(FakeImg { step_ms: 40, load_ms: 10, ..Default::default() });
+    let r = ImgRunner::new(params(40021), Arc::new(AtomicBool::new(false))).with_free_chat(free, false);
+    r.run(fake.clone()).await;
+    assert_eq!(*asked.lock().unwrap(), ["a", "b"], "asked before each picture");
+    let v = view(&r);
+    assert!(v.chat_unloaded, "{v:?}");
+    for s in &v.sides {
+        let (total, load, draw) = (s.total_ms.unwrap(), s.load_ms.unwrap(), s.draw_ms.unwrap());
+        assert_eq!(load, 10, "the spans of this picture only: {v:?}");
+        assert_eq!(load + draw, total, "{v:?}");
+    }
+    // nothing freed: the view does not claim it, and an engine that measures nothing gives no split
+    let free: FreeChat = Arc::new(|_: String| -> BoolFuture { Box::pin(async { false }) });
+    let r = ImgRunner::new(params(40022), Arc::new(AtomicBool::new(false))).with_free_chat(free, false);
+    r.run(Arc::new(FakeImg { step_ms: 5, ..Default::default() })).await;
+    let v = view(&r);
+    assert!(!v.chat_unloaded);
+    assert_eq!((v.sides[0].load_ms, v.sides[0].draw_ms), (None, None), "{v:?}");
 }
 
 #[tokio::test]

@@ -65,6 +65,10 @@ pub(super) fn warm_prefix(model: &Model, gpu: Option<&Gpu>, prefix: &[u32], mut 
                 result = Some(Warm::Skipped("recurrent state"));
                 return;
             }
+            if sess.ds41.is_some() {
+                result = Some(Warm::Skipped("DeepSeek-V4.1 state"));
+                return;
+            }
             if sess.g4_window != 0 {
                 result = Some(Warm::Skipped("sliding buffer"));
                 return;

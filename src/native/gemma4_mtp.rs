@@ -204,6 +204,19 @@ fn argmax(v: &[f32]) -> u32 {
     best as u32
 }
 
+/// The `k` largest logits with their probabilities among those `k` (what llama.cpp's draft sampler, `top_k = 10`, prints).
+pub(crate) fn top_probs(logits: &[f32], k: usize) -> Vec<(u32, f32)> {
+    let mut ids: Vec<u32> = (0..logits.len() as u32).filter(|&i| !logits[i as usize].is_nan()).collect();
+    ids.sort_by(|&a, &b| logits[b as usize].total_cmp(&logits[a as usize]).then(b.cmp(&a)));
+    #[cfg(test)]
+    let k = if std::env::var("BURITI_PLANT_A27_MTPDUMP").is_ok_and(|v| v == "1") { ids.len() } else { k };
+    ids.truncate(k);
+    let Some(&first) = ids.first() else { return Vec::new() };
+    let max = logits[first as usize];
+    let sum: f32 = ids.iter().map(|&i| (logits[i as usize] - max).exp()).sum();
+    ids.iter().map(|&i| (i, (logits[i as usize] - max).exp() / sum)).collect()
+}
+
 /// `out = W x` over the rows of `t` (all of `out`), parallel by rows; the same arithmetic as `Model::matvec` for a tensor that is not repacked.
 fn mv(mm: &[u8], t: &Tensor, x: &[f32], out: &mut [f32]) {
     debug_assert_eq!(x.len(), t.cols);
@@ -508,12 +521,20 @@ impl Mtp {
             return Vec::new();
         }
         let pos0 = n - 1;
+        // diagnostics only (environment, never the web), to compare with llama.cpp's `draft candidate` debug lines: the draft length
+        // (`BURITI_MTP_DRAFT_MAX`) and the three best tokens of every step (`BURITI_MTP_DUMP=1`)
+        let max = std::env::var("BURITI_MTP_DRAFT_MAX").ok().and_then(|v| v.parse::<usize>().ok()).map_or(max, |m| m.min(max));
+        let dump = std::env::var_os("BURITI_MTP_DUMP").is_some_and(|v| v != "0");
         let mut h = ts.last_hidden().to_vec();
         let mut tok = committed[n - 1];
         let mut out: Vec<u32> = Vec::with_capacity(max);
         for i in 0..max {
             let Some((logits, h_next)) = self.step(target, ts, tok, &h, pos0, i) else { break };
             let real = argmax(&logits);
+            if dump {
+                let top: Vec<String> = top_probs(&logits, 10).iter().take(3).map(|&(id, p)| format!("{id} ({p:.3}) {:?}", String::from_utf8_lossy(&target.tok.token_bytes(id)))).collect();
+                eprintln!("[mtp] pos0={pos0} step={i} fed={tok} draft candidates: {}", top.join(" | "));
+            }
             #[cfg(test)]
             TRACE.with(|c| {
                 if let Some(t) = c.borrow_mut().as_mut() {

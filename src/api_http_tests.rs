@@ -686,6 +686,27 @@ async fn responses_function_tools_and_images() {
     assert_eq!(fake.asked.lock().unwrap().last().unwrap().images.len(), 1);
 }
 
+/// A27: the streamed Responses call through the server (D391 had no HTTP test): the XML call arrives in one delta, the JSON one in several.
+#[tokio::test]
+async fn responses_streamed_calls_over_http() {
+    let tool = json!({ "type": "function", "name": "get_weather", "parameters": { "type": "object", "properties": { "city": { "type": "string" }, "days": { "type": "integer" } }, "required": ["city"] } });
+    for (xml, text, args) in [(true, XML_CALL, "{\"city\":\"007\",\"days\":3}"), (false, CALL, "{\"city\":\"Paris\"}")] {
+        let chars: Vec<char> = text.chars().collect();
+        let mut reply: Vec<Value> = chars.chunks(5).map(|c| chunk(&c.iter().collect::<String>(), None)).collect();
+        reply.push(chunk("", Some("stop")));
+        let (port, _) = rig(Setup { xml_tools: xml, reply, ..Default::default() }).await;
+        let (status, sse) = post_json(port, RESPONSES, &json!({ "input": "weather?", "tools": [tool], "stream": true })).await;
+        assert_eq!(status, 200, "{sse}");
+        let data: Vec<Value> = sse.lines().filter_map(|l| l.strip_prefix("data: ")).map(|j| serde_json::from_str(j).unwrap()).collect();
+        let deltas: Vec<&str> = data.iter().filter(|d| d["type"] == "response.function_call_arguments.delta").map(|d| d["delta"].as_str().unwrap()).collect();
+        assert_eq!(deltas.concat(), args, "{sse}");
+        assert_eq!(deltas.len() == 1, xml, "{deltas:?}");
+        let last = data.last().unwrap();
+        assert_eq!(last["type"], "response.completed");
+        assert_eq!(last["response"]["output"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call").count(), 1, "{last}");
+    }
+}
+
 #[tokio::test]
 async fn responses_refusals_and_failures() {
     let (port, fake) = rig(Setup::default()).await;
@@ -901,8 +922,8 @@ async fn the_built_in_whisper_engine_answers_every_format_with_no_server_and_no_
     let (_, text) = ask("text", vec![]).await;
     assert_eq!(text, "Ol\u{e1} mundo. Tudo bem?\n");
     assert!(fake.asked.lock().unwrap().is_empty(), "the chat engine was never used");
-    // word times are a request error (400) with the engine's own message, not a failure of the engine
+    // word times are built in since A26-I106; this fake model gives none, so the route says so instead of answering with empty times
     let (st, e) = ask("verbose_json", vec![("timestamp_granularities[]", &b"word"[..])]).await;
-    assert_eq!(st, 400, "{e}");
-    assert!(message(&e).contains("Word timestamps") && message(&e).contains("built-in"), "{e}");
+    assert_eq!(st, 502, "{e}");
+    assert!(message(&e).contains("no word times"), "{e}");
 }

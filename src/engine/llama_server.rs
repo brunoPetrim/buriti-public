@@ -16,6 +16,8 @@ use crate::config::{Paths, Settings};
 
 /// Motor da fase 1: gerencia um processo `llama-server` (llama.cpp) em 127.0.0.1.
 pub struct LlamaServerEngine {
+    /// file of the data folder that takes the output of `llama-server` (an extra resident model has its own)
+    log_name: String,
     paths: Paths,
     child: Mutex<Option<Child>>,
     last_error: Mutex<Option<String>>,
@@ -38,11 +40,15 @@ pub struct LlamaServerEngine {
     http: reqwest::Client,
     /// cliente sem timeout total (streaming do chat)
     stream_http: reqwest::Client,
+    /// tests only: the program started in place of `llama-server` (no environment variable, so tests do not disturb each other)
+    #[cfg(test)]
+    test_bin: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 impl LlamaServerEngine {
     pub fn new(paths: Paths, port: u16) -> Self {
         Self {
+            log_name: "engine.log".into(),
             paths,
             child: Mutex::new(None),
             last_error: Mutex::new(None),
@@ -55,9 +61,24 @@ impl LlamaServerEngine {
             had_projector: std::sync::atomic::AtomicBool::new(false),
             ever_ready: std::sync::atomic::AtomicBool::new(false),
             last_start: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            test_bin: std::sync::Mutex::new(None),
             http: reqwest::Client::builder().timeout(Duration::from_millis(800)).build().expect("http client"),
             stream_http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).build().expect("http client"),
         }
+    }
+
+    pub fn with_log(mut self, name: String) -> Self {
+        self.log_name = name;
+        self
+    }
+
+    fn engine_binary(&self) -> std::path::PathBuf {
+        #[cfg(test)]
+        if let Some(p) = self.test_bin.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return p;
+        }
+        self.paths.engine_binary()
     }
 
     fn port(&self) -> u16 {
@@ -87,7 +108,7 @@ impl Engine for LlamaServerEngine {
         self.stop().await;
         *self.last_error.lock().await = None;
         // a25: the one retry without the projector comes back here with the flag set
-        let is_retry = self.skip_mmproj.swap(false, Ordering::SeqCst);
+        let is_retry = if super::mmproj_retry::plant26(4) { self.skip_mmproj.load(Ordering::SeqCst) } else { self.skip_mmproj.swap(false, Ordering::SeqCst) };
         let skip_proj = super::mmproj_retry::leave_projector_out(is_retry);
         self.retried.store(is_retry, Ordering::SeqCst);
         self.ever_ready.store(false, Ordering::SeqCst);
@@ -97,13 +118,13 @@ impl Engine for LlamaServerEngine {
         }
         crate::hfmodel::gate::check_engine_start(s, "llama", &self.paths)?; // MLX/HF: needs the own engine
 
-        let bin = self.paths.engine_binary();
+        let bin = self.engine_binary();
         if !bin.is_file() {
             return Err(crate::errcode::coded("err_engine_missing", &[&bin.display().to_string()], format!("Engine not found: {}", bin.display())));
         }
         let model = s.model_file(&self.paths)?;
 
-        let log_path = self.paths.home.join("engine.log");
+        let log_path = self.paths.home.join(&self.log_name);
         let log = std::fs::File::create(&log_path).map_err(|e| format!("engine.log: {e}"))?;
         let log_err = log.try_clone().map_err(|e| format!("engine.log: {e}"))?;
 
@@ -150,7 +171,7 @@ impl Engine for LlamaServerEngine {
         self.voxtral.store(projector.as_ref().is_some_and(|p| p.kind == "voxtral"), Ordering::SeqCst);
         self.set_audio(projector.map(|p| AudioCaps { chunk_seconds: crate::audio::CHUNK_SECONDS, tokens_per_chunk: crate::audio::TOKENS_PER_CHUNK, languages: p.languages }));
         self.set_vision(vision_proj.map(|_| LLAMA_VISION));
-        if is_retry {
+        if is_retry && !super::mmproj_retry::plant26(2) {
             super::mmproj_retry::set_note(true);
         }
         crate::parallel::set_live(slots);
@@ -208,7 +229,8 @@ impl Engine for LlamaServerEngine {
                 self.set_vision(None);
                 // a25: the process exited before it was ever ready and it had a projector: start ONCE more without it
                 let was_retry = self.retried.load(Ordering::SeqCst);
-                if super::mmproj_retry::should_retry(self.had_projector.load(Ordering::SeqCst), was_retry, self.ever_ready.load(Ordering::SeqCst)) {
+                let ready_before = self.ever_ready.load(Ordering::SeqCst) && !super::mmproj_retry::plant26(5);
+                if !super::mmproj_retry::plant26(1) && super::mmproj_retry::should_retry(self.had_projector.load(Ordering::SeqCst), was_retry, ready_before) {
                     let again = self.last_start.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(s) = again {
                         crate::devpanel::log("[llama] the engine exited with its projector; starting once more without it");
@@ -219,7 +241,7 @@ impl Engine for LlamaServerEngine {
                         self.skip_mmproj.store(false, Ordering::SeqCst);
                     }
                 }
-                if was_retry {
+                if was_retry && !super::mmproj_retry::plant26(3) {
                     super::mmproj_retry::set_note(false);
                 }
                 // D133: with the CUDA package, a Windows "DLL not found / bad image" exit means a CUDA or runtime library is missing
@@ -228,7 +250,7 @@ impl Engine for LlamaServerEngine {
                 } else {
                     // D160: the real reason is in the tail of engine.log (bounded read, private parts redacted)
                     let private = crate::report::Private::from_env(vec![], vec![self.paths.home.display().to_string()]);
-                    super::exit_reason::exit_error(&code.to_string(), &self.paths.home.join("engine.log"), &private)
+                    super::exit_reason::exit_error(&code.to_string(), &self.paths.home.join(&self.log_name), &private)
                 };
                 *self.last_error.lock().await = Some(m.clone());
                 EngineStatus { state: "error", message: Some(m) }
@@ -697,6 +719,10 @@ fn infill_to_completion(v: &Value) -> Value {
     }
     chunk
 }
+
+#[cfg(test)]
+#[path = "mmproj_glue_tests.rs"]
+mod mmproj_glue_tests;
 
 #[cfg(test)]
 mod tests {

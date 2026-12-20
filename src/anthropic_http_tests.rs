@@ -292,6 +292,22 @@ async fn thinking_becomes_thinking_blocks_only_when_asked() {
     assert_eq!(v["content"], json!([{ "type": "text", "text": "Hi!" }]));
 }
 
+/// A27-E7. Planted: `BURITI_PLANT_A27_E7=1` (the budget is not mapped).
+#[test]
+fn the_thinking_budget_becomes_the_reasoning_effort() {
+    let level = |thinking: Value| {
+        let body = req(json!({ "thinking": thinking }));
+        let c = convert(&body, &body.to_string(), false).map(|c| c.chat);
+        c.unwrap().get("reasoning_effort").cloned()
+    };
+    assert_eq!(level(json!({ "type": "enabled", "budget_tokens": 1024 })), Some(json!("low")));
+    assert_eq!(level(json!({ "type": "enabled", "budget_tokens": 10000 })), Some(json!("medium")));
+    assert_eq!(level(json!({ "type": "adaptive", "budget_tokens": 32000 })), Some(json!("high")));
+    assert_eq!(level(json!({ "type": "adaptive" })), None, "no budget: the setting decides");
+    assert_eq!(level(json!({ "type": "enabled", "budget_tokens": null })), None);
+    assert_eq!(level(json!({ "type": "disabled", "budget_tokens": 32000 })), None);
+}
+
 #[tokio::test]
 async fn a_think_tag_in_the_text_is_split_into_a_thinking_block() {
     // the way Qwen3 thinks: inside the text, the tag cut in the middle by the chunking
@@ -1000,4 +1016,45 @@ async fn a_cut_call_over_http_ends_with_an_error_event() {
     let ev = events(&sse);
     assert_eq!(names(&ev).last(), Some(&"error"), "{sse}");
     assert!(!names(&ev).contains(&"message_stop"), "{sse}");
+}
+
+// ------------------------------------------------------------------------------------------ progress pings while a call is held (A27, ROADMAP 15)
+
+const XML_PIECES: [&str; 6] = ["Look.\n", "<tool_call>\n<function=get_weather>\n", "<parameter=city>\n", "Par", "is\n</parameter>\n", "</function>\n</tool_call>"];
+
+fn xml_offer() -> Option<Tool> {
+    let body = json!({ "messages": [{ "role": "user", "content": "x" }], "tools": [{ "type": "function", "function": { "name": "get_weather",
+        "parameters": { "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"] } } }] });
+    let p = tools::plan(&body, body.to_string().as_bytes(), &tools::ToolSupport::Yes(tools::ToolFormat::QwenXml { next: true, schemas: vec![] })).unwrap();
+    Some((p.fmt, p.offered, tools::ToolChoice::Auto))
+}
+
+/// Planted bugs `BURITI_PLANT_A27_PING=1` and `6`.
+#[test]
+fn a_held_xml_call_sends_pings_and_no_piece_of_the_call() {
+    let run = |every: Option<std::time::Duration>| {
+        let mut a = Assembler::new("m".into(), false, vec![], xml_offer());
+        a.stream_tool_fragments();
+        if let Some(d) = every {
+            a.ping_every(d);
+        }
+        let mut held = Vec::new();
+        for p in XML_PIECES {
+            held.extend(a.feed(&chunk(p, None)));
+        }
+        let mut done = a.feed(&chunk("", Some("stop")));
+        done.extend(a.end());
+        (held, done)
+    };
+    let (held, done) = run(Some(std::time::Duration::ZERO));
+    let after_text = held.iter().rposition(|e| e["type"] == "content_block_delta").unwrap();
+    let silent: Vec<&str> = held[after_text + 1..].iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(silent, ["ping"; 5], "one ping per silent event and nothing else: {held:?}");
+    assert!(!held.iter().any(|e| e["content_block"]["type"] == "tool_use"));
+    let args: Vec<&str> = done.iter().filter_map(|e| e["delta"]["partial_json"].as_str()).collect();
+    assert_eq!(args, ["{\"city\":\"Paris\"}"]);
+    assert!(!done.iter().any(|e| e["type"] == "ping"), "nothing after the finish: {done:?}");
+    // the real interval: only the one ping that follows the first block
+    let (held, _) = run(None);
+    assert_eq!(held.iter().filter(|e| e["type"] == "ping").count(), 1, "{held:?}");
 }

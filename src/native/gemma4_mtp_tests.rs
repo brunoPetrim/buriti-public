@@ -642,6 +642,8 @@ fn mtp_identity_acceptance_and_speed_real() {
     ];
     let (mut tp_, mut ta_, mut tn_) = (0usize, 0usize, 0usize);
     for (name, prompt) in &prompts {
+        // the same ids go to llama-server's /completion for the comparison of the drafts
+        eprintln!("IDS {name} {}", prompt.iter().map(u32::to_string).collect::<Vec<_>>().join(","));
         for (sname, s) in [("greedy", sampling(0.0, 1.0, None)), ("seeded", sampling(0.7, 1.05, Some(42)))] {
             let plain = gen(&target, None, ctx, prompt, max_new, s);
             let with = gen(&target, Some(&d), ctx, prompt, max_new, s);
@@ -755,4 +757,20 @@ fn mtp_batch_cost_real() {
             eprintln!("[mtp-cost] model: acceptance {a:.1}, draft length {}: {tokens:.2} tokens per cycle of {cycle:.1} ms -> {:.2} x the speed of one token per {:.1} ms", n - 1, tokens * cost[&1] / cycle, cost[&1]);
         }
     }
+}
+
+// ------------------------------------------------------------------ the dump of the draft candidates (A27)
+
+#[test]
+fn top_probs_are_probabilities_among_the_kept_candidates() {
+    // 12 logits: the ten largest are 11 down to 2; the two smallest do not enter the sum
+    let logits: Vec<f32> = (0..12).map(|i| i as f32).collect();
+    let got = gemma4_mtp::top_probs(&logits, 10);
+    assert_eq!(got.iter().map(|x| x.0).collect::<Vec<_>>(), (2u32..12).rev().collect::<Vec<_>>());
+    let sum: f32 = (0..10).map(|j| (-(j as f32)).exp()).sum();
+    assert!((got[0].1 - 1.0 / sum).abs() < 1e-6, "{}", got[0].1);
+    assert!((got.iter().map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-5);
+    // ties go to the last token, like the greedy choice; a NaN is never a candidate
+    assert_eq!(gemma4_mtp::top_probs(&[1.0, f32::NAN, 1.0], 10).iter().map(|x| x.0).collect::<Vec<_>>(), vec![2, 0]);
+    assert!(gemma4_mtp::top_probs(&[], 10).is_empty());
 }

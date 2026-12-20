@@ -173,6 +173,15 @@ fn log_mel_of_silence_and_an_impulse_are_hand_computable() {
     assert!(log_mel(&[f32::NAN; 400], 128).is_err());
 }
 
+#[test]
+fn the_mel_floor_is_an_offset_and_the_clamp_of_llama_is_a_different_number() {
+    assert_eq!(floor_mel(0.0, false), 0.001);
+    assert_eq!(floor_mel(0.0, true), 0.001);
+    assert_eq!(floor_mel(0.001, false), 0.002);
+    assert_eq!(floor_mel(0.001, true), 0.001);
+    assert_eq!(floor_mel(2.0, true), 2.0);
+}
+
 // ------------------------------------------------------------------------------------------------ subsampling
 
 fn ref_subsample(sw: &SubWeights, mel: &[f32], t: usize, n_mel: usize) -> (Vec<f64>, usize) {
@@ -263,7 +272,7 @@ fn dotf(a: &[f64], b: &[f64]) -> f64 {
 
 /// The blocked attention of the reference, step by step: chunks of 12 queries, keys unfolded over 24 positions (padding 12 before and 11
 /// after), the relative term shifted as in Transformer-XL (pad each row to 25, flatten, cut to 24 per row), the mask function of the
-/// bidirectional sliding window, soft cap, softmax. `q` and `k` are already scaled; `rel[r]` is the projection of the sinusoid of position `12 - r`.
+/// bidirectional sliding window (`0 <= dist < left - 1`, as `sliding_window_mask_function((left - 1, right))` of transformers), soft cap, softmax. `q` and `k` are already scaled; `rel[r]` is the projection of the sinusoid of position `12 - r`.
 fn ref_blocked_attention(q: &[f64], k: &[f64], v: &[f64], rel: &[f64], t: usize, heads: usize, d: usize, cap: f64) -> Vec<f64> {
     let (c, left, right) = (12usize, 13usize, 0usize);
     let kk = c + (left - 1) + right; // 24
@@ -295,7 +304,7 @@ fn ref_blocked_attention(q: &[f64], k: &[f64], v: &[f64], rel: &[f64], t: usize,
                     }
                     let s = sp as usize;
                     let dist = ti as isize - s as isize;
-                    if dist < 0 || dist > (left as isize - 1) {
+                    if dist < 0 || dist >= (left as isize - 1) {
                         continue;
                     }
                     let x = dotf(&hs(q, ti), &hs(k, s)) + bd[i * kk + j]; // flat index of the shifted matrix
@@ -328,7 +337,7 @@ fn local_attention_equals_the_blocked_reference() {
         let q = r.vec(t * dim, 3.0);
         let k = r.vec(t * dim, 3.0);
         let v = r.vec(t * dim, 1.0);
-        let rel = r.vec(WINDOW * dim, 3.0);
+        let rel = r.vec(REL_ROWS * dim, 3.0);
         let mut ours = vec![0f32; t * dim];
         local_attention(&q, &k, &v, &rel, t, heads, d, WINDOW, SOFTCAP, &mut ours);
         let up = |x: &[f32]| x.iter().map(|&a| a as f64).collect::<Vec<f64>>();
@@ -336,25 +345,61 @@ fn local_attention_equals_the_blocked_reference() {
         let dmax = max_diff(&ours, &want);
         assert!(dmax < 5e-5, "t = {t}: largest difference {dmax}");
     }
-    // a query never sees a key further than 12 steps back: changing it changes nothing
+    // a query never sees a key further than 11 steps back: changing it changes nothing
     let t = 20;
     let mut r = Rng(77);
-    let (q, mut k, mut v, rel) = (r.vec(t * dim, 1.0), r.vec(t * dim, 1.0), r.vec(t * dim, 1.0), r.vec(WINDOW * dim, 1.0));
+    let (q, mut k, mut v, rel) = (r.vec(t * dim, 1.0), r.vec(t * dim, 1.0), r.vec(t * dim, 1.0), r.vec(REL_ROWS * dim, 1.0));
     let mut a = vec![0f32; t * dim];
     local_attention(&q, &k, &v, &rel, t, heads, d, WINDOW, SOFTCAP, &mut a);
     k[..dim].iter_mut().for_each(|x| *x += 5.0);
     v[..dim].iter_mut().for_each(|x| *x -= 5.0);
     let mut b = vec![0f32; t * dim];
     local_attention(&q, &k, &v, &rel, t, heads, d, WINDOW, SOFTCAP, &mut b);
-    assert!(a[..13 * dim] != b[..13 * dim], "positions 0 to 12 see key 0");
-    assert!(a[13 * dim..] == b[13 * dim..], "position 13 and later do not");
+    assert!(a[11 * dim..12 * dim] != b[11 * dim..12 * dim], "position 11 sees key 0");
+    assert!(a[12 * dim..] == b[12 * dim..], "position 12 and later do not");
+}
+
+/// The window written from the formulae alone (no blocked form), in f64: query `t` sees `s` with `t - s < 12`, the logit is
+/// `50 tanh((q.k + q.rel(t - s)) / 50)`, where `rel(dist)` is row `12 - dist` of the table (llama.cpp `kq_mask`: `(gq - gk) < max_past`).
+#[test]
+fn a_query_sees_exactly_twelve_keys_with_the_row_of_their_distance() {
+    assert_eq!((WINDOW, REL_ROWS), (12, 13));
+    let (heads, d, t) = (2usize, 4usize, 40usize);
+    let dim = heads * d;
+    let mut r = Rng(2718);
+    let (q, k, v, rel) = (r.vec(t * dim, 2.0), r.vec(t * dim, 2.0), r.vec(t * dim, 1.0), r.vec(REL_ROWS * dim, 2.0));
+    let mut ours = vec![0f32; t * dim];
+    local_attention(&q, &k, &v, &rel, t, heads, d, WINDOW, SOFTCAP, &mut ours);
+    let mut want = vec![0f64; t * dim];
+    for ti in 0..t {
+        for h in 0..heads {
+            let at = |m: &[f32], i: usize, e: usize| m[i * dim + h * d + e] as f64;
+            let seen: Vec<usize> = (0..=ti).filter(|&s| ti - s < 12).collect();
+            let logits: Vec<f64> = seen
+                .iter()
+                .map(|&s| {
+                    let x: f64 = (0..d).map(|e| at(&q, ti, e) * (at(&k, s, e) + at(&rel, 12 - (ti - s), e))).sum();
+                    50.0 * (x / 50.0).tanh()
+                })
+                .collect();
+            let mx = logits.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let sum: f64 = logits.iter().map(|l| (l - mx).exp()).sum();
+            for (&s, l) in seen.iter().zip(&logits) {
+                for e in 0..d {
+                    want[ti * dim + h * d + e] += (l - mx).exp() / sum * at(&v, s, e);
+                }
+            }
+        }
+    }
+    let dmax = max_diff(&ours, &want);
+    assert!(dmax < 5e-5, "largest difference {dmax}");
 }
 
 #[test]
 fn relative_positions_are_the_sinusoid_of_the_distance() {
     let dim = 16;
     let rel = rel_positions(dim);
-    assert_eq!(rel.len(), WINDOW * dim);
+    assert_eq!(rel.len(), REL_ROWS * dim);
     // the last row is the position 0: sin = 0, cos = 1
     assert!(rel[12 * dim..12 * dim + 8].iter().all(|&v| v == 0.0) && rel[12 * dim + 8..13 * dim].iter().all(|&v| v == 1.0));
     // row r holds position 12 - r; the timescale of component i is 10000^(-i / 7)
@@ -591,7 +636,7 @@ fn ref_encode(s: &Synth, mel: &[f32], t: usize) -> Vec<f64> {
         let post = rms(&o, n, Some(g("attn_post_norm.weight")));
         x.iter_mut().zip(&post).for_each(|(a, b)| *a += b);
         // convolution module
-        let xn = rms(&x, n, Some(g("norm_conv.weight")));
+        let xn = rms(&x, n, Some(g("conv_norm.weight")));
         let h = lin(&xn, t2, "conv_pw1", 2 * n, n);
         let sig = |v: f64| 1.0 / (1.0 + (-v).exp());
         let dw = g("conv_dw.weight");
@@ -603,7 +648,7 @@ fn ref_encode(s: &Synth, mel: &[f32], t: usize) -> Vec<f64> {
                 y[ti * n + ch] = (0..d.kernel).map(|j| dw[ch * d.kernel + j] as f64 * padded[ti + j]).sum();
             }
         }
-        let y: Vec<f64> = rms(&y, n, Some(g("conv_norm.weight"))).iter().map(|&v| silu(v)).collect();
+        let y: Vec<f64> = rms(&y, n, Some(g("norm_conv.weight"))).iter().map(|&v| silu(v)).collect();
         let z = lin(&y, t2, "conv_pw2", n, n);
         x.iter_mut().zip(&z).for_each(|(a, b)| *a += b);
         ffn(&mut x, "_1");
@@ -647,6 +692,44 @@ fn the_encoder_gives_one_row_per_counted_token_for_real_lengths() {
     }
     assert!(encode(&m, &tones(100, 3), None).is_err(), "too short");
     assert!(encode(&m, &tones(3200, 3), Some(&|| true)).is_err(), "cancelled");
+}
+
+/// The window of the whole encoder is exactly 12 keys (`BURITI_PLANT_A20_G4AUD=9` makes it 11, `BURITI_PLANT_A27_G4A=1` 13). The files of the other tests are too short for the
+/// window to bind (at most 8 tokens). One layer: mel frame 0 reaches only token 0 after the subsampling, the attention carries it 11 tokens on and
+/// the depthwise convolution (3 taps) two more: token 13 must change and token 14 must not, bit for bit.
+#[test]
+fn a_change_of_the_first_frame_reaches_exactly_fourteen_tokens() {
+    let d = Dims { layers: 1, ..small() };
+    let (g, _) = build(&d, 4242, &Opt::default());
+    let m = G4Mmproj::from_gguf(g).unwrap();
+    let t = 80usize; // 20 tokens
+    let mut r = Rng(99);
+    let mel = r.vec(t * d.n_mel, 3.0);
+    let mut other = mel.clone();
+    other[..d.n_mel].iter_mut().for_each(|v| *v = 3.0 - *v);
+    let (a, b) = (encode_chunk(&m, &mel, t, None).unwrap(), encode_chunk(&m, &other, t, None).unwrap());
+    assert_eq!((a.len(), b.len()), (20 * d.proj, 20 * d.proj));
+    let differs = |k: usize| a[k * d.proj..(k + 1) * d.proj] != b[k * d.proj..(k + 1) * d.proj];
+    assert!(differs(0) && differs(11), "the change must travel through the window");
+    assert!(differs(13), "11 tokens of attention and 2 of convolution");
+    for k in 14..20 {
+        assert!(!differs(k), "token {k} cannot see the first frame");
+    }
+}
+
+#[test]
+fn the_long_clip_equals_the_f64_reference_where_the_window_binds() {
+    let d = small();
+    let (g, s) = build(&d, 4242, &Opt::default());
+    let m = G4Mmproj::from_gguf(g).unwrap();
+    let mut r = Rng(123);
+    let t = 101usize; // 26 tokens: twice the window
+    let mel = r.vec(t * d.n_mel, 3.0);
+    let ours = encode_chunk(&m, &mel, t, None).unwrap();
+    let want = ref_encode(&s, &mel, t);
+    let peak = want.iter().fold(0f64, |a, v| a.max(v.abs()));
+    let dmax = max_diff(&ours, &want);
+    assert!(dmax < 1e-3 * peak.max(1.0), "largest difference {dmax} against a peak of {peak}");
 }
 
 #[test]
@@ -696,6 +779,131 @@ fn the_transcription_prompt_is_the_one_of_the_model_card() {
     assert_eq!(language_name("xx"), "xx");
 }
 
+// ------------------------------------------------------------------------------------------------ reference embeddings (A27-G4B)
+
+// llama.cpp b12606 writes the final vectors of its tower (after the multimodal projector) when `MTMD_DEBUG_EMBEDDINGS` holds a path
+// (`mtmd-subcontext.cpp`): `[i32 n_tokens][i32 n_embd][f32 x n_tokens*n_embd]`, little-endian, the last encode wins. These helpers compare
+// that file with our vectors. `BURITI_PLANT_A27_G4B`: 1 header fields swapped, 2 cosine without the reference norm, 3 first bad row off by one.
+
+fn plant_cmp() -> u32 {
+    std::env::var("BURITI_PLANT_A27_G4B").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+struct RefDump {
+    n_tokens: usize,
+    n_embd: usize,
+    data: Vec<f32>,
+}
+
+fn parse_dump(b: &[u8]) -> Result<RefDump, String> {
+    if b.len() < 8 {
+        return Err("dump too short".into());
+    }
+    let word = |i: usize| i32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let (mut n_tokens, mut n_embd) = (word(0), word(4));
+    if plant_cmp() == 1 {
+        std::mem::swap(&mut n_tokens, &mut n_embd);
+    }
+    if n_tokens <= 0 || n_embd <= 0 {
+        return Err("bad dump header".into());
+    }
+    let (n_tokens, n_embd) = (n_tokens as usize, n_embd as usize);
+    if n_tokens.checked_mul(n_embd).and_then(|n| n.checked_mul(4)) != Some(b.len() - 8) {
+        return Err(format!("dump size does not match its header ({n_tokens} x {n_embd})"));
+    }
+    let data = b[8..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    Ok(RefDump { n_tokens, n_embd, data })
+}
+
+/// The same figures llama.cpp logs: mean, standard deviation, min, max, sum.
+fn stats(x: &[f32]) -> (f64, f64, f32, f32, f64) {
+    let n = x.len() as f64;
+    let sum: f64 = x.iter().map(|&v| v as f64).sum();
+    let sq: f64 = x.iter().map(|&v| v as f64 * v as f64).sum();
+    let mean = sum / n;
+    let min = x.iter().copied().fold(f32::INFINITY, f32::min);
+    let max = x.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    (mean, (sq / n - mean * mean).max(0.0).sqrt(), min, max, sum)
+}
+
+/// Per row: (cosine, L2 of the difference over L2 of the reference).
+fn compare_rows(ours: &[f32], reference: &[f32], d: usize) -> Vec<(f64, f64)> {
+    ours.chunks_exact(d)
+        .zip(reference.chunks_exact(d))
+        .map(|(a, b)| {
+            let (mut ab, mut aa, mut bb, mut dd) = (0f64, 0f64, 0f64, 0f64);
+            for (&x, &y) in a.iter().zip(b) {
+                let (x, y) = (x as f64, y as f64);
+                ab += x * y;
+                aa += x * x;
+                bb += y * y;
+                dd += (x - y) * (x - y);
+            }
+            let nb = if plant_cmp() == 2 { 1.0 } else { bb.sqrt() };
+            (ab / (aa.sqrt() * nb).max(1e-30), (dd / bb.max(1e-30)).sqrt())
+        })
+        .collect()
+}
+
+fn first_bad_row(rows: &[(f64, f64)], min_cos: f64) -> Option<usize> {
+    rows.iter().position(|r| r.0 < min_cos).map(|i| if plant_cmp() == 3 { i + 1 } else { i })
+}
+
+fn print_stats(tag: &str, x: &[f32], d: usize) {
+    let (mean, std, min, max, sum) = stats(x);
+    println!("{tag} Stats: mean={mean:.6}, std={std:.6}, min={min:.6}, max={max:.6}, sum={sum:.6}");
+    let fmt = |v: &[f32]| v.iter().map(|f| format!("{f:.6}")).collect::<Vec<_>>().join(" ");
+    println!("{tag} Token 0 (first 16 values): {}", fmt(&x[..16.min(d)]));
+    println!("{tag} Token 0 (last 16 values):  {}", fmt(&x[d.saturating_sub(16)..d]));
+}
+
+/// Prints our statistics and, with `BURITI_TEST_AUDIO_REF=<dump of llama.cpp>`, compares row by row. Returns the reference vectors when
+/// `BURITI_TEST_AUDIO_SWAP=1` asks to feed them to the text model (splits "the tower differs" from "the text side differs").
+fn against_reference(emb: &[f32], d: usize) -> Option<Vec<f32>> {
+    println!("MEL_CLAMP {}", std::env::var("BURITI_G4_MEL_CLAMP").unwrap_or_else(|_| "off".into()));
+    print_stats("OWN", emb, d);
+    let path = std::env::var("BURITI_TEST_AUDIO_REF").ok()?;
+    let r = parse_dump(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(r.n_embd, d, "the dump has another width");
+    assert_eq!(r.n_tokens * d, emb.len(), "the dump has {} rows (750 would be the warm-up of llama-server)", r.n_tokens);
+    print_stats("REF", &r.data, d);
+    let rows = compare_rows(emb, &r.data, d);
+    let n = rows.len();
+    for i in [0, 1, 2, 3, 11, 12, 13, 24, 48, n / 2, n - 2, n - 1] {
+        if let Some(&(c, l)) = rows.get(i) {
+            println!("CMP row {i}: cos {c:.6} rel_l2 {l:.6}");
+        }
+    }
+    let mean_cos = rows.iter().map(|r| r.0).sum::<f64>() / n as f64;
+    let mean_l2 = rows.iter().map(|r| r.1).sum::<f64>() / n as f64;
+    let worst = (0..n).min_by(|&a, &b| rows[a].0.total_cmp(&rows[b].0)).unwrap();
+    println!("CMP rows {n} mean_cos {mean_cos:.6} mean_rel_l2 {mean_l2:.6} worst row {worst} cos {:.6}", rows[worst].0);
+    println!("CMP first row with cos < 0.999: {:?}; < 0.99: {:?}", first_bad_row(&rows, 0.999), first_bad_row(&rows, 0.99));
+    std::env::var("BURITI_TEST_AUDIO_SWAP").is_ok_and(|v| v == "1").then_some(r.data)
+}
+
+#[test]
+fn reference_dump_comparison() {
+    let mut file = Vec::new();
+    file.extend(2i32.to_le_bytes());
+    file.extend(3i32.to_le_bytes());
+    for v in [3.0f32, 0.0, 4.0, 1.0, 0.0, 0.0] {
+        file.extend(v.to_le_bytes());
+    }
+    let r = parse_dump(&file).unwrap();
+    assert_eq!((r.n_tokens, r.n_embd, r.data.len()), (2, 3, 6));
+    assert!(parse_dump(&file[..file.len() - 4]).is_err());
+    assert!(parse_dump(&file[..6]).is_err());
+    // row 0 identical, row 1 orthogonal to the reference
+    let rows = compare_rows(&[3.0, 0.0, 4.0, 0.0, 2.0, 0.0], &r.data, 3);
+    assert!((rows[0].0 - 1.0).abs() < 1e-9 && rows[0].1 < 1e-9, "{rows:?}");
+    assert!(rows[1].0.abs() < 1e-9 && (rows[1].1 - 5f64.sqrt()).abs() < 1e-9, "{rows:?}");
+    assert_eq!(first_bad_row(&rows, 0.999), Some(1));
+    assert_eq!(first_bad_row(&rows[..1], 0.999), None);
+    let (mean, std, min, max, sum) = stats(&[1.0, 3.0]);
+    assert_eq!((mean, std, min, max, sum), (2.0, 1.0, 1.0, 3.0, 4.0));
+}
+
 // ------------------------------------------------------------------------------------------------ real files (ignored)
 
 fn read_wav16(path: &str) -> Vec<f32> {
@@ -730,7 +938,9 @@ fn real_gemma4_audio_tower() {
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
     let m = G4Mmproj::open(std::path::Path::new(&var("BURITI_TEST_G4_MMPROJ"))).unwrap();
     println!("{m:?}");
-    assert_eq!((m.hp.n_embd, m.hp.n_ff, m.hp.n_layer, m.hp.n_head, m.hp.n_mel, m.hp.ch0, m.hp.ch1, m.hp.kernel), (1024, 4096, 12, 8, 128, 128, 32, 5));
+    assert_eq!((m.hp.n_embd, m.hp.n_ff, m.hp.n_head, m.hp.n_mel, m.hp.ch0, m.hp.ch1, m.hp.kernel), (1024, 4096, 8, 128, 128, 32, 5));
+    // fewer layers only for the stage comparison with a patched mmproj
+    assert!(m.hp.n_layer == 12 || std::env::var_os("BURITI_TEST_AUDIO_REF").is_some(), "layers: {}", m.hp.n_layer);
     let x = read_wav16(&var("BURITI_TEST_WAV"));
     let t0 = std::time::Instant::now();
     let emb = encode(&m, &x, None).unwrap();
@@ -739,6 +949,7 @@ fn real_gemma4_audio_tower() {
     println!("SAMPLES {} TOKENS {tokens} (expected {}) VALUES {} RMS {rms_v:.4} TIME {:.1} s", x.len(), n_tokens(x.len()), emb.len(), t0.elapsed().as_secs_f32());
     assert_eq!(tokens, n_tokens(x.len()));
     assert!(rms_v.is_finite() && rms_v > 0.0);
+    against_reference(&emb, m.hp.proj_dim);
 }
 
 /// End to end with the real files: the prompt, the tower, the engine's prefill with the vectors, a greedy reply. Our side of the comparison
@@ -763,6 +974,13 @@ fn real_gemma4_audio_end_to_end() {
     let t0 = std::time::Instant::now();
     let emb = ap.embeddings(&mm, None).unwrap();
     println!("TIME encoder {:.1} s", t0.elapsed().as_secs_f32());
+    let emb = match against_reference(&emb, mm.hp.proj_dim) {
+        Some(r) => {
+            println!("SWAP the reference vectors go to the text model");
+            r
+        }
+        None => emb,
+    };
     let max_new: usize = std::env::var("BURITI_TEST_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
     let d = mm.hp.proj_dim;
     let mut s = lm.new_session((ids.len() + max_new + 8).max(512));
@@ -772,6 +990,15 @@ fn real_gemma4_audio_end_to_end() {
         let ev: Vec<(usize, &[f32])> = ap.slots.iter().enumerate().filter(|(_, &p)| p >= i && p < end).map(|(k, &p)| (p - i, &emb[k * d..(k + 1) * d])).collect();
         lm.forward_batch_embd(&mut s, &ids[i..end], &ev, i, end == ids.len());
         i = end;
+    }
+    // the prompt ids and the first token's distribution, for the comparison with llama-server
+    println!("IDS {}", ids.iter().map(u32::to_string).collect::<Vec<_>>().join(","));
+    let max = s.logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let logsum = max as f64 + s.logits.iter().map(|&v| ((v - max) as f64).exp()).sum::<f64>().ln();
+    let mut order: Vec<usize> = (0..s.logits.len()).collect();
+    order.sort_by(|&a, &b| s.logits[b].total_cmp(&s.logits[a]));
+    for &id in &order[..20] {
+        println!("TOP {id} {}", s.logits[id] as f64 - logsum);
     }
     let (mut bytes, mut pos, mut generated) = (Vec::new(), ids.len(), Vec::new());
     for _ in 0..max_new {

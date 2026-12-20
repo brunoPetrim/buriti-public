@@ -10,6 +10,8 @@
 //! - `GET    /api/recipes/run`             the state of the last run (`{"run": null}` if none), polled by the screen
 //! - `POST   /api/recipes/run/cancel`      stops the run (also the model request that is in progress)
 //! - `POST   /api/recipes/run/reveal`      shows the file that the run saved in the file manager (the page names no path)
+//! - `POST   /api/recipes/import`          checks an exported recipe and returns it for a preview (nothing is saved)
+//! - `GET/POST /api/recipes/schedules`, `.../schedules/switch`, `.../schedules/{id}/enable`, `DELETE .../schedules/{id}` (`schedule.rs`)
 //! - `POST   /api/recipes/run/resume`      continues a failed or cancelled run from the step that stopped (`out_dir?`, `overwrite?`, input)
 //!
 //! A recipe cannot be sent in the run request: only its id (the steps come from the store), so a page cannot run steps that the person
@@ -58,6 +60,8 @@ pub fn routes() -> Router<Shared> {
         .route("/recipes/run/reveal", post(run_reveal))
         .route("/recipes/run/resume", post(run_resume).layer(DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/recipes/{id}", put(save).delete(remove))
+        .route("/recipes/import", post(import).layer(DefaultBodyLimit::max(256 * 1024)))
+        .merge(super::schedule::routes())
 }
 
 fn status_of(e: &str) -> StatusCode {
@@ -70,7 +74,7 @@ fn status_of(e: &str) -> StatusCode {
     }
 }
 
-fn fail(e: String) -> ApiErr {
+pub(super) fn fail(e: String) -> ApiErr {
     (status_of(&e), e)
 }
 
@@ -117,6 +121,8 @@ pub fn sse_piece(line: &str) -> Result<Piece, String> {
 /// returns at once: the stream is dropped, which stops the generation (the same way the chat's Stop button does).
 pub struct EngineGen {
     pub engine: Arc<dyn Engine>,
+    /// for the document search (its indexes belong to the program)
+    pub st: Shared,
 }
 
 #[async_trait]
@@ -166,9 +172,62 @@ impl Generator for EngineGen {
         }
         Ok(text)
     }
+
+    async fn sheet(&self, bytes: Vec<u8>, name: String, question: &str) -> Result<String, String> {
+        // the file is read in a child process, like on the spreadsheet screen (A25-SHEETCHILD)
+        let table = tokio::task::spawn_blocking(move || crate::sheets::child::open_isolated(&bytes, &name, None, None))
+            .await
+            .map_err(|_| coded("err_recipe_file", &["internal failure"], "The document could not be read: internal failure."))??;
+        let model = crate::sheets::api::EngineModel { engine: self.engine.clone() };
+        let a = crate::sheets::ask::ask(&table, question, &model, &crate::sheetq::RunLimits::default()).await?;
+        Ok(sheet_text(&a))
+    }
+
+    async fn search(&self, index: &str, question: &str) -> Result<String, String> {
+        crate::search::context_for(self.st.clone(), index.to_string(), question.to_string()).await
+    }
+}
+
+/// A spreadsheet answer as text: the sentence, the query in plain words, the result rows (tab separated).
+pub fn sheet_text(a: &crate::sheets::ask::Answer) -> String {
+    let mut s = format!("{}\n\nQuery:\n{}\n\n", a.text, a.plain.join("\n"));
+    s.push_str(&a.columns.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join("\t"));
+    for row in &a.rows {
+        s.push('\n');
+        s.push_str(&row.join("\t"));
+    }
+    s
 }
 
 // ------------------------------------------------------------------------------------------------ input files
+
+/// The bytes of the spreadsheet the person picked: the same path rules as a document, .csv, .tsv, .txt or .xlsx, inside the size limit.
+pub fn read_table_file(path: &Path, deny: &[PathBuf]) -> Result<(Vec<u8>, String), String> {
+    let bad = |why: &str| coded("err_recipe_file", &[why], format!("The document could not be read: {why}."));
+    if !path.is_absolute() || path.to_string_lossy().contains('\0') {
+        return Err(bad("choose the full path of a document"));
+    }
+    let real = path.canonicalize().map_err(|_| bad("the file was not found"))?;
+    if !super::plant26(9) && deny.iter().any(|d| real.starts_with(d)) {
+        return Err(bad("this file is part of the program's own data"));
+    }
+    let name = real.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    if !["csv", "tsv", "txt", "xlsx"].contains(&ext.as_str()) {
+        return Err(bad("this is not a spreadsheet (.csv, .tsv or .xlsx)"));
+    }
+    if !real.is_file() {
+        return Err(bad("this is not a file"));
+    }
+    let max = crate::sheets::MAX_FILE_BYTES as u64;
+    let file = std::fs::File::open(&real).map_err(|e| bad(&e.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes).map_err(|e| bad(&e.to_string()))?;
+    if bytes.len() as u64 > max {
+        return Err(bad("the file is too large"));
+    }
+    Ok((bytes, name))
+}
 
 /// The text of a document the person picked: an absolute path, a kind of file the program reads (text, code, PDF, DOCX), inside the
 /// size limit of that kind, and not inside Buriti's own data. PDF and DOCX go to the isolated child processes (as for attachments).
@@ -208,7 +267,7 @@ pub fn pick_input(recipe: &Recipe, text: &str, file: &str) -> Result<RunInput, S
     let has_file = !file.trim().is_empty();
     match kind {
         InputKind::Text if has_text => Ok(RunInput::Text(text.to_string())),
-        InputKind::File if has_file => Ok(RunInput::File(PathBuf::from(file.trim()))),
+        InputKind::File | InputKind::Table if has_file => Ok(RunInput::File(PathBuf::from(file.trim()))),
         InputKind::Any if has_file => Ok(RunInput::File(PathBuf::from(file.trim()))),
         InputKind::Any if has_text => Ok(RunInput::Text(text.to_string())),
         _ => Err(none()),
@@ -222,6 +281,9 @@ struct Active {
     view: Arc<Mutex<RunView>>,
     cancel: Arc<AtomicBool>,
     running: AtomicBool,
+    /// the schedule that started this run (none = the person did)
+    schedule: Option<String>,
+    home: PathBuf,
 }
 
 static ACTIVE: Mutex<Option<Arc<Active>>> = Mutex::new(None);
@@ -263,6 +325,10 @@ fn spawn_run(a: Arc<Active>, gen: Arc<dyn Generator>, from: Option<usize>) {
         let mut r = a.runner.lock().await;
         let from = from.unwrap_or_else(|| r.stopped_at());
         r.run(gen.as_ref(), from).await;
+        if let Some(id) = &a.schedule {
+            let v = a.view.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            super::schedule::note_result(&a.home, id, v.status, v.error.as_deref().unwrap_or(""));
+        }
     });
 }
 
@@ -275,12 +341,21 @@ async fn ready_engine(st: &Shared) -> Result<Arc<dyn Engine>, ApiErr> {
     Ok(engine)
 }
 
+/// Cancels the run in progress when a schedule started it (the off switch).
+pub(super) fn cancel_scheduled() {
+    if let Some(a) = active_run() {
+        if a.schedule.is_some() && is_busy(&a) {
+            a.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Gives the `running` flag back (a resume takes it before it checks the rest).
 fn release(a: &Active) {
     a.running.store(false, Ordering::SeqCst);
 }
 
-fn deny_list(st: &Shared) -> Vec<PathBuf> {
+pub(super) fn deny_list(st: &Shared) -> Vec<PathBuf> {
     vec![st.paths.home.canonicalize().unwrap_or_else(|_| st.paths.home.clone())]
 }
 
@@ -321,25 +396,52 @@ async fn save(State(st): State<Shared>, headers: HeaderMap, UrlPath(id): UrlPath
 async fn remove(State(st): State<Shared>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<Json<Value>, ApiErr> {
     owner_only(&headers)?;
     let store = Store::new(&st.paths.home);
+    let gone = id.clone();
     tokio::task::spawn_blocking(move || store.delete(&id)).await.map_err(err500)?.map_err(fail)?;
+    super::schedule::forget_recipe(&st.paths.home, &gone);
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize, Default)]
+pub(super) struct RunBody {
+    pub(super) recipe_id: String,
+    #[serde(default)]
+    pub(super) input_text: String,
+    #[serde(default)]
+    pub(super) input_file: String,
+    #[serde(default)]
+    pub(super) out_dir: String,
+    #[serde(default)]
+    pub(super) overwrite: bool,
+    #[serde(default)]
+    pub(super) index_id: String,
+}
+
 #[derive(Deserialize)]
-struct RunBody {
-    recipe_id: String,
-    #[serde(default)]
-    input_text: String,
-    #[serde(default)]
-    input_file: String,
-    #[serde(default)]
-    out_dir: String,
-    #[serde(default)]
-    overwrite: bool,
+struct ImportBody {
+    text: String,
+}
+
+async fn import(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<ImportBody>) -> Result<Json<Value>, ApiErr> {
+    owner_only(&headers)?;
+    let store = Store::new(&st.paths.home);
+    let r = tokio::task::spawn_blocking(move || {
+        let taken: Vec<String> = store.list().into_iter().map(|(r, _)| r.id).collect();
+        super::portable::import(&b.text, &taken)
+    })
+    .await
+    .map_err(err500)?
+    .map_err(fail)?;
+    Ok(Json(json!({ "recipe": r })))
 }
 
 async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<RunBody>) -> Result<Json<Value>, ApiErr> {
     owner_only(&headers)?;
+    start_run(&st, b, None).await.map(Json)
+}
+
+/// Starts a run, for the person (`schedule` = none) or for the scheduler.
+pub(super) async fn start_run(st: &Shared, b: RunBody, schedule: Option<String>) -> Result<Value, ApiErr> {
     if let Some(a) = active_run() {
         if is_busy(&a) {
             return Err(busy());
@@ -353,16 +455,20 @@ async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<R
     if saves && b.out_dir.trim().is_empty() {
         return Err(fail(coded("err_recipe_no_folder", &[], "Choose the folder where the result will be saved.")));
     }
-    let engine = ready_engine(&st).await?;
+    let index = (!b.index_id.trim().is_empty()).then(|| b.index_id.trim().to_string());
+    if index.is_none() && recipe.steps.iter().any(|s| matches!(s, Step::Search { .. })) {
+        return Err(fail(coded("err_recipe_no_index", &[], "Choose the document index to search.")));
+    }
+    let engine = ready_engine(st).await?;
     let ctx = st.settings.read().await.ctx_size;
-    let deny = deny_list(&st);
+    let deny = deny_list(st);
     let deny2 = deny.clone();
     let read_file: FileReader = Arc::new(move |p: &Path| read_input_file(p, &deny2));
     let out_dir = (!b.out_dir.trim().is_empty()).then(|| PathBuf::from(b.out_dir.trim()));
     let cancel = Arc::new(AtomicBool::new(false));
-    let env = Env { input, out_dir, overwrite: b.overwrite, deny, read_file, stamp: true };
+    let env = Env { input, out_dir, overwrite: b.overwrite, deny, read_file, index, stamp: true };
     let runner = Runner::new(recipe, Budget::from_ctx(ctx), env, cancel.clone());
-    let a = Arc::new(Active { view: runner.view_handle(), runner: tokio::sync::Mutex::new(runner), cancel, running: AtomicBool::new(true) });
+    let a = Arc::new(Active { view: runner.view_handle(), runner: tokio::sync::Mutex::new(runner), cancel, running: AtomicBool::new(true), schedule, home: st.paths.home.clone() });
     {
         let mut slot = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
         // two starts at the same moment: the second one loses
@@ -372,8 +478,8 @@ async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<R
         *slot = Some(a.clone());
     }
     let first = view_json(&a);
-    spawn_run(a, Arc::new(EngineGen { engine }), Some(0));
-    Ok(Json(first))
+    spawn_run(a, Arc::new(EngineGen { engine, st: st.clone() }), Some(0));
+    Ok(first)
 }
 
 async fn run_state(headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
@@ -416,6 +522,8 @@ struct ResumeBody {
     out_dir: String,
     #[serde(default)]
     overwrite: bool,
+    #[serde(default)]
+    index_id: String,
 }
 
 async fn run_resume(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<ResumeBody>) -> Result<Json<Value>, ApiErr> {
@@ -454,6 +562,9 @@ async fn run_resume(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<
             r.env_mut().out_dir = Some(PathBuf::from(b.out_dir.trim()));
         }
         r.env_mut().overwrite = b.overwrite;
+        if !b.index_id.trim().is_empty() {
+            r.env_mut().index = Some(b.index_id.trim().to_string());
+        }
         if !b.input_text.trim().is_empty() || !b.input_file.trim().is_empty() {
             match pick_input(r.recipe(), &b.input_text, &b.input_file) {
                 Ok(i) => r.env_mut().input = i,
@@ -466,6 +577,6 @@ async fn run_resume(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<
     }
     a.cancel.store(false, Ordering::SeqCst);
     let first = view_json(&a);
-    spawn_run(a, Arc::new(EngineGen { engine }), None);
+    spawn_run(a, Arc::new(EngineGen { engine, st: st.clone() }), None);
     Ok(Json(first))
 }

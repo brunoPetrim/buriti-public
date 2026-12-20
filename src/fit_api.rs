@@ -73,6 +73,11 @@ pub async fn context(st: &Shared, o: &Overrides) -> FitContext {
 }
 
 impl FitContext {
+    /// The loaded model stays: the RAM free now is what another model may take (`resident.rs`).
+    pub(crate) fn keep_loaded(&mut self) {
+        (self.ram_total_mb, self.ram_available_mb) = fit::machine_ram(0);
+    }
+
     pub fn eval(&self, spec: &ModelSpec, paths: &crate::config::Paths) -> fit::FitResult {
         let m = Machine { ram_total_mb: self.ram_total_mb, ram_available_mb: self.ram_available_mb, gpu: self.gpu.clone(), reserved_mb: fit::reserved_mb(&self.settings, paths, spec, self.ctx) };
         // the 8-bit KV cache (D198) belongs to the own engine; llama.cpp's plan stays f16

@@ -139,14 +139,22 @@ pub fn entry(name: &str, engine: &str, state: &str, size_bytes: u64, ram_mb: u64
     })
 }
 
-/// The loaded models now (one at a time today: the engines hold one model each, see `v1_swap.rs`).
+/// The loaded models now: the model of the settings first, then the extra resident ones (`resident.rs`).
 pub async fn snapshot(st: &Shared) -> Value {
     let engine = crate::server::active(st).await;
     let state = engine.status().await.state;
     let s = st.settings.read().await.clone();
     let name = crate::openai::model_id(&s);
+    let extras = crate::resident::loaded(st).await;
+    let mut models: Vec<Value> = extras
+        .iter()
+        .map(|x| {
+            let size = crate::fit::weights_bytes_of(&st.paths.models.join(&x.model));
+            entry(&x.model, x.engine, "ready", size, x.mb, x.info.as_ref(), now_secs())
+        })
+        .collect();
     if name.is_empty() || !matches!(state, "ready" | "sleeping" | "starting") {
-        return json!({ "models": [] });
+        return json!({ "models": models });
     }
     let size = s.model_file(&st.paths).ok().map(|p| crate::hfmodel::folder::bytes_of(&p)).unwrap_or(0);
     let ram_mb = if state == "ready" {
@@ -159,7 +167,10 @@ pub async fn snapshot(st: &Shared) -> Value {
         0
     };
     let info = engine.keep_info();
-    json!({ "models": [entry(&name, engine.name(), state, size, ram_mb, info.as_ref(), now_secs())] })
+    // the extras of the own engine live in this process: take their planned memory out of the figure of the primary (approximate)
+    let inside: u64 = extras.iter().filter(|x| !x.engine.starts_with("llama")).map(|x| x.mb).sum();
+    models.insert(0, entry(&name, engine.name(), state, size, ram_mb.saturating_sub(inside), info.as_ref(), now_secs()));
+    json!({ "models": models })
 }
 
 async fn loaded(State(st): State<Shared>) -> Json<Value> {

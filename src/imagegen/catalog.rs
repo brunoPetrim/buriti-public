@@ -28,6 +28,15 @@ macro_rules! concat_url {
     (LIGHTNING, $rest:literal) => {
         concat!("https://huggingface.co/ByteDance/SDXL-Lightning/resolve/c9a24f48e1c025556787b0c58dd67a091ece2e44", $rest)
     };
+    (FLUX2, $rest:literal) => {
+        concat!("https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294", $rest)
+    };
+    (FLUX2_DIT, $rest:literal) => {
+        concat!("https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508", $rest)
+    };
+    (QWEN3_4B, $rest:literal) => {
+        concat!("https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b", $rest)
+    };
     (SD_TURBO, $rest:literal) => {
         concat!("https://huggingface.co/stabilityai/sd-turbo/resolve/b261bac6fd2cf515557d5d0707481eafa0485ec2", $rest)
     };
@@ -208,7 +217,34 @@ ImgEntry {
     guidance: 0.0,
     speed_note: "about 20 to 40 minutes for a 1024 x 1024 picture, 10 to 20 for 768 x 768 and 4 to 10 for 512 x 512 on a 2-core laptop processor (an estimate from the layer sizes: about 4 trillion multiply-adds per step at 1024 plus 5 for the decoder; not measured); it needs about 8 GB of free memory and the first picture also reads 5 GB from the disk; a faster computer takes less",
     experimental: true,
-}];
+},
+ImgEntry {
+    id: "flux2-klein-4b",
+    name: "FLUX.2 klein 4B (Black Forest Labs)",
+    family: "FLUX.2 klein",
+    files: &[
+        // the community Q4_K_M of the transformer (original tensor names), the official Q4_K_M of Qwen3-4B (its bf16 weights are
+        // byte for byte the text encoder of the model repository, checked on three tensors over HTTP) and the picture decoder
+        ImgFile { name: "flux2-dit.gguf", url: concat_url!(FLUX2_DIT, "/flux-2-klein-4b-Q4_K_M.gguf"), size: 2_604_311_104, sha256: "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15" },
+        ImgFile { name: "text_encoder.gguf", url: concat_url!(QWEN3_4B, "/Qwen3-4B-Q4_K_M.gguf"), size: 2_497_280_256, sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5" },
+        ImgFile { name: "vae.safetensors", url: concat_url!(FLUX2, "/vae/diffusion_pytorch_model.safetensors"), size: 168_120_878, sha256: "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04" },
+        ImgFile { name: "vae_config.json", url: concat_url!(FLUX2, "/vae/config.json"), size: 821, sha256: "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948" },
+        ImgFile { name: "LICENSE.md", url: concat_url!(FLUX2, "/LICENSE.md"), size: 9_584, sha256: "ca02bc51900ab07789d1b70283329e7137f5af98f5161c23a1c81fc38a4af1fe" },
+        ImgFile { name: "LICENSE-qwen3.txt", url: concat_url!(QWEN3_4B, "/LICENSE"), size: 11_544, sha256: "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd" },
+    ],
+    license: "Apache 2.0",
+    license_url: "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+    license_note: "Free to use, including commercially, under the Apache License 2.0: the image transformer and the picture decoder by Black Forest Labs (the 4B model only; the 9B one has a non-commercial license and is not offered) and the Qwen3-4B text encoder by the Qwen team; the license texts are saved next to the model. Pictures can be wrong: faces and hands may be distorted and written text may be unreadable. Experimental: tested with small synthetic models only, never run on the real weights.",
+    min_ram_mb: 5000,
+    default_steps: 4,
+    max_steps: 4,
+    default_size: 512,
+    sizes: &[512, 768, 1024],
+    guidance: 0.0,
+    speed_note: "very slow on a processor: about 20 to 45 minutes for a 512 x 512 picture in 4 steps on a 2-core laptop and one to two hours for 1024 x 1024 (an estimate from the layer sizes, about 5 trillion multiply-adds per step at 512, not measured); it needs about 5 GB of free memory and reads 5 GB from the disk",
+    experimental: true,
+},
+super::zimage::ENTRY];
 
 #[cfg(test)]
 pub static TEST_ENTRY: ImgEntry = ImgEntry {

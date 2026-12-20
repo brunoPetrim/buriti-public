@@ -54,12 +54,17 @@ pub(crate) mod glm_dsa;
 // GLM-5.3-Flash (`glm5-next`: hyper-connections, KDA + nope MLA with a k-pool indexer, sigmoid MoE): loader, forward and session state in their own file (agent gl3).
 #[path = "glm/glm_next.rs"]
 pub(crate) mod glm_next;
+// Ling-3.0-tiny (`bailingmoe3`, experimental: KDA + MLA + sigmoid MoE with expert groups): loader, forward and session state in their own file.
+#[path = "bailing3/mod.rs"]
+pub(crate) mod bailing3;
 /// DeepSeek-V2 (MLA) against a naive f64 reference on a synthetic model.
 #[cfg(test)]
 #[path = "deepseek2/ds2_tests.rs"]
 pub(crate) mod ds2_tests;
 
 // Laguna (Poolside): sigmoid-routed MoE with a shared expert, a softplus attention gate and two RoPE settings; own file, same pattern.
+#[path = "dsv41/wire.rs"]
+mod ds41;
 #[path = "laguna/lag.rs"]
 pub(crate) mod lag;
 
@@ -77,11 +82,22 @@ pub(crate) mod gemma4_tests;
 #[cfg(test)]
 #[path = "new_arch_tests.rs"]
 mod new_arch_tests;
+// Nanbeige4.3 (A28): the looped layer list against an f64 reference, and its prompt
+#[cfg(test)]
+const NANBEIGE_PHYS: usize = 2;
+#[cfg(test)]
+#[path = "nanbeige_tests.rs"]
+mod nanbeige_tests;
 
 /// Gemma 3 attention scale (27B rule and the `gemma3.attention.scale` key) against an f64 reference (round a24).
 #[cfg(test)]
 #[path = "gemma3_scale_tests.rs"]
 mod gemma3_scale_tests;
+
+/// Muse Glimmer (ROADMAP item 128) on a synthetic model against an f64 reference.
+#[cfg(test)]
+#[path = "muse_tests.rs"]
+mod muse_tests;
 
 /// GLM-OCR text model against a naive f64 reference on a synthetic model.
 #[cfg(test)]
@@ -116,6 +132,9 @@ pub(crate) mod gpu_moe_kit;
 #[cfg(test)]
 #[path = "mxfp4_tests.rs"]
 pub(crate) mod mxfp4_tests;
+/// Prefetch hint, bounded expert cache and lazy repack of the routed experts of a MoE (ROADMAP item 49), all off by default.
+#[path = "moe_stream.rs"]
+pub(crate) mod moe_stream;
 
 use super::{
     gguf::{Dtype, Gguf, Value},
@@ -187,6 +206,7 @@ struct MoeOss {
     down_b: Vec<f32>,
 }
 
+#[derive(Clone)]
 struct Expert {
     gate: Tensor,
     up: Tensor,
@@ -243,6 +263,86 @@ pub(crate) fn a24_plant(name: &str) -> u32 {
     std::env::var(format!("BURITI_PLANT_A24_{name}")).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
+/// Planted bugs of the a26 round (`BURITI_PLANT_A26_<NAME>=<n>`).
+#[cfg(test)]
+pub(crate) fn a26_plant(name: &str) -> u32 {
+    std::env::var(format!("BURITI_PLANT_A26_{name}")).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Planted bugs of the Nanbeige tests (`BURITI_PLANT_A28_NANBEIGE`): 1 no norm between the passes, 2 the norm also after the last pass,
+/// 3 a later pass reuses the KV slot of the first, 4 `num_loops` ignored by the loader, 5 NeoX RoPE pairing, 6 the batch path alone skips the norm.
+#[cfg(test)]
+pub(crate) fn a28_plant() -> u32 {
+    std::env::var("BURITI_PLANT_A28_NANBEIGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[cfg(test)]
+fn a28_loop_norm(on: bool, li: usize, n_phys: usize, total: usize, batch: bool) -> bool {
+    let nb = a28_plant();
+    let end_of_pass = (li + 1) % n_phys == 0;
+    on && nb != 1 && !(batch && nb == 6) && end_of_pass && (li + 1 < total || nb == 2)
+}
+
+pub(crate) fn a28_plant_loader() -> u32 {
+    #[cfg(test)]
+    {
+        a28_plant()
+    }
+    #[cfg(not(test))]
+    {
+        0
+    }
+}
+
+/// `BURITI_PLANT_A28_PHIWIN`: the Phi-3 sliding window read one key too wide (1), one too narrow (2) or ignored, as llama.cpp does (3).
+#[cfg(test)]
+fn a28_phi_window(window: usize) -> usize {
+    let phiwin: u32 = std::env::var("BURITI_PLANT_A28_PHIWIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    if phiwin == 1 {
+        window + 1
+    } else if phiwin == 2 {
+        window.saturating_sub(1)
+    } else if phiwin == 3 {
+        0
+    } else {
+        window
+    }
+}
+
+/// Planted bugs of the last-layer skip (`BURITI_PLANT_A28_LASTSKIP=<n>`, list in `lastskip_tests.rs`).
+#[cfg(test)]
+fn a28_lastskip_plant() -> u32 {
+    std::env::var("BURITI_PLANT_A28_LASTSKIP").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Rows the last-layer skip left out in this thread's last `forward_batch` (tests prove that the skip really happens).
+    pub(crate) static LAST_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `BURITI_NO_LAST_SKIP=1` (diagnostic, environment only, read once): run the last layer of a prefill batch for every row,
+/// as before. Same output either way; it exists to measure the gain.
+fn last_skip_off() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("BURITI_NO_LAST_SKIP").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// First row of the last layer whose output is read: after its K and V are stored, the rest of that layer only feeds the
+/// logits of the LAST token, and only when the batch asks for them (llama.cpp does the same with `ggml_get_rows`).
+fn last_layer_from(n: usize, want_logits: bool) -> usize {
+    let from = if want_logits { n - 1 } else { n };
+    #[cfg(test)]
+    let from = if a28_lastskip_plant() == 1 { n } else { from }; // planted: the last token is skipped too
+    from
+}
+
+/// GSCALE=4: the attention kernels forget the scale of the file from layer 30 on (only a deep test can see it).
+#[cfg(test)]
+fn a26_deep_scale(li: usize, scale: f32, hd: usize) -> f32 {
+    if a26_plant("GSCALE") == 4 && li >= 30 { 1.0 / (hd as f32).sqrt() } else { scale }
+}
+
 /// Ponteiro mutável que pode atravessar threads: o `matmat` o usa para que cada tarefa escreva só nas
 /// suas colunas do destino (intervalos disjuntos). Ver o comentário de segurança no uso.
 struct SyncPtr(*mut f32);
@@ -256,6 +356,7 @@ impl SyncPtr {
 }
 
 /// Matriz [rows x cols]: `rows` = saídas, `cols` = entradas (cada linha é contígua e quantizada por blocos).
+#[derive(Clone)]
 pub struct Tensor {
     dtype: Dtype,
     rows: usize,
@@ -267,7 +368,7 @@ pub struct Tensor {
     /// soma em float difere entre os dois e o prefill tem de dar o mesmo resultado que a geração).
     /// Só tensores Q4_K/Q6_K das camadas com linhas múltiplas de 8 e colunas múltiplas de 256; o embedding e
     /// a saída (lidos linha a linha / possivelmente compartilhados) e os outros formatos ficam sem.
-    rep: Option<Repacked>,
+    rep: Option<std::sync::Arc<Repacked>>,
 }
 
 impl Tensor {
@@ -301,7 +402,8 @@ impl Tensor {
             // IQ4_NL (k10): the Q4_0 layout with the table kernel; switch BURITI_NO_REPACK_IQ4NL
             Dtype::IQ4NL if super::repack::enabled32(Kind32::Iq4Nl) => Repacked::new32(Kind32::Iq4Nl, &mm[self.off..self.off + n], self.rows, self.cols),
             _ => None,
-        };
+        }
+        .map(std::sync::Arc::new);
         if self.rep.is_some() { n } else { 0 }
     }
 
@@ -343,6 +445,26 @@ struct Layer {
     w_down: Tensor,
     /// camada MoE: `w_gate`/`w_up`/`w_down` ficam vazios e a FFN é a dos especialistas
     moe: Option<Moe>,
+    /// Muse Glimmer (ROADMAP item 128): the attention output gate and the epsilon of the norms after attention and FFN
+    muse: Option<MuseLayer>,
+}
+
+/// Muse Glimmer (llama.cpp `src/models/muse-glimmer.cpp`, MIT): the attention output is multiplied by `sigmoid(gate . x)` (x = the
+/// normed attention input) before `attn_output`; the embedding goes through a norm without weights.
+struct MuseLayer {
+    gate: Tensor,
+    post_eps: f32,
+}
+
+/// `x[i] *= sigmoid(gate[i])`
+fn sigmoid_mul(x: &mut [f32], gate: &[f32]) {
+    x.iter_mut().zip(gate).for_each(|(a, g)| *a *= 1.0 / (1.0 + (-*g).exp()));
+}
+
+/// The norm without weights of the Muse Glimmer embedding.
+fn unit_rms(v: &mut [f32], eps: f32) {
+    let inv = 1.0 / (dot_f32(v, v) / v.len() as f32 + eps).sqrt();
+    v.iter_mut().for_each(|x| *x *= inv);
 }
 
 pub struct Model {
@@ -381,6 +503,10 @@ pub struct Model {
     ds2: Option<ds2::Ds2>,
     /// GLM-5.3 (`glm-dsa`): weights and shape; `Some` switches `forward*` to `glm/glm_dsa.rs`
     glm: Option<glm_dsa::GlmDsa>,
+    /// Ling-3.0-tiny (`bailingmoe3`): weights and shape; `Some` switches `forward*` to `bailing3/mod.rs` (then `layers` is empty)
+    bl3: Option<bailing3::Bl3>,
+    /// DeepSeek-V4.1 (experimental): bound weights; `Some` switches `forward*` to `dsv41/wire.rs` (then `layers` is empty)
+    ds41: Option<super::dsv41::Dsv41>,
     /// `kv_type = "q8_0"` was asked for (set once after loading, read by `new_session`): see `kvq8.rs` and `set_kv_type`
     kv_q8: std::sync::atomic::AtomicBool,
 }
@@ -481,10 +607,14 @@ pub struct Session {
     kq: Vec<Vec<Q8Blk>>,
     vq: Vec<Vec<Q8Blk>>,
     q8: bool,
+    /// state of a DeepSeek-V4.1 session (`dsv41/mod.rs`); `None` for every other model
+    pub(crate) ds41: Option<Box<super::dsv41::Session>>,
     /// indexer keys of the `glm-dsa` full layers (f32, `ctx * key_length` per full layer, empty elsewhere)
     gidx: Vec<Vec<f32>>,
     /// pipeline stage input/output of the call in progress (`stage.rs`); `None` for every ordinary session and between calls
     pub(crate) stage_io: Option<stage::StageIo>,
+    /// intermediate hidden states asked for by the call in progress (`hidden_tap.rs`, FLUX.2 text encoder); `None` for everything else
+    pub(crate) tap: Option<super::hidden_tap::HiddenTap>,
     x: Vec<f32>,
     xn: Vec<f32>,
     tmp: Vec<f32>,
@@ -510,7 +640,7 @@ impl Session {
 
     /// Bytes the KV cache of this session occupies (both K and V, every layer that keeps one).
     pub fn kv_bytes(&self) -> usize {
-        self.k.iter().chain(&self.v).map(|l| l.len() * 2).sum::<usize>() + self.kq.iter().chain(&self.vq).map(|l| l.len() * BLOCK_BYTES).sum::<usize>()
+        self.k.iter().chain(&self.v).map(|l| l.len() * 2).sum::<usize>() + self.kq.iter().chain(&self.vq).map(|l| l.len() * BLOCK_BYTES).sum::<usize>() + self.ds41.as_ref().map_or(0, |d| d.bytes())
     }
 
     /// The K/V rows of layer `li` as the attention reads them.
@@ -562,9 +692,12 @@ impl Model {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let repack = repack && !((arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next") && too_big_to_copy(g.mmap.len()));
+        let repack = repack && !((arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer") && too_big_to_copy(g.mmap.len()));
         if range.is_some() {
             stage::check_arch(&arch)?;
+        }
+        if arch == "deepseek41" {
+            return ds41::load(g);
         }
         if arch == "laguna" {
             return lag::load(g, repack);
@@ -584,6 +717,9 @@ impl Model {
         }
         if arch == "deepseek2" {
             return ds2::load(g, repack);
+        }
+        if arch == "bailingmoe3" {
+            return bailing3::load(g, repack);
         }
         if arch == "qwen4exp" {
             return q4x::load(g, repack);
@@ -610,13 +746,17 @@ impl Model {
             "granitemoe" | "granite" => true,
             // SmolLM3: the Llama graph, adjacent-pair RoPE (llama.cpp LLAMA_ROPE_TYPE_NORM), no RoPE on every 4th layer (D262)
             "smollm3" => true,
+            // Nanbeige4.3 (A28): a Llama graph whose layer list runs `num_loops` times (llama.cpp `src/models/nanbeige.cpp`, LLAMA_ROPE_TYPE_NORM)
+            "nanbeige" => a28_plant_loader() != 5,
             // mistral3 (Ministral 3, Devstral Small 2): the Llama graph, adjacent-pair RoPE (llama.cpp LLAMA_ROPE_TYPE_NORM)
             "mistral3" => true,
+            // Muse Glimmer: adjacent-pair RoPE (the converter permutes Q and K for it), only in the sliding layers
+            "muse-glimmer" => true,
             _ => {
                 return Err(crate::errcode::coded(
                     "err_arch",
                     &[&arch],
-                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa and glm5-next). Use the llama.cpp engine."),
+                    format!("Architecture '{arch}' is not supported by the own engine yet (only qwen2/qwen3/qwen3vl/qwen35/qwen35moe/qwen3next/qwen4exp, llama / Llama 3.x, gemma2/gemma3/gemma4, phi3, starcoder2, olmoe, granite, granitemoe, smollm3, nanbeige, qwen3moe, gpt-oss, mistral3, deepseek2, laguna, glm-dsa, glm5-next, and bailingmoe3, muse-glimmer and deepseek41 (experimental)). Use the llama.cpp engine."),
                 ))
             }
         };
@@ -635,6 +775,9 @@ impl Model {
         let n_ctx_train = g.u64(&key("context_length")).unwrap_or(4096) as usize;
         let eps = g.f64(&key("attention.layer_norm_rms_epsilon")).unwrap_or(1e-6) as f32;
         let theta = g.f64(&key("rope.freq_base")).unwrap_or(10000.0) as f32;
+        // Muse Glimmer: only the sliding layers rotate, so their base (`freq_base_swa`, when the file has it) is the only one used
+        let is_muse = arch == "muse-glimmer";
+        let theta = if is_muse { g.f64(&key("rope.freq_base_swa")).map_or(theta, |v| v as f32) } else { theta };
         if n_head == 0 || n_kv == 0 || n_head % n_kv != 0 {
             return Err("inconsistent hyperparameters in the model".into());
         }
@@ -706,6 +849,29 @@ impl Model {
         };
         let residual_scale = if granite { g.f64(&key("residual_scale")).unwrap_or(1.0) as f32 } else { 1.0 };
         let logit_scale = if granite { g.f64(&key("logit_scale")).unwrap_or(0.0) as f32 } else { 0.0 };
+        // Muse Glimmer: `logit_scale` MULTIPLIES the logits (output_multiplier; ours divides, so it is inverted), then `cap * tanh(x / cap)`
+        let (logit_scale, final_softcap) = if is_muse {
+            let m = g.f64(&key("logit_scale")).unwrap_or(1.0) as f32;
+            if !(m.is_finite() && m > 0.0) {
+                return Err("inconsistent hyperparameters in the model (logit_scale)".into());
+            }
+            #[cfg(test)]
+            let m = if crate::native::muse::plant(6) { 1.0 / m } else { m };
+            (1.0 / m, g.f64(&key("final_logit_softcapping")).unwrap_or(0.0) as f32)
+        } else {
+            (logit_scale, final_softcap)
+        };
+        // Muse Glimmer: one bool per layer, `true` = sliding window and RoPE; the other layers see the whole cache without RoPE
+        let muse_sliding: Vec<bool> = if is_muse {
+            let list = g.meta.get(&key("attention.sliding_window_pattern")).and_then(Value::as_arr).map(|a| a.iter().filter_map(Value::as_bool).collect::<Vec<_>>());
+            let window = g.u64(&key("attention.sliding_window")).unwrap_or(0);
+            match list {
+                Some(l) if l.len() == n_layer && window > 0 => l,
+                _ => return Err("inconsistent hyperparameters in the model (attention.sliding_window / sliding_window_pattern)".into()),
+            }
+        } else {
+            Vec::new()
+        };
         let qwen_moe = arch == "qwen3moe";
         // gpt-oss (D171): MoE with biases, sinks and YaRN; its forward pass lives in `gptoss/oss.rs`
         let is_oss = arch == "gpt-oss";
@@ -773,10 +939,20 @@ impl Model {
         // Phi-3: janela deslizante em TODAS as camadas (`sliding_window`, 2047 no mini-4k). O RoPE com
         // `longrope` (Phi-3.5, Phi-4-mini) ainda não é suportado: recusa em vez de rodar errado.
         let phi3 = arch == "phi3";
-        let window = if phi3 || is_oss { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
+        let window = if phi3 || is_oss || is_muse { g.u64(&key("attention.sliding_window")).unwrap_or(0) as usize } else { window };
+        // Phi-3 keeps the window of its config, as Transformers does; llama.cpp b12606 turns it off (PR 13676). Only Phi-3 mini 4k
+        // (2047) is affected (D430).
+        #[cfg(test)]
+        let window = if phi3 { a28_phi_window(window) } else { window };
 
         let q_dim = n_head * head_dim;
         let kv_dim = n_kv * head_dim;
+        // Nanbeige4.3 (A28): `block_count` weight sets, run `num_loops` times; `Config::n_layer` counts the logical layers (each has its own KV slot)
+        let n_loops = if arch == "nanbeige" { g.u64(&key("num_loops")).unwrap_or(1) as usize } else { 1 };
+        if n_loops == 0 || n_loops > 64 || n_layer.saturating_mul(n_loops) > 1024 {
+            return Err("inconsistent hyperparameters in the model (num_loops)".into());
+        }
+        let n_loops = if a28_plant_loader() == 4 { 1 } else { n_loops };
         let mut layers = Vec::with_capacity(n_layer);
         for i in 0..n_layer {
             if span.is_some_and(|sp| !sp.owns(i)) && !stage::skip_disabled() {
@@ -824,7 +1000,12 @@ impl Model {
                 }
                 (gu.slice_rows(0, n_ff), gu.slice_rows(n_ff, n_ff), t(&p("ffn_down.weight"))?, None)
             };
-            let l = Layer {
+            let muse_layer = if is_muse {
+                Some(MuseLayer { gate: t(&p("attn_gate.weight"))?, post_eps: 1e-8 })
+            } else {
+                None
+            };
+            let mut l = Layer {
                 // gpt-oss: `post_attention_norm` is the norm BEFORE the MoE (our `ffn_norm`), not Gemma's norm after the attention
                 post_attn_norm: if is_oss { Vec::new() } else { vopt(&p("post_attention_norm.weight"))? },
                 post_ffn_norm: vopt(&p("post_ffw_norm.weight"))?,
@@ -850,7 +1031,26 @@ impl Model {
                 w_up,
                 w_down,
                 moe,
+                muse: muse_layer,
             };
+            if is_muse {
+                let sliding = muse_sliding[i];
+                l.swa = sliding;
+                l.nope = !sliding;
+                #[cfg(test)]
+                {
+                    if crate::native::muse::plant(4) {
+                        l.nope = false;
+                    }
+                    if crate::native::muse::plant(5) {
+                        l.swa = false;
+                    }
+                }
+                let gate_ok = l.muse.as_ref().is_some_and(|m| m.gate.cols == n_embd && m.gate.rows == q_dim);
+                if !gate_ok || l.post_attn_norm.len() != n_embd || l.post_ffn_norm.len() != n_embd {
+                    return Err(format!("unexpected tensor shapes in layer {i}"));
+                }
+            }
             let ok = l.wq.cols == n_embd && l.wq.rows == q_dim
                 && l.wk.rows == kv_dim && l.wv.rows == kv_dim
                 && l.wo.cols == q_dim && l.wo.rows == n_embd
@@ -881,13 +1081,13 @@ impl Model {
             let t0 = std::time::Instant::now();
             for l in layers.iter_mut() {
                 let experts = l.moe.iter_mut().flat_map(|m| m.experts.iter_mut().flat_map(|e| [&mut e.gate, &mut e.up, &mut e.down]));
-                for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down].into_iter().filter(|t| t.rows > 0).chain(experts) {
+                for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down].into_iter().chain(l.muse.iter_mut().map(|m| &mut m.gate)).filter(|t| t.rows > 0).chain(experts) {
                     let b = t.try_repack(&g.mmap);
                     if b > 0 {
                         n_rep += 1;
                         by_dtype[t.dtype as usize] += 1;
                         rep_src += b;
-                        rep_dst += t.rep.as_ref().map_or(0, Repacked::size_bytes);
+                        rep_dst += t.rep.as_ref().map_or(0, |r| r.size_bytes());
                         released.push((t.off, b));
                     }
                 }
@@ -966,7 +1166,7 @@ impl Model {
 
         let oss = if is_oss { Some(oss::Oss::from_gguf(&g, &key, n_rot, theta, n_ctx_train)?) } else { None };
         Ok(Model {
-            cfg: Config { n_layer, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite_moe || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
+            cfg: Config { n_layer: n_layer * n_loops, n_embd, n_ff, n_head, n_kv, head_dim, eps, n_ctx_train, n_vocab, rope_norm, embed_scale, gelu: gemma || gemma2, window, n_rot, rope_mscale, n_expert, n_expert_used, moe_norm: granite_moe || qwen_moe, att_scale, residual_scale, logit_scale, att_softcap, final_softcap },
             lag: None,
             g4: None,
             tok,
@@ -988,6 +1188,8 @@ impl Model {
             oss,
             ds2: None,
             glm: None,
+            bl3: None,
+            ds41: None,
             kv_q8: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -1058,19 +1260,34 @@ impl Model {
         }
     }
 
+    /// Looped layer list (Nanbeige4.3, A28): `cfg.n_layer` counts the logical layers and `layers` holds each weight set once.
+    /// Returns (weight sets, passes over them, apply the output norm between two passes). (len, 1, false) for every other model.
+    fn loop_plan(&self) -> (usize, usize, bool) {
+        let n_phys = self.layers.len();
+        let loops = if n_phys == 0 { 1 } else { (self.cfg.n_layer / n_phys).max(1) };
+        let norm = loops > 1 && !self.gguf.meta.get("nanbeige.skip_loop_final_norm").and_then(Value::as_bool).unwrap_or(false);
+        (n_phys, loops, norm)
+    }
+
+    /// Muse Glimmer (every layer carries the gate). Planted bug 1: the embedding norm is forgotten.
+    pub(crate) fn is_muse(&self) -> bool {
+        self.layers.first().is_some_and(|l| l.muse.is_some()) && !crate::native::muse::plant(1)
+    }
+
     /// Does layer `i` keep a KV cache? (every layer, except the Gated DeltaNet layers of Qwen3.5)
     fn has_kv(&self, i: usize) -> bool {
         // a pipeline stage keeps no KV for the layers it does not own (their `Layer` is an empty placeholder, `stage.rs`)
-        if !stage::kv_owned(&self.layers, i) {
+        // DeepSeek-V4.1 keeps its own state (`Session::ds41`): no plain KV cache
+        if self.ds41.is_some() || !stage::kv_owned(&self.layers, i) {
             return false;
         }
-        self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i))
+        self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i)) && self.bl3.as_ref().is_none_or(|b| b.has_kv(i))
     }
 
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.g4.is_some())
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.g4.is_some() || self.ds41.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
@@ -1091,7 +1308,7 @@ impl Model {
         let c = &self.cfg;
         let kv_dim = c.n_kv * c.head_dim;
         // DeepSeek-V2 (MLA): one K row of `rank + rope` values per position and layer holds the whole cache (`v` stays empty)
-        let mla_dim = self.ds2.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.glm.as_ref().map_or(0, |d| d.dims.cache_dim());
+        let mla_dim = self.ds2.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.glm.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.bl3.as_ref().map_or(0, |b| b.dims.cache_dim());
         let f16_len = |i: usize| if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !q8 && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
@@ -1100,7 +1317,7 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             spans: Vec::new(),
-            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))),
+            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
             g4_base: 0,
             g4_window: self.g4.as_ref().map_or_else(|| self.q35.as_ref().map_or(0, |q| q.ring_window(ctx)), |g| g.ring_window(ctx)),
@@ -1109,6 +1326,8 @@ impl Model {
             k: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),
             v: (0..c.n_layer).map(|i| vec![0u16; if mla_dim > 0 { 0 } else { f16_len(i) }]).collect(),
             stage_io: None,
+            tap: None,
+            ds41: self.ds41.as_ref().map(|d| Box::new(d.session())),
             gidx: (0..c.n_layer).map(|i| vec![0f32; self.glm.as_ref().map_or(0, |d| match &d.next { Some(nx) => glm_next::gidx_len(nx, d, i, ctx), None if d.layers[i].idx.is_some() => ctx * d.idx_dim, None => 0 })]).collect(),
             kq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
             vq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),
@@ -1231,6 +1450,12 @@ impl Model {
         if self.ds2.is_some() {
             return Err("embeddings are not supported for DeepSeek-V2 in the own engine".into());
         }
+        if self.bl3.is_some() {
+            return Err("embeddings are not supported for Ling (bailingmoe3) in the own engine".into());
+        }
+        if self.ds41.is_some() {
+            return Err("embeddings are not supported for DeepSeek-V4.1 in the own engine".into());
+        }
         if self.lag.is_some() {
             return Err("embeddings are not supported for Laguna in the own engine".into());
         }
@@ -1271,6 +1496,14 @@ impl Model {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for glm-dsa");
             return self.forward_batch_glm(d, s, tokens, start, want_logits);
         }
+        if let Some(b) = &self.bl3 {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Ling (bailingmoe3)");
+            return self.forward_batch_bl3(b, s, tokens, start, want_logits);
+        }
+        if let Some(d) = &self.ds41 {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V4.1");
+            return self.forward_batch_ds41(d, s, tokens, start, want_logits);
+        }
         if let Some(d) = &self.ds2 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V2");
             return self.forward_batch_ds2(d, s, tokens, start, want_logits);
@@ -1295,6 +1528,7 @@ impl Model {
 
         // pipeline stage (`stage.rs`): a stage that is not the first starts from the hidden vectors of the stage before it
         let stage_io = s.stage_io.take();
+        let mut tap = s.tap.take();
         let mut x = vec![0.0f32; n * n_embd];
         if let Some(st) = stage_io.as_ref().filter(|st| !st.first) {
             assert_eq!(st.input.len(), n * n_embd, "stage input of the wrong size");
@@ -1308,6 +1542,9 @@ impl Model {
             }
             for (i, v) in embds {
                 x[i * n_embd..(i + 1) * n_embd].copy_from_slice(&v[..n_embd]);
+            }
+            if self.is_muse() {
+                x.chunks_mut(n_embd).for_each(|v| unit_rms(v, c.eps));
             }
         }
         let mut xn = vec![0.0f32; n * n_embd];
@@ -1343,19 +1580,55 @@ impl Model {
             }
         }
 
-        for (li, l) in self.layers.iter().enumerate() {
+        let (n_phys, loops, loop_norm) = self.loop_plan();
+        // Nothing but the logits reads the last layer's output here: no hidden states, no tap, not a middle pipeline stage
+        let skip_ok = !last_skip_off() && hidden.is_none() && tap.is_none() && stage_io.as_ref().map_or(true, |st| st.last);
+        #[cfg(test)]
+        let skip_ok = skip_ok || (a28_lastskip_plant() == 5 && tap.is_none()); // planted: skip even when the hidden rows are wanted
+        #[cfg(test)]
+        LAST_SKIPPED.with(|c| c.set(0));
+
+        for li in 0..n_phys * loops {
+            let l = &self.layers[li % n_phys];
+            // planted bug 3 of the Nanbeige tests: a later pass writes into (and reads) the KV slot of the first one
+            #[cfg(test)]
+            let kli = if a28_plant() == 3 { li % n_phys } else { li };
+            #[cfg(not(test))]
+            let kli = li;
+            #[cfg(test)]
+            let scale = a26_deep_scale(li, scale, hd);
+            let is_last = li + 1 == n_phys * loops;
+            #[cfg(test)]
+            let is_last = is_last || (a28_lastskip_plant() == 2 && li + 2 == n_phys * loops); // planted: skip one layer too early
+            let out_from = if skip_ok && is_last { last_layer_from(n, want_logits) } else { 0 };
+            let rows = n - out_from; // rows of this layer whose output is computed
+            #[cfg(test)]
+            if out_from > 0 {
+                LAST_SKIPPED.with(|c| c.set(out_from));
+            }
             // pipeline stage: a layer this stage does not own is an empty placeholder; nothing of it is read
             if !stage::owns_layer(&self.layers, li) {
                 continue;
+            }
+            // hidden-state hook (`hidden_tap.rs`): copy the vectors after `li` layers, stop when nothing later is wanted
+            if tap.as_mut().is_some_and(|t| t.record(li, &x)) {
+                break;
             }
             // ---- atenção
             for i in 0..n {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
             }
-            self.matmat(&l.wq, &xn, n, q_dim, &mut q);
+            let q_in = out_from;
+            #[cfg(test)]
+            let q_in = if a28_lastskip_plant() == 3 { 0 } else { q_in }; // planted: the query of the first row instead of the wanted one
+            if rows > 0 {
+                self.matmat(&l.wq, &xn[q_in * n_embd..(q_in + rows) * n_embd], rows, q_dim, &mut q[out_from * q_dim..]);
+            }
             self.matmat(&l.wk, &xn, n, kv_dim, &mut kk);
             self.matmat(&l.wv, &xn, n, kv_dim, &mut vv);
-            self.lora_add(li, lora::Q, &xn, n, &mut q);
+            if rows > 0 {
+                self.lora_add(li, lora::Q, &xn[out_from * n_embd..], rows, &mut q[out_from * q_dim..]);
+            }
             self.lora_add(li, lora::K, &xn, n, &mut kk);
             self.lora_add(li, lora::V, &xn, n, &mut vv);
             for i in 0..n {
@@ -1390,29 +1663,35 @@ impl Model {
                     mistral3::scale_q(qi, self.attn_temp, pos);
                 }
                 if s.q8 {
-                    quantize_row(ki, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
-                    quantize_row(vi, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                    quantize_row(ki, &mut s.kq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                    quantize_row(vi, &mut s.vq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
                 } else {
-                    store_f16(ki, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-                    store_f16(vi, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                    store_f16(ki, &mut s.k[kli][pos * kv_dim..(pos + 1) * kv_dim]);
+                    store_f16(vi, &mut s.v[kli][pos * kv_dim..(pos + 1) * kv_dim]);
                 }
             }
             // máscara causal: o token i só enxerga as posições 0..=start+i, então escrever o KV
             // do lote inteiro antes não muda nada
-            let kvv = s.kv_view(li);
+            let kvv = s.kv_view(kli);
             let t_att = std::time::Instant::now();
             // uma tarefa por (token, cabeça de KV): atende as `group` cabeças de consulta que a
             // compartilham, lendo cada K e V uma vez só
-            att.par_chunks_mut(group * hd).enumerate().for_each_init(
+            let att_from = out_from;
+            #[cfg(test)]
+            let att_from = if a28_lastskip_plant() == 4 { 0 } else { att_from }; // planted: the rows of the attention shift
+            att[out_from * q_dim..].par_chunks_mut(group * hd).enumerate().for_each_init(
                 || vec![0.0f32; group * ctx],
                 |sc, (idx, out)| {
+                    let idx = idx + att_from * n_kv;
                     let (i, g) = (idx / n_kv, idx % n_kv);
                     let qg = &q[i * q_dim + g * group * hd..i * q_dim + (g + 1) * group * hd];
                     // camada local (Gemma 3): só as últimas `window` posições; passa o cache a partir do
                     // início da janela e a posição relativa
                     let pos = start + i;
                     let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
-                    kvv.attend(qg, t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
+                    let last = tap.as_ref().map_or(pos, |t| t.last_key(pos));
+                    let t0 = t0.min(last);
+                    kvv.attend(qg, t0, last - t0, g, group, hd, kv_dim, scale, c.att_softcap, sc, out);
                     #[cfg(test)]
                     {
                         // planted bugs of thread_tests (BURITI_PLANT_A19_THREADS): a result that depends on the thread count
@@ -1424,48 +1703,62 @@ impl Model {
                 },
             );
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-            self.matmat(&l.wo, &att, n, n_embd, &mut tmp);
-            self.lora_add(li, lora::O, &att, n, &mut tmp);
+            if rows == 0 {
+                continue; // the last layer of a batch that wants no logits: K and V are stored, nothing else is read
+            }
+            // rows `out_from..n` of this layer (all of them, except in the last layer of a prefill)
+            let (xo, no) = (out_from * n_embd, out_from * c.n_ff);
+            let mut post_eps = c.eps;
+            if let Some(m) = &l.muse {
+                // the gate reads the normed attention input (`xn`, still unchanged); `q` is free after the attention
+                self.matmat(&m.gate, &xn, n, q_dim, &mut q);
+                if !muse_skip_gate() {
+                    sigmoid_mul(&mut att, &q);
+                }
+                post_eps = muse_post_eps(m, c.eps);
+            }
+            self.matmat(&l.wo, &att[out_from * q_dim..], rows, n_embd, &mut tmp[xo..]);
+            self.lora_add(li, lora::O, &att[out_from * q_dim..], rows, &mut tmp[xo..]);
             if !l.post_attn_norm.is_empty() {
                 // Gemma 3: norma depois da atenção, antes da soma residual
-                for t in tmp.chunks_mut(n_embd) {
-                    rmsnorm_inplace(t, &l.post_attn_norm, c.eps);
+                for t in tmp[xo..].chunks_mut(n_embd) {
+                    rmsnorm_inplace(t, &l.post_attn_norm, post_eps);
                 }
             }
-            for (a, d) in x.iter_mut().zip(&tmp) {
+            for (a, d) in x[xo..].iter_mut().zip(&tmp[xo..]) {
                 *a += rs * d;
             }
 
             // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas de cada token)
-            for i in 0..n {
+            for i in out_from..n {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
             }
             if let Some(moe) = &l.moe {
-                self.moe_batch(moe, &xn, n, &mut tmp);
-                for (a, d) in x.iter_mut().zip(&tmp) {
+                self.moe_batch(moe, &xn[xo..], rows, &mut tmp[xo..]);
+                for (a, d) in x[xo..].iter_mut().zip(&tmp[xo..]) {
                     *a += rs * d;
                 }
                 continue;
             }
-            self.matmat(&l.w_gate, &xn, n, c.n_ff, &mut gate);
-            self.matmat(&l.w_up, &xn, n, c.n_ff, &mut up);
-            self.lora_add(li, lora::GATE, &xn, n, &mut gate);
-            self.lora_add(li, lora::UP, &xn, n, &mut up);
+            self.matmat(&l.w_gate, &xn[xo..], rows, c.n_ff, &mut gate[no..]);
+            self.matmat(&l.w_up, &xn[xo..], rows, c.n_ff, &mut up[no..]);
+            self.lora_add(li, lora::GATE, &xn[xo..], rows, &mut gate[no..]);
+            self.lora_add(li, lora::UP, &xn[xo..], rows, &mut up[no..]);
             let t_silu = std::time::Instant::now();
             if c.gelu {
-                gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
+                gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| gelu_mul(gc, uc));
             } else {
-                gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
+                gate[no..].par_chunks_mut(2048).zip(up[no..].par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
             }
             PH_NS[2].fetch_add(t_silu.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-            self.matmat(&l.w_down, &gate, n, n_embd, &mut tmp);
-            self.lora_add(li, lora::DOWN, &gate, n, &mut tmp);
+            self.matmat(&l.w_down, &gate[no..], rows, n_embd, &mut tmp[xo..]);
+            self.lora_add(li, lora::DOWN, &gate[no..], rows, &mut tmp[xo..]);
             if !l.post_ffn_norm.is_empty() {
-                for t in tmp.chunks_mut(n_embd) {
-                    rmsnorm_inplace(t, &l.post_ffn_norm, c.eps);
+                for t in tmp[xo..].chunks_mut(n_embd) {
+                    rmsnorm_inplace(t, &l.post_ffn_norm, post_eps);
                 }
             }
-            for (a, d) in x.iter_mut().zip(&tmp) {
+            for (a, d) in x[xo..].iter_mut().zip(&tmp[xo..]) {
                 *a += rs * d;
             }
 
@@ -1476,7 +1769,23 @@ impl Model {
                     x[i * n_embd..(i + 1) * n_embd].iter_mut().zip(part).for_each(|(a, b)| *a += b);
                 }
             }
+            // Nanbeige4.3: the output norm on the residual stream between two passes (the last pass gets it from the normal final norm)
+            #[cfg(test)]
+            let between = a28_loop_norm(loop_norm, li, n_phys, n_phys * loops, true);
+            #[cfg(not(test))]
+            let between = loop_norm && (li + 1) % n_phys == 0 && li + 1 < n_phys * loops;
+            if between {
+                for row in x.chunks_mut(n_embd) {
+                    rmsnorm_inplace(row, &self.out_norm, c.eps);
+                }
+            }
         }
+
+        // the hidden-state hook may want the vectors after the last layer (before the output norm)
+        if let Some(t) = tap.as_mut() {
+            t.record(c.n_layer, &x);
+        }
+        s.tap = tap;
 
         // pipeline stage: a stage that is not the last hands its hidden vectors (f32, no norm, no head) to the next one
         if let Some(mut st) = stage_io {
@@ -1521,8 +1830,10 @@ impl Model {
         let (mut gate, mut up, mut down) = (vec![0.0f32; c.n_ff], vec![0.0f32; c.n_ff], vec![0.0f32; c.n_embd]);
         let mut ac_h = ActCache::default(); // a entrada é a mesma para o gate e o up de todos os especialistas
         out.fill(0.0);
-        for (e, w) in moe_select(&moe_logits(&moe.gate_inp, h), c.n_expert_used, c.moe_norm) {
-            let x = &moe.experts[e];
+        let picks = moe_select(&moe_logits(&moe.gate_inp, h), c.n_expert_used, c.moe_norm);
+        self.moe_hint(&moe.experts, picks.iter().map(|p| p.0));
+        for (e, w) in picks {
+            let x = self.moe_expert(&moe.experts[e]);
             self.matvec(&x.gate, h, &mut gate, &mut ac_h);
             self.matvec(&x.up, h, &mut up, &mut ac_h);
             silu_mul(&mut gate, &up);
@@ -1551,13 +1862,14 @@ impl Model {
                 users[e].push((i, w));
             }
         }
+        self.moe_hint_users(&moe.experts, &users);
         out.fill(0.0);
         for (e, list) in users.iter().enumerate() {
             if list.is_empty() {
                 continue;
             }
             let m = list.len();
-            let x = &moe.experts[e];
+            let x = self.moe_expert(&moe.experts[e]);
             let h: Vec<f32> = list.iter().flat_map(|&(i, _)| xn[i * n_embd..(i + 1) * n_embd].iter().copied()).collect();
             let (mut gate, mut up, mut down) = (vec![0.0f32; m * c.n_ff], vec![0.0f32; m * c.n_ff], vec![0.0f32; m * n_embd]);
             self.matmat(&x.gate, &h, m, c.n_ff, &mut gate);
@@ -1597,6 +1909,12 @@ impl Model {
         if let Some(d) = &self.glm {
             return self.forward_glm(d, s, token, pos, want_logits);
         }
+        if let Some(b) = &self.bl3 {
+            return self.forward_bl3(b, s, token, pos, want_logits);
+        }
+        if let Some(d) = &self.ds41 {
+            return self.forward_ds41(d, s, token, pos, want_logits);
+        }
         if let Some(d) = &self.ds2 {
             return self.forward_ds2(d, s, token, pos, want_logits);
         }
@@ -1619,6 +1937,9 @@ impl Model {
         if c.embed_scale != 1.0 {
             s.x.iter_mut().for_each(|v| *v *= c.embed_scale); // Gemma: embedding · sqrt(n_embd)
         }
+        if self.is_muse() {
+            unit_rms(&mut s.x, c.eps);
+        }
         // Qwen3-VL: 3D positions (after an image the position is behind the sequence index)
         let mrope = self.mrope.as_ref().map(|mr| {
             let mut cs = vec![(0f32, 0f32); c.n_rot / 2];
@@ -1626,7 +1947,13 @@ impl Model {
             cs
         });
 
-        for (li, l) in self.layers.iter().enumerate() {
+        let (n_phys, loops, loop_norm) = self.loop_plan();
+        for li in 0..n_phys * loops {
+            let l = &self.layers[li % n_phys];
+            #[cfg(test)]
+            let kli = if a28_plant() == 3 { li % n_phys } else { li };
+            #[cfg(not(test))]
+            let kli = li;
             // ---- atenção
             rmsnorm(&mut s.xn, &s.x, &l.attn_norm, c.eps);
             ac.clear();
@@ -1668,29 +1995,40 @@ impl Model {
                 }
             }
             if s.q8 {
-                quantize_row(&s.kk, &mut s.kq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
-                quantize_row(&s.vv, &mut s.vq[li][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                quantize_row(&s.kk, &mut s.kq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
+                quantize_row(&s.vv, &mut s.vq[kli][pos * kv_dim / kvq8::QB..(pos + 1) * kv_dim / kvq8::QB]);
             } else {
-                store_f16(&s.kk, &mut s.k[li][pos * kv_dim..(pos + 1) * kv_dim]);
-                store_f16(&s.vv, &mut s.v[li][pos * kv_dim..(pos + 1) * kv_dim]);
+                store_f16(&s.kk, &mut s.k[kli][pos * kv_dim..(pos + 1) * kv_dim]);
+                store_f16(&s.vv, &mut s.v[kli][pos * kv_dim..(pos + 1) * kv_dim]);
             }
 
             let scale = if c.att_scale > 0.0 { c.att_scale } else { 1.0 / (hd as f32).sqrt() };
+            #[cfg(test)]
+            let scale = a26_deep_scale(li, scale, hd);
             let t_att = std::time::Instant::now();
             // camada local (Gemma 3): só as últimas `window` posições (cache a partir do início da janela)
             let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
             for g in 0..n_kv {
                 // as mesmas contas do lote (`attend_group`): o resultado é idêntico
                 let (a, b) = (g * group * hd, (g + 1) * group * hd);
-                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[li], v: &s.vq[li] } } else { KvView::F16 { k: &s.k[li], v: &s.v[li] } };
+                let kvv = if s.q8 { KvView::Q8 { k: &s.kq[kli], v: &s.vq[kli] } } else { KvView::F16 { k: &s.k[kli], v: &s.v[kli] } };
                 kvv.attend(&s.q[a..b], t0, pos - t0, g, group, hd, kv_dim, scale, c.att_softcap, &mut s.scores, &mut s.att[a..b]);
             }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            let mut post_eps = c.eps;
+            if let Some(m) = &l.muse {
+                ac.clear();
+                self.matvec(&m.gate, &s.xn, &mut s.q, &mut ac);
+                if !muse_skip_gate() {
+                    sigmoid_mul(&mut s.att, &s.q);
+                }
+                post_eps = muse_post_eps(m, c.eps);
+            }
             ac.clear();
             self.matvec(&l.wo, &s.att, &mut s.tmp, &mut ac);
             self.lora_add(li, lora::O, &s.att, 1, &mut s.tmp);
             if !l.post_attn_norm.is_empty() {
-                rmsnorm_inplace(&mut s.tmp, &l.post_attn_norm, c.eps); // Gemma 3
+                rmsnorm_inplace(&mut s.tmp, &l.post_attn_norm, post_eps); // Gemma 3
             }
             for (x, d) in s.x.iter_mut().zip(&s.tmp) {
                 *x += c.residual_scale * d;
@@ -1721,10 +2059,17 @@ impl Model {
             self.matvec(&l.w_down, &s.gate, &mut s.tmp, &mut ac);
             self.lora_add(li, lora::DOWN, &s.gate, 1, &mut s.tmp);
             if !l.post_ffn_norm.is_empty() {
-                rmsnorm_inplace(&mut s.tmp, &l.post_ffn_norm, c.eps);
+                rmsnorm_inplace(&mut s.tmp, &l.post_ffn_norm, post_eps);
             }
             for (x, d) in s.x.iter_mut().zip(&s.tmp) {
                 *x += c.residual_scale * d;
+            }
+            #[cfg(test)]
+            let between = a28_loop_norm(loop_norm, li, n_phys, n_phys * loops, false);
+            #[cfg(not(test))]
+            let between = loop_norm && (li + 1) % n_phys == 0 && li + 1 < n_phys * loops;
+            if between {
+                rmsnorm_inplace(&mut s.x, &self.out_norm, c.eps); // Nanbeige4.3: between two passes
             }
         }
 
@@ -1747,7 +2092,22 @@ pub static MV_NS: [std::sync::atomic::AtomicU64; Dtype::COUNT] = [const { std::s
 pub static MV_BYTES: [std::sync::atomic::AtomicU64; Dtype::COUNT] = [const { std::sync::atomic::AtomicU64::new(0) }; Dtype::COUNT];
 
 /// RMSNorm no próprio vetor (normas por cabeça de Q/K). A mesma conta de `rmsnorm`.
-/// Attention scale of a Gemma 3 file (0 = the default 1/sqrt(head_dim)). llama.cpp b12606 (`llama-model.cpp`): the 27B
+/// Planted bug 2 (tests only): the attention gate is not applied.
+fn muse_skip_gate() -> bool {
+    crate::native::muse::plant(2)
+}
+
+/// The epsilon of the Muse Glimmer norms after attention and FFN. Planted bug 3 (tests only): the ordinary epsilon.
+fn muse_post_eps(m: &MuseLayer, eps: f32) -> f32 {
+    if crate::native::muse::plant(3) {
+        eps
+    } else {
+        m.post_eps
+    }
+}
+
+/// Attention scale of a Gemma 3 file (0 = the default 1/sqrt(head_dim)). llama.cpp b12606 and master
+/// (`src/models/gemma3.cpp`, `load_arch_hparams`; read on 2026-12-19): the 27B
 /// (62 layers) scales by 1/sqrt(n_embd / n_head) = 1/sqrt(query_pre_attn_scalar), every other size by 1/sqrt(head_dim); the
 /// GGUF has no key for it. The own key `gemma3.attention.scale` (written by the folder route when `query_pre_attn_scalar`
 /// differs from head_dim, see `hfmodel/arch.rs`) wins when present, so a folder of any size can carry the scalar.
@@ -1757,14 +2117,20 @@ pub(crate) fn gemma3_att_scale(key: Option<f64>, n_layer: usize, n_embd: usize, 
     let (plant, key) = (a24_plant("GSCALE"), if a24_plant("GSCALE") == 2 { None } else { key });
     #[cfg(not(test))]
     let plant = 0;
+    // BURITI_PLANT_A26_GSCALE=1 no square root, 2 no division by the heads, 3 the 48-layer 12B takes the 27B rule too
+    #[cfg(test)]
+    let a26 = a26_plant("GSCALE");
+    #[cfg(not(test))]
+    let a26 = 0;
     if plant == 1 {
         return 0.0;
     }
     if let Some(k) = key.filter(|k| k.is_finite() && *k > 0.0) {
         return k as f32;
     }
-    if n_layer == 62 && plant != 3 && n_head > 0 {
-        return 1.0 / ((n_embd / n_head) as f32).sqrt();
+    if (n_layer == 62 || (a26 == 3 && n_layer == 48)) && plant != 3 && n_head > 0 {
+        let q = (n_embd / if a26 == 2 { 1 } else { n_head }) as f32;
+        return 1.0 / if a26 == 1 { q } else { q.sqrt() };
     }
     0.0
 }
@@ -1834,7 +2200,7 @@ pub(crate) fn rope(v: &mut [f32], pos: usize, inv_freq: &[f32], norm: bool, msca
     }
 }
 
-pub(super) fn load_tensor(g: &Gguf, name: &str) -> Result<Tensor, String> {
+pub(crate) fn load_tensor(g: &Gguf, name: &str) -> Result<Tensor, String> {
     let info = g.tensors.get(name).ok_or_else(|| format!("missing tensor: {name}"))?;
     let dtype = Gguf::dtype_of(info).ok_or_else(|| crate::errcode::coded("err_quant", &[name, &info.ggml_type.to_string()], format!("tensor {name}: quantization type {} is not supported by the own engine yet", info.ggml_type)))?;
     let cols = info.dims[0];
@@ -2990,8 +3356,15 @@ impl Tensor {
 impl Model {
     /// The weights and norms for the GPU path. StarCoder2 (its own forward) is not covered yet (task G11).
     pub(crate) fn gpu_view(&self) -> Result<GpuView<'_>, String> {
+        // first: Muse Glimmer also has layers without RoPE, which the next check would report as SmolLM3
+        if self.layers.iter().any(|l| l.muse.is_some()) {
+            return Err("Muse Glimmer models run on the CPU only".into());
+        }
         if self.layers.iter().any(|l| l.nope) {
             return Err("SmolLM3 (layers without RoPE) runs on the CPU only".into());
+        }
+        if self.loop_plan().1 > 1 {
+            return Err("Nanbeige (looped layers) runs on the CPU only".into());
         }
         if self.q35.is_some() {
             return Err("Qwen3.5 (recurrent state) runs on the CPU only".into());
@@ -3011,6 +3384,12 @@ impl Model {
         }
         if self.lag.is_some() {
             return Err("Laguna models run on the CPU only".into());
+        }
+        if self.bl3.is_some() {
+            return Err("Ling (bailingmoe3) models run on the CPU only".into());
+        }
+        if self.ds41.is_some() {
+            return Err("DeepSeek-V4.1 models run on the CPU only".into());
         }
         if self.g4.is_some() {
             return Err("Gemma 4 models run on the CPU only".into());
@@ -3202,7 +3581,7 @@ impl Model {
     /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
     /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
     pub(crate) fn spec_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.g4.is_none()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.g4.is_none() && self.ds41.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

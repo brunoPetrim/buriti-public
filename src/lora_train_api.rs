@@ -152,6 +152,10 @@ fn warnings_json(w: &[lora_data::Warning]) -> Vec<Value> {
 
 /// RAM that unloading the chat model gives back (0 when none is loaded).
 async fn loaded_release_mb(st: &Shared) -> u64 {
+    crate::resident::held_mb(st) + primary_release_mb(st).await
+}
+
+async fn primary_release_mb(st: &Shared) -> u64 {
     let s = st.settings.read().await.clone();
     if !s.has_model() {
         return 0;
@@ -165,6 +169,7 @@ async fn loaded_release_mb(st: &Shared) -> u64 {
 
 /// Unloads the chat model (the trainer opens its own copy of the weights from the file). The chat reloads it on the next request.
 async fn unload_chat(st: &Shared) {
+    crate::resident::unload_all(st).await;
     let e = crate::server::active(st).await;
     e.apply_keep_alive(Some(crate::idle::KeepAlive::For(Duration::ZERO))).await;
 }
@@ -366,7 +371,7 @@ async fn resume(State(st): State<Shared>, headers: HeaderMap, body: Option<Json<
     Ok(Json(json!({ "job": j.id })))
 }
 
-fn coded_in(e: &str) -> JobErr {
+pub(crate) fn coded_in(e: &str) -> JobErr {
     match crate::errcode::parse(e) {
         Some((code, args, en)) => {
             // `code` of a coded error from the trainer: keep it (the leak of a `&'static str` is avoided by mapping known codes)
@@ -374,6 +379,8 @@ fn coded_in(e: &str) -> JobErr {
                 "err_lora_arch" => "err_lora_arch",
                 "err_lora_no_answers" => "err_lora_no_answers",
                 "err_lora_ctx_rope" => "err_lora_ctx_rope",
+                "err_lora_compare_crashed" => "err_lora_compare_crashed",
+                "err_lora_inspect_crashed" => "err_lora_inspect_crashed",
                 _ => "err_lora_failed",
             };
             jerr(400, code, args, en)

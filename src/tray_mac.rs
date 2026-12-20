@@ -297,8 +297,28 @@ mod ffi {
             eprintln!("error: could not start the server thread: {e}");
             return 1;
         }
+        cocoa_multithreaded();
         run_loop();
-        0
+        // `[NSApp run]` does not return in practice; if it did (or never started) the server must go on, so this thread only waits for the
+        // worker to end the process
+        loop {
+            std::thread::park();
+        }
+    }
+
+    /// Rust threads are POSIX threads, which Cocoa does not notice; Apple's Threading Programming Guide asks for one `NSThread` (it may
+    /// end at once) before Cocoa is used from several threads.
+    fn cocoa_multithreaded() {
+        pooled(|| {
+            // SAFETY: a plain NSThread with no target; its main method does nothing. The running thread keeps itself alive.
+            unsafe {
+                let t = send!(Id; send!(Id; class("NSThread"), "alloc"), "init");
+                if !t.is_null() {
+                    send!((); t, "start");
+                    send!((); t, "release");
+                }
+            }
+        });
     }
 
     // ---- the delegate class: methods called by AppKit (all `void (id self, SEL _cmd, id arg)`)
@@ -509,14 +529,15 @@ mod ffi {
         }
         // SAFETY: the delegate is an instance of our class and lives for the whole process; `waitUntilDone` blocks until the main
         // thread's loop ran `install:` (the loop is already running, or starts right after DELEGATE was set).
-        unsafe { send!((); d, "performSelectorOnMainThread:withObject:waitUntilDone:"; Sel = sel("install:"), Id = std::ptr::null_mut(), u8 = 1) };
+        // (this is a tokio thread: it has no autorelease pool of its own)
+        pooled(|| unsafe { send!((); d, "performSelectorOnMainThread:withObject:waitUntilDone:"; Sel = sel("install:"), Id = std::ptr::null_mut(), u8 = 1) });
         if !INSTALLED.load(Ordering::SeqCst) {
             return None;
         }
         let dd = d as usize;
         Some(Handle::new(Box::new(move || {
             // SAFETY: as above; the icon is removed on the main thread.
-            unsafe { send!((); dd as Id, "performSelectorOnMainThread:withObject:waitUntilDone:"; Sel = sel("remove:"), Id = std::ptr::null_mut(), u8 = 1) };
+            pooled(|| unsafe { send!((); dd as Id, "performSelectorOnMainThread:withObject:waitUntilDone:"; Sel = sel("remove:"), Id = std::ptr::null_mut(), u8 = 1) });
         })))
     }
 }

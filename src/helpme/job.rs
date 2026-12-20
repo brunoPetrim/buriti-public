@@ -33,6 +33,10 @@ pub struct Options {
     pub mlx: Vec<String>,
     /// catalog MLX ids to download first
     pub mlx_download: Vec<String>,
+    /// test the photo search model (CLIP), downloading it if missing
+    pub clip: bool,
+    /// installed image models to draw one picture with
+    pub images: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

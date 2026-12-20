@@ -43,11 +43,13 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/responses", post(crate::responses::handler)) // D103
         // D103: audio files are larger than editor prompts (the inner limit wins over the one below)
         .route("/audio/transcriptions", post(crate::transcribe::handler).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BODY)))
+        .route("/audio/translations", post(crate::transcribe::translations_handler).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BODY)))
         .route("/embeddings", post(crate::embeddings::handler)) // D77
         .route("/embeddings/plan", get(crate::embeddings::plan_handler))
         .route("/rerank", post(crate::rerank::handler)) // D152
         .route("/fim/plan", get(crate::fim::plan_handler)) // D78
         .route("/images/generations", post(crate::imagegen::api::v1_generate)) // image generation in the own engine
+        .merge(crate::videogen::api::v1::routes()) // video generation in the own engine (OpenAI-shaped, asynchronous)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // prompts de editor com muito código
         .layer(middleware::from_fn_with_state(state, guard))
 }
@@ -125,9 +127,11 @@ pub(crate) async fn models(State(st): State<Shared>) -> Json<Value> {
     }
     // D146: the other installed models, which a request can name (the engine loads one on demand)
     let loaded = data.first().and_then(|m| m["id"].as_str()).map(str::to_string);
+    let extras: Vec<String> = crate::resident::loaded(&st).await.into_iter().map(|x| x.model).collect();
     for id in crate::v1_swap::installed_ids(&st.paths) {
         if loaded.as_deref() != Some(id.as_str()) {
-            data.push(json!({ "id": id, "object": "model", "created": 0, "owned_by": "buriti", "buriti_loaded": false }));
+            let resident = extras.contains(&id);
+            data.push(json!({ "id": id, "object": "model", "created": 0, "owned_by": "buriti", "buriti_loaded": resident }));
         }
     }
     // named custom models (`named_models.rs`): a name that stands for a base model with a saved prompt and parameters
@@ -410,7 +414,10 @@ fn sse_line(v: &Value) -> Bytes {
 }
 
 pub(crate) async fn ready_engine(st: &Shared) -> Result<std::sync::Arc<dyn engine::Engine>, Response> {
-    let e = active(st).await;
+    ready(active(st).await).await
+}
+
+async fn ready(e: std::sync::Arc<dyn engine::Engine>) -> Result<std::sync::Arc<dyn engine::Engine>, Response> {
     e.wake().await.map_err(engine_failure)?;
     if e.status().await.state != "ready" {
         return Err(oai_err(StatusCode::CONFLICT, "model_not_ready", "No model is loaded and ready. Open Buriti, choose the model and start the engine."));
@@ -422,7 +429,11 @@ pub(crate) async fn ready_engine(st: &Shared) -> Result<std::sync::Arc<dyn engin
 /// the lease that keeps that model loaded until the response ends. With no `model`, or the loaded one, nothing else changes.
 pub(crate) async fn ready_engine_for(st: &Shared, model: Option<&str>) -> Result<(std::sync::Arc<dyn engine::Engine>, crate::v1_swap::Lease), Response> {
     let lease = crate::v1_swap::acquire(st, model).await?;
-    Ok((ready_engine(st).await?, lease))
+    let engine = match lease.engine() {
+        Some(e) if !crate::resident::plant(9) => ready(e).await?,
+        _ => ready_engine(st).await?,
+    };
+    Ok((engine, lease))
 }
 
 pub(crate) fn engine_failure(e: String) -> Response {
@@ -517,6 +528,8 @@ fn parse_body(raw: &[u8]) -> Result<Value, Response> {
 /// A chat request accepted and running in the engine: its events and what is needed to shape the answer.
 pub(crate) struct ChatRun {
     pub upstream: engine::ByteStream,
+    /// the extra resident model that answers (`None` = the model of the settings)
+    pub served: Option<String>,
     /// set when the answer must be read back as function calls
     pub tool: Option<(tools::ToolFormat, Vec<String>, tools::ToolChoice)>,
     pub logprobs: Option<usize>,
@@ -681,8 +694,9 @@ pub(crate) async fn start_chat(st: &Shared, mut body: Value, raw: &[u8]) -> Resu
         audios,
         constraint,
     };
+    let served = lease.served();
     let upstream = lease.hold(engine.chat(req).await.map_err(engine_failure)?);
-    Ok(ChatRun { upstream, tool, logprobs, dropped })
+    Ok(ChatRun { upstream, served, tool, logprobs, dropped })
 }
 
 async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -> Response {
@@ -695,11 +709,11 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
     }
     let stream_out = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let include_usage = wants_stream_usage(&body);
-    let ChatRun { upstream, tool, logprobs, dropped } = match start_chat(&st, body, &raw).await {
+    let ChatRun { upstream, served, tool, logprobs, dropped } = match start_chat(&st, body, &raw).await {
         Ok(r) => r,
         Err(r) => return r,
     };
-    let (id, created, model) = (rand_id("chatcmpl"), unix_now(), model_id(&*st.settings.read().await));
+    let (id, created, model) = (rand_id("chatcmpl"), unix_now(), match served { Some(m) => m, None => model_id(&*st.settings.read().await) });
     let (id_c, model_c) = (id.clone(), model.clone());
     let mk = move |choices: Vec<Value>, usage: Option<Value>| {
         let mut c = json!({ "id": id_c, "object": "chat.completion.chunk", "created": created, "model": model_c, "choices": choices });
@@ -717,7 +731,9 @@ async fn chat_completions(State(st): State<Shared>, headers: HeaderMap, raw: Byt
             let mut ts = tools::ToolStream::new(&fmt, &offered);
             // A19 (G1): the JSON call formats go out in fragments as the model writes them (the others keep the whole call)
             ts.stream_fragments(call_id);
-            let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_event_lines(&tool_stream_chunks(&v, &mut ts, &choice, include_usage, &mk))));
+            // A27: a ping now and then while a call is held (`tools/pings.rs`)
+            let mut quiet = tools::pings::Quiet::new();
+            let events = sse_events(upstream).flat_map(move |v| stream::iter(tool_event_pinged(&v, &mut ts, &choice, include_usage, &mk, &mut quiet, std::time::Instant::now())));
             return crate::ctxpolicy::mark(sse_response(stream::once(async move { first }).chain(events).chain(done)), dropped);
         }
         let events = engine_events(upstream, logprobs).flat_map(move |v| stream::iter(stream_chunks(&v, true, include_usage, &mk).iter().map(sse_line).collect::<Vec<_>>()));
@@ -791,6 +807,20 @@ fn tool_event_lines(chunks: &[Value]) -> Vec<Bytes> {
         out.push(Bytes::from_static(tools::clients::KEEPALIVE));
     }
     out
+}
+
+/// A27: the lines of one engine event (`tool_event_lines`), plus a chunk with an empty `delta` when no chunk went out for a while: a comment line keeps
+/// the connection open but is not seen by the program that reads the answer.
+fn tool_event_pinged(v: &Value, ts: &mut tools::ToolStream, choice: &tools::ToolChoice, include_usage: bool, mk: &dyn Fn(Vec<Value>, Option<Value>) -> Value, quiet: &mut tools::pings::Quiet, now: std::time::Instant) -> Vec<Bytes> {
+    let chunks = tool_stream_chunks(v, ts, choice, include_usage, mk);
+    let mut lines = tool_event_lines(&chunks);
+    if v["choices"][0]["finish_reason"].is_string() {
+        quiet.close();
+    }
+    if quiet.after(!chunks.is_empty(), now) && !tools::pings::plant(8) {
+        lines.push(sse_line(&mk(vec![json!({ "index": 0, "delta": {}, "finish_reason": null })], None)));
+    }
+    lines
 }
 
 /// A19: the calls sent in fragments must be what the parser read at the end (same name, same arguments text, same order). They are by construction;
@@ -902,7 +932,7 @@ async fn completions(State(st): State<Shared>, headers: HeaderMap, raw: Bytes) -
         sampling: SamplingOpts { logprobs, ..parse_sampling(&body) },
         max_prompt_tokens: resolve_prompt_budget(&body, has_suffix),
     };
-    let (id, created, model) = (rand_id("cmpl"), unix_now(), model_id(&*st.settings.read().await));
+    let (id, created, model) = (rand_id("cmpl"), unix_now(), match lease.served() { Some(m) => m, None => model_id(&*st.settings.read().await) });
     let mk = move |choices: Vec<Value>, usage: Option<Value>| {
         let mut c = json!({ "id": id, "object": "text_completion", "created": created, "model": model, "choices": choices });
         if let Some(u) = usage {
@@ -1297,6 +1327,38 @@ mod tests {
         let named = tools::Outcome { content: Some("x".into()), calls: vec![], error: None };
         assert!(tool_error(&named, &tools::ToolChoice::Named("f".into())).is_some());
         assert!(tool_error(&named, &tools::ToolChoice::None).is_none());
+    }
+
+    /// A27: a held call also puts a chunk with an empty `delta` on the wire after a while, and nothing of the unfinished call. Planted bugs
+    /// `BURITI_PLANT_A27_PING=1` and `8`.
+    #[test]
+    fn a_held_call_sends_an_empty_delta_chunk_now_and_then() {
+        let pieces = ["Ok.\n", "<tool_call>", "\n{\"arguments\": {\"city\": \"Paris\"}, ", "\"name\": \"get_weather\"}", "\n</tool_call>"];
+        let run = |every: Option<std::time::Duration>| {
+            let mut ts = tools::ToolStream::new(&qwen_fmt(), &["get_weather".to_string()]);
+            ts.stream_fragments(call_id);
+            let mut quiet = tools::pings::Quiet::new();
+            if let Some(d) = every {
+                quiet.set_every(d);
+            }
+            let now = std::time::Instant::now();
+            let mut chunks: Vec<Value> = Vec::new();
+            for e in engine_events(&pieces, "stop") {
+                for line in tool_event_pinged(&e, &mut ts, &tools::ToolChoice::Auto, false, &mk_test, &mut quiet, now) {
+                    if let Some(j) = std::str::from_utf8(&line).unwrap().strip_prefix("data: ") {
+                        chunks.push(serde_json::from_str(j.trim()).unwrap());
+                    }
+                }
+            }
+            chunks
+        };
+        let is_ping = |c: &&Value| c["choices"][0]["delta"] == json!({}) && c["choices"][0]["finish_reason"].is_null();
+        let chunks = run(Some(std::time::Duration::ZERO));
+        assert!(chunks.iter().filter(is_ping).count() >= 3, "{chunks:?}");
+        let calls: Vec<&Value> = chunks.iter().filter(|c| c["choices"][0]["delta"].get("tool_calls").is_some()).collect();
+        assert_eq!(calls.len(), 1, "one whole call: {chunks:?}");
+        assert!(!is_ping(&chunks.last().unwrap()));
+        assert_eq!(run(None).iter().filter(is_ping).count(), 0, "a fast answer has no ping");
     }
 
     /// D-CLIENTS: while a call is buffered (nothing to show) every engine event still puts SOMETHING on the wire, a comment line, so that

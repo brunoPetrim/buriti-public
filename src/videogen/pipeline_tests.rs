@@ -108,7 +108,7 @@ impl VaeDecoder for Vae {
         let (w, h) = (dims.w * 16, dims.h * 16);
         Ok((0..frames + usize::from(self.extra_frame)).map(|i| vec![i as u8; w * h * 3]).collect())
     }
-    fn encode_image(&self, _rgb: &[u8], _w: u32, _h: u32, dims: LatentDims) -> Result<Vec<f32>, String> {
+    fn encode_image(&self, _rgb: &[u8], _w: u32, _h: u32, dims: LatentDims, _cancel: &AtomicBool) -> Result<Vec<f32>, String> {
         self.log.lock().unwrap().push("vae_encode".into());
         Ok(vec![self.z_const; dims.len()])
     }

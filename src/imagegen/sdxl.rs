@@ -135,17 +135,20 @@ pub fn vae_scaling(dir: &Path) -> Result<f32, String> {
 /// weights are released before the next one is opened.
 pub(crate) fn encode_prompt(f: &Files, te2: &Path, prompt: &str, cancel: &AtomicBool) -> Result<(Tensor, Tensor), String> {
     let first = {
+        let loading = super::loadclock::span();
         let w = Weights::open(f.te)?;
         let cfg = ClipConfig::detect(&w, "text_model.")?;
         // CLIP-L pads with the end token (tokenizer/special_tokens_map.json: pad_token "<|endoftext|>")
         let tok = ClipTokenizer::from_files(f.vocab, f.merges, EOS_ID)?;
         let ids = tok.encode(prompt);
         let enc = ClipTextEncoder::new(&w, cfg, "text_model.")?;
+        drop(loading);
         check_cancel(cancel)?;
         enc.encode_xl(&ids, 0, None)?.0
     };
     check_cancel(cancel)?;
     let (second, pooled) = {
+        let loading = super::loadclock::span();
         let w = Weights::open(te2)?;
         if !w.has("text_projection.weight") {
             return Err("text_encoder_2 has no text_projection.weight (the OpenCLIP-bigG encoder with its projection is needed)".into());
@@ -156,6 +159,7 @@ pub(crate) fn encode_prompt(f: &Files, te2: &Path, prompt: &str, cancel: &Atomic
         let ids = tok.encode(prompt);
         let eos = ClipTokenizer::eos_index(&ids);
         let enc = ClipTextEncoder::new(&w, cfg, "text_model.")?;
+        drop(loading);
         let (h, p) = enc.encode_xl(&ids, eos, Some("text_projection.weight"))?;
         (h, p.ok_or("no pooled embedding")?)
     };
@@ -214,8 +218,10 @@ pub(crate) fn run_sdxl(
     {
         let ids = time_ids(req.width, req.height);
         let added = Added { text_embeds: &pooled.data, time_ids: &ids };
+        let loading = super::loadclock::span();
         let w = Weights::open(f.unet)?;
         let unet = UNet::load(&w, ucfg.clone())?;
+        drop(loading);
         let n = req.steps as usize;
         for k in 0..n {
             check_cancel(cancel)?;
@@ -242,8 +248,10 @@ pub(crate) fn run_sdxl(
     progress(Progress { stage: "vae", step: 0, steps: 1 });
     let t2 = Instant::now();
     let img = {
+        let loading = super::loadclock::span();
         let w = Weights::open(f.vae)?;
         let vae = Vae::load_config(&w, VaeConfig { scaling: vae_scaling(f.dir)?, ..Default::default() })?;
+        drop(loading);
         match std::env::var("BURITI_IMG_VAE_TILE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|t| *t >= 16) {
             // an opt-in for a machine that is short of memory at 1024 pixels: tiles of that many latent pixels, 8 shared (seams are possible)
             Some(tile) => vae.decode_tiled(&x, tile, 8, &|_| {}, cancel)?,

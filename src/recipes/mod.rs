@@ -1,21 +1,29 @@
 //! Recipes (A18-RECIPES-1): saved, fixed, step-by-step workflows that a person builds and runs from the screen.
 //!
-//! A recipe is an ORDERED LIST of steps and nothing else. Only four kinds of step exist, all of them already inside the program:
-//! `input` (typed text or a document the user picked with the app's own file browser), `ask` (one request to the model that is
-//! loaded, with a prompt that can use `{input}` and `{previous}`), `translate` (an `ask` with a fixed prompt) and `save` (a text
-//! file in a folder the user chose). There is no shell, no network, no code and no step that decides the next step: the order is
-//! the user's, so a small model is enough and the result is predictable. See the "Recipes" section of docs/ROADMAP.md.
+//! A recipe is an ORDERED LIST of steps and nothing else. Every kind of step is already inside the program: `input` (typed text, a
+//! document or a spreadsheet the user picked with the app's own file browser), `ask` (one request to the model that is loaded,
+//! with a prompt that can use `{input}` and `{previous}`), `translate` (an `ask` with a fixed prompt), `sheet` (a question about the
+//! spreadsheet of the input, run by the query program of `src/sheets/`), `search` (passages of a document index the user built),
+//! `if` (skips ONLY the next step when a plain test of the previous text is false) and `save` (a text file in a folder the user
+//! chose). There is no shell, no network, no code and no step chosen by the model: the order is the user's. A recipe holds no path
+//! and no index id: files, folders and the index are chosen on this computer when it runs.
 //!
 //! A recipe is stored as plain JSON in `<data>/recipes/<id>.json` (`Store`); the user never sees the file, the screen builds it.
 //! A stored recipe holds only steps: the text of a document is never in it (the type has no field for it and unknown fields are
 //! refused). Four example recipes ship as DATA (`builtin.json`), read-only; the screen copies one to make a user recipe.
 //!
+//! - `portable.rs`: import of a recipe from a file (untrusted text: checked, previewed, saved only when accepted).
+//! - `schedule.rs`: runs a recipe on a timer while the program runs (no operating system scheduler; off by default).
 //! - `runner.rs`: the step runner (state, cancel, resume, chunking of long texts). One model request at a time.
 //! - `api.rs`: the HTTP routes (`/api/recipes*`, loopback owner only) and the real generator (the loaded engine).
 //! - `tests.rs`: unit tests with a FAKE generator, planted bugs under `BURITI_PLANT_A18_RECIPES=<n>`.
 
 pub mod api;
+pub mod portable;
 pub mod runner;
+pub mod schedule;
+#[cfg(test)]
+mod a26_tests;
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
@@ -33,6 +41,8 @@ pub const MAX_PROMPT_CHARS: usize = 4000;
 pub const MAX_TITLE_CHARS: usize = 80;
 pub const MAX_DESC_CHARS: usize = 400;
 pub const MAX_LABEL_CHARS: usize = 120;
+/// Longest phrase an `if` step looks for.
+pub const MAX_TEST_CHARS: usize = 200;
 pub const MAX_RECIPE_BYTES: u64 = 64 * 1024;
 /// How many user recipes the folder may hold.
 pub const MAX_RECIPES: usize = 200;
@@ -41,7 +51,7 @@ pub const MAX_FILENAME_CHARS: usize = 100;
 /// The only kinds of file a recipe may write (plain text; never something that can be run).
 pub const SAVE_EXTENSIONS: [&str; 5] = ["txt", "md", "csv", "json", "html"];
 /// An id that would clash with a route (`/api/recipes/run`).
-const RESERVED_IDS: [&str; 2] = ["run", "new"];
+const RESERVED_IDS: [&str; 4] = ["run", "new", "schedules", "import"];
 
 /// Test hook: `BURITI_PLANT_A18_RECIPES=<n>` switches on planted bug number `n` (only in test builds).
 #[cfg(test)]
@@ -51,6 +61,17 @@ pub(crate) fn plant(n: u32) -> bool {
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn plant(_n: u32) -> bool {
+    false
+}
+
+/// Planted bugs of the second slice: `BURITI_PLANT_A26_RECIPE=<n>` (only in test builds).
+#[cfg(test)]
+pub(crate) fn plant26(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A26_RECIPE").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant26(_n: u32) -> bool {
     false
 }
 
@@ -65,6 +86,37 @@ pub enum InputKind {
     Text,
     File,
     Any,
+    /// A spreadsheet (CSV or XLSX) picked with the file browser; the `sheet` steps ask about it.
+    Table,
+}
+
+/// The test of an `if` step, on the text the step receives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IfTest {
+    Contains,
+    NotContains,
+    LongerThan,
+    ShorterThan,
+}
+
+/// Whether the step after an `if` runs. `contains` ignores upper and lower case; the lengths count characters and are strict.
+pub fn test_passes(test: IfTest, phrase: &str, chars: u32, previous: &str) -> bool {
+    let found = || {
+        if plant26(2) {
+            previous.contains(phrase)
+        } else {
+            previous.to_lowercase().contains(&phrase.to_lowercase())
+        }
+    };
+    let n = previous.chars().count();
+    let chars = chars as usize;
+    match test {
+        IfTest::Contains => found(),
+        IfTest::NotContains => !found(),
+        IfTest::LongerThan => n > chars || (plant26(11) && n == chars),
+        IfTest::ShorterThan => n < chars,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +139,18 @@ pub enum Step {
     },
     /// Translate the previous text into a language (the loaded chat model does it; part by part when the text is long).
     Translate { language: String },
+    /// Run the NEXT step only when the test of the previous text is true; the text passes through unchanged either way.
+    If {
+        test: IfTest,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        chars: u32,
+    },
+    /// A question about the spreadsheet of the input (the model writes a query, the program runs it).
+    Sheet { question: String },
+    /// The passages of a document index (chosen when the recipe runs) for a question that can use `{input}` and `{previous}`.
+    Search { query: String },
     /// Write the previous text to a file in the folder the user chooses when the recipe runs. Passes the text on.
     Save { name: String },
 }
@@ -97,6 +161,9 @@ impl Step {
             Step::Input { .. } => "input",
             Step::Ask { .. } => "ask",
             Step::Translate { .. } => "translate",
+            Step::If { .. } => "if",
+            Step::Sheet { .. } => "sheet",
+            Step::Search { .. } => "search",
             Step::Save { .. } => "save",
         }
     }
@@ -189,6 +256,10 @@ pub fn validate(r: &Recipe) -> Result<(), String> {
     if !matches!(r.steps[0], Step::Input { .. }) {
         return Err(bad("the first step must take the input"));
     }
+    let table = matches!(r.steps[0], Step::Input { source: InputKind::Table, .. });
+    if table && !r.steps.iter().any(|s| matches!(s, Step::Sheet { .. })) {
+        return Err(bad("a spreadsheet input needs a spreadsheet step"));
+    }
     for (i, s) in r.steps.iter().enumerate() {
         match s {
             Step::Input { label, .. } => {
@@ -217,6 +288,36 @@ pub fn validate(r: &Recipe) -> Result<(), String> {
             Step::Translate { language } => {
                 if !valid_language(language) {
                     return Err(bad("the language of the translate step is not valid"));
+                }
+            }
+            Step::If { test, text, chars } => {
+                if i + 1 >= r.steps.len() || matches!(r.steps[i + 1], Step::If { .. }) {
+                    return Err(bad("a condition must be followed by a step that is not a condition"));
+                }
+                match test {
+                    IfTest::Contains | IfTest::NotContains => {
+                        if text.trim().is_empty() || text.chars().count() > MAX_TEST_CHARS || !no_control(text, false) {
+                            return Err(bad("the words of a condition are empty, too long or have control characters"));
+                        }
+                    }
+                    IfTest::LongerThan | IfTest::ShorterThan => {
+                        if *chars == 0 || *chars as usize > runner::MAX_INPUT_CHARS {
+                            return Err(bad("the length of a condition is out of range"));
+                        }
+                    }
+                }
+            }
+            Step::Sheet { question } => {
+                if question.trim().is_empty() || question.chars().count() > crate::sheets::ask::MAX_QUESTION_CHARS || !no_control(question, true) {
+                    return Err(bad("the question of a spreadsheet step is empty, too long or has control characters"));
+                }
+                if !table && !plant26(3) {
+                    return Err(bad("a spreadsheet step needs a spreadsheet as the input"));
+                }
+            }
+            Step::Search { query } => {
+                if query.trim().is_empty() || query.chars().count() > MAX_PROMPT_CHARS || !no_control(query, true) {
+                    return Err(bad("the question of a search step is empty, too long or has control characters"));
                 }
             }
             Step::Save { name } => {
@@ -439,6 +540,18 @@ fn local_parts() -> (i64, i64, i64, i64, i64, i64) {
 pub fn local_stamp() -> String {
     let (y, mo, d, h, mi, s) = local_parts();
     format_stamp(y, mo, d, h, mi, s)
+}
+
+/// Seconds since local midnight (the daily schedules).
+#[cfg(not(test))]
+pub fn local_seconds_of_day() -> u32 {
+    let (_, _, _, h, mi, s) = local_parts();
+    (h * 3600 + mi * 60 + s).clamp(0, 86_399) as u32
+}
+
+#[cfg(test)]
+pub fn local_seconds_of_day() -> u32 {
+    12 * 3600
 }
 
 /// In the tests the stamp is a fixed one, so the names of the files can be checked.

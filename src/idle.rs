@@ -607,6 +607,39 @@ impl Engine for IdleEngine {
         r
     }
 
+    /// The idle unload on demand (A27-E7): same as `sleep_if_idle` without the time limit. Never under a request in progress and never
+    /// while a load or a wake is going on.
+    async fn release(&self) -> bool {
+        let Ok(_t) = self.core.transition.try_lock() else { return false };
+        let free = |s: &St| (s.busy == 0 || crate::imagegen::loadclock::plant(4)) && s.sleeping.is_none() && s.settings.is_some();
+        let generation = {
+            let s = self.core.st();
+            if !free(&s) {
+                return false;
+            }
+            s.generation
+        };
+        if self.core.inner.status().await.state != "ready" {
+            return false;
+        }
+        let cached = Cached { vision: self.core.inner.vision(), audio: self.core.inner.audio(), tools: self.core.inner.tool_support() };
+        {
+            let mut s = self.core.st();
+            if !free(&s) || s.generation != generation {
+                return false;
+            }
+            if !crate::imagegen::loadclock::plant(5) {
+                s.sleeping = Some(cached);
+            }
+            s.served = false;
+        }
+        self.core.inner.stop().await;
+        let line = "[idle] model unloaded to free memory for another job; it loads again on the next request";
+        eprintln!("{line}");
+        crate::devpanel::log(line);
+        true
+    }
+
     /// Does not wait for the transition lock: Stop must work while a wake is still loading the model.
     async fn stop(&self) {
         {
@@ -832,6 +865,24 @@ mod tests {
         drop(stream);
         pass_the_limit().await;
         assert!(!fake.loaded.load(SeqCst));
+    }
+
+    /// A27-E7. Planted (`BURITI_PLANT_A27_E7`): 4 = a request in progress does not protect the model, 5 = released like a stop.
+    #[tokio::test]
+    async fn release_frees_the_model_and_the_next_request_loads_it_again() {
+        let (fake, engine) = clocked(None);
+        assert!(!engine.release().await, "nothing was started");
+        engine.start(&Settings::default()).await.unwrap();
+        let answer = engine.chat(request()).await.unwrap();
+        assert!(!engine.release().await, "a request in progress keeps the model");
+        assert!(fake.loaded.load(SeqCst));
+        drop(answer);
+        assert!(engine.release().await);
+        assert!(!fake.loaded.load(SeqCst));
+        assert_eq!(engine.status().await.state, "sleeping");
+        assert!(!engine.release().await, "nothing left to free");
+        engine.wake().await.unwrap();
+        assert!(fake.loaded.load(SeqCst), "the next request loads it again");
     }
 
     #[tokio::test]

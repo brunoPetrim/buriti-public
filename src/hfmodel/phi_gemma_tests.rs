@@ -5,7 +5,8 @@
 //! Nothing here reads a real model: the real files (Phi-3.5-mini 7.6 GB bf16, Gemma 3 4B bf16 8.6 GB) are not on this machine.
 //!
 //! Planted bugs (`BURITI_PLANT_A21_<NAME>=1`, see `plant` in arch.rs): PHI_ROWS, LONGROPE_SWAP, LONGROPE_ATTN, PHI_PARTIAL,
-//! GEMMA_PREFIX, GEMMA_FACTOR, GEMMA_LOCAL_THETA, GEMMA_LAYERTYPES, GEMMA_DEFAULTS.
+//! GEMMA_PREFIX, GEMMA_FACTOR, GEMMA_LOCAL_THETA, GEMMA_LAYERTYPES, GEMMA_DEFAULTS. Round a28: `BURITI_PLANT_A28_PHIWIN=1|2|3`
+//! (`native/model.rs`).
 
 use std::path::Path;
 
@@ -16,7 +17,7 @@ use crate::errcode::code_of;
 use crate::hfmodel::safetensors::{write_safetensors, StDtype};
 use crate::hfmodel::testkit::{bf16_bytes, f16_bytes, f32_bytes, rand_f32, tmp_dir, TmpDir};
 use crate::hfmodel::testkit_mlx::quantize_ref;
-use crate::hfmodel::testkit_model::run::{batch, each, model_of, prompt, same, same_gguf};
+use crate::hfmodel::testkit_model::run::{batch, each, model_of, prompt, same, same_gguf, Out};
 use crate::hfmodel::testkit_model::{q4_1_twin, round_to, write_gguf_file};
 use crate::native::gguf::{Gguf, Value};
 use crate::native::model::Model;
@@ -548,6 +549,29 @@ fn phi3_refusals_are_coded() {
     assert_eq!(check_config(&phi_cfg(&|_| {})).unwrap().arch, "phi3");
 }
 
+/// The sliding window is the Transformers one (`q - window < k <= q`): a query reads exactly `window` keys, itself included,
+/// in every layer. With 2 layers the last position `p` therefore depends on the tokens `p - 2 * (window - 1) ..= p` and on no
+/// other, which is checked bit for bit on both sides of that edge, batch and token by token (plants `A28_PHIWIN=1|2|3`).
+#[test]
+fn phi3_sliding_window_reads_exactly_the_window_of_keys_in_every_layer() {
+    const W: usize = 5;
+    let dir = write_float_folder(&phi_cfg(&|c| c["sliding_window"] = json!(W)), &phi_hf(3, StDtype::BF16));
+    let m = model_of(build_virtual_gguf(&dir.path, &opts(&phi_tok())).unwrap(), false).unwrap();
+    let base = prompt();
+    let edge = base.len() - 1 - 2 * (W - 1);
+    let changed = |j: usize| {
+        let mut t = base.clone();
+        t[j] = 4 + (t[j] - 4 + 101) % 250;
+        t
+    };
+    for (name, run) in [("batch", batch as fn(&Model, &[u32]) -> Out), ("token by token", each)] {
+        let want = run(&m, &base).logits;
+        assert!(run(&m, &changed(edge - 1)).logits == want, "{name}: a token just outside the window changed the logits");
+        assert!(run(&m, &changed(0)).logits == want, "{name}: the first token is far outside the window");
+        assert!(run(&m, &changed(edge)).logits != want, "{name}: the farthest token inside the window has no effect");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Gemma 3
 // ---------------------------------------------------------------------------------------------------------------------
@@ -824,4 +848,65 @@ fn gemma3_tied_head_follows_the_flag() {
     assert!(!has_out(&cfg, &mm), "wrapper, tied");
     cfg["tie_word_embeddings"] = json!(false);
     assert!(has_out(&cfg, &mm), "wrapper, untied");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// round a26: the published config.json files, and the layout of the MLX Gemma 3 4B repository
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The hyper-parameters of the published `config.json` files of Phi-3-mini-4k, Phi-3.5-mini and Phi-4-mini (Microsoft) and of
+/// `mlx-community/gemma-3-4b-it-4bit`, read on 2026-12-19 (the factor lists are replaced by lists of the same length).
+#[test]
+fn published_phi_and_mlx_gemma_configs_are_accepted() {
+    let phi = |heads: usize, kv: usize, vocab: usize, edit: &dyn Fn(&mut J)| {
+        let mut c = json!({"model_type":"phi3","architectures":["Phi3ForCausalLM"],"hidden_act":"silu","hidden_size":3072,"intermediate_size":8192,
+            "num_hidden_layers":32,"num_attention_heads":heads,"num_key_value_heads":kv,"vocab_size":vocab,"attention_bias":false,
+            "rms_norm_eps":1e-05,"rope_theta":10000.0});
+        edit(&mut c);
+        c
+    };
+    let long = |c: &mut J| {
+        c["max_position_embeddings"] = json!(131072);
+        c["original_max_position_embeddings"] = json!(4096);
+        c["sliding_window"] = json!(262144);
+        c["rope_scaling"] = json!({"type":"longrope","short_factor":vec![1.0f64; 48],"long_factor":vec![2.0f64; 48]});
+    };
+    let attn = (1.0 + 32f64.ln() / 4096f64.ln()).sqrt();
+    let mini4k = parse_hp(&phi(32, 32, 32064, &|c| { c["max_position_embeddings"] = json!(4096); c["sliding_window"] = json!(2047); c["rope_scaling"] = J::Null; c["tie_word_embeddings"] = json!(false); })).unwrap();
+    let p = mini4k.phi.as_ref().unwrap();
+    assert_eq!((mini4k.head_dim(), p.rot_dims, p.window, p.longrope.is_none(), mini4k.tie), (96, 96, Some(2047), true, Some(false)));
+    let p35 = parse_hp(&phi(32, 32, 32064, &long)).unwrap();
+    let p = p35.phi.as_ref().unwrap();
+    assert_eq!((p35.head_dim(), p.rot_dims, p.orig_ctx), (96, 96, Some(4096)));
+    assert!((p.longrope.as_ref().unwrap().attn - attn).abs() < 1e-12);
+    let p4 = parse_hp(&phi(24, 8, 200064, &|c| { long(c); c["partial_rotary_factor"] = json!(0.75); c["lm_head_bias"] = json!(false); c["mlp_bias"] = json!(false); c["tie_word_embeddings"] = json!(true); })).unwrap();
+    let p = p4.phi.as_ref().unwrap();
+    assert_eq!((p4.head_dim(), p.rot_dims, p4.n_kv, p4.tie), (128, 96, 8, Some(true)));
+
+    let gemma = json!({"architectures":["Gemma3ForConditionalGeneration"],"model_type":"gemma3","eos_token_id":[1,106],"quantization":{"group_size":64,"bits":4},
+        "text_config":{"hidden_size":2560,"intermediate_size":10240,"model_type":"gemma3_text","num_hidden_layers":34,"rope_scaling":{"factor":8.0,"rope_type":"linear"},"sliding_window":1024},
+        "vision_config":{"hidden_size":1152,"model_type":"siglip_vision_model","skip_vision":true}});
+    let facts = check_config(&gemma).unwrap();
+    assert_eq!((facts.arch, facts.layers, facts.bits, facts.quantized), ("gemma3", 34, Some(4), true));
+    let hp = parse_hp(&gemma).unwrap();
+    assert_eq!((hp.vocab, hp.head_dim(), hp.n_head, hp.n_kv, hp.rope), (262208, 256, 8, 4, Rope::Linear(8.0)));
+}
+
+/// The MLX 4-bit layout of the 4B and larger: quantized `language_model.model.*` beside the vision tower, in one
+/// `model.safetensors` with the stale index of the float original beside it. It builds the same GGUF as the text-only folder.
+#[test]
+fn gemma3_mlx_multimodal_folder_with_a_stale_index_builds_the_text_model() {
+    let mut hf = gemma_hf(7, StDtype::F16, "language_model.model");
+    hf.push(("vision_tower.vision_model.post_layernorm.weight".into(), vec![E], rand_f32(5, E, 1.0)));
+    let dir = write_mlx_folder(&gemma_multimodal(&|_| {}), &hf);
+    std::fs::write(
+        dir.path.join("model.safetensors.index.json"),
+        br#"{"weight_map":{"language_model.model.norm.weight":"model-00001-of-00002.safetensors","vision_tower.x":"model-00002-of-00002.safetensors"}}"#,
+    )
+    .unwrap();
+    let virt = build_virtual_gguf(&dir.path, &opts(&gemma_tok())).unwrap();
+    let plain_dir = write_mlx_folder(&gemma_text(&|_| {}), &gemma_hf(7, StDtype::F16, "model"));
+    let plain = build_virtual_gguf(&plain_dir.path, &opts(&gemma_tok())).unwrap();
+    same_gguf(&virt, &plain).unwrap();
+    assert_eq!(virt.tensors["blk.0.attn_q.weight"].ggml_type, 3);
 }

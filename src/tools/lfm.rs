@@ -11,6 +11,7 @@
 //!   a string argument as `'text'` with `\\`, `\'`, newline and carriage return escaped, a list or dict as `tojson`, others as Python `str`: `True`, `False`, `None`);
 //!   the template EMBEDDED in the catalog's LFM2.5 file ignores `tool_calls` altogether, so a history written that way would lose the call: the layout of the Hub
 //!   template (the one of the model card example) is followed instead;
+//!   (ROADMAP item 28 (e): this choice is an open owner question; it is kept until the owner or a llama.cpp `/apply-template` run says otherwise);
 //! * a result is the content of a `tool` turn (`Kind::Plain`) or `<|tool_response_start|>content<|tool_response_end|>` (`Kind::Wrapped`).
 //!
 //! The markers `<|tool_call_start|>`, `<|tool_call_end|>` (user-defined tokens in the LFM2.5 vocabulary), `<|tool_list_*|>` and `<|tool_response_*|>` (control

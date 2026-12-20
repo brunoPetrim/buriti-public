@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use super::{
     reader::{WKind, WTensor, WhisperBin},
-    tokens::plant,
+    tokens::{plant, plant26},
 };
 use crate::native::{gguf::Dtype, quant::dequant_row};
 
@@ -66,8 +66,8 @@ pub struct WhisperDecoder {
 pub struct DecoderSession {
     w: Arc<Weights>,
     /// per layer: `n_cross * d` (already multiplied by `head_dim^-1/4`)
-    cross_k: Vec<Vec<f32>>,
-    cross_v: Vec<Vec<f32>>,
+    cross_k: Arc<Vec<Vec<f32>>>,
+    cross_v: Arc<Vec<Vec<f32>>>,
     n_cross: usize,
     /// per layer: `pos * d`
     pub(crate) self_k: Vec<Vec<f32>>,
@@ -200,8 +200,8 @@ impl WhisperDecoder {
         }
         DecoderSession {
             w: self.w.clone(),
-            cross_k,
-            cross_v,
+            cross_k: Arc::new(cross_k),
+            cross_v: Arc::new(cross_v),
             n_cross,
             self_k: vec![Vec::new(); w.blocks.len()],
             self_v: vec![Vec::new(); w.blocks.len()],
@@ -311,6 +311,34 @@ impl DecoderSession {
     /// the logits (`n_vocab` floats) of the LAST token. An empty `tokens` or a sequence longer than the positional
     /// table returns an empty vector (and changes nothing), never a panic.
     pub fn step(&mut self, tokens: &[u32]) -> Vec<f32> {
+        self.step_capture(tokens, &[], &mut [])
+    }
+
+    /// A copy of this sequence (its own self-attention cache; the cross-attention is shared): the branches of a beam search.
+    pub fn branch(&self) -> DecoderSession {
+        DecoderSession {
+            w: self.w.clone(),
+            cross_k: self.cross_k.clone(),
+            cross_v: self.cross_v.clone(),
+            n_cross: self.n_cross,
+            self_k: self.self_k.clone(),
+            self_v: self.self_v.clone(),
+            pos: self.pos,
+        }
+    }
+
+    /// Feeds `tokens` like `step` and returns the cross-attention probabilities of the given (layer, head) pairs as
+    /// `[head][token][encoder frame]`, for the word alignment. `None` when the sequence does not fit or a pair is
+    /// out of range.
+    pub fn cross_probs(&mut self, tokens: &[u32], heads: &[(usize, usize)]) -> Option<Vec<Vec<Vec<f32>>>> {
+        if heads.iter().any(|&(l, h)| l >= self.w.blocks.len() || h >= self.w.n_head) {
+            return None;
+        }
+        let mut out = vec![Vec::new(); heads.len()];
+        (!self.step_capture(tokens, heads, &mut out).is_empty()).then_some(out)
+    }
+
+    fn step_capture(&mut self, tokens: &[u32], heads: &[(usize, usize)], probs: &mut [Vec<Vec<f32>>]) -> Vec<f32> {
         let w = self.w.clone();
         let (d, nh) = (w.d, w.n_head);
         let n = tokens.len();
@@ -362,6 +390,28 @@ impl DecoderSession {
             // ---- cross-attention (the LayerNorm input is the residual stream after the self-attention)
             let y = if plant(11) { x.clone() } else { layer_norm(&x, d, &b.cross_ln) };
             let q = apply(&b.cq, &y, n);
+            for (slot, &(hl, hh)) in heads.iter().enumerate() {
+                if hl != li {
+                    continue;
+                }
+                let hd = d / nh;
+                let off = if plant26(19) { 0 } else { hh * hd };
+                for i in 0..n {
+                    let qi = &q[i * d + off..i * d + off + hd];
+                    let mut sc: Vec<f32> = (0..self.n_cross)
+                        .map(|j| {
+                            let kj = &self.cross_k[li][j * d + off..j * d + off + hd];
+                            let mut a = 0f32;
+                            for e in 0..hd {
+                                a += qi[e] * kj[e];
+                            }
+                            a * s
+                        })
+                        .collect();
+                    softmax(&mut sc);
+                    probs[slot].push(sc);
+                }
+            }
             let mut ctx = vec![0f32; n * d];
             for i in 0..n {
                 attend(&q[i * d..(i + 1) * d], &self.cross_k[li], &self.cross_v[li], self.n_cross, d, nh, s, &mut ctx[i * d..(i + 1) * d]);
@@ -438,6 +488,8 @@ pub(crate) mod tests {
         bin: &'a WhisperBin,
         d: usize,
         nh: usize,
+        /// (layer, head, position) -> cross-attention probabilities
+        probs: std::cell::RefCell<std::collections::HashMap<(usize, usize, usize), Vec<f64>>>,
     }
 
     impl<'a> Ref<'a> {
@@ -502,6 +554,12 @@ pub(crate) mod tests {
                 for i in 0..xs.len() {
                     let y = self.lnorm(&xs[i], &format!("{p}.cross_attn_ln"));
                     let q = self.linear(&format!("{p}.cross_attn.query"), d, d, &y, true);
+                    let hd = d / self.nh;
+                    for h in 0..self.nh {
+                        let sc: Vec<f64> = ck.iter().map(|k| (0..hd).map(|e| q[h * hd + e] * k[h * hd + e]).sum::<f64>() / (hd as f64).sqrt()).collect();
+                        let z: f64 = sc.iter().map(|a| a.exp()).sum();
+                        self.probs.borrow_mut().insert((l, h, i), sc.iter().map(|a| a.exp() / z).collect());
+                    }
                     let c = self.attn(&q, &ck, &cv);
                     let o = self.linear(&format!("{p}.cross_attn.out"), d, d, &c, true);
                     xs[i].iter_mut().zip(&o).for_each(|(a, b)| *a += b);
@@ -538,7 +596,7 @@ pub(crate) mod tests {
             let dec = WhisperDecoder::new(bin).unwrap();
             let d = bin.hp.n_text_state;
             let enc = rand_vec(bin.hp.n_audio_ctx * d, 3);
-            let r = Ref { bin, d, nh: bin.hp.n_text_head };
+            let r = Ref { bin, d, nh: bin.hp.n_text_head, probs: Default::default() };
             let mut s = dec.new_session(&enc);
             // the prompt in one call, then one token at a time
             let l1 = s.step(&TOKS[..4]);
@@ -552,6 +610,37 @@ pub(crate) mod tests {
             assert!(rel_diff(&l3, &want3) < tol, "step 6: rel diff {}", rel_diff(&l3, &want3));
             // the three sets of logits really differ (the test has teeth against a decoder that ignores its input)
             assert!(rel_diff(&l2, &want3) > 1e-3);
+        });
+    }
+
+    #[test]
+    fn cross_probabilities_match_the_reference_and_branches_are_independent() {
+        with_synth(0, 7, |bin| {
+            let dec = WhisperDecoder::new(bin).unwrap();
+            let d = bin.hp.n_text_state;
+            let enc = rand_vec(bin.hp.n_audio_ctx * d, 3);
+            let r = Ref { bin, d, nh: bin.hp.n_text_head, probs: Default::default() };
+            r.logits(&enc, &TOKS, bin.hp.n_text_layer, bin.hp.n_vocab);
+            let heads = [(0, 1), (1, 0), (1, 1)];
+            let mut s = dec.new_session(&enc);
+            let got = s.cross_probs(&TOKS, &heads).unwrap();
+            for (k, &(l, h)) in heads.iter().enumerate() {
+                assert_eq!(got[k].len(), TOKS.len());
+                for i in 0..TOKS.len() {
+                    let want = &r.probs.borrow()[&(l, h, i)];
+                    for (a, b) in got[k][i].iter().zip(want) {
+                        assert!((f64::from(*a) - b).abs() < 1e-5, "layer {l} head {h} position {i}: {a} vs {b}");
+                    }
+                }
+            }
+            assert!(dec.new_session(&enc).cross_probs(&TOKS, &[(9, 0)]).is_none());
+            // a branch continues exactly like the original and does not change it
+            let mut a = dec.new_session(&enc);
+            a.step(&TOKS[..4]);
+            let mut b = a.branch();
+            let x = b.step(&TOKS[4..5]);
+            assert_eq!(a.len(), 4);
+            assert_eq!(a.step(&TOKS[4..5]), x);
         });
     }
 

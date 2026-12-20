@@ -214,8 +214,15 @@ async fn ps_handler(State(st): State<crate::server::Shared>) -> Json<Value> {
     let s = st.settings.read().await.clone();
     let model_bytes = s.model_file(&st.paths).ok().map(|p| crate::hfmodel::folder::bytes_of(&p)).unwrap_or(0);
     let limit = crate::idle::idle_minutes(crate::idle::setting_for(&s), total_mb, model_bytes);
+    // the engine that really serves (llama.cpp while the automatic fall back is in force), like the state above
+    #[allow(unused_mut)]
+    let mut shown = crate::fallback::effective(&st.engines, &s).engine_kind;
+    #[cfg(test)]
+    if std::env::var("BURITI_PLANT_A28_ENGINEKIND").ok().and_then(|v| v.parse::<u32>().ok()).is_some_and(|ek| ek == 1) {
+        shown = s.engine_kind.clone();
+    }
     Json(json!({
-        "engine": s.engine_kind,
+        "engine": shown,
         "state": status.state,
         "message": status.message,
         "model": crate::openai::model_id(&s),

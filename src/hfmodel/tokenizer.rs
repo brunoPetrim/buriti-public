@@ -24,6 +24,10 @@ pub const REGEX_QWEN2: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\
 /// Llama 3.x pre-tokenizer regex (digits in groups of up to 3).
 pub const REGEX_LLAMA3: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// The o200k-style regex of Phi-4-mini (`gpt-4o` pre-tokenizer). Its `tokenizer.json` splits with `invert` + `Removed`
+/// (keep the matches), not `Isolated` like the two above.
+pub const REGEX_O200K: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 // GGUF token types
 const T_NORMAL: i64 = 1;
 const T_CONTROL: i64 = 3;
@@ -465,7 +469,8 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
         split.get("behavior").and_then(|b| b.as_str()),
         split.get("invert").and_then(|i| i.as_bool()),
     ) {
-        (Some("Split"), Some(r), Some("Isolated"), Some(false)) => r,
+        (Some("Split"), Some(r), Some("Isolated"), Some(false)) if r != REGEX_O200K => r,
+        (Some("Split"), Some(r), Some("Removed"), Some(true)) if r == REGEX_O200K => r,
         _ => return Err(shape_err()),
     };
     let bl_ok = bytelevel.get("type").and_then(|t| t.as_str()) == Some("ByteLevel")
@@ -478,6 +483,8 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
         "qwen2"
     } else if regex == REGEX_LLAMA3 {
         "llama-bpe"
+    } else if regex == REGEX_O200K {
+        "gpt-4o"
     } else {
         return Err(pretok_err(&format!("regex:{regex}")));
     };
@@ -485,7 +492,8 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
     let consistent = match arch {
         "qwen2" | "qwen3" => pre == "qwen2",
         "llama" => pre == "llama-bpe",
-        _ => true,
+        "phi3" => true,
+        _ => pre != "gpt-4o",
     };
     if !consistent {
         return Err(pretok_err(&format!("arch:{arch}+regex:{regex}")));
@@ -1091,5 +1099,26 @@ mod tests {
         assert_ne!((bad[262], bad[263], bad[264]), (0.0, -1.0, -2.0), "the planted bug must change the scores");
         assert!(bad[264] > bad[262], "reversed: the later merge now wins");
     }
+    }
+}
+
+#[cfg(test)]
+mod o200k_tests {
+    use super::*;
+
+    fn tj(behavior: &str, invert: bool) -> Json {
+        serde_json::json!({ "normalizer": null, "pre_tokenizer": { "type": "Sequence", "pretokenizers": [
+            { "type": "Split", "pattern": { "Regex": REGEX_O200K }, "behavior": behavior, "invert": invert },
+            { "type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false } ] } })
+    }
+
+    #[test]
+    fn the_phi4_mini_split_is_read_as_gpt_4o_only_for_phi3() {
+        assert_eq!(pre_of(&tj("Removed", true), "phi3").unwrap(), "gpt-4o");
+        assert!(pre_of(&tj("Isolated", false), "phi3").is_err(), "the other split shape is not the same tokenizer");
+        assert!(pre_of(&tj("Removed", false), "phi3").is_err());
+        for arch in ["llama", "qwen2", "qwen3", "gemma3"] {
+            assert!(pre_of(&tj("Removed", true), arch).is_err(), "{arch}");
+        }
     }
 }

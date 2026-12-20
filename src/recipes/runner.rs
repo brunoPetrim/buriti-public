@@ -20,7 +20,7 @@ use std::{
 use async_trait::async_trait;
 use serde::Serialize;
 
-use super::{plant, save_target, Recipe, Step};
+use super::{plant, plant26, save_target, test_passes, InputKind, Recipe, Step};
 use crate::errcode::coded;
 
 /// What a generator returns when it stopped because the cancel flag was set.
@@ -42,6 +42,16 @@ static RUN_SEQ: AtomicU64 = AtomicU64::new(1);
 #[async_trait]
 pub trait Generator: Send + Sync {
     async fn generate(&self, prompt: &str, temperature: f32, max_tokens: u32, cancel: &AtomicBool) -> Result<String, String>;
+
+    /// The answer to a question about the spreadsheet in `bytes` (file name `name`).
+    async fn sheet(&self, _bytes: Vec<u8>, _name: String, _question: &str) -> Result<String, String> {
+        Err(coded("err_recipe_tool", &[], "This step is not available here."))
+    }
+
+    /// The passages of the document index `index` for `question` (empty = nothing related was found).
+    async fn search(&self, _index: &str, _question: &str) -> Result<String, String> {
+        Err(coded("err_recipe_tool", &[], "This step is not available here."))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,6 +90,8 @@ pub struct Env {
     /// Canonical folders a `save` may never write into (Buriti's own data).
     pub deny: Vec<PathBuf>,
     pub read_file: FileReader,
+    /// The document index of the `search` steps, chosen for this run.
+    pub index: Option<String>,
     /// Add the date and time of the save to the name of the file (the real runs do; the unit tests of the runner keep plain names).
     pub stamp: bool,
 }
@@ -87,7 +99,7 @@ pub struct Env {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct StepView {
     pub kind: &'static str,
-    /// `pending`, `running`, `done` or `failed`
+    /// `pending`, `running`, `done`, `failed` or `skipped` (a condition was false)
     pub status: &'static str,
     /// pieces already answered / pieces in all (a map step; 0 and 0 otherwise)
     pub piece: usize,
@@ -312,6 +324,12 @@ impl Runner {
                 self.finish("cancelled", None);
                 return;
             }
+            // decided from the steps and the kept results only, so a resume decides the same way
+            if self.skipped(i) {
+                self.results[i] = Some(self.previous(i));
+                self.v().steps[i].status = "skipped";
+                continue;
+            }
             self.v().steps[i].status = "running";
             match self.exec(gen, i).await {
                 Ok(text) => {
@@ -362,10 +380,66 @@ impl Runner {
         self.results[i - 1].clone().unwrap_or_default()
     }
 
+    /// Step `i` is left out: the step before it is a condition that is false.
+    fn skipped(&self, i: usize) -> bool {
+        if i == 0 || plant26(1) {
+            return false;
+        }
+        match &self.recipe.steps[i - 1] {
+            Step::If { test, text, chars } => !test_passes(*test, text, *chars, &self.previous(i)),
+            _ => false,
+        }
+    }
+
+    /// A tool step: the same cancel flag and time limit as a model request.
+    async fn guarded<F: std::future::Future<Output = Result<String, String>>>(&self, f: F) -> Result<String, Fail> {
+        let secs = self.budget.call_timeout.as_secs().to_string();
+        let started = tokio::time::Instant::now();
+        tokio::pin!(f);
+        loop {
+            if self.cancelled() {
+                return Err(Fail::Cancelled);
+            }
+            if started.elapsed() >= self.budget.call_timeout {
+                return Err(Fail::Err(coded("err_recipe_timeout", &[&secs], format!("The model took longer than {secs} seconds to answer one request, so the recipe stopped."))));
+            }
+            if let Ok(r) = tokio::time::timeout(Duration::from_millis(200), &mut f).await {
+                return match r {
+                    Ok(t) => Ok(cap_chars(t.trim(), MAX_STEP_CHARS).to_string()),
+                    Err(_) if self.cancel.load(Ordering::SeqCst) => Err(Fail::Cancelled),
+                    Err(e) => Err(Fail::Err(e)),
+                };
+            }
+        }
+    }
+
     async fn exec(&mut self, gen: &dyn Generator, i: usize) -> Result<String, Fail> {
         let step = self.recipe.steps[i].clone();
         match step {
+            Step::Input { source: InputKind::Table, .. } => {
+                let (_, name) = self.table_file().await?;
+                Ok(format!("Spreadsheet: {name}"))
+            }
             Step::Input { .. } => self.exec_input().await,
+            // the text passes through; whether the next step runs is decided by `skipped`
+            Step::If { .. } => Ok(self.previous(i)),
+            Step::Sheet { question } => {
+                let (bytes, name) = self.table_file().await?;
+                self.guarded(gen.sheet(bytes, name, &question)).await
+            }
+            Step::Search { query } => {
+                let prev = self.previous(i);
+                let input = self.results[0].clone().unwrap_or_default();
+                let Some(index) = self.env.index.clone() else {
+                    return Err(Fail::Err(coded("err_recipe_no_index", &[], "Choose the document index to search.")));
+                };
+                let question = fill(&query, &input, &prev);
+                let found = self.guarded(gen.search(&index, &question)).await?;
+                if found.is_empty() {
+                    return Err(Fail::Err(coded("err_recipe_no_hits", &[], "Nothing related to the question was found in the documents.")));
+                }
+                Ok(found)
+            }
             Step::Ask { prompt, map, temperature } => {
                 let prev = self.previous(i);
                 let input = self.results[0].clone().unwrap_or_default();
@@ -381,6 +455,18 @@ impl Runner {
                 self.exec_save(i, &name, prev).await
             }
         }
+    }
+
+    /// The bytes and the name of the spreadsheet picked for this run.
+    async fn table_file(&self) -> Result<(Vec<u8>, String), Fail> {
+        let RunInput::File(p) = self.env.input.clone() else {
+            return Err(Fail::Err(coded("err_recipe_no_input", &[], "There is no text to work on: type a text or choose a document.")));
+        };
+        let deny = self.env.deny.clone();
+        tokio::task::spawn_blocking(move || super::api::read_table_file(&p, &deny))
+            .await
+            .map_err(|e| Fail::Err(coded("err_recipe_file", &[&e.to_string()], format!("The document could not be read: {e}"))))?
+            .map_err(Fail::Err)
     }
 
     async fn exec_input(&mut self) -> Result<String, Fail> {

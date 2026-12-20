@@ -116,6 +116,8 @@ pub(super) fn load_layer(g: &Gguf, i: usize, cfg: &MoeCfg, n_embd: usize) -> Res
 /// The experts of one token from the router scores: softmax over all, the `k` largest (a tie goes to the LOWER index), renormalised to sum 1 when
 /// `norm`, in index order (the order of the sum). The engine's `moe_select`; the wrapper only carries the planted tie bug.
 pub(crate) fn select(logits: &[f32], k: usize, norm: bool) -> Vec<(usize, f32)> {
+    // defect 2 lives here and not at the call: in the logits it is equivalent (post_ffw_norm_2 cancels a per-token scalar), so only the router test sees it
+    let norm = norm && !plant(2);
     if plant(11) {
         let r: Vec<f32> = logits.iter().rev().copied().collect();
         let n = r.len();
@@ -168,7 +170,7 @@ impl Model {
                 }
             }
             let k = if plant(14) { m.n_used - 1 } else { m.n_used };
-            let sel = select(&moe_logits(&m.gate_inp, &h), k, !plant(2));
+            let sel = select(&moe_logits(&m.gate_inp, &h), k, true);
             picks.push(
                 sel.iter()
                     .enumerate()
@@ -201,13 +203,14 @@ impl Model {
         // experts in index order, so a token adds them in the same order whatever the batch (defect 13: reversed in a batch)
         let mut acc = vec![0.0f32; n * d];
         let order: Vec<usize> = if plant(13) && n > 1 { (0..m.n_expert).rev().collect() } else { (0..m.n_expert).collect() };
+        self.moe_hint_users(&m.experts, &users);
         for e in order {
             let list = &users[e];
             if list.is_empty() {
                 continue;
             }
             let mc = list.len();
-            let ex = &m.experts[e];
+            let ex = self.moe_expert(&m.experts[e]);
             let hin: Vec<f32> = list.iter().flat_map(|&(i, _)| xn2[i * d..(i + 1) * d].iter().copied()).collect();
             let (mut gate, mut up, mut down) = (vec![0.0f32; mc * nf], vec![0.0f32; mc * nf], vec![0.0f32; mc * d]);
             let (gt, ut) = if plant(1) { (&ex.up, &ex.gate) } else { (&ex.gate, &ex.up) };

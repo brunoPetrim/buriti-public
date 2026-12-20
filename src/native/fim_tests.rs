@@ -17,7 +17,7 @@ fn loaded(path: &std::path::Path) -> Loaded {
     let model = Model::load_with(path, false).expect("carregar modelo");
     let session = Mutex::new(model.new_session(512));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-    Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None }
+    Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None }
 }
 
 fn engine_with(main: Loaded, fim: FimState) -> (NativeEngine, Arc<Loaded>) {

@@ -253,11 +253,23 @@ fn spec_bench() {
     for_each_real(|_, m| bench_one(m));
 }
 
+/// Document-like prompts for the benchmark (ROADMAP 120): one that asks to copy from the document and one that asks for new text.
+fn bench_prompts(m: &Model) -> Vec<(&'static str, Vec<u32>)> {
+    const DOC: &str = "The city library opens at nine in the morning and closes at six in the evening, except on Thursdays, when it stays open until nine. \
+Members may borrow up to eight books for three weeks and renew each one twice, unless another member has reserved it. A fine of twenty cents a day applies to late returns, \
+but it is never higher than the price of the book. The reading room on the second floor is reserved for quiet study, and the meeting room can be booked online two weeks in advance. \
+Children under ten must be accompanied by an adult. Lost cards are replaced for two euros at the front desk, where staff also help with printing and scanning.";
+    let mut v = real_prompts(m);
+    v.push(("doc-quote", chat(m, &format!("Here is a document:\n\n{DOC}\n\nQuote, word for word, the two sentences about borrowing books and fines."))));
+    v.push(("doc-question", chat(m, &format!("Here is a document:\n\n{DOC}\n\nWhen is the library open on Thursdays? Explain in your own words."))));
+    v
+}
+
 fn bench_one(m: &Model) {
     let max_new: usize = std::env::var("BURITI_TEST_NEW").ok().and_then(|v| v.parse().ok()).unwrap_or(128);
     let rounds: usize = std::env::var("BURITI_TEST_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
     for (sname, s) in [("greedy", sampling(0.0, 1.0, None)), ("chat-default", sampling(0.7, 1.05, Some(42)))] {
-        for (pname, prompt) in real_prompts(m) {
+        for (pname, prompt) in bench_prompts(m) {
             let (mut off, mut on) = (Vec::new(), Vec::new());
             let mut st = spec::Stats::default();
             let mut same = true;

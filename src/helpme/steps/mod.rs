@@ -17,6 +17,7 @@ use super::{golden::Tok, job::Job};
 use crate::{config::Settings, report::Private, server::{active, Shared}};
 
 pub mod api;
+pub mod extra;
 pub mod gpu;
 pub mod llama;
 pub mod machine;
@@ -41,6 +42,21 @@ perfect for a small market on Saturdays. The architect suggested using the old t
 The budget was small, so the work was split into three phases: first the roof and the windows, then the shelves and the heating, and finally the workshop and the market. \
 Volunteers promised to help on weekends, and a local bakery offered to sell coffee and bread at the entrance. The mayor said that the library should open before the \
 next winter, because the town wanted a warm place where neighbours could meet, read and learn together.";
+
+/// The prompt of speed round `round` (from 0). The round number comes first, so that apart from the chat template's own first tokens
+/// no round (and no earlier request of the battery) shares a prefix with it that an engine could take from its cache.
+pub fn speed_prompt(round: usize) -> String {
+    format!("{}. {}", round + 1, SPEED_TEXT)
+}
+
+/// The `threads` setting that makes llama-server use as many threads as the own engine. Left at 0, llama-server picks the physical
+/// cores and the own engine every thread of the CPU, and the two speeds would not be measured alike.
+pub fn same_threads(configured: u32) -> u32 {
+    if plant_hmspeed(3) {
+        return configured;
+    }
+    crate::parallel::engine_threads(configured) as u32
+}
 
 /// Where a request goes: the program itself, a child instance or llama.cpp's own server.
 #[derive(Clone, Debug)]
@@ -70,6 +86,8 @@ pub struct Speed {
     pub prompt_tokens: u64,
     pub gen_tokens: u64,
     pub ttft_s: f64,
+    /// when the last piece of text arrived: generation is timed up to here, so that nothing a server does after its last token counts
+    pub last_s: f64,
     pub total_s: f64,
 }
 
@@ -78,7 +96,8 @@ impl Speed {
         (self.ttft_s > 0.0 && self.prompt_tokens > 0).then(|| self.prompt_tokens as f64 / self.ttft_s)
     }
     pub fn gen_tps(&self) -> Option<f64> {
-        let dt = self.total_s - self.ttft_s;
+        let end = if plant_hmspeed(2) { self.total_s } else { self.last_s };
+        let dt = end - self.ttft_s;
         (self.gen_tokens >= 8 && dt > 0.0).then(|| (self.gen_tokens - 1) as f64 / dt)
     }
 }
@@ -168,7 +187,7 @@ impl Ctx {
             if r.status().as_u16() != 200 {
                 return Err(format!("status {}", r.status().as_u16()));
             }
-            let (mut buf, mut ttft, mut usage) = (String::new(), None::<f64>, (0u64, 0u64));
+            let (mut buf, mut ttft, mut last, mut usage) = (String::new(), None::<f64>, 0.0f64, (0u64, 0u64));
             while let Some(c) = r.chunk().await.map_err(|e| e.to_string())? {
                 buf.push_str(&String::from_utf8_lossy(&c));
                 while let Some(p) = buf.find("\n\n") {
@@ -176,8 +195,9 @@ impl Ctx {
                     for line in block.lines() {
                         let Some(d) = line.strip_prefix("data:") else { continue };
                         let Ok(v) = serde_json::from_str::<Value>(d.trim()) else { continue };
-                        if ttft.is_none() && v["choices"][0]["delta"]["content"].as_str().is_some_and(|s| !s.is_empty()) {
-                            ttft = Some(t0.elapsed().as_secs_f64());
+                        if has_text(&v["choices"][0]["delta"]) {
+                            last = t0.elapsed().as_secs_f64();
+                            ttft.get_or_insert(last);
                         }
                         if v["usage"]["completion_tokens"].is_u64() {
                             usage = (v["usage"]["prompt_tokens"].as_u64().unwrap_or(0), v["usage"]["completion_tokens"].as_u64().unwrap_or(0));
@@ -186,7 +206,9 @@ impl Ctx {
                 }
             }
             let total = t0.elapsed().as_secs_f64();
-            Ok(Speed { prompt_tokens: usage.0, gen_tokens: usage.1, ttft_s: ttft.unwrap_or(total), total_s: total })
+            // no first token seen: there is no time to first token, so neither speed can be told apart
+            let Some(ttft) = ttft else { return Err("no text came back in the stream".to_string()) };
+            Ok(Speed { prompt_tokens: usage.0, gen_tokens: usage.1, ttft_s: ttft, last_s: last, total_s: total })
         };
         match self.job.or_stop(fut).await {
             None => Err(STOPPED.to_string()),
@@ -199,6 +221,7 @@ impl Ctx {
     /// Stops both engines and forgets any fall back (what `POST /api/engine/stop` does).
     pub async fn stop_engine(&self) {
         crate::fallback::clear(&self.st.engines);
+        crate::resident::unload_all(&self.st).await;
         self.st.engines.llama.stop().await;
         self.st.engines.native.stop().await;
     }
@@ -249,6 +272,19 @@ impl Ctx {
 pub fn clip(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(n).collect()
+}
+
+/// Does this delta of a streamed answer carry generated text? llama-server sends the thinking of a model that thinks aloud (Qwen3...)
+/// as `reasoning_content`, not as `content`: both count, or a 48-token answer that is all thinking never has a "first token".
+fn has_text(delta: &Value) -> bool {
+    let full = |k: &str| delta[k].as_str().is_some_and(|s| !s.is_empty());
+    full("content") || (full("reasoning_content") && !plant_hmspeed(1))
+}
+
+/// Test-only, `BURITI_PLANT_A27_HMSPEED=<n>`: 1 ignores `reasoning_content` again (the defect of the first battery run), 2 times the
+/// generation up to the end of the stream, 3 leaves llama-server its own thread count. Never true outside tests.
+fn plant_hmspeed(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A27_HMSPEED").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
 fn merge(body: &mut Value, extra: Option<Value>) {

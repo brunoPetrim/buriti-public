@@ -45,7 +45,7 @@ pub fn files() -> Vec<Value> {
 /// The packages the app downloads from GitHub: not in `files` because their hash is read from GitHub at download time.
 fn packages() -> Value {
     json!([
-        { "kind": "llama.cpp", "folder": "engine", "releases": "https://api.github.com/repos/ggml-org/llama.cpp/releases",
+        { "kind": "llama.cpp", "folder": "engine", "releases": download::RELEASES_URL,
           "asset_suffix": { "cpu": download::engine_asset_suffix("cpu").ok(), "vulkan": download::engine_asset_suffix("vulkan").ok() },
           "note": "the asset is named llama-<tag>-<suffix>; the app takes the SHA-256 from the digest of the GitHub release; extract the WHOLE archive into the folder (llama-server and its libraries side by side)" },
         { "kind": "whisper.cpp", "folder": "whisper-engine", "releases": "https://api.github.com/repos/ggml-org/whisper.cpp/releases",

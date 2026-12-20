@@ -1021,10 +1021,14 @@ async fn run(st: &Shared, kind: Kind, conv: Conv, raw: &[u8], t0: Instant) -> Re
         let keep = crate::idle::parse_keep_alive(&conv.chat).ok().flatten();
         return match openai::ready_engine_for(st, model_req.as_deref()).await {
             Ok((e, lease)) => {
+                let served = lease.served();
                 drop(lease);
                 e.apply_keep_alive(keep).await;
                 let unload = keep == Some(crate::idle::KeepAlive::For(std::time::Duration::ZERO));
-                let model = openai::model_id(&*st.settings.read().await);
+                let model = match served {
+                    Some(m) => m,
+                    None => openai::model_id(&*st.settings.read().await),
+                };
                 let mut o = frame(kind, &model, "", "", &[]);
                 o["done"] = json!(true);
                 o["done_reason"] = json!(if unload { "unload" } else { "load" });
@@ -1038,9 +1042,9 @@ async fn run(st: &Shared, kind: Kind, conv: Conv, raw: &[u8], t0: Instant) -> Re
         chat["model"] = json!(m);
     }
     let is_chat = conv.completion.is_none();
-    let (upstream, tool): (ByteStream, Option<ToolPlan>) = match &conv.completion {
+    let (upstream, tool, served): (ByteStream, Option<ToolPlan>, Option<String>) = match &conv.completion {
         None => match openai::start_chat(st, chat, raw_for_tools(raw)).await {
-            Ok(run) => (run.upstream, run.tool),
+            Ok(run) => (run.upstream, run.tool, run.served),
             Err(r) => return convert_error(r).await,
         },
         Some((prompt, suffix)) => {
@@ -1058,14 +1062,18 @@ async fn run(st: &Shared, kind: Kind, conv: Conv, raw: &[u8], t0: Instant) -> Re
                 sampling: sampling_of(&chat),
                 max_prompt_tokens: suffix.as_ref().map(|_| crate::engine::FIM_DEFAULT_PROMPT_TOKENS),
             };
+            let served = lease.served();
             match engine.complete(req).await {
-                Ok(s) => (lease.hold(s), None),
+                Ok(s) => (lease.hold(s), None, served),
                 Err(e) => return convert_error(openai::engine_failure(e)).await,
             }
         }
     };
     let started = Instant::now();
-    let model = openai::model_id(&*st.settings.read().await);
+    let model = match served {
+        Some(m) => m,
+        None => openai::model_id(&*st.settings.read().await),
+    };
     let timing = Timing { t0, started };
     let mut acc = Acc::new(conv.think, tool);
     let events: Pin<Box<dyn Stream<Item = Value> + Send>> = Box::pin(sse_events(upstream));
@@ -1363,7 +1371,8 @@ async fn show(State(st): State<Shared>, raw: Bytes) -> Response {
 async fn ps(State(st): State<Shared>) -> Response {
     let loaded = openai::model_id(&*st.settings.read().await);
     let e = active(&st).await;
-    if loaded.is_empty() || e.status().await.state != "ready" {
+    let extras = crate::resident::loaded(&st).await;
+    if (loaded.is_empty() || e.status().await.state != "ready") && extras.is_empty() {
         return Json(json!({ "models": [] })).into_response();
     }
     let all = local_models(&st, &loaded);
@@ -1371,7 +1380,19 @@ async fn ps(State(st): State<Shared>) -> Response {
     let l = all.iter().find(|l| l.name == loaded);
     let d = l.map(details).unwrap_or_else(|| json!({ "parent_model": "", "format": "gguf", "family": "", "families": null, "parameter_size": "", "quantization_level": quant_of(&loaded) }));
     let dg = l.map(digest).unwrap_or_default();
-    Json(json!({ "models": [{ "name": loaded, "model": loaded, "size": size, "digest": dg, "details": d, "expires_at": crate::devpanel::expires_at(e.keep_info().as_ref(), crate::devpanel::now_secs()), "size_vram": 0 }] })).into_response()
+    let mut models = vec![];
+    if !loaded.is_empty() && e.status().await.state == "ready" {
+        models.push(json!({ "name": loaded, "model": loaded, "size": size, "digest": dg, "details": d, "expires_at": crate::devpanel::expires_at(e.keep_info().as_ref(), crate::devpanel::now_secs()), "size_vram": 0 }));
+    }
+    // the extra resident models
+    for x in extras {
+        let l = all.iter().find(|l| l.name == x.model);
+        let d = l.map(details).unwrap_or_else(|| json!({ "parent_model": "", "format": "gguf", "family": "", "families": null, "parameter_size": "", "quantization_level": quant_of(&x.model) }));
+        let dg = l.map(digest).unwrap_or_default();
+        let size = crate::fit::weights_bytes_of(&st.paths.models.join(&x.model));
+        models.push(json!({ "name": x.model, "model": x.model, "size": size, "digest": dg, "details": d, "expires_at": crate::devpanel::expires_at(x.info.as_ref(), crate::devpanel::now_secs()), "size_vram": 0 }));
+    }
+    Json(json!({ "models": models })).into_response()
 }
 
 /// `GET /api/version`: Buriti's own version (not an Ollama one).

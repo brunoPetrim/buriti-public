@@ -29,6 +29,8 @@ use crate::{
     server::{router, AppState, Engines},
 };
 
+mod i2v;
+
 const TOKEN: &str = "tok-videogen-test";
 const KEY: &str = "key-videogen-test";
 const SECRET: &str = "SECRET-PROMPT-MARKER-4417";
@@ -335,7 +337,8 @@ async fn bad_requests_are_refused_with_a_coded_error_and_nothing_starts() {
         (json!({ "steps": 0 }), 400, "err_vid_param"),
         (json!({ "guidance": 99 }), 400, "err_vid_param"),
         (json!({ "seed": u64::MAX }), 400, "err_vid_param"),
-        (json!({ "image": "AAAA" }), 400, "err_vid_param"),
+        (json!({ "image": "AAAA" }), 400, "err_vid_image"),
+        (json!({ "image": 5 }), 400, "err_vid_image"),
         (json!({ "prompt": "" }), 400, "err_vid_prompt"),
         (json!({ "prompt": 5 }), 400, "err_vid_prompt"),
         (json!({ "prompt": "nude child" }), 400, "err_vid_blocked"),
@@ -529,6 +532,8 @@ async fn a_cancel_stops_the_job_within_a_step_and_leaves_no_result() {
 /// Fails with `=10` (delete during generation).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_model_that_is_making_a_video_cannot_be_deleted_but_an_idle_one_can() {
+    // the comparison test runs a comparison with this same catalog entry for a moment (`compare::video::uses_model` is process-wide)
+    let _serial = crate::compare::HTTP_SERIAL.lock().await;
     let r = rig(200).await;
     r.install(tiny());
     r.notice().await;
@@ -649,7 +654,7 @@ fn the_disk_cap_removes_the_oldest_videos_first_and_keeps_the_recipes() {
     let h = HistoryStore::open(dir.join("history"), &dir.join("key.bin")).unwrap();
     let g = Gallery::of(&h);
     g.set_settings(Some(true), Some(1)).unwrap();
-    let recipe = |n: u64| Recipe { id: format!("{n:016x}"), created: n, prompt: "p".into(), negative: None, seed: n, steps: 1, guidance: 5.0, model: "m".into(), width: 64, height: 32, frames: 9, fps: 8, engine: "t".into(), has_video: false, bytes: 0, content_type: "video/mp4".into() };
+    let recipe = |n: u64| Recipe { id: format!("{n:016x}"), created: n, prompt: "p".into(), negative: None, seed: n, steps: 1, guidance: 5.0, model: "m".into(), width: 64, height: 32, frames: 9, fps: 8, engine: "t".into(), has_video: false, bytes: 0, content_type: "video/mp4".into(), from_picture: false };
     let big = vec![7u8; 600 * 1024];
     for n in 1..=3u64 {
         assert!(g.record(recipe(n), &big).unwrap());

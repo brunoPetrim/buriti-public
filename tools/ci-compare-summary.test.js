@@ -24,7 +24,7 @@ const variant = (label, o = {}) => ({
 // a compare.json; `models` is [{id,title,variants:[...]}]
 function block({ os: ros = "Linux", arch = "X64", cpu = "Fake CPU @ 2.00GHz", flags = ["AVX2"], models, suite = "dense", ci = true, at = "2026-12-05T10:00:00Z", extra = {} }) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "sum-"));
-  fs.writeFileSync(path.join(d, "compare.json"), JSON.stringify({ schema: C.SCHEMA, suite, llama_cpp: { tag: "b12606", sha256_verified: true, members: 62 }, machine: { cpu_model: cpu, platform: "linux", arch: "x64", logical_cores: 4, ram_gib: 16, cpu_flags_present: flags }, conditions: { threads: 4, summary: "s" }, models, ...extra }));
+  fs.writeFileSync(path.join(d, "compare.json"), JSON.stringify({ schema: C.SCHEMA, suite, llama_cpp: { tag: "b13526", sha256_verified: true, members: 62 }, machine: { cpu_model: cpu, platform: "linux", arch: "x64", logical_cores: 4, ram_gib: 16, cpu_flags_present: flags }, conditions: { threads: 4, summary: "s" }, models, ...extra }));
   const env = ci ? { GITHUB_ACTIONS: "true", RUNNER_OS: ros, RUNNER_ARCH: arch, GITHUB_RUN_ID: "42", GITHUB_REPOSITORY: "o/r", BURITI_CI_JOB_NAME: "job " + ros + arch } : {};
   const rep = R.buildReport(d, env);
   rep.generated_at = at;
@@ -40,7 +40,7 @@ test("the hook of ci-report: the comparison section is in the block, with the CI
   assert.strictEqual(v.json.comparison.status, "measured");
   assert.ok(v.json.not_covered.some((x) => /RATIO own engine/.test(x)), "the comparison's own 'not covered' list, not 'no third-party binary'");
   assert.ok(!v.json.not_covered.some((x) => /downloads and runs no third-party binary/.test(x)));
-  assert.match(b, /Comparison with llama.cpp b12606/);
+  assert.match(b, /Comparison with llama.cpp b13526/);
 });
 test("a verified block is merged: platform, CPU, tables and the numbers", () => {
   const r = S.buildReport(texts(block({ models: dense(120, 100) })));
@@ -140,7 +140,7 @@ test("the draft sentences carry the CPU, the threads, the conditions and the lim
   assert.match(d, /Fake CPU @ 2.00GHz/);
   assert.match(d, /4 threads/);
   assert.match(d, /prefill 123%/);
-  assert.match(d, /llama.cpp b12606/);
+  assert.match(d, /llama.cpp b13526/);
   assert.match(d, /shared virtual machines/);
   assert.match(r.text, /Honest limits/);
 });

@@ -496,7 +496,12 @@ const PLANTS = [
   ["a negative seed is accepted", `if (!/^\\d{1,16}$/.test(t) || Number(t) > (max || IMG_LIMITS.seed_max)) return { ok: false };`, `if (Number(t) > (max || IMG_LIMITS.seed_max)) return { ok: false };`, (X) => fieldsScenario(X)],
   ["an empty prompt can start", `if (!String(st.prompt || "").trim()) return "cmp_img_why_prompt";`, ``, (X) => whyScenario(X)],
   ["two models with no common size can start", `if (!commonSizes(ma, mb).length) return "cmp_img_why_size";`, ``, (X) => whyScenario(X)],
-  ["a model that does not fit can start", `if ([ma, mb].some((m) => m.fit && m.fit.verdict === "no_fit")) return "cmp_img_why_ram";`, ``, (X) => whyScenario(X)],
+  ["a model that does not fit can start", `if ([ma, mb].some((m) => m.fit && m.fit.verdict === "no_fit" && !m.can_free)) return "cmp_img_why_ram";`, ``, (X) => whyScenario(X)],
+  ["unloading the chat model does not help to start", `&& !m.can_free)) return "cmp_img_why_ram";`, `)) return "cmp_img_why_ram";`, (X) => memoryScenario(X)],
+  ["load and draw time are one line", `s.load_ms != null && s.draw_ms != null`, `false`, (X) => memoryScenario(X)],
+  ["the speed counts the load time", `const draw = a.draw_ms > 0 && b.draw_ms > 0;`, `const draw = false;`, (X) => memoryScenario(X)],
+  ["the unload is said on every poll", `&& !(prev && prev.run === next.run && prev.chat_unloaded));`, `);`, (X) => memoryScenario(X)],
+  ["the unload does not repaint", `v.decoder, !!v.chat_unloaded]`, `v.decoder]`, (X) => memoryScenario(X)],
   ["the same model twice can start", `if (st.a === st.b) return "cmp_img_why_same";`, ``, (X) => whyScenario(X)],
   ["a time before the picture is over", `if (s.total_ms != null) out.push({ key: "cmp_img_m_time"`, `if (true) out.push({ key: "cmp_img_m_time"`, (X) => metricsScenario(X)],
   ["a verdict when a picture failed", `a.status !== "done" || b.status !== "done" || `, ``, (X) => metricsScenario(X)],
@@ -508,6 +513,27 @@ const PLANTS = [
   ["End does not go to the last tab", `if (key === "End") return n - 1;`, ``, (X) => tabKeysScenario(X)],
   ["right-to-left does not swap the arrows", `(key === "ArrowRight") !== !!rtl`, `(key === "ArrowRight")`, (X) => tabKeysScenario(X)],
 ];
+// A27-E7: the chat model unloaded for memory, and the load time apart from the draw time
+function memoryScenario(X) {
+  const big = M("big", { fit: { verdict: "no_fit" }, can_free: true });
+  assert.equal(X.whyNotStartImg({ cat: { ready: true, models: [M1, big] }, a: "m1", b: "big", prompt: "x", running: false }), "", "can start: the chat model will be unloaded");
+  const s = { status: "done", total_ms: 9000, load_ms: 5000, draw_ms: 4000, size: 256, steps: 2, seed: 1 };
+  assert.deepEqual(X.imgMetrics(s).slice(0, 2), [{ key: "cmp_img_m_load", vars: { v: X.fmtMs(5000) } }, { key: "cmp_img_m_draw", vars: { v: X.fmtMs(4000) } }]);
+  assert.equal(X.imgMetrics(Object.assign({}, s, { load_ms: null, draw_ms: null }))[0].key, "cmp_img_m_time");
+  const v = (a, b) => ({ status: "done", sides: [Object.assign({ name: "A", status: "done" }, a), Object.assign({ name: "B", status: "done" }, b)] });
+  assert.deepEqual(X.imgSpeedNote(v({ total_ms: 9000, draw_ms: 2000 }, { total_ms: 6000, draw_ms: 4000 })), { key: "cmp_img_faster_draw", vars: { name: "A", x: "2.0" } });
+  assert.equal(X.imgSpeedNote(v({ total_ms: 9000, draw_ms: null }, { total_ms: 3000, draw_ms: 3000 })).key, "cmp_img_faster");
+  const run = { run: 1, status: "running", sides: [] };
+  const freed = Object.assign({}, run, { chat_unloaded: true });
+  assert.equal(X.imgUnloadedNow(null, freed), true);
+  assert.equal(X.imgUnloadedNow(run, freed), true);
+  assert.equal(X.imgUnloadedNow(freed, freed), false, "once per run");
+  assert.equal(X.imgUnloadedNow(freed, Object.assign({}, freed, { run: 2 })), true);
+  assert.equal(X.imgUnloadedNow(null, run), false);
+  assert.notEqual(X.imgViewSig(run), X.imgViewSig(freed));
+}
+test("memory and time: the unload is said once, load and draw apart", () => memoryScenario(loadLogic(SRC)));
+
 for (const [name, from, to, scenario] of PLANTS) {
   test("planted bug is caught: " + name, () => {
     assert.ok(SRC.includes(from), "the text to mutate is in the source: " + from);

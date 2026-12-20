@@ -98,6 +98,11 @@ pub struct Mel {
 }
 
 pub fn log_mel(samples: &[f32], n_mel: usize, bug: MelBug) -> Result<Mel, String> {
+    log_mel_with(samples, n_mel, None, bug)
+}
+
+/// `log_mel` with the filter bank of a model file (`n_mel x 201`, row per band) instead of the computed one.
+pub fn log_mel_with(samples: &[f32], n_mel: usize, file_filters: Option<&[f32]>, bug: MelBug) -> Result<Mel, String> {
     if samples.is_empty() {
         return Err("the audio is empty".into());
     }
@@ -127,7 +132,11 @@ pub fn log_mel(samples: &[f32], n_mel: usize, bug: MelBug) -> Result<Mel, String
     let theta = |q: usize| 2.0 * std::f64::consts::PI * q as f64 / N_FFT as f64;
     let cos: Vec<f32> = (0..N_FFT).map(|q| theta(q).cos() as f32).collect();
     let sin: Vec<f32> = (0..N_FFT).map(|q| theta(q).sin() as f32).collect();
-    let filters = mel_filters(n_mel, bug);
+    let filters = match file_filters {
+        Some(f) if f.len() == n_mel * N_BINS && f.iter().all(|v| v.is_finite() && v.abs() < 1e6) => f.to_vec(),
+        Some(_) => return Err("the model file has invalid mel filters".into()),
+        None => mel_filters(n_mel, bug),
+    };
     // each filter is non-zero only in a short range of bins
     let span: Vec<(usize, usize)> = (0..n_mel)
         .map(|m| {

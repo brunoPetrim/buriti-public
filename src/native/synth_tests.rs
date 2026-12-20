@@ -1,20 +1,25 @@
 //! Loader smoke test over the synthetic mini models of `tools/gguf-synth.js` (round a24, ROADMAP item 11). The files are written by the node
-//! tool and committed in `tools/fixtures/synth/` (30 to 60 KB each, byte-for-byte what the tool writes: `tools/gguf-synth.test.js` checks that and
+//! tool and committed in `tools/fixtures/synth/` (29 to 140 KB each, byte-for-byte what the tool writes: `tools/gguf-synth.test.js` checks that and
 //! checks the tool against an independent GGUF parser and against the tensor names and keys of these loaders). Here every architecture of the
 //! table must LOAD with the real loader, run a prompt token by token and in one batch with identical logits (principle 1), finite logits, the same
-//! result twice, and a load with the repacked layout must also run. There is NO f64 reference here: the weights are pseudo-random and the
-//! per-architecture references of the other test files are written for their own weight generators; this test only proves that the names, shapes,
+//! result twice, and a load with the repacked layout must also run. The f64 reference of the dense-graph fixtures is in `synth_ref_tests.rs`
+//! and the one of lfm2, lfm3, qwen35, deepseek2 and gpt-oss in `synth_ref2_tests.rs`; this file proves that the names, shapes,
 //! keys and the vocabulary a new architecture needs are accepted end to end and that the paths agree with each other.
 //!
 //! Planted bugs (`BURITI_PLANT_A24_SYNTH=n`, read under `cfg(test)`): 1 the file is cut by 64 bytes (the load must refuse it: the load check);
 //! 2 a NaN in the logits of the sequential run (the finite check); 3 the batch gets another token than the sequential run (the batch == sequential check).
 //!
-//! Not covered: a real model, tokenisation and chat template against llama.cpp, the GPU, speed, qwen35 / mistral3 / deepseek2 / lfm3 (not in the table yet).
+//! Not covered: a real model, tokenisation and chat template against llama.cpp, the GPU, speed, the MoE variants of qwen35 / lfm2, granitemoe.
 
 use super::*;
 
+#[path = "synth_ref_tests.rs"]
+mod reference;
+#[path = "synth_ref2_tests.rs"]
+mod reference2;
+
 /// (architecture, layers, embedding width) of the committed fixtures, written by hand from `tools/gguf-arch-table.json`.
-const FIXTURES: [(&str, usize, usize); 8] = [
+const FIXTURES: [(&str, usize, usize); 16] = [
     ("llama", 2, 32),
     ("qwen2", 2, 32),
     ("qwen3", 2, 32),
@@ -23,6 +28,14 @@ const FIXTURES: [(&str, usize, usize); 8] = [
     ("gemma3", 2, 32),
     ("gemma4", 2, 32),
     ("lfm2", 5, 32),
+    ("phi3", 2, 32),
+    ("olmoe", 2, 32),
+    ("granite", 2, 32),
+    ("mistral3", 2, 32),
+    ("qwen35", 4, 32),
+    ("deepseek2", 3, 32),
+    ("lfm3", 5, 32),
+    ("gpt-oss", 2, 32),
 ];
 
 fn plant() -> u32 {

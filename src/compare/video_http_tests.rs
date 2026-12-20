@@ -194,6 +194,79 @@ async fn refuse(r: &Rig, b: Value, want: &str) {
     assert_eq!((code, code_in(&v).as_str()), (400, want), "{b}: {v}");
 }
 
+/// A POST that keeps the body as text (the codes of the Create routes are read with `errcode::code_of`).
+async fn post_text(r: &Rig, path: &str, body: &Value) -> (u16, String) {
+    let resp = client().post(format!("http://127.0.0.1:{}/api{path}", r.port)).header("X-Buriti-Token", "t").json(body).send().await.expect("request");
+    (resp.status().as_u16(), resp.text().await.unwrap_or_default())
+}
+
+fn create_code(body: &str) -> String {
+    crate::errcode::code_of(body).unwrap_or_else(|| format!("not coded: {body}"))
+}
+
+/// While a video comparison runs on this server, Create image and Create video answer busy at their own routes (not only
+/// `blocks_others` says so). Fails with `BURITI_PLANT_A23_VIDEO=22` (video) and `=24` (image).
+async fn create_routes_wait_for_the_comparison(r: &Rig) {
+    // Create image: a fake engine and the test model installed, so only the hook can refuse
+    let ib: Arc<dyn crate::imagegen::ImageBackend> = Arc::new(crate::imagegen::FakeBackend { step_ms: 5 });
+    crate::imagegen::tests::OVERRIDES.lock().unwrap().push((r.port, Some(ib)));
+    crate::imagegen::api::RAM_OVERRIDE.lock().unwrap().push((r.port, 64_000, Some(60_000)));
+    let ie = &crate::imagegen::catalog::TEST_ENTRY;
+    let d = crate::imagegen::catalog::folder_of(&r.dir.join("models"), ie.id);
+    std::fs::create_dir_all(&d).unwrap();
+    for f in ie.files {
+        std::fs::write(d.join(f.name), b"x").unwrap();
+    }
+    let (s, b) = post_text(r, "/imagegen/generate", &json!({ "model": ie.id, "prompt": "a cat", "steps": 1, "size": "256x256" })).await;
+    assert_eq!((s, create_code(&b).as_str()), (409, "err_img_busy"), "Create image waits for the video comparison: {b}");
+
+    // Create video: the same, with its own notice read
+    let vb: Arc<dyn crate::videogen::VideoBackend> = Arc::new(crate::videogen::FakeBackend { step_ms: 5 });
+    crate::videogen::tests::OVERRIDES.lock().unwrap().push((r.port, Some(vb)));
+    crate::videogen::api::RAM_OVERRIDE.lock().unwrap().push((r.port, 64_000, Some(60_000)));
+    install_test_video(r);
+    let (s, b) = post_text(r, "/videogen/notice", &json!({})).await;
+    assert_eq!(s, 200, "{b}");
+    let (s, b) = post_text(r, "/videogen/generate", &json!({ "model": crate::videogen::catalog::TEST_ENTRY.id, "prompt": "a small red house", "steps": 2, "size": "64x32", "frames": 9, "seed": 3 })).await;
+    assert_eq!((s, create_code(&b).as_str()), (409, "err_vid_busy"), "Create video waits for the video comparison: {b}");
+}
+
+fn install_test_video(r: &Rig) {
+    let e = &crate::videogen::catalog::TEST_ENTRY;
+    let d = crate::videogen::catalog::folder_of(&r.dir.join("models"), e.id);
+    std::fs::create_dir_all(&d).unwrap();
+    for f in e.files {
+        std::fs::write(d.join(f.name), b"x").unwrap();
+    }
+}
+
+/// A model that a video comparison is using cannot be deleted; after it, it can. Fails with `BURITI_PLANT_A23_VIDEO=23`.
+/// The videogen test that deletes the same catalog entry takes `HTTP_SERIAL` too.
+async fn delete_waits_for_the_comparison(r: &Rig) {
+    let id = crate::videogen::catalog::TEST_ENTRY.id;
+    install_test_video(r);
+    let e: Arc<dyn VideoEngine> = r.be.clone();
+    let host: Arc<dyn video::VidHost> = Arc::new(FakeHost::new(vec![x(), info(id, 8, 24, 48, &[(256, 160)], 1, 2)], Some(e)));
+    HOSTS.lock().unwrap().push((r.port, host)); // the latest entry of a port wins
+    r.be.slow_on.store(true, Ordering::SeqCst);
+    let mut b = body("vx", id);
+    b["confirm_long"] = json!(true);
+    let (code, v) = call(r, "POST", "/compare/video/run", Some(b)).await;
+    assert_eq!(code, 200, "{v}");
+    wait_for(r, &["running"]).await;
+    let (s, t) = post_text(r, "/videogen/delete", &json!({ "id": id })).await;
+    assert_eq!((s, create_code(&t).as_str()), (409, "err_vid_in_use"), "the comparison uses the model: {t}");
+    assert!(crate::videogen::catalog::folder_of(&r.dir.join("models"), id).exists());
+    let (code, _) = call(r, "POST", "/compare/video/cancel", None).await;
+    assert_eq!(code, 200);
+    wait_for(r, &["cancelled", "done", "failed"]).await;
+    wait_idle(r).await;
+    r.be.slow_on.store(false, Ordering::SeqCst);
+    let (s, t) = post_text(r, "/videogen/delete", &json!({ "id": id })).await;
+    assert_eq!(s, 200, "{t}");
+    assert!(!crate::videogen::catalog::folder_of(&r.dir.join("models"), id).exists());
+}
+
 #[tokio::test]
 async fn the_video_compare_routes_through_http() {
     let _serial = super::HTTP_SERIAL.lock().await;
@@ -342,6 +415,7 @@ async fn the_video_compare_routes_through_http() {
     assert_eq!((code, code_in(&v).as_str()), (409, "err_cmp_busy"), "the text comparison waits too: {v}");
     let (code, v) = call(&r, "POST", "/compare/images/run", Some(json!({ "model_a": "x", "model_b": "y", "prompt": "hi" }))).await;
     assert_eq!((code, code_in(&v).as_str()), (409, "err_cmp_img_busy"), "the image comparison waits too: {v}");
+    create_routes_wait_for_the_comparison(&r).await;
     // cancel stops the clip in progress and the second one never starts
     let t0 = std::time::Instant::now();
     let (code, _) = call(&r, "POST", "/compare/video/cancel", None).await;
@@ -366,6 +440,8 @@ async fn the_video_compare_routes_through_http() {
     assert_eq!(code, 200);
     let v = wait_for(&r, &["done", "failed", "cancelled"]).await;
     assert_eq!(status_of(&v), "done");
+
+    delete_waits_for_the_comparison(&r).await;
 
     let _ = std::fs::remove_dir_all(&r.dir);
 }

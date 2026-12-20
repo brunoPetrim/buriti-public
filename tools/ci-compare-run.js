@@ -1,4 +1,4 @@
-// Runner of the llama.cpp comparison workflows (compare-llama-*.yml, D164): own engine against llama.cpp b12606, one model per job.
+// Runner of the llama.cpp comparison workflows (compare-llama-*.yml, D164): own engine against llama.cpp b13526, one model per job.
 //   node tools/ci-compare-run.js plan --suite dense|formats|moe-code|embed-rerank [--models a,b] [--macos true] [--mistral true] [--formats a,b] [--extended true]
 //        prints `matrix=<json>` (for $GITHUB_OUTPUT) and the same on stdout: one entry per (model, platform)
 //   node tools/ci-compare-run.js run --model <id> [--formats a,b] [--float true] [--rounds 5] [--cool 15] [--out ci-out] [--bin target/debug/buriti] ...
@@ -208,6 +208,8 @@ class OwnApp {
 }
 
 // ---------------------------------------------------------------- model files (SHA-256 checked before use)
+// a file entry with a `revision` is downloaded from that commit of the repository, not from `main` (the URL in the json stays equal to src/catalog.rs)
+const pinnedUrl = (spec) => (spec.revision ? spec.url.replace("/resolve/main/", `/resolve/${spec.revision}/`) : spec.url);
 async function fetchFile(spec, dest, out, label) {
   if (fs.existsSync(dest)) {
     const got = await L.sha256File(dest);
@@ -215,7 +217,7 @@ async function fetchFile(spec, dest, out, label) {
     fs.unlinkSync(dest);
   }
   try {
-    const r = await L.downloadVerified(spec.url, dest, { sha256: spec.sha256, bytes: spec.bytes }, { hostSuffixes: ["huggingface.co"], log });
+    const r = await L.downloadVerified(pinnedUrl(spec), dest, { sha256: spec.sha256, bytes: spec.bytes }, { hostSuffixes: ["huggingface.co"], log });
     noteData(out, label, "verified", `${spec.source}; ${r.bytes} bytes; SHA-256 ${r.sha256}; ${r.seconds} s`);
     return dest;
   } catch (e) {
@@ -472,15 +474,57 @@ async function runChatModel(ctx, id, spec, o) {
   return out;
 }
 
+// ---------------------------------------------------------------- WordPiece (BERT) embedders: the own `dump_encoder` test against llama-server
+const WORDPIECE_TEXTS = path.join(__dirname, "fixtures", "wordpiece-texts.json");
+function runProc(cmd, args, { cwd, env, timeoutMs }) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    let o = "";
+    p.stdout.on("data", (d) => (o += d));
+    p.stderr.on("data", (d) => (o += d));
+    const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch (_) {} }, timeoutMs);
+    p.on("error", (e) => { clearTimeout(timer); resolve({ code: null, out: "could not start: " + e.message }); });
+    p.on("close", (code) => { clearTimeout(timer); resolve({ code, out: o }); });
+  });
+}
+// the token ids and the vectors of the own encoder, written by the ignored test `dump_encoder` (our own code)
+async function ownEncoderDumps({ cargo, repo, model, dir, texts = WORDPIECE_TEXTS, timeoutMs = 3600000, cargoArgs = ["test", "--locked", "--bin", "buriti", "dump_encoder", "--", "--ignored", "--nocapture"] }) {
+  const files = {};
+  for (const mode of ["tokens", "embed"]) {
+    const file = path.join(dir, `encoder-${mode}.json`);
+    try { fs.unlinkSync(file); } catch (_) {}
+    const r = await runProc(cargo, cargoArgs, { cwd: repo, env: { BURITI_TEST_MODEL: model, BURITI_TEST_MODE: mode, BURITI_TEST_FILE: texts, BURITI_TEST_OUT: file }, timeoutMs });
+    if (r.code !== 0 || !fs.existsSync(file)) return { ok: false, why: `cargo test dump_encoder (${mode}) exit ${r.code}: ${r.out.split(/\r?\n/).filter((x) => /error|panicked/.test(x)).slice(0, 3).join(" | ").slice(0, 300) || "no output file"}` };
+    files[mode] = file;
+  }
+  return { ok: true, files };
+}
+// the last lines of a comparison script: the report keeps only a few thousand characters of the section
+const shortOutput = (r) => ({ exit: r.code, lines: r.out.split(/\r?\n/).filter((l) => l.trim() && !/^ok /.test(l)).slice(-8).map((l) => l.slice(0, 160)) });
+// the two comparison scripts against a llama-server that is already running on 127.0.0.1 (exit 1 = they differ, which is data)
+async function compareWordpiece(server, dumps) {
+  const ids = await runProc(process.execPath, [path.join(__dirname, "compare-wordpiece-ids.js"), String(server.port), dumps.tokens, WORDPIECE_TEXTS], { timeoutMs: 600000 });
+  const vec = await runProc(process.execPath, [path.join(__dirname, "encoder-compare.js"), "embed", "--mine", dumps.embed, "--server", server.base, "--min-cos", "0.999"], { timeoutMs: 600000 });
+  return { token_ids: shortOutput(ids), vectors: shortOutput(vec) };
+}
+const wordpieceVerdict = (w) => `token ids ${w.token_ids.exit === 0 ? "identical" : w.token_ids.exit === 1 ? "DIFFER" : "not compared"}, hard texts ${w.vectors.exit === 0 ? "all at cosine >= 0.999" : w.vectors.exit === 1 ? "with some text below cosine 0.999 (see the lines)" : "not compared"}`;
+
 async function runEmbed(ctx, id, spec) {
   const models = path.join(ctx.home, "models");
   fs.mkdirSync(models, { recursive: true });
   const f = spec.files.Q8_0;
   const out = { title: spec.title, texts: EMBED_TEXTS.length, skipped: [] };
   const file = localLink(ctx, "Q8_0", f) || await fetchFile(f, path.join(models, f.file), ctx.out, `${id} ${f.file}`);
-  let lv = null, ov = null;
+  let lv = null, ov = null, dumps = null;
+  if (spec.wordpiece) {
+    if (!ctx.cargo) out.skipped.push("WordPiece comparison skipped: cargo is not available or --no-tokens was given");
+    else {
+      const d = await ownEncoderDumps({ cargo: ctx.cargo, repo: ctx.repo, model: file, dir: ctx.data });
+      if (d.ok) dumps = d.files; else out.skipped.push(d.why);
+    }
+  }
   const server = new L.LlamaServer({ bin: ctx.llama.server, root: ctx.llama.root, args: ["-m", file, "-t", String(ctx.threads), "-c", "2048", "-np", "1", "--embedding", ...(ctx.llamaDevice ? ["-dev", "none", "-ngl", "0"] : ["-ngl", "0"]), ...(spec.llama_args || [])] });
-  try { await server.start({ readyMs: 300000 }); lv = await server.embeddings(EMBED_TEXTS); } catch (e) { out.skipped.push("llama.cpp side failed: " + e.message.slice(0, 200)); } finally { await server.stop(); }
+  try { await server.start({ readyMs: 300000 }); lv = await server.embeddings(EMBED_TEXTS); if (dumps) out.wordpiece = await compareWordpiece(server, dumps); } catch (e) { out.skipped.push("llama.cpp side failed: " + e.message.slice(0, 200)); } finally { await server.stop(); }
   const app = new OwnApp({ exe: ctx.exe, home: ctx.home, threads: ctx.threads });
   try { await app.start(); ov = await app.embeddings(f.file, EMBED_TEXTS); out.own_engine_log = app.logLines(); } catch (e) { out.skipped.push("own engine side failed: " + e.message.slice(0, 200)); } finally { await app.stop(); }
   if (lv && ov) {
@@ -494,6 +538,7 @@ async function runEmbed(ctx, id, spec) {
     out.pairwise_similarity_max_abs_diff = C.round(Math.max(...so.map((x, i) => Math.abs(x - sl[i]))), 5);
     out.verdict = out.cosine_own_vs_llama.min >= 0.999 ? "vectors agree (cosine >= 0.999 for every text)" : out.cosine_own_vs_llama.min >= 0.99 ? "close (cosine >= 0.99)" : "DIFFER (a cosine below 0.99)";
   }
+  if (out.wordpiece) out.verdict = [out.verdict, wordpieceVerdict(out.wordpiece)].filter(Boolean).join("; ");
   try { fs.unlinkSync(file); } catch (_) {}
   return out;
 }
@@ -627,7 +672,7 @@ async function runMain(a) {
   let llama;
   const llamaDir = arg(a, "llama-dir", "");
   if (llamaDir) {
-    llama = { root: path.resolve(llamaDir), server: L.findBinary(llamaDir, "llama-server"), bench: L.findBinary(llamaDir, "llama-bench"), tag: "b12606", sha256_verified: false, note: "a folder given by --llama-dir: NOT downloaded or verified by this run (local test only)" };
+    llama = { root: path.resolve(llamaDir), server: L.findBinary(llamaDir, "llama-server"), bench: L.findBinary(llamaDir, "llama-bench"), tag: "b13526", sha256_verified: false, note: "a folder given by --llama-dir: NOT downloaded or verified by this run (local test only)" };
   } else {
     const dl = fs.mkdtempSync(path.join(dataDir, "dl-"));
     const prep = await L.prepareLlama({ manifestPath: path.join(__dirname, "llama-cpp-ci-manifest.txt"), outDir: path.join(dataDir, "llama"), downloadDir: dl, log });
@@ -658,7 +703,7 @@ async function runMain(a) {
   return comp;
 }
 
-module.exports = { variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
+module.exports = { pinnedUrl, ownEncoderDumps, compareWordpiece, wordpieceVerdict, variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

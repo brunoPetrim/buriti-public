@@ -123,10 +123,14 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/apikey", get(apikey_get).post(apikey_regenerate))
         .route("/chats", get(chats_list).post(chat_create))
         .route("/chats/{id}", get(chat_get).put(chat_put).delete(chat_delete))
+        // saved conversation states (A28): size and "clear all"
+        .merge(crate::convstate::routes())
         // rename and import of conversations (a24 x2)
         .merge(crate::import_chats::routes())
         // search in the user's own documents (D104)
         .merge(crate::search::routes())
+        // find photos by a text description (ROADMAP 26)
+        .merge(crate::photos::routes())
         // LoRA adapters (D127)
         .merge(crate::lora_api::routes())
         // the LoRA trainer: data, estimate, training job, adapters (owner only; A24-LORAP1)
@@ -178,6 +182,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/i18n4.js", get(i18n4_js))
         .route("/i18n5.js", get(i18n5_js))
         .route("/search.js", get(|| async { js(web!("search.js")) }))
+        .route("/photos.js", get(|| async { js(web!("photos.js")) }))
         .route("/report.js", get(|| async { js(web!("report.js")) }))
         .route("/organize.js", get(|| async { js(web!("organize.js")) }))
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
@@ -197,6 +202,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
         .route("/lora.js", get(|| async { js(web!("lora.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
+        .route("/json-answer.js", get(|| async { js(web!("json-answer.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -316,6 +322,8 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
     }
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());
+    // the extra resident models start again on demand, with the new settings
+    crate::resident::unload_all(&st).await;
 
     // Se o motor estava ativo, reinicia com a nova configuração (trocando de motor, se for o caso).
     let old_engine = st.engines.get(&old.engine_kind);
@@ -439,14 +447,15 @@ struct FsQuery {
 async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
     let path = q.path.unwrap_or_default();
     let docs = q.kind.as_deref() == Some("docs");
-    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs))
+    let table = q.kind.as_deref() == Some("table");
+    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table))
         .await
         .map_err(err500)?
         .map(Json)
         .map_err(err400)
 }
 
-fn fs_list_blocking(path: &str, docs: bool) -> Result<Value, String> {
+fn fs_list_blocking(path: &str, docs: bool, table: bool) -> Result<Value, String> {
     let mut entries: Vec<Value> = Vec::new();
 
     if path.is_empty() {
@@ -489,7 +498,7 @@ fn fs_list_blocking(path: &str, docs: bool) -> Result<Value, String> {
         let full = e.path().display().to_string();
         if meta.is_dir() {
             dirs.push(json!({ "name": name, "path": full, "dir": true }));
-        } else if if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
+        } else if if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
             files.push(json!({ "name": name, "path": full, "dir": false, "size": meta.len() }));
         }
     }
@@ -542,8 +551,8 @@ async fn catalog_list(State(st): State<Shared>) -> Json<Value> {
                 "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding, "rerank": e.rerank, "translation": e.translation,
                 "installed": catalog::is_installed(&st.paths.models, e),
                 "parts": catalog::part_count(e),
-                "vision": catalog::mmproj_for(e.id).is_some_and(|m| m.audio_languages.is_empty()),
-                "audio": catalog::mmproj_for(e.id).is_some_and(|m| !m.audio_languages.is_empty()),
+                "vision": catalog::mmproj_for(e.id).is_some_and(|m| !m.hears_audio()),
+                "audio": catalog::mmproj_for(e.id).is_some_and(|m| m.hears_audio()),
                 "audio_languages": catalog::mmproj_for(e.id).map_or(&[][..], |m| m.audio_languages),
                 "mmproj_size": catalog::mmproj_for(e.id).map_or(0, |m| m.size),
                 "fit": fit_ctx.catalog_json(e, &st.paths),
@@ -783,19 +792,21 @@ async fn engine_status(State(st): State<Shared>) -> Json<Value> {
 async fn engine_start(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
     let s = st.settings.read().await.clone();
     // starts the saved engine (releasing the other one first); the built-in engine falls back to llama.cpp, visibly, for a model it cannot run
+    crate::resident::unload_all(&st).await;
     crate::fallback::start(&st.engines, &st.paths, &s).await.map_err(err400)?;
     Ok(Json(json!({ "ok": true })))
 }
 
 async fn engine_stop(State(st): State<Shared>) -> Json<Value> {
     crate::fallback::clear(&st.engines);
+    crate::resident::unload_all(&st).await;
     st.engines.llama.stop().await;
     st.engines.native.stop().await;
     Json(json!({ "ok": true }))
 }
 
 /// Encaminha o chat ao motor ativo com streaming (SSE), repassando só campos conhecidos.
-async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Response, ApiErr> {
+async fn chat(State(st): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Response, ApiErr> {
     let engine = active(&st).await;
     engine.wake().await.map_err(err400)?;
     if engine.status().await.state != "ready" {
@@ -820,6 +831,8 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
     } else {
         (messages, 0)
     };
+    // item 18: the page may ask for an answer that obeys a JSON schema (same `response_format` as `/v1`)
+    let constraint = crate::jsonschema::for_ui_chat(&body, engine.supports_constraint()).map_err(err400)?;
     let req = ChatRequest {
         messages,
         temperature: body.get("temperature").and_then(Value::as_f64).map(|v| v as f32),
@@ -828,9 +841,10 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Result<Respo
         sampling: crate::engine::SamplingOpts { enable_thinking: crate::openai::parse_enable_thinking(&body), ..Default::default() },
         images,
         audios,
-        constraint: None,
+        constraint,
     };
-    let stream = engine.chat(req).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    let conv = crate::convstate::ticket(&st, &headers, &body).await; // A28: keep this conversation's state, if asked to
+    let stream = crate::convstate::scope(conv, engine.chat(req)).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-cache")
@@ -935,6 +949,7 @@ async fn chat_put(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<S
 
 async fn chat_delete(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiErr> {
     crate::lan::history_store(&st, &headers).delete(&id).map_err(err400)?;
+    crate::convstate::forget_for(&st, &headers, &id);
     Ok(Json(json!({ "ok": true })))
 }
 

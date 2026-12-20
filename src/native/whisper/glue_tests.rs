@@ -5,7 +5,7 @@ use super::*;
 use std::cell::{Cell, RefCell};
 
 fn seg(a: f32, b: f32, t: &str) -> Segment {
-    Segment { start_s: a, end_s: b, text: t.to_string(), tokens: vec![] }
+    Segment { start_s: a, end_s: b, text: t.to_string(), ..Default::default() }
 }
 
 /// A fake model: one scripted answer per `decode` call (segments relative to the window), and a record of what it was asked.
@@ -13,13 +13,17 @@ struct Fake {
     script: Vec<Vec<Segment>>,
     calls: Cell<usize>,
     detects: Cell<usize>,
-    asked: RefCell<Vec<(Option<String>, Option<String>)>>,
+    /// the language and the history of each call
+    asked: RefCell<Vec<(Option<String>, Vec<u32>)>>,
     detected: String,
+    /// the advance of each call; a missing one is the end of the last segment (or a whole window)
+    advances: Vec<usize>,
+    frames: RefCell<Vec<usize>>,
 }
 
 impl Fake {
     fn new(script: Vec<Vec<Segment>>) -> Self {
-        Fake { script, calls: Cell::new(0), detects: Cell::new(0), asked: RefCell::new(vec![]), detected: "pt".into() }
+        Fake { script, calls: Cell::new(0), detects: Cell::new(0), asked: RefCell::new(vec![]), detected: "pt".into(), advances: vec![], frames: RefCell::new(vec![]) }
     }
 }
 
@@ -32,16 +36,31 @@ impl WindowEngine for Fake {
         self.detects.set(self.detects.get() + 1);
         self.detected.clone()
     }
-    fn decode(&self, _enc: &[f32], opt: &DecodeOptions, _cancel: &dyn Fn() -> bool) -> Result<Vec<Segment>, String> {
+    fn tokenize(&self, text: &str) -> Vec<u32> {
+        ids(text)
+    }
+    fn decode(&self, _enc: &[f32], opt: &DecodeOptions, past: &[u32], audio_frames: usize, _cancel: &dyn Fn() -> bool) -> Result<WindowOutput, String> {
+        assert!(opt.prompt.is_none(), "the history goes as token ids");
+        self.frames.borrow_mut().push(audio_frames);
         let i = self.calls.get();
         self.calls.set(i + 1);
-        self.asked.borrow_mut().push((opt.language.clone(), opt.prompt.clone()));
-        Ok(self.script.get(i).cloned().unwrap_or_else(|| panic!("an unexpected decode call number {}", i + 1)))
+        self.asked.borrow_mut().push((opt.language.clone(), past.to_vec()));
+        let segs = self.script.get(i).cloned().unwrap_or_else(|| panic!("an unexpected decode call number {}", i + 1));
+        let end = segs.last().map_or(WINDOW, |s| (s.end_s * 100.0).round() as usize);
+        // the fake history: what was given, then the bytes of the text of this window
+        let mut history = past.to_vec();
+        segs.iter().for_each(|s| history.extend(ids(&s.text)));
+        Ok(WindowOutput { segments: segs, advance: self.advances.get(i).copied().unwrap_or(end), history })
     }
 }
 
+/// The fake tokenizer: one id per byte.
+fn ids(text: &str) -> Vec<u32> {
+    text.bytes().map(u32::from).collect()
+}
+
 fn opts(language: Option<&str>, temperature: f32) -> DecodeOptions {
-    DecodeOptions { language: language.map(str::to_string), translate: false, timestamps: true, temperature, prompt: None, max_tokens: 220 }
+    DecodeOptions { language: language.map(str::to_string), translate: false, timestamps: true, temperature, prompt: None, max_tokens: 220, ..Default::default() }
 }
 
 /// 70 s of a quiet tone: 6999 frames of clip (`clip_frames`).
@@ -70,15 +89,51 @@ fn frame_counts_follow_whisper_cpp() {
 }
 
 #[test]
-fn the_advance_is_the_end_of_the_last_segment_clamped() {
-    assert_eq!(advance_frames(Some(12.0), true), 1200);
-    assert_eq!(advance_frames(Some(12.004), true), 1200, "rounded to a 10 ms frame");
-    assert_eq!(advance_frames(Some(29.999), true), 3000);
-    assert_eq!(advance_frames(Some(40.0), true), 3000, "never more than a window");
-    assert_eq!(advance_frames(Some(0.02), true), DELTA_MIN, "never less than 100 ms: the loop always moves");
-    assert_eq!(advance_frames(None, true), 3000, "a window with no segment (silence)");
-    assert_eq!(advance_frames(Some(f32::NAN), true), 3000);
-    assert_eq!(advance_frames(Some(12.0), false), 3000, "without timestamps the end of a segment says nothing");
+fn the_decoder_decides_how_far_the_next_window_starts() {
+    let mel = whole_mel(&tone(40), 80, MelBug::None).unwrap();
+    // the segment ends at 5 s but the window is consumed whole (a single timestamp ending)
+    let mut f = Fake::new(vec![vec![seg(0.0, 5.0, " a")], vec![seg(0.0, 5.0, " b")]]);
+    f.advances = vec![3000, 3000];
+    let t = drive(&f, &mel, &opts(Some("pt"), 0.0), &|| false).unwrap();
+    assert_eq!(t.segments[1].start_s, 30.0);
+    assert_eq!(*f.frames.borrow(), vec![3999, 999], "the audio left in the clip from each window");
+    // an advance of zero cannot stall the loop
+    let mut f = Fake::new(vec![vec![]; 400]);
+    f.advances = vec![0; 400];
+    drive(&f, &whole_mel(&tone(2), 80, MelBug::None).unwrap(), &opts(Some("pt"), 0.0), &|| false).unwrap();
+    assert!(f.calls.get() <= 20);
+}
+
+#[test]
+fn word_times_are_shifted_with_their_segment() {
+    let mel = whole_mel(&tone(40), 80, MelBug::None).unwrap();
+    let mut s = seg(1.0, 2.0, " x");
+    s.words = vec![align::Word { start_s: 1.0, end_s: 2.0, text: " x".into() }];
+    // three windows for 40 s: an empty one (advance 30 s), the one with the word (the seek moves to its end, 32 s), and an empty last one
+    let f = Fake::new(vec![vec![], vec![s], vec![]]);
+    let t = drive(&f, &mel, &opts(Some("pt"), 0.0), &|| false).unwrap();
+    assert_eq!((t.segments[0].words[0].start_s, t.segments[0].words[0].end_s), (31.0, 32.0));
+}
+
+#[test]
+fn the_filters_of_the_model_file_are_used() {
+    let s = tone(3);
+    let computed = crate::native::audio::mel::mel_filters(80, MelBug::None);
+    let tenfold: Vec<f32> = computed.iter().map(|v| v * 10.0).collect();
+    let a = whole_mel(&s, 80, MelBug::None).unwrap();
+    let b = whole_mel_filters(&s, 80, Some(&tenfold), MelBug::None).unwrap();
+    // ten times the filters is log10(10) / 4 more everywhere (the floor moves with the maximum)
+    for (m, t) in [(0, 0), (10, 100), (79, 250), (5, 2999)] {
+        assert!((b.raw(m, t) - a.raw(m, t) - 0.25).abs() < 1e-4, "band {m} frame {t}");
+    }
+    assert!(whole_mel_filters(&s, 80, Some(&tenfold[1..]), MelBug::None).is_err());
+    crate::native::whisper::decoder::tests::with_synth(0, 3, |bin| {
+        let got = model_mel(bin, &s).unwrap();
+        let file = whole_mel_filters(&s, bin.hp.n_mels, Some(&bin.mel_filters), MelBug::None).unwrap();
+        let other = whole_mel(&s, bin.hp.n_mels, MelBug::None).unwrap();
+        assert_eq!(got.window(0), file.window(0));
+        assert_ne!(got.window(0), other.window(0));
+    });
 }
 
 #[test]
@@ -155,25 +210,44 @@ fn the_language_is_detected_once_and_fixed_for_the_file() {
     assert_eq!(f.detects.get(), 1);
 }
 
+fn pasts(f: &Fake) -> Vec<Vec<u32>> {
+    f.asked.borrow().iter().map(|(_, p)| p.clone()).collect()
+}
+
 #[test]
-fn the_previous_text_is_the_prompt_only_when_cool_and_not_in_the_last_5_seconds() {
-    let s = tone(70);
-    let mel = whole_mel(&s, 80, MelBug::None).unwrap();
+fn the_history_rolls_over_all_windows_and_is_dropped_in_the_last_5_seconds() {
+    let mel = whole_mel(&tone(70), 80, MelBug::None).unwrap();
     let f = Fake::new(script());
     drive(&f, &mel, &opts(Some("pt"), 0.0), &|| false).unwrap();
-    let prompts: Vec<Option<String>> = f.asked.borrow().iter().map(|(_, p)| p.clone()).collect();
-    assert_eq!(prompts, vec![None, Some("a b".into()), Some("c d".into()), None], "the 4th window starts at 6500 + 500 >= 6999: no history");
-    // a warm temperature drops the history
+    assert_eq!(pasts(&f), vec![ids(""), ids(" a b"), ids(" a b c d"), ids("")], "the 4th window starts at 6500 + 500 >= 6999: no history");
+    // the user's prompt starts the history and stays in it
     let f = Fake::new(script());
-    drive(&f, &mel, &opts(Some("pt"), 0.6), &|| false).unwrap();
-    assert!(f.asked.borrow().iter().all(|(_, p)| p.is_none()));
-    // the user's prompt is only for the first window
-    let f = Fake::new(vec![vec![seg(0.0, 29.999, " x")], vec![seg(0.0, 29.999, " y")], vec![seg(0.0, 29.999, " z")]]);
-    let mut o = opts(Some("pt"), 0.8);
+    let mut o = opts(Some("pt"), 0.0);
     o.prompt = Some("names".into());
     drive(&f, &mel, &o, &|| false).unwrap();
-    let prompts: Vec<Option<String>> = f.asked.borrow().iter().map(|(_, p)| p.clone()).collect();
-    assert_eq!(prompts, vec![Some("names".into()), None, None]);
+    assert_eq!(pasts(&f), vec![ids("names"), ids("names a b"), ids("names a b c d"), ids("")]);
+    // a clip shorter than 5 s keeps the prompt for its only window
+    let f = Fake::new(vec![vec![seg(0.0, 3.0, " x")]]);
+    drive(&f, &whole_mel(&tone(3), 80, MelBug::None).unwrap(), &o, &|| false).unwrap();
+    assert_eq!(pasts(&f), vec![ids("names")]);
+}
+
+#[test]
+fn a_segment_never_ends_after_the_clip() {
+    // 3.5 s of clip; the model puts the closing timestamp at 7 s
+    let mel = whole_mel(&tone(4)[..56_000], 80, MelBug::None).unwrap();
+    let f = Fake::new(vec![vec![seg(0.0, 2.0, " a"), seg(2.0, 7.0, " b")]]);
+    let t = drive(&f, &mel, &opts(Some("en"), 0.0), &|| false).unwrap();
+    assert_eq!((t.segments[0].end_s, t.segments[1].start_s, t.segments[1].end_s), (2.0, 2.0, 3.5));
+}
+
+#[test]
+fn a_clip_with_exactly_100_ms_of_frames_left_decodes_nothing() {
+    let mel = whole_mel(&tone(1)[..1640], 80, MelBug::None).unwrap();
+    assert_eq!(mel.n_org, DELTA_MIN);
+    let f = Fake::new(vec![vec![]]);
+    drive(&f, &mel, &opts(Some("en"), 0.0), &|| false).unwrap();
+    assert_eq!(f.calls.get(), 0);
 }
 
 #[test]
@@ -186,7 +260,7 @@ fn a_silent_window_gives_no_segment_and_moves_a_whole_window() {
     assert_eq!(f.calls.get(), 2);
     assert_eq!(t.segments.len(), 1);
     assert_eq!((t.segments[0].start_s, t.segments[0].end_s), (30.0, 40.0), "the silent window is skipped, times continue from the clip start");
-    assert!(f.asked.borrow()[1].1.is_none(), "no text before it: no history");
+    assert!(f.asked.borrow()[1].1.is_empty(), "no text before it: no history");
 }
 
 #[test]
@@ -214,7 +288,10 @@ fn a_decoder_error_stops_the_loop_with_that_error() {
         fn detect(&self, _e: &[f32]) -> String {
             "en".into()
         }
-        fn decode(&self, _e: &[f32], _o: &DecodeOptions, _c: &dyn Fn() -> bool) -> Result<Vec<Segment>, String> {
+        fn tokenize(&self, _t: &str) -> Vec<u32> {
+            vec![]
+        }
+        fn decode(&self, _e: &[f32], _o: &DecodeOptions, _p: &[u32], _n: usize, _c: &dyn Fn() -> bool) -> Result<WindowOutput, String> {
             Err("boom".into())
         }
     }

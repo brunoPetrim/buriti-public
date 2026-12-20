@@ -397,6 +397,57 @@
    ],
    "min_ram_gib": 3
   },
+ "bge-small-en-v1.5": {
+   "title": "BGE Small English v1.5 Q8_0",
+   "suite": "embed-rerank",
+   "kind": "embed",
+   "wordpiece": true,
+   "files": {
+    "Q8_0": {
+     "file": "bge-small-en-v1.5-q8_0.gguf",
+     "url": "https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-q8_0.gguf",
+     "revision": "d32f8c040ea3b516330eeb75b72bcc2d3a780ab7",
+     "bytes": 36806944,
+     "sha256": "ec38e8da142596baa913124ae50550de284b6916bf59577ef2f0cb9660c2f514",
+     "source": "catalog:bge-small-en-v1.5"
+    }
+   },
+   "min_ram_gib": 3
+  },
+  "all-minilm-l6-v2": {
+   "title": "all-MiniLM-L6-v2 Q8_0",
+   "suite": "embed-rerank",
+   "kind": "embed",
+   "wordpiece": true,
+   "files": {
+    "Q8_0": {
+     "file": "all-MiniLM-L6-v2-Q8_0.gguf",
+     "url": "https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF/resolve/main/all-MiniLM-L6-v2-Q8_0.gguf",
+     "revision": "544f204f2eaa2d71361ffc74d6df7170285b286a",
+     "bytes": 25008064,
+     "sha256": "263215c3cadd6e16740741a7624ab4cbb6c8e777688bd5331ecfbf5681c2f8ed",
+     "source": "catalog:all-minilm-l6-v2"
+    }
+   },
+   "min_ram_gib": 3
+  },
+  "mxbai-embed-large-v1": {
+   "title": "mxbai-embed-large v1 Q8_0",
+   "suite": "embed-rerank",
+   "kind": "embed",
+   "wordpiece": true,
+   "files": {
+    "Q8_0": {
+     "file": "mxbai-embed-large-v1.Q8_0.gguf",
+     "url": "https://huggingface.co/ChristianAzinn/mxbai-embed-large-v1-gguf/resolve/main/mxbai-embed-large-v1.Q8_0.gguf",
+     "revision": "3ec6d46af11ba2b982d8c6a1e11183c4995f76a7",
+     "bytes": 358235712,
+     "sha256": "bcdebca12aa16c0e51d166d97e4776efd46f905952b0c9acb968976eba2619f3",
+     "source": "catalog:mxbai-embed-large-v1"
+    }
+   },
+   "min_ram_gib": 3
+  },
   "qwen3-reranker-0.6b": {
    "title": "Qwen3-Reranker 0.6B Q8_0",
    "suite": "embed-rerank",

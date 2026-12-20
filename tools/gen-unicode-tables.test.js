@@ -24,9 +24,11 @@ check(have === want, "unicode_tables.rs is not what gen-unicode-tables.js genera
 check(!have.includes("\r"), "the generated file has LF line endings");
 
 // spot checks of the generated text against node's own data
-check(/\(0x1EC7, \d+, 3\)/.test(have), "U+1EC7 decomposes into three code points");
+check(/\(0x1EC7, 0x0065\)/.test(have), "the first code point of the NFD of U+1EC7 is e");
+check(/\(0x304C, 0x304B\)/.test(have), "kana with a voicing mark is in the table");
 check("\u1ec7".normalize("NFD") === "e\u0323\u0302", "node data sanity");
 check(/\(0x0300, 0x036F\)/.test(have), "the combining diacritics block is a Mn range");
 check(/\(0x2010, 0x2027\)/.test(have), "General Punctuation dashes to bullets are P* (Cf marks 200B..200F are not in it)");
 console.log(fails === 0 ? "gen-unicode-tables: OK" : "gen-unicode-tables: " + fails + " failure(s)");
+console.log("# tests 1"); // tools/plants.js counts the tests that ran
 process.exit(fails === 0 ? 0 : 1);

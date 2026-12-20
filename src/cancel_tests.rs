@@ -177,10 +177,7 @@ async fn newer_runs_after_disconnect(first_prompt: &str, first_stream: bool, wai
         // wait for the CONDITION (the engine entered the silent prefill) with a generous deadline, not for a fixed 200 ms: on a machine at
         // 100% CPU the request needs longer than that to reach the engine (flaky at D228)
         let started = format!("started:{first_prompt}");
-        if crate::idle::plant_s2(3) {
-            tokio::time::sleep(Duration::from_millis(200)).await; // S2 plant 3 = the old fixed wait, to measure the flake rate before the fix
-        }
-        let give_up = Instant::now() + if crate::idle::plant_s2(3) { Duration::ZERO } else { Duration::from_secs(60) };
+        let give_up = Instant::now() + Duration::from_secs(60);
         while !r.log.has(&started) && Instant::now() < give_up {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

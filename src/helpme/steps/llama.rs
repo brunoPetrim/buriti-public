@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{clip, is_stop, median, model::ModelRef, model::Outcome, run_settings, Ctx, Target, ENGINE_TIMEOUT, SHORT_TIMEOUT, SPEED_TEXT};
+use super::{clip, is_stop, median, model::ModelRef, model::Outcome, run_settings, same_threads, speed_prompt, Ctx, Target, ENGINE_TIMEOUT, SHORT_TIMEOUT};
 use crate::{
     config::Settings,
     helpme::{golden, report::Status},
@@ -67,6 +67,8 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         }
     }
     j.line("llama", "Method: both engines run plain greedy (repeat penalty 1, top_k 1) with the same prompts; the speed is measured one engine after the other (one model in memory at a time), NOT interleaved: the computer may have warmed up in between.");
+    let threads = same_threads(saved.threads);
+    j.line("llama", &format!("Speed, both engines: {threads} threads; 3 prompts of the same text, each starting with its own number, so that only the first tokens of the chat template can come from a cache (llama.cpp is also asked for none); prefill = prompt tokens / time to the first piece of text (template and tokenizing included); generation = from the first to the last piece of text. The own engine keeps its default speculative decoding (prompt lookup), which can change its generation speed."));
     let fixed = golden::fixed();
     let mut first = true;
     for (m, own) in done.iter().filter(|(_, o)| o.loaded && !o.neutral.is_empty()) {
@@ -78,6 +80,7 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         let mut s = run_settings(saved, "llama", "cpu", &m.setting_model, &m.setting_path);
         s.engine_port = crate::config::free_local_port(18090);
         s.ctx_size = 2048;
+        s.threads = threads;
         let port = s.engine_port;
         match ctx.start_model(s, ENGINE_TIMEOUT).await {
             Ok(secs) => j.item("llama", Status::Pass, "llama.cpp loads the model", &format!("ready in {secs:.1} s"), g),
@@ -147,7 +150,7 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         // speed, 3 rounds
         let (mut pre, mut gen) = (vec![], vec![]);
         for round in 0..3 {
-            let prompt = format!("(run {}) {}", round + 1, SPEED_TEXT);
+            let prompt = speed_prompt(round);
             match ctx.speed_round(&t, &prompt, 48, Some(json!({ NO_CACHE: false }))).await {
                 Ok(sp) => {
                     pre.extend(sp.prefill_tps());
@@ -168,7 +171,7 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                 Status::Pass,
                 "speed (noisy)",
                 &format!(
-                    "llama.cpp prefill {p:.1} tok/s, generation {q:.1} tok/s; own engine earlier: prefill {}, generation {}; own as a share of llama.cpp: prefill {}, generation {} (medians of 3 rounds, one engine after the other: NOT a benchmark)",
+                    "llama.cpp prefill {p:.1} tok/s, generation {q:.1} tok/s; own engine earlier: prefill {}, generation {}; own as a share of llama.cpp: prefill {}, generation {} (medians of 3 rounds, {threads} threads each, one engine after the other: NOT a benchmark)",
                     own.prefill_tps.map_or("?".to_string(), |x| format!("{x:.1}")),
                     own.gen_tps.map_or("?".to_string(), |x| format!("{x:.1}")),
                     ratio(own.prefill_tps, Some(p)),

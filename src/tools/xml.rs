@@ -384,6 +384,8 @@ fn render_lfm3(msgs: &[M], tools: &[Tool]) -> Result<Vec<ChatMsg>, String> {
                 }
                 out.push(msg("assistant", text));
             }
+            // each result stays its own `tool` turn: the real template merges consecutive results with the same `tool_call_id`, the id is not kept here
+            // (kept on purpose, ROADMAP item 28 (e), an open owner question; pinned by `lfm3_two_results_stay_two_turns`)
             M::Tool(c) => out.push(msg(if super::lfm::plant(14) { "user" } else { "tool" }, c.clone())), // planted 14: a result in a user turn
         }
     }
@@ -563,7 +565,7 @@ fn is_int(n: &str) -> bool {
     !n.contains(['.', 'e', 'E'])
 }
 
-fn kind_ok(j: &J, mask: u8) -> bool {
+pub(super) fn kind_ok(j: &J, mask: u8) -> bool {
     match j {
         J::Obj(_) => mask & OBJ != 0,
         J::Arr(_) => mask & ARR != 0,

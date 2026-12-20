@@ -161,7 +161,7 @@ test("readComparison reads compare.json, refuses another schema, and a missing f
 });
 test("renderComparisonMd prints machine, verdicts and the speed ratios", () => {
   const md = C.renderComparisonMd({
-    status: "measured", suite: "dense", llama_cpp: { tag: "b12606", asset: "a.tar.gz", sha256_verified: true, members: 62 }, machine: { cpu_model: "Fake CPU", platform: "linux", arch: "x64", logical_cores: 4, ram_gib: 16, cpu_flags_present: ["AVX2"] }, conditions: { threads: 4, summary: "s" },
+    status: "measured", suite: "dense", llama_cpp: { tag: "b13526", asset: "a.tar.gz", sha256_verified: true, members: 62 }, machine: { cpu_model: "Fake CPU", platform: "linux", arch: "x64", logical_cores: 4, ram_gib: 16, cpu_flags_present: ["AVX2"] }, conditions: { threads: 4, summary: "s" },
     models: [{ id: "m", title: "Model M", variants: [{ label: "Q4_K_M", file: "m.gguf", verdicts: { tokens: "identical", logits: "within", speed: "prefill 120%" }, tokens: { texts_total: 11, texts_identical: 11, chat_total: 3, chat_identical: 3 }, logits: { chat: { positions: 5, k: 10, mean_abs_dlogprob: 0.1, max_abs_dlogprob: 0.4, kl_mean: 0.01, top1: "5/5", top1_pct: 100, topk_overlap_pct: 98, same_order_pct: 80 } }, speed: { status: "measured", prefill: { n: 5, ratio_of_medians_pct: 120, ratio_min_pct: 110, ratio_max_pct: 130, spread_pct: 17, llama_median_tok_s_noise: 100, own_median_tok_s_noise: 120 }, generation: { n: 5, ratio_of_medians_pct: 99, ratio_min_pct: 95, ratio_max_pct: 101, spread_pct: 6, llama_median_tok_s_noise: 30, own_median_tok_s_noise: 29.7 } } }] }],
   }).join("\n");
   assert.match(md, /Fake CPU/);
@@ -394,4 +394,42 @@ test("renderComparisonMd shows the NEON kernel line and the per-phase lines of a
   assert.match(md, /own engine: \[native\] NEON kernels: legacy \(vmull\)/);
   assert.match(md, /own engine per-phase lines \(BURITI_DIAG=1, the last 2/);
   assert.match(md, /\[native\] diag: Q4_K: 0\.50s/);
+});
+
+// ---- WordPiece embedders (runEmbed, `wordpiece: true`): pinned revision, dump_encoder, the two comparison scripts ----
+test("WordPiece embedders: pinned revision URL, both dumps from dump_encoder, and the scripts report identical / DIFFER", async () => {
+  const R = require("./ci-compare-run.js");
+  const http = require("node:http"), os = require("node:os"), fs = require("node:fs"), path = require("node:path");
+  const u = "https://huggingface.co/a/b/resolve/main/f.gguf";
+  assert.strictEqual(R.pinnedUrl({ url: u, revision: "abc" }), "https://huggingface.co/a/b/resolve/abc/f.gguf");
+  assert.strictEqual(R.pinnedUrl({ url: u }), u);
+  const models = JSON.parse(fs.readFileSync(path.join(__dirname, "ci-compare-models.json"), "utf8")).models;
+  const wp = Object.values(models).filter((m) => m.wordpiece);
+  assert.strictEqual(wp.length, 3);
+  for (const m of wp) assert.match(m.files.Q8_0.revision, /^[0-9a-f]{40}$/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wp-"));
+  const texts = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "wordpiece-texts.json"), "utf8"));
+  // a stand-in for cargo: writes what dump_encoder would write
+  const fake = path.join(dir, "fake.js");
+  fs.writeFileSync(fake, `const fs=require("fs");const t=JSON.parse(fs.readFileSync(process.env.BURITI_TEST_FILE,"utf8"));fs.writeFileSync(process.env.BURITI_TEST_OUT,JSON.stringify(t.map((text)=>process.env.BURITI_TEST_MODE==="tokens"?{text,ids:[1,2]}:{text,n_tokens:2,vector:[1,0]})));`);
+  const d = await R.ownEncoderDumps({ cargo: process.execPath, cargoArgs: [fake], repo: dir, model: "m.gguf", dir });
+  assert.strictEqual(d.ok, true, d.why);
+  const bad = await R.ownEncoderDumps({ cargo: process.execPath, cargoArgs: ["-e", "process.exit(3)"], repo: dir, model: "m.gguf", dir: fs.mkdtempSync(path.join(dir, "x-")) });
+  assert.strictEqual(bad.ok, false);
+
+  let ids = [1, 2];
+  const server = http.createServer((req, res) => { req.resume(); req.on("end", () => { res.end(JSON.stringify(req.url === "/tokenize" ? { tokens: ids } : { data: [{ embedding: [1, 0] }], usage: { prompt_tokens: 2 } })); }); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const s = { port: server.address().port, base: `http://127.0.0.1:${server.address().port}` };
+    const same = await R.compareWordpiece(s, d.files);
+    assert.deepStrictEqual([same.token_ids.exit, same.vectors.exit], [0, 0]);
+    assert.match(same.token_ids.lines.join("\n"), new RegExp(`all ${texts.length} texts give identical ids`));
+    assert.match(R.wordpieceVerdict(same), /token ids identical, hard texts all at cosine/);
+    ids = [1, 3];
+    const diff = await R.compareWordpiece(s, d.files);
+    assert.strictEqual(diff.token_ids.exit, 1);
+    assert.match(R.wordpieceVerdict(diff), /token ids DIFFER/);
+  } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

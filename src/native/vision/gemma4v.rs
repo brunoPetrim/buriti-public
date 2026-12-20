@@ -284,43 +284,10 @@ impl G4Mmproj {
     }
 }
 
-/// llama.cpp's size rule for this projector (`calc_size_preserved_ratio` with `image_round_half_even = false`: a half rounds AWAY from zero, unlike
-/// Qwen3-VL's half to even that `FitRule::fit` implements). The two differ only when a side divided by the factor ends in exactly .5 (a side of
-/// 1080 pixels with the factor 48 is 22.5). The page and `/v1` use `FitRule::fit`; the difference is one 48-pixel step on such a side.
-pub fn fit_llama(rule: &FitRule, w: usize, h: usize) -> (usize, usize) {
-    let f = rule.factor;
-    if w == 0 || h == 0 || f == 0 {
-        return (0, 0);
-    }
-    let (wf, hf) = (w as f32, h as f32);
-    let round = |x: f32| if planted_vis(12) { (x / f as f32).round_ties_even() as usize * f } else { (x / f as f32).round() as usize * f };
-    let ceil = |x: f32| (x / f as f32).ceil() as usize * f;
-    let floor = |x: f32| (x / f as f32).floor() as usize * f;
-    let (mut wb, mut hb) = (round(wf).max(f), round(hf).max(f));
-    if wb.saturating_mul(hb) > rule.max_pixels {
-        let beta = (hf * wf / rule.max_pixels as f32).sqrt();
-        hb = floor(hf / beta).max(f);
-        wb = floor(wf / beta).max(f);
-    } else if wb * hb < rule.min_pixels {
-        let beta = (rule.min_pixels as f32 / (hf * wf)).sqrt();
-        hb = ceil(hf * beta);
-        wb = ceil(wf * beta);
-    }
-    // `limit_long_edge`: a very thin image whose aligned short side pushes the area above the maximum loses length on the long side
-    if wb.saturating_mul(hb) > rule.max_pixels {
-        if wb >= hb {
-            wb = (rule.max_pixels / hb / f * f).max(f);
-        } else {
-            hb = (rule.max_pixels / wb / f * f).max(f);
-        }
-    }
-    (wb, hb)
-}
-
 // ------------------------------------------------------------------ the tower
 
 /// Planted defects of the tests (`BURITI_PLANT_A20_G4VIS=n`, read only under `cfg(test)`; always false in the program):
-/// 1 to 4 live in `gemma4.rs` (the language model side); here 6 to 19 (12 is `fit_llama`).
+/// 1 to 4 live in `gemma4.rs` (the language model side); here 6 to 19 (12 is gone: the size rule is `FitRule::fit`, `BURITI_PLANT_A27_G4VIS=1`).
 #[cfg(test)]
 pub(super) fn planted_vis(n: u32) -> bool {
     std::env::var("BURITI_PLANT_A20_G4VIS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)

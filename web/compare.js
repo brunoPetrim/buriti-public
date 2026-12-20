@@ -151,29 +151,34 @@
     if (st.a === st.b) return "cmp_img_why_same";
     if (!String(st.prompt || "").trim()) return "cmp_img_why_prompt";
     if (!commonSizes(ma, mb).length) return "cmp_img_why_size";
-    if ([ma, mb].some((m) => m.fit && m.fit.verdict === "no_fit")) return "cmp_img_why_ram";
+    if ([ma, mb].some((m) => m.fit && m.fit.verdict === "no_fit" && !m.can_free)) return "cmp_img_why_ram";
     return "";
   }
 
   // the lines under a picture's name: time (when the picture is over), size, steps, seed
   function imgMetrics(s) {
     const out = [];
-    if (s.total_ms != null) out.push({ key: "cmp_img_m_time", vars: { v: fmtMs(s.total_ms) } });
+    // the load time of the model apart from the draw time, when the engine measured it
+    if (s.total_ms != null && s.load_ms != null && s.draw_ms != null) out.push({ key: "cmp_img_m_load", vars: { v: fmtMs(s.load_ms) } }, { key: "cmp_img_m_draw", vars: { v: fmtMs(s.draw_ms) } });
+    else if (s.total_ms != null) out.push({ key: "cmp_img_m_time", vars: { v: fmtMs(s.total_ms) } });
     if (s.size != null) out.push({ key: "cmp_img_m_size", vars: { n: s.size } });
     if (s.steps != null) out.push({ key: "cmp_img_m_steps", vars: { n: s.steps } });
     if (s.seed != null) out.push({ key: "cmp_img_m_seed", vars: { n: s.seed } });
     return out;
   }
 
-  // one line that says which model was faster (both pictures done): ratio at least 1.1, else "about the same"; the time includes loading the model
+  // one line that says which model was faster (both pictures done): ratio at least 1.1, else "about the same". Compares the draw times when
+  // both sides have one (loading not counted), else the whole time (loading included)
   function imgSpeedNote(v) {
     if (!v || v.status === "running") return null;
     const [a, b] = v.sides || [];
     if (!a || !b || a.status !== "done" || b.status !== "done" || !(a.total_ms > 0) || !(b.total_ms > 0)) return null;
-    const hi = Math.max(a.total_ms, b.total_ms), lo = Math.min(a.total_ms, b.total_ms);
+    const draw = a.draw_ms > 0 && b.draw_ms > 0;
+    const ta = draw ? a.draw_ms : a.total_ms, tb = draw ? b.draw_ms : b.total_ms;
+    const hi = Math.max(ta, tb), lo = Math.min(ta, tb);
     const x = hi / lo;
     if (x < 1.1) return { key: "cmp_img_similar", vars: {} };
-    return { key: "cmp_img_faster", vars: { name: a.total_ms < b.total_ms ? a.name : b.name, x: x.toFixed(1) } };
+    return { key: draw ? "cmp_img_faster_draw" : "cmp_img_faster", vars: { name: ta < tb ? a.name : b.name, x: x.toFixed(1) } };
   }
 
   // the line of a picture that is being drawn: { key, vars }
@@ -207,8 +212,13 @@
   // what is painted in the results (the step of a picture in progress is NOT here: it is updated in place, so the cards are not rebuilt on every poll)
   function imgViewSig(v) {
     if (!v) return "";
-    return [v.run, v.status, v.current, v.size, v.seed, v.decoder].join("|") + "#" +
+    return [v.run, v.status, v.current, v.size, v.seed, v.decoder, !!v.chat_unloaded].join("|") + "#" +
       (v.sides || []).map((s) => [s.status, s.error || "", s.total_ms, s.png_bytes, s.steps].join(",")).join(";");
+  }
+
+  // did this poll learn that the chat model was unloaded to make room (said once per run)
+  function imgUnloadedNow(prev, next) {
+    return !!(next && next.chat_unloaded && !(prev && prev.run === next.run && prev.chat_unloaded));
   }
 
   // the name the browser gives to a saved picture
@@ -359,7 +369,7 @@
     return "?" + q.join("&");
   }
 
-  const Logic = { VID_LIMITS, vidCommonSizes, vidDefaultSize, vidSeconds, readSeconds, vidFrames, whyNotStartVid, fmtEta, vidEstimateLines, vidNeedsConfirm, vidMetrics, vidSpeedNote, vidStage, vidAnnounceFor, vidViewSig, vidFileName, vidIsPlayer, vidEstimateQuery, IMG_LIMITS, imgDefaultPick, commonSizes, defaultSize, readSteps, readSeed, whyNotStartImg, imgMetrics, imgSpeedNote, imgStage, imgAnnounceFor, imgViewSig, imgFileName, tabNav, DEFAULT_LIMITS, defaultPick, whyNotStart, clampTemp, fmtMs, fmtSpeed, metrics, speedNote, announceFor, viewSig, isActive };
+  const Logic = { VID_LIMITS, vidCommonSizes, vidDefaultSize, vidSeconds, readSeconds, vidFrames, whyNotStartVid, fmtEta, vidEstimateLines, vidNeedsConfirm, vidMetrics, vidSpeedNote, vidStage, vidAnnounceFor, vidViewSig, vidFileName, vidIsPlayer, vidEstimateQuery, IMG_LIMITS, imgDefaultPick, commonSizes, defaultSize, readSteps, readSeed, whyNotStartImg, imgMetrics, imgSpeedNote, imgStage, imgAnnounceFor, imgViewSig, imgUnloadedNow, imgFileName, tabNav, DEFAULT_LIMITS, defaultPick, whyNotStart, clampTemp, fmtMs, fmtSpeed, metrics, speedNote, announceFor, viewSig, isActive };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -802,6 +812,7 @@
     if (!v) { iRes.replaceChildren(); return; }
     const kids = [h("h4", { id: "cmp-img-res-h", class: "cmp-h" }, T("cmp_img_res_h")), h("div", { class: "cmp-pair", role: "group", "aria-labelledby": "cmp-img-res-h" }, ...v.sides.map(imgSideCard))];
     kids.push(h("p", { class: "hint cmp-note", id: "cmp-img-note" }, T("cmp_img_note", { size: v.size, seed: v.seed, decoder: T(v.decoder === "full" ? "cmp_img_dec_full" : "cmp_img_dec_fast") })));
+    if (v.chat_unloaded) kids.splice(1, 0, h("p", { class: "cmp-note", id: "cmp-img-unloaded" }, T("cmp_img_unloaded")));
     const note = imgSpeedNote(v);
     if (note) kids.push(h("p", { class: "cmp-note", id: "cmp-img-speed-note" }, T(note.key, note.vars)));
     if (v.status !== "running") {
@@ -850,7 +861,9 @@
     const prev = I.run;
     I.run = run;
     const say = imgAnnounceFor(prev, run);
-    if (say) announce(T(say.key, say.vars));
+    // one announcement, so the second text does not replace the first
+    const lines = [say ? T(say.key, say.vars) : "", imgUnloadedNow(prev, run) ? T("cmp_img_unloaded") : ""].filter(Boolean);
+    if (lines.length) announce(lines.join(" "));
     fetchPics();
     paintImgActions(); paintImgResults(false); paintImgProgress();
     if (imgRunning()) pollImg();

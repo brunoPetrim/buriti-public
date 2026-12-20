@@ -53,20 +53,20 @@ const good = () => tar([
 ]);
 
 // ---------- the manifest
-test("the repository manifest has the three reviewed hashes of b12606", () => {
+test("the repository manifest has the three reviewed hashes of b13526", () => {
   const m = L.parseManifest(fs.readFileSync(path.join(__dirname, "llama-cpp-ci-manifest.txt"), "utf8"));
-  assert.strictEqual(m.tag, "b12606");
-  assert.deepStrictEqual(m.files["llama-b12606-bin-ubuntu-x64.tar.gz"], { sha256: "23ad17d2052e35a7c0a16a7d84a46b3f44c0f90d8ef438e27712c1c158321024", bytes: 23185300 });
-  assert.deepStrictEqual(m.files["llama-b12606-bin-ubuntu-arm64.tar.gz"], { sha256: "7c229402b93cfd532c0d68b64c8874a2c58df57cfa708196a4cc1b194a64953f", bytes: 18726169 });
-  assert.deepStrictEqual(m.files["llama-b12606-bin-macos-arm64.tar.gz"], { sha256: "8d277d8a1289202e0553cf6489801303624973807ae6d07c666a61ea70a0e1c4", bytes: 16576375 });
+  assert.strictEqual(m.tag, "b13526");
+  assert.deepStrictEqual(m.files["llama-b13526-bin-ubuntu-x64.tar.gz"], { sha256: "517848f4ca9a4cee721bbfda48c410cc899716a2832d7dfb4edb7f57fdddde96", bytes: 24795142 });
+  assert.deepStrictEqual(m.files["llama-b13526-bin-ubuntu-arm64.tar.gz"], { sha256: "1c2bbfd50c50816ebc8e88f0639c0c8e45bf71399c29a9ffbb97a41476ef0bbb", bytes: 20202897 });
+  assert.deepStrictEqual(m.files["llama-b13526-bin-macos-arm64.tar.gz"], { sha256: "4e5908c1dcbea76e7465485be630e2799a56dab5015f1fbed447546a7f7c40d5", bytes: 17859127 });
   assert.strictEqual(Object.keys(m.files).length, 3);
 });
 test("a manifest with a bad line, no tag or a file of another tag is refused", () => {
   const h = "a".repeat(64);
   assert.throws(() => L.parseManifest("tag b1\nnonsense"), /unreadable/);
-  assert.throws(() => L.parseManifest(`${h} 5 llama-b12606-bin-ubuntu-x64.tar.gz`), /no `tag`/);
-  assert.throws(() => L.parseManifest(`tag b12606\n${h} 5 llama-b99999-bin-ubuntu-x64.tar.gz`), /does not belong/);
-  assert.throws(() => L.parseManifest(`tag b12606\n${h.slice(1)} 5 llama-b12606-bin-ubuntu-x64.tar.gz`), /unreadable/);
+  assert.throws(() => L.parseManifest(`${h} 5 llama-b13526-bin-ubuntu-x64.tar.gz`), /no `tag`/);
+  assert.throws(() => L.parseManifest(`tag b13526\n${h} 5 llama-b99999-bin-ubuntu-x64.tar.gz`), /does not belong/);
+  assert.throws(() => L.parseManifest(`tag b13526\n${h.slice(1)} 5 llama-b13526-bin-ubuntu-x64.tar.gz`), /unreadable/);
 });
 test("asset names for the three runners; any other platform is refused", () => {
   assert.strictEqual(L.assetName("b1", "linux", "x64"), "llama-b1-bin-ubuntu-x64.tar.gz");
@@ -78,7 +78,7 @@ test("asset names for the three runners; any other platform is refused", () => {
 
 // ---------- URLs and the verified download
 test("only https URLs (and only the allowed hosts) pass", () => {
-  assert.ok(L.checkUrl("https://github.com/ggml-org/llama.cpp/releases/download/b12606/x.tar.gz", { hostSuffixes: ["github.com"] }));
+  assert.ok(L.checkUrl("https://github.com/ggml-org/llama.cpp/releases/download/b13526/x.tar.gz", { hostSuffixes: ["github.com"] }));
   assert.throws(() => L.checkUrl("http://github.com/x"), /not an https/);
   assert.throws(() => L.checkUrl("https://evil.example/x", { hostSuffixes: ["github.com"] }), /host not allowed/);
   assert.throws(() => L.checkUrl("https://notgithub.com/x", { hostSuffixes: ["github.com"] }), /host not allowed/);

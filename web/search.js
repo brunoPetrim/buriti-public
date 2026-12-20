@@ -191,13 +191,18 @@ function renderPick() {
   const a = p.advice, e = models.find((x) => x.catalog_id === SRCH_EMB) || base;
   const mb = (e.download_bytes / 1e6).toFixed(0) + " MB";
   const dl = DL[e.catalog_id];
-  const sig = LANG + JSON.stringify([p, e, models.length, dl && [dl.state, dl.done]]);
+  const sig = LANG + JSON.stringify([!!($("srch-images") && $("srch-images").checked), p, e, models.length, dl && [dl.state, dl.done]]);
   if (box.dataset.sig === sig && !box.hidden) return;
   box.dataset.sig = sig; box.hidden = false;
   const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
   const left = p.unsupported + p.too_big + p.links + p.too_deep;
   const words = h("input", { type: "checkbox", id: "srch-words" });
   words.checked = !!($("srch-words") && $("srch-words").checked);
+  const pics = h("input", { type: "checkbox", id: "srch-images" });
+  pics.checked = !!($("srch-images") && $("srch-images").checked);
+  pics.disabled = !p.vision;
+  // a folder of pictures only has no document to index until pictures are read
+  pics.onchange = () => { delete box.dataset.sig; renderPick(); $("srch-images").focus(); };
   const mark = (way) => (a.recommended === way ? " (" + t("srch_rec") + ")" : "");
   const button = (id, way, ok, label, onclick) => h("button", Object.assign({ type: "button", id, class: a.recommended === way ? "btn" : "btn sec", onclick: ok ? onclick : () => announce(t("srch_why_" + a.reason)) }, ok ? {} : { "aria-disabled": "true" }), label + mark(way));
   const meaning = e.usable !== undefined ? e.usable : e.installed && e.fits;
@@ -220,9 +225,12 @@ function renderPick() {
     e.installed && e.engine_ready === false ? h("div", { class: "hint" }, t("srch_emb_need_engine")) : null,
     e.installed && e.engine_ready !== false && !e.fits ? h("div", { class: "hint" }, t("srch_model_nofit")) : null,
     meaning ? h("label", { class: "check" }, words, " ", t("srch_words_only")) : null,
+    h("label", { class: "check" }, pics, " ", t("srch_images")),
+    p.images ? h("div", { class: "hint" }, fmt(t("srch_images_found"), { n: srchNum(p.images) })) : null,
+    p.vision ? null : h("div", { class: "hint" }, t("srch_images_novision")),
     h("div", { class: "row" },
       p.is_dir ? null : button("srch-do-attach", "attach", a.attach_ok, t("srch_attach_now"), () => attachPath(p.path)),
-      button("srch-do-index", "search", a.search_ok, t("srch_index_now"), () => indexPath(p.path)),
+      button("srch-do-index", "search", a.search_ok || (pics.checked && p.images > 0), t("srch_index_now"), () => indexPath(p.path)),
       p.existing ? h("button", { type: "button", id: "srch-do-use", class: "btn sec", onclick: () => useIndex({ id: p.existing, path: p.path }) }, t("srch_use")) : null),
     h("p", { class: "hint", id: "srch-pick-err", style: "color:var(--err)" })].filter(Boolean));
   if (focused && $(focused)) $(focused).focus();
@@ -241,7 +249,7 @@ async function indexPath(path) {
     // the model is named only when it is usable here; otherwise the server decides (words, or the default it has)
     const base = (SRCH && SRCH.embedder) || (SRCH_PICK && SRCH_PICK.embedder) || {};
     const chosen = (base.list || []).find((x) => x.catalog_id === SRCH_EMB);
-    const body = { path, words_only: words };
+    const body = { path, words_only: words, read_images: !!($("srch-images") && $("srch-images").checked) };
     if (chosen && chosen.usable && !words) body.embedder = chosen.file;
     await post("/search/index", body);
     SRCH_PICK = null; renderPick(); await refreshSearch(); $("srch-job-x").focus();
@@ -286,6 +294,10 @@ function searchNotes(r) {
   const key = { words_chosen: "srch_note_words", no_model: "srch_note_words", memory: "srch_model_nofit", model_missing: "srch_note_model_missing", root_missing: "srch_note_root", partial: "srch_partial", stopped: "srch_stopped", engine_missing: "srch_emb_need_engine", model_mismatch: "srch_note_mismatch" }[r.note];
   if (key) out.push(t(key));
   if (["memory", "engine_missing", "model_mismatch"].includes(r.note)) out.push(t("srch_note_words"));
+  const read = r.sources.filter((s) => s.read_by);
+  if (read.length) out.push(fmt(t("srch_note_read"), { model: [...new Set(read.map((s) => s.read_by))].join(", "), files: [...new Set(read.map((s) => s.file))].join(", ") }));
+  const scored = r.sources.filter((s) => typeof s.score === "number");
+  if (scored.length) out.push(fmt(t("srch_note_scores"), { list: scored.map((s) => s.file + " " + s.score.toFixed(2)).join("; ") }));
   if (!r.sources.length) out.push(t("srch_note_nothing"));
   else if (r.short_context) out.push(fmt(t("srch_note_short"), { n: r.sources.length }));
   return out.join(" ");

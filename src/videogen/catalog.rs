@@ -95,7 +95,7 @@ impl VidEntry {
     }
 }
 
-/// The 5B model: Apache 2.0 licence text, dense DiT of 30 blocks, text-to-video and (later) image-to-video in one model.
+/// The 5B model: Apache 2.0 licence text, dense DiT of 30 blocks, text-to-video and image-to-video in one model.
 pub static CATALOG: &[VidEntry] = &[
     VidEntry {
         id: "wan2.2-ti2v-5b",

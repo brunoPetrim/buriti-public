@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">実行ファイルは 1 つで、約 16〜20 MB です。チャットは暗号化されてお使いのマシンに保存されます。テレメトリーなし：ネットワークを使うのはダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.7</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="c03036f4"><strong>入手する。</strong>約16〜20 MB の実行ファイルひとつ。ソースから数分でビルドできます（<a href="#build">ソースからビルド</a>を参照）。</li>
@@ -199,8 +199,20 @@
       <li data-i18n="49c7e77c"><strong>カスタマイズの拡充(実験的):</strong> ご自身のデータで小さな LoRA アダプターを専用のプロセスで学習できます。対応する密なモデルが増えました(Llama 3.x、Mistral v0.3、Gemma 3、Phi-3、Granite 4.2、SmolLM3)。GPU のチェックボックスは任意で、初期設定ではオフです。新しいモデルと GPU の経路は、ごく小さな合成モデルでしか試していません。</li>
       <li data-i18n="cfcccc24"><strong>スプレッドシートへの質問:</strong> CSV または Excel ファイルを添付して、ふつうの言葉で質問すると、Buriti が読み取り専用のクエリを自分で実行し、そのクエリと使った行を表示します。実際のモデルではまだ試していないため、品質は分かっていません。</li>
       <li data-i18n="4727abbf"><strong>Windows、Linux、macOS のトレイアイコンと、複数のコンピューターで 1 つのモデルを動かす機能(どちらも実験的):</strong> Buriti はシステムと一緒に起動してトレイに常駐できます(Linux と macOS 版は追加ライブラリなしで書かれ、実際のデスクトップではまだ動かしていません)。また「マシン」画面では、プライベートネットワーク内のコンピューターの間で 1 つのモデルを分割して収まるようにできます(速くはなりません)。</li>
+      <li data-i18n="65e5db3d">レシピは、条件によって手順をスキップする、スプレッドシートに質問する、ドキュメントを検索する、受け入れる前にプレビューできるファイルとして共有する、Buriti を開いている間にスケジュールに従って実行する、といったことができるようになりました（スケジュールは初期状態ではオフです。新しい手順はまだ実際のモデルで試していません）。</li>
+      <li data-i18n="7ca06cc0">実験的機能：ドキュメント検索は、読み込んだビジョンモデルを使って画像やスキャンしたページを読み取れます。また、写真の内容を説明して探すこともできます。どちらもまだ初期段階で、写真用モデルは実際のファイルではまだ動かしていません。</li>
+      <li data-i18n="462531df">実験的機能：FLUX.2 klein 4B と Z-Image-Turbo（Apache 2.0）は、Buriti 独自の画像エンジン向けに書かれました。実際のモデルファイルでは一度も動かしたことがなく、控えめな性能のプロセッサーでは非常に遅いと予想されます。</li>
+      <li data-i18n="2bfdcfaa">内蔵の Whisper エンジンに、単語ごとのタイムスタンプ、英語への翻訳、開始プロンプト、ビームサーチが追加されました（今のところ合成ファイルでのみテストしています）。</li>
+      <li data-i18n="f00032cf">独自のスキーマに従った JSON で回答するようチャットに依頼できます（Buriti 独自のエンジン）。</li>
+      <li data-i18n="cbc6d3f1">選んだ画像から動画を始められるようになり、ローカルAPIに <code>/v1/videos</code> ルートが追加されました。どちらもまだ実際の動画モデルでは動かしていません。</li>
+      <li data-i18n="815417b6"><code>/v1</code> とOllama形式のルートへのリクエスト向けに、Buritiが最大4つのチャットモデルをメモリに保持できるようにできます（初期値は1のままで、空きメモリに左右されます）。この方法で実際のモデルを試したことはまだありません。</li>
+      <li data-i18n="c47c4ebd">「カスタマイズ」画面には、ブラジリア（Brasília）についての質問に答える小さなLoRAアダプターを学習させるガイド付きの例があります。これは学習用の例で、小さなモデルでは覚えた内容が似た質問に漏れ出ることがあります。</li>
+      <li data-i18n="958bf14a">英語の小型埋め込みモデル3つ (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) がBuriti独自のエンジンで検証済みになりました。これらにはこのエンジンが推奨です。</li>
+      <li data-i18n="855f1d98">内蔵Whisperの長い音声と、Gemma 4の音声入力を修正しました。小さなファイルと少数の音声を使ったテストでは、whisper.cppおよびllama.cppと一致するようになりました。すべてのファイルや言語で証明されたわけではありません。</li>
+      <li data-i18n="3eab6419">macOSの一覧にMLXモデルが7つ追加されました（未テスト）。</li>
+      <li data-i18n="28a1e8a1">実験的：DeepSeek V4.1 FlashはBuriti独自のエンジンに組み込まれましたが、実際の重みでは一度も動かしていません。約256 GBのメモリが必要なので、当てにしないでください。</li>
     </ul>
-    <p data-i18n="c4426313">カタログには、0.5Bから30BまでのQwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、SmolVLMのモデルと、ローカルAPI用の埋め込みモデルが含まれ、いずれもSHA-256で検証されています(一覧はREADMEにあります)。macOSでは、MLXタブに厳選した19のMLXモデルが加わります(Qwen3 0.6Bから14B、Qwen2.5とQwen2.5-Coder、Llama 3.1と3.2、Mistral 7B v0.3とGemma 3 1B。ほとんどが4-bitで、Qwen3 0.6Bと1.7B、Gemma 3 1Bは8-bit)。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
+    <p data-i18n="c25a2357">カタログには、0.5Bから30BまでのQwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat、SmolVLMのモデルと、ローカルAPI用の埋め込みモデルが含まれ、いずれもSHA-256で検証されています(一覧はREADMEにあります)。macOSでは、MLXタブに厳選した26のMLXモデルが加わります(Qwen3 0.6Bから14B、Qwen2.5とQwen2.5-Coder、Llama 3.1と3.2、Mistral 7B v0.3とGemma 3 1B。ほとんどが4-bitで、一部は8-bitまたはDWQ)。商用利用の前に各モデルのライセンスを確認してください。制限があるものや独自の条件を持つものがあります。</p>
     <p data-i18n="39fdb93c">llama.cpp エンジンでのみ動作するカタログのモデル: <strong>GLM-OCR</strong>（文書画像の文字を読み取ります。MIT ライセンス）、<strong>Granite Docling 258M</strong>（合成ページでのみ確認）、<strong>EmbeddingGemma 300M</strong> と <strong>bge-m3</strong>（検索用の埋め込みモデルで、チャット用ではありません）、<strong>gpt-oss 20B</strong>（12 GB の推論モデル。16 GB のコンピューターでは読み込みに約 11 分かかり、短いテストでは毎秒約 1〜3 トークンを生成しました）。</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> は Buriti 独自のエンジンでも llama.cpp でも動作します（llama.cpp と照合済み: 11 件中 11 件のテキストでトークン ID が一致し、4 つの短いテキストでは、同じ大きさの float 参照に対する誤差が llama.cpp と同程度でした）。コミュニティによる変換版で、翻訳ウィンドウはこれを必要とします。</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B と Llama 8B</strong>(<code>&lt;think&gt;</code> タグの中で考える推論モデル)は、Buriti の独自エンジンと llama.cpp の両方で動きます。1.5B は F16 ファイルで llama.cpp と照合しました。短い 4 つのテキストで top-10 が同じで、logit の差は 0.0011 以内でした。8B は Q8_0 と Q4_K_M のファイルで確認しました。4 つのテキストでトークン ID、チャットプロンプトの ID、top-1 が同じでした。14B の蒸留モデルは llama.cpp 経由でのみ動きます。</p>

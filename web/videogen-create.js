@@ -4,7 +4,8 @@
 // progress with stage / step / elapsed / ETA, Cancel, the result (<video controls> for mp4, <img> for webp or apng, Save, use the settings again)
 // and the list of recipes. Models (download, delete) live in Models, Video generation tab (another agent); this file only exposes
 // window.openCreateVideo(modelId) for it. Everything runs in the server (/api/videogen/*, own engine, one job at a time).
-// All DOM is built with h() (no innerHTML). Image-to-video (a first picture) is NOT in this version: a disabled control keeps the place.
+// All DOM is built with h() (no innerHTML). Image-to-video: an optional PNG or JPEG (at most 5 MB) goes as a data URL in `image`;
+// the server cuts it to the video size and never stores it (a recipe only says `from_picture`).
 // Accessibility: real buttons; a control that cannot be used now is aria-disabled (still focusable) and says why through aria-describedby;
 // state goes through announce() ONLY when the stage or the verdict class changes, never on every tick.
 (function () {
@@ -14,6 +15,7 @@
   const ACTIVE = ["running", "stopping"];
   const LONG_RUN_S = 600;     // a run longer than this asks for a confirmation first
   const ESTIMATE_DELAY_MS = 350;
+  const PIC_MAX_BYTES = 5 * 1024 * 1024; // the server's limit for a picture file
 
   // ---------- pure rules (also exported on window.vidPure for the tests)
   // seconds -> frames: the model wants 4k+1 frames at its fps; at least 5, at most frames_max (rounded down to 4k+1)
@@ -64,6 +66,7 @@
   let ticks = 0, BUSY_REQ = false, STAGE_KEY = "", FINAL_KEY = 0, STEPS_DIRTY = false;
   let RES_URL = "", RES_FORMAT = "", LAST = null;   // blob URL of the result, its format, the recipe of the last run
   let GAL = null, GAL_SIG = "";
+  let PIC = null, PIC_SEQ = 0;    // the starting picture { name, url } (a data URL); a newer choice drops an older read
   let NEG_DIRTY = false;         // the user changed the negative prompt of this model: a model change keeps it
   let EST = null, EST_KEY = "", EST_SEQ = 0, EST_TIMER = 0, VERDICT_KEY = "", CONFIRM_OK = false;
   let root = null, P = {}, timer = 0, SIG = "", PENDING = "";
@@ -143,10 +146,17 @@
     P.keep_lab = h("label", { class: "check img-check", for: "vid-keep" }, P.keep, P.keep_t);
     P.keep_hint = h("div", { class: "hint", id: "vid-keep-hint" }, "");
     P.keep.setAttribute("aria-describedby", "vid-keep-hint");
-    // image to video: NOT in this version; the control keeps its place, disabled, with the reason
-    P.i2v = h("button", { type: "button", class: "btn sec sm", id: "vid-i2v", "aria-disabled": "true", "aria-describedby": "vid-i2v-why" }, "");
-    P.i2v.onclick = () => announce(T("vid_i2v_why"));
-    P.i2v_why = h("div", { class: "hint", id: "vid-i2v-why" }, "");
+    // image to video: an optional first frame; the file input stays hidden behind a real button
+    P.i2v = h("button", { type: "button", class: "btn sec sm", id: "vid-i2v", "aria-describedby": "vid-i2v-hint" }, "");
+    P.file = h("input", { id: "vid-i2v-file", type: "file", accept: "image/png,image/jpeg", hidden: "", tabindex: "-1", "aria-hidden": "true" });
+    P.i2v.onclick = () => P.file.click();
+    P.file.onchange = () => { const f = P.file.files && P.file.files[0]; if (f) pickPicture(f); P.file.value = ""; };
+    P.i2v_hint = h("div", { class: "hint", id: "vid-i2v-hint" }, "");
+    P.pic_img = h("img", { id: "vid-i2v-img", alt: "", style: "max-width:160px;max-height:100px;border-radius:8px;border:1px solid var(--line)" });
+    P.pic_name = h("span", { id: "vid-i2v-name", class: "hint" }, "");
+    P.pic_remove = h("button", { type: "button", class: "btn sec sm", id: "vid-i2v-remove" }, "");
+    P.pic_remove.onclick = () => { dropPicture(); P.i2v.focus(); announce(T("vid_i2v_removed")); };
+    P.pic = h("div", { class: "row", id: "vid-i2v-pic", hidden: "" }, P.pic_img, P.pic_name, P.pic_remove);
 
     // the verdicts, in words, before starting
     P.v_time = h("p", { id: "vid-verdict-time", class: "hint" }, "");
@@ -192,7 +202,7 @@
       P.frames_hint, P.steps_hint,
       h("div", { class: "row" }, field("vid-guidance", "vid_guidance", P.guidance), field("vid-seed", "img_seed", P.seed)),
       P.keep_lab, P.keep_hint,
-      h("div", { class: "row" }, P.i2v), P.i2v_why,
+      h("div", { class: "row" }, P.i2v), P.file, P.i2v_hint, P.pic,
       P.verdict,
       P.confirm,
       h("div", { class: "row", style: "margin-top:10px" }, P.go, P.stop),
@@ -234,7 +244,7 @@
     setText(P.neg_hint, T("vid_neg_hint")); setText(P.neg_reset, T("vid_neg_reset"));
     setText(P.keep_t, T("vid_keep_prompt"));
     setText(P.keep_hint, T("vid_keep_prompt_hint"));
-    setText(P.i2v, T("vid_i2v")); setText(P.i2v_why, T("vid_i2v_why"));
+    setText(P.i2v, T("vid_i2v")); setText(P.i2v_hint, T("vid_i2v_hint")); setText(P.pic_remove, T("vid_i2v_remove")); paintPicture();
     setText(P.verdict_h, T("vid_verdict_h"));
     setText(P.go, T("vid_generate"));
     setText(P.stop, ST && ST.state === "stopping" ? T("img_stopping") : T("cancel"));
@@ -248,6 +258,25 @@
     P.video.setAttribute("aria-label", LAST && LAST.prompt ? LAST.prompt : T("vid_alt_generic"));
     P.anim.setAttribute("alt", LAST && LAST.prompt ? LAST.prompt : T("vid_alt_generic"));
     paintMeta();
+  }
+
+  // ---------- the starting picture
+  function paintPicture() {
+    P.pic.hidden = !PIC;
+    if (!PIC) { P.pic_img.removeAttribute("src"); setText(P.pic_name, ""); return; }
+    P.pic_img.setAttribute("src", PIC.url); P.pic_img.setAttribute("alt", T("vid_i2v_alt"));
+    setText(P.pic_name, T("vid_i2v_chosen", { name: PIC.name }));
+  }
+  function dropPicture() { PIC_SEQ++; PIC = null; paintPicture(); }
+  function pickPicture(f) {
+    showError("");
+    const type = String(f.type || "").toLowerCase();
+    if (type !== "image/png" && type !== "image/jpeg") { showError(T("vid_i2v_bad")); return; }
+    if (f.size > PIC_MAX_BYTES) { showError(T("vid_i2v_big")); return; }
+    const seq = ++PIC_SEQ, rd = new FileReader();
+    rd.onload = () => { if (seq !== PIC_SEQ) return; PIC = { name: String(f.name || ""), url: String(rd.result) }; msg(""); paintPicture(); announce(T("vid_i2v_added")); };
+    rd.onerror = () => { if (seq === PIC_SEQ) showError(T("vid_i2v_bad")); };
+    rd.readAsDataURL(f);
   }
 
   // ---------- model, sizes, length
@@ -420,10 +449,11 @@
     CONFIRM_OK = false; P.confirm.hidden = true;
     const body = { model: e.id, prompt: P.prompt.value.trim(), size: P.size.value, frames, steps, guidance, keep_prompt: !!P.keep.checked, negative_prompt: negBody(P.neg.value) };
     if (seed.seed != null) body.seed = seed.seed;
+    if (PIC) body.image = PIC.url;
     BUSY_REQ = true; paintForm();
     try {
       ST = await (await post("/videogen/generate", body)).json();
-      LAST = { model: e.id, prompt: body.prompt, size: body.size, frames, fps: fpsOf(e), steps, guidance, seed: ST.seed != null ? ST.seed : null };
+      LAST = { model: e.id, prompt: body.prompt, size: body.size, frames, fps: fpsOf(e), steps, guidance, seed: ST.seed != null ? ST.seed : null, from_picture: !!body.image };
       WATCH = ST.job || 0; FINAL_KEY = 0; STAGE_KEY = "";
       dropResult();
     } catch (x) { BUSY_REQ = false; if (!isSession(x)) showError(errText(x)); paintForm(); return; }
@@ -502,7 +532,7 @@
   const fmtBytes = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(0, Math.round(b / 1024)) + " KB");
   const dateText = (t0) => { try { return new Date(t0 * 1000).toLocaleString(); } catch (e) { return ""; } };
   function itemCard(it) {
-    const meta = T("vid_gal_meta", { model: it.model, size: sizeLabel(it.size), frames: it.frames, steps: it.steps, seed: it.seed, date: dateText(it.created), version: it.engine });
+    const meta = T("vid_gal_meta", { model: it.model, size: sizeLabel(it.size), frames: it.frames, steps: it.steps, seed: it.seed, date: dateText(it.created), version: it.engine }) + (it.from_picture ? " \u00b7 " + T("vid_gal_from_picture") : "");
     const btn = (key, id, fn, cls) => h("button", { type: "button", class: "btn sm " + (cls || "sec"), id: id + it.id, "aria-label": T(key + "_for", { prompt: String(it.prompt).slice(0, 60) }), onclick: fn }, T(key));
     return h("li", { class: "card", id: "vid-gal-" + it.id },
       h("div", {}, h("strong", {}, it.prompt)),
@@ -526,7 +556,7 @@
     P.gal_list.replaceChildren(...items.map(itemCard));
   }
   async function playItem(it) {
-    LAST = { model: it.model, prompt: it.prompt, size: it.size, frames: it.frames, fps: it.fps || 16, steps: it.steps, guidance: it.guidance, seed: it.seed };
+    LAST = { model: it.model, prompt: it.prompt, size: it.size, frames: it.frames, fps: it.fps || 16, steps: it.steps, guidance: it.guidance, seed: it.seed, from_picture: !!it.from_picture };
     await showResult("/videogen/gallery/video?id=" + encodeURIComponent(it.id), it.format);
     if (P.video.focus) P.save.focus();
   }
@@ -545,6 +575,9 @@
     paintFrames(); paintForm(); wantEstimate();
     P.prompt.focus();
     announce(T(sameSeed ? "vid_gal_loaded_same" : "vid_gal_loaded_other"));
+    // the picture is never stored: a recipe without one drops the chosen picture, one with it asks for the picture again
+    if (!it.from_picture) { dropPicture(); msg(""); }
+    else if (!PIC) msg(T("vid_i2v_again"));
   }
   async function deleteItem(it) {
     try { await post("/videogen/gallery/delete", { id: it.id }); } catch (x) { if (!isSession(x)) showError(errText(x)); return; }

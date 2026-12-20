@@ -30,6 +30,7 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
         format!("Date (UTC): {}", utc_iso(job.started_unix)),
         format!("Options: installed models {:?}, to download {:?}, llama.cpp comparison {}, GPU tests {}", job.opts.models, job.opts.download, job.opts.llama, job.opts.gpu),
         format!("MLX folders: installed {:?}, to download {:?}", job.opts.mlx, job.opts.mlx_download),
+        format!("Photo search model: {}, image models: {:?}", job.opts.clip, job.opts.images),
     ]);
 
     let c2 = ctx.clone();
@@ -205,6 +206,16 @@ async fn download_mlx(ctx: &Ctx) {
     }
 }
 
+/// The rows of the page for the photo search model and the image models.
+fn job_extra_names(o: &super::job::Options) -> Vec<String> {
+    let mut v: Vec<String> = vec![];
+    if o.clip {
+        v.push(crate::photos::MODEL_NAME.to_string());
+    }
+    v.extend(o.images.iter().filter_map(|id| crate::imagegen::catalog::find(id)).map(|e| e.name.to_string()));
+    v
+}
+
 fn from_entry(ctx: &Ctx, e: &'static crate::catalog::CatalogEntry) -> ModelRef {
     ModelRef { id: e.id.to_string(), name: e.file.to_string(), path: ctx.st.paths.models.join(e.file), size: e.size, setting_model: e.file.to_string(), setting_path: String::new(), sha: Some(e.sha256.to_string()) }
 }
@@ -226,6 +237,7 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
             .chain(j.opts.download.iter().filter_map(|id| crate::catalog::find(id)).map(|e| e.file.to_string()))
             .chain(j.opts.mlx.iter().cloned())
             .chain(j.opts.mlx_download.iter().map(|id| format!("mlx/{id}")))
+            .chain(job_extra_names(&j.opts))
             .collect::<Vec<_>>(),
     );
     let mut downloaded = vec![];
@@ -252,8 +264,8 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     models.sort_by_key(|m| m.size);
     j.set_state("running");
-    j.progress(0, (models.len() + mlx_refs.len()) as u32 + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
-    if models.is_empty() && mlx_refs.is_empty() {
+    j.progress(0, (models.len() + mlx_refs.len() + j.opts.images.len()) as u32 + u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
+    if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && j.opts.images.is_empty() {
         j.item("models", Status::Fail, "models", "no model could be tested (a download failed or the models disappeared)", None);
     }
 
@@ -286,6 +298,15 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     if !api_ran {
         j.item("api", Status::Skipped, "local API checks", "no model could be loaded, so the API was not exercised", None);
+    }
+    if j.opts.clip && !j.stopped() {
+        ctx.stop_engine().await; // one model in memory at a time
+        steps::extra::photo_search(ctx).await;
+        j.tick();
+    }
+    if !j.opts.images.is_empty() && !j.stopped() {
+        ctx.stop_engine().await;
+        steps::extra::image_models(ctx).await;
     }
     if j.opts.gpu && !j.stopped() {
         steps::gpu::run(ctx, &done).await;

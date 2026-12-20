@@ -118,7 +118,7 @@ impl StDir {
         files.sort();
         // the index (when present) decides which shards belong to the model (a `consolidated.safetensors` next to the
         // sharded weights is another copy of the same weights and would collide)
-        let weight_map = read_index(dir)?;
+        let weight_map = read_index(dir)?.filter(|map| !stale_index(map, &files));
         if let Some(map) = &weight_map {
             let wanted: HashSet<&str> = map.values().map(String::as_str).collect();
             for w in &wanted {
@@ -184,6 +184,21 @@ impl StDir {
     pub fn total_bytes(&self) -> u64 {
         self.total
     }
+}
+
+/// An index left over from the sharded original next to a repacked single file (seen in `mlx-community/gemma-3-4b-it-4bit`,
+/// whose index lists `model-00001-of-00002.safetensors` while the repository holds only `model.safetensors`): the folder's
+/// only weight file is `model.safetensors` and no file the index names is there. mlx-lm reads the files and not the index;
+/// every tensor name and shape is still checked by the loader. A partly copied sharded model has no `model.safetensors`.
+pub(crate) fn stale_index(map: &HashMap<String, String>, files: &[std::path::PathBuf]) -> bool {
+    // planted bugs (BURITI_PLANT_A26_STALEINDEX=1 the rule is off, 2 any index without its shards is dropped)
+    #[cfg(test)]
+    let plant = crate::native::model::a26_plant("STALEINDEX");
+    #[cfg(not(test))]
+    let plant = 0;
+    let single = matches!(files, [f] if f.file_name().is_some_and(|n| n == "model.safetensors"));
+    let none_listed = !map.values().any(|s| files.iter().any(|f| f.file_name().is_some_and(|n| n == s.as_str())));
+    plant != 1 && (single || plant == 2) && none_listed
 }
 
 /// `weight_map` of `model.safetensors.index.json` (`None` when the folder has no index). The shard names are checked to be
@@ -526,6 +541,32 @@ mod tests {
         assert_eq!(StDir::open(&d.path).unwrap().names().count(), 3);
         // without the index the stray shard is a duplicate again
         std::fs::remove_file(d.path.join(INDEX_NAME)).unwrap();
+        assert_eq!(code_of_err(StDir::open(&d.path)), "err_st_header");
+    }
+
+    #[test]
+    fn a_stale_index_beside_a_single_model_file_is_ignored() {
+        let d = tmp_dir("st-stale");
+        let w = |n: &str, t: &str| write_safetensors(&d.path.join(n), &[(t, StDtype::U8, &[2], &[1, 2])], None);
+        write_text(&d.path, INDEX_NAME, r#"{"weight_map":{"a":"model-00001-of-00002.safetensors","b":"model-00002-of-00002.safetensors"}}"#);
+        w("model.safetensors", "a");
+        assert_eq!(StDir::open(&d.path).unwrap().names().count(), 1);
+        // a second weight file: the index decides again, and its shards are missing
+        w("other.safetensors", "c");
+        assert_eq!(code_of_err(StDir::open(&d.path)), "err_mlx_incomplete");
+        // a partly copied sharded model is still incomplete
+        std::fs::remove_file(d.path.join("model.safetensors")).unwrap();
+        std::fs::remove_file(d.path.join("other.safetensors")).unwrap();
+        w("model-00001-of-00002.safetensors", "a");
+        assert_eq!(code_of_err(StDir::open(&d.path)), "err_mlx_incomplete");
+        // one file of another name with an index that does not list it: not the stale case
+        std::fs::remove_file(d.path.join("model-00001-of-00002.safetensors")).unwrap();
+        w("consolidated.safetensors", "a");
+        assert_eq!(code_of_err(StDir::open(&d.path)), "err_mlx_incomplete");
+        // an index that does name model.safetensors is checked as before
+        std::fs::remove_file(d.path.join("consolidated.safetensors")).unwrap();
+        w("model.safetensors", "a");
+        write_text(&d.path, INDEX_NAME, r#"{"weight_map":{"a":"model.safetensors","zzz":"model.safetensors"}}"#);
         assert_eq!(code_of_err(StDir::open(&d.path)), "err_st_header");
     }
 

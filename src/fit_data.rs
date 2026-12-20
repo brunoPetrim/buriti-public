@@ -62,6 +62,8 @@ pub const ROWS: &[Row] = &[
     r("ministral-3-14b", "mistral3", 40, 8, 128, 262144, "config"),
     moe(r("deepseek-v2-lite-chat", "deepseek2", 27, 1, 288, 163840, "header")),
     moe(r("deepseek-coder-v2-lite", "deepseek2", 27, 1, 288, 163840, "header")),
+    // DeepSeek-V4.1-Flash (header of the unsloth IQ1_S file, 2026-12-19): 2560 f16 units of compressed rows per token, 40 window rings of 128 rows of 512 f32
+    moe(hybrid(gemma4(r("deepseek-v4.1-flash-iq1s", "deepseek41", 40, 1, 512, 1048576, "header"), 2560, 0, 0), 0, 10_485_760)),
     moe(r("laguna-xs-2.1", "laguna", 40, 8, 128, 262144, "header")),
     moe(r("laguna-xs-2.1-iq1s", "laguna", 40, 8, 128, 262144, "header")),
     // D239: the large models of 2026-12-12 (read from the GGUF headers by agent ms1)
@@ -77,6 +79,7 @@ pub const ROWS: &[Row] = &[
     // read from the GGUF headers (the files of the test folder; the Q4_0 / Q8_0 files have the same layout as the catalog's Q4_K_M)
     r("qwen2.5-0.5b", "qwen2", 24, 2, 64, 32768, "header"),
     r("qwen2.5-1.5b", "qwen2", 28, 2, 128, 32768, "header"),
+    r("qwen2.5-coder-0.5b", "qwen2", 24, 2, 64, 32768, "config"),
     r("qwen2.5-coder-1.5b", "qwen2", 28, 2, 128, 32768, "header"),
     r("qwen2.5-coder-1.5b-base", "qwen2", 28, 2, 128, 32768, "header"),
     r("qwen2.5-7b", "qwen2", 28, 4, 128, 32768, "header"),
@@ -112,6 +115,8 @@ pub const ROWS: &[Row] = &[
     moe(r("granite-3.1-3b-moe", "granitemoe", 32, 8, 64, 131072, "header")),
     r("granite-4.2-3b", "granite", 40, 8, 64, 131072, "header"),
     r("smollm3-3b", "smollm3", 36, 4, 128, 65536, "header"),
+    // A28: 22 weight sets run twice, so 44 layers keep a KV cache (header: block_count 22, num_loops 2, 8 kv heads of 128)
+    r("nanbeige4.3-3b", "nanbeige", 44, 8, 128, 524288, "header"),
     // A21 (Liquid LFM2.5 and LFM3, header numbers read from the real Q4_K_M files): the gated short-convolution layers keep a state and no KV cache. LFM2.5-1.2B: 16 layers,
     // 6 of them attention (8 kv heads of 64), 10 conv layers x 2048 channels x (3 - 1) taps x 4 bytes = 163,840 bytes. LFM3-1.7B: 24 layers, 11 attention (4 kv heads of 128;
     // 5 of them sliding with a window of 256, but the own engine keeps the full cache for them, so no window here), 13 conv layers x 2048 x (7 - 1) x 4 = 638,976 bytes
@@ -119,6 +124,11 @@ pub const ROWS: &[Row] = &[
     lfm3_ring(r("lfm3-1.7b", "lfm3", 24, 4, 128, 262144, "header")),
     hybrid(r("lfm2.5-1.2b-q8", "lfm2", 16, 8, 64, 128000, "header"), 6, 163_840),
     lfm3_ring(r("lfm3-1.7b-q8", "lfm3", 24, 4, 128, 262144, "header")),
+    // A28: Ling-3.0-tiny, numbers of the header of the Q4_K_M file: 6 MLA layers keep latent 512 + rope 64 values per token (K only), 18 KDA layers keep
+    // 16 heads x 128 x 128 plus three convolution histories of 3 x 2048 values, f32 (20,201,472 bytes)
+    moe(gemma4(hybrid(r("ling-3.0-tiny", "bailingmoe3", 24, 1, 128, 131072, "header"), 6, 20_201_472), 6 * (512 + 64), 0, 0)),
+    // A28: Muse Glimmer 1.5 30B (model card: 52 layers, 2 kv heads of 128, 1M context); the sliding window of 3 layers in 4 is not counted (the safe side)
+    r("muse-glimmer-1.5-30b", "muse-glimmer", 52, 2, 128, 1048576, "config"),
     hybrid(r("ornith-1.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     moe(r("gigachat3.1-10b", "deepseek2", 26, 1, 288, 262144, "header")),
     swa(r("sea-lion-v4-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),
@@ -210,6 +220,13 @@ pub fn row_for_st(id: &str) -> Option<Arch> {
 /// models have no GGUF catalog entry and carry their own numbers, read from their published `config.json`.
 pub fn row_for_mlx(id: &str) -> Option<Arch> {
     let gguf = match id {
+        "qwen3-4b-instruct-2507-4bit-dwq" => return Some(Arch::dense("qwen3", 36, 8, 128, 262144)),
+        "qwen3-4b-instruct-2507-8bit" => return Some(Arch::dense("qwen3", 36, 8, 128, 262144)),
+        "qwen2.5-coder-0.5b-instruct-4bit" => return Some(Arch::dense("qwen2", 24, 2, 64, 32768)),
+        "qwen3-4b-thinking-2507-4bit" => return Some(Arch::dense("qwen3", 36, 8, 128, 262144)),
+        "qwen3-1.7b-4bit-dwq" => return row_for("qwen3-1.7b"),
+        "qwen3-8b-4bit-dwq" => return row_for("qwen3-8b"),
+        "gemma-3-1b-it-4bit-dwq" => return row_for("gemma3-1b"),
         "qwen3-0.6b-4bit" | "qwen3-0.6b-8bit" => "qwen3-0.6b",
         "qwen3-1.7b-4bit" | "qwen3-1.7b-8bit" => "qwen3-1.7b",
         "qwen3-4b-4bit" => "qwen3-4b",

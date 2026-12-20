@@ -6,6 +6,10 @@
 
 use super::*;
 
+/// What the Liquid texts say about tool calls (changed only after a real tool run per family, ROADMAP item 28 (a)).
+const LFM2_TOOLS: &str = "Tool calls work on the own engine, but a model this small often writes them wrong, and a wrong call comes back as plain text.";
+const LFM3_TOOLS: &str = "Tool calls work on the own engine, but a model this small often writes them wrong, and a wrong call comes back as plain text.";
+
 fn plant() -> u8 {
     std::env::var("BURITI_PLANT_A21_LFMCAT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
@@ -82,7 +86,7 @@ fn a21_liquid_rows_are_pinned() {
         // the licence note is honest: the chip names the cap and the text says what it means
         assert!(e.license.starts_with("LFM Open License v1.0") && e.license.contains("USD 10M"), "{id}");
         assert!(e.desc.contains("USD 10 million") && e.desc.contains("annual revenue"), "{id}: the revenue limit is in the text");
-        assert!(e.desc.contains("Tool calls are not available on the own engine yet"), "{id}: tools are refused for this family");
+        assert!(e.desc.contains(if id.starts_with("lfm3") { LFM3_TOOLS } else { LFM2_TOOLS }), "{id}: what the text says about tool calls");
         for l in names {
             assert!(e.desc.contains(l), "{id}: language {l} of the card");
         }
@@ -142,7 +146,7 @@ fn a24_liquid_q8_rows_are_pinned() {
         assert_eq!((e.provider, e.released, e.params, e.ctx_k, e.langs, e.thinking, e.license), (b.provider, b.released, b.params, b.ctx_k, b.langs, b.thinking, b.license), "{id}");
         assert!(!e.non_commercial && !e.coding && !e.embedding && !e.rerank && !e.translation, "{id}");
         assert!(e.name.contains("Q8_0") && e.desc.contains("8-bit") && e.desc.contains("USD 10 million"), "{id}");
-        assert!(e.desc.contains("Tool calls are not available on the own engine yet"), "{id}");
+        assert!(e.desc.contains(if id.starts_with("lfm3") { LFM3_TOOLS } else { LFM2_TOOLS }), "{id}");
         assert!(parts_for(id).is_none() && mmproj_for(id).is_none(), "{id}");
         assert!(e.size < crate::helpme::plan::DOWNLOAD_MAX_BYTES, "{id}: selectable in the battery");
         let a = if plant_q8() == 5 { None } else { crate::fit_data::row_for(id) };

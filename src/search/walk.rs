@@ -36,6 +36,8 @@ pub enum Kind {
     Text,
     Pdf,
     Docx,
+    /// PNG or JPEG: only walked when images were asked for, read by a vision model (ROADMAP 26)
+    Image,
 }
 
 impl Kind {
@@ -43,6 +45,7 @@ impl Kind {
         match self {
             Kind::Text => MAX_TEXT_BYTES,
             Kind::Pdf | Kind::Docx => MAX_DOC_BYTES,
+            Kind::Image => crate::image::MAX_FILE_BYTES as u64,
         }
     }
 }
@@ -61,6 +64,17 @@ pub fn kind_of(name: &str) -> Option<Kind> {
     }
 }
 
+/// `kind_of`, plus pictures when they were asked for.
+fn kind_with(name: &str, images: bool) -> Option<Kind> {
+    let n = name.to_ascii_lowercase();
+    #[cfg(test)]
+    let images = images || crate::photos::plant(12);
+    if images && [".png", ".jpg", ".jpeg"].iter().any(|e| n.ends_with(e)) {
+        return Some(Kind::Image);
+    }
+    kind_of(name)
+}
+
 #[derive(Clone, Debug)]
 pub struct Found {
     /// path inside the chosen folder, with `/`; for a single file, its name
@@ -75,6 +89,8 @@ pub struct Found {
 #[derive(Debug, Default)]
 pub struct Walk {
     pub is_dir: bool,
+    /// pictures were walked too
+    pub images: bool,
     /// canonical form of the chosen path; every file read must stay inside it
     pub root: PathBuf,
     pub files: Vec<Found>,
@@ -128,6 +144,11 @@ fn too_much(bytes: u64) -> String {
 /// Walks `path` without reading any content. `exclude` = canonical folders that are never indexed (Buriti's own data and
 /// the folder of the keys).
 pub fn walk(path: &str, exclude: &[PathBuf], limits: Limits) -> Result<Walk, String> {
+    walk_with(path, exclude, limits, false)
+}
+
+/// `images`: also list PNG and JPEG files (the search that reads pictures, and the photo search).
+pub fn walk_with(path: &str, exclude: &[PathBuf], limits: Limits, images: bool) -> Result<Walk, String> {
     let p = Path::new(path.trim().trim_matches('"'));
     if !p.is_absolute() || path.contains('\0') {
         return Err(bad_path());
@@ -137,11 +158,11 @@ pub fn walk(path: &str, exclude: &[PathBuf], limits: Limits) -> Result<Walk, Str
         return Err(bad_path());
     }
     let meta = std::fs::metadata(&root).map_err(|_| bad_path())?;
-    let mut w = Walk { root: root.clone(), is_dir: meta.is_dir(), ..Walk::default() };
+    let mut w = Walk { root: root.clone(), is_dir: meta.is_dir(), images, ..Walk::default() };
 
     if meta.is_file() {
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).ok_or_else(bad_path)?;
-        let kind = kind_of(&name).ok_or_else(|| coded("err_search_type", &[], "This file type cannot be searched (only text, code, PDF and DOCX)."))?;
+        let kind = kind_with(&name, images).ok_or_else(|| coded("err_search_type", &[], "This file type cannot be searched (only text, code, PDF and DOCX)."))?;
         if meta.len() > kind.max_bytes() {
             return Err(too_much(kind.max_bytes()));
         }
@@ -191,7 +212,7 @@ pub fn walk(path: &str, exclude: &[PathBuf], limits: Limits) -> Result<Walk, Str
             if !ft.is_file() {
                 continue;
             }
-            let Some(kind) = kind_of(&name) else {
+            let Some(kind) = kind_with(&name, images) else {
                 w.unsupported += 1;
                 continue;
             };
@@ -245,7 +266,7 @@ pub fn plain_text(bytes: &[u8]) -> Result<String, String> {
 pub fn extract_with(bytes: &[u8], kind: Kind, doc: &dyn Fn(&[u8], Kind) -> Result<String, String>) -> Result<String, String> {
     let text = match kind {
         Kind::Text => plain_text(bytes)?,
-        Kind::Pdf | Kind::Docx => doc(bytes, kind)?,
+        Kind::Pdf | Kind::Docx | Kind::Image => doc(bytes, kind)?,
     };
     Ok(match text.char_indices().nth(MAX_FILE_CHARS) {
         Some((cut, _)) => text[..cut].to_string(),
@@ -284,5 +305,6 @@ pub fn doc_via_child(bytes: &[u8], kind: Kind) -> Result<String, String> {
             })
         }
         Kind::Text => plain_text(bytes),
+        Kind::Image => Err(coded("err_search_notext", &[], "No text in this file (scanned pages and images are not read).")),
     }
 }

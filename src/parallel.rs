@@ -144,6 +144,13 @@ fn kv_layout_of(path: &Path) -> Option<(u64, String, u64)> {
     let kv_heads = get("attention.head_count_kv").unwrap_or(heads);
     let head_dim = get("attention.key_length").unwrap_or(get("embedding_length")? / heads);
     // DeepSeek-V2 (MLA, own engine): one K row of latent + rope key per layer and position, f16 (see `native/mla.rs`)
+    // Ling-3.0 (own engine): only the MLA layers (head_count_kv = 1) keep a cache, latent + rope key, f16
+    if arch == "bailingmoe3" {
+        if let (Some(rank), Some(rope), Some(crate::native::gguf::Value::A(a))) = (get("attention.kv_lora_rank"), get("rope.dimension_count"), g.meta.get("bailingmoe3.attention.head_count_kv")) {
+            let mla = a.iter().filter(|v| v.as_u64().unwrap_or(0) > 0).count() as u64;
+            return Some((mla.saturating_mul(rank + rope).saturating_mul(2), arch, head_dim));
+        }
+    }
     if arch == "deepseek2" {
         if let (Some(rank), Some(rope)) = (get("attention.kv_lora_rank"), get("rope.dimension_count")) {
             return Some((layers.saturating_mul(rank + rope).saturating_mul(2), arch, head_dim));

@@ -35,7 +35,9 @@ const MAX_TILE: usize = 2048;
 const MAX_GRID: usize = 8;
 const MAX_FACTOR: usize = 256;
 const MAX_FIT_PIXELS: usize = 4096 * 4096;
-const HEADER: usize = 24;
+pub(crate) const HEADER: usize = 24;
+/// Bit of the third header word: one picture at an exact size (cover resize + centre crop; the starting frame of image-to-video).
+pub(crate) const FLAG_EXACT: usize = 2;
 
 const EXIT_FAILED: i32 = 22;
 const EXIT_BAD_INPUT: i32 = 23;
@@ -389,13 +391,16 @@ pub fn child_run(input: &[u8]) -> Result<Vec<u8>, String> {
         return Err("short input".into());
     }
     let at = |o: usize| u32::from_le_bytes([input[o], input[o + 1], input[o + 2], input[o + 3]]) as usize;
-    let (tile, max_grid, overview_only) = (at(0), at(4), at(8) != 0);
+    let (tile, max_grid, overview_only, turn) = (at(0), at(4), at(8) & 1 != 0, (at(8) >> 8) as u8);
+    if at(8) & FLAG_EXACT != 0 {
+        return crate::videogen::first_frame::child_exact(&input[HEADER..], at(0), at(4));
+    }
     let rule = FitRule { factor: at(12), min_pixels: at(16), max_pixels: at(20) };
     if rule.factor > 0 {
         if rule.factor > MAX_FACTOR || rule.max_pixels > MAX_FIT_PIXELS || rule.min_pixels > rule.max_pixels || rule.max_pixels < rule.factor * rule.factor {
             return Err("unsupported image size rule".into());
         }
-        let img = decode(&input[HEADER..])?;
+        let img = orient(decode(&input[HEADER..])?, turn);
         let (w, h) = rule.fit(img.w, img.h);
         if !rule.accepts(w, h) {
             return Err("this image shape cannot be resized for the model".into());
@@ -410,7 +415,7 @@ pub fn child_run(input: &[u8]) -> Result<Vec<u8>, String> {
         return Err("unsupported tile size or grid".into());
     }
     let t_dec = std::time::Instant::now();
-    let img = decode(&input[HEADER..])?;
+    let img = orient(decode(&input[HEADER..])?, turn);
     let dec_s = t_dec.elapsed().as_secs_f32();
     let t_tile = std::time::Instant::now();
     // factor == 0: the slot of `min_pixels` carries `longest_edge` (0 = none), so the header and the old callers do not change
@@ -473,7 +478,7 @@ pub fn child_main() -> i32 {
 
 // ------------------------------------------------------------------ parent
 
-fn run_decoder(input: &[u8], out_cap: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn run_decoder(input: &[u8], out_cap: usize) -> Result<Vec<u8>, String> {
     // the test harness is not the Buriti binary, so unit tests decode in process (the real child: tests/image_child.rs)
     if cfg!(test) {
         let _ = out_cap;
@@ -498,6 +503,11 @@ fn run_decoder(input: &[u8], out_cap: usize) -> Result<Vec<u8>, String> {
 
 /// Decodes and tiles one image for an engine with `caps`. Blocking (call it inside `spawn_blocking`).
 pub fn to_chat_image(raw: &RawImage, caps: VisionCaps) -> Result<ChatImage, String> {
+    to_chat_image_turned(raw, caps, 0)
+}
+
+/// Like `to_chat_image`, turning the picture `rotate` degrees clockwise first (the `/Rotate` of a scanned PDF page).
+pub fn to_chat_image_turned(raw: &RawImage, caps: VisionCaps, rotate: u32) -> Result<ChatImage, String> {
     let size = caps.tile * caps.tile * 3;
     let max_out = match caps.fit {
         Some(r) => 8 + r.max_pixels * 3,
@@ -505,7 +515,9 @@ pub fn to_chat_image(raw: &RawImage, caps: VisionCaps) -> Result<ChatImage, Stri
     };
     let rule = caps.fit.map_or([0, caps.longest_edge, 0], |r| [r.factor, r.min_pixels, r.max_pixels]);
     let mut input = Vec::with_capacity(HEADER + raw.data.len());
-    for v in [caps.tile, caps.max_grid, raw.overview_only as usize].into_iter().chain(rule) {
+    // the third word: bit 0 = overview only, bits 8 and up = the EXIF orientation that makes the turn
+    let turn: usize = match rotate { 90 => 6, 180 => 3, 270 => 8, _ => 0 };
+    for v in [caps.tile, caps.max_grid, raw.overview_only as usize | (turn << 8)].into_iter().chain(rule) {
         input.extend_from_slice(&(v as u32).to_le_bytes());
     }
     input.extend_from_slice(&raw.data);

@@ -51,6 +51,9 @@ pub struct Meta {
     pub dim: usize,
     /// the user asked for keyword search
     pub words_only: bool,
+    /// pictures and scanned pages are read by a vision model (ROADMAP 26)
+    #[serde(default)]
+    pub images: bool,
     pub files: usize,
     pub passages: usize,
     /// passages without a vector (indexed while the model could not be loaded)
@@ -82,6 +85,9 @@ pub struct FileRec {
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// the vision model that read the text of this picture or scanned PDF
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_by: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -322,6 +328,7 @@ pub fn build(
         model_size,
         dim,
         words_only,
+        images: walk.images,
         files: files.len() - failed.len(),
         passages: passages.len(),
         without_vector,
@@ -353,11 +360,13 @@ fn read_one(
     verify: bool,
     doc: &dyn Fn(&[u8], Kind) -> Result<String, String>,
 ) -> (FileRec, Read1) {
-    let rec = |hash: String, error: Option<String>| FileRec { rel: f.rel.clone(), size: f.size, mtime: f.mtime, hash, error };
+    let rec = |hash: String, error: Option<String>| FileRec { rel: f.rel.clone(), size: f.size, mtime: f.mtime, hash, error, read_by: None };
+    let kept = |hash: String, p: &FileRec| FileRec { read_by: p.read_by.clone(), ..rec(hash, p.error.clone()) };
     let unchanged = |p: &FileRec| p.size == f.size && p.mtime == f.mtime && f.mtime != 0;
     if let Some((_, p)) = previous {
-        if !verify && unchanged(p) {
-            return (rec(p.hash.clone(), p.error.clone()), if p.error.is_some() { Read1::Failed } else { Read1::Same });
+        // with images on, a file that could not be read before (a scan, a model without vision) is tried again
+        if !verify && unchanged(p) && !(walk.images && p.error.is_some()) {
+            return (kept(p.hash.clone(), p), if p.error.is_some() { Read1::Failed } else { Read1::Same });
         }
     }
     let bytes = match walk::read_inside(&walk.root, f) {
@@ -367,15 +376,24 @@ fn read_one(
     let hash = hex(&Sha256::digest(&bytes));
     if let Some((_, p)) = previous {
         if p.hash == hash && p.error.is_none() {
-            return (rec(hash, None), Read1::Same);
+            return (kept(hash, p), Read1::Same);
         }
     }
-    match walk::extract_with(&bytes, f.kind, doc) {
+    let mut read_by = None;
+    let read = walk::extract_with(&bytes, f.kind, doc).map(|t| {
+        if !matches!(f.kind, Kind::Pdf | Kind::Image) {
+            return t;
+        }
+        let (model, text) = super::ocr::take_mark(t);
+        read_by = model;
+        text
+    });
+    match read {
         Ok(t) if t.trim().is_empty() => {
             let e = coded("err_search_notext", &[], "No text in this file (scanned pages and images are not read).");
             (rec(hash, Some(e)), Read1::Failed)
         }
-        Ok(t) => (rec(hash, None), Read1::New(t)),
+        Ok(t) => (FileRec { read_by, ..rec(hash, None) }, Read1::New(t)),
         Err(e) => (rec(hash, Some(e)), Read1::Failed),
     }
 }
@@ -546,7 +564,6 @@ pub fn rank(index: &Index, question: &str, vector: Option<&[f32]>, how: How) -> 
     order(&fused, |i| fused[i] > 0.0)
 }
 
-#[cfg(test)]
 /// Cosine of every passage with the question vector (`NEG_INFINITY` for a passage without a vector); `None` when the vector
 /// does not belong to this index.
 pub fn meaning_scores(index: &Index, v: &[f32]) -> Option<Vec<f32>> {

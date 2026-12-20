@@ -7,7 +7,9 @@
 //! * `POST /api/videogen/install`          `{ "id" }` starts the folder download (job `videogen:<id>`, kind `videogen`)
 //! * `POST /api/videogen/delete`           `{ "id" }` removes `models/videogen/<id>` (refused while it generates or downloads)
 //! * `POST /api/videogen/notice`           the acceptable-use notice was read on this device
-//! * `POST /api/videogen/generate`         `{model, prompt, size: "WxH", frames, steps, guidance, seed, keep_prompt}`: ONE job at a time
+//! * `POST /api/videogen/generate`         `{model, prompt, size: "WxH", frames, steps, guidance, seed, keep_prompt, image}`: ONE job at
+//!   a time. `image` (optional) is a PNG or JPEG data URL: image-to-video, the picture becomes the first frame (`first_frame.rs`)
+//! * `POST /v1/videos` ...                  the OpenAI-shaped API for other programs (`api/v1.rs`)
 //! * `GET  /api/videogen/job`              state, stage, step/steps, elapsed, ETA, error, seed
 //! * `POST /api/videogen/cancel`           sets the flag the backend honours at every step and inside the VAE
 //! * `GET  /api/videogen/result?id=`       the video bytes (`video/mp4`, `image/webp`, ...) of the job `id` (or of a kept item)
@@ -23,6 +25,8 @@ use std::{
     },
     time::Instant,
 };
+
+pub mod v1;
 
 use axum::{
     extract::{Query, State},
@@ -53,6 +57,9 @@ type ApiErr = (StatusCode, String);
 /// The most steps a request may ask for (a model's own maximum is lower or equal).
 pub const STEPS_MAX: u32 = 100;
 
+/// The largest request body: the starting picture as base64, plus the texts.
+pub const MAX_BODY: usize = crate::image::MAX_FILE_BYTES.div_ceil(3) * 4 + 64 * 1024;
+
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/videogen/catalog", get(catalog_route))
@@ -60,7 +67,7 @@ pub fn routes() -> Router<Shared> {
         .route("/videogen/install", post(install_route))
         .route("/videogen/delete", post(delete_route))
         .route("/videogen/notice", post(notice_route))
-        .route("/videogen/generate", post(generate_route).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)))
+        .route("/videogen/generate", post(generate_route).layer(axum::extract::DefaultBodyLimit::max(MAX_BODY)))
         .route("/videogen/job", get(job_route))
         .route("/videogen/cancel", post(cancel_route))
         .route("/videogen/result", get(result_route))
@@ -109,6 +116,11 @@ struct Inner {
 
 pub struct Job {
     scope: std::path::PathBuf,
+    /// the `/v1/videos` id (random, so that the id of an earlier run of the server never names a later video)
+    public_id: String,
+    created: u64,
+    /// removed through `DELETE /v1/videos/{id}`: the `/v1` routes no longer know it
+    deleted: AtomicBool,
     cancel: AtomicBool,
     inner: Mutex<Inner>,
 }
@@ -128,6 +140,9 @@ impl Job {
     fn new(req: &GenRequest, model: &str, estimate: TimeVerdict, scope: std::path::PathBuf) -> Arc<Job> {
         Arc::new(Job {
             scope,
+            public_id: format!("video_{}", crate::history::HistoryStore::new_id()),
+            created: crate::history::now(),
+            deleted: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 state: "running",
@@ -265,6 +280,11 @@ fn err_param(en: impl Into<String>) -> Bad {
     bad(StatusCode::BAD_REQUEST, "err_vid_param", en)
 }
 
+fn err_image(detail: String) -> Bad {
+    let en = format!("Cannot use that picture: {detail}");
+    Bad { status: StatusCode::BAD_REQUEST, code: "err_vid_image", args: vec![detail], en }
+}
+
 // ------------------------------------------------------------------------------------------------ memory
 
 #[cfg(test)]
@@ -316,6 +336,8 @@ struct Parsed {
     steps: Option<u32>,
     seed: Option<u64>,
     guidance: Option<f32>,
+    /// the starting picture, still as the file the client sent
+    image: Option<Vec<u8>>,
     /// accepted for the contract; nothing is embedded in the file yet (the writer takes no metadata)
     #[allow(dead_code)]
     keep_prompt: bool,
@@ -328,9 +350,11 @@ fn as_u64(v: &Value, what: &str) -> Result<u64, Bad> {
 fn parse(b: &Value) -> Result<Parsed, Bad> {
     let Some(o) = b.as_object() else { return Err(err_param("The request body must be a JSON object.")) };
     let s = |k: &str| o.get(k).and_then(|v| v.as_str());
-    if o.get("image").is_some_and(|v| !v.is_null()) {
-        return Err(err_param("Starting from a picture is not available yet."));
-    }
+    let image = match o.get("image") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(url)) => Some(crate::v1_images::parse_data_url(url).map_err(err_image)?),
+        Some(_) => return Err(err_image("`image` must be a data URL with a PNG or a JPEG.".into())),
+    };
     if o.get("prompt").is_some_and(|v| !v.is_string()) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_vid_prompt", "`prompt` must be text."));
     }
@@ -389,7 +413,7 @@ fn parse(b: &Value) -> Result<Parsed, Bad> {
             _ => return Err(err_param("`guidance` must be a number between 0 and 20.")),
         },
     };
-    Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, frames, steps, seed, guidance, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false) })
+    Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, frames, steps, seed, guidance, image, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false) })
 }
 
 fn resolve(st: &AppState, field: &str) -> Result<&'static VidEntry, Bad> {
@@ -432,6 +456,16 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         return Err(bad(StatusCode::FORBIDDEN, "err_vid_notice", "Read the notice about acceptable use before making a video."));
     }
     let (size, w, h, frames, steps) = check_clip(e, p.size.as_deref(), p.frames, p.steps)?;
+    // decoded before the busy checks: nothing may be awaited between them and `register`
+    let first_frame = match p.image {
+        Some(file) if !super::first_frame::plant(1) => Some(
+            tokio::task::spawn_blocking(move || super::first_frame::prepare(&file, w, h))
+                .await
+                .map_err(|_| err_image("the decoder stopped unexpectedly".into()))?
+                .map_err(err_image)?,
+        ),
+        _ => None,
+    };
     if !super::plant(5) && busy_now(st.port) {
         return Err(err_busy());
     }
@@ -442,7 +476,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         return Err(err_busy());
     }
     // a video comparison (Compare, Video tab) makes clips with the same engine
-    if crate::compare::video::blocks_others(st.port) {
+    if !super::plant(22) && crate::compare::video::blocks_others(st.port) {
         return Err(err_busy());
     }
     if !super::plant(9) {
@@ -457,7 +491,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         None => Some(catalog::default_negative(e.family)).filter(|n| !n.is_empty()).map(str::to_string),
         Some(n) => Some(n.clone()).filter(|n| !n.is_empty()),
     };
-    let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: negative, width: w, height: h, frames, steps, seed: p.seed.unwrap_or_else(random_seed), guidance, shift: e.shift, fps: e.fps, first_frame: None };
+    let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: negative, width: w, height: h, frames, steps, seed: p.seed.unwrap_or_else(random_seed), guidance, shift: e.shift, fps: e.fps, first_frame };
     let (gf, _) = verdict::cpu_gflops();
     let estimate = verdict::time_verdict(&verdict::work(e, w, h, frames, steps, uses_guidance(guidance)), gf);
     let job = Job::new(&req, e.id, estimate, scope);
@@ -512,6 +546,7 @@ fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoO
                         has_video: false,
                         bytes: 0,
                         content_type: ct.to_string(),
+                        from_picture: req.first_frame.is_some() && !super::first_frame::plant(9),
                     };
                     if gallery.record(recipe, &bytes).is_err() {
                         crate::devpanel::log("[videogen] the video list could not be updated");
@@ -615,7 +650,7 @@ async fn delete_route(State(st): State<Shared>, Json(b): Json<IdBody>) -> Result
     if !super::plant(10) && current(st.port).is_some_and(|j| j.is_active() && j.model() == e.id) {
         return Err((StatusCode::CONFLICT, coded("err_vid_in_use", &[], "This model is making a video now. Stop it first.")));
     }
-    if crate::compare::video::uses_model(e.id) {
+    if !super::plant(23) && crate::compare::video::uses_model(e.id) {
         return Err((StatusCode::CONFLICT, coded("err_vid_in_use", &[], "This model is making a video now. Stop it first.")));
     }
     if st.downloads.list().iter().any(|p| p.id == job_id(e.id) && p.state == "running") {

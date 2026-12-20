@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
-use super::{clip, is_stop, median, run_settings, Ctx, ENGINE_TIMEOUT, SPEED_TEXT};
+use super::{clip, is_stop, median, run_settings, speed_prompt, Ctx, ENGINE_TIMEOUT};
 use crate::{
     config::Settings,
     helpme::{
@@ -253,7 +253,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     // ---- speed: 3 rounds, median
     let (mut pre, mut gen) = (vec![], vec![]);
     for round in 0..3 {
-        let prompt = format!("(run {}) {}", round + 1, SPEED_TEXT);
+        let prompt = speed_prompt(round);
         match ctx.speed_round(&me, &prompt, 48, None).await {
             Ok(sp) => {
                 if let Some(x) = sp.prefill_tps() {
@@ -262,7 +262,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                 if let Some(x) = sp.gen_tps() {
                     gen.push(x);
                 }
-                j.line("models", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {} tokens generated in {:.2} s", m.name, round + 1, sp.prompt_tokens, sp.ttft_s, sp.gen_tokens, sp.total_s - sp.ttft_s));
+                j.line("models", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {} tokens generated in {:.2} s", m.name, round + 1, sp.prompt_tokens, sp.ttft_s, sp.gen_tokens, sp.last_s - sp.ttft_s));
             }
             Err(e) if is_stop(&e) => {
                 out.stopped = true;

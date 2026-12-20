@@ -233,8 +233,8 @@ test("the limits of the page match the Rust constants", () => {
 });
 
 test("wiring: the menu button, the screen, the script, the route and the language hook", () => {
-  assert.ok(INDEX.includes('<button id="t-rec" data-i18n="rec_tab"></button>'));
-  assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-rec"') && INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-models"'));
+  assert.ok(INDEX.includes('<button id="t-rec" class="btn sec sm navicon" type="button" data-i18n-aria="rec_tab"'), "an icon button with a tooltip");
+  assert.ok(INDEX.indexOf('id="t-cli"') < INDEX.indexOf('id="t-rec"') && INDEX.indexOf('id="t-rec"') < INDEX.indexOf('id="t-lora"'), "after Buriti CLI, before Customize");
   assert.ok(INDEX.includes('<section id="s-rec"') && INDEX.includes('<div id="rec-screen"></div>'));
   assert.ok(INDEX.includes('<script src="/recipes.js"></script>'));
   assert.equal((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);

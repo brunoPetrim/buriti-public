@@ -714,30 +714,32 @@ fn rule() -> FitRule {
 fn gemma4v_size_rule_hand_computed() {
     let r = rule();
     // 640 x 480: 13.33 -> 13 (624) and 10 (480); the area 299 520 is inside the limits
-    assert_eq!(gemma4v::fit_llama(&r, 640, 480), (624, 480));
+    assert_eq!(r.fit(640, 480), (624, 480));
     // 1080 x 240: 22.5 rounds AWAY from zero to 23 (1104), not to the even 22 (1056); 5 -> 240; the area 264 960 is inside
-    assert_eq!(gemma4v::fit_llama(&r, 1080, 240), (1104, 240));
+    assert_eq!(r.fit(1080, 240), (1104, 240));
     // 1080 x 1920 is too large: beta = sqrt(1080 * 1920 / 645 120) = 1.79285; 1920 / beta = 1070.9 -> 22 x 48 = 1056; 1080 / beta = 602.4 -> 12 x 48 = 576
-    assert_eq!(gemma4v::fit_llama(&r, 1080, 1920), (576, 1056));
+    assert_eq!(r.fit(1080, 1920), (576, 1056));
     // 48 x 48 is too small: beta = sqrt(161 280 / 2304) = 8.3666; 48 * beta = 401.6 -> ceil to 9 x 48 = 432 on both sides
-    assert_eq!(gemma4v::fit_llama(&r, 48, 48), (432, 432));
+    assert_eq!(r.fit(48, 48), (432, 432));
     // 20000 x 48: beta = 1.2198; the width becomes 341 x 48 = 16368, the height stays 48; the area 785 664 still exceeds the limit, so the long side is
     // cut to max_pixels / 48 / 48 * 48 = 13 440
-    assert_eq!(gemma4v::fit_llama(&r, 20000, 48), (13440, 48));
-    assert_eq!(gemma4v::fit_llama(&r, 0, 10), (0, 0));
+    assert_eq!(r.fit(20000, 48), (13440, 48));
+    assert_eq!(r.fit(0, 10), (0, 0));
     // every result is accepted by the rule's own check
     for (w, h) in [(640, 480), (1080, 240), (1080, 1920), (48, 48), (333, 777), (4000, 3000), (100, 100)] {
-        let (a, b) = gemma4v::fit_llama(&r, w, h);
+        let (a, b) = r.fit(w, h);
         assert!(r.accepts(a, b), "{w}x{h} -> {a}x{b}");
     }
 }
 
-/// `FitRule::fit` (the page, `/v1`) rounds half to even; the llama.cpp rule of this projector does not: they differ exactly on a tie.
+/// Only the Gemma 4 step (48) rounds a tie away from zero; the other towers keep half to even (`BURITI_PLANT_A27_G4VIS=1` makes 48 even too).
 #[test]
-fn gemma4v_size_rule_differs_from_the_even_rule_only_on_ties() {
-    let r = rule();
-    assert_ne!(gemma4v::fit_llama(&r, 1080, 240), r.fit(1080, 240));
-    assert_eq!(gemma4v::fit_llama(&r, 640, 480), r.fit(640, 480));
+fn gemma4v_ties_round_away_and_other_steps_stay_even() {
+    // 1080 / 48 = 22.5 -> 23 (the even rule would give 22)
+    assert_eq!(rule().fit(1080, 240), (1104, 240));
+    // 1008 / 32 = 31.5 -> 32 (even) and 272 / 32 = 8.5 -> 8 (even; away from zero would give 9)
+    let other = FitRule { factor: 32, min_pixels: 32 * 32, max_pixels: 1024 * 1024 };
+    assert_eq!(other.fit(1008, 272), (1024, 256));
 }
 
 #[test]

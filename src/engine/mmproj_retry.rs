@@ -14,6 +14,17 @@ pub fn plant(n: u32) -> bool {
     cfg!(test) && std::env::var("BURITI_PLANT_A25_MMPROJ").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }
 
+/// Planted bugs of the glue (tests only, `BURITI_PLANT_A26_MMPROJ=<n>`): 1 = `status()` never retries, 2 = the retry sets no note, 3 = the note
+/// stays after the retry itself exits, 4 = the retry flag is not consumed by `start()`, 5 = `status()` forgets that the process was ready,
+/// 6 = the note is lost while llama.cpp serves as the fall back.
+pub fn plant26(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A26_MMPROJ").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// The note is process-wide: the tests that set or read it take turns.
+#[cfg(test)]
+pub(crate) static TEST_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Retry now? Only when the process exited BEFORE it ever answered `/health`, it had a projector, and this start was not already the retry.
 pub fn should_retry(had_projector: bool, was_retry: bool, ever_ready: bool) -> bool {
     if plant(1) {
@@ -48,15 +59,9 @@ pub fn note() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex as TestLock;
-
-    /// the note is a process-wide flag: these tests take turns
-    static SERIAL: TestLock<()> = TestLock::new(());
-
     /// Fails with `BURITI_PLANT_A25_MMPROJ=1` (never), `=2` (no limit), `=4` (a crash after ready is retried).
     #[test]
     fn the_retry_happens_once_and_only_for_a_start_that_failed_with_a_projector() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert!(should_retry(true, false, false), "first failure with a projector: retry");
         assert!(!should_retry(true, true, false), "the retry itself failed: no second retry");
         assert!(!should_retry(false, false, false), "no projector: nothing to leave out");
@@ -72,7 +77,7 @@ mod tests {
 
     #[test]
     fn the_note_says_pictures_and_sound_are_off_and_goes_away() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = TEST_SERIAL.blocking_lock();
         set_note(false);
         assert!(note().is_none());
         set_note(true);

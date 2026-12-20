@@ -114,7 +114,7 @@ fn rec(steps: Vec<Step>) -> Recipe {
     Recipe { version: VERSION, id: "t".into(), title: "T".into(), description: String::new(), steps }
 }
 fn env(text: &str, dir: Option<PathBuf>) -> Env {
-    Env { input: RunInput::Text(text.to_string()), out_dir: dir, overwrite: false, deny: vec![], stamp: false, read_file: Arc::new(|_p: &std::path::Path| Err("no files in this test".to_string())) }
+    Env { input: RunInput::Text(text.to_string()), out_dir: dir, overwrite: false, deny: vec![], index: None, stamp: false, read_file: Arc::new(|_p: &std::path::Path| Err("no files in this test".to_string())) }
 }
 fn budget(piece_chars: usize) -> Budget {
     Budget { piece_chars, max_tokens: 100, call_timeout: Duration::from_secs(30) }

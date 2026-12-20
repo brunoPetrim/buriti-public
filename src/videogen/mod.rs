@@ -14,6 +14,7 @@
 
 pub mod api;
 pub mod catalog;
+pub mod first_frame;
 pub mod gallery;
 pub mod pipeline;
 pub mod real;
@@ -54,7 +55,7 @@ pub struct GenRequest {
     /// flow-matching shift of the schedule
     pub shift: f32,
     pub fps: u32,
-    /// the starting picture as 8-bit RGB `width * height * 3` (image-to-video; `None` = text-to-video). Not offered by the routes yet.
+    /// the starting picture as 8-bit RGB `width * height * 3` (image-to-video; `None` = text-to-video; made by `first_frame::prepare`).
     pub first_frame: Option<Vec<u8>>,
 }
 
@@ -131,7 +132,8 @@ pub fn out_for(port: u16) -> Arc<dyn VideoOut> {
 /// although the setting is off, 12 = unused, 21 = Create image does not ask about a running video (in the image routes), 13 = frames above the model's maximum accepted,
 /// 14 = a model with an unconfirmed licence is downloadable, 15 = the video bytes are returned for the wrong job id, 16 = steps above
 /// the maximum accepted, 17 = a running picture job (or image Compare) is not asked about, 18 = the disk cap of kept videos is not enforced, 19 = delete does
-/// nothing, 20 = the routes are not owner only (`lan.rs`), 30 = the text encoder stays loaded while the DiT loads, 31 = no unconditional
+/// nothing, 20 = the routes are not owner only (`lan.rs`), 22 = Create video does not ask about a running video comparison, 23 = delete does not ask it, 24 = Create
+/// image does not ask it (in the image routes; the three are caught by `compare/video_http_tests.rs`), 30 = the text encoder stays loaded while the DiT loads, 31 = no unconditional
 /// pass with guidance, 32 = the conditioned first frame is not given timestep 0, 33 = no cancel check between steps, 34 = the number of
 /// decoded frames is not checked (the last five live in `pipeline.rs`), 40 = the frames of the Compare screen are not snapped to 4k+1 (`snap_frames`). The glue between the shell and the real engine has its own `BURITI_PLANT_A23_GLUE` (`real.rs`). Never true outside tests.
 pub fn plant(n: u32) -> bool {
@@ -151,7 +153,7 @@ pub fn backend_for(port: u16) -> Option<Arc<dyn VideoBackend>> {
         return b;
     }
     let _ = port;
-    if cfg!(debug_assertions) && std::env::var("BURITI_VIDEOGEN_FAKE").as_deref() == Ok("1") {
+    if cfg!(buriti_dev) && std::env::var("BURITI_VIDEOGEN_FAKE").as_deref() == Ok("1") {
         return Some(Arc::new(FakeBackend { step_ms: 400 }));
     }
     real_backend()
@@ -218,7 +220,11 @@ impl VideoBackend for FakeBackend {
             self.nap(cancel)?;
             progress(Progress { stage: "vae", step: l + 1, steps: lat });
         }
-        let frames = (0..req.frames).map(|i| fake_frame(req.width, req.height, req.seed, i, req.frames)).collect();
+        let mut frames: Vec<Vec<u8>> = (0..req.frames).map(|i| fake_frame(req.width, req.height, req.seed, i, req.frames)).collect();
+        // the fake shows the starting picture as its first frame, like the real one keeps it
+        if let (Some(p), Some(f)) = (&req.first_frame, frames.first_mut()) {
+            f.clone_from(p);
+        }
         Ok(GenResult { frames, width: req.width, height: req.height, fps: req.fps })
     }
 }

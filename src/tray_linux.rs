@@ -13,9 +13,13 @@
 //! the app goes on WITHOUT a tray and writes ONE English line; it never panics and never blocks the start (5 s at most).
 //!
 //! The menu is a `com.canonical.dbusmenu` object (what every host asks for); a click on the icon (`Activate`) opens the page.
+//!
+//! A host that is not there yet (autostart at login before the panel) or restarts: the thread listens for `NameOwnerChanged` of the
+//! watcher and registers again. A change of language or of "Start with the system" (made in the page or the CLI) is announced with
+//! `LayoutUpdated` and `NewToolTip`; the state is looked at every `POLL`.
 #![allow(dead_code)]
 
-use crate::dbus_wire::{plant, Message, Val, FLAG_NO_REPLY, METHOD_CALL};
+use crate::dbus_wire::{plant, Message, Val, FLAG_NO_REPLY, METHOD_CALL, SIGNAL};
 use crate::tray::{command_for, is_rtl, menu_items, texts_for, Command, Texts, ID_SEPARATOR};
 
 pub const ITEM_PATH: &str = "/StatusNotifierItem";
@@ -27,6 +31,20 @@ pub const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 const INTRO_IFACE: &str = "org.freedesktop.DBus.Introspectable";
 const PEER_IFACE: &str = "org.freedesktop.DBus.Peer";
+const BUS_NAME: &str = "org.freedesktop.DBus";
+/// The bus tells us (and nobody else is asked to) when a StatusNotifierWatcher takes or leaves its name.
+pub const WATCHER_MATCH: &str = "type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'";
+
+/// A planted test bug of round a28 (`BURITI_PLANT_A28_TRAY=<n>`, only under cfg(test), never in the program).
+#[cfg(test)]
+fn plant28(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A28_TRAY").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant28(_n: u32) -> bool {
+    false
+}
 
 const E_UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 const E_UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
@@ -67,7 +85,8 @@ impl Model {
 const GREEN: (u8, u8, u8) = (0x2E, 0x7D, 0x32);
 
 /// A round icon in the project green with a white dot in the middle, `size` x `size` pixels, ARGB32 as the StatusNotifierItem wants it:
-/// the bytes of each pixel are A, R, G, B (network order), not premultiplied; the edge is anti-aliased.
+/// the bytes of each pixel are A, R, G, B (network order); the edge is anti-aliased. The alpha is NOT premultiplied: KDE's own library
+/// converts to `QImage::Format_ARGB32` (straight alpha) before sending, so a premultiplied pixmap would get dark edges.
 pub fn icon_pixmap(size: u32) -> Vec<u8> {
     let n = size as usize;
     let mut out = Vec::with_capacity(n * n * 4);
@@ -79,7 +98,8 @@ pub fn icon_pixmap(size: u32) -> Vec<u8> {
             let d = (dx * dx + dy * dy).sqrt();
             let cover = (r - d + 0.5).clamp(0.0, 1.0);
             let dot = (r * 0.3 - d + 0.5).clamp(0.0, 1.0);
-            let mix = |g: u8| (g as f32 + (255.0 - g as f32) * dot).round() as u8;
+            let scale = if plant28(1) { cover } else { 1.0 };
+            let mix = |g: u8| ((g as f32 + (255.0 - g as f32) * dot) * scale).round() as u8;
             out.extend_from_slice(&[(cover * 255.0).round() as u8, mix(GREEN.0), mix(GREEN.1), mix(GREEN.2)]);
         }
     }
@@ -108,7 +128,7 @@ pub fn item_props(m: &Model) -> Vec<(String, Val)> {
         p("Id", Val::s("buriti")),
         p("Title", Val::s("Buriti")),
         p("Status", Val::s("Active")),
-        p("WindowId", Val::U32(0)),
+        p("WindowId", Val::I32(0)),
         p("IconThemePath", Val::s("")),
         p("IconName", Val::s("")),
         p("IconPixmap", pixmap_val(&[22, 44])),
@@ -212,7 +232,7 @@ fn introspection(path: &str) -> String {
     let common = "  <interface name=\"org.freedesktop.DBus.Introspectable\">\n    <method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method>\n  </interface>\n  <interface name=\"org.freedesktop.DBus.Properties\">\n    <method name=\"Get\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method>\n    <method name=\"GetAll\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"out\"/></method>\n  </interface>\n";
     match path {
         ITEM_PATH => format!(
-            "{HEAD}  <interface name=\"{SNI_IFACE}\">\n{}    <method name=\"Activate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"SecondaryActivate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"ContextMenu\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"Scroll\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n  </interface>\n{common}</node>\n",
+            "{HEAD}  <interface name=\"{SNI_IFACE}\">\n{}    <method name=\"Activate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"SecondaryActivate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"ContextMenu\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"Scroll\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n    <method name=\"ProvideXdgActivationToken\"><arg type=\"s\" direction=\"in\"/></method>\n    <signal name=\"NewToolTip\"/>\n  </interface>\n{common}</node>\n",
             prop_xml(item_props(&m))
         ),
         MENU_PATH => format!(
@@ -296,7 +316,8 @@ fn route(m: &Model, path: &str, iface: &str, member: &str, args: &[Val], cmd: &m
                 }
                 Ok(vec![])
             }
-            "ContextMenu" | "Scroll" => Ok(vec![]),
+            // the host draws the dbusmenu itself (`Menu`, `ItemIsMenu` false); ProvideXdgActivationToken is KDE's call before Activate
+            "ContextMenu" | "Scroll" | "ProvideXdgActivationToken" => Ok(vec![]),
             _ => Err((E_UNKNOWN_METHOD, format!("no method {SNI_IFACE}.{member}"))),
         },
         (MENU_IFACE, _) if path == MENU_PATH => menu_method(m, member, args, cmd),
@@ -341,6 +362,56 @@ pub fn bus_name(pid: u32) -> String {
     format!("org.kde.StatusNotifierItem-{pid}-1")
 }
 
+/// What the host currently shows; a difference from the model is announced with signals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub lang: &'static str,
+    pub texts: Texts,
+    pub autostart_on: bool,
+}
+
+impl Model {
+    pub fn shown(&self) -> Shown {
+        Shown { lang: self.lang, texts: self.texts, autostart_on: self.autostart_on }
+    }
+}
+
+/// The signals to send when the model differs from what the host was last told: `LayoutUpdated` (the revision goes up) and, when
+/// the tooltip text changed, `NewToolTip`. Nothing when nothing changed.
+pub fn update_signals(shown: &mut Shown, m: &Model, revision: &mut u32, serial: &mut u32) -> Vec<Message> {
+    let new = m.shown();
+    if new == *shown {
+        return Vec::new();
+    }
+    if !plant28(4) {
+        *revision += 1;
+    }
+    let mut out = vec![layout_updated(next_serial(serial), *revision)];
+    if new.texts.tooltip != shown.texts.tooltip && !plant28(3) {
+        out.push(Message::signal(next_serial(serial), ITEM_PATH, SNI_IFACE, "NewToolTip", &[]));
+    }
+    *shown = new;
+    out
+}
+
+/// Is this the bus saying that a (new) StatusNotifierWatcher owns the name? Then the item has to register with it.
+pub fn watcher_appeared(msg: &Message) -> bool {
+    if msg.mtype != SIGNAL || msg.iface.as_deref() != Some(BUS_NAME) || msg.member.as_deref() != Some("NameOwnerChanged") {
+        return false;
+    }
+    if msg.sender.as_deref() != Some(BUS_NAME) && !plant28(5) {
+        return false;
+    }
+    let Ok(args) = msg.body_vals() else { return false };
+    let (Some(name), Some(new_owner)) = (args.first().and_then(Val::as_str), args.get(2).and_then(Val::as_str)) else { return false };
+    name == WATCHER_NAME && (!new_owner.is_empty() || plant28(2))
+}
+
+/// The registration with the watcher.
+pub fn register_call(serial: u32, name: &str) -> Message {
+    Message::method_call(serial, WATCHER_NAME, WATCHER_PATH, WATCHER_NAME, "RegisterStatusNotifierItem", &[Val::s(name)])
+}
+
 // ------------------------------------------------------------------------------------------------ the socket (Linux only)
 
 /// Starts the tray when the guard allows it. The returned closure stops the thread (the bus then drops the item).
@@ -368,12 +439,14 @@ mod io {
 
     const STEP: Duration = Duration::from_millis(250);
     const SETUP_LIMIT: Duration = Duration::from_secs(5);
+    /// How often the language and the autostart state are looked at.
+    const POLL: Duration = Duration::from_secs(2);
 
     struct Conn {
         s: UnixStream,
         buf: Vec<u8>,
         serial: u32,
-        /// Calls that arrived while a call of ours was waiting for its answer.
+        /// Calls and signals that arrived while a call of ours was waiting for its answer.
         pending: VecDeque<Message>,
     }
 
@@ -473,7 +546,7 @@ mod io {
                         let text = m.body_vals().ok().and_then(|v| v.first().and_then(|x| x.as_str().map(str::to_string))).unwrap_or_default();
                         return Err(format!("{member}: {} {}", m.error_name.unwrap_or_default(), text).trim().to_string());
                     }
-                    Some(m) if m.mtype == METHOD_CALL => self.pending.push_back(m),
+                    Some(m) if m.mtype == METHOD_CALL || m.mtype == SIGNAL => self.pending.push_back(m),
                     Some(_) => {}
                     None => {
                         if Instant::now() > deadline {
@@ -521,13 +594,37 @@ mod io {
             Some(Val::U32(1)) => {}
             other => return Err(format!("the bus name {name} was not granted ({other:?})")),
         }
-        c.call(WATCHER_NAME, WATCHER_PATH, WATCHER_NAME, "RegisterStatusNotifierItem", &[Val::s(name)])?;
+        // listen first, then register: a watcher that appears in between is not missed
+        c.call(BUS_NAME, "/org/freedesktop/DBus", BUS_NAME, "AddMatch", &[Val::s(WATCHER_MATCH)])?;
+        if let Err(e) = c.call(WATCHER_NAME, WATCHER_PATH, WATCHER_NAME, "RegisterStatusNotifierItem", &[Val::s(name)]) {
+            eprintln!("Tray: no tray host yet ({e}); the icon appears if one starts.");
+        }
         Ok(())
     }
 
-    fn serve(mut c: Conn, a: StartArgs, stop: Arc<AtomicBool>) {
+    /// Sends the signals for what changed since `shown`; false when the bus is gone.
+    fn announce(c: &mut Conn, a: &StartArgs, shown: &mut Shown, revision: &mut u32) -> bool {
+        let model = build_model(&a.paths, *revision);
+        for s in update_signals(shown, &model, revision, &mut c.serial) {
+            if let Err(e) = c.send(&s) {
+                eprintln!("Tray: cannot write to the bus ({e}); the tray icon is gone.");
+                return false;
+            }
+        }
+        true
+    }
+
+    fn serve(mut c: Conn, name: String, a: StartArgs, stop: Arc<AtomicBool>) {
         let mut revision = 1u32;
+        let mut shown = build_model(&a.paths, revision).shown();
+        let mut looked = Instant::now();
         while !stop.load(Ordering::SeqCst) {
+            if looked.elapsed() >= POLL {
+                looked = Instant::now();
+                if !announce(&mut c, &a, &mut shown, &mut revision) {
+                    return;
+                }
+            }
             let msg = match c.pending.pop_front() {
                 Some(m) => Some(m),
                 None => match c.read_msg() {
@@ -539,6 +636,14 @@ mod io {
                 },
             };
             let Some(call) = msg else { continue };
+            if watcher_appeared(&call) {
+                let mut m = register_call(c.next(), &name);
+                m.flags = FLAG_NO_REPLY;
+                if let Err(e) = c.send(&m) {
+                    eprintln!("Tray: cannot write to the bus ({e}); the tray icon is gone.");
+                    return;
+                }
+            }
             if call.mtype != METHOD_CALL {
                 continue;
             }
@@ -551,10 +656,8 @@ mod io {
                 }
             }
             if let Some(cmd) = out.command {
-                if run_command(cmd, &a) {
-                    revision += 1;
-                    let s = c.next();
-                    let _ = c.send(&layout_updated(s, revision));
+                if run_command(cmd, &a) && !announce(&mut c, &a, &mut shown, &mut revision) {
+                    return;
                 }
             }
         }
@@ -572,7 +675,7 @@ mod io {
         conn.s.set_read_timeout(Some(STEP)).ok();
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
-        let join = std::thread::Builder::new().name("tray".into()).spawn(move || serve(conn, args, stop2)).ok()?;
+        let join = std::thread::Builder::new().name("tray".into()).spawn(move || serve(conn, name, args, stop2)).ok()?;
         Some(Box::new(move || {
             stop.store(true, Ordering::SeqCst);
             let _ = join.join();
@@ -668,6 +771,70 @@ mod tests {
             let x = size / 2 + (size as f32 * 0.35) as u32;
             assert_eq!(at(x, mid), (255, 0x2E, 0x7D, 0x32));
         }
+    }
+
+    #[test]
+    fn the_pixmap_has_straight_alpha() {
+        for size in [22u32, 44] {
+            let px = icon_pixmap(size);
+            // half covered pixels of the outer edge keep the full project green; only the alpha says how much of the pixel is covered
+            let edge: Vec<&[u8]> = px.chunks(4).filter(|p| p[0] > 0 && p[0] < 255).collect();
+            assert!(!edge.is_empty());
+            for p in edge {
+                assert_eq!(&p[1..], &[0x2E, 0x7D, 0x32], "alpha {}", p[0]);
+            }
+        }
+    }
+
+    fn owner_changed(sender: &str, name: &str, old: &str, new: &str) -> Message {
+        let mut s = Message::signal(3, "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged", &[Val::s(name), Val::s(old), Val::s(new)]);
+        s.sender = Some(sender.into());
+        Message::decode(&s.encode()).unwrap().unwrap().0
+    }
+
+    #[test]
+    fn a_new_watcher_is_registered_with_and_a_lost_one_is_not() {
+        let bus = "org.freedesktop.DBus";
+        assert!(watcher_appeared(&owner_changed(bus, WATCHER_NAME, "", ":1.5")), "appeared after the app");
+        assert!(watcher_appeared(&owner_changed(bus, WATCHER_NAME, ":1.5", ":1.9")), "replaced");
+        assert!(!watcher_appeared(&owner_changed(bus, WATCHER_NAME, ":1.5", "")), "gone");
+        assert!(!watcher_appeared(&owner_changed(bus, "org.kde.Other", "", ":1.5")));
+        assert!(!watcher_appeared(&owner_changed(":1.66", WATCHER_NAME, "", ":1.5")), "only the bus is believed");
+        assert!(!watcher_appeared(&layout_updated(1, 2)));
+        assert!(WATCHER_MATCH.contains("member='NameOwnerChanged'") && WATCHER_MATCH.ends_with("arg0='org.kde.StatusNotifierWatcher'"));
+        let r = register_call(4, "org.kde.StatusNotifierItem-7-1");
+        assert_eq!((r.path.as_deref(), r.dest.as_deref(), r.member.as_deref()), (Some(WATCHER_PATH), Some(WATCHER_NAME), Some("RegisterStatusNotifierItem")));
+        assert_eq!(r.body_vals().unwrap(), vec![Val::s("org.kde.StatusNotifierItem-7-1")]);
+    }
+
+    #[test]
+    fn a_change_of_language_or_autostart_is_announced_once() {
+        let mut shown = model(false).shown();
+        let (mut rev, mut serial) = (1, 10);
+        assert!(update_signals(&mut shown, &model(false), &mut rev, &mut serial).is_empty());
+        assert_eq!((rev, serial), (1, 10));
+        // the check mark: only the menu
+        let out = update_signals(&mut shown, &model(true), &mut rev, &mut serial);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].member.as_deref(), Some("LayoutUpdated"));
+        assert_eq!(out[0].body_vals().unwrap(), vec![Val::U32(2), Val::I32(0)]);
+        assert!(update_signals(&mut shown, &model(true), &mut rev, &mut serial).is_empty(), "announced once");
+        // the language: the menu and the tooltip
+        let pt = Model { lang: "pt", texts: texts_for("pt"), ..model(true) };
+        let out = update_signals(&mut shown, &pt, &mut rev, &mut serial);
+        assert_eq!(out.iter().map(|m| m.member.clone().unwrap()).collect::<Vec<_>>(), vec!["LayoutUpdated", "NewToolTip"]);
+        assert_eq!((out[1].path.as_deref(), out[1].iface.as_deref()), (Some(ITEM_PATH), Some(SNI_IFACE)));
+        assert!(out[0].serial != out[1].serial);
+        assert_eq!(rev, 3);
+    }
+
+    #[test]
+    fn the_window_id_is_an_int32_and_the_activation_token_call_is_accepted() {
+        let m = model(false);
+        let (v, _) = ok_vals(&m, ITEM_PATH, PROPS_IFACE, "Get", &[Val::s(SNI_IFACE), Val::s("WindowId")]);
+        assert_eq!(v, vec![Val::variant(Val::I32(0))]);
+        let (_, cmd) = ok_vals(&m, ITEM_PATH, SNI_IFACE, "ProvideXdgActivationToken", &[Val::s("t")]);
+        assert_eq!(cmd, None);
     }
 
     #[test]

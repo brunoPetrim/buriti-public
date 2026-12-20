@@ -35,6 +35,7 @@ const TOP = 5;
 // Qwen3-MoE is NOT here: its smallest catalog file is 18.5 GB, which does not fit; Phi-4 (9 GB) neither.
 const FAMILIES = [
   { id: "qwen2.5-0.5b", family: "Qwen2", def: true },
+  { id: "qwen2.5-coder-0.5b", family: "Qwen2.5-Coder", def: false },
   { id: "qwen3-0.6b", family: "Qwen3", def: true },
   { id: "llama3.2-1b", family: "Llama 3.x", def: true },
   { id: "gemma3-1b", family: "Gemma 3", def: true },
@@ -50,6 +51,8 @@ const FAMILIES = [
   { id: "mobilellama-2.7b", family: "MobileLLaMA 2.7B (Llama, Vicuna chat format, head dim 80)", def: false },
   { id: "granite-4.2-3b", family: "Granite 4.2 (dense)", def: false },
   { id: "smollm3-3b", family: "SmolLM3 (NoPE layers)", def: false },
+  { id: "nanbeige4.3-3b", family: "Nanbeige4.3 3B (looped Llama layers)", def: false },
+  { id: "ling-3.0-tiny", family: "Ling-3.0-tiny (bailingmoe3, linear and latent attention)", def: false },
   { id: "lfm2.5-1.2b", family: "Liquid LFM2.5 (gated short convolutions)", def: false },
   { id: "lfm3-1.7b", family: "Liquid LFM3 (convolutions, sliding window)", def: false },
   { id: "sea-lion-v4-4b", family: "Gemma-SEA-LION v4 4B (Gemma 3, text)", def: false },

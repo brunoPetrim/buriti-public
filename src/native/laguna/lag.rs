@@ -327,6 +327,8 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         g4: None,
         ds2: None,
         glm: None,
+        bl3: None,
+        ds41: None,
         attn_temp: None,
         q4x: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
@@ -375,8 +377,9 @@ impl Model {
         if n == 1 {
             let (mut gate, mut up, mut down) = (vec![0.0f32; n_ff], vec![0.0f32; n_ff], vec![0.0f32; n_embd]);
             let mut ac_h = ActCache::default();
+            self.moe_hint(&lg.moe.experts, sel[0].iter().map(|p| p.0));
             for &(e, w) in &sel[0] {
-                let x = &lg.moe.experts[e];
+                let x = self.moe_expert(&lg.moe.experts[e]);
                 self.matvec(&x.gate, xn, &mut gate, &mut ac_h);
                 self.matvec(&x.up, xn, &mut up, &mut ac_h);
                 silu_mul(&mut gate, &up);
@@ -393,12 +396,13 @@ impl Model {
                 users[e].push((i, w));
             }
         }
+        self.moe_hint_users(&lg.moe.experts, &users);
         for (e, list) in users.iter().enumerate() {
             if list.is_empty() {
                 continue;
             }
             let m = list.len();
-            let x = &lg.moe.experts[e];
+            let x = self.moe_expert(&lg.moe.experts[e]);
             let h: Vec<f32> = list.iter().flat_map(|&(i, _)| xn[i * n_embd..(i + 1) * n_embd].iter().copied()).collect();
             let (mut gate, mut up, mut down) = (vec![0.0f32; m * n_ff], vec![0.0f32; m * n_ff], vec![0.0f32; m * n_embd]);
             self.matmat(&x.gate, &h, m, n_ff, &mut gate);

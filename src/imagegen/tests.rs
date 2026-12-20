@@ -222,7 +222,7 @@ async fn the_catalog_says_installed_fit_licence_and_whether_an_engine_exists() {
     assert_eq!(c["entries"].as_array().unwrap().iter().find(|e| e["id"] == "test-tiny").unwrap()["installed"], true);
 }
 
-/// The catalog carries a real `experimental` flag on every entry: only the SDXL-Lightning entry (tested on synthetic models only) is true.
+/// The catalog carries a real `experimental` flag on every entry: only the entries tested on synthetic models only are true.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_catalog_route_carries_the_experimental_flag_and_only_lightning_has_it() {
     let r = rig(0).await;
@@ -232,12 +232,12 @@ async fn the_catalog_route_carries_the_experimental_flag_and_only_lightning_has_
     let real: Vec<&str> = catalog::CATALOG.iter().map(|e| e.id).collect();
     for e in entries.iter().filter(|e| real.contains(&e["id"].as_str().unwrap_or(""))) {
         assert!(e["experimental"].is_boolean(), "{}: the flag is missing", e["id"]);
-        let want = e["id"] == "sdxl-lightning-4step";
+        let want = ["sdxl-lightning-4step", "flux2-klein-4b", "z-image-turbo"].contains(&e["id"].as_str().unwrap_or(""));
         assert_eq!(e["experimental"], json!(want), "{}", e["id"]);
     }
     assert!(entries.iter().any(|e| e["id"] == "sdxl-lightning-4step"));
     let flagged: Vec<&str> = catalog::CATALOG.iter().filter(|e| e.experimental).map(|e| e.id).collect();
-    assert_eq!(flagged, vec!["sdxl-lightning-4step"], "only Lightning is experimental in the real catalog");
+    assert_eq!(flagged, vec!["sdxl-lightning-4step", "flux2-klein-4b", "z-image-turbo"], "only the models never compared with a reference are experimental");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

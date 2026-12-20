@@ -366,9 +366,8 @@ fn every_fixture_call_streams_to_the_same_arguments() {
             assert_eq!(compact(a), compact(&args));
         }
     }
-    // the formats that keep the whole-call form never produce a fragment, whatever the text (A21: Harmony and DeepSeek; the others stream, see below)
+    // the formats that keep the whole-call form never produce a fragment, whatever the text (Harmony; the others stream, see below and `incr_a26_tests.rs`)
     for (fmt, text) in [
-        (ToolFormat::DeepSeek { schemas: vec![] }, "<\u{FF5C}tool\u{2581}calls\u{2581}begin\u{FF5C}>"),
         (ToolFormat::Harmony { schemas: vec![] }, "\u{E000}functions.now\n{}\u{E001}"),
     ] {
         let r = run(&fmt, &[text]);

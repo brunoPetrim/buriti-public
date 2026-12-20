@@ -7,19 +7,21 @@
 //! - `decode` and `tokens`: the decoding rules (timestamps, suppression, fallback, language detection) and the vocabulary;
 //! - this file: `NativeWhisper` (load a model, transcribe a whole clip) and the window loop (`drive`): the whole-clip log-mel
 //!   (the `max - 8` floor is taken over the whole clip, never per window), 30 s windows at an arbitrary 10 ms offset
-//!   (`seek`), the language detected once on the first window, the previous window's text as the prompt of the next
-//!   (history conditioning), the window advanced to the end of its last segment, and the segments joined in one `Transcript`.
+//!   (`seek`), the language detected once on the first window, a rolling history of token ids (timestamps included)
+//!   as the prompt of the next window (history conditioning, whisper.cpp's `prompt_past1`), the window advanced to the end of its last segment, and the segments joined in one `Transcript`.
 //!
-//! What is NOT covered here: word timestamps (the product refuses them for this engine), beam search, the `translate` task
-//! through the route (the route does not offer it), the whisper.cpp single-timestamp-ending rule (the contract returns
-//! segments, not the decoder's `seek_delta`: the window advances to the end of the last segment, or by a full window when the
-//! window gave no timestamped segment). Nothing here was run against whisper.cpp yet (`tools/compare-whisper.ps1`).
+//! The decoder says how far the next window starts (`decode.rs`, whisper.cpp's rules); the mel filters are the ones
+//! stored in the model file. Word times (`align.rs`) and beam search (`beam.rs`) are optional.
+//! Nothing here was run against whisper.cpp yet (`tools/compare-whisper.ps1`).
 #![allow(dead_code, unused_imports)]
 
+pub mod align;
+pub mod beam;
 pub mod decode;
 pub mod decoder;
 pub mod encoder;
 pub mod reader;
+pub mod rng;
 pub mod tokens;
 
 #[cfg(test)]
@@ -27,22 +29,26 @@ mod glue_tests;
 
 use std::path::Path;
 
-use decode::{decode_window, detect_language, DecodeOptions, Segment};
+use decode::{decode_window_ex, detect_language, DecodeOptions, Segment, WindowParams};
 use decoder::WhisperDecoder;
 use encoder::WhisperEncoder;
 use reader::WhisperBin;
+use rng::Samplers;
 
-use super::audio::mel::{log_mel, MelBug, CHUNK_FRAMES, HOP};
+#[cfg(test)]
+use super::audio::mel::log_mel;
+use super::audio::mel::{log_mel_with, MelBug, CHUNK_FRAMES, HOP};
+use tokens::{encode_prompt, plant26, plant27, plant28, Specials};
 
 /// Mel frames of one encoder window (30 s).
 pub const WINDOW: usize = CHUNK_FRAMES;
-/// A window shorter than this (10 frames = 100 ms) is not decoded; the loop stops.
+/// The loop stops when this many frames (10 = 100 ms) or fewer are left (whisper.cpp: `seek + 10 >= seek_end`).
 pub const DELTA_MIN: usize = 10;
 /// The longest clip accepted (the product's own cap, `audio::MAX_SECONDS`: 5 minutes).
 pub const MAX_SAMPLES: usize = crate::audio::MAX_SAMPLES;
 /// Samples of the 30 s of zero padding after the clip (whisper.cpp and OpenAI both pad the clip with 30 s).
 const PAD_SAMPLES: usize = 30 * 16_000;
-/// The previous window's text is the prompt of the next one only when more than this many frames (5 s) are left.
+/// The history is cleared before a window (other than the first) that has at most this many frames (5 s) left.
 const HISTORY_TAIL_FRAMES: usize = 500;
 /// The decoder is asked for at most this many tokens per window (`n_text_ctx / 2 - 4` of whisper.cpp for a 448 context).
 pub const MAX_WINDOW_TOKENS: usize = 220;
@@ -78,8 +84,8 @@ pub fn cancelled() -> String {
     crate::errcode::coded("err_whisper_cancelled", &[], "The transcription was cancelled.")
 }
 
-/// Frames of the clip that count (`n_len_org` of whisper.cpp): `1 + (n + 200 - 400) / 160`. The loop stops when fewer than
-/// `DELTA_MIN` of them are left.
+/// Frames of the clip that count (`n_len_org` of whisper.cpp): `1 + (n + 200 - 400) / 160`. The loop stops when
+/// `DELTA_MIN` of them or fewer are left.
 pub fn clip_frames(n_samples: usize) -> usize {
     (n_samples + 200).saturating_sub(400) / HOP + 1
 }
@@ -101,13 +107,25 @@ pub struct WholeMel {
     pub n_org: usize,
     /// frames of the padded signal (`padded_frames`)
     n_len: usize,
+    /// length of the clip in 10 ms units, rounded down (whisper.cpp `audio_len`): no segment ends after it
+    audio_len: usize,
     /// the value of a silent frame after the `max - 8` floor and the `(v + 4) / 4` scaling
     silence: f32,
 }
 
 /// Builds the whole-clip mel from the validated mel code (`audio::mel`, which already applies the whole-clip floor).
 pub fn whole_mel(samples: &[f32], n_mel: usize, bug: MelBug) -> Result<WholeMel, String> {
-    let mel = log_mel(samples, n_mel, bug)?;
+    whole_mel_filters(samples, n_mel, None, bug)
+}
+
+/// The mel of a clip with the filter bank stored in the model file (what whisper.cpp uses).
+pub(crate) fn model_mel(bin: &WhisperBin, samples: &[f32]) -> Result<WholeMel, String> {
+    let file = (!plant26(13)).then_some(&bin.mel_filters[..]);
+    whole_mel_filters(samples, bin.hp.n_mels, file, MelBug::None)
+}
+
+pub(crate) fn whole_mel_filters(samples: &[f32], n_mel: usize, filters: Option<&[f32]>, bug: MelBug) -> Result<WholeMel, String> {
+    let mel = log_mel_with(samples, n_mel, filters, bug)?;
     let n_frames = mel.chunks.len() * CHUNK_FRAMES;
     let mut data = vec![0f32; n_mel * n_frames];
     for (c, chunk) in mel.chunks.iter().enumerate() {
@@ -120,7 +138,7 @@ pub fn whole_mel(samples: &[f32], n_mel: usize, bug: MelBug) -> Result<WholeMel,
     let top = data.iter().copied().fold(f32::MIN, f32::max);
     let silence = (top - 2.0).max(-1.5);
     let n = samples.len();
-    Ok(WholeMel { n_mel, n_frames, data, n_org: clip_frames(n), n_len: padded_frames(n), silence })
+    Ok(WholeMel { n_mel, n_frames, data, n_org: clip_frames(n), n_len: padded_frames(n), audio_len: n / HOP, silence })
 }
 
 impl WholeMel {
@@ -157,35 +175,42 @@ impl WholeMel {
     }
 }
 
-/// How far the next window starts: the end of the last segment of this one (the model stopped there), at least 100 ms, at
-/// most a whole window; a window with no segment (silence) or decoded without timestamps advances by a whole window.
-pub fn advance_frames(last_segment_end_s: Option<f32>, timestamps: bool) -> usize {
-    if plant_glue(24) || !timestamps {
-        return WINDOW;
-    }
-    match last_segment_end_s {
-        Some(e) if e.is_finite() && e > 0.0 => ((e * 100.0).round() as usize).clamp(DELTA_MIN, WINDOW),
-        _ => WINDOW,
-    }
-}
-
 /// The three things the window loop needs from a model; `NativeWhisper` is the real one, the tests use a fake.
 pub(crate) trait WindowEngine {
+    /// called once before the first window of a clip
+    fn start_clip(&self) {}
     /// the encoder output (`n_audio_ctx x n_audio_state`) of one `n_mel x 3000` window
     fn encode(&self, mel_window: &[f32]) -> Vec<f32>;
     /// the language code with the largest probability, from the encoder output of the first window
     fn detect(&self, enc_out: &[f32]) -> String;
-    /// the segments of one window; times in seconds from the start of THE WINDOW
-    fn decode(&self, enc_out: &[f32], opt: &DecodeOptions, cancel: &dyn Fn() -> bool) -> Result<Vec<Segment>, String>;
+    /// the token ids of the user's initial prompt
+    fn tokenize(&self, text: &str) -> Vec<u32>;
+    /// one window; `past` is the history of token ids, `audio_frames` the audio left in the clip from the start of the window
+    fn decode(&self, enc_out: &[f32], opt: &DecodeOptions, past: &[u32], audio_frames: usize, cancel: &dyn Fn() -> bool) -> Result<WindowOutput, String>;
+}
+
+/// What the window loop takes from the decoding of one window.
+pub(crate) struct WindowOutput {
+    /// times in seconds from the start of THE WINDOW
+    pub segments: Vec<Segment>,
+    /// how many 10 ms frames later the next window starts
+    pub advance: usize,
+    /// the history for the next window
+    pub history: Vec<u32>,
 }
 
 /// The window loop over a whole clip.
 pub(crate) fn drive(eng: &dyn WindowEngine, mel: &WholeMel, opt: &DecodeOptions, cancel: &dyn Fn() -> bool) -> Result<Transcript, String> {
     let mut language = opt.language.clone().filter(|l| !l.is_empty() && l != "auto");
+    eng.start_clip();
     let mut seek = 0usize;
     let mut segments: Vec<Segment> = Vec::new();
-    let mut prev_text = String::new();
-    while mel.n_org.saturating_sub(seek) >= DELTA_MIN {
+    // whisper.cpp's `prompt_past1`: it starts as the user's prompt
+    let mut history: Vec<u32> = match opt.prompt.as_deref() {
+        Some(p) if !p.trim().is_empty() => eng.tokenize(p),
+        _ => Vec::new(),
+    };
+    while mel.n_org.saturating_sub(seek) > DELTA_MIN || (plant27(13) && mel.n_org.saturating_sub(seek) == DELTA_MIN) {
         if !plant_glue(26) && cancel() {
             return Err(cancelled());
         }
@@ -194,31 +219,49 @@ pub(crate) fn drive(eng: &dyn WindowEngine, mel: &WholeMel, opt: &DecodeOptions,
         if language.is_none() || plant_glue(21) {
             language = Some(eng.detect(&enc));
         }
-        // the history of the previous window is the prompt of this one while the temperature is low and more than 5 s remain
-        let history = !prev_text.is_empty() && opt.temperature < 0.5 && seek + HISTORY_TAIL_FRAMES < mel.n_org && !plant_glue(25);
-        let prompt = if history {
-            Some(prev_text.clone())
-        } else if seek == 0 {
-            opt.prompt.clone()
-        } else {
-            None
+        // with 5 s or less left the history confuses the decoder: dropped (not before the first window)
+        if (seek > 0 || plant27(6)) && seek + HISTORY_TAIL_FRAMES >= mel.n_org && !plant27(5) {
+            history.clear();
+        }
+        let o = DecodeOptions {
+            language: language.clone(),
+            translate: opt.translate,
+            timestamps: opt.timestamps,
+            temperature: opt.temperature,
+            prompt: None,
+            max_tokens: opt.max_tokens,
+            word_timestamps: opt.word_timestamps,
+            beam_size: opt.beam_size,
         };
-        let o = DecodeOptions { language: language.clone(), translate: opt.translate, timestamps: opt.timestamps, temperature: opt.temperature, prompt, max_tokens: opt.max_tokens };
-        let window_segments = eng.decode(&enc, &o, cancel)?;
+        let audio_frames = if plant27(9) { (mel.n_org - seek).min(WINDOW) } else { mel.n_org - seek };
+        let past: &[u32] = if plant_glue(25) { &[] } else { &history };
+        let WindowOutput { segments: window_segments, advance, history: next_history } = eng.decode(&enc, &o, past, audio_frames, cancel)?;
+        history = next_history;
         let offset = seek as f32 / 100.0;
+        let clip_end = mel.audio_len as f32 / 100.0;
         let mut last_end: Option<f32> = None;
-        let mut text = String::new();
         for mut s in window_segments {
             last_end = Some(last_end.map_or(s.end_s, |e| e.max(s.end_s)));
             if !plant_glue(20) {
                 s.start_s += offset;
                 s.end_s += offset;
+                if !plant28(1) {
+                    s.end_s = s.end_s.min(clip_end);
+                }
+                for w in s.words.iter_mut() {
+                    w.start_s += offset;
+                    w.end_s += offset;
+                }
             }
-            text.push_str(&s.text);
             segments.push(s);
         }
-        prev_text = text.trim().to_string();
-        seek += advance_frames(last_end, opt.timestamps);
+        seek += if plant_glue(24) {
+            WINDOW
+        } else if plant26(12) {
+            last_end.map_or(WINDOW, |e| ((e * 100.0).round() as usize).clamp(DELTA_MIN, WINDOW))
+        } else {
+            advance.clamp(DELTA_MIN, WINDOW)
+        };
     }
     let text = segments.iter().map(|s| s.text.as_str()).collect::<String>().trim().to_string();
     Ok(Transcript { text, language, segments })
@@ -230,6 +273,8 @@ pub struct NativeWhisper {
     bin: WhisperBin,
     enc: WhisperEncoder,
     dec: WhisperDecoder,
+    /// the generators of the clip being transcribed
+    samplers: std::sync::Mutex<Samplers>,
 }
 
 impl NativeWhisper {
@@ -238,7 +283,7 @@ impl NativeWhisper {
         let bin = WhisperBin::open(path)?;
         let enc = WhisperEncoder::new(&bin)?;
         let dec = WhisperDecoder::new(&bin)?;
-        Ok(Self { bin, enc, dec })
+        Ok(Self { bin, enc, dec, samplers: Default::default() })
     }
 
     /// The model's hyperparameters (the mel bands, the vocabulary size) for diagnostics.
@@ -255,7 +300,7 @@ impl NativeWhisper {
             let min = (crate::audio::MAX_SECONDS / 60).to_string();
             return Err(crate::errcode::coded("err_audio_long", &[&min], format!("The audio is too long (limit of {min} minutes).")));
         }
-        let mel = whole_mel(samples, self.bin.hp.n_mels, MelBug::None)?;
+        let mel = model_mel(&self.bin, samples)?;
         drive(self, &mel, opt, cancel)
     }
 
@@ -278,13 +323,22 @@ impl NativeWhisper {
 }
 
 impl WindowEngine for NativeWhisper {
+    fn start_clip(&self) {
+        *self.samplers.lock().unwrap_or_else(|e| e.into_inner()) = Samplers::default();
+    }
     fn encode(&self, mel_window: &[f32]) -> Vec<f32> {
         self.enc.encode(mel_window)
     }
     fn detect(&self, enc_out: &[f32]) -> String {
         detect_language(&self.dec, enc_out, &self.bin).0
     }
-    fn decode(&self, enc_out: &[f32], opt: &DecodeOptions, cancel: &dyn Fn() -> bool) -> Result<Vec<Segment>, String> {
-        decode_window(&self.dec, &self.bin, enc_out, opt, cancel)
+    fn tokenize(&self, text: &str) -> Vec<u32> {
+        Specials::new(self.bin.hp.n_vocab).map(|sp| encode_prompt(&self.bin.vocab, &sp, text)).unwrap_or_default()
+    }
+    fn decode(&self, enc_out: &[f32], opt: &DecodeOptions, past: &[u32], audio_frames: usize, cancel: &dyn Fn() -> bool) -> Result<WindowOutput, String> {
+        let samplers = self.samplers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let wp = WindowParams { audio_frames, past: past.to_vec(), samplers };
+        let r = decode_window_ex(&self.dec, &self.bin, enc_out, opt, &wp, cancel)?;
+        Ok(WindowOutput { segments: r.segments, advance: r.advance_frames, history: r.history })
     }
 }

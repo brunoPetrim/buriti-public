@@ -162,3 +162,14 @@ fn lfm3_prompt_with_tools_a_call_and_a_result() {
     let (off, _) = prompt(&tok, LFM3_SPECIALS, chat, false);
     assert!(off.ends_with("<|im_start|>assistant\n<think></think>"), "{off}");
 }
+
+/// ROADMAP item 28 (e): two consecutive results stay two `tool` turns (the real template would merge results with the same call id; the id is not kept).
+/// The plant `BURITI_PLANT_A24_LFMT=14` (a result in a user turn) is caught here too.
+#[test]
+fn lfm3_two_results_stay_two_turns() {
+    let tok = lfm3();
+    let chat = r#"[{"role":"user","content":"Two"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_candidate_status","arguments":"{\"candidate_id\":\"1\"}"}},{"id":"c2","type":"function","function":{"name":"get_candidate_status","arguments":"{\"candidate_id\":\"2\"}"}}]},{"role":"tool","tool_call_id":"c1","content":"r1"},{"role":"tool","tool_call_id":"c2","content":"r2"}]"#;
+    let (text, _) = prompt(&tok, LFM3_SPECIALS, chat, true);
+    assert!(text.contains("<|im_start|>tool\n<tool_response>\nr1\n</tool_response><|im_end|>\n<|im_start|>tool\n<tool_response>\nr2\n</tool_response><|im_end|>\n"), "{text}");
+    assert_eq!(text.matches("<|im_start|>tool\n").count(), 2, "{text}");
+}

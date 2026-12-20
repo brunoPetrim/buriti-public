@@ -95,13 +95,14 @@ impl Model {
                 users[e].push((i, w));
             }
         }
+        self.moe_hint_users(&moe.experts, &users);
         out.fill(0.0);
         for (e, list) in users.iter().enumerate() {
             if list.is_empty() {
                 continue;
             }
             let m = list.len();
-            let x = &moe.experts[e];
+            let x = self.moe_expert(&moe.experts[e]);
             let h: Vec<f32> = list.iter().flat_map(|&(i, _)| xn[i * n_embd..(i + 1) * n_embd].iter().copied()).collect();
             let (mut gate, mut up, mut down) = (vec![0.0f32; m * n_ff], vec![0.0f32; m * n_ff], vec![0.0f32; m * n_embd]);
             // defect 7: the up projection of the NEXT expert; defect 8: gate and up swapped

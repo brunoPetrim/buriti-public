@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Families to check, comma separated catalog ids (or: all, none; `all` also works inside the list, any case). Default: one small model. The safe subset: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b,starcoder2-3b,phi-4-mini,granite-3.1-3b-moe (or: all). Others: olmoe-1b-7b, phi-3.5-mini, gemma2-2b"
+        description: "Families to check, comma separated catalog ids (or: all, none; `all` also works inside the list, any case). Default: one small model. The safe subset: qwen2.5-0.5b,qwen3-0.6b,llama3.2-1b,gemma3-1b,starcoder2-3b,phi-4-mini,granite-3.1-3b-moe (or: all). Others: qwen2.5-coder-0.5b, olmoe-1b-7b, phi-3.5-mini, gemma2-2b"
         type: string
         default: "qwen3-0.6b"
       run_x86:

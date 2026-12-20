@@ -16,8 +16,10 @@
 //!    One vector per 40 ms: `ceil(ceil(frames / 2) / 2)` tokens, 750 at most per 30 s.
 //!
 //! The local attention of the reference is blocked (chunks of 12 queries, 24 keys per block, a Transformer-XL relative shift); the mask
-//! makes it exactly a sliding window: query `t` sees the keys `t-12 ..= t` and the relative term uses the sinusoid of the distance
-//! `t - s`. This file implements the window directly; the tests check it against a literal implementation of the blocked form.
+//! makes it exactly a sliding window: query `t` sees the 12 keys `t-11 ..= t` (llama.cpp `(gq - gk) < max_past`, `max_past` 12;
+//! transformers `0 <= dist < attention_context_left - 1`) and the relative term uses the sinusoid of the distance `t - s`, taken from a
+//! table of 13 rows (distances 12 to 0, of which 12 is never read). This file implements the window directly; the tests check it against a
+//! literal implementation of the blocked form.
 
 use std::{borrow::Cow, path::Path, sync::Arc};
 
@@ -45,13 +47,27 @@ pub const FRAME: usize = 320;
 pub const HOP: usize = 160;
 pub const N_FFT: usize = 512;
 pub const N_BINS: usize = N_FFT / 2 + 1;
-/// `mel_floor` of the feature extractor: ADDED to the mel energy before the natural log
+/// `mel_floor` of the feature extractor: ADDED to the mel energy before the natural log (Hugging Face, the reference of the model).
+/// llama.cpp b12606 instead takes `ln(max(mel, 0.001))` (`mel_floor_add` is false for this projector); `BURITI_G4_MEL_CLAMP=1` does the same, only to
+/// compare with it (diagnostic, environment only, never from the web).
 pub const MEL_FLOOR: f64 = 0.001;
+
+/// The energy that goes into the logarithm.
+pub fn floor_mel(e: f64, clamp: bool) -> f64 {
+    if clamp {
+        e.max(MEL_FLOOR)
+    } else {
+        e + MEL_FLOOR
+    }
+}
 const PAD_LEFT: usize = FRAME / 2;
 /// most audio tokens of one 30 s clip (`audio_seq_length`)
 pub const MAX_TOKENS_PER_CLIP: usize = 750;
-/// keys a query sees: itself and the 12 before it (`attention_context_left` 13 = 12 past + self, right context 0)
-pub const WINDOW: usize = 13;
+/// keys a query sees: itself and the 11 before it (`attention_context_left - 1` = 12 keys in all, right context 0). Until A27 this was 13,
+/// which made the transcription of a real E2B clip wrong (llama.cpp b12606 and transformers both cut at distance < 12).
+pub const WINDOW: usize = 12;
+/// rows of the relative position table (distances `REL_ROWS - 1` down to 0): one more than the window, as both references build it
+pub const REL_ROWS: usize = 13;
 /// `attention_logit_cap`
 pub const SOFTCAP: f32 = 50.0;
 const RESIDUAL_WEIGHT: f32 = 0.5;
@@ -62,6 +78,7 @@ const RESIDUAL_WEIGHT: f32 = 0.5;
 /// 11 reversed relative positions, 12 query scale without the `1/ln 2`, 13 no key scale, 14 no per-dim scale, 15 centred depthwise
 /// convolution, 16 GLU halves swapped, 17 residual weight 1, 18 no clipping, 19 no final RMS norm, 20 token count with a floor, 21 reversed
 /// depthwise taps, 22 no `ln2` at the end of a block, 23 audio before the text, 24 and 25 in `gemma4.rs`, 26 sinusoid with sin/cos interleaved.
+/// (Defect 9 is now a window of 11 keys; the window of 13 is defect 1 of `BURITI_PLANT_A27_G4A`.)
 #[cfg(test)]
 pub fn plant() -> u32 {
     std::env::var("BURITI_PLANT_A20_G4AUD").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -69,6 +86,18 @@ pub fn plant() -> u32 {
 #[cfg(not(test))]
 #[inline(always)]
 pub fn plant() -> u32 {
+    0
+}
+
+/// Planted defects of the window fix (`BURITI_PLANT_A27_G4A=n`, test build only): 1 one key too many (the defect found on a real clip),
+/// 2 the relative row computed from the window size instead of the table size (every distance off by one), 3 the two convolution norms exchanged back (also found on the real file).
+#[cfg(test)]
+fn plant_window() -> u32 {
+    std::env::var("BURITI_PLANT_A27_G4A").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn plant_window() -> u32 {
     0
 }
 
@@ -156,6 +185,8 @@ pub fn log_mel(samples: &[f32], n_mel: usize) -> Result<(Vec<f32>, usize), Strin
     let cos: Vec<f64> = (0..N_FFT).map(|q| theta(q).cos()).collect();
     let sin: Vec<f64> = (0..N_FFT).map(|q| theta(q).sin()).collect();
     let filters = mel_filters(n_mel);
+    // defect 2: a floor instead of an offset (the same thing the diagnostic switch asks for)
+    let clamp = p == 2 || std::env::var_os("BURITI_G4_MEL_CLAMP").is_some_and(|v| v != "0");
     // each filter is non-zero only in a short range of bins
     let span: Vec<(usize, usize)> = (0..n_mel)
         .map(|m| {
@@ -190,7 +221,7 @@ pub fn log_mel(samples: &[f32], n_mel: usize) -> Result<(Vec<f32>, usize), Strin
         for (m, ov) in o.iter_mut().enumerate() {
             let (a, b) = span[m];
             let e: f64 = (a..b).map(|k| mag[k] * filters[m * N_BINS + k]).sum();
-            *ov = (if p == 2 { e.max(MEL_FLOOR) } else { e + MEL_FLOOR }).ln() as f32; // defect 2: a floor instead of an offset
+            *ov = floor_mel(e, clamp).ln() as f32;
         }
     });
     Ok((out, t))
@@ -449,10 +480,12 @@ impl G4Mmproj {
                 k_rel: mat(&g, &t("attn_k_rel.weight"), n_embd, n_embd)?,
                 pds: vec_f32(&g, &t("per_dim_scale.weight"), head_dim)?,
                 pdks,
-                conv_pre: norm("norm_conv")?,
+                // The names in the file read the other way round: llama.cpp b12606 uses `conv_norm` BEFORE the first convolution
+                // linear and `norm_conv` AFTER the depthwise filter. Proven on the real E2B projector (1.1 % against 9.4 % per layer).
+                conv_pre: norm(if { let pw = plant_window(); pw == 3 } { "norm_conv" } else { "conv_norm" })?,
                 pw1: lin("conv_pw1", 2 * n_embd, n_embd)?,
                 dw: vec_f32(&g, &t("conv_dw.weight"), kernel * n_embd)?,
-                conv_norm: norm("conv_norm")?,
+                conv_norm: norm(if { let pw = plant_window(); pw == 3 } { "conv_norm" } else { "norm_conv" })?,
                 pw2: lin("conv_pw2", n_embd, n_embd)?,
                 ln2: norm("ln2")?,
             });
@@ -577,14 +610,14 @@ pub fn subsample(sw: &SubWeights, mel: &[f32], t: usize, n_mel: usize) -> (Vec<f
     (cur, tc, fc)
 }
 
-/// Relative position vectors of the local attention: `WINDOW` rows of `dim` values, row `r` is the sinusoid of the position `WINDOW - 1 - r`
+/// Relative position vectors of the local attention: `REL_ROWS` rows of `dim` values, row `r` is the sinusoid of the position `REL_ROWS - 1 - r`
 /// (`[sin(pos * inv_i)] ++ [cos(pos * inv_i)]`, `inv_i = exp(-i * ln(10000) / (dim / 2 - 1))`).
 pub fn rel_positions(dim: usize) -> Vec<f32> {
     let nt = dim / 2;
     let log_inc = (10000f64).ln() / (nt.saturating_sub(1)).max(1) as f64;
-    let mut out = vec![0f32; WINDOW * dim];
-    for r in 0..WINDOW {
-        let pos = (WINDOW - 1 - r) as f64;
+    let mut out = vec![0f32; REL_ROWS * dim];
+    for r in 0..REL_ROWS {
+        let pos = (REL_ROWS - 1 - r) as f64;
         for i in 0..nt {
             let a = pos * (-(i as f64) * log_inc).exp();
             if plant() == 26 {
@@ -599,24 +632,27 @@ pub fn rel_positions(dim: usize) -> Vec<f32> {
     out
 }
 
-/// Sliding-window attention with the relative term. `q`, `k`, `v`: `t x (heads * d)` (the scales already applied); `rel`: `WINDOW x (heads * d)`
+/// Sliding-window attention with the relative term. `q`, `k`, `v`: `t x (heads * d)` (the scales already applied); `rel`: `REL_ROWS x (heads * d)`
 /// (the relative position vectors after `attn_k_rel`). Query `ti` sees the keys `ti-window+1 ..= ti`; the key at distance `dist = ti - s`
-/// uses `rel` row `WINDOW - 1 - dist`; logits `cap * tanh((q.k + q.rel) / cap)`, softmax over the window, weighted sum of `v`.
+/// uses `rel` row `REL_ROWS - 1 - dist`; logits `cap * tanh((q.k + q.rel) / cap)`, softmax over the window, weighted sum of `v`.
 #[allow(clippy::too_many_arguments)]
 pub fn local_attention(q: &[f32], k: &[f32], v: &[f32], rel: &[f32], t: usize, heads: usize, d: usize, window: usize, cap: f32, out: &mut [f32]) {
     let dim = heads * d;
-    assert!(q.len() == t * dim && k.len() == t * dim && v.len() == t * dim && out.len() == t * dim && rel.len() == WINDOW * dim && window <= WINDOW);
+    assert!(q.len() == t * dim && k.len() == t * dim && v.len() == t * dim && out.len() == t * dim && rel.len() == REL_ROWS * dim && window <= WINDOW);
     let p = plant();
+    let pw = plant_window();
+    let window = if pw == 1 { window + 1 } else { window }; // A27 defect 1: one key too many
+    let top = if pw == 2 { WINDOW - 1 } else { REL_ROWS - 1 }; // A27 defect 2: row of the wrong distance
     out.par_chunks_mut(dim).enumerate().for_each(|(ti, o)| {
         let lo = (ti + 1).saturating_sub(window);
         let nk = ti + 1 - lo;
-        let mut sc = [0f32; WINDOW];
+        let mut sc = [0f32; REL_ROWS];
         for h in 0..heads {
             let qh = &q[ti * dim + h * d..ti * dim + (h + 1) * d];
             for j in 0..nk {
                 let s = lo + j;
                 let dist = ti - s;
-                let r = if p == 11 { dist } else { WINDOW - 1 - dist }; // defect 11: reversed
+                let r = if p == 11 { dist } else { top.saturating_sub(dist) }; // defect 11: reversed
                 let ac = dot(qh, &k[s * dim + h * d..s * dim + (h + 1) * d]);
                 let bd = dot(qh, &rel[r * dim + h * d..r * dim + (h + 1) * d]);
                 let x = ac + bd;
@@ -708,8 +744,8 @@ fn layer_forward(m: &G4Mmproj, l: &Layer, x: &mut [f32], t: usize, rel_pos: &[f3
             *kv *= ks * l.pdks.as_ref().map_or(1.0, |s| s[i % d]);
         }
     }
-    let mut rel = vec![0f32; WINDOW * n];
-    ops::linear(m.bytes(&l.k_rel), l.k_rel.dtype, l.k_rel.rows, l.k_rel.cols, rel_pos, WINDOW, None, &mut rel);
+    let mut rel = vec![0f32; REL_ROWS * n];
+    ops::linear(m.bytes(&l.k_rel), l.k_rel.dtype, l.k_rel.rows, l.k_rel.cols, rel_pos, REL_ROWS, None, &mut rel);
     let mut att = vec![0f32; t * n];
     let window = if p == 9 { WINDOW - 1 } else { WINDOW }; // defect 9: one key too few
     local_attention(&q, &k, &v, &rel, t, heads, d, window, SOFTCAP, &mut att);

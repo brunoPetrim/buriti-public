@@ -344,7 +344,6 @@
  "4b1cfe4e": "0.8B：token id、聊天 id 以及扩展为 F32 的 logits 相差在 0.0006 以内。4B 和 9B：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）。2B（experimental）：token id 和聊天 id 相同，量化误差约为 llama.cpp 的 0.87",
  "c5c718d2": "token id 和聊天 id 相同；F16 对照：对数概率最大差异为 0.0026（1B）和 0.002（2B）",
  "96c88829": "Qwen 3 的微调版本：token id 和聊天 id 相同，4 个文本中有 4 个首选答案相同，仅验证了量化文件（证据较弱）",
- "c4426313": "目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 19 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，Qwen3 0.6B 和 1.7B 以及 Gemma 3 1B 为 8-bit）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。",
  "9840fedc": "11 个文本中 11 个的 token id 相同；各引擎的量化文件相对官方 BF16 的误差为 Buriti 0.330、llama.cpp 0.365（比值 0.90）；在 BF16 文件本身上，最大差异为 0.02 到 0.07，高于严格的 0.003",
  "60b0eb48": "token id 和聊天 id 相同；F16 对照：对数概率最大差异 0.0018，量化误差比值 1.00",
  "fbf1bafc": "token id 和聊天 id 相同，4 个文本中 4 个的最佳答案相同，仅限量化文件（证据较弱）",
@@ -369,5 +368,18 @@
  "2a379647": "<strong>Buriti 内置 Whisper（实验性）：</strong>无需单独的 whisper.cpp 程序即可转写音频，也是在 macOS 上转写的方式。它只在小型合成文件上测试过，所以如果你需要逐词时间戳或旧的行为，请在 Settings 中保留 whisper.cpp 的选择。",
  "49c7e77c": "<strong>Customize 的更多功能（实验性）：</strong>在独立进程中用你自己的数据训练一个小型 LoRA 适配器，现在支持更多稠密模型（Llama 3.x、Mistral v0.3、Gemma 3、Phi-3、Granite 4.2、SmolLM3），并带有一个默认关闭的可选 GPU 复选框。新模型和 GPU 路径只在极小的合成模型上测试过。",
  "cfcccc24": "<strong>关于电子表格的提问：</strong>附加 CSV 或 Excel 文件，用平常的话提问，Buriti 会自己运行只读查询，并显示查询语句和用到的行。还没有在真实模型上试过，所以质量未知。",
- "4727abbf": "<strong>Windows、Linux 和 macOS 上的托盘图标，以及一个模型跨多台电脑（两者均为实验性）：</strong>Buriti 可以随系统启动并驻留在托盘中（Linux 和 macOS 版本没有使用额外的库，且从未在真实桌面上运行过），Machines 界面可以把一个模型拆分到你的私有网络中的多台电脑上以便装得下（不会让它更快）。"
+ "4727abbf": "<strong>Windows、Linux 和 macOS 上的托盘图标，以及一个模型跨多台电脑（两者均为实验性）：</strong>Buriti 可以随系统启动并驻留在托盘中（Linux 和 macOS 版本没有使用额外的库，且从未在真实桌面上运行过），Machines 界面可以把一个模型拆分到你的私有网络中的多台电脑上以便装得下（不会让它更快）。",
+ "65e5db3d": "“配方”现在可以按条件跳过某个步骤、查询电子表格或搜索你的文档、以文件形式分享（接受前可先预览），并在 Buriti 打开期间按计划运行（默认关闭；新步骤尚未用真实模型试过）。",
+ "7ca06cc0": "实验性：文档搜索可以借助你已加载的视觉模型读取图片和扫描页面，你还可以通过描述来查找照片。两项功能都还处于早期；照片模型尚未在其真实文件上运行过。",
+ "462531df": "实验性：FLUX.2 klein 4B 和 Z-Image-Turbo（Apache 2.0）是为 Buriti 自研图像引擎编写的。它们从未在真实模型文件上运行过，预计在性能一般的处理器上会非常慢。",
+ "2bfdcfaa": "内置 Whisper 引擎新增了逐词时间戳、翻译成英语、起始提示词和束搜索（目前仅用合成文件测试过）。",
+ "f00032cf": "你可以要求聊天按照你自己的 schema 以 JSON 回答（Buriti 自研引擎）。",
+ "c25a2357": "目录包含从 0.5B 到 30B 的 Qwen、Gemma、Llama、Phi、Mistral、MiniCPM、Jan、StarCoder2、OLMoE、Granite、SmolLM3、Ornith、SEA-LION、GigaChat 和 SmolVLM 模型，另有一个用于本地 API 的嵌入模型，每个都经过 SHA-256 校验（列表见 README）。在 macOS 上，MLX 标签页另外提供 26 个精选的 MLX 模型（Qwen3 0.6B 到 14B、Qwen2.5 和 Qwen2.5-Coder、Llama 3.1 和 3.2、Mistral 7B v0.3 和 Gemma 3 1B；多数为 4-bit，部分为 8-bit 或 DWQ）。商用前请查看每个模型的许可证：有些模型有限制或有自己的条款。",
+ "cbc6d3f1": "现在可以从你选择的图片生成视频，本地 API 也新增了 <code>/v1/videos</code> 路由。两者都尚未在真实的视频模型上运行过。",
+ "815417b6": "你可以让 Buriti 在内存中保留最多 4 个聊天模型，用于 <code>/v1</code> 和 Ollama 风格路由的请求（默认仍为 1，并取决于空闲内存）。尚未用任何真实模型这样试过。",
+ "c47c4ebd": "“个性化”页面提供一个引导示例，训练一个小型 LoRA 适配器来回答关于巴西利亚（Brasília）的问题。这只是教学示例：在小模型上，学到的内容可能会渗透到相似的问题中。",
+ "855f1d98": "修复了内置 Whisper 处理长音频以及 Gemma 4 音频输入的问题。在我们用少量音频和小文件做的测试中，它们现在与 whisper.cpp 和 llama.cpp 一致；这并不代表每个文件或语言都已得到验证。",
+ "3eab6419": "macOS 列表新增七个 MLX 模型，尚未测试。",
+ "28a1e8a1": "实验性：DeepSeek V4.1 Flash 已接入 Buriti 自研引擎，但从未用真实权重运行过。它需要约 256 GB 内存，请不要指望它可用。",
+ "958bf14a": "三个小型英语嵌入模型 (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) 现已在 Buriti 自研引擎中通过验证，该引擎是它们的推荐选择。"
 }

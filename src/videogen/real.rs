@@ -227,26 +227,30 @@ impl VaeDecoder for RealVae {
         split_frames(fr)
     }
 
-    fn encode_image(&self, rgb: &[u8], width: u32, height: u32, dims: LatentDims) -> Result<Vec<f32>, String> {
+    fn encode_image(&self, rgb: &[u8], width: u32, height: u32, dims: LatentDims, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
         let (w, h) = (width as usize, height as usize);
         if rgb.len() != w * h * 3 {
             return Err("The starting picture does not match its size.".into());
         }
         let vae = WanVae::new(&self.w, WanVaeCfg::wan22())?;
-        let lat = vae.encode(&Frames { n: 1, h, w, rgb: rgb.to_vec() }, &mut |_, _| {}, &AtomicBool::new(false))?;
-        if lat.z != dims.c || lat.h != dims.h || lat.w != dims.w || lat.t < 1 {
-            return Err("The encoded picture has the wrong size.".into());
-        }
-        // a full latent of `dims`; only latent frame 0 is meaningful
-        let mut out = vec![0f32; dims.len()];
-        let hw = dims.h * dims.w;
-        for c in 0..dims.c {
-            let src = &lat.data[(c * lat.t) * hw..(c * lat.t) * hw + hw];
-            let at = dims.index(c, 0, 0, 0);
-            out[at..at + hw].copy_from_slice(src);
-        }
-        Ok(out)
+        let lat = vae.encode(&Frames { n: 1, h, w, rgb: rgb.to_vec() }, &mut |_, _| {}, cancel)?;
+        first_frame_latent(&lat, dims)
     }
+}
+
+/// The encoder's `[z][t][h][w]` latent of one picture placed on latent frame 0 of a full latent of `dims` (the rest is zero and never read).
+pub(crate) fn first_frame_latent(lat: &Latents, dims: LatentDims) -> Result<Vec<f32>, String> {
+    let hw = dims.h * dims.w;
+    if lat.z != dims.c || lat.h != dims.h || lat.w != dims.w || lat.t < 1 || lat.data.len() != lat.z * lat.t * hw {
+        return Err("The encoded picture has the wrong size.".into());
+    }
+    let mut out = vec![0f32; dims.len()];
+    for c in 0..dims.c {
+        let from = if super::first_frame::plant(4) { c * hw } else { (c * lat.t) * hw };
+        let at = dims.index(c, 0, 0, 0);
+        out[at..at + hw].copy_from_slice(&lat.data[from..from + hw]);
+    }
+    Ok(out)
 }
 
 // ------------------------------------------------------------------------------------------------ the file

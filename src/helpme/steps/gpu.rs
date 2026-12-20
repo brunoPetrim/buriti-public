@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::{clip, is_stop, median, model::ModelRef, model::Outcome, Ctx, Target, SPEED_TEXT};
+use super::{clip, is_stop, median, model::ModelRef, model::Outcome, speed_prompt, Ctx, Target};
 use crate::{
     config::Settings,
     gpu::select::{select_adapter, AdapterSelector},
@@ -188,7 +188,7 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot
     let mut gen = vec![];
     let mut pre = vec![];
     for round in 0..3 {
-        let prompt = format!("(run {}) {}", round + 1, SPEED_TEXT);
+        let prompt = speed_prompt(round);
         match ctx.speed_round(&t, &prompt, 48, None).await {
             Ok(sp) => {
                 gen.extend(sp.gen_tps());

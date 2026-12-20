@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">ወደ 16 እስከ 20 MB የሚሆን አንድ ተፈጻሚ ፋይል። ውይይቶችዎ በኮምፒውተርዎ ላይ ተመስጥረው ይቀመጣሉ። ምንም telemetry የለም፦ አውታረ መረቡ የሚጠቀመው ማውረድን ሲጫኑ ብቻ ነው።</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">ከsource መገንባት</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.7</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="በሦስት ደረጃዎች እንዴት እንደሚጀመር">
       <li data-i18n="c03036f4"><strong>ያግኙት።</strong> ወደ 16 እስከ 20 MB የሚሆን አንድ ተፈጻሚ ፋይል፣ ከምንጭ ኮድ በጥቂት ደቂቃዎች ውስጥ የሚገነባ (<a href="#build">ከምንጭ መገንባት</a>ን ይመልከቱ)።</li>
@@ -199,8 +199,20 @@
       <li data-i18n="49c7e77c"><strong>ለማበጀት ተጨማሪ (ሙከራዊ):</strong> በራሱ ሂደት ውስጥ በራስዎ ውሂብ ላይ ትንሽ LoRA አስማሚ ያሠልጥኑ፣ አሁን ለተጨማሪ ጥቅጥቅ ሞዴሎች (Llama 3.x, Mistral v0.3, Gemma 3, Phi-3, Granite 4.2, SmolLM3)፣ በነባሪ ከጠፋ አማራጭ የ GPU ምልክት ማድረጊያ ጋር። አዲሶቹ ሞዴሎችና የ GPU መንገድ የተሞከሩት በጥቃቅን ሰው ሠራሽ ሞዴሎች ላይ ብቻ ነው።</li>
       <li data-i18n="cfcccc24"><strong>ስለ ተመን ሉህ ጥያቄዎች:</strong> የ CSV ወይም Excel ፋይል ያያይዙ፣ በቀላል ቃላት ይጠይቁ፣ እና Buriti ራሱ ለማንበብ ብቻ የሆነውን ጥያቄ አስኬዶ ጥያቄውንና የተጠቀመባቸውን ረድፎች ያሳያል። እስካሁን ምንም እውነተኛ ሞዴል በዚህ ላይ አልተሞከረም፤ ስለዚህ ጥራቱ አይታወቅም።</li>
       <li data-i18n="4727abbf"><strong>በ Windows፣ Linux እና macOS ላይ የትሬይ አዶ፣ እና በብዙ ኮምፒውተሮች ላይ አንድ ሞዴል (ሁለቱም ሙከራዊ):</strong> Buriti ከስርዓትዎ ጋር ተጀምሮ በትሬይ ውስጥ መቀመጥ ይችላል (የ Linux እና macOS ያለ ተጨማሪ ቤተ-መጻሕፍት ተጽፈዋል፣ በእውነተኛ ዴስክቶፕ ላይም ገና አልሠሩም)፣ እና የማሽኖች ማያ አንድን ሞዴል እንዲገባ በግል አውታረ መረብዎ ኮምፒውተሮች መካከል ሊከፋፍል ይችላል (ፈጣን አያደርገውም)።</li>
+      <li data-i18n="65e5db3d">የአሰራር ዝርዝሮች (Recipes) አሁን በሁኔታ ላይ ተመስርተው አንድን እርምጃ መዝለል፣ የተመን ሉህን መጠየቅ ወይም ሰነዶችዎን መፈለግ፣ ከመቀበልዎ በፊት አስቀድመው እንደሚያዩት ፋይል መጋራት፣ እና Buriti ክፍት ሆኖ ሳለ በመርሐግብር መሄድ ይችላሉ (በነባሪ ጠፍቷል፤ አዲሶቹ እርምጃዎች ገና በእውነተኛ ሞዴል አልተሞከሩም)።</li>
+      <li data-i18n="7ca06cc0">ሙከራዊ፦ የሰነድ ፍለጋ እርስዎ በጫኑት የእይታ ሞዴል ምስሎችንና የተቃኙ ገጾችን ማንበብ ይችላል፤ ፎቶዎችንም በመግለጽ መፈለግ ይችላሉ። ሁለቱም ገና በጅምር ላይ ናቸው፤ የፎቶ ሞዴሉ ገና በእውነተኛው ፋይሉ አልተሄደም።</li>
+      <li data-i18n="462531df">ሙከራዊ፦ FLUX.2 klein 4B እና Z-Image-Turbo (Apache 2.0) ለBuriti የራሱ የምስል ሞተር ተጽፈዋል። በእውነተኛዎቹ የሞዴል ፋይሎች ላይ ፈጽሞ አልተሄዱም፤ መጠነኛ በሆነ ፕሮሰሰር ላይ በጣም ቀርፋፋ እንደሚሆኑ ይጠበቃል።</li>
+      <li data-i18n="2bfdcfaa">በውስጡ የተካተተው የWhisper ሞተር የቃል የጊዜ ማህተሞችን፣ ወደ እንግሊዝኛ ትርጉምን፣ የመነሻ ፕሮምፕትንና beam search ይጨምራል (እስካሁን የተሞከረው በሰው ሠራሽ ፋይሎች ላይ ብቻ ነው)።</li>
+      <li data-i18n="f00032cf">ቻቱ የራስዎን schema ተከትሎ በJSON እንዲመልስ መጠየቅ ይችላሉ (የBuriti የራሱ ሞተር)።</li>
+      <li data-i18n="cbc6d3f1">አሁን ቪዲዮ ከሚመርጡት ምስል ሊጀምር ይችላል፣ በአካባቢው API ውስጥም <code>/v1/videos</code> መንገድ አለ። ሁለቱም እስካሁን በእውነተኛው የቪዲዮ ሞዴል ላይ አልተሞከሩም።</li>
+      <li data-i18n="815417b6">Buriti ለ<code>/v1</code> እና ለOllama አይነት መንገዶች ጥያቄዎች እስከ 4 የውይይት ሞዴሎችን በማህደረ ትውስታ እንዲያቆይ ማድረግ ይችላሉ (ነባሪው አሁንም 1 ነው፣ በነፃው ማህደረ ትውስታም ይወሰናል)። እስካሁን ምንም እውነተኛ ሞዴል በዚህ መንገድ አልተሞከረም።</li>
+      <li data-i18n="c47c4ebd">የማበጀት ስክሪኑ ስለ Brasília ለሚቀርብ ጥያቄ እንዲመልስ ትንሽ LoRA አስማሚ የሚያሰለጥን የተመራ ምሳሌ አለው። ለመማሪያ የሚሆን ምሳሌ ነው፦ በትንሽ ሞዴል ላይ የተማረው ነገር ተመሳሳይ ወደሆኑ ጥያቄዎች ሊፈስ ይችላል።</li>
+      <li data-i18n="958bf14a">ሦስት ትናንሽ የእንግሊዝኛ embedding ሞዴሎች (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) አሁን በBuriti የራሱ ሞተር ውስጥ ተረጋግጠዋል፤ ለእነሱ የሚመከረውም ምርጫ እሱ ነው።</li>
+      <li data-i18n="855f1d98">በረዥም ድምፅ ላይ በውስጥ በተሠራው Whisper እና በGemma 4 የድምፅ ግቤት ላይ ማስተካከያዎች። በትናንሽ ፋይሎች በጥቂት ቅንጥቦች ባደረግናቸው ሙከራዎች አሁን ከwhisper.cpp እና ከllama.cpp ጋር ይስማማሉ፤ ይህ ለእያንዳንዱ ፋይል ወይም ቋንቋ ማረጋገጫ አይደለም።</li>
+      <li data-i18n="3eab6419">በmacOS ዝርዝር ውስጥ ሰባት ተጨማሪ MLX ሞዴሎች፣ ገና አልተሞከሩም።</li>
+      <li data-i18n="28a1e8a1">የሙከራ፦ DeepSeek V4.1 Flash ከBuriti የራሱ ሞተር ጋር ተገናኝቷል፣ ግን በእውነተኛ ክብደቶች ፈጽሞ አልሠራም። ወደ 256 GB ማህደረ ትውስታ ስለሚፈልግ አይታመኑበት።</li>
     </ul>
-    <p data-i18n="c4426313">ካታሎጉ ከ0.5B እስከ 30B የሆኑ Qwen፣ Gemma፣ Llama፣ Phi፣ Mistral፣ MiniCPM፣ Jan፣ StarCoder2፣ OLMoE፣ Granite፣ SmolLM3፣ Ornith፣ SEA-LION፣ GigaChat እና SmolVLM ሞዴሎችን እንዲሁም ለአካባቢያዊው API የሚሆን የembedding ሞዴል ይዟል፤ እያንዳንዱ በSHA-256 የተረጋገጠ ነው (ዝርዝሩ በREADME ውስጥ አለ)። በmacOS ላይ የMLX ትር 19 የተመረጡ MLX ሞዴሎችን ይጨምራል (Qwen3 0.6B እስከ 14B፣ Qwen2.5 እና Qwen2.5-Coder፣ Llama 3.1 እና 3.2፣ Mistral 7B v0.3 እና Gemma 3 1B፤ ባብዛኛው 4-bit፣ ለQwen3 0.6B እና 1.7B እንዲሁም ለGemma 3 1B 8-bit)። ለንግድ ከመጠቀምዎ በፊት የእያንዳንዱን ሞዴል ፈቃድ ያረጋግጡ፤ አንዳንዶቹ ይገድባሉ ወይም የራሳቸው ውሎች አሏቸው።</p>
+    <p data-i18n="c25a2357">ካታሎጉ ከ0.5B እስከ 30B የሆኑ Qwen፣ Gemma፣ Llama፣ Phi፣ Mistral፣ MiniCPM፣ Jan፣ StarCoder2፣ OLMoE፣ Granite፣ SmolLM3፣ Ornith፣ SEA-LION፣ GigaChat እና SmolVLM ሞዴሎችን እንዲሁም ለአካባቢያዊው API የሚሆን የembedding ሞዴል ይዟል፤ እያንዳንዱ በSHA-256 የተረጋገጠ ነው (ዝርዝሩ በREADME ውስጥ አለ)። በmacOS ላይ የMLX ትር 26 የተመረጡ MLX ሞዴሎችን ይጨምራል (Qwen3 0.6B እስከ 14B፣ Qwen2.5 እና Qwen2.5-Coder፣ Llama 3.1 እና 3.2፣ Mistral 7B v0.3 እና Gemma 3 1B፤ ባብዛኛው 4-bit፣ አንዳንዶቹ 8-bit ወይም DWQ)። ለንግድ ከመጠቀምዎ በፊት የእያንዳንዱን ሞዴል ፈቃድ ያረጋግጡ፤ አንዳንዶቹ ይገድባሉ ወይም የራሳቸው ውሎች አሏቸው።</p>
     <p data-i18n="39fdb93c">በllama.cpp ሞተር ላይ ብቻ የሚሠሩ የካታሎግ ሞዴሎች፦ <strong>GLM-OCR</strong> (በሰነድ ምስሎች ውስጥ ያለውን ጽሑፍ ያነባል፣ MIT ፈቃድ)፣ <strong>Granite Docling 258M</strong> (በአንድ ሰው ሠራሽ ገጽ ላይ ብቻ ተፈትሿል)፣ <strong>EmbeddingGemma 300M</strong> እና <strong>bge-m3</strong> (ለፍለጋ embeddings፣ ለውይይት አይደለም) እና <strong>gpt-oss 20B</strong> (12 GB የማመዛዘን ሞዴል፦ በ16 GB ኮምፒውተር ላይ ለመጫን 11 ደቂቃ ያህል ወሰደ፣ በአጭር ሙከራም በሰከንድ 1 እስከ 3 ቶከን አመነጨ)።</p>
     <p data-i18n="1c7d8999"><strong>TranslateGemma 4B</strong> በBuriti የራሱ ሞተር እና በllama.cpp በኩል ይሠራል (ከllama.cpp ጋር ተነጻጽሯል፦ ከ11 ጽሑፎች 11ዱ ውስጥ ተመሳሳይ የቶክን መታወቂያዎች፣ እና በአራት አጫጭር ጽሑፎች ላይ ከተመሳሳይ መጠን የfloat ማጣቀሻ አንጻር ያለው ስህተት ከllama.cpp ጋር እኩል)። የማኅበረሰብ ልውውጥ ነው፤ የትርጉም መስኮቱም ይፈልገዋል።</p>
     <p data-i18n="8c622276"><strong>DeepSeek-R1 Distill Qwen 1.5B እና Llama 8B</strong> (በ<code>&lt;think&gt;</code> tags ውስጥ የሚያስቡ የምክንያት ሞዴሎች) በBuriti ራሱ ሞተር እና በllama.cpp በኩል ይሠራሉ። 1.5B በF16 ፋይል ላይ ከllama.cpp ጋር ተነጻጽሯል፦ በአራት አጫጭር ጽሑፎች ላይ ተመሳሳይ top-10 እና logits በ0.0011 ውስጥ። 8B በQ8_0 እና Q4_K_M ፋይሎቹ ላይ ተፈትሿል፦ በአራት ጽሑፎች ላይ ተመሳሳይ token ids፣ ተመሳሳይ chat prompt ids እና ተመሳሳይ top-1። 14B distill በllama.cpp በኩል ብቻ ይሠራል።</p>

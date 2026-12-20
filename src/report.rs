@@ -1019,7 +1019,14 @@ async fn prepare_handler(State(st): State<Shared>, Json(r): Json<PrepareRequest>
     }
     let p = private_of(&st).await;
     let s = st.settings.read().await.clone();
-    let sys = Sys::collect(&s.engine_kind, &s.processor, &s.model_path, &p);
+    // the report names the engine that really served (the automatic fall back to llama.cpp keeps the saved choice)
+    #[allow(unused_mut)]
+    let mut used = crate::fallback::effective(&st.engines, &s).engine_kind;
+    #[cfg(test)]
+    if std::env::var("BURITI_PLANT_A28_ENGINEKIND").ok().and_then(|v| v.parse::<u32>().ok()).is_some_and(|ek| ek == 2) {
+        used = s.engine_kind.clone();
+    }
+    let sys = Sys::collect(&used, &s.processor, &s.model_path, &p);
     Ok(Json(serde_json::to_value(prepare(&r.events, &sys, &p)).unwrap_or(Value::Null)))
 }
 

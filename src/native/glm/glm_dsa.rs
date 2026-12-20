@@ -288,6 +288,8 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         attn_temp: None,
         q4x: None,
         glm: Some(glm),
+        bl3: None,
+        ds41: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -311,12 +313,13 @@ impl Model {
             }
         }
         out.fill(0.0);
+        self.moe_hint_users(experts, &users);
         for (e, list) in users.iter().enumerate() {
             if list.is_empty() {
                 continue;
             }
             let m = list.len();
-            let x = &experts[e];
+            let x = self.moe_expert(&experts[e]);
             let h: Vec<f32> = list.iter().flat_map(|&(i, _)| xn[i * n_embd..(i + 1) * n_embd].iter().copied()).collect();
             let (mut gate, mut up, mut down) = (vec![0.0f32; m * n_ff_exp], vec![0.0f32; m * n_ff_exp], vec![0.0f32; m * n_embd]);
             self.matmat(&x.gate, &h, m, n_ff_exp, &mut gate);

@@ -382,6 +382,10 @@ pub(crate) async fn download_impl(st: &Shared, input: &str, st_tab: bool) -> Res
     if let Some(ix) = bytes_of.get("model.safetensors.index.json") {
         let v: Value = serde_json::from_slice(hfmodel::folder::strip_bom(ix)).map_err(|_| err400(plan_err()))?;
         let shards: std::collections::BTreeSet<String> = v["weight_map"].as_object().map(|m| m.values().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        // a stale index beside a single `model.safetensors` names nothing: the whole repository is the model
+        let weights: Vec<std::path::PathBuf> = proven.iter().filter(|(w, _, _)| is_weight(&w.name)).map(|(w, _, _)| w.name.clone().into()).collect();
+        let named: HashMap<String, String> = shards.iter().map(|s| (s.clone(), s.clone())).collect();
+        let shards = if hfmodel::safetensors::stale_index(&named, &weights) { Default::default() } else { shards };
         for s in &shards {
             if !proven.iter().any(|(w, _, _)| &w.name == s) {
                 return Err(err400(missing(&t.repo, s)));

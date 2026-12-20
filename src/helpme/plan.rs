@@ -25,7 +25,7 @@ const MLX_LIST_MAX: usize = 8;
 
 /// Models added recently to the catalog that the battery always offers (when they run on the own engine and the memory check does not
 /// say "does not fit"), even when they are above the size cut of a small computer. Data only: add the id of a new model here.
-pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b"];
+pub const RECENT_IDS: &[&str] = &["qwen3.5-4b", "jan-v3.5-4b", "minicpm5-1b", "minicpm5-2b", "lfm2.5-1.2b", "lfm3-1.7b", "qwen2.5-coder-0.5b"];
 /// The same for models whose catalog id this file does not know yet: a lower-case piece of the catalog NAME (SEA-LION 4B text, Granite 4.2 3B,
 /// SmolLM3 3B, Ornith 9B, GigaChat 3.1 10B).
 pub const RECENT_NAME_HINTS: &[&str] = &["sea-lion", "granite 4.2", "smollm3", "ornith", "gigachat"];
@@ -249,6 +249,16 @@ pub async fn build(st: &Shared) -> Value {
                 "id": e.id, "name": e.name, "size_mb": e.total_size() / 1_048_576, "has_golden": false, "installed": false, "est_minutes": est_minutes_for(e.total_size()),
             })).collect::<Vec<_>>(),
         },
+        "clip": {
+            "name": crate::photos::MODEL_NAME, "installed": crate::photos::installed(&st.paths.models),
+            "size_mb": crate::photos::FILES.iter().map(|f| f.2).sum::<u64>() / 1_048_576,
+            "fits": if b.ram_free_mb >= super::steps::extra::CLIP_RAM_MB { "fits" } else { "nofit" },
+        },
+        // image models are never downloaded by the battery: only the ones already there
+        "images": crate::imagegen::catalog::all().into_iter().filter(|e| crate::imagegen::catalog::is_installed(&st.paths.models, e)).map(|e| json!({
+            "id": e.id, "name": e.name, "size_mb": e.files.iter().map(|f| f.size).sum::<u64>() / 1_048_576,
+            "fits": if crate::imagegen::api::fit_json(e, st.port)["verdict"] == "no_fit" { "nofit" } else { "fits" },
+        })).collect::<Vec<_>>(),
         "llama": { "installed": st.paths.engine_binary().is_file(), "download_mb": LLAMA_DOWNLOAD_MB, "build": Value::Null },
         "gpu_available": gpu_available,
         "current_model": current,

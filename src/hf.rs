@@ -623,6 +623,10 @@ async fn delete_model(State(st): State<Shared>, Json(b): Json<NameBody>) -> Resu
             return Err(err400(coded("err_model_in_use", &[&b.name], format!("{} is the model in use. Choose another model first.", b.name))));
         }
     }
+    // an extra resident model that holds the files leaves first; one that is answering keeps them
+    if !crate::resident::release(&st, &group).await {
+        return Err(err400(coded("err_model_in_use", &[&b.name], format!("{} is the model in use. Choose another model first.", b.name))));
+    }
     let mut removed = 0;
     for f in &files {
         match std::fs::remove_file(f) {

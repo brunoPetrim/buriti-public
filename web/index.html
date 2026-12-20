@@ -311,7 +311,7 @@
   #docs-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
   #docs-btn svg { display:block; flex:none; }
   #srch-bar { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:0; font-size:.85rem; }
-  #srch-bar[hidden], #srch-pick[hidden], #srch-job[hidden] { display:none; }
+  #srch-bar[hidden], #srch-pick[hidden], #srch-job[hidden], #photos-box[hidden] { display:none; }
   #srch-bar .where { overflow-wrap:anywhere; flex:1; min-width:12ch; } #srch-bar label { display:inline; margin:0; font-weight:normal; } #srch-bar select { padding:8.5px 8px; }
   #srchdlg { width:min(760px,96vw); max-height:90vh; }
   #landlg { width:min(720px,96vw); max-height:90vh; }
@@ -402,17 +402,17 @@
   <button id="m-more" class="btn sec sm m-only" type="button" aria-expanded="false" aria-controls="morepanel" data-i18n-aria="m_more_aria"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
   <nav id="mainnav" data-i18n-aria="nav_main">
     <button id="t-chat" class="on" aria-current="true" data-i18n="tab_chat"></button>
-    <button id="t-img" data-i18n="img_screen_tab"></button>
-    <button id="t-vid" data-i18n="vid_screen_tab"></button>
-    <button id="t-rec" data-i18n="rec_tab"></button>
-    <button id="t-cmp" data-i18n="cmp_tab"></button>
     <button id="t-models" data-i18n="tab_models"></button>
-    <button id="t-mac" data-i18n="mac_tab"></button>
   </nav>
   <div class="grow" id="morepanel">
     <span class="tipbox"><button id="t-api" class="btn sec sm navicon" type="button" data-i18n-aria="tab_api" aria-describedby="t-api-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button><span id="t-api-tip" class="tip" role="tooltip" data-i18n="tab_api"></span></span>
     <span class="tipbox"><button id="t-cli" class="btn sec sm navicon" type="button" data-i18n-aria="cli_tab" aria-describedby="t-cli-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></button><span id="t-cli-tip" class="tip" role="tooltip" data-i18n="cli_tab"></span></span>
+    <span class="tipbox"><button id="t-img" class="btn sec sm navicon" type="button" data-i18n-aria="img_screen_tab" aria-describedby="t-img-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button><span id="t-img-tip" class="tip" role="tooltip" data-i18n="img_screen_tab"></span></span>
+    <span class="tipbox"><button id="t-vid" class="btn sec sm navicon" type="button" data-i18n-aria="vid_screen_tab" aria-describedby="t-vid-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span id="t-vid-tip" class="tip" role="tooltip" data-i18n="vid_screen_tab"></span></span>
+    <span class="tipbox"><button id="t-cmp" class="btn sec sm navicon" type="button" data-i18n-aria="cmp_models_tip" aria-describedby="t-cmp-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="5" cy="6" r="3"/><path d="M12 6h5a2 2 0 0 1 2 2v7"/><path d="m15 9-3-3 3-3"/><circle cx="19" cy="18" r="3"/><path d="M12 18H7a2 2 0 0 1-2-2V9"/><path d="m9 15 3 3-3 3"/></svg></button><span id="t-cmp-tip" class="tip" role="tooltip" data-i18n="cmp_models_tip"></span></span>
+    <span class="tipbox"><button id="t-rec" class="btn sec sm navicon" type="button" data-i18n-aria="rec_tab" aria-describedby="t-rec-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></svg></button><span id="t-rec-tip" class="tip" role="tooltip" data-i18n="rec_tab"></span></span>
     <span class="tipbox"><button id="t-lora" class="btn sec sm navicon" type="button" data-i18n-aria="cust_tab" aria-describedby="t-lora-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></button><span id="t-lora-tip" class="tip" role="tooltip" data-i18n="cust_tab"></span></span>
+    <span class="tipbox"><button id="t-mac" class="btn sec sm navicon" type="button" data-i18n-aria="mac_tab" aria-describedby="t-mac-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg></button><span id="t-mac-tip" class="tip" role="tooltip" data-i18n="mac_tab"></span></span>
     <span class="tipbox"><button id="lan-btn" class="btn sec sm" type="button" aria-haspopup="dialog" aria-pressed="false" aria-describedby="lan-tip"></button><span id="lan-tip" class="tip" role="tooltip"></span></span>
     <span class="tipbox"><button id="t-cfg" class="btn sec sm navicon" type="button" data-i18n-aria="tab_cfg" aria-describedby="t-cfg-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><span id="t-cfg-tip" class="tip" role="tooltip" data-i18n="tab_cfg"></span></span>
     <span class="tipbox"><button id="theme" class="btn sec sm" type="button" aria-describedby="theme-tip"></button><span id="theme-tip" class="tip" role="tooltip"></span></span>
@@ -455,6 +455,13 @@
         <p id="load-hint" class="hint" hidden></p>
         <div id="fb-note" class="hint" hidden></div>
         <label class="check" id="think-row" hidden><input type="checkbox" id="think-on" checked> <span data-i18n="think_on"></span></label>
+        <details id="js-box">
+          <summary><span data-i18n="js_title"></span> <span id="js-badge"></span></summary>
+          <label class="check"><input type="checkbox" id="js-on"> <span data-i18n="js_use"></span></label>
+          <p class="hint" id="js-help" data-i18n="js_hint"></p>
+          <textarea id="js-text" rows="5" spellcheck="false" autocomplete="off" data-i18n-aria="js_label" aria-describedby="js-help js-status" style="width:100%;font-family:monospace"></textarea>
+          <p class="hint" id="js-status"></p>
+        </details>
         <div class="inputrow">
           <button class="btn sec" id="docs-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg></button>
           <button class="btn sec" id="attach-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
@@ -777,6 +784,15 @@
     <label for="idlem" data-i18n="rs_idlem_label"></label>
     <select id="idlem" aria-describedby="idlemhint"></select>
     <p class="hint" id="idlemhint" data-i18n="rs_idlem_hint"></p>
+    <!-- Chat models that may stay in memory at once (resident_models); 1 is the default -->
+    <label for="resident" data-i18n="res_label"></label>
+    <select id="resident" aria-describedby="reshint">
+      <option value="1" data-i18n="res_one"></option>
+      <option value="2">2</option>
+      <option value="3">3</option>
+      <option value="4">4</option>
+    </select>
+    <p class="hint" id="reshint" data-i18n="res_hint"></p>
     <label for="parallel" data-i18n="pr_label"></label>
     <select id="parallel" aria-describedby="prhint prrec"></select>
     <p class="hint" id="prhint" data-i18n="pr_hint"></p>
@@ -803,6 +819,13 @@
       <option value="stop" data-i18n="ctxo_stop"></option>
     </select>
     <p class="hint" id="ctxohint" data-i18n="ctxo_hint"></p>
+    <!-- Saved state of each conversation (conv_state, own engine): off by default -->
+    <label for="convstate"><input id="convstate" type="checkbox" aria-describedby="convhint"> <span data-i18n="cs_label"></span></label>
+    <p class="hint" id="convhint" data-i18n="cs_hint"></p>
+    <label for="convmax" data-i18n="cs_max"></label>
+    <input id="convmax" type="number" min="128" max="65536" step="128">
+    <p class="hint" id="convinfo"></p>
+    <button type="button" class="btn sec sm" id="convclear" data-i18n="cs_clear"></button>
     <!-- Reasoning effort of gpt-oss (reasoning_effort, A21): the Reasoning line of its system message; other models ignore it -->
     <label for="reasoneffort" data-i18n="re_label" data-i18n-title="re_hint"></label>
     <select id="reasoneffort" data-i18n-title="re_hint" aria-describedby="rehint">
@@ -1091,7 +1114,7 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
     </ul>
 
     <div id="helpme"></div>
@@ -1241,6 +1264,7 @@
     <p class="hint" id="srch-err" style="color:var(--err)"></p>
     <h3 data-i18n="srch_list"></h3>
     <ul id="srch-list"></ul>
+    <div id="photos-box" class="card" role="group" aria-labelledby="photos-h" hidden></div>
   </div>
 </dialog>
 
@@ -1692,7 +1716,7 @@ function renderCatalog() {
       h("div", { class: "hint" }, modelText(e, "desc") || e.desc), fitBlock(e.fit, "cat:" + e.id), renderCatalogInfo(e), h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + t("cat_ram") + " " + e.min_ram_gb + " GB"),
       e.parts > 1 ? h("div", { class: "hint" }, fmt(t("hf_parts_note"), { n: e.parts }) + (SETTINGS.engine_kind === "native" ? " " + fmt(t("hf_split_hint"), { n: e.parts }) : "")) : null,
       e.embedding ? null : h("div", { class: "hint" }, acceptsText(e)),
-      e.audio ? h("div", { class: "hint" }, fmt(t("cat_audio_langs"), { langs: langNames(e.audio_languages) })) : null,
+      e.audio && e.audio_languages.length ? h("div", { class: "hint" }, fmt(t("cat_audio_langs"), { langs: langNames(e.audio_languages) })) : null,
       e.vision && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_vision_dl"), { size: fmtGB(e.mmproj_size) })) : null,
       e.audio && !e.installed ? h("div", { class: "hint" }, fmt(t("cat_audio_dl"), { size: fmtGB(e.mmproj_size) })) : null,
       SETTINGS.engine_kind === "native" && !e.native && e.native_state !== "experimental" ? h("div", { class: "hint", style: "color:var(--err)" }, t("native_unsupported")) : null,
@@ -1787,7 +1811,7 @@ let PICK_GGUF = null; // set while the browser chooses a .gguf for something els
 let PICK_DIR = null; // set while the browser chooses a model FOLDER (MLX): only folders are listed and "Use this folder" picks the open one
 async function browse(path) {
   try {
-    const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=docs" : ""))).json();
+    const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=" + (PICK_DOCS.kind || "docs") : ""))).json();
     $("fsuse").hidden = !(PICK_DOCS || PICK_DIR) || !r.path; $("fsuse").onclick = () => { dlg.close(); (PICK_DOCS || PICK_DIR)(r.path); };
     $("fspath").textContent = r.path || t("browse_pc");
     $("fsup").disabled = !r.path; $("fsup").onclick = () => browse(r.parent || "");
@@ -1881,8 +1905,11 @@ function setSend() { updateLoadHint(); updateTrBtn(); trSync(); const off = BUSY
 // D193: the automatic fall back to llama.cpp. The server puts it in /engine/status as `fallback` ({kind: "using_llama" | "need_install", message});
 // the line is redrawn only when something it shows changes (keeps keyboard focus) and announced once per message.
 let FB_SIG = "", FB_MSG = "";
+// D389: the line above the input is the only place of the notice in the chat. With llama.cpp standing in, the start without the
+// vision/audio part comes as `also` and goes in the same line.
+function fallbackText(fb) { return fb ? [fb.message, fb.also].filter(Boolean).map((m) => tm(m)).join(" ") : ""; }
 function renderFallback() {
-  const box = $("fb-note"), fb = lastStatus && lastStatus.fallback, msg = fb ? tm(fb.message) : "";
+  const box = $("fb-note"), fb = lastStatus && lastStatus.fallback, msg = fallbackText(fb);
   const need = !!fb && fb.kind === "need_install", found = !!(SYS && SYS.engine_found), dl = DL.engine;
   const sig = JSON.stringify([LANG, msg, need, found, dl && [dl.state, dl.total ? Math.round((dl.done / dl.total) * 100) : 0]]);
   if (sig === FB_SIG) return;
@@ -2443,8 +2470,11 @@ async function loadResources() {
 // loaded model with the time left before it unloads (keep_alive, ROADMAP 40); also used by the developer panel
 const keepLeft = (s) => (s == null ? "" : s < 60 ? t("ka_left_soon") : fmt(t("ka_left_min"), { n: Math.ceil(s / 60) }));
 function loadedLine(j) {
-  const m = ((j && j.models) || [])[0];
-  if (!m) return t("ka_none");
+  const models = (j && j.models) || [];
+  if (!models.length) return t("ka_none");
+  return models.map(loadedOne).join(" ");
+}
+function loadedOne(m) {
   const p = { model: m.name, size: (m.size_bytes / 1073741824).toLocaleString(LANG, { maximumFractionDigits: 1 }) };
   if (m.state === "sleeping") return fmt(t("ka_sleeping"), p);
   if (m.state !== "ready") return fmt(t("ka_starting"), p);
@@ -2624,17 +2654,28 @@ async function loadConfig() {
   $("threads").value = s.threads; $("ctx").value = s.ctx_size; $("port").value = s.engine_port; $("enginekind").value = s.engine_kind;
   $("processor").value = s.processor || "auto"; fillGpuDevices(); updateProcBox();
   $("audiodetail").value = s.audio_detail || "auto";
+  $("resident").value = String(s.resident_models >= 1 && s.resident_models <= 4 ? s.resident_models : 1);
   $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
   $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
   $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
+  $("convstate").checked = !!s.conv_state; $("convmax").value = s.conv_state_max_mb || 2048; loadConvState();
   renderCatalog(); renderMyModels(); renderSetup(); updateMeter(); loadLora(); scheduleCtxFit(); loFill();
 }
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+// saved conversation states (A28)
+async function loadConvState() {
+  try { const j = await (await api("/conv-state")).json(); $("convinfo").textContent = fmt(t("cs_used"), { n: j.files, size: fmtSize(j.bytes) }); } catch { $("convinfo").textContent = ""; }
+}
+$("convclear").onclick = async () => {
+  if (!confirm(t("cs_clear_confirm"))) return;
+  try { await api("/conv-state", { method: "DELETE" }); announce(t("cs_cleared")); } catch (e) { alert(tm(e.message)); }
+  await loadConvState();
+};
 async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
 $("save").onclick = () => act(async () => {
   const before = currentModel();
@@ -2782,7 +2823,7 @@ async function loadChats() { try { CHATS = await (await api("/chats")).json(); }
 function quiet(fn) { const l = $("log"); l.setAttribute("aria-live", "off"); try { fn(); } finally { setTimeout(() => l.setAttribute("aria-live", "polite"), 100); } }
 function renderLog() { quiet(() => { $("log").innerHTML = ""; for (const m of history) addMsg(m.role, m.content, "", m); }); }
 async function openChat(id) {
-  try { const c = await (await api("/chats/" + id)).json(); CUR = id; history.length = 0; history.push(...c.messages); renderLog(); renderChats(); tab("chat"); await goToChatModel(c); }
+  try { const c = await (await api("/chats/" + id)).json(); CUR = id; NEW_CHAT_ID = null; history.length = 0; history.push(...c.messages); renderLog(); renderChats(); tab("chat"); await goToChatModel(c); }
   catch (e) { alert(tm(e.message)); }
 }
 function chatMarkdown(c) {
@@ -2832,12 +2873,20 @@ function onModelChosen(before) {
   else clearMissing();
 }
 function clearMissing() { MISSING = ""; renderModelBar(); setSend(); }
-function newChat() { CHAT_MODEL = ""; clearMissing(); CUR = null; history.length = 0; clearPending(); renderLog(); renderChats(); }
+// the id a new conversation will be saved under, chosen before its first request so that its state can be kept (A28)
+var NEW_CHAT_ID = null;
+function convBody(body) {
+  if (!SETTINGS.conv_state) return body;
+  if (!CUR && !NEW_CHAT_ID) NEW_CHAT_ID = Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(16).padStart(2, "0")).join("");
+  return { ...body, conv_id: CUR || NEW_CHAT_ID };
+}
+function newChat() { NEW_CHAT_ID = null; CHAT_MODEL = ""; clearMissing(); CUR = null; history.length = 0; clearPending(); renderLog(); renderChats(); }
 $("newchat").onclick = newChat;
 async function saveChat() {
   if (!history.length) return;
   try {
-    if (!CUR) CUR = (await (await post("/chats")).json()).id;
+    if (!CUR) CUR = NEW_CHAT_ID || (await (await post("/chats")).json()).id;
+    NEW_CHAT_ID = null;
     const u = history.find((m) => m.role === "user") || { content: "" };
     const title = (u.content || (u.attachments && u.attachments[0] && u.attachments[0].name) || "").slice(0, 60);
     // NUNCA grava o conteúdo dos arquivos (_files fica só na memória): só nome, tamanho e tipo (e a duração do áudio)
@@ -2984,10 +3033,10 @@ function removeAtt(id) {
 // ativo pede em GET /api/vision (src/image.rs): blocos quadrados (fatias linha a linha e, por último, a visão geral) ou,
 // quando há `fit`, a imagem inteira num tamanho que o modelo aceita. Nada é guardado no histórico.
 function u8ToB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
-// the same rule as FitRule::fit in src/image.rs (llama.cpp's calc_size_preserved_ratio, f32, round half to even)
+// the same rule as FitRule::fit in src/image.rs (llama.cpp's calc_size_preserved_ratio, f32, round half to even; factor 48 = Gemma 4: half away from zero)
 function fitSize(r, w, h) {
   const f = r.factor, fr = Math.fround;
-  const even = (v) => { const q = fr(v / f), n = Math.floor(q), d = q - n; return (d > 0.5 || (d === 0.5 && n % 2 === 1) ? n + 1 : n) * f; };
+  const even = (v) => { const q = fr(v / f), n = Math.floor(q), d = q - n; return (d > 0.5 || (d === 0.5 && (f === 48 || n % 2 === 1)) ? n + 1 : n) * f; };
   let wb = Math.max(f, even(w)), hb = Math.max(f, even(h));
   if (wb * hb > r.max_pixels) {
     const beta = fr(Math.sqrt(fr(fr(h * w) / r.max_pixels)));
@@ -3300,6 +3349,9 @@ $("chat-form").onsubmit = async (ev) => {
   if (!text && !files.length) { if (skipNote) setNote(skipNote); return; }
   if (wrongModel()) { const why = t(MISSING ? "mc_missing_tip" : "mc_other"); setNote(why); announce(why); return; }
   if (!canSend()) { announce(t("send_disabled")); return; }
+  // item 18: a schema that cannot be used stops the message before it is sent (the text stays in the field)
+  const wanted = jsonAnswer.read();
+  if (wanted.error) { setNote(wanted.error); announce(wanted.error); return; }
   CHAT_MODEL = SETTINGS.model_path || SETTINGS.model || "";
   const entry = { role: "user", content: text };
   if (files.length) {
@@ -3347,7 +3399,7 @@ $("chat-form").onsubmit = async (ev) => {
     // another model may want another shape or size: prepare the kept image again
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
-    const r = await post("/chat", thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })));
+    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })))));
     // D234: the server left the oldest messages out because the conversation does not fit the context; say so (seen and announced)
     const cut = +(r.headers.get("x-buriti-context-dropped") || 0);
     if (cut > 0) announce(fmt(t("ctx_dropped"), { n: cut }));
@@ -4446,6 +4498,7 @@ applyLang(); tab("chat");
 })();
 </script>
 <script src="/search.js"></script>
+<script src="/photos.js"></script>
 <script src="/organize.js"></script>
 <script src="/qr.js"></script>
 <script src="/linktest.js"></script>
@@ -4463,5 +4516,6 @@ applyLang(); tab("chat");
 <script src="/chatio.js"></script>
 <script src="/lora.js"></script>
 <script src="/autostart.js"></script>
+<script src="/json-answer.js"></script>
 </body>
 </html>

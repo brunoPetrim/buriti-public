@@ -7,6 +7,9 @@
 //! reference with the scale it should have, and must be FAR from the reference with the other scale (so the comparison can
 //! see the feature). Batch must equal token by token to the bit. Planted bugs (`BURITI_PLANT_A24_GSCALE=1|2|3`, see
 //! `gemma3_att_scale` in `model.rs`): 1 no scale at all, 2 the key is ignored, 3 the 62-layer rule is missing.
+//! `BURITI_PLANT_A26_GSCALE=1|2|3|4`: 1 no square root, 2 no division by the heads, 3 the 48-layer size takes the 27B
+//! rule, 4 the kernels use the default scale from layer 30 on. The rule was read in llama.cpp (b12606 and master,
+//! `src/models/gemma3.cpp`).
 
 use super::new_arch_tests::{gemma_vocab, lcg, tmp_path, GEMMA_VOCAB, T, W};
 use super::*;
@@ -209,20 +212,23 @@ fn bits_equal(sp: Sp, tk: &[u32], a: &Session, b: &Session) {
 
 /// One case: the engine against the reference with `want_scale` and far from the reference with `other_scale`.
 fn check(sp: Sp, seed: u64, key: Option<f32>, want_att: f32, want_scale: f64, other_scale: f64) {
+    check_weights(sp, &weights(sp, seed), key, want_att, want_scale, other_scale);
+}
+
+fn check_weights(sp: Sp, w: &[T], key: Option<f32>, want_att: f32, want_scale: f64, other_scale: f64) {
     let tk = toks(20);
-    let w = weights(sp, seed);
     let path = tmp_path("gemma3-scale");
-    write_model(sp, &w, key, &path);
+    write_model(sp, w, key, &path);
     let (m, a, b) = run_both(&path, &tk);
     let _ = std::fs::remove_file(&path);
     assert_eq!(m.cfg.att_scale.to_bits(), want_att.to_bits(), "cfg.att_scale of the loaded model");
-    let want = reference(sp, &w, &tk, want_scale);
+    let want = reference(sp, w, &tk, want_scale);
     let big = want.iter().fold(0f64, |m, v| m.max(v.abs()));
     let tol = 5e-3 * big.max(1.0);
     let (d1, d2) = (diff(&a.logits, &want), diff(&b.logits, &want));
     eprintln!("{} layers, scale {want_scale:.5}: token by token {d1:.2e}, batch {d2:.2e} (largest logit {big:.2}, tolerance {tol:.2e})", sp.n_layer);
     assert!(d1 < tol && d2 < tol, "far from the reference: {d1} / {d2}");
-    let other = diff(&a.logits, &reference(sp, &w, &tk, other_scale));
+    let other = diff(&a.logits, &reference(sp, w, &tk, other_scale));
     eprintln!("  the other scale {other_scale:.5}: {other:.3e}");
     assert!(other > 3.0 * tol, "the attention scale is not detected ({other}, tolerance {tol})");
     bits_equal(sp, &tk, &a, &b);
@@ -244,38 +250,38 @@ fn gemma3_attention_scale_key_sets_the_scale_the_folder_route_writes() {
     check(THREE, 23, Some(k), k, k as f64, 1.0 / 16f64.sqrt());
 }
 
+/// The weights of `weights` with the post norms (the gain of each layer's addition to the residual stream) multiplied by
+/// `gain`. With the full gain a random 62-layer net with no soft cap amplifies the rounding of f32 against f64 (measured in
+/// round a24: 9.9e-2 on logits of 3.7), so no reference can judge it; with a small gain it does not, and the attention scale
+/// still moves the logits far more than the tolerance.
+fn damped(sp: Sp, seed: u64, gain: f32) -> Vec<T> {
+    let mut w = weights(sp, seed);
+    for t in w.iter_mut().filter(|t| t.name.contains("post_attention_norm") || t.name.contains("post_ffw_norm")) {
+        t.data.iter_mut().for_each(|v| *v *= gain);
+    }
+    w
+}
+
 #[test]
 fn gemma3_27b_rule_62_layers_scale_by_embd_over_heads_without_a_key() {
-    // A random 62-layer net with no soft cap amplifies the float noise of f32 against f64 to about 0.1 on logits of 3.7 (measured in the
-    // first run of this test: token by token and batch both 9.9e-2 with the right scale), so an f64 reference with a tight tolerance
-    // cannot judge the 62-layer rule; the other cases of this file (3 layers, same code path) judge the scale against the reference.
-    // What this test checks is the RULE: with no key the 62-layer file must run exactly as the file that carries the key 1/sqrt(8)
-    // (same bits), it must report that scale, and it must differ clearly from the default scale 1/sqrt(16).
+    // No key, 62 layers: the engine must follow the f64 reference with 1/sqrt(n_embd / n_head) = 1/sqrt(8) in EVERY layer and
+    // be far from the reference with the default 1/sqrt(head_dim) = 1/4.
     let want = 1.0f32 / 8f32.sqrt();
+    let w = damped(DEEP62, 24, 0.1);
+    check_weights(DEEP62, &w, None, want, want as f64, 1.0 / 16f64.sqrt());
+    // and the file that carries the same value as a key runs with the same bits
     let tk = toks(20);
-    let w = weights(DEEP62, 24);
     let run = |key: Option<f32>| {
         let path = tmp_path("gemma3-scale62");
         write_model(DEEP62, &w, key, &path);
-        let (m, a, b) = run_both(&path, &tk);
+        let (m, a, _) = run_both(&path, &tk);
         let _ = std::fs::remove_file(&path);
-        (m.cfg.att_scale, a, b)
+        (m.cfg.att_scale, a)
     };
-    let (rule, a, b) = run(None);
-    assert_eq!(rule.to_bits(), want.to_bits(), "cfg.att_scale of the 62-layer file without a key");
-    let (keyed, ka, _) = run(Some(want));
-    assert_eq!(keyed.to_bits(), want.to_bits());
-    assert!(a.logits.iter().zip(&ka.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "the rule and the key give different logits");
-    bits_equal(DEEP62, &tk, &a, &b);
-    let (default, da, _) = run(Some(1.0 / 16f32.sqrt()));
-    assert_eq!(default.to_bits(), (1.0f32 / 16f32.sqrt()).to_bits());
-    let big = a.logits.iter().fold(0f32, |m, v| m.max(v.abs())) as f64;
-    let other = a.logits.iter().zip(&da.logits).map(|(x, y)| (*x as f64 - *y as f64).abs()).fold(0f64, f64::max);
-    eprintln!("62 layers: scale 1/sqrt(8) against 1/sqrt(16): {other:.3e} (largest logit {big:.2})");
-    assert!(other > 1e-2 * big.max(1.0), "the 62-layer scale is not seen in the logits ({other})");
-    // information only: the distance to the f64 reference (float noise of a deep net, not a scale defect)
-    let d = diff(&a.logits, &reference(DEEP62, &w, &tk, want as f64));
-    eprintln!("62 layers: distance to the f64 reference {d:.2e}");
+    let (rule, a) = run(None);
+    let (keyed, k) = run(Some(want));
+    assert_eq!(rule.to_bits(), keyed.to_bits());
+    assert!(a.logits.iter().zip(&k.logits).all(|(x, y)| x.to_bits() == y.to_bits()), "the rule and the key give different logits");
 }
 
 #[test]
