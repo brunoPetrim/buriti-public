@@ -97,3 +97,38 @@ test("publish-latest.yml: the runners of the workflow are the runners of the tab
   assert.match(t, /cargo build --release --locked --bin buriti/);
   for (const p of P.PLATFORMS) assert.match(p.os, /^(windows-latest|windows-11-arm|ubuntu-24\.04|ubuntu-24\.04-arm|macos-15|macos-15-intel)$/);
 });
+
+// YAML: a plain (unquoted) value that contains ": " is a syntax error on GitHub ("Invalid workflow file"); there is no YAML parser here,
+// so the rule is checked by text for EVERY workflow of the repository. Block scalars (run: |) are skipped.
+function plainScalarProblems(text) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n"), bad = [];
+  let skipIndent = -1;
+  lines.forEach((l, i) => {
+    const ind = l.length - l.trimStart().length;
+    if (skipIndent >= 0) { if (!l.trim() || ind > skipIndent) return; skipIndent = -1; }
+    if (/^\s*#/.test(l) || !l.trim()) return;
+    const m = /^(\s*)(?:- )?([A-Za-z_][\w.-]*):(?: (.*))?$/.exec(l);
+    if (!m) return;
+    const v = (m[3] || "").trim();
+    if (/^[|>][+-]?\d*$/.test(v)) { skipIndent = m[1].length + (/^\s*- /.test(l) ? 2 : 0); return; }
+    if (!v || /^["'\[{&*!|>]/.test(v)) return;
+    const body = v.replace(/\s+#.*$/, ""); // a trailing comment is legal
+    if (/: /.test(body) || /:$/.test(body)) bad.push(`line ${i + 1}: ${l.trim().slice(0, 80)}`);
+  });
+  return bad;
+}
+
+test("every workflow: no plain YAML value with ': ' inside (GitHub refuses the file)", () => {
+  const dirW = path.join(__dirname, "..", ".github", "workflows");
+  if (!fs.existsSync(dirW)) return;
+  for (const f of fs.readdirSync(dirW).filter((n) => /\.ya?ml$/.test(n))) {
+    assert.deepStrictEqual(plainScalarProblems(fs.readFileSync(path.join(dirW, f), "utf8")), [], f);
+  }
+});
+
+test("the plain-scalar check has teeth: the two lines that broke publish-latest.yml are refused", () => {
+  assert.ok(plainScalarProblems("      - name: Release build (the project's release profile: lto, stripped)\n").length);
+  assert.ok(plainScalarProblems("      - name: Pack (Windows: the .exe itself)\n").length);
+  assert.deepStrictEqual(plainScalarProblems('      - name: "Release build (profile: lto)"\n        run: |\n          echo a: b\n'), []);
+  assert.deepStrictEqual(plainScalarProblems("      - name: Simple name\n"), []);
+});

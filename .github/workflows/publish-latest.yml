@@ -84,7 +84,7 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
-      - name: Release build (the project's release profile: lto, stripped)
+      - name: "Release build (the release profile of the project: lto and stripped)"
         shell: bash
         run: cargo build --release --locked --bin buriti
       - name: Start it for real (version, web page, settings route)
@@ -92,7 +92,7 @@ jobs:
         run: |
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           node tools/publish-latest.js smoke "target/release/${{ matrix.exe }}" --expect "$VERSION"
-      - name: Pack (Windows: the .exe itself; Linux and macOS: .tar.gz so the executable bit survives)
+      - name: "Pack (Windows: the .exe itself; Linux and macOS: .tar.gz so the executable bit survives)"
         shell: bash
         run: |
           mkdir -p dist
