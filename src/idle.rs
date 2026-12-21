@@ -512,6 +512,67 @@ struct AnswerStats {
     tokens: u64,
     prompt: u64,
     started: Instant,
+    /// when the request arrived here (before a model that left memory was loaded again)
+    asked: Instant,
+    /// the first chunk that carried words (answer or thinking), not the first chunk of any kind
+    word: Option<Instant>,
+}
+
+impl AnswerStats {
+    fn new(model: String, asked: Instant, started: Instant) -> Self {
+        Self { model, first: None, last: started, chunks: 0, tokens: 0, prompt: 0, started, asked, word: None }
+    }
+
+    fn seen(&mut self, b: &[u8], now: Instant) {
+        self.last = now;
+        self.first.get_or_insert(now);
+        self.chunks += 1;
+        if let Some(n) = completion_tokens(b) {
+            self.tokens = n;
+        }
+        if let Some(n) = usage_tokens(b, "prompt_tokens") {
+            self.prompt = n;
+        }
+        if self.word.is_none() && has_words(b) {
+            self.word = Some(now);
+        }
+    }
+
+    /// Time to the first word as the caller waited for it, in ms.
+    fn first_word_ms(&self) -> Option<u64> {
+        let from = if first_plant(3) { self.started } else { self.asked };
+        self.word.map(|w| w.saturating_duration_since(from).as_millis() as u64)
+    }
+}
+
+/// Planted bugs for the tests with teeth: `BURITI_PLANT_A30_FIRST=<n>`.
+fn first_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        std::env::var("BURITI_PLANT_A30_FIRST").ok().and_then(|v| v.parse::<u8>().ok()) == Some(n)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
+}
+
+/// Does this chunk of the stream carry words of the answer or of the thinking? Not an empty delta, a usage block or an error
+/// message of ours.
+fn has_words(bytes: &[u8]) -> bool {
+    if first_plant(1) {
+        return true;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else { return false };
+    if text.contains("\"buriti_error\"") {
+        return false;
+    }
+    ["\"content\":\"", "\"reasoning_content\":\"", "\"text\":\""]
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !(*i == 1 && first_plant(2)))
+        .any(|(_, key)| text.match_indices(key).any(|(at, _)| !text[at + key.len()..].starts_with('"')))
 }
 
 /// The `completion_tokens` an engine reports in its final usage chunk, if this chunk has it.
@@ -543,8 +604,8 @@ struct Held {
 }
 
 impl Held {
-    fn new(inner: ByteStream, busy: Busy, model: String) -> Self {
-        Self { inner, _busy: busy, stats: Some(AnswerStats { model, first: None, last: Instant::now(), chunks: 0, tokens: 0, prompt: 0, started: Instant::now() }) }
+    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant) -> Self {
+        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())) }
     }
 }
 
@@ -553,15 +614,7 @@ impl Stream for Held {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let r = self.inner.as_mut().poll_next(cx);
         if let (Poll::Ready(Some(Ok(b))), Some(st)) = (&r, self.stats.as_mut()) {
-            st.last = Instant::now();
-            st.first.get_or_insert(st.last);
-            st.chunks += 1;
-            if let Some(n) = completion_tokens(b) {
-                st.tokens = n;
-            }
-            if let Some(n) = usage_tokens(b, "prompt_tokens") {
-                st.prompt = n;
-            }
+            st.seen(b, Instant::now());
         }
         r
     }
@@ -571,7 +624,7 @@ impl Drop for Held {
     fn drop(&mut self) {
         if let Some(st) = self.stats.take() {
             if let Some((n, tps)) = answer_speed(st.first, st.last, st.chunks, st.tokens) {
-                crate::devpanel::answer(&st.model, st.prompt, n, tps, st.last.saturating_duration_since(st.started).as_millis() as u64);
+                crate::devpanel::answer(&st.model, st.prompt, n, tps, st.last.saturating_duration_since(st.started).as_millis() as u64, st.first_word_ms());
             }
         }
     }
@@ -672,17 +725,19 @@ impl Engine for IdleEngine {
     }
 
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
+        let asked = Instant::now();
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.chat(req).await?;
-        Ok(Box::pin(Held::new(inner, busy, self.model_name())))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked)))
     }
 
     async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String> {
+        let asked = Instant::now();
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.complete(req).await?;
-        Ok(Box::pin(Held::new(inner, busy, self.model_name())))
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked)))
     }
 
     async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
@@ -1062,6 +1117,31 @@ mod tests {
         assert_eq!(answer_speed(Some(t), later, 1, 0), None, "one token cannot be timed");
         assert_eq!(answer_speed(Some(t), t, 9, 9), None);
         assert_eq!(answer_speed(None, t, 9, 9), None);
+    }
+
+    #[test]
+    fn the_first_word_is_timed_from_the_request_and_only_by_words() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        // the request arrived at 0, the engine answered the call at 4000 (a model loaded again), words came later
+        let mut st = AnswerStats::new("m".into(), t, at(4000));
+        for empty in [
+            br#"data: {"choices":[{"delta":{"role":"assistant","content":null}}]}"#.as_slice(),
+            br#"data: {"choices":[{"delta":{"content":""},"finish_reason":null}]}"#,
+            br#"data: {"choices":[{"index":0,"text":""}],"object":"text_completion"}"#,
+            br#"data: {"choices":[{"delta":{"content":"[oops]"}}],"buriti_error":{"code":"x"}}"#,
+        ] {
+            st.seen(empty, at(4100));
+        }
+        assert_eq!(st.first_word_ms(), None, "no words yet");
+        st.seen(br#"data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}"#, at(4500));
+        st.seen(br#"data: {"choices":[{"delta":{"content":"Hi"}}]}"#, at(6000));
+        assert_eq!(st.first_word_ms(), Some(4500), "thinking counts as words, and the load is part of the wait");
+        for words in [br#"data: {"choices":[{"delta":{"content":"a"}}]}"#.as_slice(), br#"data: {"choices":[{"index":0,"text":"b"}]}"#] {
+            let mut st = AnswerStats::new("m".into(), t, t);
+            st.seen(words, at(10));
+            assert_eq!(st.first_word_ms(), Some(10));
+        }
     }
 
     #[test]

@@ -79,7 +79,7 @@ const EXTRA_PHASE_NAMES = {
   cli_validate: "the release CLI driven through a pseudo-terminal with one tiny model (tools/ci-cli-pty.py; the result is the section cli)",
   node_tests: "node --test on the tools/*.test.js files present in this checkout",
   // D164: the llama.cpp comparison workflows (tools/ci-compare-run.js writes compare.json)
-  compare: "own engine against llama.cpp b12606 (tokens, logits, interleaved speed); the result is the section comparison",
+  compare: "own engine against the pinned llama.cpp (tokens, logits, interleaved speed); the result is the section comparison (which names the build)",
   build_tests: "cargo test --locked --bin buriti --no-run: the test target, built once, that provides the ignored test dump_tokens (the token ids of the own tokenizer)",
 };
 const NOT_COVERED = [

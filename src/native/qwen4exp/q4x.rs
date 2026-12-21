@@ -533,7 +533,6 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     // in the RAM stays in the memory map
     let repack = repack && !too_big_to_copy(g.mmap.len());
     if repack {
-        let mut released: Vec<(usize, usize)> = Vec::new();
         for l in layers.iter_mut() {
             let mut ts: Vec<&mut Tensor> = Vec::new();
             ts.extend([&mut l.ffn.sh_gate, &mut l.ffn.sh_up, &mut l.ffn.sh_down]);
@@ -545,15 +544,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
                 Mixer4::Lin(a) => ts.extend([&mut a.wqkv, &mut a.wz, &mut a.wout, &mut a.beta, &mut a.alpha]),
             }
             for t in ts {
-                let b = t.try_repack(&g.mmap);
-                if b > 0 {
-                    released.push((t.off, b));
-                }
-            }
-        }
-        for &(o, n) in &released {
-            if g.mmap.is_map() {
-                release_pages(&g.mmap, o, n);
+                t.repack_release(&g);
             }
         }
     }

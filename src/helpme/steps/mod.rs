@@ -17,6 +17,7 @@ use super::{golden::Tok, job::Job};
 use crate::{config::Settings, report::Private, server::{active, Shared}};
 
 pub mod api;
+pub mod embed;
 pub mod extra;
 pub mod gpu;
 pub mod llama;

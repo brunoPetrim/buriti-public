@@ -1,0 +1,21 @@
+=== qwen2.5-0.5b-q4 token ids and chat prompt ids
+Tokenizacao identica em 11 de 11 textos
+conversa 0: prompt de chat IDENTICO
+conversa 0: ids do prompt IDENTICOS (45 tokens)
+conversa 1: prompt de chat IDENTICO
+conversa 1: ids do prompt IDENTICOS (40 tokens)
+conversa 2: prompt de chat IDENTICO
+conversa 2: ids do prompt IDENTICOS (66 tokens)
+=== qwen2.5-0.5b-q4 logits
+=== qwen2.5-0.5b-q4 (models/qwen2.5-0.5b-instruct-q4_k_m.gguf; llama.cpp: models/qwen2.5-0.5b-instruct-q4_k_m.gguf)
+
+texto tokens llama_avaliou top1_igual top10_mesma_ordem dif_max dif_media
+----- ------ ------------- ---------- ----------------- ------- ---------
+t1         5             5       True             False  0,2713    0,1388
+t2        17            17       True             False   0,708    0,3128
+t3        13            13       True             False   0,058    0,0291
+t4        26            26       True             False  0,1122    0,0606
+
+
+
+Dica: se 'llama_avaliou' for maior que 'tokens', o llama.cpp acrescentou um BOS; ajuste e repita.

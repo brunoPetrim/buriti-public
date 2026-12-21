@@ -93,6 +93,14 @@ function tokensVerdict(t) {
   if (t.texts_total + t.chat_total === 0) return "not run";
   return diff === 0 ? "identical" : `DIFFERS in ${diff} of ${t.texts_total + t.chat_total}`;
 }
+// The verdict is over EVERY position of both sets (chat and plain text): judging the chat alone hid top-1 differences of the text set.
+function combineLogits(...sets) {
+  const s = sets.filter((a) => a && a.positions);
+  if (!s.length) return null;
+  const n = s.reduce((x, a) => x + a.positions, 0);
+  const sum = (k) => s.reduce((x, a) => x + a[k] * a.positions, 0) / n;
+  return { positions: n, mean_abs_dlogprob: Math.round(sum("mean_abs_dlogprob") * 10000) / 10000, max_abs_dlogprob: Math.max(...s.map((a) => a.max_abs_dlogprob ?? 0)), top1_pct: Math.round(sum("top1_pct") * 10) / 10 };
+}
 // float reference file: the architecture proof (~0.003, top-10 identical)
 function logitsVerdictFloat(a) {
   if (!a || !a.positions) return "not run";
@@ -106,6 +114,7 @@ function logitsVerdictQuant(a) {
   if (a.mean_abs_dlogprob <= 0.25 && a.top1_pct >= 90) return "within the usual quantization noise (mean <= 0.25, top-1 >= 90%)";
   // D53 saw 0.65 on a hard numeric text with equal errors in both engines: the tail of the top-10 carries most of the mean
   if (a.mean_abs_dlogprob <= 0.7 && a.top1_pct >= 90) return "at the upper end of the range seen before (0.25 to 0.7; D53): compare against the float model before judging";
+  if (a.mean_abs_dlogprob <= 0.25) return "top-1 differs in more than 10% of the positions (mean within the noise): compare against the float model before judging";
   return "LARGER than the usual quantization noise";
 }
 function errorRatioVerdict(r) {
@@ -184,7 +193,6 @@ const NOT_COVERED_COMPARE = [
   "Logit and token comparisons use a handful of fixed texts and chat prompts (a few positions each): they find a decoding error, they do not measure answer quality.",
   "llama.cpp b13526 only (the reviewed build); a newer llama.cpp can be faster or slower.",
   "Models above 2.5 GB are not run on the 7 GB macOS runner; the 14 GB disk of every standard runner limits what is downloaded (each model is deleted after its job).",
-  "The first run of any of this on a real runner is still to happen: until a pasted block exists, nothing in the claims check is confirmed or contradicted.",
 ];
 
 function renderComparisonMd(c) {
@@ -246,7 +254,7 @@ function readComparison(dir) {
 }
 
 module.exports = {
-  SCHEMA, NOT_COVERED_COMPARE, round, median, mean, keyOf, positionStats, aggregate, errorRatio, tokensVerdict, logitsVerdictFloat, logitsVerdictQuant,
+  SCHEMA, NOT_COVERED_COMPARE, round, median, mean, keyOf, positionStats, aggregate, errorRatio, tokensVerdict, combineLogits, logitsVerdictFloat, logitsVerdictQuant,
   errorRatioVerdict, speedLabel, ratioSummary, cosine, spearman, sigmoid, scoreScale, parseCpuInfo, parseLscpuModel, parseSysctl, collectMachine,
   renderComparisonMd, readComparison,
 };

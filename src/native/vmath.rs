@@ -490,6 +490,308 @@ unsafe fn pv_pass<const J: usize, const W: usize>(vc: &[u16], base: usize, kv_di
     }
 }
 
+// ------------------------------------------------------------------ attention over a block of query tokens (P21)
+//
+// The prefill used to call `attend_group_capped` once per (token, KV head), converting every K and V row from f16 again for every
+// query token. `attend_block` serves several query tokens of one KV head in one call: the position range is walked in tiles, each
+// K (then V) tile is converted to f32 ONCE and every token of the block reads it. The bits do not change (test
+// `attn_block_equals_the_per_token_kernel_bit_for_bit`):
+//   * a score is the dot product of one query and one K row with its own two accumulators and its own reduction; the order in which
+//     different scores are computed does not enter any of them;
+//   * the softmax runs over the same slice of the same length per (token, query head);
+//   * an element of the weighted sum of V still starts at +0.0 and receives `fma(p_t, v_t, acc)` for t ascending; between two tiles
+//     the accumulator is only stored to `out` and loaded back (exact in f32).
+// Diagnostic switch (A/B in one binary): `BURITI_ATTN_BLOCK=<n>`, environment only, read once per process; query tokens per block,
+// 1 or 0 = the old one-call-per-token route, at most 32. Only the x86-64 AVX2 route blocks; ARM64 and the generic route are as before.
+
+/// Default number of query tokens per block.
+pub const ATTN_BLOCK: usize = 4;
+/// Largest block the environment switch accepts.
+pub const ATTN_BLOCK_MAX: usize = 32;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: block size for `forward_batch` calls made on this thread (`None` = the environment, else the default).
+    pub(crate) static ATTN_BLOCK_TEST: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Tests: layers of this thread's `forward_batch` calls that took the block route.
+    pub(crate) static ATTN_BLOCK_LAYERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Planted bugs of the block kernel (`BURITI_PLANT_A30_ATTNBLOCK=<n>`, test builds): 1 the V sum restarts at every tile, 2 the
+/// scores of a later tile are written at the start of the row, 3 the last visible position gets no score, 4 every token of a block
+/// uses the first token's query, 5 no soft capping, 6 the V sum is not fused, 7 (in `model.rs`) the sliding window is ignored.
+#[cfg(test)]
+pub(crate) fn a30_plant() -> u32 {
+    std::env::var("BURITI_PLANT_A30_ATTNBLOCK").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn a30_plant() -> u32 {
+    0
+}
+
+/// Does `attend_block` have its own kernel here? (Otherwise the caller keeps the one-task-per-token route.)
+pub fn block_supported(hd: usize) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        has_avx2() && hd != 0 && hd % 8 == 0 && hd <= MAX_HEAD_DIM
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = hd;
+        false
+    }
+}
+
+/// Query tokens per block for a layer with `rows` query tokens and `n_kv` KV heads on a pool of `threads` threads; below 2 = the
+/// one-token route. The default shrinks the block for short batches so that there are still about two tasks per thread.
+pub fn attn_block_tokens(rows: usize, n_kv: usize, threads: usize) -> usize {
+    #[cfg(test)]
+    {
+        if let Some(b) = ATTN_BLOCK_TEST.with(|c| c.get()) {
+            return b.clamp(1, ATTN_BLOCK_MAX);
+        }
+    }
+    static ENV: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    if let Some(b) = *ENV.get_or_init(|| std::env::var("BURITI_ATTN_BLOCK").ok().and_then(|v| v.trim().parse().ok())) {
+        return b.clamp(1, ATTN_BLOCK_MAX);
+    }
+    ATTN_BLOCK.min(rows * n_kv / (2 * threads.max(1))).max(1)
+}
+
+/// `attend_group_capped` for several query tokens that share the KV head `g`. Token `i` has its `group·hd` query values at
+/// `q[i·q_stride..]`, sees the cache positions `spans[i].0 ..= spans[i].1` (absolute in `kc`/`vc`) and writes its `group·hd`
+/// values to `out[i]`. `scores` is scratch space (grown as needed). Every output equals, bit for bit, the call
+/// `attend_group_capped(q_i, &kc[lo·kv_dim..], &vc[lo·kv_dim..], hi − lo, ...)`.
+#[allow(clippy::too_many_arguments)]
+pub fn attend_block(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], spans: &[(usize, usize)], kc: &[u16], vc: &[u16], g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut Vec<f32>) {
+    let nt = spans.len();
+    assert!(hd <= MAX_HEAD_DIM && hd % 2 == 0);
+    assert_eq!(out.len(), nt);
+    if nt == 0 {
+        return;
+    }
+    assert!(q.len() >= (nt - 1) * q_stride + group * hd);
+    assert!(out.iter().all(|o| o.len() >= group * hd));
+    assert!(spans.iter().all(|&(lo, hi)| lo <= hi));
+    let hi_max = spans.iter().map(|s| s.1).max().unwrap_or(0);
+    assert!(kc.len() >= hi_max * kv_dim + (g + 1) * hd && vc.len() >= hi_max * kv_dim + (g + 1) * hd);
+    // every token gets `group * stride` scores; its own heads are `hi - lo + 1` apart, as in the one-token kernel
+    let stride = spans.iter().map(|&(lo, hi)| hi - lo + 1).max().unwrap_or(1);
+    let need = nt * group * stride;
+    if scores.len() < need {
+        scores.resize(need, 0.0);
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if block_supported(hd) {
+            // SAFETY: AVX2, FMA and F16C were confirmed, `hd` is a multiple of 8, the bounds were checked above.
+            return unsafe { attend_block_avx2(q, q_stride, out, spans, kc, vc, g, group, hd, kv_dim, scale, cap, stride, scores) };
+        }
+    }
+    for (i, (o, &(lo, hi))) in out.iter_mut().zip(spans).enumerate() {
+        let qi = &q[i * q_stride..i * q_stride + group * hd];
+        attend_group_capped(qi, &kc[lo * kv_dim..], &vc[lo * kv_dim..], hi - lo, g, group, hd, kv_dim, scale, cap, &mut scores[..group * (hi - lo + 1)], o);
+    }
+}
+
+/// Values of one converted tile (16 KB, inside the first-level cache).
+#[cfg(target_arch = "x86_64")]
+const ATTN_TILE_F32: usize = 4096;
+
+/// Converts the head (`base`, `hd` values) of the positions `first .. first + n` into `n` contiguous f32 rows.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[inline]
+unsafe fn convert_tile(src: &[u16], first: usize, n: usize, kv_dim: usize, base: usize, hd: usize, dst: *mut f32) {
+    use std::arch::x86_64::*;
+    for r in 0..n {
+        let s = src.as_ptr().add((first + r) * kv_dim + base);
+        let mut c = 0;
+        while c < hd {
+            _mm256_storeu_ps(dst.add(r * hd + c), _mm256_cvtph_ps(_mm_loadu_si128(s.add(c) as *const __m128i)));
+            c += 8;
+        }
+    }
+}
+
+/// The scores of one query against `n` converted K rows (`hd` apart): the arithmetic of `attend_group_avx2`, score by score.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[inline]
+unsafe fn score_tile(qj: *const f32, k: *const f32, hd: usize, n: usize, scale: f32, dst: *mut f32) {
+    use std::arch::x86_64::*;
+    let mut t = 0;
+    while t + 4 <= n {
+        let mut a0 = [_mm256_setzero_ps(); 4];
+        let mut a1 = [_mm256_setzero_ps(); 4];
+        let mut c = 0;
+        while c + 16 <= hd {
+            let q0 = _mm256_loadu_ps(qj.add(c));
+            let q1 = _mm256_loadu_ps(qj.add(c + 8));
+            for r in 0..4 {
+                let b = k.add((t + r) * hd + c);
+                a0[r] = _mm256_fmadd_ps(q0, _mm256_loadu_ps(b), a0[r]);
+                a1[r] = _mm256_fmadd_ps(q1, _mm256_loadu_ps(b.add(8)), a1[r]);
+            }
+            c += 16;
+        }
+        if c < hd {
+            let q0 = _mm256_loadu_ps(qj.add(c));
+            for r in 0..4 {
+                a0[r] = _mm256_fmadd_ps(q0, _mm256_loadu_ps(k.add((t + r) * hd + c)), a0[r]);
+            }
+        }
+        // the same reduction as `hsum`, for four vectors
+        let mut m = [_mm_setzero_ps(); 4];
+        for r in 0..4 {
+            let v = _mm256_add_ps(a0[r], a1[r]);
+            m[r] = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+        }
+        let t01 = _mm_add_ps(_mm_unpacklo_ps(m[0], m[1]), _mm_unpackhi_ps(m[0], m[1]));
+        let t23 = _mm_add_ps(_mm_unpacklo_ps(m[2], m[3]), _mm_unpackhi_ps(m[2], m[3]));
+        let r01 = _mm_add_ps(t01, _mm_movehl_ps(t01, t01));
+        let r23 = _mm_add_ps(t23, _mm_movehl_ps(t23, t23));
+        _mm_storeu_ps(dst.add(t), _mm_mul_ps(_mm_movelh_ps(r01, r23), _mm_set1_ps(scale)));
+        t += 4;
+    }
+    while t < n {
+        let (mut a0, mut a1) = (_mm256_setzero_ps(), _mm256_setzero_ps());
+        let mut c = 0;
+        while c + 16 <= hd {
+            a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(k.add(t * hd + c)), a0);
+            a1 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c + 8)), _mm256_loadu_ps(k.add(t * hd + c + 8)), a1);
+            c += 16;
+        }
+        if c < hd {
+            a0 = _mm256_fmadd_ps(_mm256_loadu_ps(qj.add(c)), _mm256_loadu_ps(k.add(t * hd + c)), a0);
+        }
+        *dst.add(t) = hsum(_mm256_add_ps(a0, a1)) * scale;
+        t += 1;
+    }
+}
+
+/// Like `pv_pass`, over one converted V tile of `n` rows (`hd` apart), CONTINUING the sums already in `o`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn pv_tile<const J: usize, const W: usize>(v_rows: *const f32, n: usize, sc: *const f32, np: usize, o: *mut f32, hd: usize, planted: u32) {
+    use std::arch::x86_64::*;
+    let mut acc = [[_mm256_setzero_ps(); W]; J];
+    if planted != 1 {
+        for j in 0..J {
+            for w in 0..W {
+                acc[j][w] = _mm256_loadu_ps(o.add(j * hd + w * 8));
+            }
+        }
+    }
+    for t in 0..n {
+        let mut v = [_mm256_setzero_ps(); W];
+        for w in 0..W {
+            v[w] = _mm256_loadu_ps(v_rows.add(t * hd + w * 8));
+        }
+        for j in 0..J {
+            let p = _mm256_set1_ps(*sc.add(j * np + t));
+            for w in 0..W {
+                acc[j][w] = if planted == 6 { _mm256_add_ps(_mm256_mul_ps(p, v[w]), acc[j][w]) } else { _mm256_fmadd_ps(p, v[w], acc[j][w]) };
+            }
+        }
+    }
+    for j in 0..J {
+        for w in 0..W {
+            _mm256_storeu_ps(o.add(j * hd + w * 8), acc[j][w]);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn attend_block_avx2(q: &[f32], q_stride: usize, out: &mut [&mut [f32]], spans: &[(usize, usize)], kc: &[u16], vc: &[u16], g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, stride: usize, scores: &mut [f32]) {
+    let planted = a30_plant();
+    let lo_min = spans.iter().map(|s| s.0).min().unwrap_or(0);
+    let hi_max = spans.iter().map(|s| s.1).max().unwrap_or(0);
+    // positions per tile: a multiple of 4, at least 8 (`hd <= 512`)
+    let tile = (ATTN_TILE_F32 / hd) & !3;
+    let mut buf = [0f32; ATTN_TILE_F32];
+    // 1) scores
+    let mut t0 = lo_min;
+    while t0 <= hi_max {
+        let t1 = (t0 + tile).min(hi_max + 1);
+        convert_tile(kc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr());
+        for (i, &(lo, hi)) in spans.iter().enumerate() {
+            let a = lo.max(t0);
+            let b = if planted == 3 { hi.min(t1) } else { (hi + 1).min(t1) };
+            if a >= b {
+                continue;
+            }
+            let np = hi - lo + 1;
+            let at = if planted == 2 { 0 } else { a - lo };
+            let qi = if planted == 4 { 0 } else { i };
+            for j in 0..group {
+                let dst = scores[i * group * stride + j * np..][..np].as_mut_ptr();
+                score_tile(q.as_ptr().add(qi * q_stride + j * hd), buf.as_ptr().add((a - t0) * hd), hd, b - a, scale, dst.add(at));
+            }
+        }
+        t0 = t1;
+    }
+    // 2) soft capping and softmax of each token and query head, over the same slices as the one-token kernel
+    for (i, &(lo, hi)) in spans.iter().enumerate() {
+        let np = hi - lo + 1;
+        let own = &mut scores[i * group * stride..][..group * np];
+        if planted != 5 {
+            soft_cap(own, cap);
+        }
+        for row in own.chunks_mut(np) {
+            softmax_avx2(row);
+        }
+    }
+    // 3) weighted sum of V, tile by tile
+    for o in out.iter_mut() {
+        o[..group * hd].fill(0.0);
+    }
+    let mut t0 = lo_min;
+    while t0 <= hi_max {
+        let t1 = (t0 + tile).min(hi_max + 1);
+        convert_tile(vc, t0, t1 - t0, kv_dim, g * hd, hd, buf.as_mut_ptr());
+        for (i, &(lo, hi)) in spans.iter().enumerate() {
+            let a = lo.max(t0);
+            let b = (hi + 1).min(t1);
+            if a >= b {
+                continue;
+            }
+            let np = hi - lo + 1;
+            let n = b - a;
+            let mut j0 = 0;
+            while j0 < group {
+                let jn = (group - j0).min(2);
+                let mut c = 0;
+                while c < hd {
+                    let w = ((hd - c) / 8).min(4);
+                    let v = buf.as_ptr().add((a - t0) * hd + c);
+                    let sc = scores.as_ptr().add(i * group * stride + j0 * np + (a - lo));
+                    let o = out[i].as_mut_ptr().add(j0 * hd + c);
+                    match (jn, w) {
+                        (2, 4) => pv_tile::<2, 4>(v, n, sc, np, o, hd, planted),
+                        (2, 3) => pv_tile::<2, 3>(v, n, sc, np, o, hd, planted),
+                        (2, 2) => pv_tile::<2, 2>(v, n, sc, np, o, hd, planted),
+                        (2, _) => pv_tile::<2, 1>(v, n, sc, np, o, hd, planted),
+                        (_, 4) => pv_tile::<1, 4>(v, n, sc, np, o, hd, planted),
+                        (_, 3) => pv_tile::<1, 3>(v, n, sc, np, o, hd, planted),
+                        (_, 2) => pv_tile::<1, 2>(v, n, sc, np, o, hd, planted),
+                        _ => pv_tile::<1, 1>(v, n, sc, np, o, hd, planted),
+                    }
+                    c += w * 8;
+                }
+                j0 += jn;
+            }
+        }
+        t0 = t1;
+    }
+}
+
 // ------------------------------------------------------------------ attention on the 8-bit KV cache (`kvq8.rs`)
 
 use super::kvq8::{Q8Blk, QB};
@@ -786,6 +1088,120 @@ mod tests {
             }
         }
         assert!(checked > 500);
+    }
+
+    /// P21: a block of query tokens gives the SAME BITS as one `attend_group_capped` call per token, for head sizes with and
+    /// without tail vectors, several groups and block sizes, position ranges over one or many tiles, sliding windows and capping.
+    #[test]
+    fn attn_block_equals_the_per_token_kernel_bit_for_bit() {
+        if !block_supported(64) {
+            eprintln!("no block kernel on this CPU, skipping");
+            return;
+        }
+        let mut s = 31u64;
+        let mut checked = 0;
+        let mut scores: Vec<f32> = Vec::new();
+        for hd in [32usize, 40, 64, 128, 256, 512] {
+            for group in [1usize, 2, 3, 5, 8] {
+                for nt in [1usize, 2, 4, 7] {
+                    // (first position of the block, sliding window; 0 = none)
+                    for (first, window) in [(0usize, 0usize), (6, 0), (70, 0), (70, 5), (70, 41)] {
+                        let (n_kv, g) = (3usize, 2usize);
+                        let kv_dim = n_kv * hd;
+                        let ctx = first + nt;
+                        let kc: Vec<u16> = (0..ctx * kv_dim).map(|_| f32_to_f16(lcg(&mut s) * 2.0)).collect();
+                        let vc: Vec<u16> = (0..ctx * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+                        let q_stride = group * hd + 8; // other heads sit between two tokens
+                        let q: Vec<f32> = (0..nt * q_stride).map(|_| lcg(&mut s)).collect();
+                        let spans: Vec<(usize, usize)> = (0..nt).map(|i| (if window == 0 { 0 } else { (first + i + 1).saturating_sub(window) }, first + i)).collect();
+                        let scale = 1.0 / (hd as f32).sqrt();
+                        for cap in [0.0f32, 3.0] {
+                            let mut got = vec![vec![7f32; group * hd]; nt];
+                            scores.clear();
+                            scores.resize(nt * group * ctx, 5.0); // stale values must never be read
+                            {
+                                let mut outs: Vec<&mut [f32]> = got.iter_mut().map(|v| v.as_mut_slice()).collect();
+                                attend_block(&q, q_stride, &mut outs, &spans, &kc, &vc, g, group, hd, kv_dim, scale, cap, &mut scores);
+                            }
+                            for (i, &(lo, hi)) in spans.iter().enumerate() {
+                                let mut sc = vec![0f32; group * (hi - lo + 1)];
+                                let mut want = vec![9f32; group * hd];
+                                attend_group_capped(&q[i * q_stride..], &kc[lo * kv_dim..], &vc[lo * kv_dim..], hi - lo, g, group, hd, kv_dim, scale, cap, &mut sc, &mut want);
+                                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                                assert_eq!(bits(&got[i]), bits(&want), "hd={hd} group={group} nt={nt} first={first} window={window} cap={cap} token {i}");
+                                checked += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 3000, "{checked}");
+    }
+
+    /// The default rule of the block size: full blocks for a long batch, the one-token route for short ones.
+    #[test]
+    fn attn_block_size_rule() {
+        if std::env::var_os("BURITI_ATTN_BLOCK").is_some() {
+            return;
+        }
+        ATTN_BLOCK_TEST.with(|c| c.set(None));
+        assert_eq!(attn_block_tokens(32, 2, 4), ATTN_BLOCK);
+        assert_eq!(attn_block_tokens(32, 1, 4), ATTN_BLOCK);
+        assert_eq!(attn_block_tokens(16, 1, 4), 2);
+        assert_eq!(attn_block_tokens(1, 2, 4), 1);
+        assert_eq!(attn_block_tokens(8, 1, 4), 1);
+        assert_eq!(attn_block_tokens(0, 2, 0), 1);
+        ATTN_BLOCK_TEST.with(|c| c.set(Some(100)));
+        assert_eq!(attn_block_tokens(1, 1, 4), ATTN_BLOCK_MAX);
+        ATTN_BLOCK_TEST.with(|c| c.set(Some(0)));
+        assert_eq!(attn_block_tokens(32, 2, 4), 1);
+        ATTN_BLOCK_TEST.with(|c| c.set(None));
+    }
+
+    /// A/B of one prefill batch of one layer on one thread: one call per token against blocks of 2, 4 and 8 tokens.
+    /// `cargo test --bin buriti attn_block_bench -- --ignored --nocapture` (cold machine, nothing else running)
+    #[test]
+    #[ignore]
+    fn attn_block_bench() {
+        if !block_supported(64) {
+            return;
+        }
+        let mut s = 57u64;
+        // (head size, query heads per KV head, KV heads)
+        for (hd, group, n_kv) in [(128usize, 8usize, 2usize), (64, 7, 2), (64, 4, 1), (256, 4, 1)] {
+            for np in [64usize, 544, 4096] {
+                let (rows, kv_dim, q_dim) = (32usize, n_kv * hd, n_kv * group * hd);
+                let first = np - rows;
+                let kc: Vec<u16> = (0..np * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+                let vc: Vec<u16> = (0..np * kv_dim).map(|_| f32_to_f16(lcg(&mut s))).collect();
+                let q: Vec<f32> = (0..rows * q_dim).map(|_| lcg(&mut s)).collect();
+                let scale = 1.0 / (hd as f32).sqrt();
+                let mut out = vec![0f32; group * hd * rows];
+                let mut sc: Vec<f32> = Vec::new();
+                let mut best = [f64::MAX; 4];
+                for _ in 0..7 {
+                    for (b, &nt) in [1usize, 2, 4, 8].iter().enumerate() {
+                        let start = std::time::Instant::now();
+                        for g in 0..n_kv {
+                            for (chunk, outs) in out.chunks_mut(group * hd * nt).enumerate() {
+                                let i0 = chunk * nt;
+                                let mut outs: Vec<&mut [f32]> = outs.chunks_mut(group * hd).collect();
+                                if nt == 1 {
+                                    sc.resize(group * np, 0.0);
+                                    attend_group_capped(&q[i0 * q_dim + g * group * hd..], &kc, &vc, first + i0, g, group, hd, kv_dim, scale, 0.0, &mut sc, &mut *outs[0]);
+                                } else {
+                                    let spans: Vec<(usize, usize)> = (0..outs.len()).map(|k| (0, first + i0 + k)).collect();
+                                    attend_block(&q[i0 * q_dim + g * group * hd..], q_dim, &mut outs, &spans, &kc, &vc, g, group, hd, kv_dim, scale, 0.0, &mut sc);
+                                }
+                            }
+                        }
+                        best[b] = best[b].min(start.elapsed().as_secs_f64());
+                    }
+                }
+                eprintln!("hd={hd:>3} group={group} n_kv={n_kv} np={np:>5}: per token {:.3} ms; block 2 {:.2}x, 4 {:.2}x, 8 {:.2}x", best[0] * 1e3, best[0] / best[1], best[0] / best[2], best[0] / best[3]);
+            }
+        }
     }
 
     /// Timing of the kernel before and after D212 (Qwen3 0.6B shape: head size 128, 2 query heads per KV head, 529 positions as in

@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB. Chat ou yo estoke chifre sou machin ou. Pa gen telemetri: rezo a sèvi sèlman lè w klike sou yon telechajman.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Konstwi depi sous</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Kijan pou kòmanse, an twa etap">
       <li data-i18n="c03036f4"><strong>Pran li.</strong> Yon sèl fichye egzekitab ki gen anviwon 16 a 20 MB, konstwi depi sous la nan kèk minit (gade <a href="#build">Konstwi depi sous</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> egal oswa pi wo pase llama.cpp sou tout 12 modèl yo (101 rive 184%). <strong>Jenerasyon</strong> se ant 91 ak 109% de llama.cpp, sa vle di li pre men li pa devan.</li>
       <li data-i18n="1c717d01">Pwa fòma Q4_K, Q6_K, Q8_0 ak Q5_0 yo repake an ranje antrelase lè modèl la chaje. Tablo anvan an sou paj sa a, ak prefill 66% ak 69% pou klas 1.5B la, ranplase pa sa a.</li>
       <li data-i18n="459bd971">Laptop ki mezire a ralanti lè l chofe: baseline llama.cpp li menm te desann soti nan anviwon 82/28 tok/s (prefill/jenerasyon, Qwen 0.5B) frèt rive anviwon 57/19 cho. Se pou sa chak konparezon altène epi egzekite frèt.</li>
-      <li data-i18n="0a20983f">Pa mezire: surcharge pwòp Ollama a, vitès sou ARM64, nenpòt CPU ki pa sa a (pa gen AVX-VNNI ni AVX-512 isit la), kontèks long (prompt la gen anviwon 560 token) e, anplis yon ti echantiyon, kalite chemen Q8_0 ak Q5_0 yo ki repakte konpare ak llama.cpp.</li>
+      <li data-i18n="15d7defe">Pa mezire: surcharge pwòp Ollama a, kontèks long (prompt la gen anviwon 560 token), yon òdinatè oswa telefòn ARM fizik, e, anplis yon ti echantiyon, kalite chemen Q8_0 ak Q5_0 yo ki repakte konpare ak llama.cpp. Laptop ki anwo a pa gen AVX-VNNI ni AVX-512; lòt processeur yo te wè sèlman sou machin CI pataje (tablo anba a).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Machin CI pataje, 2026-12-20, vèsyon 0.8.8: motè pwòp la kòm pousantaj llama.cpp b13526 sou menm machin vityèl la, prefill / jenerasyon (plis pase 100 vle di motè pwòp la te pi rapid). CPU sèlman, menm threads, 5 tou antremele, medyàn, build devlopman, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Machin</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (vityèl)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (plizyè processeur)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Se machin vityèl pataje, yon sèl egzekisyon chak, e nan pifò selil yo tou yo diferan plis pase 20%: li yo kòm yon endikasyon, pa kòm yon benchmark. Processeur x86-64 yo te diferan ant modèl yo (ak AVX-512 e san li). Id token yo te koresponn ak llama.cpp nan tout 12 egzekisyon yo; pwobabilite Gemma 3 1B yo te diferan plis pase nòmal e y ap verifye yo ak yon fichye float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap ak limit yo</h2>
     <h3 data-i18n="8f99072d">Limit jodi a</h3>
     <ul>
-      <li data-i18n="355678f1">Teste alamen sou <strong>yon sèl òdinatè Windows 10</strong>. Linux x86-64, Linux ARM64 ak macOS Apple Silicon te mache sèlman nan machin vityèl CI (yon sèl won sou runner pataje: pa gen okenn deklarasyon sou vitès, sitou ti modèl, pa gen vrè GPU, pesonn pa t sèvi ak yo).</li>
+      <li data-i18n="a6f99286">Teste ak men sou <strong>yon sèl machin Windows 10</strong>. Linux x86-64, Linux ARM64 ak macOS Apple Silicon te mache sèlman nan machin vityèl CI (runners pataje, sitou ti modèl, pa gen vrè GPU, pa gen moun ki sèvi ak yo).</li>
       <li data-i18n="cfcb7821">Yo mezire sipò GPU a sou yon sèl kat ba nivo.</li>
       <li data-i18n="43250925">Pa gen binè ki prekonstwi, enstalatè ni siyati kòd ankò.</li>
       <li data-i18n="91936da2">Modèl MLX (macOS sèlman) yo te bati epi teste sou Windows ak fichye tès; vrè modèl Qwen3 MLX te woule nan CI sou yon runner macOS, men pèsonn pa janm itilize yo alamen sou yon Mac.</li>
-      <li data-i18n="cb6966fc">Poko nan vèsyon pwogram sa a: dekodaj espekilatif ak yon modèl draft ak modèl pèsonalize ki gen non. Tout sa ki make "nouvo nan 0.6.0" sou paj sa a (Buriti CLI, API ki konpatib ak Anthropic ak nan fòma Ollama yo, onglè Safetensors, continuous batching, repli otomatik sou llama.cpp) se nouvo e li te mwens teste pase rès la; pa gen anyen ladan l ki te eseye ak vrè kliyan twazyèm pati ni sou yon Mac. Aksè pa rezo a, selektè GPU a ak batri "Ede nou teste Buriti" nan 0.7.0 yo pi nouvo toujou: yo pa janm eseye yo sou yon dezyèm òdinatè, nan yon vrè navigatè ni ak yon lektè ekran.</li>
-      <li data-i18n="ccec4ad9">Sou ARM64, nwayo repakte 0.6.0 yo te pwouve kòrèk sèlman pa emilasyon: anyen pa mache sou materyèl ARM, kidonk vitès ARM la pa konnen e chif ki anwo yo toujou dekri ansyen nwayo yo.</li>
-      <li data-i18n="c86b71c7">Sou ARM64 motè pwòp la kòrèk (valide pa emilasyon, konpilasyon kwaze, yon otomatik tès ak runners CI) men aklè pi dousman pase llama.cpp: pa gen okenn vrè telefòn, Raspberry Pi oswa machin Windows ARM ki te teste, e chif vitès yo sòti nan runners CI pataje.</li>
+      <li data-i18n="01922383">Sou ARM64, motè pwòp la te mezire sèlman sou machin CI pataje: sou ARM Linux li te trete prompt la pi vit pase llama.cpp e li te jenere a 80 a 85% vitès li; sou yon Apple M1 vityèl li te ant 50% ak 111%. Pa gen moun ki teste yon vrè telefòn, Raspberry Pi, Mac oswa machin Windows ARM.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planifye</h3>
     <ul>
       <li data-i18n="1d985d98">Vitès prefill pou modèl 1B a 3B: kernels ak mwens enstriksyon pa multiply-accumulate, AVX-VNNI, yon release build LTO ak remezire Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: mezire nouvo nwayo <code>sdot</code> yo sou vrè ARM, answit apwoche vitès la ak llama.cpp (pwa re-anbale, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: fèmen diferans lan nan jenerasyon, ak nan tretman prompt sou processeur ki pa gen <code>i8mm</code> (tankou Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: yon premye vrè tès alamen sou yon Mac (ti modèl, logits kont modèl float la, chat, vitès); answit plis fanmi modèl.</li>
       <li data-i18n="67c9d379">API: plis modèl ki gen tool-calling; teste ak vrè editè ak vrè kliyan Anthropic ak Ollama; adrès Hugging Face nan <code>/api/pull</code> fòma Ollama a.</li>
       <li data-i18n="8e290d26">Pwòp motè: mezire continuous batching sou yon machin trankil (jiskaprezan sèlman sou yon machin chaje), answit <code>keep_alive</code> ak yon vi sou modèl ki chaje yo.</li>

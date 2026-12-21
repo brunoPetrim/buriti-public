@@ -5,7 +5,8 @@
 const fs = require("fs");
 const path = require("path");
 const root = path.join(__dirname, "..");
-const rd = (p) => fs.readFileSync(path.join(root, p), "utf8");
+// read with LF: a Windows checkout has CRLF and the self-test below looks for LF text
+const rd = (p) => fs.readFileSync(path.join(root, p), "utf8").replace(/\r\n/g, "\n");
 
 function mlxCatalog(src) {
   const map = new Map(); // "repo@rev/file" -> sha

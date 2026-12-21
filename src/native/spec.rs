@@ -115,6 +115,58 @@ pub(crate) struct Governor {
     pub(crate) accepted: usize,
     /// this governor watches a DRAFT MODEL (`draft.rs`), not the prompt lookup: other limits, see `MODEL_*`
     by_model: bool,
+    /// judge the draft model by the clock too (see `timed`)
+    timed: bool,
+    /// time of the plain one-token passes of this request, and how many
+    plain: (f64, u32),
+    /// time spent drafting and verifying, the tokens those passes delivered, and how many passes (the first one not counted)
+    draft_time: (f64, usize, u32),
+    first_pass_seen: bool,
+    /// the clock stopped the drafting of this request
+    pub(crate) too_slow: bool,
+}
+
+/// Plain passes timed before the first draft of a request (they cost nothing extra: they are the normal decoding).
+pub(crate) const PLAIN_SAMPLES: u32 = 3;
+/// Draft passes timed before the clock may stop the drafting.
+pub(crate) const TIMED_PASSES: u32 = 6;
+/// How much slower than plain decoding drafting must be before it stops (noise margin).
+const SLOWER: f64 = 1.1;
+
+/// Is the draft model judged by the clock? Always, outside tests; tests choose per thread, so counts stay deterministic.
+pub(crate) fn clock_on() -> bool {
+    #[cfg(test)]
+    {
+        CLOCK.with(|c| c.get()).is_some()
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
+/// Planted bugs for the tests with teeth: `BURITI_PLANT_A30_CLOCK=<n>` (1 = the clock never stops, 2 = the first pass counts).
+fn clock_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        std::env::var("BURITI_PLANT_A30_CLOCK").ok().and_then(|v| v.parse::<u8>().ok()) == Some(n)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// `Some((plain_secs, draft_pass_secs))`: the clock is on and reads these values instead of the measured ones.
+    static CLOCK: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_clock(v: Option<(f64, f64)>) {
+    CLOCK.with(|c| c.set(v));
 }
 
 /// Draft MODEL limits (UNTUNED GUESSES, nothing was measured; tune them with `BURITI_DIAG` runs on real pairs before trusting them).
@@ -131,8 +183,55 @@ impl Governor {
         Governor { by_model: true, ..Default::default() }
     }
 
+    /// The same governor, also judging by the clock: drafting stops for the rest of the request when the time spent proposing and
+    /// verifying is more than plain decoding would have taken for the tokens delivered. Acceptance alone cannot tell this: a draft
+    /// model pays its own passes, so a good acceptance can still be a loss on a given machine. Only the speed changes: what is
+    /// drafted never changes the output.
+    pub(crate) fn timed(mut self, on: bool) -> Governor {
+        self.timed = on;
+        self
+    }
+
+    /// A plain one-token pass took `secs`.
+    pub(crate) fn plain_pass(&mut self, secs: f64) {
+        #[cfg(test)]
+        let secs = CLOCK.with(|c| c.get()).map_or(secs, |v| v.0);
+        if self.timed {
+            self.plain = (self.plain.0 + secs, self.plain.1 + 1);
+        }
+    }
+
+    /// A draft pass (proposal and verification) took `secs` and delivered `tokens` (the sampled token plus the accepted ones;
+    /// 0 when nothing was proposed). The first pass of a request is not counted: the draft model reads the whole prompt in it.
+    pub(crate) fn draft_pass(&mut self, secs: f64, tokens: usize) {
+        #[cfg(test)]
+        let secs = CLOCK.with(|c| c.get()).map_or(secs, |v| v.1);
+        if !self.timed {
+            return;
+        }
+        if !self.first_pass_seen && !clock_plant(2) {
+            self.first_pass_seen = true;
+            return;
+        }
+        let (t, n, k) = self.draft_time;
+        self.draft_time = (t + secs, n + tokens, k + 1);
+        let (spent, delivered, passes) = self.draft_time;
+        if passes >= TIMED_PASSES && self.plain.1 > 0 && !clock_plant(1) &&spent > SLOWER * delivered as f64 * self.plain.0 / f64::from(self.plain.1) {
+            self.too_slow = true;
+            self.cool = u32::MAX;
+        }
+    }
+
+    /// Still timing plain passes before the first draft.
+    pub(crate) fn calibrating(&self) -> bool {
+        self.timed && self.plain.1 < PLAIN_SAMPLES
+    }
+
     /// Called once per token that would need a forward pass; true = look for a draft now.
     pub(crate) fn want_draft(&mut self) -> bool {
+        if self.too_slow || self.calibrating() {
+            return false;
+        }
         if self.cool > 0 {
             self.cool -= 1;
             return false;
@@ -233,6 +332,8 @@ pub(crate) struct Pending {
     pub(crate) a: usize,
     /// the draft came from the draft model (its outcome goes to that governor), not from the prompt lookup
     pub(crate) by_model: bool,
+    /// what proposing and verifying it took (for the clock of the draft model's governor)
+    pub(crate) secs: f64,
 }
 
 impl Pending {
@@ -327,6 +428,36 @@ mod tests {
         }
         assert!(ok.want_draft());
         assert_eq!(Governor::default().max_draft(), 4, "the lookup governor is untouched");
+    }
+
+    #[test]
+    fn the_clock_stops_a_draft_model_that_costs_more_than_it_saves() {
+        let run = |draft_secs: f64, on: bool| {
+            let mut g = Governor::for_draft_model().timed(on);
+            for _ in 0..PLAIN_SAMPLES {
+                assert_eq!(g.want_draft(), !on, "timed: plain passes are timed first");
+                g.plain_pass(1.0);
+            }
+            // the first pass is huge (the draft model reads the prompt): not counted
+            g.draft_pass(1000.0, 4);
+            let mut passes = 0;
+            while passes < 20 && g.want_draft() {
+                g.outcome(3, 3); // every guess right: acceptance alone would never stop it
+                g.draft_pass(draft_secs, 4);
+                passes += 1;
+            }
+            (passes, g.too_slow)
+        };
+        assert_eq!(run(2.0, true), (20, false), "4 tokens in the time of 2 plain ones pays");
+        assert_eq!(run(4.2, true), (20, false), "within the noise margin");
+        assert_eq!(run(6.0, true), (TIMED_PASSES, true), "slower than plain: stops after the judged passes");
+        assert_eq!(run(6.0, false), (20, false), "without the clock nothing changes");
+        // a later good outcome does not start it again
+        let mut g = Governor::for_draft_model().timed(true);
+        (0..PLAIN_SAMPLES).for_each(|_| g.plain_pass(1.0));
+        (0..=TIMED_PASSES).for_each(|_| g.draft_pass(9.0, 1));
+        g.outcome(3, 3);
+        assert!(!g.want_draft(), "stopped for the rest of the request");
     }
 
     #[test]

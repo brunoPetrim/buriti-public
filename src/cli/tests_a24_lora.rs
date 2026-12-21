@@ -161,6 +161,15 @@ fn the_text_of_the_lines_is_readable() {
     assert_eq!(w("something_new", json!({})), "something_new");
 }
 
+/// The help says the same families as the trainer (it used to stop at "Llama, Qwen2 and Qwen3").
+#[test]
+fn the_help_lists_every_family_the_trainer_covers() {
+    let c = registry::find("lora").expect("the command is registered");
+    let covered = crate::native::lora_p0::lora_p1::lora_train::product::COVERED_TEXT.trim_end_matches(" files");
+    assert!(c.description.contains(covered), "description: {covered}");
+    assert!(c.summary.contains(covered.trim_start_matches("dense ")), "summary: {covered}");
+}
+
 #[test]
 fn the_parser_knows_the_flags_and_the_completion_helps() {
     let c = registry::find("lora").expect("the command is registered");
@@ -269,6 +278,8 @@ async fn usage_errors_and_not_found_have_the_exit_codes_of_the_registry() {
         bad(&["lora", "use"], 2),
         bad(&["lora", "use", "zzzz1234"], 4),
         bad(&["lora", "delete", "zzzz1234", "--yes"], 4),
+        // planted bug 46: the option is silently ignored and the unknown checkpoint answers something else
+        bad(&["lora", "train", "--resume", "0000000000000000", "--epochs", "3"], 2),
     ] {
         let words: Vec<&str> = argv.iter().map(String::as_str).collect();
         let (res, _) = cmd(&r, &words, &[]).await;

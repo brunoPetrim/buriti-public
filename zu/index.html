@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Ifayela elilodwa elisebenzayo elingaba ngu-16 kuya ku-20 MB. Izingxoxo zakho zigcinwa zifihlwe kukhompyutha yakho. Ayikho i-telemetry: inethiwekhi isetshenziswa kuphela uma ucindezela ukulanda.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Indawo yokugcina ye-GitHub</a> <a class="btn secondary" href="#build">Akha ngekhodi yomthombo</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Indlela yokuqala, ngezinyathelo ezintathu">
       <li data-i18n="c03036f4"><strong>Yithole.</strong> Ifayela elilodwa elisebenzayo elingaba ngu-16 kuya ku-20 MB, elakhiwe kukhodi yomthombo ngemizuzu embalwa (bheka <a href="#build">Akha ngekhodi yomthombo</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e">I-<strong>prefill</strong> iyalingana noma ingaphezu kwe-llama.cpp kuwo wonke amamodeli angu-12 (101 kuya ku-184%). <strong>Ukukhiqiza</strong> kuphakathi kwe-91 kuya ku-109% we-llama.cpp, okungukuthi kusondele kodwa akukho phambili.</li>
       <li data-i18n="1c717d01">Izinsimbi zamafomethi e-Q4_K, Q6_K, Q8_0 ne-Q5_0 ziphinde zipakishwe zibe yimigqa ehlangene lapho imodeli ilayishwa. Ithebula langaphambili kuleli khasi, elinge-prefill engu-66% no-69% ekilasini le-1.5B, kufakwe lelithi esikhundleni salo.</li>
       <li data-i18n="459bd971">I-laptop elinganisayo iyehlisa isivinini uma ishisa: isisekelo se-llama.cpp uqobo lwaso sehle kusuka cishe ku-82/28 tok/s (prefill/ukukhiqiza, Qwen 0.5B) kubanda kuya cishe ku-57/19 kushisa. Yingakho yonke ukuqhathanisa kushintshanisiwe futhi kwenziwa kubanda.</li>
-      <li data-i18n="0a20983f">Akukalinganiswa: umthwalo owengeziwe we-Ollama uqobo, isivinini ku-ARM64, noma iyiphi i-CPU ngaphandle kwalena (lapha akukho AVX-VNNI noma AVX-512), amasimu amade (i-prompt ingaba amathokheni angu-560) futhi, ngale kwesampula elincane, ikhwalithi yezindlela ze-Q8_0 ne-Q5_0 ezipakishwe kabusha uma kuqhathaniswa ne-llama.cpp.</li>
+      <li data-i18n="15d7defe">Akukalinganiswa: umthwalo owengeziwe we-Ollama uqobo, amasimu amade (i-prompt ingaba amathokheni angu-560), ikhompyutha noma ucingo lwe-ARM lwangempela futhi, ngale kwesampula elincane, ikhwalithi yezindlela ze-Q8_0 ne-Q5_0 ezipakishwe kabusha uma kuqhathaniswa ne-llama.cpp. I-laptop engenhla ayinayo i-AVX-VNNI noma i-AVX-512; amanye ama-processor abonwe kuphela emishinini ye-CI eyabelwanayo (ithebula elingezansi).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Imishini ye-CI eyabelwanayo, 2026-12-20, inguqulo 0.8.8: injini yayo njengephesenti le-llama.cpp b13526 emshinini obonakalayo ofanayo, prefill / ukukhiqiza (ngaphezu kuka-100 kusho ukuthi injini yayo ibisheshe kakhulu). I-CPU kuphela, imicu efanayo, imijikelezo emi-5 eshintshanayo, ama-median, ukwakha kokuthuthukisa, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Umshini</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (ebonakalayo)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (ama-processor amaningana)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Le yimishini ebonakalayo eyabelwanayo, ukuqhutshwa okukodwa ngakunye, futhi kumaseli amaningi imijikelezo ihluka ngaphezu kuka-20%: yifunde njengenkomba, hhayi njenge-benchmark. Ama-processor e-x86-64 ahlukile phakathi kwamamodeli (ane-AVX-512 nangenayo). Ama-id amathokheni ahambisane ne-llama.cpp kukho konke ukuqhutshwa okungu-12; amathuba e-Gemma 3 1B ahluke ngaphezu kokujwayelekile futhi ayahlolwa uma eqhathaniswa nefayela le-float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Imephu yendlela nemingcele</h2>
     <h3 data-i18n="8f99072d">Imingcele yanamuhla</h3>
     <ul>
-      <li data-i18n="355678f1">Kuhloliwe ngesandla ku-<strong>khompyutha eyodwa ye-Windows 10</strong>. I-Linux x86-64, i-Linux ARM64 ne-macOS Apple Silicon zisebenze kuphela emishinini ebonakalayo ye-CI (umjikelezo owodwa kuma-runner abelwanayo: akukho izimangalo zejubane, kuningi amamodeli amancane, akukho GPU yangempela, akukho ukusetshenziswa umuntu).</li>
+      <li data-i18n="a6f99286">Kuhloliwe ngesandla ku-<strong>khompyutha eyodwa ye-Windows 10</strong>. I-Linux x86-64, i-Linux ARM64 ne-macOS Apple Silicon zisebenze kuphela emishinini ebonakalayo ye-CI (ama-runner abelwanayo, kuningi amamodeli amancane, akukho GPU yangempela, akukho ukusetshenziswa umuntu).</li>
       <li data-i18n="cfcb7821">Ukwesekwa kwe-GPU kukalwe ekhadini elilodwa eliphansi kuphela.</li>
       <li data-i18n="43250925">Akukabikho amafayela akhiwe kusengaphambili, isifaki noma ukusayina ikhodi.</li>
       <li data-i18n="91936da2">Amamodeli e-MLX (i-macOS kuphela) akhiwe futhi ahlolwa ku-Windows ngamafayela okuhlola; amamodeli e-Qwen3 MLX angempela asebenze ku-CI ku-runner ye-macOS, kodwa akekho owake wawasebenzisa ngesandla ku-Mac.</li>
-      <li data-i18n="cb6966fc">Akukho kule nguqulo yohlelo okwamanje: ukubona kusengaphambili kokubhala ngemodeli yedrafti namamodeli ngokwezifiso anamagama. Yonke into eyimakiwe ngokuthi "okusha ku-0.6.0" kuleli khasi (Buriti CLI, ama-API ahambisana ne-Anthropic nawohlobo lwe-Ollama, ithebhu ye-Safetensors, ukwenza amaqoqo okuqhubekayo, ukubuyela ku-llama.cpp ngokuzenzakalelayo) kusha futhi kuhloliwe kancane kunokunye; akukho okuzanywe ngamaklayenti angempela abantu abathathu noma ku-Mac. Ukufinyelela kwenethiwekhi, isikhethi se-GPU nochungechunge lwe-"Siza ukuhlola i-Buriti" lwe-0.7.0 kusha nakakhulu: akukaze kuzanywe kukhompyutha yesibili, kusiphequluli sangempela noma ngesifundi sesikrini.</li>
-      <li data-i18n="ccec4ad9">Ku-ARM64 amakheneli e-0.6.0 apakishwe kabusha afakazelwe alungile ngokulingisa kuphela: akukho okuqhutshwe kuhadiwe ye-ARM, ngakho ijubane le-ARM alaziwa futhi izinombolo ezingenhla zisachaza amakheneli andulele.</li>
-      <li data-i18n="c86b71c7">Ku-ARM64 injini yayo ilungile (iqinisekiswe ngokulingisa, ukwakha ngokuphambene, ukuhlolwa kwayo ngokwayo nama-runner e-CI) kodwa ihamba kancane ngokusobala kune-llama.cpp: akukho ucingo lwangempela, i-Raspberry Pi noma umshini we-Windows ARM ohloliwe, futhi amanani esivinini avela kuma-runner e-CI abelwanayo.</li>
+      <li data-i18n="01922383">Ku-ARM64 injini yayo ikalwe kuphela emishinini ye-CI eyabelwanayo: ku-ARM Linux icubungule i-prompt ngokushesha kune-llama.cpp futhi yakhiqiza ngo-80 kuya ku-85% wesivinini sayo; ku-Apple M1 ebonakalayo ibiphakathi kuka-50% no-111%. Akukho ucingo lwangempela, i-Raspberry Pi, i-Mac noma umshini we-Windows ARM ohlolwe umuntu.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Okuhleliwe</h3>
     <ul>
       <li data-i18n="1d985d98">Isivinini se-prefill samamodeli e-1B kuya ku-3B: ama-kernel anemiyalelo emincane ku-multiply-accumulate ngayinye, i-AVX-VNNI, ukwakhiwa kwe-release ye-LTO nokuphinda kulinganiswe i-Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">I-NEON: linganisa ama-kernel amasha e-<code>sdot</code> ku-ARM yangempela, bese usondeza isivinini ku-llama.cpp (amaphawundi apakishwe kabusha, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: vala igebe ekukhiqizeni, nasekucutshungulweni kwe-prompt kuma-processor angenayo i-<code>i8mm</code> (njenge-Apple M1).</li>
       <li data-i18n="d09a9f11">I-MLX: ukuhlola kokuqala kwangempela ngesandla ku-Mac (amamodeli amancane, ama-logits ngokuqhathaniswa nemodeli ye-float, ingxoxo, isivinini); bese kuba nemindeni eminingi yamamodeli.</li>
       <li data-i18n="67c9d379">I-API: amamodeli amaningi abiza imisebenzi; hlola abahleli bangempela namaklayenti angempela e-Anthropic ne-Ollama; amakheli e-Hugging Face ku-<code>/api/pull</code> yohlobo lwe-Ollama.</li>
       <li data-i18n="8e290d26">Injini yayo: linganisa ukwenza amaqoqo okuqhubekayo kumshini oshiyiwe (kuze kube manje kumshini onomthwalo kuphela), bese i-<code>keep_alive</code> nokubuka amamodeli alayishiwe.</li>

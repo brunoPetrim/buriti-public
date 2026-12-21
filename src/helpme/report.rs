@@ -78,7 +78,7 @@ pub struct Report {
     pub final_state: String,
 }
 
-pub const SECTIONS: [(&str, &str); 8] = [("machine", "1. Machine"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp")];
+pub const SECTIONS: [(&str, &str); 9] = [("machine", "1. Machine"), ("models", "2. Models"), ("mlx", "2b. MLX folders"), ("api", "3. Local API"), ("clip", "3b. Photo search model (CLIP)"), ("image", "3c. Image generation"), ("embed", "3d. Embedding models (vector hash)"),("gpu", "4. GPU"), ("llama", "5. Comparison with llama.cpp")];
 
 impl Report {
     pub fn new() -> Self {

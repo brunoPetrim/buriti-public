@@ -66,6 +66,11 @@ test("verdicts: float tolerance, quantization noise, error ratio, tokens", () =>
   assert.match(C.logitsVerdictFloat({ positions: 5, max_abs_dlogprob: 0.9, mean_abs_dlogprob: 0.3, top1_pct: 60 }), /^DIFFERS/);
   assert.match(C.logitsVerdictQuant({ positions: 5, mean_abs_dlogprob: 0.1, top1_pct: 100 }), /^within/);
   assert.match(C.logitsVerdictQuant({ positions: 5, mean_abs_dlogprob: 0.9, top1_pct: 100 }), /^LARGER/);
+  // the Qwen3 case of 2026-12-20: chat 5/5 alone looked fine, the text set differed in 2 of 12
+  const both = C.combineLogits({ positions: 5, mean_abs_dlogprob: 0.22, max_abs_dlogprob: 0.69, top1_pct: 100 }, { positions: 12, mean_abs_dlogprob: 0.11, max_abs_dlogprob: 0.58, top1_pct: 83.3 });
+  assert.deepStrictEqual([both.positions, both.max_abs_dlogprob, both.top1_pct], [17, 0.69, 88.2]);
+  assert.match(C.logitsVerdictQuant(both), /^top-1 differs/);
+  assert.strictEqual(C.combineLogits(null, undefined), null);
   assert.match(C.logitsVerdictQuant({ positions: 5, mean_abs_dlogprob: 0.4, top1_pct: 100 }), /upper end/);
   assert.match(C.errorRatioVerdict(1.03), /^equal/);
   assert.match(C.errorRatioVerdict(1.6), /FURTHER/);

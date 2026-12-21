@@ -1,0 +1,25 @@
+=== bolt-e2b token ids and chat prompt ids
+Tokenizacao identica em 11 de 11 textos
+conversa 0: prompt de chat DIFERENTE
+   buriti: "user turn without the system turn"
+   llama : "system turn then user turn"
+conversa 0: ids do prompt DIFERENTES
+   buriti: 2,105,2364,107
+   llama : 2,105,9731,107
+conversa 1: prompt de chat DIFERENTE
+conversa 1: ids do prompt DIFERENTES
+conversa 2: prompt de chat DIFERENTE
+conversa 2: ids do prompt DIFERENTES
+=== bolt-e2b logits
+=== bolt-e2b (models/Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf)
+
+texto tokens llama_avaliou top1_igual top10_mesma_ordem dif_max dif_media
+----- ------ ------------- ---------- ----------------- ------- ---------
+t1         6             6       True             False  0,6498    0,3752
+t2        22            22       True             False  0,8917    0,3371
+t3        14            14       True              True   0,914    0,4887
+t4        27            27       True             False  0,2231    0,1292
+
+
+
+Dica: se 'llama_avaliou' for maior que 'tokens', o llama.cpp acrescentou um BOS; ajuste e repita.

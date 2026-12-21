@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Un único ejecutable de unos 16 a 20 MB. Tus chats se guardan cifrados en tu máquina. Sin telemetría: la red solo se usa cuando haces clic en una descarga.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repositorio en GitHub</a> <a class="btn secondary" href="#build">Compilar desde el código fuente</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cómo empezar, en tres pasos">
       <li data-i18n="c03036f4"><strong>Consíguelo.</strong> Un ejecutable de unos 16 a 20 MB, compilado desde el código fuente en pocos minutos (consulta <a href="#build">Compilar desde el código fuente</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e">El <strong>prefill</strong> está igual o por encima de llama.cpp en los 12 modelos (101 a 184%). La <strong>generación</strong> está entre el 91 y el 109% de llama.cpp, es decir, cerca pero no por delante.</li>
       <li data-i18n="1c717d01">Los pesos de los formatos Q4_K, Q6_K, Q8_0 y Q5_0 se reempaquetan en filas intercaladas al cargar el modelo. La tabla anterior de esta página, con 66% y 69% de prefill para la clase de 1,5B, se sustituye por esta.</li>
       <li data-i18n="459bd971">El portátil de medición reduce el reloj cuando se calienta: la propia referencia de llama.cpp bajó de unos 82/28 tok/s (prefill/generación, Qwen 0.5B) en frío a unos 57/19 en caliente. Por eso toda comparación se intercala y se hace en frío.</li>
-      <li data-i18n="0a20983f">No medido: la sobrecarga propia de Ollama, la velocidad en ARM64, cualquier CPU distinta de esta (aquí no hay AVX-VNNI ni AVX-512), contextos largos (el prompt tiene unos 560 tokens) y, más allá de una muestra pequeña, la calidad de las rutas Q8_0 y Q5_0 reempaquetadas frente a llama.cpp.</li>
+      <li data-i18n="15d7defe">No medido: la sobrecarga propia de Ollama, contextos largos (el prompt tiene unos 560 tokens), un ordenador o teléfono ARM físico y, más allá de una muestra pequeña, la calidad de las rutas Q8_0 y Q5_0 reempaquetadas frente a llama.cpp. El portátil de arriba no tiene AVX-VNNI ni AVX-512; otros procesadores solo se han visto en máquinas de CI compartidas (tabla de abajo).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Máquinas de CI compartidas, 2026-12-20, versión 0.8.8: motor propio como porcentaje de llama.cpp b13526 en la misma máquina virtual, prefill / generación (por encima de 100 significa que el motor propio fue más rápido). Solo CPU, mismos hilos, 5 rondas intercaladas, medianas, compilación de desarrollo, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Máquina</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (virtual)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (varios procesadores)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Son máquinas virtuales compartidas, una ejecución cada una, y en la mayoría de las celdas las rondas difieren en más de un 20%: léelas como una indicación, no como un benchmark. Los procesadores x86-64 cambiaban de un modelo a otro (con y sin AVX-512). Los ids de tokens coincidieron con llama.cpp en las 12 ejecuciones; las probabilidades de Gemma 3 1B difirieron más de lo habitual y se están comprobando contra un archivo float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap y limitaciones</h2>
     <h3 data-i18n="8f99072d">Limitaciones actuales</h3>
     <ul>
-      <li data-i18n="355678f1">Probado a mano en <strong>una máquina con Windows 10</strong>. Linux x86-64, Linux ARM64 y macOS Apple Silicon solo se ejecutaron en máquinas virtuales de CI (una ronda en runners compartidos: sin afirmaciones de velocidad, sobre todo modelos pequeños, sin GPU real, sin uso por una persona).</li>
+      <li data-i18n="a6f99286">Probado a mano en <strong>un solo equipo con Windows 10</strong>. Linux x86-64, Linux ARM64 y macOS Apple Silicon solo se ejecutaron en máquinas virtuales de CI (runners compartidos, sobre todo modelos pequeños, sin GPU real, sin uso por parte de una persona).</li>
       <li data-i18n="cfcb7821">El soporte de GPU se midió en una sola tarjeta de gama baja.</li>
       <li data-i18n="43250925">Todavía no hay binarios precompilados, instalador ni firma de código.</li>
       <li data-i18n="91936da2">Los modelos MLX (solo macOS) se construyeron y probaron en Windows con archivos de prueba; modelos MLX reales de Qwen3 se ejecutaron en la CI en un runner macOS, pero nadie los ha usado a mano en un Mac.</li>
-      <li data-i18n="cb6966fc">Aún no en esta versión del programa: decodificación especulativa con un modelo borrador y modelos personalizados con nombre. Todo lo marcado como "novedad de la 0.6.0" en esta página (Buriti CLI, las APIs compatible con Anthropic y en formato Ollama, la pestaña Safetensors, el batching continuo, el cambio automático a llama.cpp) es nuevo y se ha probado menos que el resto; nada de eso se probó con clientes reales de terceros ni en un Mac. El acceso por red, el selector de GPU y la batería "Ayúdanos a probar Buriti" de la 0.7.0 son aún más recientes: nunca se probaron en un segundo ordenador, en un navegador real ni con un lector de pantalla.</li>
-      <li data-i18n="ccec4ad9">En ARM64, los kernels reempaquetados de la 0.6.0 se demostraron correctos solo por emulación: nada se ejecutó en hardware ARM, así que la velocidad en ARM es desconocida y las cifras anteriores todavía describen los kernels previos.</li>
-      <li data-i18n="c86b71c7">En ARM64 el motor propio es correcto (validado por emulación, compilación cruzada, un autotest y runners de CI) pero claramente más lento que llama.cpp: no se probó ningún teléfono real, Raspberry Pi ni máquina Windows ARM, y las cifras de velocidad provienen de runners de CI compartidos.</li>
+      <li data-i18n="01922383">En ARM64 el motor propio solo se midió en máquinas de CI compartidas: en Linux ARM procesó el prompt más rápido que llama.cpp y generó al 80-85% de su velocidad; en un Apple M1 virtual quedó entre el 50% y el 111%. Ninguna persona ha probado un teléfono, una Raspberry Pi, un Mac ni un equipo Windows ARM reales.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planeado</h3>
     <ul>
       <li data-i18n="1d985d98">Velocidad de prefill para modelos de 1B a 3B: kernels con menos instrucciones por multiplicación-acumulación, AVX-VNNI, una compilación release con LTO y volver a medir Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: medir los nuevos kernels <code>sdot</code> en ARM real y luego acercar la velocidad a llama.cpp (pesos reempaquetados, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: cerrar la diferencia en la generación y en el procesamiento del prompt en procesadores sin <code>i8mm</code> (como el Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: una primera prueba real a mano en un Mac (modelos pequeños, logits frente al modelo en float, chat, velocidad); después, más familias de modelos.</li>
       <li data-i18n="67c9d379">API: más modelos con llamada a herramientas; probar editores reales y clientes reales de Anthropic y Ollama; direcciones de Hugging Face en el <code>/api/pull</code> en formato Ollama.</li>
       <li data-i18n="8e290d26">Motor propio: medir el batching continuo en una máquina tranquila (hasta ahora solo en una cargada), luego <code>keep_alive</code> y una vista de los modelos cargados.</li>

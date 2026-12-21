@@ -240,7 +240,8 @@ async fn dead_queued_requests_are_dropped_without_running() {
         assert!(!r.log.has(&format!("started:{q}")), "o pedido morto {q} chegou a rodar: {:?}", r.log.0.lock().unwrap());
     }
     assert!(r.log.has("done:new"));
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    // each dead request would take 4 s if it ran: 3 s still catches that and tolerates a loaded machine (1 s failed once on a busy laptop)
+    assert!(took < Duration::from_secs(3), "{took:?}");
 }
 
 /// Teste com dentes: se o motor não conferir a desconexão, o pedido velho roda até o fim e o teste tem de reprovar.

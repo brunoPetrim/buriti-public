@@ -472,13 +472,23 @@ unsafe fn cvt4(p: *const u8) -> float32x4_t {
     [f16_at(s, 0), f16_at(s, 2), f16_at(s, 4), f16_at(s, 6)]
 }
 
-/// 16 bits (2 bytes, one per row of the pair) -> 16 lanes of 0x10 or 0: lane k of each half tests bit k of its byte.
-#[inline(always)]
-unsafe fn hibits(b0: u8, b1: u8) -> uint8x16_t {
-    const MASK: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
-    let bit = if plant(8) { 0x08 } else { 0x10 };
-    vandq_u8(vtstq_u8(vcombine_u8(vdup_n_u8(b0), vdup_n_u8(b1)), vld1q_u8(MASK.as_ptr())), vdupq_n_u8(bit))
-}
+/// Q5_0 5th bits (ROADMAP P19): table indices for the `tbl` that takes, out of a 16-byte load holding two chunks x 8 rows, the byte of
+/// row 2rp into lanes 0..8 and the byte of row 2rp + 1 into lanes 8..16. Entry `cc * 4 + rp` (cc = chunk within the load).
+const QH_SPREAD: [[u8; 16]; 8] = {
+    let mut t = [[0u8; 16]; 8];
+    let mut e = 0;
+    while e < 8 {
+        let mut l = 0;
+        while l < 16 {
+            t[e][l] = ((e / 4) * 8 + 2 * (e % 4) + l / 8) as u8;
+            l += 1;
+        }
+        e += 1;
+    }
+    t
+};
+/// Lane i tests bit i % 8.
+const LANE_BIT: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
 /// Q8_0 (`K` = 0), Q4_0 (1) or Q5_0 (2): group of 8 rows (`nb` blocks of 32 columns at `w`) times `N` activations.
 /// Per (row, activation) and block the integer sum is exact and the float step is ONE fused multiply-add `acc = fma(dw * dx, sum, acc)`,
@@ -492,12 +502,18 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
     for x in a.iter() {
         assert!(x.q.len() >= nb * 32 && x.d.len() >= nb, "activation too short");
     }
-    let (m4, off) = (vdupq_n_u8(0x0F), vdupq_n_s8(if K == 1 { if plant(7) { 7 } else { 8 } } else { 16 }));
+    let (m4, off) = (vdupq_n_u8(0x0F), vdupq_n_s8(if plant(7) { 7 } else { 8 })); // `off`: Q4_0 only
     let mut facc = [[vdupq_n_f32(0.0); 2]; N];
     for i in 0..nb {
         let b = w.add(i * bb);
         let dw = [cvt4(b.add(B32_D)), cvt4(b.add(B32_D + 8))];
         let mut isum = [[vdupq_n_s32(0); 4]; N];
+        // Q5_0: the 5th bits of the 8 rows, chunks 0 and 1 (low nibbles) and 2 and 3 (high nibbles), loaded once for the 4 row pairs
+        let (qh01, qh23) = if K == 2 {
+            (vld1q_u8(b.add(B32_QH)), vld1q_u8(b.add(B32_QH + if plant(12) { 0 } else { 16 })))
+        } else {
+            (vdupq_n_u8(0), vdupq_n_u8(0))
+        };
         for rp in 0..4 {
             // the four 8-element chunks of 32 weights (int8, offset removed) of rows 2rp and 2rp + 1
             let mut wt = [vdupq_n_s8(0); 4];
@@ -508,13 +524,17 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
             } else {
                 for cc in 0..2 {
                     let qv = vld1q_u8(b.add(B32_Q + cc * 64 + rp * 16));
-                    let (mut lo, mut hi) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
+                    let (lo, hi) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
                     if K == 2 {
-                        lo = vorrq_u8(lo, hibits(*b.add(B32_QH + cc * 8 + 2 * rp), *b.add(B32_QH + cc * 8 + 2 * rp + 1)));
-                        hi = vorrq_u8(hi, hibits(*b.add(B32_QH + (cc + 2) * 8 + 2 * rp), *b.add(B32_QH + (cc + 2) * 8 + 2 * rp + 1)));
+                        // weight = nibble | bit << 4, minus 16: 0xF0 | nibble (as int8) when the bit is clear, the nibble when set
+                        let idx = vld1q_u8(QH_SPREAD[(if plant(11) { 1 - cc } else { cc }) * 4 + rp].as_ptr());
+                        let (bit, clear) = (vld1q_u8(LANE_BIT.as_ptr()), vdupq_n_u8(if plant(8) { 0xF8 } else { 0xF0 }));
+                        wt[cc] = vreinterpretq_s8_u8(vorrq_u8(lo, vbicq_u8(clear, vtstq_u8(vqtbl1q_u8(qh01, idx), bit))));
+                        wt[cc + 2] = vreinterpretq_s8_u8(vorrq_u8(hi, vbicq_u8(clear, vtstq_u8(vqtbl1q_u8(qh23, idx), bit))));
+                    } else {
+                        wt[cc] = vsubq_s8(vreinterpretq_s8_u8(lo), off);
+                        wt[cc + 2] = vsubq_s8(vreinterpretq_s8_u8(hi), off);
                     }
-                    wt[cc] = vsubq_s8(vreinterpretq_s8_u8(lo), off);
-                    wt[cc + 2] = vsubq_s8(vreinterpretq_s8_u8(hi), off);
                 }
             }
             if MM {
@@ -1104,6 +1124,44 @@ mod tests {
         assert!(!with_plant(8, || self_test_b32(ArmFlavor::Sdot)));
     }
 
+    /// Q5_0 decode (P19): ONE 5th bit set at a time, every row and every one of the 32 positions, repacked kernels == scalar reference.
+    #[test]
+    fn b32_q5_0_every_single_5th_bit() {
+        let kind = ArmKind::Q5_0;
+        let mut rng = Rng(91);
+        let acts: Vec<Act> = (0..4).map(|k| random_act(kind, &mut rng, 1, false, k)).collect();
+        for r in 0..8 {
+            for j in 0..32 {
+                let mut rows = vec![0u8; 8 * 22];
+                for row in rows.chunks_exact_mut(22) {
+                    row[1] = 0x28;
+                }
+                rows[r * 22 + 2 + j / 8] = 1 << (j % 8);
+                for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
+                    let got = repacked_products(kind, fl, &rows, 1, &acts, 4, &|v| v);
+                    for k in 0..4 {
+                        for q in 0..8 {
+                            let want = ref_dot_b32(kind, &rows[q * 22..(q + 1) * 22], &acts[k]);
+                            assert_eq!(got[k][q].to_bits(), want.to_bits(), "{fl:?} bit {j} of row {r}: row {q}, act {k}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Teeth for the P19 decode: the wrong chunk in the `tbl` index (11) and the high nibbles reading the bits of the low ones (12).
+    #[test]
+    fn b32_q5_0_planted_decode_bugs_are_caught() {
+        for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
+            for n in [8u8, 11, 12] {
+                assert!(same_bits(ArmKind::Q5_0, fl, 3, 9, false, 8, &[8]), "unplanted must pass");
+                assert!(!with_plant(n, || same_bits(ArmKind::Q5_0, fl, 3, 9, false, 8, &[8])), "plant {n} ({fl:?}) was not caught");
+                assert!(!with_plant(n, || self_test_b32(fl)), "plant {n} ({fl:?}) was not caught by the self-test");
+            }
+        }
+    }
+
     /// Teeth for the 32-column layouts, and every byte where the comment says.
     #[test]
     fn b32_layout_decodes_and_corruption_is_caught() {
@@ -1477,6 +1535,28 @@ mod tests {
         best
     }
 
+    /// The Q5_0 kernel of `neon.rs` as it was before P19 (`sdot`), on the original rows: the "before" of the benchmark.
+    fn time_previous_q5_0(rows: &[Vec<u8>], nb: usize, acts: &[Act], n: usize, reps: usize, rounds: usize) -> f64 {
+        let (mut best, mut sink) = (f64::MAX, 0f32);
+        for _ in 0..rounds {
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                for g in rows {
+                    for r in 0..8 {
+                        let row = &g[r * nb * 22..(r + 1) * nb * 22];
+                        for a in &acts[..n] {
+                            // SAFETY: the caller checked that the CPU has dotprod (or the instructions are emulated).
+                            sink += unsafe { super::super::neon::dot_q5_0_previous_dp(row, a) };
+                        }
+                    }
+                }
+            }
+            best = best.min(t0.elapsed().as_secs_f64());
+        }
+        std::hint::black_box(sink);
+        best
+    }
+
     #[test]
     #[ignore]
     fn bench_repack() {
@@ -1486,7 +1566,7 @@ mod tests {
         // emulated: 16 rows, 1 pass, the numbers mean nothing
         let (ngroups, cols, reps, rounds) = if arm { (32usize, 4096usize, 3usize, 7usize) } else { (2, 512, 1, 1) };
         println!("bench_repack: {} ({ngroups} groups of 8 rows x {cols} columns, best of {rounds} rounds of {reps} pass(es), 1 thread)", if arm { "REAL ARM64 INSTRUCTIONS" } else { "EMULATED INSTRUCTIONS on this CPU: the rates below are NOT speed, they only prove the code runs" });
-        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q8_0] {
+        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q5_0] {
             let nb = cols / kind.block_elems();
             let mut rng = Rng(0x2468_ACE0_1357_9BDF);
             let rows: Vec<Vec<u8>> = (0..ngroups).map(|_| random_rows(kind, &mut rng, nb, false)).collect();
@@ -1532,6 +1612,11 @@ mod tests {
                     }
                     let ratio = base_dp.map(|b| format!("{:.2}x of plain sdot", b / t)).unwrap_or_default();
                     println!("{kind:?} x{n} {label}: {:.2} Gmac/s {ratio}{}", macs / t / 1e9, if arm { "" } else { "  [EMULATED, not speed]" });
+                }
+                if kind == ArmKind::Q5_0 && cpu_can(Some(ArmFlavor::Sdot)) {
+                    let t = time_previous_q5_0(&rows, nb, &acts, n, reps, rounds);
+                    let ratio = base_dp.map(|b| format!("{:.2}x of plain sdot", b / t)).unwrap_or_default();
+                    println!("{kind:?} x{n} plain sdot, decode before P19: {:.2} Gmac/s {ratio}{}", macs / t / 1e9, if arm { "" } else { "  [EMULATED, not speed]" });
                 }
             }
         }

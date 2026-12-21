@@ -139,7 +139,7 @@ fn a_prepared_report_has_no_private_data_and_no_content() {
     assert!(r.blocks.system.contains("System: Windows") && r.blocks.system.contains("RAM: 8 GB") && r.blocks.system.contains("Engine: Buriti's own engine"));
     assert!(r.blocks.system.contains("Model: <path>/Qwen2.5 1.5B.gguf") || r.blocks.system.contains("Model: Qwen2.5 1.5B.gguf"), "{}", r.blocks.system);
     assert!(r.blocks.error.contains("/api/chats/:id"), "{}", r.blocks.error);
-    assert!(r.title.starts_with("Problem: ") && r.title.contains(&r.fingerprint));
+    assert!(r.title.starts_with(&format!("[Buriti {}] Problem: ", env!("CARGO_PKG_VERSION"))) && r.title.contains(&r.fingerprint), "{}", r.title);
     assert!(r.search_url.ends_with(&format!("q={}", r.fingerprint)));
     assert_eq!(r.blocks.events.lines().count(), 2);
 }

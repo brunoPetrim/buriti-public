@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Un singur executabil de aproximativ 16 până la 20 MB. Conversațiile tale sunt stocate criptat pe calculatorul tău. Fără telemetrie: rețeaua este folosită doar când apeși o descărcare.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Depozit GitHub</a> <a class="btn secondary" href="#build">Compilează din sursă</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cum începi, în trei pași">
       <li data-i18n="c03036f4"><strong>Ia-l.</strong> Un singur executabil de circa 16 până la 20 MB, compilat din sursă în câteva minute (vezi <a href="#build">Compilează din sursă</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong>-ul este egal cu llama.cpp sau peste el la toate cele 12 modele (101 până la 184%). <strong>Generarea</strong> se situează între 91 și 109% din llama.cpp, deci aproape, dar nu înaintea lui.</li>
       <li data-i18n="1c717d01">Ponderile formatelor Q4_K, Q6_K, Q8_0 și Q5_0 sunt reîmpachetate în rânduri întrețesute la încărcarea modelului. Tabelul anterior de pe această pagină, cu 66% și 69% prefill pentru clasa 1,5B, este înlocuit de acesta.</li>
       <li data-i18n="459bd971">Laptopul de măsurare își reduce frecvența când se încălzește: referința llama.cpp în sine a scăzut de la aproximativ 82/28 tok/s (prefill/generare, Qwen 0.5B) la rece la aproximativ 57/19 la cald. De aceea fiecare comparație este alternată și rulată la rece.</li>
-      <li data-i18n="0a20983f">Nemăsurat: overhead-ul propriu al Ollama, viteza pe ARM64, orice alt procesor decât acesta (aici nu există AVX-VNNI și nici AVX-512), contextele lungi (promptul are aproximativ 560 de tokeni) și, dincolo de un eșantion mic, calitatea căilor Q8_0 și Q5_0 reambalate față de llama.cpp.</li>
+      <li data-i18n="15d7defe">Nemăsurat: overhead-ul propriu al Ollama, contextele lungi (promptul are aproximativ 560 de tokeni), un computer sau telefon ARM fizic și, dincolo de un eșantion mic, calitatea căilor Q8_0 și Q5_0 reambalate față de llama.cpp. Laptopul de mai sus nu are AVX-VNNI și nici AVX-512; alte procesoare au fost văzute doar pe mașini CI partajate (tabelul de mai jos).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Mașini CI partajate, 2026-12-20, versiunea 0.8.8: motorul propriu ca procent din llama.cpp b13526 pe aceeași mașină virtuală, prefill / generare (peste 100 înseamnă că motorul propriu a fost mai rapid). Doar CPU, aceleași fire de execuție, 5 runde intercalate, mediane, build de dezvoltare, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Mașină</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (virtual)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (mai multe procesoare)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Acestea sunt mașini virtuale partajate, câte o singură rulare fiecare, iar în majoritatea celulelor rundele diferă cu peste 20%: citiți-le ca pe o indicație, nu ca pe un benchmark. Procesoarele x86-64 au diferit de la un model la altul (cu și fără AVX-512). Id-urile tokenilor au coincis cu llama.cpp în toate cele 12 rulări; probabilitățile Gemma 3 1B au diferit mai mult decât de obicei și sunt verificate față de un fișier în float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap și limitări</h2>
     <h3 data-i18n="8f99072d">Limitări actuale</h3>
     <ul>
-      <li data-i18n="355678f1">Testat manual pe <strong>un singur calculator cu Windows 10</strong>. Linux x86-64, Linux ARM64 și macOS Apple Silicon au rulat doar în mașini virtuale CI (o rundă pe runnere partajate: fără afirmații despre viteză, mai ales modele mici, fără GPU real, fără utilizare de către o persoană).</li>
+      <li data-i18n="a6f99286">Testat manual pe <strong>un singur calculator cu Windows 10</strong>. Linux x86-64, Linux ARM64 și macOS Apple Silicon au rulat doar în mașini virtuale CI (runnere partajate, mai ales modele mici, fără GPU real, fără utilizare de către o persoană).</li>
       <li data-i18n="cfcb7821">Suportul GPU a fost măsurat pe o singură placă entry-level.</li>
       <li data-i18n="43250925">Încă nu există binare precompilate, program de instalare sau semnare a codului.</li>
       <li data-i18n="91936da2">Modelele MLX (doar macOS) au fost construite și testate pe Windows cu fișiere de test; modele MLX Qwen3 reale au rulat în CI pe un runner macOS, dar nimeni nu le-a folosit manual pe un Mac.</li>
-      <li data-i18n="cb6966fc">Încă nu în această versiune a programului: decodarea speculativă cu un model draft și modele personalizate cu nume. Tot ce este marcat „nou în 0.6.0” pe această pagină (Buriti CLI, API-urile compatibil Anthropic și în format Ollama, tabul Safetensors, continuous batching, trecerea automată la llama.cpp) este nou și a fost mai puțin testat decât restul; nimic din toate acestea nu a fost încercat cu clienți reali terți sau pe un Mac. Accesul prin rețea, selectorul de GPU și bateria „Ajută-ne să testăm Buriti” din 0.7.0 sunt și mai noi: nu au fost încercate pe un al doilea calculator, într-un browser real sau cu un cititor de ecran.</li>
-      <li data-i18n="ccec4ad9">Pe ARM64, nucleele reîmpachetate din 0.6.0 au fost dovedite corecte doar prin emulare: nimic nu a rulat pe hardware ARM, deci viteza pe ARM este necunoscută, iar numerele de mai sus descriu încă nucleele anterioare.</li>
-      <li data-i18n="c86b71c7">Pe ARM64 motorul propriu este corect (validat prin emulare, compilare încrucișată, un autotest și runnere CI), dar clar mai lent decât llama.cpp: nu a fost testat niciun telefon, Raspberry Pi sau mașină Windows ARM real, iar cifrele de viteză provin de la runnere CI partajate.</li>
+      <li data-i18n="01922383">Pe ARM64 motorul propriu a fost măsurat doar pe mașini CI partajate: pe Linux ARM a procesat promptul mai repede decât llama.cpp și a generat la 80 până la 85% din viteza acestuia; pe un Apple M1 virtual a fost între 50% și 111%. Niciun telefon, Raspberry Pi, Mac sau mașină Windows ARM real nu a fost testat de o persoană.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planificat</h3>
     <ul>
       <li data-i18n="1d985d98">Viteza de prefill pentru modele de la 1B la 3B: kernel-uri cu mai puține instrucțiuni per înmulțire-acumulare, AVX-VNNI, un build release cu LTO și remăsurarea Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: măsurarea noilor kernel-uri <code>sdot</code> pe ARM real, apoi apropierea vitezei de llama.cpp (ponderi reîmpachetate, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: reducerea diferenței la generare și la procesarea promptului pe procesoarele fără <code>i8mm</code> (cum este Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: un prim test real manual pe un Mac (modele mici, logits față de modelul float, chat, viteză); apoi mai multe familii de modele.</li>
       <li data-i18n="67c9d379">API: mai multe modele cu tool-calling; testarea cu editoare reale și clienți reali Anthropic și Ollama; adrese Hugging Face în <code>/api/pull</code> în format Ollama.</li>
       <li data-i18n="8e290d26">Motor propriu: măsurarea continuous batching pe o mașină liniștită (până acum doar pe una încărcată), apoi <code>keep_alive</code> și o vizualizare a modelelor încărcate.</li>

@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Satu file eksekusi sekitar 16 hingga 20 MB. Obrolan Anda disimpan terenkripsi di mesin Anda. Tanpa telemetri: jaringan hanya dipakai saat Anda mengeklik unduhan.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repositori GitHub</a> <a class="btn secondary" href="#build">Build dari source</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cara memulai, dalam tiga langkah">
       <li data-i18n="c03036f4"><strong>Dapatkan.</strong> Satu file eksekusi sekitar 16 sampai 20 MB, dibangun dari source dalam beberapa menit (lihat <a href="#build">Build dari source</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> setara atau di atas llama.cpp pada semua 12 model (101 sampai 184%). <strong>Generasi</strong> berada di 91 sampai 109% dari llama.cpp, jadi dekat tetapi belum unggul.</li>
       <li data-i18n="1c717d01">Bobot format Q4_K, Q6_K, Q8_0, dan Q5_0 dikemas ulang menjadi baris yang saling berselang saat model dimuat. Tabel sebelumnya di halaman ini, dengan prefill 66% dan 69% untuk kelas 1,5B, digantikan oleh tabel ini.</li>
       <li data-i18n="459bd971">Laptop pengukur melambat saat panas: baseline llama.cpp sendiri turun dari sekitar 82/28 tok/s (prefill/generasi, Qwen 0.5B) saat dingin menjadi sekitar 57/19 saat panas. Itulah sebabnya setiap perbandingan dijalankan bergantian dan dalam kondisi dingin.</li>
-      <li data-i18n="0a20983f">Tidak diukur: overhead milik Ollama sendiri, kecepatan di ARM64, CPU lain selain yang ini (di sini tidak ada AVX-VNNI maupun AVX-512), konteks panjang (prompt sekitar 560 token) dan, di luar sampel kecil, kualitas jalur Q8_0 dan Q5_0 yang dikemas ulang dibandingkan llama.cpp.</li>
+      <li data-i18n="15d7defe">Tidak diukur: overhead milik Ollama sendiri, konteks panjang (prompt sekitar 560 token), komputer atau ponsel ARM fisik, dan, di luar sampel kecil, kualitas jalur Q8_0 dan Q5_0 yang dikemas ulang dibandingkan llama.cpp. Laptop di atas tidak memiliki AVX-VNNI maupun AVX-512; prosesor lain hanya terlihat di mesin CI bersama (tabel di bawah).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Mesin CI bersama, 2026-12-20, versi 0.8.8: mesin sendiri sebagai persentase dari llama.cpp b13526 pada mesin virtual yang sama, prefill / generasi (di atas 100 berarti mesin sendiri lebih cepat). Hanya CPU, jumlah thread sama, 5 putaran berselang-seling, median, build pengembangan, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Mesin</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (virtual)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (beberapa prosesor)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Ini mesin virtual bersama, masing-masing satu kali jalan, dan di sebagian besar sel putarannya berbeda lebih dari 20%: bacalah sebagai indikasi, bukan benchmark. Prosesor x86-64 berbeda antar model (dengan dan tanpa AVX-512). Id token cocok dengan llama.cpp di semua 12 kali jalan; probabilitas Gemma 3 1B berbeda lebih dari biasanya dan sedang diperiksa terhadap file float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap dan keterbatasan</h2>
     <h3 data-i18n="8f99072d">Keterbatasan saat ini</h3>
     <ul>
-      <li data-i18n="355678f1">Diuji manual di <strong>satu komputer Windows 10</strong>. Linux x86-64, Linux ARM64, dan macOS Apple Silicon hanya dijalankan di mesin virtual CI (satu putaran di runner bersama: tanpa klaim kecepatan, kebanyakan model kecil, tanpa GPU sungguhan, tanpa pemakaian oleh manusia).</li>
+      <li data-i18n="a6f99286">Diuji secara manual di <strong>satu mesin Windows 10</strong>. Linux x86-64, Linux ARM64, dan macOS Apple Silicon hanya berjalan di mesin virtual CI (runner bersama, kebanyakan model kecil, tanpa GPU sungguhan, tanpa dipakai oleh orang).</li>
       <li data-i18n="cfcb7821">Dukungan GPU baru diukur pada satu kartu kelas bawah.</li>
       <li data-i18n="43250925">Belum ada binary siap pakai, installer, atau penandatanganan kode.</li>
       <li data-i18n="91936da2">Model MLX (hanya macOS) dibangun dan diuji di Windows dengan berkas uji; model MLX Qwen3 asli berjalan di CI pada runner macOS, tetapi belum ada yang memakainya secara manual di Mac.</li>
-      <li data-i18n="cb6966fc">Belum ada di versi program ini: speculative decoding dengan model draf dan model kustom bernama. Semua yang bertanda "baru di 0.6.0" di halaman ini (Buriti CLI, API yang kompatibel dengan Anthropic dan berformat Ollama, tab Safetensors, continuous batching, peralihan otomatis ke llama.cpp) masih baru dan kurang diuji dibanding sisanya; tidak satu pun dicoba dengan klien pihak ketiga sungguhan atau di Mac. Akses jaringan, pemilih GPU, dan rangkaian uji "Bantu kami menguji Buriti" dari 0.7.0 lebih baru lagi: semuanya belum pernah dicoba di komputer kedua, di browser sungguhan, atau dengan pembaca layar.</li>
-      <li data-i18n="ccec4ad9">Di ARM64, kernel repack 0.6.0 terbukti benar hanya lewat emulasi: tidak ada yang berjalan di perangkat keras ARM, jadi kecepatan ARM tidak diketahui dan angka di atas masih menggambarkan kernel sebelumnya.</li>
-      <li data-i18n="c86b71c7">Di ARM64 mesin sendiri sudah benar (divalidasi lewat emulasi, kompilasi silang, swa-uji dan runner CI) tetapi jelas lebih lambat daripada llama.cpp: tidak ada ponsel asli, Raspberry Pi, atau mesin Windows ARM yang diuji, dan angka kecepatan berasal dari runner CI bersama.</li>
+      <li data-i18n="01922383">Di ARM64, mesin sendiri hanya diukur di mesin CI bersama: di ARM Linux ia memproses prompt lebih cepat daripada llama.cpp dan menghasilkan teks pada 80 hingga 85% kecepatannya; di Apple M1 virtual nilainya antara 50% dan 111%. Tidak ada ponsel, Raspberry Pi, Mac, atau mesin Windows ARM sungguhan yang diuji oleh seseorang.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Direncanakan</h3>
     <ul>
       <li data-i18n="1d985d98">Kecepatan prefill untuk model 1B sampai 3B: kernel dengan lebih sedikit instruksi per multiply-accumulate, AVX-VNNI, build release dengan LTO, dan pengukuran ulang Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: ukur kernel <code>sdot</code> yang baru di ARM asli, lalu dekatkan kecepatan ke llama.cpp (bobot yang dikemas ulang, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: menutup selisih pada generasi, serta pada pemrosesan prompt di prosesor tanpa <code>i8mm</code> (seperti Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: uji nyata pertama secara manual di Mac (model kecil, logit terhadap model float, obrolan, kecepatan); lalu lebih banyak keluarga model.</li>
       <li data-i18n="67c9d379">API: lebih banyak model tool-calling; menguji editor sungguhan serta klien Anthropic dan Ollama sungguhan; alamat Hugging Face di <code>/api/pull</code> berformat Ollama.</li>
       <li data-i18n="8e290d26">Mesin sendiri: mengukur continuous batching pada mesin senggang (sejauh ini hanya pada mesin sibuk), lalu <code>keep_alive</code> dan tampilan model yang dimuat.</li>

@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> 在全部 12 个模型上都不低于 llama.cpp（101% 至 184%）。<strong>生成</strong>速度为 llama.cpp 的 91% 至 109%，也就是接近，但并不领先。</li>
       <li data-i18n="1c717d01">Q4_K、Q6_K、Q8_0 和 Q5_0 格式的权重会在模型加载时重新打包为交错行。本页之前的表格（1.5B 级别的 prefill 为 66% 和 69%）已被此表取代。</li>
       <li data-i18n="459bd971">测试用的笔记本发热时会降频：llama.cpp 基线本身从冷态下约 82/28 tok/s（prefill/生成，Qwen 0.5B）降到热态下约 57/19。因此每次对比都采用交替运行并在冷态下进行。</li>
-      <li data-i18n="0a20983f">未测量：Ollama 自身的开销、ARM64 上的速度、除本机之外的任何 CPU（这里没有 AVX-VNNI 或 AVX-512）、长上下文（提示约 560 个 token），以及在小样本之外，重新打包的 Q8_0 和 Q5_0 路径相对于 llama.cpp 的质量。</li>
+      <li data-i18n="15d7defe">未测量：Ollama 自身的开销、长上下文（提示约 560 个 token）、实体 ARM 电脑或手机，以及在小样本之外，重新打包的 Q8_0 和 Q5_0 路径相对于 llama.cpp 的质量。上面的笔记本电脑没有 AVX-VNNI 或 AVX-512；其他处理器只在共享的 CI 机器上见过（见下表）。</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">共享 CI 机器，2026-12-20，0.8.8 版本：同一虚拟机上自有引擎相对于 llama.cpp b13526 的百分比，prefill / 生成（高于 100 表示自有引擎更快）。仅用 CPU，线程数相同，5 轮交替运行，取中位数，开发版构建，Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">机器</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64（Neoverse N2）</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1（虚拟机）</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64（多种处理器）</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">这些是共享虚拟机，每项只运行一次，而且多数单元格中各轮之间的差异超过 20%：请把它当作参考，而不是基准测试。不同模型所用的 x86-64 处理器并不相同（有带 AVX-512 的，也有不带的）。在全部 12 次运行中，token id 都与 llama.cpp 一致；Gemma 3 1B 的概率差异比平常大，正在用 float 文件进行核对。</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">路线图与局限</h2>
     <h3 data-i18n="8f99072d">目前的局限</h3>
     <ul>
-      <li data-i18n="355678f1">已在<strong>一台 Windows 10 电脑</strong>上手动测试。Linux x86-64、Linux ARM64 和 macOS Apple Silicon 仅在 CI 虚拟机中运行过(共享运行器上的一轮测试:不作速度承诺,多为小模型,没有真实 GPU,没有人实际使用)。</li>
+      <li data-i18n="a6f99286">已在<strong>一台 Windows 10 电脑</strong>上手动测试。Linux x86-64、Linux ARM64 和 macOS Apple Silicon 仅在 CI 虚拟机中运行过（共享运行器，多为小模型，没有真实 GPU，没有人实际使用）。</li>
       <li data-i18n="cfcb7821">GPU 支持只在一块入门级显卡上测量过。</li>
       <li data-i18n="43250925">目前还没有预编译的二进制文件、安装程序和代码签名。</li>
       <li data-i18n="91936da2">MLX 模型（仅限 macOS）已在 Windows 上用测试文件构建并测试；真实的 Qwen3 MLX 模型已在 CI 的 macOS runner 上运行过，但还没有人在 Mac 上手动使用过。</li>
-      <li data-i18n="cb6966fc">此版本的程序中尚未提供：使用草稿模型的推测解码，以及按名称自定义的模型。本页中所有标有“0.6.0 新增”的内容（Buriti CLI、兼容 Anthropic 和 Ollama 格式的 API、Safetensors 标签页、连续批处理、自动回退到 llama.cpp）都是新的，测试比其余部分少；这些都没有用真实的第三方客户端或在 Mac 上试过。0.7.0 的网络访问、GPU 选择器和“帮助我们测试 Buriti”检查更新：它们从未在第二台电脑上、真实浏览器中或配合屏幕阅读器试过。</li>
-      <li data-i18n="ccec4ad9">在 ARM64 上，0.6.0 的重新打包内核仅通过模拟证明正确：没有在 ARM 硬件上运行过，因此 ARM 上的速度未知，上面的数字描述的仍是更早的内核。</li>
-      <li data-i18n="c86b71c7">在 ARM64 上，自有引擎是正确的（通过模拟、交叉编译、自检和 CI runner 验证），但明显比 llama.cpp 慢：没有测试过真实的手机、Raspberry Pi 或 Windows ARM 机器，速度数据来自共享的 CI runner。</li>
+      <li data-i18n="01922383">在 ARM64 上，自有引擎只在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 85%；在虚拟 Apple M1 上介于 50% 和 111% 之间。没有人在真实的手机、Raspberry Pi、Mac 或 Windows ARM 机器上测试过。</li>
     </ul>
     <h3 data-i18n="9cbe42aa">计划中</h3>
     <ul>
       <li data-i18n="1d985d98">1B 到 3B 模型的 prefill 速度：每次乘加所用指令更少的 kernel、AVX-VNNI、LTO release 构建，以及重新测量 Llama 3.2 3B。</li>
-      <li data-i18n="6df87f42">NEON：在真实 ARM 上测量新的 <code>sdot</code> kernel，然后让速度接近 llama.cpp（重新打包的权重、<code>i8mm</code>）。</li>
+      <li data-i18n="18df60dc">ARM64：缩小生成速度上的差距，以及在没有 <code>i8mm</code> 的处理器（例如 Apple M1）上缩小提示处理的差距。</li>
       <li data-i18n="d09a9f11">MLX：先在 Mac 上手动做第一次真实测试（小模型、与 float 模型对比 logits、聊天、速度）；然后支持更多模型系列。</li>
       <li data-i18n="67c9d379">API：支持工具调用的更多模型；测试真实的编辑器以及真实的 Anthropic 和 Ollama 客户端；在 Ollama 格式的 <code>/api/pull</code> 中支持 Hugging Face 地址。</li>
       <li data-i18n="8e290d26">自带引擎：在空闲的机器上测量连续批处理（目前仅在负载较高的机器上测过），然后是 <code>keep_alive</code> 以及已加载模型的视图。</li>

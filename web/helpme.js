@@ -115,7 +115,10 @@
     for (const m of (mlxPlan().installed || []).filter((x) => x.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0)).slice(0, 2)) SEL.mlx.add(modelId(m));
     const inst =((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
     for (const m of inst.slice(0, 3)) SEL.models.add(modelId(m));
-    if (!dlg) { dlg = h("dialog", { id: "hmdlg", "aria-labelledby": "hm-dlg-title" }); dlg.addEventListener("close", onDlgClose); document.body.append(dlg); }
+    if (!dlg) { dlg = h("dialog", { id: "hmdlg", "aria-labelledby": "hm-dlg-title" }); dlg.addEventListener("close", onDlgClose); document.body.append(dlg);
+      // the window is repainted while a battery runs: put the upper Close button back each time
+      if (window.addCloseX) new MutationObserver(() => window.addCloseX(dlg)).observe(dlg, { childList: true });
+    }
     paintModal();
     dlg.showModal();
     const ti = $("hm-dlg-title"); if (ti) ti.focus();
@@ -165,6 +168,8 @@
         const id = modelId(x), hid = "hm-dfit-" + i;
         const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0) + (x.has_golden ? " · " + t("hm_has_golden") : ""));
         fs2.append(check("hm-d-" + i, T("hm_dl_label", { name: x.name || id }), SEL.download.has(id), (on) => { if (on) SEL.download.add(id); else SEL.download.delete(id); refreshModal(); }, { describedby: hid, hint }));
+        const lic = typeof licenceOfCatalog === "function" ? licenceOfCatalog(x.id) : null;
+        if (lic) fs2.append(lic);
       });
       body.append(fs2);
     }
@@ -182,6 +187,8 @@
         const id = modelId(x), hid = "hm-xdfit-" + i;
         const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0));
         fs3.append(check("hm-xd-" + i, T("hm_dl_label", { name: x.name || id }), SEL.mlx_download.has(id), (on) => { if (on) SEL.mlx_download.add(id); else SEL.mlx_download.delete(id); refreshModal(); }, { describedby: hid, hint }));
+        const lic = typeof licenceOfCatalog === "function" ? licenceOfCatalog(x.id, true) : null;
+        if (lic) fs3.append(lic);
       });
       body.append(fs3);
     }

@@ -1262,8 +1262,8 @@ fn lora_from_adapter(ad: &lora_io::Adapter, c: &Cfg, n_layer: usize) -> Result<(
 // 8. The product interface (A24-LORAP1): what the server (`lora_job.rs`, `lora_train_api.rs`) asks of the trainer
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The trainer as the rest of the program sees it: plain types, no private item of this file leaks. Dense qwen2, qwen3 and llama
-/// GGUF files only (the export refuses the others); everything runs on the CPU, on its own thread (the caller's), and never touches
+/// The trainer as the rest of the program sees it: plain types, no private item of this file leaks. Dense GGUF files of the
+/// architectures in `SUPPORTED` only (the export refuses the others); everything runs on the CPU, on its own thread (the caller's), and never touches
 /// the engine that serves the chat: the model is opened from the file by `run`, `inspect` and `compare`.
 pub(crate) mod product {
     use super::*;

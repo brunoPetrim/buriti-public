@@ -79,8 +79,58 @@ unsafe fn bits16(b0: u8, b1: u8) -> uint8x16_t {
     vtstq_u8(vcombine_u8(vdup_n_u8(b0), vdup_n_u8(b1)), vld1q_u8(MASK.as_ptr()))
 }
 
+/// Table indices that spread the four `qh` bytes of a Q5_0 block (bytes 2..6 of the block) over 16 lanes: byte 2 to lanes 0..8 and
+/// byte 3 to lanes 8..16 (weights 0..16), bytes 4 and 5 for weights 16..32.
+const Q5_0_QH_LO: [u8; 16] = [2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3];
+const Q5_0_QH_HI: [u8; 16] = [4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5];
+/// Lane i tests bit i % 8.
+const LANE_BIT: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+
+// Test hook (tests only): a deliberately planted defect, to prove that the tests fail on it. Compiles to `false`.
+#[cfg(test)]
+thread_local! {
+    static PLANT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+#[inline(always)]
+fn plant(_n: u8) -> bool {
+    #[cfg(test)]
+    {
+        PLANT.with(|c| c.get() == _n)
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Q5_0 decode (ROADMAP P19): the four `qh` bytes come from the same 16-byte load of the block head (two `tbl`, no scalar loads), and
+/// the offset of 16 is part of the 5th bit: weight = nibble | 0xF0 when the bit is clear (= nibble - 16 as int8), nibble when it is set.
+/// Only the integer decode differs from the previous kernel (`dot_q5_0_previous_g`, kept for the tests): same int8 weights, same bits.
 #[inline(always)]
 unsafe fn dot_q5_0_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
+    let nb = row.len() / 22;
+    assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
+    let (m, clear) = (vdupq_n_u8(0x0F), vdupq_n_u8(if plant(2) { 0x70 } else { 0xF0 }));
+    let (bit, ilo) = (vld1q_u8(LANE_BIT.as_ptr()), vld1q_u8(Q5_0_QH_LO.as_ptr()));
+    let ihi = vld1q_u8(if plant(1) { Q5_0_QH_LO.as_ptr() } else { Q5_0_QH_HI.as_ptr() });
+    let mut acc = vdupq_n_f32(0.0);
+    for (i, blk) in row.chunks_exact(22).enumerate() {
+        let head = vld1q_u8(blk.as_ptr()); // bytes 0..16: d, the 5th bits and the first ten weight bytes
+        let qs = vld1q_u8(blk.as_ptr().add(6));
+        // the 5th bit of weight j is bit j of qh (bytes 2..6 of the block): 0..15 in bytes 2, 3; 16..31 in 4, 5
+        let t0 = vtstq_u8(vqtbl1q_u8(head, ilo), bit);
+        let t1 = vtstq_u8(vqtbl1q_u8(head, ihi), bit);
+        let lo = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(qs, m), vbicq_u8(clear, t0)));
+        let hi = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8::<4>(qs), vbicq_u8(clear, t1)));
+        let s = dot32::<DP>(lo, hi, a.q.as_ptr().add(i * 32));
+        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(s), f16_at(blk, 0) * a.d[i]);
+    }
+    vaddvq_f32(acc)
+}
+
+/// The Q5_0 kernel as it was before P19 (scalar loads of the `qh` bytes, then `- 16`): the tests require the same bits from both, and the
+/// ARM64 benchmark (`neon_repack::tests::bench_repack`) times them side by side. Tests only.
+#[cfg(test)]
+#[inline(always)]
+unsafe fn dot_q5_0_previous_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
     let nb = row.len() / 22;
     assert!(a.q.len() >= nb * 32 && a.d.len() >= nb);
     let (m, ten, sixteen) = (vdupq_n_u8(0x0F), vdupq_n_u8(0x10), vdupq_n_s8(16));
@@ -464,6 +514,15 @@ pub unsafe fn dot_q4_0_dp(row: &[u8], a: &Act) -> f32 {
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q5_0_dp(row: &[u8], a: &Act) -> f32 {
     dot_q5_0_g::<true>(row, a)
+}
+#[cfg(test)]
+pub(super) unsafe fn dot_q5_0_previous(row: &[u8], a: &Act) -> f32 {
+    dot_q5_0_previous_g::<false>(row, a)
+}
+#[cfg(test)]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+pub(super) unsafe fn dot_q5_0_previous_dp(row: &[u8], a: &Act) -> f32 {
+    dot_q5_0_previous_g::<true>(row, a)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
 pub unsafe fn dot_q4k_dp(row: &[u8], a: &Act) -> f32 {
@@ -909,6 +968,62 @@ unsafe fn dot_mode_any(mode: Mode, dtype: Dtype, row: &[u8], a: &Act) -> f32 {
 mod tests {
     use super::*;
     use crate::native::quant::{dequant_row, dot_row};
+
+    fn with_plant<R>(n: u8, f: impl FnOnce() -> R) -> R {
+        PLANT.with(|c| c.set(n));
+        let r = f();
+        PLANT.with(|c| c.set(0));
+        r
+    }
+
+    /// Previous and current Q5_0 kernel on the same data, both integer modes: same bits?
+    fn q5_0_same(row: &[u8], act: &Act) -> bool {
+        // SAFETY: NEON is part of ARMv8; `sdot` only where the CPU has it; off ARM64 the instructions are emulated.
+        unsafe {
+            let mut same = dot_q5_0(row, act).to_bits() == dot_q5_0_previous(row, act).to_bits();
+            #[cfg(target_arch = "aarch64")]
+            let dp = std::arch::is_aarch64_feature_detected!("dotprod");
+            #[cfg(not(target_arch = "aarch64"))]
+            let dp = true;
+            if dp {
+                same &= dot_q5_0_dp(row, act).to_bits() == dot_q5_0_previous_dp(row, act).to_bits();
+            }
+            same
+        }
+    }
+
+    /// The P19 decode gives the bits of the previous kernel: random blocks, all bits set, and ONE 5th bit set at a time (every one of the
+    /// 32 positions), with activations that differ from element to element.
+    #[test]
+    fn q5_0_decode_equals_the_previous_kernel_bit_for_bit() {
+        for (nblocks, seed) in [(1usize, 3u64), (2, 5), (6, 7), (7, 11), (13, 17), (28, 19)] {
+            let (mut row, act, _) = sample(Dtype::Q5_0, nblocks, seed);
+            assert!(q5_0_same(&row, &act), "random, {nblocks} blocks");
+            for b in row.chunks_exact_mut(22) {
+                b[2..].fill(0xFF);
+            }
+            assert!(q5_0_same(&row, &act), "all bits set, {nblocks} blocks");
+        }
+        let (_, act, _) = sample(Dtype::Q5_0, 1, 23);
+        for j in 0..32 {
+            let mut blk = [0u8; 22];
+            blk[1] = 0x28;
+            blk[2 + j / 8] = 1 << (j % 8);
+            assert!(q5_0_same(&blk, &act), "5th bit of weight {j}");
+        }
+    }
+
+    /// Teeth: a wrong table (the high half reads the bytes of the low half) and a wrong offset constant are caught by the comparison and by
+    /// the self-test that runs on a real CPU (which is what sends a broken kernel back to the generic path).
+    #[test]
+    fn q5_0_planted_decode_bugs_are_caught() {
+        let (row, act, _) = sample(Dtype::Q5_0, 6, 29);
+        for n in [1u8, 2] {
+            assert!(q5_0_same(&row, &act), "unplanted must pass");
+            assert!(!with_plant(n, || q5_0_same(&row, &act)), "plant {n} was not caught");
+            assert!(!with_plant(n, self_test), "plant {n} was not caught by the self-test");
+        }
+    }
 
     /// Os kernels NEON (emulados fora do ARM) dão o mesmo resultado que o caminho genérico.
     #[test]

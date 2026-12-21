@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Faira rimwe chete rinomhanya rinosvika 16 kusvika 20 MB. Hurukuro dzako dzinochengetwa dzakavanzwa pakombuta yako. Hapana telemetry: network inoshandiswa chete kana wadzvanya kudhaunirodha.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Gadzira kubva pa-source</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Maitiro ekutanga, mumatanho matatu">
       <li data-i18n="c03036f4"><strong>Riwane.</strong> Faira rimwe rinomhanya rinosvika 16 kusvika 20 MB, rakavakwa kubva pa-source mumaminetsi mashoma (tarisa <a href="#build">Gadzira kubva pa-source</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> yakaenzana kana kudarika llama.cpp pamamodeli ese 12 (101 kusvika 184%). <strong>Kugadzira</strong> kuri pakati pe91 kusvika 109% ye llama.cpp, zvichireva kuti zviri padyo asi hazvisati zviri mberi.</li>
       <li data-i18n="1c717d01">Huremu hwemafomati Q4_K, Q6_K, Q8_0 ne Q5_0 hunodzokororwa kuiswa mumarongi akabatana kana model yaiswa. Tebhura yakapfuura iri papeji ino, ine prefill 66% ne69% yekirasi ye1.5B, yatsiviwa neiyi.</li>
       <li data-i18n="459bd971">Laptop inoyera inodzikira kana yapisa: baseline yellama.cpp pachayo yakadonha kubva panenge 82/28 tok/s (prefill/kugadzira, Qwen 0.5B) ichitonhorera kusvika panenge 57/19 yapisa. Ndosaka kuenzanisa kwese kuchichinjana uye kuchimhanyiswa mushini wakatonhorera.</li>
-      <li data-i18n="0a20983f">Hazvina kuyerwa: mutoro wakawedzerwa waOllama pachayo, kumhanya paARM64, CPUipi neipi kunze kweiyi (pano hapana AVX-VNNI kana AVX-512), makonteksti marefu (prompt inenge matokeni 560) uye, kunze kwesampuli duku, mhando yenzira dzeQ8_0 neQ5_0 dzakaiswa patsva kana dzichienzaniswa nellama.cpp.</li>
+      <li data-i18n="15d7defe">Hazvina kuyerwa: mutoro wakawedzerwa waOllama pachayo, makonteksti marefu (prompt inenge matokeni 560), komputa kana runhare rweARM rwechokwadi uye, kunze kwesampuli duku, mhando yenzira dzeQ8_0 neQ5_0 dzakaiswa patsva kana dzichienzaniswa nellama.cpp. Laptop iri pamusoro haina AVX-VNNI kana AVX-512; mamwe maprocessor akangoonekwa pamichina yeCI inogoverwa (tafura iri pasi).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Michina yeCI inogoverwa, 2026-12-20, shanduro 0.8.8: injini yega sechikamu chezana chellama.cpp b13526 pamuchina mumwe chete wekufungidzira, prefill / kugadzira (pamusoro pe100 zvinoreva kuti injini yega yaimhanya kupfuura). CPU chete, shinda dzakafanana, zvikamu 5 zvakapindirana, mamedian, kuvaka kwekugadzirisa, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Muchina</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (yekufungidzira)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (maprocessor akawanda)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Iyi michina yekufungidzira inogoverwa, kumhanyiswa kamwe pamumwe nemumwe, uye mumasero mazhinji zvikamu zvinosiyana nekupfuura 20%: zviverenge sechiratidzo, kwete sebenchmark. Maprocessor ex86-64 aisiyana pakati pemodhero (aine uye asina AVX-512). Ma-id ematokeni aienderana nellama.cpp mukumhanyiswa kwese 12; mikana yeGemma 3 1B yakasiyana kupfuura zvemazuva ose uye iri kuongororwa ichienzaniswa nefaira refloat.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap nemiganhu</h2>
     <h3 data-i18n="8f99072d">Miganhu yazvino</h3>
     <ul>
-      <li data-i18n="355678f1">Yakaedzwa nemaoko pa<strong>komputa imwe yeWindows 10</strong>. Linux x86-64, Linux ARM64 ne macOS Apple Silicon zvakashanda chete mumichina inoitirwa ye CI (chikamu chimwe pamarunner anogoverwa: pasina zvirevo zvekumhanya, kazhinji modhero diki, pasina GPU chaiyo, pasina kushandiswa nemunhu).</li>
+      <li data-i18n="a6f99286">Yakaedzwa nemaoko pa<strong>komputa imwe yeWindows 10</strong>. Linux x86-64, Linux ARM64 ne macOS Apple Silicon zvakashanda chete mumichina inoitirwa ye CI (marunner anogoverwa, kazhinji modhero diki, pasina GPU chaiyo, pasina kushandiswa nemunhu).</li>
       <li data-i18n="cfcb7821">Rutsigiro rweGPU rwakayerwa pakadhi rimwe repasi chete.</li>
       <li data-i18n="43250925">Hapana binaries dzakagadzirirwa, installer kana code signing parizvino.</li>
       <li data-i18n="91936da2">Mamodhi eMLX (macOS chete) akavakwa uye akaedzwa paWindows nemafaera ekuyedza; mamodhi chaiwo eQwen3 MLX akamhanya muCI paranner yemacOS, asi hapana akamboashandisa nemaoko paMac.</li>
-      <li data-i18n="cb6966fc">Hazvisipo muvhezheni ino yechirongwa parizvino: kufungidzira kusati kwaitika nemodhi yedhirafti nemodhi dzakasarudzika dzine mazita. Zvese zvakaratidzwa "itsva mu0.6.0" papeji ino (Buriti CLI, maAPI anoenderana neAnthropic neemhando yeOllama, tabhu yeSafetensors, kuita mapoka kunoenderera, kudzokera kullama.cpp otomatiki) itsva uye dzakaedzwa zvishoma pane zvimwe; hapana chakaedzwa nevatengi chaivo vevatatu kana paMac. Kupinda neinetiweki, musarudzi weGPU nedzidziso ye"Tibatsirei kuyedza Buriti" ye0.7.0 zvakatonyanya kuva zvitsva: hazvisati zvamboedzwa pakomputa yechipiri, mubrowsa chaiyo kana nemuverengi wescreen.</li>
-      <li data-i18n="ccec4ad9">PaARM64 makernel e0.6.0 akaiswa patsva akaratidzwa kuti akarurama nekuenzanisa chete: hapana chakamhanyiswa pahadhiwari yeARM, saka kumhanya kweARM hakuzivikanwe uye nhamba dziri pamusoro dzichiri kutsanangura makernel akapfuura.</li>
-      <li data-i18n="c86b71c7">PaARM64 injini yega yakarurama (yakasimbiswa neemulation, cross-compilation, self-test nemarunner eCI) asi inononoka zvakajeka kupfuura llama.cpp: hapana runhare chaiwo, Raspberry Pi kana muchina weWindows ARM wakaedzwa, uye nhamba dzekumhanya dzinobva pamarunner eCI anogoverwa.</li>
+      <li data-i18n="01922383">PaARM64 injini yega yakayerwa chete pamichina yeCI inogoverwa: paARM Linux yakagadzirisa prompt nekukurumidza kupfuura llama.cpp uye yakagadzira pa80 kusvika 85% yekumhanya kwayo; paApple M1 yekufungidzira yaiva pakati pe50% ne111%. Hapana runhare chaiwo, Raspberry Pi, Mac kana muchina weWindows ARM wakaedzwa nemunhu.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Zvakarongwa</h3>
     <ul>
       <li data-i18n="1d985d98">Kumhanya kweprefill kwemamodeli e1B kusvika 3B: ma-kernel ane mirairo mishoma pamultiply-accumulate imwe neimwe, AVX-VNNI, LTO release build nekuyerazve Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: yera ma-kernel matsva e<code>sdot</code> paARM chaiyo, wobva wasvitsa kumhanya padyo nellama.cpp (zviyero zvakagadzirwazve, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: vhara mukaha mukugadzira, uye mukugadziriswa kweprompt pamaprocessor asina <code>i8mm</code> (seApple M1).</li>
       <li data-i18n="d09a9f11">MLX: bvunzo yekutanga chaiyo nemaoko paMac (mamodhi madiki, logits dzichienzaniswa nemodhi yefloat, chat, kumhanya); wobva wawedzera mhuri dzemamodhi.</li>
       <li data-i18n="67c9d379">API: modhi dzakawanda dzinodaidza mabasa; edza vanyori chaivo nevatengi chaivo veAnthropic neOllama; makero eHugging Face mu<code>/api/pull</code> yemhando yeOllama.</li>
       <li data-i18n="8e290d26">Injini yayo: yera kuita mapoka kunoenderera pamushini wakanyarara (kusvika zvino pamushini une mutoro chete), uyezve <code>keep_alive</code> nekuona modhi dzakatakurwa.</li>

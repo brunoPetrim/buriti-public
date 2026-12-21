@@ -198,18 +198,9 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
 
     // mesmo reempacotamento Q4_K das outras arquiteturas (só os pesos das camadas; ver `Tensor::rep`)
     if repack {
-        let mut released: Vec<(usize, usize)> = Vec::new();
         for l in layers.iter_mut() {
             for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_up, &mut l.w_down] {
-                let b = t.try_repack(&g.mmap);
-                if b > 0 {
-                    released.push((t.off, b));
-                }
-            }
-        }
-        for &(o, n) in &released {
-            if g.mmap.is_map() {
-                release_pages(&g.mmap, o, n);
+                t.repack_release(&g);
             }
         }
     }

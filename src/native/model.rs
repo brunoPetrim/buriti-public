@@ -120,11 +120,17 @@ pub(crate) mod multi;
 #[path = "multi_tests.rs"]
 mod multi_tests;
 #[cfg(test)]
+#[path = "attn_block_tests.rs"]
+mod attn_block_tests;
+#[cfg(test)]
 #[path = "batch_spike_tests.rs"]
 mod batch_spike_tests;
 #[cfg(test)]
 #[path = "golden_tests.rs"]
 pub(crate) mod golden_tests;
+#[cfg(test)]
+#[path = "loadmem_tests.rs"]
+mod loadmem_tests;
 /// Synthetic MoE models for the GPU tests (mB).
 #[cfg(test)]
 #[path = "gpu_moe_kit.rs"]
@@ -407,6 +413,22 @@ impl Tensor {
         if self.rep.is_some() { n } else { 0 }
     }
 
+    /// `try_repack`, then at once releases the original pages of a mapped file (P26): releasing them only after the last layer kept
+    /// the file and the copy resident together. Returns `(source bytes repacked, bytes released)`. An in-memory GGUF is left to
+    /// the caller.
+    fn repack_release(&mut self, g: &Gguf) -> (usize, usize) {
+        let b = self.try_repack(&g.mmap);
+        let mut freed = 0;
+        if b > 0 {
+            crate::native::loadmem::event('R', self.off);
+            if g.mmap.is_map() && !crate::native::loadmem::plant(1) {
+                freed = release_pages(&g.mmap, self.off, b);
+                crate::native::loadmem::event('F', self.off);
+            }
+        }
+        (b, freed)
+    }
+
     #[inline]
     fn row<'a>(&self, mm: &'a [u8], r: usize) -> &'a [u8] {
         let s = self.off + r * self.row_bytes;
@@ -626,6 +648,8 @@ pub struct Session {
     up: Vec<f32>,
     scores: Vec<f32>,
     pub logits: Vec<f32>,
+    /// the rows of the conversation left behind (`chat_stash.rs`), in memory only
+    pub(crate) stash: Option<Box<super::chat_stash::Stash>>,
 }
 
 impl Session {
@@ -674,9 +698,15 @@ impl Model {
     /// `repack`: reempacota os tensores Q4_K elegíveis das camadas (só faz efeito com AVX2/FMA/F16C).
     /// `load` decide por `repack::enabled()` (uma vez por processo); os testes escolhem à mão.
     pub fn load_with(path: &Path, repack: bool) -> Result<Model, String> {
+        // P26: with BURITI_DIAG=1 the peak memory of the load is logged
+        let meter = std::env::var_os("BURITI_DIAG").map(|_| crate::native::loadmem::LoadMeter::start());
         // a model folder (Hugging Face / MLX) becomes a GGUF held in memory; a file is mapped as always
         let g = if path.is_dir() { crate::hfmodel::open_dir(path)? } else { Gguf::open(path)? };
-        Self::from_gguf(g, repack)
+        let model = Self::from_gguf(g, repack);
+        if let Some(p) = meter.and_then(|m| m.finish()) {
+            eprintln!("[native] {}", p.line());
+        }
+        model
     }
 
     /// The model of an already opened GGUF (a mapped file or the in-memory one of a model folder).
@@ -692,7 +722,11 @@ impl Model {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let repack = repack && !((arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer") && too_big_to_copy(g.mmap.len()));
+        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer") && too_big_to_copy(g.mmap.len());
+        if repack && by_size {
+            eprintln!("[native] not repacking the weights: the model file is larger than half of the RAM. The model runs from the file, more slowly.");
+        }
+        let repack = repack && !by_size;
         if range.is_some() {
             stage::check_arch(&arch)?;
         }
@@ -1076,27 +1110,31 @@ impl Model {
         // Reempacotamento Q4_K (E5/D48), uma vez, aqui: pesos das camadas, nunca o embedding/saída.
         let (mut n_rep, mut rep_src, mut rep_dst) = (0usize, 0usize, 0usize);
         let mut by_dtype = vec![0usize; Dtype::COUNT];
+        // only the tensors of an in-memory GGUF wait here; a mapped file releases each one as it is repacked (P26)
         let mut released: Vec<(usize, usize)> = Vec::new();
+        let mut freed = 0usize;
         if repack {
             let t0 = std::time::Instant::now();
             for l in layers.iter_mut() {
                 let experts = l.moe.iter_mut().flat_map(|m| m.experts.iter_mut().flat_map(|e| [&mut e.gate, &mut e.up, &mut e.down]));
                 for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down].into_iter().chain(l.muse.iter_mut().map(|m| &mut m.gate)).filter(|t| t.rows > 0).chain(experts) {
-                    let b = t.try_repack(&g.mmap);
+                    let (b, f) = t.repack_release(&g);
                     if b > 0 {
                         n_rep += 1;
                         by_dtype[t.dtype as usize] += 1;
                         rep_src += b;
                         rep_dst += t.rep.as_ref().map_or(0, |r| r.size_bytes());
-                        released.push((t.off, b));
+                        freed += f;
+                        if !g.mmap.is_map() {
+                            released.push((t.off, b));
+                        }
                     }
                 }
             }
             // As páginas originais desses tensores não serão mais lidas: tira do conjunto de trabalho (só Windows;
             // continuam mapeadas e legíveis, apenas saem da RAM do processo até alguém tocá-las de novo).
             // Item 35: an in-memory GGUF (MLX / HF folder, `Backing::Owned`) drops them too (Windows, Linux, macOS).
-            let anon = !g.mmap.is_map();
-            let freed: usize = released.iter().map(|&(o, n)| super::repack::release_pages_os(&g.mmap, o, n, anon)).sum();
+            freed += released.iter().map(|&(o, n)| super::repack::release_pages_os(&g.mmap, o, n, true)).sum::<usize>();
             if n_rep > 0 && std::env::var_os("BURITI_DIAG").is_some() {
                 eprintln!("[native] mmap pages released from the working set: {:.1} MB", freed as f64 / 1e6);
                 let kinds: Vec<String> = by_dtype.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| format!("{n} {}", Dtype::NAMES[i])).collect();
@@ -1312,6 +1350,7 @@ impl Model {
         let f16_len = |i: usize| if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !q8 && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
+            stash: None,
             tokens: Vec::new(),
             img_key: 0,
             cache_owner: 0,
@@ -1679,6 +1718,49 @@ impl Model {
             let att_from = out_from;
             #[cfg(test)]
             let att_from = if a28_lastskip_plant() == 4 { 0 } else { att_from }; // planted: the rows of the attention shift
+            // P21 (x86 AVX2, f16 cache): several query tokens per call share the converted K and V rows; same bits
+            // (`vmath::attend_block`). Every other case keeps one task per (token, KV head) below.
+            let block = match &kvv {
+                KvView::F16 { k, v } if super::vmath::block_supported(hd) => {
+                    let per = super::vmath::attn_block_tokens(att[out_from * q_dim..].len() / q_dim, n_kv, rayon::current_num_threads());
+                    (per > 1).then_some((per, *k, *v))
+                }
+                _ => None,
+            };
+            if let Some((per, k, v)) = block {
+                #[cfg(test)]
+                super::vmath::ATTN_BLOCK_LAYERS.with(|c| c.set(c.get() + 1));
+                // task `b * n_kv + g` = the output rows of the tokens of block `b` for the KV head `g`
+                let n_rows = att[out_from * q_dim..].len() / q_dim;
+                let mut tasks: Vec<Vec<&mut [f32]>> = (0..n_rows.div_ceil(per) * n_kv).map(|_| Vec::with_capacity(per)).collect();
+                for (idx, chunk) in att[out_from * q_dim..].chunks_mut(group * hd).enumerate() {
+                    tasks[idx / n_kv / per * n_kv + idx % n_kv].push(chunk);
+                }
+                tasks.into_par_iter().enumerate().for_each_init(Vec::new, |sc, (t, mut outs)| {
+                    let (first, g) = (att_from + t / n_kv * per, t % n_kv);
+                    let spans: Vec<(usize, usize)> = (first..first + outs.len())
+                        .map(|i| {
+                            // the same window and last key as the one-token task below
+                            let pos = start + i;
+                            let t0 = if l.swa { (pos + 1).saturating_sub(c.window) } else { 0 };
+                            #[cfg(test)]
+                            let t0 = if super::vmath::a30_plant() == 7 { 0 } else { t0 };
+                            let last = tap.as_ref().map_or(pos, |t| t.last_key(pos));
+                            (t0.min(last), last)
+                        })
+                        .collect();
+                    let qg = &q[first * q_dim + g * group * hd..];
+                    super::vmath::attend_block(qg, q_dim, &mut outs, &spans, k, v, g, group, hd, kv_dim, scale, c.att_softcap, sc);
+                    #[cfg(test)]
+                    {
+                        // the planted bugs of thread_tests (BURITI_PLANT_A19_THREADS), as in the one-token task below
+                        let (p, nt) = (a19_plant("THREADS"), rayon::current_num_threads());
+                        if t == 0 && att_from == 0 && ((p == 1 && nt > 1) || (p == 2 && nt == 3)) {
+                            outs[0][0] += 1e-3;
+                        }
+                    }
+                });
+            } else {
             att[out_from * q_dim..].par_chunks_mut(group * hd).enumerate().for_each_init(
                 || vec![0.0f32; group * ctx],
                 |sc, (idx, out)| {
@@ -1702,6 +1784,7 @@ impl Model {
                     }
                 },
             );
+            }
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             if rows == 0 {
                 continue; // the last layer of a batch that wants no logits: K and V are stored, nothing else is read

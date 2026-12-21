@@ -27,7 +27,8 @@ function phoRender() {
   const typed = $("pho-q") ? $("pho-q").value : "";
   const btn = (id, label, onclick) => h("button", { type: "button", id, class: "btn sm sec", onclick }, label);
   const parts = [h("h3", { id: "photos-h" }, t("photos_title")), h("p", { class: "hint" }, t("photos_intro")),
-    h("p", { class: "hint" }, m.name + " (" + (m.size / 1e6).toFixed(0) + " MB, " + m.license + "). " + t("photos_experimental"))];
+    h("p", { class: "hint" }, m.name + " (" + (m.size / 1e6).toFixed(0) + " MB, " + m.license + "). " + t("photos_experimental")),
+    typeof licenceBox === "function" ? licenceBox(m.license, m.id, m.license_url) : null];
   if (state === "nomodel") parts.push(btn("pho-dl", t("photos_download"), () => post("/photos/download").then(pollDownloads).then(phoRefresh).catch(phoFail)));
   if (state === "downloading") parts.push(h("p", { class: "hint" }, fmt(t("photos_downloading"), { percent: Math.round((100 * (dl.done || 0)) / m.size) })));
   if (state === "indexing") parts.push(h("p", { class: "hint" }, fmt(t("photos_indexing"), { done: PHO.job.done, total: PHO.job.total })), btn("pho-stop", t("cancel"), () => post("/photos/cancel").catch(phoFail)));

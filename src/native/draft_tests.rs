@@ -170,6 +170,24 @@ fn context_limit_and_max_new_cut_inside_a_draft_model_proposal() {
     }
 }
 
+/// The clock (P25): a draft model that costs more than it saves stops after a few judged passes, one that pays goes on, and the
+/// output is the plain one in both cases. The times are given by the test, not measured.
+#[test]
+fn a_slow_draft_model_stops_and_the_output_stays_identical() {
+    let target = synth("llama", Gt::Q8_0, true, SEED);
+    let twin = draft_of(&target, "llama", Gt::Q8_0, true, SEED);
+    let run = |draft_secs: f64| {
+        spec::test_clock(Some((1.0, draft_secs)));
+        let outs: Vec<Out> = (0..3u32).map(|ps| compare(&target, &twin, CTX, &prompt_of(ps, 30), 100, sampling(0.0, 1.0, None), Kind::Text).unwrap()).collect();
+        spec::test_clock(None);
+        totals(&outs).0
+    };
+    let (slow, fast) = (run(100.0), run(0.01));
+    // per request: the uncounted first pass and the judged ones
+    assert!(slow <= 3 * (spec::TIMED_PASSES as usize + 1), "a slow draft model must stop ({slow} drafts)");
+    assert!(fast > slow, "a fast draft model must go on ({fast} against {slow})");
+}
+
 /// Test with teeth (principle 3): accepting one wrong draft token must make the identity comparison fail (the existing plant of
 /// `spec.rs`, here with a draft model that is wrong most of the time).
 #[test]

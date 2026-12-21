@@ -464,6 +464,111 @@ fn the_older_models_do_not_take_the_sdxl_path() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// SDXL-Turbo: the Euler ancestral sampler (planted defects BURITI_PLANT_A31_TURBO=1..6)
+
+/// `EulerAncestralDiscreteScheduler.step` of diffusers 0.31 (epsilon), written out in f64.
+fn ancestral_reference(x: &mut [f64], eps: &[f32], noise: Option<&[f32]>, from: f64, to: f64) {
+    let up = (to.powi(2) * (from.powi(2) - to.powi(2)) / from.powi(2)).powf(0.5);
+    let down = (to.powi(2) - up.powi(2)).max(0.0).powf(0.5);
+    for i in 0..x.len() {
+        let pred_original = x[i] - from * eps[i] as f64;
+        let derivative = (x[i] - pred_original) / from;
+        x[i] += derivative * (down - from);
+        if let Some(z) = noise {
+            x[i] += z[i] as f64 * up;
+        }
+    }
+}
+
+#[test]
+fn the_ancestral_step_matches_the_diffusers_formulas_in_f64() {
+    let base = SchedConfig::from_json(BASE_SCHED).unwrap();
+    for n in [1usize, 2, 3, 4] {
+        let s = Schedule::new(&distilled_sched(base.clone()), n).unwrap();
+        assert_eq!(s.timesteps, trailing(n));
+        let mut x = Tensor::new(vec![1, 4, 1, 1], vec![7.0, -14.0, 29.0, 3.5]).unwrap();
+        let mut xr: Vec<f64> = x.data.iter().map(|v| *v as f64).collect();
+        for k in 0..n {
+            let (from, to) = (s.sigmas[k], s.sigmas[k + 1]);
+            let (up, down) = s.ancestral_sigmas(k);
+            assert!((up * up + down * down - to * to).abs() < 1e-9 * (1.0 + to * to), "n={n} k={k}: the variance adds up to sigma_to");
+            assert_eq!(up > 0.0, k + 1 < n, "noise on every step but the last (n={n} k={k})");
+            let eps: Vec<f32> = (0..4).map(|i| ((i + 1) as f32 * 0.7 + k as f32 * 0.31).sin()).collect();
+            let z: Vec<f32> = (0..4).map(|i| ((i + 2) as f32 * 1.3 + k as f32 * 0.57).cos()).collect();
+            let z = (k + 1 < n).then_some(z);
+            ancestral_reference(&mut xr, &eps, z.as_deref(), from, to);
+            s.step_ancestral(&mut x, &Tensor::new(vec![1, 4, 1, 1], eps).unwrap(), k, z.as_deref()).unwrap();
+            for i in 0..4 {
+                assert!((x.data[i] as f64 - xr[i]).abs() < 2e-4 * xr[i].abs().max(1.0), "n={n} k={k} value {i}: {} vs {}", x.data[i], xr[i]);
+            }
+        }
+    }
+    let s = Schedule::new(&distilled_sched(base.clone()), 2).unwrap();
+    let mut x = Tensor::zeros(&[1, 4, 1, 1]);
+    let eps = Tensor::zeros(&[1, 4, 1, 1]);
+    assert!(s.step_ancestral(&mut x, &eps, 0, None).is_err(), "a middle step without noise is an error");
+    assert!(s.step_ancestral(&mut x, &eps, 0, Some(&[0.0; 3])).is_err());
+    assert!(s.step_ancestral(&mut x, &Tensor::zeros(&[1, 3, 1, 1]), 1, None).is_err());
+    let x0 = Schedule { prediction: Prediction::Sample, ..s };
+    assert!(x0.step_ancestral(&mut x, &eps, 1, None).is_err());
+}
+
+#[test]
+fn a_turbo_folder_draws_with_fresh_noise_between_the_steps() {
+    let d = folder("turbo", BASE_SCHED);
+    let r = req("a cat", 64, 64, 4, 7);
+    let (plain, plain_dump) = run_dump(&d, &r);
+    let plain_latent = read_f32(&plain_dump, "latent_final");
+    // the same folder as a Turbo folder: the scheduler file has the other name
+    std::fs::rename(d.join("scheduler_config.json"), d.join(TURBO_SCHED)).unwrap();
+    let (turbo, dump) = run_dump(&d, &r);
+    let shapes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dump.join("shapes.json")).unwrap()).unwrap();
+    assert_eq!(shapes["timesteps"], serde_json::json!([999, 749, 499, 249]), "trailing, although the base file says leading");
+    let got = read_f32(&dump, "latent_final");
+    assert_ne!(got, plain_latent, "Turbo is not plain Euler");
+    assert_eq!((turbo.width, turbo.height, turbo.rgb.len()), (plain.width, plain.height, plain.rgb.len()));
+    // the whole run again in f64 from the dumped UNet outputs, with the Philox draws 1, 2, 3 of the seed
+    let s = Schedule::new(&distilled_sched(SchedConfig::from_json(BASE_SCHED).unwrap()), 4).unwrap();
+    let mut rng = Philox::new(7);
+    let first = rng.randn(got.len());
+    assert_eq!(read_f32(&dump, "noise"), first);
+    let mut xr: Vec<f64> = read_f32(&dump, "latent_init").iter().map(|v| *v as f64).collect();
+    for k in 0..4 {
+        let z = (k < 3).then(|| rng.randn(got.len()));
+        if let Some(z) = &z {
+            assert_eq!(&read_f32(&dump, &format!("noise_step_{k}")), z, "step {k}: the next draw of the generator");
+        }
+        ancestral_reference(&mut xr, &read_f32(&dump, &format!("unet_out_{k}")), z.as_deref(), s.sigmas[k], s.sigmas[k + 1]);
+    }
+    for i in 0..got.len() {
+        assert!((got[i] as f64 - xr[i]).abs() < 1e-3 * (1.0 + xr[i].abs()), "latent {i}: {} vs {}", got[i], xr[i]);
+    }
+    let (again, _) = run_dump(&d, &r);
+    assert_eq!(turbo.rgb, again.rgb, "same request, same picture");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_sdxl_turbo_entry_matches_what_the_pipeline_reads() {
+    let e = crate::imagegen::catalog::find("sdxl-turbo").expect("catalog entry");
+    for need in ["unet.safetensors", "text_encoder.safetensors", "text_encoder_2.safetensors", "vae.safetensors", "vocab.json", "merges.txt", "unet_config.json", "vae_config.json", TURBO_SCHED, "LICENSE.md"] {
+        assert!(e.files.iter().any(|f| f.name == need), "the pipeline reads {need}");
+    }
+    assert!(!e.files.iter().any(|f| f.name == "scheduler_config.json"), "one scheduler file only, the Turbo one");
+    let sum: u64 = [5_135_149_760u64, 246_144_152, 1_389_382_176, 167_335_342, 1_059_962, 524_619, 565, 1680, 642, 479, 11_852].iter().sum();
+    assert_eq!(e.total_size(), sum);
+    assert_eq!((e.default_steps, e.max_steps, e.default_size, e.guidance, e.sizes), (1, 4, 512, 0.0, &[512u32][..]));
+    // the licence with the revenue limit, exactly as web/licence.js classifies it
+    assert_eq!(e.license, "Stability AI Community License");
+    assert!(e.license_note.contains("USD 1 million") && e.license_note.contains("Powered by Stability AI"));
+    for n in ["unet.safetensors", "vae.safetensors", "LICENSE.md"] {
+        assert!(e.files.iter().find(|f| f.name == n).unwrap().url.contains("/stabilityai/sdxl-turbo/resolve/"), "{n}");
+    }
+    // said, not hidden: too big for an 8 GB computer and above the 5 GB limit of the development machine; never run on real weights
+    assert!(e.min_ram_mb >= 8000 && e.files.iter().any(|f| f.size > 5_000_000_000) && e.experimental);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // the catalog entry
 
 #[test]

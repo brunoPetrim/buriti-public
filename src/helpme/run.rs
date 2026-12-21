@@ -229,6 +229,8 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
 
     // the models to test: the installed ones the user ticked, then the downloaded ones, smallest first
     let inst = plan::installed(&ctx.st).await;
+    // every installed embedding model gets its vectors recorded (no choice on the page: they are small and already there)
+    let embedders = steps::embed::installed(&ctx.st.paths.models);
     let mut models: Vec<ModelRef> = j.opts.models.iter().filter_map(|id| inst.iter().find(|i| &i.model.id == id).map(|i| i.model.clone())).collect();
     j.set_models(
         &models
@@ -238,6 +240,7 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
             .chain(j.opts.mlx.iter().cloned())
             .chain(j.opts.mlx_download.iter().map(|id| format!("mlx/{id}")))
             .chain(job_extra_names(&j.opts))
+            .chain(embedders.iter().map(|e| e.name.to_string()))
             .collect::<Vec<_>>(),
     );
     let mut downloaded = vec![];
@@ -264,7 +267,7 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     models.sort_by_key(|m| m.size);
     j.set_state("running");
-    j.progress(0, (models.len() + mlx_refs.len() + j.opts.images.len()) as u32 + u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
+    j.progress(0, (models.len() + mlx_refs.len() + j.opts.images.len() + embedders.len()) as u32 +u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
     if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && j.opts.images.is_empty() {
         j.item("models", Status::Fail, "models", "no model could be tested (a download failed or the models disappeared)", None);
     }
@@ -307,6 +310,10 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     if !j.opts.images.is_empty() && !j.stopped() {
         ctx.stop_engine().await;
         steps::extra::image_models(ctx).await;
+    }
+    if !embedders.is_empty() && !j.stopped() {
+        ctx.stop_engine().await;
+        steps::embed::run(ctx, &embedders).await;
     }
     if j.opts.gpu && !j.stopped() {
         steps::gpu::run(ctx, &done).await;

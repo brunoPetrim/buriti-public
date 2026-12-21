@@ -191,6 +191,42 @@ impl Schedule {
         Tensor::new(shape.to_vec(), noise.iter().map(|v| v * f).collect())
     }
 
+    /// `(sigma_up, sigma_down)` of step `k` of diffusers `EulerAncestralDiscreteScheduler.step`: the step goes down to `sigma_down` and
+    /// `sigma_up` of fresh noise brings the level back to `sigma_{k+1}`. Both are 0 on the last step (`sigma_{k+1}` = 0).
+    pub fn ancestral_sigmas(&self, k: usize) -> (f64, f64) {
+        let (from, to) = (self.sigmas[k], self.sigmas[k + 1]);
+        let up2 = to * to * (from * from - to * to) / (from * from);
+        let up = if super::sdxl::plant_turbo(2) { to } else { up2.max(0.0).sqrt() };
+        (up, (to * to - up * up).max(0.0).sqrt())
+    }
+
+    /// The Euler ancestral step for epsilon prediction (SDXL-Turbo): `x += eps * (sigma_down - sigma_k) + noise * sigma_up`. `noise` is
+    /// standard normal, fresh for every step; it is needed only when `sigma_up` is above 0 (never on the last step).
+    pub fn step_ancestral(&self, x: &mut Tensor, eps: &Tensor, k: usize, noise: Option<&[f32]>) -> Result<(), String> {
+        if x.shape != eps.shape {
+            return Err("the UNet output and the latent have different shapes".into());
+        }
+        if self.prediction != Prediction::Epsilon {
+            return Err("the ancestral sampler takes a model that predicts the noise".into());
+        }
+        let (up, down) = self.ancestral_sigmas(k);
+        let to = self.sigmas[k + 1];
+        let d = (if super::sdxl::plant_turbo(3) { to } else { down } - self.sigmas[k]) as f32;
+        for (a, b) in x.data.iter_mut().zip(&eps.data) {
+            *a += *b * d;
+        }
+        if up > 0.0 {
+            let z = noise.filter(|z| z.len() == x.data.len()).ok_or("the ancestral sampler needs fresh noise of the size of the latent")?;
+            let s = if super::sdxl::plant_turbo(6) { to } else { up } as f32;
+            if !super::sdxl::plant_turbo(4) {
+                for (a, n) in x.data.iter_mut().zip(z) {
+                    *a += *n * s;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The Euler step for epsilon prediction without churn: `x += eps * (sigma_{k+1} - sigma_k)`.
     pub fn step(&self, x: &mut Tensor, eps: &Tensor, k: usize) -> Result<(), String> {
         if x.shape != eps.shape {

@@ -147,6 +147,8 @@ pub fn main(args: Vec<String>) -> i32 {
             Ok(()) => ctx::EXIT_OK,
             Err(e) => {
                 prompt::print_error(&ctx, &e);
+                // a start by the system owns its console window: keep the message readable before the window goes
+                crate::tray::hold_console(args.iter().any(|a| a == "--background"));
                 e.code
             }
         };

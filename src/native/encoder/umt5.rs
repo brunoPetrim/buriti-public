@@ -172,10 +172,10 @@ impl Umt5 {
         let out_norm = vecn("enc.output_norm.weight", n_embd)?;
         let mut m = Umt5 { cfg: Umt5Config { n_layer, n_embd, n_ff, n_head, head_dim, n_buckets, eps }, g, tok, embd, out_norm, layers };
         if repack {
-            let mm: &[u8] = &m.g.mmap[..];
+            let g = &m.g;
             for l in &mut m.layers {
                 for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.gate, &mut l.up, &mut l.down] {
-                    t.try_repack(mm);
+                    t.repack_release(g);
                 }
             }
         }

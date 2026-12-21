@@ -8,8 +8,9 @@ use std::sync::OnceLock;
 
 /// The only names that can come from the folder: the same files that are compiled in.
 pub const NAMES: &[&str] = &[
-    "index.html", "i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js", "search.js", "photos.js", "report.js", "organize.js", "markdown.js", "qr.js", "linktest.js", "lan.js", "dev.js",
+    "index.html", "i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js", "search.js", "photos.js", "report.js", "organize.js", "markdown.js", "licence.js", "qr.js", "linktest.js", "lan.js", "dev.js",
     "named-models.js", "helpme.js", "imagegen.js", "videogen.js", "videogen-create.js", "recipes.js", "compare.js", "machines.js", "chatio.js", "sheets.js", "lora.js", "autostart.js", "json-answer.js",
+    "advisor.js",
 ];
 
 /// The folder of the variable (read once; it must exist). A line on the console says that the mode is on.

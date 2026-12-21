@@ -232,12 +232,12 @@ async fn the_catalog_route_carries_the_experimental_flag_and_only_lightning_has_
     let real: Vec<&str> = catalog::CATALOG.iter().map(|e| e.id).collect();
     for e in entries.iter().filter(|e| real.contains(&e["id"].as_str().unwrap_or(""))) {
         assert!(e["experimental"].is_boolean(), "{}: the flag is missing", e["id"]);
-        let want = ["sdxl-lightning-4step", "flux2-klein-4b", "z-image-turbo"].contains(&e["id"].as_str().unwrap_or(""));
+        let want = ["sdxl-lightning-4step", "sdxl-turbo", "flux2-klein-4b", "z-image-turbo"].contains(&e["id"].as_str().unwrap_or(""));
         assert_eq!(e["experimental"], json!(want), "{}", e["id"]);
     }
     assert!(entries.iter().any(|e| e["id"] == "sdxl-lightning-4step"));
     let flagged: Vec<&str> = catalog::CATALOG.iter().filter(|e| e.experimental).map(|e| e.id).collect();
-    assert_eq!(flagged, vec!["sdxl-lightning-4step", "flux2-klein-4b", "z-image-turbo"], "only the models never compared with a reference are experimental");
+    assert_eq!(flagged, vec!["sdxl-lightning-4step", "sdxl-turbo", "flux2-klein-4b", "z-image-turbo"], "only the models never compared with a reference are experimental");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -200,31 +200,51 @@ impl Handle {
     }
 }
 
-/// Should the console window of this process be detached for the tray? Only when the tray will run AND this process is the only one
-/// attached to the console (a console created just for the autostarted copy): never take a terminal the user is typing in.
-pub fn should_detach_console(w: &Wants, processes_on_console: u32) -> bool {
-    should_start(w) && (processes_on_console == 1 || plant(16))
+/// Should the console window of this process be detached for the tray? Only when the tray IS running (so that everything that can
+/// fail before it has been reported on the console) AND this process is the only one attached to the console (a console created just
+/// for the autostarted copy): never take a terminal the user is typing in.
+pub fn should_detach_console(w: &Wants, processes_on_console: u32, tray_started: bool) -> bool {
+    (tray_started || plant(17)) && should_start(w) && (processes_on_console == 1 || plant(16))
 }
 
-/// Early in `serve` of a `--background` start (Windows only): detach the console so no window sits in the taskbar. The CLI and a normal
-/// start never reach it (the guard needs `--background`). Returns true when the console was detached.
-pub fn detach_console(wants_background: bool, no_web: bool) -> bool {
+/// In `serve` of a `--background` start, after the tray started (Windows only): detach the console so no window sits in the taskbar.
+/// The CLI and a normal start never reach it (the guard needs `--background`). Returns true when the console was detached.
+pub fn detach_console(tray_started: bool, wants_background: bool, no_web: bool) -> bool {
     #[cfg(windows)]
     {
         let w = Wants { background: wants_background, no_web, env_no_tray: std::env::var_os("BURITI_NO_TRAY").is_some(), is_windows: true, taskbar: win::has_taskbar() };
-        win::detach_console(&w)
+        win::detach_console(&w, tray_started)
     }
     #[cfg(not(windows))]
     {
-        let _ = (wants_background, no_web);
+        let _ = (tray_started, wants_background, no_web);
         false
     }
 }
 
-/// The tray did not start after the console was detached: give the owner a console again (a new window) so errors are visible.
-pub fn restore_console() {
+/// How long a failed `--background` start keeps a console of its own open, so that its error can be read.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const HOLD_CONSOLE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Wait before ending? Only for a failed `--background` start whose console belongs to this process alone (it closes with it).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn should_hold_console(failed_background_start: bool, processes_on_console: u32) -> bool {
+    failed_background_start && (processes_on_console == 1 || plant(18))
+}
+
+/// Called by the command line after the error of a failed start was printed. Does nothing outside Windows, in a terminal that other
+/// processes use, or with no console at all.
+pub fn hold_console(failed_background_start: bool) {
     #[cfg(windows)]
-    win::restore_console();
+    {
+        if should_hold_console(failed_background_start, win::console_processes()) {
+            std::thread::sleep(HOLD_CONSOLE);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = failed_background_start;
+    }
 }
 
 /// Starts the tray when the guard allows it; `None` otherwise (always `None` outside Windows).
@@ -258,7 +278,7 @@ mod win {
     use super::{click_for, command_for, current_texts, is_rtl, menu_items, should_detach_console, Click, Command, Handle, StartArgs, Wants, ID_SEPARATOR};
     use std::ffi::c_void;
     use std::sync::{
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+        atomic::{AtomicIsize, AtomicU32, Ordering},
         OnceLock,
     };
 
@@ -323,7 +343,6 @@ mod win {
         fn GetModuleHandleW(name: *const u16) -> Hinstance;
         fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
         fn FreeConsole() -> i32;
-        fn AllocConsole() -> i32;
         fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
     }
 
@@ -372,7 +391,6 @@ mod win {
     const TPM_RETURNCMD: u32 = 0x0100;
     const TPM_LAYOUTRTL: u32 = 0x8000;
     const IDI_APPLICATION: usize = 32512;
-    static DETACHED: AtomicBool = AtomicBool::new(false);
     const ICON_ID: u32 = 1;
 
     struct Ctx {
@@ -581,29 +599,21 @@ mod win {
     /// A start by the system (`--background`) gets a console window just for it; with the tray in place it would only sit in the
     /// taskbar. `FreeConsole` detaches it (it also works when the default terminal is Windows Terminal, where hiding the window would not),
     /// but only when this process is the only one attached to the console: never a terminal the user is using. Output after that goes
-    /// nowhere (std ignores a missing standard handle). If the tray then fails, `restore_console` opens a console again.
-    pub fn detach_console(w: &Wants) -> bool {
-        if !super::should_start(w) {
-            return false;
-        }
-        // SAFETY: plain calls; the list buffer has room for the 2 ids that are asked.
-        let n = unsafe {
-            let mut ids = [0u32; 2];
-            GetConsoleProcessList(ids.as_mut_ptr(), 2)
-        };
-        if !should_detach_console(w, n) {
+    /// nowhere (std ignores a missing standard handle), so this runs only after the tray has started.
+    pub fn detach_console(w: &Wants, tray_started: bool) -> bool {
+        if !should_detach_console(w, console_processes(), tray_started) {
             return false;
         }
         // SAFETY: no arguments.
-        let ok = unsafe { FreeConsole() } != 0;
-        DETACHED.store(ok, Ordering::SeqCst);
-        ok
+        unsafe { FreeConsole() != 0 }
     }
 
-    pub fn restore_console() {
-        if DETACHED.swap(false, Ordering::SeqCst) {
-            // SAFETY: no arguments.
-            unsafe { AllocConsole() };
+    /// How many processes are attached to this console (0 = no console; 2 stands for "two or more").
+    pub fn console_processes() -> u32 {
+        // SAFETY: the list buffer has room for the 2 ids that are asked.
+        unsafe {
+            let mut ids = [0u32; 2];
+            GetConsoleProcessList(ids.as_mut_ptr(), 2)
         }
     }
 
@@ -747,11 +757,25 @@ mod tests {
 
     #[test]
     fn the_console_is_detached_only_for_the_tray_and_only_when_it_is_ours() {
-        assert!(should_detach_console(&wants(), 1), "a background start with the tray and a console of its own");
-        assert!(!should_detach_console(&wants(), 2), "a terminal that other processes use is never taken");
-        assert!(!should_detach_console(&Wants { background: false, ..wants() }, 1), "a normal start keeps its console");
-        assert!(!should_detach_console(&Wants { env_no_tray: true, ..wants() }, 1), "no tray, no reason to detach");
-        assert!(!should_detach_console(&Wants { taskbar: false, ..wants() }, 1));
+        assert!(should_detach_console(&wants(), 1, true), "a background start with the tray and a console of its own");
+        assert!(!should_detach_console(&wants(), 2, true), "a terminal that other processes use is never taken");
+        assert!(!should_detach_console(&Wants { background: false, ..wants() }, 1, true), "a normal start keeps its console");
+        assert!(!should_detach_console(&Wants { env_no_tray: true, ..wants() }, 1, true), "no tray, no reason to detach");
+        assert!(!should_detach_console(&Wants { taskbar: false, ..wants() }, 1, true));
+    }
+
+    #[test]
+    fn the_console_stays_until_the_tray_is_running() {
+        // planted bug 17: the console goes away although the tray is not there, and the errors with it
+        assert!(!should_detach_console(&wants(), 1, false));
+    }
+
+    #[test]
+    fn a_failed_background_start_holds_only_a_console_of_its_own() {
+        assert!(should_hold_console(true, 1));
+        assert!(!should_hold_console(true, 2), "a terminal keeps the message by itself (planted bug 18)");
+        assert!(!should_hold_console(true, 0), "no console: nothing to read");
+        assert!(!should_hold_console(false, 1), "nothing failed");
     }
 
     #[test]

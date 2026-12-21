@@ -222,6 +222,7 @@ function renderPick() {
     !e.installed ? h("div", { class: "hint" }, fmt(t("srch_model_none"), { size: mb }), " ",
       dl && dl.state === "running" ? dlBox(e.catalog_id) : h("button", { type: "button", id: "srch-dl", class: "btn sec sm", onclick: () => post("/catalog/download", { id: e.catalog_id }).then(pollDownloads).then(refreshSearch).then(renderPick).catch((x) => alert(tm(x.message))) }, t("srch_model_dl")),
       dl && dl.state === "error" ? dlBox(e.catalog_id) : null) : null,
+    licenceOfCatalog(e.catalog_id),
     e.installed && e.engine_ready === false ? h("div", { class: "hint" }, t("srch_emb_need_engine")) : null,
     e.installed && e.engine_ready !== false && !e.fits ? h("div", { class: "hint" }, t("srch_model_nofit")) : null,
     meaning ? h("label", { class: "check" }, words, " ", t("srch_words_only")) : null,

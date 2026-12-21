@@ -669,7 +669,8 @@ pub fn prepare(events: &[Event], sys: &Sys, p: &Private) -> Prepared {
     let fp = fingerprint(&main);
     let label = if !main.code.is_empty() { redact(&main.code, p) } else { clip(&clean_msg(&main.msg, p), 50) };
     let label = if label.is_empty() { "error".to_string() } else { label };
-    let title = format!("Problem: {} ({fp})", clip(&label, 60));
+    // the version goes first, in English, so an issue shows at once which build it is about
+    let title = format!("[Buriti {}] Problem: {} ({fp})", env!("CARGO_PKG_VERSION"), clip(&label, 60));
     let mut error = format!("Fingerprint: {fp}\nKind: {}\n", if main.kind.is_empty() { "error".to_string() } else { clip(&main.kind, 16) });
     if !main.code.is_empty() {
         error.push_str(&format!("Code: {}\n", clip(&redact(&main.code, p), 60)));

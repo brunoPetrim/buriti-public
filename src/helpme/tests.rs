@@ -895,6 +895,25 @@ async fn a_battery_with_only_the_photo_model_starts() {
     assert!(find_item(&js, "models", "models").is_none(), "no chat model was asked for, so none is missing");
 }
 
+/// An installed embedding model gets its own step (here the file is broken, so the step says so; without the step there is no item).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_installed_embedding_model_is_tried_and_reported() {
+    let r = rig().await;
+    let e = crate::catalog::find("qwen3-reranker-0.6b").expect("in the catalog");
+    let emb = crate::catalog::CATALOG.iter().find(|c| c.embedding && !c.rerank && c.native && c.size <= super::plan::DOWNLOAD_HARD_MAX_BYTES).expect("an embedder");
+    for f in [e.file, emb.file] {
+        std::fs::write(r.st.paths.models.join(f), b"not a model").unwrap();
+    }
+    broken_clip(&r);
+    let (s, b) = r.post("/helpme/start", json!({ "clip": true })).await;
+    assert_eq!(s, 200, "{b}");
+    r.wait_state(&["done"], 60).await;
+    let js = r.report_json().await;
+    let item = find_item(&js, "embed", "load").expect("an item of the embedding model");
+    assert!(item["status"] == "FAIL" || item["status"] == "SKIPPED", "{item}");
+    assert_eq!(item["model"], emb.name);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_ends_an_image_that_is_being_drawn() {
     let r = rig().await;

@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">लगभग 16 से 20 MB की एक ही एक्ज़ीक्यूटेबल। आपकी चैट आपकी मशीन पर एन्क्रिप्टेड रूप में रखी जाती हैं। कोई टेलीमेट्री नहीं: नेटवर्क का इस्तेमाल सिर्फ़ तब होता है जब आप कोई डाउनलोड क्लिक करते हैं।</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub रिपॉज़िटरी</a> <a class="btn secondary" href="#build">सोर्स से बिल्ड करें</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="शुरू करने का तरीका, तीन चरणों में">
       <li data-i18n="c03036f4"><strong>इसे पाएँ।</strong> लगभग 16 से 20 MB की एक एक्ज़ीक्यूटेबल, जो कुछ मिनटों में सोर्स से बन जाती है (देखें <a href="#build">सोर्स से बिल्ड करें</a>)।</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e">सभी 12 मॉडलों में <strong>prefill</strong> llama.cpp के बराबर या उससे ऊपर है (101 से 184%)। <strong>जनरेशन</strong> llama.cpp का 91 से 109% है, यानी करीब है, पर आगे नहीं।</li>
       <li data-i18n="1c717d01">Q4_K, Q6_K, Q8_0 और Q5_0 फ़ॉर्मैट के वज़न मॉडल लोड होते समय एक-दूसरे में पिरोई हुई पंक्तियों में दोबारा पैक किए जाते हैं। इस पेज की पिछली तालिका, जिसमें 1.5B वर्ग के लिए prefill 66% और 69% था, इससे बदल दी गई है।</li>
       <li data-i18n="459bd971">नापने वाला लैपटॉप गर्म होने पर स्पीड घटा देता है: llama.cpp की अपनी बेसलाइन ठंडी हालत में लगभग 82/28 tok/s (prefill/जनरेशन, Qwen 0.5B) से गिरकर गर्म हालत में लगभग 57/19 रह गई। इसीलिए हर तुलना बारी-बारी से और ठंडी मशीन पर की जाती है।</li>
-      <li data-i18n="0a20983f">मापा नहीं गया: Ollama का अपना ओवरहेड, ARM64 पर गति, इसके अलावा कोई भी CPU (यहाँ AVX-VNNI या AVX-512 नहीं है), लंबे कॉन्टेक्स्ट (प्रॉम्प्ट लगभग 560 टोकन का है) और, एक छोटे नमूने के अलावा, री-पैक किए गए Q8_0 और Q5_0 पथों की llama.cpp से तुलना में गुणवत्ता।</li>
+      <li data-i18n="15d7defe">मापा नहीं गया: Ollama का अपना ओवरहेड, लंबे कॉन्टेक्स्ट (प्रॉम्प्ट लगभग 560 टोकन का है), कोई भौतिक ARM कंप्यूटर या फ़ोन, और, एक छोटे नमूने के अलावा, री-पैक किए गए Q8_0 और Q5_0 पथों की llama.cpp से तुलना में गुणवत्ता। ऊपर वाले लैपटॉप में AVX-VNNI या AVX-512 नहीं है; दूसरे प्रोसेसर केवल साझा CI मशीनों पर देखे गए (नीचे की तालिका)।</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">साझा CI मशीनें, 2026-12-20, संस्करण 0.8.8: उसी वर्चुअल मशीन पर llama.cpp b13526 के प्रतिशत के रूप में अपना इंजन, prefill / जनरेशन (100 से ऊपर का मतलब अपना इंजन तेज़ था)। केवल CPU, बराबर थ्रेड, 5 बारी-बारी से चलाए गए राउंड, मीडियन, डेवलपमेंट बिल्ड, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">मशीन</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (वर्चुअल)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (कई प्रोसेसर)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">ये साझा वर्चुअल मशीनें हैं, हर एक पर एक रन, और ज़्यादातर खानों में राउंड 20% से अधिक अलग हैं: इन्हें संकेत मानें, बेंचमार्क नहीं। x86-64 प्रोसेसर अलग-अलग मॉडलों में अलग थे (AVX-512 के साथ और बिना)। सभी 12 रन में टोकन id llama.cpp से मेल खाए; Gemma 3 1B की प्रायिकताएँ सामान्य से ज़्यादा अलग थीं और उन्हें एक float फ़ाइल से जाँचा जा रहा है।</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">रोडमैप और सीमाएँ</h2>
     <h3 data-i18n="8f99072d">आज की सीमाएँ</h3>
     <ul>
-      <li data-i18n="355678f1"><strong>एक Windows 10 मशीन</strong> पर हाथ से परखा गया। Linux x86-64, Linux ARM64 और macOS Apple Silicon केवल CI की वर्चुअल मशीनों में चले (साझा रनर पर एक दौर: गति के कोई दावे नहीं, ज़्यादातर छोटे मॉडल, कोई असली GPU नहीं, किसी व्यक्ति द्वारा उपयोग नहीं)।</li>
+      <li data-i18n="a6f99286"><strong>एक Windows 10 मशीन</strong> पर हाथ से परखा गया। Linux x86-64, Linux ARM64 और macOS Apple Silicon केवल CI वर्चुअल मशीनों में चले (साझा runners, ज़्यादातर छोटे मॉडल, कोई असली GPU नहीं, किसी व्यक्ति ने इस्तेमाल नहीं किया)।</li>
       <li data-i18n="cfcb7821">GPU समर्थन केवल एक निचले स्तर के कार्ड पर मापा गया।</li>
       <li data-i18n="43250925">अभी तक कोई तैयार बाइनरी, इंस्टॉलर या कोड साइनिंग नहीं है।</li>
       <li data-i18n="91936da2">MLX मॉडल (केवल macOS) Windows पर परीक्षण फ़ाइलों के साथ बनाए और परखे गए; असली Qwen3 MLX मॉडल CI में macOS runner पर चले, लेकिन किसी ने उन्हें Mac पर हाथ से इस्तेमाल नहीं किया है।</li>
-      <li data-i18n="cb6966fc">प्रोग्राम के इस संस्करण में अभी नहीं: ड्राफ़्ट मॉडल के साथ स्पेक्युलेटिव डिकोडिंग और नामित कस्टम मॉडल। इस पेज पर "0.6.0 में नया" चिह्नित हर चीज़ (Buriti CLI, Anthropic-संगत और Ollama-फ़ॉर्मेट API, Safetensors टैब, continuous batching, llama.cpp पर स्वचालित वापसी) नई है और बाक़ी से कम परखी गई है; इनमें से किसी को असली थर्ड-पार्टी क्लाइंट के साथ या Mac पर नहीं आज़माया गया। 0.7.0 की नेटवर्क पहुँच, GPU सिलेक्टर और "Buriti को परखने में हमारी मदद करें" बैटरी और भी नई हैं: इन्हें कभी दूसरे कंप्यूटर पर, असली ब्राउज़र में या स्क्रीन रीडर के साथ नहीं आज़माया गया।</li>
-      <li data-i18n="ccec4ad9">ARM64 पर 0.6.0 के रीपैक कर्नेल सिर्फ़ एमुलेशन से सही सिद्ध हुए: ARM हार्डवेयर पर कुछ नहीं चला, इसलिए ARM की गति अज्ञात है और ऊपर के आँकड़े अब भी पिछले कर्नेल का वर्णन करते हैं।</li>
-      <li data-i18n="c86b71c7">ARM64 पर अपना इंजन सही है (अनुकरण, क्रॉस-कंपाइलेशन, स्व-परीक्षण और CI runners से सत्यापित) लेकिन llama.cpp से स्पष्ट रूप से धीमा है: कोई असली फ़ोन, Raspberry Pi या Windows ARM मशीन नहीं परखी गई, और गति के आँकड़े साझा CI runners से आते हैं।</li>
+      <li data-i18n="01922383">ARM64 पर अपना इंजन केवल साझा CI मशीनों पर मापा गया: ARM Linux पर इसने प्रॉम्प्ट को llama.cpp से तेज़ प्रोसेस किया और उसकी गति के 80 से 85% पर जनरेट किया; वर्चुअल Apple M1 पर यह 50% और 111% के बीच रहा। किसी व्यक्ति ने कोई असली फ़ोन, Raspberry Pi, Mac या Windows ARM मशीन नहीं परखी।</li>
     </ul>
     <h3 data-i18n="9cbe42aa">योजनाबद्ध</h3>
     <ul>
       <li data-i18n="1d985d98">1B से 3B मॉडल के लिए prefill की स्पीड: हर multiply-accumulate पर कम instructions वाले kernel, AVX-VNNI, LTO release बिल्ड और Llama 3.2 3B की दोबारा माप।</li>
-      <li data-i18n="6df87f42">NEON: नए <code>sdot</code> कर्नेल को असली ARM पर मापना, फिर गति को llama.cpp के करीब लाना (दोबारा पैक किए भार, <code>i8mm</code>)।</li>
+      <li data-i18n="18df60dc">ARM64: जनरेशन में अंतर को पाटना, और <code>i8mm</code> के बिना वाले प्रोसेसरों (जैसे Apple M1) पर प्रॉम्प्ट प्रोसेसिंग में भी।</li>
       <li data-i18n="d09a9f11">MLX: Mac पर हाथ से पहला असली परीक्षण (छोटे मॉडल, float मॉडल के मुकाबले logits, चैट, गति); फिर और मॉडल परिवार।</li>
       <li data-i18n="67c9d379">API: tool-calling वाले और मॉडल; असली एडिटर और असली Anthropic व Ollama क्लाइंट का परीक्षण; Ollama-फ़ॉर्मेट <code>/api/pull</code> में Hugging Face पते।</li>
       <li data-i18n="8e290d26">अपना इंजन: continuous batching को शांत मशीन पर मापना (अब तक सिर्फ़ व्यस्त पर), फिर <code>keep_alive</code> और लोड किए गए मॉडल का एक दृश्य।</li>

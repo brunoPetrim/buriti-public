@@ -128,6 +128,26 @@ pub fn vqtbl1q_s8(t: int8x16_t, idx: uint8x16_t) -> int8x16_t {
     r
 }
 
+#[allow(dead_code)]
+/// `vqtbl1q_u8(t, idx)` (TBL): the same lookup on unsigned bytes.
+pub fn vqtbl1q_u8(t: uint8x16_t, idx: uint8x16_t) -> uint8x16_t {
+    let mut r = [0u8; 16];
+    for i in 0..16 {
+        r[i] = if idx[i] < 16 { t[idx[i] as usize] } else { 0 };
+    }
+    r
+}
+
+#[allow(dead_code)]
+/// `vbicq_u8(a, b)` (BIC): a AND NOT b.
+pub fn vbicq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    let mut r = [0u8; 16];
+    for i in 0..16 {
+        r[i] = a[i] & !b[i];
+    }
+    r
+}
+
 /// Multiplicação alargada 8×8 → 16 bits, por lane.
 pub fn vmull_s8(a: int8x8_t, b: int8x8_t) -> int16x8_t {
     let mut r = [0i16; 8];

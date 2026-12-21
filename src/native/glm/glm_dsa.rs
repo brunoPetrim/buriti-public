@@ -234,7 +234,6 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     }
 
     if repack {
-        let mut released: Vec<(usize, usize)> = Vec::new();
         for l in layers.iter_mut() {
             let mut ts: Vec<&mut Tensor> = vec![&mut l.wkv_a, &mut l.wo, &mut l.q_a, &mut l.q_b];
             if let Some(ix) = &mut l.idx {
@@ -250,15 +249,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
                 }
             }
             for t in ts {
-                let b = t.try_repack(&g.mmap);
-                if b > 0 {
-                    released.push((t.off, b));
-                }
-            }
-        }
-        for &(o, n) in &released {
-            if g.mmap.is_map() {
-                release_pages(&g.mmap, o, n);
+                t.repack_release(&g);
             }
         }
     }

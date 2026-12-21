@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Otu faịlụ a na-agba nke dị ihe dịka 16 ruo 20 MB. A na-echekwa mkparịta ụka gị n'ụdị zoro ezo na kọmputa gị. Enweghị telemetry: a na-eji netwọk naanị mgbe i pịrị ibudata.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ebe nchekwa GitHub</a> <a class="btn secondary" href="#build">Wuo site na isi mmalite koodu</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Otu esi amalite, n'nzọụkwụ atọ">
       <li data-i18n="c03036f4"><strong>Nweta ya.</strong> Otu faịlụ na-agba nke dị ihe dị ka MB 16 ruo 20, a na-ewu site na isi mmalite n'ime obere oge (lee <a href="#build">Wuo site na isi mmalite</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> hà ma ọ dị n'elu karịa llama.cpp n'ụdị niile 12 (101 ruo 184%). <strong>Mmepụta</strong> dị n'etiti 91 ruo 109% nke llama.cpp, nke pụtara na ọ dị nso mana ọ bụghị n'ihu.</li>
       <li data-i18n="1c717d01">A na-ekwakọba ibu nke usoro Q4_K, Q6_K, Q8_0 na Q5_0 ọzọ n'ahịrị ndị a na-agwakọta mgbe a na-etinye model. Tebụl gara aga n'ihuakwụkwọ a, nke nwere prefill 66% na 69% maka klas 1.5B, ka nke a na-anọchi.</li>
       <li data-i18n="459bd971">Laptọpụ e ji atụ ihe na-ebelata ọsọ mgbe ọ na-ekpo ọkụ: ntọala llama.cpp n'onwe ya dara site na ihe dị ka 82/28 tok/s (prefill/mmepụta, Qwen 0.5B) mgbe ọ dị oyi ruo ihe dị ka 57/19 mgbe ọ na-ekpo ọkụ. Nke ahụ mere ndakọrịta ọ bụla ji agbanwe n'usoro ma gbaa ya mgbe ọ dị oyi.</li>
-      <li data-i18n="0a20983f">Ahụghị ọnụ ọgụgụ: ibu ọzọ nke Ollama n'onwe ya, ọsọ na ARM64, CPU ọ bụla ọzọ na-abụghị nke a (enweghị AVX-VNNI ma ọ bụ AVX-512 ebe a), ogologo ọnọdụ (prompt dị ihe dịka tokens 560) na, ewezuga obere nlele, àgwà ụzọ Q8_0 na Q5_0 e kwughachiri ma e jiri llama.cpp tụnyere.</li>
+      <li data-i18n="15d7defe">Atụghị: ibu ọzọ nke Ollama n'onwe ya, ogologo ọnọdụ (prompt dị ihe dịka tokens 560), kọmputa ma ọ bụ ekwentị ARM n'ezie, na, ewezuga obere nlele, àgwà ụzọ Q8_0 na Q5_0 e kwughachiri ma e jiri llama.cpp tụnyere. Laptọpụ dị n'elu enweghị AVX-VNNI ma ọ bụ AVX-512; a hụrụ CPU ndị ọzọ naanị na igwe CI a na-ekekọrịta (tebụl dị n'okpuru).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Igwe CI a na-ekekọrịta, 2026-12-20, ụdị 0.8.8: injin nke aka ya dị ka pasentị nke llama.cpp b13526 n'otu igwe mebere ahụ, prefill / mmepụta (karịa 100 pụtara na injin nke aka ya dị ọsọ karịa). Naanị CPU, otu threads, agba 5 a gbara n'usoro mgbanwe, medians, mwube mmepe, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Igwe</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (mebere)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (ọtụtụ CPU)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Ndị a bụ igwe mebere a na-ekekọrịta, otu ịgba ọsọ nke ọ bụla, na n'ọtụtụ sel agba ndị ahụ dị iche karịa 20%: were ha dị ka ihe ngosi, ọ bụghị dị ka benchmark. CPU x86-64 dị iche n'etiti ụdị (nwere AVX-512 na enweghị ya). Token ids dabara na llama.cpp na ịgba ọsọ 12 niile; ihe puru omume Gemma 3 1B dị iche karịa ka ọ na-adị ma a na-eji faịlụ float enyocha ha.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Map ụzọ na oke</h2>
     <h3 data-i18n="8f99072d">Oke taa</h3>
     <ul>
-      <li data-i18n="355678f1">E nwalela ya aka na <strong>otu kọmputa Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon gbara ọsọ naanị n'igwe virtual CI (otu gburugburu na runner ndị e ketara: enweghị nkwupụta ngwa ngwa, ọtụtụ bụ ụdị ndị pere mpe, enweghị GPU n'ezie, enweghị onye jiri ya).</li>
+      <li data-i18n="a6f99286">E ji aka nwalee ya na <strong>otu igwe Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon gbara naanị na igwe mebere CI (runner a na-ekekọrịta, ọkachasị obere ụdị, enweghị ezigbo GPU, ọ dịghị mmadụ ji ya mee ihe).</li>
       <li data-i18n="cfcb7821">A tụrụ nkwado GPU naanị na otu kaadị dị ala.</li>
       <li data-i18n="43250925">Enwebeghị faịlụ e wuru tupu oge eruo, ihe nwụnye ma ọ bụ mbinye aka koodu.</li>
       <li data-i18n="91936da2">E wuru ụdị MLX (macOS naanị) ma nwalee ha na Windows site na faịlụ nnwale; ezigbo ụdị Qwen3 MLX gbara ọsọ na CI na runner macOS, mana ọ nweghị onye ejirila ha aka na Mac.</li>
-      <li data-i18n="cb6966fc">Ọ dịbeghị na ụdị mmemme a: nkọwa ọdịnihu nwere model ntụziaka na model aha e mere n'ụzọ pụrụ iche. Ihe niile e debere "ihe ọhụrụ na 0.6.0" na ibe a (Buriti CLI, API dabara na Anthropic na ụdị Ollama, taabụ Safetensors, nhazi ebube na-aga n'ihu, ịlaghachi akpaaka na llama.cpp) bụ ihe ọhụrụ ma e nwalela ya erughị ka ndị ọzọ; ọ dịghị nke e nwalere na ndị ahịa ndị ọzọ n'ezie ma ọ bụ na Mac. Ịbanye site na netwọk, ihe nhọrọ GPU na usoro nyocha "Nyere anyị aka ịnwale Buriti" nke 0.7.0 ka ọhụrụ karị: e nwebeghị ha n'kọmputa nke abụọ, n'ihe nchọgharị n'ezie ma ọ bụ site na ihe na-agụ ihuenyo.</li>
-      <li data-i18n="ccec4ad9">Na ARM64 kernel ndị 0.6.0 e kwekọkwara ọzọ ka e gosipụtara na ha ziri ezi site na emulation naanị: ọ dịghị ihe gbara na hardware ARM, ya mere amaghị ọsọ ARM ma ọnụ ọgụgụ dị n'elu ka na-akọwa kernel ndị mbụ.</li>
-      <li data-i18n="c86b71c7">Na ARM64 injin nke aka ya ziri ezi (e kwenyesiri ya ike site na emulation, cross-compilation, nnwale onwe na runner CI) mana ọ dị nwayọọ nke ukwuu karịa llama.cpp: ọ nweghị ezigbo ekwentị, Raspberry Pi ma ọ bụ igwe Windows ARM e nwalere, ọnụọgụ ọsọ sitere na runner CI a na-ekekọrịta.</li>
+      <li data-i18n="01922383">Na ARM64 a tụrụ injin nke aka ya naanị na igwe CI a na-ekekọrịta: na ARM Linux ọ hazigharịrị prompt ngwa ngwa karịa llama.cpp wee mepụta na 80 ruo 85% nke ọsọ ya; na Apple M1 mebere ọ dị n'etiti 50% na 111%. Ọ dịghị mmadụ nwalere ezigbo ekwentị, Raspberry Pi, Mac ma ọ bụ igwe Windows ARM.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">A na-eme atụmatụ</h3>
     <ul>
       <li data-i18n="1d985d98">Ọsọ prefill maka ụdị 1B ruo 3B: kernels nwere ntụziaka dị ntakịrị maka multiply-accumulate ọ bụla, AVX-VNNI, iwu release LTO na itụgharị Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: tụọ kernel <code>sdot</code> ọhụrụ na ARM n'ezie, wee mee ka ọsọ ya dị nso llama.cpp (ịdị arọ e kechaghachiri, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: mechie oghere dị na mmepụta, na na nhazi prompt na CPU ndị na-enweghị <code>i8mm</code> (dịka Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: nnwale mbụ n'ezie site n'aka na Mac (obere ụdị, logit megide ụdị float, mkparịta ụka, ọsọ); mgbe ahụ ezinụlọ ụdị ndị ọzọ.</li>
       <li data-i18n="67c9d379">API: ọtụtụ model na-akpọ ọrụ; nwalee ndị na-edezi n'ezie na ndị ahịa Anthropic na Ollama n'ezie; adreesị Hugging Face na <code>/api/pull</code> ụdị Ollama.</li>
       <li data-i18n="8e290d26">Injin nke ya: tụọ nhazi ebube na-aga n'ihu na igwe dị jụụ (ruo ugbu a naanị na nke ọrụ juru), mgbe ahụ <code>keep_alive</code> na ọhụụ nke model ndị e mebeere.</li>

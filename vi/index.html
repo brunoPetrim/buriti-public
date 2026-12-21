@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Một tệp thực thi khoảng 16 đến 20 MB. Các cuộc trò chuyện của bạn được lưu mã hóa trên máy của bạn. Không có telemetry: chỉ dùng mạng khi bạn bấm tải xuống.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Kho GitHub</a> <a class="btn secondary" href="#build">Build từ mã nguồn</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cách bắt đầu, trong ba bước">
       <li data-i18n="c03036f4"><strong>Tải về.</strong> Một tệp thực thi khoảng 16 đến 20 MB, build từ mã nguồn trong vài phút (xem <a href="#build">Build từ mã nguồn</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> bằng hoặc cao hơn llama.cpp trên cả 12 mô hình (101 đến 184%). <strong>Sinh</strong> (generation) đạt 91 đến 109% so với llama.cpp, tức là gần nhưng chưa vượt.</li>
       <li data-i18n="1c717d01">Trọng số của các định dạng Q4_K, Q6_K, Q8_0 và Q5_0 được đóng gói lại thành các hàng xen kẽ khi mô hình được tải. Bảng trước đó trên trang này, với prefill 66% và 69% cho nhóm 1.5B, được thay bằng bảng này.</li>
       <li data-i18n="459bd971">Chiếc laptop dùng để đo bị giảm xung khi nóng: bản thân mức chuẩn của llama.cpp giảm từ khoảng 82/28 tok/s (prefill/sinh, Qwen 0.5B) lúc nguội xuống còn khoảng 57/19 lúc nóng. Vì vậy mọi so sánh đều chạy xen kẽ và khi máy nguội.</li>
-      <li data-i18n="0a20983f">Chưa đo: chi phí phụ của riêng Ollama, tốc độ trên ARM64, bất kỳ CPU nào khác ngoài CPU này (ở đây không có AVX-VNNI hay AVX-512), ngữ cảnh dài (prompt khoảng 560 token) và, ngoài một mẫu nhỏ, chất lượng của các đường Q8_0 và Q5_0 đã đóng gói lại so với llama.cpp.</li>
+      <li data-i18n="15d7defe">Chưa đo: chi phí phụ của riêng Ollama, ngữ cảnh dài (prompt khoảng 560 token), một máy tính hoặc điện thoại ARM vật lý và, ngoài một mẫu nhỏ, chất lượng của các đường Q8_0 và Q5_0 đã đóng gói lại so với llama.cpp. Máy tính xách tay ở trên không có AVX-VNNI hay AVX-512; các bộ xử lý khác chỉ được thấy trên các máy CI dùng chung (bảng bên dưới).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Các máy CI dùng chung, 2026-12-20, phiên bản 0.8.8: động cơ riêng tính theo phần trăm của llama.cpp b13526 trên cùng một máy ảo, prefill / sinh văn bản (trên 100 nghĩa là động cơ riêng nhanh hơn). Chỉ CPU, cùng số luồng, 5 vòng xen kẽ, trung vị, bản dựng phát triển, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Máy</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (máy ảo)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (nhiều bộ xử lý)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Đây là các máy ảo dùng chung, mỗi máy chỉ chạy một lần, và ở phần lớn các ô, các vòng chênh nhau hơn 20%: hãy xem đó là một chỉ dấu, không phải benchmark. Bộ xử lý x86-64 khác nhau giữa các mô hình (có và không có AVX-512). Id token khớp với llama.cpp trong cả 12 lần chạy; xác suất của Gemma 3 1B lệch nhiều hơn bình thường và đang được đối chiếu với một tệp float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Lộ trình và hạn chế</h2>
     <h3 data-i18n="8f99072d">Hạn chế hiện tại</h3>
     <ul>
-      <li data-i18n="355678f1">Đã kiểm thử thủ công trên <strong>một máy Windows 10</strong>. Linux x86-64, Linux ARM64 và macOS Apple Silicon chỉ chạy trong máy ảo CI (một vòng trên runner dùng chung: không tuyên bố về tốc độ, phần lớn là mô hình nhỏ, không có GPU thật, không có người dùng).</li>
+      <li data-i18n="a6f99286">Đã kiểm thử thủ công trên <strong>một máy Windows 10</strong>. Linux x86-64, Linux ARM64 và macOS Apple Silicon chỉ chạy trong máy ảo CI (runner dùng chung, phần lớn là mô hình nhỏ, không có GPU thật, không có người dùng).</li>
       <li data-i18n="cfcb7821">Hỗ trợ GPU mới được đo trên một card phổ thông.</li>
       <li data-i18n="43250925">Chưa có bản nhị phân dựng sẵn, trình cài đặt hay chữ ký mã.</li>
       <li data-i18n="91936da2">Các mô hình MLX (chỉ macOS) được xây dựng và kiểm thử trên Windows bằng các tệp thử; các mô hình Qwen3 MLX thật đã chạy trong CI trên một runner macOS, nhưng chưa ai dùng thủ công trên Mac.</li>
-      <li data-i18n="cb6966fc">Chưa có trong phiên bản chương trình này: speculative decoding với mô hình nháp và các mô hình tùy chỉnh có tên. Mọi thứ được đánh dấu "mới trong 0.6.0" trên trang này (Buriti CLI, các API tương thích Anthropic và định dạng Ollama, tab Safetensors, continuous batching, tự động chuyển sang llama.cpp) đều mới và được thử ít hơn phần còn lại; không thứ nào được thử với ứng dụng khách bên thứ ba thật hay trên Mac. Truy cập qua mạng, bộ chọn GPU và loạt kiểm tra "Giúp chúng tôi thử Buriti" của 0.7.0 còn mới hơn nữa: chúng chưa từng được thử trên máy tính thứ hai, trong trình duyệt thật hay với trình đọc màn hình.</li>
-      <li data-i18n="ccec4ad9">Trên ARM64, các kernel đóng gói lại của 0.6.0 chỉ được chứng minh đúng bằng mô phỏng: chưa chạy trên phần cứng ARM nào, nên tốc độ ARM chưa biết và các con số ở trên vẫn mô tả các kernel trước đó.</li>
-      <li data-i18n="c86b71c7">Trên ARM64, động cơ riêng chạy đúng (được kiểm chứng bằng giả lập, biên dịch chéo, một bài tự kiểm tra và các runner CI) nhưng chậm hơn llama.cpp rõ rệt: chưa thử trên điện thoại thật, Raspberry Pi hay máy Windows ARM nào, và các số liệu tốc độ lấy từ các runner CI dùng chung.</li>
+      <li data-i18n="01922383">Trên ARM64, động cơ riêng chỉ được đo trên các máy CI dùng chung: trên ARM Linux nó xử lý prompt nhanh hơn llama.cpp và sinh văn bản ở mức 80 đến 85% tốc độ của llama.cpp; trên một Apple M1 ảo, con số nằm giữa 50% và 111%. Chưa có người nào thử trên điện thoại thật, Raspberry Pi, Mac hay máy Windows ARM.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Dự kiến</h3>
     <ul>
       <li data-i18n="1d985d98">Tốc độ prefill cho mô hình 1B đến 3B: kernel dùng ít lệnh hơn cho mỗi phép nhân-cộng dồn, AVX-VNNI, bản build release có LTO và đo lại Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: đo các kernel <code>sdot</code> mới trên ARM thật, rồi đưa tốc độ tiến gần llama.cpp (trọng số đóng gói lại, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: thu hẹp khoảng cách khi sinh văn bản, và khi xử lý prompt trên các bộ xử lý không có <code>i8mm</code> (như Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: một bài thử thật đầu tiên thủ công trên Mac (mô hình nhỏ, logits so với mô hình float, chat, tốc độ); sau đó thêm các họ mô hình.</li>
       <li data-i18n="67c9d379">API: thêm mô hình hỗ trợ tool calling; thử các trình soạn thảo thật và các ứng dụng khách Anthropic và Ollama thật; địa chỉ Hugging Face trong <code>/api/pull</code> định dạng Ollama.</li>
       <li data-i18n="8e290d26">Engine riêng: đo continuous batching trên máy rảnh (đến nay chỉ trên máy đang tải), rồi <code>keep_alive</code> và một giao diện xem các mô hình đang nạp.</li>

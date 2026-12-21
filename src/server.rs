@@ -93,6 +93,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/thinking", get(thinking_caps))
         .route("/catalog", get(catalog_list))
         .route("/catalog/download", post(catalog_download))
+        // the model advisor of the Models screen: keywords over the catalog, filtered by memory (`advisor.rs`)
+        .route("/advisor", post(crate::advisor::handler))
         .route("/offline-kit", get(crate::offline_kit::handler))
         .route("/engine/download", post(engine_download))
         .route("/engine/cuda", get(cuda_info))
@@ -186,6 +188,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/report.js", get(|| async { js(web!("report.js")) }))
         .route("/organize.js", get(|| async { js(web!("organize.js")) }))
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
+        .route("/licence.js", get(|| async { js(web!("licence.js")) }))
         .route("/qr.js", get(|| async { js(web!("qr.js")) }))
         .route("/lan.js", get(|| async { js(web!("lan.js")) }))
         .route("/linktest.js", get(|| async { js(web!("linktest.js")) }))
@@ -197,6 +200,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/videogen-create.js", get(|| async { js(web!("videogen-create.js")) }))
         .route("/recipes.js", get(|| async { js(web!("recipes.js")) }))
         .route("/compare.js", get(|| async { js(web!("compare.js")) }))
+        .route("/advisor.js", get(|| async { js(web!("advisor.js")) }))
         .route("/sheets.js", get(|| async { js(web!("sheets.js")) }))
         .route("/machines.js", get(|| async { js(web!("machines.js")) }))
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
@@ -394,6 +398,7 @@ async fn system(State(st): State<Shared>) -> Json<Value> {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "windows": cfg!(windows),

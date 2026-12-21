@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Fayil guda mai aiki kusan 16 zuwa 20 MB. Ana adana hirarrakinka a ɓoye a kan kwamfutarka. Babu telemetry: ana amfani da hanyar sadarwa ne kawai idan ka danna zazzagewa.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ma'ajiyar GitHub</a> <a class="btn secondary" href="#build">Gina daga tushen lamba</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Yadda ake farawa, a matakai uku">
       <li data-i18n="c03036f4"><strong>Samo shi.</strong> Fayil guda mai gudana na kusan MB 16 zuwa 20, da ake ginawa daga tushe cikin mintuna kaɗan (duba <a href="#build">Gina daga tushe</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> daidai yake ko sama da llama.cpp a duk samfura 12 (101 zuwa 184%). <strong>Samarwa</strong> yana tsakanin 91 zuwa 109% na llama.cpp, wato kusa amma ba a gaba ba.</li>
       <li data-i18n="1c717d01">Ana sake tattara nauyin tsarin Q4_K, Q6_K, Q8_0 da Q5_0 zuwa layuka masu shiga juna lokacin da aka loda samfurin. Teburin da ya gabata a wannan shafi, mai prefill 66% da 69% don ajin 1.5B, an maye gurbinsa da wannan.</li>
       <li data-i18n="459bd971">Laptop ɗin da ake aunawa yana rage sauri idan ya yi zafi: tushen llama.cpp da kansa ya sauko daga kusan 82/28 tok/s (prefill/samarwa, Qwen 0.5B) a sanyi zuwa kusan 57/19 a zafi. Shi ya sa ake musanya kowane kwatance da gudanar da shi a sanyi.</li>
-      <li data-i18n="0a20983f">Ba a auna ba: nauyin da Ollama ke ɗauka da kansa, gudu a ARM64, kowane CPU banda wannan (babu AVX-VNNI ko AVX-512 a nan), dogayen mahallai (prompt kusan token 560 ne) kuma, bayan ƙaramin samfuri, ingancin hanyoyin Q8_0 da Q5_0 da aka sake haɗawa idan aka kwatanta da llama.cpp.</li>
+      <li data-i18n="15d7defe">Ba a auna ba: nauyin da Ollama ke ɗauka da kansa, dogayen mahallai (prompt kusan token 560 ne), ainihin kwamfuta ko waya mai ARM, kuma, bayan ƙaramin samfuri, ingancin hanyoyin Q8_0 da Q5_0 da aka sake haɗawa idan aka kwatanta da llama.cpp. Laptop ɗin da ke sama ba shi da AVX-VNNI ko AVX-512; sauran processors an gan su ne kawai a kan injunan CI na tarayya (teburin da ke ƙasa).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Injunan CI na tarayya, 2026-12-20, sigar 0.8.8: injin namu a matsayin kashi na llama.cpp b13526 a kan na'urar kama-da-wane ɗaya, prefill / samarwa (sama da 100 yana nufin injin namu ya fi sauri). CPU kaɗai, adadin threads iri ɗaya, zagaye 5 da aka yi musaya, medians, ginin development, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Na'ura</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (na kama-da-wane)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (processors da yawa)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Waɗannan na'urorin kama-da-wane ne na tarayya, gudu ɗaya kowanne, kuma a yawancin akwatuna zagayen sun bambanta da fiye da 20%: ka karanta su a matsayin alama, ba benchmark ba. Processors na x86-64 sun bambanta tsakanin samfura (masu AVX-512 da marasa shi). Ids na token sun dace da llama.cpp a duk gudu 12; yiwuwar Gemma 3 1B sun bambanta fiye da yadda aka saba, kuma ana tantance su da fayil ɗin float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Taswirar hanya da iyakoki</h2>
     <h3 data-i18n="8f99072d">Iyakokin yau</h3>
     <ul>
-      <li data-i18n="355678f1">An gwada da hannu a kan <strong>kwamfutar Windows 10 ɗaya</strong>. Linux x86-64, Linux ARM64 da macOS Apple Silicon sun yi aiki ne kawai a injunan kama-da-wane na CI (zagaye ɗaya a kan runners na haɗin gwiwa: babu iƙirarin gudu, galibi ƙananan samfura, babu GPU na gaske, babu amfani da mutum).</li>
+      <li data-i18n="a6f99286">An gwada shi da hannu a kan <strong>na'urar Windows 10 ɗaya</strong>. Linux x86-64, Linux ARM64 da macOS Apple Silicon sun yi aiki ne kawai a injunan kama-da-wane na CI (runners na tarayya, galibi ƙananan samfura, babu ainihin GPU, babu mutumin da ya yi amfani da su).</li>
       <li data-i18n="cfcb7821">An auna goyon bayan GPU a kati ɗaya mai ƙaramin matsayi kawai.</li>
       <li data-i18n="43250925">Har yanzu babu fayilolin da aka riga aka gina, mai shigarwa ko sa hannun lamba (code signing).</li>
       <li data-i18n="91936da2">An gina samfuran MLX (macOS kawai) kuma an gwada su a Windows da fayilolin gwaji; ainihin samfuran Qwen3 MLX sun yi aiki a CI a kan runner na macOS, amma babu wanda ya yi amfani da su da hannu a Mac.</li>
-      <li data-i18n="cb6966fc">Ba a cikin wannan sigar shirin ba tukuna: speculative decoding da samfurin daftari da samfuran musamman masu suna. Duk abin da aka yi wa alama "sabo a 0.6.0" a wannan shafi (Buriti CLI, API masu dacewa da Anthropic da tsarin Ollama, shafin Safetensors, continuous batching, sauyawa ta atomatik zuwa llama.cpp) sabo ne kuma an gwada shi ƙasa da sauran; babu ɗayansu da aka gwada da ainihin abokan ciniki na wasu ko a Mac. Samun shiga ta hanyar sadarwa, mai zaɓar GPU da jerin gwajin "Taimaka mana mu gwada Buriti" na 0.7.0 sun fi su sabo: ba a taɓa gwada su a wata kwamfuta ta biyu ba, a ainihin browser ko da na'urar karanta allo.</li>
-      <li data-i18n="ccec4ad9">A ARM64 an tabbatar kernel na 0.6.0 da aka sake tattarawa suna daidai ta kwaikwayo kawai: babu abin da ya yi aiki a kayan ARM, don haka ba a san gudun ARM ba kuma lambobin da ke sama har yanzu suna bayyana kernel na baya.</li>
-      <li data-i18n="c86b71c7">A kan ARM64 injin namu daidai ne (an tabbatar da shi ta hanyar kwaikwayo, tattara-code ta wata na'ura dabam, gwajin kai da runners na CI) amma a fili ya fi llama.cpp jinkiri: ba a gwada ainihin waya, Raspberry Pi ko na'urar Windows ARM ba, kuma lambobin gudu daga runners na CI na haɗin gwiwa suke.</li>
+      <li data-i18n="01922383">A ARM64 an auna injin namu ne kawai a kan injunan CI na tarayya: a ARM Linux ya sarrafa prompt da sauri fiye da llama.cpp kuma ya samar a 80 zuwa 85% na saurinsa; a kan Apple M1 na kama-da-wane ya kasance tsakanin 50% da 111%. Babu wani mutum da ya gwada ainihin waya, Raspberry Pi, Mac ko na'urar Windows ARM.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">An tsara</h3>
     <ul>
       <li data-i18n="1d985d98">Saurin prefill ga samfuran 1B zuwa 3B: kernels masu ƙarancin umarni ga kowane multiply-accumulate, AVX-VNNI, ginin release na LTO da sake auna Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: auna sabbin kernels na <code>sdot</code> a kan ainihin ARM, sannan a kusantar da gudu zuwa llama.cpp (nauyin da aka sake marufi, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: cike gibin samarwa, da na sarrafa prompt a kan processors marasa <code>i8mm</code> (kamar Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: gwajin farko na gaske da hannu a Mac (ƙananan samfura, logits da aka kwatanta da samfurin float, hira, gudu); sannan ƙarin iyalan samfura.</li>
       <li data-i18n="67c9d379">API: ƙarin samfuran tool-calling; gwada ainihin masu gyara da ainihin abokan ciniki na Anthropic da Ollama; adiresoshin Hugging Face a <code>/api/pull</code> na tsarin Ollama.</li>
       <li data-i18n="8e290d26">Injin kansa: auna continuous batching a na'ura mai natsuwa (ya zuwa yanzu a mai nauyi kawai), sannan <code>keep_alive</code> da kallon samfuran da aka ɗora.</li>

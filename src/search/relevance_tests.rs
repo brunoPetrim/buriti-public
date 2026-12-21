@@ -95,6 +95,10 @@ fn measure_relevance() {
     let (ram_total_mb, ram_available_mb) = crate::embeddings::measure_ram();
     let plan_for = |bytes: u64| crate::embeddings::plan(&crate::embeddings::PlanInput { ram_total_mb, ram_available_mb, vram_mb: None, chat_on_gpu: false, chat_bytes: 0, embed_bytes: Some(bytes) });
     let mut recs: Vec<Rec> = Vec::new();
+    // ROADMAP 45: with BURITI_N3_DUMP=<file> the best passages of every question are written as JSON, so that a reranker behind
+    // llama-server (which this test cannot start) can score them. `answer` = the passage holds one of the expected strings.
+    let dump = std::env::var("BURITI_N3_DUMP").ok();
+    let mut dumped: Vec<serde_json::Value> = Vec::new();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     for mp in &models {
         let file = super::EmbedFile { name: mp.file_name().unwrap().to_string_lossy().into_owned(), size: std::fs::metadata(mp).unwrap().len(), path: mp.clone(), backend: super::Backend::Own };
@@ -119,10 +123,27 @@ fn measure_relevance() {
                     Some(s.into_iter().fold(f32::MIN, f32::max))
                 });
                 let cov = coverage(&ix, question).into_iter().fold(0.0f32, f32::max);
+                if dump.is_some() {
+                    let answers: Vec<String> = q["answers"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_lowercase).collect()).unwrap_or_default();
+                    let passages: Vec<serde_json::Value> = store::rank(&ix, question, Some(&v), How::Both)
+                        .iter()
+                        .take(8)
+                        .map(|&i| {
+                            let text: String = ix.passages[i].text.chars().take(3_000).collect();
+                            let low = text.to_lowercase();
+                            serde_json::json!({ "text": text, "cos": cos[i], "answer": answers.iter().any(|a| low.contains(a)) })
+                        })
+                        .collect();
+                    dumped.push(serde_json::json!({ "corpus": corpus, "model": file.name, "q": question, "related": q["related"], "cov": cov, "passages": passages }));
+                }
                 recs.push(Rec { corpus: corpus.clone(), model: file.name.clone(), q: question.to_string(), related: q["related"].as_bool().unwrap(), cov, z: best_z(&cos), rr });
             }
         }
         model.loaded = None;
+    }
+    if let Some(p) = &dump {
+        std::fs::write(p, serde_json::to_string(&dumped).unwrap()).unwrap();
+        println!("dumped {} questions to {p}", dumped.len());
     }
     for r in &recs {
         println!("{} {:10} {:34} {:60.60} cov best {:.2} z best {:.2} rr best {}", if r.related { "R" } else { "U" }, r.corpus, r.model, r.q, r.cov, r.z, r.rr.map_or("-".into(), |x| format!("{x:.3}")));

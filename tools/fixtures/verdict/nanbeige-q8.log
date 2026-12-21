@@ -1,0 +1,22 @@
+=== nanbeige-q8fa logits
+=== nanbeige-q8fa (models/Nanbeige4.3-3B-Q8_0.gguf; llama.cpp: models/Nanbeige4.3-3B-Q8_0.gguf)
+
+texto tokens llama_avaliou top1_igual top10_mesma_ordem dif_max dif_media
+----- ------ ------------- ---------- ----------------- ------- ---------
+t1         6             6      False             False  0,1902    0,1193
+t2        22            22       True             False   0,215    0,0703
+t3        14            14       True             False   0,242    0,1239
+t4        27            27       True             False  0,1763     0,082
+
+
+
+Dica: se 'llama_avaliou' for maior que 'tokens', o llama.cpp acrescentou um BOS; ajuste e repita.
+=== nanbeige-q8fa logits, own engine with float activations (diagnostic)
+=== nanbeige-q8fa-floatact (models/Nanbeige4.3-3B-Q8_0.gguf; llama.cpp: models/Nanbeige4.3-3B-Q8_0.gguf)
+
+texto tokens llama_avaliou top1_igual top10_mesma_ordem dif_max dif_media
+----- ------ ------------- ---------- ----------------- ------- ---------
+t1         6             6      False             False  0,4495    0,1354
+t2        22            22       True              True  0,1269    0,0676
+t3        14            14       True             False  0,1781    0,0779
+t4        27            27       True              True  0,2167    0,1115

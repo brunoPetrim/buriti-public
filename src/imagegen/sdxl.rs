@@ -15,6 +15,8 @@
 //! * Distilled checkpoints (SDXL-Lightning) are drawn with the Euler scheduler and `trailing` spacing, guidance 0 (one UNet pass per
 //!   step). The repository of the base model ships `timestep_spacing: "leading"`; the model card of Lightning requires `trailing`, so
 //!   this path forces it. The 1-step checkpoint predicts the clean latent (`prediction_type: "sample"`, `sched.rs`).
+//! * SDXL-Turbo (1 to 4 steps, guidance 0, 512 pixels) is the one exception: its `scheduler_config.json` says
+//!   `EulerAncestralDiscreteScheduler`, so a folder with [`TURBO_SCHED`] adds fresh Philox noise between the steps.
 //! * Sizes are multiples of 64 as everywhere; SDXL is meant for 1024 pixels.
 //!
 //! The folder is flat, as for the other models: `unet.safetensors`, `text_encoder.safetensors`, `text_encoder_2.safetensors`,
@@ -29,7 +31,7 @@ use super::clip_tokenizer::{ClipTokenizer, EOS_ID};
 use super::noise::Philox;
 use super::ops::{self, Tensor};
 use super::pipeline::{peak_resident_bytes, Dump, Report};
-use super::sched::{SchedConfig, Schedule, Spacing};
+use super::sched::{Prediction, SchedConfig, Schedule, Spacing};
 use super::unet::{Added, UNet, UNetConfig};
 use super::vae::{Vae, VaeConfig, SCALING_FACTOR};
 use super::weights::Weights;
@@ -50,6 +52,24 @@ pub(crate) fn plant(n: u32) -> bool {
 pub(crate) fn plant(_n: u32) -> bool {
     false
 }
+
+/// Test-only planted defects of the SDXL-Turbo sampler (`BURITI_PLANT_A31_TURBO=<n>`): 1 a Turbo folder is drawn with plain Euler,
+/// 2 `sigma_up` is `sigma_to`, 3 the Euler part goes to `sigma_to` instead of `sigma_down`, 4 no fresh noise is added, 5 the initial
+/// noise is used again instead of a fresh draw, 6 the fresh noise is scaled by `sigma_to`. Never true outside tests.
+#[cfg(test)]
+pub(crate) fn plant_turbo(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A31_TURBO").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant_turbo(_n: u32) -> bool {
+    false
+}
+
+/// The scheduler file of an SDXL-Turbo folder, and what makes the folder a Turbo folder: it is drawn with the Euler ANCESTRAL sampler
+/// (fresh noise between the steps), `trailing` spacing. The catalog saves the SDXL base `scheduler_config.json` under this name: its
+/// betas, training steps and prediction type are those of `stabilityai/sdxl-turbo`; the sampler class and the spacing come from here.
+pub(crate) const TURBO_SCHED: &str = "scheduler_turbo.json";
 
 /// The files of one SDXL model folder.
 pub(crate) struct Files<'a> {
@@ -182,11 +202,17 @@ pub(crate) fn run_sdxl(
     if !te2.is_file() {
         return Err("the model folder has no text_encoder_2.safetensors".into());
     }
-    let scfg = match f.dir.join("scheduler_config.json") {
+    let turbo = f.dir.join(TURBO_SCHED);
+    let ancestral = turbo.is_file() && !plant_turbo(1);
+    let sched_file = if turbo.is_file() { turbo } else { f.dir.join("scheduler_config.json") };
+    let scfg = match sched_file {
         p if p.is_file() => SchedConfig::from_json(&read_text(&p)?)?,
         _ => SchedConfig::sd_turbo(),
     };
     let sched = Schedule::new(&distilled_sched(scfg), req.steps as usize)?;
+    if ancestral && sched.prediction != Prediction::Epsilon {
+        return Err("the ancestral sampler takes a model that predicts the noise".into());
+    }
 
     // ---- text ----
     progress(Progress { stage: "text", step: 0, steps: 1 });
@@ -211,6 +237,8 @@ pub(crate) fn run_sdxl(
         d.put("pooled", &pooled)?;
         d.put("latent_init", &x)?;
     }
+    // only the planted defect 5 keeps the initial noise
+    let reused = if plant_turbo(5) { noise.clone() } else { Vec::new() };
     drop(noise);
 
     // ---- unet ----
@@ -232,7 +260,20 @@ pub(crate) fn run_sdxl(
             if let Some(d) = dump.as_deref_mut() {
                 d.put(&format!("unet_out_{k}"), &out)?;
             }
-            sched.step(&mut x, &out, k)?;
+            if ancestral {
+                // the fresh noise of step k is the next draw of the generator (Philox offset k + 1); the last step has none
+                let fresh = if k + 1 < n { Some(rng.randn(x.data.len())) } else { None };
+                let fresh = fresh.map(|z| if plant_turbo(5) { reused.clone() } else { z });
+                if let (Some(d), Some(z)) = (dump.as_deref_mut(), &fresh) {
+                    d.put(&format!("noise_step_{k}"), &Tensor::new(x.shape.clone(), z.clone())?)?;
+                }
+                sched.step_ancestral(&mut x, &out, k, fresh.as_deref())?;
+                if let Some(d) = dump.as_deref_mut() {
+                    d.put(&format!("latent_after_{k}"), &x)?;
+                }
+            } else {
+                sched.step(&mut x, &out, k)?;
+            }
             rep.unet_step_s.push(ts.elapsed().as_secs_f64());
         }
         progress(Progress { stage: "unet", step: n as u32, steps: n as u32 });

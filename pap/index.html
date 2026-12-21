@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Un ehekutabel so di mas o menos 16 te 20 MB. Bo konversashonnan ta wardá enkriptá riba bo mákina. Sin telemetria: e red ta wordu usá solamente ora bo klek riba un deskarga.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repositorio di GitHub</a> <a class="btn secondary" href="#build">Build for di source</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Kon pa kuminsá, den tres paso">
       <li data-i18n="c03036f4"><strong>Haña esaki.</strong> Un so archivo ehekutabel di mas o menos 16 te 20 MB, konstruí for di source den algun minüt (wak <a href="#build">Build for di source</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e">E <strong>prefill</strong> ta igual of riba di llama.cpp riba tur e 12 modelo (101 te 184%). E <strong>generashon</strong> ta entre 91 i 109% di llama.cpp, esta serka pero no padilanti.</li>
       <li data-i18n="1c717d01">E peso di e formatonan Q4_K, Q6_K, Q8_0 i Q5_0 ta wòrdu empaká di nobo den fila entrelasá ora e modelo ta wòrdu karga. E tabla anterior riba e pagina aki, cu prefill 66% i 69% pa e klase 1.5B, a wòrdu reemplasá pa e aki.</li>
       <li data-i18n="459bd971">E laptop di midí ta bai mas lento ora e ta kalu: e baseline di llama.cpp mes a baha for di mas o menos 82/28 tok/s (prefill/generashon, Qwen 0.5B) frio pa mas o menos 57/19 kalu. Pesei kada komparashon ta wòrdu kore alterná i frio.</li>
-      <li data-i18n="0a20983f">No midi: e overhead propio di Ollama, velosidat riba ARM64, kualkier CPU ku no ta esaki (aki no tin AVX-VNNI ni AVX-512), kontekst largu (e prompt tin mas o menos 560 token) i, aparte di un muestra chikí, e kalidat di e kaminda Q8_0 i Q5_0 repaketá kompará ku llama.cpp.</li>
+      <li data-i18n="15d7defe">No midi: e overhead propio di Ollama, kontekst largu (e prompt tin mas o menos 560 token), un kòmpiuter òf telefòn ARM físiko i, aparte di un muestra chikí, e kalidat di e kaminda Q8_0 i Q5_0 repaketá kompará ku llama.cpp. E laptop ariba no tin AVX-VNNI ni AVX-512; otro prosesornan a wordu mirá solamente riba mákinanan CI kompartí (tabel abou).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Mákinanan CI kompartí, 2026-12-20, vershon 0.8.8: motor propio komo porsentahe di llama.cpp b13526 riba e mesun mákina virtual, prefill / generashon (ariba 100 ta nifiká ku e motor propio tabata mas lihé). Solamente CPU, mesun threads, 5 ronde alterná, mediana, build di desaroyo, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Mákina</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (virtual)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (vários prosesor)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Esakinan ta mákina virtual kompartí, un kore kada un, i den mayoria di sèl e rondenan ta diferensiá mas ku 20%: lesa nan komo un indikashon, no komo un benchmark. E prosesornan x86-64 tabata diferente entre modelonan (ku i sin AVX-512). E id di token a kuadra ku llama.cpp den tur 12 kore; e probabilidatnan di Gemma 3 1B a diferensiá mas ku normal i nan ta wordu chèk kontra un file float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap i limitashonnan</h2>
     <h3 data-i18n="8f99072d">Limitashonnan awor</h3>
     <ul>
-      <li data-i18n="355678f1">Prueba ku man riba <strong>un komputadora Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon a kore so den mákinanan virtual di CI (un ronda riba runners kompartí: sin pretenshon di velosidat, mayoria modelo chikí, sin GPU real, sin uso pa un persona).</li>
+      <li data-i18n="a6f99286">Probá ku man riba <strong>un mákina Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon a kore solamente den mákina virtual di CI (runner kompartí, mayoria modelo chikí, sin GPU real, sin uso pa un hende).</li>
       <li data-i18n="cfcb7821">Sosten di GPU a wordu midí riba un solo karchi simpel.</li>
       <li data-i18n="43250925">Ainda no tin binario kaba, installer ni firma di kódigo.</li>
       <li data-i18n="91936da2">Modelonan MLX (macOS so) a wòrdu konstruí i prueba riba Windows ku archivonan di prueba; modelonan Qwen3 MLX real a kore den CI riba un runner di macOS, pero niun hende no a usa nan ku man riba un Mac.</li>
-      <li data-i18n="cb6966fc">Ainda no den e vershon aki di e programa: dekodifikashon spekulativo ku un modelo draft i modelo personalisá ku nòmber. Tur kos markadó "nobo den 0.6.0" riba e página aki (Buriti CLI, e API kompatibel ku Anthropic i na formato Ollama, e tab Safetensors, continuous batching, e kambio outomátiko pa llama.cpp) ta nobo i a wordu probá menos ku e resto; nada di esaki no a wordu purba ku klient real di tersero ni riba un Mac. E aksesu pa red, e selektor di GPU i e serie "Yuda nos test Buriti" di 0.7.0 ta mas nobo ainda: nunca nan no a wordu probá riba un di dos computadora, den un browser real ni ku un lector di pantaya.</li>
-      <li data-i18n="ccec4ad9">Riba ARM64 e kernel reempaketá di 0.6.0 a wordu probá korekto solamente pa emulashon: nada no a kore riba hardware ARM, dus e velosidat riba ARM no ta konosí i e number di ariba ainda ta deskribí e kernel anterior.</li>
-      <li data-i18n="c86b71c7">Riba ARM64 e motor propio ta korekto (validá ku emulashon, kompilashon kruzá, un outoprueba i runners di CI) pero klaramente mas lento ku llama.cpp: no a prueba riba ningun telefòn, Raspberry Pi of mákina Windows ARM real, i e sifranan di velosidat ta bin di runners di CI kompartí.</li>
+      <li data-i18n="01922383">Riba ARM64 e motor propio a wordu midí solamente riba mákinanan CI kompartí: riba ARM Linux el a prosesá e prompt mas lihé ku llama.cpp i a generá na 80 te 85% di su velosidat; riba un Apple M1 virtual e tabata entre 50% i 111%. Ningun telefòn, Raspberry Pi, Mac òf mákina Windows ARM real a wordu probá pa un hende.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Planeá</h3>
     <ul>
       <li data-i18n="1d985d98">Velosidat di prefill pa modelnan 1B pa 3B: kernels ku mas poko instrukshon pa multiply-accumulate, AVX-VNNI, un release build ku LTO i midi Llama 3.2 3B di nobo.</li>
-      <li data-i18n="6df87f42">NEON: midi e kernels nobo di <code>sdot</code> riba ARM real, i ariba di esei trese e velosidat mas serka di llama.cpp (pisonan empaketá di nobo, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: sera e distansia den generashon, i den prosesamentu di prompt riba prosesornan sin <code>i8mm</code> (manera e Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: un promé prueba real ku man riba un Mac (modelonan chikí, logits kontra e modelo float, chat, velosidat); despues mas famianan di modelo.</li>
       <li data-i18n="67c9d379">API: mas modelo ku tool-calling; prueba ku editor real i klient real di Anthropic i Ollama; adres di Hugging Face den <code>/api/pull</code> na formato Ollama.</li>
       <li data-i18n="8e290d26">Motor propio: midi continuous batching riba un mákina trankil (te awor solamente riba un okupá), despues <code>keep_alive</code> i un bista di e modelo karga.</li>

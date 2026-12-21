@@ -40,6 +40,8 @@ pub struct Answer {
     pub tokens: u64,
     pub ms: u64,
     pub tps: f64,
+    /// from the request to the first chunk with words (a model loaded again is part of it); None when there were none
+    pub first_ms: Option<u64>,
 }
 
 /// A bounded log; the global one below is what the server writes, tests use their own.
@@ -60,17 +62,18 @@ impl Ring {
         self.lines.push_back(Line { ts, level, text: clean });
     }
 
-    pub fn answer(&mut self, ts: i64, model: &str, prompt: u64, tokens: u64, tps: f64, ms: u64) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn answer(&mut self, ts: i64, model: &str, prompt: u64, tokens: u64, tps: f64, ms: u64, first_ms: Option<u64>) {
         if self.answers.len() >= LOG_ANSWERS {
             self.answers.pop_front();
         }
-        self.answers.push_back(Answer { ts, model: crate::devlog::clean(model).chars().take(120).collect(), prompt, tokens, tps, ms });
+        self.answers.push_back(Answer { ts, model: crate::devlog::clean(model).chars().take(120).collect(), prompt, tokens, tps, ms, first_ms });
     }
 
     pub fn to_json(&self) -> Value {
         json!({
             "lines": self.lines.iter().map(|l| json!({ "ts": l.ts, "level": l.level, "text": l.text })).collect::<Vec<_>>(),
-            "answers": self.answers.iter().map(|a| json!({ "ts": a.ts, "model": a.model, "prompt_tokens": a.prompt, "tokens": a.tokens, "ms": a.ms, "tps": (a.tps * 10.0).round() / 10.0 })).collect::<Vec<_>>(),
+            "answers": self.answers.iter().map(|a| json!({ "ts": a.ts, "model": a.model, "prompt_tokens": a.prompt, "tokens": a.tokens, "ms": a.ms, "tps": (a.tps * 10.0).round() / 10.0, "first_ms": a.first_ms })).collect::<Vec<_>>(),
         })
     }
 }
@@ -90,8 +93,8 @@ pub fn log(text: impl AsRef<str>) {
 }
 
 /// Records the speed of one finished answer.
-pub fn answer(model: &str, prompt: u64, tokens: u64, tps: f64, ms: u64) {
-    ring().lock().unwrap_or_else(|e| e.into_inner()).answer(now_secs(), model, prompt, tokens, tps, ms);
+pub fn answer(model: &str, prompt: u64, tokens: u64, tps: f64, ms: u64, first_ms: Option<u64>) {
+    ring().lock().unwrap_or_else(|e| e.into_inner()).answer(now_secs(), model, prompt, tokens, tps, ms, first_ms);
 }
 
 /// One request line of the access log (`/v1` and the Ollama routes).
@@ -222,7 +225,7 @@ mod tests {
         assert_eq!(lines[LOG_LINES - 1]["text"].as_str().unwrap().chars().count(), crate::devlog::LINE_MAX);
         assert_eq!(lines[0]["level"], "info");
         for i in 0..(LOG_ANSWERS + 3) {
-            r.answer(i as i64, "m.gguf", 7, 10, 12.345, 900);
+            r.answer(i as i64, "m.gguf", 7, 10, 12.345, 900, Some(250));
         }
         let j = r.to_json();
         assert_eq!(j["answers"].as_array().unwrap().len(), LOG_ANSWERS);
@@ -230,6 +233,7 @@ mod tests {
         assert_eq!(j["answers"][0]["ts"], 3);
         assert_eq!(j["answers"][0]["prompt_tokens"], 7);
         assert_eq!(j["answers"][0]["ms"], 900);
+        assert_eq!(j["answers"][0]["first_ms"], 250);
         assert!(j["answers"][0].get("text").is_none() && j["answers"][0].get("prompt").is_none(), "an answer record holds numbers only");
     }
 
@@ -238,7 +242,7 @@ mod tests {
         crate::devlog::add_secret("a18-ring-secret-77");
         let mut r = Ring::default();
         r.log(1, "GET /v1/models/a18-ring-secret-77 200 1 ms");
-        r.answer(2, "a18-ring-secret-77.gguf", 3, 4, 5.0, 6);
+        r.answer(2, "a18-ring-secret-77.gguf", 3, 4, 5.0, 6, None);
         let all = r.to_json().to_string();
         assert!(!all.contains("a18-ring-secret-77"), "{all}");
         assert!(r.to_json()["lines"][0]["text"].as_str().unwrap().starts_with("GET /v1/models/"));

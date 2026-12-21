@@ -443,19 +443,19 @@ impl Encoder {
     /// Reorders the Q8_0/Q4_K... weight matrices of the layers for the faster kernels (as the decoder loader does). The results
     /// change in the last bits against the original layout, but never between batch sizes. Embedding tables stay as they are.
     fn repack_weights(&mut self) {
-        let mm: &[u8] = &self.g.mmap[..];
+        let g = &self.g;
         match &mut self.layers {
             Layers::Bert(ls) => {
                 for l in ls {
                     for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.up, &mut l.down] {
-                        t.try_repack(mm);
+                        t.repack_release(g);
                     }
                 }
             }
             Layers::Gemma(ls) => {
                 for l in ls {
                     for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.gate, &mut l.up, &mut l.down] {
-                        t.try_repack(mm);
+                        t.repack_release(g);
                     }
                 }
             }

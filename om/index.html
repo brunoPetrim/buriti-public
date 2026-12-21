@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Faayilii hojjetamu tokko, giddu-galeessaan 16 hanga 20 MB. Haasaawwan kee kompiitara kee irratti iccitiin kuufamu. Telemetry hin jiru: toora'aan kan fayyadamu yeroo buusuu cuqaastu qofa.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">Source irraa ijaaruu</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Akkaataa jalqabuu, tarkaanfii sadiin">
       <li data-i18n="c03036f4"><strong>Argadhu.</strong> Faayila hojjetu tokko, hanga MB 16 hanga 20, madda koodii irraa daqiiqaa muraasaan ijaaramu (<a href="#build">Madda irraa ijaaruu</a> ilaali).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> moodelootaa 12 hundaan llama.cpp wajjin walqixa ykn isa olii dha (101 hanga 184%). <strong>Generation</strong> llama.cpp irraa 91 hanga 109% gidduu jira; jechuunis dhihoo dha garuu duubatti hin dhiisne.</li>
       <li data-i18n="1c717d01">Ulfaatinni foormaata Q4_K, Q6_K, Q8_0 fi Q5_0 yeroo moodeliin fe'amu sarara walitti makamanitti irra deebi'ee qindaa'a. Gabateen duraa fuula kanarra ture, prefill 66% fi 69% kutaa 1.5B tiif qabu, kanaan bakka bu'eera.</li>
       <li data-i18n="459bd971">Laaptoopiin safaru yeroo ho'u saffisa gad hir'isa: baseline llama.cpp mataan isaa ~82/28 tok/s (prefill/generation, Qwen 0.5B) qabbanaa'aa irraa ~57/19 ho'aa tti gadi bu'e. Kanaaf wal bira qabiin hundi wal-makamee fi qabbanaa'aan hojjetama.</li>
-      <li data-i18n="0a20983f">Hin safarre: ba'aa dabalataa Ollama ofii isaa, saffisa ARM64 irratti, CPU kan biraa kana malee (asitti AVX-VNNI ykn AVX-512 hin jiru), haala dheeraa (prompt tokeniin 560 ta'a) fi, fakkeenya xiqqaa ol, qulqullina karaalee Q8_0 fi Q5_0 deebi'ee guuramanii llama.cpp wajjin yeroo wal bira qabamu.</li>
+      <li data-i18n="15d7defe">Hin safarre: ba'aa dabalataa Ollama ofii isaa, haala dheeraa (prompt tokeniin 560 ta'a), kompiitara ykn bilbila ARM dhugaa, fi, fakkeenya xiqqaa ol, qulqullina karaalee Q8_0 fi Q5_0 deebi'ee guuramanii llama.cpp wajjin yeroo wal bira qabamu. Laaptoppiin armaan olii AVX-VNNI ykn AVX-512 hin qabu; CPU'n biroon mashiinota CI waloo irratti qofa mul'atan (gabatee armaan gadii).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Mashiinota CI waloo, 2026-12-20, gosa 0.8.8: injiniin ofii akka dhibbantaa llama.cpp b13526 mishiinii fakkeenyaa tokkicha irratti, prefill / maddisiisuu (100 ol jechuun injiniin ofii saffisaa ture jechuu dha). CPU qofa, thread wal qixa, marsaa 5 wal jijjiiraa, median, ijaarsa misoomaa, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Maashinii</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (fakkeenyaa)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (CPU adda addaa)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Kun mishiinota fakkeenyaa waloo ti, tokkoon tokkoon isaa al tokko hojjete, seelii hedduu keessatti marsaaleen 20% ol adda adda: akka agarsiistuutti dubbisaa, akka benchmark miti. CPU'n x86-64 moodela moodelatti adda adda ture (AVX-512 qabuu fi hin qabne). Token id'n hojii 12 hunda keessatti llama.cpp wajjin wal sime; carraan Gemma 3 1B kan yeroo kaanii caalaa adda ture, faayilii float wajjin mirkaneeffamaa jira.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Roadmap fi daangaawwan</h2>
     <h3 data-i18n="8f99072d">Daangaawwan har'aa</h3>
     <ul>
-      <li data-i18n="355678f1"><strong>Kompiitara Windows 10 tokko</strong> irratti harkaan qoratameera. Linux x86-64, Linux ARM64 fi macOS Apple Silicon mishiinoota fakkeenyaa CI keessatti qofa hojjetan (marsaa tokko runner waliin fayyadamamu irratti: waa'ee saffisaa ibsa hin qabu, moodeloonni baay'een xixiqqoo, GPU dhugaa hin qabu, namni hin fayyadamne).</li>
+      <li data-i18n="a6f99286">Harkaan <strong>maashina Windows 10 tokko</strong> irratti qoratame. Linux x86-64, Linux ARM64 fi macOS Apple Silicon mishiinota fakkeenyaa CI keessatti qofa hojjetan (runner waloo, irra caalaa moodela xixiqqaa, GPU dhugaa hin jiru, namni itti hin fayyadamne).</li>
       <li data-i18n="cfcb7821">Deeggarsi GPU kaardii sadarkaa gadi aanaa tokko qofa irratti safarame.</li>
       <li data-i18n="43250925">Ammaaf binaries dursa hojjetaman, installer, yookaan code signing hin jiru.</li>
       <li data-i18n="91936da2">Moodeloonni MLX (macOS qofa) Windows irratti faayilota qorannoo waliin hojjetamanii qoratamaniiru; moodeloonni Qwen3 MLX dhugaa CI keessatti runner macOS irratti hojjetaniiru, garuu namni tokko illee Mac irratti harkaan hin fayyadamne.</li>
-      <li data-i18n="cb6966fc">Gosa sagantaa kana keessatti amma hin jiru: speculative decoding moodela qabduu waliin fi moodeloota ofii maqaa qaban. Fuula kana irratti wanti hundi "0.6.0 keessatti haaraa" jedhamee mallatteeffame (Buriti CLI, API Anthropic waliin walsimu fi bifa Ollama, gabatee Safetensors, continuous batching, gara llama.cpp ofumaan deebi'uu) haaraa dha, kan hafe caalaa xiqqoo qoratameera; maamiltoota dhaabbilee sadaffaa dhugaa waliin ykn Mac irratti tokkollee hin qoratamne. Argannoon network, filataan GPU fi qorannoon "Buriti qoruuf nu gargaari" kan 0.7.0 kana caalaa haaraadha: kompiyuutara lammaffaa irratti, brawuzara dhugaa keessatti ykn dubbistuu iskiriinii waliin gonkumaa hin yaalamne.</li>
-      <li data-i18n="ccec4ad9">ARM64 irratti kernelli irra deebi'anii qabaman 0.6.0 fakkeenyaan qofa sirrii ta'uun mirkanaa'eera: meeshaa ARM irratti homaatu hin hojjenne, kanaaf saffisni ARM hin beekamu, lakkoofsonni armaan olii amma illee kernelli duraa ibsu.</li>
-      <li data-i18n="c86b71c7">ARM64 irratti injiniin ofii sirriidha (emulation, cross-compilation, of-qorannoo fi runner CI'n mirkanaa'e) garuu llama.cpp irra ifatti suuta: bilbila, Raspberry Pi ykn maashina Windows ARM dhugaa tokko illee hin qoratamne, lakkoofsonni saffisaa runner CI waloo irraa dhufani.</li>
+      <li data-i18n="01922383">ARM64 irratti injiniin ofii mashiinota CI waloo irratti qofa safarame: ARM Linux irratti prompt llama.cpp caalaa saffisaan qindeesse, saffisa isaa keessaa 80 hanga 85% tiin maddisiise; Apple M1 fakkeenyaa irratti 50% fi 111% gidduu ture. Bilbilli, Raspberry Pi, Mac ykn maashiniin Windows ARM dhugaa namaan hin qoratamne.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Kan karoorfame</h3>
     <ul>
       <li data-i18n="1d985d98">Saffisa prefill moodeloota 1B hanga 3B'f: kernels multiply-accumulate tokkoof ajaja xiqqoo qaban, AVX-VNNI, LTO release build fi Llama 3.2 3B deebi'anii safaruu.</li>
-      <li data-i18n="6df87f42">NEON: kernel <code>sdot</code> haaraa ARM dhugaa irratti safaruu, achiis saffisa llama.cpp'tti dhiheessuu (ulfaatina deebi'ee qabame, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: garaagarummaa maddisiisuu keessa jiru, fi qindaa'ina prompt CPU <code>i8mm</code> hin qabne (akka Apple M1) irratti jiru dhiphisuu.</li>
       <li data-i18n="d09a9f11">MLX: qorannoo jalqabaa dhugaa harkaan Mac irratti (moodeloota xixiqqaa, logit moodela float wajjin, haasawa, saffisa); ergasii maatii moodelaa dabalataa.</li>
       <li data-i18n="67c9d379">API: moodeloota tool-calling dabalataa; gulaaltota dhugaa fi maamiltoota Anthropic fi Ollama dhugaa qorachuu; teessoo Hugging Face <code>/api/pull</code> bifa Ollama keessatti.</li>
       <li data-i18n="8e290d26">Injiinii ofii: continuous batching mishiina callisaa irratti safaruu (hanga ammaatti ba'aa qabu irratti qofa), itti aansee <code>keep_alive</code> fi mul'ata moodeloota fe'amanii.</li>

@@ -19,7 +19,14 @@ function catalogFiles(src) {
   return map;
 }
 
-function checkCompare({ workflows, catalogSrc, modelsJson, manifestText, ciYml }) {
+// A Windows checkout has CRLF line ends; the patterns below are written for LF, so every input is read with LF (a `\r` used to
+// make the permissions, trigger, tag and package-line checks report problems that did not exist).
+const lf = (s) => String(s).replace(/\r\n/g, "\n");
+
+function checkCompare(input) {
+  const workflows = {};
+  for (const [name, text] of Object.entries(input.workflows)) workflows[name] = lf(text);
+  const catalogSrc = lf(input.catalogSrc), modelsJson = lf(input.modelsJson), manifestText = lf(input.manifestText), ciYml = lf(input.ciYml);
   const problems = [];
   let ok = 0;
   const cat = catalogFiles(catalogSrc);
@@ -75,9 +82,13 @@ function run() {
 }
 function selfTest() {
   const assert = require("assert");
-  const base = load();
+  // the plants below replace LF text, so the base is normalised here too
+  const loaded = load();
+  const base = { ...loaded, workflows: Object.fromEntries(Object.entries(loaded.workflows).map(([k, v]) => [k, lf(v)])), catalogSrc: lf(loaded.catalogSrc), modelsJson: lf(loaded.modelsJson), manifestText: lf(loaded.manifestText), ciYml: lf(loaded.ciYml) };
   assert.ok(Object.keys(base.workflows).length >= 1, "no compare-llama workflow found");
   assert.deepStrictEqual(checkCompare(base).problems, [], "the set must be clean");
+  const crlf = (s) => s.replace(/\n/g, "\r\n");
+  assert.deepStrictEqual(checkCompare({ ...base, workflows: Object.fromEntries(Object.entries(base.workflows).map(([k, v]) => [k, crlf(v)])), manifestText: crlf(base.manifestText) }).problems, [], "a CRLF checkout must be clean too");
   const first = Object.keys(base.workflows)[0];
   const plantWf = (f) => checkCompare({ ...base, workflows: { ...base.workflows, [first]: f(base.workflows[first]) } }).problems.length > 0;
   assert.ok(plantWf((t) => t.replace(/^  contents: read$/m, "  contents: write")), "write permission must be caught");
@@ -92,7 +103,7 @@ function selfTest() {
   assert.ok(plantModels((t) => t.replace("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", "0".repeat(64))), "a catalog hash that differs must be caught");
   assert.ok(plantModels((t) => t.replace("491400032", "491400033")), "a catalog size that differs must be caught");
   assert.ok(checkCompare({ ...base, manifestText: base.manifestText.replace("tag b13526", "tag b1") }).problems.length > 0, "another llama.cpp tag must be caught");
-  assert.ok(checkCompare({ ...base, manifestText: base.manifestText.replace(/^8d277d.*$/m, "") }).problems.length > 0, "a missing package line must be caught");
+  assert.ok(checkCompare({ ...base, manifestText: base.manifestText.replace(/^.*ubuntu-x64\.tar\.gz$/m, "") }).problems.length > 0, "a missing package line must be caught");
   console.log("check-ci-compare self-test: ok");
 }
 

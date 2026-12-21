@@ -107,6 +107,7 @@
       e.seconds_note ? h("div", { class: "hint" }, e.seconds_note) : null,
       e.license_note ? h("div", { class: "hint" }, e.license_note) : null,
       h("div", { class: "hint" }, T("vid_license_line")),
+      typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,
       verdictBlock("time", e.time_verdict, "vid-time-" + e.id),
       verdictBlock("mem", e.memory_verdict, "vid-mem-" + e.id),
       h("div", { class: "row" }, ...acts));

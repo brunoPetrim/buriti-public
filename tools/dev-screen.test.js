@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const LF = String.fromCharCode(13, 10);
 const read = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8").split(LF).join(String.fromCharCode(10));
-const { filterLines, linesText, num, secs } = require("../web/dev.js");
+const { filterLines, linesText, num, secs, firstWord } = require("../web/dev.js");
 
 const LINES = [
   { ts: 1, level: "info", text: "GET /v1/models 200 3 ms" },
@@ -33,6 +33,10 @@ test("numbers", () => {
   assert.strictEqual(num(12.345, "en"), "12.3");
   assert.strictEqual(secs(1500, "en"), "1.5 s");
   assert.strictEqual(num(undefined, "en"), "0");
+  assert.strictEqual(firstWord(2300, "en"), "2.3 s");
+  assert.strictEqual(firstWord(0, "en"), "0 s");
+  assert.strictEqual(firstWord(null, "en"), "-", "unknown is not zero");
+  assert.strictEqual(firstWord(undefined, "en"), "-");
 });
 
 test("the source follows the interface rules", () => {

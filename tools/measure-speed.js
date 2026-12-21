@@ -49,7 +49,8 @@ function fields(line) {
 }
 
 function parseBuriti(text) {
-  const p = /^PREFILL .*$/m.exec(text);
+  // libtest with --test-threads=1 prints "test x ... " without a line break, so it glues to the first line
+  const p = /^(?:test \S+ \.\.\. )?PREFILL .*$/m.exec(text);
   const g = /^GEN .*$/m.exec(text);
   if (!p || !g) return null;
   const a = fields(p[0]);
@@ -62,7 +63,7 @@ function parseBuriti(text) {
 
 function parseSpec(text) {
   const out = [];
-  for (const m of text.matchAll(/^BENCH (\S+)\s+(\S+)\s+OFF\s+([\d.]+) tok\/s\s+ON\s+([\d.]+) tok\/s\s+ratio ([\d.]+)\s+drafts\s+(\d+) proposed\s+(\d+) accepted\s+(\d+) .*identical (\w+)/gm)) {
+  for (const m of text.matchAll(/^(?:test \S+ \.\.\. )?BENCH (\S+)\s+(\S+)\s+OFF\s+([\d.]+) tok\/s\s+ON\s+([\d.]+) tok\/s\s+ratio ([\d.]+)\s+drafts\s+(\d+) proposed\s+(\d+) accepted\s+(\d+) .*identical (\w+)/gm)) {
     out.push({ sampling: m[1], prompt: m[2], off: Number(m[3]), on: Number(m[4]), ratio: Number(m[5]), drafts: Number(m[6]), proposed: Number(m[7]), accepted: Number(m[8]), identical: m[9] === 'true' });
   }
   return out.length ? out : null;

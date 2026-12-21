@@ -18,6 +18,8 @@ assert.strictEqual(p.tg, 16);
 assert.strictEqual(p.by_format, 'Q4_K:6.000,Q6_K:2.000');
 assert.strictEqual(p.logits, '00ff');
 assert.strictEqual(m.parseBuriti('PREFILL tok_s=1'), null);
+// the line glued to the libtest prefix (seen in a real run)
+assert.deepStrictEqual(m.parseBuriti('test native::prefill_bench::bench_prefill_real ... ' + own), p);
 
 const spec = 'BENCH greedy       code-fix   OFF   8.64 tok/s  ON  14.74 tok/s  ratio 1.71  drafts  30 proposed  112 accepted   94 (84%)  generated 128  identical true  rounds off=[8.6] on=[14.7]\n';
 assert.deepStrictEqual(m.parseSpec(spec), [{ sampling: 'greedy', prompt: 'code-fix', off: 8.64, on: 14.74, ratio: 1.71, drafts: 30, proposed: 112, accepted: 94, identical: true }]);

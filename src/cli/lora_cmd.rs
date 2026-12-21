@@ -15,7 +15,7 @@ use super::{
 };
 
 pub const USAGE: &str = "buriti lora train|list|export|use|delete ...";
-const TRAIN_USAGE: &str = "buriti lora train --model <id|path> --data <file|folder|chats> [--kind jsonl|csv|text] [--mode fast|balanced|quality] [--name <name>] [--epochs <n>] [--rank <n>] [--ctx <n>] [--lr <x>] [--seed <n>] [--resume <checkpoint>] [--yes]";
+const TRAIN_USAGE: &str = "buriti lora train --model <id|path> --data <file|folder|chats> [--kind jsonl|csv|text] [--mode fast|balanced|quality] [--name <name>] [--epochs <n>] [--rank <n>] [--ctx <n>] [--lr <x>] [--seed <n>] [--yes] | buriti lora train --resume <checkpoint>";
 
 /// The kind of data a file holds, from its extension.
 pub fn kind_of_extension(path: &str) -> Option<&'static str> {
@@ -154,6 +154,12 @@ pub async fn lora(ctx: &mut Ctx, a: Args) -> CliResult {
 
 async fn train(ctx: &mut Ctx, a: Args) -> CliResult {
     a.max(1, TRAIN_USAGE)?;
+    // a checkpoint carries its own model, data and settings: an option given with it would be silently ignored
+    if a.get("resume").is_some() && !crate::lora_data::plant(46) {
+        if let Some(f) = ["model", "data", "kind", "mode", "name", "epochs", "rank", "ctx", "lr", "seed"].into_iter().find(|f| a.get(f).is_some()) {
+            return Err(CliError::usage(format!("--{f} cannot be used with --resume (the checkpoint keeps its own settings). Usage: {TRAIN_USAGE}")));
+        }
+    }
     let c = ctx.client(Instance::Boot).await?;
     // resume from a checkpoint: no data, no model needed
     if let Some(ck) = a.get("resume") {

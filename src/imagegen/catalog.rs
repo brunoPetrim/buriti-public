@@ -28,6 +28,9 @@ macro_rules! concat_url {
     (LIGHTNING, $rest:literal) => {
         concat!("https://huggingface.co/ByteDance/SDXL-Lightning/resolve/c9a24f48e1c025556787b0c58dd67a091ece2e44", $rest)
     };
+    (SDXL_TURBO, $rest:literal) => {
+        concat!("https://huggingface.co/stabilityai/sdxl-turbo/resolve/71153311d3dbb46851df1931d3ca6e939de83304", $rest)
+    };
     (FLUX2, $rest:literal) => {
         concat!("https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294", $rest)
     };
@@ -216,6 +219,39 @@ ImgEntry {
     sizes: &[512, 768, 1024],
     guidance: 0.0,
     speed_note: "about 20 to 40 minutes for a 1024 x 1024 picture, 10 to 20 for 768 x 768 and 4 to 10 for 512 x 512 on a 2-core laptop processor (an estimate from the layer sizes: about 4 trillion multiply-adds per step at 1024 plus 5 for the decoder; not measured); it needs about 8 GB of free memory and the first picture also reads 5 GB from the disk; a faster computer takes less",
+    experimental: true,
+},
+ImgEntry {
+    id: "sdxl-turbo",
+    name: "SDXL-Turbo (Stability AI)",
+    family: "SDXL Turbo",
+    files: &[
+        // UNet, text encoders (the same two files as SDXL base: same hashes), decoder, tokenizer and licence from the Turbo repository
+        // (vocab.json, merges.txt and LICENSE.md have the git blob ids of the SD-Turbo ones hashed above)
+        ImgFile { name: "unet.safetensors", url: concat_url!(SDXL_TURBO, "/unet/diffusion_pytorch_model.fp16.safetensors"), size: 5_135_149_760, sha256: "48fa46161a745f48d4054df3fe13804ee255486bca893403b60373c188fd1bdb" },
+        ImgFile { name: "text_encoder.safetensors", url: concat_url!(SDXL_TURBO, "/text_encoder/model.fp16.safetensors"), size: 246_144_152, sha256: "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd" },
+        ImgFile { name: "text_encoder_2.safetensors", url: concat_url!(SDXL_TURBO, "/text_encoder_2/model.fp16.safetensors"), size: 1_389_382_176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4" },
+        ImgFile { name: "vae.safetensors", url: concat_url!(SDXL_TURBO, "/vae/diffusion_pytorch_model.fp16.safetensors"), size: 167_335_342, sha256: "02ee4bd18e5d16e7fe5fc5b85b4aefa2cba6db28897f674226c9d6ddd2f34f06" },
+        ImgFile { name: "vocab.json", url: concat_url!(SDXL_TURBO, "/tokenizer/vocab.json"), size: 1_059_962, sha256: "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349" },
+        ImgFile { name: "merges.txt", url: concat_url!(SDXL_TURBO, "/tokenizer/merges.txt"), size: 524_619, sha256: "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a" },
+        // the configs are SDXL base's (pinned, hashed): Turbo's own differ only in `sample_size` and the diffusers version. The
+        // scheduler file is saved as `scheduler_turbo.json`, which tells the engine to use the ancestral sampler (`sdxl.rs`)
+        ImgFile { name: "text_encoder_config.json", url: concat_url!(SDXL_BASE, "/text_encoder/config.json"), size: 565, sha256: "39b8b2e4b1949e36969caa425b6c81c68bace99198dd9078ce05d16ad401fe7f" },
+        ImgFile { name: "unet_config.json", url: concat_url!(SDXL_BASE, "/unet/config.json"), size: 1680, sha256: "30ebc70750223e59006f7f2b4e1e6c102570aa19a9c4ae3e1fbe7591332dbae6" },
+        ImgFile { name: "vae_config.json", url: concat_url!(SDXL_BASE, "/vae/config.json"), size: 642, sha256: "0b331c8ac22ded5f9997a144a575c1d113d6169aff262c353f39015bd24a6264" },
+        ImgFile { name: "scheduler_turbo.json", url: concat_url!(SDXL_BASE, "/scheduler/scheduler_config.json"), size: 479, sha256: "af3e45a949aff8b8341ab8b811429ec03fee857a700a1d9477363e4fff9666e2" },
+        ImgFile { name: "LICENSE.md", url: concat_url!(SDXL_TURBO, "/LICENSE.md"), size: 11_852, sha256: "d6f6b1a4dce5c852bd6d7d9482d002baf0ccdb71e662250b73be9eec8764ee8d" },
+    ],
+    license: "Stability AI Community License",
+    license_url: "https://huggingface.co/stabilityai/sdxl-turbo/blob/71153311d3dbb46851df1931d3ca6e939de83304/LICENSE.md",
+    license_note: "Free for personal and non-commercial use. Commercial use is free only for organizations with less than USD 1 million of yearly revenue and only after registering with Stability AI; the license also has an acceptable use policy and asks that anything you publish with the model says \"Powered by Stability AI\". It does not fit a computer with 8 GB of memory. Pictures are 512 x 512 and can be wrong: the model cannot write readable text and faces may be distorted. Experimental: tested with small synthetic models only, never run on the real weights.",
+    min_ram_mb: 8000,
+    default_steps: 1,
+    max_steps: 4,
+    default_size: 512,
+    sizes: &[512],
+    guidance: 0.0,
+    speed_note: "about 3 to 6 minutes for a 512 x 512 picture in 1 step on a 2-core laptop processor and 1 to 2 minutes more for each extra step (an estimate from the arithmetic of the model, not measured); it needs about 8 GB of free memory, so it does not fit a computer with 8 GB, and the first picture also reads 7 GB from the disk; a faster computer takes less",
     experimental: true,
 },
 ImgEntry {

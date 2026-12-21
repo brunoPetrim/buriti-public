@@ -18,7 +18,9 @@
   }
   function num(n, lang) { return Number(n || 0).toLocaleString(lang, { maximumFractionDigits: 1 }); }
   function secs(ms, lang) { return (Number(ms || 0) / 1000).toLocaleString(lang, { maximumFractionDigits: 1 }) + " s"; }
-  if (typeof module !== "undefined" && module.exports) { module.exports = { filterLines, linesText, num, secs }; }
+  // time to the first word; "-" when the server saw none (an unknown time is never shown as zero)
+  function firstWord(ms, lang) { return ms === null || ms === undefined ? "-" : secs(ms, lang); }
+  if (typeof module !== "undefined" && module.exports) { module.exports = { filterLines, linesText, num, secs, firstWord }; }
   if (typeof document === "undefined" || typeof $ === "undefined" || !$("dev-box")) return;
 
   // ---------- the screen
@@ -44,8 +46,8 @@
   }
   function answersTable(answers) {
     if (!answers.length) return h("p", {}, t("dev_empty"));
-    const head = h("tr", {}, ...["dev_col_time", "dev_col_model", "dev_col_prompt", "dev_col_gen", "dev_col_tps", "dev_col_dur"].map((k) => h("th", { scope: "col" }, t(k))));
-    const rows = answers.slice().reverse().map((a) => h("tr", {}, h("td", {}, when(a.ts)), h("td", {}, a.model), h("td", {}, a.prompt_tokens ? num(a.prompt_tokens, LANG) : "-"), h("td", {}, num(a.tokens, LANG)), h("td", {}, num(a.tps, LANG)), h("td", {}, a.ms ? secs(a.ms, LANG) : "-")));
+    const head = h("tr", {}, ...["dev_col_time", "dev_col_model", "dev_col_prompt", "dev_col_gen", "dev_col_first", "dev_col_tps", "dev_col_dur"].map((k) => h("th", { scope: "col" }, t(k))));
+    const rows = answers.slice().reverse().map((a) => h("tr", {}, h("td", {}, when(a.ts)), h("td", {}, a.model), h("td", {}, a.prompt_tokens ? num(a.prompt_tokens, LANG) : "-"), h("td", {}, num(a.tokens, LANG)), h("td", {}, firstWord(a.first_ms, LANG)), h("td", {}, num(a.tps, LANG)), h("td", {}, a.ms ? secs(a.ms, LANG) : "-")));
     return h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows));
   }
 

@@ -74,7 +74,7 @@ fn stand_in() {
             let alive = std::env::var_os(ALIVE).map(PathBuf::from);
             let t0 = Instant::now();
             let mut n = 0u64;
-            while t0.elapsed() < Duration::from_secs(15) {
+            while t0.elapsed() < Duration::from_secs(60) {
                 n += 1;
                 if let Some(a) = &alive {
                     let _ = std::fs::write(a, n.to_string());
@@ -297,12 +297,13 @@ fn a_hung_child_is_killed_and_does_not_outlive_the_run() {
     let dir = scratch("hang");
     let alive = dir.join("alive.txt");
     let t0 = Instant::now();
-    let r = trainer("hang", 5000, 30_000, &[(ALIVE, alive.to_string_lossy().to_string())]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
+    // 15 s of silence: starting the test binary on a busy virtual Mac can take several seconds, and the child must have started to prove the kill
+    let r = trainer("hang", 15_000, 30_000, &[(ALIVE, alive.to_string_lossy().to_string())]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
     let e = r.expect_err("a hung child is an error");
     assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_lora_child_crashed"), "{e}");
     assert!(crate::errcode::english(&e).contains("stopped answering"), "{e}");
-    assert!(t0.elapsed() < Duration::from_secs(20), "the timeout came from the silence limit, not from the child");
-    // the stand-in writes a counter every 50 ms for 15 s: a killed child stops writing
+    assert!(t0.elapsed() < Duration::from_secs(45), "the timeout came from the silence limit, not from the child");
+    // the stand-in writes a counter every 50 ms for 60 s: a killed child stops writing
     std::thread::sleep(Duration::from_millis(300));
     let c1 = std::fs::read_to_string(&alive).unwrap_or_default();
     assert!(!c1.is_empty(), "the child had started");

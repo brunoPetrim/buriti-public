@@ -158,6 +158,11 @@
   .chip { display:inline-flex; gap:4px; align-items:baseline; font-size:.78rem; line-height:1.4; padding:1px 9px; border-radius:99px; border:1px solid var(--line); background:var(--bg); color:var(--fg); max-width:100%; overflow-wrap:anywhere; }
   .chip .k { color:var(--muted); }
   .chip.warn { background:var(--warn); border-color:var(--warn-line); }
+  .lic-box { margin:12px 0 0; padding:8px 10px; background:var(--warn); border:1px solid var(--warn-line); border-radius:8px; overflow-wrap:anywhere; } .lic-box a { font-size:.85rem; }
+  .lic-box .hint { color:var(--fg); }
+  /* the Close button in the upper corner of a window (the same look as the network window) */
+  .dlg-xbar { position:sticky; top:0; z-index:2; height:0; display:flex; justify-content:flex-end; align-items:flex-start; } .dlg-xbar button { margin:8px; }
+  dialog:has(> .dlg-xbar) h2 { padding-inline-end:6rem; }
   .chip.ok { border-color:var(--accent); }
   /* "fits on this machine" (D132): a real button (it opens the reason as text for touch and keyboard); the state is a word and a symbol, never colour alone */
   button.fitchip { font:inherit; font-size:.78rem; cursor:pointer; position:relative; padding:1px 9px; border-radius:99px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
@@ -241,6 +246,12 @@
   #hm-panel a.hm-a[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
   #hm-panel button[aria-disabled="true"], #hmdlg button[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
   #modelinfo .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #advdlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #advdlg label { display:block; margin:12px 0 4px; }
+  #advdlg textarea { display:block; width:100%; box-sizing:border-box; resize:vertical; min-height:5em; }
+  #advdlg .catfilter { margin:8px 0 0; }
+  #advdlg .adv-name { margin:0; font-size:1rem; }
+  #advdlg .adv-why { margin:6px 0; padding-inline-start:1.2em; }
   #modelinfo h2 { margin:0 0 8px; font-size:1.1rem; }
   #modelinfo .card { margin:8px 0 12px; }
   /* make a model smaller (D124) */
@@ -525,6 +536,7 @@
       <button type="button" role="tab" id="mt-vid" class="subtab" aria-selected="false" aria-controls="mp-vid" tabindex="-1" data-i18n="vid_tab"></button>
     </div>
     <div id="mp-gguf" role="tabpanel" aria-labelledby="mt-gguf">
+    <div class="row"><button class="btn sec" type="button" id="adv-open" aria-haspopup="dialog" data-i18n="adv_btn"></button></div>
     <p class="hint" data-i18n="cat_note"></p>
     <p class="hint" data-i18n="cat_license_note"></p>
     <div id="catfilter" class="catfilter" role="group"></div>
@@ -1189,6 +1201,31 @@
     <button class="btn" id="mi-close" type="button" data-i18n="mi_close"></button>
   </div>
 </dialog>
+<!-- "Tell me what you want to do" (advisor.js), opened from the Models screen -->
+<dialog id="advdlg" aria-labelledby="adv-title">
+  <div class="mi">
+    <h2 id="adv-title" data-i18n="adv_btn"></h2>
+    <p class="hint" id="adv-intro" data-i18n="adv_intro"></p>
+    <form id="adv-form" novalidate>
+      <label for="adv-text" data-i18n="adv_label"></label>
+      <textarea id="adv-text" rows="3" maxlength="2000" dir="auto" data-i18n-ph="adv_ph" aria-describedby="adv-intro"></textarea>
+      <div id="adv-tasks" class="catfilter" role="group" data-i18n-aria="adv_tasks">
+        <button type="button" class="fbadge" data-task="chat" aria-pressed="false" data-i18n="flt_chat"></button>
+        <button type="button" class="fbadge" data-task="docs" aria-pressed="false" data-i18n="flt_docs"></button>
+        <button type="button" class="fbadge" data-task="img" aria-pressed="false" data-i18n="flt_img"></button>
+        <button type="button" class="fbadge" data-task="audio" aria-pressed="false" data-i18n="flt_audio"></button>
+        <button type="button" class="fbadge" data-task="code" aria-pressed="false" data-i18n="flt_code"></button>
+        <button type="button" class="fbadge" data-task="translate" aria-pressed="false" data-i18n="flt_translate"></button>
+      </div>
+      <div class="row">
+        <button class="btn" type="submit" data-i18n="adv_go"></button>
+        <button class="btn sec" type="button" id="adv-close" data-i18n="adv_close"></button>
+      </div>
+    </form>
+    <p id="adv-status" class="hint"></p>
+    <div id="adv-results"></div>
+  </div>
+</dialog>
 <dialog id="qzdlg" aria-labelledby="qz-title">
   <form id="qz-form" class="mi" novalidate>
     <h2 id="qz-title" tabindex="-1"></h2>
@@ -1285,6 +1322,7 @@
 <script src="/i18n5.js"></script>
 <script src="/report.js"></script>
 <script src="/markdown.js"></script>
+<script src="/licence.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const ICONS = {
@@ -1659,7 +1697,7 @@ function renderCatalogInfo(e) {
   else if (e.native_state === "experimental") chips.push(chip("", t("cat_native_exp_chip"), "warn"));
   const facts = [["good", "cat_good", ""], ["use", "cat_bestfor", ""], ["avoid", "cat_avoid", "avoid"]]
     .map(([part, lbl, cls]) => { const x = modelText(e, part); return x ? h("div", { class: cls }, h("span", { class: "k" }, t(lbl) + ":"), x) : null; });
-  return [h("div", { class: "chips" }, chips), h("div", { class: "facts" }, facts)];
+  return [h("div", { class: "chips" }, chips), licenceBox(e.license, e.id), h("div", { class: "facts" }, facts)];
 }
 // what a model accepts as attachments (embedding models are not for chat)
 function acceptsText(e) { return e.embedding ? "" : t(e.audio ? "cat_acc_aud" : e.vision ? "cat_acc_img" : "cat_acc_base"); }
@@ -1784,7 +1822,7 @@ function showModelInfo() {
   const name = file.split(/[\\/]/).pop(), hit = CATALOG.find((e) => (e.file || "").toLowerCase() === name.toLowerCase());
   $("mi-title").textContent = hit ? hit.name : name;
   const body = $("mi-body"), pains = h("div", {});
-  body.replaceChildren(...[hit && acceptsText(hit) ? h("p", {}, acceptsText(hit)) : null, hit && hit.english_best ? h("p", {}, t("chat_en_hint")) : null, hfSourceBox(name), pains].filter(Boolean));
+  body.replaceChildren(...[hit && acceptsText(hit) ? h("p", {}, acceptsText(hit)) : null, hit && hit.english_best ? h("p", {}, t("chat_en_hint")) : null, hit ? licenceBox(hit.license, hit.id) : null, hfSourceBox(name), pains].filter(Boolean));
   renderPains(pains);
   $("modelinfo").showModal();
   $("modelinfo").scrollTop = 0; // always read from the top
@@ -1990,7 +2028,8 @@ function renderSys() {
   if (!SYS) return;
   const s = SYS;
   const gpus = s.gpus.length ? s.gpus.map((g) => `${g.name}${g.vram_mb ? " (" + g.vram_mb + " MB)" : ""} — ${g.hint}`).join("; ") : t("sys_none");
-  $("sys").textContent = `${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
+  setIssueLink(s.version);
+  $("sys").textContent = `${s.version ? "Buriti " + s.version + " · " : ""}${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
     (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path}`);
 }
 // ---------- add a model from Hugging Face by address (D131)
@@ -2027,6 +2066,7 @@ function renderHfRes() {
   box.hidden = !r;
   if (!r) return;
   $("hf-meta").textContent = fmt(t("hf_repo"), { repo: r.repo }) + " · " + (r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown"));
+  { const lb = r.license ? licenceBox(r.license, "") : null; if (lb) $("hf-meta").append(lb); }
   const ul = $("hf-list"); ul.replaceChildren();
   for (const c of r.choices) {
     const btn = h("button", { type: "button", class: "btn sm", "data-hf": c.id, "aria-label": fmt(t("hf_dl_for"), { name: c.name }), onclick: () => hfDownload(c) }, t("hf_dl"));
@@ -2128,7 +2168,8 @@ function hfSourceBox(name) {
   return h("div", { class: "card" }, h("strong", {}, t("hf_src_title")),
     h("p", {}, fmt(t("hf_src_repo"), { repo: s.repo }), " ", h("code", {}, s.page || "")),
     h("p", {}, s.license ? fmt(t("hf_license"), { license: s.license }) : t("hf_license_unknown")),
-    s.sha256 ? h("p", {}, t("hf_src_sha"), " ", h("code", {}, s.sha256)) : null,
+    s.license ? licenceBox(s.license, "") : null,
+    s.sha256? h("p", {}, t("hf_src_sha"), " ", h("code", {}, s.sha256)) : null,
     h("p", { class: "hint" }, t("hf_src_note")));
 }
 
@@ -2273,6 +2314,20 @@ $("qz-form").onsubmit = async (ev) => {
 };
 $("qz-cancel").onclick = () => { $("qz-cancel").disabled = true; $("qz-cancel").textContent = t("qz_cancelling"); post("/quantize/cancel").catch(() => {}); };
 $("qz-close").onclick = () => $("qzdlg").close();
+// A second way out, in the upper corner: it does exactly what Escape does (the "cancel" event, then close). The buttons at the bottom stay.
+function addCloseX(dlg) {
+  if (!dlg || dlg.querySelector(":scope > .dlg-xbar")) return;
+  const bar = document.createElement("div"); bar.className = "dlg-xbar";
+  const b = document.createElement("button"); b.type = "button"; b.className = "btn sec sm"; b.setAttribute("data-i18n", "qz_close"); b.textContent = t("qz_close");
+  b.onclick = () => { if (dlg.dispatchEvent(new Event("cancel", { cancelable: true }))) dlg.close(); };
+  bar.append(b); dlg.prepend(bar);
+}
+for (const id of ["modelinfo", "advdlg", "qzdlg", "trdlg"]) addCloseX($(id));
+// New issue on GitHub: the title starts with the running version, in English
+function setIssueLink(version) {
+  const a = document.querySelector('a[data-i18n="help_fb_link_new"]');
+  if (a && version) a.href = "https://github.com/brunoPetrim/buriti-public/issues/new?title=" + encodeURIComponent("[Buriti " + version + "] ");
+}
 $("qzdlg").addEventListener("close", () => { if (!$("qzdlg").open) QZ = null; }); // not when it was already reopened
 // called at every poll: updates the bar and the numbers IN PLACE (nothing is rebuilt), and reports the end once
 function qzSync() {
@@ -3376,10 +3431,12 @@ $("chat-form").onsubmit = async (ev) => {
   // speed (D85): estimated from the chunks while generating, exact at the end from the engine's token count
   const speed = h("div", { class: "hint speed", "aria-hidden": "true" });
   let first = 0, last = 0, chunks = 0, used = 0;
+  const asked0 = performance.now(); // P25: the wait for the first word of the answer is counted from here (search and model load included)
   const showSpeed = (n, until) => {
     if (n < 2 || until <= first) return;
     const tps = ((n - 1) / ((until - first) / 1000)).toLocaleString(LANG, { maximumFractionDigits: 1 });
-    speed.textContent = fmt(t("rs_speed"), { tps, n });
+    const secs = ((first - asked0) / 1000).toLocaleString(LANG, { maximumFractionDigits: 1 });
+    speed.textContent = fmt(t("rs_speed"), { tps, n }) + " · " + fmt(t("rs_first"), { secs });
     if (!speed.isConnected) out.append(speed);
   };
   try {
@@ -4019,6 +4076,7 @@ function mlxCard(e, isRec) {
     h("div", { class: "row", style: "margin-top:6px" },
       chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip("", fmt(t("mlx_quant"), { bits: e.bits, group: e.group })),
       chip(t("cat_ctx"), String(e.ctx)), e.released ? chip(t("cat_released"), fmtMonth(e.released)) : null, chip(t("cat_license"), lic)),
+    licenceBox(e.license, e.id, e.license_url),
     e.fit ? fitBlock(e.fit, "mlx:" + e.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(e.size) + " · " + fmt(t("mlx_files"), { n: e.files })),
     e.note_key && I18N.en[e.note_key] ? h("div", { class: "hint" }, t(e.note_key)) : null,
@@ -4093,6 +4151,7 @@ function mlxhRender(force) {
       const lic = r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown");
       $("mlxh-chips").replaceChildren(chip(t("mlxl_arch"), r.arch), chip("", r.quant === "unknown" ? t("mlxh_q_unknown") : t("mlxl_q_" + r.quant)), chip("", fmt(t("mlxl_layers"), { n: r.layers })), chip(t("cat_ctx"), String(r.ctx)),
         chip("", fmtGB(r.size)), chip("", lic), h("a", { href: r.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
+      { const lb = r.license ? licenceBox(r.license, "") : null; if (lb) $("mlxh-chips").append(lb); }
       $("mlxh-verify").textContent = r.installed ? t("mlxh_installed") : t("mlxh_verify");
       $("mlxh-act").replaceChildren(...(r.installed ? [] : [mlxBtn(t("hf_dl"), fmt(t("hf_dl_for"), { name: r.repo }), mlxhDownload)]));
     }
@@ -4119,6 +4178,7 @@ function mlxAddedCard(a) {
     h("div", { class: "cat-title" }, h("strong", {}, name), h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have"))),
     h("div", { class: "row", style: "margin-top:6px" }, lic ? chip("", lic) : null, src.revision ? chip("", String(src.revision).slice(0, 8)) : null,
       src.page ? h("a", { href: src.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
+    src.license ? licenceBox(src.license, "") : null,
     a.fit ? fitBlock(a.fit, "mlxa:" + a.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
     h("div", { class: "hint" }, t("mlx_native_note")),
@@ -4310,6 +4370,7 @@ function stCard(e, isRec) {
     h("div", { class: "row", style: "margin-top:6px" },
       chip(t("cat_params"), String(+Number(e.params_b).toFixed(2)) + " B"), chip(t("st_weights"), e.dtype), chip(t("cat_ctx"), String(e.ctx)),
       e.langs ? chip(t("cat_langs"), e.langs) : null, e.released ? chip(t("cat_released"), fmtMonth(e.released)) : null, chip(t("cat_license"), lic)),
+    licenceBox(e.license, e.id, e.license_url),
     stEvidence(e),
     e.fit ? fitBlock(e.fit, "st:" + e.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmt(t("st_size"), { dl: fmtGB(e.size), ram: fmtGB(e.ram) }) + " · " + fmt(t("mlx_files"), { n: e.files })),
@@ -4327,6 +4388,7 @@ function stAddedCard(a) {
     h("div", { class: "cat-title" }, h("strong", {}, name), h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have"))),
     h("div", { class: "row", style: "margin-top:6px" }, lic ? chip("", lic) : null, src.revision ? chip("", String(src.revision).slice(0, 8)) : null,
       src.page ? h("a", { href: src.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
+    src.license ? licenceBox(src.license, "") : null,
     a.fit ? fitBlock(a.fit, "sta:" + a.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
     h("div", { class: "hint" }, t("mlx_native_note")),
@@ -4451,6 +4513,7 @@ function sthRender(force) {
       const lic = r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown");
       $("sth-chips").replaceChildren(chip(t("mlxl_arch"), r.arch), chip("", t("mlxl_q_float")), chip("", fmt(t("mlxl_layers"), { n: r.layers })), chip(t("cat_ctx"), String(r.ctx)),
         chip("", fmtGB(r.size)), chip("", lic), h("a", { href: r.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
+      { const lb = r.license ? licenceBox(r.license, "") : null; if (lb) $("sth-chips").append(lb); }
       $("sth-verify").textContent = r.installed ? t("mlxh_installed") : t("mlxh_verify");
       $("sth-act").replaceChildren(...(r.installed ? [] : [h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("hf_dl_for"), { name: r.repo }), onclick: sthDownload }, t("hf_dl"))]));
     }
@@ -4517,5 +4580,6 @@ applyLang(); tab("chat");
 <script src="/lora.js"></script>
 <script src="/autostart.js"></script>
 <script src="/json-answer.js"></script>
+<script src="/advisor.js"></script>
 </body>
 </html>

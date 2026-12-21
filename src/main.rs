@@ -1,3 +1,4 @@
+mod advisor;
 mod anthropic;
 mod attach;
 mod audio;

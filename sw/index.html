@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Faili moja ya kuendesha ya takriban MB 16 hadi 20. Mazungumzo yako huhifadhiwa yakiwa yamesimbwa kwenye kompyuta yako. Hakuna telemetria: mtandao hutumika tu unapobofya upakuaji.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Hazina ya GitHub</a> <a class="btn secondary" href="#build">Jenga kutoka kwenye msimbo chanzo</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Jinsi ya kuanza, kwa hatua tatu">
       <li data-i18n="c03036f4"><strong>Ipate.</strong> Faili moja la kuendesha la takriban MB 16 hadi 20, linalojengwa kutoka msimbo chanzo kwa dakika chache (tazama <a href="#build">Jenga kutoka chanzo</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> iko sawa na llama.cpp au juu yake kwenye miundo yote 12 (101 hadi 184%). <strong>Uzalishaji</strong> uko kati ya 91 na 109% ya llama.cpp, yaani karibu lakini haujaongoza.</li>
       <li data-i18n="1c717d01">Uzito wa miundo ya Q4_K, Q6_K, Q8_0 na Q5_0 hupangwa upya kuwa safu zinazopishana wakati modeli inapopakiwa. Jedwali la awali kwenye ukurasa huu, lenye prefill ya 66% na 69% kwa daraja la 1.5B, limebadilishwa na hili.</li>
       <li data-i18n="459bd971">Laptop inayotumika kupima hupunguza kasi inapopata joto: msingi wa llama.cpp wenyewe ulishuka kutoka takriban 82/28 tok/s (prefill/uzalishaji, Qwen 0.5B) ukiwa baridi hadi takriban 57/19 ukiwa moto. Ndiyo maana kila ulinganisho huchanganywa kwa zamu na kuendeshwa ukiwa baridi.</li>
-      <li data-i18n="0a20983f">Havikupimwa: mzigo wa ziada wa Ollama yenyewe, kasi kwenye ARM64, CPU yoyote isipokuwa hii (hapa hakuna AVX-VNNI wala AVX-512), muktadha mrefu (prompt ina takriban tokeni 560) na, zaidi ya sampuli ndogo, ubora wa njia za Q8_0 na Q5_0 zilizopakiwa upya ukilinganishwa na llama.cpp.</li>
+      <li data-i18n="15d7defe">Havikupimwa: mzigo wa ziada wa Ollama yenyewe, muktadha mrefu (prompt ina takriban tokeni 560), kompyuta au simu halisi ya ARM na, zaidi ya sampuli ndogo, ubora wa njia za Q8_0 na Q5_0 zilizopakiwa upya ukilinganishwa na llama.cpp. Laptop iliyo hapo juu haina AVX-VNNI wala AVX-512; CPU nyingine zilionekana tu kwenye mashine za CI zinazoshirikiwa (jedwali hapa chini).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Mashine za CI zinazoshirikiwa, 2026-12-20, toleo 0.8.8: injini yenyewe kama asilimia ya llama.cpp b13526 kwenye mashine pepe ileile, prefill / utoaji (zaidi ya 100 inamaanisha injini yenyewe ilikuwa na kasi zaidi). CPU pekee, nyuzi zilezile, raundi 5 zilizopishana, wastani wa kati (median), ujenzi wa maendeleo, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Mashine</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (pepe)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (CPU kadhaa)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Hizi ni mashine pepe zinazoshirikiwa, utekelezaji mmoja kila moja, na katika seli nyingi raundi zinatofautiana kwa zaidi ya 20%: zisome kama dokezo, si kama benchmark. CPU za x86-64 zilitofautiana kati ya modeli (zenye na zisizo na AVX-512). Vitambulisho vya tokeni vililingana na llama.cpp katika utekelezaji wote 12; uwezekano wa Gemma 3 1B ulitofautiana zaidi ya kawaida na unakaguliwa dhidi ya faili ya float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Ramani ya njia na mapungufu</h2>
     <h3 data-i18n="8f99072d">Mapungufu ya leo</h3>
     <ul>
-      <li data-i18n="355678f1">Imejaribiwa kwa mkono kwenye <strong>kompyuta moja ya Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon ziliendeshwa tu kwenye mashine pepe za CI (raundi moja kwenye runner za kushirikiwa: bila madai ya kasi, nyingi ni modeli ndogo, bila GPU halisi, bila matumizi ya mtu).</li>
+      <li data-i18n="a6f99286">Imejaribiwa kwa mkono kwenye <strong>kompyuta moja ya Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon ziliendeshwa tu kwenye mashine pepe za CI (runner za kushirikiwa, nyingi ni modeli ndogo, bila GPU halisi, bila matumizi ya mtu).</li>
       <li data-i18n="cfcb7821">Usaidizi wa GPU umepimwa kwenye kadi moja ya kiwango cha chini tu.</li>
       <li data-i18n="43250925">Bado hakuna faili zilizojengwa tayari, kisakinishi wala utiaji saini wa msimbo.</li>
       <li data-i18n="91936da2">Miundo ya MLX (macOS pekee) ilijengwa na kujaribiwa kwenye Windows kwa faili za majaribio; miundo halisi ya Qwen3 MLX iliendeshwa kwenye CI kwenye runner ya macOS, lakini hakuna aliyeitumia kwa mkono kwenye Mac.</li>
-      <li data-i18n="cb6966fc">Bado haipo katika toleo hili la programu: speculative decoding kwa modeli ya rasimu na modeli maalum zenye majina. Kila kitu kilichowekwa alama "mpya katika 0.6.0" kwenye ukurasa huu (Buriti CLI, API zinazooana na Anthropic na za muundo wa Ollama, kichupo cha Safetensors, continuous batching, kurudi kiotomatiki kwa llama.cpp) ni kipya na kimejaribiwa kidogo kuliko kilichobaki; hakuna kati ya hivyo kilichojaribiwa kwa wateja halisi wa wahusika wengine au kwenye Mac. Ufikiaji wa mtandao, kichaguzi cha GPU na mfululizo wa "Tusaidie kujaribu Buriti" wa 0.7.0 ni vipya zaidi bado: havijawahi kujaribiwa kwenye kompyuta ya pili, kwenye kivinjari halisi au kwa kisoma skrini.</li>
-      <li data-i18n="ccec4ad9">Kwenye ARM64 kerneli zilizopakiwa upya za 0.6.0 zilithibitishwa kuwa sahihi kwa uigaji pekee: hakuna kilichoendeshwa kwenye vifaa vya ARM, kwa hivyo kasi ya ARM haijulikani na namba zilizo hapo juu bado zinaelezea kerneli za awali.</li>
-      <li data-i18n="c86b71c7">Kwenye ARM64 injini yenyewe ni sahihi (imethibitishwa kwa uigaji, ujenzi mtambuka, jaribio la ndani na runner za CI) lakini ni polepole wazi kuliko llama.cpp: hakuna simu halisi, Raspberry Pi wala mashine ya Windows ARM iliyojaribiwa, na namba za kasi zinatoka kwenye runner za CI zinazoshirikiwa.</li>
+      <li data-i18n="01922383">Kwenye ARM64 injini yenyewe ilipimwa tu kwenye mashine za CI zinazoshirikiwa: kwenye ARM Linux ilichakata prompt kwa kasi kuliko llama.cpp na ilitoa maandishi kwa 80 hadi 85% ya kasi yake; kwenye Apple M1 pepe ilikuwa kati ya 50% na 111%. Hakuna simu halisi, Raspberry Pi, Mac wala mashine ya Windows ARM iliyojaribiwa na mtu.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">Iliyopangwa</h3>
     <ul>
       <li data-i18n="1d985d98">Kasi ya prefill kwa miundo ya 1B hadi 3B: kernels zenye maagizo machache kwa kila multiply-accumulate, AVX-VNNI, ujenzi wa release wa LTO na kupima upya Llama 3.2 3B.</li>
-      <li data-i18n="6df87f42">NEON: kupima kernels mpya za <code>sdot</code> kwenye ARM halisi, kisha kuleta kasi karibu na llama.cpp (uzito uliopakiwa upya, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: kuziba pengo katika utoaji, na katika uchakataji wa prompt kwenye CPU zisizo na <code>i8mm</code> (kama vile Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: jaribio la kwanza halisi kwa mkono kwenye Mac (miundo midogo, logits dhidi ya muundo wa float, gumzo, kasi); kisha familia zaidi za miundo.</li>
       <li data-i18n="67c9d379">API: modeli zaidi za tool-calling; kujaribu wahariri halisi na wateja halisi wa Anthropic na Ollama; anwani za Hugging Face katika <code>/api/pull</code> ya muundo wa Ollama.</li>
       <li data-i18n="8e290d26">Injini yenyewe: kupima continuous batching kwenye mashine tulivu (hadi sasa kwenye iliyopakiwa pekee), kisha <code>keep_alive</code> na mwonekano wa modeli zilizopakiwa.</li>

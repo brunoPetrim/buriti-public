@@ -23,8 +23,10 @@ pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
 mod repack_ik;
+mod loadmem;
 mod slots;
 mod warm;
+mod chat_stash; // the KV of the conversation left behind, in memory (P25)
 mod prefix_cache;
 #[cfg(test)]
 mod prefix_cache_tests;
@@ -1399,6 +1401,13 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         sess.img_key = 0;
         sess.lora_key = model.lora_key();
     }
+    // the conversation left behind (P25, memory only): keep it before this prompt overwrites it, take it back if it fits better
+    if gpu.is_none() && media.is_none() {
+        let n = chat_stash::switch(sess, &prompt, model.lora_key());
+        if n > 0 {
+            eprintln!("[native] previous conversation: {n} tokens taken back from memory");
+        }
+    }
     // saved conversation state (A28): text on the CPU only; it fills the cache before the reuse below looks at it
     let conv = crate::convstate::current().filter(|_| gpu.is_none() && media.is_none());
     if let Some(c) = &conv {
@@ -1545,7 +1554,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     let mut gov = spec::Governor::default();
     // the draft model of this request (draft.rs), when the engine has one: its proposal is preferred, the lookup is the fallback
     let drafter = if spec_on { draft::current() } else { None };
-    let mut dgov = spec::Governor::for_draft_model();
+    // the draft model is also judged by the clock (P25): it stops when it costs more than it saves; the output is the same
+    let mut dgov = spec::Governor::for_draft_model().timed(spec::clock_on());
     let mut pend: Option<spec::Pending> = None;
     // continuous batching (batch.rs): the plain one-token forward below may be computed together with other requests of this model
     let mut bt = batch::Member::join(model, gpu.is_none() && media.is_none());
@@ -1678,12 +1688,16 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             // wrong guess (or the draft ran out): this token is the one the plain loop would have, forward it normally
             let g = if p.by_model { &mut dgov } else { &mut gov };
             g.outcome(p.draft.len(), p.a);
+            if p.by_model {
+                dgov.draft_pass(p.secs, 1 + p.a);
+            }
             pend = None;
         }
         // look for a draft (from the draft model, else in the text so far: the prompt and what was generated), verify it in ONE batched pass
         if spec_on {
             let try_model = drafter.is_some() && dgov.want_draft();
-            let try_lookup = gov.want_draft() && !mtp_on;
+            // while the clock still times plain passes for the draft model, nothing drafts (a few tokens at the start of a request)
+            let try_lookup = !(drafter.is_some() && dgov.calibrating()) && gov.want_draft() && !mtp_on;
             let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated));
             if room > 0 && (try_model || try_lookup) {
                 let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
@@ -1691,9 +1705,13 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 seq.push(next);
                 let mut by_model = false;
                 let mut draft = Vec::new();
+                let t_draft = Instant::now();
                 if let (true, Some(d)) = (try_model, drafter.as_ref()) {
                     draft = d.propose_with(model, sess, &seq, dgov.max_draft().min(room));
                     by_model = !draft.is_empty();
+                    if !by_model {
+                        dgov.draft_pass(t_draft.elapsed().as_secs_f64(), 0);
+                    }
                 }
                 if draft.is_empty() && try_lookup {
                     draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
@@ -1707,7 +1725,7 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                     model.forward_spec_rows(sess, &batch, pos, &mut rows).expect("speculative pass");
                     sess.tokens.push(next);
                     model.logits_from_hidden(sess, &rows[..model.cfg.n_embd]);
-                    pend = Some(spec::Pending { draft, rows, a: 0, by_model });
+                    pend = Some(spec::Pending { draft, rows, a: 0, by_model, secs: t_draft.elapsed().as_secs_f64() });
                     continue;
                 }
             }
@@ -1726,7 +1744,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             sess.tokens.push(next);
             continue;
         }
+        let t_plain = Instant::now();
         bt.decode(model, sess, next, pos); // = model.forward(sess, next, pos, true), possibly shared with other requests
+        if drafter.is_some() {
+            dgov.plain_pass(t_plain.elapsed().as_secs_f64());
+        }
         sess.tokens.push(next);
     }
     if let Some(p) = pend.take() {
@@ -1782,7 +1804,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     #[cfg(test)]
     spec::record_draft(&dgov);
     if dgov.drafts > 0 {
-        eprintln!("[native] draft model: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", dgov.drafts, dgov.proposed, dgov.accepted, 100.0 * dgov.accepted as f32 / dgov.proposed.max(1) as f32);
+        let why = if dgov.too_slow { "; stopped: drafting was slower than plain decoding" } else { "" };
+        eprintln!("[native] draft model: {} drafts, {} tokens proposed, {} accepted ({:.0}%){why}", dgov.drafts, dgov.proposed, dgov.accepted, 100.0 * dgov.accepted as f32 / dgov.proposed.max(1) as f32);
     }
     if gov.drafts > 0 {
         eprintln!("[native] speculative: {} drafts, {} tokens proposed, {} accepted ({:.0}%)", gov.drafts, gov.proposed, gov.accepted, 100.0 * gov.accepted as f32 / gov.proposed.max(1) as f32);

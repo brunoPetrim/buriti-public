@@ -97,7 +97,7 @@
     <p data-i18n="3463c83b" class="sub">Fáìlì aláṣẹ kan tó tó 16 sí 20 MB. A fi àwọn ìjíròrò rẹ pamọ́ ní ìfarasìn sórí kọ̀ǹpútà rẹ. Kò sí telemetry: a máa lo nẹ́tíwọ́ọ̀kì nìkan nígbà tí o bá tẹ ìgbàsílẹ̀.</p>
     <div class="btns-row">
       <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Ibi ìpamọ́ GitHub</a> <a class="btn secondary" href="#build">Kọ́ láti orísun kóòdù</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.8.8</strong>
+      <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Bí a ṣe ń bẹ̀rẹ̀, ní ìgbésẹ̀ mẹ́ta">
       <li data-i18n="c03036f4"><strong>Gbà á.</strong> Fáìlì ìṣiṣẹ́ kan tó tó MB 16 sí 20, tí a kọ́ láti orísun ní ìṣẹ́jú díẹ̀ (wo <a href="#build">Kọ́ láti orísun</a>).</li>
@@ -638,8 +638,20 @@ buriti help [command]       every command, option and example</code></pre></div>
       <li data-i18n="6903bb2e"><strong>Prefill</strong> dọ́gba pẹ̀lú llama.cpp tàbí ju u lọ lórí gbogbo àwọn àwòṣe 12 (101 sí 184%). <strong>Ìṣẹ̀dá</strong> wà láàrin 91 sí 109% ti llama.cpp, ìyẹn ni pé ó súnmọ́ ṣùgbọ́n kò tíì ṣáájú.</li>
       <li data-i18n="1c717d01">A tún àwọn ìwúwo ọ̀nà Q4_K, Q6_K, Q8_0 àti Q5_0 kó jọ sí àwọn ìlà tó ń paro nígbà tí a bá gbé àwòṣe wọlé. Tábìlì àtẹ̀yìnwá lórí ojú-ìwé yìí, pẹ̀lú prefill 66% àti 69% fún ẹgbẹ́ 1.5B, ni èyí rọ́pò.</li>
       <li data-i18n="459bd971">Laptop tí a fi ń wọn nǹkan máa ń dín ìyára kù nígbà tó bá gbóná: ìpìlẹ̀ llama.cpp fúnrarẹ̀ lọ sílẹ̀ láti nǹkan bí 82/28 tok/s (prefill/ìṣẹ̀dá, Qwen 0.5B) nígbà tútù sí nǹkan bí 57/19 nígbà gbígbóná. Ìdí nìyẹn tí a fi ń ṣe gbogbo ìfiwéra ní àfidípò-fidípò tí a sì ń ṣe é ní tútù.</li>
-      <li data-i18n="0a20983f">A kò wọ̀n: ẹrù àfikún Ollama fúnra rẹ̀, ìyára lórí ARM64, CPU èyíkéyìí yàtọ̀ sí èyí (kò sí AVX-VNNI tàbí AVX-512 níbí), àwọn àyíká gígùn (prompt jẹ́ nǹkan bí tokens 560) àti, lẹ́yìn àpẹẹrẹ kékeré, dídára àwọn ọ̀nà Q8_0 àti Q5_0 tí a tún ṣe àkópọ̀ rẹ̀ ní ìfiwéra pẹ̀lú llama.cpp.</li>
+      <li data-i18n="15d7defe">A kò wọ̀n: ẹrù àfikún Ollama fúnra rẹ̀, àwọn àyíká gígùn (prompt jẹ́ nǹkan bí tokens 560), kọ̀ǹpútà tàbí fóònù ARM gidi àti, lẹ́yìn àpẹẹrẹ kékeré, dídára àwọn ọ̀nà Q8_0 àti Q5_0 tí a tún ṣe àkópọ̀ rẹ̀ ní ìfiwéra pẹ̀lú llama.cpp. Kọ̀ǹpútà alágbèéká òkè kò ní AVX-VNNI tàbí AVX-512; àwọn processor mìíràn ni a rí lórí àwọn ẹ̀rọ CI tí a pín nìkan (tábìlì ìsàlẹ̀).</li>
     </ul>
+    <div class="tbl">
+      <table>
+        <caption data-i18n="dc1c9534">Àwọn ẹ̀rọ CI tí a pín, 2026-12-20, ẹ̀yà 0.8.8: ẹ̀rọ tiwa gẹ́gẹ́ bí ìdá ọgọ́rùn-ún llama.cpp b13526 lórí ẹ̀rọ àfarawé kan náà, prefill / ìṣẹ̀dá (ju 100 lọ túmọ̀ sí pé ẹ̀rọ tiwa yára jù). CPU nìkan, àwọn thread kan náà, ìyípo 5 tí a ṣe ní pàṣípààrọ̀, àwọn àárín (median), ìkọ́ ìdàgbàsókè, Q4_K_M</caption>
+        <thead><tr><th data-i18n="65bb1b78">Ẹ̀rọ</th><th translate="no">Qwen 2.5 0.5B</th><th translate="no">Qwen3 0.6B</th><th translate="no">Llama 3.2 1B</th><th translate="no">Gemma 3 1B</th></tr></thead>
+        <tbody>
+          <tr><td data-i18n="c8bd04bc">Linux ARM64 (Neoverse N2)</td><td translate="no">261 / 80</td><td translate="no">188 / 83</td><td translate="no">155 / 85</td><td translate="no">264 / 84</td></tr>
+          <tr><td data-i18n="86652664">macOS Apple M1 (àfojúrí)</td><td translate="no">96 / 111</td><td translate="no">50 / 64</td><td translate="no">57 / 83</td><td translate="no">95 / 73</td></tr>
+          <tr><td data-i18n="1016253b">Linux x86-64 (ọ̀pọ̀ processor)</td><td translate="no">189 / 128</td><td translate="no">58 / 145</td><td translate="no">109 / 100</td><td translate="no">131 / 118</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p data-i18n="c176ee97">Ìwọ̀nyí jẹ́ àwọn ẹ̀rọ àfarawé tí a pín, ìṣiṣẹ́ kan ṣoṣo lórí ọ̀kọ̀ọ̀kan, nínú ọ̀pọ̀ sẹ́ẹ̀lì àwọn ìyípo sì yàtọ̀ ju 20% lọ: kà wọ́n bí àmì, kì í ṣe bí benchmark. Àwọn processor x86-64 yàtọ̀ láàárín àwọn àwòṣe (pẹ̀lú àti láìsí AVX-512). Àwọn id token bá llama.cpp mu nínú gbogbo ìṣiṣẹ́ 12; àwọn ìṣeéṣe Gemma 3 1B yàtọ̀ ju ti àtẹ̀yìnwá lọ, a sì ń ṣàyẹ̀wò wọn pẹ̀lú fáìlì float.</p>
 
     <div class="tbl">
       <table>
@@ -730,18 +742,16 @@ buriti help [command]       every command, option and example</code></pre></div>
     <h2 data-i18n="78c2424e">Àwòrán ọ̀nà àti àwọn ààlà</h2>
     <h3 data-i18n="8f99072d">Àwọn ààlà lónìí</h3>
     <ul>
-      <li data-i18n="355678f1">A ṣe àyẹ̀wò rẹ̀ pẹ̀lú ọwọ́ lórí <strong>kọ̀ǹpútà Windows 10 kan</strong>. Linux x86-64, Linux ARM64 àti macOS Apple Silicon ṣiṣẹ́ nínú àwọn ẹ̀rọ àìrí CI nìkan (ìyípo kan lórí àwọn runner tí a pín: kò sí ìgbéraga nípa ìyára, pàápàá jù lọ àwọn àwòṣe kéékèèké, kò sí GPU gidi, kò sí lílò látọwọ́ ènìyàn).</li>
+      <li data-i18n="a6f99286">A ṣe àyẹ̀wò rẹ̀ pẹ̀lú ọwọ́ lórí <strong>kọ̀ǹpútà Windows 10 kan</strong>. Linux x86-64, Linux ARM64 àti macOS Apple Silicon ṣiṣẹ́ nínú àwọn ẹ̀rọ àìrí CI nìkan (àwọn runner tí a pín, pàápàá jù lọ àwọn àwòṣe kéékèèké, kò sí GPU gidi, kò sí lílò látọwọ́ ènìyàn).</li>
       <li data-i18n="cfcb7821">A wọn àtìlẹ́yìn GPU lórí káàdì kékeré kan ṣoṣo.</li>
       <li data-i18n="43250925">Kò tíì sí àwọn fáìlì tí a ti kọ́ sílẹ̀, olùfisílẹ̀ tàbí ìbuwọ́lùú kóòdù síbẹ̀.</li>
       <li data-i18n="91936da2">A kọ́ àwọn àwòṣe MLX (macOS nìkan) a sì dán wọn wò lórí Windows pẹ̀lú àwọn fáìlì ìdánwò; àwọn àwòṣe Qwen3 MLX gidi ṣiṣẹ́ nínú CI lórí runner macOS, ṣùgbọ́n ẹnikẹ́ni kò tíì lò wọ́n pẹ̀lú ọwọ́ lórí Mac.</li>
-      <li data-i18n="cb6966fc">Kò tíì sí nínú ẹ̀yà ètò yìí: speculative decoding pẹ̀lú àwòṣe àkọ́sílẹ̀ àti àwọn àwòṣe àdáni tí a fún lórúkọ. Gbogbo ohun tí a samisi "tuntun nínú 0.6.0" lórí ojú-ìwé yìí (Buriti CLI, àwọn API tó ṣe é lò pẹ̀lú Anthropic àti ní ìlànà Ollama, táàbù Safetensors, continuous batching, yíyí padà aládàáṣiṣẹ́ sí llama.cpp) jẹ́ tuntun ó sì ti ní ìdánwò díẹ̀ ju àwọn yòókù; a kò dán èyíkéyìí wò pẹ̀lú àwọn oníbàárà ẹnìkẹta gidi tàbí lórí Mac. Wíwọlé nípasẹ̀ nẹ́tíwọ́ọ̀kì, olùyàn GPU àti àkójọ àyẹ̀wò "Ràn wá lọ́wọ́ láti dán Buriti wò" ti 0.7.0 tún jẹ́ tuntun jù bẹ́ẹ̀ lọ: a kò tíì dán wọn wò lórí kọ̀ǹpútà kejì, nínú aṣàwákiri gidi tàbí pẹ̀lú olùkàwé ojú-ìbòjú.</li>
-      <li data-i18n="ccec4ad9">Lórí ARM64, a ti fi hàn pé àwọn kernel tí a tún tò ti 0.6.0 tọ́ pẹ̀lú ìfarawé nìkan: kò sí ohun tó ṣiṣẹ́ lórí ohun èlò ARM, nítorí náà a kò mọ iyára ARM àti àwọn nọ́ńbà lókè ṣì ń ṣàpèjúwe àwọn kernel àtijọ́.</li>
-      <li data-i18n="c86b71c7">Lórí ARM64 ẹ̀rọ tiwa tọ́ (a jẹ́rìí rẹ̀ nípasẹ̀ ìmúrasílẹ̀, ìkọ́ àgbélébùú, ìdánwò ara-ẹni àti àwọn runner CI) ṣùgbọ́n ó lọ́ra gbangba ju llama.cpp: a kò dán fóònù gidi, Raspberry Pi tàbí ẹ̀rọ Windows ARM kankan wò, àwọn nọ́mbà ìyára sì wá láti àwọn runner CI tí a pín.</li>
+      <li data-i18n="01922383">Lórí ARM64 a wọn ẹ̀rọ tiwa lórí àwọn ẹ̀rọ CI tí a pín nìkan: lórí ARM Linux ó ṣiṣẹ́ prompt yára ju llama.cpp lọ, ó sì ṣẹ̀dá ní 80 sí 85% ìyára rẹ̀; lórí Apple M1 àfojúrí kan ó wà láàárín 50% àti 111%. Kò sí ènìyàn tó dán fóònù gidi, Raspberry Pi, Mac tàbí ẹ̀rọ Windows ARM kankan wò.</li>
     </ul>
     <h3 data-i18n="9cbe42aa">A gbèrò</h3>
     <ul>
       <li data-i18n="1d985d98">Ìyára prefill fún àwọn àwòṣe 1B sí 3B: àwọn kernels pẹ̀lú ìtọ́ni tó kéré fún multiply-accumulate kọ̀ọ̀kan, AVX-VNNI, ìkọ́ release LTO àti títún Llama 3.2 3B wọ̀n.</li>
-      <li data-i18n="6df87f42">NEON: wọn àwọn kernel <code>sdot</code> tuntun lórí ARM gidi, lẹ́yìn náà mú ìyára súnmọ́ llama.cpp (ìwúwo tí a tún di pọ̀, <code>i8mm</code>).</li>
+      <li data-i18n="18df60dc">ARM64: dí àlàfo nínú ìṣẹ̀dá, àti nínú ṣíṣiṣẹ́ prompt lórí àwọn processor tí kò ní <code>i8mm</code> (bí Apple M1).</li>
       <li data-i18n="d09a9f11">MLX: ìdánwò gidi àkọ́kọ́ pẹ̀lú ọwọ́ lórí Mac (àwọn àwòṣe kékeré, logits ní ìfiwéra pẹ̀lú àwòṣe float, ìfọ̀rọ̀wérọ̀, ìyára); lẹ́yìn náà àwọn ẹbí àwòṣe síwájú sí i.</li>
       <li data-i18n="67c9d379">API: àwọn àwòṣe tool-calling púpọ̀ sí i; dán àwọn olùṣàtúnṣe gidi àti àwọn oníbàárà Anthropic àti Ollama gidi wò; àwọn àdírẹ́sì Hugging Face nínú <code>/api/pull</code> ní ìlànà Ollama.</li>
       <li data-i18n="8e290d26">Ẹ́ńjìnnì tirẹ̀: wọn continuous batching lórí ẹ̀rọ tó parọ́rọ́ (títí di ìsinsìnyí lórí èyí tó ní ẹrù nìkan), lẹ́yìn náà <code>keep_alive</code> àti ìwòye àwọn àwòṣe tí a gbé sílẹ̀.</li>

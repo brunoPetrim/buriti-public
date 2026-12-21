@@ -237,7 +237,6 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     // the same repacking as the other families: layer matrices only, never the embedding or the output. A file larger than half the
     // RAM stays in the mapping (D90), which the caller already decided (`repack` is false then).
     if repack {
-        let mut released: Vec<(usize, usize)> = Vec::new();
         for l in layers.iter_mut() {
             let mut ts: Vec<&mut Tensor> = vec![&mut l.wkv_a, &mut l.wo];
             match &mut l.q {
@@ -254,15 +253,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
                 }
             }
             for t in ts {
-                let b = t.try_repack(&g.mmap);
-                if b > 0 {
-                    released.push((t.off, b));
-                }
-            }
-        }
-        for &(o, n) in &released {
-            if g.mmap.is_map() {
-                release_pages(&g.mmap, o, n);
+                t.repack_release(&g);
             }
         }
     }

@@ -229,6 +229,7 @@
       h("div", { class: "hint", style: "margin-top:8px" }, T("img_size", { dl: gb(e.size), ram: mbText(e.ram_mb) })),
       h("div", { class: "hint" }, T("img_license_line")),
       licNote ? h("div", { class: "hint" }, licNote) : null,
+      typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,
       h("div", { class: "hint" }, T("img_speed_label", { note: speed })),
       h("div", { class: "row" }, ...acts));
   }

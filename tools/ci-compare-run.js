@@ -342,6 +342,8 @@ async function pairedSpeed({ app, llamaBin, llamaRoot, modelFile, threads, round
   const res = { status: "measured", rounds: [], conditions: `llama-bench -p 512 -n ${genTokens} -r 1 -t ${threads} against the own engine (prompt of about 560 tokens, ${genTokens} generated tokens, temperature 0), interleaved ${rounds} rounds, ${coolSeconds} s apart, same VM`, gen_tokens: genTokens };
   // warm-up: the own engine reads the model into memory (llama-bench reads it from the same page cache)
   await app.streamCompletion("Write a long story about a fox.", 8).catch(() => {});
+  // and llama.cpp's: one discarded llama-bench run (on the runners its first run of a job was often several times slower, 2026-12-20)
+  await L.runLlamaBench({ bin: llamaBin, root: llamaRoot, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1, extra: llamaExtra }).catch(() => {});
   for (let r = 1; r <= rounds; r++) {
     if (r > 1) await sleep(coolSeconds * 1000);
     const b = await L.runLlamaBench({ bin: llamaBin, root: llamaRoot, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1, extra: llamaExtra });
@@ -414,7 +416,7 @@ async function runVariant(ctx, spec, label, file, { floatRef = null, speed = tru
   else v.tokens = { status: "skipped", why: "the llama.cpp side did not run" };
   v.verdicts = {
     tokens: C.tokensVerdict(v.tokens),
-    logits: v.logits ? (label.startsWith("F16") || label === "float" ? C.logitsVerdictFloat(v.logits.chat || v.logits.text) : C.logitsVerdictQuant(v.logits.chat || v.logits.text)) : "not run",
+    logits: v.logits ? (label.startsWith("F16") || label === "float" ? C.logitsVerdictFloat(C.combineLogits(v.logits.chat, v.logits.text)) : C.logitsVerdictQuant(C.combineLogits(v.logits.chat, v.logits.text))) : "not run",
     error_ratio: v.error_vs_float ? C.errorRatioVerdict(v.error_vs_float.ratio) : undefined,
     speed: v.speed && v.speed.status === "measured" ? `prefill ${v.speed.prefill.ratio_of_medians_pct}% (${C.speedLabel(v.speed.prefill.ratio_of_medians_pct, v.speed.prefill.spread_pct)}), generation ${v.speed.generation.ratio_of_medians_pct}% (${C.speedLabel(v.speed.generation.ratio_of_medians_pct, v.speed.generation.spread_pct)})` : "not measured",
   };

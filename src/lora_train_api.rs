@@ -2,7 +2,8 @@
 //! already in use by the chat stay in `lora_api.rs`. Everything here is OWNER ONLY (`lan.rs::classify` lists the paths): a training
 //! takes the whole computer for hours and reads the person's conversations.
 //!
-//! * `GET  /api/lora/models`               installed models, `ok` or greyed with the reason (dense Llama, Qwen2 and Qwen3 only)
+//! * `GET  /api/lora/models`               installed models, `ok` or greyed with the reason (dense Llama, Mistral, Qwen2, Qwen3,
+//!   Gemma 3, Phi-3, Phi-4-mini, Granite 4.2 and SmolLM3 only; `product::SUPPORTED`)
 //! * `POST /api/lora/data/preview`         `{kind: jsonl|csv|text|chats, name, text?, ids?}` -> the data set held in memory for the start
 //! * `POST /api/lora/estimate`             `{model, data_id, mode, advanced?}` -> time, memory, verdict, the settings that will be used
 //! * `POST /api/lora/train/start`          `{model, data_id, mode, advanced?, name}` -> `{job}`; one at a time, the chat model is unloaded
