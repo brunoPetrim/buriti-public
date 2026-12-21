@@ -4,16 +4,37 @@
 //! the file tensor by tensor (at most a few slabs of rows are in memory at once, never the whole model), writes to
 //! `<output>.part` and renames it only when everything succeeded. The formats and the rules that choose the format of
 //! each tensor are ports of ggml's (see `kernels.rs` and `rules.rs`), so a file made here can be compared byte for byte
-//! with one made by `llama-quantize` (no importance matrix on either side).
+//! with one made by `llama-quantize` (with the same importance matrix, or none, on both sides).
 //!
 //! Errors and warnings are coded strings (`errcode::coded`): the UI translates them by their `err_quant_*` /
 //! `warn_quant_*` code. Pure Rust, no platform-specific API: it compiles on Windows, Linux, macOS and ARM.
 
+pub mod imatrix;
 pub(crate) mod header;
 pub(crate) mod kernels;
+mod kernels_more;
+mod overrides;
+pub mod prov;
 mod rules;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_more;
+
+pub use overrides::{parse_override, presets, render as render_overrides, type_allowed, Override, TARGETS as OVERRIDE_TARGETS};
+pub use prov::{provenance, Provenance};
+
+/// Planted defects of round a33 (`BURITI_PLANT_A33_QUANT=<n>`, tests only; the table is in tools/plants.js). Always false in a
+/// normal build.
+#[cfg(test)]
+pub(crate) fn plant(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A33_QUANT").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant(_n: u32) -> bool {
+    false
+}
 
 use std::{
     fs::File,
@@ -42,22 +63,67 @@ pub enum QType {
     Q8_0,
     Q4_0,
     Q5_0,
+    Q4_1,
+    Q5_1,
+    #[serde(rename = "Q2_K")]
+    Q2K,
+    #[serde(rename = "Q3_K_S")]
+    Q3KS,
+    #[serde(rename = "Q3_K_M")]
+    Q3KM,
+    #[serde(rename = "Q3_K_L")]
+    Q3KL,
+    #[serde(rename = "Q4_K_S")]
+    Q4KS,
     #[serde(rename = "Q4_K_M")]
     Q4KM,
+    #[serde(rename = "Q5_K_S")]
+    Q5KS,
     #[serde(rename = "Q5_K_M")]
     Q5KM,
+    #[serde(rename = "Q6_K")]
+    Q6K,
+    #[serde(rename = "IQ4_NL")]
+    IQ4NL,
 }
 
 impl QType {
-    pub const ALL: [QType; 5] = [QType::Q8_0, QType::Q4_0, QType::Q5_0, QType::Q4KM, QType::Q5KM];
+    /// Every file type, in the order the screen shows them (the best known first).
+    pub const ALL: [QType; 15] = [
+        QType::Q4KM,
+        QType::Q5KM,
+        QType::Q8_0,
+        QType::Q6K,
+        QType::Q4KS,
+        QType::Q5KS,
+        QType::Q3KM,
+        QType::Q3KL,
+        QType::Q3KS,
+        QType::Q2K,
+        QType::IQ4NL,
+        QType::Q4_0,
+        QType::Q5_0,
+        QType::Q4_1,
+        QType::Q5_1,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             QType::Q8_0 => "Q8_0",
             QType::Q4_0 => "Q4_0",
             QType::Q5_0 => "Q5_0",
+            QType::Q4_1 => "Q4_1",
+            QType::Q5_1 => "Q5_1",
+            QType::Q2K => "Q2_K",
+            QType::Q3KS => "Q3_K_S",
+            QType::Q3KM => "Q3_K_M",
+            QType::Q3KL => "Q3_K_L",
+            QType::Q4KS => "Q4_K_S",
             QType::Q4KM => "Q4_K_M",
+            QType::Q5KS => "Q5_K_S",
             QType::Q5KM => "Q5_K_M",
+            QType::Q6K => "Q6_K",
+            QType::IQ4NL => "IQ4_NL",
         }
     }
 
@@ -74,20 +140,85 @@ impl QType {
         match self {
             QType::Q8_0 => 7,
             QType::Q4_0 => 2,
+            QType::Q4_1 => 3,
             QType::Q5_0 => 8,
+            QType::Q5_1 => 9,
+            QType::Q2K => 10,
+            QType::Q3KS => 11,
+            QType::Q3KM => 12,
+            QType::Q3KL => 13,
+            QType::Q4KS => 14,
             QType::Q4KM => 15,
+            QType::Q5KS => 16,
             QType::Q5KM => 17,
+            QType::Q6K => 18,
+            QType::IQ4NL => 25,
         }
     }
 
-    fn default_type(self) -> Dtype {
+    /// The format most tensors of the file get (before the mix rules).
+    pub(crate) fn default_type(self) -> Dtype {
         match self {
             QType::Q8_0 => Dtype::Q8_0,
             QType::Q4_0 => Dtype::Q4_0,
             QType::Q5_0 => Dtype::Q5_0,
-            QType::Q4KM => Dtype::Q4K,
-            QType::Q5KM => Dtype::Q5K,
+            QType::Q4_1 => Dtype::Q4_1,
+            QType::Q5_1 => Dtype::Q5_1,
+            QType::Q2K => Dtype::Q2K,
+            QType::Q3KS | QType::Q3KM | QType::Q3KL => Dtype::Q3K,
+            QType::Q4KS | QType::Q4KM => Dtype::Q4K,
+            QType::Q5KS | QType::Q5KM => Dtype::Q5K,
+            QType::Q6K => Dtype::Q6K,
+            QType::IQ4NL => Dtype::IQ4NL,
         }
+    }
+
+    /// Typical bits per weight of a whole file of this type (embedding and output included), a rough guide for the screen
+    /// and for the size estimate of a conversion from float files (the exact size comes from `plan`).
+    pub fn approx_bpw(self) -> f64 {
+        match self {
+            QType::Q8_0 => 8.5,
+            QType::Q4_0 => 4.5,
+            QType::Q5_0 => 5.5,
+            QType::Q4_1 => 5.1,
+            QType::Q5_1 => 6.1,
+            QType::Q2K => 3.0,
+            QType::Q3KS => 3.5,
+            QType::Q3KM => 3.9,
+            QType::Q3KL => 4.1,
+            QType::Q4KS => 4.6,
+            QType::Q4KM => 4.9,
+            QType::Q5KS => 5.5,
+            QType::Q5KM => 5.7,
+            QType::Q6K => 6.6,
+            QType::IQ4NL => 4.6,
+        }
+    }
+
+    /// (bits per weight text, one-line English hint) for the format list of the screen.
+    pub fn describe(self) -> (&'static str, &'static str) {
+        match self {
+            QType::Q4KM => ("about 4.9 bits", "The usual choice: good quality at about a quarter of the float size."),
+            QType::Q5KM => ("about 5.7 bits", "A little larger than Q4_K_M and closer to the original."),
+            QType::Q8_0 => ("about 8.5 bits", "Almost lossless; half the size of a 16-bit file."),
+            QType::Q6K => ("about 6.6 bits", "Very close to the original; larger than the 4 and 5 bit choices."),
+            QType::Q4KS => ("about 4.6 bits", "Slightly smaller and a little less accurate than Q4_K_M."),
+            QType::Q5KS => ("about 5.5 bits", "Slightly smaller and a little less accurate than Q5_K_M."),
+            QType::Q3KM => ("about 3.9 bits", "Small; some quality loss. An importance matrix helps."),
+            QType::Q3KL => ("about 4.1 bits", "The largest 3-bit mix; some quality loss."),
+            QType::Q3KS => ("about 3.5 bits", "The smallest 3-bit mix; more quality loss. An importance matrix helps."),
+            QType::Q2K => ("about 3.0 bits", "Very small and clearly worse; use an importance matrix and expect mistakes."),
+            QType::IQ4NL => ("about 4.6 bits", "A 4-bit format with a non-linear scale; an importance matrix helps."),
+            QType::Q4_0 => ("about 4.5 bits", "The older 4-bit format: simple and fast, less accurate than the K formats."),
+            QType::Q5_0 => ("about 5.5 bits", "The older 5-bit format: simple, less accurate than the K formats."),
+            QType::Q4_1 => ("about 5.1 bits", "The older 4-bit format with an offset; larger than Q4_0."),
+            QType::Q5_1 => ("about 6.1 bits", "The older 5-bit format with an offset; larger than Q5_0."),
+        }
+    }
+
+    /// The formats that lose clearly more quality without an importance matrix (the screen warns when none is chosen).
+    pub fn imatrix_recommended(self) -> bool {
+        matches!(self, QType::Q2K | QType::Q3KS | QType::Q3KM | QType::Q3KL | QType::IQ4NL)
     }
 }
 
@@ -150,6 +281,8 @@ pub struct TensorPlan {
     pub action: &'static str,
     /// the row length does not fit the block of the wanted format, so a compatible one is used
     pub fallback: bool,
+    /// the format came from an override of the user, not from the mix rules
+    pub overridden: bool,
     #[serde(skip)]
     to_id: u32,
     #[serde(skip)]
@@ -172,6 +305,8 @@ pub struct Plan {
     pub needs_requantize: bool,
     /// coded warnings (`warn_quant_*`)
     pub warnings: Vec<String>,
+    /// what the output file will say about itself (`buriti.quantized_*`)
+    pub provenance: Provenance,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -212,11 +347,29 @@ pub struct Options {
     pub progress: Option<Arc<dyn Fn(Progress) + Send + Sync>>,
     /// elements per slab of rows (0 = default, 8M); only tests change it
     pub slab_elems: usize,
+    /// per-tensor formats that replace what the mix rules choose (see `Override`)
+    pub overrides: Vec<Override>,
+    /// importance matrix; its weights go to every kernel that takes them
+    pub imatrix: Option<Arc<imatrix::Imatrix>>,
+    /// name of the model file for the provenance ("" = the file name of the input)
+    pub source_name: String,
+    /// name of the importance matrix for the provenance
+    pub imatrix_name: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { threads: 0, allow_requantize: false, cancel: Arc::new(AtomicBool::new(false)), progress: None, slab_elems: 0 }
+        Options {
+            threads: 0,
+            allow_requantize: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: None,
+            slab_elems: 0,
+            overrides: Vec::new(),
+            imatrix: None,
+            source_name: String::new(),
+            imatrix_name: String::new(),
+        }
     }
 }
 
@@ -272,7 +425,16 @@ fn pad_to(n: u64, align: usize) -> u64 {
     n.div_ceil(a) * a
 }
 
-fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
+/// What the plan needs besides the file: the overrides and the names for the provenance.
+struct PlanCtx<'a> {
+    overrides: &'a [Override],
+    /// name of the importance matrix when one is used
+    imatrix: Option<&'a str>,
+    source_name: &'a str,
+}
+
+fn build_plan(src: &Source, q: QType, ctx: &PlanCtx) -> Result<Plan, String> {
+    let mut ovr = overrides::Resolved::new(ctx.overrides)?;
     let arch = src.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("").to_string();
     let n_layer = src.meta_u64(&format!("{arch}.block_count")).unwrap_or(0) as usize;
     let n_head = src.meta_u64(&format!("{arch}.attention.head_count")).unwrap_or(0);
@@ -283,6 +445,7 @@ fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
         is_70b: arch == "llama" && n_layer == 80 && n_head != n_head_kv,
         arch: arch.clone(),
         n_layer,
+        n_gqa: if n_head_kv == 0 { 0 } else { (n_head / n_head_kv) as u32 },
     };
     let tensors = &src.hdr.tensors;
     // ggml visits the tensors sorted by (layer, name); its counters depend on that order
@@ -294,6 +457,7 @@ fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
         i_attention_wv: 0,
         i_ffn_down: 0,
         has_tied_embeddings: !cats.contains(&rules::Cat::Output),
+        has_imatrix: ctx.imatrix.is_some(),
     };
     let mut plans: Vec<Option<TensorPlan>> = vec![None; tensors.len()];
     let (mut fallbacks, mut converted, mut copied) = (0usize, 0usize, 0usize);
@@ -306,8 +470,20 @@ fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
         let from_bytes = from.bytes(n).unwrap();
         let mut to = from;
         let mut fb = false;
+        let mut overridden = false;
         if rules::allows_quantization(&t.name, t.dims.len()) && matches!(from, Fmt::Dt(_)) {
-            let sel = rules::select(q, &t.name, ne0, cats[i], &hp, &mut st)?;
+            // an overridden tensor skips the mix rules (and their counters), as --tensor-type does in llama-quantize
+            let sel = match ovr.find(&t.name, cats[i], st.has_tied_embeddings) {
+                Some(d) if !plant(2) => {
+                    overridden = true;
+                    if plant(13) {
+                        // planted: an overridden tensor still advances the counters of the mix rules
+                        let _ = rules::select(q, &t.name, ne0, cats[i], &hp, &mut st)?;
+                    }
+                    d
+                }
+                _ => rules::select(q, &t.name, ne0, cats[i], &hp, &mut st)?,
+            };
             let (d, f) = rules::fallback(sel, ne0);
             to = Fmt::Dt(d);
             fb = f;
@@ -334,12 +510,14 @@ fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
             to_bytes,
             action,
             fallback: fb,
+            overridden,
             to_id: to.id(),
             from_id: from.id(),
         });
     }
     let plans: Vec<TensorPlan> = plans.into_iter().map(|p| p.unwrap()).collect();
-    let (hdr_bytes, _) = out_header(src, q, &plans);
+    let prov = Provenance::new(ctx.source_name, q.name(), ctx.imatrix.map(|n| if n.is_empty() { "imatrix" } else { n }).unwrap_or(""), &overrides::render(ctx.overrides), needs_requantize);
+    let (hdr_bytes, _) = out_header(src, q, &plans, &prov);
     let output_bytes = hdr_bytes.len() as u64 + plans.iter().map(|p| pad_to(p.to_bytes, src.alignment)).sum::<u64>();
     let mut warnings = Vec::new();
     if fallbacks > 0 {
@@ -355,6 +533,9 @@ fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
     if output_bytes > src.len {
         warnings.push(coded("warn_quant_bigger", &[], "The result is larger than the original file."));
     }
+    for t in ovr.unused() {
+        warnings.push(coded_owned("warn_quant_override_unused", vec![t.clone()], format!("The override {t} matches no tensor of this model and was not used.")));
+    }
     Ok(Plan {
         qtype: q,
         arch,
@@ -366,15 +547,18 @@ fn build_plan(src: &Source, q: QType) -> Result<Plan, String> {
         fallbacks,
         needs_requantize,
         warnings,
+        provenance: prov,
     })
 }
 
 /// The output header and the data offset of each tensor.
-fn out_header(src: &Source, q: QType, plans: &[TensorPlan]) -> (Vec<u8>, Vec<u64>) {
-    let mut entries: Vec<Vec<u8>> = Vec::with_capacity(src.hdr.kvs.len() + 2);
+fn out_header(src: &Source, q: QType, plans: &[TensorPlan], prov: &Provenance) -> (Vec<u8>, Vec<u64>) {
+    let mut entries: Vec<Vec<u8>> = Vec::with_capacity(src.hdr.kvs.len() + 8);
     let (mut has_ft, mut has_qv) = (false, false);
     for kv in &src.hdr.kvs {
         match kv.key.as_str() {
+            // a source made by Buriti already says so: the new run's entries replace them
+            k if k.starts_with(prov::KEY_PREFIX) => {}
             "general.file_type" => {
                 has_ft = true;
                 entries.push(header::kv_u32(&kv.key, q.ftype()));
@@ -392,6 +576,7 @@ fn out_header(src: &Source, q: QType, plans: &[TensorPlan]) -> (Vec<u8>, Vec<u64
     if !has_ft {
         entries.push(header::kv_u32("general.file_type", q.ftype()));
     }
+    entries.extend(prov.entries());
     let mut offsets = Vec::with_capacity(plans.len());
     let mut off = 0u64;
     for p in plans {
@@ -406,13 +591,38 @@ fn out_header(src: &Source, q: QType, plans: &[TensorPlan]) -> (Vec<u8>, Vec<u64
 /// What would happen if `input` were converted to `q`: format of every tensor, exact output size, warnings.
 /// Reads only the header.
 pub fn plan(input: &Path, q: QType) -> Result<Plan, String> {
-    build_plan(&Source::open(input)?, q)
+    plan_full(input, q, &[], None)
+}
+
+/// `plan` with per-tensor overrides.
+pub fn plan_with(input: &Path, q: QType, overrides: &[Override]) -> Result<Plan, String> {
+    plan_full(input, q, overrides, None)
+}
+
+/// `plan` with overrides and the name of the importance matrix that will be used (`None` = none): an importance matrix
+/// changes the mix rules (the first `ffn_down` layers of Q4_0, Q5_0 and IQ4_NL) and the length of the provenance text, so
+/// the exact size needs to know it.
+pub fn plan_full(input: &Path, q: QType, overrides: &[Override], imatrix: Option<&str>) -> Result<Plan, String> {
+    let src = Source::open(input)?;
+    let name = file_name_of(input);
+    build_plan(&src, q, &PlanCtx { overrides, imatrix, source_name: &name })
+}
+
+fn file_name_of(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The output size for each of the offered formats (one header read).
 pub fn estimates(input: &Path) -> Result<Vec<Estimate>, String> {
+    estimates_full(input, &[], None)
+}
+
+/// `estimates` with overrides and the importance matrix name, like `plan_full`.
+pub fn estimates_full(input: &Path, overrides: &[Override], imatrix: Option<&str>) -> Result<Vec<Estimate>, String> {
     let src = Source::open(input)?;
-    QType::ALL.into_iter().map(|q| build_plan(&src, q).map(|p| Estimate { qtype: q, output_bytes: p.output_bytes })).collect()
+    let name = file_name_of(input);
+    let ctx = PlanCtx { overrides, imatrix, source_name: &name };
+    QType::ALL.into_iter().map(|q| build_plan(&src, q, &ctx).map(|p| Estimate { qtype: q, output_bytes: p.output_bytes })).collect()
 }
 
 // ------------------------------------------------------------------------------------------------ run
@@ -468,7 +678,24 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
         ));
     }
     let src = Source::open(input)?;
-    let plan = build_plan(&src, q)?;
+    let source_name = if opts.source_name.is_empty() { file_name_of(input) } else { opts.source_name.clone() };
+    let im_name: Option<&str> = opts.imatrix.as_ref().map(|_| opts.imatrix_name.as_str());
+    let plan = build_plan(&src, q, &PlanCtx { overrides: &opts.overrides, imatrix: im_name, source_name: &source_name })?;
+    let mut warnings = plan.warnings.clone();
+    if let Some(im) = &opts.imatrix {
+        im.check_finite()?;
+        let missing = check_imatrix(&plan, im)?;
+        if missing > 0 {
+            warnings.push(coded_owned(
+                "warn_quant_imatrix_missing",
+                vec![missing.to_string()],
+                format!("{missing} tensor(s) have no data in the importance matrix and were quantized without it."),
+            ));
+        }
+        if plan.tensors.iter().all(|t| t.action == "copy" || !uses_weights(t.to_id)) {
+            warnings.push(coded("warn_quant_imatrix_ignored", &[], "The chosen format does not use an importance matrix; it was ignored."));
+        }
+    }
     if plan.needs_requantize && !opts.allow_requantize {
         return Err(coded("err_quant_already_quantized", &[], "This model is already quantized. Converting it again loses quality; allow it explicitly to continue."));
     }
@@ -481,7 +708,7 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
     let part = part_path(output);
     let mut guard = PartGuard { path: part.clone(), armed: true };
     let mut w = BufWriter::with_capacity(1 << 20, File::create(&part).map_err(io_err)?);
-    let (hdr_bytes, _offsets) = out_header(&src, q, &plan.tensors);
+    let (hdr_bytes, _offsets) = out_header(&src, q, &plan.tensors, &plan.provenance);
     w.write_all(&hdr_bytes).map_err(io_err)?;
     let mut f = File::open(input).map_err(io_err)?;
 
@@ -526,6 +753,12 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
             };
             let ne0 = p.dims[0] as usize;
             let nrows = (nelements(&p.dims).unwrap() / p.dims[0].max(1)) as usize;
+            // rows of one expert matrix (a dense tensor is one matrix) and the weights of the importance matrix, if any
+            let nrpe = (p.dims.get(1).copied().unwrap_or(1) as usize).max(1);
+            let qw: Option<Vec<f32>> = match (&opts.imatrix, uses_weights(p.to_id)) {
+                (Some(im), true) if !is_token_embd(&p.name) => imatrix::weights_for(im, &p.name, ne0, nrows / nrpe)?,
+                _ => None,
+            };
             let (rs, rd) = (kernels::row_size(from, ne0), kernels::row_size(to, ne0));
             let rps = (slab_elems / ne0.max(1)).clamp(1, nrows.max(1));
             let mut inb = vec![0u8; rps * rs];
@@ -534,7 +767,7 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
             while r0 < nrows {
                 let rows = rps.min(nrows - r0);
                 f.read_exact(&mut inb[..rows * rs]).map_err(io_err)?;
-                convert_rows(from, to, ne0, &inb[..rows * rs], &mut outb[..rows * rd], threads, &opts.cancel);
+                convert_rows(from, to, ne0, &inb[..rows * rs], &mut outb[..rows * rd], threads, &opts.cancel, qw.as_deref(), r0, nrpe);
                 if opts.cancel.load(Ordering::Relaxed) {
                     return Err(cancelled());
                 }
@@ -569,20 +802,52 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
         copied: plan.copied,
         fallbacks: plan.fallbacks,
         elapsed_ms: t0.elapsed().as_millis() as u64,
-        warnings: plan.warnings,
+        warnings,
     })
 }
 
+fn is_token_embd(name: &str) -> bool {
+    name == "token_embd.weight" || name == "per_layer_token_embd.weight"
+}
+
+/// The target formats whose kernels read the importance weights (Q8_0 ignores them, as in ggml; F16 is a plain conversion).
+fn uses_weights(to_id: u32) -> bool {
+    !matches!(Fmt::from_id(to_id), Some(Fmt::Dt(Dtype::Q8_0)) | Some(Fmt::Dt(Dtype::F16)) | Some(Fmt::Dt(Dtype::F32)) | Some(Fmt::Dt(Dtype::BF16)) | None)
+}
+
+/// llama-quantize's rules for the importance matrix, applied before anything is written: a tensor to quantize whose entry has
+/// the wrong size is an error (the embedding table is excluded: it is quantized without the matrix); a tensor without an entry
+/// is quantized without weights. Returns how many converted tensors had no entry (`token_embd` and `output` are not counted).
+/// No format offered here is one of the very low-bit ones that llama-quantize refuses to make without a matrix.
+fn check_imatrix(plan: &Plan, im: &imatrix::Imatrix) -> Result<usize, String> {
+    let mut missing = 0;
+    for t in plan.tensors.iter().filter(|t| t.action == "convert" && uses_weights(t.to_id)) {
+        if is_token_embd(&t.name) {
+            continue;
+        }
+        let ne0 = t.dims[0] as usize;
+        let nrpe = (t.dims.get(1).copied().unwrap_or(1) as usize).max(1);
+        let nrows = (nelements(&t.dims).unwrap_or(0) / t.dims[0].max(1)) as usize;
+        if imatrix::weights_for(im, &t.name, ne0, nrows / nrpe)?.is_none() && t.name != "output.weight" {
+            missing += 1;
+        }
+    }
+    Ok(missing)
+}
+
 /// Re-encodes `rows` whole rows from `from` to `to`, splitting the rows among `threads` threads. The blocks are
-/// independent, so the bytes do not depend on the thread count.
-fn convert_rows(from: Dtype, to: Dtype, ne0: usize, input: &[u8], output: &mut [u8], threads: usize, cancel: &AtomicBool) {
+/// independent, so the bytes do not depend on the thread count. `qw`: importance weights of the tensor (`ne0` per expert
+/// matrix, expert-major); `first_row` is the index, in the tensor, of the first row of `input`, and `nrpe` the rows per expert
+/// matrix: row r uses the weights of expert `r / nrpe`, as in llama.cpp (`imatrix_for_row`).
+#[allow(clippy::too_many_arguments)]
+fn convert_rows(from: Dtype, to: Dtype, ne0: usize, input: &[u8], output: &mut [u8], threads: usize, cancel: &AtomicBool, qw: Option<&[f32]>, first_row: usize, nrpe: usize) {
     let (rs, rd) = (kernels::row_size(from, ne0), kernels::row_size(to, ne0));
     let rows = input.len() / rs;
     let nt = threads.min(rows).max(1);
     let per = rows.div_ceil(nt);
-    let work = |inb: &[u8], outb: &mut [u8]| {
+    let work = |inb: &[u8], outb: &mut [u8], row0: usize| {
         let mut scratch = vec![0f32; ne0];
-        for (ri, ro) in inb.chunks_exact(rs).zip(outb.chunks_exact_mut(rd)) {
+        for (k, (ri, ro)) in inb.chunks_exact(rs).zip(outb.chunks_exact_mut(rd)).enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
@@ -592,17 +857,22 @@ fn convert_rows(from: Dtype, to: Dtype, ne0: usize, input: &[u8], output: &mut [
                     o.copy_from_slice(&crate::native::f16::f32_to_f16(*x).to_le_bytes());
                 }
             } else {
-                kernels::quantize_row(to, &scratch, ro);
+                let w = qw.map(|q| {
+                    let e = if plant(3) { k / nrpe.max(1) } else { (row0 + k) / nrpe.max(1) }; // planted 3: the row index is relative to the slab
+                    &q[e * ne0..(e + 1) * ne0]
+                });
+                kernels::quantize_row_w(to, &scratch, w, ro);
             }
         }
     };
     if nt == 1 {
-        work(input, output);
+        work(input, output, first_row);
         return;
     }
     std::thread::scope(|s| {
-        for (inb, outb) in input.chunks(per * rs).zip(output.chunks_mut(per * rd)) {
-            s.spawn(|| work(inb, outb));
+        for (ci, (inb, outb)) in input.chunks(per * rs).zip(output.chunks_mut(per * rd)).enumerate() {
+            let work = &work;
+            s.spawn(move || work(inb, outb, first_row + ci * per));
         }
     });
 }

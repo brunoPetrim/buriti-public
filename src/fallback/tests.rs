@@ -199,6 +199,8 @@ async fn settle() {
 
 #[tokio::test]
 async fn a_catalog_model_the_own_engine_does_not_run_goes_to_llama_cpp_visibly() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("cat", true, ("ready", None));
     let s = settings_for(catalog_file("no"), "native");
     start(&l.engines, &l.paths, &s).await.expect("started");
@@ -218,6 +220,8 @@ async fn a_catalog_model_the_own_engine_does_not_run_goes_to_llama_cpp_visibly()
 
 #[tokio::test]
 async fn without_the_llama_cpp_package_nothing_is_started_and_the_message_asks_for_the_install() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("noinst", false, ("ready", None));
     let s = settings_for(catalog_file("no"), "native");
     let e = start(&l.engines, &l.paths, &s).await.expect_err("must ask for the install");
@@ -236,6 +240,8 @@ async fn without_the_llama_cpp_package_nothing_is_started_and_the_message_asks_f
 
 #[tokio::test]
 async fn a_model_the_own_engine_refuses_at_load_falls_back_when_the_load_ends() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("arch", true, ("error", Some(arch_err("mamba"))));
     let s = settings_for(catalog_file("verified"), "native");
     start(&l.engines, &l.paths, &s).await.expect("the load is in the background");
@@ -253,6 +259,8 @@ async fn a_model_the_own_engine_refuses_at_load_falls_back_when_the_load_ends() 
 
 #[tokio::test]
 async fn a_refusal_while_loading_without_the_package_ends_in_the_install_message() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("arch-noinst", false, ("error", Some(arch_err("mamba"))));
     let s = settings_for(catalog_file("verified"), "native");
     start(&l.engines, &l.paths, &s).await.expect("the load is in the background");
@@ -265,6 +273,8 @@ async fn a_refusal_while_loading_without_the_package_ends_in_the_install_message
 
 #[tokio::test]
 async fn an_ordinary_failure_is_not_a_fall_back() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("oom", true, ("error", Some("out of memory while loading".into())));
     let s = settings_for(catalog_file("verified"), "native");
     start(&l.engines, &l.paths, &s).await.expect("started");
@@ -286,6 +296,8 @@ async fn an_ordinary_failure_is_not_a_fall_back() {
 
 #[tokio::test]
 async fn the_saved_llama_choice_and_a_model_that_loads_are_untouched() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     // llama.cpp saved: started as before, the own engine not touched
     let l = lab("llama-saved", true, ("ready", None));
     let s = settings_for(catalog_file("no"), "llama");
@@ -305,6 +317,8 @@ async fn the_saved_llama_choice_and_a_model_that_loads_are_untouched() {
 
 #[tokio::test]
 async fn starting_again_for_another_model_releases_llama_cpp_and_forgets_the_note() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("again", true, ("ready", None));
     let s1 = settings_for(catalog_file("no"), "native");
     start(&l.engines, &l.paths, &s1).await.unwrap();
@@ -318,6 +332,8 @@ async fn starting_again_for_another_model_releases_llama_cpp_and_forgets_the_not
 
 #[tokio::test]
 async fn a_watcher_of_an_older_start_gives_up() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     let l = lab("gen", true, ("error", Some(arch_err("mamba"))));
     let s = settings_for(catalog_file("verified"), "native");
     start(&l.engines, &l.paths, &s).await.unwrap();
@@ -331,6 +347,8 @@ async fn a_watcher_of_an_older_start_gives_up() {
 
 #[tokio::test]
 async fn the_status_route_tells_the_screen_about_the_fall_back() {
+    // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
+    let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
     use crate::{history::HistoryStore, server::{router, AppState}};
     let l = lab("http", false, ("ready", None));
     let dir = l.paths.home.clone();

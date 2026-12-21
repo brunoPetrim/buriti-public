@@ -4,7 +4,8 @@
 //! s29: no compile, no model); the router rule is the one `laguna/router.rs` documents for llama.cpp's `build_moe_ffn` with sigmoid gating.
 //!
 //! Planted defects (ids of `PLANT`, from the test executable also `BURITI_PLANT_A21_LFM2=<id>`): 108 selection without the bias, 109 the bias also added to
-//! the weights, 110 weights not normalised, 111 gate and up projections of the experts swapped, 112 weights scaled in the batch path only.
+//! the weights, 110 weights not normalised, 111 gate and up projections of the experts swapped, 112 weights scaled in the batch path only; A35 (from the test
+//! executable `BURITI_PLANT_A35_LFMMOE=<id>`): 350 one expert too many (top-k + 1), 351 the down projection of the neighbouring expert.
 
 use super::*;
 
@@ -98,6 +99,8 @@ fn lfm2moe_planted_bugs_are_caught() {
         (109, "the bias also added to the weights"),
         (110, "weights not normalised"),
         (111, "gate and up projections of the experts swapped"),
+        (350, "one expert too many (top-k plus one)"),
+        (351, "the down projection of the neighbouring expert"),
     ];
     for (sp, nd, seed) in [(SMALL, 2usize, 7u64), (OTHER, 1, 9)] {
         for (id, what) in names {
@@ -206,4 +209,31 @@ fn lfm2moe_loader_layout_and_refusals() {
     }
     refuse(&w, &mo(), "a correction bias with one value too few");
     let _ = std::fs::remove_file(&p);
+}
+
+/// A35: the ring of checkpoints snapshots the convolution state of a MoE file too (the routed layers add no state): a prompt edited at any position restarts
+/// from the newest snapshot and gives the same text, logits and state bytes as a clean run.
+#[test]
+fn lfm2moe_ring_restores_the_convolution_state() {
+    let _g = lock();
+    let (m, _w, path) = load_moe(SMALL, 2, 11, "moe-ring");
+    let a = toks(60, 5);
+    for (edit_at, expect) in [(10usize, 0usize), (25, 16), (41, 32), (58, 48)] {
+        let mut b = a.clone();
+        b[edit_at] = (b[edit_at] + 7) % 250 + 1;
+        let mut fresh = m.new_session(128);
+        fresh.rec.as_mut().unwrap().set_ring(1, 0);
+        let want = go(&m, &mut fresh, &b, 3);
+        let mut s = m.new_session(128);
+        s.rec.as_mut().unwrap().set_ring(16, 4);
+        go(&m, &mut s, &a, 3);
+        let kept = reusable_prefix(&mut s, &b, false, None);
+        assert_eq!(kept, expect, "edit at {edit_at}: the ring must give the newest snapshot not beyond the edit");
+        let got = go(&m, &mut s, &b, 3);
+        assert_eq!(got, want, "edit at {edit_at}: text differs after a restore from the ring");
+        assert_eq!(s.logits, fresh.logits, "edit at {edit_at}: logits differ after a restore from the ring");
+        assert_eq!(s.rec.as_ref().unwrap().bytes(), fresh.rec.as_ref().unwrap().bytes(), "edit at {edit_at}: state differs after a restore from the ring");
+    }
+    drop(m);
+    let _ = std::fs::remove_file(&path);
 }

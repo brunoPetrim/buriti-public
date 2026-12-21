@@ -12,6 +12,7 @@
 //! - this file: the old `nvidia-smi` detection (kept as the source of VRAM size, which wgpu does not
 //!   report), the merge of both sources for `/api/system`, and the `--gpu-info` CLI entry point.
 
+pub mod account;
 #[cfg(feature = "gpu")]
 pub mod attention;
 pub mod bench;

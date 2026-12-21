@@ -170,11 +170,11 @@ class FakePage {
   async key(k) {
     this.keys.push(k);
     if (this.dlg) { if (k === "Escape") { this.dlg = null; this.focus = this.bugs.focusLost ? "" : "docs-btn"; } return; }
-    const tabs = ["gguf", "mlx", "st", "img"]; // the last sub-tab of Models is image generation (0.8.0)
+    const tabs = ["gguf", "mlx", "st", "img", "vid"]; // the last sub-tab of Models is video generation (0.8.7; image generation was last in 0.8.0)
     const i = tabs.indexOf(this.sel);
     const dir = { ArrowRight: this.rtl ? -1 : 1, ArrowLeft: this.rtl ? 1 : -1 }[k];
-    if (dir) { this.sel = tabs[Math.max(0, Math.min(3, i + dir))]; this.focus = "mt-" + this.sel; }
-    if (k === "End") { this.sel = "img"; this.focus = "mt-img"; }
+    if (dir) { this.sel = tabs[Math.max(0, Math.min(4, i + dir))]; this.focus = "mt-" + this.sel; }
+    if (k === "End") { this.sel = "vid"; this.focus = "mt-vid"; }
     if (k === "Home") { this.sel = "gguf"; this.focus = "mt-gguf"; }
   }
   probe() {
@@ -203,6 +203,7 @@ class FakePage {
     if ((m = /localStorage\.setItem\('buriti-lang', "(\w+)"\)/.exec(x)) || (m = /localStorage\.setItem\('buriti-lang', '(\w+)'\)/.exec(x))) { this.lang = m[1]; const t = /buriti-theme', "(\w+)"/.exec(x); if (t) this.theme = t[1]; this.sel = "gguf"; this.bar = false; this.events = []; return 1; }
     if ((m = /^\(document\.getElementById\('([\w-]+)'\)\.click\(\), 1\)$/.exec(x))) { if (m[1] === "theme") this.theme = "dark"; if (m[1] === "rp-bar-open") this.dlg = "rpdlg"; if (m[1] === "rp-copy") { if (this.bugs.copyBrokenAll) return 1; this.cb.api++; this.cbText = this.bugs.copyLeaks ? "" + this.secret + "" : "Error: boom"; } return 1; }
     if ((m = /^\(document\.getElementById\('([\w-]+)'\)\.focus\(\), 1\)$/.exec(x))) { this.focus = m[1]; return 1; }
+    if (/#mlx-tablist \[role=tab\]/.test(x) && /t\.length-1/.test(x)) return "mt-vid"; // the id of the last sub-tab, read from the page
     if (x === "(document.activeElement && document.activeElement.id) || ''") return this.focus;
     if (/getElementById\('mt-mlx'\)\.getAttribute\('aria-selected'\)/.test(x)) return this.sel === "mlx" ? "true" : "false";
     if (/getElementById\('mt-st'\)\.getAttribute\('aria-selected'\)/.test(x)) return this.sel === "st" ? "true" : "false";

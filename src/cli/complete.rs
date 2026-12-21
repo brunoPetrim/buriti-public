@@ -168,6 +168,12 @@ fn complete_command(start: usize, cursor: usize, word: &str, before: &[String], 
         if cmd.name == "help" {
             return finish(start, cursor, word, command_names());
         }
+        if cmd.name == "imatrix" {
+            // the first word is a model, or list / delete
+            let mut pool: Vec<String> = vec!["list".to_string(), "delete".to_string()];
+            pool.extend(cc.models.iter().filter(|m| !m.contains(char::is_whitespace) && !has_quote(m)).cloned());
+            return finish(start, cursor, word, pool);
+        }
         if let Some((_, subs)) = SUBWORDS.iter().find(|(c, _)| *c == cmd.name) {
             return finish(start, cursor, word, subs.iter().map(|s| s.to_string()).collect());
         }

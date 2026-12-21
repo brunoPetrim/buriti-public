@@ -12,6 +12,8 @@
 //! Ollama name is registered here with its full path, so a duplicate with a web route makes the router panic at start (and the
 //! collision test in `ollama_http_tests.rs` fail before that).
 //!
+//! `DELETE /api/delete` is in `ollama_delete.rs` (owner only, A35-DECIDE).
+//!
 //! What is not implemented is refused by name rather than ignored; the few things accepted without effect are listed in `options`
 //! and answered with the header `x-buriti-ignored-options`.
 
@@ -83,7 +85,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/api/create", post(|| async { refused("create") }))
         .route("/api/copy", post(|| async { refused("copy") }))
         .route("/api/push", post(|| async { refused("push") }))
-        .route("/api/delete", delete(|| async { refused("delete") }))
+        .route("/api/delete", delete(crate::ollama_delete::delete_model))
         .route("/api/blobs/{digest}", any(|| async { refused("blobs") }))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(state, guard))
@@ -103,7 +105,6 @@ fn refused(what: &str) -> Response {
         "create" => "/api/create is not implemented: Buriti has no Modelfiles. Add a model in the Models tab of Buriti (a file, a catalog model or a Hugging Face address).",
         "copy" => "/api/copy is not implemented: Buriti models are files in the models folder, not tagged names.",
         "push" => "/api/push is not implemented: Buriti does not publish models.",
-        "delete" => "/api/delete is not implemented: deleting model files through an API key is refused on purpose. Remove the model in the Models tab of Buriti.",
         _ => "/api/blobs is not implemented: Buriti has no blob store (models are files in the models folder).",
     };
     err(StatusCode::NOT_IMPLEMENTED, msg)
@@ -1343,7 +1344,7 @@ async fn show(State(st): State<Shared>, raw: Bytes) -> Response {
         if l.name == loaded {
             let e = active(&st).await;
             if matches!(e.status().await.state, "ready" | "sleeping") {
-                if matches!(e.tool_support(), tools::ToolSupport::Yes(_)) {
+                if matches!(e.tool_support(), tools::ToolSupport::Yes(_) | tools::ToolSupport::Generic(_)) {
                     caps.push("tools");
                 }
                 if e.vision().is_some() {

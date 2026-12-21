@@ -88,6 +88,7 @@ pub async fn shutdown(state: &Shared) {
     state.whisper.stop().await;
     // a conversion in progress stops and deletes its partial file
     state.downloads.stop_quantize(std::time::Duration::from_secs(10)).await;
+    state.downloads.stop_imatrix(std::time::Duration::from_secs(10)).await;
 }
 
 // ------------------------------------------------------------------------------------------------ `buriti` / `buriti serve`

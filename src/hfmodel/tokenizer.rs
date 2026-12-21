@@ -3,6 +3,8 @@
 //!
 //! Scope (DESIGN 3.2): byte-level BPE only (`byte_fallback` false). The pre-tokenizer is compared EXACTLY against a
 //! whitelist (the Qwen2/Qwen3 and Llama 3.x regexes); anything else is refused with `err_hf_pretok`. Never guessed.
+//! Since round a34 the loader (`arch.rs`) asks `tokwire::tokenizer_meta_or_json`: this converter first and unchanged, and only for
+//! its two refusals (`err_hf_tokenizer_kind`, `err_hf_pretok`) the generic reader (`tokjson`). `convert.rs` still calls this file alone.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,12 +14,15 @@ use serde_json::Value as Json;
 use crate::errcode::coded;
 use crate::native::gguf::Value;
 
+/// The generic reader of any `tokenizer.json` (round a33): see `tokjson`.
+pub use super::tokjson::{tokenizer_from_json, Tokenizer as JsonTokenizer};
+
 /// Largest `tokenizer.json` read (real ones: Qwen 11 MB, Llama 3 17 MB, Gemma 33 MB).
-const MAX_TOKENIZER_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_TOKENIZER_BYTES: u64 = 256 * 1024 * 1024;
 /// Largest vocabulary accepted (checked before allocating).
 const MAX_VOCAB: usize = 4_000_000;
 /// Largest `tokenizer_config.json` / `config.json` / `chat_template.jinja`.
-const MAX_SMALL_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_SMALL_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Qwen2 / Qwen3 pre-tokenizer regex (digits one by one).
 pub const REGEX_QWEN2: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
@@ -409,7 +414,7 @@ fn spm_meta(tj: &Json, tc: Option<&Json>, cfg: Option<&Json>, model: &Json, dir:
     Ok(out)
 }
 
-fn file_err(file: &str, why: &str) -> String {
+pub(crate) fn file_err(file: &str, why: &str) -> String {
     coded("err_hf_tokenizer_file", &[file, why], format!("cannot use {file}: {why}"))
 }
 
@@ -429,6 +434,21 @@ fn short_hash(s: &str) -> String {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
     format!("{:08x}", h >> 32)
+}
+
+/// Reads a UTF-8 text file (BOM removed) with the size limit, without parsing it. `Ok(None)` when absent and not `required`
+/// (the generic reader in `tokjson` parses once, itself).
+pub(crate) fn read_text(path: &Path, label: &str, max_bytes: u64, required: bool) -> Result<Option<String>, String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => m,
+        _ if !required => return Ok(None),
+        _ => return Err(file_err(label, "missing")),
+    };
+    if meta.len() > max_bytes {
+        return Err(file_err(label, &format!("larger than {max_bytes} bytes")));
+    }
+    let bytes = std::fs::read(path).map_err(|e| file_err(label, &format!("read error: {e}")))?;
+    String::from_utf8(super::folder::strip_bom(&bytes).to_vec()).map(Some).map_err(|_| file_err(label, "not UTF-8"))
 }
 
 /// Reads and parses a JSON file. `Ok(None)` when absent and not `required`.
@@ -522,7 +542,7 @@ fn template_adds_special(pp: &Json) -> bool {
 }
 
 /// `tokenizer_config.json` `chat_template` (string, or a list of `{name, template}` with `default`), else `chat_template.jinja`.
-fn chat_template(dir: &Path, tc: Option<&Json>) -> Option<String> {
+pub(crate) fn chat_template(dir: &Path, tc: Option<&Json>) -> Option<String> {
     if let Some(t) = tc.and_then(|c| c.get("chat_template")) {
         match t {
             Json::String(s) if !s.is_empty() => return Some(s.clone()),

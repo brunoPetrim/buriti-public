@@ -5,6 +5,7 @@
 //!
 //! - `csv.rs`, `xlsx.rs` (+ `xml.rs`): the readers. `table.rs`: the typed table. `dec.rs`: exact decimals and dates.
 //! - `crate::sheetq`: the query language, its checker and its executor (pure, no model).
+//! - `repair.rs`: meaning-preserving repairs of a refused query (a column read loosely, an `order_by` that points at the select item that was meant).
 //! - `ask.rs`: the prompt, the schema of the language for the constrained decoding, the retry, the template answer (behind a `Model` trait so
 //!   the tests use a scripted fake).
 //! - `api.rs`: `POST /api/sheets/open`, `POST /api/sheets/ask`, `GET /api/sheets/table` (the tables live in memory, never on disk).
@@ -18,11 +19,15 @@ pub mod ask;
 pub mod child;
 pub mod csv;
 pub mod dec;
+pub mod repair;
+pub mod semantic;
 pub mod table;
 pub mod xlsx;
 pub mod xml;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_a34;
 
 use std::sync::{Arc, Mutex};
 
@@ -46,6 +51,17 @@ pub(crate) fn plant(n: u32) -> bool {
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn plant(_n: u32) -> bool {
+    false
+}
+
+/// Test hook of round a34: `BURITI_PLANT_A34_SHEETS=<n>` switches on planted bug `n` of `semantic.rs` and the flow in `ask.rs` (only in test builds).
+#[cfg(test)]
+pub(crate) fn plant34(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A34_SHEETS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant34(_n: u32) -> bool {
     false
 }
 

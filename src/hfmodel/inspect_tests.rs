@@ -102,9 +102,11 @@ fn a_damaged_shard_or_tokenizer_is_a_coded_error_never_a_panic() {
     write_text(&d.path, "tokenizer.json", "not json at all");
     let c = code(inspect(&d.path));
     assert!(c.starts_with("err_hf_tokenizer"), "{c}");
-    // a tokenizer of another kind (Unigram)
+    // a tokenizer of another kind (Unigram): the metadata converter refuses it; since a34 the generic reader (`tokwire`) is tried next,
+    // and this one has no tokens, so the error is the reader's own
     write_text(&d.path, "tokenizer.json", r#"{"model":{"type":"Unigram","vocab":[]}}"#);
-    assert_eq!(code(inspect(&d.path)), "err_hf_tokenizer_kind");
+    assert_eq!(code(crate::hfmodel::tokenizer::tokenizer_meta(&d.path, "qwen3", 0)), "err_hf_tokenizer_kind");
+    assert_eq!(code(inspect(&d.path)), "err_hf_tokenizer_file");
 }
 
 #[test]

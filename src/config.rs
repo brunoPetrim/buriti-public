@@ -105,6 +105,9 @@ pub struct Settings {
     pub conv_state: bool,
     /// Most disk space the saved states may take together, in MiB; the least recently used are removed first.
     pub conv_state_max_mb: u32,
+    /// How the own engine writes the chat prompt: "auto" (the hand-written format of the model, as always) or "generic" (the Jinja template of
+    /// the file, `native/chat_generic.rs`). Not on the Settings page: a named model (`named_models.rs`) may set it. The llama.cpp engine ignores it.
+    pub chat_template: String,
 }
 
 /// One LoRA adapter of the settings.
@@ -157,6 +160,7 @@ impl Default for Settings {
             resident_models: 1,
             conv_state: false,
             conv_state_max_mb: 2048,
+            chat_template: "auto".into(),
         }
     }
 }
@@ -180,6 +184,9 @@ impl Settings {
         self.gpu_layers = self.gpu_layers.min(999);
         self.resident_models = crate::residency::clamp_max(self.resident_models as usize) as u32;
         self.conv_state_max_mb = if self.conv_state_max_mb == 0 { 2048 } else { self.conv_state_max_mb.clamp(128, 65536) };
+        if !["auto", "generic"].contains(&self.chat_template.as_str()) {
+            self.chat_template = "auto".into();
+        }
         self.threads = self.threads.min(256);
         self.ctx_size = self.ctx_size.clamp(256, 32768);
         if self.engine_port < 1024 {

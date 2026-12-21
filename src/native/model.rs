@@ -67,6 +67,9 @@ pub(crate) mod ds2_tests;
 mod ds41;
 #[path = "laguna/lag.rs"]
 pub(crate) mod lag;
+// NVIDIA Nemotron-H (`nemotron_h`, `nemotron_h_moe`, experimental): Mamba-2 + attention + MoE hybrid; loader, forward and session state in their own file.
+#[path = "nemotron_h/nh.rs"]
+pub(crate) mod nh;
 
 // Gemma 4 text (`gemma4`: E2B, E4B, 12B; D243 draft): per-layer geometry, K==V, KV sharing, per-layer embeddings; own file, same pattern.
 #[path = "gemma4.rs"]
@@ -529,6 +532,8 @@ pub struct Model {
     bl3: Option<bailing3::Bl3>,
     /// DeepSeek-V4.1 (experimental): bound weights; `Some` switches `forward*` to `dsv41/wire.rs` (then `layers` is empty)
     ds41: Option<super::dsv41::Dsv41>,
+    /// Nemotron-H (experimental): weights and layer kinds; `Some` switches `forward*` to `nemotron_h/nh.rs` (then `layers` is empty)
+    nh: Option<nh::Nh>,
     /// `kv_type = "q8_0"` was asked for (set once after loading, read by `new_session`): see `kvq8.rs` and `set_kv_type`
     kv_q8: std::sync::atomic::AtomicBool,
 }
@@ -754,6 +759,9 @@ impl Model {
         }
         if arch == "bailingmoe3" {
             return bailing3::load(g, repack);
+        }
+        if arch == "nemotron_h" || arch == "nemotron_h_moe" {
+            return nh::load(g, repack, &arch);
         }
         if arch == "qwen4exp" {
             return q4x::load(g, repack);
@@ -1228,6 +1236,7 @@ impl Model {
             glm: None,
             bl3: None,
             ds41: None,
+            nh: None,
             kv_q8: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -1319,13 +1328,13 @@ impl Model {
         if self.ds41.is_some() || !stage::kv_owned(&self.layers, i) {
             return false;
         }
-        self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i)) && self.bl3.as_ref().is_none_or(|b| b.has_kv(i))
+        self.q35.as_ref().is_none_or(|q| q.has_kv(i)) && self.q4x.as_ref().is_none_or(|q| q.has_kv(i)) && self.glm.as_ref().is_none_or(|d| d.has_kv(i)) && self.bl3.as_ref().is_none_or(|b| b.has_kv(i)) && self.nh.as_ref().is_none_or(|n| n.has_kv(i))
     }
 
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.g4.is_some() || self.ds41.is_some())
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
@@ -1356,7 +1365,7 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             spans: Vec::new(),
-            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))),
+            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
             g4_base: 0,
             g4_window: self.g4.as_ref().map_or_else(|| self.q35.as_ref().map_or(0, |q| q.ring_window(ctx)), |g| g.ring_window(ctx)),
@@ -1389,6 +1398,9 @@ impl Model {
     /// `ac` guarda a entrada quantizada: multiplicações seguidas sobre o mesmo `x` a reaproveitam
     /// (o chamador dá `ac.clear()` quando `x` muda).
     fn matvec(&self, t: &Tensor, x: &[f32], out: &mut [f32], ac: &mut ActCache) {
+        // importance-matrix hook (src/imatrix/collect.rs): one relaxed load when no collector is installed; never changes x outside a planted test
+        let pert = crate::imatrix::collect::hook(&self.gguf.mmap[..], t.off, t.cols, x, 1);
+        let x = pert.as_deref().unwrap_or(x);
         // diagnostic (D167): llama.cpp rounds the activation of a BF16 product to bf16
         let xr;
         let x = if matches!(t.dtype, Dtype::BF16) && super::quant::bf16_act() {
@@ -1495,6 +1507,9 @@ impl Model {
         if self.ds41.is_some() {
             return Err("embeddings are not supported for DeepSeek-V4.1 in the own engine".into());
         }
+        if self.nh.is_some() {
+            return Err("embeddings are not supported for Nemotron-H in the own engine".into());
+        }
         if self.lag.is_some() {
             return Err("embeddings are not supported for Laguna in the own engine".into());
         }
@@ -1508,6 +1523,57 @@ impl Model {
     /// Metadados do GGUF (só leitura): o módulo de embeddings lê `<arq>.pooling_type` e `tokenizer.ggml.add_eos_token`.
     pub fn gguf_meta(&self) -> &std::collections::HashMap<String, Value> {
         &self.gguf.meta
+    }
+
+    /// Importance matrix (src/imatrix/): why this model cannot be calibrated here, or `Ok`. Only the models whose forward pass is the plain
+    /// layer loop of `forward_batch_core` are covered; every family with its own forward code is refused.
+    pub(crate) fn imatrix_support(&self) -> Result<(), &'static str> {
+        if self.sc2.is_some() {
+            return Err("StarCoder2");
+        }
+        if self.q35.is_some() {
+            return Err("Qwen3.5 and Liquid LFM");
+        }
+        if self.q4x.is_some() {
+            return Err("Qwen3.8-Flash-Next");
+        }
+        if self.oss.is_some() {
+            return Err("gpt-oss");
+        }
+        if self.glm.is_some() {
+            return Err("glm-dsa");
+        }
+        if self.ds2.is_some() {
+            return Err("DeepSeek-V2");
+        }
+        if self.bl3.is_some() {
+            return Err("Ling (bailingmoe3)");
+        }
+        if self.ds41.is_some() {
+            return Err("DeepSeek-V4.1");
+        }
+        if self.nh.is_some() {
+            return Err("Nemotron-H");
+        }
+        if self.lag.is_some() {
+            return Err("Laguna");
+        }
+        if self.g4.is_some() {
+            return Err("Gemma 4");
+        }
+        Ok(())
+    }
+
+    /// The mapped file and the tensor table, for the collector of src/imatrix/collect.rs.
+    pub(crate) fn imatrix_source(&self) -> (&[u8], &std::collections::HashMap<String, super::gguf::TensorInfo>) {
+        (&self.gguf.mmap[..], &self.gguf.tensors)
+    }
+
+    /// Records the input of the output matrix: `hidden` holds `n` final normed states (what `forward_hidden` returns), which is what
+    /// the output matrix multiplies for the logits. The batch path computes the logits of the last token only, so the collector gets the
+    /// other rows from here (llama.cpp asks for the logits of every position when it makes an importance matrix).
+    pub(crate) fn imatrix_record_output(&self, hidden: &[f32], n: usize) {
+        let _ = crate::imatrix::collect::hook(&self.gguf.mmap[..], self.output.off, self.output.cols, hidden, n);
     }
 
     fn forward_batch_core(&self, s: &mut Session, tokens: &[u32], embds: &[(usize, &[f32])], start: usize, want_logits: bool, hidden: Option<&mut Vec<f32>>) {
@@ -1542,6 +1608,10 @@ impl Model {
         if let Some(d) = &self.ds41 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V4.1");
             return self.forward_batch_ds41(d, s, tokens, start, want_logits);
+        }
+        if let Some(n) = &self.nh {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Nemotron-H");
+            return self.forward_batch_nh(n, s, tokens, start, want_logits);
         }
         if let Some(d) = &self.ds2 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V2");
@@ -1994,6 +2064,9 @@ impl Model {
         }
         if let Some(b) = &self.bl3 {
             return self.forward_bl3(b, s, token, pos, want_logits);
+        }
+        if let Some(n) = &self.nh {
+            return self.forward_nh(n, s, token, pos, want_logits);
         }
         if let Some(d) = &self.ds41 {
             return self.forward_ds41(d, s, token, pos, want_logits);
@@ -3218,6 +3291,9 @@ mod tests {
 
 /// `out = W · xs` for `n` vectors over the mapped weights `mm` (the body of `Model::matmat`, free so that the encoder models can use it).
 pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
+    // importance-matrix hook (src/imatrix/collect.rs): one relaxed load when no collector is installed; never changes xs outside a planted test
+    let pert = crate::imatrix::collect::hook(mm, t.off, t.cols, xs, n);
+    let xs = pert.as_deref().unwrap_or(xs);
     let xr;
     let xs = if matches!(t.dtype, Dtype::BF16) && super::quant::bf16_act() {
         xr = super::quant::round_bf16(xs);
@@ -3302,6 +3378,17 @@ pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: u
         }
         let a = |i: usize| acts[i].as_ref().unwrap();
         let mut i = 0;
+        // IQ formats on AVX2 (A32): each weight block is decoded once for 16 tokens instead of 8; bit-identical to the passes of 8 below
+        let wide = super::quant_ik_wide::width(t.dtype);
+        if wide > 8 {
+            let mut gv: Vec<&Act> = Vec::with_capacity(wide);
+            while i + wide <= n {
+                gv.clear();
+                gv.extend((i..i + wide).map(|k| a(k)));
+                super::quant_ik_wide::pass(t.dtype, &gv, nr, &row_of, |k, j, v| put(i + k, j, v));
+                i += wide;
+            }
+        }
         while i + 8 <= n {
             // 8 tokens por passada (formatos K: os pesos são desempacotados uma vez para os 8)
             let g = [a(i), a(i + 1), a(i + 2), a(i + 3), a(i + 4), a(i + 5), a(i + 6), a(i + 7)];
@@ -3473,6 +3560,9 @@ impl Model {
         }
         if self.ds41.is_some() {
             return Err("DeepSeek-V4.1 models run on the CPU only".into());
+        }
+        if self.nh.is_some() {
+            return Err("Nemotron-H (Mamba-2 state) models run on the CPU only".into());
         }
         if self.g4.is_some() {
             return Err("Gemma 4 models run on the CPU only".into());
@@ -3664,7 +3754,7 @@ impl Model {
     /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
     /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
     pub(crate) fn spec_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.g4.is_none() && self.ds41.is_none()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

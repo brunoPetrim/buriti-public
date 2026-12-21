@@ -124,11 +124,20 @@ pub const ROWS: &[Row] = &[
     lfm3_ring(r("lfm3-1.7b", "lfm3", 24, 4, 128, 262144, "header")),
     hybrid(r("lfm2.5-1.2b-q8", "lfm2", 16, 8, 64, 128000, "header"), 6, 163_840),
     lfm3_ring(r("lfm3-1.7b-q8", "lfm3", 24, 4, 128, 262144, "header")),
+    // A35 (LFM2-MoE, numbers of the Hub config.json, not of a downloaded header): hidden 2048, 32 heads so head dim 64, 8 kv heads; the conv layers keep 2048 x (3 - 1) taps x 4 bytes = 16,384
+    // bytes each. 8B-A1B: 24 layers, 6 attention, 18 conv = 294,912. 24B-A2B: 40 layers, 10 attention, 30 conv = 491,520. No sliding window; the experts are weights only (moe)
+    moe(hybrid(r("lfm2-8b-a1b", "lfm2moe", 24, 8, 64, 128000, "config"), 6, 294_912)),
+    moe(hybrid(r("lfm2.5-8b-a1b", "lfm2moe", 24, 8, 64, 128000, "config"), 6, 294_912)),
+    moe(hybrid(r("lfm2.5-24b-a2b", "lfm2moe", 40, 8, 64, 131072, "config"), 10, 491_520)),
     // A28: Ling-3.0-tiny, numbers of the header of the Q4_K_M file: 6 MLA layers keep latent 512 + rope 64 values per token (K only), 18 KDA layers keep
     // 16 heads x 128 x 128 plus three convolution histories of 3 x 2048 values, f32 (20,201,472 bytes)
     moe(gemma4(hybrid(r("ling-3.0-tiny", "bailingmoe3", 24, 1, 128, 131072, "header"), 6, 20_201_472), 6 * (512 + 64), 0, 0)),
     // A28: Muse Glimmer 1.5 30B (model card: 52 layers, 2 kv heads of 128, 1M context); the sliding window of 3 layers in 4 is not counted (the safe side)
     r("muse-glimmer-1.5-30b", "muse-glimmer", 52, 2, 128, 1048576, "config"),
+    // A34: Nemotron 3.5 Lightning 30B-A3B (config.json of the BF16 repository, 2026-12-21): 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (2 kv heads of 128, the only ones with a cache);
+    // per Mamba layer the SSM state is d_inner 4096 x d_state 128 and the convolution history 6144 channels x 3, f32: 23 x 2,170,880 = 49,930,240 bytes. Both quantizations share the row.
+    moe(hybrid(r("nemotron-3.5-lightning-q4-0", "nemotron_h_moe", 52, 2, 128, 262144, "config"), 6, 49_930_240)),
+    moe(hybrid(r("nemotron-3.5-lightning-ud-q4-k-m", "nemotron_h_moe", 52, 2, 128, 262144, "config"), 6, 49_930_240)),
     hybrid(r("ornith-1.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     moe(r("gigachat3.1-10b", "deepseek2", 26, 1, 288, 262144, "header")),
     swa(r("sea-lion-v4-4b", "gemma3", 34, 4, 256, 131072, "header"), 29, 1024),

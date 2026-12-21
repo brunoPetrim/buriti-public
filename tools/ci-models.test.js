@@ -610,3 +610,12 @@ test("old goldens (no provenance fields) stay valid; a malformed new field is re
   assert.strictEqual(M.checkProvenance("n.json", { host: { node: "v1" } }).length, 1);
   assert.deepStrictEqual(M.checkAll(root).problems, [], "every golden of the repository passes the checker");
 });
+test("compareRun records where the golden was recorded, and the markdown line says so (D468)", () => {
+  const g = { ...golden(seq(24)), recorded: { platform: "win32/x64", date: "2026-12-21" } };
+  const c = M.compareRun(g, run(seq(24)));
+  assert.strictEqual(c.golden_platform, "win32/x64");
+  assert.strictEqual(c.golden_date, "2026-12-21");
+  const none = M.compareRun(golden(seq(24)), run(seq(24)));
+  assert.strictEqual(none.golden_platform, null, "an old golden without provenance gives null, not a guess");
+  assert.strictEqual(none.golden_date, null);
+});

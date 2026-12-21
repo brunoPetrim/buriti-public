@@ -207,7 +207,7 @@ function renderComparisonMd(c) {
     L.push("");
     L.push(`### ${mo.title || mo.id}`);
     for (const v of mo.variants || []) {
-      L.push(`- **${v.label}** (${v.file || ""}): tokens ${v.verdicts && v.verdicts.tokens}; logits ${v.verdicts && v.verdicts.logits}${v.verdicts && v.verdicts.error_ratio ? "; error against the float model " + v.verdicts.error_ratio : ""}; speed ${v.verdicts && v.verdicts.speed}`);
+      L.push(`- **${v.label}** (${v.file || ""}): tokens ${(v.verdicts && v.verdicts.tokens) || "not run"}; logits ${(v.verdicts && v.verdicts.logits) || "not run"}${v.verdicts && v.verdicts.error_ratio ? "; error against the float model " + v.verdicts.error_ratio : ""}; speed ${(v.verdicts && v.verdicts.speed) || "not run"}`);
       if (v.tokens && v.tokens.status !== "skipped") L.push(`  - token ids: texts ${v.tokens.texts_identical}/${v.tokens.texts_total} identical, chat prompts ${v.tokens.chat_identical}/${v.tokens.chat_total} identical${v.tokens.first_difference ? "; first difference: " + v.tokens.first_difference : ""}`);
       else if (v.tokens) L.push(`  - token ids: skipped (${v.tokens.why})`);
       for (const [k, a] of Object.entries(v.logits || {})) if (a && a.positions !== undefined) L.push(`  - logits ${k}: positions ${a.positions}, mean|dlp| ${a.mean_abs_dlogprob}, max ${a.max_abs_dlogprob}, KL ${a.kl_mean}, top1 ${a.top1} (${a.top1_pct}%), top-${a.k} overlap ${a.topk_overlap_pct}%, same order ${a.same_order_pct}%`);

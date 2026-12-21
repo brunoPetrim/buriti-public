@@ -472,6 +472,76 @@ async fn acquire_with(st: &Shared, requested: Option<&str>, several: bool) -> Re
     }
 }
 
+/// A35-DECIDE: the context size and the chat template of a NAMED model (`named_models.rs`). They are written into the settings (so the next load,
+/// swap or restart uses them and the Settings page shows the context size); when the base model is the one the engine runs now, the engine
+/// restarts with them, after the requests in flight end (exclusive side of the gate, like a swap; a failed restart puts the old settings back
+/// and starts the old engine again). When another model is loaded the normal swap that follows loads the base with the new settings.
+/// Nothing happens when the values already are the settings'. They are NOT put back afterwards.
+pub async fn apply_runtime(st: &Shared, base: &str, ctx: Option<u32>, template: Option<&str>) -> Result<(), Response> {
+    let wanted = |cur: &Settings| {
+        let mut new = cur.clone();
+        if let Some(c) = ctx.filter(|_| !crate::ollama_delete::plant(14)) {
+            new.ctx_size = c;
+        }
+        if let Some(t) = template.filter(|_| !crate::ollama_delete::plant(15)) {
+            new.chat_template = t.to_string();
+        }
+        new
+    };
+    {
+        let cur = st.settings.read().await;
+        let new = wanted(&*cur);
+        if new.ctx_size == cur.ctx_size && new.chat_template == cur.chat_template {
+            return Ok(());
+        }
+    }
+    // exclusive: waits for the requests in flight, and no new one starts during the restart
+    let w = gate(st).rw.clone().write_owned().await;
+    let cur = st.settings.read().await.clone();
+    let new = wanted(&cur).sanitize().map_err(|e| SwapErr::Load(e).response())?;
+    if new.ctx_size == cur.ctx_size && new.chat_template == cur.chat_template {
+        return Ok(()); // another request did it while this one waited
+    }
+    let same_model = matches!(resolve(&st.paths, &cur, Some(base)), Ok(Resolved::Current));
+    let running = {
+        let s = st.engines.get(&crate::fallback::active_kind(&st.engines, &cur.engine_kind, &cur)).status().await.state;
+        matches!(s, "ready" | "starting" | "sleeping")
+    };
+    if !(same_model && running) || crate::ollama_delete::plant(16) {
+        // nothing runs with the old values: the next load reads the new ones
+        put(st, &new).await;
+        return Ok(());
+    }
+    // the same steps as a swap, for the model that is already loaded; its own task, so a client that gives up does not leave the engine half started
+    let st2 = st.clone();
+    let done = tokio::spawn(async move {
+        crate::resident::unload_all(&st2).await;
+        st2.engines.llama.stop().await;
+        st2.engines.native.stop().await;
+        put(&st2, &new).await;
+        let loaded = match crate::fallback::start(&st2.engines, &st2.paths, &new).await {
+            Ok(()) => crate::fallback::wait_ready(&st2.engines, &st2.paths, &new, LOAD_LIMIT).await,
+            Err(e) => Err(e),
+        };
+        let Err(e) = loaded else { return Ok(()) };
+        st2.engines.llama.stop().await;
+        st2.engines.native.stop().await;
+        crate::fallback::clear(&st2.engines);
+        put(&st2, &cur).await;
+        if cur.has_model() && crate::fallback::start(&st2.engines, &st2.paths, &cur).await.is_ok() {
+            let _ = crate::fallback::wait_ready(&st2.engines, &st2.paths, &cur, LOAD_LIMIT).await;
+        }
+        Err(SwapErr::Load(e))
+    });
+    let r = done.await;
+    drop(w);
+    match r {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(e.response()),
+        Err(_) => Err(SwapErr::Load("internal failure".into()).response()),
+    }
+}
+
 #[cfg(test)]
 #[path = "v1_swap_tests.rs"]
 mod tests;

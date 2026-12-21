@@ -13,6 +13,7 @@
 //! GeGLU, tied or separate output matrix). Not covered yet (task G11): per-head Q/K norms (Qwen3, Gemma 3), post-attention and post-FFN
 //! norms and sliding-window layers (Gemma 3), StarCoder2's own forward, fused Q/K/V or gate/up layouts beyond what `gpu_view` already splits.
 
+use super::account::{self, Phase, Place};
 use super::attention::{Attention, AttnShape, KvCache, KvWrite};
 use super::batch::{self, AttnBatch, KvWriteBatch, TokenOp};
 use super::device::{GpuBuffer, GpuDevice, Prepared, RunTiming, Step, DEFAULT_TIMEOUT};
@@ -514,15 +515,25 @@ impl GpuModel {
     /// One token at position `pos`: returns the logits (`n_vocab` floats) and the timing of the pass. The KV cache of positions
     /// `0..pos` must come from earlier calls with the same session (a new conversation simply starts again at position 0).
     pub fn forward_timed(&self, token: u32, pos: usize) -> Result<(Vec<f32>, RunTiming), String> {
+        let sc = account::Scope::begin();
         self.set_inputs(token, pos)?;
+        sc.end(Phase::Decode, None, "inputs (ids, rope table, positions)", Place::Cpu);
         let dev = &self.dev;
+        let sc = account::Scope::begin();
         let (st, marks) = self.decode_steps()?;
+        sc.end(Phase::Decode, None, "build steps", Place::Cpu);
         if std::env::var("BURITI_GPU_PROFILE").is_ok() {
             self.print_profile(&st, &marks, pos)?;
         }
+        let sc = account::Scope::begin();
         let timing = dev.run_steps(&st, 1, DEFAULT_TIMEOUT)?;
+        sc.end(Phase::Decode, None, "gpu pass", Place::Gpu);
+        let sc = account::Scope::begin();
         let mut logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;
+        sc.end(Phase::Decode, None, "readback logits", Place::Gpu);
+        let sc = account::Scope::begin();
         self.scale_logits(&mut logits);
+        sc.end(Phase::Decode, None, "scale logits", Place::Cpu);
         Ok((logits, timing))
     }
 
@@ -571,6 +582,29 @@ impl GpuModel {
         self.set_inputs(token, pos)?;
         let (st, marks) = self.decode_steps()?;
         self.print_profile(&st, &marks, pos)
+    }
+
+    /// BURITI_GPU_ACCOUNT=2: runs every step of `st` alone in its own pass and records its GPU time (timestamp queries; the wall time of the
+    /// step when the adapter has none) per decoder layer and op kind. `first` is the name of the first step group of a layer (the layer index
+    /// advances on it); the groups before the first layer and the final norm and lm_head belong to no layer. `tokens` is how many tokens the
+    /// steps process (1 for a decode token, the batch size for a prefill batch).
+    fn account_profile(&self, st: &[Step], marks: &[(&'static str, usize)], phase: Phase, first: &str, tokens: u64) -> Result<(), String> {
+        let mut layer: i64 = -1;
+        for (k, (name, from)) in marks.iter().enumerate() {
+            if *name == first {
+                layer += 1;
+            }
+            let outside = matches!(*name, "gather" | "final norm" | "lm_head");
+            let to = marks.get(k + 1).map_or(st.len(), |m| m.1);
+            for step in &st[*from..to] {
+                let r = self.dev.run_steps(std::slice::from_ref(step), 1, DEFAULT_TIMEOUT)?;
+                let gpu = r.gpu_seconds.unwrap_or(r.wall_seconds);
+                let l = if outside || layer < 0 { None } else { Some(layer as u32) };
+                account::record_profiled(phase, l, name, (gpu * 1e9) as u64, (r.wall_seconds * 1e9) as u64, r.gpu_seconds.is_some());
+            }
+        }
+        account::count_profiled_tokens(phase, tokens);
+        Ok(())
     }
 
     /// Writes the per-token inputs (token id, RoPE table, KV and attention positions).
@@ -690,8 +724,9 @@ impl GpuModel {
             };
             st.push(self.add_res.step(&[&self.x, f_out]));
         }
-        marks.push(("tail+lm_head", st.len()));
+        marks.push(("final norm", st.len()));
         self.norm_step(&mut st, &self.x, &self.out_norm, self.out_norm_b.as_ref(), &self.xn);
+        marks.push(("lm_head", st.len()));
         self.mv(&mut st, self.output.as_ref().unwrap_or(&self.embd), &self.xn, &self.logits)?;
         Ok((st, marks))
     }
@@ -710,6 +745,13 @@ impl GpuModel {
     }
 
     pub fn forward(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
+        if account::wants_profile(Phase::Decode) {
+            // BURITI_GPU_ACCOUNT=2: one decode token with every step alone and timed by timestamp queries (the real token follows)
+            self.set_inputs(token, pos)?;
+            let (st, marks) = self.decode_steps()?;
+            self.account_profile(&st, &marks, Phase::Decode, "norm", 1)?;
+        }
+        account::count_tokens(Phase::Decode, 1);
         if self.legacy.load(Ordering::Relaxed) || std::env::var("BURITI_GPU_PROFILE").is_ok() {
             return Ok(self.forward_timed(token, pos)?.0);
         }
@@ -717,7 +759,9 @@ impl GpuModel {
     }
 
     fn forward_fast(&self, token: u32, pos: usize) -> Result<Vec<f32>, String> {
+        let sc = account::Scope::begin();
         self.set_inputs(token, pos)?;
+        sc.end(Phase::Decode, None, "inputs (ids, rope table, positions)", Place::Cpu);
         let dev = &self.dev;
         let len = self.n_vocab as u64 * 4;
         let mut guard = self.fast.lock().map_err(|_| "decode state poisoned".to_string())?;
@@ -728,6 +772,8 @@ impl GpuModel {
         }
         let f = guard.as_mut().ok_or("decode state missing")?;
         let FastDecode { prepared, staging, next, parity } = f;
+        // one submission and one fence for the whole token; the next token's encoding overlaps the wait (inside this scope)
+        let sc = account::Scope::begin();
         let (cmd, idx) = match next.take() {
             Some(c) => c,
             None => (dev.encode_prepared(prepared, Some((&self.logits, &staging[*parity], len))), *parity),
@@ -743,8 +789,11 @@ impl GpuModel {
                 return Err(e);
             }
         };
+        sc.end(Phase::Decode, None, "gpu pass + readback logits", Place::Gpu);
+        let sc = account::Scope::begin();
         let mut logits: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         self.scale_logits(&mut logits);
+        sc.end(Phase::Decode, None, "scale logits", Place::Cpu);
         Ok(logits)
     }
 }
@@ -900,6 +949,8 @@ impl GpuModel {
         if let Some(bad) = chunk.iter().find(|&&id| id as usize >= self.n_vocab) {
             return Err(format!("token {bad} is outside the vocabulary of {}", self.n_vocab));
         }
+        account::count_tokens(Phase::Prefill, t as u64);
+        let sc = account::Scope::begin();
         let ids: Vec<u8> = chunk.iter().flat_map(|i| i.to_le_bytes()).collect();
         dev.upload_bytes(&pf.ids, 0, &ids)?;
         let table: Vec<f32> = (0..t).flat_map(|i| ops::rope_table((p0 + i) as u32, &self.inv_freq, self.rope_mscale)).collect();
@@ -941,7 +992,9 @@ impl GpuModel {
         pf.act.set_params(dev, &[(t * d.n_ff) as u32])?;
         gemm::set_tokens(dev, &pf.tp, t32)?;
         batch::set_copy_row(dev, &pf.copy, d.n_embd as u32, t32 - 1)?;
+        sc.end(Phase::Prefill, None, "inputs (ids, rope table, parameters)", Place::Cpu);
 
+        let sc = account::Scope::begin();
         let mut st: Vec<Step> = Vec::with_capacity(self.layers.len() * 40 + 8);
         // where each kind of step starts in `st`, for the diagnostic profile (BURITI_GPU_PROFILE=1)
         let mut marks: Vec<(&'static str, usize)> = Vec::new();
@@ -1036,12 +1089,18 @@ impl GpuModel {
             };
             st.push(pf.add_res.step(&[&pf.bx, f_out]));
         }
-        marks.push(("tail", st.len()));
+        marks.push(("final norm", st.len()));
         if want_logits {
             // the last token's row, then the same tail as `forward`
             st.push(pf.copy.step(&[&pf.bx, &self.x]));
             self.norm_step(&mut st, &self.x, &self.out_norm, self.out_norm_b.as_ref(), &self.xn);
+            marks.push(("lm_head", st.len()));
             self.mv(&mut st, self.output.as_ref().unwrap_or(&self.embd), &self.xn, &self.logits)?;
+        }
+        sc.end(Phase::Prefill, None, "build steps", Place::Cpu);
+        if account::wants_profile(Phase::Prefill) {
+            // BURITI_GPU_ACCOUNT=2: this batch with every step alone and timed by timestamp queries (the real batch follows)
+            self.account_profile(&st, &marks, Phase::Prefill, "rmsnorm", t as u64)?;
         }
         if std::env::var("BURITI_GPU_PROFILE").is_ok() {
             // diagnostic: every step in its own pass, GPU time (timestamp queries) summed per kind; one pass per step adds submission
@@ -1068,6 +1127,7 @@ impl GpuModel {
             }
         }
         // submit in groups of layers (see `Prefill::group`); every group waits for the previous one, so the order of the steps is kept
+        let sc = account::Scope::begin();
         let (mut from, mut i) = (0usize, 0usize);
         while i < self.layers.len() {
             let g = pf.group.load(std::sync::atomic::Ordering::Relaxed).max(1);
@@ -1079,9 +1139,14 @@ impl GpuModel {
             from = to;
             i = j;
         }
+        sc.end(Phase::Prefill, None, "gpu passes", Place::Gpu);
         if want_logits {
+            let sc = account::Scope::begin();
             let mut logits = dev.read_back_f32(&self.logits, self.n_vocab, DEFAULT_TIMEOUT)?;
+            sc.end(Phase::Prefill, None, "readback logits", Place::Gpu);
+            let sc = account::Scope::begin();
             self.scale_logits(&mut logits);
+            sc.end(Phase::Prefill, None, "scale logits", Place::Cpu);
             Ok(Some(logits))
         } else {
             Ok(None)
@@ -1177,6 +1242,64 @@ mod tests {
         if float_act {
             assert!(mean_top < 0.01, "mean top-10 logprob difference {mean_top}");
             assert_eq!(same, 16, "the greedy continuation diverges after {same} tokens");
+        }
+    }
+
+    /// ROADMAP 125 step 1: the accounting driver. Loads a small model on the GPU, warms up, resets the accounting, prefills
+    /// `BURITI_ACCOUNT_PREFILL` tokens (default 128) in batches of `BURITI_ACCOUNT_BATCH` (default 64), generates `BURITI_ACCOUNT_GEN`
+    /// tokens (default 64, greedy), then prints the accounting table and, with `BURITI_GPU_ACCOUNT_OUT=<file>`, writes the JSON for
+    /// `tools/gpu-account-report.js`. Needs `BURITI_GPU_ACCOUNT=1` (host level) or `=2` (adds one profiled decode token and one profiled
+    /// prefill batch with the GPU time per layer and op). One GpuDevice per process (D229): run it alone, under the GPU lock.
+    #[test]
+    #[ignore = "diagnostic: needs a real GPU, BURITI_TEST_MODEL=<model.gguf> (2 to 3 GB at most) and BURITI_GPU_ACCOUNT=1 or 2; run under the GPU lock"]
+    fn gpu_account_run() {
+        assert!(account::enabled(), "set BURITI_GPU_ACCOUNT=1 (host-level accounting) or 2 (adds the per-layer GPU time profile)");
+        let path = std::env::var("BURITI_TEST_MODEL").expect("set BURITI_TEST_MODEL to a .gguf file");
+        let env_n = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(d);
+        let (n_prompt, n_gen, cap) = (env_n("BURITI_ACCOUNT_PREFILL", 128), env_n("BURITI_ACCOUNT_GEN", 64), env_n("BURITI_ACCOUNT_BATCH", 64));
+        assert!(n_prompt >= 1 && n_gen >= 3 && cap >= 1, "need prefill >= 1, gen >= 3, batch >= 1");
+        if account::level() >= 2 {
+            assert!(n_prompt > cap, "level 2 profiles the second prefill batch: BURITI_ACCOUNT_PREFILL must be larger than BURITI_ACCOUNT_BATCH");
+        }
+        let model = Model::load_with(Path::new(&path), false).expect("the model must load on the CPU engine");
+        let mut gm = GpuModel::open(&model, &selector(), n_prompt + n_gen + cap + 16).expect("the model must load on the GPU");
+        gm.enable_prefill(cap).expect("prefill must build");
+        let mut ids: Vec<u32> = Vec::new();
+        while ids.len() < n_prompt {
+            ids.extend(model.tok.encode_plain("The quick brown fox jumps over the lazy dog, and then the cat sat on the warm mat by the window. "));
+        }
+        ids.truncate(n_prompt);
+        // warm-up (pipelines, prepared decode steps), then forget it
+        let _ = gm.prefill(&ids[..cap.min(ids.len())], 0).unwrap();
+        for i in 0..2 {
+            let _ = gm.forward(ids[i], cap.min(ids.len()) + i).unwrap();
+        }
+        account::reset();
+        let t0 = std::time::Instant::now();
+        let first = gm.prefill(&ids, 0).unwrap();
+        let wall_prefill = t0.elapsed().as_secs_f64();
+        let mut next = account::cpu_op(Phase::Decode, "sampling", || argmax(&first)) as u32;
+        let mut pos = ids.len();
+        let t1 = std::time::Instant::now();
+        for _ in 0..n_gen {
+            let logits = gm.forward(next, pos).unwrap();
+            next = account::cpu_op(Phase::Decode, "sampling", || argmax(&logits)) as u32;
+            pos += 1;
+        }
+        let wall_decode = t1.elapsed().as_secs_f64();
+        let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let meta = serde_json::json!({
+            "model": name, "adapter": gm.adapter_name(), "weight_bytes": gm.weight_bytes, "kv_bytes": gm.kv_bytes,
+            "prefill_tokens": n_prompt, "decode_tokens": n_gen, "prefill_batch": cap, "level": account::level(),
+            "wall_prefill_s": wall_prefill, "wall_decode_s": wall_decode,
+        });
+        let a = account::finish(meta);
+        assert_eq!(a.tokens, [n_gen as u64, n_prompt as u64], "the accounting counted the wrong number of tokens");
+        let t = a.totals(Phase::Decode);
+        assert_eq!((t.submits, t.fences), (n_gen as u64, n_gen as u64), "the decode fast path is one submission and one fence per token");
+        assert!(a.totals(Phase::Prefill).submits >= 1);
+        if account::level() >= 2 {
+            assert!(a.totals(Phase::Decode).profiled_gpu_ns > 0 && a.totals(Phase::Prefill).profiled_gpu_ns > 0, "level 2 recorded no profiled GPU time");
         }
     }
 

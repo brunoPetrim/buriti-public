@@ -86,7 +86,133 @@
       out);
   }
 
-  const api = { parseAddress, describe, fmt, _internals: { num, lvl } };
-  if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else { root.BuritiLinkTest = Object.assign(api, { toggleButton, panel }); }
+  // ---------- the other direction (A35-BTN): a device of the network measures towards the computer that runs Buriti.
+  // The remote page times a few small requests against the routes the owner's test already uses (ping, down, up), shows the numbers
+  // in words and sends them to /api/linktest/report so the owner sees them next to the device. Pure parts first (tools/linkself.test.js).
+  const SELF_BYTES = 256 * 1024, SELF_PINGS = 8, SELF_BULK = 3;
+  const MAX_RTT = 60000, MAX_MBPS = 100000;
+
+  function median(v) {
+    const a = (v || []).filter((x) => typeof x === "number" && isFinite(x)).sort((x, y) => x - y);
+    if (!a.length) return NaN;
+    const n = a.length;
+    return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+  }
+  // Mbit/s of bytes moved in ms (0 when the time is not positive)
+  function mbps(bytes, ms) { return ms > 0 && isFinite(ms) ? (bytes * 8) / (ms / 1000) / 1e6 : 0; }
+  function round1(x) { return Math.round(x * 10) / 10; }
+  function clamp(x, lo, hi) { x = Number(x); if (!isFinite(x)) return lo; return Math.min(hi, Math.max(lo, x)); }
+
+  // samples: { pings: [ms...] (without the warm-up), ttfb: [ms...], downs: [{bytes, ms}...], ups: [{bytes, ms}...] }
+  // -> the numbers of the page: median round trip, median time to first byte, the best of the rounds for each direction
+  function summarize(s) {
+    const best = (list) => (list || []).reduce((m, x) => Math.max(m, mbps(x.bytes, x.ms)), 0);
+    const rtt = median(s && s.pings), ttfb = median(s && s.ttfb);
+    return { rtt_ms: isFinite(rtt) ? rtt : 0, ttfb_ms: isFinite(ttfb) ? ttfb : 0, down_mbps: best(s && s.downs), up_mbps: best(s && s.ups), ok: !!(s && s.pings && s.pings.length && s.downs && s.downs.length && s.ups && s.ups.length) };
+  }
+  // the body of POST /api/linktest/report: three numbers inside the bounds the server accepts (nothing else is sent)
+  function reportBody(m) {
+    return { rtt_ms: round1(clamp(m && m.rtt_ms, 0, MAX_RTT)), down_mbps: round1(clamp(m && m.down_mbps, 0, MAX_MBPS)), up_mbps: round1(clamp(m && m.up_mbps, 0, MAX_MBPS)) };
+  }
+  // The words. m = the numbers measured here; res = the verdict of the server (null when it could not be reached); t = translator.
+  function describeSelf(m, res, t, sent) {
+    const v = { rtt: num(m && m.rtt_ms), ttfb: num(m && m.ttfb_ms), down: num(m && m.down_mbps), up: num(m && m.up_mbps) };
+    const level = res ? lvl(res.level) : "";
+    const numbers = fmt(t(m && typeof m.ttfb_ms === "number" ? "lt_self_result" : "lt_self_result_short"), v); // the owner's list has no time to first byte (it is not sent)
+    const headline = level ? t("lt_self_" + level) : "";
+    const share = res ? t(sent ? "lt_self_sent" : "lt_self_notsent") : t("lt_self_notsent");
+    return { level, headline, numbers, share, spoken: [headline, numbers].filter(Boolean).join(" ") };
+  }
+
+  // one timed request: { ms, ttfb, bytes } (the clock stops when the whole body was read)
+  async function timed(call, now) {
+    const t0 = now();
+    const r = await call();
+    const t1 = now();
+    const buf = await r.arrayBuffer();
+    return { ms: now() - t0, ttfb: t1 - t0, bytes: buf.byteLength };
+  }
+  // Runs the measurement with the page's own api() (token, session expiry). 'io' is injected for tests: { api, now, payload }.
+  async function measureSelf(io) {
+    const s = { pings: [], ttfb: [], downs: [], ups: [] };
+    for (let i = 0; i <= SELF_PINGS; i++) {
+      const r = await timed(() => io.api("/linktest/ping", { cache: "no-store" }), io.now);
+      if (i > 0) s.pings.push(r.ms); // the first one also opens the connection: a warm-up, not counted
+    }
+    for (let i = 0; i < SELF_BULK; i++) {
+      const r = await timed(() => io.api("/linktest/down?bytes=" + SELF_BYTES, { cache: "no-store" }), io.now);
+      if (r.bytes !== SELF_BYTES) throw new Error("err_linktest_notburiti");
+      s.downs.push({ bytes: r.bytes, ms: r.ms }); s.ttfb.push(r.ttfb);
+    }
+    const body = io.payload(SELF_BYTES);
+    for (let i = 0; i < SELF_BULK; i++) {
+      const t0 = io.now();
+      const r = await io.api("/linktest/up", { method: "POST", body, headers: { "Content-Type": "application/octet-stream" } });
+      const j = await r.json();
+      const ms = io.now() - t0;
+      if (!j || j.received !== SELF_BYTES) throw new Error("err_linktest_notburiti");
+      s.ups.push({ bytes: SELF_BYTES, ms });
+    }
+    return Object.assign(summarize(s), { samples: s }); // the samples too, for the tests
+  }
+
+  // ---------- the button and the window of the remote page (browser only)
+  function remoteBox() {
+    if (!ICONS.gauge) ICONS.gauge = '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>';
+    const btn = h("button", { id: "ltself-btn", class: "btn sec sm", type: "button", "aria-haspopup": "dialog", "data-i18n-aria": "lt_self_btn", "data-i18n-title": "lt_self_btn", "aria-label": t("lt_self_btn"), title: t("lt_self_btn") }, ico("gauge", 18));
+    const go = h("button", { id: "ltself-go", class: "btn", type: "button", "data-i18n": "lt_run" }, t("lt_run"));
+    const out = h("div", { id: "ltself-out", tabindex: "-1", "aria-live": "off" });
+    const close = h("button", { id: "ltself-close", class: "btn sec sm", type: "button", "data-i18n": "qz_close" }, t("qz_close"));
+    const dlg = h("dialog", { id: "ltselfdlg", "aria-labelledby": "ltself-title" },
+      h("div", { class: "dlg-h" }, h("strong", { id: "ltself-title", style: "flex:1", tabindex: "-1", "data-i18n": "lt_self_btn" }, t("lt_self_btn")), close),
+      h("div", { style: "padding:14px 16px" }, h("p", { class: "hint", "data-i18n": "lt_self_hint" }, t("lt_self_hint")), h("div", { class: "row" }, go), out));
+    let busy = false;
+    const paint = (kids) => out.replaceChildren(...kids);
+    btn.onclick = () => { dlg.showModal(); $("ltself-title").focus(); };
+    close.onclick = () => dlg.close();
+    dlg.addEventListener("close", () => btn.focus());
+    go.onclick = async () => {
+      if (busy) return;
+      busy = true; go.disabled = true; paint([]); announce(t("lt_self_running"));
+      let words = null;
+      try {
+        const m = await measureSelf({ api, now: () => performance.now(), payload: (n) => { const u = new Uint8Array(n); for (let i = 0; i < n; i++) u[i] = (i * 31) % 251; return u; } });
+        let res = null, sent = false;
+        try { res = await (await post("/linktest/report", reportBody(m))).json(); sent = true; } catch (e) { if (e && e.name === "SessionError") throw e; }
+        words = describeSelf(m, res, t, sent);
+        paint([h("p", { class: "lt-verdict lt-" + (words.level || "usable") }, h("strong", {}, words.headline || words.numbers)), words.headline ? h("p", {}, words.numbers) : null, h("p", { class: "hint" }, words.share), h("p", { class: "hint" }, t("lt_note"))].filter(Boolean));
+        announce(words.spoken || words.numbers);
+      } catch (e) {
+        const msg = e && e.name === "SessionError" ? e.message : t("lt_self_err");
+        paint([h("p", { class: "hint", style: "color:var(--err)", role: "alert" }, msg)]); announce(msg);
+      }
+      busy = false; go.disabled = false; out.focus();
+    };
+    document.body.append(dlg);
+    return h("span", { class: "tipbox" }, btn);
+  }
+
+  // ---------- the owner's side: what each paired device measured towards this computer (GET /api/linktest/reports, in memory on the server)
+  let REPORTS = new Map(); // device id -> the report object of the server
+  function reportsFrom(j) {
+    const m = new Map();
+    for (const r of (j && Array.isArray(j.reports) ? j.reports : [])) if (r && typeof r.device === "string") m.set(r.device, r);
+    return m;
+  }
+  async function loadReports() {
+    try { REPORTS = reportsFrom(await (await api("/linktest/reports")).json()); } catch { /* an old server without the route: no line */ }
+    return REPORTS;
+  }
+  function reportsSig() { return JSON.stringify([...REPORTS.values()]); }
+  // the line under a device of the list: "Measured by this device: ..." (null when it measured nothing)
+  function reportLine(d, t) {
+    const r = REPORTS.get(d.id);
+    if (!r) return null;
+    const w = describeSelf(r, r, t, true);
+    return h("p", { class: "hint lt-report", id: "lt-rep-" + d.id }, t("lt_self_by_device") + " " + w.numbers + (w.headline ? " " + w.headline : ""));
+  }
+
+  const lib = { parseAddress, describe, fmt, describeSelf, reportsFrom, median, mbps, summarize, reportBody, measureSelf, _internals: { num, lvl } };
+  if (typeof module !== "undefined" && module.exports) module.exports = lib;
+  else { root.BuritiLinkTest = Object.assign(lib, { toggleButton, panel, remoteBox, loadReports, reportsSig, reportLine }); }
 })(typeof window !== "undefined" ? window : globalThis);

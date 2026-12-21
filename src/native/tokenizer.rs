@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use super::gguf::Gguf;
 use crate::engine::ChatMsg;
 
+mod json; // a folder tokenizer read through `hfmodel::tokjson` (`tokenizer.ggml.model = "buriti-json"`, ROADMAP 142, a34)
+
 pub struct Tokenizer {
     vocab: Vec<String>,
     to_id: HashMap<String, u32>,
@@ -21,6 +23,8 @@ pub struct Tokenizer {
     byte_dec: HashMap<char, u8>,
     pub eos: Vec<u32>,
     chat: Chat,
+    /// The generic (Jinja) chat path, set ONLY when no hand-written chat format accepted the file (`native::chat_generic`, A33).
+    generic: Option<super::chat_generic::GenericChat>,
     /// quantos dígitos seguidos formam um pré-token (Qwen: 1; Llama 3: 3)
     digit_group: usize,
     /// tipo de cada token do GGUF (1 normal, 2 desconhecido, 3 controle, 4 definido pelo usuário, 5 não usado, 6 byte)
@@ -76,6 +80,9 @@ pub struct Tokenizer {
     ds_llm: bool,
     /// Gemma 4 (`tokenizer.ggml.model = "gemma4"`): BPE with `▁` for spaces over raw UTF-8, cut only at newline runs (see `gemma4_encode`)
     gemma4: bool,
+    /// Set ONLY for a model folder whose `tokenizer.json` the metadata converter refuses: encoding, the bytes of a token and the first-space
+    /// rule come from `tokjson`, the chat from the generic Jinja path (`json.rs`). `None` for every GGUF and every converted folder.
+    json: Option<Box<json::JsonBackend>>,
 }
 
 /// Trecho do texto depois de separar os tokens definidos pelo usuário.
@@ -533,6 +540,32 @@ const LLAMA_CPP_CONTROL_TEXTS: [&str; 1] = ["</s>"];
 
 impl Tokenizer {
     pub fn from_gguf(g: &Gguf) -> Result<Tokenizer, String> {
+        if g.meta.get("tokenizer.ggml.model").and_then(|v| v.as_str()) == Some(crate::hfmodel::tokwire::MODEL) {
+            return Tokenizer::from_json_meta(g);
+        }
+        // A35-DECIDE: a named model asked for the generic (Jinja) chat path; a file it cannot take keeps the hand-written one
+        if super::chat_generic::forced() && super::chat_generic::template_is_open_to_generic(g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()).unwrap_or("")) {
+            if let Ok(t) = Tokenizer::from_gguf_with(g, true) {
+                return Ok(t);
+            }
+        }
+        match Tokenizer::from_gguf_with(g, false) {
+            Ok(t) => Ok(t),
+            Err(e) => {
+                // A33: a chat-format refusal may be rescued by the generic Jinja path; any other failure, and a template the interpreter
+                // cannot run, keeps the original error (the app then falls back to llama.cpp as before)
+                let tmpl = g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()).unwrap_or("");
+                if super::chat_generic::applies(&e) && super::chat_generic::template_is_open_to_generic(tmpl) {
+                    if let Ok(t) = Tokenizer::from_gguf_with(g, true) {
+                        return Ok(t);
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn from_gguf_with(g: &Gguf, generic: bool) -> Result<Tokenizer, String> {
         let model = g.meta.get("tokenizer.ggml.model").and_then(|v| v.as_str()).unwrap_or("");
         if model != "gpt2" && model != "llama" && model != "gemma4" {
             return Err(crate::errcode::coded("err_tokenizer", &[&model], format!("tokenizer '{model}' is not supported yet (only gpt2/Qwen/Llama 3 BPE and SentencePiece)")));
@@ -761,6 +794,10 @@ impl Tokenizer {
                     let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
                     (Chat::Inst { bos: need_bos()?, inst, inst_end, eos: eos_id }, 1, vec![eos_id])
                 }
+                _ if generic => {
+                    let eos_id = meta_id("tokenizer.ggml.eos_token_id").or_else(|| to_id.get("</s>").copied()).ok_or("GGUF without an EOS token")?;
+                    (Chat::Vicuna { bos: need_bos()?, eos: eos_id }, 1, vec![eos_id])
+                }
                 _ => return Err(crate::errcode::coded("err_sp_arch", &[&arch], format!("the SentencePiece model of architecture '{arch}' has no recognised chat format; use llama.cpp"))),
             }
         } else if arch == "phi3" && tmpl.contains("<|im_sep|>") {
@@ -944,6 +981,15 @@ impl Tokenizer {
             // (it exists to test loading and the forward pass), and its "chat" is plain text in the Vicuna shape
             let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
             (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(0), eos: eos_id }, 1, vec![eos_id])
+        } else if (arch == "nemotron_h" || arch == "nemotron_h_moe") && !generic {
+            // NVIDIA Nemotron-H (a34, experimental): no hand-written chat format. The template of the file (ChatML-shaped, with `<think>`, `enable_thinking` and
+            // Qwen3-Coder style XML tool calls) is rendered by the generic Jinja path; refusing here sends the file there (the pre-tokenizer is `pixtral` = tekken)
+            return Err(crate::errcode::coded("err_chat_template", &[arch], format!("the chat template of the model (architecture '{arch}') is not a supported format; use llama.cpp")));
+        } else if generic && !to_id.contains_key("<|im_end|>") {
+            // A33 generic fallback: a BPE file with no ChatML tokens. A placeholder chat format; the prompt comes from `chat_generic`.
+            let eos_id = meta_id("tokenizer.ggml.eos_token_id").ok_or("GGUF without an EOS token")?;
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            (Chat::Vicuna { bos: meta_id("tokenizer.ggml.bos_token_id").unwrap_or(0), eos: eos_id }, if matches!(pre, "llama-bpe" | "dbrx" | "gpt-4o") { 3 } else { 1 }, vec![eos_id])
         } else {
             let im_end = find("<|im_end|>")?;
             let mut eos = vec![im_end];
@@ -967,7 +1013,15 @@ impl Tokenizer {
             };
             (Chat::ChatMl { im_start: find("<|im_start|>")?, im_end, qwen3: (arch == "qwen3" || arch == "qwen3moe" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "qwen4exp") && !xml_template && qwen3_history, sys }, 1, eos)
         };
-        check_template(&chat, arch, tmpl)?;
+        if generic {
+            // generic mode: only pre-tokenizers the own engine implements; anything else keeps the original refusal
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if model == "gpt2" && !matches!(pre, "qwen2" | "llama-bpe" | "dbrx" | "gpt-4o" | "tekken" | "pixtral" | "" | "default") {
+                return Err(format!("generic chat: the pre-tokenizer '{pre}' is not one the own engine implements"));
+            }
+        } else {
+            check_template(&chat, arch, tmpl)?;
+        }
         // Qwen4-35B-A3B: its template always opens with a system block "Reasoning effort is set to <effort>." (the older Flash-Next template only
         // with thinking on, and in the long "xhigh" wording)
         let q4_tpl = if arch == "qwen4exp" && tmpl.contains("'Reasoning effort is set to ' + effort") { Some([find("<think>")?, find("</think>")?, find("<tool_call>")?, find("</tool_call>")?]) } else { None };
@@ -996,6 +1050,9 @@ impl Tokenizer {
         };
         let tool_support = mistral_tokens_present(tool_support, &to_id, &type_ids);
         let tool_support = lfm_tokens_present(tool_support, &to_id);
+        // generic mode (a34): the chat is rendered from the Jinja of the file, and the call syntax is DETECTED from the template text (XML calls, GLM key/value calls or
+        // Hermes JSON calls); any other syntax is refused with the reason, never guessed (`tools/generic.rs`)
+        let tool_support = if generic { crate::tools::generic::support_for(tmpl) } else { tool_support };
         let vision_marks = if arch == "qwen3vl" {
             Some([find("<|vision_start|>")?, find("<|image_pad|>")?, find("<|vision_end|>")?])
         } else if arch == "glm4" {
@@ -1106,7 +1163,15 @@ impl Tokenizer {
             .collect();
         user_tokens.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
 
-        Ok(Tokenizer { vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("tekken"), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4"), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5") })
+        let generic_chat = if generic {
+            let bos_id = meta_id("tokenizer.ggml.bos_token_id");
+            let bos_text = bos_id.and_then(|i| vocab.get(i as usize).cloned());
+            let eos_text = meta_id("tokenizer.ggml.eos_token_id").and_then(|i| vocab.get(i as usize).cloned()).unwrap_or_default();
+            Some(super::chat_generic::GenericChat::new(tmpl, bos_id, bos_text, eos_text)?)
+        } else {
+            None
+        };
+        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral")), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp", ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4"), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
@@ -1152,6 +1217,9 @@ impl Tokenizer {
 
     /// Id do token cujo texto é exatamente `s` (BPE byte-level: `s` passa pela tabela byte -> unicode do GPT-2).
     pub fn lookup_text(&self, s: &str) -> Option<u32> {
+        if let Some(j) = &self.json {
+            return j.tok.token_to_id(s);
+        }
         let enc: String = s.bytes().map(|b| self.byte_enc[b as usize]).collect();
         self.to_id.get(&enc).copied()
     }
@@ -1347,6 +1415,9 @@ impl Tokenizer {
 
     /// O primeiro texto da resposta deve perder o espaço inicial? (SentencePiece com prefixo de espaço)
     pub fn strips_first_space(&self) -> bool {
+        if let Some(j) = &self.json {
+            return j.strips_first;
+        }
         self.spm.as_ref().is_some_and(|s| s.add_space_prefix)
     }
 
@@ -1375,6 +1446,9 @@ impl Tokenizer {
     /// SentencePiece, TODO trecho de texto nessa posição (início, depois do BOS, depois de `[INST]`,
     /// depois de um token definido pelo usuário...) recebe o prefixo de espaço ("▁"), como no llama.cpp.
     fn encode_text(&self, text: &str, prev_special: bool) -> Vec<u32> {
+        if let Some(j) = &self.json {
+            return j.encode(text); // the folder's own tokenizer.json; text typed by a user is never parsed for special tokens
+        }
         let mut out = Vec::new();
         let mut prev = prev_special;
         for f in self.partition(text) {
@@ -1740,6 +1814,102 @@ impl Tokenizer {
         }
     }
 
+    /// True when this tokenizer renders the chat with the generic Jinja path (A33; no hand-written format accepted the file).
+    #[allow(dead_code)]
+    pub(crate) fn is_generic_chat(&self) -> bool {
+        self.generic.is_some()
+    }
+
+    /// The generic chat path (A33): the Jinja template of the file renders the conversation; special-token text is parsed ONLY in the pieces
+    /// that the template itself wrote, never in the pieces that came from the messages (a user typing `<|im_end|>` gets plain text).
+    fn generic_prompt(&self, gc: &super::chat_generic::GenericChat, msgs: &[ChatMsg], thinking: bool) -> Vec<u32> {
+        let now = crate::jinja::Civil::from_unix(local_unix_now());
+        let rendered = match gc.render(msgs, thinking, Some(now)) {
+            Ok(r) => r,
+            Err(e) => {
+                // a template that refuses this conversation (raise_exception) or runs out of budget: log it and send the plain chat
+                eprintln!("[native] generic chat template failed: {}", crate::errcode::english(&e));
+                let mut text = String::new();
+                for m in msgs {
+                    text.push_str(&format!("{}: {}\n", m.role, m.content));
+                }
+                text.push_str("assistant: ");
+                let mut segs = vec![Seg::Text(text)];
+                if let (true, Some(b)) = (self.add_bos, gc.bos_id) {
+                    segs.insert(0, Seg::Special(b));
+                }
+                return self.encode_segments(&segs);
+            }
+        };
+        // special tokens by first char (white-space tokens are left to `encode_text`, which already splits the user-defined ones)
+        let mut by_first: HashMap<char, Vec<&(String, u32)>> = HashMap::new();
+        for sp in &self.specials {
+            if let Some(c) = sp.0.chars().next() {
+                if !c.is_whitespace() {
+                    by_first.entry(c).or_default().push(sp);
+                }
+            }
+        }
+        let mut segs: Vec<Seg> = Vec::new();
+        let push_text = |segs: &mut Vec<Seg>, t: &str| match segs.last_mut() {
+            Some(Seg::Text(s)) => s.push_str(t),
+            _ => segs.push(Seg::Text(t.to_string())),
+        };
+        let mut first = true;
+        for (text, is_data) in &rendered {
+            if *is_data {
+                push_text(&mut segs, text);
+                first = false;
+                continue;
+            }
+            let mut t: &str = text.as_str();
+            // llama.cpp drops a BOS text the template starts with and lets the tokenizer add the real BOS token
+            if first && self.add_bos {
+                if let Some(b) = &gc.bos_text {
+                    if !b.is_empty() && t.starts_with(b.as_str()) {
+                        t = &t[b.len()..];
+                    }
+                }
+            }
+            first = false;
+            let mut plain_start = 0usize;
+            let mut i = 0usize;
+            while i < t.len() {
+                let c = match t[i..].chars().next() {
+                    Some(c) => c,
+                    None => break,
+                };
+                let mut matched: Option<&(String, u32)> = None;
+                if let Some(group) = by_first.get(&c) {
+                    for sp in group {
+                        if t[i..].starts_with(sp.0.as_str()) {
+                            matched = Some(*sp);
+                            break;
+                        }
+                    }
+                }
+                match matched {
+                    Some(sp) => {
+                        if i > plain_start {
+                            push_text(&mut segs, &t[plain_start..i]);
+                        }
+                        segs.push(Seg::Special(sp.1));
+                        i += sp.0.len();
+                        plain_start = i;
+                    }
+                    None => i += c.len_utf8(),
+                }
+            }
+            if plain_start < t.len() {
+                push_text(&mut segs, &t[plain_start..]);
+            }
+        }
+        if let (true, Some(b)) = (self.add_bos, gc.bos_id) {
+            segs.insert(0, Seg::Special(b));
+        }
+        self.encode_segments(&segs)
+    }
+
     fn encode_segments(&self, segs: &[Seg]) -> Vec<u32> {
         let mut out = Vec::new();
         let mut prev_special = true; // o início da sequência conta como "depois de um token especial"
@@ -1789,6 +1959,9 @@ impl Tokenizer {
     /// `None` = `medium`, what every earlier version wrote). Every other chat format ignores it, so its prompt is the same bytes as before.
     pub fn chat_prompt_full(&self, msgs: &[ChatMsg], expand: Option<&dyn Fn(usize) -> Vec<u32>>, thinking: bool, truncate_history: bool, effort: Option<&str>) -> Vec<u32> {
         let thinking = if crate::reasoning_effort::plant(8) && effort.is_some() { false } else { thinking }; // planted defect (tests only)
+        if let Some(gc) = &self.generic {
+            return self.generic_prompt(gc, msgs, thinking);
+        }
         if let (Some(q4), Chat::ChatMl { im_start, im_end, .. }) = (self.q4_tpl, &self.chat) {
             return self.encode_segments(&qwen4_segs(msgs, thinking, q4, *im_start, *im_end));
         }
@@ -2555,13 +2728,12 @@ impl Tokenizer {
                 segs.push(Seg::Special(im_end));
                 push_text(&mut segs, "\n");
                 let rest = &msgs[first..];
-                // A20: a chat whose LAST message is an assistant one is a PREFILL for llama.cpp (the server pops that message, renders the template with the
-                // generation prompt and appends the message text). Probe cases E and E2 of 2026-12-17 (the same with and without truncate_history_thinking, so the
-                // popped message is not an "old" turn): `...<|im_start|>assistant\n<think>\n` + `\n</think>\n\n` (the thinking the generation prompt left open is
-                // closed, empty) + the message text VERBATIM, no `<|im_end|>`. Proven only for thinking on and a text with a think block; every other
-                // trailing assistant message keeps the old rendering (a complete turn, then the generation prompt).
+                // A20 (re-probed 2026-12-21 with llama-server b13526, the pinned build; the b12606 rule of D261 is gone): a chat whose LAST message is an
+                // assistant one is a PREFILL. The server pops that message, renders the rest with the generation prompt and thinking OFF
+                // (`<|im_start|>assistant\n<think></think>`, whatever the thinking switch says) and appends the text VERBATIM (no trim, no `<|im_end|>`). An empty
+                // text drops the message and the generation prompt altogether (the prompt ends after the last `<|im_end|>\n`).
                 let prefill = match rest.last() {
-                    Some(l) if l.role == "assistant" && (thinking || granite_a20(4)) && ((l.content.contains("<think>") && l.content.contains("</think>")) || granite_a20(5)) && !granite_a20(3) => Some(l.content.as_str()),
+                    Some(l) if l.role == "assistant" && !granite_a20(3) => Some(l.content.as_str()),
                     _ => None,
                 };
                 let rest = if prefill.is_some() { &rest[..rest.len() - 1] } else { rest };
@@ -2610,15 +2782,15 @@ impl Tokenizer {
                         _ => {}
                     }
                 }
-                segs.push(Seg::Special(im_start));
-                push_text(&mut segs, if thinking { "assistant\n<think>\n" } else { "assistant\n<think></think>" });
-                if let Some(p) = prefill {
-                    if !granite_a20(2) {
-                        push_text(&mut segs, "\n</think>\n\n");
-                    }
-                    push_text(&mut segs, p);
-                    if granite_a20(1) {
-                        segs.push(Seg::Special(im_end));
+                let empty_prefill = prefill.is_some_and(|p| p.is_empty()) && !granite_a20(4);
+                if !empty_prefill {
+                    segs.push(Seg::Special(im_start));
+                    push_text(&mut segs, if thinking && (prefill.is_none() || granite_a20(2)) { "assistant\n<think>\n" } else { "assistant\n<think></think>" });
+                    if let Some(p) = prefill {
+                        push_text(&mut segs, if granite_a20(5) { p.trim() } else { p });
+                        if granite_a20(1) {
+                            segs.push(Seg::Special(im_end));
+                        }
                     }
                 }
             }
@@ -3005,6 +3177,9 @@ impl Tokenizer {
 
     /// Bytes UTF-8 de um token.
     pub fn token_bytes(&self, id: u32) -> Vec<u8> {
+        if let Some(j) = &self.json {
+            return j.bytes.get(id as usize).cloned().unwrap_or_default();
+        }
         let Some(s) = self.vocab.get(id as usize) else { return Vec::new() };
         if self.spm.is_some() || self.gemma4 {
             return match self.types.get(id as usize).copied().unwrap_or(1) {
@@ -3582,8 +3757,8 @@ fn granite_plant(_n: u8) -> bool {
     false
 }
 
-/// Test-only defects of the Granite 4 prefill (`BURITI_PLANT_A20_GRANITE=<n>`): 1 the prefill ends with `<|im_end|>`, 2 the open thinking is not closed,
-/// 3 a trailing assistant message is never taken as a prefill, 4 it is also one when thinking is off, 5 it is also one when its text has no think block.
+/// Test-only defects of the Granite 4 prefill (`BURITI_PLANT_A20_GRANITE=<n>`): 1 the prefill ends with `<|im_end|>`, 2 the prefill keeps the thinking-on generation
+/// prompt, 3 a trailing assistant message is never taken as a prefill, 4 an empty prefill still writes the generation prompt, 5 the prefill text is trimmed.
 #[cfg(test)]
 fn granite_a20(n: u8) -> bool {
     std::env::var("BURITI_PLANT_A20_GRANITE").ok().and_then(|v| v.parse::<u8>().ok()) == Some(n)
@@ -4792,8 +4967,13 @@ Answer1{e}{u}Q2{a}"),
     #[test]
     fn tinyllama_recognises_only_its_own_template() {
         // Zephyr 7B writes a newline inside the generation prompt: another format, refused instead of guessed
-        assert!(sp_llama_tokenizer(&TINYLLAMA_TMPL.replace("{{ '<|assistant|>' }}", "{{ '<|assistant|>\n' }}")).is_err());
-        assert!(sp_llama_tokenizer(&TINYLLAMA_TMPL.replace("message['content'] + eos_token }}\n{% elif message['role'] == 'assistant'", "default_system + eos_token }}\n{% elif message['role'] == 'assistant'")).is_err());
+        // A33: what the hand-written path declines is either refused or taken by the generic Jinja path, never read as Zephyr
+        let not_zephyr = |r: Result<Tokenizer, String>| match r {
+            Err(_) => true,
+            Ok(t) => t.is_generic_chat() && !matches!(t.chat, Chat::Zephyr { .. }),
+        };
+        assert!(not_zephyr(sp_llama_tokenizer(&TINYLLAMA_TMPL.replace("{{ '<|assistant|>' }}", "{{ '<|assistant|>\n' }}"))));
+        assert!(not_zephyr(sp_llama_tokenizer(&TINYLLAMA_TMPL.replace("message['content'] + eos_token }}\n{% elif message['role'] == 'assistant'", "default_system + eos_token }}\n{% elif message['role'] == 'assistant'"))));
         assert!(sp_llama_tokenizer("### Instruction:\n{{ m }}\n### Response:\n").is_err());
     }
 
@@ -4912,9 +5092,16 @@ mod tests_084 {
         // the last assistant turn (no user after it) is NOT old: case E shape keeps its reasoning
         let last = [m("user", "a"), m("assistant", t)];
         assert!(r(&last, true).contains("<think>\nWhy\n</think>"), "an assistant turn after the last user is kept");
-        // with thinking on that shape is a prefill (popped before the history loop); with thinking off it is a complete history turn, still not an old one
+        // that shape is a prefill (popped before the history loop, b13526): the same text with thinking off, nothing closes the turn
         let off = show(G4_SPECIALS, &tok.chat_prompt_opts(&last, None, false, true));
-        assert!(off.contains("<|im_start|>assistant\n<think>\nWhy\n</think>\n\ny<|im_end|>\n"), "{off}");
+        assert!(off.ends_with("<|im_start|>assistant\n<think></think><think>\nWhy\n</think>\n\ny"), "{off}");
+        // two assistant messages at the end: the last one is the prefill, the one before it has NO user after it, so it is not old and keeps its
+        // reasoning (the template's `loop.index0 < ns.last_user_idx`); this is the shape that keeps planted bug A19 3 (boundary ignored) alive now
+        // that a single trailing assistant message never reaches the history loop (A20)
+        let two_tail = [m("user", "a"), m("assistant", t), m("assistant", "z")];
+        let got_tail = r(&two_tail, true);
+        assert!(got_tail.contains("<|im_start|>assistant\n<think>\nWhy\n</think>\n\ny<|im_end|>\n"), "{got_tail}");
+        assert!(got_tail.ends_with("<think></think>z"), "{got_tail}");
         // a system message first does not move the boundary (probe case F)
         let sys = [m("system", "S"), m("user", "a"), m("assistant", t), m("user", "b")];
         assert_eq!(r(&sys, true), "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>\n\ny<|im_end|>\n".to_string() + tail);
@@ -4936,46 +5123,49 @@ mod tests_084 {
             "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>x<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>why</think>\n y<|im_end|>\n<|im_start|>user\nc<|im_end|>\n<|im_start|>assistant\n<think>\n"
         );
         // the text is the trimmed content with the empty think tag IN FRONT of it (the space stays: the template trims the whole string)
-        let ids = tok.chat_prompt_think(&[m("user", "a"), m("assistant", " x ")], None, true);
+        let ids = tok.chat_prompt_think(&[m("user", "a"), m("assistant", " x "), m("user", "b")], None, true);
         assert!(show(G4_SPECIALS, &ids).contains("<|im_start|>assistant\n<think></think> x<|im_end|>\n"));
     }
 
-    /// A20-GRANITE-1: a chat whose last message is an assistant one. The strings are copied from the llama.cpp probe of 2026-12-17
-    /// (the Granite 4.2 probe files, case E and cases E and E2 of the second one): the server pops the message, renders the generation prompt
-    /// (thinking open) and appends the text. Planted bugs: `BURITI_PLANT_A20_GRANITE=1` to `5` (see `granite_a20`), each caught below.
+    /// A20-GRANITE-1, re-probed with llama-server b13526 on 2026-12-21 (`/apply-template`, the strings below are the answers): a chat whose last
+    /// message is an assistant one is a prefill: the rest is rendered with the generation prompt and thinking OFF, then the text is appended
+    /// verbatim; an empty text drops the message and the generation prompt. Planted bugs `BURITI_PLANT_A20_GRANITE=1` to `5` (see `granite_a20`).
     #[test]
     fn granite4_a_trailing_assistant_message_is_a_prefill_as_llama_cpp_renders_it() {
         let tok = granite4();
         let t = "<think>\nWhy\n</think>\n\ny";
-        // probe case E (default) and E2 (truncate_history_thinking=true): the same string, no <|im_end|> at the end
-        let probe_e = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<think>\nWhy\n</think>\n\ny";
-        let msgs = [m("user", "a"), m("assistant", t)];
-        for truncate in [false, true] {
-            assert_eq!(show(G4_SPECIALS, &tok.chat_prompt_opts(&msgs, None, true, truncate)), probe_e, "truncate={truncate}");
+        let head = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n";
+        let at = |msgs: &[ChatMsg], thinking: bool, truncate: bool| show(G4_SPECIALS, &tok.chat_prompt_opts(msgs, None, thinking, truncate));
+        // E1 (think block): the same with thinking on or off and with or without truncate_history_thinking
+        let e1 = format!("{head}<|im_start|>assistant\n<think></think><think>\nWhy\n</think>\n\ny");
+        for thinking in [true, false] {
+            for truncate in [false, true] {
+                assert_eq!(at(&[m("user", "a"), m("assistant", t)], thinking, truncate), e1, "thinking={thinking} truncate={truncate}");
+            }
         }
-        assert_eq!(show(G4_SPECIALS, &tok.chat_prompt_think(&msgs, None, true)), probe_e);
-        // the ids are those of the string (the prefill text is ordinary text, the tags around it are not special ids)
-        let ids = tok.chat_prompt_think(&msgs, None, true);
+        // E3 and E4 (plain text, thinking on and off), E6 (whitespace kept), E7 (think block with thinking off)
+        let hello = format!("{head}<|im_start|>assistant\n<think></think>hello");
+        assert_eq!(at(&[m("user", "a"), m("assistant", "hello")], true, false), hello);
+        assert_eq!(at(&[m("user", "a"), m("assistant", "hello")], false, false), hello);
+        assert_eq!(at(&[m("user", "a"), m("assistant", "  hello  ")], true, false), format!("{head}<|im_start|>assistant\n<think></think>  hello  "));
+        // E5: an empty text drops the message and the generation prompt
+        assert_eq!(at(&[m("user", "a"), m("assistant", "")], true, false), head);
+        // E8: a system message first; E9: an old plain turn keeps its empty think tag and a complete turn, the last one is the prefill
+        assert_eq!(
+            at(&[m("system", "S"), m("user", "a"), m("assistant", "hello")], true, false),
+            "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>hello"
+        );
+        assert_eq!(
+            at(&[m("user", "a"), m("assistant", "ok"), m("user", "b"), m("assistant", "hi")], true, false),
+            format!("{head}<|im_start|>assistant\n<think></think>ok<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think></think>hi")
+        );
+        // the ids are those of the string: the prefill text is ordinary text and no <|im_end|> follows it
+        let ids = tok.chat_prompt_think(&[m("user", "a"), m("assistant", t)], None, true);
         assert_eq!(ids.last().copied(), Some(b'y' as u32));
         assert_eq!(ids.iter().filter(|&&i| i == 258).count(), 2, "only the <|im_end|> of the system and the user turn: none after the prefill");
-        // the popped message is not an old turn: an earlier assistant turn before it is still rendered as a complete turn (default: reasoning kept)
-        let two = [m("user", "a"), m("assistant", "<think>Q</think>z"), m("user", "b"), m("assistant", t)];
-        let got = show(G4_SPECIALS, &tok.chat_prompt_think(&two, None, true));
-        assert!(got.contains("<|im_start|>assistant\n<think>Q</think>z<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<think>\nWhy"), "{got}");
-        assert!(got.ends_with("</think>\n\ny"), "{got}");
-        // not proven by the probe, so unchanged (the old rendering: a complete turn, then the generation prompt): thinking off, and a text with no think block
-        let legacy = |msgs: &[ChatMsg], thinking: bool| show(G4_SPECIALS, &tok.chat_prompt_think(msgs, None, thinking));
-        assert_eq!(legacy(&msgs, false), format!("<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n{t}<|im_end|>\n<|im_start|>assistant\n<think></think>"));
-        assert_eq!(
-            legacy(&[m("user", "a"), m("assistant", "x")], true),
-            "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>x<|im_end|>\n<|im_start|>assistant\n<think>\n"
-        );
         // a chat that ends with a user message is not touched (probe case A)
         let a_case = [m("user", "a"), m("assistant", t), m("user", "b")];
-        assert_eq!(
-            legacy(&a_case, true),
-            "<|im_start|>system\n<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think>\nWhy\n</think>\n\ny<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n"
-        );
+        assert_eq!(at(&a_case, true, false), format!("{head}<|im_start|>assistant\n<think>\nWhy\n</think>\n\ny<|im_end|>\n<|im_start|>user\nb<|im_end|>\n<|im_start|>assistant\n<think>\n"));
     }
 
     // ---------------------------------------------------------------- SmolLM3

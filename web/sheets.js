@@ -87,18 +87,71 @@
 
   // a result is painted again only when this changes (a repaint loses the keyboard focus and announces twice)
   function resultSig(res) {
-    return res ? JSON.stringify([res.answer, res.plain, res.columns, res.rows, res.total_rows, res.matched, res.retried, (res.used || []).length]) : "";
+    return res ? JSON.stringify([res.answer, res.plain, res.columns, res.rows, res.total_rows, res.matched, res.retried, res.repairs, (res.used || []).length, res.warnings, res.cols_used, res.table_rows, res.choose]) : "";
   }
 
   // the line of the plain-words list of one part: the text is English from the program (it names the columns the person knows)
   const planLines = (res) => ((res && res.plain) || []).map((s) => String(s));
 
-  const Logic = { MAX_FILE_BYTES, MAX_QUESTION_CHARS, USED_ROWS, fileKind, whyNotOpen, openPath, whyNotAsk, schemaRows, isNumType, alignOf, tableModel, usedNote, resultNote, resultSig, planLines };
+  // models under 2 GB (about 3 billion parameters or fewer at 4 bits) often write queries that the checks refuse (measured 2026-12-20: 0 of 8 for a 0.6B, 5 of 8 for a 1.5B)
+  const SMALL_MODEL_BYTES = 2 * 1024 * 1024 * 1024;
+
+  // the server refused the question because the checks did not accept the query the model wrote (not a file or engine problem); `message` is the coded error text
+  function isRefusal(message) {
+    try {
+      const o = JSON.parse(String(message == null ? "" : message));
+      return !!o && (o.code === "err_sheet_query" || o.code === "err_sheet_model");
+    } catch (e) { return false; }
+  }
+
+  // bytes of the chat model that is set (a model of the list); null when it cannot be known cheaply (a file picked by path, no list yet)
+  function modelBytes(settings, models) {
+    if (!settings || settings.model_path || !settings.model || !Array.isArray(models)) return null;
+    const m = models.find((x) => x && x.name === settings.model);
+    return m && typeof m.size === "number" && m.size > 0 ? m.size : null;
+  }
+
+  // the calm notice about small models: with every refusal, and once when a file is attached while a model under 2 GB is set
+  function showSmallNote(o) {
+    if (o.refused) return true;
+    return !!o.firstAttach && typeof o.bytes === "number" && o.bytes < SMALL_MODEL_BYTES;
+  }
+
+  // what the program changed in the query before running it, one sentence each (English, from the program, like the plain-words lines)
+  const repairLines = (res) => ((res && res.repairs) || []).map((s) => String(s));
+
+  // what the question names and the query leaves out (A34): one English sentence each, from the program; the answer is shown WITH them, never as a confident number
+  const warningLines = (res) => ((res && res.warnings) || []).map((s) => String(s));
+
+  const ROLE_KEYS = { shown: "sheet_role_shown", aggregate: "sheet_role_aggregate", filter: "sheet_role_filter", group: "sheet_role_group" };
+
+  // the columns the query used: name, type and the keys of what it did with each (the page translates the keys)
+  function colsUsedModel(res) {
+    return ((res && res.cols_used) || []).map((c) => ({ name: String(c.name), type: String(c.type), roleKeys: (c.roles || []).map((r) => ROLE_KEYS[r]).filter(Boolean) }));
+  }
+
+  // "2 of 40 rows matched" / "all 40 rows were used" as { key, vars }; null when the server did not say
+  function matchedNote(res) {
+    if (!res || res.matched == null || res.table_rows == null) return null;
+    return { key: res.matched === res.table_rows ? "sheet_matched_all" : "sheet_matched", vars: { matched: String(res.matched), total: String(res.table_rows) } };
+  }
+
+  // a word of the question that fits several columns: the person picks one (no number is shown for a guess); null for a normal answer
+  function chooseOf(res) {
+    const c = res && res.choose;
+    if (!c || !Array.isArray(c.options) || !c.options.length) return null;
+    return { word: String(c.word), options: c.options.map((o) => ({ name: String(o.name), type: String(o.type) })) };
+  }
+
+  // the question again with the column written in it (the server then reads the column as named, so the word is no longer ambiguous)
+  const chooseQuestion = (question, word, col) => String(question || "").trim() + " (" + word + ': "' + col + '")';
+
+  const Logic = { MAX_FILE_BYTES, MAX_QUESTION_CHARS, USED_ROWS, SMALL_MODEL_BYTES, fileKind, whyNotOpen, openPath, whyNotAsk, schemaRows, isNumType, alignOf, tableModel, usedNote, resultNote, resultSig, planLines, isRefusal, modelBytes, showSmallNote, repairLines, warningLines, colsUsedModel, matchedNote, chooseOf, chooseQuestion };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the panel
   const S = { info: null, file: null, question: "", busy: false, res: null, err: "", sig: "" };
-  let panel = null, fileInput = null, btn = null, qEl = null, askBtn = null, whyEl = null, schemaBox = null, resBox = null, nameEl = null, sheetSel = null, headEl = null, errEl = null;
+  let smallEl = null, smallSeen = false, panel = null, fileInput = null, btn = null, qEl = null, askBtn = null, whyEl = null, schemaBox = null, resBox = null, nameEl = null, sheetSel = null, headEl = null, errEl = null;
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
   const T = (k, o) => sub(t(k), o);
@@ -127,6 +180,9 @@
       #sheet-panel .sh-answer { font-size:1.05rem; font-weight:600; margin:10px 0 2px; overflow-wrap:anywhere; }
       #sheet-panel .sh-computed { color:var(--muted); font-size:.85rem; margin:0 0 6px; }
       #sheet-panel ul.sh-plan { margin:4px 0 4px 1.1rem; padding:0; }
+      #sheet-panel .sh-warn { border:1px solid var(--err); border-radius:8px; padding:4px 10px; margin:8px 0; }
+      #sheet-panel .sh-warn h4 { margin:4px 0; color:var(--err); }
+      #sheet-panel .sh-choose { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; }
       #sheet-panel pre.sh-json { white-space:pre-wrap; word-break:break-word; max-height:14rem; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:6px; }
       @media (max-width:600px) { #sheet-panel { padding:8px 10px; max-height:75vh; } #sheet-panel .sh-ask { flex-direction:column; } #sheet-panel .sh-ask .btn { width:100%; } }
     `));
@@ -161,6 +217,7 @@
     const close = h("button", { class: "btn sec sm", type: "button", id: "sheet-close", "data-i18n": "sheet_close" }, t("sheet_close"));
     close.onclick = () => closePanel();
     errEl = h("p", { class: "sh-err", id: "sheet-err", hidden: "" });
+    smallEl = h("p", { class: "hint", id: "sheet-small", hidden: "" });
     schemaBox = h("div", { id: "sheet-schema" });
     qEl = h("input", { type: "text", id: "sheet-q", maxlength: String(MAX_QUESTION_CHARS), "data-i18n-aria": "sheet_q" });
     qEl.setAttribute("aria-label", t("sheet_q"));
@@ -175,7 +232,7 @@
       h("div", { class: "sh-top" }, h("h3", { id: "sheet-title", "data-i18n": "sheet_title" }, t("sheet_title")), close),
       h("p", { class: "hint", "data-i18n": "sheet_intro" }, t("sheet_intro")),
       h("div", { class: "sh-row" }, pick, fileInput, nameEl, sheetSel, headLbl),
-      errEl, schemaBox,
+      errEl, smallEl, schemaBox,
       h("div", { class: "sh-ask" }, qEl, askBtn),
       whyEl, resBox);
     form.insertBefore(panel, row);
@@ -196,12 +253,15 @@
     btn.focus();
   }
 
-  function setErr(msg) {
+  // `extra` is a second text that is announced together with the error (one announcement, so the first is not lost)
+  function setErr(msg, extra) {
     S.err = msg || "";
     errEl.textContent = S.err;
     errEl.hidden = !S.err;
-    if (S.err) say(S.err);
+    if (S.err) say(extra ? S.err + " " + extra : S.err);
   }
+
+  function setSmall(on) { smallEl.textContent = on ? t("sheet_small_note") : ""; smallEl.hidden = !on; }
 
   async function openFile(file, sheet, header) {
     const why = whyNotOpen(file);
@@ -214,7 +274,10 @@
       if (S.info && S.info.id && S.info.id !== info.id) api("/sheets/close", { method: "POST", body: JSON.stringify({ id: S.info.id }) }).catch(() => {});
       S.info = info; S.file = file; S.res = null; S.sig = "";
       paintAll();
-      say(T("sheet_opened", { rows: String(info.rows), cols: String(info.columns.length) }));
+      const opened = T("sheet_opened", { rows: String(info.rows), cols: String(info.columns.length) });
+      if (!smallSeen && showSmallNote({ firstAttach: true, bytes: modelBytes(typeof SETTINGS !== "undefined" ? SETTINGS : null, typeof MODELS !== "undefined" ? MODELS : null) })) {
+        smallSeen = true; setSmall(true); say(opened + " " + t("sheet_small_note"));
+      } else say(opened);
     } catch (e) {
       if (e && e.name === "SessionError") return;
       setErr(errText(e));
@@ -225,17 +288,19 @@
 
   async function ask() {
     if (whyNotAsk({ info: S.info, question: S.question, busy: S.busy })) return;
-    setErr("");
+    setErr(""); setSmall(false);
     S.busy = true; S.res = null; paintAsk(); paintResult();
     say(t("sheet_working"));
     try {
       const r = await api("/sheets/ask", { method: "POST", body: JSON.stringify({ id: S.info.id, question: S.question.trim() }) });
       S.res = await r.json();
       paintResult();
-      say(T("sheet_done", { n: String((S.res.rows || []).length) }) + " " + (S.res.answer || ""));
+      const pick = chooseOf(S.res);
+      if (pick) say(T("sheet_choose", { word: pick.word }));
+      else say(T("sheet_done", { n: String((S.res.rows || []).length) }) + " " + (S.res.answer || "") + (warningLines(S.res).length ? " " + t("sheet_warn_h") : ""));
     } catch (e) {
       if (e && e.name === "SessionError") return;
-      setErr(errText(e));
+      if (showSmallNote({ refused: isRefusal(e && e.message) })) { setSmall(true); setErr(errText(e), t("sheet_small_note")); } else setErr(errText(e));
     } finally {
       S.busy = false; paintAsk();
     }
@@ -286,13 +351,48 @@
     if (S.busy && !res) { resBox.append(h("p", { class: "hint" }, t("sheet_working"))); return; }
     if (!res) return;
     const card = h("div", { role: "group", "aria-labelledby": "sheet-answer" });
+    const pick = chooseOf(res);
+    if (pick) {
+      // no number for a guess: the person says which column is meant, and the question is asked again with the column written in it
+      card.append(h("p", { class: "sh-answer", id: "sheet-answer" }, T("sheet_choose", { word: pick.word })));
+      const row = h("div", { class: "sh-choose", role: "group", "aria-labelledby": "sheet-answer" });
+      for (const o of pick.options) {
+        const b = h("button", { class: "btn sec sm", type: "button" }, o.name + " (" + o.type + ")");
+        b.setAttribute("aria-label", T("sheet_choose_use", { name: o.name }));
+        b.onclick = () => {
+          S.question = chooseQuestion(S.question, pick.word, o.name);
+          if (qEl) qEl.value = S.question;
+          ask();
+        };
+        row.append(b);
+      }
+      card.append(row);
+      resBox.append(card);
+      return;
+    }
     card.append(h("p", { class: "sh-answer", id: "sheet-answer" }, res.answer || ""));
+    const warn = warningLines(res);
+    if (warn.length) {
+      card.append(h("div", { class: "sh-warn", id: "sheet-warn" }, h("h4", {}, t("sheet_warn_h")), h("ul", { class: "sh-plan" }, ...warn.map((l) => h("li", {}, l)))));
+    }
     card.append(h("p", { class: "sh-computed" }, t("sheet_computed")));
     if (res.retried) card.append(h("p", { class: "hint" }, t("sheet_retried")));
+    const fixed = repairLines(res);
+    if (fixed.length) {
+      card.append(h("h4", {}, t("sheet_repairs_h")));
+      card.append(h("ul", { class: "sh-plan", id: "sheet-repairs" }, ...fixed.map((l) => h("li", {}, l))));
+    }
     card.append(h("h4", {}, t("sheet_plan")));
     card.append(h("ul", { class: "sh-plan" }, ...planLines(res).map((l) => h("li", {}, l))));
     const pre = h("pre", { class: "sh-json" }, JSON.stringify(res.query, null, 2));
     card.append(h("details", {}, h("summary", {}, t("sheet_query_json")), pre));
+    const used = colsUsedModel(res);
+    if (used.length) {
+      const um = { head: [{ text: t("sheet_col"), align: "start" }, { text: t("sheet_type"), align: "start" }, { text: t("sheet_role_h"), align: "start" }], body: used.map((c) => [{ text: c.name, align: "start" }, { text: c.type, align: "start" }, { text: c.roleKeys.map((k) => t(k)).join(", "), align: "start" }]) };
+      card.append(tableEl(t("sheet_cols_cap"), um));
+    }
+    const mn = matchedNote(res);
+    if (mn) card.append(h("p", { class: "hint", id: "sheet-matched" }, T(mn.key, mn.vars)));
     const cut = resultNote(res);
     card.append(tableEl(t("sheet_result_cap"), tableModel(res.columns, res.rows)));
     if (cut) card.append(h("p", { class: "hint" }, T(cut.key, cut.vars)));
@@ -313,6 +413,7 @@
     sheetSel.setAttribute("aria-label", t("sheet_sheet"));
     qEl.setAttribute("aria-label", t("sheet_q"));
     qEl.placeholder = t("sheet_q_ph");
+    if (!smallEl.hidden) smallEl.textContent = t("sheet_small_note");
     paintAll();
   };
 

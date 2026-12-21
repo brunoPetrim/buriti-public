@@ -19,6 +19,7 @@ mod mxfp4;
 pub(crate) mod lora;
 pub(crate) mod lora_p0;
 mod quant_ik;
+mod quant_ik_wide; // one decode of each IQ weight block for 16 prefill tokens (A32)
 pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
@@ -27,6 +28,11 @@ mod loadmem;
 mod slots;
 mod warm;
 mod chat_stash; // the KV of the conversation left behind, in memory (P25)
+pub(crate) mod chat_generic; // the generic Jinja chat path, a fallback (A33)
+#[cfg(test)]
+mod chat_generic_tests;
+#[cfg(test)]
+mod chat_generic_tools_tests; // tools, the parsed-template cache and long conversations through the generic path (a34)
 mod prefix_cache;
 #[cfg(test)]
 mod prefix_cache_tests;
@@ -72,6 +78,7 @@ mod split_chat;
 mod tekken;
 mod tokenizer;
 mod laguna;
+mod nemotron_h;
 mod glm;
 // DeepSeek-V4.1 (`deepseek41`), experimental, never run on real weights (ROADMAP item 51).
 mod dsv41;
@@ -136,6 +143,33 @@ struct Loaded {
     draft: Option<Arc<draft::DraftModel>>,
     /// which model file this is, for the saved conversation states (`convstate.rs`); `None` = no states are kept
     identity: Option<String>,
+    /// MUST stay the LAST field: fields drop in declaration order, so the heap is trimmed after everything above is freed, also when the
+    /// last `Arc<Loaded>` is held by a request or the warm-up thread and the model dies after `stop()` (A34-MEM-1)
+    _trim: TrimOnDrop,
+}
+
+/// Hands the freed heap back to the system when it is dropped. See `Loaded::_trim`.
+#[derive(Default)]
+struct TrimOnDrop;
+
+impl Drop for TrimOnDrop {
+    fn drop(&mut self) {
+        if plant_mem() != 1 {
+            release_heap_after_unload();
+        }
+    }
+}
+
+/// Planted bugs of A34-MEM (tests only): `BURITI_PLANT_A34_MEM=<n>`; 1 = the drop guard does nothing, 2 = the unload trim never runs.
+fn plant_mem() -> u32 {
+    #[cfg(test)]
+    {
+        std::env::var("BURITI_PLANT_A34_MEM").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+    #[cfg(not(test))]
+    {
+        0
+    }
 }
 
 impl Loaded {
@@ -327,6 +361,11 @@ fn resident_split_mib() -> Option<(u64, u64)> {
 /// Called after a model is unloaded (stop, idle unload, swap): hands the free heap back to the system and, with
 /// `BURITI_DIAG=1`, logs the resident memory split before and after.
 fn release_heap_after_unload() {
+    if plant_mem() == 2 {
+        return;
+    }
+    #[cfg(test)]
+    TRIM_LOG.with(|l| l.borrow_mut().push("trim"));
     let diag = std::env::var_os("BURITI_DIAG").is_some();
     let before = if diag { resident_split_mib() } else { None };
     let off = trim_disabled(std::env::var("BURITI_NO_TRIM").ok().as_deref());
@@ -335,7 +374,66 @@ fn release_heap_after_unload() {
         let fmt = |r: Option<(u64, u64)>| r.map_or("n/a".to_string(), |(a, f)| format!("anon {a} MiB + file {f} MiB"));
         let how = if off { "off by BURITI_NO_TRIM" } else if trimmed { "released memory" } else { "nothing released or not available" };
         eprintln!("[native] resident after unload: {} -> {} (malloc_trim: {how})", fmt(before), fmt(resident_split_mib()));
+        if let Some(v) = vm_info_now() {
+            eprintln!("[native] {}", v.describe());
+        }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the order of "free" and "trim" events of this thread.
+    static TRIM_LOG: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What macOS says about the process after an unload. `resident_size` (what `ps` and the soak report as RSS) still counts pages freed with
+/// MADV_FREE or MADV_FREE_REUSABLE until the kernel needs them back; `phys_footprint` (the Activity Monitor number) does not. A big gap
+/// means the "kept" memory is only not-yet-reclaimed pages, not a leak (A34-MEM-3; the reading is a hypothesis until a Mac run shows it).
+#[derive(Debug, PartialEq, Eq)]
+struct VmInfo {
+    resident: u64,
+    reusable: u64,
+    footprint: u64,
+}
+
+impl VmInfo {
+    fn describe(&self) -> String {
+        let m = |b: u64| b >> 20;
+        format!("macOS vm: resident {} MiB, reusable {} MiB, phys_footprint {} MiB", m(self.resident), m(self.reusable), m(self.footprint))
+    }
+}
+
+/// Reads the fields of Apple's `task_vm_info` (flavor 22) out of the words the kernel filled in: resident_size at byte 16, reusable at 80
+/// and phys_footprint at 144 (virtual_size u64, region_count i32, page_size i32, then u64 fields). `words` counts 8-byte words;
+/// `None` when the kernel filled fewer than the 19 words that reach phys_footprint.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_vm_info(words: &[u64], filled_words: usize) -> Option<VmInfo> {
+    if filled_words < 19 || words.len() < 19 {
+        return None;
+    }
+    let (resident, reusable, footprint) = if plant_mem() == 3 { (words[3], words[11], words[17]) } else { (words[2], words[10], words[18]) };
+    Some(VmInfo { resident, reusable, footprint })
+}
+
+#[cfg(target_os = "macos")]
+fn vm_info_now() -> Option<VmInfo> {
+    extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    }
+    const TASK_VM_INFO: i32 = 22;
+    let mut buf = [0u64; 64];
+    let mut count: u32 = (buf.len() * 2) as u32; // in 4-byte words (natural_t)
+    // SAFETY: the buffer holds `count` 4-byte words; task_info writes at most that many and sets `count` to what it wrote.
+    let kr = unsafe { task_info(mach_task_self_, TASK_VM_INFO, buf.as_mut_ptr() as *mut i32, &mut count) };
+    if kr != 0 {
+        return None;
+    }
+    parse_vm_info(&buf, count as usize / 2)
+}
+#[cfg(not(target_os = "macos"))]
+fn vm_info_now() -> Option<VmInfo> {
+    None
 }
 
 /// Aviso, com código (D83), de que o autocompletar ficou no modelo do chat; `why` pode ser um erro com código e é traduzido por dentro.
@@ -353,7 +451,7 @@ fn load_fim(job: &FimJob) -> Result<Loaded, String> {
     let ctx = job.ctx.min(model.cfg.n_ctx_train).max(256);
     let session = Mutex::new(model.new_session(ctx));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(job.threads.max(1)).build().map_err(|e| format!("pool de threads: {e}"))?;
-    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None })
+    Ok(Loaded { model, vision: None, audio: None, g4audio: None, session, pool, slots: Default::default(), gpu: None, note: String::new(), trie: Default::default(), draft: None, identity: None, _trim: Default::default() })
 }
 
 /// Decide o modo do FIM pela memória medida (função pura `fim::fim_plan`) e prepara o slot. Roda depois que o modelo do chat está
@@ -464,6 +562,7 @@ impl Engine for NativeEngine {
             std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)
         };
         let want_ctx = s.ctx_size as usize;
+        chat_generic::set_forced(s.chat_template == "generic"); // A35-DECIDE (a named model's template choice)
         // onde calcular (D69): só consulta as GPUs (num processo filho, para um driver que trava não derrubar o servidor) se não for "cpu"
         // images and audio only work on the CPU, so "auto" must not move such a model to the GPU and lose them
         let (mode, device) = (effective_processor(&s.processor, projector_of(&path).is_file()), s.gpu_device.clone());
@@ -584,7 +683,7 @@ impl Engine for NativeEngine {
                 eprintln!("[native] requests at once: {} ({}), {} MiB per extra slot", slots.count(), plan.reason_code, plan.per_slot_mb);
                 slot_plan = Some(crate::parallel::Live { engine: "native", setting: parallel.clone(), ctx: want_ctx as u32, model: file_label(&path), plan });
                 let identity = crate::convstate::model_identity(&path);
-                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity })
+                Ok(Loaded { model, vision, audio, g4audio, session, pool, slots, gpu, note, trie: Default::default(), draft, identity, _trim: Default::default() })
             })();
             if epoch.load(Ordering::SeqCst) == my_epoch {
                 if res.is_ok() {
@@ -2065,6 +2164,63 @@ mod trim_tests {
         assert!(!r);
         let _ = r;
         release_heap_after_unload();
+    }
+
+    /// Probe that records when it is freed, to see the order of the fields of a struct that ends with the guard.
+    struct Probe;
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            TRIM_LOG.with(|l| l.borrow_mut().push("free"));
+        }
+    }
+    struct Holder {
+        _model: Probe,
+        _trim: TrimOnDrop,
+    }
+
+    #[test]
+    fn the_heap_is_trimmed_after_the_last_owner_frees_the_model() {
+        TRIM_LOG.with(|l| l.borrow_mut().clear());
+        let h = Arc::new(Holder { _model: Probe, _trim: TrimOnDrop });
+        let late = h.clone(); // a request or the warm-up thread still holds the model after stop()
+        drop(h);
+        assert!(TRIM_LOG.with(|l| l.borrow().is_empty()), "nothing is freed while an owner is left");
+        drop(late);
+        let log = TRIM_LOG.with(|l| l.borrow().clone());
+        assert_eq!(log, vec!["free", "trim"], "the trim must come after the memory is freed (a field order that trims first trims nothing)");
+    }
+
+    #[test]
+    fn loaded_ends_with_the_trim_guard() {
+        // the guard only works as the LAST field of `Loaded`; a field added after it would be freed after the trim
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let at = src.find("struct Loaded {").expect("struct Loaded");
+        let body = &src[at..];
+        let end = body.find("\n}\n").expect("end of struct");
+        let last = body[..end].lines().rev().find(|l| !l.trim().is_empty()).unwrap().trim();
+        assert_eq!(last, "_trim: TrimOnDrop,");
+    }
+
+    #[test]
+    fn the_unload_trim_function_exists_and_returns_on_every_platform() {
+        // cannot prove a release on this machine: it only has to exist, return and never panic (macOS: malloc_zone_pressure_relief)
+        let _ = malloc_trim_now();
+        TRIM_LOG.with(|l| l.borrow_mut().clear());
+        release_heap_after_unload();
+        assert_eq!(TRIM_LOG.with(|l| l.borrow().clone()), vec!["trim"]);
+    }
+
+    #[test]
+    fn vm_info_fields_are_read_from_their_offsets() {
+        let mut w = [0u64; 24];
+        w[2] = 700 << 20; // resident_size at byte 16
+        w[10] = 300 << 20; // reusable at byte 80
+        w[18] = 150 << 20; // phys_footprint at byte 144
+        let v = parse_vm_info(&w, 24).unwrap();
+        assert_eq!(v, VmInfo { resident: 700 << 20, reusable: 300 << 20, footprint: 150 << 20 });
+        assert!(v.describe().contains("resident 700 MiB") && v.describe().contains("phys_footprint 150 MiB"));
+        assert_eq!(parse_vm_info(&w, 18), None, "a short answer from the kernel is not trusted");
+        assert_eq!(parse_vm_info(&w[..10], 24), None);
     }
 
     #[cfg(target_os = "linux")]

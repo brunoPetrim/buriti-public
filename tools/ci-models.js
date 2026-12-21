@@ -53,6 +53,7 @@ const FAMILIES = [
   { id: "smollm3-3b", family: "SmolLM3 (NoPE layers)", def: false },
   { id: "nanbeige4.3-3b", family: "Nanbeige4.3 3B (looped Llama layers)", def: false },
   { id: "ling-3.0-tiny", family: "Ling-3.0-tiny (bailingmoe3, linear and latent attention)", def: false },
+  { id: "lfm2.5-8b-a1b", family: "Liquid LFM2.5 8B-A1B (lfm2moe, routed experts; 5.2 GB file: fits the 14 GB disk; the 7 GB macOS machine is tight, as for Ornith and Ling)", def: false },
   { id: "lfm2.5-1.2b", family: "Liquid LFM2.5 (gated short convolutions)", def: false },
   { id: "lfm3-1.7b", family: "Liquid LFM3 (convolutions, sliding window)", def: false },
   { id: "sea-lion-v4-4b", family: "Gemma-SEA-LION v4 4B (Gemma 3, text)", def: false },
@@ -208,6 +209,9 @@ function compareRun(golden, run, nTokens = 24) {
   return {
     status: "compared",
     verdict,
+    // where the golden was recorded: the divergences repeat at the same token on every platform when the golden is the odd one out (D468)
+    golden_platform: (golden.recorded && golden.recorded.platform) || null,
+    golden_date: (golden.recorded && golden.recorded.date) || null,
     prompts_same: prompts.filter((p) => p.same).length,
     prompts_total: prompts.length,
     first_divergence: diverged.length ? Math.min(...diverged.map((p) => p.first_divergence)) : null,
@@ -351,6 +355,7 @@ function renderModelsMd(L, m) {
     for (const l of r.cpu_path || []) L.push("- engine log: " + l);
     const c = r.comparison;
     if (c && c.status === "compared") {
+      L.push(`- golden recorded on ${c.golden_platform || "an unknown platform"}${c.golden_date ? " (" + c.golden_date + ")" : ""}; this run: ${r.platform}/${r.arch}`);
       L.push(`- prompts same ${c.prompts_same} of ${c.prompts_total}; first divergence ${c.first_divergence === null ? "none" : "position " + c.first_divergence}; max |dlogprob| before it ${c.max_abs_dlogprob_before}; diverged at a near-tie ${c.diverged_at_a_near_tie}${c.diverged_tie_unknown_sampler_adjusted ? ", tie unknown (sampler-adjusted, gap on raw logits) " + c.diverged_tie_unknown_sampler_adjusted : ""}; drift prompts ${c.drift_prompts}`);
       for (const p of c.prompts) {
         if (p.error) { L.push(`  - ${p.prompt_id}: ${p.error}`); continue; }

@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+// Generates src/hfmodel/tokjson/tables.rs: the Unicode data the generic tokenizer.json reader needs (round a33, item 123).
+// The data comes ONLY from this node build (String.prototype.normalize and the \p{..} escapes of RegExp); nothing is read
+// from the network. The header of the output names the Unicode version of node.
+//
+//   node tools/gen-tokjson-tables.js            write the file
+//   node tools/gen-tokjson-tables.js --check    regenerate in memory and compare with the file on disk (exit 1 if different)
+//   node tools/gen-tokjson-tables.js --verify   also run a JS port of the Rust NFC/NFKC algorithm against node's normalize
+//
+// Emitted (sorted plain Rust statics):
+//   CATS      (name, ranges) for the general categories of RegExp \p{..} except Cn and Cs
+//   NFD       (code point, full canonical decomposition) for code points whose NFD differs from themselves (Hangul excluded)
+//   NFKD_ONLY (code point, full compatibility decomposition) for code points whose NFKD differs from their NFD
+//   CCC       (lo, hi, class) canonical combining classes of the NFD-stable marks, as DENSE RANKS (1..): only the order and
+//             the equality of two classes matter to the algorithm, and node does not expose the numeric value
+//   COMP      (first, second, composite) primary composites (composition exclusions are left out by construction)
+
+"use strict";
+const fs = require("fs");
+const path = require("path");
+
+const OUT = path.join(__dirname, "..", "src", "hfmodel", "tokjson", "tables.rs");
+const CATS = ["Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm", "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Co"];
+
+function isSur(cp) { return cp >= 0xd800 && cp <= 0xdfff; }
+
+function rangesOf(pred) {
+  const out = [];
+  let lo = -1, prev = -2;
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (isSur(cp)) { if (lo >= 0) { out.push([lo, prev]); lo = -1; } prev = cp; continue; }
+    if (pred(cp)) {
+      if (lo < 0) lo = cp; else if (cp !== prev + 1) { out.push([lo, prev]); lo = cp; }
+      prev = cp;
+    } else if (lo >= 0) { out.push([lo, prev]); lo = -1; }
+  }
+  if (lo >= 0) out.push([lo, prev]);
+  return out;
+}
+
+const cps = (s) => Array.from(s, (c) => c.codePointAt(0));
+const str = (a) => String.fromCodePoint(...a);
+const isHangul = (cp) => cp >= 0xac00 && cp <= 0xd7a3;
+
+function build() {
+  const cats = CATS.map((n) => {
+    const re = new RegExp("^\\p{" + n + "}$", "u");
+    return [n, rangesOf((cp) => re.test(String.fromCodePoint(cp)))];
+  });
+  const nfd = [], nfkdOnly = [];
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (isSur(cp) || isHangul(cp)) continue;
+    const s = String.fromCodePoint(cp);
+    const d = s.normalize("NFD"), k = s.normalize("NFKD");
+    if (d !== s) nfd.push([cp, cps(d)]);
+    if (k !== d) nfkdOnly.push([cp, cps(k)]);
+  }
+  // combining classes of NFD-stable marks
+  const marks = rangesOf((cp) => /^\p{M}$/u.test(String.fromCodePoint(cp)));
+  const stable = [];
+  for (const [lo, hi] of marks) for (let cp = lo; cp <= hi; cp++) { const s = String.fromCodePoint(cp); if (s.normalize("NFD") === s) stable.push(cp); }
+  const A = "a", R220 = "\u0323", R230 = "\u0300";
+  const moves = (seq) => { const s = seq.join(""); return s.normalize("NFD") !== s; };
+  const nonzero = stable.filter((cp) => { const m = String.fromCodePoint(cp); return moves([A, R220, m]) || moves([A, R230, m]) || moves([A, m, R220]); });
+  const cmp = (x, y) => {
+    const mx = String.fromCodePoint(x), my = String.fromCodePoint(y);
+    if (moves([A, mx, my])) return 1; // ccc(x) > ccc(y)
+    if (moves([A, my, mx])) return -1;
+    return 0;
+  };
+  nonzero.sort((x, y) => cmp(x, y) || x - y);
+  const rank = new Map();
+  let r = 0;
+  nonzero.forEach((cp, i) => { if (i === 0 || cmp(nonzero[i - 1], cp) !== 0) r++; rank.set(cp, r); });
+  if (r > 255) throw new Error("more than 255 combining classes");
+  const ccc = [];
+  const sorted = [...rank.keys()].sort((x, y) => x - y);
+  for (const cp of sorted) {
+    const last = ccc[ccc.length - 1];
+    if (last && last[1] + 1 === cp && last[2] === rank.get(cp)) last[1] = cp; else ccc.push([cp, cp, rank.get(cp)]);
+  }
+  // primary composites
+  const comp = [];
+  for (const [cp, d] of nfd) {
+    if (d.length < 2) continue;
+    const prefix = str(d.slice(0, -1)).normalize("NFC");
+    const a = cps(prefix);
+    if (a.length !== 1) continue;
+    const b = d[d.length - 1];
+    if ((str([a[0], b])).normalize("NFC") === String.fromCodePoint(cp)) comp.push([a[0], b, cp]);
+  }
+  comp.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  return { cats, nfd, nfkdOnly, ccc, comp };
+}
+
+const hex = (n) => "0x" + n.toString(16).toUpperCase().padStart(4, "0");
+function lines(items, per, fmt) {
+  const out = [];
+  for (let i = 0; i < items.length; i += per) out.push("    " + items.slice(i, i + per).map(fmt).join(" ") );
+  return out.join("\n");
+}
+
+function render(t) {
+  let s = "//! GENERATED by tools/gen-tokjson-tables.js from the Unicode " + process.versions.unicode + " data of node (String.prototype.normalize and the\n";
+  s += "//! \\p{..} property escapes). DO NOT EDIT: run `node tools/gen-tokjson-tables.js`; `--check` proves the file is what the script gives.\n";
+  s += "//! Used by the generic `tokenizer.json` reader (`tokjson`): general categories for the regex engine, NFC/NFD/NFKC/NFKD.\n\n";
+  s += "pub const UNICODE_VERSION: &str = \"" + process.versions.unicode + "\";\n\n";
+  s += "/// General categories (ranges, inclusive, sorted). Cn (unassigned) and Cs (surrogates) are not listed.\n";
+  s += "pub static CATS: &[(&str, &[(u32, u32)])] = &[\n";
+  for (const [n, r] of t.cats) {
+    s += "    (\"" + n + "\", &[\n" + lines(r, 6, ([a, b]) => "(" + hex(a) + ", " + hex(b) + "),") + "\n    ]),\n";
+  }
+  s += "];\n\n";
+  s += "/// Full canonical decomposition of every code point whose NFD differs from itself (Hangul syllables: computed in code).\n";
+  s += "pub static NFD: &[(u32, &[u32])] = &[\n" + lines(t.nfd, 4, ([c, d]) => "(" + hex(c) + ", &[" + d.map(hex).join(", ") + "]),") + "\n];\n\n";
+  s += "/// Full compatibility decomposition of every code point whose NFKD differs from its NFD.\n";
+  s += "pub static NFKD_ONLY: &[(u32, &[u32])] = &[\n" + lines(t.nfkdOnly, 4, ([c, d]) => "(" + hex(c) + ", &[" + d.map(hex).join(", ") + "]),") + "\n];\n\n";
+  s += "/// Canonical combining class of NFD-stable marks as a dense rank (1..); a code point not listed has class 0.\n";
+  s += "pub static CCC: &[(u32, u32, u8)] = &[\n" + lines(t.ccc, 5, ([a, b, c]) => "(" + hex(a) + ", " + hex(b) + ", " + c + "),") + "\n];\n\n";
+  s += "/// Primary composites (first, second, composite), sorted by (first, second).\n";
+  s += "pub static COMP: &[(u32, u32, u32)] = &[\n" + lines(t.comp, 4, ([a, b, c]) => "(" + hex(a) + ", " + hex(b) + ", " + hex(c) + "),") + "\n];\n";
+  return s;
+}
+
+// ---- JS port of the Rust algorithm (the Rust file transcribes this), checked against node's own normalize
+function port(t) {
+  const nfd = new Map(t.nfd.map(([c, d]) => [c, d]));
+  const nfkd = new Map(t.nfkdOnly.map(([c, d]) => [c, d]));
+  const comp = new Map(t.comp.map(([a, b, c]) => [a * 0x200000 + b, c]));
+  const ccc = (cp) => { for (const [lo, hi, c] of t.ccc) if (cp >= lo && cp <= hi) return c; return 0; };
+  const decomp = (cp, compat, out) => {
+    if (isHangul(cp)) { const si = cp - 0xac00; out.push(0x1100 + Math.floor(si / 588), 0x1161 + Math.floor((si % 588) / 28)); if (si % 28) out.push(0x11a7 + (si % 28)); return; }
+    const d = (compat && nfkd.get(cp)) || nfd.get(cp);
+    if (d) out.push(...d); else out.push(cp);
+  };
+  const reorder = (v) => {
+    let i = 0;
+    while (i < v.length) {
+      if (ccc(v[i]) === 0) { i++; continue; }
+      let j = i; while (j < v.length && ccc(v[j]) !== 0) j++;
+      const seg = v.slice(i, j).map((cp, k) => [cp, k]).sort((x, y) => ccc(x[0]) - ccc(y[0]) || x[1] - y[1]);
+      seg.forEach(([cp], k) => { v[i + k] = cp; });
+      i = j;
+    }
+  };
+  const composeHangul = (a, b) => {
+    if (a >= 0x1100 && a < 0x1113 && b >= 0x1161 && b < 0x1176) return 0xac00 + ((a - 0x1100) * 21 + (b - 0x1161)) * 28;
+    if (a >= 0xac00 && a <= 0xd7a3 && (a - 0xac00) % 28 === 0 && b > 0x11a7 && b < 0x11c3) return a + (b - 0x11a7);
+    return -1;
+  };
+  const compose = (v) => {
+    const out = [];
+    let starter = -1, lastCcc = 0;
+    for (const c of v) {
+      const cc = ccc(c);
+      // between the starter and c there are only marks (a class-0 character would be the new starter): the last one has the
+      // highest class, so c is blocked exactly when that class is >= cc
+      if (starter >= 0 && (out.length - 1 === starter || lastCcc < cc)) {
+        let n = composeHangul(out[starter], c);
+        if (n < 0) { const x = comp.get(out[starter] * 0x200000 + c); if (x !== undefined) n = x; }
+        if (n >= 0) { out[starter] = n; continue; }
+      }
+      out.push(c);
+      if (cc === 0) starter = out.length - 1;
+      lastCcc = cc;
+    }
+    return out;
+  };
+  return (s, compat, composeIt) => {
+    const out = [];
+    for (const ch of s) decomp(ch.codePointAt(0), compat, out);
+    reorder(out);
+    return str(composeIt ? compose(out) : out);
+  };
+}
+
+function verify(t) {
+  const f = port(t);
+  const samples = ["e\u0301", "\u00e9", "\u212b", "\u1e9b\u0323", "a\u0323\u0301", "a\u0301\u0323", "\ud55c\uae00", "\u1112\u1161\u11ab", "\ufb01", "\u2460", "\uff21\uff22", "\u0958", "\u0f73", "\u0344", "ab\u0300\u0316c", "\u1100\u1161\u11a8\u11a8", "\u00c5\u030a", "\u0041\u030a\u0301"];
+  let bad = 0, n = 0;
+  const check = (s) => {
+    for (const [form, compat, c] of [["NFD", false, false], ["NFC", false, true], ["NFKD", true, false], ["NFKC", true, true]]) {
+      n++;
+      const want = s.normalize(form), got = f(s, compat, c);
+      if (want !== got) { bad++; if (bad < 10) console.log("DIFF", form, JSON.stringify(s), JSON.stringify(want), JSON.stringify(got)); }
+    }
+  };
+  samples.forEach(check);
+  // every code point alone, then random strings made of marks and bases
+  for (let cp = 0; cp <= 0x10ffff; cp += 1) if (!isSur(cp)) check(String.fromCodePoint(cp));
+  const pool = [];
+  for (const [lo, hi] of t.ccc) for (let cp = lo; cp <= Math.min(hi, lo + 3); cp++) pool.push(cp);
+  for (const [a, b, c] of t.comp.slice(0, 400)) pool.push(a, b, c);
+  pool.push(0x61, 0x65, 0x1100, 0x1161, 0x11a8, 0xac00, 0x41, 0xfb01, 0x2460);
+  let seed = 12345;
+  const rnd = (m) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % m; };
+  for (let i = 0; i < 40000; i++) { const len = 1 + rnd(6); const a = []; for (let k = 0; k < len; k++) a.push(pool[rnd(pool.length)]); check(str(a)); }
+  console.log("verify: " + n + " comparisons, " + bad + " differences");
+  return bad === 0;
+}
+
+const t = build();
+const text = render(t);
+const arg = process.argv[2];
+if (arg === "--check") {
+  const cur = fs.existsSync(OUT) ? fs.readFileSync(OUT, "utf8") : "";
+  if (cur.replace(/\r/g, "") !== text) { console.log("tables.rs differs from the generator output"); process.exit(1); }
+  console.log("tables.rs is up to date");
+} else {
+  if (arg === "--verify") { if (!verify(t)) process.exit(1); }
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  fs.writeFileSync(OUT, text);
+  console.log("wrote " + OUT + " (" + text.length + " bytes): " + t.nfd.length + " NFD, " + t.nfkdOnly.length + " NFKD-only, " + t.ccc.length + " CCC ranges, " + t.comp.length + " composites");
+}

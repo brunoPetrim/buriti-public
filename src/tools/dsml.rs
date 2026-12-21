@@ -4,7 +4,7 @@
 //! system / user / assistant); `Tokenizer` (`native/dsv41/prompt.rs`) writes them with the marker tokens as `chat_template.jinja` does.
 //! Output side (`parse`): the generated `<｜DSML｜ calls>` block is read back as `tool_calls`, all or nothing and typed by the offered schemas:
 //! an unknown function, an undeclared or repeated parameter, a missing required one, a value of the wrong type or a cut call leaves the raw
-//! text as `content` with an error. `tool_choice` "required" / a named function is refused (no grammar yet).
+//! text as `content` with an error. `tool_choice` "required" / a named function is enforced by the grammar of `forced_dsml.rs` (A34).
 //!
 //! Source: the official `chat_template.jinja` and `encoding/encoding.py` (MIT), read as text.
 

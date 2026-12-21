@@ -175,6 +175,135 @@ pub fn routes() -> Router<Shared> {
         .route("/linktest/down", get(down))
         .route("/linktest/up", post(up).layer(DefaultBodyLimit::max(MAX_PROBE_BYTES)))
         .route("/linktest/run", post(run))
+        // A35-BTN: a paired device sends the numbers it measured towards this computer; the owner reads them
+        .route("/linktest/report", post(report))
+        .route("/linktest/reports", get(reports))
+}
+
+// ------------------------------------------------------------------------------------------------ measured BY a device (A35-BTN)
+
+/// Planted defects of the report routes (BURITI_PLANT_A35_BTN=<n>): 1 size cap off, 2 any caller (also the owner) may report,
+/// 3 numbers not range-checked, 4 the list is open to a device of the network, 5 devices that left stay in the list, 6 a report
+/// replaces the reports of the other devices. Always false outside tests.
+#[cfg(test)]
+pub(crate) fn plant_btn(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A35_BTN").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+pub(crate) fn plant_btn(_n: u32) -> bool {
+    false
+}
+
+/// A report is a few numbers: anything bigger is refused (the real one is about 100 bytes).
+pub const MAX_REPORT_BODY: usize = 1024;
+/// At most this many devices keep a report (the gate itself keeps 50 sessions).
+pub const MAX_REPORTS: usize = 50;
+/// Upper bounds of what a browser can honestly measure; a number above them is a mistake or an attack.
+pub const MAX_REPORT_RTT_MS: f64 = 60_000.0;
+pub const MAX_REPORT_MBPS: f64 = 100_000.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub device: String,
+    /// seconds since the Unix epoch
+    pub at: u64,
+    pub rtt_ms: f64,
+    pub down_mbps: f64,
+    pub up_mbps: f64,
+}
+
+/// In memory only, never written anywhere; the entries of devices that are no longer paired are dropped when the list is read.
+static REPORTS: std::sync::Mutex<Vec<Report>> = std::sync::Mutex::new(Vec::new());
+
+fn reports_lock() -> std::sync::MutexGuard<'static, Vec<Report>> {
+    REPORTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn report_bad() -> ApiErr {
+    (StatusCode::BAD_REQUEST, coded("err_linktest_report_bad", &[], "The link measurement is not valid."))
+}
+
+/// `{"rtt_ms","down_mbps","up_mbps"}` with finite numbers inside the bounds above. Anything else is refused.
+pub fn parse_report(body: &[u8]) -> Result<(f64, f64, f64), ApiErr> {
+    let v: Value = serde_json::from_slice(body).map_err(|_| report_bad())?;
+    let num = |k: &str, max: f64| -> Result<f64, ApiErr> {
+        let x = v.get(k).and_then(Value::as_f64).ok_or_else(report_bad)?;
+        if !x.is_finite() || (!plant_btn(3) && !(0.0..=max).contains(&x)) {
+            return Err(report_bad());
+        }
+        Ok(x)
+    };
+    Ok((num("rtt_ms", MAX_REPORT_RTT_MS)?, num("down_mbps", MAX_REPORT_MBPS)?, num("up_mbps", MAX_REPORT_MBPS)?))
+}
+
+/// One report per device (a new one replaces the old one of the SAME device), the oldest dropped past the cap.
+pub fn upsert(list: &mut Vec<Report>, r: Report) {
+    if plant_btn(6) {
+        list.clear(); // planted: one device's report wipes the others
+    } else {
+        list.retain(|x| x.device != r.device);
+    }
+    list.push(r);
+    while list.len() > MAX_REPORTS {
+        list.remove(0);
+    }
+}
+
+/// The words-and-levels object of a measurement (the same fields as the owner's run, so one piece of page code describes both).
+pub fn result_json(rtt_ms: f64, down_mbps: f64, up_mbps: f64) -> Value {
+    let v = verdict(rtt_ms, down_mbps, up_mbps);
+    json!({
+        "ok": true,
+        "rtt_ms": round1(rtt_ms),
+        "down_mbps": round1(down_mbps),
+        "up_mbps": round1(up_mbps),
+        "level": v.level.name(),
+        "rtt_level": v.rtt.name(),
+        "speed_level": v.speed.name(),
+        "prompt_secs": if v.prompt_secs.is_finite() { round1(v.prompt_secs) } else { 0.0 },
+        "link_tps": round1(v.link_tps),
+    })
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// `POST /api/linktest/report`: only a device paired through the network access (the gate wrote its id in a header the client cannot
+/// set). The numbers are checked, the verdict is made here (the client's own words are never trusted) and the answer carries it.
+async fn report(headers: HeaderMap, body: Bytes) -> Result<Json<Value>, ApiErr> {
+    let id = crate::stage_service::device_of(&headers);
+    let paired = crate::lan::from_network(&headers) && id != "local" && crate::lan::device_alive(&id);
+    if !paired && !plant_btn(2) {
+        return Err((StatusCode::FORBIDDEN, coded("err_linktest_report_device", &[], "Only a device paired through the network access can send its link measurement.")));
+    }
+    if body.len() > MAX_REPORT_BODY && !plant_btn(1) {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, coded("err_linktest_report_bad", &[], "The link measurement is not valid.")));
+    }
+    let (rtt, down, up) = parse_report(&body)?;
+    upsert(&mut reports_lock(), Report { device: id, at: now_secs(), rtt_ms: rtt, down_mbps: down, up_mbps: up });
+    Ok(Json(result_json(rtt, down, up)))
+}
+
+/// `GET /api/linktest/reports`: the owner's computer only; the reports of the devices that are still paired.
+async fn reports(headers: HeaderMap) -> Result<Json<Value>, ApiErr> {
+    if crate::lan::from_network(&headers) && !plant_btn(4) {
+        return Err((StatusCode::FORBIDDEN, coded("err_linktest_owner", &[], "The link test can only be started on the computer that runs Buriti.")));
+    }
+    let mut list = reports_lock();
+    if !plant_btn(5) {
+        list.retain(|r| crate::lan::device_alive(&r.device));
+    }
+    let out: Vec<Value> = list
+        .iter()
+        .map(|r| {
+            let mut o = result_json(r.rtt_ms, r.down_mbps, r.up_mbps);
+            o["device"] = json!(r.device);
+            o["at"] = json!(r.at);
+            o
+        })
+        .collect();
+    Ok(Json(json!({ "reports": out })))
 }
 
 async fn ping() -> Response {
@@ -456,6 +585,57 @@ mod tests {
             assert!(target(bad, None).is_err(), "{bad:?}");
         }
         assert!(target("192.168.1.20", Some(0)).is_err());
+    }
+
+    #[test]
+    fn a_device_report_is_checked_number_by_number() {
+        let ok = parse_report(br#"{"rtt_ms":3.5,"down_mbps":240.0,"up_mbps":180}"#).unwrap();
+        assert_eq!(ok, (3.5, 240.0, 180.0));
+        assert_eq!(parse_report(br#"{"rtt_ms":0,"down_mbps":0,"up_mbps":0}"#).unwrap(), (0.0, 0.0, 0.0));
+        for bad in [
+            &br#"{"rtt_ms":-1,"down_mbps":10,"up_mbps":10}"#[..],
+            br#"{"rtt_ms":60001,"down_mbps":10,"up_mbps":10}"#,
+            br#"{"rtt_ms":1,"down_mbps":100001,"up_mbps":10}"#,
+            br#"{"rtt_ms":1,"down_mbps":10,"up_mbps":-0.5}"#,
+            br#"{"rtt_ms":1e300,"down_mbps":10,"up_mbps":10}"#,
+            br#"{"rtt_ms":"1","down_mbps":10,"up_mbps":10}"#,
+            br#"{"rtt_ms":1,"down_mbps":10}"#,
+            br#"{"rtt_ms":null,"down_mbps":10,"up_mbps":10}"#,
+            b"[]",
+            b"not json",
+            b"",
+        ] {
+            assert!(parse_report(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn a_report_replaces_only_the_same_device_and_the_list_is_capped() {
+        let r = |d: &str, rtt: f64| Report { device: d.to_string(), at: 1, rtt_ms: rtt, down_mbps: 10.0, up_mbps: 10.0 };
+        let mut l = Vec::new();
+        upsert(&mut l, r("a", 1.0));
+        upsert(&mut l, r("b", 2.0));
+        upsert(&mut l, r("a", 3.0));
+        assert_eq!(l.len(), 2);
+        assert!(l.iter().any(|x| x.device == "b" && x.rtt_ms == 2.0));
+        assert!(l.iter().any(|x| x.device == "a" && x.rtt_ms == 3.0));
+        for i in 0..(MAX_REPORTS + 10) {
+            upsert(&mut l, r(&format!("d{i}"), 1.0));
+        }
+        assert_eq!(l.len(), MAX_REPORTS);
+        assert!(l.iter().any(|x| x.device == format!("d{}", MAX_REPORTS + 9)), "the newest stays");
+        assert!(!l.iter().any(|x| x.device == "a"), "the oldest went");
+    }
+
+    #[test]
+    fn the_report_answer_has_the_fields_of_the_owners_run() {
+        let v = result_json(2.0, 400.0, 300.0);
+        for k in ["ok", "rtt_ms", "down_mbps", "up_mbps", "level", "rtt_level", "speed_level", "prompt_secs", "link_tps"] {
+            assert!(v.get(k).is_some(), "{k}");
+        }
+        assert_eq!(v["level"], "good");
+        assert_eq!(result_json(80.0, 900.0, 900.0)["level"], "poor");
+        assert_eq!(result_json(2.0, 8.0, 500.0)["speed_level"], "poor");
     }
 
     #[test]

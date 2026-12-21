@@ -28,7 +28,7 @@
   function devWhen(at) { try { return new Date(at * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }); } catch { return ""; } }
   function paintDevices(force) {
     const list = LAN.enabled ? (LAN.devices || []) : [];
-    const sig = JSON.stringify(list);
+    const sig = JSON.stringify(list) + (window.BuritiLinkTest ? window.BuritiLinkTest.reportsSig() : "");
     if (!force && sig === DEVSIG) return;
     DEVSIG = sig;
     const kids = [h("h3", { id: "lan-dev-h", tabindex: "-1" }, t("lan_dev_h"))];
@@ -41,7 +41,7 @@
         b.onclick = () => revoke("/lan/revoke", { id: d.id }, "lan_dev_gone");
         const lt = window.BuritiLinkTest, ltx = { port: LAN.port, refresh: () => paintDevices(true) }; // link test (src/linktest.rs)
         ul.append(h("li", { class: "lan-dev" },
-          h("span", { class: "lan-dev-n" }, h("strong", {}, name), " ", h("code", { style: "direction:ltr;unicode-bidi:isolate" }, d.ip), " ", h("span", { class: "hint" }, devWhen(d.at))), lt && lt.toggleButton(d, name, ltx), b, lt && lt.panel(d, ltx)));
+          h("span", { class: "lan-dev-n" }, h("strong", {}, name), " ", h("code", { style: "direction:ltr;unicode-bidi:isolate" }, d.ip), " ", h("span", { class: "hint" }, devWhen(d.at))), lt && lt.toggleButton(d, name, ltx), b, lt && lt.reportLine(d, t), lt && lt.panel(d, ltx)));
       }
       kids.push(ul);
       const all = h("button", { class: "btn sec sm", type: "button", id: "lan-dev-all" }, t("lan_dev_all"));
@@ -64,6 +64,7 @@
     if (!dlg.open || !LAN.enabled) return;
     const oldPin = LAN.pin;
     try { LAN = Object.assign(LAN, await (await api("/lan")).json()); } catch { return; }
+    if (window.BuritiLinkTest && LAN.enabled) await window.BuritiLinkTest.loadReports(); // the numbers the devices measured towards this computer
     if (!LAN.enabled || LAN.pin !== oldPin) { paintBtn(); render(); return; }
     paintDevices(false);
   }
@@ -161,6 +162,7 @@
   }
   async function open() {
     await load(); if (LAN.enabled) await apiKey();
+    if (window.BuritiLinkTest && LAN.enabled) await window.BuritiLinkTest.loadReports();
     render(); dlg.showModal(); $("lan-title").focus();
     clearInterval(POLL); POLL = setInterval(pollDevices, 4000);
   }
@@ -213,6 +215,7 @@
   };
   if (REMOTE) {
     $("lan-btn").parentNode.style.display = "none"; // switching it on or off is only possible on the computer that runs Buriti
+    if (window.BuritiLinkTest && window.BuritiLinkTest.remoteBox) $("lan-btn").parentNode.after(window.BuritiLinkTest.remoteBox()); // "Measure towards this computer" (A35-BTN)
     if (!TOKEN) askPin();
   } else {
     $("lan-btn").onclick = open;

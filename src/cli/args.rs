@@ -20,6 +20,10 @@ impl Args {
     pub fn get(&self, name: &str) -> Option<&str> {
         self.flags.get(name).and_then(|v| v.last()).map(String::as_str)
     }
+    /// Every value of a flag given more than once (`--preset a --preset b`), in the order written.
+    pub fn all(&self, name: &str) -> Vec<&str> {
+        self.flags.get(name).map(|v| v.iter().map(String::as_str).collect()).unwrap_or_default()
+    }
     pub fn json(&self) -> bool {
         self.has("json")
     }

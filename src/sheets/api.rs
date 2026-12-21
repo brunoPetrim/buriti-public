@@ -193,6 +193,11 @@ pub fn answer_json(a: &Answer) -> Value {
         "scanned": a.scanned,
         "used": a.used.iter().map(|u| json!({"row": u.row, "cells": u.cells})).collect::<Vec<_>>(),
         "retried": a.retried,
+        "repairs": a.repairs,
+        "warnings": a.warnings,
+        "cols_used": a.cols_used.iter().map(|c| json!({"name": c.name, "type": c.ty, "roles": c.roles})).collect::<Vec<_>>(),
+        "table_rows": a.table_rows,
+        "choose": a.choose.as_ref().map(|c| json!({"word": c.word, "options": c.options.iter().map(|(n, t)| json!({"name": n, "type": t})).collect::<Vec<_>>()})),
     })
 }
 

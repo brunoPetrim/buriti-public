@@ -1,0 +1,461 @@
+Calibration text of Buriti for importance matrices. Every passage below was written for this file; nothing is copied from a book, a website or a dataset.
+
+== English prose ==
+
+The delta begins where the river forgets its hurry. For hundreds of kilometres the water has been squeezed between hills, pushed along by the weight of everything behind it, and then the land flattens and the current spreads into a fan of channels. Silt that was carried in the fast stretches settles here, a grain at a time, and over centuries the settling builds islands that were not on any map the year before. Fishermen learn which channels are deep this season and which have silted shut, and the knowledge is never quite finished, because the river keeps editing its own course.
+
+Bread is a slow argument between flour, water, salt and a living culture. When the dough is mixed, the proteins in the flour begin to link into long elastic strands, and kneading or time lets them align. Meanwhile yeast eats the sugars released from the starch and breathes out carbon dioxide, which the strands trap in thousands of tiny bubbles. The baker's craft is mostly patience: knowing when the dough has risen enough to hold its shape but not so much that the bubbles collapse under their own weight. In a hot oven the outside sets first, the bubbles expand once more, and the loaf springs upward before the crust hardens.
+
+Maria had kept the shop for thirty years, and in all that time she had never once been asked for a map of the town. People who walked in already knew where they were going. That Tuesday, however, a young man came through the door holding a paper folded into eighths, and he asked, with great politeness, whether she could tell him where the old observatory used to stand. She wiped her hands on her apron and looked at him for a while. "It stood where the car park is now," she said at last. "My father took me up there once to see a comet. I remember the cold more than the comet."
+
+A good explanation does three things. It states the question plainly, so the reader knows what is being asked. It gives the shortest chain of reasons that leads from what the reader already believes to the answer. And it says what would change the answer, because a claim that nothing could ever contradict has not really said anything. When we teach a child why the moon changes shape, we do not begin with orbital mechanics; we begin with a lamp, a ball, and a dark room, and we let the child walk around the ball.
+
+Cities are made of promises that most people never see being kept. The water arrives because someone maintains the pumps at night. The trains are on time, when they are, because a signal engineer reviewed a change request three weeks ago. The street is quiet in the morning because a crew resurfaced it while everyone slept. If you want to understand how a city works, do not look at the monuments; follow a single drop of water from the reservoir to the tap and write down every person and machine it passes.
+
+In the first decades of electrical engineering, the central question was how to move power over distance without losing most of it on the way. The answer turned out to be voltage: the same power can travel as a high voltage and a small current, and since the losses in a wire grow with the square of the current, raising the voltage cuts the waste dramatically. Transformers, which only work with alternating current, made it practical to raise the voltage at the power station and lower it again near the houses. That single idea shaped the grid that still lights most of the world.
+
+Learning a language as an adult feels slow because you already know how to think and you must suddenly express yourself like a toddler. The trick is to accept the awkward stage as part of the work. Read things slightly too hard for you, say sentences aloud even when nobody is listening, and keep a notebook of the mistakes that people kindly correct. After a few months you will notice that you are no longer translating in your head; the words simply arrive attached to the things they mean.
+
+The old lighthouse keeper's log was mostly weather. "Wind from the northwest, strong. Rain at noon. Two ships passed, neither signalled. Lamp trimmed at dusk." Only in the margins did something else appear: a drawing of a gull with a bent wing, a list of books borrowed from the mainland, a line that read "quiet day, almost too quiet". Historians who study these logs say the margins are where the person lived, while the columns are where the job lived.
+
+Memory in a computer is a ladder of compromises. Registers are tiny and instant, caches are small and fast, main memory is large and slow, and disks are vast and slower still. A program that touches data in order, one neighbour after another, climbs the ladder gracefully; a program that jumps around at random spends most of its life waiting for the next rung. Many of the biggest speedups in practice come not from cleverer arithmetic but from rearranging the data so that the next thing needed is already close by.
+
+== Português ==
+
+O rio Tocantins corre por quase dois mil quilômetros antes de encontrar o mar, e em boa parte desse caminho a paisagem muda tão devagar que quem viaja de barco só percebe a diferença quando olha para trás. No alto curso, o cerrado se estende em campos abertos, com árvores de tronco retorcido e casca grossa, preparadas para resistir ao fogo e à seca. Mais ao norte, a mata fica densa e úmida, e o ar tem o cheiro doce de folhas apodrecendo no chão. As pessoas que vivem nas margens sabem ler as cheias: quando a água sobe depressa, é sinal de chuva forte nas cabeceiras, a centenas de quilômetros dali.
+
+A buritirana, que muita gente chama simplesmente de buriti, é uma palmeira que cresce nas veredas, onde o solo guarda água o ano inteiro. Dos seus frutos se faz doce, óleo e suco, e das folhas novas se tira uma fibra resistente usada em cestos, esteiras e brinquedos. Dizem os mais velhos que onde há buriti há água, e a frase funciona como mapa: quem precisa de um poço procura primeiro o lugar onde as palmeiras se juntam em fila.
+
+Receita de pão de queijo para quatro pessoas: misture duas xícaras de polvilho azedo com uma xícara de leite quente, meia xícara de óleo e uma colher de chá de sal. Quando a massa esfriar um pouco, acrescente dois ovos, um de cada vez, e uma xícara de queijo meia cura ralado. Sove até ficar lisa, faça bolinhas do tamanho de uma noz e leve ao forno a duzentos graus por cerca de vinte e cinco minutos, até dourarem. Sirva ainda quente, com café.
+
+— Você já pensou em voltar para a cidade? — perguntou Beatriz, enquanto separava o feijão em cima da mesa.
+— Penso toda semana — respondeu o irmão. — Depois lembro do trânsito, do aluguel e do barulho, e acabo plantando mais uma fileira de milho.
+— E a escola das crianças?
+— Fica a quatro quilômetros. Eles vão de bicicleta e chegam com as pernas cheias de poeira, mas chegam felizes.
+
+Um bom programa de computador é, antes de tudo, um texto escrito para outras pessoas lerem. A máquina aceita qualquer coisa que seja gramaticalmente correta, mas quem vai manter o código daqui a um ano é um colega cansado, ou você mesmo, sem lembrar por que tomou aquela decisão. Por isso vale a pena escolher nomes claros, escrever funções curtas e deixar um comentário explicando o motivo de cada escolha que não seja óbvia, em vez de repetir o que o código já diz.
+
+A inflação é o aumento geral e persistente dos preços. Quando ela sobe, o mesmo salário compra menos coisas no fim do mês, e quem tem dinheiro parado no colchão vê o valor encolher sem que nenhuma nota desapareça. Os bancos centrais reagem aumentando a taxa de juros, o que encarece o crédito, esfria o consumo e, com algum atraso, freia os preços. O difícil é calibrar o remédio: juros altos demais podem travar a economia e aumentar o desemprego.
+
+Na feira de domingo, o senhor Antônio vende laranjas, limões e uma goiaba que, segundo ele, é a mais doce da região. Ele não anuncia, não grita, apenas oferece um pedaço na ponta da faca. Quem prova leva meio quilo; quem leva meio quilo volta na semana seguinte. É a propaganda mais antiga do mundo e continua funcionando melhor do que muita campanha cara.
+
+== Español ==
+
+La biblioteca del pueblo abre a las nueve, pero Lucía llega siempre un cuarto de hora antes para encender las luces y abrir las ventanas. Le gusta el olor del papel en la mañana, cuando el edificio todavía guarda el fresco de la noche. Los primeros en llegar suelen ser los jubilados, que van directo a la sección de periódicos, y después los estudiantes, que buscan una mesa en el fondo para preparar los exámenes sin que nadie los moleste.
+
+Para preparar una buena tortilla de patatas hace falta paciencia más que técnica. Se pelan y se cortan las patatas en láminas finas, se fríen a fuego bajo en abundante aceite junto con una cebolla, y se escurren cuando están tiernas pero sin dorar. Aparte se baten cinco huevos con una pizca de sal, se mezclan con las patatas y se deja reposar un par de minutos. En una sartén caliente se cuaja por un lado, se da la vuelta con la ayuda de un plato y se termina de hacer por el otro. El punto exacto depende de cada casa: hay quien la prefiere jugosa y quien la quiere firme.
+
+El cambio climático no es un problema que llegará algún día, sino una suma de pequeños cambios que ya se pueden medir: los glaciares retroceden, los veranos se alargan, las lluvias caen con más fuerza en menos días. Frente a eso hay dos tipos de respuesta. La mitigación intenta reducir las emisiones para que el calentamiento sea menor; la adaptación acepta que una parte del cambio ya está en marcha y prepara las ciudades, los cultivos y las costas para vivir con él.
+
+—¿Sabes por qué las estrellas parpadean? —preguntó la niña.
+—Porque la luz tiene que atravesar el aire, que nunca está quieto —respondió su abuelo—. Es como mirar una moneda en el fondo de un río: el agua se mueve y la moneda parece temblar.
+—Entonces, ¿en el espacio no parpadean?
+—No. Allí arriba brillan firmes, sin temblar. Algún día te lo contará un astronauta.
+
+La inteligencia artificial moderna aprende a partir de ejemplos. Se le muestran millones de textos, imágenes o sonidos, y en cada paso el sistema ajusta números internos para equivocarse un poco menos que antes. Al final no guarda los ejemplos como una enciclopedia, sino patrones: qué palabras suelen ir juntas, qué formas aparecen en una fotografía de un gato. Por eso puede responder cosas que nadie le escribió exactamente, pero también por eso puede equivocarse con total seguridad cuando el patrón no encaja.
+
+El mercado de la plaza se llena los sábados. Hay puestos de fruta, quesos, flores y un hombre que arregla paraguas sin prisa, sentado en un taburete bajo. Los niños corren entre las mesas, los perros esperan atados a las farolas, y en la esquina alguien toca la guitarra con la funda abierta en el suelo. Cuando cae la tarde, los vendedores recogen las cajas vacías y la plaza recupera, de golpe, su silencio.
+
+== Code ==
+
+```rust
+use std::collections::HashMap;
+
+#[derive(Debug, Clone)]
+struct Order {
+    id: u32,
+    customer: String,
+    items: Vec<(String, u32, f64)>,
+}
+
+impl Order {
+    fn total(&self) -> f64 {
+        self.items.iter().map(|(_, qty, price)| *qty as f64 * price).sum()
+    }
+}
+
+fn totals_by_customer(orders: &[Order]) -> HashMap<String, f64> {
+    let mut map = HashMap::new();
+    for o in orders {
+        *map.entry(o.customer.clone()).or_insert(0.0) += o.total();
+    }
+    map
+}
+
+fn main() {
+    let orders = vec![
+        Order { id: 1, customer: "ana".into(), items: vec![("pen".into(), 3, 1.5), ("book".into(), 1, 12.0)] },
+        Order { id: 2, customer: "carol".into(), items: vec![("lamp".into(), 2, 20.0)] },
+        Order { id: 3, customer: "ana".into(), items: vec![("ink".into(), 4, 2.25)] },
+    ];
+    let mut totals: Vec<_> = totals_by_customer(&orders).into_iter().collect();
+    totals.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    for (name, sum) in totals {
+        println!("{name:>8}: {sum:8.2}");
+    }
+}
+```
+
+```python
+import csv
+import statistics
+from collections import defaultdict
+
+
+def read_readings(path):
+    """Read a CSV with the columns station, day, temperature and return a dict of lists."""
+    data = defaultdict(list)
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            try:
+                data[row["station"]].append(float(row["temperature"]))
+            except (KeyError, ValueError):
+                continue  # skip broken lines instead of stopping the whole run
+    return data
+
+
+def summary(values):
+    return {
+        "count": len(values),
+        "mean": round(statistics.mean(values), 2),
+        "median": statistics.median(values),
+        "spread": round(max(values) - min(values), 2),
+    }
+
+
+if __name__ == "__main__":
+    for station, values in sorted(read_readings("readings.csv").items()):
+        print(station, summary(values))
+```
+
+```javascript
+// Debounce: run `fn` only after `wait` milliseconds without a new call.
+function debounce(fn, wait) {
+  let timer = null;
+  return function (...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn.apply(this, args), wait);
+  };
+}
+
+async function loadUsers(url) {
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) {
+    throw new Error(`request failed with status ${response.status}`);
+  }
+  const users = await response.json();
+  return users.filter((u) => u.active).map((u) => ({ id: u.id, name: u.name.trim() }));
+}
+
+const search = debounce((text) => console.log("searching for", text), 250);
+search("bur");
+search("buri");
+search("buriti");
+```
+
+```sql
+SELECT c.name,
+       COUNT(o.id)            AS orders,
+       SUM(o.total)           AS revenue,
+       MAX(o.created_at)      AS last_order
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id AND o.status = 'paid'
+WHERE c.country IN ('BR', 'PT', 'ES')
+GROUP BY c.name
+HAVING SUM(o.total) > 1000
+ORDER BY revenue DESC
+LIMIT 20;
+```
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct node {
+    int value;
+    struct node *next;
+} node;
+
+static node *push(node *head, int value) {
+    node *n = malloc(sizeof *n);
+    if (!n) { perror("malloc"); exit(1); }
+    n->value = value;
+    n->next = head;
+    return n;
+}
+
+int main(void) {
+    node *list = NULL;
+    for (int i = 1; i <= 5; i++) list = push(list, i * i);
+    for (node *p = list; p; p = p->next) printf("%d ", p->value);
+    printf("\n");
+    while (list) { node *next = list->next; free(list); list = next; }
+    return 0;
+}
+```
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+backup_dir="${HOME}/backups/$(date +%Y-%m-%d)"
+mkdir -p "$backup_dir"
+
+for project in notes photos documents; do
+  if [ -d "$HOME/$project" ]; then
+    tar -czf "$backup_dir/$project.tar.gz" -C "$HOME" "$project"
+    echo "saved $project ($(du -h "$backup_dir/$project.tar.gz" | cut -f1))"
+  else
+    echo "skipping $project: folder not found" >&2
+  fi
+done
+```
+
+== Structured data ==
+
+```json
+{
+  "library": {
+    "name": "Biblioteca Municipal",
+    "opened": 1962,
+    "open_hours": { "mon-fri": "09:00-18:00", "sat": "09:00-13:00", "sun": null },
+    "sections": [
+      { "id": "ref", "title": "Reference", "shelves": 14, "volumes": 5230 },
+      { "id": "kids", "title": "Infantil", "shelves": 9, "volumes": 3110 },
+      { "id": "hist", "title": "Historia", "shelves": 22, "volumes": 8944 }
+    ],
+    "membership": { "free": true, "loan_days": 21, "max_items": 5 },
+    "contact": { "phone": "+55 11 5555-0100", "email": "info@example.org" }
+  },
+  "updated": "2026-03-14T10:30:00Z",
+  "tags": ["books", "community", "free"]
+}
+```
+
+```json
+[
+  {"station": "north", "day": "2026-01-03", "temperature": 21.4, "rain_mm": 0.0},
+  {"station": "north", "day": "2026-01-04", "temperature": 23.1, "rain_mm": 4.2},
+  {"station": "south", "day": "2026-01-03", "temperature": 18.9, "rain_mm": 11.5},
+  {"station": "south", "day": "2026-01-04", "temperature": 19.6, "rain_mm": 0.8}
+]
+```
+
+A table of small planets and their moons (approximate values):
+
+| Body    | Diameter (km) | Orbit (days) | Moons |
+|---------|---------------|--------------|-------|
+| Mercury | 4,879         | 88           | 0     |
+| Venus   | 12,104        | 225          | 0     |
+| Earth   | 12,742        | 365          | 1     |
+| Mars    | 6,779         | 687          | 2     |
+| Jupiter | 139,820       | 4,333        | 95    |
+
+Monthly sales in thousands of reais, as comma separated values:
+
+month,region,units,revenue
+jan,norte,1200,48.5
+jan,sul,950,39.2
+fev,norte,1100,44.0
+fev,sul,1010,41.7
+mar,norte,1385,56.9
+mar,sul,1120,46.3
+
+== Questions and answers ==
+
+Q: What is the difference between a process and a thread?
+A: A process is a running program with its own memory and resources. A thread is a path of execution inside a process; all the threads of one process share the same memory, which makes them cheap to create but also means they can step on each other's data if they are not careful.
+
+P: Qual é a diferença entre clima e tempo?
+R: Tempo é o que acontece agora, como chuva ou sol hoje à tarde. Clima é o padrão médio do tempo ao longo de muitos anos em um lugar, por exemplo, verões quentes e úmidos e invernos secos.
+
+P: ¿Por qué se usa la raíz cuadrada en la fórmula de la desviación típica?
+R: Porque las diferencias se elevan al cuadrado para que las positivas y las negativas no se cancelen, y al final se saca la raíz para volver a las mismas unidades que tenían los datos originales.
+
+Q: Give me three tips for writing a clear email.
+A: First, put the request in the opening line so nobody has to hunt for it. Second, keep one topic per message; if you need to cover two, send two emails. Third, end with the exact next step and a date, for example "Please send the signed form by Friday."
+
+User: Convert 2.5 hours to minutes and then to seconds.
+Assistant: 2.5 hours is 2.5 x 60 = 150 minutes, and 150 minutes is 150 x 60 = 9,000 seconds.
+
+User: Resuma em uma frase: o rio abastece a cidade, mas a seca reduziu o nível da represa, e por isso o governo pediu que a população economize água.
+Assistant: A seca baixou o nível da represa que abastece a cidade, então o governo pediu economia de água.
+
+== Short notes with numbers and units ==
+
+The recipe needs 250 g of flour, 3 eggs, 0.5 l of milk, 1 teaspoon of baking powder and a pinch of salt. Preheat the oven to 180 degrees Celsius (356 degrees Fahrenheit). The meeting is on 12 April at 14:30 in room B-204; the report is due on 30/04/2026. A marathon is 42.195 km, a mile is about 1.609 km, and a light year is roughly 9.46 trillion kilometres. The invoice total was R$ 1.234,56, plus 5% tax, which gives R$ 1.296,29. The file is 3.2 MB, the download took 47 seconds, and the speed was about 0.07 MB/s.
+
+Lista de compras: arroz, feijão, tomate, cebola, alho, azeite, café, leite, pão, ovos. Lista de tareas: llamar al médico, pagar la luz, enviar el informe, comprar un regalo, regar las plantas. Checklist: update the packages, run the tests, read the log, write the release notes, tag the version.
+
+== More English prose ==
+
+A map is an argument about what matters. The cartographer who draws a railway line in red and leaves the footpaths out has decided, quietly, that the reader is a traveller by train. The one who shades every hill but omits the names of the villages has decided that the reader is a walker who will find the villages anyway. Nothing on a map is neutral, and the best ones admit it in the legend: here is what we chose to show, here is what we left out, and here is the date when we last checked.
+
+On the night shift the hospital changes its character. The corridors are lit at half strength, the carts squeak louder than they did at noon, and the nurses speak in the low, steady voices that people use around sleeping children. A patient who cannot sleep will often ask the same question three different ways, and the experienced ones answer it patiently every time, because the question is rarely the real question. What the patient wants to know is whether someone is awake and paying attention. The answer, thankfully, is yes.
+
+Consider the humble checklist. Pilots use one before every take-off, not because they have forgotten how to fly, but because the cost of forgetting a single step is so high and the memory of a tired mind so unreliable. Surgeons adopted the idea later and found that complications fell. The lesson is not that people are careless; it is that a short written list lets attention go to the unusual parts of a task, because the usual parts have already been taken care of.
+
+When the first frost arrives, the garden shows its true structure. The tall grasses turn the colour of straw and hold the light at a low angle, the seed heads of the coneflowers stand like small dark lanterns, and the paths that were hidden all summer reappear between the beds. A gardener who cuts everything back too early loses the winter garden and the birds that depend on it. Leaving the dead stems standing until the early spring is not laziness; it is a way of lending the garden to the animals for a few more months.
+
+There is a quiet pleasure in a well-made tool. The handle of an old hand plane is worn into the shape of the hands that used it, and the blade, honed on a stone until it shaves a transparent curl from the edge of a board, makes almost no sound. Good tools reward attention and punish hurry. They also last, which is why the person who inherits one often feels less like an owner than like a caretaker who is passing it on to the next pair of hands.
+
+Probability is the arithmetic of uncertainty. If a fair coin has landed heads five times in a row, the chance that the next toss is heads is still one half, because the coin has no memory. What does change is our suspicion that the coin is not fair, and that suspicion should grow with every unlikely run. Sorting out the difference between "the world is behaving strangely" and "my model of the world is wrong" is most of what statistical thinking is for.
+
+The harbour woke before the sun. Ropes creaked against iron cleats, gulls argued over a spilled crate of sardines, and somewhere a radio played a song that nobody was listening to. By six the first boats had slipped out through the channel, leaving only a long trail of foam that closed behind them. The old man on the pier watched them go with his thermos in one hand, and when the last one had rounded the breakwater he turned his back to the sea and went to open the net shop.
+
+== Mais português ==
+
+A escola da vila tinha apenas duas salas, uma para as crianças pequenas e outra para as maiores, e uma única professora que sabia ensinar frações usando pedaços de rapadura. Quando chovia forte, as aulas eram suspensas porque o riacho transbordava e cortava a estrada. Nesses dias, as crianças ficavam em casa ajudando a recolher as galinhas e esperavam o sol voltar. Mesmo assim, quase todas aprenderam a ler, e algumas, anos depois, voltaram para ensinar.
+
+Para quem está começando a programar, o conselho mais valioso é escrever pouco código de cada vez e executá-lo logo. Um programa de cem linhas que nunca foi testado costuma esconder dez erros ao mesmo tempo, e desembaraçar todos eles é muito mais cansativo do que corrigir um por vez. Faça uma pequena mudança, rode, observe o resultado, e só então siga adiante. Com o tempo isso vira hábito, e o hábito vale mais do que qualquer truque.
+
+O sistema solar tem oito planetas, mas o que mais surpreende os visitantes dos observatórios não é o tamanho de Júpiter nem os anéis de Saturno: é o vazio. Se o Sol fosse do tamanho de uma laranja, a Terra seria um grão de pimenta a uns dez metros de distância, e a estrela mais próxima estaria a milhares de quilômetros. Quase tudo o que existe entre os astros é espaço, e é justamente esse silêncio enorme que dá peso a cada ponto de luz no céu.
+
+Contrato de aluguel: o locatário se compromete a pagar o valor de R$ 1.800,00 até o dia 5 de cada mês, e o locador se compromete a entregar o imóvel em boas condições de uso. O reajuste será feito uma vez por ano, de acordo com o índice acordado entre as partes. Qualquer reforma estrutural depende de autorização por escrito, e as pequenas manutenções do dia a dia ficam por conta de quem mora no imóvel.
+
+== Más español ==
+
+Los viajes largos en tren tienen un ritmo propio. Al principio uno mira por la ventana con atención, intentando no perderse nada, pero a las dos horas el paisaje se vuelve una especie de música de fondo: campos amarillos, un río estrecho, un pueblo con la torre de la iglesia, otra vez campos. Es entonces cuando aparecen los pensamientos que en la ciudad no tienen sitio, los que necesitan silencio y un asiento junto a la ventanilla.
+
+En un laboratorio de química lo primero que se aprende es a no confiar en la memoria. Cada frasco lleva una etiqueta con el nombre, la concentración y la fecha, y cada experimento se anota paso a paso en un cuaderno, incluso los que salen mal. Un error bien documentado es una lección para el equipo entero; un error olvidado es una trampa que espera al próximo estudiante.
+
+Las abejas se comunican con una danza. Cuando una obrera encuentra flores abundantes, vuelve a la colmena y se mueve en forma de ocho: el ángulo respecto a la vertical indica la dirección en que hay que volar tomando el sol como referencia, y la duración del movimiento indica la distancia. Las demás observan en la oscuridad, siguen el baile con las antenas y salen en la dirección correcta sin haber visto nunca las flores.
+
+Cuenta de gastos del mes: alquiler 650 euros, electricidad 48,30, internet 29,90, transporte 40, comida 280, ocio 75. El total es de 1.123,20 euros, es decir, el 62 % del sueldo. Si se reducen un poco las salidas y se cocina más en casa, se podría ahorrar unos cien euros cada mes sin cambiar nada importante.
+
+== More code and configuration ==
+
+```python
+class Matrix:
+    def __init__(self, rows):
+        self.rows = [list(map(float, r)) for r in rows]
+
+    @property
+    def shape(self):
+        return len(self.rows), len(self.rows[0]) if self.rows else 0
+
+    def __matmul__(self, other):
+        n, m = self.shape
+        m2, p = other.shape
+        if m != m2:
+            raise ValueError(f"cannot multiply {n}x{m} by {m2}x{p}")
+        cols = list(zip(*other.rows))
+        return Matrix([[sum(a * b for a, b in zip(row, col)) for col in cols] for row in self.rows])
+
+    def transpose(self):
+        return Matrix(list(zip(*self.rows)))
+
+    def __repr__(self):
+        return "\n".join(" ".join(f"{v:7.2f}" for v in row) for row in self.rows)
+
+
+a = Matrix([[1, 2, 3], [4, 5, 6]])
+b = Matrix([[7, 8], [9, 10], [11, 12]])
+print(a @ b)
+```
+
+```go
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+type Word struct {
+	Text  string
+	Count int
+}
+
+func countWords(text string) []Word {
+	counts := map[string]int{}
+	for _, w := range strings.Fields(strings.ToLower(text)) {
+		w = strings.Trim(w, ".,;:!?\"'()")
+		if w != "" {
+			counts[w]++
+		}
+	}
+	out := make([]Word, 0, len(counts))
+	for t, c := range counts {
+		out = append(out, Word{t, c})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count || (out[i].Count == out[j].Count && out[i].Text < out[j].Text) })
+	return out
+}
+
+func main() {
+	for _, w := range countWords("the cat saw the dog and the dog saw the cat") {
+		fmt.Printf("%-5s %d\n", w.Text, w.Count)
+	}
+}
+```
+
+```yaml
+service:
+  name: reports
+  replicas: 3
+  image: registry.example.org/reports:1.8.2
+  env:
+    - name: LOG_LEVEL
+      value: info
+    - name: DATABASE_URL
+      valueFrom:
+        secretKeyRef: { name: reports-db, key: url }
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  probes:
+    readiness: { path: /healthz, port: 8080, period_seconds: 10 }
+```
+
+```html
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Lista de tarefas</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; }
+    li.done { text-decoration: line-through; color: #666; }
+  </style>
+</head>
+<body>
+  <h1>Hoje</h1>
+  <ul id="list">
+    <li class="done">Regar as plantas</li>
+    <li>Responder aos e-mails</li>
+    <li>Ler um capitulo</li>
+  </ul>
+  <button type="button" onclick="document.querySelector('li:not(.done)').classList.add('done')">Concluir a proxima</button>
+</body>
+</html>
+```
+
+```markdown
+# Release notes 2.4
+
+## New
+- Search now understands accents: "cafe" finds "café".
+- Export to CSV keeps the column order of the screen.
+
+## Fixed
+- The window no longer jumps when a long message arrives.
+- A crash when the folder name had a trailing space.
+
+## Notes
+1. Back up your data before updating.
+2. The old format is still read, but it is saved in the new one.
+```
+
+== Reasoning and arithmetic ==
+
+Problem: a train leaves city A at 08:00 travelling at 90 km/h, and a second train leaves city B, 450 km away, at 09:00 travelling toward A at 110 km/h. When do they meet? By 09:00 the first train has covered 90 km, so 360 km remain between them. Together they close the gap at 90 + 110 = 200 km/h, so it takes 360 / 200 = 1.8 hours, that is 1 hour and 48 minutes after 09:00. They meet at 10:48, 90 x 2.8 = 252 km from city A.
+
+Problema: se três pedreiros constroem um muro em 12 dias, quantos dias levariam quatro pedreiros trabalhando no mesmo ritmo? O trabalho total é 3 x 12 = 36 pedreiro-dias; com quatro pedreiros, 36 / 4 = 9 dias.
+
+Problema: en una clase hay 28 estudiantes y el 25 % practica natación. Cada uno de ellos paga 15 euros al mes. ¿Cuánto se recauda? El 25 % de 28 es 7 estudiantes, y 7 x 15 = 105 euros al mes.
+
+Proof sketch: there are infinitely many primes. Suppose the primes were p1, p2, ..., pn and consider N = p1 x p2 x ... x pn + 1. Dividing N by any pi leaves remainder 1, so none of the pi divides N, which means N is either a new prime or has a prime factor outside the list. Either way the list was incomplete, a contradiction.
+
+End of the calibration text.

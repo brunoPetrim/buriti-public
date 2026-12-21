@@ -73,7 +73,7 @@ pub fn describe(dir: &Path, free: Option<u64>) -> Result<Value, String> {
         let (b, _) = convert::float_size(dir, t, None)?;
         add(t, b, true, b);
     }
-    for q in QType::ALL {
+    for q in QType::ALL.iter().copied() {
         let a = convert::approx_quant_bytes(keep, dir, q)?;
         add(Target::Quant(q), a, false, keep + a);
     }

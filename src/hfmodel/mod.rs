@@ -15,6 +15,10 @@ pub mod gate; // mlx_supported(), checks at the product entry points
 pub mod mlx; // MLX affine -> Q4_1
 pub mod safetensors;
 pub mod tokenizer; // tokenizer.json -> GGUF tokenizer metadata
+pub mod tokjson; // generic tokenizer from tokenizer.json (BPE, Unigram, WordPiece; normalizers, pre-tokenizers, post-processors)
+pub mod tokwire; // the loader side of tokjson: folders the metadata converter refuses (ROADMAP 142)
+#[cfg(test)]
+mod tokwire_tests;
 #[cfg(test)]
 pub mod testkit;
 #[cfg(test)]

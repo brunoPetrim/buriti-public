@@ -42,7 +42,13 @@ pub(super) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 #[cfg(test)]
 #[inline(always)]
 fn planted(id: u32) -> bool {
-    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && a24_plant_env() == id)
+    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && id < 350 && a24_plant_env() == id) || (id >= 350 && id < 360 && a35_plant_env() == id)
+}
+/// `BURITI_PLANT_A35_LFMMOE=<id>` (ids 350 and 351, only the LFM2-MoE router and experts; round a35): read once per process.
+#[cfg(test)]
+fn a35_plant_env() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A35_LFMMOE").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 /// `BURITI_PLANT_A24_LFMX=<id>` (ids from 240: the sliding window of LFM2, the sliding KV buffer, the d1 refusal; round a24, x11): read once per process.
 #[cfg(test)]
@@ -1056,6 +1062,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         glm: None,
         bl3: None,
         ds41: None,
+        nh: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -1316,6 +1323,7 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         glm: None,
         bl3: None,
         ds41: None,
+        nh: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -1342,6 +1350,9 @@ impl Model {
         for i in 0..n {
             let logits = moe_logits(&m.moe.gate_inp, &xn[i * n_embd..(i + 1) * n_embd]);
             let mut route = m.route;
+            if planted(350) {
+                route.k = (route.k + 1).min(m.bias.len()); // planted A35_LFMMOE=1: one expert too many
+            }
             if planted(110) {
                 route.norm = false;
             }
@@ -1365,7 +1376,9 @@ impl Model {
             self.matmat(tg, &h, cnt, nf, &mut gate);
             self.matmat(tu, &h, cnt, nf, &mut up);
             gate.par_chunks_mut(nf).zip(up.par_chunks(nf)).for_each(|(g, u)| silu_mul(g, u));
-            self.matmat(&x.down, &gate, cnt, n_embd, &mut down);
+            // planted A35_LFMMOE=2: the down projection of the neighbouring expert
+            let td = if planted(351) { &m.moe.experts[(e + 1) % m.moe.experts.len()].down } else { &x.down };
+            self.matmat(td, &gate, cnt, n_embd, &mut down);
             for (j, &(i, w)) in list.iter().enumerate() {
                 for (o, d) in out[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&down[j * n_embd..(j + 1) * n_embd]) {
                     *o += w * d;

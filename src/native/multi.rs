@@ -23,7 +23,7 @@ impl Model {
     /// Qwen3.5 (per-session recurrent state) and gpt-oss have their own passes, and the Mixture-of-Experts models keep the
     /// one-token path (their identity with `forward` is not covered by a test yet).
     pub(crate) fn multi_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.g4.is_none() && self.ds41.is_none() && self.layers.iter().all(|l| l.moe.is_none() && l.muse.is_none()) /* Muse Glimmer has a gate this pass does not compute */ && self.cfg.n_layer <= self.layers.len()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none() && self.layers.iter().all(|l| l.moe.is_none() && l.muse.is_none()) /* Muse Glimmer has a gate this pass does not compute */ && self.cfg.n_layer <= self.layers.len()
     }
 
     #[cfg(test)]

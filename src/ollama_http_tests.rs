@@ -380,7 +380,6 @@ async fn not_implemented_routes_are_refused_by_name() {
         ("POST", "/api/create", "/api/create"),
         ("POST", "/api/copy", "/api/copy"),
         ("POST", "/api/push", "/api/push"),
-        ("DELETE", "/api/delete", "/api/delete"),
         ("POST", "/api/blobs/sha256:abc", "/api/blobs"),
         ("HEAD", "/api/blobs/sha256:abc", ""),
     ] {
@@ -818,4 +817,168 @@ fn a21_think_level_becomes_the_reasoning_effort() {
     assert!(convert_chat(&json!({ "model": "m", "messages": [], "think": "extreme" })).is_err(), "an unknown level is still refused");
     let g = convert_generate(&json!({ "model": "m", "prompt": "x", "think": "high" })).unwrap();
     assert_eq!(g.chat["reasoning_effort"], "high");
+}
+
+// ------------------------------------------------------------------------------------------------ DELETE /api/delete (A35-DECIDE)
+// Planted defects (`BURITI_PLANT_A35_DECIDE=<n>`): 1 the name is not checked (path traversal reaches the file lookup); 2 the loaded model is deleted;
+// 4 a model that does not exist answers 200; 5 only the first file of a model is removed; 6 deleting a named model deletes its base file;
+// 7 the older `name` field is ignored; 8 the answer has a body (9 is in `lan.rs`).
+
+async fn delete_call(port: u16, body: Value) -> Reply {
+    call(port, "DELETE", "/api/delete", Some(body), bearer()).await
+}
+
+fn models_dir(r: &Rig) -> std::path::PathBuf {
+    r.dir.join("models")
+}
+
+#[tokio::test]
+async fn delete_removes_a_model_with_everything_that_belongs_to_it() {
+    let r = rig().await;
+    let m = models_dir(&r);
+    for f in ["old.gguf", "keep.gguf", "old2.gguf"] {
+        gguf(&r.dir, f);
+    }
+    std::fs::write(m.join("old.mmproj.gguf"), b"x").unwrap();
+    std::fs::write(m.join("old.gguf.source.json"), b"{}").unwrap();
+    let reply = delete_call(r.port, json!({ "model": "old.gguf" })).await;
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert!(reply.text.is_empty(), "an empty body: {:?}", reply.text);
+    for gone in ["old.gguf", "old.mmproj.gguf", "old.gguf.source.json"] {
+        assert!(!m.join(gone).exists(), "{gone} is removed");
+    }
+    assert!(m.join("keep.gguf").is_file(), "another model stays");
+    // the second time: 404 in the Ollama shape, naming the model
+    let again = delete_call(r.port, json!({ "model": "old.gguf" })).await;
+    assert_eq!(again.status, 404, "{}", again.text);
+    assert_eq!(one(&again), json!({ "error": "model 'old.gguf' not found" }));
+    // the older `name` field and the `:latest` tag
+    let old = delete_call(r.port, json!({ "name": "old2.gguf:latest" })).await;
+    assert_eq!((old.status, old.text.as_str()), (200, ""), "{}", old.text);
+    assert!(!m.join("old2.gguf").exists());
+    // a catalog id stands for its file
+    let e = crate::catalog::CATALOG.iter().find(|e| !e.embedding && e.file != "fake.gguf").unwrap();
+    gguf(&r.dir, e.file);
+    assert_eq!(delete_call(r.port, json!({ "model": e.id })).await.status, 200);
+    assert!(!m.join(e.file).exists());
+}
+
+#[tokio::test]
+async fn delete_removes_every_shard_of_a_split_model_and_not_a_later_shard_alone() {
+    let r = rig().await;
+    let m = models_dir(&r);
+    for f in ["big-00001-of-00002.gguf", "big-00002-of-00002.gguf"] {
+        gguf(&r.dir, f);
+    }
+    // a later shard alone is not a model of the list: not found, nothing removed
+    let later = delete_call(r.port, json!({ "model": "big-00002-of-00002.gguf" })).await;
+    assert_eq!(later.status, 404, "{}", later.text);
+    assert!(m.join("big-00002-of-00002.gguf").is_file());
+    assert_eq!(delete_call(r.port, json!({ "model": "big-00001-of-00002.gguf" })).await.status, 200);
+    assert!(!m.join("big-00001-of-00002.gguf").exists() && !m.join("big-00002-of-00002.gguf").exists(), "both shards go");
+}
+
+#[tokio::test]
+async fn delete_never_reaches_a_file_outside_the_models_folder() {
+    let r = rig().await;
+    // a decoy next to the models folder and one inside it
+    std::fs::write(r.dir.join("decoy.gguf"), b"GGUF").unwrap();
+    gguf(&r.dir, "inside.gguf");
+    let absolute = r.dir.join("decoy.gguf").to_string_lossy().to_string();
+    for bad in ["../decoy.gguf", "..\\decoy.gguf", "sub/../../decoy.gguf", "a/b.gguf", absolute.as_str(), "models/inside.gguf", "x\u{0}.gguf"] {
+        let reply = delete_call(r.port, json!({ "model": bad })).await;
+        assert_eq!(reply.status, 400, "{bad:?}: {}", reply.text);
+        assert!(one(&reply)["error"].as_str().unwrap().contains("not a model name"), "{}", reply.text);
+    }
+    assert!(r.dir.join("decoy.gguf").is_file() && models_dir(&r).join("inside.gguf").is_file(), "nothing was removed");
+    // names that are valid but not models of this folder, and an MLX folder name
+    for nf in ["decoy.gguf", "nothing", "mlx/some-folder", "INSIDE.GGUF"] {
+        let reply = delete_call(r.port, json!({ "model": nf })).await;
+        assert_eq!(reply.status, 404, "{nf}: {}", reply.text);
+    }
+    assert!(models_dir(&r).join("inside.gguf").is_file(), "the spelling must be exact");
+    // a body that is not usable
+    for (body, word) in [(json!({}), "required"), (json!({ "model": "" }), "required"), (json!({ "model": 5 }), "string"), (json!([1]), "object")] {
+        has_error(&delete_call(r.port, body.clone()).await, 400, word);
+    }
+    let c = reqwest::Client::builder().no_proxy().build().unwrap();
+    let x = c.delete(format!("http://127.0.0.1:{}/api/delete", r.port)).header("Authorization", "Bearer testkey").body("not json").send().await.unwrap();
+    assert_eq!(x.status().as_u16(), 400);
+}
+
+#[tokio::test]
+async fn delete_refuses_the_model_that_is_loaded() {
+    let r = rig().await; // the rig loads `fake.gguf`
+    gguf(&r.dir, "fake.gguf");
+    let reply = delete_call(r.port, json!({ "model": "fake.gguf" })).await;
+    has_error(&reply, 409, "loaded");
+    assert!(models_dir(&r).join("fake.gguf").is_file(), "the file stays");
+    // a split model is refused through any of its parts
+    let fake = Arc::new(Fake { mode: Mutex::new(Mode::Plain), seen: Mutex::new(Seen { chat: vec![], completions: vec![], embeds: vec![] }) });
+    let engine: Arc<dyn Engine> = fake.clone();
+    let s = Settings { engine_kind: "native".into(), model: "big-00002-of-00002.gguf".into(), ctx_size: 4096, ..Settings::default() };
+    let r2 = rig_with(engine, s, fake).await;
+    gguf(&r2.dir, "big-00001-of-00002.gguf");
+    gguf(&r2.dir, "big-00002-of-00002.gguf");
+    has_error(&delete_call(r2.port, json!({ "model": "big-00001-of-00002.gguf" })).await, 409, "loaded");
+    assert!(models_dir(&r2).join("big-00001-of-00002.gguf").is_file() && models_dir(&r2).join("big-00002-of-00002.gguf").is_file());
+}
+
+#[tokio::test]
+async fn delete_of_a_named_model_removes_the_name_and_never_its_base_file() {
+    let r = rig().await;
+    gguf(&r.dir, "base.gguf");
+    let token = Some(("x-buriti-token", "t"));
+    let put = call(r.port, "PUT", "/api/named-models/helper", Some(json!({ "base": "base.gguf", "system": "Be brief." })), token).await;
+    assert_eq!(put.status, 200, "{}", put.text);
+    let reply = delete_call(r.port, json!({ "model": "helper" })).await;
+    assert_eq!((reply.status, reply.text.as_str()), (200, ""), "{}", reply.text);
+    assert!(models_dir(&r).join("base.gguf").is_file(), "the base model file is still there");
+    let list = call(r.port, "GET", "/api/named-models", None, token).await;
+    assert!(one(&list)["models"].as_array().unwrap().is_empty(), "{}", list.text);
+    assert_eq!(delete_call(r.port, json!({ "model": "helper" })).await.status, 404);
+}
+
+// ------------------------------------------------------------------------------------------------ POST /api/transcribe (A35-DECIDE, the chat's "Transcribe audio" button)
+
+fn silent_wav(seconds: u32) -> Vec<u8> {
+    let n = 16_000 * seconds;
+    let mut v = b"RIFF".to_vec();
+    v.extend_from_slice(&(36 + n * 2).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    for x in [1u16, 1] {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    v.extend_from_slice(&16_000u32.to_le_bytes());
+    v.extend_from_slice(&32_000u32.to_le_bytes());
+    v.extend_from_slice(&2u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&(n * 2).to_le_bytes());
+    v.extend(std::iter::repeat_n(0u8, (n * 2) as usize));
+    v
+}
+
+#[tokio::test]
+async fn the_chat_transcribe_route_is_behind_the_session_token_and_reads_the_form_the_page_sends() {
+    let r = rig().await;
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).no_proxy().build().unwrap();
+    let url = format!("http://127.0.0.1:{}/api/transcribe", r.port);
+    // no token, or the API key instead of the token: refused
+    assert_eq!(c.post(&url).body("x").send().await.unwrap().status().as_u16(), 401);
+    assert_eq!(c.post(&url).header("Authorization", "Bearer testkey").body("x").send().await.unwrap().status().as_u16(), 401);
+    // with the token it reaches the handler, which wants a multipart form
+    let bad = c.post(&url).header("X-Buriti-Token", "t").body("x").send().await.unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+    assert!(bad.text().await.unwrap().contains("multipart/form-data"));
+    // the form the page builds (`file` + `model`): parsed and decoded, then the engine is asked; the fake model cannot hear, and the message is the one the page maps
+    let mut body = b"--BOUND\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nburiti\r\n--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+    body.extend(silent_wav(2));
+    body.extend_from_slice(b"\r\n--BOUND--\r\n");
+    let res = c.post(&url).header("X-Buriti-Token", "t").header("Content-Type", "multipart/form-data; boundary=BOUND").body(body).send().await.unwrap();
+    let status = res.status().as_u16();
+    let v: Value = res.json().await.unwrap();
+    assert_eq!(status, 400, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("does not accept audio"), "{v}");
 }

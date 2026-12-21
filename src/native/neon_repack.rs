@@ -78,11 +78,18 @@ const ROW5: usize = 176;
 thread_local! {
     static PLANT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
+#[cfg(test)]
+fn a35_env_plant() -> u8 {
+    static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("BURITI_PLANT_A35_ARM").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
 #[inline(always)]
 fn plant(_n: u8) -> bool {
     #[cfg(test)]
     {
-        PLANT.with(|c| c.get() == _n)
+        // ids 13..=15 (round a35, the row-pair blocking of the sdot kernels) can also be planted for a whole test run by
+        // `BURITI_PLANT_A35_ARM=<n>` (read once per process); the other ids only through `with_plant`.
+        PLANT.with(|c| c.get() == _n) || (_n >= 13 && a35_env_plant() == _n)
     }
     #[cfg(not(test))]
     false
@@ -282,6 +289,25 @@ unsafe fn quad_totals<const MM: bool, const N: usize>(isum: &[[int32x4_t; 4]; N]
     }
 }
 
+/// The low-nibble and high-nibble weight vectors (4 chunks each) of row pair `rp`, sub-block pair `jp`, of a Q4_K (`H` = false) or Q5_K block at `b`.
+#[inline(always)]
+unsafe fn q4k_weights<const H: bool>(b: *const u8, o_q: usize, jp: usize, rp: usize, m4: uint8x16_t, ten: uint8x16_t) -> ([int8x16_t; 4], [int8x16_t; 4]) {
+    let (mut lo, mut hi) = ([vdupq_n_s8(0); 4], [vdupq_n_s8(0); 4]);
+    for c in 0..4 {
+        let qv = vld1q_u8(b.add(o_q + (jp * 4 + c) * 64 + rp * 16));
+        let (mut l, mut h) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
+        if H {
+            // 5th bit: bit 2jp of the `qh` bytes for the low nibbles (sub-block 2jp), bit 2jp+1 for the high ones
+            let qhv = vld1q_u8(b.add(Q5_QH + (if plant(10) { c ^ 1 } else { c }) * 64 + rp * 16));
+            l = vorrq_u8(l, vandq_u8(vtstq_u8(qhv, vdupq_n_u8(1u8 << (2 * jp))), ten));
+            h = vorrq_u8(h, vandq_u8(vtstq_u8(qhv, vdupq_n_u8(1u8 << (if plant(9) { 2 * jp } else { 2 * jp + 1 }))), ten));
+        }
+        lo[c] = vreinterpretq_s8_u8(l);
+        hi[c] = vreinterpretq_s8_u8(h);
+    }
+    (lo, hi)
+}
+
 /// Q4_K (`H` = false) or Q5_K (`H` = true: the same plus the 5th bit): group of 8 rows (`nb` blocks of `BB4` / `BB5` bytes at `w`)
 /// times `N` activations. `MM` selects `smmla` (N even) over `sdot`.
 /// Per (row, activation) the float operations are those of `neon::dot_q4k_g` / `dot_q5k_g`: `acc += a.d * (d * sumi - dmin * summ)`, blocks in order.
@@ -308,40 +334,47 @@ unsafe fn gemm_q4k_g<const MM: bool, const H: bool, const N: usize>(w: *const u8
         for jp in 0..4 {
             let scl = dup4(b.add(o_sc + 2 * jp * 8) as *const i8);
             let sch = if plant(2) { scl } else { dup4(b.add(o_sc + (2 * jp + 1) * 8) as *const i8) };
-            for rp in 0..4 {
-                let (mut lo, mut hi) = ([vdupq_n_s8(0); 4], [vdupq_n_s8(0); 4]);
-                for c in 0..4 {
-                    let qv = vld1q_u8(b.add(o_q + (jp * 4 + c) * 64 + rp * 16));
-                    let (mut l, mut h) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
-                    if H {
-                        // 5th bit: bit 2jp of the `qh` bytes for the low nibbles (sub-block 2jp), bit 2jp+1 for the high ones
-                        let qhv = vld1q_u8(b.add(Q5_QH + (if plant(10) { c ^ 1 } else { c }) * 64 + rp * 16));
-                        l = vorrq_u8(l, vandq_u8(vtstq_u8(qhv, vdupq_n_u8(1u8 << (2 * jp))), ten));
-                        h = vorrq_u8(h, vandq_u8(vtstq_u8(qhv, vdupq_n_u8(1u8 << (if plant(9) { 2 * jp } else { 2 * jp + 1 }))), ten));
-                    }
-                    lo[c] = vreinterpretq_s8_u8(l);
-                    hi[c] = vreinterpretq_s8_u8(h);
+            // Two row pairs per pass. The weights of both are decoded first; the `sdot` path then loads each activation vector ONCE and
+            // feeds both row pairs (ROADMAP item 56: fewer loads per `sdot`). Integer sums are exact: the order cannot change a bit.
+            for rb in 0..2 {
+                let mut lo = [[vdupq_n_s8(0); 4]; 2];
+                let mut hi = [[vdupq_n_s8(0); 4]; 2];
+                for h in 0..2 {
+                    let (l, hh) = q4k_weights::<H>(b, o_q, jp, 2 * rb + h, m4, ten);
+                    lo[h] = l;
+                    hi[h] = hh;
                 }
                 if MM {
-                    for pk in 0..N / 2 {
-                        let (xa, xb) = (a[2 * pk].q.as_ptr().add(i * 256), a[2 * pk + 1].q.as_ptr().add(i * 256));
-                        let (mut al, mut ah) = (vdupq_n_s32(0), vdupq_n_s32(0));
-                        for c in 0..4 {
-                            let (ol, oh) = (2 * jp * 32 + 8 * c, (2 * jp + 1) * 32 + 8 * c);
-                            al = mmla(al, lo[c], pair8(xa.add(ol), xb.add(ol)));
-                            ah = mmla(ah, hi[c], pair8(xa.add(oh), xb.add(oh)));
+                    for h in 0..2 {
+                        let rp = 2 * rb + h;
+                        for pk in 0..N / 2 {
+                            let (xa, xb) = (a[2 * pk].q.as_ptr().add(i * 256), a[2 * pk + 1].q.as_ptr().add(i * 256));
+                            let (mut al, mut ah) = (vdupq_n_s32(0), vdupq_n_s32(0));
+                            for c in 0..4 {
+                                let (ol, oh) = (2 * jp * 32 + 8 * c, (2 * jp + 1) * 32 + 8 * c);
+                                al = mmla(al, lo[h][c], pair8(xa.add(ol), xb.add(ol)));
+                                ah = mmla(ah, hi[h][c], pair8(xa.add(oh), xb.add(oh)));
+                            }
+                            isum[pk][rp] = vmlaq_s32(vmlaq_s32(isum[pk][rp], al, scl[rp]), ah, sch[rp]);
                         }
-                        isum[pk][rp] = vmlaq_s32(vmlaq_s32(isum[pk][rp], al, scl[rp]), ah, sch[rp]);
                     }
                 } else {
                     for k in 0..N {
                         let xk = a[k].q.as_ptr().add(i * 256);
-                        let (mut al, mut ah) = (vdupq_n_s32(0), vdupq_n_s32(0));
+                        let (mut al, mut ah) = ([vdupq_n_s32(0); 2], [vdupq_n_s32(0); 2]);
                         for c in 0..4 {
-                            al = vdotq_s32(al, lo[c], dup8(xk.add(2 * jp * 32 + 8 * c)));
-                            ah = vdotq_s32(ah, hi[c], dup8(xk.add((2 * jp + 1) * 32 + 8 * c)));
+                            let xl = dup8(xk.add(2 * jp * 32 + 8 * c));
+                            let xh = dup8(xk.add((2 * jp + 1) * 32 + 8 * c));
+                            for h in 0..2 {
+                                // plant 13: the second row pair of the pass reuses the activation of the wrong half
+                                al[h] = vdotq_s32(al[h], lo[h][c], xl);
+                                ah[h] = vdotq_s32(ah[h], hi[h][c], if plant(13) && h == 1 { xl } else { xh });
+                            }
                         }
-                        isum[k][rp] = vmlaq_s32(vmlaq_s32(isum[k][rp], al, scl[rp]), ah, sch[rp]);
+                        for h in 0..2 {
+                            let rp = 2 * rb + h;
+                            isum[k][rp] = vmlaq_s32(vmlaq_s32(isum[k][rp], al[h], scl[rp]), ah[h], sch[rp]);
+                        }
                     }
                 }
             }
@@ -410,32 +443,43 @@ unsafe fn gemm_q6k_g<const MM: bool, const N: usize>(w: *const u8, nb: usize, a:
                     dup4(b.add(Q6_SC + (8 * n + 4 + ee) * 8) as *const i8),
                     dup4(b.add(Q6_SC + (8 * n + 6 + ee) * 8) as *const i8),
                 ];
-                for rp in 0..4 {
-                    // two 8-position chunks (c = 2e, 2e + 1) share each scale
-                    let mut wt = [[vdupq_n_s8(0); 4]; 2];
-                    for cc in 0..2 {
-                        let u = 4 * n + 2 * e + cc;
-                        let base = b.add(Q6_Q + u * 192 + rp * 16);
-                        wt[cc] = decode6(vld1q_u8(base), vld1q_u8(base.add(64)), vld1q_u8(base.add(128)));
+                // Two row pairs per pass (ROADMAP item 56): the `sdot` path loads each activation vector once for both row pairs.
+                for rb in 0..2 {
+                    let mut wt = [[[vdupq_n_s8(0); 4]; 2]; 2]; // [row pair of the pass][chunk][part]
+                    for h in 0..2 {
+                        for cc in 0..2 {
+                            let u = 4 * n + 2 * e + cc;
+                            let base = b.add(Q6_Q + u * 192 + (2 * rb + h) * 16);
+                            wt[h][cc] = decode6(vld1q_u8(base), vld1q_u8(base.add(64)), vld1q_u8(base.add(128)));
+                        }
                     }
                     // activation offset of part p, chunk c: 128n + 32p + 8c
                     let xo = |p: usize, cc: usize| 128 * n + 32 * p + 8 * (2 * e + cc);
                     if MM {
-                        for pk in 0..N / 2 {
-                            let (xa, xb) = (a[2 * pk].q.as_ptr().add(i * 256), a[2 * pk + 1].q.as_ptr().add(i * 256));
-                            for p in 0..4 {
-                                let mut t = mmla(vdupq_n_s32(0), wt[0][p], pair8(xa.add(xo(p, 0)), xb.add(xo(p, 0))));
-                                t = mmla(t, wt[1][p], pair8(xa.add(xo(p, 1)), xb.add(xo(p, 1))));
-                                isum[pk][rp] = vmlaq_s32(isum[pk][rp], t, sc[p][rp]);
+                        for h in 0..2 {
+                            let rp = 2 * rb + h;
+                            for pk in 0..N / 2 {
+                                let (xa, xb) = (a[2 * pk].q.as_ptr().add(i * 256), a[2 * pk + 1].q.as_ptr().add(i * 256));
+                                for p in 0..4 {
+                                    let mut t = mmla(vdupq_n_s32(0), wt[h][0][p], pair8(xa.add(xo(p, 0)), xb.add(xo(p, 0))));
+                                    t = mmla(t, wt[h][1][p], pair8(xa.add(xo(p, 1)), xb.add(xo(p, 1))));
+                                    isum[pk][rp] = vmlaq_s32(isum[pk][rp], t, sc[p][rp]);
+                                }
                             }
                         }
                     } else {
                         for k in 0..N {
                             let xk = a[k].q.as_ptr().add(i * 256);
                             for p in 0..4 {
-                                let mut t = vdotq_s32(vdupq_n_s32(0), wt[0][p], dup8(xk.add(xo(p, 0))));
-                                t = vdotq_s32(t, wt[1][p], dup8(xk.add(xo(p, 1))));
-                                isum[k][rp] = vmlaq_s32(isum[k][rp], t, sc[p][rp]);
+                                let x0 = dup8(xk.add(xo(p, 0)));
+                                let x1 = dup8(xk.add(xo(p, 1)));
+                                for h in 0..2 {
+                                    let rp = 2 * rb + h;
+                                    let mut t = vdotq_s32(vdupq_n_s32(0), wt[h][0][p], x0);
+                                    // plant 14: the second row pair of the pass uses the first chunk's activation twice
+                                    t = vdotq_s32(t, wt[h][1][p], if plant(14) && h == 1 { x0 } else { x1 });
+                                    isum[k][rp] = vmlaq_s32(isum[k][rp], t, sc[p][rp]);
+                                }
                             }
                         }
                     }
@@ -490,6 +534,34 @@ const QH_SPREAD: [[u8; 16]; 8] = {
 /// Lane i tests bit i % 8.
 const LANE_BIT: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
+/// The four 8-element chunks of 32 weights (int8, offset removed) of rows 2rp and 2rp + 1 of a 32-column block at `b` (`qh01`, `qh23`: the
+/// 5th-bit bytes of Q5_0, ignored by the other kinds; `off`: the Q4_0 offset).
+#[inline(always)]
+unsafe fn b32_weights<const K: usize>(b: *const u8, rp: usize, qh01: uint8x16_t, qh23: uint8x16_t, m4: uint8x16_t, off: int8x16_t) -> [int8x16_t; 4] {
+    let mut wt = [vdupq_n_s8(0); 4];
+    if K == 0 {
+        for c in 0..4 {
+            wt[if plant(6) { c ^ 1 } else { c }] = vld1q_s8(b.add(B32_Q + c * 64 + rp * 16) as *const i8);
+        }
+    } else {
+        for cc in 0..2 {
+            let qv = vld1q_u8(b.add(B32_Q + cc * 64 + rp * 16));
+            let (lo, hi) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
+            if K == 2 {
+                // weight = nibble | bit << 4, minus 16: 0xF0 | nibble (as int8) when the bit is clear, the nibble when set
+                let idx = vld1q_u8(QH_SPREAD[(if plant(11) { 1 - cc } else { cc }) * 4 + rp].as_ptr());
+                let (bit, clear) = (vld1q_u8(LANE_BIT.as_ptr()), vdupq_n_u8(if plant(8) { 0xF8 } else { 0xF0 }));
+                wt[cc] = vreinterpretq_s8_u8(vorrq_u8(lo, vbicq_u8(clear, vtstq_u8(vqtbl1q_u8(qh01, idx), bit))));
+                wt[cc + 2] = vreinterpretq_s8_u8(vorrq_u8(hi, vbicq_u8(clear, vtstq_u8(vqtbl1q_u8(qh23, idx), bit))));
+            } else {
+                wt[cc] = vsubq_s8(vreinterpretq_s8_u8(lo), off);
+                wt[cc + 2] = vsubq_s8(vreinterpretq_s8_u8(hi), off);
+            }
+        }
+    }
+    wt
+}
+
 /// Q8_0 (`K` = 0), Q4_0 (1) or Q5_0 (2): group of 8 rows (`nb` blocks of 32 columns at `w`) times `N` activations.
 /// Per (row, activation) and block the integer sum is exact and the float step is ONE fused multiply-add `acc = fma(dw * dx, sum, acc)`,
 /// blocks in order, the same for every N and both products: x1 == x4 == x8, sdot == smmla. It is also the step of the x86 repacked kernel
@@ -514,30 +586,9 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
         } else {
             (vdupq_n_u8(0), vdupq_n_u8(0))
         };
-        for rp in 0..4 {
-            // the four 8-element chunks of 32 weights (int8, offset removed) of rows 2rp and 2rp + 1
-            let mut wt = [vdupq_n_s8(0); 4];
-            if K == 0 {
-                for c in 0..4 {
-                    wt[if plant(6) { c ^ 1 } else { c }] = vld1q_s8(b.add(B32_Q + c * 64 + rp * 16) as *const i8);
-                }
-            } else {
-                for cc in 0..2 {
-                    let qv = vld1q_u8(b.add(B32_Q + cc * 64 + rp * 16));
-                    let (lo, hi) = (vandq_u8(qv, m4), vshrq_n_u8::<4>(qv));
-                    if K == 2 {
-                        // weight = nibble | bit << 4, minus 16: 0xF0 | nibble (as int8) when the bit is clear, the nibble when set
-                        let idx = vld1q_u8(QH_SPREAD[(if plant(11) { 1 - cc } else { cc }) * 4 + rp].as_ptr());
-                        let (bit, clear) = (vld1q_u8(LANE_BIT.as_ptr()), vdupq_n_u8(if plant(8) { 0xF8 } else { 0xF0 }));
-                        wt[cc] = vreinterpretq_s8_u8(vorrq_u8(lo, vbicq_u8(clear, vtstq_u8(vqtbl1q_u8(qh01, idx), bit))));
-                        wt[cc + 2] = vreinterpretq_s8_u8(vorrq_u8(hi, vbicq_u8(clear, vtstq_u8(vqtbl1q_u8(qh23, idx), bit))));
-                    } else {
-                        wt[cc] = vsubq_s8(vreinterpretq_s8_u8(lo), off);
-                        wt[cc + 2] = vsubq_s8(vreinterpretq_s8_u8(hi), off);
-                    }
-                }
-            }
-            if MM {
+        if MM {
+            for rp in 0..4 {
+                let wt = b32_weights::<K>(b, rp, qh01, qh23, m4, off);
                 for pk in 0..N / 2 {
                     let (xa, xb) = (a[2 * pk].q.as_ptr().add(i * 32), a[2 * pk + 1].q.as_ptr().add(i * 32));
                     let mut t = vdupq_n_s32(0);
@@ -546,14 +597,23 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
                     }
                     isum[pk][rp] = t;
                 }
-            } else {
-                for k in 0..N {
-                    let xk = a[k].q.as_ptr().add(i * 32);
-                    let mut t = vdupq_n_s32(0);
-                    for c in 0..4 {
-                        t = vdotq_s32(t, wt[c], dup8(xk.add(8 * c)));
+            }
+        } else {
+            // sdot: the weights of all 4 row pairs (16 vectors) stay in registers and each activation vector is loaded ONCE for the 4
+            // row pairs (ROADMAP item 56). Integer sums are exact: no bit changes.
+            let wt4 = [b32_weights::<K>(b, 0, qh01, qh23, m4, off), b32_weights::<K>(b, 1, qh01, qh23, m4, off), b32_weights::<K>(b, 2, qh01, qh23, m4, off), b32_weights::<K>(b, 3, qh01, qh23, m4, off)];
+            for k in 0..N {
+                let xk = a[k].q.as_ptr().add(i * 32);
+                let mut t = [vdupq_n_s32(0); 4];
+                for c in 0..4 {
+                    let x = dup8(xk.add(8 * c));
+                    for rp in 0..4 {
+                        // plant 15: the last row pair takes the activation chunk of its neighbour
+                        t[rp] = vdotq_s32(t[rp], wt4[rp][c], if plant(15) && rp == 3 { dup8(xk.add(8 * (c ^ 1))) } else { x });
                     }
-                    isum[k][rp] = t;
+                }
+                for rp in 0..4 {
+                    isum[k][rp] = t[rp];
                 }
             }
         }
@@ -1057,6 +1117,28 @@ mod tests {
     }
 
     const B32: [ArmKind; 3] = [ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0];
+
+    /// Round a35 (ROADMAP item 56): the sdot kernels now handle two row pairs per pass (Q4_K, Q5_K, Q6_K) or four (Q8_0, Q4_0, Q5_0) and
+    /// load each activation vector once. Every planted defect of that blocking must be caught, for N = 1, 4 and 8 (the equality tests above
+    /// prove the unplanted kernels equal the non-repacked / scalar references bit for bit, including N not a multiple of the batch).
+    #[test]
+    fn a35_sdot_row_pair_blocking_plants_are_caught() {
+        let cases: [(u8, ArmKind); 6] = [
+            (13, ArmKind::Q4K),
+            (13, ArmKind::Q5K),
+            (14, ArmKind::Q6K),
+            (15, ArmKind::Q8_0),
+            (15, ArmKind::Q4_0),
+            (15, ArmKind::Q5_0),
+        ];
+        for (n, kind) in cases {
+            for chunk in [1usize, 4, 8] {
+                assert!(same_bits(kind, ArmFlavor::Sdot, 3, 9, false, 8, &[chunk]), "unplanted {kind:?} chunk {chunk} must pass");
+                assert!(!with_plant(n, || same_bits(kind, ArmFlavor::Sdot, 3, 9, false, 8, &[chunk])), "plant {n} ({kind:?} chunk {chunk}) was not caught");
+            }
+            assert!(!with_plant(n, || self_test_kinds(ArmFlavor::Sdot, &[kind], &|v| v)), "plant {n} ({kind:?}) was not caught by the self-test");
+        }
+    }
 
     /// The 32-column kinds (Q8_0, Q4_0, Q5_0), strict: repacked == the scalar reference (exact integer sum per block, then one fused
     /// multiply-add per block), for 1, 4, 8 and the 8 + 4 + 1 mix, both integer products, random and extreme data (-128/127 activations,

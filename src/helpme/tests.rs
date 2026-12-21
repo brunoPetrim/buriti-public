@@ -1011,3 +1011,16 @@ fn the_speed_comparison_is_set_up_alike_for_both_engines() {
     assert!(p.iter().all(|x| x.ends_with(super::steps::SPEED_TEXT)));
     assert_eq!(p.iter().filter_map(|x| x.chars().next()).collect::<String>(), "123");
 }
+
+/// The report line of a speed round says how many pieces of text the stream had, so a server that holds text back or sends it in
+/// bursts (tokens far above pieces) is visible instead of silently skewing the speed. Fails with `BURITI_PLANT_A34_MEM=5`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_speed_round_counts_the_text_pieces_of_the_stream() {
+    let r = rig().await;
+    let job = super::job::Job::new(super::job::Options::default());
+    let ctx = super::steps::Ctx { st: r.st.clone(), job, http: r.http.clone(), key: String::new(), private: Private::default(), tmp: r.dir.join("tmp") };
+    let t = fake_llama(json!({ "content": "hm" }), Duration::ZERO).await;
+    let sp = ctx.speed_round(&t, "p", 48, None).await.unwrap();
+    assert_eq!(sp.pieces, 40, "{sp:?}"); // the fake server sends 40 pieces and says 40 tokens
+    assert!(sp.round_line().starts_with("40 tokens generated in ") && sp.round_line().ends_with("(40 text pieces)"), "{}", sp.round_line());
+}

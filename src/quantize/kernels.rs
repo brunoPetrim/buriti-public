@@ -1,31 +1,34 @@
-//! Row quantizers (f32 -> ggml block formats): Q8_0, Q4_0, Q5_0, Q5_1, Q4_K, Q5_K and Q6_K.
+//! Row quantizers (f32 -> ggml block formats): Q8_0, Q4_0, Q5_0, Q5_1, Q4_K, Q5_K and Q6_K here; Q4_1, Q2_K, Q3_K and
+//! IQ4_NL (and every format with an importance matrix) in `kernels_more.rs`.
 //!
 //! Ported to Rust from ggml's reference quantizers (`quantize_row_*_ref` and the `make_q*_quants` helpers of
-//! ggml/src/ggml-quants.c, llama.cpp tag b12606, MIT licence, (c) 2023-2026 The ggml authors; see THIRD-PARTY-NOTICES.txt).
-//! This is the path `llama-quantize` takes when no importance matrix is given (`quant_weights == NULL`).
+//! ggml/src/ggml-quants.c, llama.cpp tags b12606 and b13526, MIT licence, (c) 2023-2026 The ggml authors; see
+//! THIRD-PARTY-NOTICES.txt). Without `qw` this is the path `llama-quantize` takes when no importance matrix is given
+//! (`quant_weights == NULL`); with `qw` it is the `*_impl` path (D455: the b13526 sources weight Q4_0, Q5_0, Q4_1 and Q5_1 too).
 //!
 //! The float operations keep the order and the f32 precision of the C code (no fused multiply-add, no reassociation),
 //! because the goal is a result bit-identical to ggml's. Every block is independent, so any split of the work across
 //! threads gives the same bytes. Plain scalar code: it compiles on every target.
 
+use super::{kernels_more as more, plant};
 use crate::native::{f16::f32_to_f16, gguf::Dtype};
 
-const GROUP_MAX_EPS: f32 = 1e-15;
+pub(super) const GROUP_MAX_EPS: f32 = 1e-15;
 
 /// ggml's `nearest_int`: round to nearest even by the magic-number trick (valid for |x| <= 4194303).
 #[inline(always)]
-fn nearest_int(x: f32) -> i32 {
+pub(super) fn nearest_int(x: f32) -> i32 {
     let v = x + 12582912.0;
     ((v.to_bits() as i32) & 0x007f_ffff) - 0x0040_0000
 }
 
 #[inline(always)]
-fn put_f16(dst: &mut [u8], v: f32) {
+pub(super) fn put_f16(dst: &mut [u8], v: f32) {
     dst[..2].copy_from_slice(&f32_to_f16(v).to_le_bytes());
 }
 
 #[inline(always)]
-fn get_f16(dst: &[u8]) -> f32 {
+pub(super) fn get_f16(dst: &[u8]) -> f32 {
     crate::native::quant::f16_to_f32(u16::from_le_bytes([dst[0], dst[1]]))
 }
 
@@ -101,23 +104,48 @@ pub fn row_size(d: Dtype, n: usize) -> usize {
 
 /// The formats `quantize_row` can write.
 pub fn can_produce(d: Dtype) -> bool {
-    matches!(d, Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q5_1 | Dtype::Q8_0 | Dtype::Q4K | Dtype::Q5K | Dtype::Q6K)
+    matches!(
+        d,
+        Dtype::Q4_0 | Dtype::Q4_1 | Dtype::Q5_0 | Dtype::Q5_1 | Dtype::Q8_0 | Dtype::Q2K | Dtype::Q3K | Dtype::Q4K | Dtype::Q5K | Dtype::Q6K | Dtype::IQ4NL
+    )
 }
 
-/// Quantizes `x` (a whole number of blocks) into `out` (`row_size(d, x.len())` bytes).
+/// Quantizes `x` (a whole number of blocks) into `out` (`row_size(d, x.len())` bytes), without an importance matrix.
 pub fn quantize_row(d: Dtype, x: &[f32], out: &mut [u8]) {
+    quantize_row_w(d, x, None, out)
+}
+
+/// Quantizes one ROW `x` (a whole number of blocks) into `out`. `qw`: the importance weights of the columns of this row
+/// (same length as `x`; for a MoE tensor the slice of the expert the row belongs to), exactly what `llama-quantize` passes
+/// as `quant_weights`. Q8_0 ignores it, as in ggml. `x` must be the whole row: Q4_0, Q5_0, Q4_1 and Q5_1 take the mean
+/// square of the row (`sigma2`) when weights are given.
+pub fn quantize_row_w(d: Dtype, x: &[f32], qw: Option<&[f32]>, out: &mut [u8]) {
     let (be, bb) = d.block();
     debug_assert!(x.len() % be == 0 && out.len() == x.len() / be * bb);
-    for (xb, ob) in x.chunks_exact(be).zip(out.chunks_exact_mut(bb)) {
-        match d {
-            Dtype::Q8_0 => q8_0(xb, ob),
-            Dtype::Q4_0 => q4_0(xb, ob),
-            Dtype::Q5_0 => q5_0(xb, ob),
-            Dtype::Q5_1 => q5_1(xb, ob),
-            Dtype::Q4K => q45_k(xb, ob, false),
-            Dtype::Q5K => q45_k(xb, ob, true),
-            Dtype::Q6K => q6_k(xb, ob),
-            _ => unreachable!("quantize_row: format not supported"),
+    let qw = if plant(1) { None } else { qw }; // planted: the weights are dropped
+    if let Some(w) = qw {
+        debug_assert_eq!(w.len(), x.len());
+    }
+    match (d, qw) {
+        (Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q4_1 | Dtype::Q5_1, Some(w)) => more::legacy_weighted(d, x, w, out),
+        _ => {
+            for (i, (xb, ob)) in x.chunks_exact(be).zip(out.chunks_exact_mut(bb)).enumerate() {
+                let wb = qw.map(|w| &w[i * be..(i + 1) * be]);
+                match d {
+                    Dtype::Q8_0 => q8_0(xb, ob),
+                    Dtype::Q4_0 => q4_0(xb, ob),
+                    Dtype::Q5_0 => q5_0(xb, ob),
+                    Dtype::Q5_1 => q5_1(xb, ob),
+                    Dtype::Q4_1 => more::q4_1_ref(xb, ob),
+                    Dtype::Q4K => q45_k(xb, wb, ob, false),
+                    Dtype::Q5K => q45_k(xb, wb, ob, true),
+                    Dtype::Q6K => q6_k(xb, wb, ob),
+                    Dtype::Q2K => more::q2_k(xb, wb, ob),
+                    Dtype::Q3K => more::q3_k(xb, wb, ob),
+                    Dtype::IQ4NL => more::iq4_nl(xb, wb, ob),
+                    _ => unreachable!("quantize_row: format not supported"),
+                }
+            }
         }
     }
 }
@@ -211,7 +239,7 @@ fn q5_1(x: &[f32], y: &mut [u8]) {
 
 /// ggml's `make_qkx2_quants` (weighted least squares for a scale and a minimum). Returns `(scale, the_min)`.
 #[allow(clippy::too_many_arguments)]
-fn make_qkx2(n: usize, nmax: i32, x: &[f32], weights: &[f32], l: &mut [u8], laux: &mut [u8], rmin: f32, rdelta: f32, nstep: i32, use_mad: bool) -> (f32, f32) {
+pub(super) fn make_qkx2(n: usize, nmax: i32, x: &[f32], weights: &[f32], l: &mut [u8], laux: &mut [u8], rmin: f32, rdelta: f32, nstep: i32, use_mad: bool) -> (f32, f32) {
     let mut min = x[0];
     let mut max = x[0];
     let mut sum_w = weights[0];
@@ -288,7 +316,7 @@ fn make_qkx2(n: usize, nmax: i32, x: &[f32], weights: &[f32], l: &mut [u8], laux
 }
 
 /// ggml's `get_scale_min_k4`.
-fn get_scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
+pub(super) fn get_scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
     if j < 4 {
         (q[j] & 63, q[j + 4] & 63)
     } else {
@@ -297,41 +325,76 @@ fn get_scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
 }
 
 /// Q4_K (`five == false`) and Q5_K (`five == true`): same scale search, different level count and packing.
-fn q45_k(x: &[f32], y: &mut [u8], five: bool) {
-    let (nmax, rmin, rdelta, nstep) = if five { (31, -0.5f32, 0.1f32, 15) } else { (15, -1.0f32, 0.1f32, 20) };
+/// Without `qw`: `quantize_row_q{4,5}_K_ref`; with `qw` (the 256 weights of this block): `quantize_row_q{4,5}_K_impl`.
+fn q45_k(x: &[f32], qw: Option<&[f32]>, y: &mut [u8], five: bool) {
+    let nmax = if five { 31 } else { 15 };
     let mut l = [0u8; 256];
     let mut laux = [0u8; 32];
     let mut weights = [0f32; 32];
     let mut mins = [0f32; 8];
     let mut scales = [0f32; 8];
-    let mut max_scale = 0.0f32;
-    let mut max_min = 0.0f32;
-    for j in 0..8 {
-        let xs = &x[32 * j..32 * j + 32];
+    let mut ls = [0u8; 8];
+    let mut lm = [0u8; 8];
+    let (d_blk, m_blk);
+    if let Some(qw) = qw {
+        let mut sw = [0f32; 8];
         let mut sum_x2 = 0.0f32;
-        for &v in xs {
+        for &v in x {
             sum_x2 += v * v;
         }
-        let av_x = (sum_x2 / 32.0).sqrt();
-        for k in 0..32 {
-            weights[k] = av_x + xs[k].abs();
+        let sigma2 = 2.0 * sum_x2 / 256.0;
+        for j in 0..8 {
+            let xs = &x[32 * j..32 * j + 32];
+            for k in 0..32 {
+                weights[k] = qw[32 * j + k] * (sigma2 + xs[k] * xs[k]).sqrt();
+            }
+            let mut sumw = 0.0f32;
+            for &w in &weights {
+                sumw += w;
+            }
+            sw[j] = sumw;
+            let (s, m) = more::make_qkx3(32, nmax, xs, &weights, &mut l[32 * j..32 * j + 32], &mut laux, -0.9, 0.05, 36, false);
+            scales[j] = s;
+            mins[j] = m;
         }
-        let (s, m) = make_qkx2(32, nmax, xs, &weights, &mut l[32 * j..32 * j + 32], &mut laux, rmin, rdelta, nstep, false);
-        scales[j] = s;
-        mins[j] = m;
-        if s > max_scale {
-            max_scale = s;
+        d_blk = more::make_qp_quants(8, 63, &scales, &mut ls, &sw);
+        m_blk = more::make_qp_quants(8, 63, &mins, &mut lm, &sw);
+    } else {
+        let (rmin, rdelta, nstep) = if five { (-0.5f32, 0.1f32, 15) } else { (-1.0f32, 0.1f32, 20) };
+        let mut max_scale = 0.0f32;
+        let mut max_min = 0.0f32;
+        for j in 0..8 {
+            let xs = &x[32 * j..32 * j + 32];
+            let mut sum_x2 = 0.0f32;
+            for &v in xs {
+                sum_x2 += v * v;
+            }
+            let av_x = (sum_x2 / 32.0).sqrt();
+            for k in 0..32 {
+                weights[k] = av_x + xs[k].abs();
+            }
+            let (s, m) = make_qkx2(32, nmax, xs, &weights, &mut l[32 * j..32 * j + 32], &mut laux, rmin, rdelta, nstep, false);
+            scales[j] = s;
+            mins[j] = m;
+            if s > max_scale {
+                max_scale = s;
+            }
+            if m > max_min {
+                max_min = m;
+            }
         }
-        if m > max_min {
-            max_min = m;
+        let inv_scale = if max_scale > 0.0 { 63.0 / max_scale } else { 0.0 };
+        let inv_min = if max_min > 0.0 { 63.0 / max_min } else { 0.0 };
+        for j in 0..8 {
+            ls[j] = nearest_int(inv_scale * scales[j]) as u8;
+            lm[j] = nearest_int(inv_min * mins[j]) as u8;
         }
+        d_blk = max_scale / 63.0;
+        m_blk = max_min / 63.0;
     }
-    let inv_scale = if max_scale > 0.0 { 63.0 / max_scale } else { 0.0 };
-    let inv_min = if max_min > 0.0 { 63.0 / max_min } else { 0.0 };
     let mut sc = [0u8; 12];
     for j in 0..8 {
-        let ls = (nearest_int(inv_scale * scales[j]) as u8).min(63);
-        let lm = (nearest_int(inv_min * mins[j]) as u8).min(63);
+        let (ls, lm) = (ls[j].min(63), lm[j].min(63));
         if j < 4 {
             sc[j] = ls;
             sc[j + 4] = lm;
@@ -341,8 +404,8 @@ fn q45_k(x: &[f32], y: &mut [u8], five: bool) {
             sc[j] |= (lm >> 4) << 6;
         }
     }
-    put_f16(y, max_scale / 63.0);
-    put_f16(&mut y[2..], max_min / 63.0);
+    put_f16(y, d_blk);
+    put_f16(&mut y[2..], m_blk);
     y[4..16].copy_from_slice(&sc);
     let d_all = get_f16(&y[0..2]);
     let dmin_all = get_f16(&y[2..4]);
@@ -394,8 +457,9 @@ fn q45_k(x: &[f32], y: &mut [u8], five: bool) {
     }
 }
 
-/// ggml's `make_qx_quants` with `rmse_type == 1` and no weights (the only way Q6_K calls it). `l` gets `nmax + level`.
-fn make_qx_quants1(n: usize, nmax: i32, x: &[f32], l: &mut [u8]) -> f32 {
+/// ggml's `make_qx_quants` with `rmse_type == 1` (the only way it is called here); `qw` None = the weights are `x * x`
+/// (the Q6_K reference path). `l` gets `nmax + level`.
+pub(super) fn make_qx_quants(n: usize, nmax: i32, x: &[f32], l: &mut [u8], qw: Option<&[f32]>) -> f32 {
     let mut max = 0.0f32;
     let mut amax = 0.0f32;
     for &v in &x[..n] {
@@ -418,7 +482,7 @@ fn make_qx_quants1(n: usize, nmax: i32, x: &[f32], l: &mut [u8]) -> f32 {
     for i in 0..n {
         let li = nearest_int(iscale * x[i]).clamp(-nmax, nmax - 1);
         l[i] = (li + nmax) as u8;
-        let w = x[i] * x[i];
+        let w = qw.map_or(x[i] * x[i], |q| q[i]);
         let lf = li as f32;
         sumlx += w * x[i] * lf;
         suml2 += w * lf * lf;
@@ -434,7 +498,7 @@ fn make_qx_quants1(n: usize, nmax: i32, x: &[f32], l: &mut [u8]) -> f32 {
         suml2 = 0.0;
         for i in 0..n {
             let li = nearest_int(iscale * x[i]).clamp(-nmax, nmax - 1);
-            let w = x[i] * x[i];
+            let w = qw.map_or(x[i] * x[i], |q| q[i]);
             let lf = li as f32;
             sumlx += w * x[i] * lf;
             suml2 += w * lf * lf;
@@ -451,14 +515,14 @@ fn make_qx_quants1(n: usize, nmax: i32, x: &[f32], l: &mut [u8]) -> f32 {
     scale
 }
 
-fn q6_k(x: &[f32], y: &mut [u8]) {
+fn q6_k(x: &[f32], qw: Option<&[f32]>, y: &mut [u8]) {
     // ql[128], qh[64], scales[16] (i8), d (f16)
     let mut l = [0u8; 256];
     let mut scales = [0f32; 16];
     let mut max_scale = 0.0f32;
     let mut max_abs_scale = 0.0f32;
     for ib in 0..16 {
-        let scale = make_qx_quants1(16, 32, &x[16 * ib..16 * ib + 16], &mut l[16 * ib..16 * ib + 16]);
+        let scale = make_qx_quants(16, 32, &x[16 * ib..16 * ib + 16], &mut l[16 * ib..16 * ib + 16], qw.map(|w| &w[16 * ib..16 * ib + 16]));
         scales[ib] = scale;
         let abs_scale = scale.abs();
         if abs_scale > max_abs_scale {

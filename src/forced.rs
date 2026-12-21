@@ -69,7 +69,15 @@ pub fn grammar(body: &Value, fmt: &ToolFormat, offered: &[String], choice: &Tool
         }
         // LFM2 writes its calls as a Python list between `<|tool_call_start|>` and `<|tool_call_end|>`: no grammar yet, refuse, never silently relax
         ToolFormat::LfmPy { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the Python-list call format of LFM2 yet; use \"auto\".".into()),
-        ToolFormat::Dsml { .. } => return Err("`tool_choice` \"required\" or a named function cannot be enforced for the DSML call format of DeepSeek-V4.1 yet; use \"auto\".".into()),
+        // A34: the DSML calls of DeepSeek-V4.1 (`tools/forced_dsml.rs`); the `｜DSML｜` token is a literal the trie lets a grammar write
+        ToolFormat::Dsml { .. } => {
+            let max_calls = if parallel && *choice == ToolChoice::Required { MAX_CALLS } else { 1 };
+            let g = crate::tools::forced_dsml::grammar_for_calls(&calls, max_calls).map_err(|e| format!("`tool_choice` cannot be enforced: {e}"))?;
+            if g.start().is_empty() {
+                return Err("`tool_choice` cannot be enforced: the grammar accepts no text.".into());
+            }
+            return Ok(Some(Arc::new(g)));
+        }
         // A19: the call is written with special tokens (`[TOOL_CALLS]`, `<|tool_call|>`, the DeepSeek tool markers, `<|function_call|>`) that the trie lets a grammar
         // produce (`tools/forced_more.rs`); the layouts are not expressible with `CallShape`, so each has its own grammar
         ToolFormat::DeepSeek { .. } | ToolFormat::GigaChat { .. } | ToolFormat::Mistral { .. } | ToolFormat::Json3 { kind: crate::tools::fam3::Kind::Granite3, .. } => {

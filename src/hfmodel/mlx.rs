@@ -53,16 +53,16 @@ fn half_at(b: &[u8], i: usize, d: StDtype) -> Result<f32, String> {
 }
 
 /// f32 -> f16 bits for a scale or bias: exact when it fits, else nearest (ties to even). Not finite, magnitude above 65504
-/// or a nonzero value that becomes zero is `err_mlx_scale_range`. Returns (bits, rounded, relative error).
+/// is `err_mlx_scale_range`. A nonzero value below half the smallest f16 subnormal (about 3e-8) becomes zero (counted as
+/// rounded, relative error 1): its effect on a weight is at most 15 * 3e-8 (4-bit), far below weight noise. Real DWQ files have
+/// such scales (Qwen3-4B-Instruct-2507-4bit-DWQ-2510: 2 of 125.7 million; the old refusal made the whole model unloadable).
+/// Returns (bits, rounded, relative error).
 fn to_f16_checked(v: f32, what: &str) -> Result<(u16, bool, f32), String> {
     if !v.is_finite() || v.abs() > 65504.0 {
         return Err(scale_range(what));
     }
     let h = crate::native::f16::f32_to_f16(v);
     let back = crate::native::quant::f16_to_f32(h);
-    if v != 0.0 && back == 0.0 {
-        return Err(scale_range(what));
-    }
     let rounded = back != v;
     let rel = if rounded { ((back - v) / v).abs() } else { 0.0 };
     Ok((h, rounded, rel))
@@ -455,10 +455,7 @@ pub fn requantize_q8_0_bits(
             }
             let blk = &mut orow[b * 34..(b + 1) * 34];
             crate::quantize::kernels::quantize_row(Dtype::Q8_0, &vals, blk);
-            // a block with weights but a scale that underflows f16 would become all zeros
-            if amax != 0.0 && u16::from_le_bytes([blk[0], blk[1]]) & 0x7FFF == 0 {
-                return Err(scale_range("block scale"));
-            }
+            // a block whose scale underflows f16 (all |weights| below about 4e-6) becomes zeros: harmless, like the 4-bit case
             // report: relative error of the stored block scale against amax / 127
             let d_f16 = crate::native::quant::f16_to_f32(u16::from_le_bytes([blk[0], blk[1]]));
             let d = amax / 127.0;
@@ -836,7 +833,8 @@ mod tests {
             }
             let near = nearest_f16(v as f64);
             if v != 0.0 && near & 0x7FFF == 0 {
-                assert_eq!(code(&to_f16_checked(v, "x").unwrap_err()), "err_mlx_scale_range", "bf16 {h:04X} underflow");
+                // underflow: flushed to (signed) zero, counted as rounded with relative error 1
+                assert_eq!(to_f16_checked(v, "x").unwrap(), (near, true, 1.0), "bf16 {h:04X} underflow");
                 continue;
             }
             let (b, rounded, rel) = to_f16_checked(v, "x").unwrap();
@@ -880,8 +878,10 @@ mod tests {
         // bf16 65536 (the bf16 nearest to 65504) is out of range; f32 70000 too
         assert_eq!(code(&run(bf16_bytes(&[65536.0]), StDtype::BF16, ok_s.clone(), StDtype::F16, &mut out).unwrap_err()), "err_mlx_scale_range");
         assert_eq!(code(&run(f32::to_le_bytes(70000.0).to_vec(), StDtype::F32, ok_s.clone(), StDtype::F16, &mut out).unwrap_err()), "err_mlx_scale_range");
-        // a nonzero value that becomes zero in f16
-        assert_eq!(code(&run(bf16_bytes(&[1e-30]), StDtype::BF16, ok_s.clone(), StDtype::F16, &mut out).unwrap_err()), "err_mlx_scale_range");
+        // a nonzero value that becomes zero in f16 is flushed to zero, not refused (real DWQ files have them)
+        let rep = run(bf16_bytes(&[8.38e-9]), StDtype::BF16, ok_s.clone(), StDtype::F16, &mut out).unwrap();
+        assert_eq!(rep.scales_rounded, 1);
+        assert_eq!(half(&out[0..2]) & 0x7FFF, 0);
         // NaN and inf
         assert_eq!(code(&run(bf16_bytes(&[f32::NAN]), StDtype::BF16, ok_s.clone(), StDtype::F16, &mut out).unwrap_err()), "err_mlx_scale_range");
         assert_eq!(code(&run(vec![0x00, 0x7C], StDtype::F16, ok_s.clone(), StDtype::F16, &mut out).unwrap_err()), "err_mlx_scale_range");
@@ -1071,8 +1071,8 @@ mod tests {
         assert_eq!(code(&e), "err_mlx_scale_range");
         let _ = inf;
         let tiny = vec![1u8; 128];
-        let e = requantize_q8_0(&tiny, &bf16_bytes(&[1e-30, 1e-30]), StDtype::BF16, &bf16_bytes(&[0.0, 0.0]), StDtype::BF16, 1, 128, 64, None, &mut out).unwrap_err();
-        assert_eq!(code(&e), "err_mlx_scale_range");
+        // all weights far below the f16 resolution: the block becomes zeros instead of refusing the model
+        assert!(requantize_q8_0(&tiny, &bf16_bytes(&[1e-30, 1e-30]), StDtype::BF16, &bf16_bytes(&[0.0, 0.0]), StDtype::BF16, 1, 128, 64, None, &mut out).is_ok());
         // huge sizes never overflow or panic
         let huge = requantize_q8_0(&[], &[], StDtype::F16, &[], StDtype::F16, usize::MAX, 64, 64, None, &mut []);
         assert_eq!(code(&huge.unwrap_err()), "err_st_bounds");

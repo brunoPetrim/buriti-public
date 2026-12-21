@@ -27,6 +27,12 @@
 //! 24 weekday one off                               -> dates_calendar
 //! 26 15 significant digits not applied             -> decimal_stored_numbers
 //! 27 the grammar allows a function outside the language -> grammar_accepts_the_language_only
+//! 31 repair: names are compared without lowercasing        -> repair_reads_column_names_loosely_and_never_guesses
+//! 32 repair of order_by picks among several select items   -> repair_order_by_points_at_the_select_item_that_was_meant
+//! 33 repair of a column name picks among several columns    -> repair_reads_column_names_loosely_and_never_guesses
+//! 34 repairs are made but not reported                      -> repair_order_by_points_at_the_select_item_that_was_meant, flow_repairs_instead_of_refusing_and_says_so
+//! 35 the query shown is the one as written, not the one run -> flow_repairs_instead_of_refusing_and_says_so
+//! 36 the retry note leaves out the names given with as      -> retry_note_lists_the_aliases_the_columns_and_the_shape_of_a_total
 //! Not planted (equivalent or only a message): the texts of the plain-words lines, the eviction of old tables, `answer_text` wording.
 
 use std::{
@@ -854,4 +860,242 @@ fn route_texts_and_codes_exist() {
         let c = code(&e);
         assert!(c.starts_with("err_sheet_"), "{c}");
     }
+}
+
+// ------------------------------------------------------------------------------------------------ A32: repairs, refusal texts, prompt size
+
+fn raw_table(csv: &str) -> Table {
+    csv_table(csv)
+}
+
+#[test]
+fn repair_reads_column_names_loosely_and_never_guesses() {
+    let t = raw_table("Order Date,Region,Units,Price\n2024-01-05,North,2,10\n2024-01-06,South,3,20\n");
+    // a name that matches no column but is exactly one column without case, spaces, underscores: read as that column, and said so
+    let q = json!({"select": [{"expr": col("ORDER_DATE")}, {"agg": "sum", "as": "u", "expr": col("units")}], "group_by": [col("ORDER_DATE")]});
+    assert!(sheetq::check(&q, &t).is_err(), "the checker alone refuses it");
+    let (j, parsed, reps) = ask::check_repaired(q.clone(), &t).unwrap();
+    assert_eq!(reps.len(), 2, "{reps:?}");
+    assert!(reps.iter().all(|r| r.contains("\"Order Date\"")), "{reps:?}");
+    assert_eq!(j["group_by"][0]["col"], "Order Date");
+    assert!(parsed.is_aggregate());
+    // a text literal that looks like a column name is never touched
+    let lit = json!({"select": [{"expr": col("Region")}], "where": {"cmp": "eq", "l": col("Region"), "r": {"lit": "order_date"}}});
+    let (j2, _, reps2) = ask::check_repaired(lit.clone(), &t).unwrap();
+    assert!(reps2.is_empty() && j2 == lit);
+    // two columns that read the same: no guess, the refusal of the query as written
+    let amb = raw_table("Order Date,Order-Date,Units\n2024-01-05,2024-01-06,2\n");
+    let e = ask::check_repaired(json!({"select": [{"expr": col("order_date")}]}), &amb).unwrap_err();
+    assert!(e.contains("unknown column \"order_date\""), "{e}");
+    // no column at all that reads the same
+    let e = ask::check_repaired(json!({"select": [{"expr": col("Country")}]}), &t).unwrap_err();
+    assert!(e.contains("unknown column \"Country\""), "{e}");
+}
+
+#[test]
+fn repair_order_by_points_at_the_select_item_that_was_meant() {
+    let t = sales();
+    let base = |by: &str| json!({"select": [{"expr": col("Region")}, {"agg": "sum", "as": "total_amount", "expr": col("Amount")}], "group_by": [col("Region")], "order_by": [{"by": by, "desc": true}]});
+    // other spelling of the `as` name
+    for by in ["Total Amount", "total-amount", " TOTAL  AMOUNT "] {
+        assert!(sheetq::check(&base(by), &t).is_err(), "the checker alone refuses {by}");
+        let (j, _, reps) = ask::check_repaired(base(by), &t).unwrap();
+        assert_eq!(j["order_by"][0]["by"], "total_amount", "{by}");
+        assert_eq!(reps.len(), 1, "{by}");
+    }
+    let (j, q, reps) = ask::check_repaired(base("Total Amount"), &t).unwrap();
+    assert_eq!(j["order_by"][0]["by"], "total_amount");
+    assert_eq!(reps.len(), 1);
+    assert!(reps[0].contains("\"Total Amount\"") && reps[0].contains("\"total_amount\""), "{reps:?}");
+    assert!(q.is_aggregate());
+    // the column inside the aggregate: only one select item uses Amount
+    let (j, _, reps) = ask::check_repaired(base("Amount"), &t).unwrap();
+    assert_eq!(j["order_by"][0]["by"], "total_amount");
+    assert_eq!(reps.len(), 1);
+    // and the repaired query gives the right rows: South (20.40) first, and it is the same as the query written correctly
+    let out = run_q(&t, j);
+    assert_eq!(cell(&out, 0, 1), "20.40");
+    // a query that is already right is not touched and reports nothing
+    let ok = base("total_amount");
+    let (j, _, reps) = ask::check_repaired(ok.clone(), &t).unwrap();
+    assert!(reps.is_empty() && j == ok);
+    // two items use Amount: no guess
+    let two = json!({"select": [{"agg": "sum", "as": "a", "expr": col("Amount")}, {"agg": "avg", "as": "b", "expr": col("Amount")}], "order_by": [{"by": "Amount"}]});
+    assert!(ask::check_repaired(two, &t).unwrap_err().contains("not a select item"));
+    // the item has no `as` name to point at: no guess
+    let noas = json!({"select": [{"expr": col("Region")}, {"agg": "sum", "expr": col("Amount")}], "group_by": [col("Region")], "order_by": [{"by": "Amount"}]});
+    assert!(ask::check_repaired(noas, &t).unwrap_err().contains("not a select item"));
+    // a name that is neither (the model invented an alias): the refusal lists the select items and says how to write "by"
+    let inv = json!({"select": [{"agg": "sum", "as": "units_sold", "expr": col("Qty")}], "order_by": [{"by": "total_units"}]});
+    let e = ask::check_repaired(inv, &t).unwrap_err();
+    assert!(e.contains("\"units_sold\"") && e.contains("exactly"), "{e}");
+}
+
+#[test]
+fn repair_does_not_guess_the_meaning() {
+    let t = sales();
+    // sum without expr is NOT given a column (b): the refusal names the item and the number columns
+    let e = ask::check_repaired(json!({"select": [{"agg": "sum", "as": "total"}]}), &t).unwrap_err();
+    assert!(e.contains("only count can work without it") && e.contains("select item 1") && e.contains("\"Amount\", \"Qty\""), "{e}");
+    // a bare column next to nothing (c): the refusal shows the shape of a total
+    let e = ask::check_repaired(json!({"select": [{"expr": col("Qty")}], "group_by": [col("Region")]}), &t).unwrap_err();
+    assert!(e.contains("is not an aggregate and is not in \"group_by\"") && e.contains("\"agg\":\"sum\""), "{e}");
+    // an alias used as a column (d): the refusal says it is an alias and lists the columns with their types
+    let e = ask::check_repaired(json!({"select": [{"agg": "sum", "as": "total_units", "expr": col("Qty")}], "where": {"cmp": "gt", "l": col("total_units"), "r": {"lit": 1}}}), &t).unwrap_err();
+    assert!(e.contains("unknown column \"total_units\"") && e.contains("name you gave a select item") && e.contains("\"Qty\" (integer)"), "{e}");
+    // valid but wrong stays valid (count of units for the largest value): no repair, no refusal
+    let cnt = json!({"select": [{"agg": "count", "expr": col("Qty")}]});
+    let (_, _, reps) = ask::check_repaired(cnt, &t).unwrap();
+    assert!(reps.is_empty());
+}
+
+#[tokio::test]
+async fn flow_repairs_instead_of_refusing_and_says_so() {
+    let t = sales();
+    // the model wrote the column inside the aggregate instead of the `as` name: before A32 this was a refusal and a retry
+    let reply = "{\"select\":[{\"expr\":{\"col\":\"Region\"}},{\"agg\":\"sum\",\"as\":\"total\",\"expr\":{\"col\":\"Amount\"}}],\"group_by\":[{\"col\":\"Region\"}],\"order_by\":[{\"by\":\"Amount\",\"desc\":true}]}";
+    let model = Script::new(&[reply]);
+    let a = ask::ask(&t, "total amount per region", &model, &RunLimits::default()).await.unwrap();
+    assert!(!a.retried, "no second call to the model");
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
+    assert_eq!(a.repairs.len(), 1, "{:?}", a.repairs);
+    assert!(a.repairs[0].contains("\"Amount\"") && a.repairs[0].contains("\"total\""));
+    assert!(a.query_json.contains("\"by\": \"total\""), "the query that is shown is the one that ran:\n{}", a.query_json);
+    assert_eq!(a.rows[0][1], "20.40");
+    let j = super::api::answer_json(&a);
+    assert_eq!(j["repairs"].as_array().unwrap().len(), 1);
+    // a right query reports no repair
+    let model = Script::new(&[GOOD]);
+    let a = ask::ask(&t, "total amount per region", &model, &RunLimits::default()).await.unwrap();
+    assert!(a.repairs.is_empty());
+    assert_eq!(super::api::answer_json(&a)["repairs"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn retry_note_lists_the_aliases_the_columns_and_the_shape_of_a_total() {
+    let t = sales();
+    // first reply: a bare column next to an aggregate with an invented alias; the second one is right
+    let bad = "{\"select\":[{\"expr\":{\"col\":\"Qty\"}},{\"agg\":\"sum\",\"as\":\"total_units\",\"expr\":{\"col\":\"Qty\"}}]}";
+    let model = Script::new(&[bad, GOOD]);
+    let a = ask::ask(&t, "total units", &model, &RunLimits::default()).await.unwrap();
+    assert!(a.retried);
+    let seen = model.seen.lock().unwrap();
+    let note = &seen[1][3].1;
+    assert!(note.contains("That query was refused"), "{note}");
+    assert!(note.contains("The columns are:") && note.contains("\"Amount\" (decimal)"), "{note}");
+    assert!(note.contains("The names you gave with \"as\" are: \"total_units\""), "{note}");
+    assert!(note.contains("\"agg\":\"sum\"") && note.contains("ONE JSON object"), "{note}");
+    // a refusal that already lists the columns does not list them twice
+    let n = ask::retry_note("unknown column \"X\"; the columns are: \"A\" (text)", &t, None);
+    assert_eq!(n.matches("the columns are:").count() + n.matches("The columns are:").count(), 1, "{n}");
+}
+
+#[test]
+fn prompt_and_table_stay_small_for_a_wide_table() {
+    // 20 columns, names of 18 characters, cells of 20 characters, three sample rows: about what a real sheet looks like
+    let head: Vec<String> = (0..20).map(|i| format!("Column number {i:02} x")).collect();
+    let row = |k: usize| (0..20).map(|i| format!("value-{k}-{i}-abcdefghij")).collect::<Vec<_>>().join(",");
+    let csv = format!("{}\n{}\n{}\n{}\n", head.join(","), row(1), row(2), row(3));
+    let t = csv_table(&csv);
+    assert_eq!(t.cols.len(), 20);
+    let all = format!("{}\n{}", ask::system_prompt(), ask::table_prompt(&t, "what is the total of column number 03 where column number 05 is value-1-5-abcdefghij?"));
+    let tokens = all.chars().count() / 4;
+    assert!(tokens < 1500, "the prompt is about {tokens} tokens (4 characters per token)");
+    // the worked examples are there: a total with a where, and a largest value
+    let sys = ask::system_prompt();
+    assert!(sys.contains("\"agg\":\"sum\",\"as\":\"total\"") && sys.contains("\"where\":{\"cmp\":\"eq\"") && sys.contains("\"agg\":\"max\""));
+    // and the examples are queries the checker accepts (made-up columns, so check the shape with a table that has them)
+    let ex = raw_table("Country,Amount\nPeru,3\nChile,5\n");
+    let sum = "{\"select\":[{\"agg\":\"sum\",\"as\":\"total\",\"expr\":{\"col\":\"Amount\"}}],\"where\":{\"cmp\":\"eq\",\"l\":{\"col\":\"Country\"},\"r\":{\"lit\":\"Peru\"}}}";
+    let max = "{\"select\":[{\"agg\":\"max\",\"as\":\"largest\",\"expr\":{\"col\":\"Amount\"}}]}";
+    for e in [sum, max] {
+        assert!(sys.contains(e), "the prompt has the example {e}");
+        let o = run_q(&ex, serde_json::from_str(e).unwrap());
+        assert_eq!(o.rows.len(), 1);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ A32: an XLSX the way Excel writes it
+
+fn excel_like_xlsx() -> Vec<u8> {
+    // workbook.xml lists "Data" FIRST but its file is sheet2.xml; "Notes" is second and lives in sheet1.xml (the order of the files is not the order of the tabs)
+    let wb = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"{NS}\" xmlns:r=\"{REL_NS}\"><fileVersion appName=\"xl\" lastEdited=\"7\"/><workbookPr defaultThemeVersion=\"166925\"/><bookViews><workbookView xWindow=\"0\" yWindow=\"0\" windowWidth=\"20000\" windowHeight=\"10000\"/></bookViews><sheets><sheet name=\"Data\" sheetId=\"2\" r:id=\"rId5\"/><sheet name=\"Notes\" sheetId=\"1\" r:id=\"rId3\"/></sheets><calcPr calcId=\"191029\"/></workbook>"
+    );
+    let rels = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/theme\" Target=\"theme/theme1.xml\"/><Relationship Id=\"rId2\" Type=\"{REL_NS}/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId3\" Type=\"{REL_NS}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId4\" Type=\"{REL_NS}/sharedStrings\" Target=\"sharedStrings.xml\"/><Relationship Id=\"rId5\" Type=\"{REL_NS}/worksheet\" Target=\"worksheets/sheet2.xml\"/><Relationship Id=\"rId6\" Type=\"{REL_NS}/calcChain\" Target=\"calcChain.xml\"/></Relationships>"
+    );
+    // 0..4 header, 5 North, 6 South (rich text runs, as Excel writes a partly formatted cell), 7 Notes, 8 a note with edge spaces kept by xml:space
+    let sst = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><sst xmlns=\"{NS}\" count=\"12\" uniqueCount=\"9\"><si><t>Date</t></si><si><t>Region</t></si><si><t>Units</t></si><si><t>Price</t></si><si><t>Total</t></si><si><t>North</t></si><si><r><rPr><b/><sz val=\"11\"/><color theme=\"1\"/><rFont val=\"Calibri\"/><family val=\"2\"/></rPr><t>Sou</t></r><r><rPr><sz val=\"11\"/><color theme=\"1\"/><rFont val=\"Calibri\"/><family val=\"2\"/></rPr><t>th</t></r></si><si><t>Notes</t></si><si><t xml:space=\"preserve\">Check the totals </t></si></sst>"
+    );
+    // cellXfs: 0 General, 1 built-in date 14, 2 custom date; cellStyleXfs (one entry, format 14) and dxfs must not shift anything
+    let styles = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"{NS}\"><numFmts count=\"1\"><numFmt numFmtId=\"165\" formatCode=\"dd\\/mm\\/yyyy\"/></numFmts><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"14\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"3\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"14\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"><alignment horizontal=\"center\"/></xf></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"0\"/></styleSheet>"
+    );
+    // Data: a header, a date by built-in format, a date by custom format, a formula with its cached value, a SHARED formula (master and followers),
+    // a row that exists but is empty, a merged range (B3:B4: only B3 holds the value), a row that skips a column, and the usual Excel furniture
+    let data = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"{NS}\" xmlns:r=\"{REL_NS}\"><sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><dimension ref=\"A1:E6\"/><sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"><selection activeCell=\"A1\" sqref=\"A1\"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/><cols><col min=\"1\" max=\"1\" width=\"12.7109375\" customWidth=\"1\"/></cols><sheetData>\
+<row r=\"1\" spans=\"1:5\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c><c r=\"C1\" t=\"s\"><v>2</v></c><c r=\"D1\" t=\"s\"><v>3</v></c><c r=\"E1\" t=\"s\"><v>4</v></c></row>\
+<row r=\"2\" spans=\"1:5\"><c r=\"A2\" s=\"1\"><v>45000</v></c><c r=\"B2\" t=\"s\"><v>5</v></c><c r=\"C2\"><v>3</v></c><c r=\"D2\"><v>2.5</v></c><c r=\"E2\"><f>C2*D2</f><v>7.5</v></c></row>\
+<row r=\"3\" spans=\"1:5\"><c r=\"A3\" s=\"2\"><v>45001</v></c><c r=\"B3\" t=\"s\"><v>5</v></c><c r=\"C3\"><v>4</v></c><c r=\"D3\"><v>2.5</v></c><c r=\"E3\"><f t=\"shared\" ref=\"E3:E6\" si=\"0\">C3*D3</f><v>10</v></c></row>\
+<row r=\"4\" spans=\"1:5\"><c r=\"A4\" s=\"1\"><v>45002.5</v></c><c r=\"B4\"/><c r=\"C4\"><v>1</v></c><c r=\"D4\"><v>2.5</v></c><c r=\"E4\"><f t=\"shared\" si=\"0\"/><v>2.5</v></c></row>\
+<row r=\"5\" spans=\"1:5\"/>\
+<row r=\"6\" spans=\"1:5\"><c r=\"A6\" s=\"2\"><v>45003</v></c><c r=\"B6\" t=\"s\"><v>6</v></c><c r=\"C6\"><v>5</v></c><c r=\"E6\"><f t=\"shared\" si=\"0\"/><v>10</v></c></row>\
+</sheetData><mergeCells count=\"1\"><mergeCell ref=\"B3:B4\"/></mergeCells><pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/></worksheet>"
+    );
+    let notes = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"{NS}\"><dimension ref=\"A1:A2\"/><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>7</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>8</v></c></row></sheetData></worksheet>"
+    );
+    zip_of(&[
+        ("[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>".to_string()),
+        ("_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>".to_string()),
+        ("docProps/app.xml", "<Properties/>".to_string()),
+        ("xl/workbook.xml", wb),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/theme/theme1.xml", "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>".to_string()),
+        ("xl/styles.xml", styles),
+        ("xl/sharedStrings.xml", sst),
+        ("xl/calcChain.xml", "<calcChain xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"/>".to_string()),
+        ("xl/worksheets/sheet1.xml", notes),
+        ("xl/worksheets/sheet2.xml", data),
+    ])
+}
+
+#[test]
+fn xlsx_written_the_way_excel_does_is_read() {
+    let bytes = excel_like_xlsx();
+    // the first visible sheet in the order of the TABS (workbook.xml), not of the files: Data (sheet2.xml)
+    let t = open(&bytes, "excel.xlsx", None, None, &lim()).unwrap();
+    assert_eq!(t.sheet, "Data");
+    assert_eq!(t.sheets, vec!["Data".to_string(), "Notes".to_string()]);
+    assert!(t.header);
+    assert_eq!(t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["Date", "Region", "Units", "Price", "Total"]);
+    assert_eq!(t.cols[0].ty, ColType::Date);
+    assert_eq!(t.cols[1].ty, ColType::Text);
+    assert_eq!(t.cols[2].ty, ColType::Int);
+    assert_eq!(t.rows, 4, "rows 2, 3, 4 and 6 are records; the empty row 5 is not");
+    // dates: a serial by the built-in format 14 and by the custom dd/mm/yyyy (the cellStyleXfs entry does not shift the style numbers); a fraction of a day is the same day
+    assert_eq!(t.data[0][0].show(), "2023-03-15");
+    assert_eq!(t.data[0][1].show(), "2023-03-16");
+    assert_eq!(t.data[0][2].show(), "2023-03-17");
+    assert_eq!(t.data[0][3].show(), "2023-03-18");
+    // shared strings, with and without rich text runs
+    assert_eq!(t.data[1][0], Value::Text("North".into()));
+    assert_eq!(t.data[1][3], Value::Text("South".into()));
+    // the merged range B3:B4: only the top left cell holds the value, the other is empty (said in the module notes)
+    assert_eq!(t.data[1][1], Value::Text("North".into()));
+    assert!(t.data[1][2].is_null());
+    // the formula cell, the shared formula master and its followers are read as their cached values; the missing price of the last row is empty
+    let o = run_q(&t, json!({"select": [{"agg": "sum", "as": "total", "expr": col("Total")}, {"agg": "sum", "as": "units", "expr": col("Units")}]}));
+    assert_eq!(cell(&o, 0, 1), "13");
+    assert!(cell(&o, 0, 0).starts_with("30"), "7.5 + 10 + 2.5 + 10 = 30, got {}", cell(&o, 0, 0));
+    assert!(t.data[3][3].is_null(), "no price in row 6");
+    // the other sheet, by name
+    let n = open(&bytes, "excel.xlsx", Some("Notes"), None, &lim()).unwrap();
+    assert_eq!(n.sheet, "Notes");
+    let shown: Vec<String> = (0..n.cols.len()).flat_map(|c| (0..n.rows).map(move |r| (c, r))).map(|(c, r)| n.data[c][r].show()).collect();
+    let all = format!("{} {}", n.cols.iter().map(|c| c.name.clone()).collect::<Vec<_>>().join(" "), shown.join(" "));
+    assert!(all.contains("Notes") && all.contains("Check the totals"), "{all}");
 }

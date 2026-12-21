@@ -1013,7 +1013,7 @@ pub fn build_virtual_gguf(dir: &Path, opts: &BuildOpts) -> Result<Gguf, String> 
 
     let mut tk = match &opts.tokenizer_meta {
         Some(v) => v.clone(),
-        None => super::tokenizer::tokenizer_meta(dir, hp.arch, hp.vocab)?,
+        None => super::tokwire::tokenizer_meta_or_json(dir, hp.arch, hp.vocab)?,
     };
     pad_vocab(&mut tk, hp.vocab)?;
 
@@ -1172,7 +1172,7 @@ pub fn inspect(dir: &Path) -> Result<Facts, String> {
             }
         }
     }
-    let mut tk = super::tokenizer::tokenizer_meta(dir, hp.arch, hp.vocab)?;
+    let mut tk = super::tokwire::tokenizer_meta_or_json(dir, hp.arch, hp.vocab)?;
     pad_vocab(&mut tk, hp.vocab)?;
     Ok(Facts { arch: facts.arch, layers: facts.layers, ctx: facts.ctx, q4, q8, float, engine_bytes, shard_bytes: st.total_bytes() })
 }

@@ -579,10 +579,14 @@ async function runRerank(ctx, id, spec) {
   if (both.length) {
     out.spearman_min = Math.min(...both.map((s) => s.spearman));
     out.same_top1_all = both.every((s) => s.same_top1);
+    const direct = both.every((s) => s.max_abs_diff_direct <= s.max_abs_diff_after_sigmoid_of_llama);
+    // the figure that matters is the WORST set on the scale that fits (the verdict used the smallest of all, which hid 0.045 on ARM64, 2026-12-21)
+    const worst = Math.max(...both.map((s) => (direct ? s.max_abs_diff_direct : s.max_abs_diff_after_sigmoid_of_llama)));
     const best = Math.min(...both.map((s) => Math.min(s.max_abs_diff_direct, s.max_abs_diff_after_sigmoid_of_llama)));
     out.best_max_abs_score_diff = C.round(best, 5);
-    out.score_scale_used_for_comparison = both.every((s) => s.max_abs_diff_direct <= s.max_abs_diff_after_sigmoid_of_llama) ? "llama.cpp score used as is" : "sigmoid of llama.cpp score";
-    out.verdict = out.same_top1_all && out.spearman_min >= 0.9 ? (best <= 0.02 ? "same ranking and scores within 0.02" : "same ranking; the scores differ by more than 0.02") : "DIFFERENT ranking";
+    out.worst_max_abs_score_diff = C.round(worst, 5);
+    out.score_scale_used_for_comparison = direct ? "llama.cpp score used as is" : "sigmoid of llama.cpp score";
+    out.verdict = out.same_top1_all && out.spearman_min >= 0.9 ? (worst <= 0.02 ? "same ranking and scores within 0.02" : "same ranking; the scores differ by more than 0.02 (worst set " + C.round(worst, 3) + ")") : "DIFFERENT ranking";
   } else if (spec.llama_only) out.verdict = out.sets.every((s) => s.llama_top_is_relevant) ? "llama.cpp ranks the relevant passage first in every set (no own-engine side)" : "llama.cpp did NOT rank the relevant passage first in every set";
   try { fs.unlinkSync(file); } catch (_) {}
   return out;
@@ -702,6 +706,12 @@ async function runMain(a) {
   fs.writeFileSync(path.join(outDir, "compare.json"), JSON.stringify(comp, null, 1) + "\n");
   log("wrote " + path.join(outDir, "compare.json"));
   try { fs.rmSync(path.join(dataDir, "llama"), { recursive: true, force: true }); } catch (_) {}
+  // 2026-12-21: Llama 3.2 1B on Linux x86-64 got HTTP 429 on both files, compared nothing in 1 s and the job still said "ok". The report is written
+  // above (it names the skipped files); a chat model with no compared file at all is a FAILED job, not a green one.
+  for (const mo of comp.models) {
+    const compared = (mo.variants || []).some((v) => v.logits || v.tokens && v.tokens.status === "measured");
+    if (!compared) throw new Error(`nothing was compared for ${mo.id}: ${(mo.variants || []).flatMap((v) => v.skipped || []).slice(0, 3).join(" | ") || "no variant ran"}`);
+  }
   return comp;
 }
 

@@ -95,8 +95,8 @@
   .inputrow button[data-tip]:hover::after, .inputrow button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
   /* the focus ring of the message box follows its own border: an outer one left a gap and was cut at the bottom */
   #input:focus-visible, select:focus-visible, textarea:focus-visible, input[type=number]:focus-visible, input[type=text]:focus-visible, input[type=password]:focus-visible { outline:2px solid transparent; outline-offset:-2px; border-color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
-  #attach-btn, #img-btn, #tr-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
-  #attach-btn svg, #img-btn svg, #tr-btn svg { display:block; flex:none; }
+  #attach-btn, #img-btn, #tr-btn, #ts-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
+  #attach-btn svg, #img-btn svg, #tr-btn svg, #ts-btn svg { display:block; flex:none; }
   /* Translate helper (D126) */
   #trdlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
   #trdlg h2 { margin:0 0 8px; font-size:1.1rem; }
@@ -311,6 +311,17 @@
   #qzdlg label.qz-opt .hint { display:block; margin:2px 0 0; padding-inline-start:1.7em; }
   #qzdlg .qz-sz { display:block; padding-inline-start:1.7em; }
   #qzdlg .qz-bad { color:var(--err); }
+  #qzdlg details.qz-adv { margin:10px 0; }
+  #qzdlg .qz-adv-body { padding:0 14px 12px; }
+  #qzdlg .qz-ovrow { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:flex-end; }
+  #qzdlg .qz-ovrow > div { min-width:9rem; flex:1 1 9rem; }
+  #qzdlg .qz-ovrow button { margin-bottom:2px; }
+  #qzdlg .qz-ovlist { list-style:none; margin:8px 0 0; padding:0; }
+  #qzdlg .qz-ovlist li { display:flex; gap:8px; align-items:center; margin:4px 0; }
+  #qzdlg .qz-ovlist code { flex:1; direction:ltr; text-align:start; overflow-wrap:anywhere; }
+  #qzdlg label.qz-pre { display:block; margin:6px 0; font-weight:normal; cursor:pointer; }
+  #qzdlg input[type=number] { width:7rem; }
+  .qz-badge { display:inline-block; font-size:.8rem; padding:1px 8px; border:1px solid var(--accent); border-radius:99px; }
   #qzdlg progress { width:min(260px,60%); }
   .qz-result { font-weight:600; }
   .dlg-h { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); }
@@ -478,11 +489,13 @@
           <button class="btn sec" id="attach-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
           <button class="btn sec" id="img-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg></button>
           <button class="btn sec" id="tr-btn" type="button" data-i18n-aria="tr_btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h8M7 3v2M4 9c1.4 3 3.6 5 6.5 6M10 5c-.9 4-3.2 7-6.5 9"/><path d="M13 21l4-10 4 10M14.5 18h5"/></svg></button>
+          <button class="btn sec" id="ts-btn" type="button" data-i18n-aria="ts_btn" data-i18n-title="ts_tip"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
           <textarea id="input" rows="2" data-i18n-aria="chat_label"></textarea>
           <button class="btn" id="send" type="submit" data-i18n="send"></button>
         </div>
         <input type="file" id="file-input" multiple hidden tabindex="-1">
         <input type="file" id="img-input" accept="image/*" hidden tabindex="-1">
+        <input type="file" id="ts-input" accept="audio/*,.wav,.mp3,.ogg,.oga,.opus,.m4a" hidden tabindex="-1">
       </form>
       <div id="dropov" hidden aria-hidden="true"><div class="box"><strong data-i18n="att_drop_title"></strong><span data-i18n="att_drop_note"></span></div></div>
     </div>
@@ -1044,7 +1057,7 @@
       <div class="row"><button class="btn sec sm" type="button" id="oll-copy-py"></button></div>
       <h3 data-i18n="oll_ok_title"></h3>
       <ul>
-        <li data-i18n="oll_ok_1"></li><li data-i18n="oll_ok_2"></li><li data-i18n="oll_ok_3"></li><li data-i18n="oll_ok_4"></li>
+        <li data-i18n="oll_ok_1"></li><li data-i18n="oll_ok_2"></li><li data-i18n="oll_ok_3"></li><li data-i18n="oll_ok_4"></li><li data-i18n="oll_ok_5"></li>
       </ul>
       <h3 data-i18n="oll_no_title"></h3>
       <ul>
@@ -1233,6 +1246,43 @@
     <div id="qz-ready" hidden>
       <p class="hint" data-i18n="qz_intro"></p>
       <fieldset id="qz-types"><legend data-i18n="qz_pick"></legend><div id="qz-opts"></div></fieldset>
+      <details id="qz-adv" class="gloss qz-adv">
+        <summary data-i18n="qz_adv"></summary>
+        <div class="qz-adv-body">
+          <p class="hint" data-i18n="qz_adv_hint"></p>
+          <fieldset id="qz-presets-box"><legend data-i18n="qz_presets"></legend><div id="qz-presets"></div></fieldset>
+          <fieldset id="qz-custom"><legend data-i18n="qz_custom"></legend>
+            <p class="hint" data-i18n="qz_custom_hint"></p>
+            <div class="qz-ovrow">
+              <div><label for="qz-ov-target" data-i18n="qz_ov_target"></label><select id="qz-ov-target"></select></div>
+              <div id="qz-ov-namebox" hidden><label for="qz-ov-name" data-i18n="qz_ov_name"></label><input type="text" id="qz-ov-name" autocomplete="off" spellcheck="false"></div>
+              <div><label for="qz-ov-type" data-i18n="qz_ov_type"></label><select id="qz-ov-type"></select></div>
+              <button class="btn sec sm" id="qz-ov-add" type="button" data-i18n="qz_ov_add"></button>
+            </div>
+            <ul id="qz-ov-list" class="qz-ovlist" aria-live="off"></ul>
+          </fieldset>
+          <label for="qz-im-sel" data-i18n="qz_im_label"></label>
+          <select id="qz-im-sel" aria-describedby="qz-im-warn"></select>
+          <div class="row"><button class="btn sec sm" id="qz-im-new" type="button" aria-expanded="false" aria-controls="qz-im-panel" data-i18n="qz_im_new"></button></div>
+          <div id="qz-im-panel" class="card" role="group" aria-labelledby="qz-im-h" hidden>
+            <strong id="qz-im-h" data-i18n="qz_im_h"></strong>
+            <p class="hint" data-i18n="qz_im_intro"></p>
+            <div class="qz-ovrow">
+              <div><label for="qz-im-chunks" data-i18n="qz_im_chunks"></label><input type="number" id="qz-im-chunks" min="1" max="400" value="40"></div>
+              <div><label for="qz-im-ctx" data-i18n="qz_im_ctx"></label><input type="number" id="qz-im-ctx" min="64" max="2048" value="512"></div>
+            </div>
+            <p class="row"><button class="btn sec sm" id="qz-im-text" type="button" data-i18n="qz_im_text"></button> <span id="qz-im-textname" class="hint"></span> <button class="btn sec sm" id="qz-im-textx" type="button" data-i18n="qz_im_textx" hidden></button></p>
+            <p><progress id="qz-im-bar" max="100" value="0" data-i18n-aria="qz_im_progress" hidden></progress> <span id="qz-im-pct" class="hint"></span></p>
+            <p id="qz-im-status" class="hint"></p>
+            <div class="row">
+              <button class="btn sm" id="qz-im-go" type="button" data-i18n="qz_im_go"></button>
+              <button class="btn sec sm" id="qz-im-stop" type="button" data-i18n="qz_im_stop" hidden></button>
+            </div>
+          </div>
+        </div>
+      </details>
+      <p id="qz-im-warn" class="qz-bad" hidden></p>
+      <p id="qz-opt-status" class="hint"></p>
       <div id="qz-warn" class="card warn" hidden>
         <strong id="qz-warn-h" data-i18n="qz_requant_h"></strong>
         <p data-i18n="qz_requant_p"></p>
@@ -1323,6 +1373,7 @@
 <script src="/report.js"></script>
 <script src="/markdown.js"></script>
 <script src="/licence.js"></script>
+<script src="/quantize.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const ICONS = {
@@ -2180,14 +2231,14 @@ const QCHECK = {};
 // GB for the big ones, MB or KB for a small file (fmtGB would show 0.00 GB)
 const qzSize = (b) => (b >= 1e9 ? fmtGB(b) : fmtSize(b));
 let QZ = null, QZ_SIG = "", QZ_CHECKING = false;
-const QZ_ORDER = ["Q8_0", "Q5_K_M", "Q4_K_M", "Q5_0", "Q4_0"];
+// the formats, their bits and hints and the presets come from the API (GET /api/quantize/estimates); the pure helpers are in quantize.js
+let QZ_REQ = 0, QZ_IM = [], QZ_IMTEXT = "", QZ_IMJOB = null;
 const qzKey = (m) => (m.path ? "p:" + m.path : "m:" + m.name);
 const qzQuery = (m) => (m.path ? "path=" + encodeURIComponent(m.path) : "model=" + encodeURIComponent(m.name));
-const qzBody = (m) => (m.path ? { path: m.path } : { model: m.name });
 const qzRunning = () => Object.values(DL).find((p) => p.kind === "quantize" && p.state === "running") || null;
 const qzJob = (m) => DL["quantize:" + m.name] || null;
 function qzModels() {
-  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size, fit: x.fit, parts: x.parts || 1, source: x.source || null }));
+  const list = (MODELS || []).map((x) => ({ name: x.name, size: x.size, fit: x.fit, parts: x.parts || 1, source: x.source || null, quantized: x.quantized || null }));
   const p = SETTINGS && SETTINGS.model_path;
   if (p) list.push({ name: p.split(/[\\/]/).pop(), path: p, size: 0 });
   return list;
@@ -2195,7 +2246,7 @@ function qzModels() {
 // the list in the Models tab: rebuilt only when something it shows changed (a rebuild every second would drop the keyboard focus)
 function renderMyModels() {
   const el = $("mymodels"), run = qzRunning(), ms = qzModels();
-  const sig = JSON.stringify([LANG, SETTINGS.engine_kind, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, m.parts, m.source && m.source.repo, c && [c.can, c.err], m.fit && [m.fit.verdict, m.fit.needed_mb, m.fit.available_mb]]; }), run && run.id]);
+  const sig = JSON.stringify([LANG, SETTINGS.engine_kind, ms.map((m) => { const c = QCHECK[qzKey(m)]; return [m.name, m.path || "", m.size, m.parts, m.source && m.source.repo, m.quantized && [m.quantized.qtype, m.quantized.from, m.quantized.imatrix, m.quantized.overrides, m.quantized.requantized], c && [c.can, c.err], m.fit && [m.fit.verdict, m.fit.needed_mb, m.fit.available_mb]]; }), run && run.id]);
   if (sig === QZ_SIG && el.firstChild) return;
   QZ_SIG = sig;
   const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-qz");
@@ -2209,7 +2260,7 @@ function renderMyModels() {
     if (m.parts > 1 && !mine) why = t("hf_split_noquant");
     const btn = h("button", { type: "button", class: "btn sec sm", "data-qz": key, "aria-label": fmt(mine ? t("qz_show_for") : t("qz_btn_for"), { name: m.name }), onclick: () => openQuant(m) }, mine ? t("qz_show") : t("qz_btn"));
     if (why) btn.disabled = true;
-    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
+    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, m.quantized ? h("span", { class: "qz-badge" }, qzBadgeText(m.quantized, t, fmt)) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
   }
   if (had) { const b = [...el.querySelectorAll("[data-qz]")].find((x) => x.getAttribute("data-qz") === had); if (b && !b.disabled) b.focus(); }
   qzCheckAll();
@@ -2248,10 +2299,19 @@ function qzView(view) {
   if (view === "run" && was !== "run") { $("qz-cancel").disabled = false; $("qz-cancel").textContent = t("qz_cancel"); }
 }
 function qzResult(text, bad) { const r = $("qz-result"); r.hidden = !text; r.textContent = text || ""; r.classList.toggle("qz-bad", !!bad); }
+// a text with a translated key when the table has one (the new formats and presets only have the English text of the server)
+const qzTxt = (key, fallback) => (I18N.en[key] ? t(key) : fallback || "");
+// the overrides that the window currently asks for (the presets chosen, then the free lines)
+const qzOverrides = () => (QZ ? qzCollect(QZ.presets, QZ.chosen, QZ.custom) : []);
 async function openQuant(m) {
-  QZ = { m, est: null, sel: null, seq: null, view: "", ended: false };
+  QZ = { m, est: null, sel: null, seq: null, view: "", ended: false, presets: [], chosen: [], custom: [], im: "", optErr: "", pending: false };
+  QZ_REQ++; qzReestimate.cancel(); QZ_IMTEXT = "";
   $("qz-title").textContent = fmt(t("qz_title"), { name: m.name });
   qzResult(""); $("qz-allow").checked = false; $("qz-opts").replaceChildren();
+  $("qz-adv").open = false; $("qz-im-panel").hidden = true; $("qz-im-new").setAttribute("aria-expanded", "false"); $("qz-opt-status").textContent = "";
+  const imrun = Object.values(DL).find((p) => p.kind === "imatrix" && p.state === "running");
+  QZ_IMJOB = imrun ? { id: imrun.id, output: String(imrun.id).slice(String(imrun.id).indexOf(":") + 1) } : null;
+  qzImShow("");
   const dlgEl = $("qzdlg"), run = qzRunning();
   if (run && run.id === "quantize:" + m.name) { QZ.seq = run.detail && run.detail.seq; qzView("run"); } else qzView("loading");
   dlgEl.showModal(); dlgEl.scrollTop = 0; $("qz-title").focus();
@@ -2259,17 +2319,20 @@ async function openQuant(m) {
   if (QZ.view === "run") return;
   const mine = QZ;
   let est;
-  try { est = await (await api("/quantize/estimates?" + qzQuery(m))).json(); } catch (e) { if (QZ === mine) { qzView("end"); qzResult(t("error") + ": " + tm(e.message), true); } return; }
+  try { est = await (await api(qzEstimatesUrl(m, []))).json(); } catch (e) { if (QZ === mine) { qzView("end"); qzResult(t("error") + ": " + tm(e.message), true); } return; }
   if (QZ !== mine) return;
-  QZ.est = est;
-  if (!est.can_convert) { qzView("end"); qzResult(t("qz_nothing"), true); return; }
+  if (!est.can_convert) { QZ.est = est; qzView("end"); qzResult(t("qz_nothing"), true); return; }
+  const r = qzApplyEstimate(null, est, null);
+  QZ.est = r.est; QZ.sel = r.sel;
+  QZ.presets = (est.presets || []).map((p) => ({ id: p.id, label: p.label, overrides: p.overrides || [] }));
+  qzBuildOpts(); qzLoadIm();
   renderQz(); qzView("ready");
 }
 // the radio list and what depends on the choice (warning, free space, whether Start can be pressed)
 function renderQz() {
   const e = QZ && QZ.est;
   if (!e) return;
-  const types = QZ_ORDER.map((n) => e.types.find((x) => x.type === n)).filter(Boolean);
+  const types = e.types || [];
   if (!QZ.sel) QZ.sel = (types.find((x) => x.type === "Q4_K_M" && !x.nothing_to_do) || types.find((x) => !x.nothing_to_do) || {}).type || null;
   const box = $("qz-opts"); box.replaceChildren();
   for (const x of types) {
@@ -2278,17 +2341,18 @@ function renderQz() {
     inp.checked = QZ.sel === x.type; inp.disabled = x.nothing_to_do;
     inp.onchange = () => { QZ.sel = x.type; qzUpdate(); };
     const sz = x.nothing_to_do ? t("qz_same") : fmt(t("qz_pct_of"), { size: qzSize(x.output_bytes), pct }) + (x.bigger ? " · " + t("qz_larger") : "");
-    box.append(h("label", { class: "qz-opt" }, inp, " ", h("strong", {}, x.type), " ", h("span", { class: "qz-sz" }, sz), h("span", { class: "hint" }, t("qz_q_" + x.type))));
+    const n = qzBitsNumber(x.bits), bits = n ? fmt(t("qz_bits"), { n }) : String(x.bits || "");
+    box.append(h("label", { class: "qz-opt" }, inp, " ", h("strong", {}, x.type), bits ? h("span", { class: "hint" }, " " + bits) : null, " ", h("span", { class: "qz-sz" }, sz), h("span", { class: "hint" }, qzTxt("qz_q_" + x.type, x.hint))));
   }
   qzUpdate();
 }
 function qzUpdate() {
   const e = QZ && QZ.est;
   if (!e) return;
-  const x = e.types.find((y) => y.type === QZ.sel);
+  const x = (e.types || []).find((y) => y.type === QZ.sel);
   const re = !!(x && x.needs_requantize);
   $("qz-warn").hidden = !re;
-  $("qz-note").textContent = x ? x.warnings.filter((w) => !String(w).includes("warn_quant_requantize")).map((w) => tm(w)).join(" ") : "";
+  $("qz-note").textContent = x ? (x.warnings || []).filter((w) => !String(w).includes("warn_quant_requantize")).map((w) => tm(w)).join(" ") : "";
   const sp = $("qz-space");
   let fits = true;
   if (x) {
@@ -2296,8 +2360,136 @@ function qzUpdate() {
     else { fits = x.fits; sp.textContent = fmt(t(fits ? "qz_space_ok" : "qz_space_no"), { free: qzSize(e.free_bytes), need: qzSize(x.need_bytes) }); }
   } else sp.textContent = "";
   sp.classList.toggle("qz-bad", !fits);
-  $("qz-start").disabled = !x || !fits || (re && !$("qz-allow").checked);
-  $("qz-start").setAttribute("aria-describedby", "qz-note qz-space");
+  // the importance matrix: a low-bit format without one gives poor results
+  const lw = $("qz-im-warn"), warn = !!x && qzLowBitWarn(QZ.sel, QZ.im);
+  lw.hidden = !warn; lw.textContent = warn ? fmt(t("qz_im_warn"), { type: QZ.sel }) : "";
+  const os = $("qz-opt-status");
+  os.classList.toggle("qz-bad", !!QZ.optErr);
+  os.textContent = QZ.optErr || (QZ_IMJOB ? t("qz_im_busy_start") : "");
+  $("qz-start").disabled = !x || !fits || (re && !$("qz-allow").checked) || !!QZ.optErr || QZ.pending || !!QZ_IMJOB;
+  $("qz-start").setAttribute("aria-describedby", "qz-note qz-space qz-im-warn qz-opt-status");
+}
+// ---- the quality options: presets, free per-tensor lines, the importance matrix
+const qzOvLabel = (o) => h("code", {}, o);
+function qzBuildOpts() {
+  if (!QZ) return;
+  const pbox = $("qz-presets"); pbox.replaceChildren();
+  $("qz-presets-box").hidden = !QZ.presets.length;
+  for (const p of QZ.presets) {
+    const inp = h("input", { type: "checkbox", value: p.id });
+    inp.checked = QZ.chosen.indexOf(p.id) >= 0;
+    inp.onchange = () => { QZ.chosen = QZ.chosen.filter((x) => x !== p.id); if (inp.checked) QZ.chosen.push(p.id); qzOptsChanged(); };
+    pbox.append(h("label", { class: "qz-pre" }, inp, " ", h("strong", {}, qzTxt("qz_preset_" + p.id, p.label)), " ", h("span", { class: "hint" }, p.overrides.join(", "))));
+  }
+  const tg = $("qz-ov-target"), ty = $("qz-ov-type"), keepT = tg.value, keepY = ty.value;
+  tg.replaceChildren(...QZ_TARGETS.map((x) => new Option(x, x)), new Option(t("qz_target_name"), "name:"));
+  ty.replaceChildren(...QZ_OV_TYPES.map((x) => new Option(x, x)));
+  if (keepT) tg.value = keepT; if (keepY) ty.value = keepY; else ty.value = "Q8_0";
+  $("qz-ov-namebox").hidden = tg.value !== "name:";
+  qzRenderOvList();
+}
+function qzRenderOvList() {
+  const ul = $("qz-ov-list"); ul.replaceChildren();
+  for (const o of QZ.custom) {
+    const b = h("button", { type: "button", class: "btn sec sm", "aria-label": fmt(t("qz_ov_remove_for"), { line: o }), onclick: () => { QZ.custom = QZ.custom.filter((x) => x !== o); qzRenderOvList(); qzOptsChanged(); $("qz-ov-add").focus(); } }, t("qz_ov_remove"));
+    ul.append(h("li", {}, qzOvLabel(o), b));
+  }
+}
+// something that changes the sizes was touched: the sizes are asked again after a short pause
+function qzOptsChanged() {
+  if (!QZ) return;
+  QZ.pending = true; QZ.optErr = "";
+  qzUpdate();
+  qzReestimate();
+}
+async function qzFetchEstimate() {
+  if (!QZ || !QZ.est) return;
+  const mine = QZ, id = ++QZ_REQ;
+  let fresh;
+  try { fresh = await (await api(qzEstimatesUrl(mine.m, qzOverrides()))).json(); }
+  catch (e) {
+    if (qzIsStale(id, QZ_REQ) || QZ !== mine) return;
+    QZ.pending = false; QZ.optErr = tm(e.message); announce(QZ.optErr); qzUpdate(); return;
+  }
+  if (qzIsStale(id, QZ_REQ) || QZ !== mine) return;
+  const r = qzApplyEstimate(QZ.est, fresh, QZ.sel);
+  QZ.est = r.est; QZ.sel = r.sel; QZ.pending = false; QZ.optErr = "";
+  renderQz();
+}
+const qzReestimate = qzDebounce(qzFetchEstimate, 350);
+$("qz-ov-target").onchange = () => { $("qz-ov-namebox").hidden = $("qz-ov-target").value !== "name:"; };
+$("qz-ov-add").onclick = () => {
+  if (!QZ) return;
+  const s = qzOvString($("qz-ov-target").value, $("qz-ov-name").value, $("qz-ov-type").value);
+  if (!s) { announce(t("qz_ov_bad")); $("qz-opt-status").textContent = t("qz_ov_bad"); $("qz-opt-status").classList.add("qz-bad"); ($("qz-ov-target").value === "name:" ? $("qz-ov-name") : $("qz-ov-type")).focus(); return; }
+  if (QZ.custom.indexOf(s) < 0) QZ.custom.push(s);
+  $("qz-ov-name").value = "";
+  qzRenderOvList(); qzOptsChanged(); announce(fmt(t("qz_ov_added"), { line: s }));
+};
+// the importance matrices that exist (GET /api/imatrix); the chosen one is kept when it is still there
+async function qzLoadIm(select) {
+  const mine = QZ;
+  let items = [];
+  try { items = ((await (await api("/imatrix")).json()).items) || []; } catch { items = []; }
+  if (!mine || QZ !== mine) return;
+  QZ_IM = items;
+  if (select) QZ.im = select; else if (QZ.im && !items.some((i) => i.name === QZ.im)) QZ.im = "";
+  const sel = $("qz-im-sel"); sel.replaceChildren(new Option(t("qz_im_none"), ""));
+  for (const i of items) sel.add(new Option(fmt(t("qz_im_item"), { name: i.name, model: i.model || "", chunks: i.chunks || 0 }), i.name));
+  sel.value = QZ.im;
+  qzUpdate();
+}
+$("qz-im-sel").onchange = () => { if (QZ) { QZ.im = $("qz-im-sel").value; qzUpdate(); } };
+$("qz-im-new").onclick = () => {
+  const p = $("qz-im-panel"); p.hidden = !p.hidden;
+  $("qz-im-new").setAttribute("aria-expanded", String(!p.hidden));
+  if (!p.hidden) $("qz-im-chunks").focus();
+};
+$("qz-im-text").onclick = () => browseDocs((p) => { QZ_IMTEXT = p; qzImShow(""); announce(t("qz_im_text") + ": " + p); $("qz-im-text").focus(); });
+$("qz-im-textx").onclick = () => { QZ_IMTEXT = ""; qzImShow(""); $("qz-im-text").focus(); };
+// the panel of the importance matrix: what it shows follows QZ_IMJOB (a job is running) and QZ_IMTEXT (a text file was chosen)
+function qzImShow(status, bad) {
+  const run = !!QZ_IMJOB;
+  $("qz-im-go").hidden = run; $("qz-im-stop").hidden = !run;
+  $("qz-im-bar").hidden = !run; $("qz-im-pct").hidden = !run;
+  for (const id of ["qz-im-chunks", "qz-im-ctx", "qz-im-text", "qz-im-textx"]) $(id).disabled = run;
+  $("qz-im-textname").textContent = QZ_IMTEXT ? QZ_IMTEXT : t("qz_im_text_none");
+  $("qz-im-textx").hidden = !QZ_IMTEXT;
+  const s = $("qz-im-status"); s.textContent = status || ""; s.classList.toggle("qz-bad", !!bad);
+}
+$("qz-im-go").onclick = async () => {
+  if (!QZ) return;
+  try {
+    const r = await (await post("/imatrix/start", qzImatrixBody(QZ.m, $("qz-im-chunks").value, $("qz-im-ctx").value, QZ_IMTEXT))).json();
+    QZ_IMJOB = { id: r.id, output: r.output };
+    $("qz-im-bar").value = 0; $("qz-im-pct").textContent = "0%";
+    qzImShow(t("qz_im_started")); announce(t("qz_im_started")); qzUpdate(); $("qz-im-stop").focus(); pollDownloads();
+  } catch (e) { const m = t("error") + ": " + tm(e.message); qzImShow(m, true); announce(m); }
+};
+$("qz-im-stop").onclick = () => { $("qz-im-stop").disabled = true; post("/imatrix/cancel").catch(() => {}); };
+// at every poll, from qzSync: the bar of the importance matrix, and its end (once)
+function qzImSync() {
+  if (!QZ_IMJOB) return;
+  const p = DL[QZ_IMJOB.id];
+  if (!p) return;
+  if (p.state === "running") {
+    const d = p.detail || {};
+    const pct = d.chunks ? Math.min(100, Math.floor(((d.chunk || 0) / d.chunks) * 100)) : p.total ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
+    if ($("qz-im-bar").value !== pct) $("qz-im-bar").value = pct;
+    const txt = pct + "%" + (d.chunks ? " · " + fmt(t("qz_im_stage"), { n: d.chunk || 0, total: d.chunks }) : ""); if ($("qz-im-pct").textContent !== txt) $("qz-im-pct").textContent = txt;
+    return;
+  }
+  const out = QZ_IMJOB.output; QZ_IMJOB = null;
+  $("qz-im-stop").disabled = false;
+  if (p.state === "done") {
+    const msg = fmt(t("qz_im_done"), { name: out }); qzImShow(msg); announce(msg);
+    qzLoadIm(out);
+  } else {
+    let cancelled = false;
+    try { cancelled = /cancel/i.test(JSON.parse(p.message).code); } catch {}
+    const msg = cancelled ? t("qz_im_cancelled") : fmt(t("qz_im_failed"), { reason: tm(p.message) });
+    qzImShow(msg, !cancelled); announce(msg); qzUpdate();
+  }
 }
 $("qz-allow").onchange = qzUpdate;
 $("qz-form").onsubmit = async (ev) => {
@@ -2305,7 +2497,7 @@ $("qz-form").onsubmit = async (ev) => {
   if (!QZ || !QZ.est || !QZ.sel || $("qz-start").disabled) return;
   const x = QZ.est.types.find((y) => y.type === QZ.sel);
   try {
-    const r = await (await post("/quantize/start", { ...qzBody(QZ.m), type: QZ.sel, allow_requantize: !!(x && x.needs_requantize && $("qz-allow").checked) })).json();
+    const r = await (await post("/quantize/start", qzStartBody(QZ.m, QZ.sel, !!(x && x.needs_requantize && $("qz-allow").checked), qzOverrides(), QZ.im))).json();
     QZ.seq = r.seq; QZ.ended = false;
     qzResult(""); qzView("run");
     $("qz-bar").value = 0; $("qz-pct").textContent = "0%"; $("qz-stage").textContent = "";
@@ -2328,10 +2520,11 @@ function setIssueLink(version) {
   const a = document.querySelector('a[data-i18n="help_fb_link_new"]');
   if (a && version) a.href = "https://github.com/brunoPetrim/buriti-public/issues/new?title=" + encodeURIComponent("[Buriti " + version + "] ");
 }
-$("qzdlg").addEventListener("close", () => { if (!$("qzdlg").open) QZ = null; }); // not when it was already reopened
+$("qzdlg").addEventListener("close", () => { if (!$("qzdlg").open) { QZ = null; qzReestimate.cancel(); } }); // not when it was already reopened
 // called at every poll: updates the bar and the numbers IN PLACE (nothing is rebuilt), and reports the end once
 function qzSync() {
   if (!QZ || !$("qzdlg").open) return;
+  qzImSync();
   const p = qzJob(QZ.m);
   if (!p || !p.detail || p.kind !== "quantize") return;
   if (QZ.seq == null) { if (p.state !== "running") return; QZ.seq = p.detail.seq; }
@@ -2365,7 +2558,7 @@ function qzSync() {
 function qzRelang() {
   if (!QZ) return;
   $("qz-title").textContent = fmt(t("qz_title"), { name: QZ.m.name });
-  if (QZ.est && QZ.view === "ready") renderQz();
+  if (QZ.est && QZ.view === "ready") { qzBuildOpts(); qzLoadIm(); qzImShow(""); renderQz(); }
 }
 // ---------- Whisper (whisper.cpp) as a transcription engine (D122)
 // WH = what GET /api/whisper said: { supported, installed, running, models: [{ id, size, installed }] }. Nothing here shows a port or a URL of the server.
@@ -4572,6 +4765,7 @@ applyLang(); tab("chat");
 <script src="/videogen.js"></script>
 <script src="/videogen-create.js"></script>
 <script src="/named-models.js"></script>
+<script src="/transcribe-chat.js"></script>
 <script src="/recipes.js"></script>
 <script src="/compare.js"></script>
 <script src="/sheets.js"></script>

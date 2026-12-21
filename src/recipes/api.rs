@@ -191,6 +191,9 @@ impl Generator for EngineGen {
 /// A spreadsheet answer as text: the sentence, the query in plain words, the result rows (tab separated).
 pub fn sheet_text(a: &crate::sheets::ask::Answer) -> String {
     let mut s = format!("{}\n\nQuery:\n{}\n\n", a.text, a.plain.join("\n"));
+    if !a.warnings.is_empty() {
+        s.push_str(&format!("Check this answer: {}.\n\n", a.warnings.join("; ")));
+    }
     s.push_str(&a.columns.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join("\t"));
     for row in &a.rows {
         s.push('\n');

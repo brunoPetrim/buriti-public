@@ -13,8 +13,11 @@
 //!   with the code `named_model_base_missing` and a message that names both.
 //! - CRUD under `/api/named-models` (session token). The network gate classifies the path as `Manage`: loopback only (`lan.rs`).
 //!
-//! NOT covered: the context size and the chat template of a named model are not stored (the engine takes them from Settings; a
-//! per-name value would need an engine restart on each switch, an owner decision).
+//! A35-DECIDE: a name may also carry `ctx` (context size, 256 to 32768) and `template` (`auto` or `generic`). On a chat route the name's
+//! values are written into the Settings (`chat_template` has no control on the Settings page) and, when the base model is the one loaded, the
+//! engine restarts with them (`v1_swap::apply_runtime`); when another model is loaded the normal swap loads the base with them. They STAY
+//! after the request: a request for another name or a plain model does not put the old values back. Only the chat routes apply them
+//! (completions, embeddings and `count_tokens` only find the base model).
 
 use std::sync::Mutex;
 
@@ -54,6 +57,22 @@ pub struct Named {
     pub top_k: Option<u32>,
     pub repeat_penalty: Option<f64>,
     pub stop: Vec<String>,
+    /// A35-DECIDE: the context size (tokens) this name wants, `None` = leave the Settings value alone. Applied when the name is used on a chat route.
+    pub ctx: Option<u32>,
+    /// A35-DECIDE: the chat template this name wants: `auto` or `generic` (the own engine writes the prompt from the Jinja template of the file);
+    /// `None` = leave the Settings value alone. The llama.cpp engine ignores it.
+    pub template: Option<String>,
+}
+
+/// The ids `template` may have.
+pub const TEMPLATES: [&str; 2] = ["auto", "generic"];
+/// The context sizes `ctx` may have (the range `Settings::sanitize` keeps).
+pub const CTX_MIN: u32 = 256;
+pub const CTX_MAX: u32 = 32768;
+
+/// Test only: `BURITI_PLANT_A35_DECIDE=<n>` (ids 6, 11, 12 and 13 live here; see `ollama_delete::plant`).
+fn a35(n: u32) -> bool {
+    crate::ollama_delete::plant(n)
 }
 
 /// Test only: `BURITI_PLANT_A18_NAMED=<n>` plants defect `n` in this code; never true outside the tests.
@@ -138,6 +157,18 @@ pub fn normalize(n: &mut Named) -> Result<(), String> {
     num_in("repeat_penalty", n.repeat_penalty, 0.0, 4.0, true)?;
     if n.top_k.is_some_and(|k| k > 100_000) {
         return Err(err_invalid("top_k must be from 0 to 100000"));
+    }
+    if !a35(11) && n.ctx.is_some_and(|c| !(CTX_MIN..=CTX_MAX).contains(&c)) {
+        return Err(err_invalid(&format!("ctx must be from {CTX_MIN} to {CTX_MAX}")));
+    }
+    if let Some(t) = n.template.as_mut() {
+        *t = t.trim().to_ascii_lowercase();
+        if t.is_empty() {
+            n.template = None;
+        }
+    }
+    if !a35(12) && n.template.as_deref().is_some_and(|t| !TEMPLATES.contains(&t)) {
+        return Err(err_invalid(&format!("template must be one of: {}", TEMPLATES.join(", "))));
     }
     n.stop.retain(|s| !s.is_empty());
     if n.stop.len() > MAX_STOPS || n.stop.iter().any(|s| s.chars().count() > MAX_STOP_CHARS) {
@@ -233,7 +264,24 @@ pub async fn resolve_body(st: &Shared, body: &mut Value) -> Result<(), Response>
     let cur = st.settings.read().await.clone();
     check_base(&st.paths, &cur, &n).map_err(base_missing)?;
     merge(&n, body);
+    // A35-DECIDE: the context size and the chat template of the name (the settings change and the engine restarts only when they differ)
+    if !a35(13) && (n.ctx.is_some() || n.template.is_some()) {
+        crate::v1_swap::apply_runtime(st, &n.base, n.ctx, n.template.as_deref()).await?;
+    }
     Ok(())
+}
+
+/// Removes the entry called `name` (exact); the base model is never touched. `Ok(false)` = there is no such name (A35-DECIDE, Ollama `DELETE /api/delete`).
+pub fn remove(paths: &Paths, name: &str) -> Result<bool, String> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = load(paths);
+    let Some(i) = list.iter().position(|x| x.name == name) else { return Ok(false) };
+    let gone = list.remove(i);
+    if a35(6) {
+        let _ = std::fs::remove_file(paths.models.join(&gone.base)); // planted: the base model file goes with the name
+    }
+    save(paths, &list).map_err(|e| format!("could not save the named models: {e}"))?;
+    Ok(true)
 }
 
 /// The entries `GET /v1/models` adds: `(name, base)`.

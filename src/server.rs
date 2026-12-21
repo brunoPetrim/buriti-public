@@ -118,6 +118,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/chat", post(chat).layer(DefaultBodyLimit::max(attach::CHAT_BODY_MAX)))
         .route("/translate", post(crate::translate::handler).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/translate/models", get(crate::translate::models_handler))
+        // the chat's "Transcribe audio" button (A35-DECIDE): the same transcription code as /v1/audio/transcriptions, behind the session token
+        .route("/transcribe", post(crate::transcribe::handler).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BODY)))
         // bytes de PDF vão só para este servidor local; o corpo é lido com teto dentro do handler
         .route("/attach/pdf", post(attach_pdf).layer(DefaultBodyLimit::disable()))
         .route("/attach/pdf-page", post(crate::pdf_scan::attach_pdf_page).layer(DefaultBodyLimit::disable()))
@@ -133,6 +135,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::search::routes())
         // find photos by a text description (ROADMAP 26)
         .merge(crate::photos::routes())
+        // importance matrices made by the own engine (A33-IMATRIX)
+        .merge(crate::imatrix::api::routes())
         // LoRA adapters (D127)
         .merge(crate::lora_api::routes())
         // the LoRA trainer: data, estimate, training job, adapters (owner only; A24-LORAP1)
@@ -189,11 +193,13 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/organize.js", get(|| async { js(web!("organize.js")) }))
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
         .route("/licence.js", get(|| async { js(web!("licence.js")) }))
+        .route("/quantize.js", get(|| async { js(web!("quantize.js")) }))
         .route("/qr.js", get(|| async { js(web!("qr.js")) }))
         .route("/lan.js", get(|| async { js(web!("lan.js")) }))
         .route("/linktest.js", get(|| async { js(web!("linktest.js")) }))
         .route("/dev.js", get(|| async { js(web!("dev.js")) }))
         .route("/named-models.js", get(|| async { js(web!("named-models.js")) }))
+        .route("/transcribe-chat.js", get(|| async { js(web!("transcribe-chat.js")) }))
         .route("/helpme.js", get(|| async { js(web!("helpme.js")) }))
         .route("/imagegen.js", get(|| async { js(web!("imagegen.js")) }))
         .route("/videogen.js", get(|| async { js(web!("videogen.js")) }))
@@ -371,7 +377,10 @@ async fn list_models(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
             }
             let source = crate::hf::read_source(&st.paths.models, &name);
             let fit = fit_ctx.file_json(&st.paths.models.join(&name), &st.paths);
-            models.push(json!({ "name": name, "size": size, "embedding": embedding, "parts": parts, "source": source, "fit": fit }));
+            // made by Buriti's own quantizer? (the header says so; read once per file and time, then remembered)
+            let qpath = st.paths.models.join(&name);
+            let quantized = tokio::task::spawn_blocking(move || crate::download::quantize_job::provenance_cached(&qpath)).await.ok().flatten();
+            models.push(json!({ "name": name, "size": size, "embedding": embedding, "parts": parts, "source": source, "fit": fit, "quantized": quantized }));
         }
     }
     models.extend(crate::hfmodel::folder::list_installed(&st.paths)); // MLX/HF model folders
@@ -701,15 +710,18 @@ struct QuantQuery {
     model: Option<String>,
     /// ... or a local file (absolute path); exactly one of them
     path: Option<String>,
+    /// comma list of per-tensor choices (`output=Q8_0,token_embd=Q8_0`); only the quantize estimates read it
+    overrides: Option<String>,
 }
 
 /// Exact output size, warnings and free space for every format offered for one model. Reads only the header.
 async fn quantize_estimates(State(st): State<Shared>, Query(q): Query<QuantQuery>) -> Result<Json<Value>, ApiErr> {
     let src = crate::download::quantize_job::resolve_source(&st.paths, q.model.as_deref(), q.path.as_deref()).map_err(err400)?;
+    let overrides = crate::download::quantize_job::parse_overrides_param(q.overrides.as_deref().unwrap_or("")).map_err(err400)?;
     let (free_fn, models) = (st.downloads.free_space_fn(), st.paths.models.clone());
     tokio::task::spawn_blocking(move || {
         let free = if models.is_dir() { free_fn(&models) } else { None };
-        crate::download::quantize_job::describe(&src, free)
+        crate::download::quantize_job::describe(&src, free, &overrides)
     })
     .await
     .map_err(err500)?
@@ -726,6 +738,12 @@ struct QuantStart {
     kind: String,
     #[serde(default)]
     allow_requantize: bool,
+    /// per-tensor choices, each `target=TYPE` (`output=Q8_0`, `name:blk.0.ffn_down=Q6_K`)
+    #[serde(default)]
+    overrides: Vec<String>,
+    /// the name of an importance matrix of `GET /api/imatrix`; empty = none
+    #[serde(default)]
+    imatrix: String,
 }
 
 /// Starts the conversion and answers at once; progress is in `/api/downloads` under the returned id.
@@ -734,7 +752,9 @@ async fn quantize_start(State(st): State<Shared>, Json(b): Json<QuantStart>) -> 
     let src = crate::download::quantize_job::resolve_source(&st.paths, b.model.as_deref(), b.path.as_deref()).map_err(err400)?;
     let (paths, free_fn) = (st.paths.clone(), st.downloads.free_space_fn());
     let allow = b.allow_requantize;
-    let prep = tokio::task::spawn_blocking(move || crate::download::quantize_job::prepare(&paths, src, q, allow, &*free_fn)).await.map_err(err500)?.map_err(err400)?;
+    let overrides = crate::download::quantize_job::parse_overrides(&b.overrides).map_err(err400)?;
+    let imatrix = b.imatrix.clone();
+    let prep = tokio::task::spawn_blocking(move || crate::download::quantize_job::prepare(&paths, src, q, allow, overrides, &imatrix, &*free_fn)).await.map_err(err500)?.map_err(err400)?;
     let out = prep.out_name.clone();
     let threads = st.settings.read().await.threads as usize;
     let (id, seq) = st.downloads.start_quantize(prep, q, allow, threads).map_err(|e| (StatusCode::CONFLICT, e))?;

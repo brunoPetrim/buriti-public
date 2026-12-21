@@ -209,7 +209,7 @@ async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings) -> bool {
             Ok(sp) => {
                 pre.extend(sp.prefill_tps());
                 gen.extend(sp.gen_tps());
-                j.line("mlx", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {} tokens generated in {:.2} s", f.id, round + 1, sp.prompt_tokens, sp.ttft_s, sp.gen_tokens, sp.last_s - sp.ttft_s));
+                j.line("mlx", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {}", f.id, round + 1, sp.prompt_tokens, sp.ttft_s, sp.round_line()));
             }
             Err(e) if is_stop(&e) => {
                 ctx.stop_engine().await;

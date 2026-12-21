@@ -166,6 +166,8 @@ fn family(t: ColType) -> u8 {
 struct Ctx<'a> {
     t: &'a Table,
     nodes: usize,
+    /// The names the query gives to its own select items with "as" (so a refusal can say "that is an alias, not a column").
+    aliases: Vec<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -178,8 +180,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn column_names(&self) -> String {
-        let names: Vec<String> = self.t.cols.iter().take(40).map(|c| format!("\"{}\"", c.name)).collect();
+        let names: Vec<String> = self.t.cols.iter().take(40).map(|c| format!("\"{}\" ({})", c.name, c.ty.name())).collect();
         names.join(", ")
+    }
+
+    fn number_column_names(&self) -> String {
+        let names: Vec<String> = self.t.cols.iter().filter(|c| c.ty.is_num()).take(20).map(|c| format!("\"{}\"", c.name)).collect();
+        if names.is_empty() {
+            "(this table has no number column)".to_string()
+        } else {
+            names.join(", ")
+        }
     }
 
     fn expr(&mut self, j: &J, depth: usize) -> R<(Expr, ColType)> {
@@ -193,7 +204,14 @@ impl<'a> Ctx<'a> {
             let name = c.as_str().ok_or("\"col\" must be the name of a column (text)")?;
             return match self.t.find(name) {
                 Some(i) => Ok((Expr::Col(i), self.t.cols[i].ty)),
-                None => Err(format!("unknown column \"{name}\"; the columns are: {}", self.column_names())),
+                None => {
+                    let alias = if self.aliases.iter().any(|a| a.trim().to_lowercase() == name.trim().to_lowercase()) {
+                        format!(" (\"{name}\" is a name you gave a select item with \"as\", not a column of the table; use the real column inside the aggregate)")
+                    } else {
+                        String::new()
+                    };
+                    Err(format!("unknown column \"{name}\"{alias}; the columns are: {}", self.column_names()))
+                }
             };
         }
         if let Some(l) = m.get("lit") {
@@ -430,8 +448,9 @@ fn agg_word(a: Agg) -> &'static str {
 pub fn check(j: &J, t: &Table) -> R<Query> {
     let m = j.as_object().ok_or("the query must be a JSON object with a \"select\" list")?;
     only_keys(m, &["select", "where", "group_by", "order_by", "limit"], "query")?;
-    let mut cx = Ctx { t, nodes: 0 };
     let sel = m.get("select").and_then(J::as_array).ok_or("the query needs a \"select\" list")?;
+    let aliases: Vec<String> = sel.iter().filter_map(|it| it.get("as").and_then(J::as_str)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let mut cx = Ctx { t, nodes: 0, aliases };
     if sel.is_empty() || sel.len() > MAX_SELECT {
         return Err(format!("\"select\" needs 1 to {MAX_SELECT} items"));
     }
@@ -450,7 +469,7 @@ pub fn check(j: &J, t: &Table) -> R<Query> {
         }
     }
     let mut select: Vec<Item> = Vec::new();
-    for it in sel {
+    for (item_no, it) in sel.iter().enumerate() {
         let im = it.as_object().ok_or("a select item must be an object like {\"expr\": {\"col\": \"Name\"}}")?;
         only_keys(im, &["agg", "expr", "as"], "select item")?;
         let agg = match im.get("agg") {
@@ -473,7 +492,12 @@ pub fn check(j: &J, t: &Table) -> R<Query> {
             return Err("a select item needs \"expr\" (a value) or \"agg\" (an aggregate)".to_string());
         }
         if matches!(agg, Some(a) if a != Agg::Count) && typed.is_none() {
-            return Err("this aggregate needs \"expr\"; only count can work without it".to_string());
+            return Err(format!(
+                "this aggregate needs \"expr\"; only count can work without it (select item {}: write {{\"agg\":\"{}\",\"as\":\"name\",\"expr\":{{\"col\":\"Column\"}}}} with one of the number columns: {})",
+                item_no + 1,
+                im.get("agg").and_then(J::as_str).unwrap_or("sum"),
+                cx.number_column_names()
+            ));
         }
         let ty = match (agg, &typed) {
             (Some(Agg::Count), _) => ColType::Int,
@@ -524,7 +548,7 @@ pub fn check(j: &J, t: &Table) -> R<Query> {
             if it.agg.is_none() {
                 let e = it.expr.as_ref().ok_or("a select item needs \"expr\" or \"agg\"")?;
                 if !group_by.contains(e) {
-                    return Err(format!("\"{}\" is not an aggregate and is not in \"group_by\"; add it to \"group_by\" or use an aggregate", it.name));
+                    return Err(format!("\"{}\" is not an aggregate and is not in \"group_by\"; add it to \"group_by\" or use an aggregate (for a total of a column write {{\"agg\":\"sum\",\"as\":\"total\",\"expr\":{{\"col\":\"Column\"}}}} instead of the bare column)", it.name));
                 }
             }
         }
@@ -542,7 +566,7 @@ pub fn check(j: &J, t: &Table) -> R<Query> {
             let want = by.trim().to_lowercase();
             let col = select.iter().position(|s| s.name.to_lowercase() == want).ok_or_else(|| {
                 let names: Vec<String> = select.iter().map(|s| format!("\"{}\"", s.name)).collect();
-                format!("\"order_by\" refers to \"{by}\", which is not a select item; the select items are: {}", names.join(", "))
+                format!("\"order_by\" refers to \"{by}\", which is not a select item; the select items are: {} (write \"by\" exactly as one of these names; a name comes from \"as\")", names.join(", "))
             })?;
             order_by.push(Order { col, desc: om.get("desc").and_then(J::as_bool).unwrap_or(false) });
         }

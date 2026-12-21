@@ -99,7 +99,9 @@ async function suiteA11y(be, app, R, check) {
       const f2 = await activeId();
       kc(`sub-tabs (${lang}): the "previous" arrow goes back`, s2 && f2 === "mt-gguf", `selected ${s2}, focus on #${f2}`);
       await be.key("End"); await sleep(200);
-      const endOk = (await activeId()) === "mt-img";
+      // the last sub-tab is Video generation (MLX_SUBS in web/index.html); the run of 2026-12-21 failed in 5 of 5 browsers because this still said mt-img
+      const lastTab = await be.ev("(function(){const t=[...document.querySelectorAll('#mlx-tablist [role=tab]')];return t.length?t[t.length-1].id:''})()");
+      const endOk = (await activeId()) === lastTab && lastTab === "mt-vid";
       await be.key("Home"); await sleep(200);
       const homeId = await activeId();
       kc(`sub-tabs (${lang}): End goes to the last tab, Home to the first`, endOk && homeId === "mt-gguf", `End ok ${endOk}, Home focus on #${homeId}`);

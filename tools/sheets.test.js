@@ -101,7 +101,68 @@ function sigScenario(X) {
   assert.deepEqual(X.planLines(null), []);
 }
 
-const SCENARIOS = { kindScenario, openScenario, pathScenario, askScenario, alignScenario, schemaScenario, noteScenario, sigScenario };
+function smallScenario(X) {
+  const GB = 1024 * 1024 * 1024;
+  // the notice goes with every refusal of the checks, and only with those (not with a file or engine error)
+  assert.equal(X.isRefusal(JSON.stringify({ code: "err_sheet_query", args: ["x"], en: "e" })), true);
+  assert.equal(X.isRefusal(JSON.stringify({ code: "err_sheet_model", args: [], en: "e" })), true);
+  assert.equal(X.isRefusal(JSON.stringify({ code: "err_sheet_big", args: ["10"], en: "e" })), false);
+  assert.equal(X.isRefusal("The engine is not ready."), false);
+  assert.equal(X.isRefusal(null), false);
+  assert.equal(X.showSmallNote({ refused: true }), true);
+  assert.equal(X.showSmallNote({ refused: false }), false);
+  // on the first attach only a model under 2 GB (exactly 2 GB is not small); an unknown size says nothing
+  assert.equal(X.showSmallNote({ firstAttach: true, bytes: 1.2 * GB }), true);
+  assert.equal(X.showSmallNote({ firstAttach: true, bytes: 2 * GB }), false);
+  assert.equal(X.showSmallNote({ firstAttach: true, bytes: 4.5 * GB }), false);
+  assert.equal(X.showSmallNote({ firstAttach: true, bytes: null }), false);
+  assert.equal(X.showSmallNote({ firstAttach: false, bytes: 1 * GB }), false);
+  // the size of the model that is set: from the list, not from a path, not when unknown
+  const list = [{ name: "a.gguf", size: 700 * 1024 * 1024 }, { name: "b.gguf", size: 5 * GB }];
+  assert.equal(X.modelBytes({ model: "a.gguf" }, list), 700 * 1024 * 1024);
+  assert.equal(X.modelBytes({ model: "b.gguf" }, list), 5 * GB);
+  assert.equal(X.modelBytes({ model: "a.gguf", model_path: "C:/x/y.gguf" }, list), null);
+  assert.equal(X.modelBytes({ model: "c.gguf" }, list), null);
+  assert.equal(X.modelBytes({ model: "a.gguf" }, null), null);
+  assert.equal(X.modelBytes(null, list), null);
+  // what the program repaired
+  assert.deepEqual(X.repairLines({ repairs: ["a", 5] }), ["a", "5"]);
+  assert.deepEqual(X.repairLines({}), []);
+  assert.deepEqual(X.repairLines(null), []);
+  const a = { answer: "x", plain: ["p"], columns: [], rows: [["1"]], total_rows: 1, matched: 1, retried: false, used: [], repairs: [] };
+  assert.notEqual(X.resultSig(a), X.resultSig({ ...a, repairs: ["fixed"] }), "a repaired result repaints so the repairs are shown");
+}
+
+// A34: the evidence that comes with every answer, the warning when the query leaves out what the question names, the choice of a column
+function evidenceScenario(X) {
+  assert.deepEqual(X.warningLines({ warnings: ["a", 5] }), ["a", "5"]);
+  assert.deepEqual(X.warningLines({}), []);
+  assert.deepEqual(X.warningLines(null), []);
+  const res = { cols_used: [{ name: "Amount", type: "decimal", roles: ["aggregate"] }, { name: "Region", type: "text", roles: ["filter", "group", "unknown"] }, { name: "Product", type: "text", roles: ["shown"] }] };
+  assert.deepEqual(X.colsUsedModel(res), [
+    { name: "Amount", type: "decimal", roleKeys: ["sheet_role_aggregate"] },
+    { name: "Region", type: "text", roleKeys: ["sheet_role_filter", "sheet_role_group"] },
+    { name: "Product", type: "text", roleKeys: ["sheet_role_shown"] },
+  ]);
+  assert.deepEqual(X.colsUsedModel(null), []);
+  assert.deepEqual(X.matchedNote({ matched: 2, table_rows: 4 }), { key: "sheet_matched", vars: { matched: "2", total: "4" } });
+  assert.deepEqual(X.matchedNote({ matched: 4, table_rows: 4 }), { key: "sheet_matched_all", vars: { matched: "4", total: "4" } });
+  assert.equal(X.matchedNote({ matched: 0, table_rows: 4 }).key, "sheet_matched", "zero rows matched is a number too");
+  assert.equal(X.matchedNote({ matched: 2 }), null);
+  assert.equal(X.matchedNote(null), null);
+  assert.equal(X.chooseOf({ choose: null }), null);
+  assert.equal(X.chooseOf({}), null);
+  assert.equal(X.chooseOf({ choose: { word: "date", options: [] } }), null, "no options, no choice to show");
+  assert.deepEqual(X.chooseOf({ choose: { word: "date", options: [{ name: "Order Date", type: "date" }, { name: "Ship Date", type: "date" }] } }), { word: "date", options: [{ name: "Order Date", type: "date" }, { name: "Ship Date", type: "date" }] });
+  assert.equal(X.chooseQuestion(" latest date ", "date", "Order Date"), 'latest date (date: "Order Date")');
+  assert.equal(X.whyNotAsk({ info: { id: "a" }, question: X.chooseQuestion("latest date", "date", "Order Date"), busy: false }), "", "the amended question can be asked");
+  const a = { answer: "x", plain: ["p"], columns: [], rows: [["1"]], total_rows: 1, matched: 1, retried: false, used: [], repairs: [], warnings: [], cols_used: [], table_rows: 1, choose: null };
+  assert.notEqual(X.resultSig(a), X.resultSig({ ...a, warnings: ["w"] }), "a warning repaints the card");
+  assert.notEqual(X.resultSig(a), X.resultSig({ ...a, cols_used: [{ name: "A", type: "text", roles: [] }] }));
+  assert.notEqual(X.resultSig(a), X.resultSig({ ...a, choose: { word: "d", options: [{ name: "A", type: "date" }] } }));
+}
+
+const SCENARIOS = { kindScenario, openScenario, pathScenario, askScenario, alignScenario, schemaScenario, noteScenario, sigScenario, smallScenario, evidenceScenario };
 for (const [name, fn] of Object.entries(SCENARIOS)) test("the logic: " + name, () => fn(L));
 
 // ------------------------------------------------------------------------------------------------ planted bugs (each must be caught)
@@ -117,6 +178,20 @@ const PLANTS = [
   ["empty examples are kept", '.filter((x) => x !== "")', "", "schemaScenario"],
   ["the used note never says all", "shown < total ?", "shown <= total ?", "noteScenario"],
   ["a cut result is not announced", "res.total_rows > shown", "res.total_rows < shown", "noteScenario"],
+  ["a refusal of another kind gets the notice", 'o.code === "err_sheet_query" || o.code === "err_sheet_model"', 'o.code === "err_sheet_query" || o.code === "err_sheet_model" || o.code === "err_sheet_big"', "smallScenario"],
+  ["exactly 2 GB counts as small", "o.bytes < SMALL_MODEL_BYTES", "o.bytes <= SMALL_MODEL_BYTES", "smallScenario"],
+  ["a model chosen by path is measured by name", "settings.model_path ||", "", "smallScenario"],
+  ["the notice shows on every attach, not only the first", "!!o.firstAttach &&", "", "smallScenario"],
+  ["repairs do not repaint", "res.matched, res.retried, res.repairs,", "res.matched, res.retried,", "smallScenario"],
+  ["warnings are not read", "((res && res.warnings) || [])", "((res && res.warning) || [])", "evidenceScenario"],
+  ["a filter column is called a group column", 'filter: "sheet_role_filter"', 'filter: "sheet_role_group"', "evidenceScenario"],
+  ["a role that is not known breaks the table", ".filter(Boolean) }))", " }))", "evidenceScenario"],
+  ["all rows matched is never said", "res.matched === res.table_rows ?", "res.matched !== res.table_rows ?", "evidenceScenario"],
+  ["a missing row count is made up", "res.matched == null || res.table_rows == null", "res.matched == null", "evidenceScenario"],
+  ["a choice without options is shown", "|| !c.options.length) return null", ") return null", "evidenceScenario"],
+  ["the amended question names the word, not the column", "+ col + '\")'", "+ word + '\")'", "evidenceScenario"],
+  ["warnings do not repaint", "(res.used || []).length, res.warnings, res.cols_used,", "(res.used || []).length, res.cols_used,", "evidenceScenario"],
+  ["a choice does not repaint", "res.table_rows, res.choose]", "res.table_rows]", "evidenceScenario"],
   ["a different row does not repaint", "res.columns, res.rows, res.total_rows", "res.columns, res.total_rows", "sigScenario"],
 ];
 for (const [name, from, to, scen] of PLANTS) {
@@ -150,7 +225,7 @@ test("every text the panel asks for has an English text, and the placeholders ma
     for (const n of names) assert.ok(keys[m[1]].includes("{" + n + "}"), `${m[1]} lacks {${n}} (the code passes it)`);
   }
   // the notes built by usedNote/resultNote carry their placeholders
-  for (const [k, ph] of [["sheet_used_part", "shown"], ["sheet_used_part", "total"], ["sheet_used_all", "total"], ["sheet_result_cut", "shown"], ["sheet_result_cut", "total"], ["sheet_size", "rows"], ["sheet_size", "cols"], ["sheet_opened", "rows"], ["sheet_done", "n"]]) {
+  for (const [k, ph] of [["sheet_used_part", "shown"], ["sheet_used_part", "total"], ["sheet_used_all", "total"], ["sheet_result_cut", "shown"], ["sheet_result_cut", "total"], ["sheet_matched", "matched"], ["sheet_matched", "total"], ["sheet_matched_all", "total"], ["sheet_choose", "word"], ["sheet_choose_use", "name"], ["sheet_size", "rows"], ["sheet_size", "cols"], ["sheet_opened", "rows"], ["sheet_done", "n"]]) {
     assert.ok(keys[k].includes("{" + ph + "}"), `${k} lacks {${ph}}`);
   }
 });
@@ -183,6 +258,10 @@ test("the page rules hold", () => {
   assert.ok(/caption/.test(SRC) && /scope: "col"/.test(SRC), "tables have a caption and column headers");
   assert.ok(/@media \(max-width:600px\)/.test(SRC), "the phone layout is there");
   assert.ok(SRC.includes("sheet_computed"), "the answer says it is computed by the program");
+  assert.ok(/h\("p", \{ class: "hint", id: "sheet-small", hidden: "" \}\)/.test(SRC), "the small-model notice is a paragraph, hidden until needed");
+  assert.ok(SRC.includes('t("sheet_small_note")') && SRC.includes('t("sheet_repairs_h")'), "the new texts are used");
+  assert.ok(SRC.includes('t("sheet_warn_h")') && SRC.includes('t("sheet_cols_cap")') && SRC.includes('t("sheet_role_h")'), "the evidence texts are used (A34)");
+  assert.ok(/h\("button", \{ class: "btn sec sm", type: "button" \}, o\.name/.test(SRC), "the choice of a column is made of real buttons");
 });
 
 test("the wiring: script tag, route, development list, language change", () => {

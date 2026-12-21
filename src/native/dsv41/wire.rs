@@ -14,6 +14,8 @@ use crate::native::{
 };
 
 pub(super) fn load(g: Gguf) -> Result<Model, String> {
+    // A34: refuse before binding when the free memory cannot hold the weights (`dsv41/memplan.rs`)
+    crate::native::dsv41::memplan::check_file(&g)?;
     let w = Dsv41::bind(&g)?;
     let tok = Tokenizer::from_gguf(&g)?;
     let c = &w.cfg;
@@ -70,6 +72,7 @@ pub(super) fn load(g: Gguf) -> Result<Model, String> {
         glm: None,
         bl3: None,
         ds41: Some(w),
+        nh: None,
         kv_q8: AtomicBool::new(false),
     })
 }

@@ -49,9 +49,14 @@ mod pipeline_run;
 mod stage_client;
 mod stage_service;
 mod image;
+mod imatrix;
+#[allow(dead_code)] // the generic chat path (A33) uses part of it; the rest is the interpreter API
+mod jinja;
 mod jsonschema;
 mod llama_opts;
 mod lora_api;
+#[cfg(test)]
+mod quantize_api_tests;
 mod lora_child;
 mod lora_data;
 mod lora_job;
@@ -66,6 +71,7 @@ mod netfail;
 mod native;
 mod offline_kit;
 mod ollama;
+mod ollama_delete; // A35-DECIDE: DELETE /api/delete
 mod openai;
 mod v1_swap;
 mod webdev;
@@ -133,6 +139,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // LoRA training child (A25-LORACHILD): the real trainer runs here so that a bug of it cannot take the app down.
     if std::env::args_os().nth(1).is_some_and(|a| a == lora_child::CHILD_ARG) {
         std::process::exit(lora_child::child_main());
+    }
+    // Importance-matrix child (A33-IMATRIX): the calibration runs here so that a bug of the model code cannot take the app down.
+    if std::env::args_os().nth(1).is_some_and(|a| a == imatrix::child::CHILD_ARG) {
+        std::process::exit(imatrix::child::child_main());
     }
     // `buriti --gpu-info [--json]` (G1, D62): lists GPU adapters and exits; also used as the isolated child of /api/system.
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu::GPU_INFO_ARG) {

@@ -1,10 +1,10 @@
-//! Which tensors get quantized and to which format: the mix rules of `llama-quantize` (llama.cpp tag b12606,
+//! Which tensors get quantized and to which format: the mix rules of `llama-quantize` (llama.cpp tag b13526,
 //! src/llama-quant.cpp, MIT licence, (c) 2023-2026 The ggml authors; see THIRD-PARTY-NOTICES.txt), reduced to the
-//! file types this module offers (Q8_0, Q4_0, Q5_0, Q4_K_M, Q5_K_M) and to the rules that do not depend on an
+//! file types this module offers (see `QType`) and to the rules that do not depend on an
 //! architecture this project cannot run. The counters (`i_attention_wv`, `i_ffn_down`) advance in the same order as
 //! ggml's: tensors sorted by (layer, name), and only for tensors that are allowed to be quantized.
 
-use super::QType;
+use super::{plant, QType};
 use crate::errcode::coded;
 use crate::native::gguf::Dtype;
 
@@ -148,6 +148,8 @@ pub struct Hparams {
     pub n_layer: usize,
     pub n_expert: u32,
     pub is_70b: bool,
+    /// `n_head / n_head_kv` of the first layer (0 when unknown): llama.cpp's `hparams.n_gqa()`
+    pub n_gqa: u32,
 }
 
 /// The state ggml keeps while it walks the tensors.
@@ -156,16 +158,18 @@ pub struct State {
     pub i_attention_wv: usize,
     pub i_ffn_down: usize,
     pub has_tied_embeddings: bool,
+    /// an importance matrix was given (`qs.has_imatrix`): it changes the early `ffn_down` layers of IQ4_NL, Q4_0 and Q5_0
+    pub has_imatrix: bool,
 }
 
 fn use_more_bits(i: usize, n: usize) -> bool {
     i < n / 8 || i >= 7 * n / 8 || (i - n / 8) % 3 == 2
 }
 
-/// `llama_tensor_get_type_impl` for the file types of `QType`; `ne0` is the row length of the tensor.
+/// `llama_tensor_get_type_impl` (tag b13526) for the file types of `QType`; `ne0` is the row length of the tensor.
 pub fn select(q: QType, name: &str, ne0: u64, cat: Cat, hp: &Hparams, st: &mut State) -> Result<Dtype, String> {
+    use QType::*;
     let mut new = q.default_type();
-    let k_mix = matches!(q, QType::Q4KM | QType::Q5KM);
     if cat == Cat::Output || (st.has_tied_embeddings && cat == Cat::TokenEmbd) {
         let blck = new.block().0 as u64;
         if hp.arch == "falcon" || ne0 % blck != 0 {
@@ -176,8 +180,15 @@ pub fn select(q: QType, name: &str, ne0: u64, cat: Cat, hp: &Hparams, st: &mut S
     } else if cat == Cat::TokenEmbd {
         // no change for these file types
     } else if is_attn_v(cat) {
-        if k_mix && use_more_bits(st.i_attention_wv, st.n_attention_wv) {
-            new = Dtype::Q6K;
+        let wv_limit = if plant(4) { 3 } else { 2 }; // planted 4: Q3_K_M gives Q5_K to one attn_v tensor too many
+        match q {
+            Q2K => new = if hp.n_gqa >= 4 { Dtype::Q4K } else { Dtype::Q3K },
+            Q3KM => new = if st.i_attention_wv < wv_limit { Dtype::Q5K } else { Dtype::Q4K },
+            Q3KL => new = Dtype::Q5K,
+            IQ4NL if hp.n_gqa >= 4 => new = Dtype::Q5K,
+            Q4KM | Q5KM if use_more_bits(st.i_attention_wv, st.n_attention_wv) => new = Dtype::Q6K,
+            Q4KS if st.i_attention_wv < 4 => new = Dtype::Q5K,
+            _ => {}
         }
         if hp.is_70b && matches!(new, Dtype::Q3K | Dtype::Q4K) {
             new = Dtype::Q5K;
@@ -201,25 +212,56 @@ pub fn select(q: QType, name: &str, ne0: u64, cat: Cat, hp: &Hparams, st: &mut S
             st.i_ffn_down
         };
         let n_layer = hp.n_layer;
-        if q == QType::Q4KM {
-            if hp.arch == "falcon" {
+        let falcon = hp.arch == "falcon";
+        match q {
+            Q2K => new = Dtype::Q3K,
+            Q3KM => {
                 new = if i_layer < n_layer / 16 {
-                    Dtype::Q6K
-                } else if use_more_bits(i_layer, n_layer) {
                     Dtype::Q5K
-                } else {
+                } else if !falcon || use_more_bits(i_layer, n_layer) {
                     Dtype::Q4K
-                };
-            } else if use_more_bits(i_layer, n_layer) {
-                new = Dtype::Q6K;
+                } else {
+                    Dtype::Q3K
+                }
             }
-        } else if q == QType::Q5KM && use_more_bits(i_layer, n_layer) {
-            new = Dtype::Q6K;
+            Q3KL => new = if falcon { Dtype::Q4K } else { Dtype::Q5K },
+            Q4KM => {
+                if falcon {
+                    new = if i_layer < n_layer / 16 {
+                        Dtype::Q6K
+                    } else if use_more_bits(i_layer, n_layer) {
+                        Dtype::Q5K
+                    } else {
+                        Dtype::Q4K
+                    };
+                } else if use_more_bits(i_layer, n_layer) {
+                    new = Dtype::Q6K;
+                }
+            }
+            IQ4NL if i_layer < n_layer / 8 && (!st.has_imatrix || plant(6)) => new = Dtype::Q5K,
+            Q5KM if use_more_bits(i_layer, n_layer) => new = Dtype::Q6K,
+            Q4KS if !falcon && i_layer < n_layer / 8 => new = Dtype::Q5K,
+            // safeguard against the instability of the first ffn_down layers with Q4_0/Q5_0 even when an imatrix is used
+            Q4_0 | Q5_0 if st.has_imatrix && !plant(5) && i_layer < n_layer / 8 => new = if q == Q4_0 { Dtype::Q4_1 } else { Dtype::Q5_1 },
+            _ => {}
         }
         st.i_ffn_down += 1;
     } else if cat == Cat::AttnOutput {
-        if hp.arch != "falcon" && hp.n_expert == 8 && q == QType::Q4KM {
-            new = Dtype::Q5K;
+        if hp.arch != "falcon" {
+            if hp.n_expert == 8 {
+                if matches!(q, Q2K | Q3KS | Q3KM | IQ4NL | Q4KS | Q4KM) {
+                    new = Dtype::Q5K;
+                }
+            } else {
+                match q {
+                    Q2K => new = Dtype::Q3K,
+                    Q3KM => new = Dtype::Q4K,
+                    Q3KL => new = Dtype::Q5K,
+                    _ => {}
+                }
+            }
+        } else if q == Q3KL {
+            new = Dtype::Q4K;
         }
     }
     Ok(new)
@@ -233,6 +275,7 @@ pub fn fallback(target: Dtype, ne0: u64) -> (Dtype, bool) {
         return (target, false);
     }
     let r = match target {
+        Dtype::Q2K | Dtype::Q3K => Dtype::Q4_0,
         Dtype::Q4K => Dtype::Q5_0,
         Dtype::Q5K => Dtype::Q5_1,
         Dtype::Q6K => Dtype::Q8_0,

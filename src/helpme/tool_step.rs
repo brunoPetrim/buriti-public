@@ -193,7 +193,7 @@ pub async fn run(ctx: &Ctx, me: &Target, group: Option<&str>) -> bool {
     let j = &ctx.job;
     const NAME: &str = "tool round trip";
     let support = crate::server::active(&ctx.st).await.tool_support();
-    if !matches!(support, ToolSupport::Yes(_)) {
+    if !matches!(support, ToolSupport::Yes(_) | ToolSupport::Generic(_)) {
         j.item("models", Status::Skipped, NAME, "not applicable: this model has no tool calling in the own engine (its chat template has none, or the engine is not the own engine)", group);
         return false;
     }

@@ -18,6 +18,19 @@
 
 use super::{ggml_tables::*, gguf::Dtype, kernels::Act, quant::f16_to_f32};
 
+/// Test only: `BURITI_PLANT_A32_IQWIDE=<n>` plants defect `n` in the wide IQ kernel and its callers (`quant_ik_wide.rs`); never true outside the tests.
+#[cfg(test)]
+pub(super) fn plant(n: u32) -> bool {
+    // The variable only comes from outside (the planted-defect runs of the built test executable), so it is constant for the
+    // process: read it once. Reading it on every call made a kernel call cost about 10 microseconds in the test build.
+    static V: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A32_IQWIDE").ok().and_then(|v| v.parse::<u32>().ok())) == Some(n)
+}
+#[cfg(not(test))]
+pub(super) fn plant(_n: u32) -> bool {
+    false
+}
+
 #[inline(always)]
 fn f16_at(b: &[u8], i: usize) -> f32 {
     f16_to_f32(u16::from_le_bytes([b[i], b[i + 1]]))
@@ -864,6 +877,62 @@ mod x86 {
         acc
     }
 
+    /// Like [`dot`] with `N = 8`, for `a.len()` = 8, 16, 24 or 32 activations in ONE pass: each block of the row is decoded once (the
+    /// 8 chunks of int8 weights and the scale vectors are kept on the stack) and then multiplied by every group of 8 activations.
+    /// Per activation the integer sum of a block is exact and the float step `acc += dx * (d * sum)` is the same operation in the
+    /// same block order as in `dot`, so `out[k]` is bit-identical to `dot::<8>` (and to `dot::<1>`) of activation `k`.
+    /// `T` is one of the IQ formats with 256-element blocks and no minimum term (not Q2_K, not IQ4_NL).
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub(super) unsafe fn dot_wide<const T: u8, const C: usize>(row: &[u8], a: &[&Act], out: &mut [f32]) {
+        let (be, bb) = shape(T);
+        debug_assert_eq!(C, be / 32);
+        let m = a.len();
+        assert!(m >= 8 && m % 8 == 0 && m <= 32 && out.len() >= m);
+        let nb = row.len() / bb;
+        for x in a {
+            assert!(x.q.len() >= nb * be && x.d.len() >= nb);
+        }
+        let (p1, p2, p3, p5) = (plant(1), plant(2), plant(3), plant(5));
+        let ng = m / 8;
+        let mut accv = [_mm256_setzero_ps(); 4];
+        for (i, blk) in row.chunks_exact(bb).enumerate() {
+            let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
+            let (d, _dmin) = scales::<T>(blk, &mut sc, &mut min);
+            let mut w = [_mm256_setzero_si256(); C];
+            let mut scv = [_mm256_setzero_si256(); C];
+            for c in 0..C {
+                w[c] = chunk::<T, true>(blk, c);
+                let hi = if p1 && c == C - 1 { sc[2 * c] } else { sc[2 * c + 1] };
+                scv[c] = _mm256_set_m128i(_mm_set1_epi16(hi), _mm_set1_epi16(sc[2 * c]));
+            }
+            if p5 && i == 0 {
+                continue;
+            }
+            let dv = _mm256_set1_ps(d);
+            for gi in 0..ng {
+                let base = if p2 && gi > 0 { 0 } else { 8 * gi };
+                let xp: [*const i8; 8] = std::array::from_fn(|n| a[base + n].q.as_ptr().add(i * be));
+                let mut s = [_mm256_setzero_si256(); 8];
+                for c in 0..C {
+                    let abs = _mm256_abs_epi8(w[c]);
+                    for n in 0..8 {
+                        let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                        // |w| (unsigned, <= 127) times x with the sign of w: pairs fit in i16
+                        let p = _mm256_maddubs_epi16(abs, _mm256_sign_epi8(xv, w[c]));
+                        s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(p, scv[c]));
+                    }
+                }
+                let t = _mm256_mul_ps(dv, _mm256_cvtepi32_ps(reduce8(&s)));
+                let g = |n: usize| *a[if p3 { 8 * gi } else { 8 * gi + n }].d.get_unchecked(i);
+                let dx = _mm256_set_ps(g(7), g(6), g(5), g(4), g(3), g(2), g(1), g(0));
+                accv[gi] = _mm256_add_ps(accv[gi], _mm256_mul_ps(dx, t));
+            }
+        }
+        for gi in 0..ng {
+            _mm256_storeu_ps(out.as_mut_ptr().add(8 * gi), accv[gi]);
+        }
+    }
+
     /// The decoder and multiply as they were before the Q2_K/Q3_K work (kept as the oracle and as the baseline of the
     /// benchmark; the tests require its results to be bit-identical to [`dot`]).
     #[cfg(test)]
@@ -917,9 +986,40 @@ mod x86 {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn has_avx2() -> bool {
+pub(super) fn has_avx2() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+}
+
+/// One row of weights times 8, 16, 24 or 32 activations in a single pass (each block decoded once for all of them), for the IQ
+/// formats with 256-element blocks other than IQ4_NL, on AVX2. Returns `false` (and writes nothing) when it does not apply: the
+/// caller then uses `dot::<8>` in groups. The results are bit-identical to those (see `dot_wide` in `x86`).
+pub(super) fn dot_wide(dtype: Dtype, row: &[u8], a: &[&Act], out: &mut [f32]) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if a.len() >= 8 && a.len() % 8 == 0 && a.len() <= 32 && out.len() >= a.len() && has_avx2() {
+            macro_rules! go {
+                ($t:ident) => {{
+                    // SAFETY: only called after AVX2, FMA and F16C were detected; lengths are asserted inside.
+                    unsafe { x86::dot_wide::<$t, 8>(row, a, out) };
+                    return true;
+                }};
+            }
+            match dtype {
+                Dtype::IQ4XS => go!(T_IQ4XS),
+                Dtype::IQ3XXS => go!(T_IQ3XXS),
+                Dtype::IQ3S => go!(T_IQ3S),
+                Dtype::IQ2XXS => go!(T_IQ2XXS),
+                Dtype::IQ2XS => go!(T_IQ2XS),
+                Dtype::IQ2S => go!(T_IQ2S),
+                Dtype::IQ1S => go!(T_IQ1S),
+                Dtype::IQ1M => go!(T_IQ1M),
+                _ => {}
+            }
+        }
+    }
+    let _ = (&dtype, &row, &a, &out);
+    false
 }
 
 /// The scalar kernel of Q2_K and Q3_K on every CPU, whatever the features: the oracle that the NEON kernels

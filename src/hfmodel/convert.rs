@@ -434,6 +434,9 @@ pub fn convert(dir: &Path, output: &Path, opts: &ConvertOpts) -> Result<Report, 
                     }) as Arc<dyn Fn(quantize::Progress) + Send + Sync>
                 }),
                 slab_elems: 0,
+                // the provenance names the folder the model came from, not the temporary float file
+                source_name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                ..Default::default()
             };
             let rep = quantize::run(&tmp, output, q, &qopts).map_err(|e| {
                 if crate::errcode::code_of(&e).as_deref() == Some("err_quant_cancelled") {
@@ -460,13 +463,7 @@ pub fn approx_quant_bytes(float_total: u64, dir: &Path, q: QType) -> Result<u64,
     let hp = parse_hp(&cfg)?;
     let st = StDir::open(dir)?;
     let items = plan(&hp, &st, quant_default(&cfg)?, None)?;
-    let bpw = match q {
-        QType::Q8_0 => 8.5,
-        QType::Q5_0 => 5.5,
-        QType::Q4_0 => 4.5,
-        QType::Q4KM => 4.9,
-        QType::Q5KM => 5.7,
-    };
+    let bpw = q.approx_bpw();
     let (mut two_d, mut rest) = (0f64, 0f64);
     for it in &items {
         let n: usize = it.dims.iter().product();

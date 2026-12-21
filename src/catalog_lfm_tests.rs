@@ -155,3 +155,49 @@ fn a24_liquid_q8_rows_are_pinned() {
         assert_eq!((a.name.as_str(), a.layers, a.kv_full, a.kv_local, a.window, a.state_bytes, a.ctx_train), (a4.name.as_str(), a4.layers, a4.kv_full, a4.kv_local, a4.window, a4.state_bytes, a4.ctx_train), "{id}");
     }
 }
+
+/// A35 (item 99): the LFM2-MoE rows are EXPERIMENTAL (not native, listed in NATIVE_EXPERIMENTAL), pinned (sizes and hashes read from the Hub API), they carry the
+/// licence limit like the other Liquid rows and have a layout row for the memory check. `BURITI_PLANT_A35_LFMMOECAT=<n>` (test only): 1 flips a hash digit,
+/// 2 changes a size, 3 makes a row native, 4 drops it from the experimental list (checked by the state), 5 changes the licence string, 6 drops the layout row.
+fn plant_moe() -> u8 {
+    std::env::var("BURITI_PLANT_A35_LFMMOECAT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[test]
+fn a35_lfm2moe_rows_are_pinned_and_experimental() {
+    // (id, file, size, sha256 (Hub API, LFS oid), min_ram, ctx_k, langs, layers, kv_layers, state_bytes, ctx_train)
+    let rows = [
+        ("lfm2-8b-a1b", "LFM2-8B-A1B-Q4_K_M.gguf", 5_044_779_712u64, "d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82", 10u32, 128u32, "8", 24u32, 6u32, 294_912u64, 128_000u32),
+        ("lfm2.5-8b-a1b", "LFM2.5-8B-A1B-Q4_K_M.gguf", 5_155_564_768, "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0", 10, 128, "8", 24, 6, 294_912, 128_000),
+        ("lfm2.5-24b-a2b", "LFM2.5-24B-A2B-Q4_K_M.gguf", 14_526_258_464, "d3334405b96228eb9908cdebb5c6194908f2da64282bda852afc3a3910c64e7d", 20, 128, "10", 40, 10, 491_520, 131_072),
+    ];
+    for (id, file, size, sha, ram, ctx_k, langs, layers, kv_layers, state, ctx_train) in rows {
+        let e = find(id).unwrap_or_else(|| panic!("{id} missing"));
+        let mut s = (e.size, e.sha256.to_string(), e.native, e.license);
+        match plant_moe() {
+            1 => s.1 = format!("0{}", &s.1[1..]),
+            2 => s.0 += 1,
+            3 => s.2 = true,
+            5 => s.3 = "Apache 2.0",
+            _ => {}
+        }
+        assert_eq!((e.file, s.0, s.1.as_str(), e.min_ram_gb, e.ctx_k, e.langs), (file, size, sha, ram, ctx_k, langs), "{id}");
+        assert!(hex(&s.1), "{id}");
+        assert_eq!(e.url, format!("https://huggingface.co/LiquidAI/{}-GGUF/resolve/main/{file}", file.trim_end_matches("-Q4_K_M.gguf")), "{id}");
+        assert!(!s.2 && native_state(e) == "experimental" && NATIVE_EXPERIMENTAL.contains(&id), "{id}: experimental, not native");
+        assert!(e.desc.starts_with("EXPERIMENTAL on the own engine") && e.desc.contains("never ran on this real file"), "{id}");
+        assert!(e.desc.contains("USD 10 million"), "{id}: the licence limit is in the text");
+        assert_eq!(s.3, "LFM Open License v1.0 (USD 10M revenue cap)", "{id}");
+        assert!(!e.non_commercial && !e.coding && !e.embedding && !e.rerank && !e.translation && e.provider == "Liquid AI", "{id}");
+        assert!(u64::from(e.min_ram_gb) * 1_000_000_000 > e.size + 4_000_000_000, "{id}: RAM for the file plus the work memory");
+        assert!(parts_for(id).is_none() && mmproj_for(id).is_none(), "{id}");
+        // a file above the 'Nos ajude' cut is not offered there
+        assert!(e.size > 2_500_000_000, "{id}");
+        let a = if plant_moe() == 6 { None } else { crate::fit_data::row_for(id) };
+        let a = a.unwrap_or_else(|| panic!("{id}: no fit_data row"));
+        assert_eq!((a.name.as_str(), a.layers, a.state_bytes, a.ctx_train), ("lfm2moe", layers, state, ctx_train), "{id}");
+        assert_eq!(layers - kv_layers, (state / (2048 * 2 * 4)) as u32, "{id}: one conv layer keeps 2048 x 2 taps x 4 bytes");
+    }
+    // the two 8B files are the same family: the 8B-A1B Q4_K_M is the smaller one
+    assert!(find("lfm2-8b-a1b").unwrap().size < find("lfm2.5-8b-a1b").unwrap().size);
+}

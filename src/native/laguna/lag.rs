@@ -320,6 +320,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         glm: None,
         bl3: None,
         ds41: None,
+        nh: None,
         attn_temp: None,
         q4x: None,
         kv_q8: std::sync::atomic::AtomicBool::new(false),

@@ -14,14 +14,14 @@ use crate::native::{gguf::Gguf, quant::dequant_block};
 
 // ------------------------------------------------------------------------------------------------ helpers
 
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         self.0 >> 33
     }
     /// roughly Gaussian (sum of 4 uniforms), sd about 0.58 * scale
-    fn gauss(&mut self, scale: f32) -> f32 {
+    pub(super) fn gauss(&mut self, scale: f32) -> f32 {
         let mut s = 0.0;
         for _ in 0..4 {
             s += (self.next() % 20001) as f32 / 10000.0 - 1.0;
@@ -30,31 +30,31 @@ impl Rng {
     }
 }
 
-fn tmp(name: &str) -> PathBuf {
+pub(super) fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join("buriti-quant-tests");
     std::fs::create_dir_all(&d).unwrap();
     d.join(format!("{}-{}", std::process::id(), name))
 }
 
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub(super) fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u64).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
 }
-fn kv_str(k: &str, v: &str) -> Vec<u8> {
+pub(super) fn kv_str(k: &str, v: &str) -> Vec<u8> {
     let mut e = Vec::new();
     put_str(&mut e, k);
     e.extend_from_slice(&8u32.to_le_bytes());
     put_str(&mut e, v);
     e
 }
-fn kv_raw(k: &str, ty: u32, v: &[u8]) -> Vec<u8> {
+pub(super) fn kv_raw(k: &str, ty: u32, v: &[u8]) -> Vec<u8> {
     let mut e = Vec::new();
     put_str(&mut e, k);
     e.extend_from_slice(&ty.to_le_bytes());
     e.extend_from_slice(v);
     e
 }
-fn kv_arr_str(k: &str, items: &[&str]) -> Vec<u8> {
+pub(super) fn kv_arr_str(k: &str, items: &[&str]) -> Vec<u8> {
     let mut e = Vec::new();
     put_str(&mut e, k);
     e.extend_from_slice(&9u32.to_le_bytes());
@@ -66,14 +66,14 @@ fn kv_arr_str(k: &str, items: &[&str]) -> Vec<u8> {
     e
 }
 
-struct T {
-    name: String,
-    dims: Vec<u64>,
-    ty: u32,
-    data: Vec<u8>,
+pub(super) struct T {
+    pub(super) name: String,
+    pub(super) dims: Vec<u64>,
+    pub(super) ty: u32,
+    pub(super) data: Vec<u8>,
 }
 
-fn f32_tensor(rng: &mut Rng, name: &str, dims: &[u64], scale: f32) -> T {
+pub(super) fn f32_tensor(rng: &mut Rng, name: &str, dims: &[u64], scale: f32) -> T {
     let n: u64 = dims.iter().product();
     let mut data = Vec::new();
     for _ in 0..n {
@@ -82,7 +82,7 @@ fn f32_tensor(rng: &mut Rng, name: &str, dims: &[u64], scale: f32) -> T {
     T { name: name.into(), dims: dims.to_vec(), ty: 0, data }
 }
 
-fn write_gguf(path: &Path, kvs: &[Vec<u8>], tensors: &[T], align: usize) {
+pub(super) fn write_gguf(path: &Path, kvs: &[Vec<u8>], tensors: &[T], align: usize) {
     let mut offs = Vec::new();
     let mut o = 0u64;
     for t in tensors {
@@ -99,7 +99,7 @@ fn write_gguf(path: &Path, kvs: &[Vec<u8>], tensors: &[T], align: usize) {
 }
 
 /// A small llama-like model: `layers` blocks, hidden `h`, ffn `f`.
-fn synthetic(path: &Path, layers: usize, h: u64, f: u64, with_output: bool) {
+pub(super) fn synthetic(path: &Path, layers: usize, h: u64, f: u64, with_output: bool) {
     let mut rng = Rng(7);
     let mut kvs = vec![
         kv_str("general.architecture", "llama"),
@@ -129,7 +129,7 @@ fn synthetic(path: &Path, layers: usize, h: u64, f: u64, with_output: bool) {
     write_gguf(path, &kvs, &ts, 32);
 }
 
-fn tensor_floats(g: &Gguf, name: &str) -> Vec<f32> {
+pub(super) fn tensor_floats(g: &Gguf, name: &str) -> Vec<f32> {
     let info = &g.tensors[name];
     let dt = Gguf::dtype_of(info).unwrap();
     let ne0 = info.dims[0];
@@ -143,14 +143,14 @@ fn tensor_floats(g: &Gguf, name: &str) -> Vec<f32> {
     out
 }
 
-fn rms(a: &[f32]) -> f64 {
+pub(super) fn rms(a: &[f32]) -> f64 {
     (a.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
 }
-fn rmse(a: &[f32], b: &[f32]) -> f64 {
+pub(super) fn rmse(a: &[f32], b: &[f32]) -> f64 {
     (a.iter().zip(b).map(|(x, y)| ((*x - *y) as f64).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
 }
 
-fn dequant_all(d: Dtype, bytes: &[u8]) -> Vec<f32> {
+pub(super) fn dequant_all(d: Dtype, bytes: &[u8]) -> Vec<f32> {
     let (be, bb) = d.block();
     let mut out = vec![0f32; bytes.len() / bb * be];
     for (b, o) in bytes.chunks_exact(bb).zip(out.chunks_exact_mut(be)) {
@@ -159,20 +159,20 @@ fn dequant_all(d: Dtype, bytes: &[u8]) -> Vec<f32> {
     out
 }
 
-fn quant(d: Dtype, x: &[f32]) -> Vec<u8> {
+pub(super) fn quant(d: Dtype, x: &[f32]) -> Vec<u8> {
     let mut out = vec![0u8; kernels::row_size(d, x.len())];
     kernels::quantize_row(d, x, &mut out);
     out
 }
 
-fn data(n: usize, seed: u64) -> Vec<f32> {
+pub(super) fn data(n: usize, seed: u64) -> Vec<f32> {
     let mut r = Rng(seed);
     (0..n).map(|_| r.gauss(1.0)).collect()
 }
 
 // ------------------------------------------------------------------------------------------------ (a) kernels
 
-fn h16(v: f32) -> [u8; 2] {
+pub(super) fn h16(v: f32) -> [u8; 2] {
     crate::native::f16::f32_to_f16(v).to_le_bytes()
 }
 
@@ -325,7 +325,7 @@ fn k_quants_recover_grid_data() {
 
 #[test]
 fn all_zero_and_constant_blocks_do_not_break() {
-    for dt in [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q5_1, Dtype::Q4K, Dtype::Q5K, Dtype::Q6K] {
+    for dt in [Dtype::Q8_0, Dtype::Q4_0, Dtype::Q5_0, Dtype::Q5_1, Dtype::Q4K, Dtype::Q5K, Dtype::Q6K, Dtype::Q4_1, Dtype::Q2K, Dtype::Q3K, Dtype::IQ4NL] {
         let be = dt.block().0;
         let z = vec![0f32; be * 2];
         assert!(dequant_all(dt, &quant(dt, &z)).iter().all(|v| *v == 0.0), "{dt:?} zeros");
@@ -342,9 +342,9 @@ fn mix_rules_follow_llama_cpp() {
     // 12 layers: use_more_bits = i < 1 || i >= 10 || (i - 1) % 3 == 2  ->  {0, 3, 6, 9, 10, 11}
     let more: Vec<usize> = (0..12).filter(|&i| i < 12 / 8 || i >= 7 * 12 / 8 || (i - 12 / 8) % 3 == 2).collect();
     assert_eq!(more, vec![0, 3, 6, 9, 10, 11]);
-    let hp = rules::Hparams { arch: "llama".into(), n_layer: 12, n_expert: 0, is_70b: false };
+    let hp = rules::Hparams { arch: "llama".into(), n_layer: 12, n_expert: 0, is_70b: false, n_gqa: 1 };
     for (q, base) in [(QType::Q4KM, Dtype::Q4K), (QType::Q5KM, Dtype::Q5K)] {
-        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false };
+        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false };
         for l in 0..12usize {
             let want = if more.contains(&l) { Dtype::Q6K } else { base };
             let v = rules::select(q, &format!("blk.{l}.attn_v.weight"), 256, rules::Cat::AttnV, &hp, &mut st).unwrap();
@@ -355,16 +355,16 @@ fn mix_rules_follow_llama_cpp() {
             let v = rules::select(q, &format!("blk.{l}.ffn_down.weight"), 256, rules::Cat::FfnDown, &hp, &mut st).unwrap();
             assert_eq!(v, want, "{q:?} ffn_down layer {l}");
         }
-        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false };
+        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false };
         assert_eq!(rules::select(q, "blk.0.attn_q.weight", 256, rules::Cat::AttnQ, &hp, &mut st).unwrap(), base);
         assert_eq!(rules::select(q, "output.weight", 256, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q6K);
         assert_eq!(rules::select(q, "output.weight", 100 * 32, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q8_0, "row not a multiple of 256");
-        let mut tied = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: true };
+        let mut tied = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: true, has_imatrix: false };
         assert_eq!(rules::select(q, "token_embd.weight", 256, rules::Cat::TokenEmbd, &hp, &mut tied).unwrap(), Dtype::Q6K);
         assert_eq!(rules::select(q, "token_embd.weight", 256, rules::Cat::TokenEmbd, &hp, &mut st).unwrap(), base);
     }
     // plain types: only the output goes to Q6_K
-    let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false };
+    let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false };
     assert_eq!(rules::select(QType::Q4_0, "blk.0.attn_v.weight", 256, rules::Cat::AttnV, &hp, &mut st).unwrap(), Dtype::Q4_0);
     assert_eq!(rules::select(QType::Q4_0, "output.weight", 256, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q6K);
     assert_eq!(rules::select(QType::Q8_0, "output.weight", 256, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q8_0);
@@ -598,7 +598,11 @@ fn quant_matches_reference() {
     let out = tmp("ref-compare.gguf");
     let _ = std::fs::remove_file(&out);
     let t0 = std::time::Instant::now();
-    let rep = run(&srcp, &out, q, &Options { threads: 2, ..Default::default() }).unwrap();
+    // BURITI_QUANT_IMATRIX = an importance matrix (GGUF or .dat) given to llama-quantize with --imatrix;
+    // BURITI_QUANT_OVERRIDES = the same overrides as "output=Q8_0,token_embd=Q8_0" (llama-quantize --tensor-type)
+    let imatrix = std::env::var("BURITI_QUANT_IMATRIX").ok().map(|p| Arc::new(super::imatrix::read(Path::new(&p)).expect("read the importance matrix")));
+    let overrides: Vec<Override> = std::env::var("BURITI_QUANT_OVERRIDES").map(|v| v.split(',').filter(|x| !x.trim().is_empty()).map(|x| parse_override(x).unwrap()).collect()).unwrap_or_default();
+    let rep = run(&srcp, &out, q, &Options { threads: 2, imatrix, imatrix_name: "reference.imatrix".into(), overrides, ..Default::default() }).unwrap();
     eprintln!("{}: made in {:.1}s, {} bytes (reference file {} bytes)", q.name(), t0.elapsed().as_secs_f64(), rep.output_bytes, std::fs::metadata(&refp).unwrap().len());
     let g = Gguf::open(&out).unwrap();
     let (hr, ho) = (header::scan(&r.mmap, 32).unwrap(), header::scan(&g.mmap, 32).unwrap());
@@ -608,7 +612,15 @@ fn quant_matches_reference() {
     let (mut same, mut first_diff) = (0, None);
     for name in names {
         let (ti, to) = (&r.tensors[name], &g.tensors[name]);
-        assert_eq!(ti.dims, to.dims, "{name} dims");
+        // llama.cpp writes four dimensions for every tensor, this module writes the real ones: trailing 1s do not count
+        let trim = |d: &[usize]| -> Vec<usize> {
+            let mut v = d.to_vec();
+            while v.len() > 1 && *v.last().unwrap() == 1 {
+                v.pop();
+            }
+            v
+        };
+        assert_eq!(trim(&ti.dims), trim(&to.dims), "{name} dims");
         if ti.ggml_type != to.ggml_type {
             eprintln!("DIFFERENT TYPE {name}: reference {} ours {}", ti.ggml_type, to.ggml_type);
             first_diff.get_or_insert(name.clone());

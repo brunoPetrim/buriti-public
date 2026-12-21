@@ -204,6 +204,8 @@ fn the_list_is_plain_json_next_to_the_settings() {
 #[derive(Default)]
 struct Echo {
     loaded: Mutex<Option<String>>,
+    /// every start: the model, the context size and the chat template the settings carried (A35-DECIDE)
+    starts: Mutex<Vec<(String, u32, String)>>,
 }
 
 #[async_trait]
@@ -213,6 +215,7 @@ impl Engine for Echo {
     }
     async fn start(&self, s: &Settings) -> Result<(), String> {
         *self.loaded.lock().unwrap() = Some(s.model.clone());
+        self.starts.lock().unwrap().push((s.model.clone(), s.ctx_size, s.chat_template.clone()));
         Ok(())
     }
     async fn stop(&self) {
@@ -238,6 +241,7 @@ impl Engine for Echo {
 struct Rig {
     port: u16,
     dir: std::path::PathBuf,
+    echo: Arc<Echo>,
 }
 
 impl Drop for Rig {
@@ -275,7 +279,7 @@ async fn rig() -> Rig {
     tokio::spawn(async move {
         let _ = axum::serve(listener, router(state)).await;
     });
-    Rig { port, dir }
+    Rig { port, dir, echo }
 }
 
 fn client() -> reqwest::Client {
@@ -433,4 +437,108 @@ async fn bad_names_and_values_are_refused() {
     // the session token is needed
     let x = client().get(format!("http://127.0.0.1:{p}/api/named-models")).send().await.unwrap();
     assert_eq!(x.status().as_u16(), 401);
+}
+
+// ---------------------------------------------------------------------------------------------- context size and template per name (A35-DECIDE)
+// Planted defects (`BURITI_PLANT_A35_DECIDE=<n>`): 11 the context size is not range checked; 12 an unknown template id is accepted; 13 the values are not applied
+// when the name is used; 14 only the template is applied (the context size is dropped); 15 only the context size is applied; 16 the engine is not restarted
+// when the base model is the loaded one (the settings change but the running engine keeps the old values).
+
+#[test]
+fn the_context_size_and_the_template_are_checked() {
+    for ok in [256u32, 4096, 32768] {
+        let mut n = named("x", "a.gguf");
+        n.ctx = Some(ok);
+        assert!(normalize(&mut n).is_ok(), "{ok}");
+    }
+    for bad in [0u32, 255, 32769, 1_000_000] {
+        let mut n = named("x", "a.gguf");
+        n.ctx = Some(bad);
+        assert_eq!(code(&normalize(&mut n).unwrap_err()), "err_nm_invalid", "ctx {bad}");
+    }
+    let mut n = named("x", "a.gguf");
+    n.template = Some("  GENERIC ".into());
+    normalize(&mut n).unwrap();
+    assert_eq!(n.template.as_deref(), Some("generic"), "trimmed and lower case");
+    n.template = Some("  ".into());
+    normalize(&mut n).unwrap();
+    assert_eq!(n.template, None, "an empty template means not set");
+    for bad in ["nonsense", "chatml", "generic2", "auto,generic"] {
+        let mut n = named("x", "a.gguf");
+        n.template = Some(bad.into());
+        assert_eq!(code(&normalize(&mut n).unwrap_err()), "err_nm_invalid", "template {bad}");
+    }
+    // the stored form keeps both
+    let dir = tmp("ctxstore");
+    let paths = paths_of(&dir);
+    let mut n = named("w", "a.gguf");
+    n.ctx = Some(8192);
+    n.template = Some("generic".into());
+    save(&paths, &[n.clone()]).unwrap();
+    assert_eq!(load(&paths), vec![n]);
+    // an entry saved before these fields existed still loads
+    std::fs::write(dir.join(FILE), r#"{"models":[{"name":"old","base":"a.gguf","system":"x"}]}"#).unwrap();
+    let back = load(&paths);
+    assert_eq!((back[0].ctx, back[0].template.clone()), (None, None));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_named_model_applies_its_context_size_and_template_when_it_is_used() {
+    let r = rig().await;
+    let p = r.port;
+    for bad in [json!({ "base": "a.gguf", "ctx": 100 }), json!({ "base": "a.gguf", "ctx": 40000 }), json!({ "base": "a.gguf", "template": "nonsense" })] {
+        let (s, text) = api(p, "PUT", "/named-models/bad", Some(bad.clone())).await;
+        assert_eq!((s, code(&text).as_str()), (400, "err_nm_invalid"), "{bad}: {text}");
+    }
+    let settings = |text: String| -> (u64, String) {
+        let v: Value = serde_json::from_str(&text).unwrap();
+        (v["ctx_size"].as_u64().unwrap(), v["chat_template"].as_str().unwrap().to_string())
+    };
+    let starts = |r: &Rig| r.echo.starts.lock().unwrap().clone();
+    let (s, text) = api(p, "PUT", "/named-models/wide", Some(json!({ "base": "a.gguf", "ctx": 8192, "template": "generic" }))).await;
+    assert_eq!(s, 200, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((v["models"][0]["ctx"].clone(), v["models"][0]["template"].clone()), (json!(8192), json!("generic")), "the screen can show and edit them");
+    // before the name is used, the settings are the plain ones
+    assert_eq!(settings(api(p, "GET", "/settings", None).await.1), (2048, "auto".to_string()));
+    let n0 = starts(&r).len();
+    // the base model is the loaded one: the engine restarts with the name's values, and the settings now carry them
+    let (s, v) = key_call(p, "POST", "/v1/chat/completions", Some(chat_body("wide", json!({})))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(seen(&v)["model"], "a.gguf");
+    let st = starts(&r);
+    assert_eq!(st.len(), n0 + 1, "one restart: {st:?}");
+    assert_eq!(st.last().unwrap(), &("a.gguf".to_string(), 8192, "generic".to_string()));
+    assert_eq!(settings(api(p, "GET", "/settings", None).await.1), (8192, "generic".to_string()));
+    // the same values again: no restart
+    let (s, _) = key_call(p, "POST", "/v1/chat/completions", Some(chat_body("wide", json!({})))).await;
+    assert_eq!(s, 200);
+    assert_eq!(starts(&r).len(), n0 + 1, "nothing to change");
+    // a name on another model: the swap that follows loads the base with the name's context size; a value the name does not set stays
+    std::fs::write(r.dir.join("models").join("b.gguf"), MAGIC).unwrap();
+    assert_eq!(api(p, "PUT", "/named-models/other", Some(json!({ "base": "b.gguf", "ctx": 4096 }))).await.0, 200);
+    let (s, v) = key_call(p, "POST", "/v1/chat/completions", Some(chat_body("other", json!({})))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(seen(&v)["model"], "b.gguf");
+    let st = starts(&r);
+    assert_eq!(st.len(), n0 + 2, "{st:?}");
+    assert_eq!(st.last().unwrap(), &("b.gguf".to_string(), 4096, "generic".to_string()));
+    // a plain request never changes them
+    let (s, _) = key_call(p, "POST", "/v1/chat/completions", Some(chat_body("b.gguf", json!({})))).await;
+    assert_eq!(s, 200);
+    assert_eq!(starts(&r).len(), n0 + 2);
+    assert_eq!(settings(api(p, "GET", "/settings", None).await.1), (4096, "generic".to_string()));
+    // the template alone, back to auto, on the loaded model
+    assert_eq!(api(p, "PUT", "/named-models/plain", Some(json!({ "base": "b.gguf", "template": "auto" }))).await.0, 200);
+    let (s, _) = key_call(p, "POST", "/v1/chat/completions", Some(chat_body("plain", json!({})))).await;
+    assert_eq!(s, 200);
+    assert_eq!(starts(&r).last().unwrap(), &("b.gguf".to_string(), 4096, "auto".to_string()));
+    // the Anthropic and Ollama routes go through the same path
+    let (s, _) = key_call(p, "POST", "/v1/messages", Some(json!({ "model": "wide", "max_tokens": 8, "messages": [{ "role": "user", "content": "hi" }] }))).await;
+    assert_eq!(s, 200);
+    assert_eq!(starts(&r).last().unwrap(), &("a.gguf".to_string(), 8192, "generic".to_string()));
+    let (s, _) = key_call(p, "POST", "/api/chat", Some(json!({ "model": "other", "stream": false, "messages": [{ "role": "user", "content": "hi" }] }))).await;
+    assert_eq!(s, 200);
+    assert_eq!(starts(&r).last().unwrap(), &("b.gguf".to_string(), 4096, "generic".to_string()));
 }

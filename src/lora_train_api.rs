@@ -82,7 +82,25 @@ fn bad(code: &'static str, en: &str) -> ApiErr {
 }
 
 fn join_err(e: tokio::task::JoinError) -> ApiErr {
-    fail(jerr(500, "err_lora_failed", vec![e.to_string()], format!("Training failed: {e}")))
+    join_err_for("train", e)
+}
+
+/// What the failed operation was, so the message does not say "training" for a comparison, a data check or an export (A34-MEM-2).
+/// `kind`: "train" | "inspect" | "compare" | "export". Returns (code, English text) for the plain text `e`.
+pub(crate) fn failed_for(kind: &str, e: &str) -> (&'static str, String) {
+    // planted (BURITI_PLANT_A34_MEM=4, tests only): every operation says "Training failed"
+    let kind = if cfg!(test) && std::env::var("BURITI_PLANT_A34_MEM").is_ok_and(|v| v == "4") { "train" } else { kind };
+    match kind {
+        "inspect" => ("err_lora_inspect_failed", format!("Checking the data failed: {e}")),
+        "compare" => ("err_lora_compare_failed", format!("The comparison failed: {e}")),
+        "export" => ("err_lora_export_failed", format!("Exporting the adapter failed: {e}")),
+        _ => ("err_lora_failed", format!("Training failed: {e}")),
+    }
+}
+
+fn join_err_for(kind: &str, e: tokio::task::JoinError) -> ApiErr {
+    let (code, en) = failed_for(kind, &e.to_string());
+    fail(jerr(500, code, vec![e.to_string()], en))
 }
 
 fn owner(headers: &HeaderMap) -> Result<(), ApiErr> {
@@ -275,7 +293,7 @@ async fn estimate(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Ru
     let release = loaded_release_mb(&st).await;
     let p2 = params.clone();
     let ds2 = ds.clone();
-    let ins = tokio::task::spawn_blocking(move || tr.inspect(&path, &ds2.examples, &p2, 1200)).await.map_err(join_err)?.map_err(|e| fail(coded_in(&e)))?;
+    let ins = tokio::task::spawn_blocking(move || tr.inspect(&path, &ds2.examples, &p2, 1200)).await.map_err(|e| join_err_for("inspect", e))?.map_err(|e| fail(coded_in_for("inspect", &e)))?;
     let (total, avail) = crate::fit::machine_ram(release);
     let e = job::estimate(&ins, &params, 0.1, total, avail);
     let mut warnings = warnings_json(&ds.warnings);
@@ -313,7 +331,7 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<RunBo
     let release = loaded_release_mb(&st).await;
     let (p2, ds2, path2) = (params.clone(), ds.clone(), path.clone());
     let tr2 = tr.clone();
-    let ins = tokio::task::spawn_blocking(move || tr2.inspect(&path2, &ds2.examples, &p2, 1200)).await.map_err(join_err)?.map_err(|e| fail(coded_in(&e)))?;
+    let ins = tokio::task::spawn_blocking(move || tr2.inspect(&path2, &ds2.examples, &p2, 1200)).await.map_err(|e| join_err_for("inspect", e))?.map_err(|e| fail(coded_in_for("inspect", &e)))?;
     let (total, avail) = crate::fit::machine_ram(release);
     let est = job::estimate(&ins, &params, 0.1, total, avail);
     if est.level == "no" {
@@ -373,6 +391,12 @@ async fn resume(State(st): State<Shared>, headers: HeaderMap, body: Option<Json<
 }
 
 pub(crate) fn coded_in(e: &str) -> JobErr {
+    coded_in_for("train", e)
+}
+
+/// `coded_in` for an operation that is not a training: a text without a code, or with a code this route does not know, keeps the
+/// wording of `kind` (see `failed_for`).
+pub(crate) fn coded_in_for(kind: &str, e: &str) -> JobErr {
     match crate::errcode::parse(e) {
         Some((code, args, en)) => {
             // `code` of a coded error from the trainer: keep it (the leak of a `&'static str` is avoided by mapping known codes)
@@ -382,11 +406,14 @@ pub(crate) fn coded_in(e: &str) -> JobErr {
                 "err_lora_ctx_rope" => "err_lora_ctx_rope",
                 "err_lora_compare_crashed" => "err_lora_compare_crashed",
                 "err_lora_inspect_crashed" => "err_lora_inspect_crashed",
-                _ => "err_lora_failed",
+                _ => failed_for(kind, "").0,
             };
             jerr(400, code, args, en)
         }
-        None => jerr(400, "err_lora_failed", vec![e.to_string()], format!("Training failed: {e}")),
+        None => {
+            let (code, en) = failed_for(kind, e);
+            jerr(400, code, vec![e.to_string()], en)
+        }
     }
 }
 
@@ -527,7 +554,7 @@ async fn adapter_export(State(st): State<Shared>, headers: HeaderMap, Query(q): 
             let mp = model_path(&st, &model).map_err(fail)?;
             let tr = trainer(&st);
             let f = file.clone();
-            let bytes = tokio::task::spawn_blocking(move || tr.export_peft(&f, &mp)).await.map_err(join_err)?.map_err(|e| fail(coded_in(&e)))?;
+            let bytes = tokio::task::spawn_blocking(move || tr.export_peft(&f, &mp)).await.map_err(|e| join_err_for("export", e))?.map_err(|e| fail(coded_in_for("export", &e)))?;
             (bytes, "application/zip", format!("{base}-peft.zip"))
         }
         _ => return Err(bad("err_lora_format", "The format must be gguf or peft.")),
@@ -564,6 +591,46 @@ async fn compare(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Com
     let c2 = cancel.clone();
     let r = tokio::task::spawn_blocking(move || tr.compare(&mp, &file, &prompt, &c2)).await;
     drop(guard);
-    let (base, adapted) = r.map_err(join_err)?.map_err(|e| fail(coded_in(&e)))?;
+    let (base, adapted) = r.map_err(|e| join_err_for("compare", e))?.map_err(|e| fail(coded_in_for("compare", &e)))?;
     Ok(Json(json!({ "base": base, "adapted": adapted })))
+}
+
+#[cfg(test)]
+mod a34_failed_wording_tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_names_the_operation_that_failed() {
+        for (kind, code, word) in [
+            ("inspect", "err_lora_inspect_failed", "data"),
+            ("compare", "err_lora_compare_failed", "comparison"),
+            ("export", "err_lora_export_failed", "adapter"),
+        ] {
+            let e = coded_in_for(kind, "disk full");
+            assert_eq!(e.code, code, "{kind}");
+            assert!(e.en.contains(word) && e.en.contains("disk full") && !e.en.to_lowercase().contains("training"), "{kind}: {}", e.en);
+            assert_eq!(e.args, vec!["disk full".to_string()]);
+        }
+        let t = coded_in("disk full");
+        assert_eq!(t.code, "err_lora_failed");
+        assert_eq!(t.en, "Training failed: disk full");
+    }
+
+    #[test]
+    fn a_code_this_route_does_not_map_keeps_the_wording_of_the_operation() {
+        let coded = crate::errcode::coded("err_lora_io", &["x"], "I/O: x".to_string());
+        assert_eq!(coded_in_for("compare", &coded).code, "err_lora_compare_failed");
+        assert_eq!(coded_in(&coded).code, "err_lora_failed");
+        // a known code passes through unchanged for every kind
+        let known = crate::errcode::coded("err_lora_arch", &["x"], "arch x".to_string());
+        assert_eq!(coded_in_for("export", &known).code, "err_lora_arch");
+    }
+
+    #[test]
+    fn a_panicked_task_is_named_by_its_operation() {
+        let (code, en) = failed_for("compare", "task panicked");
+        assert_eq!((code, en.as_str()), ("err_lora_compare_failed", "The comparison failed: task panicked"));
+        assert_eq!(failed_for("train", "x").0, "err_lora_failed");
+        assert_eq!(failed_for("whatever", "x").0, "err_lora_failed");
+    }
 }

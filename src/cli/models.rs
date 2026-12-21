@@ -1,4 +1,4 @@
-//! Commands about models: list, pull, rm, show, quantize, search.
+//! Commands about models: list, pull, rm, show, search (quantize and imatrix are in quantize_cmd.rs).
 
 use serde_json::{json, Value};
 
@@ -304,7 +304,7 @@ pub async fn show(ctx: &mut Ctx, a: Args) -> CliResult {
     let cat = c.get("/api/catalog").await.unwrap_or(Value::Null);
     let entry = cat["entries"].as_array().and_then(|e| e.iter().find(|e| e["file"].as_str() == Some(name.as_str()))).cloned().unwrap_or(Value::Null);
     if ctx.json {
-        ctx.say_json(&json!({ "name": name, "size": m["size"], "parts": m["parts"], "source": m["source"], "fit": m["fit"], "selected": selected, "catalog": if entry.is_null() { Value::Null } else { entry } }));
+        ctx.say_json(&json!({ "name": name, "size": m["size"], "parts": m["parts"], "source": m["source"], "fit": m["fit"], "quantized": m["quantized"], "selected": selected, "catalog": if entry.is_null() { Value::Null } else { entry } }));
         return Ok(());
     }
     let mut rows: Vec<Vec<String>> = vec![
@@ -316,6 +316,9 @@ pub async fn show(ctx: &mut Ctx, a: Args) -> CliResult {
     ];
     if let Some(v) = m["fit"]["verdict"].as_str() {
         rows.push(vec!["memory fit".into(), v.to_string()]);
+    }
+    if let Some(q) = super::quantize_cmd::provenance_text(&m["quantized"]) {
+        rows.push(vec!["quantized".into(), q]);
     }
     if !entry.is_null() {
         for (label, key) in [("catalog id", "id"), ("catalog name", "name"), ("provider", "provider"), ("license", "license")] {
@@ -338,63 +341,6 @@ pub async fn show(ctx: &mut Ctx, a: Args) -> CliResult {
     }
     let w = rows.iter().map(|r| r[0].len()).max().unwrap_or(0);
     ctx.say(&rows.iter().map(|r| format!("{:<w$}  {}", r[0], r[1], w = w)).collect::<Vec<_>>().join("\n"));
-    Ok(())
-}
-
-pub async fn quantize(ctx: &mut Ctx, a: Args) -> CliResult {
-    const U: &str = "buriti quantize <model> (--estimate | <TYPE> [--allow-requantize])";
-    a.needs(1, "the model", U)?;
-    let estimate = a.has("estimate");
-    if estimate {
-        a.max(1, U)?;
-    } else {
-        a.needs(2, "the format (for example Q4_K_M)", U)?;
-        a.max(2, U)?;
-    }
-    let c = ctx.client(Instance::Boot).await?;
-    let name = resolve_model(&c, &a.pos[0]).await?;
-    if estimate {
-        let r = c.get_q("/api/quantize/estimates", &[("model", name.as_str())]).await?;
-        if ctx.json {
-            ctx.say_json(&r);
-            return Ok(());
-        }
-        let rows: Vec<Vec<String>> = r["types"]
-            .as_array()
-            .map(|t| {
-                t.iter()
-                    .map(|x| {
-                        let note = if x["nothing_to_do"].as_bool() == Some(true) {
-                            "already this format".to_string()
-                        } else if x["fits"].as_bool() == Some(false) {
-                            "not enough free disk space".to_string()
-                        } else if x["needs_requantize"].as_bool() == Some(true) {
-                            "needs --allow-requantize".to_string()
-                        } else {
-                            x["warnings"].as_array().and_then(|w| w.first()).and_then(Value::as_str).map(crate::errcode::english).unwrap_or_default()
-                        };
-                        vec![x["type"].as_str().unwrap_or("").to_string(), human(x["output_bytes"].as_u64().unwrap_or(0)), note]
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        ctx.say(&format!("{} is {}.", name, human(r["input_bytes"].as_u64().unwrap_or(0))));
-        ctx.say(&table(&["TYPE", "OUTPUT", "NOTE"], &rows));
-        return Ok(());
-    }
-    let kind = a.pos[1].clone();
-    let r = c.post("/api/quantize/start", &json!({ "model": name, "type": kind, "allow_requantize": a.has("allow-requantize") })).await.map_err(|e| if e.code == 1 { CliError::usage(e.msg) } else { e })?;
-    let id = r["id"].as_str().unwrap_or("").to_string();
-    let out = r["output"].as_str().unwrap_or("").to_string();
-    if !ctx.json {
-        ctx.note(&format!("Converting {name} to {kind} -> {out} ..."));
-    }
-    wait_download(&c, ctx, &id).await?;
-    if ctx.json {
-        ctx.say_json(&json!({ "status": "done", "id": id, "output": out }));
-    } else {
-        ctx.say(&format!("Done: {out}"));
-    }
     Ok(())
 }
 

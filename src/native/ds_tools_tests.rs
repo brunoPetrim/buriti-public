@@ -99,7 +99,7 @@ fn ds0528() -> Tokenizer {
 }
 
 fn giga() -> Tokenizer {
-    byte_tok("deepseek2", "gigachat", &GC_SPECIALS, &gc_type, "</s>", "<|endoftext|>", TGIGA).expect("GigaChat tokenizer with the real template")
+    byte_tok("deepseek2", "gigachat", &GC_SPECIALS, &gc_type, "</s>", "<|endoftext|>", &TGIGA.replace("\r\n", "\n")).expect("GigaChat tokenizer with the real template")
 }
 
 /// The names of the cases whose prompt differs from llama.cpp's (empty = all equal).
@@ -275,7 +275,7 @@ fn gigachat_a_call_ends_the_conversation_without_a_generation_prompt_and_only_th
 #[test]
 fn gigachat_tool_support_needs_the_template_and_the_token() {
     let fewer: Vec<&str> = GC_SPECIALS.iter().copied().filter(|s| *s != dk::FUNCTION_CALL).collect();
-    let t = byte_tok("deepseek2", "gigachat", &fewer, &gc_type, "</s>", "<|endoftext|>", TGIGA).unwrap();
+    let t = byte_tok("deepseek2", "gigachat", &fewer, &gc_type, "</s>", "<|endoftext|>", &TGIGA.replace("\r\n", "\n")).unwrap();
     assert!(matches!(t.tool_support(), ToolSupport::No(m) if m.contains("vocabulary") && m.contains("<|function_call|>")));
     // the minimal template of the 0.8.4 chat test (no function-call macro) is still refused as not implemented
     let min = "{%- set DEVSYSTEM -%}\n<role_description>\nX\n</role_description>\n{%- endset -%}\n<|role_sep|><|message_sep|>";

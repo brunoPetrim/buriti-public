@@ -44,7 +44,11 @@ Used in:
   Rust from ggml-quants.c and ggml-common.h.
 - src/quantize/kernels.rs: the quantizers of Q8_0, Q4_0, Q5_0, Q5_1, Q4_K, Q5_K and Q6_K and their scale-search helpers,
   rewritten in Rust from ggml-quants.c (quantize_row_*_ref, make_qx_quants, make_qkx2_quants, nearest_int).
-- src/quantize/rules.rs: which tensors are quantized and to which format (the Q4_K_M / Q5_K_M mixes, the fallbacks for
+- src/quantize/kernels_more.rs: the quantizers of Q4_1, Q2_K, Q3_K and IQ4_NL and the importance-matrix (weighted) variants of the
+  quantizers, with their search helpers (make_qkx3_quants, make_qp_quants, make_q3_quants), rewritten in Rust from ggml-quants.c.
+- src/quantize/imatrix.rs: the readers and the writer of the importance matrix files, rewritten in Rust from tools/imatrix/imatrix.cpp,
+  common/imatrix-loader.cpp and tools/quantize/quantize.cpp.
+- src/quantize/rules.rs: which tensors are quantized and to which format (the K-quant, Q2_K, Q3_K and IQ4_NL mixes, the fallbacks for
   rows that do not fit a block), rewritten in Rust from src/llama-quant.cpp.
 - src/native/ucat.rs: Unicode category ranges, generated from llama.cpp's unicode-data.cpp.
 - src/native/audio/mel.rs and src/native/audio/encoder.rs: the log-mel preprocessing (padding, filter bank, scaling,

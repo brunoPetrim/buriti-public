@@ -22,6 +22,7 @@ pub mod gemma4;
 pub mod xml;
 pub(crate) mod clients;
 pub mod xml_forced;
+pub mod forced_dsml;
 pub mod forced_more;
 pub mod forced_rest;
 pub mod incr;
@@ -29,6 +30,7 @@ pub(crate) mod pings;
 pub mod laguna;
 pub mod lfm;
 pub mod mistral;
+pub mod generic; // tool calls through the generic Jinja chat path (a34, item 122)
 
 /// Papel interno (nunca vem da API: `parse_messages` só deixa passar os papéis da OpenAI) da mensagem de sistema do
 /// Llama 3 quando há ferramentas: o tokenizador escreve `Environment: ipython` antes da data e não apara o texto.
@@ -89,6 +91,9 @@ pub enum ToolFormat {
 #[derive(Clone, Debug)]
 pub enum ToolSupport {
     Yes(ToolFormat),
+    /// A34: the chat is rendered by the Jinja template of the file (`native::chat_generic`, see `tools/generic.rs`) and the reply is read with the
+    /// parser of `ToolFormat` (detected from the template text). `plan` carries the OpenAI messages and the `tools` array to the template.
+    Generic(ToolFormat),
     /// motivo, em português (vai para o cliente)
     No(String),
 }
@@ -122,12 +127,20 @@ impl ToolSupport {
                     ToolFormat::Json3 { kind, .. } => (kind.name(), true, "The call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar (arguments that match the schema)."),
                     ToolFormat::LfmPy { .. } => ("lfm_python", false, "Liquid LFM2 calls (a Python list of calls between `<|tool_call_start|>` and `<|tool_call_end|>`): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
                     ToolFormat::DeepSeek { .. } => ("deepseek_r1", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
-                    ToolFormat::Dsml { .. } => ("deepseek_dsml", false, "DeepSeek-V4.1 DSML calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is refused: it cannot be enforced in this format yet."),
+                    ToolFormat::Dsml { .. } => ("deepseek_dsml", true, "DeepSeek-V4.1 DSML calls: with `tool_choice` \"auto\" the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. With \"required\" or a named function the call is enforced by a grammar built from the parameters schema (strings as text with `string=\"true\"`, the other types as JSON; the call starts at the first generated token, so no reasoning text comes before it); a schema the grammar cannot enforce is refused."),
                     ToolFormat::GigaChat { .. } => ("gigachat", true, "The call is written with special tokens of the model and is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the special tokens of the call and arguments that match the schema."),
                     ToolFormat::Harmony { .. } => ("harmony", true, "Harmony calls (gpt-oss): the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, cut off) is returned as text in `content` with `buriti_tool_call_error`. Every function needs a `description`. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the commentary channel header with `to=functions.NAME` and arguments that match the schema (ONE call, no analysis before it); a schema the grammar cannot enforce is refused."),
                     ToolFormat::Gemma4 { .. } => ("gemma4", true, "Gemma 4 calls: the call is not constrained; one that does not validate against the tool schema (unknown function or parameter, missing required parameter, wrong value type, a value outside an enum, cut off) is returned as text in `content` with `buriti_tool_call_error`. A tool whose schema uses a construct the Gemma 4 declaration writer does not cover is refused. `tool_choice` \"required\" or a named function is enforced by a grammar that writes the call markers and typed arguments that match the schema; a schema the grammar cannot enforce is refused."),
                 };
                 json!({ "supported": true, "format": format, "valid_json_guaranteed": false, "forced_choice": forced, "note": note })
+            }
+            ToolSupport::Generic(f) => {
+                let mut v = ToolSupport::Yes(f.clone()).describe();
+                let note = v["note"].as_str().unwrap_or("").to_string();
+                v["generic"] = json!(true);
+                v["forced_choice"] = json!(false);
+                v["note"] = json!(format!("The chat template of the file is rendered by the generic Jinja path and the call syntax was detected from its text. `tool_choice` \"required\" or a named function is refused in this path. {note}"));
+                v
             }
             ToolSupport::No(r) => json!({ "supported": false, "reason": r }),
         }
@@ -502,11 +515,15 @@ impl Plan {
 
 /// Prepara um pedido com ferramentas. `raw` é o corpo bruto (para a ordem das chaves de `tools`).
 pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, String> {
-    let fmt = match support {
-        ToolSupport::Yes(f) => f.clone(),
+    let (fmt, via_jinja) = match support {
+        ToolSupport::Yes(f) => (f.clone(), false),
+        ToolSupport::Generic(f) => (f.clone(), true),
         ToolSupport::No(why) => return Err(why.clone()),
     };
     let choice = parse_choice(body.get("tool_choice"))?;
+    if via_jinja && matches!(choice, ToolChoice::Required | ToolChoice::Named(_)) && !generic::plant_j122(5) {
+        return Err("`tool_choice` \"required\" or a named function is not available with a model that uses the generic chat template path; use \"auto\".".into());
+    }
     let has_tools = body.get("tools").is_some_and(|t| !t.is_null() && t.as_array().map(|a| !a.is_empty()).unwrap_or(true));
     let mut tools = if has_tools { parse_tools(std::str::from_utf8(raw).map_err(|_| "the body is not UTF-8.".to_string())?)? } else { vec![] };
     match &choice {
@@ -537,7 +554,7 @@ pub fn plan(body: &Value, raw: &[u8], support: &ToolSupport) -> Result<Plan, Str
         ToolFormat::Gemma4 { .. } => ToolFormat::Gemma4 { schemas: gemma4::schemas_of(&tools)? },
         other => other,
     };
-    let messages = render_messages(&fmt, body.get("messages").unwrap_or(&Value::Null), &tools)?;
+    let messages = if via_jinja { generic::render(std::str::from_utf8(raw).map_err(|_| "the body is not UTF-8.".to_string())?, &tools)? } else { render_messages(&fmt, body.get("messages").unwrap_or(&Value::Null), &tools)? };
     Ok(Plan { messages, fmt, offered: tools.iter().map(|t| t.name.clone()).collect(), choice })
 }
 

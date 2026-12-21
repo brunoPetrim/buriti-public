@@ -425,7 +425,9 @@ impl GpuDevice {
         if data.is_empty() {
             return Ok(());
         }
+        let acc = super::account::start();
         self.queue.write_buffer(&dst.buffer, offset, data);
+        super::account::note_upload(data.len() as u64, acc);
         self.check_health()
     }
 
@@ -514,9 +516,13 @@ impl GpuDevice {
         let staging = self.pool_take(PoolKind::Staging, size, "readback-staging")?;
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("readback") });
         enc.copy_buffer_to_buffer(&src.buffer, offset, &staging, 0, len);
+        super::account::note_submit();
         self.queue.submit(Some(enc.finish()));
+        let acc = super::account::start();
         let r = self.read_staging(&staging, len, timeout);
+        super::account::note_wait(acc);
         if r.is_ok() {
+            super::account::note_download(len);
             self.pool_give(PoolKind::Staging, staging);
         } // after a failure the buffer may still be mapped or in flight: drop it
         let bytes = r?;
@@ -646,8 +652,12 @@ impl GpuDevice {
             return Err(format!("invalid dispatch: {}", chain(&e)));
         }
         let t0 = Instant::now();
+        super::account::note_submit();
         self.queue.submit(Some(cmd));
-        self.wait_idle(timeout)?;
+        let acc = super::account::start();
+        let waited = self.wait_idle(timeout);
+        super::account::note_wait(acc);
+        waited?;
         let wall = t0.elapsed().as_secs_f64();
         self.check_health()?;
         let gpu_seconds = match ts_bufs {
@@ -723,12 +733,14 @@ impl GpuDevice {
     /// its `len` bytes. One submission and one wait for the whole token.
     pub fn submit_read(&self, cmd: wgpu::CommandBuffer, staging: &wgpu::Buffer, len: u64, timeout: Duration, meanwhile: impl FnOnce()) -> Result<Vec<u8>, String> {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        super::account::note_submit();
         self.queue.submit(Some(cmd));
         let (tx, rx) = std::sync::mpsc::channel();
         staging.slice(..len).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
         meanwhile();
+        let acc = super::account::start();
         let start = Instant::now();
         loop {
             match self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_millis(100)) }) {
@@ -754,6 +766,8 @@ impl GpuDevice {
             let view = staging.slice(..len).get_mapped_range().map_err(|e| format!("reading the mapped buffer failed: {e}"))?;
             view.to_vec()
         };
+        super::account::note_wait(acc);
+        super::account::note_download(len);
         staging.unmap();
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(format!("invalid submission: {}", chain(&e)));

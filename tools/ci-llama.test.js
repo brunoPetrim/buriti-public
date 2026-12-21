@@ -118,6 +118,27 @@ test("a redirect is followed over https only; a redirect to http is refused", as
   await assert.rejects(L.downloadVerified("https://github.com/a", path.join(d, "bad"), exp, { get: fakeGet({ "https://github.com/a": { redirect: "http://evil.example/x" } }) }), /not an https/);
   await assert.rejects(L.downloadVerified("https://github.com/a", path.join(d, "bad2"), exp, { get: fakeGet({}) }), /HTTP 404/);
 });
+test("HTTP 429 is retried (Retry-After honoured, capped), a permanent 429 gives up after the retries, a 404 is never retried", async () => {
+  const d = tmp(), body = Buffer.from("payload");
+  const exp = { sha256: L.sha256Buf(body), bytes: body.length };
+  const waits = [];
+  const sleepFn = async (ms) => { waits.push(ms); };
+  let calls = 0;
+  const flaky = async () => (++calls <= 2 ? { status: 429, headers: { "retry-after": "7" }, stream: Readable.from([]) } : { status: 200, headers: {}, stream: Readable.from([body]) });
+  const r = await L.downloadVerified("https://github.com/a/b", path.join(d, "f"), exp, { get: flaky, sleepFn });
+  assert.strictEqual(r.bytes, body.length);
+  assert.deepStrictEqual(waits, [7000, 7000]);
+  waits.length = 0; calls = 0;
+  const always = async () => { calls++; return { status: 429, headers: { "retry-after": "9999" }, stream: Readable.from([]) }; };
+  await assert.rejects(L.downloadVerified("https://github.com/a/b", path.join(d, "g"), exp, { get: always, sleepFn, retries: 3 }), /HTTP 429/);
+  assert.strictEqual(calls, 4);
+  assert.deepStrictEqual(waits, [120000, 120000, 120000]);
+  calls = 0; waits.length = 0;
+  const nf = async () => { calls++; return { status: 404, headers: {}, stream: Readable.from([]) }; };
+  await assert.rejects(L.downloadVerified("https://github.com/a/b", path.join(d, "h"), exp, { get: nf, sleepFn }), /HTTP 404/);
+  assert.strictEqual(calls, 1);
+  assert.deepStrictEqual(waits, []);
+});
 test("no hash or no size = refused before any request", async () => {
   const d = tmp();
   let called = false;

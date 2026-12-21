@@ -50,7 +50,7 @@ fn kv_u32(out: &mut Vec<u8>, k: &str, v: u32) {
 }
 
 /// A llama-like float model: `layers` blocks, hidden `h`, ffn `f`. Rows are multiples of 256, so every format applies.
-fn write_synthetic(path: &FsPath, layers: usize, h: u64, f: u64) {
+pub(crate) fn write_synthetic(path: &FsPath, layers: usize, h: u64, f: u64) {
     let mut tensors: Vec<(String, Vec<u64>)> = vec![("token_embd.weight".into(), vec![h, 32]), ("output_norm.weight".into(), vec![h]), ("output.weight".into(), vec![h, 32])];
     for l in 0..layers {
         for (n, d) in [("attn_q", [h, h]), ("attn_k", [h, h / 2]), ("attn_v", [h, h / 2]), ("attn_output", [h, h]), ("ffn_gate", [h, f]), ("ffn_up", [h, f]), ("ffn_down", [f, h])] {
@@ -118,11 +118,11 @@ impl Engine for Fake {
     }
 }
 
-struct Rig {
-    port: u16,
-    dir: PathBuf,
-    models: PathBuf,
-    downloads: Arc<Downloads>,
+pub(crate) struct Rig {
+    pub(crate) port: u16,
+    pub(crate) dir: PathBuf,
+    pub(crate) models: PathBuf,
+    pub(crate) downloads: Arc<Downloads>,
 }
 
 impl Drop for Rig {
@@ -134,7 +134,7 @@ impl Drop for Rig {
     }
 }
 
-async fn rig(threads: u32) -> Rig {
+pub(crate) async fn rig(threads: u32) -> Rig {
     let mut id = [0u8; 8];
     let _ = getrandom::fill(&mut id);
     let dir = std::env::temp_dir().join(format!("buriti-quantui-test-{}-{}", std::process::id(), u64::from_le_bytes(id)));
@@ -167,15 +167,15 @@ fn client() -> reqwest::Client {
 }
 
 impl Rig {
-    async fn get(&self, path: &str) -> (u16, String) {
+    pub(crate) async fn get(&self, path: &str) -> (u16, String) {
         let r = client().get(format!("http://127.0.0.1:{}/api{path}", self.port)).header("X-Buriti-Token", "t").send().await.unwrap();
         (r.status().as_u16(), r.text().await.unwrap())
     }
-    async fn post(&self, path: &str, body: &Value) -> (u16, String) {
+    pub(crate) async fn post(&self, path: &str, body: &Value) -> (u16, String) {
         let r = client().post(format!("http://127.0.0.1:{}/api{path}", self.port)).header("X-Buriti-Token", "t").json(body).send().await.unwrap();
         (r.status().as_u16(), r.text().await.unwrap())
     }
-    async fn json(&self, path: &str) -> Value {
+    pub(crate) async fn json(&self, path: &str) -> Value {
         let (st, t) = self.get(path).await;
         assert_eq!(st, 200, "{path}: {t}");
         serde_json::from_str(&t).unwrap()
@@ -185,7 +185,7 @@ impl Rig {
         self.json("/downloads").await.as_array().unwrap().iter().find(|p| p["id"] == id).cloned()
     }
     /// waits (deadline 120 s) until the job is no longer running; returns its last entry
-    async fn finished(&self, id: &str) -> Value {
+    pub(crate) async fn finished(&self, id: &str) -> Value {
         let t0 = Instant::now();
         loop {
             if let Some(j) = self.job(id).await {
@@ -197,12 +197,12 @@ impl Rig {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
-    fn files(&self) -> Vec<String> {
+    pub(crate) fn files(&self) -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(&self.models).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         v.sort();
         v
     }
-    fn small(&self, name: &str) -> PathBuf {
+    pub(crate) fn small(&self, name: &str) -> PathBuf {
         let p = self.models.join(name);
         write_synthetic(&p, 2, 256, 512);
         p
@@ -225,7 +225,7 @@ async fn estimates_give_the_exact_size_of_every_type_and_the_free_space() {
     assert_eq!(v["free_bytes"].as_u64(), Some(10_000_000_000));
     assert_eq!((v["already_quantized"].as_bool(), v["can_convert"].as_bool()), (Some(false), Some(true)));
     let types = v["types"].as_array().unwrap();
-    assert_eq!(types.len(), 5);
+    assert_eq!(types.len(), QType::ALL.len());
     let exact = quantize::estimates(&src).unwrap();
     for (t, e) in types.iter().zip(&exact) {
         assert_eq!(t["type"].as_str(), Some(e.qtype.name()));
@@ -246,10 +246,10 @@ async fn estimates_give_the_exact_size_of_every_type_and_the_free_space() {
     assert!(v["free_bytes"].is_null() && v["types"].as_array().unwrap().iter().all(|t| t["fits"] == true));
     // a local file works the same
     let v = rig.json(&format!("/quantize/estimates?path={}", urlenc(&src.display().to_string()))).await;
-    assert_eq!(v["types"].as_array().unwrap().len(), 5);
+    assert_eq!(v["types"].as_array().unwrap().len(), QType::ALL.len());
 }
 
-fn urlenc(s: &str) -> String {
+pub(crate) fn urlenc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

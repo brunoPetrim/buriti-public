@@ -520,9 +520,12 @@ pub mod mlx_folder;
 
 // "Make this model smaller" (D124)
 pub mod quantize_job;
+// the importance-matrix job lives with its feature (src/imatrix/job.rs) but needs the private job table of this module
+#[path = "imatrix/job.rs"]
+pub mod imatrix_job;
 pub mod convert_job;
 #[cfg(test)]
-mod quantize_tests;
+pub(crate) mod quantize_tests;
 
 // which host failed and what kind of failure (D147)
 #[cfg(test)]

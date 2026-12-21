@@ -42,6 +42,8 @@ use rayon::prelude::*;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod memplan;
+
 /// Planted defects for the tests (`BURITI_PLANT_A26_DSV41=<n>` or the atomic).
 #[cfg(test)]
 pub(crate) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

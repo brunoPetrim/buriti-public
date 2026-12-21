@@ -170,7 +170,8 @@ fn quantized_output_equals_the_quantizer_run_on_the_float_file() {
         let (_g2, flt) = out_dir("conv-q-float");
         convert(&dir.path, &flt, &opts(&s, Target::Keep, 0)).unwrap();
         let by_hand = flt.with_file_name("by-hand.gguf");
-        quantize::run(&flt, &by_hand, q, &quantize::Options::default()).unwrap();
+        let src_name = dir.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        quantize::run(&flt, &by_hand, q, &quantize::Options { source_name: src_name, ..Default::default() }).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&by_hand).unwrap(), "{q:?}");
         // and the engine loads and runs it
         let m = Model::load_with(&out, false).unwrap();

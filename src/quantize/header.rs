@@ -158,6 +158,85 @@ pub fn kv_u32(key: &str, v: u32) -> Vec<u8> {
     e
 }
 
+/// A metadata entry holding one string.
+pub fn kv_str(key: &str, v: &str) -> Vec<u8> {
+    let mut e = Vec::new();
+    put_str(&mut e, key);
+    e.extend_from_slice(&8u32.to_le_bytes());
+    put_str(&mut e, v);
+    e
+}
+
+/// A metadata entry holding an array of strings.
+pub fn kv_arr_str(key: &str, items: &[&str]) -> Vec<u8> {
+    let mut e = Vec::new();
+    put_str(&mut e, key);
+    e.extend_from_slice(&9u32.to_le_bytes());
+    e.extend_from_slice(&8u32.to_le_bytes());
+    e.extend_from_slice(&(items.len() as u64).to_le_bytes());
+    for s in items {
+        put_str(&mut e, s);
+    }
+    e
+}
+
+/// The value of a string metadata entry (`None` for any other type or a malformed entry).
+pub fn string_value(b: &[u8], kv: &RawKv) -> Option<String> {
+    if kv.value_type != 8 || kv.end > b.len() || kv.start > kv.end {
+        return None;
+    }
+    let e = &b[kv.start..kv.end];
+    let klen = u64::from_le_bytes(e.get(..8)?.try_into().ok()?) as usize;
+    if klen > e.len() {
+        return None;
+    }
+    let p = 8usize.checked_add(klen)?.checked_add(4)?; // key, type
+    let vlen = u64::from_le_bytes(e.get(p..p + 8)?.try_into().ok()?) as usize;
+    let v = e.get(p + 8..p.checked_add(8)?.checked_add(vlen)?)?;
+    Some(String::from_utf8_lossy(v).into_owned())
+}
+
+/// The value of a u32 metadata entry.
+pub fn u32_value(b: &[u8], kv: &RawKv) -> Option<u32> {
+    if kv.value_type != 4 || kv.end > b.len() || kv.start > kv.end {
+        return None;
+    }
+    let e = &b[kv.start..kv.end];
+    let klen = u64::from_le_bytes(e.get(..8)?.try_into().ok()?) as usize;
+    if klen > e.len() {
+        return None;
+    }
+    let p = 8usize.checked_add(klen)?.checked_add(4)?;
+    Some(u32::from_le_bytes(e.get(p..p + 4)?.try_into().ok()?))
+}
+
+/// The items of an array-of-strings metadata entry.
+pub fn string_array(b: &[u8], kv: &RawKv) -> Option<Vec<String>> {
+    if kv.value_type != 9 || kv.end > b.len() || kv.start > kv.end {
+        return None;
+    }
+    let e = &b[kv.start..kv.end];
+    let klen = u64::from_le_bytes(e.get(..8)?.try_into().ok()?) as usize;
+    if klen > e.len() {
+        return None;
+    }
+    let mut p = 8usize.checked_add(klen)?.checked_add(4)?;
+    let et = u32::from_le_bytes(e.get(p..p + 4)?.try_into().ok()?);
+    let n = u64::from_le_bytes(e.get(p + 4..p + 12)?.try_into().ok()?) as usize;
+    if et != 8 || n > e.len() {
+        return None;
+    }
+    p += 12;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let l = u64::from_le_bytes(e.get(p..p + 8)?.try_into().ok()?) as usize;
+        let v = e.get(p + 8..p.checked_add(8)?.checked_add(l)?)?;
+        out.push(String::from_utf8_lossy(v).into_owned());
+        p = p.checked_add(8)?.checked_add(l)?;
+    }
+    Some(out)
+}
+
 /// Output tensor description for `build`.
 pub struct OutTensor<'a> {
     pub name: &'a str,

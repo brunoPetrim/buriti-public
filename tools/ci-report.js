@@ -276,7 +276,8 @@ function parseRealLog(text) {
     }
     if ((m = /^RATIO of errors (.+?): mean\|dlp\| ([\d.]+)x, KL ([\d.]+)x/.exec(l))) { out.ratios.push({ pair: m[1], mean_abs_ratio: +m[2], kl_ratio: +m[3] }); continue; }
     if (/^TOKEN IDS vs GGUF tokenizer:/.test(l)) { out.token_ids.push(cut(l)); continue; }
-    if ((m = /^LOAD ([\d.]+)s/.exec(l))) { out.load_seconds_noisy = +m[1]; continue; }
+    // unanchored: libtest prints "test x ... " without a newline in front of our line on some runs (x64 job of 2026-12-21)
+    if ((m = /(?:^|\s)LOAD ([\d.]+)s/.exec(l))) { out.load_seconds_noisy = +m[1]; continue; }
     if ((m = /^RSS before load (\d+) MiB, after load (\d+) MiB/.exec(l))) { out.rss_mib = { before: +m[1], after: +m[2] }; continue; }
     if ((m = /^SPEED round (\d+): prefill (\d+) tok in ([\d.]+)s = ([\d.]+) tok\/s; generation (\d+) tok in ([\d.]+)s = ([\d.]+) tok\/s/.exec(l))) {
       out.speed_noisy.push({ round: +m[1], prefill_tokens: +m[2], prefill_tok_s: +m[4], generation_tokens: +m[5], generation_tok_s: +m[7] });
@@ -299,7 +300,7 @@ function parseRealLog(text) {
 }
 
 // ---------- the release-app smoke test (tools/app-smoke.js writes <out>/app-smoke.json) (D159)
-const DOCUMENTED_RELEASE_MIB = 16; // what the project documents for the release executable
+const DOCUMENTED_RELEASE_MIB = 32; // what the project documents for the release executable
 function readAppSmoke(dir, phases) {
   const text = readOpt(dir, "app-smoke.json");
   const ph = (n) => (phases[n] ? { status: phases[n].exit_code === 0 ? "ok" : "failed", exit_code: phases[n].exit_code, seconds: phases[n].seconds } : { status: "not run" });
@@ -314,7 +315,7 @@ function readAppSmoke(dir, phases) {
   try { j = JSON.parse(text); } catch (_) { return { ...out, status: "unreadable" }; }
   out.platform = j.platform;
   out.arch = j.arch;
-  out.binary = j.binary ? { ...j.binary, documented_mib: DOCUMENTED_RELEASE_MIB, last_measurement: "12.7 MB on Windows on 2026-11-29 (nothing of 0.3.0 or later was measured before this)" } : null;
+  out.binary = j.binary ? { ...j.binary, documented_mib: DOCUMENTED_RELEASE_MIB, last_measurement: "12.7 MB on Windows on 2026-11-29; 32.1 to 37.1 MiB on macOS ARM64, Linux ARM64 and Linux x86-64 on 2026-12-21 (0.8.9)" } : null;
   out.startup_ms = j.startup_ms;
   out.model = j.model;
   out.timings_noisy = j.timings_noisy;
@@ -340,7 +341,8 @@ function parseTsv(t) {
 // "node --test": the default reporter prints "ℹ tests 5", the tap reporter "# tests 5"
 function parseNodeTests(text) {
   const t = stripAnsi(text || "");
-  const get = (k) => { const m = new RegExp("^(?:\\u2139|#)\\s*" + k + "\\s+(\\d+)", "m").exec(t); return m ? +m[1] : null; };
+  // the LAST match: newer node versions (24) print per-file summaries before the final one (the x64 job of 2026-12-21 got "tests 1")
+  const get = (k) => { const all = [...t.matchAll(new RegExp("^(?:\\u2139|#)\\s*" + k + "\\s+(\\d+)", "gm"))]; return all.length ? +all[all.length - 1][1] : null; };
   const r = { tests: get("tests"), pass: get("pass"), fail: get("fail"), skipped: get("skipped") };
   r.parsed = r.tests !== null && r.pass !== null && r.fail !== null;
   return r;
@@ -421,7 +423,12 @@ function readBrowsers(dir) {
 // the last non-empty lines of a log, at most 240 characters each, with the home folders removed and any session token or API key redacted
 function failureTail(text, n = 8) {
   if (!text) return [];
-  return stripAnsi(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-n)
+  const lines = stripAnsi(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // the panic message (and the line after it) is usually far above the last lines: keep it, or the reason is lost
+  const keep = new Set();
+  lines.forEach((l, i) => { if (/panicked at/.test(l)) { keep.add(i); if (i + 1 < lines.length) keep.add(i + 1); } });
+  const tail = lines.map((l, i) => [l, i]).filter(([, i]) => keep.has(i) && i < lines.length - n).slice(0, 4).map(([l]) => l);
+  return tail.concat(lines.slice(-n))
     .map((l) => scrub(l).replace(/(token=|X-Buriti-Token:?\s*|Bearer\s+|api[-_]?key[=:]\s*)[A-Za-z0-9._~+\/=-]{8,}/gi, "$1<redacted>").slice(0, 240));
 }
 const readOpt = (dir, f) => { try { return fs.readFileSync(path.join(dir, f), "utf8"); } catch (_) { return null; } };
@@ -737,7 +744,7 @@ function renderRealMd(L, r) {
       for (const q of x.engine_checks) L.push("- " + q);
       for (const q of x.answer) L.push("- answer: " + (q.generated !== undefined ? q.generated + " tokens generated from " + q.prompt_tokens + " prompt tokens, " + q.distinct_tokens + " distinct, excerpt " + JSON.stringify(q.excerpt_40_chars) + " (" + q.seconds_noisy + " s, noisy)" : "contains Paris " + q.contains_paris + ", distinct tokens " + q.distinct_tokens));
       for (const q of x.greedy) L.push("- " + q);
-      if (x.rss_mib) L.push("- RSS " + x.rss_mib.before + " -> " + x.rss_mib.after + " MiB; load " + x.load_seconds_noisy + " s (noisy)");
+      if (x.rss_mib) L.push("- RSS " + x.rss_mib.before + " -> " + x.rss_mib.after + " MiB" + (x.load_seconds_noisy != null ? "; load " + x.load_seconds_noisy + " s (noisy)" : "; load time not captured"));
       for (const q of x.speed_noisy) L.push("- speed round " + q.round + " (noisy): prefill " + q.prefill_tok_s + " tok/s, generation " + q.generation_tok_s + " tok/s");
       for (const q of x.other) L.push("- " + q);
     }

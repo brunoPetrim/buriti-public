@@ -383,6 +383,72 @@ async fn body() {
     let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": "127.0.0.1", "port": gate_port, "pin": "x".repeat(40) }))).await;
     c.ok("linktest: an oversized PIN is refused", code == 400 && text.contains("err_linktest_pin"), format!("got {code}: {text}"));
 
+    // ---- link test, measured BY a device (A35-BTN): a paired device sends its numbers, the owner reads them; nobody else can do either
+    prime(vec![me], true);
+    TEST_LOOPBACK_PEER.store(true, Ordering::SeqCst);
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("report: device one pairs", code, 200);
+    let tok_r1 = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
+    let (code, text) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
+    c.code("report: device two pairs", code, 200);
+    let tok_r2 = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
+    let id_of = |tok: &str| lan().sessions.iter().find(|s| s.token == tok).map(|s| s.id.clone()).unwrap_or_default();
+    let (id_r1, id_r2) = (id_of(&tok_r1), id_of(&tok_r2));
+    let rep = |rtt: f64, down: f64, up: f64| serde_json::to_vec(&json!({ "rtt_ms": rtt, "down_mbps": down, "up_mbps": up })).unwrap();
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, None, Some(rep(2.0, 300.0, 200.0))).await;
+    c.code("report: no token is refused", code, 401);
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some("bogus"), Some(rep(2.0, 300.0, 200.0))).await;
+    c.code("report: an unknown token is refused", code, 401);
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(REAL_TOKEN), Some(rep(2.0, 300.0, 200.0))).await;
+    c.code("report: the real session token is refused from the network", code, 401);
+    let (code, body) = bytes_call(loop_port, "POST", "/api/linktest/report", &lh, Some(REAL_TOKEN), Some(rep(2.0, 300.0, 200.0))).await;
+    c.ok("report: the owner on loopback is not a paired device", code == 403 && String::from_utf8_lossy(&body).contains("err_linktest_report_device"), format!("got {code}"));
+    let (code, body) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(&tok_r1), Some(rep(2.0, 300.0, 200.0))).await;
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    c.ok("report: a paired device is accepted and gets the verdict", code == 200 && v["ok"] == true && v["level"] == "good" && v["rtt_ms"] == 2.0 && v["up_mbps"] == 200.0, String::from_utf8_lossy(&body));
+    c.ok("report: the answer carries neither a token nor the PIN", !String::from_utf8_lossy(&body).contains(&tok_r1) && !String::from_utf8_lossy(&body).contains(PIN), "");
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(&tok_r2), Some(rep(40.0, 5.0, 4.0))).await;
+    c.code("report: a second device is accepted", code, 200);
+    for (name, b) in [
+        ("a negative round trip", rep(-1.0, 10.0, 10.0)),
+        ("a round trip above the bound", rep(1e9, 10.0, 10.0)),
+        ("a speed above the bound", rep(1.0, 1e12, 10.0)),
+        ("a negative speed", rep(1.0, 10.0, -3.0)),
+        ("a text instead of numbers", br#"{"rtt_ms":"1","down_mbps":1,"up_mbps":1}"#.to_vec()),
+        ("a missing field", br#"{"rtt_ms":1,"down_mbps":1}"#.to_vec()),
+        ("not JSON", b"hello".to_vec()),
+        ("an empty body", Vec::new()),
+    ] {
+        let (code, body) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(&tok_r1), Some(b)).await;
+        c.ok(&format!("report: {name} is refused"), code == 400 && String::from_utf8_lossy(&body).contains("err_linktest_report_bad"), format!("got {code}"));
+    }
+    let big = serde_json::to_vec(&json!({ "rtt_ms": 1.0, "down_mbps": 10.0, "up_mbps": 10.0, "pad": "x".repeat(2000) })).unwrap();
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(&tok_r1), Some(big)).await;
+    c.code("report: a body over the size limit is refused (413)", code, 413);
+    let (code, text) = call(loop_port, "GET", "/api/linktest/reports", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let list = v["reports"].as_array().cloned().unwrap_or_default();
+    let of = |id: &str| list.iter().find(|r| r["device"] == id).cloned().unwrap_or(Value::Null);
+    c.ok("reports: the owner reads one report per device", code == 200 && list.len() == 2, &text);
+    c.ok("reports: device one keeps its own numbers (a good link)", of(&id_r1)["rtt_ms"] == 2.0 && of(&id_r1)["level"] == "good", &text);
+    c.ok("reports: device two keeps its own numbers (a poor link)", of(&id_r2)["rtt_ms"] == 40.0 && of(&id_r2)["level"] == "poor", &text);
+    c.ok("reports: the refused reports changed nothing", of(&id_r1)["down_mbps"] == 300.0, &text);
+    c.ok("reports: no token and no PIN in the list", !text.contains(&tok_r1) && !text.contains(&tok_r2) && !text.contains(PIN), "");
+    let (code, _) = call(loop_port, "GET", "/api/linktest/reports", Some(&lh), None, None, None).await;
+    c.code("reports: the owner needs the session token on loopback", code, 401);
+    for tok in [&tok_r1, &tok_r2] {
+        let (code, text) = call(gate_port, "GET", "/api/linktest/reports", Some(&good_host), Some(tok.as_str()), None, None).await;
+        c.ok("reports: a paired device cannot read the list", code == 403 && !text.contains("rtt_ms"), format!("got {code}"));
+    }
+    let (code, _) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "id": id_r1 }))).await;
+    c.code("reports: the owner disconnects device one", code, 200);
+    let (_, text) = call(loop_port, "GET", "/api/linktest/reports", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let ids: Vec<String> = v["reports"].as_array().map(|a| a.iter().filter_map(|r| r["device"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+    c.ok("reports: a disconnected device is gone from the list, the other stays", ids == vec![id_r2.clone()], &text);
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(&tok_r1), Some(rep(1.0, 10.0, 10.0))).await;
+    c.code("report: a disconnected device's token is refused", code, 401);
+
     // ---- PIN lock
     prime(vec![me], true);
     for i in 0..LOCK_AFTER {
@@ -401,6 +467,11 @@ async fn body() {
     c.code("off: pairing is refused", code, 403);
     let (code, text) = call(loop_port, "POST", "/api/linktest/run", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "host": "127.0.0.1", "port": gate_port, "pin": PIN }))).await;
     c.ok("off: a link test towards a computer with the access off says so", code == 409 && text.contains("err_linktest_off"), format!("got {code}: {text}"));
+
+    let (code, _) = bytes_call(gate_port, "POST", "/api/linktest/report", &good_host, Some(&tok_r2), Some(serde_json::to_vec(&json!({ "rtt_ms": 1.0, "down_mbps": 10.0, "up_mbps": 10.0 })).unwrap())).await;
+    c.code("off: a link measurement from a device is refused", code, 403);
+    let (code, text) = call(loop_port, "GET", "/api/linktest/reports", Some(&lh), Some(REAL_TOKEN), None, None).await;
+    c.ok("off: nothing is left in the list when the access is off", code == 200 && serde_json::from_str::<Value>(&text).map(|v| v["reports"].as_array().map(|a| a.is_empty()).unwrap_or(false)).unwrap_or(false), &text);
 
     TEST_LOOPBACK_PEER.store(false, Ordering::SeqCst);
     prime(vec![], false);

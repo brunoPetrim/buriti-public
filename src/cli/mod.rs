@@ -28,6 +28,7 @@ pub mod lora_cmd;
 pub mod linewidth;
 pub mod models;
 pub mod prompt;
+pub mod quantize_cmd;
 pub mod registry;
 pub mod sigint;
 pub mod talk;
@@ -42,6 +43,8 @@ mod tests_m32;
 mod tests_a19;
 #[cfg(test)]
 mod tests_a24_lora;
+#[cfg(test)]
+mod tests_a33_quantize;
 
 use args::Args;
 use ctx::{CliError, CliResult, Ctx};
@@ -98,7 +101,8 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
         ("chat", h!(talk::chat)),
         ("ps", h!(admin::ps)),
         ("stop", h!(admin::stop)),
-        ("quantize", h!(models::quantize)),
+        ("quantize", h!(quantize_cmd::quantize)),
+        ("imatrix", h!(quantize_cmd::imatrix)),
         ("search", h!(models::search)),
         ("transcribe", h!(talk::transcribe)),
         ("config", h!(admin::config)),

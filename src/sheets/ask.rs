@@ -11,7 +11,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value as J};
 
-use super::table::{Table, Value};
+use super::{
+    semantic,
+    table::{Table, Value},
+};
 use crate::{
     errcode::{coded, coded_owned},
     grammar::Grammar,
@@ -50,13 +53,17 @@ The language:
 - E (an expression) is {"col": "Column name"} or {"lit": "text" or a number or true or false} or {"fn": "year|month|day|weekday|abs|round|lower|upper", "of": E} or {"l": E, "op": "add|sub|mul|div", "r": E}.
 - C (a condition) is {"cmp": "eq|ne|lt|le|gt|ge", "l": E, "r": E} or {"contains": E, "text": "words"} or {"between": E, "hi": E, "lo": E} or {"in": E, "values": [literals]} or {"empty": E} or {"and": [C, ...]} or {"or": [C, ...]} or {"not": C}.
 
-Rules: use the column names exactly as they are listed. Write dates as 2024-03-31. When a select item is an aggregate or "group_by" is used, every other select item must also be in "group_by". For a top N use "order_by" with "desc": true and "limit": N. Text comparisons ignore upper and lower case. Only use the columns that exist.
+Rules: use the column names exactly as they are listed. Write dates as 2024-03-31. A total, an average, a smallest or a largest value is an aggregate WITH "expr": sum, avg, min, max (never a bare column, never count). When a select item is an aggregate or "group_by" is used, every other select item must also be in "group_by". For a top N use "order_by" with "desc": true and "limit": N; "by" repeats the "as" name of a select item exactly. Text comparisons ignore upper and lower case. Only use the columns that exist.
 
 Examples (made-up columns, only to show the shape):
 Question: total amount per region, biggest first
 {"select":[{"expr":{"col":"Region"}},{"agg":"sum","as":"total","expr":{"col":"Amount"}}],"group_by":[{"col":"Region"}],"order_by":[{"by":"total","desc":true}]}
 Question: how many orders in 2023 from Brazil
-{"select":[{"agg":"count","as":"orders"}],"where":{"and":[{"cmp":"eq","l":{"fn":"year","of":{"col":"Date"}},"r":{"lit":2023}},{"cmp":"eq","l":{"col":"Country"},"r":{"lit":"Brazil"}}]}}"#
+{"select":[{"agg":"count","as":"orders"}],"where":{"and":[{"cmp":"eq","l":{"fn":"year","of":{"col":"Date"}},"r":{"lit":2023}},{"cmp":"eq","l":{"col":"Country"},"r":{"lit":"Brazil"}}]}}
+Question: total amount in Peru
+{"select":[{"agg":"sum","as":"total","expr":{"col":"Amount"}}],"where":{"cmp":"eq","l":{"col":"Country"},"r":{"lit":"Peru"}}}
+Question: the largest amount in one row
+{"select":[{"agg":"max","as":"largest","expr":{"col":"Amount"}}]}"#
         .to_string()
 }
 
@@ -152,7 +159,23 @@ pub struct UsedRow {
     pub cells: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+/// One column the query used: its name as in the file, its type and what the query did with it ("shown", "aggregate", "filter", "group").
+#[derive(Clone, Debug, Default)]
+pub struct ColUse {
+    pub name: String,
+    pub ty: String,
+    pub roles: Vec<String>,
+}
+
+/// The answer to a word that fits several columns: the person picks (the program does not guess).
+#[derive(Clone, Debug, Default)]
+pub struct Choose {
+    pub word: String,
+    /// (column name, type)
+    pub options: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Answer {
     /// The checked query as the model wrote it (JSON, pretty).
     pub query_json: String,
@@ -168,6 +191,16 @@ pub struct Answer {
     pub text: String,
     /// The model had to be asked a second time because the first query was refused.
     pub retried: bool,
+    /// What the program changed in the query before running it (`repair.rs`), one sentence each; empty when nothing was changed.
+    pub repairs: Vec<String>,
+    /// What the question names and the query that ran leaves out (`semantic.rs`), one sentence each; empty when the query uses all of it.
+    pub warnings: Vec<String>,
+    /// The columns the query used, with their roles (never a number without them).
+    pub cols_used: Vec<ColUse>,
+    /// Rows of the table (`matched` of these passed the conditions).
+    pub table_rows: usize,
+    /// Set instead of a result when a word of the question fits several columns and the query guessed one.
+    pub choose: Option<Choose>,
 }
 
 fn show(v: &Value) -> String {
@@ -198,7 +231,7 @@ pub fn answer_text(q: &Query, out: &Output) -> String {
 }
 
 /// Builds what the screen shows from a checked query and its output.
-pub fn build_answer(q: &Query, out: &Output, t: &Table, query_json: &J, retried: bool) -> Answer {
+pub fn build_answer(q: &Query, out: &Output, t: &Table, query_json: &J, retried: bool, repairs: Vec<String>) -> Answer {
     let used_n = if super::plant(12) { out.used.len().saturating_sub(1) } else { out.used.len() };
     let used: Vec<UsedRow> = out.used.iter().take(used_n).map(|&r| UsedRow { row: r + 1, cells: t.row_text(r) }).collect();
     Answer {
@@ -212,14 +245,83 @@ pub fn build_answer(q: &Query, out: &Output, t: &Table, query_json: &J, retried:
         used,
         text: answer_text(q, out),
         retried,
+        repairs,
+        warnings: Vec::new(),
+        cols_used: if super::plant34(11) {
+            Vec::new()
+        } else {
+            semantic::col_uses(&semantic::uses(query_json, t), t).into_iter().map(|(name, ty, roles)| ColUse { name, ty, roles }).collect()
+        },
+        table_rows: t.rows,
+        choose: None,
     }
 }
 
-fn retry_note(err: &str) -> String {
-    format!("That query was refused: {err}. Write the corrected query as ONE JSON object, using only the columns and the language described.")
+/// The answer that asks the person to pick a column (no query ran, no number is shown).
+pub fn choose_answer(a: &semantic::Ambiguity, t: &Table, retried: bool) -> Answer {
+    Answer {
+        text: semantic::choose_text(a, t),
+        retried,
+        table_rows: t.rows,
+        choose: Some(Choose { word: a.word.clone(), options: a.cols.iter().map(|&c| (t.cols[c].name.clone(), t.cols[c].ty.name().to_string())).collect() }),
+        ..Default::default()
+    }
 }
 
-/// The whole flow for one question: model, check, (one retry), run, answer.
+/// Runs a checked query and builds the answer with its warnings (the sentences of `semantic::missing` that are still true).
+fn finish(t: &Table, j: &J, q: &Query, reps: Vec<String>, retried: bool, warnings: Vec<String>, lim: &RunLimits) -> Result<Answer, String> {
+    let out = sheetq::run(q, t, lim)?;
+    let mut a = build_answer(q, &out, t, j, retried, reps);
+    // planted bug 9 (A34): the warning is dropped and the answer looks confident
+    if !super::plant34(9) {
+        a.warnings = warnings;
+    }
+    Ok(a)
+}
+
+/// The names a query gives to its select items with "as".
+fn aliases_of(j: &J) -> Vec<String> {
+    j.get("select").and_then(J::as_array).map(|a| a.iter().filter_map(|it| it.get("as").and_then(J::as_str)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default()
+}
+
+/// What the model is told when its query was refused: the refusal, the columns (unless the refusal already lists them), the names it gave with
+/// "as", and the shape of a total. Short on purpose (a small model has a small context): about 150 tokens more than the bare refusal.
+pub fn retry_note(err: &str, t: &Table, tried: Option<&J>) -> String {
+    let mut s = format!("That query was refused: {err}.");
+    if !err.contains("the columns are:") {
+        let cols: Vec<String> = t.cols.iter().take(40).map(|c| format!("\"{}\" ({})", c.name, c.ty.name())).collect();
+        s.push_str(&format!(" The columns are: {}.", cols.join(", ")));
+    }
+    if !super::plant(36) {
+        let al = tried.map(aliases_of).unwrap_or_default();
+        if !al.is_empty() {
+            let names: Vec<String> = al.iter().map(|a| format!("\"{a}\"")).collect();
+            s.push_str(&format!(" The names you gave with \"as\" are: {}; they are names of results, not columns, and \"order_by\" must repeat one of them exactly.", names.join(", ")));
+        }
+    }
+    s.push_str(" Write the corrected query as ONE JSON object, using only these columns and the language described. A total is {\"agg\":\"sum\",\"as\":\"total\",\"expr\":{\"col\":\"Column\"}}; every aggregate except count needs \"expr\".");
+    s
+}
+
+/// Checks a query; when it is refused, tries the repairs of `repair.rs` once and checks again. Returns the query that will run (the repaired JSON),
+/// its typed form and what was changed. When nothing could be repaired, the refusal of the query as written.
+pub fn check_repaired(j: J, t: &Table) -> Result<(J, Query, Vec<String>), String> {
+    match sheetq::check(&j, t) {
+        Ok(q) => Ok((j, q, Vec::new())),
+        Err(e) => {
+            let (fixed, reps) = super::repair::repair(&j, t);
+            if fixed == j {
+                return Err(e);
+            }
+            let q = sheetq::check(&fixed, t)?;
+            // planted bug 35: the query that is shown is the one as written, not the one that ran
+            Ok((if super::plant(35) { j } else { fixed }, q, reps))
+        }
+    }
+}
+
+/// The whole flow for one question: model, check, (one retry for a refusal), the semantic check against the question (one retry, then a warning),
+/// the choice of a column when a word fits several, run, answer.
 pub async fn ask(t: &Table, question: &str, model: &dyn Model, lim: &RunLimits) -> Result<Answer, String> {
     let question = question.trim();
     if question.is_empty() || question.chars().count() > MAX_QUESTION_CHARS {
@@ -227,25 +329,55 @@ pub async fn ask(t: &Table, question: &str, model: &dyn Model, lim: &RunLimits) 
     }
     let grammar = crate::jsonschema::grammar_for_schema(&query_schema()).ok().map(Arc::new);
     let mut messages: Vec<(String, String)> = vec![("system".into(), system_prompt()), ("user".into(), table_prompt(t, question))];
-    let attempts = if super::plant(9) { 1 } else { 2 };
+    let mentioned = semantic::mentions(question, t);
+    // one retry for a refused query (before A34 the loop made two tries) and one for a query that leaves out what the question names
+    let mut syntax_left: u32 = if super::plant(9) { 0 } else { 1 };
+    // planted bug 8 (A34): the query is never sent back for what it leaves out
+    let mut meaning_left: u32 = if super::plant34(8) { 0 } else { 1 };
+    let mut retried = false;
     let mut last_err = String::new();
-    for attempt in 0..attempts {
+    // a query that ran the checks but leaves something out, kept in case the second try is worse
+    let mut fallback: Option<(J, Query, Vec<String>, Vec<String>)> = None;
+    loop {
         let reply = model.complete(&messages, grammar.clone()).await?;
         if reply.chars().count() > MAX_REPLY_CHARS {
             return Err(coded("err_sheet_model", &[], "The model's reply was too long to be a query."));
         }
-        let parsed = sheetq::extract_json(&reply).and_then(|j| sheetq::check(&j, t).map(|q| (j, q)));
+        let parsed = sheetq::extract_json(&reply).and_then(|j| check_repaired(j, t));
         match parsed {
-            Ok((j, q)) => {
-                let out = sheetq::run(&q, t, lim)?;
-                return Ok(build_answer(&q, &out, t, &j, attempt > 0));
+            Ok((j, q, reps)) => {
+                let u = semantic::uses(&j, t);
+                if let Some(amb) = semantic::pick_ambiguity(&mentioned, &u) {
+                    return Ok(choose_answer(&amb, t, retried));
+                }
+                let miss = semantic::missing(&mentioned, &u, t);
+                if !miss.is_empty() && meaning_left > 0 {
+                    meaning_left -= 1;
+                    retried = true;
+                    messages.push(("assistant".into(), reply));
+                    messages.push(("user".into(), semantic::semantic_note(&miss)));
+                    fallback = Some((j, q, reps, miss));
+                    continue;
+                }
+                return finish(t, &j, &q, reps, retried, miss, lim);
             }
             Err(e) => {
+                if syntax_left == 0 {
+                    last_err = e;
+                    break;
+                }
+                syntax_left -= 1;
+                retried = true;
+                let note = retry_note(&e, t, sheetq::extract_json(&reply).ok().as_ref());
                 messages.push(("assistant".into(), reply));
-                messages.push(("user".into(), retry_note(&e)));
+                messages.push(("user".into(), note));
                 last_err = e;
             }
         }
+    }
+    // the second try was refused: the first query ran the checks, so it is answered, with its warning
+    if let Some((j, q, reps, miss)) = fallback {
+        return finish(t, &j, &q, reps, retried, miss, lim);
     }
     Err(coded_owned("err_sheet_query", vec![last_err.clone()], format!("The question could not be turned into a safe query: {last_err}.")))
 }

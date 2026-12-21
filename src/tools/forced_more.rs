@@ -70,7 +70,7 @@ pub(crate) fn markers() -> Vec<&'static str> {
 
 /// True when `bytes` are exactly one of `markers()`.
 pub(crate) fn is_marker(bytes: &[u8]) -> bool {
-    markers().iter().any(|m| m.as_bytes() == bytes) || super::forced_rest::is_marker(bytes)
+    markers().iter().any(|m| m.as_bytes() == bytes) || super::forced_rest::is_marker(bytes) || super::forced_dsml::is_marker(bytes)
 }
 
 fn rule(r: u32) -> Sym {

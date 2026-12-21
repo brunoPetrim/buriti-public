@@ -641,6 +641,14 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
         let conv_dim = 2 * s * h_k + s * h_v;
         arch.state_bytes = lin_layers * (h_v * s * s + conv_dim * conv_k.saturating_sub(1)) * 4;
     }
+    // Nemotron-H (own engine, `native/nemotron_h`; llama.cpp reads the same rule): a layer with neither KV heads nor a feed-forward width is a Mamba-2 layer and keeps
+    // the SSM state (`d_inner * d_state`) and the convolution history (`conv_dim * (conv_kernel - 1)`), f32; the attention layers keep the KV cache counted above
+    if name.starts_with("nemotron_h") {
+        let ff = arr_or_scalar(get("feed_forward_length"), layers).unwrap_or_else(|| vec![0; layers]);
+        let mamba = (0..layers).filter(|&i| kv_heads[i] == 0 && ff[i] == 0).count() as u64;
+        let (di, ds, ng, k) = (get("ssm.inner_size")?.as_u64()?, get("ssm.state_size")?.as_u64()?, get("ssm.group_count")?.as_u64()?, get("ssm.conv_kernel")?.as_u64()?);
+        arch.state_bytes = mamba * (di * ds + (di + 2 * ng * ds) * k.saturating_sub(1)) * 4;
+    }
     // LFM2: one conv state of `n_embd * (l_cache - 1)` f32 per convolution layer (the engine's `Rec::conv`; 3 taps of 2048 channels in LFM2.5-1.2B)
     if conv_layers > 0 && plant_lfmfit() != 2 {
         let (e, l_cache) = (emb?, get("shortconv.l_cache")?.as_u64()?);

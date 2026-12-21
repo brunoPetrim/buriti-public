@@ -89,7 +89,7 @@ fn rule(r: u32) -> Sym {
 
 /// Any text without NUL that does not contain `term`; the rule may also be empty. A deterministic automaton (KMP): the state is how many bytes of `term`
 /// the text written so far ends with; the byte that would complete `term` is the only one that is not allowed.
-fn free_text_until(b: &mut Builder, term: &[u8]) -> u32 {
+pub(crate) fn free_text_until(b: &mut Builder, term: &[u8]) -> u32 {
     if plant(1) {
         return b.star(vec![vec![Sym::Set(ByteSet::range(1, 255))]]);
     }

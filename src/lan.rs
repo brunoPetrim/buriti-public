@@ -399,6 +399,9 @@ fn classify(path: &str, method: &Method) -> Kind {
         Kind::Pair
     } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/videogen" || path.starts_with("/api/videogen/")) && !crate::videogen::plant(20)) || ((path == "/v1/videos" || path.starts_with("/v1/videos/")) && !crate::videogen::first_frame::plant(6)) || (path == "/api/chats/import" && !plant_a25(2)) || ((path == "/api/sheets" || path.starts_with("/api/sheets/")) && !plant_a25(1) && !(plant_a25(3) && path != "/api/sheets/open")) || path == "/api/compare" || path.starts_with("/api/compare/") || path == "/api/photos" || path.starts_with("/api/photos/") || path.starts_with("/api/machines/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) || crate::lora_train_api::is_owner_path(path) || ((path == "/api/autostart" || path == "/api/ui-lang" || path == "/api/instance/open") && !crate::autostart::plant(8)) {
         Kind::Manage
+    } else if path == "/api/delete" && !crate::ollama_delete::plant(9) {
+        // the Ollama-format model delete is the owner of this computer only (A35-DECIDE; the API key alone does not remove files from the network)
+        Kind::Manage
     } else if path == "/api/linktest/run" && !crate::linktest::plant(4) {
         // the link test is started by the owner of this computer only (A22-LINKTEST); its three small measured routes are normal paired API
         Kind::Manage
@@ -681,6 +684,10 @@ mod tests {
             assert_eq!(classify("/api/named-models/x", &m), Kind::Manage);
         }
         assert_eq!(classify("/api/named-modelsx", &Method::GET), Kind::Api);
+        // the Ollama-format model delete: owner only too (A35-DECIDE); the other Ollama routes stay normal paired API
+        assert_eq!(classify("/api/delete", &Method::DELETE), Kind::Manage);
+        assert_eq!(classify("/api/deletex", &Method::DELETE), Kind::Api);
+        assert_eq!(classify("/api/tags", &Method::GET), Kind::Api);
         // start with the system changes this user's login items: owner only (A24-AUTOSTART)
         for m in [Method::GET, Method::POST] {
             assert_eq!(classify("/api/autostart", &m), Kind::Manage);

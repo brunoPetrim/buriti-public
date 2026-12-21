@@ -122,7 +122,7 @@ fn every_planted_dsml_defect_is_caught() {
 }
 
 #[test]
-fn a_forced_call_is_refused_and_auto_works() {
+fn a_forced_call_gets_a_grammar_and_auto_works() {
     let fmt = ToolFormat::Dsml { schemas: vec![] };
     let mut body = json!({"messages": [{"role": "user", "content": "hi"}], "tools": serde_json::from_str::<serde_json::Value>(RAW).unwrap()["tools"].clone()});
     let support = tools::ToolSupport::Yes(fmt);
@@ -130,5 +130,6 @@ fn a_forced_call_is_refused_and_auto_works() {
     assert!(matches!(p.fmt, ToolFormat::Dsml { ref schemas } if schemas.len() == 1));
     body["tool_choice"] = json!("required");
     let p = tools::plan(&body, body.to_string().as_bytes(), &support).unwrap();
-    assert!(crate::forced::grammar(&body, &p.fmt, &p.offered, &p.choice).is_err());
+    // A34: a forced call is no longer refused (the grammar is tested in `forced_dsml_tests.rs`)
+    assert!(crate::forced::grammar(&body, &p.fmt, &p.offered, &p.choice).unwrap().is_some());
 }

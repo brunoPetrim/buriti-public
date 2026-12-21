@@ -202,6 +202,11 @@ const TEMPLATE: &str = "{%- for message in messages %}<|im_start|>{{ message.rol
 
 /// Synthetic Qwen3.5 GGUF (F32 weights). `mutate` edits the metadata count-free keys a test wants to break.
 fn write_gguf(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32]) {
+    write_gguf_tpl(sp, w, path, sections, TEMPLATE)
+}
+
+/// `write_gguf` with the chat template text of the file chosen by the caller (A34).
+fn write_gguf_tpl(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32], tpl: &str) {
     let (tokens, merges) = vocab();
     let mut types = vec![1i32; tokens.len()];
     for t in types.iter_mut().skip(tokens.len() - SPECIALS.len()) {
@@ -244,7 +249,7 @@ fn write_gguf(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32]) {
     body.kv_strs("tokenizer.ggml.merges", &merges);
     body.kv_i32s("tokenizer.ggml.token_type", &types);
     body.kv_u32("tokenizer.ggml.eos_token_id", (tokens.len() - 3) as u32);
-    body.kv_str("tokenizer.chat_template", TEMPLATE);
+    body.kv_str("tokenizer.chat_template", tpl);
     let mut h = W(Vec::new(), 0);
     h.0.extend(b"GGUF");
     h.u32(3);
@@ -2157,4 +2162,38 @@ fn neon_gdn_comparison_has_teeth() {
     PLANT.store(0, Relaxed);
     let (_, o1) = neon_gdn_kernel_run(20, 3, 700, 3);
     assert_ne!(bits(&o0), bits(&o1), "a planted generic defect went unnoticed");
+}
+
+// ------------------------------------------------------------------ A34: the Qwen3.8 family template (Qwen3.8-27B, Qwen-SEA-LION v5 9B)
+
+/// The part of the Qwen3.5 / Qwen3.8 template that decides where the reasoning of old assistant turns is kept: only after the last REAL
+/// user query (a user turn made only of tool responses is not a query). Qwen-SEA-LION v5 9B's template is adapted from the Qwen3.8-27B one
+/// (the card says so) and keeps this rule. The engine reads the rule from this marker text in the file (`think_after_query`).
+const QWEN38_STYLE_TEMPLATE: &str = "{%- set ns = namespace(last_query_index=0) %}{%- for message in messages %}{%- if loop.index0 > ns.last_query_index %}{{ message.reasoning_content }}{%- endif %}<|im_start|>{{ message.role }}\n{{ message.content|trim }}<|im_end|>\n{%- endfor %}{%- if add_generation_prompt %}<|im_start|>assistant\n<think>\n{%- endif %}";
+
+fn a34_plant() -> u32 {
+    std::env::var("BURITI_PLANT_A34_QTPL").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[test]
+fn a34_the_qwen38_template_keeps_the_reasoning_only_after_the_last_real_query() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // planted 1: the file carries the plain template (no marker), so the engine drops the reasoning everywhere and the expectation below fails
+    let tpl = if a34_plant() == 1 { TEMPLATE } else { QWEN38_STYLE_TEMPLATE };
+    let w = make_weights(SMALL, 5);
+    let path = tmp_path("a34tpl");
+    write_gguf_tpl(SMALL, &w, &path, &sections_of(SMALL), tpl);
+    let m = Model::load_with(&path, false).expect("load the synthetic GGUF");
+    let msg = |r: &str, c: &str| crate::engine::ChatMsg { role: r.into(), content: c.into() };
+    let ids = m.tok.chat_prompt(&[
+        msg("user", "q1"),
+        msg("assistant", "<think>r1</think>\n\na1"),
+        msg("user", "q2"),
+        msg("assistant", "<think>r2</think>\n\na2"),
+        msg("user", "<tool_response>x</tool_response>"),
+    ]);
+    let text = m.tok.render_all(&ids);
+    let want = "<|im_start|>user\nq1<|im_end|>\n<|im_start|>assistant\n<think>r1</think>\n\na1<|im_end|>\n<|im_start|>user\nq2<|im_end|>\n<|im_start|>assistant\n<think>\nr2\n</think>\n\na2<|im_end|>\n<|im_start|>user\n<tool_response>x</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n";
+    assert_eq!(text, want, "after the last real query (the tool loop) the reasoning of an old assistant turn is re-written as a think block; before it the turn is left as it is (the synthetic arch is not a Qwen 3 family arch, so the older-turn drop is a different rule, tested with the real arch)");
+    let _ = std::fs::remove_file(&path);
 }

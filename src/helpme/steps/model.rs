@@ -262,7 +262,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                 if let Some(x) = sp.gen_tps() {
                     gen.push(x);
                 }
-                j.line("models", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {} tokens generated in {:.2} s", m.name, round + 1, sp.prompt_tokens, sp.ttft_s, sp.gen_tokens, sp.last_s - sp.ttft_s));
+                j.line("models", &format!("{}: speed round {}: {} prompt tokens in {:.2} s to the first token, {}", m.name, round + 1, sp.prompt_tokens, sp.ttft_s, sp.round_line()));
             }
             Err(e) if is_stop(&e) => {
                 out.stopped = true;

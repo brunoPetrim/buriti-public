@@ -32,12 +32,21 @@ function checks(P) {
   assert.strictEqual(P.numOrNull("0,7"), 0.7);
   assert.ok(Number.isNaN(P.numOrNull("abc")));
   const ok = P.formBody({ base: " a.gguf ", system: "Be brief.", temperature: "0.5", top_p: "", top_k: "40", repeat_penalty: "1,1", stop: "END" });
-  assert.deepStrictEqual(ok.body, { base: "a.gguf", system: "Be brief.", temperature: 0.5, top_p: null, top_k: 40, repeat_penalty: 1.1, stop: ["END"] });
+  assert.deepStrictEqual(ok.body, { base: "a.gguf", system: "Be brief.", temperature: 0.5, top_p: null, top_k: 40, repeat_penalty: 1.1, stop: ["END"], ctx: null, template: null });
+  // A35-DECIDE: the context size and the template of the name
+  const wide = P.formBody({ base: "a", ctx: " 8192 ", template: " generic " }).body;
+  assert.deepStrictEqual([wide.ctx, wide.template], [8192, "generic"]);
+  assert.deepStrictEqual([P.formBody({ base: "a", ctx: "" }).body.ctx, P.formBody({ base: "a", template: "" }).body.template], [null, null], "blank = not set");
+  for (const bad of ["255", "32769", "2.5", "abc", "-1"]) assert.strictEqual(P.formBody({ base: "a", ctx: bad }).bad, "ctx", bad);
+  assert.strictEqual(P.formBody({ base: "a", ctx: "256" }).body.ctx, 256);
+  assert.strictEqual(P.formBody({ base: "a", ctx: "32768" }).body.ctx, 32768);
+  assert.strictEqual(P.formBody({ base: "a", template: "chatml" }).bad, "template");
   assert.strictEqual(P.formBody({ base: "a", temperature: "hot" }).bad, "temperature");
   assert.strictEqual(P.formBody({ base: "a", top_k: "2.5" }).bad, "top_k");
   assert.strictEqual(P.formBody({ base: "a", top_k: "-1" }).bad, "top_k");
-  const back = P.fromEntry({ name: "x", base: "a", system: "s", temperature: 0, top_p: null, top_k: 40, repeat_penalty: 1.1, stop: ["A", "B"] });
-  assert.deepStrictEqual(back, { name: "x", base: "a", system: "s", temperature: "0", top_p: "", top_k: "40", repeat_penalty: "1.1", stop: "A\nB" }, "a stored zero is shown, not blanked");
+  const back = P.fromEntry({ name: "x", base: "a", system: "s", temperature: 0, top_p: null, top_k: 40, repeat_penalty: 1.1, stop: ["A", "B"], ctx: 4096, template: "auto" });
+  assert.deepStrictEqual(back, { name: "x", base: "a", system: "s", temperature: "0", top_p: "", top_k: "40", repeat_penalty: "1.1", stop: "A\nB", ctx: "4096", template: "auto" }, "a stored zero is shown, not blanked");
+  assert.deepStrictEqual([P.fromEntry({ name: "x", base: "a" }).ctx, P.fromEntry({ name: "x", base: "a" }).template], ["", ""]);
 }
 
 test("pure helpers of the card", () => { checks(load(SRC)); });
@@ -47,6 +56,9 @@ test("a planted bug in a copy of the source is caught", () => {
     ["stop lines not trimmed", ".map((s) => s.trim())", ".map((s) => s)"],
     ["a blank number becomes 0", 'if (v === "") return null;', 'if (v === "") return 0;'],
     ["a stored zero is blanked", '(v == null ? "" : String(v))', '(!v ? "" : String(v))'],
+    ["the context range is not checked", "ctx < 256 || ctx > 32768", "false"],
+    ["a blank template is sent as an empty string", 'template === "" ? null : template', "template"],
+    ["an unknown template is accepted", 'if (template !== "" && !TEMPLATES.includes(template)) return { bad: "template" };', ""],
   ];
   for (const [name, a, b] of plants) {
     assert.ok(SRC.includes(a), name + ": target missing");
@@ -77,5 +89,6 @@ test("every nm_ and err_nm_ key used by the script exists in NEW-I18N-KEYS.json"
   if (!fs.existsSync(keysFile)) return; // only in the agent folder
   const keys = JSON.parse(fs.readFileSync(keysFile, "utf8"));
   const used = new Set([...SRC.matchAll(/\b(nm_[a-z_]+)\b/g)].map((m) => m[1]));
-  for (const k of used) assert.ok(k in keys, k + " missing");
+  const en = require("./lib-i18n-en").english(); // keys already in the app, plus the ones of the round
+  for (const k of used) assert.ok(k in keys || k in en, k + " missing");
 });

@@ -90,9 +90,17 @@ pub struct Speed {
     /// when the last piece of text arrived: generation is timed up to here, so that nothing a server does after its last token counts
     pub last_s: f64,
     pub total_s: f64,
+    /// how many streamed pieces of text arrived: far fewer than `gen_tokens` means the server holds text back or sends it in bursts, and the
+    /// time between the first and the last piece is then not a clean generation time (A34-MEM-4)
+    pub pieces: u64,
 }
 
 impl Speed {
+    /// "N tokens generated in S s (P text pieces)": the part of the line of the report for one round, the same for every engine.
+    pub fn round_line(&self) -> String {
+        format!("{} tokens generated in {:.2} s ({} text pieces)", self.gen_tokens, self.last_s - self.ttft_s, self.pieces)
+    }
+
     pub fn prefill_tps(&self) -> Option<f64> {
         (self.ttft_s > 0.0 && self.prompt_tokens > 0).then(|| self.prompt_tokens as f64 / self.ttft_s)
     }
@@ -188,7 +196,7 @@ impl Ctx {
             if r.status().as_u16() != 200 {
                 return Err(format!("status {}", r.status().as_u16()));
             }
-            let (mut buf, mut ttft, mut last, mut usage) = (String::new(), None::<f64>, 0.0f64, (0u64, 0u64));
+            let (mut buf, mut ttft, mut last, mut usage, mut pieces) = (String::new(), None::<f64>, 0.0f64, (0u64, 0u64), 0u64);
             while let Some(c) = r.chunk().await.map_err(|e| e.to_string())? {
                 buf.push_str(&String::from_utf8_lossy(&c));
                 while let Some(p) = buf.find("\n\n") {
@@ -199,6 +207,9 @@ impl Ctx {
                         if has_text(&v["choices"][0]["delta"]) {
                             last = t0.elapsed().as_secs_f64();
                             ttft.get_or_insert(last);
+                            if !(cfg!(test) && std::env::var("BURITI_PLANT_A34_MEM").is_ok_and(|v| v == "5")) {
+                                pieces += 1; // planted (A34-MEM=5, tests only): the pieces are not counted
+                            }
                         }
                         if v["usage"]["completion_tokens"].is_u64() {
                             usage = (v["usage"]["prompt_tokens"].as_u64().unwrap_or(0), v["usage"]["completion_tokens"].as_u64().unwrap_or(0));
@@ -209,7 +220,7 @@ impl Ctx {
             let total = t0.elapsed().as_secs_f64();
             // no first token seen: there is no time to first token, so neither speed can be told apart
             let Some(ttft) = ttft else { return Err("no text came back in the stream".to_string()) };
-            Ok(Speed { prompt_tokens: usage.0, gen_tokens: usage.1, ttft_s: ttft, last_s: last, total_s: total })
+            Ok(Speed { prompt_tokens: usage.0, gen_tokens: usage.1, ttft_s: ttft, last_s: last, total_s: total, pieces })
         };
         match self.job.or_stop(fut).await {
             None => Err(STOPPED.to_string()),

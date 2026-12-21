@@ -82,7 +82,21 @@ function httpsGet(url, { timeoutMs = 60000 } = {}) {
 
 // Downloads `url` to `dest`, refusing it unless size and SHA-256 equal `expect`. `hostSuffixes` limits the first URL only (the CDN a
 // redirect points to is checked for https, and the hash is what protects the content). `get` is injectable for the tests.
-async function downloadVerified(url, dest, expect, { get = httpsGet, maxRedirects = 6, hostSuffixes, maxMs = 30 * 60000, log = () => {} } = {}) {
+// HTTP 429 and 5xx are transient (2026-12-21: Hugging Face answered 429 to a whole job of the compare-llama-dense run and nothing was compared):
+// the GET is repeated up to `retries` times, waiting the Retry-After seconds (at most 120) or 5, 15, 45, 90 s. `sleepFn` is injectable for the tests.
+const TRANSIENT = [429, 500, 502, 503, 504];
+async function getWithRetry(get, url, opts, { retries, sleepFn, log }) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await get(url, opts);
+    if (!TRANSIENT.includes(res.status) || attempt >= retries) return res;
+    if (res.stream) res.stream.resume();
+    const ra = Number(res.headers && res.headers["retry-after"]);
+    const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 120) : [5, 15, 45, 90][Math.min(attempt, 3)];
+    log(`HTTP ${res.status} for ${path.basename(new URL(url).pathname)}; attempt ${attempt + 1} of ${retries + 1}, waiting ${wait} s`);
+    await sleepFn(wait * 1000);
+  }
+}
+async function downloadVerified(url, dest, expect, { get = httpsGet, maxRedirects = 6, hostSuffixes, maxMs = 30 * 60000, log = () => {}, retries = 4, sleepFn = sleep } = {}) {
   if (!/^[0-9a-f]{64}$/.test(expect.sha256 || "")) throw new Error("refused: no valid SHA-256 for " + path.basename(dest));
   // the size is known for the models and the llama.cpp package; a manifest that has only hashes (tools/mlx-bf16-manifest.txt) gives `maxBytes` instead
   const cap = Number.isInteger(expect.bytes) && expect.bytes > 0 ? expect.bytes : expect.maxBytes;
@@ -96,7 +110,7 @@ async function downloadVerified(url, dest, expect, { get = httpsGet, maxRedirect
   let res = null;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     checkUrl(cur);
-    res = await get(cur, { timeoutMs: 60000 });
+    res = await getWithRetry(get, cur, { timeoutMs: 60000 }, { retries, sleepFn, log });
     if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.location) {
       res.stream.resume();
       cur = new URL(res.headers.location, cur).href;
