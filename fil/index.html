@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Walang account, walang cloud, walang telemetry.</p>
     <p data-i18n="f71c6ed2" class="lead">Mag-download ng isang maliit na file, pumili ng model at makipag-chat. Lahat ay tumatakbo sa makina mo, kahit sa katamtamang PC, at nananatiling naka-encrypt sa disk mo ang mga chat mo.</p>
     <p data-i18n="c7264dc2" class="lead detail">Isang magaan at madaling gamiting lokal na tagapagpatakbo ng mga AI model, abot-kaya ng lahat at naaangkop sa iba't ibang kalagayan sa computing at pananalapi. Isang maliit na lokal na server sa Rust na may web UI sa 34 na wika na nagpapatakbo ng mga model na <strong>GGUF</strong>, <strong>MLX</strong> at <strong>safetensors</strong>, na may dalawang engine na mapagpipilian: ang sariling <strong>purong Rust na engine</strong> ng Buriti (ang pangunahin) o ang <strong>llama.cpp</strong> (ang alternatibo). Mayroon din itong built-in na command line, ang <strong>Buriti CLI</strong>, at nagsasalita ng tatlong format ng API nang magkakatabi (OpenAI, Anthropic at Ollama). Bago sa 0.6.0: ang CLI, ang mga API na compatible sa Anthropic at may format ng Ollama, at ang mga model na Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Isang executable na humigit-kumulang 16 hanggang 20 MB. Naka-encrypt ang mga chat mo sa iyong makina. Walang telemetry: ginagamit lang ang network kapag nag-click ka ng download.</p>
+    <p data-i18n="3e34a70b" class="sub">Isang executable na humigit-kumulang 32 hanggang 37 MB. Naka-encrypt ang mga chat mo sa iyong makina. Walang telemetry: ginagamit lang ang network kapag nag-click ka ng download.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn secondary" href="#build">I-build mula sa source</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a> <a class="btn primary" href="download/">I-download</a> <a class="btn secondary" href="#build">I-build mula sa source</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Paano magsimula, sa tatlong hakbang">
-      <li data-i18n="c03036f4"><strong>Kunin ito.</strong> Isang executable na humigit-kumulang 16 hanggang 20 MB, na ibini-build mula sa source sa loob ng ilang minuto (tingnan ang <a href="#build">I-build mula sa source</a>).</li>
+      <li data-i18n="2b539394"><strong>Kunin ito.</strong> Isang executable na humigit-kumulang 32 hanggang 37 MB: <a href="download/">i-download ang test build para sa system mo</a> (hindi pa naka-sign), o i-build ito mula sa source sa loob ng ilang minuto (tingnan ang <a href="#build">I-build mula sa source</a>).</li>
       <li data-i18n="01a7684f"><strong>Pumili ng model.</strong> Pumili mula sa katalogo (mga language model na GGUF, MLX o safetensors, at mga image model), may mungkahi para sa PC mo, o ituro ang model na nasa disk mo na: walang kinokopya.</li>
       <li data-i18n="4ddbf97e"><strong>Gamitin na.</strong> Patakbuhin ang <code translate="no">buriti</code>: bubukas ang browser mo at gumagana ang lahat nang offline. Makipag-chat, gumawa ng mga larawan, o ikonekta ang code editor mo sa pamamagitan ng Buriti Code (mga API ng OpenAI, Anthropic at Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Sa card na <strong>"Let's get started"</strong>, pumili ng engine (i-download ang llama.cpp, na-verify gamit ang SHA-256, o gamitin ang sariling engine ng Buriti), pagkatapos ay isang model mula sa katalogo o isang <code>.gguf</code> mula sa disk mo.</li>
       <li data-i18n="456b2f31">Simulan ang engine at mag-chat. Sa susunod, kusa nang magsisimula ang engine.</li>
     </ol>
-    <p data-i18n="df01f58b">Ang unang release build ay tumatagal ng ilang minuto (humigit-kumulang 9 na minuto sa laptop na may 2 core, dahil sa LTO) at nagbubunga ng executable na humigit-kumulang 16 hanggang 20 MB na tumatakbo mula sa anumang folder. Naka-optimize rin ang payak na <code>cargo build</code> (<code>opt-level = 3</code>), dahil humigit-kumulang 20 beses na mas mabagal ang engine kapag walang optimization. Ihinto gamit ang <code>Ctrl+C</code>; humihinto rin ang mga engine.</p>
+    <p data-i18n="5467145e">Ang unang release build ay tumatagal ng ilang minuto (humigit-kumulang 9 na minuto sa laptop na may 2 core, dahil sa LTO) at nagbubunga ng executable na humigit-kumulang 32 hanggang 37 MB na tumatakbo mula sa anumang folder. Naka-optimize rin ang payak na <code>cargo build</code> (<code>opt-level = 3</code>), dahil humigit-kumulang 20 beses na mas mabagal ang engine kapag walang optimization. Ihinto gamit ang <code>Ctrl+C</code>; humihinto rin ang mga engine.</p>
 
     <h3 data-i18n="75416485">Konpigurasyon</h3>
     <p data-i18n="cbdff777">Nasa UI ang mga pang-araw-araw na setting. Ang mga environment variable na ito ay para sa deployment at development:</p>

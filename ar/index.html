@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">بلا حساب، بلا سحابة، بلا تتبّع عن بُعد.</p>
     <p data-i18n="f71c6ed2" class="lead">نزّل ملفًا صغيرًا واحدًا، واختر نموذجًا وابدأ المحادثة. كل شيء يعمل على جهازك، حتى لو كان حاسوبًا متواضعًا، وتبقى محادثاتك مشفّرة على قرصك.</p>
     <p data-i18n="c7264dc2" class="lead detail">مشغّل محلي خفيف وودود لنماذج الذكاء الاصطناعي، متاح للجميع وقابل للتكيّف مع اختلاف الظروف الحاسوبية والمالية. خادم محلي صغير بلغة Rust مع واجهة ويب بـ 34 لغة يشغّل نماذج <strong>GGUF</strong> و<strong>MLX</strong> و<strong>safetensors</strong>، مع محركين للاختيار بينهما: <strong>محرك Rust الخالص</strong> الخاص بـ Buriti (الرئيسي) أو <strong>llama.cpp</strong> (البديل). ولديه أيضًا سطر أوامر مدمج هو <strong>Buriti CLI</strong>، ويدعم ثلاث صيغ للواجهات البرمجية جنبًا إلى جنب (OpenAI وAnthropic وOllama). الجديد في 0.6.0: سطر الأوامر، والواجهتان المتوافقة مع Anthropic وبصيغة Ollama، ونماذج Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">ملف تنفيذي واحد بحجم نحو 16 إلى 20 MB. تُحفظ محادثاتك مشفّرة على جهازك. بلا تتبّع عن بُعد: لا تُستخدم الشبكة إلا عندما تنقر على تنزيل.</p>
+    <p data-i18n="3e34a70b" class="sub">ملف تنفيذي واحد بحجم نحو 32 إلى 37 MB. تُحفظ محادثاتك مشفّرة على جهازك. بلا تتبّع عن بُعد: لا تُستخدم الشبكة إلا عندما تنقر على تنزيل.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">مستودع GitHub</a> <a class="btn secondary" href="#build">البناء من المصدر</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">مستودع GitHub</a> <a class="btn primary" href="download/">تنزيل</a> <a class="btn secondary" href="#build">البناء من المصدر</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="كيف تبدأ، في ثلاث خطوات">
-      <li data-i18n="c03036f4"><strong>احصل عليه.</strong> ملف تنفيذي واحد بحجم نحو 16 إلى 20 MB، يُبنى من المصدر في بضع دقائق (انظر <a href="#build">البناء من المصدر</a>).</li>
+      <li data-i18n="2b539394"><strong>احصل عليه.</strong> ملف تنفيذي واحد بحجم نحو 32 إلى 37 MB: <a href="download/">نزّل النسخة التجريبية لنظامك</a> (غير موقّعة بعد)، أو ابنِه من المصدر في بضع دقائق (انظر <a href="#build">البناء من المصدر</a>).</li>
       <li data-i18n="01a7684f"><strong>اختر نموذجًا.</strong> اختر واحدًا من الكتالوج (نماذج لغوية بصيغ GGUF أو MLX أو safetensors، ونماذج صور) مع إرشاد يناسب جهازك، أو أشِر إلى نموذج موجود لديك على القرص: لا يُنسخ أي شيء.</li>
       <li data-i18n="4ddbf97e"><strong>استخدمه.</strong> شغّل <code translate="no">buriti</code>: يُفتح متصفحك ويعمل كل شيء دون اتصال بالإنترنت. تحدّث، أو أنشئ صورًا، أو اربط محرّر الأكواد عبر Buriti Code (واجهات OpenAI وAnthropic وOllama البرمجية).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">في بطاقة <strong>"Let's get started"</strong> اختر محركًا (نزِّل llama.cpp مع التحقق من SHA-256، أو استخدم محرك Buriti الخاص)، ثم نموذجًا من الفهرس أو ملف <code>.gguf</code> من قرصك.</li>
       <li data-i18n="456b2f31">شغّل المحرك وابدأ المحادثة. في المرة القادمة يبدأ المحرك تلقائيًا.</li>
     </ol>
-    <p data-i18n="df01f58b">يستغرق أول بناء للإصدار بضع دقائق (نحو 9 دقائق على حاسوب محمول بنواتين، بسبب LTO) وينتج ملفًا تنفيذيًا بحجم نحو 16 إلى 20 MB يعمل من أي مجلد. كما أن <code>cargo build</code> العادي محسَّن أيضًا (<code>opt-level = 3</code>)، لأن المحرك أبطأ بنحو 20 مرة دون تحسين. أوقفه بـ <code>Ctrl+C</code>؛ وتتوقف المحركات أيضًا.</p>
+    <p data-i18n="5467145e">يستغرق أول بناء للإصدار بضع دقائق (نحو 9 دقائق على حاسوب محمول بنواتين، بسبب LTO) وينتج ملفًا تنفيذيًا بحجم نحو 32 إلى 37 MB يعمل من أي مجلد. كما أن <code>cargo build</code> العادي محسَّن أيضًا (<code>opt-level = 3</code>)، لأن المحرك أبطأ بنحو 20 مرة دون تحسين. أوقفه بـ <code>Ctrl+C</code>؛ وتتوقف المحركات أيضًا.</p>
 
     <h3 data-i18n="75416485">الإعدادات</h3>
     <p data-i18n="cbdff777">الإعدادات اليومية موجودة في الواجهة. متغيرات البيئة هذه مخصصة للنشر والتطوير:</p>

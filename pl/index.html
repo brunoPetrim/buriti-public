@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Bez konta, bez chmury, bez telemetrii.</p>
     <p data-i18n="f71c6ed2" class="lead">Pobierz jeden mały plik, wybierz model i rozmawiaj. Wszystko działa na Twoim komputerze, nawet skromnym, a Twoje rozmowy zostają zaszyfrowane na Twoim dysku.</p>
     <p data-i18n="c7264dc2" class="lead detail">Lekki, przyjazny lokalny program do uruchamiania modeli AI, dostępny dla każdego i dopasowany do różnych realiów obliczeniowych i finansowych. Mały lokalny serwer w Rust z interfejsem webowym w 34 językach, który uruchamia modele <strong>GGUF</strong>, <strong>MLX</strong> i <strong>safetensors</strong>, z dwoma silnikami do wyboru: własnym <strong>silnikiem w czystym Ruście</strong> Buriti (głównym) lub <strong>llama.cpp</strong> (alternatywnym). Ma też wbudowany wiersz poleceń, <strong>Buriti CLI</strong>, i obsługuje obok siebie trzy formaty API (OpenAI, Anthropic i Ollama). Nowość w 0.6.0: CLI, API zgodne z Anthropic i w formacie Ollama oraz modele Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Jeden plik wykonywalny o rozmiarze około 16 do 20 MB. Twoje rozmowy są przechowywane na Twoim komputerze w postaci zaszyfrowanej. Bez telemetrii: sieć jest używana tylko wtedy, gdy klikniesz pobieranie.</p>
+    <p data-i18n="3e34a70b" class="sub">Jeden plik wykonywalny, około 32 do 37 MB. Twoje rozmowy są przechowywane na Twoim komputerze w postaci zaszyfrowanej. Bez telemetrii: sieć jest używana tylko wtedy, gdy klikniesz pobieranie.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repozytorium GitHub</a> <a class="btn secondary" href="#build">Zbuduj ze źródeł</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">Repozytorium GitHub</a> <a class="btn primary" href="download/">Pobierz</a> <a class="btn secondary" href="#build">Zbuduj ze źródeł</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Jak zacząć, w trzech krokach">
-      <li data-i18n="c03036f4"><strong>Pobierz.</strong> Jeden plik wykonywalny, około 16 do 20 MB, budowany ze źródeł w kilka minut (zobacz <a href="#build">Zbuduj ze źródeł</a>).</li>
+      <li data-i18n="2b539394"><strong>Pobierz.</strong> Jeden plik wykonywalny, około 32 do 37 MB: <a href="download/">pobierz wersję testową dla swojego systemu</a> (jeszcze niepodpisaną) albo zbuduj ją ze źródeł w kilka minut (zobacz <a href="#build">Zbuduj ze źródeł</a>).</li>
       <li data-i18n="01a7684f"><strong>Wybierz model.</strong> Weź jeden z katalogu (modele językowe GGUF, MLX lub safetensors oraz modele obrazów), z podpowiedzią dla Twojego komputera, albo wskaż model, który już masz na dysku: nic nie jest kopiowane.</li>
       <li data-i18n="4ddbf97e"><strong>Korzystaj.</strong> Uruchom <code translate="no">buriti</code>: otworzy się przeglądarka i wszystko działa offline. Rozmawiaj, twórz obrazy albo połącz swój edytor kodu przez Buriti Code (API OpenAI, Anthropic i Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">W karcie <strong>"Let's get started"</strong> wybierz silnik (pobierz llama.cpp, zweryfikowany przez SHA-256, albo użyj własnego silnika Buriti), a potem model z katalogu lub plik <code>.gguf</code> z dysku.</li>
       <li data-i18n="456b2f31">Uruchom silnik i czatuj. Następnym razem silnik uruchomi się sam.</li>
     </ol>
-    <p data-i18n="df01f58b">Pierwsza kompilacja wydania trwa kilka minut (około 9 minut na laptopie z 2 rdzeniami, z powodu LTO) i daje plik wykonywalny o rozmiarze około 16 do 20 MB, który działa z dowolnego folderu. Zwykłe <code>cargo build</code> jest również zoptymalizowane (<code>opt-level = 3</code>), bo bez optymalizacji silnik jest około 20 razy wolniejszy. Zatrzymaj za pomocą <code>Ctrl+C</code>; silniki też się zatrzymują.</p>
+    <p data-i18n="5467145e">Pierwsza kompilacja wydania trwa kilka minut (około 9 minut na laptopie z 2 rdzeniami, z powodu LTO) i daje plik wykonywalny o rozmiarze około 32 do 37 MB, który działa z dowolnego folderu. Zwykłe <code>cargo build</code> jest również zoptymalizowane (<code>opt-level = 3</code>), bo bez optymalizacji silnik jest około 20 razy wolniejszy. Zatrzymaj za pomocą <code>Ctrl+C</code>; silniki też się zatrzymują.</p>
 
     <h3 data-i18n="75416485">Konfiguracja</h3>
     <p data-i18n="cbdff777">Codzienne ustawienia są w interfejsie. Te zmienne środowiskowe służą do wdrożenia i programowania:</p>

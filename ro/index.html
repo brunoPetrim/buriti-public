@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Fără cont, fără cloud, fără telemetrie.</p>
     <p data-i18n="f71c6ed2" class="lead">Descarcă un singur fișier mic, alege un model și vorbește cu el. Totul rulează pe calculatorul tău, chiar și pe unul modest, iar conversațiile tale rămân criptate pe discul tău.</p>
     <p data-i18n="c7264dc2" class="lead detail">Un executor local ușor și prietenos pentru modele AI, accesibil tuturor și adaptabil la realități de calcul și financiare diferite. Un mic server local în Rust cu interfață web în 34 de limbi, care rulează modele <strong>GGUF</strong>, <strong>MLX</strong> și <strong>safetensors</strong>, cu două motoare la alegere: <strong>motorul în Rust pur</strong> propriu al Buriti (cel principal) sau <strong>llama.cpp</strong> (alternativa). Are și o linie de comandă încorporată, <strong>Buriti CLI</strong>, și vorbește trei formate API unul lângă altul (OpenAI, Anthropic și Ollama). Nou în 0.6.0: CLI-ul, API-urile compatibil Anthropic și în format Ollama și modelele Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Un singur executabil de aproximativ 16 până la 20 MB. Conversațiile tale sunt stocate criptat pe calculatorul tău. Fără telemetrie: rețeaua este folosită doar când apeși o descărcare.</p>
+    <p data-i18n="3e34a70b" class="sub">Un singur executabil de aproximativ 32 până la 37 MB. Conversațiile tale sunt stocate criptat pe calculatorul tău. Fără telemetrie: rețeaua este folosită doar când apeși o descărcare.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Depozit GitHub</a> <a class="btn secondary" href="#build">Compilează din sursă</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">Depozit GitHub</a> <a class="btn primary" href="download/">Descarcă</a> <a class="btn secondary" href="#build">Compilează din sursă</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cum începi, în trei pași">
-      <li data-i18n="c03036f4"><strong>Ia-l.</strong> Un singur executabil de circa 16 până la 20 MB, compilat din sursă în câteva minute (vezi <a href="#build">Compilează din sursă</a>).</li>
+      <li data-i18n="2b539394"><strong>Ia-l.</strong> Un singur executabil de circa 32 până la 37 MB: <a href="download/">descarcă versiunea de test pentru sistemul tău</a> (încă nesemnată) sau compilează-l din sursă în câteva minute (vezi <a href="#build">Compilează din sursă</a>).</li>
       <li data-i18n="01a7684f"><strong>Alege un model.</strong> Ia unul din catalog (modele de limbaj GGUF, MLX sau safetensors, și modele de imagini), cu o recomandare pentru calculatorul tău, sau indică un model pe care îl ai deja pe disc: nu se copiază nimic.</li>
       <li data-i18n="4ddbf97e"><strong>Folosește-l.</strong> Rulează <code translate="no">buriti</code>: se deschide browserul și totul funcționează offline. Vorbește cu modelul, creează imagini sau conectează-ți editorul de cod prin Buriti Code (API-urile OpenAI, Anthropic și Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">În cardul <strong>„Să începem”</strong> alege un motor (descarcă llama.cpp, verificat cu SHA-256, sau folosește-l pe cel propriu al Buriti), apoi un model din catalog sau un <code>.gguf</code> de pe disc.</li>
       <li data-i18n="456b2f31">Pornește motorul și conversează. Data viitoare motorul pornește singur.</li>
     </ol>
-    <p data-i18n="df01f58b">Un prim build de release durează câteva minute (aproximativ 9 minute pe un laptop cu 2 nuclee, din cauza LTO) și produce un executabil de aproximativ 16 până la 20 MB care rulează din orice folder. Un simplu <code>cargo build</code> este de asemenea optimizat (<code>opt-level = 3</code>), deoarece fără optimizare motorul este de aproximativ 20 de ori mai lent. Oprește cu <code>Ctrl+C</code>; și motoarele se opresc.</p>
+    <p data-i18n="5467145e">Un prim build de release durează câteva minute (aproximativ 9 minute pe un laptop cu 2 nuclee, din cauza LTO) și produce un executabil de aproximativ 32 până la 37 MB care rulează din orice folder. Un simplu <code>cargo build</code> este de asemenea optimizat (<code>opt-level = 3</code>), deoarece fără optimizare motorul este de aproximativ 20 de ori mai lent. Oprește cu <code>Ctrl+C</code>; și motoarele se opresc.</p>
 
     <h3 data-i18n="75416485">Configurare</h3>
     <p data-i18n="cbdff777">Setările de zi cu zi se află în interfață. Aceste variabile de mediu sunt pentru implementare și dezvoltare:</p>

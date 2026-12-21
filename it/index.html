@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Nessun account, nessun cloud, nessuna telemetria.</p>
     <p data-i18n="f71c6ed2" class="lead">Scarica un piccolo file, scegli un modello e chatta. Tutto gira sulla tua macchina, anche su un PC modesto, e le tue chat restano cifrate sul tuo disco.</p>
     <p data-i18n="c7264dc2" class="lead detail">Un esecutore locale leggero e amichevole per modelli di IA, accessibile a tutti e adattabile a diverse realtà di calcolo ed economiche. Un piccolo server locale in Rust con un'interfaccia web in 34 lingue che esegue modelli <strong>GGUF</strong>, <strong>MLX</strong> e <strong>safetensors</strong>, con due motori tra cui scegliere: il <strong>motore in puro Rust</strong> di Buriti (quello principale) o <strong>llama.cpp</strong> (l'alternativa). Ha anche una riga di comando integrata, <strong>Buriti CLI</strong>, e parla tre formati API affiancati (OpenAI, Anthropic e Ollama). Novità della 0.6.0: la CLI, le API compatibile con Anthropic e in formato Ollama e i modelli Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Un solo eseguibile di circa 16-20 MB. Le tue chat sono salvate cifrate sul tuo computer. Nessuna telemetria: la rete viene usata solo quando clicchi su un download.</p>
+    <p data-i18n="3e34a70b" class="sub">Un solo eseguibile di circa 32-37 MB. Le tue chat sono salvate cifrate sul tuo computer. Nessuna telemetria: la rete viene usata solo quando clicchi su un download.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repository GitHub</a> <a class="btn secondary" href="#build">Compila dai sorgenti</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">Repository GitHub</a> <a class="btn primary" href="download/">Scarica</a> <a class="btn secondary" href="#build">Compila dai sorgenti</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Come iniziare, in tre passi">
-      <li data-i18n="c03036f4"><strong>Procuralo.</strong> Un eseguibile di circa 16-20 MB, compilato dai sorgenti in pochi minuti (vedi <a href="#build">Compila dai sorgenti</a>).</li>
+      <li data-i18n="2b539394"><strong>Procuralo.</strong> Un solo eseguibile di circa 32-37 MB: <a href="download/">scarica la build di prova per il tuo sistema</a> (non ancora firmata), oppure compilalo dai sorgenti in pochi minuti (vedi <a href="#build">Compila dai sorgenti</a>).</li>
       <li data-i18n="01a7684f"><strong>Scegli un modello.</strong> Prendine uno dal catalogo (modelli linguistici GGUF, MLX o safetensors, e modelli di immagini), con un suggerimento per il tuo PC, oppure indica un modello che hai già sul disco: non viene copiato nulla.</li>
       <li data-i18n="4ddbf97e"><strong>Usalo.</strong> Avvia <code translate="no">buriti</code>: si apre il browser e tutto funziona offline. Chatta, crea immagini o collega il tuo editor di codice tramite Buriti Code (API OpenAI, Anthropic e Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Nella scheda <strong>"Iniziamo"</strong> scegli un motore (scaricare llama.cpp, verificato con SHA-256, oppure usare quello di Buriti), poi un modello dal catalogo o un <code>.gguf</code> dal tuo disco.</li>
       <li data-i18n="456b2f31">Avvia il motore e chatta. Dalla volta successiva il motore parte da solo.</li>
     </ol>
-    <p data-i18n="df01f58b">Una prima build release richiede alcuni minuti (circa 9 minuti su un portatile a 2 core, a causa della LTO) e produce un eseguibile di circa 16-20 MB che gira da qualsiasi cartella. Anche un semplice <code>cargo build</code> è ottimizzato (<code>opt-level = 3</code>), perché il motore è circa 20 volte più lento senza ottimizzazione. Ferma con <code>Ctrl+C</code>; anche i motori si fermano.</p>
+    <p data-i18n="5467145e">Una prima build release richiede alcuni minuti (circa 9 minuti su un portatile a 2 core, a causa della LTO) e produce un eseguibile di circa 32-37 MB che gira da qualsiasi cartella. Anche un semplice <code>cargo build</code> è ottimizzato (<code>opt-level = 3</code>), perché il motore è circa 20 volte più lento senza ottimizzazione. Ferma con <code>Ctrl+C</code>; anche i motori si fermano.</p>
 
     <h3 data-i18n="75416485">Configurazione</h3>
     <p data-i18n="cbdff777">Le impostazioni di tutti i giorni stanno nell'interfaccia. Queste variabili d'ambiente servono per il deployment e lo sviluppo:</p>

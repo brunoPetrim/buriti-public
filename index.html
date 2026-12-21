@@ -93,16 +93,17 @@
     <p data-i18n="c0c84080" class="tagline">No account, no cloud, no telemetry.</p>
     <p data-i18n="f71c6ed2" class="lead">Download one small file, pick a model and chat. Everything runs on your machine, even on a modest PC, and your chats stay encrypted on your disk.</p>
     <p data-i18n="c7264dc2" class="lead detail">A lightweight, friendly local runner for AI models, accessible to everyone and adaptable to different computing and financial realities. A small local server in Rust with a web UI in 34 languages that runs <strong>GGUF</strong>, <strong>MLX</strong> and <strong>safetensors</strong> models, with two engines to choose from: Buriti's own <strong>pure-Rust engine</strong> (the main one) or <strong>llama.cpp</strong> (the alternative). It also has a built-in command line, <strong>Buriti CLI</strong>, and speaks three API formats side by side (OpenAI, Anthropic and Ollama). New in 0.6.0: the CLI, the Anthropic-compatible and Ollama-format APIs and the Safetensors models.</p>
-    <p data-i18n="3463c83b" class="sub">One executable of about 16 to 20 MB. Your chats are stored encrypted on your machine. No telemetry: the network is used only when you click a download.</p>
+    <p data-i18n="3e34a70b" class="sub">One executable of about 32 to 37 MB. Your chats are stored encrypted on your machine. No telemetry: the network is used only when you click a download.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns">
-        <a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>
+      <div data-i18n="dc2a7572" class="btns">
+        <a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub repository</a>
+        <a class="btn primary" href="download/">Download</a>
         <a class="btn secondary" href="#build">Build from source</a>
       </div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="How to start, in three steps">
-      <li data-i18n="c03036f4"><strong>Get it.</strong> One executable of about 16 to 20 MB, built from the source in a few minutes (see <a href="#build">Build from source</a>).</li>
+      <li data-i18n="2b539394"><strong>Get it.</strong> One executable of about 32 to 37 MB: <a href="download/">download the test build for your system</a> (not signed yet), or build it from the source in a few minutes (see <a href="#build">Build from source</a>).</li>
       <li data-i18n="01a7684f"><strong>Pick a model.</strong> Choose one from the catalog (GGUF, MLX or safetensors language models, and image models), with a hint for your PC, or point to a model you already have on disk: nothing is copied.</li>
       <li data-i18n="4ddbf97e"><strong>Use it.</strong> Run <code translate="no">buriti</code>: your browser opens and everything works offline. Chat, create images, or connect your code editor through Buriti Code (OpenAI, Anthropic and Ollama APIs).</li>
     </ol>
@@ -344,7 +345,7 @@
       <li data-i18n="e6d67975">In the <strong>"Let's get started"</strong> card choose an engine (download llama.cpp, verified with SHA-256, or use Buriti's own), then a model from the catalog or a <code>.gguf</code> from your disk.</li>
       <li data-i18n="456b2f31">Start the engine and chat. Next time the engine starts by itself.</li>
     </ol>
-    <p data-i18n="df01f58b">A first release build takes a few minutes (about 9 minutes on a 2-core laptop, because of LTO) and yields an executable of about 16 to 20 MB that runs from any folder. A plain <code>cargo build</code> is also optimized (<code>opt-level = 3</code>), because the engine is about 20 times slower without optimization. Stop with <code>Ctrl+C</code>; the engines stop too.</p>
+    <p data-i18n="5467145e">A first release build takes a few minutes (about 9 minutes on a 2-core laptop, because of LTO) and yields an executable of about 32 to 37 MB that runs from any folder. A plain <code>cargo build</code> is also optimized (<code>opt-level = 3</code>), because the engine is about 20 times slower without optimization. Stop with <code>Ctrl+C</code>; the engines stop too.</p>
 
     <h3 data-i18n="75416485">Configuration</h3>
     <p data-i18n="cbdff777">Day-to-day settings live in the UI. These environment variables are for deployment and development:</p>

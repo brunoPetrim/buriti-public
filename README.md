@@ -166,6 +166,8 @@ The `Q2_K`, `Q3_K` and `IQ*` weight formats also run on the CPU (compared with l
 
 ## Quick start
 
+**Ready-made test builds** for Windows, Linux and macOS (x64 and ARM64) are on the download page of the website, as files of one fixed release called `latest` that every publication replaces (only the newest build is kept; see `SHA256SUMS` on that release). They are **not signed**, so Windows SmartScreen and macOS Gatekeeper warn on the first start, and they were only built and started on GitHub machines: nobody has used them on a real desktop yet, Windows ARM64 never ran, and the Linux files need glibc 2.39 or newer. The workflow that makes them (`publish-latest`) is manual and had not run when this was written.
+
 1. [Build](#building-from-source) the program (or run a binary if you have one) and start it:
 
    ```

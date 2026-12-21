@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">无需账号，无需云端，无遥测。</p>
     <p data-i18n="f71c6ed2" class="lead">下载一个小文件，选个模型，就能开始聊天。一切都在你的电脑上运行，配置一般的电脑也行，聊天记录加密保存在你的硬盘里。</p>
     <p data-i18n="c7264dc2" class="lead detail">一个轻量、友好的本地 AI 模型运行器，人人可用，并能适应不同的计算条件和经济条件。它是一个用 Rust 编写的小型本地服务器，带有支持 34 种语言的网页界面，可运行 <strong>GGUF</strong>、<strong>MLX</strong> 和 <strong>safetensors</strong> 模型，并提供两种引擎供选择：Buriti 自带的<strong>纯 Rust 引擎</strong>（主引擎）或 <strong>llama.cpp</strong>（备选）。它还内置命令行 <strong>Buriti CLI</strong>，并同时支持三种 API 格式（OpenAI、Anthropic 和 Ollama）。0.6.0 新增：CLI、兼容 Anthropic 的 API 和 Ollama 格式的 API，以及 Safetensors 模型。</p>
-    <p data-i18n="3463c83b" class="sub">一个约 16 至 20 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
+    <p data-i18n="3e34a70b" class="sub">一个约 32 至 37 MB 的可执行文件。你的聊天记录加密存储在你的机器上。无遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn secondary" href="#build">从源码构建</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn primary" href="download/">下载</a> <a class="btn secondary" href="#build">从源码构建</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
-      <li data-i18n="c03036f4"><strong>获取。</strong>一个约 16 到 20 MB 的可执行文件，几分钟即可从源码构建（见<a href="#build">从源码构建</a>）。</li>
+      <li data-i18n="2b539394"><strong>获取。</strong>一个约 32 到 37 MB 的可执行文件：<a href="download/">下载适用于你系统的测试版</a>（尚未签名），或几分钟内从源码构建（见<a href="#build">从源码构建</a>）。</li>
       <li data-i18n="01a7684f"><strong>选一个模型。</strong> 从目录中挑选（GGUF、MLX 或 safetensors 语言模型，以及图像模型），并附有适合你电脑的提示；也可以指向你磁盘上已有的模型：不会复制任何文件。</li>
       <li data-i18n="4ddbf97e"><strong>开始使用。</strong> 运行 <code translate="no">buriti</code>：浏览器会自动打开，一切都可离线使用。可以聊天、生成图片，或通过 Buriti Code 连接你的代码编辑器（OpenAI、Anthropic 和 Ollama API）。</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">在<strong>“Let's get started”</strong>卡片中选择一个引擎（下载 llama.cpp 并用 SHA-256 校验，或使用 Buriti 自有引擎），然后从目录中选择一个模型，或选择磁盘上的 <code>.gguf</code> 文件。</li>
       <li data-i18n="456b2f31">启动引擎并开始聊天。下次引擎会自动启动。</li>
     </ol>
-    <p data-i18n="df01f58b">首次发布版构建需要几分钟（在双核笔记本上约 9 分钟，因为使用了 LTO），生成一个约 16 至 20 MB 的可执行文件，可从任意文件夹运行。普通的 <code>cargo build</code> 同样经过优化（<code>opt-level = 3</code>），因为不优化的话引擎大约会慢 20 倍。用 <code>Ctrl+C</code> 停止；引擎也会随之停止。</p>
+    <p data-i18n="5467145e">首次发布版构建需要几分钟（在双核笔记本上约 9 分钟，因为使用了 LTO），生成一个约 32 至 37 MB 的可执行文件，可从任意文件夹运行。普通的 <code>cargo build</code> 同样经过优化（<code>opt-level = 3</code>），因为不优化的话引擎大约会慢 20 倍。用 <code>Ctrl+C</code> 停止；引擎也会随之停止。</p>
 
     <h3 data-i18n="75416485">配置</h3>
     <p data-i18n="cbdff777">日常设置都在界面中。以下环境变量用于部署和开发：</p>

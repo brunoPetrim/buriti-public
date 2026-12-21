@@ -15,10 +15,11 @@ const HTML_LANG = { pt: "pt-BR", zh: "zh-Hans" };
 // "pt" and "zh" are left without region/script so that each catches every reader of the language.
 const HREFLANG = { fil: "tl" };
 
-const url = (lang) => (lang === "en" ? SITE : SITE + lang + "/");
+// the pages of the site: the source file (English) and its path under the site root; each exists once per language
+const url = (lang, p = "") => (lang === "en" ? SITE : SITE + lang + "/") + p;
 const lf = (s) => s.replace(/\r\n/g, "\n");
-const alternates = (langs) =>
-  ["en", ...langs].map((l) => [HREFLANG[l] || l, url(l)]).concat([["x-default", SITE]]);
+const alternates = (langs, p = "") =>
+  ["en", ...langs].map((l) => [HREFLANG[l] || l, url(l, p)]).concat([["x-default", SITE + p]]);
 
 // Keeps existing entities, escapes what would break the markup.
 const safeText = (s) =>
@@ -32,32 +33,35 @@ function replaceOnce(text, from, to, what) {
 }
 
 // Root page: same text, with an up to date hreflang block right after the canonical link.
-function rootPage(html, langs) {
+function rootPage(html, langs, p = "") {
   const block = [
     "<!-- hreflang:start (written by tools/i18n-pages.js, do not edit) -->",
-    ...alternates(langs).map(([h, u]) => `<link rel="alternate" hreflang="${h}" href="${u}">`),
+    ...alternates(langs, p).map(([h, u]) => `<link rel="alternate" hreflang="${h}" href="${u}">`),
     "<!-- hreflang:end -->",
   ].join("\n");
   const re = /<!-- hreflang:start[\s\S]*?<!-- hreflang:end -->/;
   if (re.test(html)) return html.replace(re, () => block);
-  const canonical = `<link rel="canonical" href="${SITE}">`;
+  const canonical = `<link rel="canonical" href="${SITE + p}">`;
   return replaceOnce(html, canonical, canonical + "\n" + block, "the canonical link");
 }
 
 // Pages live one folder down: relative links get "../". Anchors, absolute URLs and mailto: are left alone.
-function rebase(html) {
+// `keep` = hrefs that already point inside the same language folder (front page to download page and back) and must not move
+function rebase(html, keep) {
   return html.replace(/<(?:link|script|img|a|source|image|use)\b[^>]*>/gi, (tag) =>
     tag.replace(/(\s(?:href|src)=")([^"]*)(")/g, (m, a, v, b) =>
-      v && !/^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(v) ? a + "../" + v + b : m));
+      v && !(keep && keep.test(v)) && !/^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(v) ? a + "../" + v + b : m));
 }
+// download page: "../" and "../#x" are the front page; front page: "download/" is the download page
+const KEEP = { "": /^download\/$/, "download/": /^\.\.\/(?:#.*)?$/ };
 
-function langPage(ctx, root, lang, tr) {
+function langPage(ctx, root, lang, tr, pg) {
   const { items } = ctx.collect(root);
   const edits = [];
   for (const it of items) {
     const key = ctx.hash(it.text);
     const mark = it.kind === "html" ? "data-i18n" : "data-i18n-a";
-    if (ctx.attr(it.node, mark) !== key) throw new Error('index.html is not marked up to date; run "node tools/i18n-site.js sync" first');
+    if (ctx.attr(it.node, mark) !== key) throw new Error(pg.src + ' is not marked up to date; run "node tools/i18n-site.js sync" first');
     const value = String(tr[key] || "").trim();
     if (!value) continue; // stays in English; "check" reports the missing translation
     if (it.kind === "html") {
@@ -76,41 +80,50 @@ function langPage(ctx, root, lang, tr) {
 
   const x = (k) => String(tr[k] || "").trim() || ctx.extra[k];
   const dir = RTL.has(lang) ? "rtl" : "ltr";
-  html = replaceOnce(html, '<html lang="en">',
-    `<!-- ${MARK} from index.html and i18n/${lang}.json. Do not edit. -->\n` +
-    `<html lang="${HTML_LANG[lang] || lang}" dir="${dir}" data-page-lang="${lang}">`, "the <html> tag");
-  html = replaceOnce(html, `<link rel="canonical" href="${SITE}">`, `<link rel="canonical" href="${url(lang)}">`, "the canonical link");
+  const sitePath = pg.path ? ` data-site-path="${pg.path}"` : "";
+  html = replaceOnce(html, `<html lang="en"${sitePath}>`,
+    `<!-- ${MARK} from ${pg.src} and i18n/${lang}.json. Do not edit. -->\n` +
+    `<html lang="${HTML_LANG[lang] || lang}" dir="${dir}" data-page-lang="${lang}"${sitePath}>`, "the <html> tag");
+  html = replaceOnce(html, `<link rel="canonical" href="${SITE + pg.path}">`, `<link rel="canonical" href="${url(lang, pg.path)}">`, "the canonical link");
   // Strings that site.js changes at run time travel with the page, so it needs no translation script.
   html = replaceOnce(html, ' id="theme-toggle"',
     ' id="theme-toggle"' + ["x_to_light", "x_to_dark", "x_switch_light", "x_switch_dark"]
       .map((k) => ` data-${k.slice(2).replace(/_/g, "-")}="${safeAttr(x(k))}"`).join(""), "the theme button");
   html = replaceOnce(html, '<span class="lbl">light</span>', `<span class="lbl">${safeText(x("x_to_light"))}</span>`, "the theme button label");
   html = replaceOnce(html, '<span class="lbl">Menu</span>', `<span class="lbl">${safeText(x("x_menu"))}</span>`, "the menu button label");
-  return rebase(html);
+  return rebase(html, KEEP[pg.path]);
 }
 
-function sitemap(langs) {
-  const links = alternates(langs)
-    .map(([h, u]) => `    <xhtml:link rel="alternate" hreflang="${h}" href="${u}"/>`).join("\n");
+function sitemap(langs, pages) {
+  const entries = pages.map((pg) => {
+    const links = alternates(langs, pg.path)
+      .map(([h, u]) => `    <xhtml:link rel="alternate" hreflang="${h}" href="${u}"/>`).join("\n");
+    return ["en", ...langs].map((l) => `  <url>\n    <loc>${url(l, pg.path)}</loc>\n${links}\n  </url>`).join("\n");
+  });
   return '<?xml version="1.0" encoding="UTF-8"?>\n' +
     `<!-- ${MARK}. Do not edit. -->\n` +
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' +
-    ["en", ...langs].map((l) => `  <url>\n    <loc>${url(l)}</loc>\n${links}\n  </url>`).join("\n") +
+    entries.join("\n") +
     "\n</urlset>\n";
 }
 
 // Every file this step owns, as { relative path: content }.
-// ctx: { root, langs, extra, collect, hash, attr, loadLang }
+// ctx: { root, langs, pages: [{ src, path }], extra, collect, hash, attr, loadLang }
 function expected(ctx) {
-  const onDisk = fs.readFileSync(path.join(ctx.root, "index.html"), "utf8");
-  const root = rootPage(lf(onDisk), ctx.langs);
-  const out = { "index.html": root, "sitemap.xml": sitemap(ctx.langs) };
-  for (const l of ctx.langs) {
-    const tr = ctx.loadLang(l);
-    if (!tr) throw new Error("missing i18n/" + l + ".json: every language announced in hreflang needs its page");
-    out[l + "/index.html"] = langPage(ctx, root, l, tr);
+  const out = {}, crlf = {};
+  for (const pg of ctx.pages) {
+    const onDisk = fs.readFileSync(path.join(ctx.root, pg.src), "utf8");
+    const root = rootPage(lf(onDisk), ctx.langs, pg.path);
+    out[pg.src] = root;
+    crlf[pg.src] = onDisk.includes("\r\n");
+    for (const l of ctx.langs) {
+      const tr = ctx.loadLang(l);
+      if (!tr) throw new Error("missing i18n/" + l + ".json: every language announced in hreflang needs its page");
+      out[l + "/" + pg.path + "index.html"] = langPage(ctx, root, l, tr, pg);
+    }
   }
-  return { out, crlfRoot: onDisk.includes("\r\n") };
+  out["sitemap.xml"] = sitemap(ctx.langs, ctx.pages);
+  return { out, crlf };
 }
 
 // Folders holding a generated page for a language that is no longer in the list.
@@ -125,19 +138,19 @@ function orphans(ctx) {
 }
 
 function build(ctx) {
-  const { out, crlfRoot } = expected(ctx);
-  // Never overwrite a hand written index.html that happens to sit in a folder named like a language.
-  for (const l of ctx.langs) {
-    const f = path.join(ctx.root, l, "index.html");
+  const { out, crlf } = expected(ctx);
+  // Never overwrite a hand written page that happens to sit in a folder named like a language.
+  for (const l of ctx.langs) for (const pg of ctx.pages) {
+    const f = path.join(ctx.root, l, pg.path, "index.html");
     if (fs.existsSync(f) && !fs.readFileSync(f, "utf8").includes(MARK))
-      throw new Error(l + "/index.html exists and was not generated by this tool");
+      throw new Error(l + "/" + pg.path + "index.html exists and was not generated by this tool");
   }
   for (const [rel, content] of Object.entries(out)) {
     const f = path.join(ctx.root, rel);
     fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, rel === "index.html" && crlfRoot ? content.replace(/\n/g, "\r\n") : content);
+    fs.writeFileSync(f, crlf[rel] ? content.replace(/\n/g, "\r\n") : content);
   }
-  console.log(`generated ${ctx.langs.length} language pages, sitemap.xml and the hreflang block of index.html`);
+  console.log(`generated ${ctx.langs.length * ctx.pages.length} language pages (${ctx.pages.length} pages), sitemap.xml and the hreflang blocks`);
   orphans(ctx).forEach((d) => console.log(`WARNING: ${d}/index.html belongs to no language in the list; delete the folder`));
 }
 
@@ -153,7 +166,7 @@ function check(ctx) {
   }
   orphans(ctx).forEach((d) => bad.push(d + "/index.html (no longer a language)"));
   if (bad.length) console.log(`static pages: ${bad.length} problem(s), run "build": ` + bad.join(", "));
-  else console.log(`static pages: ${ctx.langs.length} pages, sitemap.xml and hreflang block up to date`);
+  else console.log(`static pages: ${ctx.langs.length * ctx.pages.length} pages, sitemap.xml and hreflang blocks up to date`);
   return bad.length;
 }
 

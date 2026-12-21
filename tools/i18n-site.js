@@ -13,6 +13,8 @@ const path = require("path");
 const crypto = require("crypto");
 
 const ROOT = path.resolve(__dirname, "..");
+// the translated pages: the front page and the download page (English source files; one generated copy per language of each)
+const PAGES = [{ src: "index.html", path: "" }, { src: "download/index.html", path: "download/" }];
 const HTML = path.join(ROOT, "index.html");
 const SRC_DIR = path.join(ROOT, "i18n");
 const OUT_DIR = path.join(ROOT, "assets", "i18n");
@@ -98,8 +100,9 @@ function collect(html) {
   return { items, warn };
 }
 
-function sync() {
-  let html = fs.readFileSync(HTML, "utf8");
+function markPage(pg) {
+  const file = path.join(ROOT, pg.src);
+  let html = fs.readFileSync(file, "utf8");
   const { items, warn } = collect(html);
   // regrava data-i18n / data-i18n-a, de tras para frente
   const edits = [];
@@ -114,17 +117,19 @@ function sync() {
     } else edits.push([tagStart, tagStart, ` ${name}="${key}"`]);
     it.key = key;
   }
-  edits.sort((a, b) => b[0] - a[0]).forEach(([s, e, t]) => { html = html.slice(0, s) + t + html.slice(e); });
-  fs.writeFileSync(HTML, html);
-  // fonte em ingles (le de novo: as posicoes mudaram)
-  const again = collect(html).items;
+  edits.sort((x, y) => y[0] - x[0]).forEach(([s, e, tx]) => { html = html.slice(0, s) + tx + html.slice(e); });
+  fs.writeFileSync(file, html);
+  warn.forEach((w) => console.log("AVISO", pg.src + ":", w));
+  return collect(html).items; // le de novo: as posicoes mudaram
+}
+
+function sync() {
   const src = {};
-  for (const it of again) src[hash(it.text)] = it.text;
+  for (const pg of PAGES) for (const it of markPage(pg)) src[hash(it.text)] = it.text;
   Object.assign(src, EXTRA);
   fs.mkdirSync(SRC_DIR, { recursive: true });
   fs.writeFileSync(path.join(SRC_DIR, "_source_en.json"), JSON.stringify(src, null, 1) + "\n");
-  console.log(`${Object.keys(src).length} textos (${Object.keys(EXTRA).length} extras de interface)`);
-  warn.forEach((w) => console.log("AVISO", w));
+  console.log(`${Object.keys(src).length} textos (${Object.keys(EXTRA).length} extras de interface; ${PAGES.length} paginas)`);
   report(src, false);
 }
 
@@ -166,20 +171,23 @@ function build() {
 
 // paginas estaticas por idioma (<lang>/index.html), sitemap.xml e hreflang: tools/i18n-pages.js
 const pages = require("./i18n-pages.js");
-const pageCtx = { root: ROOT, langs: LANGS, extra: EXTRA, collect, hash, attr, loadLang };
+const pageCtx = { root: ROOT, langs: LANGS, pages: PAGES, extra: EXTRA, collect, hash, attr, loadLang };
 
 const cmd = process.argv[2];
 if (cmd === "sync") sync();
 else if (cmd === "build") build();
 else if (cmd === "check") {
   // confere o HTML marcado e os arquivos
-  const html = fs.readFileSync(HTML, "utf8");
-  const items = collect(html).items;
-  const stale = items.filter((it) => {
-    const n = it.kind === "html" ? "data-i18n" : "data-i18n-a";
-    return attr(it.node, n) !== hash(it.text);
-  });
-  if (stale.length) console.log(`index.html desatualizado: ${stale.length} texto(s) sem marca ou com hash velho; rode "sync"`);
+  const stale = [];
+  for (const pg of PAGES) {
+    const items = collect(fs.readFileSync(path.join(ROOT, pg.src), "utf8")).items;
+    const st = items.filter((it) => {
+      const n = it.kind === "html" ? "data-i18n" : "data-i18n-a";
+      return attr(it.node, n) !== hash(it.text);
+    });
+    if (st.length) console.log(`${pg.src} desatualizado: ${st.length} texto(s) sem marca ou com hash velho; rode "sync"`);
+    stale.push(...st);
+  }
   const src = JSON.parse(fs.readFileSync(path.join(SRC_DIR, "_source_en.json"), "utf8"));
   const bad = report(src, true);
   const built = LANGS.filter((l) => !fs.existsSync(path.join(OUT_DIR, l + ".js")));

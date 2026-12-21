@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Kein Konto, keine Cloud, keine Telemetrie.</p>
     <p data-i18n="f71c6ed2" class="lead">Eine kleine Datei herunterladen, ein Modell wählen und chatten. Alles läuft auf deinem Rechner, auch auf einem bescheidenen PC, und deine Chats bleiben verschlüsselt auf deiner Festplatte.</p>
     <p data-i18n="c7264dc2" class="lead detail">Ein leichter, freundlicher lokaler Ausführer für KI-Modelle, für alle zugänglich und anpassbar an unterschiedliche technische und finanzielle Voraussetzungen. Ein kleiner lokaler Server in Rust mit einer Weboberfläche in 34 Sprachen, der <strong>GGUF</strong>-, <strong>MLX</strong>- und <strong>Safetensors</strong>-Modelle ausführt, mit zwei Engines zur Wahl: Buritis eigene <strong>reine Rust-Engine</strong> (die Haupt-Engine) oder <strong>llama.cpp</strong> (die Alternative). Dazu gibt es eine eingebaute Kommandozeile, <strong>Buriti CLI</strong>, und drei API-Formate nebeneinander (OpenAI, Anthropic und Ollama). Neu in 0.6.0: die CLI, die Anthropic-kompatible und die Ollama-Format-API sowie die Safetensors-Modelle.</p>
-    <p data-i18n="3463c83b" class="sub">Eine einzige ausführbare Datei von etwa 16 bis 20 MB. Deine Chats werden verschlüsselt auf deinem Rechner gespeichert. Keine Telemetrie: Das Netzwerk wird nur genutzt, wenn du auf einen Download klickst.</p>
+    <p data-i18n="3e34a70b" class="sub">Eine einzige ausführbare Datei von etwa 32 bis 37 MB. Deine Chats werden verschlüsselt auf deinem Rechner gespeichert. Keine Telemetrie: Das Netzwerk wird nur genutzt, wenn du auf einen Download klickst.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub-Repository</a> <a class="btn secondary" href="#build">Aus dem Quellcode bauen</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub-Repository</a> <a class="btn primary" href="download/">Herunterladen</a> <a class="btn secondary" href="#build">Aus dem Quellcode bauen</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="So fängst du an, in drei Schritten">
-      <li data-i18n="c03036f4"><strong>Besorgen.</strong> Eine ausführbare Datei von etwa 16 bis 20 MB, in wenigen Minuten aus dem Quellcode gebaut (siehe <a href="#build">Aus dem Quellcode bauen</a>).</li>
+      <li data-i18n="2b539394"><strong>Besorgen.</strong> Eine einzige ausführbare Datei von etwa 32 bis 37 MB: <a href="download/">lade den Test-Build für dein System herunter</a> (noch nicht signiert) oder baue sie in wenigen Minuten aus dem Quellcode (siehe <a href="#build">Aus dem Quellcode bauen</a>).</li>
       <li data-i18n="01a7684f"><strong>Wähle ein Modell.</strong> Nimm eines aus dem Katalog (Sprachmodelle als GGUF, MLX oder safetensors sowie Bildmodelle), mit einem Hinweis für deinen PC, oder zeige auf ein Modell, das du schon auf der Festplatte hast: Es wird nichts kopiert.</li>
       <li data-i18n="4ddbf97e"><strong>Los geht's.</strong> Starte <code translate="no">buriti</code>: Dein Browser öffnet sich und alles funktioniert offline. Chatte, erstelle Bilder oder verbinde deinen Code-Editor über Buriti Code (OpenAI-, Anthropic- und Ollama-APIs).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Wähle in der Karte <strong>"Let's get started"</strong> eine Engine (llama.cpp herunterladen, mit SHA-256 geprüft, oder Buritis eigene nutzen) und dann ein Modell aus dem Katalog oder eine <code>.gguf</code> von deiner Festplatte.</li>
       <li data-i18n="456b2f31">Starte die Engine und chatte. Beim nächsten Mal startet die Engine von selbst.</li>
     </ol>
-    <p data-i18n="df01f58b">Ein erster Release-Build dauert einige Minuten (etwa 9 Minuten auf einem Laptop mit 2 Kernen, wegen LTO) und ergibt eine ausführbare Datei von etwa 16 bis 20 MB, die aus jedem Ordner läuft. Auch ein einfaches <code>cargo build</code> ist optimiert (<code>opt-level = 3</code>), weil die Engine ohne Optimierung etwa 20-mal langsamer ist. Beenden mit <code>Ctrl+C</code>; die Engines werden dabei ebenfalls beendet.</p>
+    <p data-i18n="5467145e">Ein erster Release-Build dauert einige Minuten (etwa 9 Minuten auf einem Laptop mit 2 Kernen, wegen LTO) und ergibt eine ausführbare Datei von etwa 32 bis 37 MB, die aus jedem Ordner läuft. Auch ein einfaches <code>cargo build</code> ist optimiert (<code>opt-level = 3</code>), weil die Engine ohne Optimierung etwa 20-mal langsamer ist. Beenden mit <code>Ctrl+C</code>; die Engines werden dabei ebenfalls beendet.</p>
 
     <h3 data-i18n="75416485">Konfiguration</h3>
     <p data-i18n="cbdff777">Die alltäglichen Einstellungen liegen in der Oberfläche. Diese Umgebungsvariablen sind für Deployment und Entwicklung gedacht:</p>

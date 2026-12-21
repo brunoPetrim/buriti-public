@@ -1,0 +1,142 @@
+# Buriti "publish-latest": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request.
+#
+# What it does: builds the release executable of the program from THIS commit on a GitHub runner of each system (Windows x64 and ARM64, Linux
+# x64 and ARM64, macOS Apple Silicon and Intel), starts each one for real (tools/publish-latest.js smoke: --version, the program starts on a
+# free loopback port, serves the web page and its settings route), and uploads the files to ONE fixed release called `latest`, overwriting the
+# previous files (--clobber): no version history is kept, the repository does not grow (the files are release assets, not commits).
+# It then writes SHA256SUMS and the notes of the release (commit, run, size and SHA-256 of each file, and which system was tested how).
+# The download page of the site (download/) links to these files. NOTHING IS SIGNED (owner decision, 2026-12-22: wider testing first), so
+# Windows SmartScreen and macOS Gatekeeper warn on the first start; the page explains it.
+#
+# Security (the rules of the other workflows, with ONE deliberate exception): only official GitHub actions pinned by commit hash (copied from
+# ci.yml), NO actions/cache (what is built here is published to users, so no cache may reach it), no secrets other than the job token and NO artifact
+# upload action (the files go straight to the release with the preinstalled `gh`), timeouts, the public repository only. The exception: `contents: write` on the jobs that publish (the release assets and the
+# moving tag `latest`), and nowhere else; the workflow itself stays `contents: read`. Nothing third-party is downloaded or executed: the program
+# is built from this repository with the Rust toolchain that ships on the image. Run it after the export and after a green CI, so that nobody
+# downloads a build of a broken commit.
+name: publish-latest
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Systems to build: all, or a list of windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64, macos-x64 (a system left out keeps its previous file)"
+        type: string
+        default: "all"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-latest
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  prepare:
+    name: Matrix, tag and release
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The matrix from the input (an unknown name stops the run)
+        id: matrix
+        shell: bash
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: echo "matrix=$(node tools/publish-latest.js matrix "$PLATFORMS")" >> "$GITHUB_OUTPUT"
+      - name: Move the fixed tag to this commit and make sure the release exists
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin refs/tags/latest
+          if ! gh release view latest > /dev/null 2>&1; then
+            gh release create latest --prerelease --title "Buriti, latest build (not signed)" --notes "Build in progress."
+          fi
+
+  build:
+    name: ${{ matrix.label }}
+    needs: prepare
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Release build (the project's release profile: lto, stripped)
+        shell: bash
+        run: cargo build --release --locked --bin buriti
+      - name: Start it for real (version, web page, settings route)
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          node tools/publish-latest.js smoke "target/release/${{ matrix.exe }}" --expect "$VERSION"
+      - name: Pack (Windows: the .exe itself; Linux and macOS: .tar.gz so the executable bit survives)
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ "${{ matrix.pack }}" = "exe" ]; then
+            cp "target/release/${{ matrix.exe }}" "dist/${{ matrix.file }}"
+          else
+            tar -czf "dist/${{ matrix.file }}" -C target/release "${{ matrix.exe }}"
+          fi
+          ls -l dist
+      - name: Upload to the fixed release, replacing the previous file
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload latest "dist/${{ matrix.file }}" --clobber
+
+  finish:
+    name: SHA256SUMS and notes
+    needs: [prepare, build]
+    # runs even when one system failed: the others are already uploaded and the notes must say what is there
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checksums and notes from the files that are on the release now
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORMS: ${{ inputs.platforms }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p dl
+          gh release download latest --dir dl --pattern 'buriti-*' --clobber
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          node tools/publish-latest.js sums dl > SHA256SUMS
+          node tools/publish-latest.js notes dl --commit "$GITHUB_SHA" --run "$RUN_URL" --version "$VERSION" --rebuilt "$PLATFORMS" > notes.md
+          gh release upload latest SHA256SUMS --clobber
+          gh release edit latest --notes-file notes.md --prerelease --latest=false
+          cat SHA256SUMS
+      - name: Say so if a system did not build
+        if: ${{ needs.build.result != 'success' }}
+        shell: bash
+        run: |
+          echo "At least one system failed to build or start: its file on the release is the previous one (or missing)."
+          exit 1

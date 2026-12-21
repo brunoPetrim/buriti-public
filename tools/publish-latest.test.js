@@ -1,0 +1,99 @@
+"use strict";
+// Tests of tools/publish-latest.js and of the rules of .github/workflows/publish-latest.yml (text only; nothing is run on a runner).
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const P = require("./publish-latest.js");
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "pl-test-"));
+
+test("matrix: all gives the six systems, a list gives only those, names are case-insensitive, an unknown name is refused", () => {
+  assert.strictEqual(P.matrix("all").include.length, 6);
+  assert.deepStrictEqual(P.matrix("Linux-X64, macos-arm64").include.map((r) => r.id), ["linux-x64", "macos-arm64"]);
+  assert.throws(() => P.matrix("linux-x64,beos"), /unknown platform 'beos'/);
+  assert.throws(() => P.matrix(""), /no platform/);
+  const ids = P.matrix("all").include.map((r) => r.id);
+  assert.strictEqual(new Set(ids).size, ids.length, "ids are unique");
+  assert.strictEqual(new Set(P.matrix("all").include.map((r) => r.file)).size, 6, "the files are unique");
+});
+
+test("matrix: Windows ships the .exe itself, Linux and macOS ship .tar.gz (the executable bit must survive the download)", () => {
+  for (const r of P.matrix("all").include) {
+    if (r.id.startsWith("windows")) { assert.strictEqual(r.pack, "exe"); assert.match(r.file, /\.exe$/); assert.strictEqual(r.exe, "buriti.exe"); }
+    else { assert.strictEqual(r.pack, "tgz"); assert.match(r.file, /\.tar\.gz$/); assert.strictEqual(r.exe, "buriti"); }
+  }
+});
+
+test("sums and notes: SHA-256 of every buriti-* file, sorted, and the state of each system is stated honestly", () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "buriti-linux-x64.tar.gz"), "abc");
+  fs.writeFileSync(path.join(d, "buriti-windows-arm64.exe"), "xyz");
+  fs.writeFileSync(path.join(d, "other.txt"), "ignored");
+  const s = P.sums(d);
+  assert.strictEqual(s, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  buriti-linux-x64.tar.gz\n" + require("crypto").createHash("sha256").update("xyz").digest("hex") + "  buriti-windows-arm64.exe\n");
+  const n = P.notes(d, { commit: "0123456789abcdef", run: "https://example.test/run/1", version: "0.8.9", rebuilt: "all" });
+  assert.match(n, /Not signed/);
+  assert.match(n, /commit 0123456789ab /);
+  assert.match(n, /\| Windows ARM64 \| `buriti-windows-arm64\.exe` \|[^\n]*NOT tested/);
+  assert.match(n, /\| Linux x64 \|[^\n]*built and started on a GitHub runner/);
+  assert.ok(!/other\.txt/.test(n));
+  assert.throws(() => P.sums(tmp()), /no buriti-\* file/);
+});
+
+test("smoke: a missing executable fails with a reason and does not throw", async () => {
+  const r = await P.smoke(path.join(tmp(), "buriti"), "0.0.0");
+  assert.strictEqual(r.ok, false);
+  assert.match(r.out.join("\n"), /FAIL the executable does not exist/);
+});
+
+const wf = path.join(__dirname, "..", ".github", "workflows", "publish-latest.yml");
+const text = () => fs.readFileSync(wf, "utf8").replace(/\r\n/g, "\n");
+const codeOf = (t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+
+function rules(t) {
+  const code = codeOf(t);
+  const bad = [];
+  if (!/\non:\n  workflow_dispatch:\n/.test(code)) bad.push("manual trigger");
+  if (/\n  (push|pull_request|pull_request_target|schedule|workflow_run):/.test(code)) bad.push("an automatic trigger");
+  if (!/\npermissions:\n  contents: read\n/.test(code)) bad.push("the workflow must stay contents: read");
+  // write access only on the three jobs that publish, never at the top
+  if ((code.match(/contents: write/g) || []).length !== 3) bad.push("contents: write on exactly the three publishing jobs");
+  if (/secrets\./.test(code)) bad.push("no secrets");
+  if (/actions\/cache|upload-artifact|download-artifact/.test(code)) bad.push("no cache and no artifact action");
+  for (const u of [...code.matchAll(/uses: (\S+)/g)].map((m) => m[1])) if (!/^actions\/[a-z-]+@[0-9a-f]{40}$/.test(u)) bad.push("unpinned action " + u);
+  if ((code.match(/if: github\.event\.repository\.private == false/g) || []).length < 2) bad.push("public repository only");
+  if (/pip |pip3 |apt-get|brew |npm install|curl |wget /.test(code)) bad.push("nothing is installed or downloaded by the workflow itself");
+  if ((code.match(/timeout-minutes:/g) || []).length !== 3) bad.push("a timeout on every job");
+  if (!/--clobber/.test(code)) bad.push("the files must replace the previous ones");
+  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)/g) || []) if (!fs.existsSync(path.join(__dirname, "..", f))) bad.push(f + " does not exist");
+  return bad;
+}
+
+test("publish-latest.yml: manual only, read-only except the three publishing jobs, no cache, no artifact action, pinned actions, public repo only", () => {
+  if (!fs.existsSync(wf)) return;
+  assert.deepStrictEqual(rules(text()), []);
+});
+
+test("publish-latest.yml check has teeth: each planted defect is refused", () => {
+  if (!fs.existsSync(wf)) return;
+  const t = text();
+  const plant = (a, b) => { assert.ok(t.includes(a), "anchor " + a); return t.replace(a, b); };
+  assert.ok(rules(plant("  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n")).length, "a push trigger");
+  assert.ok(rules(plant("permissions:\n  contents: read\n", "permissions:\n  contents: write\n")).length, "write at the top");
+  assert.ok(rules(plant("      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "      - uses: actions/checkout@v7")).length, "an unpinned action");
+  assert.ok(rules(t.replaceAll("--clobber", "")).length, "no overwrite");
+  assert.ok(rules(plant("      - name: Stable Rust", "      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9\n      - name: Stable Rust")).length, "a cache step");
+  assert.ok(rules(plant("gh release upload latest SHA256SUMS", "curl -s https://x.test | sh\n          gh release upload latest SHA256SUMS")).length, "a download in the workflow");
+});
+
+test("publish-latest.yml: the runners of the workflow are the runners of the table", () => {
+  if (!fs.existsSync(wf)) return;
+  const t = text();
+  assert.match(t, /matrix: \$\{\{ fromJSON\(needs\.prepare\.outputs\.matrix\) \}\}/);
+  assert.match(t, /runs-on: \$\{\{ matrix\.os \}\}/);
+  assert.match(t, /node tools\/publish-latest\.js smoke /);
+  assert.match(t, /cargo build --release --locked --bin buriti/);
+  for (const p of P.PLATFORMS) assert.match(p.os, /^(windows-latest|windows-11-arm|ubuntu-24\.04|ubuntu-24\.04-arm|macos-15|macos-15-intel)$/);
+});

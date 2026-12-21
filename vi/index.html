@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Không cần tài khoản, không đám mây, không telemetry.</p>
     <p data-i18n="f71c6ed2" class="lead">Tải về một tệp nhỏ, chọn một mô hình rồi trò chuyện. Mọi thứ chạy ngay trên máy của bạn, kể cả máy cấu hình khiêm tốn, và các cuộc trò chuyện vẫn được mã hóa trên ổ đĩa của bạn.</p>
     <p data-i18n="c7264dc2" class="lead detail">Một trình chạy mô hình AI cục bộ nhẹ và thân thiện, ai cũng dùng được và thích ứng với nhiều điều kiện tính toán và tài chính khác nhau. Một máy chủ cục bộ nhỏ viết bằng Rust với giao diện web 34 ngôn ngữ, chạy các mô hình <strong>GGUF</strong>, <strong>MLX</strong> và <strong>safetensors</strong>, với hai engine để chọn: <strong>engine Rust thuần</strong> của chính Buriti (engine chính) hoặc <strong>llama.cpp</strong> (phương án thay thế). Nó cũng có sẵn dòng lệnh, <strong>Buriti CLI</strong>, và nói chuyện song song ba định dạng API (OpenAI, Anthropic và Ollama). Mới trong 0.6.0: CLI, các API tương thích Anthropic và định dạng Ollama, và các mô hình Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Một tệp thực thi khoảng 16 đến 20 MB. Các cuộc trò chuyện của bạn được lưu mã hóa trên máy của bạn. Không có telemetry: chỉ dùng mạng khi bạn bấm tải xuống.</p>
+    <p data-i18n="3e34a70b" class="sub">Một tệp thực thi khoảng 32 đến 37 MB. Các cuộc trò chuyện của bạn được lưu mã hóa trên máy của bạn. Không có telemetry: chỉ dùng mạng khi bạn bấm tải xuống.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Kho GitHub</a> <a class="btn secondary" href="#build">Build từ mã nguồn</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">Kho GitHub</a> <a class="btn primary" href="download/">Tải xuống</a> <a class="btn secondary" href="#build">Build từ mã nguồn</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cách bắt đầu, trong ba bước">
-      <li data-i18n="c03036f4"><strong>Tải về.</strong> Một tệp thực thi khoảng 16 đến 20 MB, build từ mã nguồn trong vài phút (xem <a href="#build">Build từ mã nguồn</a>).</li>
+      <li data-i18n="2b539394"><strong>Tải về.</strong> Một tệp thực thi khoảng 32 đến 37 MB: <a href="download/">tải bản build thử cho hệ thống của bạn</a> (chưa được ký), hoặc build từ mã nguồn trong vài phút (xem <a href="#build">Build từ mã nguồn</a>).</li>
       <li data-i18n="01a7684f"><strong>Chọn một mô hình.</strong> Chọn từ danh mục (mô hình ngôn ngữ GGUF, MLX hoặc safetensors, và mô hình ảnh), kèm gợi ý cho PC của bạn, hoặc trỏ tới mô hình bạn đã có trên ổ đĩa: không sao chép gì cả.</li>
       <li data-i18n="4ddbf97e"><strong>Dùng thôi.</strong> Chạy <code translate="no">buriti</code>: trình duyệt của bạn mở ra và mọi thứ hoạt động ngoại tuyến. Trò chuyện, tạo ảnh, hoặc kết nối trình soạn thảo mã qua Buriti Code (API OpenAI, Anthropic và Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Trong thẻ <strong>"Let's get started"</strong>, chọn một engine (tải llama.cpp, được xác minh bằng SHA-256, hoặc dùng engine riêng của Buriti), rồi chọn một mô hình từ danh mục hoặc một tệp <code>.gguf</code> trên đĩa.</li>
       <li data-i18n="456b2f31">Khởi động engine và trò chuyện. Lần sau engine sẽ tự khởi động.</li>
     </ol>
-    <p data-i18n="df01f58b">Lần dựng bản release đầu tiên mất vài phút (khoảng 9 phút trên laptop 2 nhân, do LTO) và cho ra tệp thực thi khoảng 16 đến 20 MB chạy được từ bất kỳ thư mục nào. Một lệnh <code>cargo build</code> thường cũng được tối ưu (<code>opt-level = 3</code>), vì engine chậm hơn khoảng 20 lần nếu không tối ưu. Dừng bằng <code>Ctrl+C</code>; các engine cũng dừng theo.</p>
+    <p data-i18n="5467145e">Lần dựng bản release đầu tiên mất vài phút (khoảng 9 phút trên laptop 2 nhân, do LTO) và cho ra tệp thực thi khoảng 32 đến 37 MB chạy được từ bất kỳ thư mục nào. Một lệnh <code>cargo build</code> thường cũng được tối ưu (<code>opt-level = 3</code>), vì engine chậm hơn khoảng 20 lần nếu không tối ưu. Dừng bằng <code>Ctrl+C</code>; các engine cũng dừng theo.</p>
 
     <h3 data-i18n="75416485">Cấu hình</h3>
     <p data-i18n="cbdff777">Các cài đặt hằng ngày nằm trong giao diện. Những biến môi trường này dành cho triển khai và phát triển:</p>

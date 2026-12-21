@@ -15,6 +15,8 @@
   var RTL = { ar: 1, ur: 1 };
   var cur = "en", T = {}; // T = textos do idioma atual (vazio = ingles do proprio HTML)
   var PAGE = root.getAttribute("data-page-lang"); // idioma fixo de uma pagina gerada; null na raiz
+  var SITE_PATH = root.getAttribute("data-site-path") || ""; // pagina do site ("" = inicial, "download/"): o seletor de idioma fica nela
+  var SCRIPT = document.currentScript && document.currentScript.src; // .../assets/site.js: de onde vem a pasta assets e a raiz do site
   window.BURITI_I18N = window.BURITI_I18N || {};
 
   function store(get, k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* storage bloqueado */ } return null; }
@@ -55,7 +57,9 @@
   function choose(lang) {
     store(0, LANG_KEY, lang);
     if (!PAGE && lang === "en") return apply("en", null); // ja esta na pagina em ingles
-    var url = (PAGE ? "../" : "") + (lang === "en" ? "" : lang + "/");
+    // raiz do site = a pasta acima de assets/ (vale em qualquer profundidade); depois o idioma, depois a pagina
+    var base = SCRIPT ? new URL("../", SCRIPT).href : (PAGE ? "../" : "");
+    var url = base + (lang === "en" ? "" : lang + "/") + SITE_PATH;
     if (location.protocol === "file:") url += "index.html"; // file:// nao abre o index de uma pasta
     location.href = (url || "./") + location.hash;
   }
@@ -64,7 +68,7 @@
     var ready = window.BURITI_I18N[lang];
     if (ready) return apply(lang, ready);
     var s = document.createElement("script");
-    s.src = "assets/i18n/" + lang + ".js";
+    s.src = (SCRIPT ? SCRIPT.replace(/site\.js(?:\?.*)?$/, "") : "assets/") + "i18n/" + lang + ".js";
     s.onload = function () { if (cur !== lang || true) apply(lang, window.BURITI_I18N[lang]); };
     s.onerror = function () { apply("en", null); };
     document.head.appendChild(s);

@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Geen account, geen cloud, geen telemetrie.</p>
     <p data-i18n="f71c6ed2" class="lead">Download één klein bestand, kies een model en chat. Alles draait op je eigen machine, ook op een bescheiden pc, en je chats blijven versleuteld op je schijf.</p>
     <p data-i18n="c7264dc2" class="lead detail">Een lichte, vriendelijke lokale uitvoerder voor AI-modellen, toegankelijk voor iedereen en aanpasbaar aan verschillende reken- en financiële omstandigheden. Een kleine lokale server in Rust met een webinterface in 34 talen die <strong>GGUF</strong>-, <strong>MLX</strong>- en <strong>safetensors</strong>-modellen draait, met twee engines om uit te kiezen: de eigen <strong>pure-Rust-engine</strong> van Buriti (de hoofdengine) of <strong>llama.cpp</strong> (het alternatief). Er zit ook een ingebouwde opdrachtregel in, <strong>Buriti CLI</strong>, en het spreekt drie API-formaten naast elkaar (OpenAI, Anthropic en Ollama). Nieuw in 0.6.0: de CLI, de Anthropic-compatibele en Ollama-formaat-API's en de Safetensors-modellen.</p>
-    <p data-i18n="3463c83b" class="sub">Eén uitvoerbaar bestand van ongeveer 16 tot 20 MB. Je chats worden versleuteld op je eigen machine opgeslagen. Geen telemetrie: het netwerk wordt alleen gebruikt wanneer je op een download klikt.</p>
+    <p data-i18n="3e34a70b" class="sub">Eén uitvoerbaar bestand van ongeveer 32 tot 37 MB. Je chats worden versleuteld op je eigen machine opgeslagen. Geen telemetrie: het netwerk wordt alleen gebruikt wanneer je op een download klikt.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub-repository</a> <a class="btn secondary" href="#build">Bouwen vanuit de broncode</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub-repository</a> <a class="btn primary" href="download/">Downloaden</a> <a class="btn secondary" href="#build">Bouwen vanuit de broncode</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Zo begin je, in drie stappen">
-      <li data-i18n="c03036f4"><strong>Haal het binnen.</strong> Eén uitvoerbaar bestand van ongeveer 16 tot 20 MB, in een paar minuten gebouwd vanuit de broncode (zie <a href="#build">Bouwen vanuit de broncode</a>).</li>
+      <li data-i18n="2b539394"><strong>Haal het binnen.</strong> Eén uitvoerbaar bestand van ongeveer 32 tot 37 MB: <a href="download/">download de testversie voor jouw systeem</a> (nog niet ondertekend), of bouw het in een paar minuten vanuit de broncode (zie <a href="#build">Bouwen vanuit de broncode</a>).</li>
       <li data-i18n="01a7684f"><strong>Kies een model.</strong> Pak er een uit de catalogus (taalmodellen in GGUF, MLX of safetensors, en beeldmodellen), met een tip voor je pc, of wijs naar een model dat je al op je schijf hebt: er wordt niets gekopieerd.</li>
       <li data-i18n="4ddbf97e"><strong>Gebruik het.</strong> Start <code translate="no">buriti</code>: je browser opent en alles werkt offline. Chat, maak afbeeldingen of koppel je code-editor via Buriti Code (OpenAI-, Anthropic- en Ollama-API's).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Kies in de kaart <strong>"Let's get started"</strong> een engine (llama.cpp downloaden, gecontroleerd met SHA-256, of die van Buriti zelf gebruiken) en daarna een model uit de catalogus of een <code>.gguf</code> van je schijf.</li>
       <li data-i18n="456b2f31">Start de engine en chat. De volgende keer start de engine vanzelf.</li>
     </ol>
-    <p data-i18n="df01f58b">Een eerste release-build duurt enkele minuten (ongeveer 9 minuten op een laptop met 2 kernen, vanwege LTO) en levert een uitvoerbaar bestand van ongeveer 16 tot 20 MB op dat vanuit elke map draait. Een gewone <code>cargo build</code> is ook geoptimaliseerd (<code>opt-level = 3</code>), omdat de engine zonder optimalisatie ongeveer 20 keer langzamer is. Stop met <code>Ctrl+C</code>; de engines stoppen ook.</p>
+    <p data-i18n="5467145e">Een eerste release-build duurt enkele minuten (ongeveer 9 minuten op een laptop met 2 kernen, vanwege LTO) en levert een uitvoerbaar bestand van ongeveer 32 tot 37 MB op dat vanuit elke map draait. Een gewone <code>cargo build</code> is ook geoptimaliseerd (<code>opt-level = 3</code>), omdat de engine zonder optimalisatie ongeveer 20 keer langzamer is. Stop met <code>Ctrl+C</code>; de engines stoppen ook.</p>
 
     <h3 data-i18n="75416485">Configuratie</h3>
     <p data-i18n="cbdff777">Dagelijkse instellingen staan in de interface. Deze omgevingsvariabelen zijn bedoeld voor deployment en ontwikkeling:</p>

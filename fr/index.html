@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Sans compte, sans cloud, sans télémétrie.</p>
     <p data-i18n="f71c6ed2" class="lead">Téléchargez un petit fichier, choisissez un modèle et discutez. Tout tourne sur votre machine, même sur un PC modeste, et vos conversations restent chiffrées sur votre disque.</p>
     <p data-i18n="c7264dc2" class="lead detail">Un exécuteur local léger et convivial pour modèles d'IA, accessible à tous et adaptable à différentes réalités matérielles et financières. Un petit serveur local en Rust avec une interface web en 34 langues, qui exécute des modèles <strong>GGUF</strong>, <strong>MLX</strong> et <strong>safetensors</strong>, avec deux moteurs au choix : le <strong>moteur en Rust pur</strong> de Buriti (le principal) ou <strong>llama.cpp</strong> (l'alternative). Il intègre aussi une ligne de commande, <strong>Buriti CLI</strong>, et parle trois formats d'API côte à côte (OpenAI, Anthropic et Ollama). Nouveautés de la 0.6.0 : la CLI, les API compatibles Anthropic et au format Ollama, et les modèles Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Un seul exécutable d'environ 16 à 20 Mo. Vos conversations sont stockées chiffrées sur votre machine. Aucune télémétrie : le réseau n'est utilisé que lorsque vous cliquez sur un téléchargement.</p>
+    <p data-i18n="3e34a70b" class="sub">Un seul exécutable d'environ 32 à 37 Mo. Vos conversations sont stockées chiffrées sur votre machine. Aucune télémétrie : le réseau n'est utilisé que lorsque vous cliquez sur un téléchargement.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Dépôt GitHub</a> <a class="btn secondary" href="#build">Compiler depuis les sources</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">Dépôt GitHub</a> <a class="btn primary" href="download/">Télécharger</a> <a class="btn secondary" href="#build">Compiler depuis les sources</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Comment commencer, en trois étapes">
-      <li data-i18n="c03036f4"><strong>Obtenez-le.</strong> Un exécutable d'environ 16 à 20 Mo, compilé depuis les sources en quelques minutes (voir <a href="#build">Compiler depuis les sources</a>).</li>
+      <li data-i18n="2b539394"><strong>Obtenez-le.</strong> Un seul exécutable d'environ 32 à 37 Mo : <a href="download/">téléchargez la version de test pour votre système</a> (pas encore signée), ou compilez-le depuis les sources en quelques minutes (voir <a href="#build">Compiler depuis les sources</a>).</li>
       <li data-i18n="01a7684f"><strong>Choisissez un modèle.</strong> Prenez-en un dans le catalogue (modèles de langage GGUF, MLX ou safetensors, et modèles d'image), avec une indication pour votre PC, ou pointez vers un modèle que vous avez déjà sur le disque : rien n'est copié.</li>
       <li data-i18n="4ddbf97e"><strong>Utilisez-le.</strong> Lancez <code translate="no">buriti</code> : votre navigateur s'ouvre et tout fonctionne hors ligne. Discutez, créez des images ou connectez votre éditeur de code via Buriti Code (API OpenAI, Anthropic et Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Dans la carte <strong>« Commençons »</strong>, choisissez un moteur (télécharger llama.cpp, vérifié avec SHA-256, ou utiliser celui de Buriti), puis un modèle du catalogue ou un <code>.gguf</code> de votre disque.</li>
       <li data-i18n="456b2f31">Démarrez le moteur et discutez. La fois suivante, le moteur démarre tout seul.</li>
     </ol>
-    <p data-i18n="df01f58b">Un premier build release prend quelques minutes (environ 9 minutes sur un portable à 2 cœurs, à cause de la LTO) et produit un exécutable d'environ 16 à 20 Mo qui fonctionne depuis n'importe quel dossier. Un simple <code>cargo build</code> est aussi optimisé (<code>opt-level = 3</code>), car le moteur est environ 20 fois plus lent sans optimisation. Arrêtez avec <code>Ctrl+C</code> ; les moteurs s'arrêtent aussi.</p>
+    <p data-i18n="5467145e">Un premier build release prend quelques minutes (environ 9 minutes sur un portable à 2 cœurs, à cause de la LTO) et produit un exécutable d'environ 32 à 37 Mo qui fonctionne depuis n'importe quel dossier. Un simple <code>cargo build</code> est aussi optimisé (<code>opt-level = 3</code>), car le moteur est environ 20 fois plus lent sans optimisation. Arrêtez avec <code>Ctrl+C</code> ; les moteurs s'arrêtent aussi.</p>
 
     <h3 data-i18n="75416485">Configuration</h3>
     <p data-i18n="cbdff777">Les réglages courants se font dans l'interface. Ces variables d'environnement servent au déploiement et au développement :</p>

@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">アカウント不要、クラウド不要、テレメトリーなし。</p>
     <p data-i18n="f71c6ed2" class="lead">小さなファイルをひとつダウンロードして、モデルを選び、チャットするだけ。すべてあなたのマシンの中で動くので、スペックの低いパソコンでも大丈夫。チャットは暗号化されてディスクに残ります。</p>
     <p data-i18n="c7264dc2" class="lead detail">軽量で使いやすいローカル AI モデル実行ツールで、誰でも使え、さまざまな計算環境や経済状況に合わせられます。Rust で書かれた小さなローカルサーバーで、34 言語対応の Web UI から <strong>GGUF</strong>、<strong>MLX</strong>、<strong>safetensors</strong> のモデルを実行でき、エンジンは 2 つから選べます。Buriti 独自の<strong>純 Rust エンジン</strong>（メイン）か、<strong>llama.cpp</strong>（代替）です。コマンドライン <strong>Buriti CLI</strong> も内蔵し、3 つの API 形式（OpenAI、Anthropic、Ollama）に並行して対応します。0.6.0 の新機能：CLI、Anthropic 互換 API と Ollama 形式 API、Safetensors モデル。</p>
-    <p data-i18n="3463c83b" class="sub">実行ファイルは 1 つで、約 16〜20 MB です。チャットは暗号化されてお使いのマシンに保存されます。テレメトリーなし：ネットワークを使うのはダウンロードをクリックしたときだけです。</p>
+    <p data-i18n="3e34a70b" class="sub">実行ファイルは 1 つで、約 32〜37 MB です。チャットは暗号化されてお使いのマシンに保存されます。テレメトリーなし：ネットワークを使うのはダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn primary" href="download/">ダウンロード</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
-      <li data-i18n="c03036f4"><strong>入手する。</strong>約16〜20 MB の実行ファイルひとつ。ソースから数分でビルドできます（<a href="#build">ソースからビルド</a>を参照）。</li>
+      <li data-i18n="2b539394"><strong>入手する。</strong>約 32〜37 MB の実行ファイルひとつ：<a href="download/">お使いのシステム向けのテストビルドをダウンロード</a>（まだ署名なし）するか、ソースから数分でビルドできます（<a href="#build">ソースからビルド</a>を参照）。</li>
       <li data-i18n="01a7684f"><strong>モデルを選ぶ。</strong> カタログから選びます（GGUF、MLX、safetensors の言語モデルと画像モデル）。お使いの PC に合った目安も表示されます。すでにディスクにあるモデルを指定することもできます。コピーはされません。</li>
       <li data-i18n="4ddbf97e"><strong>使う。</strong> <code translate="no">buriti</code> を実行すると、ブラウザが開き、すべてオフラインで動きます。チャットしたり、画像を作ったり、Buriti Code を通してコードエディターをつなげたりできます（OpenAI、Anthropic、Ollama の API）。</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975"><strong>「Let's get started」</strong>カードでエンジンを選びます（SHA-256 で検証される llama.cpp をダウンロードするか、Buriti 独自のエンジンを使います）。続いて、カタログからモデルを選ぶか、ディスク上の <code>.gguf</code> を指定します。</li>
       <li data-i18n="456b2f31">エンジンを起動してチャットしましょう。次回からはエンジンが自動で起動します。</li>
     </ol>
-    <p data-i18n="df01f58b">最初のリリースビルドには数分かかり（2 コアのノート PC で約 9 分。LTO のため）、どのフォルダーからでも実行できる約 16〜20 MB の実行ファイルができます。単純な <code>cargo build</code> も最適化されます（<code>opt-level = 3</code>）。最適化なしではエンジンが約 20 倍遅くなるためです。<code>Ctrl+C</code> で停止します。エンジンも停止します。</p>
+    <p data-i18n="5467145e">最初のリリースビルドには数分かかり（2 コアのノート PC で約 9 分。LTO のため）、どのフォルダーからでも実行できる約 32〜37 MB の実行ファイルができます。単純な <code>cargo build</code> も最適化されます（<code>opt-level = 3</code>）。最適化なしではエンジンが約 20 倍遅くなるためです。<code>Ctrl+C</code> で停止します。エンジンも停止します。</p>
 
     <h3 data-i18n="75416485">設定</h3>
     <p data-i18n="cbdff777">日常的な設定は UI にあります。次の環境変数はデプロイと開発用です：</p>

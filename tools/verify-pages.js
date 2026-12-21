@@ -16,9 +16,10 @@ const HREFLANG = { fil: "tl" };
 const RTL = new Set(["ar", "ur"]);
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
-const urlOf = (l) => (l === "en" ? SITE : SITE + l + "/");
-const fileOf = (l) => (l === "en" ? "index.html" : l + "/index.html");
-const WANT = new Map([["en", SITE], ["x-default", SITE], ...LANGS.map((l) => [HREFLANG[l] || l, urlOf(l)])]);
+const PAGES = [{ path: "" }, { path: "download/" }]; // the front page and the download page (tools/i18n-site.js)
+const urlOf = (l, p = "") => (l === "en" ? SITE : SITE + l + "/") + p;
+const fileOf = (l, p = "") => (l === "en" ? "" : l + "/") + p + "index.html";
+const wantFor = (p) => new Map([["en", SITE + p], ["x-default", SITE + p], ...LANGS.map((l) => [HREFLANG[l] || l, urlOf(l, p)])]);
 const norm = (s) => String(s).replace(/\s+/g, " ").trim();
 const decode = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
@@ -64,45 +65,47 @@ function alternatesOf(elements) {
     .map((e) => [e.attrs.hreflang, e.attrs.href]);
 }
 
-function sameAlternates(list) {
-  return list.length === WANT.size && new Set(list.map((p) => p[0])).size === WANT.size && list.every(([h, u]) => WANT.get(h) === u);
+function sameAlternates(list, p = "") {
+  const WANT = wantFor(p);
+  return list.length === WANT.size && new Set(list.map((x) => x[0])).size === WANT.size && list.every(([h, u]) => WANT.get(h) === u);
 }
 
 function verify(read) {
   const problems = [];
   const parsed = new Map();
-  const rootText = read("index.html");
-  if (rootText === null) return ["index.html is missing"];
+  for (const pg of PAGES) if (read(fileOf("en", pg.path)) === null) return [fileOf("en", pg.path) + " is missing"];
   const marked = (els) => els.filter((e) => "data-i18n" in e.attrs || "data-i18n-a" in e.attrs)
     .map((e) => e.tag + ":" + (e.attrs["data-i18n"] || "") + ":" + (e.attrs["data-i18n-a"] || "")).join(",");
-  const rootMarks = marked(scan(rootText).elements);
+  for (const pg of PAGES) {
+  const rootMarks = marked(scan(read(fileOf("en", pg.path))).elements);
 
   for (const l of ["en", ...LANGS]) {
-    const rel = fileOf(l), bad = (msg) => problems.push(rel + ": " + msg);
+    const rel = fileOf(l, pg.path), bad = (msg) => problems.push(rel + ": " + msg);
     const html = read(rel);
     if (html === null) { bad("missing"); continue; }
     const { elements, errors } = scan(html);
     errors.forEach(bad);
-    parsed.set(urlOf(l), elements);
+    parsed.set(urlOf(l, pg.path), elements);
 
     const top = elements.find((e) => e.tag === "html");
     if (!top || top.attrs.lang !== (HTML_LANG[l] || l)) bad("wrong <html lang>");
     if (!top || (top.attrs.dir || "ltr") !== (RTL.has(l) ? "rtl" : "ltr")) bad("wrong dir");
     const canon = elements.filter((e) => e.tag === "link" && e.attrs.rel === "canonical");
-    if (canon.length !== 1 || canon[0].attrs.href !== urlOf(l)) bad("wrong canonical");
-    if (!sameAlternates(alternatesOf(elements))) bad("hreflang set is incomplete or wrong");
+    if (canon.length !== 1 || canon[0].attrs.href !== urlOf(l, pg.path)) bad("wrong canonical");
+    if (!sameAlternates(alternatesOf(elements), pg.path)) bad("hreflang set is incomplete or wrong");
     if (elements.some((e) => e.tag === "base")) bad("<base> would break the anchor links");
 
+    if (!top || (top.attrs["data-site-path"] || "") !== pg.path) bad("wrong data-site-path");
     if (l !== "en") {
       if (!top || top.attrs["data-page-lang"] !== l) bad("wrong data-page-lang");
       const tr = JSON.parse(read("i18n/" + l + ".json"));
-      if (marked(elements) !== rootMarks) bad("translatable elements differ from index.html");
+      if (marked(elements) !== rootMarks) bad("translatable elements differ from the English page");
       let english = 0;
       for (const e of elements) {
         const k = e.attrs["data-i18n"];
         if (k && tr[k]) {
           // title is text, everything else is markup; links were moved one folder up
-          const got = norm(e.inner.replace(/(\s(?:href|src)=")\.\.\//g, "$1"));
+          const got = norm(e.inner.replace(/(\s(?:href|src)=")\.\.\/(?![#"])/g, "$1"));
           const ok = e.tag === "title" ? decode(got) === decode(norm(tr[k])) : got === norm(tr[k]);
           if (!ok) english++;
         }
@@ -139,6 +142,7 @@ function verify(read) {
       }
     }
   }
+  }
 
   // reciprocity: every page a page points to must exist and point back
   for (const [url, elements] of parsed)
@@ -151,12 +155,13 @@ function verify(read) {
   const map = read("sitemap.xml") || "";
   const blocks = [...map.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((m) => m[1]);
   const locs = blocks.map((b) => (b.match(/<loc>([^<]*)<\/loc>/) || [])[1]);
-  const all = ["en", ...LANGS].map(urlOf);
+  const all = PAGES.flatMap((pg) => ["en", ...LANGS].map((l) => urlOf(l, pg.path)));
   if (locs.length !== all.length || !all.every((u) => locs.includes(u))) problems.push("sitemap.xml: wrong list of pages");
   if (!map.includes('xmlns:xhtml="http://www.w3.org/1999/xhtml"')) problems.push("sitemap.xml: xhtml namespace missing");
   blocks.forEach((b, i) => {
     const list = [...b.matchAll(/<xhtml:link rel="alternate" hreflang="([^"]*)" href="([^"]*)"\/>/g)].map((m) => [m[1], m[2]]);
-    if (!sameAlternates(list)) problems.push("sitemap.xml: wrong alternates for " + locs[i]);
+    const pg = PAGES.find((x) => x.path && String(locs[i]).endsWith("/" + x.path)) || PAGES[0];
+    if (!sameAlternates(list, pg.path)) problems.push("sitemap.xml: wrong alternates for " + locs[i]);
   });
   if (!(read("robots.txt") || "").includes("Sitemap: " + SITE + "sitemap.xml")) problems.push("robots.txt: sitemap line missing");
   if (norm(read("CNAME") || "") !== "buriti.ai") problems.push("CNAME changed or missing");
@@ -178,6 +183,9 @@ function selfTest() {
     ["English left in the page", page, (s) => s.replace(/(<h2 data-i18n="6f068341">)[^<]*/, "$1What is Buriti")],
     ["broken asset link", page, (s) => s.replace("../assets/site.css", "assets/site.css")],
     ["unclosed tag", page, (s) => s.replace("</section>", "")],
+    ["download page missing", fileOf(l, "download/"), () => null],
+    ["download page: wrong canonical", fileOf(l, "download/"), (s) => s.replace(`rel="canonical" href="${urlOf(l, "download/")}"`, `rel="canonical" href="${urlOf(l)}"`)],
+    ["download page: language selector would leave the page", fileOf(l, "download/"), (s) => s.replace(/ data-site-path="download\/"/, "")],
     ["sitemap page removed", "sitemap.xml", (s) => s.replace(/  <url>[\s\S]*?<\/url>\n/, "")],
   ];
   let missed = 0;
@@ -196,5 +204,5 @@ function selfTest() {
 if (process.argv.includes("--self-test")) process.exit(selfTest());
 const problems = verify(disk);
 problems.forEach((p) => console.log(p));
-console.log(problems.length ? `\nFAILED: ${problems.length} problem(s)` : `OK: ${LANGS.length + 1} pages, sitemap.xml, robots.txt and CNAME`);
+console.log(problems.length ? `\nFAILED: ${problems.length} problem(s)` : `OK: ${(LANGS.length + 1) * PAGES.length} pages, sitemap.xml, robots.txt and CNAME`);
 process.exit(problems.length ? 1 : 0);

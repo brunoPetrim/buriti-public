@@ -221,3 +221,10 @@ footer p { margin: 0 0 8px; }
   * { transition: none !important; animation: none !important; }
 }
 .topbar > .wrap.navwrap { display: block; min-height: 0; }
+
+/* download page: the recommended file for the visitor's system, and its row in the table */
+.dl-pick { margin: 18px 0 4px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg-2); max-width: 640px; }
+.dl-pick[hidden] { display: none; }
+.dl-pick p { margin: 0 0 10px; font-weight: 600; }
+#dl-table tr.recommended td { background: var(--bg-2); box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
+#dl-table td:nth-child(3) { white-space: nowrap; }

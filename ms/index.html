@@ -94,13 +94,13 @@
     <p data-i18n="c0c84080" class="tagline">Tiada akaun, tiada awan, tiada telemetri.</p>
     <p data-i18n="f71c6ed2" class="lead">Muat turun satu fail kecil, pilih model dan berbual. Semuanya berjalan pada komputer anda, walaupun PC yang sederhana, dan sembang anda kekal disulitkan pada cakera anda.</p>
     <p data-i18n="c7264dc2" class="lead detail">Pelari tempatan yang ringan dan mesra untuk model AI, boleh diakses oleh semua orang dan menyesuaikan diri dengan pelbagai realiti pengkomputeran dan kewangan. Pelayan tempatan kecil dalam Rust dengan UI web dalam 34 bahasa yang menjalankan model <strong>GGUF</strong>, <strong>MLX</strong> dan <strong>safetensors</strong>, dengan dua enjin untuk dipilih: <strong>enjin Rust tulen</strong> milik Buriti sendiri (yang utama) atau <strong>llama.cpp</strong> (alternatif). Ia juga mempunyai baris perintah terbina dalam, <strong>Buriti CLI</strong>, dan memahami tiga format API secara bersebelahan (OpenAI, Anthropic dan Ollama). Baharu dalam 0.6.0: CLI, API serasi Anthropic dan berformat Ollama, serta model Safetensors.</p>
-    <p data-i18n="3463c83b" class="sub">Satu fail boleh laku sekitar 16 hingga 20 MB. Sembang anda disimpan dalam bentuk disulitkan pada mesin anda. Tiada telemetri: rangkaian digunakan hanya apabila anda mengklik muat turun.</p>
+    <p data-i18n="3e34a70b" class="sub">Satu fail boleh laku sekitar 32 hingga 37 MB. Sembang anda disimpan dalam bentuk disulitkan pada mesin anda. Tiada telemetri: rangkaian digunakan hanya apabila anda mengklik muat turun.</p>
     <div class="btns-row">
-      <div data-i18n="01d9c2ba" class="btns"><a class="btn primary" href="https://github.com/brunoPetrim/buriti-public">Repositori GitHub</a> <a class="btn secondary" href="#build">Build daripada sumber</a></div>
+      <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">Repositori GitHub</a> <a class="btn primary" href="download/">Muat turun</a> <a class="btn secondary" href="#build">Build daripada sumber</a></div>
       <strong class="ver" translate="no" id="site-version">v0.8.9</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="Cara bermula, dalam tiga langkah">
-      <li data-i18n="c03036f4"><strong>Dapatkannya.</strong> Satu fail boleh laku sekitar 16 hingga 20 MB, dibina daripada sumber dalam beberapa minit (lihat <a href="#build">Build daripada sumber</a>).</li>
+      <li data-i18n="2b539394"><strong>Dapatkannya.</strong> Satu fail boleh laku sekitar 32 hingga 37 MB: <a href="download/">muat turun binaan ujian untuk sistem anda</a> (belum ditandatangani), atau bina daripada sumber dalam beberapa minit (lihat <a href="#build">Build daripada sumber</a>).</li>
       <li data-i18n="01a7684f"><strong>Pilih model.</strong> Pilih daripada katalog (model bahasa GGUF, MLX atau safetensors, dan model imej), dengan saranan untuk PC anda, atau tuding ke model yang sudah ada pada cakera: tiada apa disalin.</li>
       <li data-i18n="4ddbf97e"><strong>Gunakannya.</strong> Jalankan <code translate="no">buriti</code>: pelayar anda terbuka dan semuanya berfungsi tanpa talian. Berbual, cipta imej, atau sambungkan editor kod melalui Buriti Code (API OpenAI, Anthropic dan Ollama).</li>
     </ol>
@@ -342,7 +342,7 @@
       <li data-i18n="e6d67975">Dalam kad <strong>"Let's get started"</strong> pilih enjin (muat turun llama.cpp, disahkan dengan SHA-256, atau gunakan enjin Buriti sendiri), kemudian model daripada katalog atau <code>.gguf</code> daripada cakera anda.</li>
       <li data-i18n="456b2f31">Mulakan enjin dan bersembang. Lain kali enjin bermula sendiri.</li>
     </ol>
-    <p data-i18n="df01f58b">Binaan keluaran pertama mengambil beberapa minit (kira-kira 9 minit pada komputer riba 2-teras, kerana LTO) dan menghasilkan fail boleh laku sekitar 16 hingga 20 MB yang berjalan dari mana-mana folder. <code>cargo build</code> biasa juga dioptimumkan (<code>opt-level = 3</code>), kerana enjin kira-kira 20 kali lebih perlahan tanpa pengoptimuman. Berhenti dengan <code>Ctrl+C</code>; enjin turut berhenti.</p>
+    <p data-i18n="5467145e">Binaan keluaran pertama mengambil beberapa minit (kira-kira 9 minit pada komputer riba 2-teras, kerana LTO) dan menghasilkan fail boleh laku sekitar 32 hingga 37 MB yang berjalan dari mana-mana folder. <code>cargo build</code> biasa juga dioptimumkan (<code>opt-level = 3</code>), kerana enjin kira-kira 20 kali lebih perlahan tanpa pengoptimuman. Berhenti dengan <code>Ctrl+C</code>; enjin turut berhenti.</p>
 
     <h3 data-i18n="75416485">Konfigurasi</h3>
     <p data-i18n="cbdff777">Tetapan harian terletak dalam UI. Pemboleh ubah persekitaran ini adalah untuk pengerahan dan pembangunan:</p>
