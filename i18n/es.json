@@ -382,8 +382,8 @@
  "65bb1b78": "Máquina",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (varios procesadores)",
- "c176ee97": "Son máquinas virtuales compartidas, una ejecución cada una, y en la mayoría de las celdas las rondas difieren en más de un 20%: léelas como una indicación, no como un benchmark. Los procesadores x86-64 cambiaban de un modelo a otro (con y sin AVX-512). Los ids de tokens coincidieron con llama.cpp en las 12 ejecuciones; las probabilidades de Gemma 3 1B difirieron más de lo habitual y se están comprobando contra un archivo float.",
  "a6f99286": "Probado a mano en <strong>un solo equipo con Windows 10</strong>. Linux x86-64, Linux ARM64 y macOS Apple Silicon solo se ejecutaron en máquinas virtuales de CI (runners compartidos, sobre todo modelos pequeños, sin GPU real, sin uso por parte de una persona).",
  "01922383": "En ARM64 el motor propio solo se midió en máquinas de CI compartidas: en Linux ARM procesó el prompt más rápido que llama.cpp y generó al 80-85% de su velocidad; en un Apple M1 virtual quedó entre el 50% y el 111%. Ninguna persona ha probado un teléfono, una Raspberry Pi, un Mac ni un equipo Windows ARM reales.",
- "18df60dc": "ARM64: cerrar la diferencia en la generación y en el procesamiento del prompt en procesadores sin <code>i8mm</code> (como el Apple M1)."
+ "18df60dc": "ARM64: cerrar la diferencia en la generación y en el procesamiento del prompt en procesadores sin <code>i8mm</code> (como el Apple M1).",
+ "934fe932": "Son máquinas virtuales compartidas, una ejecución cada una, y en la mayoría de las celdas las rondas difieren en más de un 20%: léelas como una indicación, no como un benchmark. Los procesadores x86-64 cambiaban de un modelo a otro (con y sin AVX-512). Los ids de tokens coincidieron con llama.cpp en las 12 ejecuciones. Las probabilidades de Gemma 3 1B con el archivo cuantizado difirieron más de lo habitual; una nueva ejecución del CI el 2026-12-21 con el archivo float (F16) coincidió con llama.cpp en los ids de tokens y en las probabilidades, así que esa diferencia viene de la cuantización, que ambos motores sienten casi por igual, y no de un error del motor."
 }

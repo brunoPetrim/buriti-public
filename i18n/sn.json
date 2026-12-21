@@ -382,8 +382,8 @@
  "65bb1b78": "Muchina",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (maprocessor akawanda)",
- "c176ee97": "Iyi michina yekufungidzira inogoverwa, kumhanyiswa kamwe pamumwe nemumwe, uye mumasero mazhinji zvikamu zvinosiyana nekupfuura 20%: zviverenge sechiratidzo, kwete sebenchmark. Maprocessor ex86-64 aisiyana pakati pemodhero (aine uye asina AVX-512). Ma-id ematokeni aienderana nellama.cpp mukumhanyiswa kwese 12; mikana yeGemma 3 1B yakasiyana kupfuura zvemazuva ose uye iri kuongororwa ichienzaniswa nefaira refloat.",
  "a6f99286": "Yakaedzwa nemaoko pa<strong>komputa imwe yeWindows 10</strong>. Linux x86-64, Linux ARM64 ne macOS Apple Silicon zvakashanda chete mumichina inoitirwa ye CI (marunner anogoverwa, kazhinji modhero diki, pasina GPU chaiyo, pasina kushandiswa nemunhu).",
  "01922383": "PaARM64 injini yega yakayerwa chete pamichina yeCI inogoverwa: paARM Linux yakagadzirisa prompt nekukurumidza kupfuura llama.cpp uye yakagadzira pa80 kusvika 85% yekumhanya kwayo; paApple M1 yekufungidzira yaiva pakati pe50% ne111%. Hapana runhare chaiwo, Raspberry Pi, Mac kana muchina weWindows ARM wakaedzwa nemunhu.",
- "18df60dc": "ARM64: vhara mukaha mukugadzira, uye mukugadziriswa kweprompt pamaprocessor asina <code>i8mm</code> (seApple M1)."
+ "18df60dc": "ARM64: vhara mukaha mukugadzira, uye mukugadziriswa kweprompt pamaprocessor asina <code>i8mm</code> (seApple M1).",
+ "934fe932": "Iyi michina yekufungidzira inogoverwa, kumhanyiswa kamwe pamumwe nemumwe, uye mumasero mazhinji zvikamu zvinosiyana nekupfuura 20%: zviverenge sechiratidzo, kwete sebenchmark. Maprocessor ex86-64 aisiyana pakati pemodhero (aine uye asina AVX-512). Ma-id ematokeni aienderana nellama.cpp mukumhanyiswa kwese 12. Mikana yeGemma 3 1B pafaira rakaitwa quantization yakasiyana kupfuura zvemazuva ose; kumhanyiswa kutsva kweCI musi wa2026-12-21 nefaira refloat (F16) kwakaenderana nellama.cpp mumaid ematokeni nemumikana, saka musiyano uyu unobva kuquantization, iyo michina yose miviri inoitambira zvakaenzana, kwete kukanganisa kwemuchina."
 }

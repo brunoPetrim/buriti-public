@@ -382,8 +382,8 @@
  "65bb1b78": "Mesin",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (beberapa pemproses)",
- "c176ee97": "Ini ialah mesin maya kongsi, satu larian setiap satu, dan dalam kebanyakan sel pusingan berbeza lebih daripada 20%: baca sebagai petunjuk, bukan sebagai penanda aras. Pemproses x86-64 berbeza antara model (dengan dan tanpa AVX-512). Id token sepadan dengan llama.cpp dalam kesemua 12 larian; kebarangkalian Gemma 3 1B berbeza lebih daripada biasa dan sedang disemak terhadap fail float.",
  "a6f99286": "Diuji secara manual pada <strong>satu mesin Windows 10</strong>. Linux x86-64, Linux ARM64 dan macOS Apple Silicon hanya dijalankan dalam mesin maya CI (runner kongsi, kebanyakannya model kecil, tiada GPU sebenar, tiada penggunaan oleh manusia).",
  "01922383": "Pada ARM64 enjin sendiri hanya diukur pada mesin CI kongsi: pada ARM Linux ia memproses prompt lebih pantas daripada llama.cpp dan menjana pada 80 hingga 85% kelajuannya; pada Apple M1 maya ia antara 50% dan 111%. Tiada telefon, Raspberry Pi, Mac atau mesin Windows ARM sebenar yang diuji oleh manusia.",
- "18df60dc": "ARM64: rapatkan jurang dalam penjanaan, dan dalam pemprosesan prompt pada pemproses tanpa <code>i8mm</code> (seperti Apple M1)."
+ "18df60dc": "ARM64: rapatkan jurang dalam penjanaan, dan dalam pemprosesan prompt pada pemproses tanpa <code>i8mm</code> (seperti Apple M1).",
+ "934fe932": "Ini ialah mesin maya kongsi, satu larian setiap satu, dan dalam kebanyakan sel pusingan berbeza lebih daripada 20%: baca sebagai petunjuk, bukan sebagai penanda aras. Pemproses x86-64 berbeza antara model (dengan dan tanpa AVX-512). Id token sepadan dengan llama.cpp dalam kesemua 12 larian. Kebarangkalian Gemma 3 1B pada fail terkuantisasi berbeza lebih daripada biasa; larian CI baharu pada 2026-12-21 dengan fail float (F16) sepadan dengan llama.cpp dalam id token dan kebarangkalian, jadi perbezaan itu datang daripada kuantisasi, yang dirasai oleh kedua-dua enjin hampir sama rata, dan bukan daripada ralat enjin."
 }

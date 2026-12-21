@@ -382,8 +382,8 @@
  "65bb1b78": "Maszyna",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (różne procesory)",
- "c176ee97": "To współdzielone maszyny wirtualne, po jednym uruchomieniu na każdej, a w większości komórek rundy różnią się o ponad 20%: należy je traktować jako wskazówkę, a nie benchmark. Procesory x86-64 różniły się między modelami (z AVX-512 i bez). Identyfikatory tokenów zgadzały się z llama.cpp we wszystkich 12 uruchomieniach; prawdopodobieństwa Gemma 3 1B różniły się bardziej niż zwykle i są sprawdzane względem pliku float.",
  "a6f99286": "Testowane ręcznie na <strong>jednej maszynie z Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon działały tylko w maszynach wirtualnych CI (współdzielone runnery, głównie małe modele, brak prawdziwego GPU, nikt z nich nie korzystał).",
  "01922383": "Na ARM64 własny silnik mierzono tylko na współdzielonych maszynach CI: na ARM Linux przetwarzał prompt szybciej niż llama.cpp, a generował z 80 do 85% jego szybkości; na wirtualnym Apple M1 wynosiło to od 50% do 111%. Nikt nie testował prawdziwego telefonu, Raspberry Pi, Maca ani maszyny Windows ARM.",
- "18df60dc": "ARM64: zmniejszyć różnicę w generowaniu oraz w przetwarzaniu promptu na procesorach bez <code>i8mm</code> (takich jak Apple M1)."
+ "18df60dc": "ARM64: zmniejszyć różnicę w generowaniu oraz w przetwarzaniu promptu na procesorach bez <code>i8mm</code> (takich jak Apple M1).",
+ "934fe932": "To współdzielone maszyny wirtualne, po jednym uruchomieniu na każdej, a w większości komórek rundy różnią się o ponad 20%: należy je traktować jako wskazówkę, a nie benchmark. Procesory x86-64 różniły się między modelami (z AVX-512 i bez). Identyfikatory tokenów zgadzały się z llama.cpp we wszystkich 12 uruchomieniach. Prawdopodobieństwa Gemma 3 1B na skwantyzowanym pliku różniły się bardziej niż zwykle; nowe uruchomienie CI z 2026-12-21 z plikiem float (F16) zgodziło się z llama.cpp pod względem identyfikatorów tokenów i prawdopodobieństw, więc ta różnica wynika z kwantyzacji, którą oba silniki odczuwają mniej więcej tak samo, a nie z błędu silnika."
 }

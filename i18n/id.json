@@ -382,8 +382,8 @@
  "65bb1b78": "Mesin",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (beberapa prosesor)",
- "c176ee97": "Ini mesin virtual bersama, masing-masing satu kali jalan, dan di sebagian besar sel putarannya berbeda lebih dari 20%: bacalah sebagai indikasi, bukan benchmark. Prosesor x86-64 berbeda antar model (dengan dan tanpa AVX-512). Id token cocok dengan llama.cpp di semua 12 kali jalan; probabilitas Gemma 3 1B berbeda lebih dari biasanya dan sedang diperiksa terhadap file float.",
  "a6f99286": "Diuji secara manual di <strong>satu mesin Windows 10</strong>. Linux x86-64, Linux ARM64, dan macOS Apple Silicon hanya berjalan di mesin virtual CI (runner bersama, kebanyakan model kecil, tanpa GPU sungguhan, tanpa dipakai oleh orang).",
  "01922383": "Di ARM64, mesin sendiri hanya diukur di mesin CI bersama: di ARM Linux ia memproses prompt lebih cepat daripada llama.cpp dan menghasilkan teks pada 80 hingga 85% kecepatannya; di Apple M1 virtual nilainya antara 50% dan 111%. Tidak ada ponsel, Raspberry Pi, Mac, atau mesin Windows ARM sungguhan yang diuji oleh seseorang.",
- "18df60dc": "ARM64: menutup selisih pada generasi, serta pada pemrosesan prompt di prosesor tanpa <code>i8mm</code> (seperti Apple M1)."
+ "18df60dc": "ARM64: menutup selisih pada generasi, serta pada pemrosesan prompt di prosesor tanpa <code>i8mm</code> (seperti Apple M1).",
+ "934fe932": "Ini mesin virtual bersama, masing-masing satu kali jalan, dan di sebagian besar sel putarannya berbeda lebih dari 20%: bacalah sebagai indikasi, bukan benchmark. Prosesor x86-64 berbeda antar model (dengan dan tanpa AVX-512). Id token cocok dengan llama.cpp di semua 12 kali jalan. Probabilitas Gemma 3 1B pada file terkuantisasi berbeda lebih dari biasanya; jalan CI baru pada 2026-12-21 dengan file float (F16) cocok dengan llama.cpp dalam id token dan probabilitas, jadi perbedaan itu berasal dari kuantisasi, yang dirasakan kedua mesin kurang lebih sama, dan bukan dari kesalahan mesin."
 }

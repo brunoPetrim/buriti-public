@@ -382,8 +382,8 @@
  "65bb1b78": "Mașină",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (mai multe procesoare)",
- "c176ee97": "Acestea sunt mașini virtuale partajate, câte o singură rulare fiecare, iar în majoritatea celulelor rundele diferă cu peste 20%: citiți-le ca pe o indicație, nu ca pe un benchmark. Procesoarele x86-64 au diferit de la un model la altul (cu și fără AVX-512). Id-urile tokenilor au coincis cu llama.cpp în toate cele 12 rulări; probabilitățile Gemma 3 1B au diferit mai mult decât de obicei și sunt verificate față de un fișier în float.",
  "a6f99286": "Testat manual pe <strong>un singur calculator cu Windows 10</strong>. Linux x86-64, Linux ARM64 și macOS Apple Silicon au rulat doar în mașini virtuale CI (runnere partajate, mai ales modele mici, fără GPU real, fără utilizare de către o persoană).",
  "01922383": "Pe ARM64 motorul propriu a fost măsurat doar pe mașini CI partajate: pe Linux ARM a procesat promptul mai repede decât llama.cpp și a generat la 80 până la 85% din viteza acestuia; pe un Apple M1 virtual a fost între 50% și 111%. Niciun telefon, Raspberry Pi, Mac sau mașină Windows ARM real nu a fost testat de o persoană.",
- "18df60dc": "ARM64: reducerea diferenței la generare și la procesarea promptului pe procesoarele fără <code>i8mm</code> (cum este Apple M1)."
+ "18df60dc": "ARM64: reducerea diferenței la generare și la procesarea promptului pe procesoarele fără <code>i8mm</code> (cum este Apple M1).",
+ "934fe932": "Acestea sunt mașini virtuale partajate, câte o singură rulare fiecare, iar în majoritatea celulelor rundele diferă cu peste 20%: citiți-le ca pe o indicație, nu ca pe un benchmark. Procesoarele x86-64 au diferit de la un model la altul (cu și fără AVX-512). Id-urile tokenilor au coincis cu llama.cpp în toate cele 12 rulări. Probabilitățile Gemma 3 1B pe fișierul cuantizat au diferit mai mult decât de obicei; o nouă rulare CI din 2026-12-21 cu fișierul în float (F16) a coincis cu llama.cpp la id-urile tokenilor și la probabilități, deci diferența vine din cuantizare, pe care ambele motoare o resimt aproximativ în egală măsură, și nu dintr-o eroare a motorului."
 }

@@ -382,8 +382,8 @@
  "65bb1b78": "Maashinii",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (CPU adda addaa)",
- "c176ee97": "Kun mishiinota fakkeenyaa waloo ti, tokkoon tokkoon isaa al tokko hojjete, seelii hedduu keessatti marsaaleen 20% ol adda adda: akka agarsiistuutti dubbisaa, akka benchmark miti. CPU'n x86-64 moodela moodelatti adda adda ture (AVX-512 qabuu fi hin qabne). Token id'n hojii 12 hunda keessatti llama.cpp wajjin wal sime; carraan Gemma 3 1B kan yeroo kaanii caalaa adda ture, faayilii float wajjin mirkaneeffamaa jira.",
  "a6f99286": "Harkaan <strong>maashina Windows 10 tokko</strong> irratti qoratame. Linux x86-64, Linux ARM64 fi macOS Apple Silicon mishiinota fakkeenyaa CI keessatti qofa hojjetan (runner waloo, irra caalaa moodela xixiqqaa, GPU dhugaa hin jiru, namni itti hin fayyadamne).",
  "01922383": "ARM64 irratti injiniin ofii mashiinota CI waloo irratti qofa safarame: ARM Linux irratti prompt llama.cpp caalaa saffisaan qindeesse, saffisa isaa keessaa 80 hanga 85% tiin maddisiise; Apple M1 fakkeenyaa irratti 50% fi 111% gidduu ture. Bilbilli, Raspberry Pi, Mac ykn maashiniin Windows ARM dhugaa namaan hin qoratamne.",
- "18df60dc": "ARM64: garaagarummaa maddisiisuu keessa jiru, fi qindaa'ina prompt CPU <code>i8mm</code> hin qabne (akka Apple M1) irratti jiru dhiphisuu."
+ "18df60dc": "ARM64: garaagarummaa maddisiisuu keessa jiru, fi qindaa'ina prompt CPU <code>i8mm</code> hin qabne (akka Apple M1) irratti jiru dhiphisuu.",
+ "934fe932": "Kun mishiinota fakkeenyaa waloo ti, tokkoon tokkoon isaa al tokko hojjete, seelii hedduu keessatti marsaaleen 20% ol adda adda: akka agarsiistuutti dubbisaa, akka benchmark miti. CPU'n x86-64 moodela moodelatti adda adda ture (AVX-512 qabuu fi hin qabne). Token id'n hojii 12 hunda keessatti llama.cpp wajjin wal sime. Carraan Gemma 3 1B faayilii quantize ta'e irratti kan yeroo kaanii caalaa adda ture; hojiin CI haaraan guyyaa 2026-12-21 faayilii float (F16) wajjin token id'nis carraanis llama.cpp wajjin wal simate, kanaaf garaagarummaan sun quantization irraa dhufe, kan inni lamaanuu ofii keessatti wal fakkaatuun ittiin dhaga'amu, dogoggora injiiniitii irraa miti."
 }

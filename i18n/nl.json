@@ -382,8 +382,8 @@
  "65bb1b78": "Machine",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (meerdere processors)",
- "c176ee97": "Dit zijn gedeelde virtuele machines, elk één run, en in de meeste cellen verschillen de rondes meer dan 20%: lees ze als een indicatie, niet als een benchmark. De x86-64-processors verschilden per model (met en zonder AVX-512). De token-id's kwamen in alle 12 runs overeen met llama.cpp; de kansen van Gemma 3 1B weken meer af dan gewoonlijk en worden gecontroleerd tegen een float-bestand.",
  "a6f99286": "Met de hand getest op <strong>één Windows 10-machine</strong>. Linux x86-64, Linux ARM64 en macOS Apple Silicon draaiden alleen in virtuele CI-machines (gedeelde runners, meestal kleine modellen, geen echte GPU, geen gebruik door een persoon).",
  "01922383": "Op ARM64 is de eigen engine alleen op gedeelde CI-machines gemeten: op ARM Linux verwerkte hij de prompt sneller dan llama.cpp en genereerde hij op 80 tot 85% van diens snelheid; op een virtuele Apple M1 lag dat tussen 50% en 111%. Geen echte telefoon, Raspberry Pi, Mac of Windows ARM-machine is door een persoon getest.",
- "18df60dc": "ARM64: de achterstand bij het genereren dichten, en bij de promptverwerking op processors zonder <code>i8mm</code> (zoals de Apple M1)."
+ "18df60dc": "ARM64: de achterstand bij het genereren dichten, en bij de promptverwerking op processors zonder <code>i8mm</code> (zoals de Apple M1).",
+ "934fe932": "Dit zijn gedeelde virtuele machines, elk één run, en in de meeste cellen verschillen de rondes meer dan 20%: lees ze als een indicatie, niet als een benchmark. De x86-64-processors verschilden per model (met en zonder AVX-512). De token-id's kwamen in alle 12 runs overeen met llama.cpp. De kansen van Gemma 3 1B op het gekwantiseerde bestand weken meer af dan gewoonlijk; een nieuwe CI-run op 2026-12-21 met het float-bestand (F16) kwam overeen met llama.cpp in token-id's en kansen, dus dat verschil komt door kwantisatie, die beide engines ongeveer even sterk voelen, en niet door een fout in een engine."
 }

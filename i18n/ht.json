@@ -382,8 +382,8 @@
  "65bb1b78": "Machin",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (plizyè processeur)",
- "c176ee97": "Se machin vityèl pataje, yon sèl egzekisyon chak, e nan pifò selil yo tou yo diferan plis pase 20%: li yo kòm yon endikasyon, pa kòm yon benchmark. Processeur x86-64 yo te diferan ant modèl yo (ak AVX-512 e san li). Id token yo te koresponn ak llama.cpp nan tout 12 egzekisyon yo; pwobabilite Gemma 3 1B yo te diferan plis pase nòmal e y ap verifye yo ak yon fichye float.",
  "a6f99286": "Teste ak men sou <strong>yon sèl machin Windows 10</strong>. Linux x86-64, Linux ARM64 ak macOS Apple Silicon te mache sèlman nan machin vityèl CI (runners pataje, sitou ti modèl, pa gen vrè GPU, pa gen moun ki sèvi ak yo).",
  "01922383": "Sou ARM64, motè pwòp la te mezire sèlman sou machin CI pataje: sou ARM Linux li te trete prompt la pi vit pase llama.cpp e li te jenere a 80 a 85% vitès li; sou yon Apple M1 vityèl li te ant 50% ak 111%. Pa gen moun ki teste yon vrè telefòn, Raspberry Pi, Mac oswa machin Windows ARM.",
- "18df60dc": "ARM64: fèmen diferans lan nan jenerasyon, ak nan tretman prompt sou processeur ki pa gen <code>i8mm</code> (tankou Apple M1)."
+ "18df60dc": "ARM64: fèmen diferans lan nan jenerasyon, ak nan tretman prompt sou processeur ki pa gen <code>i8mm</code> (tankou Apple M1).",
+ "934fe932": "Se machin vityèl pataje, yon sèl egzekisyon chak, e nan pifò selil yo tou yo diferan plis pase 20%: li yo kòm yon endikasyon, pa kòm yon benchmark. Processeur x86-64 yo te diferan ant modèl yo (ak AVX-512 e san li). Id token yo te koresponn ak llama.cpp nan tout 12 egzekisyon yo. Pwobabilite Gemma 3 1B yo sou fichye kantifye a te diferan plis pase nòmal; yon nouvo egzekisyon CI sou 2026-12-21 ak fichye float (F16) a te koresponn ak llama.cpp nan id token yo ak nan pwobabilite yo, kidonk diferans lan soti nan kantifikasyon an, ke de motè yo santi apeprè egalman, e pa nan yon erè motè."
 }

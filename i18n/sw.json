@@ -382,8 +382,8 @@
  "65bb1b78": "Mashine",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (CPU kadhaa)",
- "c176ee97": "Hizi ni mashine pepe zinazoshirikiwa, utekelezaji mmoja kila moja, na katika seli nyingi raundi zinatofautiana kwa zaidi ya 20%: zisome kama dokezo, si kama benchmark. CPU za x86-64 zilitofautiana kati ya modeli (zenye na zisizo na AVX-512). Vitambulisho vya tokeni vililingana na llama.cpp katika utekelezaji wote 12; uwezekano wa Gemma 3 1B ulitofautiana zaidi ya kawaida na unakaguliwa dhidi ya faili ya float.",
  "a6f99286": "Imejaribiwa kwa mkono kwenye <strong>kompyuta moja ya Windows 10</strong>. Linux x86-64, Linux ARM64 na macOS Apple Silicon ziliendeshwa tu kwenye mashine pepe za CI (runner za kushirikiwa, nyingi ni modeli ndogo, bila GPU halisi, bila matumizi ya mtu).",
  "01922383": "Kwenye ARM64 injini yenyewe ilipimwa tu kwenye mashine za CI zinazoshirikiwa: kwenye ARM Linux ilichakata prompt kwa kasi kuliko llama.cpp na ilitoa maandishi kwa 80 hadi 85% ya kasi yake; kwenye Apple M1 pepe ilikuwa kati ya 50% na 111%. Hakuna simu halisi, Raspberry Pi, Mac wala mashine ya Windows ARM iliyojaribiwa na mtu.",
- "18df60dc": "ARM64: kuziba pengo katika utoaji, na katika uchakataji wa prompt kwenye CPU zisizo na <code>i8mm</code> (kama vile Apple M1)."
+ "18df60dc": "ARM64: kuziba pengo katika utoaji, na katika uchakataji wa prompt kwenye CPU zisizo na <code>i8mm</code> (kama vile Apple M1).",
+ "934fe932": "Hizi ni mashine pepe zinazoshirikiwa, utekelezaji mmoja kila moja, na katika seli nyingi raundi zinatofautiana kwa zaidi ya 20%: zisome kama dokezo, si kama benchmark. CPU za x86-64 zilitofautiana kati ya modeli (zenye na zisizo na AVX-512). Vitambulisho vya tokeni vililingana na llama.cpp katika utekelezaji wote 12. Uwezekano wa Gemma 3 1B kwenye faili iliyopunguzwa usahihi (quantized) ulitofautiana zaidi ya kawaida; utekelezaji mpya wa CI mnamo 2026-12-21 kwa faili ya float (F16) ulilingana na llama.cpp katika vitambulisho vya tokeni na uwezekano, kwa hiyo tofauti hiyo inatokana na quantization, ambayo injini zote mbili huhisi karibu sawa, na si kosa la injini."
 }

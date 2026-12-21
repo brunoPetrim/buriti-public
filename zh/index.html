@@ -651,7 +651,7 @@ buriti help [command]       every command, option and example</code></pre></div>
         </tbody>
       </table>
     </div>
-    <p data-i18n="c176ee97">这些是共享虚拟机，每项只运行一次，而且多数单元格中各轮之间的差异超过 20%：请把它当作参考，而不是基准测试。不同模型所用的 x86-64 处理器并不相同（有带 AVX-512 的，也有不带的）。在全部 12 次运行中，token id 都与 llama.cpp 一致；Gemma 3 1B 的概率差异比平常大，正在用 float 文件进行核对。</p>
+    <p data-i18n="934fe932">这些是共享虚拟机，每项只运行一次，而且多数单元格中各轮之间的差异超过 20%：请把它当作参考，而不是基准测试。不同模型所用的 x86-64 处理器并不相同（有带 AVX-512 的，也有不带的）。在全部 12 次运行中，token id 都与 llama.cpp 一致。Gemma 3 1B 在量化文件上的概率差异比平常大；2026-12-21 用 float（F16）文件重新运行了一次 CI，token id 和概率都与 llama.cpp 一致，因此这个差异来自量化（两个引擎受到的影响大致相同），而不是引擎的错误。</p>
 
     <div class="tbl">
       <table>

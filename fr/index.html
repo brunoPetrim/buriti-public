@@ -651,7 +651,7 @@ buriti help [command]       every command, option and example</code></pre></div>
         </tbody>
       </table>
     </div>
-    <p data-i18n="c176ee97">Ce sont des machines virtuelles partagées, une exécution chacune, et dans la plupart des cellules les tours diffèrent de plus de 20 % : lisez-les comme une indication, pas comme un benchmark. Les processeurs x86-64 variaient d'un modèle à l'autre (avec et sans AVX-512). Les identifiants de tokens correspondaient à llama.cpp dans les 12 exécutions ; les probabilités de Gemma 3 1B différaient plus que d'habitude et sont en cours de vérification par rapport à un fichier float.</p>
+    <p data-i18n="934fe932">Ce sont des machines virtuelles partagées, une exécution chacune, et dans la plupart des cellules les tours diffèrent de plus de 20 % : lisez-les comme une indication, pas comme un benchmark. Les processeurs x86-64 variaient d'un modèle à l'autre (avec et sans AVX-512). Les identifiants de tokens correspondaient à llama.cpp dans les 12 exécutions. Les probabilités de Gemma 3 1B sur le fichier quantifié différaient plus que d'habitude ; une nouvelle exécution du CI le 2026-12-21 avec le fichier float (F16) correspondait à llama.cpp pour les identifiants de tokens et les probabilités, donc cet écart vient de la quantification, que les deux moteurs ressentent à peu près autant, et non d'une erreur du moteur.</p>
 
     <div class="tbl">
       <table>

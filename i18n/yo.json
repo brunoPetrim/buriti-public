@@ -382,8 +382,8 @@
  "65bb1b78": "Ẹ̀rọ",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (ọ̀pọ̀ processor)",
- "c176ee97": "Ìwọ̀nyí jẹ́ àwọn ẹ̀rọ àfarawé tí a pín, ìṣiṣẹ́ kan ṣoṣo lórí ọ̀kọ̀ọ̀kan, nínú ọ̀pọ̀ sẹ́ẹ̀lì àwọn ìyípo sì yàtọ̀ ju 20% lọ: kà wọ́n bí àmì, kì í ṣe bí benchmark. Àwọn processor x86-64 yàtọ̀ láàárín àwọn àwòṣe (pẹ̀lú àti láìsí AVX-512). Àwọn id token bá llama.cpp mu nínú gbogbo ìṣiṣẹ́ 12; àwọn ìṣeéṣe Gemma 3 1B yàtọ̀ ju ti àtẹ̀yìnwá lọ, a sì ń ṣàyẹ̀wò wọn pẹ̀lú fáìlì float.",
  "a6f99286": "A ṣe àyẹ̀wò rẹ̀ pẹ̀lú ọwọ́ lórí <strong>kọ̀ǹpútà Windows 10 kan</strong>. Linux x86-64, Linux ARM64 àti macOS Apple Silicon ṣiṣẹ́ nínú àwọn ẹ̀rọ àìrí CI nìkan (àwọn runner tí a pín, pàápàá jù lọ àwọn àwòṣe kéékèèké, kò sí GPU gidi, kò sí lílò látọwọ́ ènìyàn).",
  "01922383": "Lórí ARM64 a wọn ẹ̀rọ tiwa lórí àwọn ẹ̀rọ CI tí a pín nìkan: lórí ARM Linux ó ṣiṣẹ́ prompt yára ju llama.cpp lọ, ó sì ṣẹ̀dá ní 80 sí 85% ìyára rẹ̀; lórí Apple M1 àfojúrí kan ó wà láàárín 50% àti 111%. Kò sí ènìyàn tó dán fóònù gidi, Raspberry Pi, Mac tàbí ẹ̀rọ Windows ARM kankan wò.",
- "18df60dc": "ARM64: dí àlàfo nínú ìṣẹ̀dá, àti nínú ṣíṣiṣẹ́ prompt lórí àwọn processor tí kò ní <code>i8mm</code> (bí Apple M1)."
+ "18df60dc": "ARM64: dí àlàfo nínú ìṣẹ̀dá, àti nínú ṣíṣiṣẹ́ prompt lórí àwọn processor tí kò ní <code>i8mm</code> (bí Apple M1).",
+ "934fe932": "Ìwọ̀nyí jẹ́ àwọn ẹ̀rọ àfarawé tí a pín, ìṣiṣẹ́ kan ṣoṣo lórí ọ̀kọ̀ọ̀kan, nínú ọ̀pọ̀ sẹ́ẹ̀lì àwọn ìyípo sì yàtọ̀ ju 20% lọ: kà wọ́n bí àmì, kì í ṣe bí benchmark. Àwọn processor x86-64 yàtọ̀ láàárín àwọn àwòṣe (pẹ̀lú àti láìsí AVX-512). Àwọn id token bá llama.cpp mu nínú gbogbo ìṣiṣẹ́ 12. Àwọn ìṣeéṣe Gemma 3 1B lórí fáìlì tí a ti quantize yàtọ̀ ju ti àtẹ̀yìnwá lọ; ìṣiṣẹ́ CI tuntun ní 2026-12-21 pẹ̀lú fáìlì float (F16) bá llama.cpp mu nínú id token àti ìṣeéṣe, nítorí náà ìyàtọ̀ yẹn wá láti quantization, èyí tí àwọn ẹ́ńjìnnì méjèèjì ń rí bákan náà, kì í ṣe láti àṣìṣe ẹ́ńjìnnì."
 }

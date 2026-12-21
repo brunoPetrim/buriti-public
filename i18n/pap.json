@@ -382,8 +382,8 @@
  "65bb1b78": "Mákina",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (vários prosesor)",
- "c176ee97": "Esakinan ta mákina virtual kompartí, un kore kada un, i den mayoria di sèl e rondenan ta diferensiá mas ku 20%: lesa nan komo un indikashon, no komo un benchmark. E prosesornan x86-64 tabata diferente entre modelonan (ku i sin AVX-512). E id di token a kuadra ku llama.cpp den tur 12 kore; e probabilidatnan di Gemma 3 1B a diferensiá mas ku normal i nan ta wordu chèk kontra un file float.",
  "a6f99286": "Probá ku man riba <strong>un mákina Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon a kore solamente den mákina virtual di CI (runner kompartí, mayoria modelo chikí, sin GPU real, sin uso pa un hende).",
  "01922383": "Riba ARM64 e motor propio a wordu midí solamente riba mákinanan CI kompartí: riba ARM Linux el a prosesá e prompt mas lihé ku llama.cpp i a generá na 80 te 85% di su velosidat; riba un Apple M1 virtual e tabata entre 50% i 111%. Ningun telefòn, Raspberry Pi, Mac òf mákina Windows ARM real a wordu probá pa un hende.",
- "18df60dc": "ARM64: sera e distansia den generashon, i den prosesamentu di prompt riba prosesornan sin <code>i8mm</code> (manera e Apple M1)."
+ "18df60dc": "ARM64: sera e distansia den generashon, i den prosesamentu di prompt riba prosesornan sin <code>i8mm</code> (manera e Apple M1).",
+ "934fe932": "Esakinan ta mákina virtual kompartí, un kore kada un, i den mayoria di sèl e rondenan ta diferensiá mas ku 20%: lesa nan komo un indikashon, no komo un benchmark. E prosesornan x86-64 tabata diferente entre modelonan (ku i sin AVX-512). E id di token a kuadra ku llama.cpp den tur 12 kore. E probabilidatnan di Gemma 3 1B riba e file kuantisá a diferensiá mas ku normal; un kore nobo di CI riba 2026-12-21 ku e file float (F16) a kuadra ku llama.cpp den id di token i probabilidat, ya ku e diferensia ta bin di kuantisashon, ku tur dos motor ta sinti mas o menos igual, i no di un error di motor."
 }

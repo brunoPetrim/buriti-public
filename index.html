@@ -653,7 +653,7 @@ buriti help [command]       every command, option and example</code></pre></div>
         </tbody>
       </table>
     </div>
-    <p data-i18n="c176ee97">These are shared virtual machines, one run each, and in most cells the rounds differ by more than 20%: read them as an indication, not as a benchmark. The x86-64 processors differed between models (with and without AVX-512). Token ids matched llama.cpp in all 12 runs; Gemma 3 1B probabilities differed more than usual and are being checked against a float file.</p>
+    <p data-i18n="934fe932">These are shared virtual machines, one run each, and in most cells the rounds differ by more than 20%: read them as an indication, not as a benchmark. The x86-64 processors differed between models (with and without AVX-512). Token ids matched llama.cpp in all 12 runs. Gemma 3 1B probabilities on the quantized file differed more than usual; a new CI run on 2026-12-21 with the float (F16) file matched llama.cpp in token ids and probabilities, so that difference comes from quantization, which both engines feel about equally, and not from an engine error.</p>
 
     <div class="tbl">
       <table>

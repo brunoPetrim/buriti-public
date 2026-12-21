@@ -382,8 +382,8 @@
  "65bb1b78": "Máquina",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (vários processadores)",
- "c176ee97": "São máquinas virtuais compartilhadas, uma execução cada, e na maioria das células as rodadas diferem em mais de 20%: leia como uma indicação, não como um benchmark. Os processadores x86-64 variaram entre os modelos (com e sem AVX-512). Os ids dos tokens bateram com os do llama.cpp em todas as 12 execuções; as probabilidades do Gemma 3 1B diferiram mais que o normal e estão sendo conferidas contra um arquivo em float.",
  "a6f99286": "Testado manualmente em <strong>uma máquina com Windows 10</strong>. Linux x86-64, Linux ARM64 e macOS Apple Silicon rodaram apenas em máquinas virtuais de CI (runners compartilhados, na maioria modelos pequenos, sem GPU real, sem uso por uma pessoa).",
  "01922383": "No ARM64, o motor próprio só foi medido em máquinas de CI compartilhadas: no Linux ARM ele processou o prompt mais rápido que o llama.cpp e gerou a 80 a 85% da velocidade dele; em um Apple M1 virtual ficou entre 50% e 111%. Nenhum celular, Raspberry Pi, Mac ou máquina Windows ARM real foi testado por uma pessoa.",
- "18df60dc": "ARM64: fechar a diferença na geração e no processamento do prompt em processadores sem <code>i8mm</code> (como o Apple M1)."
+ "18df60dc": "ARM64: fechar a diferença na geração e no processamento do prompt em processadores sem <code>i8mm</code> (como o Apple M1).",
+ "934fe932": "São máquinas virtuais compartilhadas, uma execução cada, e na maioria das células as rodadas diferem em mais de 20%: leia como uma indicação, não como um benchmark. Os processadores x86-64 variaram entre os modelos (com e sem AVX-512). Os ids dos tokens bateram com os do llama.cpp em todas as 12 execuções. As probabilidades do Gemma 3 1B no arquivo quantizado diferiram mais que o normal; uma nova execução do CI em 2026-12-21 com o arquivo em float (F16) bateu com o llama.cpp nos ids dos tokens e nas probabilidades, então essa diferença vem da quantização, que os dois motores sentem quase igualmente, e não de um erro do motor."
 }

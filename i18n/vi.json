@@ -382,8 +382,8 @@
  "65bb1b78": "Máy",
  "c8bd04bc": "Linux ARM64 (Neoverse N2)",
  "1016253b": "Linux x86-64 (nhiều bộ xử lý)",
- "c176ee97": "Đây là các máy ảo dùng chung, mỗi máy chỉ chạy một lần, và ở phần lớn các ô, các vòng chênh nhau hơn 20%: hãy xem đó là một chỉ dấu, không phải benchmark. Bộ xử lý x86-64 khác nhau giữa các mô hình (có và không có AVX-512). Id token khớp với llama.cpp trong cả 12 lần chạy; xác suất của Gemma 3 1B lệch nhiều hơn bình thường và đang được đối chiếu với một tệp float.",
  "a6f99286": "Đã kiểm thử thủ công trên <strong>một máy Windows 10</strong>. Linux x86-64, Linux ARM64 và macOS Apple Silicon chỉ chạy trong máy ảo CI (runner dùng chung, phần lớn là mô hình nhỏ, không có GPU thật, không có người dùng).",
  "01922383": "Trên ARM64, động cơ riêng chỉ được đo trên các máy CI dùng chung: trên ARM Linux nó xử lý prompt nhanh hơn llama.cpp và sinh văn bản ở mức 80 đến 85% tốc độ của llama.cpp; trên một Apple M1 ảo, con số nằm giữa 50% và 111%. Chưa có người nào thử trên điện thoại thật, Raspberry Pi, Mac hay máy Windows ARM.",
- "18df60dc": "ARM64: thu hẹp khoảng cách khi sinh văn bản, và khi xử lý prompt trên các bộ xử lý không có <code>i8mm</code> (như Apple M1)."
+ "18df60dc": "ARM64: thu hẹp khoảng cách khi sinh văn bản, và khi xử lý prompt trên các bộ xử lý không có <code>i8mm</code> (như Apple M1).",
+ "934fe932": "Đây là các máy ảo dùng chung, mỗi máy chỉ chạy một lần, và ở phần lớn các ô, các vòng chênh nhau hơn 20%: hãy xem đó là một chỉ dấu, không phải benchmark. Bộ xử lý x86-64 khác nhau giữa các mô hình (có và không có AVX-512). Id token khớp với llama.cpp trong cả 12 lần chạy. Xác suất của Gemma 3 1B trên tệp đã lượng tử hóa lệch nhiều hơn bình thường; một lần chạy CI mới vào 2026-12-21 với tệp float (F16) khớp với llama.cpp cả về id token lẫn xác suất, nên chênh lệch đó đến từ việc lượng tử hóa, thứ mà cả hai động cơ chịu ảnh hưởng gần như nhau, chứ không phải từ lỗi của động cơ."
 }
