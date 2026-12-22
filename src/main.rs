@@ -91,6 +91,9 @@ mod report;
 mod rerank;
 #[cfg(test)]
 mod rerank_tests;
+mod runlog;
+#[cfg(test)]
+mod runlog_tests;
 mod reasoning_effort;
 mod responses;
 mod photos;

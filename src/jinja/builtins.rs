@@ -351,6 +351,10 @@ impl Interp {
             "batch" => {
                 let n = a_int(&args, 0, "linecount").unwrap_or(1).max(1) as usize;
                 let fill = args.get(1, "fill_with").cloned();
+                // With a fill value the last row grows to `n` items: bound `n` itself (a60 PARSE-01).
+                if fill.is_some() && n > self.limits.max_range && !super::plant(19) {
+                    return Err(JinjaError::limit(format!("a batch of more than {} items", self.limits.max_range)));
+                }
                 let items = self.iterate(&v)?;
                 let mut out: Vec<Value> = Vec::new();
                 let mut cur: Vec<Value> = Vec::new();

@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Para usar um modelo que você já tem, aponte o Buriti para o arquivo <code>.gguf</code> ou para uma pasta MLX ou safetensors. Os arquivos são usados onde estão: <strong>nada é enviado nem copiado</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> em desenvolvimento ativo. Testado manualmente no Windows 10 x64. Em uma primeira rodada de CI em máquinas virtuais (2026-12-06), o programa também compilou e rodou em <strong>Linux x86-64, Linux ARM64 e macOS Apple Silicon</strong>: primeira execução e pasta de perfil, downloads por proxy e por TLS, um modelo de visão e a busca em documentos passaram lá, dentro dos limites listados abaixo. Ninguém usou o aplicativo manualmente nesses sistemas, e o Windows não está no CI. Ainda sem binários.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Status:</strong> em desenvolvimento ativo. Testado manualmente no Windows 10 x64. Em uma primeira rodada de CI em máquinas virtuais (2026-12-06), o programa também compilou e rodou em <strong>Linux x86-64, Linux ARM64 e macOS Apple Silicon</strong>: primeira execução e pasta de perfil, downloads por proxy e por TLS, um modelo de visão e a busca em documentos passaram lá, dentro dos limites listados abaixo. Versões de teste sem assinatura para Windows, Linux e macOS estão na página de download, e outras pessoas já as usaram em seus próprios computadores e funcionou; o programa não foi verificado manualmente em todo sistema e recurso, e o Windows não está no CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Testado manualmente em <strong>uma máquina com Windows 10</strong>. Linux x86-64, Linux ARM64 e macOS Apple Silicon rodaram apenas em máquinas virtuais de CI (runners compartilhados, na maioria modelos pequenos, sem GPU real, sem uso por uma pessoa).</li>
       <li data-i18n="cfcb7821">O suporte a GPU foi medido em apenas uma placa de entrada.</li>
-      <li data-i18n="43250925">Ainda não há binários prontos, instalador nem assinatura de código.</li>
+      <li data-i18n="c44221d8">As versões de teste estão prontas para baixar, mas ainda não há instalador, assinatura de código nem atualização automática.</li>
       <li data-i18n="91936da2">Modelos MLX (somente macOS) foram construídos e testados no Windows com arquivos de teste; modelos MLX reais do Qwen3 rodaram no CI em um runner macOS, mas ninguém os usou à mão em um Mac.</li>
       <li data-i18n="01922383">No ARM64, o motor próprio só foi medido em máquinas de CI compartilhadas: no Linux ARM ele processou o prompt mais rápido que o llama.cpp e gerou a 80 a 85% da velocidade dele; em um Apple M1 virtual ficou entre 50% e 111%. Nenhum celular, Raspberry Pi, Mac ou máquina Windows ARM real foi testado por uma pessoa.</li>
     </ul>

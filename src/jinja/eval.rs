@@ -890,6 +890,10 @@ impl Interp {
             BinOp::Mul => match (l, r) {
                 (Value::Str(s), Value::Int(n)) | (Value::Int(n), Value::Str(s)) => {
                     let n = (*n).max(0) as usize;
+                    // A repeat count is bounded on its own: an empty operand makes the byte product 0 whatever n is (a60 PARSE-01).
+                    if n > self.limits.max_range && !plant(18) {
+                        return Err(JinjaError::limit(format!("a repeat count of more than {}", self.limits.max_range)));
+                    }
                     self.check_size(s.len().saturating_mul(n))?;
                     let mut out = JStr::default();
                     for _ in 0..n {
@@ -899,7 +903,13 @@ impl Interp {
                 }
                 (Value::List(a), Value::Int(n)) | (Value::Int(n), Value::List(a)) => {
                     let n = (*n).max(0) as usize;
-                    self.check_size(a.borrow().len().saturating_mul(n))?;
+                    if n > self.limits.max_range && !plant(18) {
+                        return Err(JinjaError::limit(format!("a repeat count of more than {}", self.limits.max_range)));
+                    }
+                    // Elements, not bytes: a list of 16M items would take far more memory than a string of 16 MiB.
+                    if a.borrow().len().saturating_mul(n) > self.limits.max_range {
+                        return Err(JinjaError::limit(format!("a list of more than {} items", self.limits.max_range)));
+                    }
                     let mut v = Vec::new();
                     for _ in 0..n {
                         v.extend(a.borrow().iter().cloned());

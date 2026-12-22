@@ -486,6 +486,30 @@ jobs:
           rm -rf "$REAL_DATA/mlx_coder05" "$REAL_DATA/mlx_coder05".ok
           note_data "disk after qwen2.5-coder-0.5b-instruct-4bit" info "$(free_gb) GB free"
           exit $rc
+      - name: MLX Qwen2.5-Coder-3B-Instruct-4bit (1.7 GB of weights, non-commercial Qwen Research Licence), download, load, short prompt, speed, delete
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          . "$REAL_DATA/fetch.sh"
+          need_disk 3 "qwen2.5-coder-3b-instruct-4bit" || exit 0
+          get_folder "qwen2.5-coder-3b-instruct-4bit" "$REAL_DATA/mlx_coder3" mlx-community/Qwen2.5-Coder-3B-Instruct-4bit 3dd939c621c08e5753d5b89f35a2642cd83b98ca <<'HASHES' || { rm -rf "$REAL_DATA/mlx_coder3"; exit 1; }
+          config.json 814fefdcfda3055e4de85557bf7f33abfff411cb68667d1b77566c562a5f0697
+          model.safetensors d448aef7ea541ec604ec05f6aef13b80a0017c6cc7acb9261a005e0358995db9
+          model.safetensors.index.json 7edb73f1af3c860b1344ece4abe04b258246afdfeba4cb39d3b84a0459890bee
+          tokenizer.json a8506e7111b80c6d8635951a02eab0f4e1a8e4e5772da83846579e97b16f61bf
+          tokenizer_config.json 7e88129d9769a0b14b1587a7d5e829fe93ac0e1511636471fdfc0811951418e6
+          HASHES
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/mlx_coder3"
+          rc=0
+          node tools/ci-report.js run mlx_coder3_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          node tools/ci-report.js run mlx_coder3_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1 || rc=$?
+          rm -rf "$REAL_DATA/mlx_coder3" "$REAL_DATA/mlx_coder3".ok
+          note_data "disk after qwen2.5-coder-3b-instruct-4bit" info "$(free_gb) GB free"
+          exit $rc
       - name: MLX gemma-3-1b-it-4bit-DWQ (0.7 GB of weights), download, load, short prompt, speed, delete
         if: always()
         continue-on-error: true

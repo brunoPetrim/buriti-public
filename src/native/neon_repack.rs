@@ -49,6 +49,7 @@ use std::arch::aarch64::*;
 use super::neon_emu::*;
 
 use super::{f16_at, scale_min_k4, Act};
+use crate::native::armperf;
 use crate::native::repack::{ArmFlavor, ArmKind};
 
 // ---- layout constants ----
@@ -312,7 +313,7 @@ unsafe fn q4k_weights<const H: bool>(b: *const u8, o_q: usize, jp: usize, rp: us
 /// times `N` activations. `MM` selects `smmla` (N even) over `sdot`.
 /// Per (row, activation) the float operations are those of `neon::dot_q4k_g` / `dot_q5k_g`: `acc += a.d * (d * sumi - dmin * summ)`, blocks in order.
 #[inline(always)]
-unsafe fn gemm_q4k_g<const MM: bool, const H: bool, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+unsafe fn gemm_q4k_g<const MM: bool, const H: bool, const F: u8, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
     assert!(!MM || N % 2 == 0);
     for x in a.iter() {
         assert!(x.q.len() >= nb * 256 && x.d.len() >= nb && x.bsums.len() >= nb * 16, "activation too short");
@@ -320,8 +321,12 @@ unsafe fn gemm_q4k_g<const MM: bool, const H: bool, const N: usize>(w: *const u8
     let (m4, ten) = (vdupq_n_u8(0x0F), vdupq_n_u8(0x10));
     let (bbk, o_sc, o_mn, o_q) = if H { (BB5, Q5_SC, Q5_MN, Q5_Q) } else { (BB4, Q4_SC, Q4_MN, Q4_Q) };
     let mut facc = [[vdupq_n_f32(0.0); 2]; N];
+    let pfd = if F & 2 != 0 { armperf::prefetch_blocks() } else { 0 }; // BURITI_ARM_PREFETCH (a37): blocks of look-ahead, 0 = none
     for i in 0..nb {
         let b = w.add(i * bbk);
+        if pfd != 0 {
+            armperf::prefetch_block(w.wrapping_add((i + pfd) * bbk), bbk);
+        }
         let (dv, dminv) = if H {
             ([cvt4(b.add(Q5_D)), cvt4(b.add(Q5_D + 8))], [cvt4(b.add(Q5_DMIN)), cvt4(b.add(Q5_DMIN + 8))])
         } else {
@@ -359,22 +364,62 @@ unsafe fn gemm_q4k_g<const MM: bool, const H: bool, const N: usize>(w: *const u8
                         }
                     }
                 } else {
-                    for k in 0..N {
+                    // F & 1 (a37, off by default): the experimental variants of the `sdot` loop. `ilp` (BURITI_ARM_DECODE_ILP, one activation) splits
+                    // the chain of 4 dependent `sdot` per accumulator over two accumulators (even and odd chunks); `tile` (BURITI_M1_TILE, two or
+                    // more activations) works on two activations over the weights already decoded (8 independent chains instead of 4). Integer sums
+                    // are exact and wrap-free, so every bit of the result is the same. F = 0 is the original loop.
+                    let (ilp, tile) = (F & 1 != 0 && N == 1, F & 1 != 0 && N >= 2);
+                    let mut k = 0;
+                    while k < N {
+                        if tile && k + 2 <= N {
+                            let (x0, x1) = (a[k].q.as_ptr().add(i * 256), a[k + 1].q.as_ptr().add(i * 256));
+                            let (mut al, mut ah) = ([[vdupq_n_s32(0); 2]; 2], [[vdupq_n_s32(0); 2]; 2]); // [activation][row pair of the pass]
+                            for c in 0..4 {
+                                let (xl0, xh0) = (dup8(x0.add(2 * jp * 32 + 8 * c)), dup8(x0.add((2 * jp + 1) * 32 + 8 * c)));
+                                let (xl1, xh1) = (dup8(x1.add(2 * jp * 32 + 8 * c)), dup8(x1.add((2 * jp + 1) * 32 + 8 * c)));
+                                for h in 0..2 {
+                                    al[0][h] = vdotq_s32(al[0][h], lo[h][c], xl0);
+                                    ah[0][h] = vdotq_s32(ah[0][h], hi[h][c], xh0);
+                                    al[1][h] = vdotq_s32(al[1][h], lo[h][c], xl1);
+                                    // plant 20: the second activation of the tile reuses the activation of the low half
+                                    ah[1][h] = vdotq_s32(ah[1][h], hi[h][c], if plant(20) { xl1 } else { xh1 });
+                                }
+                            }
+                            for u in 0..2 {
+                                for h in 0..2 {
+                                    let rp = 2 * rb + h;
+                                    isum[k + u][rp] = vmlaq_s32(vmlaq_s32(isum[k + u][rp], al[u][h], scl[rp]), ah[u][h], sch[rp]);
+                                }
+                            }
+                            k += 2;
+                            continue;
+                        }
                         let xk = a[k].q.as_ptr().add(i * 256);
                         let (mut al, mut ah) = ([vdupq_n_s32(0); 2], [vdupq_n_s32(0); 2]);
+                        let (mut al2, mut ah2) = ([vdupq_n_s32(0); 2], [vdupq_n_s32(0); 2]); // the odd chunks when `ilp`
                         for c in 0..4 {
                             let xl = dup8(xk.add(2 * jp * 32 + 8 * c));
                             let xh = dup8(xk.add((2 * jp + 1) * 32 + 8 * c));
                             for h in 0..2 {
-                                // plant 13: the second row pair of the pass reuses the activation of the wrong half
-                                al[h] = vdotq_s32(al[h], lo[h][c], xl);
-                                ah[h] = vdotq_s32(ah[h], hi[h][c], if plant(13) && h == 1 { xl } else { xh });
+                                if ilp && c % 2 == 1 {
+                                    // plant 21: the odd-chunk accumulator of the second row pair takes the activation of the low half twice
+                                    al2[h] = vdotq_s32(al2[h], lo[h][c], xl);
+                                    ah2[h] = vdotq_s32(ah2[h], hi[h][c], if plant(21) && h == 1 { xl } else { xh });
+                                } else {
+                                    // plant 13: the second row pair of the pass reuses the activation of the wrong half
+                                    al[h] = vdotq_s32(al[h], lo[h][c], xl);
+                                    ah[h] = vdotq_s32(ah[h], hi[h][c], if plant(13) && h == 1 { xl } else { xh });
+                                }
                             }
                         }
                         for h in 0..2 {
                             let rp = 2 * rb + h;
                             isum[k][rp] = vmlaq_s32(vmlaq_s32(isum[k][rp], al[h], scl[rp]), ah[h], sch[rp]);
+                            if ilp {
+                                isum[k][rp] = vmlaq_s32(vmlaq_s32(isum[k][rp], al2[h], scl[rp]), ah2[h], sch[rp]);
+                            }
                         }
+                        k += 1;
                     }
                 }
             }
@@ -423,14 +468,18 @@ unsafe fn decode6(s0: uint8x16_t, s1: uint8x16_t, s2: uint8x16_t) -> [int8x16_t;
 
 /// Q6_K: same contract as `gemm_q4k_g`; per (row, activation) the float step is that of `neon::dot_q6k_g`: `acc += d * a.d * sumi`.
 #[inline(always)]
-unsafe fn gemm_q6k_g<const MM: bool, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+unsafe fn gemm_q6k_g<const MM: bool, const F: u8, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
     assert!(!MM || N % 2 == 0);
     for x in a.iter() {
         assert!(x.q.len() >= nb * 256 && x.d.len() >= nb, "activation too short");
     }
     let mut facc = [[vdupq_n_f32(0.0); 2]; N];
+    let pfd = if F & 2 != 0 { armperf::prefetch_blocks() } else { 0 }; // BURITI_ARM_PREFETCH (a37)
     for i in 0..nb {
         let b = w.add(i * BB6);
+        if pfd != 0 {
+            armperf::prefetch_block(w.wrapping_add((i + pfd) * BB6), BB6);
+        }
         let dv = [vld1q_f32(b.add(Q6_D) as *const f32), vld1q_f32(b.add(Q6_D + 16) as *const f32)];
         let mut isum = [[vdupq_n_s32(0); 4]; N];
         for n in 0..2 {
@@ -568,7 +617,7 @@ unsafe fn b32_weights<const K: usize>(b: *const u8, rp: usize, qh01: uint8x16_t,
 /// (`repack.rs`, `gemm32`), so the result equals the x86 one. It is NOT the summation order of the older NEON kernels of `neon.rs` (two
 /// float accumulators per lane and a horizontal add at the end): results differ from them by float rounding only (the tests bound it).
 #[inline(always)]
-unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+unsafe fn gemm_b32_g<const K: usize, const MM: bool, const F: u8, const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
     assert!(!MM || N % 2 == 0);
     let bb = [272usize, 144, 176][K];
     for x in a.iter() {
@@ -576,8 +625,12 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
     }
     let (m4, off) = (vdupq_n_u8(0x0F), vdupq_n_s8(if plant(7) { 7 } else { 8 })); // `off`: Q4_0 only
     let mut facc = [[vdupq_n_f32(0.0); 2]; N];
+    let pfd = if F & 2 != 0 { armperf::prefetch_blocks() } else { 0 }; // BURITI_ARM_PREFETCH (a37)
     for i in 0..nb {
         let b = w.add(i * bb);
+        if pfd != 0 {
+            armperf::prefetch_block(w.wrapping_add((i + pfd) * bb), bb);
+        }
         let dw = [cvt4(b.add(B32_D)), cvt4(b.add(B32_D + 8))];
         let mut isum = [[vdupq_n_s32(0); 4]; N];
         // Q5_0: the 5th bits of the 8 rows, chunks 0 and 1 (low nibbles) and 2 and 3 (high nibbles), loaded once for the 4 row pairs
@@ -602,19 +655,50 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
             // sdot: the weights of all 4 row pairs (16 vectors) stay in registers and each activation vector is loaded ONCE for the 4
             // row pairs (ROADMAP item 56). Integer sums are exact: no bit changes.
             let wt4 = [b32_weights::<K>(b, 0, qh01, qh23, m4, off), b32_weights::<K>(b, 1, qh01, qh23, m4, off), b32_weights::<K>(b, 2, qh01, qh23, m4, off), b32_weights::<K>(b, 3, qh01, qh23, m4, off)];
-            for k in 0..N {
+            // F & 1 (a37, off by default): `ilp` = one activation, the chain of 4 dependent `sdot` per row pair split over two accumulators
+            // (even and odd chunks); `tile` = two activations over the same decoded weights (8 independent chains instead of 4). Integer sums
+            // are exact and wrap-free: the same bits. F = 0 is the original loop.
+            let (ilp, tile) = (F & 1 != 0 && N == 1, F & 1 != 0 && N >= 2);
+            let ones = vdupq_n_s32(1);
+            let mut k = 0;
+            while k < N {
+                if tile && k + 2 <= N {
+                    let (x0, x1) = (a[k].q.as_ptr().add(i * 32), a[k + 1].q.as_ptr().add(i * 32));
+                    let (mut t0, mut t1) = ([vdupq_n_s32(0); 4], [vdupq_n_s32(0); 4]);
+                    for c in 0..4 {
+                        let (xa, xb) = (dup8(x0.add(8 * c)), dup8(x1.add(8 * c)));
+                        for rp in 0..4 {
+                            t0[rp] = vdotq_s32(t0[rp], wt4[rp][c], xa);
+                            // plant 20: the last row pair of the second activation takes the first activation
+                            t1[rp] = vdotq_s32(t1[rp], wt4[rp][c], if plant(20) && rp == 3 { xa } else { xb });
+                        }
+                    }
+                    for rp in 0..4 {
+                        isum[k][rp] = t0[rp];
+                        isum[k + 1][rp] = t1[rp];
+                    }
+                    k += 2;
+                    continue;
+                }
                 let xk = a[k].q.as_ptr().add(i * 32);
                 let mut t = [vdupq_n_s32(0); 4];
+                let mut t2 = [vdupq_n_s32(0); 4]; // the odd chunks when `ilp`
                 for c in 0..4 {
                     let x = dup8(xk.add(8 * c));
                     for rp in 0..4 {
-                        // plant 15: the last row pair takes the activation chunk of its neighbour
-                        t[rp] = vdotq_s32(t[rp], wt4[rp][c], if plant(15) && rp == 3 { dup8(xk.add(8 * (c ^ 1))) } else { x });
+                        if ilp && c % 2 == 1 {
+                            // plant 21: the last row pair takes the activation chunk of its neighbour in the odd accumulator
+                            t2[rp] = vdotq_s32(t2[rp], wt4[rp][c], if plant(21) && rp == 3 { dup8(xk.add(8 * (c ^ 1))) } else { x });
+                        } else {
+                            // plant 15: the last row pair takes the activation chunk of its neighbour
+                            t[rp] = vdotq_s32(t[rp], wt4[rp][c], if plant(15) && rp == 3 { dup8(xk.add(8 * (c ^ 1))) } else { x });
+                        }
                     }
                 }
                 for rp in 0..4 {
-                    isum[k][rp] = t[rp];
+                    isum[k][rp] = if ilp { vmlaq_s32(t[rp], t2[rp], ones) } else { t[rp] };
                 }
+                k += 1;
             }
         }
         for k in 0..N {
@@ -631,40 +715,41 @@ unsafe fn gemm_b32_g<const K: usize, const MM: bool, const N: usize>(w: *const u
 }
 
 // Entry points: `_dp` needs the `dotprod` feature, `_mm` needs `i8mm` (and dotprod). Calling one is sound only after the CPU check.
+// `F` (a37): bit 0 = the ILP / tile variant of the `sdot` loop, bit 1 = the prefetch hints; both off (F = 0) is the original code.
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
-unsafe fn q4k_dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q4k_g::<false, false, N>(w, nb, a, out)
-}
-#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
-unsafe fn q5k_dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q4k_g::<false, true, N>(w, nb, a, out)
-}
-#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
-unsafe fn q5k_mm<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q4k_g::<true, true, N>(w, nb, a, out)
-}
-#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
-unsafe fn q4k_mm<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q4k_g::<true, false, N>(w, nb, a, out)
+unsafe fn q4k_dp<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q4k_g::<false, false, F, N>(w, nb, a, out)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
-unsafe fn q6k_dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q6k_g::<false, N>(w, nb, a, out)
+unsafe fn q5k_dp<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q4k_g::<false, true, F, N>(w, nb, a, out)
 }
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
-unsafe fn q6k_mm<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-    gemm_q6k_g::<true, N>(w, nb, a, out)
+unsafe fn q5k_mm<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q4k_g::<true, true, F, N>(w, nb, a, out)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
+unsafe fn q4k_mm<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q4k_g::<true, false, F, N>(w, nb, a, out)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
+unsafe fn q6k_dp<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q6k_g::<false, F, N>(w, nb, a, out)
+}
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
+unsafe fn q6k_mm<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+    gemm_q6k_g::<true, F, N>(w, nb, a, out)
 }
 
 macro_rules! b32_entries {
     ($dp:ident, $mm:ident, $k:expr) => {
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod"))]
-        unsafe fn $dp<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-            gemm_b32_g::<$k, false, N>(w, nb, a, out)
+        unsafe fn $dp<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+            gemm_b32_g::<$k, false, F, N>(w, nb, a, out)
         }
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "dotprod,i8mm"))]
-        unsafe fn $mm<const N: usize>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
-            gemm_b32_g::<$k, true, N>(w, nb, a, out)
+        unsafe fn $mm<const N: usize, const F: u8>(w: *const u8, nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
+            gemm_b32_g::<$k, true, F, N>(w, nb, a, out)
         }
     };
 }
@@ -678,21 +763,36 @@ b32_entries!(q5_0_dp, q5_0_mm, 2);
 pub fn gemm<const N: usize>(kind: ArmKind, fl: ArmFlavor, w: &[u8], nb: usize, a: &[&Act; N], out: &mut [[f32; 8]; N]) {
     assert!(w.len() >= nb * kind.bb(), "repacked group too short");
     let mm = fl == ArmFlavor::Mmla && N >= 2 && N % 2 == 0;
+    // a37: the experimental variants, each behind its own switch (all off by default: `f` = 0 is the original code). The ILP variant is for ONE
+    // activation (decode), the tile for two or more, and only in the `sdot` path (`smmla` already works on activation pairs). Q6_K takes the prefetch only.
+    let sw = armperf::switches();
+    let x = !mm && ((N == 1 && sw.decode_ilp) || (N >= 2 && sw.m1_tile));
+    let f = (x as u8) | (((sw.prefetch != 0) as u8) << 1);
+    macro_rules! go {
+        ($e:ident) => {
+            match f {
+                0 => $e::<N, 0>(w.as_ptr(), nb, a, out),
+                1 => $e::<N, 1>(w.as_ptr(), nb, a, out),
+                2 => $e::<N, 2>(w.as_ptr(), nb, a, out),
+                _ => $e::<N, 3>(w.as_ptr(), nb, a, out),
+            }
+        };
+    }
     // SAFETY: see the doc comment; the pointer covers `nb` blocks (checked above) and the activations are checked in the kernels.
     unsafe {
         match (kind, mm) {
-            (ArmKind::Q4K, false) => q4k_dp::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q4K, true) => q4k_mm::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q5K, false) => q5k_dp::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q5K, true) => q5k_mm::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q6K, false) => q6k_dp::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q6K, true) => q6k_mm::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q8_0, false) => q8_0_dp::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q8_0, true) => q8_0_mm::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q4_0, false) => q4_0_dp::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q4_0, true) => q4_0_mm::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q5_0, false) => q5_0_dp::<N>(w.as_ptr(), nb, a, out),
-            (ArmKind::Q5_0, true) => q5_0_mm::<N>(w.as_ptr(), nb, a, out),
+            (ArmKind::Q4K, false) => go!(q4k_dp),
+            (ArmKind::Q4K, true) => go!(q4k_mm),
+            (ArmKind::Q5K, false) => go!(q5k_dp),
+            (ArmKind::Q5K, true) => go!(q5k_mm),
+            (ArmKind::Q6K, false) => go!(q6k_dp),
+            (ArmKind::Q6K, true) => go!(q6k_mm),
+            (ArmKind::Q8_0, false) => go!(q8_0_dp),
+            (ArmKind::Q8_0, true) => go!(q8_0_mm),
+            (ArmKind::Q4_0, false) => go!(q4_0_dp),
+            (ArmKind::Q4_0, true) => go!(q4_0_mm),
+            (ArmKind::Q5_0, false) => go!(q5_0_dp),
+            (ArmKind::Q5_0, true) => go!(q5_0_mm),
         }
     }
 }
@@ -1137,6 +1237,88 @@ mod tests {
                 assert!(!with_plant(n, || same_bits(kind, ArmFlavor::Sdot, 3, 9, false, 8, &[chunk])), "plant {n} ({kind:?} chunk {chunk}) was not caught");
             }
             assert!(!with_plant(n, || self_test_kinds(ArmFlavor::Sdot, &[kind], &|v| v)), "plant {n} ({kind:?}) was not caught by the self-test");
+        }
+    }
+
+    /// Round a37 (the `perf-arm` candidates): each switch of `armperf` (the prefetch hints, the split chain of one activation, the
+    /// two-activation tile) and all of them together leave EVERY bit of the result as it was, for every batch size (1, 2, 3, 4, 8: the odd
+    /// sizes exercise the tail of the tile), every kind, both flavors (with `smmla` the tile switch has no effect, and must not change anything),
+    /// random and extreme data. The reference is the same group run one activation at a time with every switch off.
+    #[test]
+    fn a37_arm_variants_equal_the_plain_kernels_for_every_batch_size() {
+        use crate::native::armperf::{with_switches, Switches};
+        let sets = [
+            Switches { prefetch: 1, ..Switches::OFF },
+            Switches { prefetch: 4, ..Switches::OFF },
+            Switches { decode_ilp: true, ..Switches::OFF },
+            Switches { m1_tile: true, ..Switches::OFF },
+            Switches { prefetch: 2, decode_ilp: true, m1_tile: true, ..Switches::OFF },
+        ];
+        for kind in [ArmKind::Q4K, ArmKind::Q5K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0] {
+            for fl in FLAVORS.into_iter().filter(|f| flavor_runs(*f)) {
+                for (nb, seed, extreme) in [(1usize, 3u64, false), (3, 7, false), (2, 5, true)] {
+                    let sb = kind.src_block();
+                    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                    let rows = random_rows(kind, &mut rng, nb, extreme);
+                    let acts: Vec<Act> = (0..8).map(|k| random_act(kind, &mut rng, nb, extreme, k)).collect();
+                    let rws: [&[u8]; 8] = std::array::from_fn(|r| &rows[r * nb * sb..(r + 1) * nb * sb]);
+                    let mut w = vec![0u8; nb * kind.bb()];
+                    repack_group(kind, rws, nb, &mut w);
+                    let want: Vec<[f32; 8]> = with_switches(Switches::OFF, || {
+                        acts.iter()
+                            .map(|x| {
+                                let mut o = [[0f32; 8]; 1];
+                                gemm::<1>(kind, fl, &w, nb, &[x], &mut o);
+                                o[0]
+                            })
+                            .collect()
+                    });
+                    let check = |label: &str, got: &[[f32; 8]]| {
+                        for (k, g) in got.iter().enumerate() {
+                            for r in 0..8 {
+                                assert_eq!(g[r].to_bits(), want[k][r].to_bits(), "{kind:?} {fl:?} nb={nb} {label} act {k} row {r}");
+                            }
+                        }
+                    };
+                    for sw in sets {
+                        with_switches(sw, || {
+                            let mut o1 = [[0f32; 8]; 1];
+                            gemm::<1>(kind, fl, &w, nb, &[&acts[3]], &mut o1);
+                            assert_eq!(o1[0].map(f32::to_bits), want[3].map(f32::to_bits), "{kind:?} {fl:?} nb={nb} {sw:?} N=1");
+                            let mut o2 = [[0f32; 8]; 2];
+                            gemm::<2>(kind, fl, &w, nb, &[&acts[0], &acts[1]], &mut o2);
+                            check(&format!("{sw:?} N=2"), &o2);
+                            let mut o3 = [[0f32; 8]; 3];
+                            gemm::<3>(kind, fl, &w, nb, &[&acts[0], &acts[1], &acts[2]], &mut o3);
+                            check(&format!("{sw:?} N=3"), &o3);
+                            let a4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+                            let mut o4 = [[0f32; 8]; 4];
+                            gemm::<4>(kind, fl, &w, nb, &a4, &mut o4);
+                            check(&format!("{sw:?} N=4"), &o4);
+                            let a8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+                            let mut o8 = [[0f32; 8]; 8];
+                            gemm::<8>(kind, fl, &w, nb, &a8, &mut o8);
+                            check(&format!("{sw:?} N=8"), &o8);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Teeth for round a37: plant 20 (the second activation of the tile takes the wrong activation) and plant 21 (the odd-chunk accumulator
+    /// of the split chain takes the wrong activation) make the strict comparison fail in every kind that has the variant; unplanted passes.
+    /// (The plants live only inside the variants, so they are reached only with the switch on.)
+    #[test]
+    fn a37_arm_variants_plants_are_caught() {
+        use crate::native::armperf::{with_switches, Switches};
+        let tile = Switches { m1_tile: true, ..Switches::OFF };
+        let ilp = Switches { decode_ilp: true, ..Switches::OFF };
+        for kind in [ArmKind::Q4K, ArmKind::Q5K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0] {
+            for (n, sw, chunk) in [(20u8, tile, 4usize), (20, tile, 8), (21, ilp, 1)] {
+                assert!(with_switches(sw, || same_bits(kind, ArmFlavor::Sdot, 3, 9, false, 8, &[chunk])), "unplanted {kind:?} plant {n} chunk {chunk} must pass");
+                assert!(!with_switches(sw, || with_plant(n, || same_bits(kind, ArmFlavor::Sdot, 3, 9, false, 8, &[chunk]))), "plant {n} ({kind:?} chunk {chunk}) was not caught");
+            }
         }
     }
 

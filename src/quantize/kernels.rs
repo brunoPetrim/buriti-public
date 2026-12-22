@@ -10,7 +10,7 @@
 //! because the goal is a result bit-identical to ggml's. Every block is independent, so any split of the work across
 //! threads gives the same bytes. Plain scalar code: it compiles on every target.
 
-use super::{kernels_more as more, plant};
+use super::{iq1, iq2, iq3, kernels_more as more, plant};
 use crate::native::{f16::f32_to_f16, gguf::Dtype};
 
 pub(super) const GROUP_MAX_EPS: f32 = 1e-15;
@@ -106,7 +106,24 @@ pub fn row_size(d: Dtype, n: usize) -> usize {
 pub fn can_produce(d: Dtype) -> bool {
     matches!(
         d,
-        Dtype::Q4_0 | Dtype::Q4_1 | Dtype::Q5_0 | Dtype::Q5_1 | Dtype::Q8_0 | Dtype::Q2K | Dtype::Q3K | Dtype::Q4K | Dtype::Q5K | Dtype::Q6K | Dtype::IQ4NL
+        Dtype::Q4_0
+            | Dtype::Q4_1
+            | Dtype::Q5_0
+            | Dtype::Q5_1
+            | Dtype::Q8_0
+            | Dtype::Q2K
+            | Dtype::Q3K
+            | Dtype::Q4K
+            | Dtype::Q5K
+            | Dtype::Q6K
+            | Dtype::IQ4NL
+            | Dtype::IQ2XXS
+            | Dtype::IQ2XS
+            | Dtype::IQ2S
+            | Dtype::IQ3XXS
+            | Dtype::IQ3S
+            | Dtype::IQ1S
+            | Dtype::IQ1M
     )
 }
 
@@ -125,6 +142,29 @@ pub fn quantize_row_w(d: Dtype, x: &[f32], qw: Option<&[f32]>, out: &mut [u8]) {
     let qw = if plant(1) { None } else { qw }; // planted: the weights are dropped
     if let Some(w) = qw {
         debug_assert_eq!(w.len(), x.len());
+    }
+    if matches!(d, Dtype::IQ2XXS | Dtype::IQ2XS | Dtype::IQ2S | Dtype::IQ3XXS | Dtype::IQ3S | Dtype::IQ1S | Dtype::IQ1M) {
+        // The IQ formats work on whole rows (each block of 256 reads its own part of the weights). IQ2_XXS, IQ2_XS and IQ1_S need
+        // importance weights (the C code asserts them and the planner refuses to start without a matrix); unit weights only keep a
+        // direct call without them from failing.
+        let unit: Vec<f32>;
+        let wreq: &[f32] = match qw {
+            Some(w) => w,
+            None => {
+                unit = vec![1.0f32; x.len()];
+                &unit
+            }
+        };
+        match d {
+            Dtype::IQ2XXS => iq2::xxs_row(x, wreq, out),
+            Dtype::IQ2XS => iq2::row16(true, x, Some(wreq), out),
+            Dtype::IQ2S => iq2::row16(false, x, qw, out),
+            Dtype::IQ3XXS => iq3::xxs_row(x, qw, out),
+            Dtype::IQ3S => iq3::s_row(x, qw, out),
+            Dtype::IQ1S => iq1::s_row(x, wreq, out),
+            _ => iq1::m_row(x, qw, out),
+        }
+        return;
     }
     match (d, qw) {
         (Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q4_1 | Dtype::Q5_1, Some(w)) => more::legacy_weighted(d, x, w, out),

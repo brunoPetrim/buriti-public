@@ -384,6 +384,24 @@ impl ImgRunner {
                 self.fail(i, coded("err_img_failed", &[e], format!("Image generation failed: {e}")));
             }
         }
+        // the run log (A36-RUNLOG): one line per picture, the model and the numbers, never the prompt
+        if crate::runlog::enabled() {
+            let (outcome, code) = match self.edit(|v| v.sides[i].status) {
+                "done" => ("ok", ""),
+                "cancelled" => ("cancelled", ""),
+                _ => ("error", "err_img_failed"),
+            };
+            let mut r = crate::runlog::Run::new("image");
+            r.model = m.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| m.id.clone());
+            r.model_id = m.id.clone();
+            r.engine = "own".to_string();
+            r.processor = "cpu".to_string();
+            r.total_ms = Some(ms);
+            r.extra = vec![("steps", f64::from(m.steps)), ("width", f64::from(self.params.size)), ("height", f64::from(self.params.size))];
+            r.outcome = outcome;
+            r.error_code = code.to_string();
+            crate::runlog::record(r);
+        }
         !stuck || plant(13)
     }
 
@@ -675,7 +693,7 @@ fn start_run(st: &Shared, params: ImgParams, backend: Arc<dyn ImageBackend>, mod
     }
     let first = view_json(&a);
     let history_dir = st.paths.history.clone();
-    tokio::spawn(async move {
+    tokio::spawn(crate::runlog::scoped_route("compare", async move {
         let _guard = RunGuard(a.clone());
         runner.run(backend).await;
         if plant(19) {
@@ -688,7 +706,7 @@ fn start_run(st: &Shared, params: ImgParams, backend: Arc<dyn ImageBackend>, mod
             }
         }
         crate::devpanel::log("[compare-images] ended");
-    });
+    }));
     Ok(Json(first))
 }
 

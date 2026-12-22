@@ -17,6 +17,7 @@ pub mod report;
 pub mod run;
 pub mod steps;
 pub mod tool_step;
+pub mod video_golden;
 
 #[cfg(test)]
 mod tests;
@@ -74,6 +75,8 @@ struct StartBody {
     clip: bool,
     /// installed image models
     images: Vec<String>,
+    /// installed video models (one tiny clip each; refused when the clip does not fit the memory)
+    videos: Vec<String>,
 }
 
 fn bad(status: StatusCode, code: &str, args: &[&str], en: &str) -> ApiErr {
@@ -163,7 +166,17 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
     if !images.is_empty() && crate::imagegen::api::is_busy(st.port) {
         return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
     }
-    let extras = (clip && !steps::extra::plant(5)) || !images.is_empty();
+    let videos = match steps::video::validate_ids(st.port, &st.paths.models, &b.videos) {
+        Ok(v) => v,
+        Err((code, args, en)) => {
+            let a: Vec<&str> = args.iter().map(String::as_str).collect();
+            return Err(bad(StatusCode::BAD_REQUEST, code, &a, &en));
+        }
+    };
+    if !videos.is_empty() && (crate::videogen::api::is_busy(st.port) || crate::imagegen::api::is_busy(st.port)) {
+        return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
+    }
+    let extras = (clip && !steps::extra::plant(5)) || !images.is_empty() || !videos.is_empty();
     if models.is_empty() && download.is_empty() && mlx.is_empty() && mlx_download.is_empty() && !extras && !plant(4) {
         return Err(bad(StatusCode::BAD_REQUEST, "err_hm_no_model", &[], "There is no model to test. Tick one of the small models to download, or install a model in the Models tab."));
     }
@@ -185,7 +198,7 @@ async fn start_handler(State(st): State<Shared>, Json(b): Json<StartBody>) -> Re
             }
         }
     }
-    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images });
+    let j = Job::new(Options { models, download, llama: b.llama, gpu: b.gpu, mlx, mlx_download, clip, images, videos });
     if job::register(st.port, j.clone()).is_err() {
         return Err(bad(StatusCode::CONFLICT, "err_hm_busy", &[], "Another task is running (this battery, a download, a conversion or a model that is loading). Wait until it ends, or stop it, and try again."));
     }

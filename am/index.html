@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">ቀድሞ ያለዎትን ሞዴል ለመጠቀም Buriti ወደ <code>.gguf</code> ፋይል ወይም ወደ MLX ወይም safetensors አቃፊ ያመልክቱ። ፋይሎቹ ባሉበት ቦታ ይጠቀማሉ፦ <strong>ምንም አይሰቀልም ወይም አይገለበጥም</strong>።</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>ሁኔታ፦</strong> በንቃት በመሠራት ላይ ነው። በ Windows 10 x64 ላይ በእጅ ተፈትኗል። በምናባዊ ማሽኖች ላይ በመጀመሪያው የ CI ዙር (2026-12-06) ፕሮግራሙ በ <strong>Linux x86-64፣ Linux ARM64 እና macOS Apple Silicon</strong> ላይም ተገንብቶ ሠርቷል፦ የመጀመሪያ አሂድና የመገለጫ አቃፊ፣ በ proxy እና በ TLS የሚደረግ ማውረድ፣ አንድ የእይታ ሞዴልና የሰነድ ፍለጋ እዚያ አልፈዋል፣ ከታች በተዘረዘሩት ገደቦች ውስጥ። በእነዚያ ስርዓቶች ላይ ማንም መተግበሪያውን በእጅ አልተጠቀመም፣ Windows ደግሞ በ CI ውስጥ የለም። ገና የ binary ፋይሎች የሉም።</div>
+    <div data-i18n="803c1ed1" class="note"><strong>ሁኔታ፦</strong> በንቃት በመሠራት ላይ ነው። በ Windows 10 x64 ላይ በእጅ ተፈትኗል። በምናባዊ ማሽኖች ላይ በመጀመሪያው የ CI ዙር (2026-12-06) ፕሮግራሙ በ <strong>Linux x86-64፣ Linux ARM64 እና macOS Apple Silicon</strong> ላይም ተገንብቶ ሠርቷል፦ የመጀመሪያ አሂድና የመገለጫ አቃፊ፣ በ proxy እና በ TLS የሚደረግ ማውረድ፣ አንድ የእይታ ሞዴልና የሰነድ ፍለጋ እዚያ አልፈዋል፣ ከታች በተዘረዘሩት ገደቦች ውስጥ። ለ Windows፣ Linux እና macOS ያልተፈረሙ የሙከራ ግንባታዎች በማውረጃ ገጹ ላይ አሉ፣ ሌሎች ሰዎችም ቀደም ብለው በራሳቸው ኮምፒውተሮች ላይ ተጠቅመዋቸዋል እና ሠርተዋል፤ ፕሮግራሙ በእያንዳንዱ ስርዓትና ባህሪ ላይ በእጅ አልተፈተሸም፣ Windows ደግሞ በ CI ውስጥ የለም።</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">በእጅ የተፈተነው <strong>በአንድ Windows 10 ማሽን</strong> ላይ ነው። Linux x86-64፣ Linux ARM64 እና macOS Apple Silicon የሠሩት በCI ምናባዊ ማሽኖች ላይ ብቻ ነው (የጋራ runners፣ በአብዛኛው ትናንሽ ሞዴሎች፣ እውነተኛ GPU የለም፣ ሰው አልተጠቀመበትም)።</li>
       <li data-i18n="cfcb7821">የGPU ድጋፍ የተለካው በአንድ ዝቅተኛ ደረጃ ካርድ ብቻ ነው።</li>
-      <li data-i18n="43250925">እስካሁን ምንም ቀድሞ የተገነቡ binaries፣ installer ወይም code signing የለም።</li>
+      <li data-i18n="c44221d8">የሙከራ ግንባታዎች ለማውረድ ዝግጁ ናቸው፣ ነገር ግን ገና ጫኚ፣ የኮድ ፊርማ ወይም ራስ-ሰር ማሻሻያ የለም።</li>
       <li data-i18n="91936da2">MLX ሞዴሎች (macOS ብቻ) በWindows ላይ በሙከራ ፋይሎች ተገንብተው ተሞክረዋል፤ እውነተኛ Qwen3 MLX ሞዴሎች በCI ውስጥ በmacOS runner ላይ ሮጠዋል፣ ነገር ግን በMac ላይ በእጅ የተጠቀማቸው ማንም የለም።</li>
       <li data-i18n="01922383">በ ARM64 ላይ የራሱ ኤንጂን የተለካው በጋራ የCI ማሽኖች ላይ ብቻ ነው፦ በ ARM Linux ላይ ፕሮምፕቱን ከ llama.cpp በበለጠ ፍጥነት አስኬዷል፣ በፍጥነቱ ከ80 እስከ 85% ደግሞ አመንጭቷል፤ በምናባዊ Apple M1 ላይ በ50% እና 111% መካከል ነበር። እውነተኛ ስልክ፣ Raspberry Pi፣ Mac ወይም Windows ARM ማሽን በሰው አልተፈተነም።</li>
     </ul>

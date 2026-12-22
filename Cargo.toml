@@ -19,7 +19,9 @@ getrandom = "0.3"
 chacha20poly1305 = "0.10"
 sha2 = "0.10"
 # extração do motor baixado (dados, nunca executados na extração)
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# 9.x line: the 2.x line has the RUSTSEC-2026-03xx..05xx advisories on extraction (D487). Only reading is needed: `deflate-flate2`
+# (pure Rust flate2 backend), not `deflate` (which adds the zopfli compressor and zlib-rs).
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"
 # texto de PDF anexado (D55): roda só no processo filho isolado (`--pdf-extract`), nunca no servidor
 lopdf = { version = "0.47", default-features = false }

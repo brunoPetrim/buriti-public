@@ -344,7 +344,7 @@ fn mix_rules_follow_llama_cpp() {
     assert_eq!(more, vec![0, 3, 6, 9, 10, 11]);
     let hp = rules::Hparams { arch: "llama".into(), n_layer: 12, n_expert: 0, is_70b: false, n_gqa: 1 };
     for (q, base) in [(QType::Q4KM, Dtype::Q4K), (QType::Q5KM, Dtype::Q5K)] {
-        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false };
+        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false, i_ffn_gate: 0, i_ffn_up: 0 };
         for l in 0..12usize {
             let want = if more.contains(&l) { Dtype::Q6K } else { base };
             let v = rules::select(q, &format!("blk.{l}.attn_v.weight"), 256, rules::Cat::AttnV, &hp, &mut st).unwrap();
@@ -355,16 +355,16 @@ fn mix_rules_follow_llama_cpp() {
             let v = rules::select(q, &format!("blk.{l}.ffn_down.weight"), 256, rules::Cat::FfnDown, &hp, &mut st).unwrap();
             assert_eq!(v, want, "{q:?} ffn_down layer {l}");
         }
-        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false };
+        let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false, i_ffn_gate: 0, i_ffn_up: 0 };
         assert_eq!(rules::select(q, "blk.0.attn_q.weight", 256, rules::Cat::AttnQ, &hp, &mut st).unwrap(), base);
         assert_eq!(rules::select(q, "output.weight", 256, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q6K);
         assert_eq!(rules::select(q, "output.weight", 100 * 32, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q8_0, "row not a multiple of 256");
-        let mut tied = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: true, has_imatrix: false };
+        let mut tied = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: true, has_imatrix: false, i_ffn_gate: 0, i_ffn_up: 0 };
         assert_eq!(rules::select(q, "token_embd.weight", 256, rules::Cat::TokenEmbd, &hp, &mut tied).unwrap(), Dtype::Q6K);
         assert_eq!(rules::select(q, "token_embd.weight", 256, rules::Cat::TokenEmbd, &hp, &mut st).unwrap(), base);
     }
     // plain types: only the output goes to Q6_K
-    let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false };
+    let mut st = rules::State { n_attention_wv: 12, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: false, i_ffn_gate: 0, i_ffn_up: 0 };
     assert_eq!(rules::select(QType::Q4_0, "blk.0.attn_v.weight", 256, rules::Cat::AttnV, &hp, &mut st).unwrap(), Dtype::Q4_0);
     assert_eq!(rules::select(QType::Q4_0, "output.weight", 256, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q6K);
     assert_eq!(rules::select(QType::Q8_0, "output.weight", 256, rules::Cat::Output, &hp, &mut st).unwrap(), Dtype::Q8_0);

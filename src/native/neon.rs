@@ -20,6 +20,14 @@ use super::neon_emu::*;
 
 use super::{f16_at, scale_min_k4, Act, Dtype};
 
+// NEON kernels of IQ4_XS, IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ1_S and IQ1_M (their own self-test and switch: `iq_formats_ok`).
+#[path = "neon_ik.rs"]
+mod neon_ik;
+#[allow(unused_imports)]
+pub use neon_ik::{is_iq_format, iq_formats_ok, iq_mode_in_use, route_planted, IQ_FORMATS};
+#[cfg(test)]
+pub use neon_ik::iq_row;
+
 /// 16 produtos int8 × int8 somados em 4 acumuladores int32. `DP = false`: `vmull_s8` + `vpadalq_s16`
 /// (a lane i soma os elementos 2i, 2i+1, 8+2i, 9+2i); `DP = true`: `sdot` (a lane i soma os elementos 4i..4i+3).
 /// A soma das 4 lanes é a mesma (inteiros exatos); só a distribuição entre as lanes muda.
@@ -657,7 +665,9 @@ pub unsafe fn dot_n_mode<const N: usize>(mode: Mode, dtype: Dtype, row: &[u8], a
 
 /// Q2_K / Q3_K batch dispatcher (N = 1, 4, 8), in the mode in use.
 pub unsafe fn dot_ik_n<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
-    dot_ik_n_mode::<N>(active_mode(), dtype, row, a)
+    // the IQ kernels run in the mode their own self-test verified (`iq_mode_in_use`), the others in the mode in use
+    let mode = if is_iq_format(dtype) { iq_mode_in_use() } else { active_mode() };
+    dot_ik_n_mode::<N>(mode, dtype, row, a)
 }
 
 /// Same as `dot_ik_n` in an explicit mode.
@@ -669,6 +679,7 @@ pub unsafe fn dot_ik_n_mode<const N: usize>(mode: Mode, dtype: Dtype, row: &[u8]
         (Mode::Dotprod, Dtype::Q3K) => dot_q3k_n_dp::<N>(row, a),
         (Mode::Legacy, Dtype::IQ4NL) => dot_iq4nl_n::<N>(row, a),
         (Mode::Dotprod, Dtype::IQ4NL) => dot_iq4nl_n_dp::<N>(row, a),
+        (m, d) if neon_ik::is_iq_format(d) => neon_ik::dot_n_mode::<N>(m, d, row, a),
         _ => unreachable!("no NEON kernel for {dtype:?}"),
     }
 }

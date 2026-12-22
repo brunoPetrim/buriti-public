@@ -87,6 +87,7 @@
   .inputrow button[data-tip][aria-disabled=true] svg { opacity:.35; }
   .modelbar.missing { border-color:var(--warn-line); background:var(--warn); }
   .catfilter { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 12px; }
+  .catfilter [data-fit="fits"] { margin-inline-start:12px; }
   .cat-hl { outline:3px solid var(--accent); outline-offset:2px; }
   .fbadge { font:inherit; font-size:.85rem; padding:4px 14px; border-radius:999px; border:1px solid var(--field); background:var(--card); color:var(--fg); cursor:pointer; }
   .fbadge[aria-pressed=true] { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
@@ -97,6 +98,15 @@
   #input:focus-visible, select:focus-visible, textarea:focus-visible, input[type=number]:focus-visible, input[type=text]:focus-visible, input[type=password]:focus-visible { outline:2px solid transparent; outline-offset:-2px; border-color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
   #attach-btn, #img-btn, #tr-btn, #ts-btn { flex:none; padding:8px 12px; display:inline-flex; align-items:center; justify-content:center; }
   #attach-btn svg, #img-btn svg, #tr-btn svg, #ts-btn svg { display:block; flex:none; }
+  /* the menu of the paperclip: search documents, attach files, attach an image (the other buttons of the row stay outside) */
+  .attach-wrap { position:relative; flex:none; display:inline-flex; }
+  #attach-menu { position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:30; width:max-content; max-width:min(92vw, 420px); display:flex; flex-direction:column; gap:4px; padding:6px; background:var(--card); border:1px solid var(--field); border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.22); }
+  #attach-menu[hidden] { display:none; }
+  #attach-menu svg { display:block; flex:none; }
+  #attach-menu button { display:flex; align-items:center; justify-content:flex-start; gap:10px; width:100%; margin:0; padding:8px 12px; text-align:start; white-space:nowrap; line-height:1.2; }
+  #attach-menu button span { display:block; white-space:nowrap; }
+  #attach-menu button[data-tip]:hover::after, #attach-menu button[data-tip]:focus-visible::after { bottom:auto; top:50%; transform:translateY(-50%); inset-inline-start:calc(100% + 10px); }
+  [dir=rtl] #attach-menu button[data-tip]:hover::after, [dir=rtl] #attach-menu button[data-tip]:focus-visible::after { inset-inline-start:calc(100% + 10px); }
   /* Translate helper (D126) */
   #trdlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
   #trdlg h2 { margin:0 0 8px; font-size:1.1rem; }
@@ -222,6 +232,25 @@
   #s-cli ul { margin:6px 0 0; padding-inline-start:1.4em; } #s-cli li { margin:6px 0; }
   dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:12px; width:min(640px,94vw); max-height:80vh; padding:0; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
+  .rl-top { display:flex; justify-content:flex-end; margin:0 0 8px; }
+  #rldlg { width:min(1180px,96vw); }
+  #rldlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  #rldlg .rl-bar { display:flex; gap:10px 16px; flex-wrap:wrap; align-items:end; margin:10px 0; }
+  #rldlg .rl-bar label { display:block; margin:0 0 2px; font-size:.9rem; }
+  #rldlg #rl-tablewrap { overflow:auto; max-height:50vh; border:1px solid var(--line); border-radius:8px; }
+  #rldlg table.rl-table { width:100%; border-collapse:collapse; font-size:.88rem; }
+  #rldlg .rl-table th, #rldlg .rl-table td { padding:4px 8px; text-align:start; border-bottom:1px solid var(--line); white-space:nowrap; }
+  #rldlg .rl-table td:nth-child(4) { white-space:normal; overflow-wrap:anywhere; min-width:10em; }
+  #rldlg .rl-table th { position:sticky; top:0; background:var(--card); }
+  #rldlg tr.rl-err td { color:var(--err); }
+  #rldlg .rl-copy1 { padding:3px 6px; line-height:0; }
+  #rldlg .rl-copy1 .ic { display:inline-flex; }
+  /* the bubble of the copy buttons: the look of the tooltips of the top menu; and the toast. Both live inside the dialog (top layer) */
+  #rl-tip { position:fixed; z-index:30; width:max-content; max-width:min(320px, 90vw); padding:6px 10px; border-radius:8px; background:var(--card); color:var(--fg); border:1px solid var(--line); box-shadow:0 4px 14px rgba(0,0,0,.18); font-size:.8rem; line-height:1.35; text-align:start; pointer-events:none; }
+  #rl-tip[hidden], #rl-toast[hidden] { display:none; }
+  #rl-toast { position:fixed; z-index:31; bottom:28px; left:50%; transform:translateX(-50%); padding:8px 18px; border-radius:8px; background:var(--accent); color:var(--accent-fg); box-shadow:0 4px 14px rgba(0,0,0,.25); font-size:.95rem; pointer-events:none; max-width:90vw; }
+  #rldlg .rl-detail { margin:4px 0 8px; padding-inline-start:1.2em; white-space:normal; }
+  #rldlg #rl-spark { width:120px; height:24px; vertical-align:middle; color:var(--muted); margin-inline-start:8px; }
   /* Help us test battery (helpme.js) */
   #helpme { margin-top:18px; }
   #hmdlg .hm-body { padding:14px 18px; overflow-wrap:anywhere; }
@@ -485,11 +514,16 @@
           <p class="hint" id="js-status"></p>
         </details>
         <div class="inputrow">
-          <button class="btn sec" id="docs-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg></button>
-          <button class="btn sec" id="attach-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
-          <button class="btn sec" id="img-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg></button>
+          <div class="attach-wrap">
+            <button class="btn sec" id="attach-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5 11.6 19.9a5.2 5.2 0 0 1-7.4-7.4l9-9a3.4 3.4 0 0 1 4.8 4.8l-9 9a1.6 1.6 0 0 1-2.3-2.3l8.2-8.2"/></svg></button>
+            <div id="attach-menu" role="menu" data-i18n-aria="att_menu" hidden>
+              <button class="btn sec" id="docs-btn" type="button" role="menuitem"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h5"/><circle cx="16" cy="16" r="3.5"/><path d="M18.6 18.6 21.5 21.5"/></svg><span data-i18n="srch_btn"></span></button>
+              <button class="btn sec" id="attach-file-btn" type="button" role="menuitem"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span data-i18n="att_btn"></span></button>
+              <button class="btn sec" id="img-btn" type="button" role="menuitem"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg><span data-i18n="img_btn"></span></button>
+            </div>
+          </div>
           <button class="btn sec" id="tr-btn" type="button" data-i18n-aria="tr_btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h8M7 3v2M4 9c1.4 3 3.6 5 6.5 6M10 5c-.9 4-3.2 7-6.5 9"/><path d="M13 21l4-10 4 10M14.5 18h5"/></svg></button>
-          <button class="btn sec" id="ts-btn" type="button" data-i18n-aria="ts_btn" data-i18n-title="ts_tip"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button class="btn sec" id="ts-btn" type="button" data-i18n-aria="ts_btn" data-i18n-title="ts_tip" data-tip=""><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
           <textarea id="input" rows="2" data-i18n-aria="chat_label"></textarea>
           <button class="btn" id="send" type="submit" data-i18n="send"></button>
         </div>
@@ -700,6 +734,7 @@
   <!-- CONFIGURAÇÕES -->
   <section id="s-cfg" aria-labelledby="t-cfg">
     <h2 class="sr" data-i18n="tab_cfg"></h2>
+    <div class="rl-top"><button class="btn sec sm" type="button" id="rl-open" aria-haspopup="dialog" data-i18n="rl_open"></button></div>
     <div class="card"><strong data-i18n="sys_title"></strong><div id="sys" class="hint">…</div></div>
 
     <label for="enginekind" data-i18n="engine_kind_label"></label>
@@ -1138,7 +1173,7 @@
     </ol>
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
-      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_offline"></li>
+      <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
       <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
     </ul>
 
@@ -1196,6 +1231,13 @@
       </ul>
     </details>
     <details class="gloss">
+      <summary data-i18n="help_gl_g_build"></summary>
+      <ul>
+        <li data-i18n="help_gl_rag"></li><li data-i18n="help_gl_vdb"></li><li data-i18n="help_gl_tools"></li><li data-i18n="help_gl_mcp"></li>
+        <li data-i18n="help_gl_agent"></li><li data-i18n="help_gl_lora"></li><li data-i18n="help_gl_guard"></li><li data-i18n="help_gl_voice"></li>
+      </ul>
+    </details>
+    <details class="gloss">
       <summary data-i18n="help_gl_g_check"></summary>
       <ul>
         <li data-i18n="help_gl_how"></li><li data-i18n="help_gl_ids"></li><li data-i18n="help_gl_logits"></li><li data-i18n="help_gl_top"></li>
@@ -1207,6 +1249,40 @@
   </section>
 </main>
 
+<!-- Run log (runlog.js), opened from the Settings screen: model, machine and speed of each run, never the content -->
+<dialog id="rldlg" aria-labelledby="rl-title">
+  <div class="mi">
+    <h2 id="rl-title" tabindex="-1" data-i18n="rl_title"></h2>
+    <label class="row" for="rl-sw"><input type="checkbox" id="rl-sw" role="switch" aria-describedby="rl-sw-hint"> <span data-i18n="rl_sw"></span></label>
+    <p class="hint" id="rl-sw-hint" data-i18n="rl_sw_hint"></p>
+    <p class="hint" id="rl-err" role="alert" style="color:var(--err)" hidden></p>
+    <div class="rl-bar" role="group" data-i18n-aria="rl_filters">
+      <div><label for="rl-f-source" data-i18n="rl_f_source"></label>
+        <select id="rl-f-source"><option value="" data-i18n="rl_all"></option><option value="chat" data-i18n="rl_src_chat"></option><option value="code" data-i18n="rl_src_code"></option><option value="cli" data-i18n="rl_src_cli"></option><option value="network" data-i18n="rl_src_network"></option></select></div>
+      <div><label for="rl-f-kind" data-i18n="rl_f_kind"></label>
+        <select id="rl-f-kind"><option value="" data-i18n="rl_all"></option><option value="text" data-i18n="rl_kind_text"></option><option value="image" data-i18n="rl_kind_image"></option><option value="video" data-i18n="rl_kind_video"></option><option value="transcribe" data-i18n="rl_kind_transcribe"></option><option value="embed" data-i18n="rl_kind_embed"></option><option value="rerank" data-i18n="rl_kind_rerank"></option></select></div>
+      <div><label for="rl-f-outcome" data-i18n="rl_f_result"></label>
+        <select id="rl-f-outcome"><option value="" data-i18n="rl_all"></option><option value="ok" data-i18n="rl_out_ok"></option><option value="cancelled" data-i18n="rl_out_cancelled"></option><option value="error" data-i18n="rl_out_error"></option></select></div>
+      <div><label for="rl-f-text" data-i18n="rl_f_model"></label>
+        <input type="text" id="rl-f-text" autocomplete="off" spellcheck="false" maxlength="120"></div>
+      <button class="btn sec sm" type="button" id="rl-refresh" data-i18n="rl_refresh"></button>
+    </div>
+    <p class="hint" id="rl-empty" hidden></p>
+    <div id="rl-tablewrap" role="region" tabindex="0" data-i18n-aria="rl_caption" hidden><div id="rl-table"></div></div>
+    <p class="hint"><span id="rl-median"></span><svg id="rl-spark" viewBox="0 0 120 24" aria-hidden="true" focusable="false" style="display:none"></svg></p>
+    <p class="hint" id="rl-notes"></p>
+    <div class="rl-bar">
+      <button class="btn sec" type="button" id="rl-more" data-i18n="rl_more" hidden></button>
+      <button class="btn sec" type="button" id="rl-copy" data-i18n="rl_copy"></button>
+      <div><label for="rl-range" data-i18n="rl_del_label"></label>
+        <select id="rl-range"><option value="24h" data-i18n="rl_del_24h"></option><option value="week" data-i18n="rl_del_week"></option><option value="month" data-i18n="rl_del_month"></option><option value="all" data-i18n="rl_del_all"></option></select></div>
+      <button class="btn sec" type="button" id="rl-del" data-i18n="rl_del_btn"></button>
+      <button class="btn" type="button" id="rl-close" data-i18n="qz_close"></button>
+    </div>
+    <div id="rl-tip" hidden aria-hidden="true"></div>
+    <div id="rl-toast" hidden aria-hidden="true"></div>
+  </div>
+</dialog>
 <dialog id="modelinfo" aria-labelledby="mi-title">
   <div class="mi">
     <h2 id="mi-title" tabindex="-1" autofocus></h2>
@@ -1386,6 +1462,7 @@ const ICONS = {
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/>',
   audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
   warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
 };
 // icone decorativo (sempre aria-hidden: o nome acessivel vem do texto ao lado ou do aria-label do botao)
@@ -1635,7 +1712,7 @@ function dlBox(id) {
     const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
     return h("span", {}, h("progress", { max: 100, value: pct, "aria-label": t("dl_progress") }), " " + pct + "% ", h("button", { class: "btn sec sm", onclick: () => post("/downloads/cancel", { id }) }, t("cancel")));
   }
-  if (p.state === "error") return h("span", { class: "hint", style: "color:var(--err)" }, t("error") + ": " + tm(p.message));
+  if (p.state === "error") return h("span", { class: "hint", style: "color:var(--err);margin-inline-start:10px" }, t("error") + ": " + tm(p.message));
   return null;
 }
 
@@ -1758,11 +1835,36 @@ function langNames(codes) {
   try { names = new Intl.DisplayNames([LANG, "en"], { type: "language" }); } catch {}
   return (codes || []).map((c) => { try { return (names && names.of(c)) || c; } catch { return c; } }).join(", ");
 }
+// ---------- filter by memory fit, in the three model lists: "Fits" (the memory check says fits or tight) and "Does not fit". Both pressed = no restriction
+// (the default); a model whose fit is unknown shows only while both are pressed. Not remembered, like the filter by use.
+function makeFitFilter(rerender) {
+  const on = new Set(["fits", "nofit"]);
+  const verdict = (e) => (e.fit && e.fit.verdict) || "unknown";
+  return {
+    on,
+    shows(e) {
+      if (on.size === 2) return true;
+      const v = verdict(e);
+      return v === "no_fit" ? on.has("nofit") : v === "fits" || v === "tight" ? on.has("fits") : false;
+    },
+    paint(el) {
+      for (const id of ["fits", "nofit"]) {
+        let b = el.querySelector('[data-fit="' + id + '"]');
+        if (!b) { b = h("button", { type: "button", class: "fbadge", "data-fit": id, onclick: () => { if (!on.delete(id)) on.add(id); rerender(); } }, ""); el.append(b); }
+        b.textContent = t(id === "fits" ? "fit_fits" : "fit_no_fit");
+        b.setAttribute("aria-pressed", String(on.has(id)));
+      }
+    },
+  };
+}
 // ---------- filter by use (not remembered: the page always opens with everything)
 // uses: chat = conversation, docs = documents, img = images, audio, code, translate = models made for translation (catalog flag
 // `translation`; they are NOT listed under conversation, like NOT_CHAT: to list them there too, drop `!e.translation` below)
 const CAT_USES = ["chat", "docs", "img", "audio", "code", "translate"];
 const catOn = new Set(CAT_USES);
+const catFit = makeFitFilter(() => renderCatalog());
+// show everything again (a model that is picked from somewhere else must not stay hidden by a filter)
+function catShowAll() { CAT_USES.forEach((u) => catOn.add(u)); catFit.on.add("fits"); catFit.on.add("nofit"); renderCatalog(); }
 // completion-only code models and the tiny vision one are not offered as conversation
 const NOT_CHAT = ["qwen2.5-coder-1.5b-base", "starcoder2-3b", "starcoder2-7b", "smolvlm-500m"];
 // models that read documents (scans, pages, tables) count under "Documents" too
@@ -1770,7 +1872,7 @@ const DOC_MODELS = ["qwen3vl-2b", "glm-ocr", "granite-docling-258m"];
 function usesOf(e) {
   return [!e.embedding && !e.translation && !NOT_CHAT.includes(e.id) && "chat", (e.embedding || DOC_MODELS.includes(e.id)) && "docs", e.vision && "img", e.audio && "audio", e.coding && "code", e.translation && "translate"].filter(Boolean);
 }
-const catShows = (e) => catOn.size === CAT_USES.length || usesOf(e).some((u) => catOn.has(u));
+const catShows = (e) => (catOn.size === CAT_USES.length || usesOf(e).some((u) => catOn.has(u))) && catFit.shows(e);
 function renderFilter() {
   const el = $("catfilter");
   el.setAttribute("aria-label", t("flt_label"));
@@ -1783,12 +1885,14 @@ function renderFilter() {
       } }, ""));
     }
   }
+  catFit.paint(el);
   for (const b of el.children) {
     const id = b.dataset.use;
+    if (!id) continue; // the fit buttons are painted by catFit
     b.textContent = t("flt_" + id);
     b.setAttribute("aria-pressed", String(id === "all" ? catOn.size === CAT_USES.length : catOn.has(id)));
   }
-  $("catnone").hidden = catOn.size > 0;
+  $("catnone").hidden = catOn.size > 0 && catFit.on.size > 0;
 }
 function renderCatalog() {
   const el = $("catalog"); el.innerHTML = "";
@@ -2342,7 +2446,7 @@ function renderQz() {
     inp.onchange = () => { QZ.sel = x.type; qzUpdate(); };
     const sz = x.nothing_to_do ? t("qz_same") : fmt(t("qz_pct_of"), { size: qzSize(x.output_bytes), pct }) + (x.bigger ? " · " + t("qz_larger") : "");
     const n = qzBitsNumber(x.bits), bits = n ? fmt(t("qz_bits"), { n }) : String(x.bits || "");
-    box.append(h("label", { class: "qz-opt" }, inp, " ", h("strong", {}, x.type), bits ? h("span", { class: "hint" }, " " + bits) : null, " ", h("span", { class: "qz-sz" }, sz), h("span", { class: "hint" }, qzTxt("qz_q_" + x.type, x.hint))));
+    box.append(h("label", { class: "qz-opt" }, inp, " ", h("strong", {}, x.type), bits ? h("span", { class: "hint" }, " " + bits) : null, " ", h("span", { class: "qz-sz" }, sz), h("span", { class: "hint" }, qzTxt("qz_q_" + x.type, x.hint)), x.needs_imatrix === true ? h("span", { class: "hint qz-needs" }, t("qz_needs_matrix")) : null));
   }
   qzUpdate();
 }
@@ -2362,11 +2466,13 @@ function qzUpdate() {
   sp.classList.toggle("qz-bad", !fits);
   // the importance matrix: a low-bit format without one gives poor results
   const lw = $("qz-im-warn"), warn = !!x && qzLowBitWarn(QZ.sel, QZ.im);
-  lw.hidden = !warn; lw.textContent = warn ? fmt(t("qz_im_warn"), { type: QZ.sel }) : "";
+  const need = qzNeedsMatrix(x, QZ.im);
+  lw.hidden = !warn; lw.textContent = need ? t("qz_needs_matrix") : warn ? fmt(t("qz_im_warn"), { type: QZ.sel }) : "";
+  if (need !== !!QZ.needAnnounced) { QZ.needAnnounced = need; announce(need ? t("qz_needs_matrix") : t("qz_matrix_chosen")); }
   const os = $("qz-opt-status");
   os.classList.toggle("qz-bad", !!QZ.optErr);
   os.textContent = QZ.optErr || (QZ_IMJOB ? t("qz_im_busy_start") : "");
-  $("qz-start").disabled = !x || !fits || (re && !$("qz-allow").checked) || !!QZ.optErr || QZ.pending || !!QZ_IMJOB;
+  $("qz-start").disabled = !x || !fits || (re && !$("qz-allow").checked) || !!QZ.optErr || QZ.pending || !!QZ_IMJOB || need;
   $("qz-start").setAttribute("aria-describedby", "qz-note qz-space qz-im-warn qz-opt-status");
 }
 // ---- the quality options: presets, free per-tensor lines, the importance matrix
@@ -2514,7 +2620,7 @@ function addCloseX(dlg) {
   b.onclick = () => { if (dlg.dispatchEvent(new Event("cancel", { cancelable: true }))) dlg.close(); };
   bar.append(b); dlg.prepend(bar);
 }
-for (const id of ["modelinfo", "advdlg", "qzdlg", "trdlg"]) addCloseX($(id));
+for (const id of ["modelinfo", "advdlg", "qzdlg", "trdlg", "rldlg"]) addCloseX($(id));
 // New issue on GitHub: the title starts with the running version, in English
 function setIssueLink(version) {
   const a = document.querySelector('a[data-i18n="help_fb_link_new"]');
@@ -3497,7 +3603,31 @@ async function addFiles(list) {
   }
 }
 $("file-input").setAttribute("accept", [...CODE_EXT, ...TEXT_EXT, ...IMG_EXT, ...AUDIO_EXT, "pdf", "docx"].map((x) => "." + x).join(","));
-$("attach-btn").onclick = () => $("file-input").click();
+// the paperclip opens a menu (search documents, attach files, attach an image); Escape or a click outside closes it, the arrows move in it
+const attachMenu = $("attach-menu");
+const attachItems = () => [...attachMenu.querySelectorAll("[role=menuitem]")];
+function attachMenuSet(open, focusFirst) {
+  attachMenu.hidden = !open;
+  $("attach-btn").setAttribute("aria-expanded", open ? "true" : "false");
+  if (open && focusFirst) { const f = attachItems()[0]; if (f) f.focus(); }
+}
+// after a window or a dialog of one of the items closes, the focus goes back to the item while the menu is open, else to the paperclip
+function focusAttach(id) { const b = $(id); if (b && !attachMenu.hidden) b.focus(); else $("attach-btn").focus(); }
+// a click with the mouse (detail > 0) does not move the focus into the menu (it would show a second tooltip); Enter and Space (detail 0) do
+$("attach-btn").onclick = (e) => attachMenuSet(attachMenu.hidden, e.detail === 0);
+$("attach-btn").addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); attachMenuSet(true, true); } else if (e.key === "Escape" && !attachMenu.hidden) { attachMenuSet(false, false); } });
+$("attach-file-btn").onclick = () => $("file-input").click();
+attachMenu.addEventListener("click", () => attachMenuSet(false, false));
+attachMenu.addEventListener("keydown", (e) => {
+  const its = attachItems(), i = its.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); attachMenuSet(false, false); $("attach-btn").focus(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); its[(i + 1) % its.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); its[(i - 1 + its.length) % its.length].focus(); }
+  else if (e.key === "Home") { e.preventDefault(); its[0].focus(); }
+  else if (e.key === "End") { e.preventDefault(); its[its.length - 1].focus(); }
+});
+document.addEventListener("click", (e) => { if (!attachMenu.hidden && !e.target.closest(".attach-wrap")) attachMenuSet(false, false); });
+document.querySelector(".attach-wrap").addEventListener("focusout", (e) => { if (!attachMenu.hidden && e.relatedTarget && !e.relatedTarget.closest(".attach-wrap")) attachMenuSet(false, false); });
 // Without a running model that sees images the button stays focusable (so the tooltip can say why) but does nothing.
 // Images pasted or dropped still show up as "not sent", as before.
 // a model the catalog says can see, but not as it is running now (llama.cpp engine, or the GPU chosen): say what to do
@@ -3509,7 +3639,7 @@ function updateImgBtn() {
   if (b.dataset.tip !== tip) { b.dataset.tip = tip; b.setAttribute("aria-description", tip); }
 }
 $("img-btn").onclick = () => { const why = imgWhyNot(); if (why) announce(why); else $("img-input").click(); };
-$("img-input").onchange = async (e) => { const l = [...e.target.files]; e.target.value = ""; await addFiles(l); $("img-btn").focus(); };
+$("img-input").onchange = async (e) => { const l = [...e.target.files]; e.target.value = ""; await addFiles(l); focusAttach("img-btn"); };
 $("file-input").onchange = async (e) => { const l = [...e.target.files]; e.target.value = ""; await addFiles(l); $("attach-btn").focus(); };
 // arrastar e soltar (a janela toda; fora do Chat só impede o navegador de abrir o arquivo)
 const chatOn = () => $("s-chat").classList.contains("on");
@@ -3876,7 +4006,7 @@ $("tr-goto").onclick = () => {
   $("trdlg").close();
   mlxSub("gguf"); // the translation models are GGUF cards: make that tab visible
   const e = CATALOG.find((c) => c.id === m.id);
-  if (e && !catShows(e)) { CAT_USES.forEach((u) => catOn.add(u)); renderCatalog(); }
+  if (e && !catShows(e)) catShowAll();
   tab("models");
   const card = $("cat-" + m.id);
   if (card) {
@@ -4117,7 +4247,9 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-ph]").forEach((e) => (e.placeholder = t(e.dataset.i18nPh)));
   document.querySelectorAll("[data-i18n-title]").forEach((e) => (e.title = t(e.dataset.i18nTitle)));
   $("input").placeholder = t("chat_ph") + " " + t("att_ph_hint");
-  $("attach-btn").dataset.tip = t("tip_att"); $("attach-btn").setAttribute("aria-description", t("tip_att")); $("attach-btn").setAttribute("aria-label", t("att_btn"));
+  $("attach-btn").dataset.tip = t("att_menu"); $("attach-btn").setAttribute("aria-description", t("att_menu")); $("attach-btn").setAttribute("aria-label", t("att_menu"));
+  $("attach-file-btn").dataset.tip = t("tip_att"); $("attach-file-btn").setAttribute("aria-description", t("tip_att")); $("attach-file-btn").setAttribute("aria-label", t("att_btn"));
+  $("ts-btn").dataset.tip = t("ts_tip"); $("ts-btn").setAttribute("aria-description", t("ts_tip"));
   $("img-btn").setAttribute("aria-label", t("img_btn")); updateImgBtn(); updateTrBtn(); trRelang();
   renderAttach(); if (!BUSY && history.length) renderLog();
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
@@ -4201,9 +4333,10 @@ function mlxJob(id) { return DL["mlx:" + id]; }
 // (not remembered: the page always opens with everything)
 const MLX_USES = ["chat", "code"];
 const mlxUseOn = new Set(MLX_USES);
+const mlxFit = makeFitFilter(() => renderMlx(true));
 const mlxIsCoder = (e) => /coder/i.test(e.id);
 const mlxUsesOf = (e) => [mlxIsCoder(e) ? "code" : "chat"];
-const mlxShows = (e) => mlxUseOn.size === MLX_USES.length || mlxUsesOf(e).some((u) => mlxUseOn.has(u));
+const mlxShows = (e) => (mlxUseOn.size === MLX_USES.length || mlxUsesOf(e).some((u) => mlxUseOn.has(u))) && mlxFit.shows(e);
 function renderMlxFilter() {
   const el = $("mlxfilter");
   el.setAttribute("aria-label", t("flt_label"));
@@ -4216,12 +4349,14 @@ function renderMlxFilter() {
       } }, ""));
     }
   }
+  mlxFit.paint(el);
   for (const b of el.children) {
     const id = b.dataset.use;
+    if (!id) continue;
     b.textContent = t("flt_" + id);
     b.setAttribute("aria-pressed", String(id === "all" ? mlxUseOn.size === MLX_USES.length : mlxUseOn.has(id)));
   }
-  $("mlxnone").hidden = mlxUseOn.size > 0;
+  $("mlxnone").hidden = mlxUseOn.size > 0 && mlxFit.on.size > 0;
 }
 // the model suggested for this computer: same rule as the GGUF catalog (threads cap the size; where the server says a model
 // does not fit it is not suggested and one with room comes first); a coder model is never suggested on its own
@@ -4449,7 +4584,8 @@ async function loadSt() {
 // filter by use, like the GGUF and MLX tabs (not remembered: the page always opens with everything)
 const ST_USES = ["chat", "code"];
 const stUseOn = new Set(ST_USES);
-const stShows = (e) => stUseOn.size === ST_USES.length || (e.uses || ["chat"]).some((u) => stUseOn.has(u));
+const stFit = makeFitFilter(() => renderSt(true));
+const stShows = (e) => (stUseOn.size === ST_USES.length || (e.uses || ["chat"]).some((u) => stUseOn.has(u))) && stFit.shows(e);
 function renderStFilter() {
   const el = $("stfilter");
   el.setAttribute("aria-label", t("flt_label"));
@@ -4462,12 +4598,14 @@ function renderStFilter() {
       } }, ""));
     }
   }
+  stFit.paint(el);
   for (const b of el.children) {
     const id = b.dataset.use;
+    if (!id) continue;
     b.textContent = t("flt_" + id);
     b.setAttribute("aria-pressed", String(id === "all" ? stUseOn.size === ST_USES.length : stUseOn.has(id)));
   }
-  $("stnone").hidden = stUseOn.size > 0;
+  $("stnone").hidden = stUseOn.size > 0 && stFit.on.size > 0;
 }
 // the model suggested for this computer: the same rule as the MLX tab (threads cap the size; where the server says a model does not
 // fit it is not suggested and one with room comes first)
@@ -4518,7 +4656,8 @@ function stEvidence(e) {
 // "Convert to GGUF" (D151 API): the target format, the sizes the server computed from the folder, the progress and the cancel button
 function stConvertRow(id, name) {
   const est = ST_EST[id], types = (est && est.types) || [];
-  const want = ["keep", "F16", "Q8_0", "Q4_K_M"];
+  // a folder has no importance matrix: a type that needs one is never offered (the server refuses it with err_convert_needs_imatrix)
+  const want = qzConvertOffered(["keep", "F16", "Q8_0", "Q4_K_M"], types);
   const opts = want.map((ty) => {
     const x = types.find((y) => y.type === ty);
     let label = ty === "keep" ? t("st_conv_keep") : ty;
@@ -4760,6 +4899,7 @@ applyLang(); tab("chat");
 <script src="/linktest.js"></script>
 <script src="/lan.js"></script>
 <script src="/dev.js"></script>
+<script src="/runlog.js"></script>
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
 <script src="/videogen.js"></script>

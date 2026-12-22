@@ -10,7 +10,8 @@
 //!   `weight = d * sc[group of 16] * w[i] - dmin * min[group of 16]` with `w` an int8 and `sc`, `min` small integers,
 //!   so the product with an int8 activation is exact integer arithmetic.
 //!
-//! The kernels have no repacked layout: every call decodes the block and multiplies it by 1, 4 or 8 activations.
+//! The kernels of this file work on the original layout: every call decodes the block and multiplies it by 1, 4 or 8 activations (the
+//! grid formats in the unsigned form, see `ubias`). The adaptive repacked layout of the IQ formats is `repack_iq.rs` (round a38).
 //! The float operations are the same, in the same order, in the scalar and AVX2 paths and for any number of
 //! activations, so all of them give bit-identical results. ARM64 uses the scalar path (no NEON kernels here).
 //! Exception: IQ4_NL (blocks of 32) uses the engine's 32-block AVX2 kernel in `kernels.rs`, which, like the Q4_0
@@ -28,6 +29,18 @@ pub(super) fn plant(n: u32) -> bool {
 }
 #[cfg(not(test))]
 pub(super) fn plant(_n: u32) -> bool {
+    false
+}
+
+/// Test only: `BURITI_PLANT_A38_IQSPEED=<n>` plants defect `n` in the unsigned-weight kernels (`prep_u`), in the repacked IQ layout and
+/// kernel (`repack_iq.rs`), in the memory rule and in the fit plan; never true outside the tests.
+#[cfg(test)]
+pub(super) fn plant38(n: u32) -> bool {
+    static V: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A38_IQSPEED").ok().and_then(|v| v.parse::<u32>().ok())) == Some(n)
+}
+#[cfg(not(test))]
+pub(super) fn plant38(_n: u32) -> bool {
     false
 }
 
@@ -275,20 +288,20 @@ struct Block {
 }
 
 // the dtype as a const generic, so each kernel is compiled for one format
-const T_Q2K: u8 = Dtype::Q2K as u8;
-const T_Q3K: u8 = Dtype::Q3K as u8;
-const T_IQ4NL: u8 = Dtype::IQ4NL as u8;
-const T_IQ4XS: u8 = Dtype::IQ4XS as u8;
-const T_IQ3XXS: u8 = Dtype::IQ3XXS as u8;
-const T_IQ3S: u8 = Dtype::IQ3S as u8;
-const T_IQ2XXS: u8 = Dtype::IQ2XXS as u8;
-const T_IQ2XS: u8 = Dtype::IQ2XS as u8;
-const T_IQ2S: u8 = Dtype::IQ2S as u8;
-const T_IQ1S: u8 = Dtype::IQ1S as u8;
-const T_IQ1M: u8 = Dtype::IQ1M as u8;
+pub(super) const T_Q2K: u8 = Dtype::Q2K as u8;
+pub(super) const T_Q3K: u8 = Dtype::Q3K as u8;
+pub(super) const T_IQ4NL: u8 = Dtype::IQ4NL as u8;
+pub(super) const T_IQ4XS: u8 = Dtype::IQ4XS as u8;
+pub(super) const T_IQ3XXS: u8 = Dtype::IQ3XXS as u8;
+pub(super) const T_IQ3S: u8 = Dtype::IQ3S as u8;
+pub(super) const T_IQ2XXS: u8 = Dtype::IQ2XXS as u8;
+pub(super) const T_IQ2XS: u8 = Dtype::IQ2XS as u8;
+pub(super) const T_IQ2S: u8 = Dtype::IQ2S as u8;
+pub(super) const T_IQ1S: u8 = Dtype::IQ1S as u8;
+pub(super) const T_IQ1M: u8 = Dtype::IQ1M as u8;
 
 /// (elements per block, bytes per block) for the const-generic kernels; checked against `Dtype::block` by a test.
-const fn shape(t: u8) -> (usize, usize) {
+pub(super) const fn shape(t: u8) -> (usize, usize) {
     match t {
         T_Q2K => (256, 84),
         T_Q3K => (256, 110),
@@ -304,9 +317,25 @@ const fn shape(t: u8) -> (usize, usize) {
     }
 }
 
+/// The unsigned form of the grid formats (round a38). `weight = grid * sign` is an int8 in `[-B, B]`; `w + B` is an unsigned byte in
+/// `[0, 2B]`, so `maddubs(w + B, x)` takes the activation straight from memory (no `abs`, no `sign` per activation) and the offset is
+/// taken back with the sums of 16 activations the `Act` already has: `sum(sc * w * x) = sum(sc * (w + B) * x) - B * sum(sc * bsum)`, exact
+/// integers, so the result is bit-identical to the signed form. Bounds: `2B <= 124`, one `maddubs` pair is at most 2*124*127 = 31496 < 32767.
+/// `B` is the largest |weight| of the format (a test reads it from the grids). 0 = the format keeps the signed form (IQ4_XS, whose
+/// codebook reaches -127, and the formats that are not grids).
+pub(super) const fn ubias(t: u8) -> i16 {
+    match t {
+        T_IQ3XXS => 62,
+        T_IQ3S => 15,
+        T_IQ2XXS | T_IQ2XS | T_IQ2S => 43,
+        T_IQ1S | T_IQ1M => 9,
+        _ => 0,
+    }
+}
+
 /// The integer scales and float factors of a block (everything but the weights).
 #[inline(always)]
-fn scales<const T: u8>(blk: &[u8], sc: &mut [i16; 16], min: &mut [i16; 16]) -> (f32, f32) {
+pub(super) fn scales<const T: u8>(blk: &[u8], sc: &mut [i16; 16], min: &mut [i16; 16]) -> (f32, f32) {
     // per-32 scale nibbles stored in consecutive bytes (low nibble first group of 16, high nibble the second)
     let mut nibble_pairs = |s: &[u8]| {
         for ib in 0..8 {
@@ -737,6 +766,95 @@ mod x86 {
         _mm_sub_epi8(aux, _mm_set1_epi8(32))
     }
 
+    /// `2n + 1` in every lane.
+    #[inline(always)]
+    unsafe fn odd1(n: __m256i) -> __m256i {
+        _mm256_add_epi32(_mm256_slli_epi32(n, 1), _mm256_set1_epi32(1))
+    }
+
+    /// The block scales of the formats whose 8 scales are one per chunk of 32 (IQ3_XXS, IQ3_S, IQ2_XXS, IQ1_S), as 8 lanes of `2n + 1`
+    /// (lane `c` = the scale of chunk `c`), unpacked with vector instructions instead of 8 scalar extractions; and the float factor of the
+    /// block. The same numbers as `scales::<T>` (the tests compare the kernels that use them with the scalar path).
+    #[inline(always)]
+    unsafe fn per32<const T: u8>(blk: &[u8]) -> (f32, __m256i) {
+        match T {
+            T_IQ3XXS => {
+                // the top nibble of the 8 words `aux` at 66 + 4c
+                let v = load32(&blk[66..]);
+                (f16_at(blk, 0) * 0.25, odd1(_mm256_srli_epi32(v, 28)))
+            }
+            T_IQ3S => {
+                // 4 bytes of two nibbles each: low nibble = chunk 2j, high nibble = chunk 2j + 1
+                let x = u32_at(blk, 106);
+                let (lo, hi) = (x & 0x0F0F_0F0F, (x >> 4) & 0x0F0F_0F0F);
+                let b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(lo as i32), _mm_cvtsi32_si128(hi as i32));
+                (f16_at(blk, 0), odd1(_mm256_cvtepu8_epi32(b)))
+            }
+            T_IQ2XXS => {
+                // the word `aux` of chunk c is the second word of its 8 bytes at 2 + 8c; shuffle_ps picks [aux0 aux1 aux4 aux5 | aux2 aux3 aux6 aux7]
+                let v0 = _mm256_castsi256_ps(load32(&blk[2..]));
+                let v1 = _mm256_castsi256_ps(load32(&blk[34..]));
+                let aux = _mm256_permute4x64_epi64::<0xD8>(_mm256_castps_si256(_mm256_shuffle_ps::<0xDD>(v0, v1)));
+                (f16_at(blk, 0) * 0.125, odd1(_mm256_srli_epi32(aux, 28)))
+            }
+            _ => {
+                // IQ1_S: bits 12..14 of the 8 words at 34 + 2c
+                let v = _mm_loadu_si128(blk[34..].as_ptr() as *const __m128i);
+                let n = _mm256_and_si256(_mm256_srli_epi32(_mm256_cvtepu16_epi32(v), 12), _mm256_set1_epi32(7));
+                (f16_at(blk, 0) * 0.125, odd1(n))
+            }
+        }
+    }
+
+    /// Test-only door to `per32`.
+    #[cfg(test)]
+    #[inline(always)]
+    pub(super) unsafe fn per32_for_test<const T: u8>(blk: &[u8]) -> (f32, __m256i) {
+        per32::<T>(blk)
+    }
+
+    /// One block of a grid format in the unsigned form: the float factor, the 8 chunks of `w + B` as unsigned bytes, the 8 scale vectors
+    /// (16 lanes of i16, the first 8 for the group `2c`, the others for `2c + 1`) and the 16 scales times `B` (one lane per group) for the
+    /// offset term. `blk` is one block of format `T` with `ubias(T) != 0`.
+    #[inline(always)]
+    unsafe fn prep_u<const T: u8>(blk: &[u8]) -> (f32, [__m256i; 8], [__m256i; 8], __m256i) {
+        let b = ubias(T);
+        // planted defect 2: the bias added to the weights is one too many
+        let bias = _mm256_set1_epi8((if plant38(2) { b + 1 } else { b }) as i8);
+        let mut w = [_mm256_setzero_si256(); 8];
+        for c in 0..8 {
+            w[c] = _mm256_add_epi8(chunk::<T, true>(blk, c), bias);
+        }
+        let mut scv = [_mm256_setzero_si256(); 8];
+        let d: f32;
+        let mut scb: __m256i;
+        if matches!(T, T_IQ3XXS | T_IQ3S | T_IQ2XXS | T_IQ1S) {
+            let (dd, s) = per32::<T>(blk);
+            d = dd;
+            // every 32-bit lane = (scale, scale) as two i16: the vector of chunk c is lane c broadcast, and the same vector is the 16 scales
+            let pair = _mm256_or_si256(s, _mm256_slli_epi32(s, 16));
+            for c in 0..8 {
+                scv[c] = _mm256_permutevar8x32_epi32(pair, _mm256_set1_epi32(c as i32));
+            }
+            scb = _mm256_mullo_epi16(pair, _mm256_set1_epi16(b));
+        } else {
+            let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
+            d = scales::<T>(blk, &mut sc, &mut min).0;
+            for c in 0..8 {
+                scv[c] = _mm256_set_m128i(_mm_set1_epi16(sc[2 * c + 1]), _mm_set1_epi16(sc[2 * c]));
+            }
+            scb = _mm256_mullo_epi16(_mm256_loadu_si256(sc.as_ptr() as *const __m256i), _mm256_set1_epi16(b));
+        }
+        // planted defect 1: the offset term is dropped; 3: the scale of the last chunk is the one of the chunk before it
+        if plant38(1) {
+            scb = _mm256_setzero_si256();
+        }
+        if plant38(3) {
+            scv[7] = scv[6];
+        }
+        (d, w, scv, scb)
+    }
+
     /// Exact integer sums of 8 vectors of 8 lanes: lane `n` of the result is the sum of all lanes of `v[n]`.
     #[inline(always)]
     unsafe fn reduce8(v: &[__m256i]) -> __m256i {
@@ -766,7 +884,7 @@ mod x86 {
         let (be, bb) = shape(T);
         debug_assert_eq!(C, be / 32);
         let nb = row.len() / bb;
-        check_lengths(&a, nb, be, T == T_Q2K || T == T_Q3K);
+        check_lengths(&a, nb, be, T == T_Q2K || T == T_Q3K || ubias(T) != 0);
         let mut acc = [0f32; N];
         let mut accv8 = _mm256_setzero_ps();
         let mut accv4 = _mm_setzero_ps();
@@ -811,6 +929,24 @@ mod x86 {
                 for n in 0..N {
                     let bs = _mm256_loadu_si256(a[n].bsums.as_ptr().add(i * 16) as *const __m256i);
                     s[n] = _mm256_sub_epi32(s[n], _mm256_slli_epi32(_mm256_madd_epi16(sc16, bs), 2));
+                }
+            } else if ubias(T) != 0 {
+                // the grid formats in the unsigned form (see `ubias`): the activation is read straight into `maddubs`
+                let (dd, w, scv, scb) = prep_u::<T>(blk);
+                d = dd;
+                dmin = 0.0;
+                // the block after the next one (a prefetch never faults; the pointer may point past the row)
+                _mm_prefetch::<_MM_HINT_T0>(blk.as_ptr().wrapping_add(2 * bb) as *const i8);
+                for c in 0..C {
+                    for n in 0..N {
+                        let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                        s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(_mm256_maddubs_epi16(w[c], xv), scv[c]));
+                    }
+                }
+                // - B * sum_g sc[g] * bsum[g]
+                for n in 0..N {
+                    let bs = _mm256_loadu_si256(a[n].bsums.as_ptr().add(i * 16) as *const __m256i);
+                    s[n] = _mm256_sub_epi32(s[n], _mm256_madd_epi16(scb, bs));
                 }
             } else {
                 let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
@@ -889,21 +1025,39 @@ mod x86 {
         let m = a.len();
         assert!(m >= 8 && m % 8 == 0 && m <= 32 && out.len() >= m);
         let nb = row.len() / bb;
+        // the grid formats use the unsigned form (see `ubias`): it needs the sums of 16 activations
+        let u = ubias(T) != 0;
         for x in a {
-            assert!(x.q.len() >= nb * be && x.d.len() >= nb);
+            assert!(x.q.len() >= nb * be && x.d.len() >= nb && (!u || x.bsums.len() >= nb * 16));
         }
         let (p1, p2, p3, p5) = (plant(1), plant(2), plant(3), plant(5));
         let ng = m / 8;
         let mut accv = [_mm256_setzero_ps(); 4];
         for (i, blk) in row.chunks_exact(bb).enumerate() {
-            let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
-            let (d, _dmin) = scales::<T>(blk, &mut sc, &mut min);
             let mut w = [_mm256_setzero_si256(); C];
             let mut scv = [_mm256_setzero_si256(); C];
-            for c in 0..C {
-                w[c] = chunk::<T, true>(blk, c);
-                let hi = if p1 && c == C - 1 { sc[2 * c] } else { sc[2 * c + 1] };
-                scv[c] = _mm256_set_m128i(_mm_set1_epi16(hi), _mm_set1_epi16(sc[2 * c]));
+            let mut scb = _mm256_setzero_si256();
+            let d: f32;
+            if u {
+                let (dd, ww, ss, sb) = prep_u::<T>(blk);
+                d = dd;
+                scb = sb;
+                for c in 0..C {
+                    w[c] = ww[c];
+                    scv[c] = ss[c];
+                }
+                // planted defect 1 (also here): the scale of the last chunk is the one before it
+                if p1 {
+                    scv[C - 1] = scv[C - 2];
+                }
+            } else {
+                let (mut sc, mut min) = ([0i16; 16], [0i16; 16]);
+                d = scales::<T>(blk, &mut sc, &mut min).0;
+                for c in 0..C {
+                    w[c] = chunk::<T, true>(blk, c);
+                    let hi = if p1 && c == C - 1 { sc[2 * c] } else { sc[2 * c + 1] };
+                    scv[c] = _mm256_set_m128i(_mm_set1_epi16(hi), _mm_set1_epi16(sc[2 * c]));
+                }
             }
             if p5 && i == 0 {
                 continue;
@@ -913,13 +1067,27 @@ mod x86 {
                 let base = if p2 && gi > 0 { 0 } else { 8 * gi };
                 let xp: [*const i8; 8] = std::array::from_fn(|n| a[base + n].q.as_ptr().add(i * be));
                 let mut s = [_mm256_setzero_si256(); 8];
-                for c in 0..C {
-                    let abs = _mm256_abs_epi8(w[c]);
+                if u {
+                    for c in 0..C {
+                        for n in 0..8 {
+                            let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                            // (w + B) unsigned times x: pairs fit in i16
+                            s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(_mm256_maddubs_epi16(w[c], xv), scv[c]));
+                        }
+                    }
                     for n in 0..8 {
-                        let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
-                        // |w| (unsigned, <= 127) times x with the sign of w: pairs fit in i16
-                        let p = _mm256_maddubs_epi16(abs, _mm256_sign_epi8(xv, w[c]));
-                        s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(p, scv[c]));
+                        let bs = _mm256_loadu_si256(a[base + n].bsums.as_ptr().add(i * 16) as *const __m256i);
+                        s[n] = _mm256_sub_epi32(s[n], _mm256_madd_epi16(scb, bs));
+                    }
+                } else {
+                    for c in 0..C {
+                        let abs = _mm256_abs_epi8(w[c]);
+                        for n in 0..8 {
+                            let xv = _mm256_loadu_si256(xp[n].add(32 * c) as *const __m256i);
+                            // |w| (unsigned, <= 127) times x with the sign of w: pairs fit in i16
+                            let p = _mm256_maddubs_epi16(abs, _mm256_sign_epi8(xv, w[c]));
+                            s[n] = _mm256_add_epi32(s[n], _mm256_madd_epi16(p, scv[c]));
+                        }
                     }
                 }
                 let t = _mm256_mul_ps(dv, _mm256_cvtepi32_ps(reduce8(&s)));
@@ -1033,6 +1201,23 @@ pub(super) fn dot_generic<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]
     }
 }
 
+/// The scalar kernel of any IQ4_XS / grid format on every CPU: the oracle of the tests (the AVX2 kernels, the unsigned form and the repacked
+/// layout of `repack_iq.rs` must equal it bit for bit).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn dot_reference<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    match dtype {
+        Dtype::IQ4XS => dot_scalar::<N, T_IQ4XS>(row, a),
+        Dtype::IQ3XXS => dot_scalar::<N, T_IQ3XXS>(row, a),
+        Dtype::IQ3S => dot_scalar::<N, T_IQ3S>(row, a),
+        Dtype::IQ2XXS => dot_scalar::<N, T_IQ2XXS>(row, a),
+        Dtype::IQ2XS => dot_scalar::<N, T_IQ2XS>(row, a),
+        Dtype::IQ2S => dot_scalar::<N, T_IQ2S>(row, a),
+        Dtype::IQ1S => dot_scalar::<N, T_IQ1S>(row, a),
+        Dtype::IQ1M => dot_scalar::<N, T_IQ1M>(row, a),
+        _ => unreachable!("not an IQ4_XS or grid format"),
+    }
+}
+
 /// One row of weights times `N` activations. `dtype.is_ik()` must hold.
 pub(super) fn dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
     macro_rules! run {
@@ -1067,3 +1252,7 @@ pub(super) fn dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f3
 #[cfg(test)]
 #[path = "quant_ik_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "quant_ik_speed_tests.rs"]
+mod speed_tests;

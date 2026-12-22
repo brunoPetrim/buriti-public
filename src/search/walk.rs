@@ -150,7 +150,7 @@ pub fn walk(path: &str, exclude: &[PathBuf], limits: Limits) -> Result<Walk, Str
 /// `images`: also list PNG and JPEG files (the search that reads pictures, and the photo search).
 pub fn walk_with(path: &str, exclude: &[PathBuf], limits: Limits, images: bool) -> Result<Walk, String> {
     let p = Path::new(path.trim().trim_matches('"'));
-    if !p.is_absolute() || path.contains('\0') {
+    if !p.is_absolute() || path.contains('\0') || crate::fsafe::is_non_local_spelling(&p.to_string_lossy()) {
         return Err(bad_path());
     }
     let root = p.canonicalize().map_err(|_| bad_path())?;

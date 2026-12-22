@@ -2842,7 +2842,7 @@ fn a24_product_exports_peft_and_compares_the_base_with_the_adapter() {
     // PEFT: a zip with the two files; the configuration carries the rank and the alpha of the run
     let bytes = product::export_peft_zip(&adapter, &base).expect("peft zip");
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
-    let mut names: Vec<String> = z.file_names().map(str::to_string).collect();
+    let mut names: Vec<String> = z.file_names().map(|n| n.expect("a readable name").to_string()).collect();
     names.sort();
     assert_eq!(names, vec!["adapter_config.json", "adapter_model.safetensors"]);
     let mut cfg = String::new();

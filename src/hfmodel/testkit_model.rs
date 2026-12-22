@@ -551,7 +551,7 @@ fn q5_1_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDt
 
 /// Q8_0 bytes (`d f16 | 32 x i8`) of the dequantized values `scale * q + bias` (f64 product, cast to f32), written plainly and
 /// independent of `mlx::requantize_q8_0`: amax / 127, `round(x / d)`; `perm[r_out] = r_in` moves rows.
-fn q8_0_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDtype, perm: Option<&[usize]>) -> Vec<u8> {
+pub(crate) fn q8_0_twin(q: &QuantizedRef, rows: usize, cols: usize, group: usize, sdt: StDtype, perm: Option<&[usize]>) -> Vec<u8> {
     let gcols = cols / group;
     let val = |bytes: &[u8], i: usize| -> f64 {
         let raw = u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]);

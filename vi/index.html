@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Để dùng một mô hình bạn đã có, hãy trỏ Buriti tới tệp <code>.gguf</code> hoặc một thư mục MLX hay safetensors. Các tệp được dùng ngay tại chỗ: <strong>không có gì được tải lên hay sao chép</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Trạng thái:</strong> đang được phát triển tích cực. Đã kiểm thử thủ công trên Windows 10 x64. Trong vòng CI đầu tiên trên máy ảo (2026-12-06), chương trình cũng đã biên dịch và chạy trên <strong>Linux x86-64, Linux ARM64 và macOS Apple Silicon</strong>: lần chạy đầu và thư mục hồ sơ, tải xuống qua proxy và qua TLS, một mô hình thị giác và tìm kiếm tài liệu đều đạt ở đó, trong các giới hạn nêu bên dưới. Chưa ai dùng thủ công ứng dụng trên các hệ thống đó, và Windows không có trong CI. Chưa có tệp nhị phân.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Trạng thái:</strong> đang được phát triển tích cực. Đã kiểm thử thủ công trên Windows 10 x64. Trong vòng CI đầu tiên trên máy ảo (2026-12-06), chương trình cũng đã biên dịch và chạy trên <strong>Linux x86-64, Linux ARM64 và macOS Apple Silicon</strong>: lần chạy đầu và thư mục hồ sơ, tải xuống qua proxy và qua TLS, một mô hình thị giác và tìm kiếm tài liệu đều đạt ở đó, trong các giới hạn nêu bên dưới. Các bản build thử không ký cho Windows, Linux và macOS có trên trang Tải xuống, và những người khác đã dùng chúng trên máy tính của chính họ và chạy tốt; chương trình chưa được kiểm tra thủ công trên mọi hệ thống và tính năng, và Windows không có trong CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Đã kiểm thử thủ công trên <strong>một máy Windows 10</strong>. Linux x86-64, Linux ARM64 và macOS Apple Silicon chỉ chạy trong máy ảo CI (runner dùng chung, phần lớn là mô hình nhỏ, không có GPU thật, không có người dùng).</li>
       <li data-i18n="cfcb7821">Hỗ trợ GPU mới được đo trên một card phổ thông.</li>
-      <li data-i18n="43250925">Chưa có bản nhị phân dựng sẵn, trình cài đặt hay chữ ký mã.</li>
+      <li data-i18n="c44221d8">Các bản build thử đã sẵn sàng để tải xuống, nhưng chưa có trình cài đặt, chưa ký mã và chưa có cập nhật tự động.</li>
       <li data-i18n="91936da2">Các mô hình MLX (chỉ macOS) được xây dựng và kiểm thử trên Windows bằng các tệp thử; các mô hình Qwen3 MLX thật đã chạy trong CI trên một runner macOS, nhưng chưa ai dùng thủ công trên Mac.</li>
       <li data-i18n="01922383">Trên ARM64, động cơ riêng chỉ được đo trên các máy CI dùng chung: trên ARM Linux nó xử lý prompt nhanh hơn llama.cpp và sinh văn bản ở mức 80 đến 85% tốc độ của llama.cpp; trên một Apple M1 ảo, con số nằm giữa 50% và 111%. Chưa có người nào thử trên điện thoại thật, Raspberry Pi, Mac hay máy Windows ARM.</li>
     </ul>

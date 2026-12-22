@@ -491,6 +491,46 @@ fn limits_stop_runaway_templates() {
     assert_eq!(err("{{ ('a' * 10000000) | replace('a', 'bbbbbbbbbbbbbbbb') }}").kind, ErrKind::Limit, "a replace that would grow past the cap is refused before it is built");
 }
 
+/// Renders `src` on a helper thread and returns the error kind, or `None` when it rendered; panics when it does not finish in 20 s,
+/// so a regression that loops forever fails the test instead of hanging the suite (the values are `Rc`, so everything is built inside the thread).
+fn kind_within_timeout(src: &'static str) -> Option<ErrKind> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let res = render_str(src, &[], &opts());
+        let _ = tx.send(res.err().map(|e| e.kind));
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+        Ok(k) => k,
+        Err(_) => panic!("{src:?} did not finish in 20 s"),
+    }
+}
+
+// PARSE-01 (a60). Planted defects 18 (the repeat count is not bounded by itself) and 19 (the fill of `batch` is not bounded):
+// `BURITI_PLANT_A33_JINJA=18` makes the first two cases run for ever (the helper reports it), 19 does the same for `batch`.
+#[test]
+fn a60_huge_repeat_counts_end_in_a_clean_limit_error() {
+    assert_eq!(kind_within_timeout("{{ '' * 9223372036854775807 }}"), Some(ErrKind::Limit));
+    assert_eq!(kind_within_timeout("{{ [] * 9223372036854775807 }}"), Some(ErrKind::Limit));
+    assert_eq!(kind_within_timeout("{{ 9223372036854775807 * '' }}"), Some(ErrKind::Limit));
+    assert_eq!(kind_within_timeout("{{ [1] * 100000000 }}"), Some(ErrKind::Limit));
+    // a normal repeat still works
+    assert_eq!(r("{{ '-' * 5 }}{{ ([1, 2] * 2) | join(',') }}"), "-----1,2,1,2");
+}
+
+#[test]
+fn a60_batch_with_a_huge_fill_count_ends_in_a_clean_limit_error() {
+    assert_eq!(kind_within_timeout("{{ [1] | batch(1000000000000, 0) | list }}"), Some(ErrKind::Limit));
+    assert_eq!(r("{{ [1, 2, 3] | batch(2, 0) | list | length }}"), "2");
+}
+
+#[test]
+fn a60_other_runaways_end_in_a_clean_limit_error() {
+    assert_eq!(kind_within_timeout("{{ range(1000000000000) | list }}"), Some(ErrKind::Limit));
+    assert_eq!(kind_within_timeout("{% for i in range(1000000000) %}{% endfor %}"), Some(ErrKind::Limit));
+    assert_eq!(kind_within_timeout("{% macro f(n) %}{{ f(n + 1) }}{% endmacro %}{{ f(0) }}"), Some(ErrKind::Limit));
+    assert_eq!(kind_within_timeout("{{ 'ab' | center(9223372036854775807) | length }}"), None);
+}
+
 #[test]
 fn hostile_templates_do_not_panic() {
     // nesting

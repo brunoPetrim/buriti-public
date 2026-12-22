@@ -218,7 +218,7 @@ test("wiring: the menu button, the screen, the script, the routes and the langua
   assert.ok(server.includes('.route("/compare.js", get(|| async { js(web!("compare.js")) }))'));
   assert.ok(server.includes(".merge(crate::compare::api::routes())"));
   const lan = LF(fs.readFileSync(path.join(ROOT, "src", "lan.rs"), "utf8"));
-  assert.ok(lan.includes('path == "/api/compare" || path.starts_with("/api/compare/")'), "the gate treats the compare routes as owner-only");
+  assert.ok(lan.includes('("/api/compare", OWNER)'), "the gate treats the compare routes as owner-only (a row of the allow-list table)");
   const lanTests = LF(fs.readFileSync(path.join(ROOT, "src", "lan", "http_tests.rs"), "utf8"));
   for (const p of ["/api/compare/models", "/api/compare/run", "/api/compare/run/cancel"]) assert.ok(lanTests.includes(p), "refusal list of the gate tests: " + p);
   assert.ok(fs.readFileSync(path.join(ROOT, "src", "main.rs"), "utf8").includes("mod compare;"));

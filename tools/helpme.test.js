@@ -27,6 +27,11 @@ Object.assign(KEYS, {
   hm_img_hint: "Image models you already downloaded. One picture at the smallest size; on a slow computer it can take more than an hour.",
   hm_s_clip: "Test the photo search model on six drawn pictures",
   hm_s_img: "Draw one picture with each of {n} image model(s) and check that it is not blank",
+  hm_vid_hint: "Video models you already downloaded. One tiny clip each (the smallest size, a few frames, 2 steps). The estimate is a lower bound and can be hours on a slow computer. A model whose clip does not fit this computer's memory is not offered.",
+  hm_vid_label: "Make one tiny clip with {name}",
+  hm_vid_info: "{disk}; clip {size}, {frames} frames; estimated time at least {time}",
+  hm_vid_nofit: "{name} is not offered: {reason}",
+  hm_s_vid: "Make one tiny clip with each of {n} video model(s), check its size, frame count and file, and record time and memory",
   hm_s_tools: "For models whose engine supports tool calling, run one tool call round trip (shown as not applicable for the others).",
 });
 const MLX_PLAN = (supported) => ({
@@ -243,6 +248,25 @@ const SCEN = {
     const b = p.calls("/helpme/start")[0].body;
     assert.equal(b.clip, true); assert.deepEqual(b.images, ["z-image-turbo"]); assert.deepEqual(b.models, []);
   },
+  async videos(src) { // installed video models that fit: nothing ticked by default, a ticked one is sent, alone is enough to start; one that does not fit is named with the reason, never offered
+    const plan = PLAN();
+    plan.videos = [{ id: "wan2.2-ti2v-5b", name: "Wan 2.2", size_mb: 8000, fits: "fits", size: "480x256", frames: 5, steps: 2, est_minutes: 40, time_words: "about 40 minutes" }];
+    plan.videos_nofit = [{ id: "big-video", name: "Big video", reason: "Needs about 90 GB but this computer can give it only 12 GB." }];
+    const p = boot(src, { server: { plan } });
+    await settle(); await p.openModal();
+    assert.ok(!p.$("hm-v-0").checked, "nothing is made unless the user ticks it");
+    assert.equal(p.$("hm-v-1"), null, "a model that does not fit has no box");
+    assert.match(p.$("hm-fs-extra").textContent, /Big video is not offered: Needs about 90 GB/);
+    assert.match(p.$("hm-fs-extra").textContent, /clip 480x256, 5 frames; estimated time at least about 40 minutes/);
+    await p.tickBox("hm-m-0", false); await p.tickBox("hm-m-1", false);
+    await p.tickBox("hm-v-0", true);
+    assert.match(p.text("hm-total"), /1 model\(s\), about 45 minutes/);
+    assert.match(p.text("hm-steps"), /1 video model/);
+    assert.ok(!/Test 0 model/.test(p.text("hm-steps")));
+    await p.click("hm-start");
+    const b = p.calls("/helpme/start")[0].body;
+    assert.deepEqual(b.videos, ["wan2.2-ti2v-5b"]); assert.deepEqual(b.models, []);
+  },
   async mlxGate(src) { // where the plan says MLX cannot run nothing of it is shown or sent
     const plan = PLAN(); plan.mlx = MLX_PLAN(false);
     const p = await boot0(src, { server: { plan } });
@@ -263,6 +287,7 @@ const PLANTS = {
   copyServerText: ["const ok = await copyText(text);", 'const ok = await copyText("");'],
   gpuNeedsAdapter: ["{ disabled: !gpuOk, describedby", "{ disabled: false, describedby"],
   extras: ["if (SEL.clip) body.clip = true;", ""],
+  videos: ["if (SEL.videos.size) body.videos = [...SEL.videos];", ""],
   mlxChoices: ["if (SEL.mlx.size) body.mlx = [...SEL.mlx];", ""],
   mlxGate: ["(PLAN && PLAN.mlx && PLAN.mlx.supported ? PLAN.mlx : {})", "(PLAN && PLAN.mlx ? PLAN.mlx : {})"],
 };

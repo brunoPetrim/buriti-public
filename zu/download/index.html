@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Isistimu</th><th data-i18n="b74d0d4b">Iprosesa</th><th data-i18n="2c3cafa4">Ifayela</th><th data-i18n="a7250206">Isimo</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel ne-AMD, ama-PC amaningi)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">yakhiwe futhi yaqalwa emshinini we-GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon nokunjalo)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">akuhlolwe: asikaze sisebenze kule sistimu</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon nokunjalo)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">yakhiwe futhi yaqalwa emshinini we-GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel ne-AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">yakhiwe futhi yaqalwa emshinini we-GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 noma entsha, amaseva e-ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">yakhiwe futhi yaqalwa emshinini we-GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 nasemva kwayo)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">yakhiwe futhi yaqalwa emshinini we-GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (ama-Mac amadala)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">yakhiwe emshinini we-GitHub, yaqalwa lapho ngesandla kuphela</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (ama-Mac amadala)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">yakhiwe futhi yaqalwa emshinini we-GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Ukuqala okokuqala</h2>
     <p data-i18n="843acae6" class="kicker">Amafayela awasayinwanga, ngakho isistimu yakho izokuxwayisa okokuqala. Lokho kulindelekile enguqulweni yokuhlola. Beka uhlelo efolda yalo: lakha ifolda ebizwa ngokuthi buriti-data eduze kwalo, enamamodeli akho nezingxoxo zakho ezifihliwe.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Londoloza ifayela efolda yalo bese uliqhafaza kabili.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Isiphequluli sakho sivula ikhasi le-Buriti. Ukusebenzisa umugqa womyalo, vula i-terminal kuleyo folda bese usebenzisa <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Vula i-terminal efolda lapho ulondoloze khona ifayela bese usebenzisa <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Liqale nge-<code translate="no">./buriti</code>. Ukubona ukuthi unayiphi i-Mac, vula imenyu ye-Apple bese ukhetha Mayelana Nale Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Vula i-terminal efolda lapho ulondoloze khona ifayela bese usebenzisa <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Okungazange kuhlolwe</h2>
     <ul>
       <li data-i18n="ec4f782d">Lezi yizinguqulo zokuhlola eziklanyelwe ukwandisa iqembu labahloli. Azisayinwanga noma zagunyazwa, futhi akukho ukubuyekeza okuzenzakalelayo: landa futhi ukuze uthole inguqulo entsha.</li>
-      <li data-i18n="ead80002">Izinguqulo zakhiwa yimishini ye-GitHub futhi ziqalwa lapho amasekhondi ambalwa. Akekho okhe asebenzise amafayela alandiwe kudeskithophu yangempela: isithonjana se-tray nenketho yokuqala nesistimu yizingxenye ezinethuba elikhulu lokudinga ukulungiswa.</li>
-      <li data-i18n="8aa703ee">I-Windows ARM64 ayikaze isebenze. I-macOS Intel iqalwa ngesandla kuphela ekuhloleni.</li>
+      <li data-i18n="d6ac5c2a">Izinguqulo zakhiwa yimishini ye-GitHub futhi ziqalwa lapho amasekhondi ambalwa. Abanye abantu sebesebenzise amafayela alandiwe kumakhompyutha abo futhi asebenze, kodwa akuzona zonke izinhlelo nezici ezisehlolwe: isithonjana se-tray nenketho yokuqala nesistimu yizingxenye ezinethuba elikhulu lokudinga ukulungiswa.</li>
       <li data-i18n="215f42d9">Amamodeli awafakiwe. Ukhetha elilodwa ohlwini lwangaphakathi kohlelo, noma ukhombe ifayela osenalo.</li>
       <li data-i18n="587b5c2d">Uma kukhona okuphukile, inkinobho yokubika inkinga ngaphakathi kohlelo ivula i-issue elungisiwe, futhi ikhasi lephrojekthi ku-GitHub yindawo yokubuza.</li>
     </ul>

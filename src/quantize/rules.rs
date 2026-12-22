@@ -4,7 +4,7 @@
 //! architecture this project cannot run. The counters (`i_attention_wv`, `i_ffn_down`) advance in the same order as
 //! ggml's: tensors sorted by (layer, name), and only for tensors that are allowed to be quantized.
 
-use super::{plant, QType};
+use super::{iq_plant::a38_iqq_plant, plant, QType};
 use crate::errcode::coded;
 use crate::native::gguf::Dtype;
 
@@ -158,8 +158,39 @@ pub struct State {
     pub i_attention_wv: usize,
     pub i_ffn_down: usize,
     pub has_tied_embeddings: bool,
-    /// an importance matrix was given (`qs.has_imatrix`): it changes the early `ffn_down` layers of IQ4_NL, Q4_0 and Q5_0
+    /// an importance matrix was given (`qs.has_imatrix`): it changes the early `ffn_down` layers of IQ4_NL, Q4_0 and Q5_0, and the
+    /// `attn_v` and `ffn_down` formats of IQ3_XXS
     pub has_imatrix: bool,
+    /// counters of the `ffn_gate` and `ffn_up` tensors (only IQ3_XS looks at them)
+    pub i_ffn_gate: usize,
+    pub i_ffn_up: usize,
+}
+
+/// `tensor_requires_imatrix` of llama.cpp: the formats that `llama-quantize` makes only with an importance matrix (the embedding table
+/// and the output matrix are exempt). IQ3_S, IQ4_NL and the K formats are not on the list.
+pub fn requires_imatrix(d: Dtype, name: &str) -> bool {
+    if name == "token_embd.weight" || name == "per_layer_token_embd.weight" || name == "output.weight" {
+        return false;
+    }
+    match d {
+        Dtype::IQ3XXS | Dtype::IQ2XXS | Dtype::IQ2XS | Dtype::IQ1M | Dtype::IQ1S => true,
+        Dtype::IQ2S => !a38_iqq_plant(24),
+        _ => false,
+    }
+}
+
+/// The layer of a tensor for the rules that look at it (`layer_info` of llama.cpp): the number in the name when the model has experts,
+/// the running counter otherwise.
+fn layer_info(hp: &Hparams, name: &str, counter: usize) -> Result<usize, String> {
+    if hp.n_expert > 1 {
+        let l = layer_of(name);
+        if l < 0 || l as usize >= hp.n_layer {
+            return Err(coded("err_quant_layer", &[name], format!("Could not determine the layer of tensor {name}.")));
+        }
+        Ok(l as usize)
+    } else {
+        Ok(counter)
+    }
 }
 
 fn use_more_bits(i: usize, n: usize) -> bool {
@@ -174,15 +205,53 @@ pub fn select(q: QType, name: &str, ne0: u64, cat: Cat, hp: &Hparams, st: &mut S
         let blck = new.block().0 as u64;
         if hp.arch == "falcon" || ne0 % blck != 0 {
             new = Dtype::Q8_0;
+        } else if matches!(q, IQ2XXS | IQ2XS | IQ3XXS | IQ1S | IQ2S | IQ2M | IQ1M) {
+            new = Dtype::Q5K;
         } else if new != Dtype::Q8_0 {
             new = Dtype::Q6K;
         }
     } else if cat == Cat::TokenEmbd {
-        // no change for these file types
+        match q {
+            IQ2XXS | IQ2XS | IQ1S | IQ1M => new = Dtype::Q2K,
+            IQ2S | IQ2M if !a38_iqq_plant(22) => new = Dtype::IQ3S,
+            IQ3XXS => new = Dtype::IQ3S,
+            _ => {} // no change for the other file types
+        }
+    } else if matches!(q, IQ2XXS | IQ2XS | IQ1S | IQ2S | IQ2M | IQ1M) {
+        // the 1 and 2 bit mixes: a few tensors get more bits, the rest keeps the format of the file type
+        let iq3_for_s = matches!(q, IQ2S | IQ2M);
+        if is_attn_v(cat) {
+            new = if hp.n_gqa >= 4 || hp.n_expert >= 4 {
+                Dtype::Q4K
+            } else if iq3_for_s {
+                Dtype::IQ3S
+            } else {
+                Dtype::Q2K
+            };
+            st.i_attention_wv += 1;
+        } else if hp.n_expert == 8 && cat == Cat::AttnK {
+            new = Dtype::Q4K;
+        } else if cat == Cat::FfnDown {
+            if st.i_ffn_down < hp.n_layer / 8 {
+                new = if iq3_for_s { Dtype::IQ3S } else { Dtype::Q2K };
+            }
+            st.i_ffn_down += 1;
+        } else if cat == Cat::AttnOutput {
+            if hp.n_expert == 8 {
+                new = Dtype::Q5K;
+            } else if matches!(q, IQ1S | IQ1M) && !a38_iqq_plant(23) {
+                new = Dtype::IQ2XXS;
+            } else if iq3_for_s {
+                new = Dtype::IQ3S;
+            }
+        }
     } else if is_attn_v(cat) {
         let wv_limit = if plant(4) { 3 } else { 2 }; // planted 4: Q3_K_M gives Q5_K to one attn_v tensor too many
         match q {
             Q2K => new = if hp.n_gqa >= 4 { Dtype::Q4K } else { Dtype::Q3K },
+            IQ3XXS => new = if hp.n_gqa >= 4 { Dtype::Q4K } else if !st.has_imatrix { Dtype::IQ3S } else { Dtype::IQ3XXS },
+            IQ3XS | IQ3S if hp.n_gqa >= 4 => new = Dtype::Q4K,
+            IQ3M => new = Dtype::Q4K,
             Q3KM => new = if st.i_attention_wv < wv_limit { Dtype::Q5K } else { Dtype::Q4K },
             Q3KL => new = Dtype::Q5K,
             IQ4NL if hp.n_gqa >= 4 => new = Dtype::Q5K,
@@ -200,21 +269,25 @@ pub fn select(q: QType, name: &str, ne0: u64, cat: Cat, hp: &Hparams, st: &mut S
     } else if cat == Cat::AttnK {
         if hp.n_expert == 8 {
             new = Dtype::Q8_0;
+        } else if q == IQ3XS {
+            new = Dtype::IQ3XXS;
+        } else if q == IQ3XXS {
+            new = Dtype::IQ2S;
+        }
+    } else if cat == Cat::AttnQ {
+        if q == IQ3XS {
+            new = Dtype::IQ3XXS;
+        } else if q == IQ3XXS {
+            new = Dtype::IQ2S;
         }
     } else if cat == Cat::FfnDown {
-        let i_layer = if hp.n_expert > 1 {
-            let l = layer_of(name);
-            if l < 0 || l as usize >= hp.n_layer {
-                return Err(coded("err_quant_layer", &[name], format!("Could not determine the layer of tensor {name}.")));
-            }
-            l as usize
-        } else {
-            st.i_ffn_down
-        };
+        let i_layer = layer_info(hp, name, st.i_ffn_down)?;
         let n_layer = hp.n_layer;
         let falcon = hp.arch == "falcon";
         match q {
             Q2K => new = Dtype::Q3K,
+            IQ3XXS if !st.has_imatrix => new = if i_layer < n_layer / 8 + a38_iqq_plant(21) as usize { Dtype::Q4K } else { Dtype::Q3K },
+            IQ3M if i_layer < n_layer / 8 || (hp.n_expert == 8 && use_more_bits(i_layer, n_layer)) => new = Dtype::Q4K,
             Q3KM => {
                 new = if i_layer < n_layer / 16 {
                     Dtype::Q5K
@@ -249,20 +322,41 @@ pub fn select(q: QType, name: &str, ne0: u64, cat: Cat, hp: &Hparams, st: &mut S
     } else if cat == Cat::AttnOutput {
         if hp.arch != "falcon" {
             if hp.n_expert == 8 {
-                if matches!(q, Q2K | Q3KS | Q3KM | IQ4NL | Q4KS | Q4KM) {
+                if matches!(q, Q2K | Q3KS | Q3KM | IQ4NL | Q4KS | Q4KM | IQ3XS | IQ3XXS | IQ3S | IQ3M) {
                     new = Dtype::Q5K;
                 }
             } else {
                 match q {
                     Q2K => new = Dtype::Q3K,
+                    IQ3XXS => new = Dtype::IQ3S,
                     Q3KM => new = Dtype::Q4K,
                     Q3KL => new = Dtype::Q5K,
+                    IQ3M => new = Dtype::Q4K,
                     _ => {}
                 }
             }
         } else if q == Q3KL {
             new = Dtype::Q4K;
         }
+    } else if cat == Cat::FfnGate {
+        // only IQ3_XS looks at the layer of these tensors (llama.cpp reads it for every file type and fails on a name without
+        // 'blk.N.'; here the other file types are left alone, as before)
+        if q == IQ3XS {
+            let i_layer = layer_info(hp, name, st.i_ffn_gate)?;
+            if i_layer >= hp.n_layer / 8 && i_layer < 7 * hp.n_layer / 8 {
+                new = Dtype::IQ3XXS;
+            }
+        }
+        st.i_ffn_gate += 1;
+    } else if cat == Cat::FfnUp {
+        if q == IQ3XS {
+            let counter = if a38_iqq_plant(25) { st.i_ffn_gate } else { st.i_ffn_up };
+            let i_layer = layer_info(hp, name, counter)?;
+            if i_layer >= hp.n_layer / 8 && i_layer < 7 * hp.n_layer / 8 {
+                new = Dtype::IQ3XXS;
+            }
+        }
+        st.i_ffn_up += 1;
     }
     Ok(new)
 }
@@ -279,6 +373,8 @@ pub fn fallback(target: Dtype, ne0: u64) -> (Dtype, bool) {
         Dtype::Q4K => Dtype::Q5_0,
         Dtype::Q5K => Dtype::Q5_1,
         Dtype::Q6K => Dtype::Q8_0,
+        // the lattice formats and IQ4_XS have blocks of 256: the block-32 substitute is IQ4_NL (`fallback_type_for`)
+        Dtype::IQ1S | Dtype::IQ1M | Dtype::IQ2XXS | Dtype::IQ2XS | Dtype::IQ2S | Dtype::IQ3XXS | Dtype::IQ3S | Dtype::IQ4XS => Dtype::IQ4NL,
         other => other, // a 32-block type has no smaller block to fall back to
     };
     if ne0 % (r.block().0 as u64) != 0 {

@@ -60,7 +60,7 @@ function renderSearchBar() {
   sel.onchange = () => { SRCH_N = sel.value; try { localStorage.setItem("buriti-search-n", SRCH_N); } catch {} };
   bar.replaceChildren(ico("folder", 16), h("span", { class: "chip ok", id: "srch-chip" }, t("srch_chip")), h("span", { class: "where" }, fmt(t("srch_active"), { path: SEARCH.path })),
     h("label", { for: "srch-n" }, t("srch_n_label")), sel,
-    h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); $("docs-btn").focus(); announce(t("srch_off_said")); } }, t("srch_off")));
+    h("button", { type: "button", class: "btn sec sm", onclick: () => { srchSet(null); focusAttach("docs-btn"); announce(t("srch_off_said")); } }, t("srch_off")));
 }
 
 // ---------- the dialog
@@ -318,5 +318,5 @@ $("srch-close").onclick = () => srchDlg().close();
 $("srch-choose").onclick = () => browseDocs(pickDocs);
 $("srch-attach").onclick = () => { srchDlg().close(); $("file-input").click(); };
 $("srch-job-x").onclick = () => post("/search/cancel").then(refreshSearch).catch(() => {});
-srchDlg().addEventListener("close", () => { if (!document.activeElement || document.activeElement === document.body) $("docs-btn").focus(); });
+srchDlg().addEventListener("close", () => { if (!document.activeElement || document.activeElement === document.body) focusAttach("docs-btn"); });
 renderSearch();

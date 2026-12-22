@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Pour utiliser un modèle que vous avez déjà, indiquez à Buriti le fichier <code>.gguf</code> ou un dossier MLX ou safetensors. Les fichiers sont utilisés là où ils se trouvent : <strong>rien n'est envoyé ni copié</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>État :</strong> en développement actif. Testé à la main sous Windows 10 x64. Lors d'un premier tour de CI sur des machines virtuelles (2026-12-06), le programme a aussi été compilé et exécuté sous <strong>Linux x86-64, Linux ARM64 et macOS Apple Silicon</strong> : le premier lancement et le dossier de profil, les téléchargements via un proxy et en TLS, un modèle de vision et la recherche dans les documents y ont réussi, dans les limites indiquées plus bas. Personne n'a utilisé l'application à la main sur ces systèmes, et Windows n'est pas dans la CI. Pas encore de binaires.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>État :</strong> en développement actif. Testé à la main sous Windows 10 x64. Lors d'un premier tour de CI sur des machines virtuelles (2026-12-06), le programme a aussi été compilé et exécuté sous <strong>Linux x86-64, Linux ARM64 et macOS Apple Silicon</strong> : le premier lancement et le dossier de profil, les téléchargements via un proxy et en TLS, un modèle de vision et la recherche dans les documents y ont réussi, dans les limites indiquées plus bas. Des versions de test non signées pour Windows, Linux et macOS sont sur la page de téléchargement, et d'autres personnes les ont déjà utilisées sur leur propre ordinateur et cela a fonctionné ; le programme n'a pas été vérifié à la main sur chaque système et chaque fonction, et Windows n'est pas dans la CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Testé à la main sur <strong>une seule machine Windows 10</strong>. Linux x86-64, Linux ARM64 et macOS Apple Silicon n'ont tourné que sur des machines virtuelles CI (runners partagés, surtout de petits modèles, pas de vrai GPU, aucune utilisation par une personne).</li>
       <li data-i18n="cfcb7821">La prise en charge du GPU n'a été mesurée que sur une carte d'entrée de gamme.</li>
-      <li data-i18n="43250925">Pas encore de binaires précompilés, d'installateur ni de signature de code.</li>
+      <li data-i18n="c44221d8">Les versions de test sont prêtes à télécharger, mais il n'y a pas encore d'installateur, de signature de code ni de mise à jour automatique.</li>
       <li data-i18n="91936da2">Les modèles MLX (macOS uniquement) ont été construits et testés sous Windows avec des fichiers de test ; de vrais modèles MLX Qwen3 ont tourné en CI sur un runner macOS, mais personne ne les a utilisés à la main sur un Mac.</li>
       <li data-i18n="01922383">Sur ARM64, le moteur maison n'a été mesuré que sur des machines CI partagées : sous Linux ARM, il a traité le prompt plus vite que llama.cpp et a généré à 80 à 85 % de sa vitesse ; sur un Apple M1 virtuel, il se situait entre 50 % et 111 %. Aucun vrai téléphone, Raspberry Pi, Mac ou machine Windows ARM n'a été testé par une personne.</li>
     </ul>

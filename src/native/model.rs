@@ -151,6 +151,7 @@ use super::{
     lora::{self, LoraSet},
     repack::{Kind32, Repacked},
     repack_ik::IkKind,
+    repack_iq::IqKind,
     f16::store_f16,
     kvq8::{self, quantize_row, KvView, Q8Blk, BLOCK_BYTES},
     vmath::{attend_group, gelu_mul, silu_mul},
@@ -391,6 +392,12 @@ impl Tensor {
     /// Reempacota este tensor (se for Q4_K ou Q6_K elegível); devolve os bytes do mmap que ficaram sem uso.
     /// `BURITI_NO_REPACK_Q6=1` deixa os Q6_K no layout original (diagnóstico).
     fn try_repack(&mut self, mm: &[u8]) -> usize {
+        // the lazy repack of the streamed experts (moe_stream.rs) keeps the IQ tensors in the plain layout
+        self.try_repack_with(mm, false)
+    }
+
+    /// `try_repack`; `iq_ok` = the memory rule of the IQ layout (`repack_iq::rule_allows`) said yes for this model.
+    fn try_repack_with(&mut self, mm: &[u8], iq_ok: bool) -> usize {
         if self.rep.is_some() {
             return 0;
         }
@@ -410,6 +417,12 @@ impl Tensor {
             Dtype::Q3K if super::repack_ik::enabled_ik(IkKind::Q3K) => Repacked::new_ik(IkKind::Q3K, &mm[self.off..self.off + n], self.rows, self.cols),
             // IQ4_NL (k10): the Q4_0 layout with the table kernel; switch BURITI_NO_REPACK_IQ4NL
             Dtype::IQ4NL if super::repack::enabled32(Kind32::Iq4Nl) => Repacked::new32(Kind32::Iq4Nl, &mm[self.off..self.off + n], self.rows, self.cols),
+            // the other IQ formats (round a38): adaptive, bit-identical to the plain kernels; the memory rule, the switch BURITI_NO_REPACK_IQ and the
+            // self-test with its fall back are in repack_iq.rs
+            d if iq_ok => match IqKind::of(d) {
+                Some(k) if super::repack_iq::enabled_iq(k) => Repacked::new_iq(k, &mm[self.off..self.off + n], self.rows, self.cols),
+                _ => None,
+            },
             _ => None,
         }
         .map(std::sync::Arc::new);
@@ -420,7 +433,13 @@ impl Tensor {
     /// the file and the copy resident together. Returns `(source bytes repacked, bytes released)`. An in-memory GGUF is left to
     /// the caller.
     fn repack_release(&mut self, g: &Gguf) -> (usize, usize) {
-        let b = self.try_repack(&g.mmap);
+        // the loaders of the other architectures keep the IQ tensors in the plain layout
+        self.repack_release_iq(g, false)
+    }
+
+    /// `repack_release` with the verdict of the memory rule of the IQ layout (`iq_ok`, see `iq_repack_decision`).
+    fn repack_release_iq(&mut self, g: &Gguf, iq_ok: bool) -> (usize, usize) {
+        let b = self.try_repack_with(&g.mmap, iq_ok);
         let mut freed = 0;
         if b > 0 {
             crate::native::loadmem::event('R', self.off);
@@ -1095,8 +1114,12 @@ impl Model {
             }
             let ok = l.wq.cols == n_embd && l.wq.rows == q_dim
                 && l.wk.rows == kv_dim && l.wv.rows == kv_dim
+                // PARSE-04: the input width of wk, wv and w_up too (a wrong one tripped a kernel assert, which aborts the process)
+                && (l.wk.cols == n_embd || crate::fsafe::a39_plant(32))
+                && (l.wv.cols == n_embd || crate::fsafe::a39_plant(32))
                 && l.wo.cols == q_dim && l.wo.rows == n_embd
                 && (l.moe.is_some() || (l.w_gate.cols == n_embd && l.w_gate.rows == n_ff
+                    && (l.w_up.cols == n_embd || crate::fsafe::a39_plant(32))
                     && l.w_up.rows == n_ff && l.w_down.cols == n_ff && l.w_down.rows == n_embd))
                 && l.attn_norm.len() == n_embd && l.ffn_norm.len() == n_embd
                 && (l.bq.is_empty() || l.bq.len() == q_dim)
@@ -1121,12 +1144,15 @@ impl Model {
         // only the tensors of an in-memory GGUF wait here; a mapped file releases each one as it is repacked (P26)
         let mut released: Vec<(usize, usize)> = Vec::new();
         let mut freed = 0usize;
+        // The IQ formats are repacked only when the free RAM holds the model, the growth of the copy and a margin (`repack_iq::rule_allows`); the
+        // log says how much memory that costs, the fit plan counts it too (`fit::iq_extra_mb`). `BURITI_NO_REPACK_IQ=1` keeps them plain.
+        let iq_ok = repack && iq_repack_decision(&layers, &g);
         if repack {
             let t0 = std::time::Instant::now();
             for l in layers.iter_mut() {
                 let experts = l.moe.iter_mut().flat_map(|m| m.experts.iter_mut().flat_map(|e| [&mut e.gate, &mut e.up, &mut e.down]));
                 for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down].into_iter().chain(l.muse.iter_mut().map(|m| &mut m.gate)).filter(|t| t.rows > 0).chain(experts) {
-                    let (b, f) = t.repack_release(&g);
+                    let (b, f) = t.repack_release_iq(&g, iq_ok);
                     if b > 0 {
                         n_rep += 1;
                         by_dtype[t.dtype as usize] += 1;
@@ -1420,13 +1446,21 @@ impl Model {
             // Q4_K reempacotado: grupos de 8 linhas, uma ativação (mesmas contas do x4/x8 do matmat)
             let a = act.expect("a repacked tensor needs an int8 activation");
             assert_eq!(out.len(), t.rows);
-            out.par_chunks_mut(16).enumerate().for_each(|(ci, chunk)| {
+            // a37: rows per task (BURITI_DECODE_ROWS, default 16 = two groups) and, with BURITI_SPIN_POOL_US, a pool whose threads spin between
+            // the many small jobs of one token instead of sleeping (rayon's workers do); both off = the rayon loop as before. Every group of 8
+            // rows is computed by the same call, so the bytes of `out` cannot depend on either.
+            let rows_per_task = super::armperf::decode_rows();
+            let groups_per_task = rows_per_task / 8;
+            let work = |ci: usize, chunk: &mut [f32]| {
                 for (gi, o8) in chunk.chunks_exact_mut(8).enumerate() {
                     let mut r = [[0f32; 8]; 1];
-                    rp.gemm::<1>(ci * 2 + gi, [a], &mut r);
+                    rp.gemm::<1>(ci * groups_per_task + gi, [a], &mut r);
                     o8.copy_from_slice(&r[0]);
                 }
-            });
+            };
+            if !super::armperf::spin_chunks_mut(out, rows_per_task, &work) {
+                out.par_chunks_mut(rows_per_task).enumerate().for_each(|(ci, chunk)| work(ci, chunk));
+            }
             let i = t.dtype as usize;
             MV_NS[i].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             MV_BYTES[i].fetch_add(rp.size_bytes() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -3289,6 +3323,44 @@ mod tests {
     }
 }
 
+/// The IQ tensors of the layers that the loader would repack: (how many, bytes of the plain layout, bytes of the repacked layout).
+fn iq_totals(layers: &[Layer]) -> (usize, u64, u64) {
+    let (mut n, mut src, mut dst) = (0usize, 0u64, 0u64);
+    for l in layers {
+        let experts = l.moe.iter().flat_map(|m| m.experts.iter().flat_map(|e| [&e.gate, &e.up, &e.down]));
+        for t in [&l.wq, &l.wk, &l.wv, &l.wo, &l.w_gate, &l.w_up, &l.w_down].into_iter().chain(l.muse.iter().map(|m| &m.gate)).filter(|t| t.rows > 0).chain(experts) {
+            if let Some((s, d)) = super::repack_iq::sizes(t.dtype, t.rows, t.cols) {
+                n += 1;
+                src += s as u64;
+                dst += d as u64;
+            }
+        }
+    }
+    (n, src, dst)
+}
+
+/// Decides, once per load, whether the IQ tensors of the model are repacked, and says so in the log (the extra memory included).
+fn iq_repack_decision(layers: &[Layer], g: &Gguf) -> bool {
+    let (n, src, dst) = iq_totals(layers);
+    if n == 0 {
+        return false;
+    }
+    if !super::repack_iq::can_run() {
+        return false;
+    }
+    let extra = super::repack_iq::extra_bytes(src, dst, g.mmap.is_map());
+    let (free, total) = super::repack_iq::ram_now();
+    let model = g.mmap.len() as u64;
+    let ok = super::repack_iq::rule_allows(free, total, model, extra);
+    let mb = |b: u64| b as f64 / 1_048_576.0;
+    if ok {
+        eprintln!("[native] IQ repack: {n} tensors, {:.1} MB -> {:.1} MB (+{:.1} MB of memory); free {:.0} MB, model {:.0} MB, margin {:.0} MB", mb(src), mb(dst), mb(extra), mb(free), mb(model), mb(super::repack_iq::margin_bytes(total)));
+    } else {
+        eprintln!("[native] IQ repack skipped (plain layout, no extra memory): it needs {:.0} MB free for the model, +{:.1} MB and the margin of {:.0} MB, {:.0} MB are free", mb(model), mb(extra), mb(super::repack_iq::margin_bytes(total)), mb(free));
+    }
+    ok
+}
+
 /// `out = W · xs` for `n` vectors over the mapped weights `mm` (the body of `Model::matmat`, free so that the encoder models can use it).
 pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
     // importance-matrix hook (src/imatrix/collect.rs): one relaxed load when no collector is installed; never changes xs outside a planted test
@@ -3324,6 +3396,17 @@ pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: u
                 // nas colunas 8g..8g+8 dos seus grupos (disjuntos entre tarefas).
                 let put = |tok: usize, r: &[f32; 8]| unsafe { std::ptr::copy_nonoverlapping(r.as_ptr(), optr.ptr().add(tok * rows_out + g * 8), 8) };
                 let mut i = 0;
+                // IQ layout: each block is decoded once for 32 tokens (the same bits as four passes of 8)
+                if rp.is_iq() && super::quant_ik_wide::width(t.dtype) > 8 {
+                    while i + 32 <= n {
+                        let mut r = [[0f32; 8]; 32];
+                        rp.gemm_wide(g, std::array::from_fn(|k| a(i + k)), &mut r);
+                        for k in 0..32 {
+                            put(i + k, &r[k]);
+                        }
+                        i += 32;
+                    }
+                }
                 while i + 8 <= n {
                     let mut r = [[0f32; 8]; 8];
                     rp.gemm::<8>(g, std::array::from_fn(|k| a(i + k)), &mut r);

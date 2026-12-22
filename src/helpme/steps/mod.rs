@@ -24,6 +24,7 @@ pub mod llama;
 pub mod machine;
 pub mod mlx;
 pub mod model;
+pub mod video;
 
 pub type R<T> = Result<T, String>;
 pub const STOPPED: &str = "stopped by the user";

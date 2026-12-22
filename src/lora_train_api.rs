@@ -400,14 +400,21 @@ pub(crate) fn coded_in_for(kind: &str, e: &str) -> JobErr {
     match crate::errcode::parse(e) {
         Some((code, args, en)) => {
             // `code` of a coded error from the trainer: keep it (the leak of a `&'static str` is avoided by mapping known codes)
+            let mut remapped = false;
             let code: &'static str = match code.as_str() {
                 "err_lora_arch" => "err_lora_arch",
                 "err_lora_no_answers" => "err_lora_no_answers",
                 "err_lora_ctx_rope" => "err_lora_ctx_rope",
                 "err_lora_compare_crashed" => "err_lora_compare_crashed",
                 "err_lora_inspect_crashed" => "err_lora_inspect_crashed",
-                _ => failed_for(kind, "").0,
+                _ => {
+                    remapped = true;
+                    failed_for(kind, "").0
+                }
             };
+            // the text of a code this route does not know can name another operation ("the training process stopped"): a comparison,
+            // a data check or an export says its own words (D424); training keeps the text it came with
+            let en = if remapped && kind != "train" { failed_for(kind, args.first().map(String::as_str).unwrap_or(&en)).1 } else { en };
             jerr(400, code, args, en)
         }
         None => {
@@ -624,6 +631,17 @@ mod a34_failed_wording_tests {
         // a known code passes through unchanged for every kind
         let known = crate::errcode::coded("err_lora_arch", &["x"], "arch x".to_string());
         assert_eq!(coded_in_for("export", &known).code, "err_lora_arch");
+    }
+
+    #[test]
+    fn a_comparison_never_says_training_even_for_a_code_it_does_not_map() {
+        // a child-crash text of the training arriving on the comparison route (D424): code and words follow the operation
+        let coded = crate::errcode::coded("err_lora_child_crashed", &["exit code 1"], "The training process stopped unexpectedly (exit code 1).".to_string());
+        let e = coded_in_for("compare", &coded);
+        assert_eq!(e.code, "err_lora_compare_failed");
+        assert!(!e.en.to_lowercase().contains("training") && e.en.contains("exit code 1"), "{}", e.en);
+        // the training keeps its own text
+        assert!(coded_in(&coded).en.contains("training process"));
     }
 
     #[test]

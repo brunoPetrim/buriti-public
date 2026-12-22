@@ -22,7 +22,10 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
     let loaded_name = crate::openai::model_id(&saved);
     let key = st.api_key.read().await.clone();
     let tmp = std::env::temp_dir().join(format!("buriti-helpme-{}", job.id));
-    let http = reqwest::Client::builder().no_proxy().build().unwrap_or_default();
+    // every request of the battery says so: the run log leaves them out (the battery has its own report)
+    let mut labels = reqwest::header::HeaderMap::new();
+    labels.insert(reqwest::header::HeaderName::from_static(crate::runlog::CLIENT_HEADER), reqwest::header::HeaderValue::from_static("helpme"));
+    let http = reqwest::Client::builder().no_proxy().default_headers(labels).build().unwrap_or_default();
     let ctx = Arc::new(Ctx { st: st.clone(), job: job.clone(), http, key, private, tmp: tmp.clone() });
 
     job.set_header(vec![
@@ -30,7 +33,7 @@ pub async fn run(st: Shared, job: Arc<Job>, private: crate::report::Private) {
         format!("Date (UTC): {}", utc_iso(job.started_unix)),
         format!("Options: installed models {:?}, to download {:?}, llama.cpp comparison {}, GPU tests {}", job.opts.models, job.opts.download, job.opts.llama, job.opts.gpu),
         format!("MLX folders: installed {:?}, to download {:?}", job.opts.mlx, job.opts.mlx_download),
-        format!("Photo search model: {}, image models: {:?}", job.opts.clip, job.opts.images),
+        format!("Photo search model: {}, image models: {:?}, video models: {:?}", job.opts.clip, job.opts.images, job.opts.videos),
     ]);
 
     let c2 = ctx.clone();
@@ -213,6 +216,7 @@ fn job_extra_names(o: &super::job::Options) -> Vec<String> {
         v.push(crate::photos::MODEL_NAME.to_string());
     }
     v.extend(o.images.iter().filter_map(|id| crate::imagegen::catalog::find(id)).map(|e| e.name.to_string()));
+    v.extend(o.videos.iter().filter_map(|id| crate::videogen::catalog::find(id)).map(|e| e.name.to_string()));
     v
 }
 
@@ -267,8 +271,8 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     }
     models.sort_by_key(|m| m.size);
     j.set_state("running");
-    j.progress(0, (models.len() + mlx_refs.len() + j.opts.images.len() + embedders.len()) as u32 +u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
-    if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && j.opts.images.is_empty() {
+    j.progress(0, (models.len() + mlx_refs.len() + j.opts.images.len() + j.opts.videos.len() + embedders.len()) as u32 +u32::from(j.opts.clip) + u32::from(j.opts.gpu) + u32::from(j.opts.llama));
+    if models.is_empty() && mlx_refs.is_empty() && !j.opts.clip && j.opts.images.is_empty() && j.opts.videos.is_empty() {
         j.item("models", Status::Fail, "models", "no model could be tested (a download failed or the models disappeared)", None);
     }
 
@@ -310,6 +314,10 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
     if !j.opts.images.is_empty() && !j.stopped() {
         ctx.stop_engine().await;
         steps::extra::image_models(ctx).await;
+    }
+    if !j.opts.videos.is_empty() && !j.stopped() {
+        ctx.stop_engine().await;
+        steps::video::run(ctx).await;
     }
     if !embedders.is_empty() && !j.stopped() {
         ctx.stop_engine().await;

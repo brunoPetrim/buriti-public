@@ -25,8 +25,59 @@
     box.hidden = false;
   }
 
+  // First-start steps: one tab per system (Windows, macOS, Linux). Without JavaScript the three cards stay visible.
+  function tabs(preferred) {
+    var wrap = document.getElementById("os-tabs");
+    if (!wrap || wrap.getAttribute("data-tabs")) return;
+    var cards = Array.prototype.slice.call(wrap.querySelectorAll(":scope > .card[data-os]"));
+    if (!cards.length) return;
+    wrap.setAttribute("data-tabs", "1");
+    var list = document.createElement("div");
+    list.className = "os-tablist";
+    list.setAttribute("role", "tablist");
+    var btns = [];
+    function select(i, focus) {
+      cards.forEach(function (c, k) {
+        var on = k === i;
+        c.hidden = !on;
+        btns[k].setAttribute("aria-selected", on ? "true" : "false");
+        btns[k].tabIndex = on ? 0 : -1;
+      });
+      if (focus) btns[i].focus();
+    }
+    cards.forEach(function (c, i) {
+      var h = c.querySelector("h3");
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("translate", "no");
+      b.id = "os-tab-" + c.getAttribute("data-os");
+      b.textContent = h ? h.textContent : c.getAttribute("data-os");
+      c.setAttribute("role", "tabpanel");
+      c.setAttribute("aria-labelledby", b.id);
+      if (h) h.hidden = true; // the tab already names the system
+      b.addEventListener("click", function () { select(i, false); });
+      b.addEventListener("keydown", function (e) {
+        var n = cards.length, to = -1;
+        if (e.key === "ArrowRight") to = (i + 1) % n;
+        else if (e.key === "ArrowLeft") to = (i + n - 1) % n;
+        else if (e.key === "Home") to = 0;
+        else if (e.key === "End") to = n - 1;
+        if (to >= 0) { e.preventDefault(); select(to, true); }
+      });
+      btns.push(b);
+      list.appendChild(b);
+    });
+    wrap.parentNode.insertBefore(list, wrap);
+    wrap.className = (wrap.className ? wrap.className + " " : "") + "os-panels";
+    var start = 0;
+    cards.forEach(function (c, i) { if (c.getAttribute("data-os") === preferred) start = i; });
+    select(start, false);
+  }
+
   function init() {
     var g = guess();
+    tabs(g ? g.os : "windows");
     if (!g) return;
     var id = g.os + "-" + (g.arm ? "arm64" : "x64");
     var uad = navigator.userAgentData;

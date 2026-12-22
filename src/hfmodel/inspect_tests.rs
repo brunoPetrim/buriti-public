@@ -126,7 +126,10 @@ fn architecture_vision_and_experts_each_have_their_own_reason() {
     assert_eq!(code(check_config(&cfg_of(|c| c["vision_config"] = json!({"depth": 2})))), "err_mlx_vision");
     assert_eq!(code(check_config(&cfg_of(|c| c["model_type"] = json!("qwen2_vl")))), "err_mlx_vision");
     // mixtures of experts
-    assert_eq!(code(check_config(&cfg_of(|c| { c["model_type"] = json!("qwen3_moe"); c["architectures"] = json!(["Qwen3MoeForCausalLM"]); c["num_experts"] = json!(8); }))), "err_mlx_moe");
+    // qwen3_moe is read since a39 (its own checks are in `moe_tests`); every other mixture of experts keeps its refusal
+    assert_eq!(code(check_config(&cfg_of(|c| { c["model_type"] = json!("qwen2_moe"); c["architectures"] = json!(["Qwen2MoeForCausalLM"]); c["num_experts"] = json!(8); }))), "err_mlx_moe");
+    assert_eq!(code(check_config(&cfg_of(|c| { c["model_type"] = json!("mixtral"); c["architectures"] = json!(["MixtralForCausalLM"]); c["num_local_experts"] = json!(8); }))), "err_mlx_moe");
+    assert_eq!(code(check_config(&cfg_of(|c| c["num_experts"] = json!(8)))), "err_mlx_moe", "a dense Qwen3 config that carries an experts key is still refused");
     assert_eq!(code(check_config(&cfg_of(|c| c["num_local_experts"] = json!(8)))), "err_mlx_moe");
     assert_eq!(code(check_config(&cfg_of(|c| c["architectures"] = json!(["MixtralForCausalLM"])))), "err_hf_arch", "Mixtral is refused by name even without an experts key");
     // the other supported families pass

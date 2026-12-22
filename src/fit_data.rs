@@ -245,6 +245,11 @@ pub fn row_for_mlx(id: &str) -> Option<Arch> {
         "qwen2.5-7b-instruct-4bit" => "qwen2.5-7b",
         "qwen2.5-coder-1.5b-instruct-4bit" => "qwen2.5-coder-1.5b",
         "qwen2.5-coder-7b-instruct-4bit" => "qwen2.5-coder-7b",
+        "qwen2.5-coder-3b-instruct-4bit" => return Some(Arch::dense("qwen2", 36, 2, 128, 32768)),
+        "qwen2.5-coder-14b-instruct-4bit" => return Some(Arch::dense("qwen2", 48, 8, 128, 32768)),
+        "qwen2.5-coder-32b-instruct-4bit" => return Some(Arch::dense("qwen2", 64, 8, 128, 32768)),
+        // Qwen3-Coder-30B-A3B (MoE): 48 layers, 4 KV heads of 128, trained context 262144 (config.json of the MLX repo); the weights come from the file size
+        "qwen3-coder-30b-a3b-instruct-4bit" => return Some(Arch::dense("qwen3moe", 48, 4, 128, 262144)),
         "llama-3.2-1b-instruct-4bit" => "llama3.2-1b",
         "llama-3.2-3b-instruct-4bit" => "llama3.2-3b",
         "meta-llama-3.1-8b-instruct-4bit" => "llama3.1-8b",

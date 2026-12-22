@@ -57,6 +57,8 @@ pub struct Server {
     child: Option<Child>,
     port: u16,
     http: reqwest::Client,
+    /// the `--api-key` the child was started with (NET-02: none of these children is open to anyone who finds the port)
+    key: Option<String>,
 }
 
 fn client() -> reqwest::Client {
@@ -93,7 +95,20 @@ pub fn args_for(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<OsSt
 impl Server {
     /// A server that is already running (tests).
     pub fn connect(port: u16) -> Server {
-        Server { child: None, port, http: client() }
+        Server { child: None, port, http: client(), key: None }
+    }
+
+    /// Same, for a server that wants the key (tests).
+    pub fn connect_with_key(port: u16, key: &str) -> Server {
+        Server { child: None, port, http: client(), key: Some(key.to_string()) }
+    }
+
+    /// Adds the key to a request to this child (the one place for the header of this module).
+    fn authed(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.key {
+            Some(k) => crate::engine::child_auth::authed(rb, k),
+            None => rb,
+        }
     }
 
     pub async fn spawn_kind(kind: Kind, bin: &Path, model: &Path, log: &Path) -> Result<Server, String> {
@@ -104,8 +119,12 @@ impl Server {
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
         let log_file = std::fs::File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
         let log_err = log_file.try_clone().map_err(|e| e.to_string())?;
+        let bin_owned = bin.to_path_buf();
+        tokio::task::spawn_blocking(move || crate::engine::integrity::verify_for_launch(&bin_owned)).await.map_err(|e| e.to_string())??; // SUP-02
+        let key = crate::engine::child_auth::new_secret()?;
         let mut cmd = Command::new(bin);
         cmd.args(args_for(kind, model, port, threads));
+        cmd.args(crate::engine::child_auth::key_args(&key));
         if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
             cmd.current_dir(dir); // the libraries sit next to the binary
         }
@@ -115,7 +134,7 @@ impl Server {
         crate::child_guard::before_spawn(&mut cmd);
         let child = cmd.spawn().map_err(|e| crate::errcode::coded("err_engine_start", &[&e.to_string()], format!("Failed to start the engine: {e}")))?;
         crate::child_guard::after_spawn(&child);
-        let mut s = Server { child: Some(child), port, http: client() };
+        let mut s = Server { child: Some(child), port, http: client(), key: Some(key) };
         s.wait_ready(START_TIMEOUT).await?;
         Ok(s)
     }
@@ -129,7 +148,7 @@ impl Server {
                     return Err(format!("the embedding engine exited ({code}) while loading the model"));
                 }
             }
-            if matches!(self.http.get(&url).timeout(Duration::from_secs(2)).send().await, Ok(r) if r.status().is_success()) {
+            if matches!(self.authed(self.http.get(&url).timeout(Duration::from_secs(2))).send().await, Ok(r) if r.status().is_success()) {
                 return Ok(());
             }
             if t0.elapsed() > limit {
@@ -143,8 +162,7 @@ impl Server {
     /// One vector per input, in order, L2-normalized (whatever the server did).
     pub async fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
         let r = self
-            .http
-            .post(format!("http://127.0.0.1:{}/v1/embeddings", self.port))
+            .authed(self.http.post(format!("http://127.0.0.1:{}/v1/embeddings", self.port)))
             .json(&json!({ "input": inputs, "model": "buriti-embed", "encoding_format": "float" }))
             .send()
             .await
@@ -161,8 +179,7 @@ impl Server {
     /// One relevance score per document, in order (D152). The server answers `results[{index, relevance_score}]`.
     pub async fn rerank(&self, query: &str, docs: &[String]) -> Result<(Vec<f32>, usize), String> {
         let r = self
-            .http
-            .post(format!("http://127.0.0.1:{}/rerank", self.port))
+            .authed(self.http.post(format!("http://127.0.0.1:{}/rerank", self.port)))
             .json(&json!({ "model": "buriti-rerank", "query": query, "documents": docs }))
             .send()
             .await

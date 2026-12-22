@@ -448,17 +448,36 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
     let dir = catalog::folder_of(&st.paths.models, e.id);
     let keep = if super::plant(11) { true } else { p.keep_prompt };
     let history_dir = st.paths.history.clone();
+    let rl = crate::runlog::current(); // the worker runs on another thread: the source of the request goes along
     let handle = tokio::task::spawn_blocking({
         let job = job.clone();
-        move || run(job, backend, dir, req, keep, history_dir, gallery)
+        move || run(job, backend, dir, req, keep, history_dir, gallery, rl)
     });
     Ok((job, handle))
 }
 
 /// The worker: runs the backend (a panic is an error, not a crash), encodes the PNG and records the end state.
-fn run(job: Arc<Job>, backend: Arc<dyn ImageBackend>, dir: std::path::PathBuf, req: GenRequest, keep_prompt: bool, history_dir: std::path::PathBuf, gallery: Gallery) {
+#[allow(clippy::too_many_arguments)]
+fn run(job: Arc<Job>, backend: Arc<dyn ImageBackend>, dir: std::path::PathBuf, req: GenRequest, keep_prompt: bool, history_dir: std::path::PathBuf, gallery: Gallery, rl: crate::runlog::Ctx) {
     // the log line names the model and the numbers, never the prompt
     let model = job.model();
+    // the run log: the model, the numbers and how it ended, never the prompt
+    let t0 = std::time::Instant::now();
+    let log_run = |outcome: &'static str, code: &str| {
+        if crate::runlog::enabled() {
+            let mut r = crate::runlog::Run::new("image");
+            (r.source, r.route) = (rl.source, rl.route);
+            r.model = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| model.clone());
+            r.model_id = model.clone();
+            r.engine = "own".to_string();
+            r.processor = "cpu".to_string();
+            r.total_ms = Some(t0.elapsed().as_millis() as u64);
+            r.extra = vec![("steps", f64::from(req.steps)), ("width", f64::from(req.width)), ("height", f64::from(req.height))];
+            r.outcome = outcome;
+            r.error_code = code.to_string();
+            crate::runlog::record(r);
+        }
+    };
     if super::plant(5) {
         crate::devpanel::log(format!("[imagegen] {model} {}x{}, {} steps: {}", req.width, req.height, req.steps, req.prompt));
     } else {
@@ -470,11 +489,19 @@ fn run(job: Arc<Job>, backend: Arc<dyn ImageBackend>, dir: std::path::PathBuf, r
     if job.cancel.load(Ordering::SeqCst) {
         job.finish("stopped", None, None);
         crate::devpanel::log(format!("[imagegen] {model} stopped"));
+        log_run("cancelled", "");
         return;
     }
+    let mut end: (&'static str, &str) = ("ok", "");
     match r {
-        Err(_) => job.finish("failed", Some(fail("the engine stopped unexpectedly".into())), None),
-        Ok(Err(e)) => job.finish("failed", Some(fail(e)), None),
+        Err(_) => {
+            end = ("error", "err_img_failed");
+            job.finish("failed", Some(fail("the engine stopped unexpectedly".into())), None)
+        }
+        Ok(Err(e)) => {
+            end = ("error", "err_img_failed");
+            job.finish("failed", Some(fail(e)), None)
+        }
         Ok(Ok(res)) => match png::encode(&res.rgb, res.width, res.height, keep_prompt.then_some(req.prompt.as_str())) {
             Ok(bytes) => {
                 if super::plant(9) {
@@ -501,9 +528,13 @@ fn run(job: Arc<Job>, backend: Arc<dyn ImageBackend>, dir: std::path::PathBuf, r
                 }
                 job.finish("done", None, Some(bytes))
             }
-            Err(e) => job.finish("failed", Some(fail(e)), None),
+            Err(e) => {
+                end = ("error", "err_img_failed");
+                job.finish("failed", Some(fail(e)), None)
+            }
         },
     }
+    log_run(end.0, end.1);
     if super::plant(5) {
         crate::devpanel::log(format!("[imagegen] {model} ended: {}", req.prompt));
     } else {

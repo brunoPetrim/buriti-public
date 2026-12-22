@@ -243,7 +243,7 @@ test("wiring: the menu button, the screen, the script, the route and the languag
   assert.ok(server.includes('.route("/recipes.js", get(|| async { js(web!("recipes.js")) }))'));
   assert.ok(server.includes(".merge(crate::recipes::api::routes())"));
   const lan = LF(fs.readFileSync(path.join(ROOT, "src", "lan.rs"), "utf8"));
-  assert.ok(lan.includes('path == "/api/recipes" || path.starts_with("/api/recipes/")'), "the gate treats the recipe routes as owner-only");
+  assert.ok(lan.includes('("/api/recipes", OWNER)'), "the gate treats the recipe routes as owner-only (a row of the allow-list table)");
 });
 
 test("accessibility rules of the project in the page source", () => {

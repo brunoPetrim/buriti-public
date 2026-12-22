@@ -125,14 +125,23 @@ fn by_golden_then_size(a: &(&'static CatalogEntry, bool), b: &(&'static CatalogE
     b.1.cmp(&a.1).then(a.0.size.cmp(&b.0.size))
 }
 
-/// Catalog models the own engine runs, not installed, that fit this machine and are small for it (the size cut grows with the memory; the
-/// recently added ones are always offered); those with a golden first. A model without a golden is listed too (`has_golden` false).
+/// Does the download list of the battery offer this catalog model on a computer with `ram_mb`? The models the own engine runs (verified, and
+/// since 2026-12-22 the EXPERIMENTAL ones too: the owner wants the battery to be how they are tried on other machines; the page marks them),
+/// in one file and without a vision projector, that are small for the machine.
+pub fn battery_candidate(e: &CatalogEntry, ram_mb: u64) -> bool {
+    let runs_on_the_own_engine = if super::plant(9) { e.native } else { catalog::own_engine_tries(e) }; // planted bug 9: experimental models are left out
+    offerable(e, ram_mb) && runs_on_the_own_engine && catalog::parts_for(e.id).is_none() && catalog::mmproj_for(e.id).is_none()
+}
+
+/// Catalog models the own engine runs (verified or experimental), not installed, that fit this machine and are small for it (the size cut
+/// grows with the memory; the recently added ones are always offered); those with a golden first. A model without a golden is listed too
+/// (`has_golden` false).
 pub async fn downloadable(st: &Shared) -> Vec<(&'static CatalogEntry, bool)> {
     let fc = fit_api::context(st, &Overrides { engine: Some("native".into()), processor: Some("cpu".into()), ..Default::default() }).await;
     let ram_mb = machine::basic(st).ram_mb;
     let mut v: Vec<(&'static CatalogEntry, bool)> = catalog::CATALOG
         .iter()
-        .filter(|e| offerable(e, ram_mb) && e.native && catalog::parts_for(e.id).is_none() && catalog::mmproj_for(e.id).is_none())
+        .filter(|e| battery_candidate(e, ram_mb))
         .filter(|e| !catalog::is_installed(&st.paths.models, e))
         .filter(|e| fc.catalog_json(e, &st.paths)["verdict"].as_str() != Some("no_fit"))
         .map(|e| (e, golden::by_sha(e.sha256).is_some()))
@@ -224,6 +233,7 @@ pub async fn build(st: &Shared) -> Value {
         (matches!(status.state, "ready" | "starting" | "sleeping") && !name.is_empty()).then_some(name)
     };
     let running = job::current(st.port).is_some_and(|j| j.is_active());
+    let (videos, videos_nofit) = super::steps::video::plan_rows(st.port, &st.paths.models);
     json!({
         "machine": {
             "os": b.os, "arch": b.arch, "cores": b.cores, "ram_mb": b.ram_mb, "free_disk_mb": b.free_disk_mb, "gpus": gpus,
@@ -235,6 +245,7 @@ pub async fn build(st: &Shared) -> Value {
             })).collect::<Vec<_>>(),
             "downloadable": dl.iter().map(|(e, g)| json!({
                 "id": e.id, "name": e.name, "size_mb": e.size / 1_048_576, "has_golden": g, "installed": false, "est_minutes": est_minutes_for(e.size),
+                "experimental": catalog::native_state(e) == "experimental",
             })).collect::<Vec<_>>(),
         },
         // MLX folders: the lists are empty (and `supported` false) where the gate says this system cannot run them; the battery then
@@ -259,6 +270,9 @@ pub async fn build(st: &Shared) -> Value {
             "id": e.id, "name": e.name, "size_mb": e.files.iter().map(|f| f.size).sum::<u64>() / 1_048_576,
             "fits": if crate::imagegen::api::fit_json(e, st.port)["verdict"] == "no_fit" { "nofit" } else { "fits" },
         })).collect::<Vec<_>>(),
+        // video models are never downloaded by the battery: only the installed ones whose tiny clip fits the memory; the others are named apart with the reason
+        "videos": videos,
+        "videos_nofit": videos_nofit,
         "llama": { "installed": st.paths.engine_binary().is_file(), "download_mb": LLAMA_DOWNLOAD_MB, "build": Value::Null },
         "gpu_available": gpu_available,
         "current_model": current,

@@ -18,11 +18,11 @@ const { spawnSync } = require("child_process");
 // id -> runner image, executable name, how it is packed. Linux and macOS are packed in .tar.gz so that the executable bit survives the download.
 const PLATFORMS = [
   { id: "windows-x64", label: "Windows x64", os: "windows-latest", exe: "buriti.exe", pack: "exe", file: "buriti-windows-x64.exe", tested: "ci" },
-  { id: "windows-arm64", label: "Windows ARM64", os: "windows-11-arm", exe: "buriti.exe", pack: "exe", file: "buriti-windows-arm64.exe", tested: "never" },
+  { id: "windows-arm64", label: "Windows ARM64", os: "windows-11-arm", exe: "buriti.exe", pack: "exe", file: "buriti-windows-arm64.exe", tested: "ci" },
   { id: "linux-x64", label: "Linux x64", os: "ubuntu-24.04", exe: "buriti", pack: "tgz", file: "buriti-linux-x64.tar.gz", tested: "ci" },
   { id: "linux-arm64", label: "Linux ARM64", os: "ubuntu-24.04-arm", exe: "buriti", pack: "tgz", file: "buriti-linux-arm64.tar.gz", tested: "ci" },
   { id: "macos-arm64", label: "macOS Apple Silicon", os: "macos-15", exe: "buriti", pack: "tgz", file: "buriti-macos-arm64.tar.gz", tested: "ci" },
-  { id: "macos-x64", label: "macOS Intel", os: "macos-15-intel", exe: "buriti", pack: "tgz", file: "buriti-macos-x64.tar.gz", tested: "by-hand" },
+  { id: "macos-x64", label: "macOS Intel", os: "macos-15-intel", exe: "buriti", pack: "tgz", file: "buriti-macos-x64.tar.gz", tested: "ci" },
 ];
 
 function matrix(list) {

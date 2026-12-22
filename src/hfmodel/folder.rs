@@ -67,6 +67,7 @@ pub fn selects_folder(s: &Settings) -> bool {
 pub fn resolve(paths: &Paths, s: &Settings) -> Result<PathBuf, String> {
     let dir = if !s.model_path.is_empty() {
         let p = Path::new(&s.model_path);
+        crate::fsafe::local_abs_path(p)?; // NET-07
         if s.model_path.contains('\0') || !p.is_absolute() {
             return Err(invalid(&s.model_path));
         }

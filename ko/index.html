@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">이미 가진 모델을 사용하려면 Buriti에 <code>.gguf</code> 파일이나 MLX 또는 safetensors 폴더를 지정하세요. 파일은 있는 그 자리에서 사용됩니다. <strong>업로드도 복사도 하지 않습니다</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>상태:</strong> 활발히 개발 중입니다. Windows 10 x64에서 직접 테스트했습니다. 가상 머신에서 진행한 첫 CI(2026-12-06)에서 이 프로그램은 <strong>Linux x86-64, Linux ARM64, macOS Apple Silicon</strong>에서도 빌드되고 실행되었습니다. 첫 실행과 프로필 폴더, 프록시와 TLS를 통한 다운로드, 비전 모델 하나, 문서 검색이 그곳에서 통과했으며, 아래에 적힌 한계 안에서입니다. 해당 시스템에서 직접 앱을 사용해 본 사람은 없고, Windows는 CI에 없습니다. 아직 바이너리는 없습니다.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>상태:</strong> 활발히 개발 중입니다. Windows 10 x64에서 직접 테스트했습니다. 가상 머신에서 진행한 첫 CI(2026-12-06)에서 이 프로그램은 <strong>Linux x86-64, Linux ARM64, macOS Apple Silicon</strong>에서도 빌드되고 실행되었습니다. 첫 실행과 프로필 폴더, 프록시와 TLS를 통한 다운로드, 비전 모델 하나, 문서 검색이 그곳에서 통과했으며, 아래에 적힌 한계 안에서입니다. 서명되지 않은 Windows, Linux, macOS용 테스트 빌드는 다운로드 페이지에 있으며, 다른 사람들이 이미 자신의 컴퓨터에서 사용해 봤고 잘 동작했습니다. 다만 모든 시스템과 기능을 직접 확인한 것은 아니며, Windows는 CI에 없습니다.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286"><strong>Windows 10 머신 한 대</strong>에서 직접 테스트했습니다. Linux x86-64, Linux ARM64, macOS Apple Silicon은 CI 가상 머신에서만 실행했습니다(공유 러너, 대부분 작은 모델, 실제 GPU 없음, 사람이 사용한 적 없음).</li>
       <li data-i18n="cfcb7821">GPU 지원은 보급형 카드 한 종에서만 측정했습니다.</li>
-      <li data-i18n="43250925">아직 미리 빌드된 바이너리, 설치 프로그램, 코드 서명이 없습니다.</li>
+      <li data-i18n="c44221d8">테스트 빌드는 다운로드할 수 있지만, 아직 설치 프로그램, 코드 서명, 자동 업데이트는 없습니다.</li>
       <li data-i18n="91936da2">MLX 모델(macOS 전용)은 Windows에서 테스트 파일로 빌드하고 테스트했습니다. 실제 Qwen3 MLX 모델은 CI의 macOS 러너에서 실행되었지만, Mac에서 직접 손으로 써 본 사람은 없습니다.</li>
       <li data-i18n="01922383">ARM64에서 자체 엔진은 공유 CI 머신에서만 측정했습니다. ARM Linux에서는 프롬프트를 llama.cpp보다 빠르게 처리했고 생성은 그 속도의 80~85%였습니다. 가상 Apple M1에서는 50%에서 111% 사이였습니다. 실제 휴대폰, Raspberry Pi, Mac, Windows ARM 머신은 사람이 테스트한 적이 없습니다.</li>
     </ul>

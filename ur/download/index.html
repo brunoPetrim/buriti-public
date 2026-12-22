@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">سسٹم</th><th data-i18n="b74d0d4b">پروسیسر</th><th data-i18n="2c3cafa4">فائل</th><th data-i18n="a7250206">حالت</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel اور AMD، زیادہ تر پی سی)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">GitHub کی مشین پر بنایا اور چلایا گیا</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon اور اس جیسے)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">جانچا نہیں گیا: اس سسٹم پر کبھی نہیں چلایا گیا</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon اور اس جیسے)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">GitHub کی مشین پر بنایا اور چلایا گیا</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel اور AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub کی مشین پر بنایا اور چلایا گیا</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 یا نیا، ARM سرور)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub کی مشین پر بنایا اور چلایا گیا</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 اور نئے)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub کی مشین پر بنایا اور چلایا گیا</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (پرانے Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">GitHub کی مشین پر بنایا گیا، وہاں صرف ہاتھ سے چلایا گیا</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (پرانے Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub کی مشین پر بنایا اور چلایا گیا</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">پہلی بار چلانا</h2>
     <p data-i18n="843acae6" class="kicker">فائلوں پر دستخط نہیں ہیں، اس لیے آپ کا سسٹم پہلی بار خبردار کرتا ہے۔ ٹیسٹ بلڈ میں یہ متوقع ہے۔ پروگرام کو اس کے اپنے فولڈر میں رکھیں: یہ اپنے برابر buriti-data نام کا فولڈر بناتا ہے، جس میں آپ کے ماڈل اور انکرپٹڈ چیٹس ہوتی ہیں۔</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">فائل کو اس کے اپنے فولڈر میں محفوظ کریں اور ڈبل کلک کریں۔</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">آپ کا براؤزر Buriti کے صفحے پر کھلتا ہے۔ کمانڈ لائن استعمال کرنے کے لیے اسی فولڈر میں ٹرمینل کھولیں اور <code translate="no">.\buriti-windows-x64.exe --help</code> چلائیں۔</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">جس فولڈر میں فائل محفوظ کی ہے وہاں ٹرمینل کھولیں اور <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code> چلائیں۔</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">اسے <code translate="no">./buriti</code> سے شروع کریں۔ یہ دیکھنے کے لیے کہ آپ کے پاس کون سا Mac ہے، Apple مینو کھولیں اور About This Mac چنیں۔</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">جس فولڈر میں فائل محفوظ کی ہے وہاں ٹرمینل کھولیں اور <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code> چلائیں۔</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">جو جانچا نہیں گیا</h2>
     <ul>
       <li data-i18n="ec4f782d">یہ ٹیسٹ بلڈ ہیں جن کا مقصد ٹیسٹرز کا حلقہ بڑھانا ہے۔ ان پر دستخط یا نوٹرائزیشن نہیں ہے، اور خودکار اپ ڈیٹ بھی نہیں: تازہ ترین بلڈ کے لیے دوبارہ ڈاؤن لوڈ کریں۔</li>
-      <li data-i18n="ead80002">بلڈ GitHub کی مشینیں بناتی ہیں اور وہاں چند سیکنڈ کے لیے چلاتی ہیں۔ ڈاؤن لوڈ کی ہوئی فائلیں ابھی کسی نے حقیقی ڈیسک ٹاپ پر استعمال نہیں کیں: ٹرے آئیکن اور سسٹم کے ساتھ شروع ہونے کا آپشن وہ حصے ہیں جنہیں سب سے زیادہ درستی کی ضرورت پڑ سکتی ہے۔</li>
-      <li data-i18n="8aa703ee">Windows ARM64 کبھی نہیں چلا۔ macOS Intel ٹیسٹوں میں صرف ہاتھ سے چلایا جاتا ہے۔</li>
+      <li data-i18n="d6ac5c2a">بلڈ GitHub کی مشینیں بناتی ہیں اور وہاں چند سیکنڈ کے لیے چلاتی ہیں۔ دوسرے لوگ ڈاؤن لوڈ کی ہوئی فائلیں اپنے کمپیوٹروں پر پہلے ہی استعمال کر چکے ہیں اور وہ چلیں، لیکن ابھی ہر سسٹم اور ہر فیچر کی جانچ نہیں ہوئی: ٹرے آئیکن اور سسٹم کے ساتھ شروع ہونے کا آپشن وہ حصے ہیں جنہیں سب سے زیادہ درستی کی ضرورت پڑ سکتی ہے۔</li>
       <li data-i18n="215f42d9">ماڈل شامل نہیں ہیں۔ آپ پروگرام کے اندر کیٹلاگ سے ایک چنتے ہیں، یا اپنی پہلے سے موجود فائل کی طرف اشارہ کرتے ہیں۔</li>
       <li data-i18n="587b5c2d">اگر کچھ خراب ہو جائے تو پروگرام کے اندر Report a problem کا بٹن ایک تیار شدہ ایشو کھولتا ہے، اور سوال پوچھنے کی جگہ GitHub پر پروجیکٹ کا صفحہ ہے۔</li>
     </ul>

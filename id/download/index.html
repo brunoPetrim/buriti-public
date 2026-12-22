@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Sistem</th><th data-i18n="b74d0d4b">Prosesor</th><th data-i18n="2c3cafa4">File</th><th data-i18n="a7250206">Status</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel dan AMD, kebanyakan PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">dibangun dan dijalankan di mesin GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon dan sejenisnya)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">tidak diuji: belum pernah dijalankan di sistem ini</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon dan sejenisnya)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">dibangun dan dijalankan di mesin GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel dan AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">dibangun dan dijalankan di mesin GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 atau lebih baru, server ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">dibangun dan dijalankan di mesin GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 dan yang lebih baru)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">dibangun dan dijalankan di mesin GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac lama)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">dibangun di mesin GitHub, hanya dijalankan di sana secara manual</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac lama)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">dibangun dan dijalankan di mesin GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Pertama kali dijalankan</h2>
     <p data-i18n="843acae6" class="kicker">File ini tidak ditandatangani, jadi sistem Anda memberi peringatan saat pertama kali. Itu wajar untuk build uji. Taruh program di foldernya sendiri: program membuat folder bernama buriti-data di sebelahnya, berisi model dan obrolan terenkripsi Anda.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Simpan file di foldernya sendiri lalu klik dua kali.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Browser Anda membuka halaman Buriti. Untuk memakai command line, buka terminal di folder itu dan jalankan <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Buka terminal di folder tempat Anda menyimpan file lalu jalankan <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Jalankan dengan <code translate="no">./buriti</code>. Untuk melihat Mac apa yang Anda punya, buka menu Apple lalu pilih Tentang Mac Ini.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Buka terminal di folder tempat Anda menyimpan file lalu jalankan <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Yang belum diuji</h2>
     <ul>
       <li data-i18n="ec4f782d">Ini build uji untuk memperluas kelompok penguji. Belum ditandatangani atau dinotarisasi, dan tidak ada pembaruan otomatis: unduh lagi untuk mendapatkan build terbaru.</li>
-      <li data-i18n="ead80002">Build dibuat oleh mesin GitHub dan dijalankan di sana selama beberapa detik. Belum ada yang memakai file yang diunduh di desktop sungguhan: ikon tray dan opsi mulai bersama sistem adalah bagian yang paling mungkin perlu diperbaiki.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 belum pernah dijalankan. macOS Intel hanya dijalankan manual dalam pengujian.</li>
+      <li data-i18n="d6ac5c2a">Build dibuat oleh mesin GitHub dan dijalankan di sana selama beberapa detik. Orang lain sudah memakai file yang diunduh di komputer mereka sendiri dan berhasil, tetapi belum semua sistem dan fitur teruji: ikon tray dan opsi mulai bersama sistem adalah bagian yang paling mungkin perlu diperbaiki.</li>
       <li data-i18n="215f42d9">Model tidak disertakan. Anda memilih satu dari katalog di dalam program, atau menunjuk file yang sudah Anda miliki.</li>
       <li data-i18n="587b5c2d">Jika ada yang rusak, tombol Laporkan masalah di dalam program membuka isu yang sudah disiapkan, dan halaman proyek di GitHub adalah tempat untuk bertanya.</li>
     </ul>

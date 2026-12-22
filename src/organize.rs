@@ -274,7 +274,7 @@ impl OrganizeStore {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        crate::fsafe::write_atomic(&self.path, &out).map_err(|e| e.to_string())
+        crate::fsafe::write_atomic_private(&self.path, &out).map_err(|e| e.to_string())
     }
 
     /// Load, change, save: one at a time, across threads AND across Buriti instances that share the data folder (a lock on

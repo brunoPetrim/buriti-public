@@ -137,7 +137,7 @@
         <p data-i18n="8dbd9bd0">To use a model you already have, point Buriti at the <code>.gguf</code> file or at an MLX or safetensors folder. Files are used where they are: <strong>nothing is uploaded or copied</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> in active development. Tested by hand on Windows 10 x64. In a first CI round on virtual machines (2026-12-06) the program also built and ran on <strong>Linux x86-64, Linux ARM64 and macOS Apple Silicon</strong>: first run and profile folder, downloads through a proxy and over TLS, one vision model and document search passed there, within the limits listed below. Nobody has used the app by hand on those systems, and Windows is not in CI. No binaries yet.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Status:</strong> in active development. Tested by hand on Windows 10 x64. In a first CI round on virtual machines (2026-12-06) the program also built and ran on <strong>Linux x86-64, Linux ARM64 and macOS Apple Silicon</strong>: first run and profile folder, downloads through a proxy and over TLS, one vision model and document search passed there, within the limits listed below. Unsigned test builds for Windows, Linux and macOS are on the Download page, and other people have already used them on their own computers and it worked; the program has not been checked by hand on every system and feature, and Windows is not in CI.</div>
   </div>
 </section>
 
@@ -747,7 +747,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Tested by hand on <strong>one Windows 10 machine</strong>. Linux x86-64, Linux ARM64 and macOS Apple Silicon ran only in CI virtual machines (shared runners, mostly small models, no real GPU, no use by a person).</li>
       <li data-i18n="cfcb7821">GPU support was measured on one low-end card only.</li>
-      <li data-i18n="43250925">No pre-built binaries, installer or code signing yet.</li>
+      <li data-i18n="c44221d8">Test builds are ready to download, but there is no installer, no code signing and no automatic update yet.</li>
       <li data-i18n="91936da2">MLX models (macOS only) were built and tested on Windows with test files; real Qwen3 MLX models ran in CI on a macOS runner, but nobody has used them by hand on a Mac.</li>
       <li data-i18n="01922383">On ARM64 the own engine was measured only on shared CI machines: on ARM Linux it processed the prompt faster than llama.cpp and generated at 80 to 85% of its speed; on a virtual Apple M1 it was between 50% and 111%. No real phone, Raspberry Pi, Mac or Windows ARM machine was tested by a person.</li>
     </ul>

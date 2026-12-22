@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">系统</th><th data-i18n="b74d0d4b">处理器</th><th data-i18n="2c3cafa4">文件</th><th data-i18n="a7250206">状态</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64（Intel 和 AMD，大多数 PC）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">在 GitHub 的机器上构建并启动过</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64（Snapdragon 及类似芯片）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">未测试：从未在此系统上运行过</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64（Snapdragon 及类似芯片）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">在 GitHub 的机器上构建并启动过</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64（Intel 和 AMD）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">在 GitHub 的机器上构建并启动过</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64（Raspberry Pi 4 或更新机型、ARM 服务器）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">在 GitHub 的机器上构建并启动过</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon（M1 及更新）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">在 GitHub 的机器上构建并启动过</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel（较旧的 Mac）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">在 GitHub 的机器上构建，仅在测试中手动启动过</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel（较旧的 Mac）</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">在 GitHub 的机器上构建并启动过</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">首次启动</h2>
     <p data-i18n="843acae6" class="kicker">这些文件没有签名，所以系统第一次运行时会发出警告。这对测试版是正常的。请把程序放进它自己的文件夹：它会在旁边创建一个名为 buriti-data 的文件夹，里面是你的模型和加密的聊天记录。</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">把文件保存到它自己的文件夹，然后双击运行。</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">浏览器会打开 Buriti 页面。要使用命令行，请在该文件夹中打开终端并运行 <code translate="no">.\buriti-windows-x64.exe --help</code>。</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">在保存文件的文件夹中打开终端，运行 <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>。</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">用 <code translate="no">./buriti</code> 启动。要查看你用的是哪种 Mac，请打开苹果菜单并选择“关于本机”。</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">在保存文件的文件夹中打开终端，运行 <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>。</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">尚未测试的内容</h2>
     <ul>
       <li data-i18n="ec4f782d">这些测试版是为了扩大测试者的范围。它们没有签名，也没有经过公证，并且没有自动更新：要获取最新版本，请重新下载。</li>
-      <li data-i18n="ead80002">这些构建由 GitHub 的机器完成，并在那里启动几秒钟。还没有人在真实的桌面上使用过下载的文件：托盘图标和随系统启动的选项是最可能需要修复的部分。</li>
-      <li data-i18n="8aa703ee">Windows ARM64 从未运行过。macOS Intel 在测试中只是手动启动过。</li>
+      <li data-i18n="d6ac5c2a">这些构建由 GitHub 的机器完成，并在那里启动几秒钟。已经有其他人在自己的电脑上使用过下载的文件，并且运行正常，但并非每个系统和功能都已覆盖：托盘图标和随系统启动的选项是最可能需要修复的部分。</li>
       <li data-i18n="215f42d9">不包含模型。你可以在程序内的目录中选择一个，或指向你已有的文件。</li>
       <li data-i18n="587b5c2d">如果出了问题，程序内的“报告问题”按钮会打开一个已准备好的 issue，向项目提问请到 GitHub 上的项目页面。</li>
     </ul>

@@ -5,15 +5,18 @@
 //! É experimental e mais lento que o llama.cpp.
 
 mod audio;
+mod armperf; // ARM64 performance candidates behind default-off switches (a37, docs/CI.md perf-arm)
 pub(crate) mod f16;
 pub(crate) mod kvq8;
-mod ggml_tables;
+pub(crate) mod ggml_tables; // the IQ tables are also read by the tests of the IQ quantizers (src/quantize/tests_iq.rs)
 pub(crate) mod gguf;
 mod gguf_split;
 pub(crate) mod hidden_tap;
 mod splitmap;
 #[cfg(test)]
 mod gguf_split_tests;
+#[cfg(test)]
+mod a39_tests; // round a39 security fixes: GGUF array bounds, layer shape check (PARSE-03, PARSE-04)
 mod kernels;
 mod mxfp4;
 pub(crate) mod lora;
@@ -24,6 +27,7 @@ pub(crate) mod model;
 pub(crate) mod quant;
 mod repack;
 mod repack_ik;
+pub(crate) mod repack_iq; // the IQ formats in 8-row interleaved blocks, adaptive (A38)
 mod loadmem;
 mod slots;
 mod warm;

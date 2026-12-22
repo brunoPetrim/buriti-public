@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Para gamitin ang model na mayroon ka na, ituro ang Buriti sa <code>.gguf</code> na file o sa folder na MLX o safetensors. Ginagamit ang mga file kung nasaan sila: <strong>walang ina-upload o kinokopya</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Katayuan:</strong> aktibong binubuo. Manu-manong sinubukan sa Windows 10 x64. Sa unang round ng CI sa mga virtual machine (2026-12-06), nai-build at tumakbo rin ang programa sa <strong>Linux x86-64, Linux ARM64 at macOS Apple Silicon</strong>: ang unang takbo at folder ng profile, mga download sa pamamagitan ng proxy at sa TLS, isang vision model, at paghahanap sa dokumento ay pumasa doon, sa loob ng mga limitasyong nakalista sa ibaba. Wala pang gumamit ng app nang mano-mano sa mga sistemang iyon, at wala ang Windows sa CI. Wala pang mga binary.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Katayuan:</strong> aktibong binubuo. Manu-manong sinubukan sa Windows 10 x64. Sa unang round ng CI sa mga virtual machine (2026-12-06), nai-build at tumakbo rin ang programa sa <strong>Linux x86-64, Linux ARM64 at macOS Apple Silicon</strong>: ang unang takbo at folder ng profile, mga download sa pamamagitan ng proxy at sa TLS, isang vision model, at paghahanap sa dokumento ay pumasa doon, sa loob ng mga limitasyong nakalista sa ibaba. Ang mga unsigned na test build para sa Windows, Linux at macOS ay nasa pahina ng Download, at may iba nang gumamit ng mga ito sa sarili nilang computer at gumana ito; hindi pa manu-manong nasusuri ang programa sa bawat system at feature, at wala ang Windows sa CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Sinubok nang mano-mano sa <strong>isang Windows 10 na makina</strong>. Ang Linux x86-64, Linux ARM64 at macOS Apple Silicon ay tumakbo lang sa mga CI virtual machine (shared runner, karamihan maliliit na model, walang totoong GPU, walang taong gumamit).</li>
       <li data-i18n="cfcb7821">Nasukat ang suporta sa GPU sa isang mababang uri ng card lang.</li>
-      <li data-i18n="43250925">Wala pang pre-built na binary, installer, o code signing.</li>
+      <li data-i18n="c44221d8">Handa nang i-download ang mga test build, ngunit wala pang installer, code signing at awtomatikong update.</li>
       <li data-i18n="91936da2">Ang mga MLX model (macOS lang) ay binuo at sinubukan sa Windows gamit ang mga test file; tumakbo ang totoong Qwen3 MLX models sa CI sa isang macOS runner, ngunit wala pang gumamit sa mga ito nang mano-mano sa Mac.</li>
       <li data-i18n="01922383">Sa ARM64, sa mga shared CI machine lang nasukat ang sariling engine: sa ARM Linux, mas mabilis nitong naproseso ang prompt kaysa sa llama.cpp at nag-generate sa 80 hanggang 85% ng bilis nito; sa isang virtual na Apple M1, nasa pagitan ito ng 50% at 111%. Walang totoong telepono, Raspberry Pi, Mac o Windows ARM na makina ang sinubok ng isang tao.</li>
     </ul>

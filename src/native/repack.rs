@@ -57,6 +57,8 @@ pub struct Repacked {
     k32: Option<Kind32>,
     /// Q2_K / Q3_K (task k10, `repack_ik.rs`): results bit-identical to the original layout
     ik: Option<super::repack_ik::IkKind>,
+    /// The IQ formats (round a38, `repack_iq.rs`): results bit-identical to the original layout; adaptive (see the memory rule there)
+    iq: Option<super::repack_iq::IqKind>,
     /// ARM64 (`kernels/neon_repack.rs`): Q4_K or Q6_K in the 8-row interleaved layout of that file, and the kernel flavor
     /// (`sdot` or `smmla`) chosen when the tensor was repacked. `None` everywhere on x86-64.
     #[cfg_attr(not(any(target_arch = "aarch64", test)), allow(dead_code))]
@@ -572,7 +574,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, arm: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, iq: None, arm: None })
     }
 
     /// Como `new`, para linhas Q5_K (176 bytes por bloco de 256). Mesma elegibilidade (D84).
@@ -591,7 +593,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group_k::<true>(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: true, k32: None, ik: None, arm: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: true, k32: None, ik: None, iq: None, arm: None })
     }
 
     /// Como `new`, para linhas Q6_K (210 bytes por bloco de 256). Mesma elegibilidade.
@@ -610,7 +612,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group6(rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: true, q5: false, k32: None, ik: None, arm: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: true, q5: false, k32: None, ik: None, iq: None, arm: None })
     }
 
     /// Q2_K or Q3_K rows (`data` = the original rows, contiguous) repacked into groups of 8 rows (`repack_ik.rs`). `None` if the
@@ -631,7 +633,66 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             super::repack_ik::repack_group_ik(kind, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: Some(kind), arm: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: Some(kind), iq: None, arm: None })
+    }
+
+    /// IQ rows (`data` = the original rows, contiguous) repacked into groups of 8 rows (`repack_iq.rs`). `None` if the CPU lacks AVX2/FMA/F16C
+    /// or the shape is not eligible (rows a multiple of 8, columns a multiple of 256). Does not read the switches or run the self-test (that
+    /// is `repack_iq::enabled_iq`, asked by the loader).
+    pub fn new_iq(kind: super::repack_iq::IqKind, data: &[u8], rows: usize, cols: usize) -> Option<Repacked> {
+        if !cpu_ok() || !Self::eligible(rows, cols) {
+            return None;
+        }
+        let nb = cols / QK;
+        let row_bytes = nb * kind.src_block();
+        assert!(data.len() >= rows * row_bytes);
+        let gb = nb * kind.bb(); // a multiple of 32
+        let mut buf = vec![Chunk([0; 32]); rows / 8 * gb / 32];
+        // SAFETY: same as `new`.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, buf.len() * 32) };
+        bytes.par_chunks_mut(gb).enumerate().for_each(|(g, out)| {
+            let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
+            super::repack_iq::repack_group_iq(kind, rws, nb, out);
+        });
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, iq: Some(kind), arm: None })
+    }
+
+    /// Is this one of the IQ layouts (the matmul then uses the wide pass of 32 activations, `gemm_wide`)?
+    pub fn is_iq(&self) -> bool {
+        self.iq.is_some()
+    }
+
+    /// 32 activations in one pass over group `g` of an IQ layout (the weights of each block are decoded once for all 32); `out[k][r]` is
+    /// row `r` times activation `k`, bit-identical to four passes of `gemm::<8>`. Panics when the layout is not an IQ one.
+    pub fn gemm_wide(&self, g: usize, a: [&Act; 32], out: &mut [[f32; 8]; 32]) {
+        let kind = self.iq.expect("gemm_wide needs an IQ layout");
+        self.gemm_iq::<32>(kind, g, a, out);
+        // planted defect 10: the last two slots of the pass are swapped
+        if super::quant_ik::plant38(10) {
+            out.swap(30, 31);
+        }
+    }
+
+    /// The IQ product of group `g` (see `gemm`): same contract, the layout and kernel of `repack_iq.rs`.
+    #[inline]
+    fn gemm_iq<const N: usize>(&self, kind: super::repack_iq::IqKind, g: usize, a: [&Act; N], out: &mut [[f32; 8]; N]) {
+        let gb = self.nb * kind.bb();
+        let w = &self.bytes()[g * gb..(g + 1) * gb]; // checks the group bounds
+        for x in &a {
+            assert!(x.q.len() >= self.nb * QK && x.d.len() >= self.nb, "activation too short");
+            assert!(x.bsums.len() >= self.nb * 16, "activation without the sums of 16 (bsums)");
+        }
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: an IQ `Repacked` only exists if the CPU has AVX2, FMA and F16C (`new_iq`); `w` is a whole group of `nb` blocks and the
+        // activations have at least `nb` blocks of q, d and bsums (checked above).
+        unsafe {
+            super::repack_iq::x86::gemm_dispatch::<N>(kind, w.as_ptr(), self.nb, &a, out)
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = (w, out);
+            unreachable!("an IQ Repacked does not exist outside x86-64")
+        }
     }
 
     /// ARM64: Q4_K or Q6_K rows (`data` = the original rows, contiguous) repacked into groups of 8 rows in the layout of
@@ -687,7 +748,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             super::kernels::neon_repack::repack_group(kind, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, arm: Some((kind, fl)) })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: None, ik: None, iq: None, arm: Some((kind, fl)) })
     }
 
     /// The ARM64 product of group `g` (see `gemm`): same contract, different layout and kernels.
@@ -728,7 +789,7 @@ impl Repacked {
             let rws: [&[u8]; 8] = std::array::from_fn(|r| &data[(g * 8 + r) * row_bytes..(g * 8 + r + 1) * row_bytes]);
             repack_group32(kind, rws, nb, out);
         });
-        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: Some(kind), ik: None, arm: None })
+        Some(Repacked { buf, nrows: rows, nb, q6: false, q5: false, k32: Some(kind), ik: None, iq: None, arm: None })
     }
 
     pub fn rows(&self) -> usize {
@@ -755,6 +816,9 @@ impl Repacked {
         #[cfg(any(target_arch = "aarch64", test))]
         if let Some((kind, fl)) = self.arm {
             return self.gemm_arm::<N>(kind, fl, g, a, out);
+        }
+        if let Some(kind) = self.iq {
+            return self.gemm_iq::<N>(kind, g, a, out);
         }
         let gb = self.nb * if let Some(k) = self.ik { k.bb() } else if self.q6 { BB6 } else if self.q5 { BB5 } else { BB };
         let w = &self.bytes()[g * gb..(g + 1) * gb]; // confere o limite do grupo

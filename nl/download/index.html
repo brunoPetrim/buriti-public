@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Systeem</th><th data-i18n="b74d0d4b">Processor</th><th data-i18n="2c3cafa4">Bestand</th><th data-i18n="a7250206">Status</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel en AMD, de meeste pc's)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">gebouwd en gestart op een GitHub-machine</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon en vergelijkbaar)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">niet getest: nog nooit op dit systeem gedraaid</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon en vergelijkbaar)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">gebouwd en gestart op een GitHub-machine</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel en AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">gebouwd en gestart op een GitHub-machine</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 of nieuwer, ARM-servers)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">gebouwd en gestart op een GitHub-machine</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 en nieuwer)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">gebouwd en gestart op een GitHub-machine</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (oudere Macs)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">gebouwd op een GitHub-machine, daar alleen met de hand gestart</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (oudere Macs)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">gebouwd en gestart op een GitHub-machine</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Eerste start</h2>
     <p data-i18n="843acae6" class="kicker">De bestanden zijn niet ondertekend, dus je systeem waarschuwt je de eerste keer. Dat is te verwachten bij een testversie. Zet het programma in een eigen map: het maakt ernaast een map buriti-data aan, met je modellen en je versleutelde chats.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Bewaar het bestand in een eigen map en dubbelklik erop.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Je browser opent de Buriti-pagina. Om de opdrachtregel te gebruiken, open je in die map een terminal en voer je <code translate="no">.\buriti-windows-x64.exe --help</code> uit.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Open een terminal in de map waar je het bestand hebt bewaard en voer <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code> uit.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Start het met <code translate="no">./buriti</code>. Om te zien welke Mac je hebt, open je het Apple-menu en kies je Over deze Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Open een terminal in de map waar je het bestand hebt bewaard en voer <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code> uit.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Wat niet is getest</h2>
     <ul>
       <li data-i18n="ec4f782d">Dit zijn testversies bedoeld om de groep testers te vergroten. Ze zijn niet ondertekend of genotariseerd en er is geen automatische update: download opnieuw om de nieuwste build te krijgen.</li>
-      <li data-i18n="ead80002">De builds worden door GitHub-machines gemaakt en daar een paar seconden gestart. Nog niemand heeft de gedownloade bestanden op een echt bureaublad gebruikt: het systeemvakpictogram en de optie om met het systeem te starten zijn de onderdelen die het meest waarschijnlijk reparaties nodig hebben.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 heeft nog nooit gedraaid. macOS Intel wordt in de tests alleen met de hand gestart.</li>
+      <li data-i18n="d6ac5c2a">De builds worden door GitHub-machines gemaakt en daar een paar seconden gestart. Andere mensen hebben de gedownloade bestanden al op hun eigen computers gebruikt en het werkte, maar nog niet elk systeem en elke functie is gedekt: het systeemvakpictogram en de optie om met het systeem te starten zijn de onderdelen die het meest waarschijnlijk reparaties nodig hebben.</li>
       <li data-i18n="215f42d9">Modellen zijn niet inbegrepen. Je kiest er een uit de catalogus in het programma, of wijst naar een bestand dat je al hebt.</li>
       <li data-i18n="587b5c2d">Als er iets misgaat, opent de knop Een probleem melden in het programma een kant-en-klaar issue, en de projectpagina op GitHub is de plek om vragen te stellen.</li>
     </ul>

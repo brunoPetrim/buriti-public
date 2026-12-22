@@ -110,6 +110,9 @@ async fn the_gate_through_real_http() {
 async fn body() {
     let dir = std::env::temp_dir().join(format!("buriti-lan-http-{}-{}", std::process::id(), HistoryStore::new_id()));
     std::fs::create_dir_all(dir.join("history")).unwrap();
+    // NET-04: a revoke renews the API key, which is written next to the key file: keep that in the temp folder, never in the user profile
+    let prev_key_file = std::env::var_os("BURITI_KEY_FILE");
+    std::env::set_var("BURITI_KEY_FILE", dir.join("key.bin"));
     let paths = Paths { home: dir.clone(), models: dir.join("models"), engine_dir: dir.join("engine"), history: dir.join("history"), settings_file: dir.join("settings.json") };
     let history = HistoryStore::open(dir.join("history"), &dir.join("key.bin")).unwrap();
     let gate_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -128,6 +131,7 @@ async fn body() {
         api_key: RwLock::new("testkey".into()),
         port: gate_port,
     });
+    let probe = state.clone(); // to read the API key the guards compare against
     // the extra app, as `enable` serves it (with the peer address), and the normal loopback router for the owner's calls
     let gate_app = app(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let s1 = tokio::spawn(async move {
@@ -174,7 +178,8 @@ async fn body() {
     c.code("pin: the right one pairs", code, 200);
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let tok_a = v["token"].as_str().unwrap_or("").to_string();
-    c.ok("pin: the answer carries a 48-hex token and the key", tok_a.len() == 48 && v["api_key"] == "testkey", &text);
+    c.ok("pin: the answer carries a 48-hex token", tok_a.len() == 48, &text);
+    c.ok("pin: the answer does NOT carry the /v1 API key (NET-04)", v.get("api_key").is_none() && !text.contains("testkey"), &text);
     c.ok("pin: the real session token is never in the pairing answer", !text.contains(REAL_TOKEN), "");
     let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_a), None, None).await;
     c.code("swap: the paired token is accepted", code, 200);
@@ -188,7 +193,7 @@ async fn body() {
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }
     // the owner-only routes of the spreadsheet questions, the chat import, start with the system, the tray language and the second-start call (A25-LANROUTES)
-    for (m, p) in [("POST", "/api/chats/import"), ("GET", "/api/autostart"), ("POST", "/api/autostart"), ("POST", "/api/ui-lang"), ("POST", "/api/instance/open"), ("POST", "/api/sheets/open"), ("POST", "/api/sheets/ask"), ("POST", "/api/sheets/close"), ("GET", "/api/sheets/table")] {
+    for (m, p) in [("POST", "/api/chats/import"), ("GET", "/api/autostart"), ("POST", "/api/autostart"), ("POST", "/api/ui-lang"), ("POST", "/api/instance/open"), ("POST", "/api/sheets/open"), ("POST", "/api/sheets/ask"), ("POST", "/api/sheets/close"), ("GET", "/api/sheets/table"), ("GET", "/api/fs"), ("POST", "/api/search/read"), ("POST", "/api/search/inspect"), ("PUT", "/api/settings"), ("GET", "/api/apikey"), ("POST", "/api/apikey"), ("POST", "/api/engine/stop"), ("POST", "/api/models/delete"), ("GET", "/api/zzz-new-route")] {
         let (code, text) = call(gate_port, m, p, Some(&good_host), Some(&tok_a), None, Some(json!({ "id": "x" }))).await;
         c.ok(&format!("manage: {m} {p} is refused from the network"), code == 403 && !text.contains(&tok_a), format!("got {code}"));
     }
@@ -211,12 +216,19 @@ async fn body() {
     c.code("pair: a second device", code, 200);
     let tok_b = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["token"].as_str().map(str::to_string)).unwrap_or_default();
     let id_a = devs.first().and_then(|d| d["id"].as_str()).unwrap_or("none").to_string();
+    let key0 = probe.api_key.read().await.clone();
+    c.ok("key: before any revoke it is the one the state started with", key0 == "testkey", &key0);
     let (code, text) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "id": id_a }))).await;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     c.ok("revoke: the owner revokes one device", code == 200 && v["removed"] == true && v["devices"].as_array().map(|a| a.len()) == Some(1), &text);
     let pin2 = v["pin"].as_str().unwrap_or("").to_string();
     c.ok("revoke: the answer carries a NEW 6-digit PIN", pin2.len() == 6 && pin2 != PIN, &pin2);
     c.ok("revoke: the new PIN is what the status shows", lan().pin == pin2, "");
+    // NET-04: the /v1 and Ollama key a disconnected device may know is dead; the state the guards compare and the file agree on the new one
+    let key1 = probe.api_key.read().await.clone();
+    let on_disk = std::fs::read_to_string(dir.join("api-key.txt")).unwrap_or_default();
+    c.ok("revoke: the API key was renewed (the old one is dead)", key1 != key0 && key1.starts_with("buriti-") && key1.len() >= 32, &key1);
+    c.ok("revoke: the new key is what the guards compare and what the file holds", on_disk.trim() == key1, "");
     let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": PIN }))).await;
     c.code("revoke: the OLD PIN no longer pairs (the disconnected device cannot come back)", code, 401);
     let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_a), None, None).await;
@@ -226,6 +238,7 @@ async fn body() {
     let (code, text) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), Some(REAL_TOKEN), None, Some(json!({ "id": "unknown" }))).await;
     c.ok("revoke: an unknown id removes nothing", code == 200 && serde_json::from_str::<Value>(&text).map(|v| v["removed"] == false).unwrap_or(false), &text);
     c.ok("revoke: an unknown id keeps the PIN", lan().pin == pin2, "");
+    c.ok("revoke: an unknown id keeps the API key", *probe.api_key.read().await == key1, "");
     let (code, _) = call(loop_port, "POST", "/api/lan/revoke", Some(&lh), None, None, Some(json!({ "id": "x" }))).await;
     c.code("revoke: it needs the session token on loopback", code, 401);
     let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": pin2 }))).await;
@@ -234,6 +247,8 @@ async fn body() {
     c.ok("revoke-all: the owner disconnects everybody", code == 200 && nsess() == 0, &text);
     let pin3 = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["pin"].as_str().map(str::to_string)).unwrap_or_default();
     c.ok("revoke-all: a NEW PIN again", pin3.len() == 6 && pin3 != pin2 && pin3 != PIN, &pin3);
+    let key2 = probe.api_key.read().await.clone();
+    c.ok("revoke-all: the API key is renewed again", key2 != key1 && std::fs::read_to_string(dir.join("api-key.txt")).unwrap_or_default().trim() == key2, &key2);
     let (code, _) = call(gate_port, "GET", "/api/settings", Some(&good_host), Some(&tok_b), None, None).await;
     c.code("revoke-all: the token is refused", code, 401);
     let (code, _) = call(gate_port, "POST", "/api/lan/pair", Some(&good_host), None, None, Some(json!({ "pin": pin2 }))).await;
@@ -478,6 +493,10 @@ async fn body() {
     s1.abort();
     s2.abort();
     let _ = std::fs::remove_dir_all(&dir);
+    match prev_key_file {
+        Some(v) => std::env::set_var("BURITI_KEY_FILE", v),
+        None => std::env::remove_var("BURITI_KEY_FILE"),
+    }
     assert!(c.failed.is_empty(), "{} of {} gate checks failed:\n  {}", c.failed.len(), c.total, c.failed.join("\n  "));
     eprintln!("[lan http] {} gate checks passed", c.total);
 }

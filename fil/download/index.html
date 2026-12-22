@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">System</th><th data-i18n="b74d0d4b">Processor</th><th data-i18n="2c3cafa4">File</th><th data-i18n="a7250206">Kalagayan</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel at AMD, karamihan ng PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">na-build at pinatakbo sa isang makina ng GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon at mga katulad)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">hindi pa nasusubukan: hindi pa kailanman napatakbo sa system na ito</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon at mga katulad)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">na-build at pinatakbo sa isang makina ng GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel at AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">na-build at pinatakbo sa isang makina ng GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 o mas bago, mga ARM server)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">na-build at pinatakbo sa isang makina ng GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 at mas bago)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">na-build at pinatakbo sa isang makina ng GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (mas lumang Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">na-build sa isang makina ng GitHub, mano-mano lang pinatakbo roon</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (mas lumang Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">na-build at pinatakbo sa isang makina ng GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Unang pagpapatakbo</h2>
     <p data-i18n="843acae6" class="kicker">Hindi naka-sign ang mga file, kaya bibigyan ka ng babala ng system mo sa unang beses. Inaasahan iyon sa isang test build. Ilagay ang program sa sarili nitong folder: gagawa ito ng folder na tinatawag na buriti-data sa tabi nito, kasama ang mga model at naka-encrypt na chat mo.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">I-save ang file sa sarili nitong folder at i-double-click ito.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Magbubukas ang browser mo sa pahina ng Buriti. Para magamit ang command line, magbukas ng terminal sa folder na iyon at patakbuhin ang <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Magbukas ng terminal sa folder kung saan mo sine-save ang file at patakbuhin ang <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Simulan ito gamit ang <code translate="no">./buriti</code>. Para malaman kung anong Mac ang meron ka, buksan ang Apple menu at piliin ang About This Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Magbukas ng terminal sa folder kung saan mo sine-save ang file at patakbuhin ang <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Ang hindi pa nasusubukan</h2>
     <ul>
       <li data-i18n="ec4f782d">Mga test build ito para palawakin ang grupo ng mga tester. Hindi sila naka-sign o na-notarize, at walang awtomatikong update: mag-download ulit para makuha ang pinakabagong build.</li>
-      <li data-i18n="ead80002">Ang mga build ay ginagawa ng mga makina ng GitHub at pinapatakbo roon nang ilang segundo. Wala pang gumamit ng mga na-download na file sa totoong desktop: ang tray icon at ang opsyong magsimula kasabay ng system ang mga bahaging pinakamalamang na kailangang ayusin.</li>
-      <li data-i18n="8aa703ee">Hindi pa kailanman tumakbo ang Windows ARM64. Mano-mano lang sinisimulan ang macOS Intel sa mga pagsubok.</li>
+      <li data-i18n="d6ac5c2a">Ang mga build ay ginagawa ng mga makina ng GitHub at pinapatakbo roon nang ilang segundo. May iba nang gumamit ng mga na-download na file sa sarili nilang computer at gumana ito, ngunit hindi pa nasasaklaw ang bawat system at feature: ang tray icon at ang opsyong magsimula kasabay ng system ang mga bahaging pinakamalamang na kailangang ayusin.</li>
       <li data-i18n="215f42d9">Hindi kasama ang mga model. Pipili ka ng isa mula sa catalog sa loob ng program, o ituturo mo ang file na meron ka na.</li>
       <li data-i18n="587b5c2d">Kung may masira, ang button na Mag-ulat ng problema sa loob ng program ay nagbubukas ng handang issue, at ang pahina ng proyekto sa GitHub ang lugar para magtanong.</li>
     </ul>

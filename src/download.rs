@@ -65,6 +65,45 @@ mod pin_tests {
         assert_eq!(release_list(one.clone()), vec![one.clone()]);
         assert_eq!(release_list(serde_json::json!([one.clone()])), vec![one]);
     }
+
+    /// DEP-01 (plant `BURITI_PLANT_A39_ENG=9`): an archive cannot give an extracted file setuid, setgid or the sticky bit.
+    #[test]
+    fn a39_the_mode_of_an_archive_entry_keeps_only_the_permission_bits() {
+        assert_eq!(safe_unix_mode(0o4755), 0o755, "setuid dropped");
+        assert_eq!(safe_unix_mode(0o2755), 0o755, "setgid dropped");
+        assert_eq!(safe_unix_mode(0o1777), 0o777, "sticky dropped");
+        assert_eq!(safe_unix_mode(0o7777), 0o777);
+        assert_eq!(safe_unix_mode(0o100644), 0o644, "file type bits are not permissions");
+        assert_eq!(safe_unix_mode(0o750), 0o750, "an ordinary mode is kept (the server must stay executable)");
+    }
+
+    /// The same through a real tar.gz, Unix only (Windows has no such bits).
+    #[cfg(unix)]
+    #[test]
+    fn a39_a_tar_gz_with_a_setuid_file_is_extracted_without_the_bit() {
+        use std::{io::Write, os::unix::fs::PermissionsExt};
+        let mut b = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(3);
+        h.set_mode(0o4755);
+        b.append_data(&mut h, "pkg/llama-server", &b"abc"[..]).unwrap();
+        let tar_bytes = b.into_inner().unwrap();
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&tar_bytes).unwrap();
+        let gz = enc.finish().unwrap();
+        let dir = std::env::temp_dir().join(format!("buriti-a39-tar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("p.tar.gz");
+        std::fs::write(&archive, gz).unwrap();
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        extract_tar_gz(&archive, &out).unwrap();
+        let mode = std::fs::metadata(out.join("pkg").join("llama-server")).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode & 0o7000, 0, "no setuid, setgid or sticky bit: {mode:o}");
+        assert_ne!(mode & 0o100, 0, "still executable by its owner: {mode:o}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -325,6 +364,9 @@ impl Downloads {
         if !paths.engine_binary().is_file() {
             return Err(coded("err_no_server_pkg", &[], "Extracted, but llama-server was not found in the package."));
         }
+        // SUP-02: the hash of every executable and library of the package, kept beside the package folder; checked before every start
+        let root = paths.engine_dir.clone();
+        tokio::task::spawn_blocking(move || crate::engine::integrity::record(&root)).await.map_err(|e| e.to_string())??;
         Ok(())
     }
 }
@@ -372,15 +414,53 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode));
+            let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(safe_unix_mode(mode)));
         }
     }
     Ok(())
 }
 
+/// DEP-01: the mode an archive entry may give an extracted file. Only the nine permission bits: no setuid, no setgid, no sticky bit
+/// (a file of a package must never run with another user's rights, whatever the archive says).
+#[allow(dead_code)] // only called on Unix; the test runs everywhere
+pub(crate) fn safe_unix_mode(mode: u32) -> u32 {
+    if crate::engine::child_auth::a39_plant(9) {
+        return mode; // planted: the mode of the archive is applied as it is
+    }
+    mode & 0o777
+}
+
+/// DEP-01: after a tar is unpacked, no file or folder under `dest` keeps a setuid, setgid or sticky bit (the tar crate applies the mode of
+/// the entry; this makes sure of it for every version of it). Does nothing on Windows.
+#[cfg(unix)]
+fn mask_modes_under(dir: &Path, depth: u8) {
+    use std::os::unix::fs::PermissionsExt;
+    if depth == 0 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let mode = meta.permissions().mode();
+        if safe_unix_mode(mode) != mode & 0o7777 {
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(safe_unix_mode(mode)));
+        }
+        if meta.is_dir() {
+            mask_modes_under(&p, depth - 1);
+        }
+    }
+}
+
 fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
     let f = std::fs::File::open(archive).map_err(|e| e.to_string())?;
-    tar::Archive::new(flate2::read::GzDecoder::new(f)).unpack(dest).map_err(|e| e.to_string())
+    tar::Archive::new(flate2::read::GzDecoder::new(f)).unpack(dest).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    mask_modes_under(dest, 8);
+    Ok(())
 }
 
 // ------------------------------------------------------------------ whisper.cpp (D122)

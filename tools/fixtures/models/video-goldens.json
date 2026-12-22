@@ -1,0 +1,5 @@
+{
+  "format": 1,
+  "note": "Recorded fingerprints of the tiny clip of the Help us battery (src/helpme/steps/video.rs). EMPTY on purpose: the video engine has never run on real weights, so there is nothing to record. To add one, run the battery on a machine with the model, copy the 'fingerprint' line of the video section of the report, and add an entry below; no code change is needed. An entry applies only when the model id, the SHA-256 of the file dit.gguf, the size, the frame count, the steps, the seed and the guidance all match.",
+  "entries": []
+}

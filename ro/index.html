@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Ca să folosești un model pe care îl ai deja, indică Buriti către fișierul <code>.gguf</code> sau către un folder MLX ori safetensors. Fișierele sunt folosite acolo unde se află: <strong>nimic nu este încărcat sau copiat</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Stare:</strong> în dezvoltare activă. Testat manual pe Windows 10 x64. Într-o primă rundă de CI pe mașini virtuale (2026-12-06), programul a fost compilat și a rulat și pe <strong>Linux x86-64, Linux ARM64 și macOS Apple Silicon</strong>: prima rulare și dosarul de profil, descărcările printr-un proxy și prin TLS, un model de viziune și căutarea în documente au trecut acolo, în limitele enumerate mai jos. Nimeni nu a folosit aplicația manual pe aceste sisteme, iar Windows nu este în CI. Încă nu există fișiere binare.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Stare:</strong> în dezvoltare activă. Testat manual pe Windows 10 x64. Într-o primă rundă de CI pe mașini virtuale (2026-12-06), programul a fost compilat și a rulat și pe <strong>Linux x86-64, Linux ARM64 și macOS Apple Silicon</strong>: prima rulare și dosarul de profil, descărcările printr-un proxy și prin TLS, un model de viziune și căutarea în documente au trecut acolo, în limitele enumerate mai jos. Versiunile de test nesemnate pentru Windows, Linux și macOS sunt pe pagina de descărcare, iar alte persoane le-au folosit deja pe propriile calculatoare și a funcționat; programul nu a fost verificat manual pe fiecare sistem și funcție, iar Windows nu este în CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Testat manual pe <strong>un singur calculator cu Windows 10</strong>. Linux x86-64, Linux ARM64 și macOS Apple Silicon au rulat doar în mașini virtuale CI (runnere partajate, mai ales modele mici, fără GPU real, fără utilizare de către o persoană).</li>
       <li data-i18n="cfcb7821">Suportul GPU a fost măsurat pe o singură placă entry-level.</li>
-      <li data-i18n="43250925">Încă nu există binare precompilate, program de instalare sau semnare a codului.</li>
+      <li data-i18n="c44221d8">Versiunile de test sunt gata de descărcat, dar încă nu există program de instalare, semnare a codului și nici actualizare automată.</li>
       <li data-i18n="91936da2">Modelele MLX (doar macOS) au fost construite și testate pe Windows cu fișiere de test; modele MLX Qwen3 reale au rulat în CI pe un runner macOS, dar nimeni nu le-a folosit manual pe un Mac.</li>
       <li data-i18n="01922383">Pe ARM64 motorul propriu a fost măsurat doar pe mașini CI partajate: pe Linux ARM a procesat promptul mai repede decât llama.cpp și a generat la 80 până la 85% din viteza acestuia; pe un Apple M1 virtual a fost între 50% și 111%. Niciun telefon, Raspberry Pi, Mac sau mașină Windows ARM real nu a fost testat de o persoană.</li>
     </ul>

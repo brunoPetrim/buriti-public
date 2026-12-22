@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Untuk memakai model yang sudah Anda miliki, arahkan Buriti ke file <code>.gguf</code> atau ke folder MLX atau safetensors. File dipakai di tempatnya: <strong>tidak ada yang diunggah atau disalin</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> dalam pengembangan aktif. Diuji manual di Windows 10 x64. Pada putaran CI pertama di mesin virtual (2026-12-06), program ini juga berhasil dibangun dan dijalankan di <strong>Linux x86-64, Linux ARM64, dan macOS Apple Silicon</strong>: menjalankan pertama kali dan folder profil, unduhan melalui proxy dan lewat TLS, satu model visi, dan pencarian dokumen lolos di sana, dalam batas yang tercantum di bawah. Belum ada yang memakai aplikasi ini secara manual di sistem tersebut, dan Windows tidak ada di CI. Belum ada berkas biner.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Status:</strong> dalam pengembangan aktif. Diuji manual di Windows 10 x64. Pada putaran CI pertama di mesin virtual (2026-12-06), program ini juga berhasil dibangun dan dijalankan di <strong>Linux x86-64, Linux ARM64, dan macOS Apple Silicon</strong>: menjalankan pertama kali dan folder profil, unduhan melalui proxy dan lewat TLS, satu model visi, dan pencarian dokumen lolos di sana, dalam batas yang tercantum di bawah. Build uji tanpa tanda tangan untuk Windows, Linux, dan macOS ada di halaman Unduh, dan orang lain sudah memakainya di komputer mereka sendiri dan berhasil; program ini belum diperiksa secara manual di setiap sistem dan fitur, dan Windows tidak ada di CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Diuji secara manual di <strong>satu mesin Windows 10</strong>. Linux x86-64, Linux ARM64, dan macOS Apple Silicon hanya berjalan di mesin virtual CI (runner bersama, kebanyakan model kecil, tanpa GPU sungguhan, tanpa dipakai oleh orang).</li>
       <li data-i18n="cfcb7821">Dukungan GPU baru diukur pada satu kartu kelas bawah.</li>
-      <li data-i18n="43250925">Belum ada binary siap pakai, installer, atau penandatanganan kode.</li>
+      <li data-i18n="c44221d8">Build uji siap diunduh, tetapi belum ada penginstal, penandatanganan kode, atau pembaruan otomatis.</li>
       <li data-i18n="91936da2">Model MLX (hanya macOS) dibangun dan diuji di Windows dengan berkas uji; model MLX Qwen3 asli berjalan di CI pada runner macOS, tetapi belum ada yang memakainya secara manual di Mac.</li>
       <li data-i18n="01922383">Di ARM64, mesin sendiri hanya diukur di mesin CI bersama: di ARM Linux ia memproses prompt lebih cepat daripada llama.cpp dan menghasilkan teks pada 80 hingga 85% kecepatannya; di Apple M1 virtual nilainya antara 50% dan 111%. Tidak ada ponsel, Raspberry Pi, Mac, atau mesin Windows ARM sungguhan yang diuji oleh seseorang.</li>
     </ul>

@@ -17,6 +17,8 @@ use futures_util::stream;
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
+mod video_tests;
+
 use super::{golden, report::*};
 use crate::{
     config::{Paths, Settings},
@@ -383,6 +385,23 @@ async fn the_plan_lists_what_the_modal_needs() {
     assert_eq!(p["llama"]["installed"], false);
     assert!(p["est_minutes"]["base"].is_u64() && p["est_minutes"]["per_model"].is_u64() && p["est_minutes"]["llama"].is_u64() && p["est_minutes"]["gpu"].is_u64());
     assert_eq!(p["current_model"], "users-own.gguf", "the loaded model is named, so the modal can say it will be unloaded");
+}
+
+/// Since 2026-12-22 the download list of the battery offers the models the own engine only TRIES (experimental) as well as the verified ones,
+/// so that someone with another machine can validate them; the plan marks them. Fails with `BURITI_PLANT_B1=9` (experimental models left out).
+#[test]
+fn experimental_models_are_offered_to_the_battery_and_marked() {
+    use crate::catalog;
+    let nanbeige = catalog::find("nanbeige4.3-3b").expect("the Nanbeige row");
+    assert_eq!(catalog::native_state(nanbeige), "experimental", "the premise of this test");
+    assert!(super::plan::battery_candidate(nanbeige, 16384), "an experimental model that fits the size cut is offered");
+    assert!(!super::plan::battery_candidate(nanbeige, 1024) || super::plan::is_recent(nanbeige), "the size cut still applies to it");
+    // a model of the catalog that the own engine does not try at all is never offered
+    let ming = catalog::CATALOG.iter().filter(|e| !catalog::own_engine_tries(e)).count();
+    assert!(catalog::CATALOG.iter().filter(|e| !catalog::own_engine_tries(e)).all(|e| !super::plan::battery_candidate(e, 65536)), "{ming} llama.cpp-only entries");
+    // verified models are still offered
+    let verified = catalog::CATALOG.iter().find(|e| e.native && e.size < 1_500_000_000 && !e.embedding && !e.rerank && catalog::parts_for(e.id).is_none() && catalog::mmproj_for(e.id).is_none()).expect("a small verified model");
+    assert!(super::plan::battery_candidate(verified, 16384), "{}", verified.id);
 }
 
 // the whole run ----------------------------------------------------------------------------------

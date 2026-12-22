@@ -1012,6 +1012,8 @@ async fn private_of(st: &Shared) -> Private {
 #[serde(default)]
 struct PrepareRequest {
     events: Vec<Event>,
+    /// the box "Include my last runs (no content)" of the dialog: the last 20 runs of the run log as compact lines
+    include_runlog: bool,
 }
 
 async fn prepare_handler(State(st): State<Shared>, Json(r): Json<PrepareRequest>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -1028,7 +1030,27 @@ async fn prepare_handler(State(st): State<Shared>, Json(r): Json<PrepareRequest>
         used = s.engine_kind.clone();
     }
     let sys = Sys::collect(&used, &s.processor, &s.model_path, &p);
-    Ok(Json(serde_json::to_value(prepare(&r.events, &sys, &p)).unwrap_or(Value::Null)))
+    // the last runs only when the user ticked the box (A36-RUNLOG); without it nothing of the log is in a report
+    let runs = crate::runlog::report_lines_global(r.include_runlog, RUNS_IN_REPORT).await;
+    Ok(Json(serde_json::to_value(append_runs(prepare(&r.events, &sys, &p), &runs, &p)).unwrap_or(Value::Null)))
+}
+
+/// How many runs a report carries when the user asks for them.
+pub const RUNS_IN_REPORT: usize = 20;
+
+/// Adds the lines of the run log (time, source, kind, engine, processor, tokens, speed, result; no model name, no path) to the events
+/// block, cleaned like every other line of the report. No lines, no change.
+pub fn append_runs(mut p: Prepared, runs: &[String], private: &Private) -> Prepared {
+    if runs.is_empty() {
+        return p;
+    }
+    let lines: Vec<String> = runs.iter().map(|l| clip(&one_line(&redact(l, private)), 200)).collect();
+    if !p.blocks.events.is_empty() {
+        p.blocks.events.push_str("\n\n");
+    }
+    p.blocks.events.push_str("Last runs (no content):\n");
+    p.blocks.events.push_str(&lines.join("\n"));
+    p
 }
 
 async fn link_handler(State(st): State<Shared>, Json(r): Json<LinkRequest>) -> Json<Value> {

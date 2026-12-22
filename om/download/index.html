@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Sirna</th><th data-i18n="b74d0d4b">Prosesara</th><th data-i18n="2c3cafa4">Faayila</th><th data-i18n="a7250206">Haala</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel fi AMD, PC hedduu)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">makiinaa GitHub irratti ijaaramee jalqabameera</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon fi kan fakkaatan)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">hin qoramne: sirna kana irratti hin hojjenne</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon fi kan fakkaatan)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">makiinaa GitHub irratti ijaaramee jalqabameera</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel fi AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">makiinaa GitHub irratti ijaaramee jalqabameera</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 yookaan haaraa, sarvaroota ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">makiinaa GitHub irratti ijaaramee jalqabameera</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 fi kan haaraa)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">makiinaa GitHub irratti ijaaramee jalqabameera</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac moofaa)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">makiinaa GitHub irratti ijaarame, achitti harkaan qofa jalqabame</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac moofaa)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">makiinaa GitHub irratti ijaaramee jalqabameera</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Jalqaba jalqabuu</h2>
     <p data-i18n="843acae6" class="kicker">Faayilonni hin mallatoofne, kanaaf sirni kee al tokko dhaabbata si akeekkachiisa. Kun ijaarsa qorannoo tokkoof kan eegamu dha. Piroogiraamicha foldara mataa isaa keessa kaa'i: gama isaatti foldara buriti-data jedhamu uuma, modeelota kee fi haasaawwan kee iccitiin kuufaman of keessaa qaba.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Faayilicha foldara mataa isaa keessatti kuusi, altokko cuqaasii lama godhi.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Biraawzariin kee fuula Buriti bana. Sararaa ajajaa fayyadamuuf, foldara sana keessatti terminaala bani <code translate="no">.\buriti-windows-x64.exe --help</code> hojjechiisi.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Foldara faayilicha itti kuufte keessatti terminaala bani <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code> hojjechiisi.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174"><code translate="no">./buriti</code> tiin jalqabsiisi. Mac kam akka qabdu ilaaluuf, menyuu Apple bani, About This Mac filadhu.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Foldara faayilicha itti kuufte keessatti terminaala bani <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code> hojjechiisi.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Kan hin qoramne</h2>
     <ul>
       <li data-i18n="ec4f782d">Kunneen ijaarsa qorannoo garee qorattootaa bal'isuuf ta'an. Hin mallatoofne yookaan hin mirkanaa'ne, fooyya'iinsi ofumaa hin jiru: ijaarsa haaraa argachuuf deebi'ii buusi.</li>
-      <li data-i18n="ead80002">Ijaarsonni makiinota GitHub tiin hojjetamu, achittis sekondii muraasaaf jalqabu. Faayilota buufaman desktop dhugaa irratti namni tokko iyyuu amma hin fayyadamne: mallattoon tray fi filannoon sirna waliin jalqabuu kutaalee fooyya'insa barbaaduuf dhiyeenya qabanii dha.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 hin hojjenne. macOS Intel qorannoo keessatti harkaan qofa jalqabame.</li>
+      <li data-i18n="d6ac5c2a">Ijaarsonni makiinota GitHub tiin hojjetamu, achittis sekondii muraasaaf jalqabu. Namoonni biroo faayilota buufaman kompiitara ofii isaaniitti duraan fayyadamanii hojjetee jira, garuu sirna hundumtuu fi amaloota hundumtuu amma hin ilaalamne: mallattoon tray fi filannoon sirna waliin jalqabuu kutaalee fooyya'insa barbaaduuf dhiyeenya qabanii dha.</li>
       <li data-i18n="215f42d9">Modeeloonni hin dabalamne. Kuusaa piroogiraamicha keessaa tokko ni filatta, yookaan faayilii qabdu ni agarsiifta.</li>
       <li data-i18n="587b5c2d">Wanti yoo cabe, button Rakkoo gabaasi piroogiraamicha keessa jiru issue qophaa'e bana, fuulli pirojektii GitHub irra jirus bakka gaaffii itti gaafatamuu dha.</li>
     </ul>

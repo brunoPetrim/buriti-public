@@ -246,6 +246,43 @@ fn a_unigram_folder_with_a_marker_pre_tokenizer_works_through_the_engine() {
     assert_eq!(t.token_bytes(5), b"<think>".to_vec());
 }
 
+/// A WordPiece (BERT style) folder: refused by the converter by kind, read by the generic reader, encoded by the engine.
+/// ids: 0 [PAD], 1 [UNK], 2 [CLS], 3 [SEP], 4 hello, 5 world, 6 un, 7 ##aff, 8 ##able, 9 `,`, 10 `.`.
+#[test]
+fn a_wordpiece_folder_works_through_the_engine() {
+    let d = float_dir(&spec_qwen2(), 5, &Extra::default());
+    let doc = json!({
+        "added_tokens": [
+            {"id": 0, "content": "[PAD]", "special": true}, {"id": 1, "content": "[UNK]", "special": true},
+            {"id": 2, "content": "[CLS]", "special": true}, {"id": 3, "content": "[SEP]", "special": true}],
+        "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true},
+        "pre_tokenizer": {"type": "BertPreTokenizer"},
+        "post_processor": {"type": "BertProcessing", "sep": ["[SEP]", 3], "cls": ["[CLS]", 2]},
+        "decoder": {"type": "WordPiece", "prefix": "##", "cleanup": true},
+        "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100,
+                  "vocab": {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "hello": 4, "world": 5, "un": 6, "##aff": 7, "##able": 8, ",": 9, ".": 10}}
+    });
+    write_text(&d.path, "tokenizer.json", &doc.to_string());
+    write_text(&d.path, "tokenizer_config.json", &json!({"eos_token": "[SEP]", "bos_token": "[CLS]"}).to_string());
+    assert_eq!(code(tokenizer_meta(&d.path, "qwen2", 259)), "err_hf_tokenizer_kind");
+    let m = tokenizer_meta_or_json(&d.path, "qwen2", 259).unwrap();
+    assert_eq!(get(&m, "tokenizer.ggml.model").unwrap().as_str(), Some(MODEL));
+    // the rule is the metadata converter's (`template_adds_special`): only a TemplateProcessing whose single template writes a special token
+    // says "add the BOS"; a BertProcessing is not a template, so the flag is false and the text typed by a user gets no [CLS] or [SEP]
+    assert_eq!(get(&m, "tokenizer.ggml.add_bos_token").unwrap().as_bool(), Some(false));
+    assert_eq!(get(&m, "tokenizer.ggml.bos_token_id").unwrap().as_u64(), Some(2));
+    assert_eq!(get(&m, "tokenizer.ggml.eos_token_id").unwrap().as_u64(), Some(3));
+    assert!(get(&m, "tokenizer.chat_template").is_none(), "no template in this folder");
+    let t = engine_of(&d);
+    assert!(t.uses_tokjson());
+    // text typed by a user: no [CLS]/[SEP], lower-cased, punctuation split, greedy longest word pieces
+    assert_eq!(t.encode_plain("Hello, WORLD."), vec![4, 9, 5, 10]);
+    assert_eq!(t.encode_plain("unaffable"), vec![6, 7, 8]);
+    let typed = t.encode_plain("[SEP] hello");
+    assert_eq!(typed.last(), Some(&4));
+    assert!(!typed.contains(&3), "a special token typed by a user is text, never the token");
+}
+
 #[test]
 fn a_folder_without_a_chat_template_still_loads_as_plain_text() {
     let d = unigram_folder(false);
@@ -368,4 +405,49 @@ fn dump_tokens_folder() {
             println!("CHATTOK {i} {}", pieces.join("|"));
         }
     }
+}
+
+/// NOT RUN by the author (no compile). The generic reader FORCED on a real float folder (`json_meta`, even when the converter would
+/// accept it) through the engine tokenizer, against the GGUF tokenizer of the same model: ids of every text and of the chat prompt
+/// of one user message. `BURITI_TEST_TJ_DIR=<folder> BURITI_TEST_TJ_GGUF=<file.gguf> [BURITI_TEST_FILE=<texts.json>]
+/// [BURITI_TEST_TJ_ARCH=qwen2] cargo test tokwire_real_matches_gguf -- --ignored --nocapture`. Procedure and what a difference can
+/// mean: `tools/compare-tokenizer-json.md`. Suggested pair: the float folder of qwen2.5-0.5b-instruct with its
+/// qwen2.5-0.5b-instruct-q4_k_m.gguf file. Prints every difference, fails on any.
+#[test]
+#[ignore]
+fn tokwire_real_matches_gguf() {
+    let (Some(dir), Some(gg)) = (std::env::var_os("BURITI_TEST_TJ_DIR"), std::env::var_os("BURITI_TEST_TJ_GGUF")) else { return };
+    let arch = std::env::var("BURITI_TEST_TJ_ARCH").unwrap_or_else(|_| "qwen2".into());
+    let meta = json_meta(std::path::Path::new(&dir), 0).unwrap_or_else(|e| panic!("{}", english(&e)));
+    let mut b = GgufBuilder::with_capacity(0);
+    b.set("general.architecture", Value::S(arch));
+    for (k, v) in meta {
+        b.set(&k, v);
+    }
+    let ours = Tokenizer::from_gguf(&b.finish()).unwrap_or_else(|e| panic!("{}", english(&e)));
+    assert!(ours.uses_tokjson());
+    let g = crate::native::gguf::Gguf::open(std::path::Path::new(&gg)).unwrap();
+    let theirs = Tokenizer::from_gguf(&g).unwrap();
+    let mut texts: Vec<String> = ["Hello, world!", "The capital of France is", "  leading spaces and 12345 digits\n\nnewlines", "Ol\u{e1}, mundo! \u{65e5}\u{672c}\u{8a9e} \u{1f642}", "x", "fn main() { println!(\"hi\"); }", "a\tb  c"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    if let Some(f) = std::env::var_os("BURITI_TEST_FILE") {
+        texts.extend(serde_json::from_str::<Vec<String>>(&std::fs::read_to_string(f).unwrap()).unwrap());
+    }
+    let mut bad = 0;
+    for (i, text) in texts.iter().enumerate() {
+        let (a, b) = (ours.encode_plain(text), theirs.encode_plain(text));
+        if a != b {
+            bad += 1;
+            println!("IDS DIFFER text {i} {text:?}\n  json {a:?}\n  gguf {b:?}");
+        }
+        let (ca, cb) = (ours.chat_prompt(&[msg("user", text)]), theirs.chat_prompt(&[msg("user", text)]));
+        if ca != cb {
+            bad += 1;
+            println!("CHAT DIFFER text {i} {text:?}\n  json {ca:?}\n  gguf {cb:?}");
+        }
+    }
+    println!("generic reader vs GGUF: {} texts, {} differences", texts.len(), bad);
+    assert_eq!(bad, 0);
 }

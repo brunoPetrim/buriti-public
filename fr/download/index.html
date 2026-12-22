@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Système</th><th data-i18n="b74d0d4b">Processeur</th><th data-i18n="2c3cafa4">Fichier</th><th data-i18n="a7250206">État</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel et AMD, la plupart des PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">compilé et démarré sur une machine GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon et similaires)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">non testé : jamais lancé sur ce système</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon et similaires)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">compilé et démarré sur une machine GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel et AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">compilé et démarré sur une machine GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 ou plus récent, serveurs ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">compilé et démarré sur une machine GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 et plus récents)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">compilé et démarré sur une machine GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (anciens Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">compilé sur une machine GitHub, démarré là-bas seulement à la main</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (anciens Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">compilé et démarré sur une machine GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Premier démarrage</h2>
     <p data-i18n="843acae6" class="kicker">Les fichiers ne sont pas signés, donc votre système vous avertit la première fois. C'est normal pour une version de test. Placez le programme dans un dossier à part : il crée à côté de lui un dossier nommé buriti-data, avec vos modèles et vos conversations chiffrées.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Enregistrez le fichier dans un dossier à part et double-cliquez dessus.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Votre navigateur s'ouvre sur la page de Buriti. Pour utiliser la ligne de commande, ouvrez un terminal dans ce dossier et lancez <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Ouvrez un terminal dans le dossier où vous avez enregistré le fichier et lancez <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Lancez-le avec <code translate="no">./buriti</code>. Pour savoir quel Mac vous avez, ouvrez le menu Pomme et choisissez À propos de ce Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Ouvrez un terminal dans le dossier où vous avez enregistré le fichier et lancez <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Ce qui n'est pas testé</h2>
     <ul>
       <li data-i18n="ec4f782d">Ce sont des versions de test destinées à élargir le groupe de testeurs. Elles ne sont ni signées ni notarisées, et il n'y a pas de mise à jour automatique : téléchargez à nouveau pour obtenir la version la plus récente.</li>
-      <li data-i18n="ead80002">Les versions sont compilées par des machines GitHub et démarrées là-bas pendant quelques secondes. Personne n'a encore utilisé les fichiers téléchargés sur un vrai bureau : l'icône de la zone de notification et l'option de démarrage avec le système sont les parties les plus susceptibles de demander des corrections.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 n'a jamais été lancé. macOS Intel n'est démarré qu'à la main dans les tests.</li>
+      <li data-i18n="d6ac5c2a">Les versions sont compilées par des machines GitHub et démarrées là-bas pendant quelques secondes. D'autres personnes ont déjà utilisé les fichiers téléchargés sur leur propre ordinateur et cela a fonctionné, mais tous les systèmes et toutes les fonctions n'ont pas encore été couverts : l'icône de la zone de notification et l'option de démarrage avec le système sont les parties les plus susceptibles de demander des corrections.</li>
       <li data-i18n="215f42d9">Les modèles ne sont pas inclus. Vous en choisissez un dans le catalogue du programme, ou vous indiquez un fichier que vous avez déjà.</li>
       <li data-i18n="587b5c2d">Si quelque chose casse, le bouton Signaler un problème dans le programme ouvre une issue préparée, et la page du projet sur GitHub est l'endroit où poser vos questions.</li>
     </ul>

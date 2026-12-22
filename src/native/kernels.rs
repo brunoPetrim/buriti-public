@@ -268,7 +268,7 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
     // Q2_K and Q3_K have NEON kernels (bit-identical to the scalar path of quant_ik.rs, self-tested at first use)
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+        if neon_ik_dtype(dtype) {
             if let Some(r) = neon_ik_batch::<1>(dtype, row, [a], neon_ready(dtype)) {
                 return r[0];
             }
@@ -313,7 +313,7 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
 /// (`neon::new_formats_ok`), so a failure of one of them sends only those formats to the generic path.
 #[cfg(target_arch = "aarch64")]
 fn neon_ready(dtype: Dtype) -> bool {
-    neon_ok() && (!neon::is_new_format(dtype) || neon::new_formats_ok())
+    neon_ok() && (!neon::is_new_format(dtype) || neon::new_formats_ok()) && (!neon::is_iq_format(dtype) || neon::iq_formats_ok())
 }
 
 /// Autoteste dos kernels NEON no primeiro uso: se divergirem do caminho genérico, não são usados.
@@ -793,7 +793,7 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+        if neon_ik_dtype(dtype) {
             if let Some(r) = neon_ik_batch::<4>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
@@ -818,7 +818,7 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
 pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
     #[cfg(target_arch = "aarch64")]
     {
-        if matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+        if neon_ik_dtype(dtype) {
             if let Some(r) = neon_ik_batch::<8>(dtype, row, a, neon_ready(dtype)) {
                 return r;
             }
@@ -866,12 +866,19 @@ fn neon_q4_1_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_
     Some(unsafe { neon::dot_n::<N>(dtype, row, a) })
 }
 
-/// Q2_K / Q3_K NEON batch kernel (N = 1, 4 or 8), gated like `neon_q4_1_batch`: `None` means "use quant_ik.rs" (the
-/// self-test failed, or the format has no NEON kernel).
+/// The formats of `quant_ik.rs` that have a NEON kernel: Q2_K, Q3_K, IQ4_NL and the eight IQ formats of `neon_ik.rs`.
+#[cfg(any(target_arch = "aarch64", test))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+fn neon_ik_dtype(dtype: Dtype) -> bool {
+    matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) || neon::is_iq_format(dtype)
+}
+
+/// Q2_K / Q3_K / IQ NEON batch kernel (N = 1, 4 or 8), gated like `neon_q4_1_batch`: `None` means "use quant_ik.rs" (the self-test failed, or the
+/// format has no NEON kernel). The IQ formats (all but IQ4_NL, which has had its kernel longer) have their own verdict (`neon::iq_formats_ok`).
 #[cfg(any(target_arch = "aarch64", test))]
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 fn neon_ik_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_ready: bool) -> Option<[f32; N]> {
-    if !neon_ready || !matches!(dtype, Dtype::Q2K | Dtype::Q3K | Dtype::IQ4NL) {
+    if !neon_ready || !neon_ik_dtype(dtype) || neon::route_planted(dtype) {
         return None;
     }
     // SAFETY: NEON is part of ARMv8 (aarch64); outside ARM (tests only) the instructions are emulated.
@@ -1636,7 +1643,7 @@ mod tests {
             let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
             assert!(neon_ik_batch::<4>(dtype, &row, r4, false).is_none());
             assert!(neon_ik_batch::<8>(dtype, &row, r8, false).is_none());
-            assert!(neon_ik_batch::<1>(Dtype::IQ4XS, &row, [r8[0]], true).is_none(), "other formats are not routed");
+            assert!(neon_ik_batch::<1>(Dtype::Q4K, &row, [r8[0]], true).is_none(), "other formats are not routed");
             let n4 = neon_ik_batch::<4>(dtype, &row, r4, true).unwrap();
             let n8 = neon_ik_batch::<8>(dtype, &row, r8, true).unwrap();
             let want = crate::native::quant_ik::dot_generic::<8>(dtype, &row, r8);
@@ -1650,6 +1657,39 @@ mod tests {
             }
         }
     }
+    /// The eight IQ formats of `neon_ik.rs`: the batch routes reach the NEON kernels (1, 4 and 8 activations), are off when the verdict
+    /// says so, give exactly the bits of the generic path, and the engine's own entry points (`dot_row_q`, `_x4`, `_x8`) agree.
+    #[test]
+    fn neon_iq_routing_and_fallback() {
+        for dtype in neon::IQ_FORMATS {
+            let (be, _) = dtype.block();
+            let nblocks = 4;
+            let row = neon::iq_row(dtype, nblocks, 0x51D7_348D_9E37_79B9);
+            let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+            let acts: Vec<Act> = (0..8).map(|_| Act::new(dtype, &(0..nblocks * be).map(|_| rng.f()).collect::<Vec<f32>>()).unwrap()).collect();
+            let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+            let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+            assert!(neon_ik_batch::<1>(dtype, &row, [r8[0]], false).is_none(), "{dtype:?}: a failed verdict must send the format to the generic path");
+            assert!(neon_ik_batch::<4>(dtype, &row, r4, false).is_none());
+            assert!(neon_ik_batch::<8>(dtype, &row, r8, false).is_none());
+            let n4 = neon_ik_batch::<4>(dtype, &row, r4, true).unwrap_or_else(|| panic!("{dtype:?}: x4 not routed"));
+            let n8 = neon_ik_batch::<8>(dtype, &row, r8, true).unwrap_or_else(|| panic!("{dtype:?}: x8 not routed"));
+            let (e4, e8) = (dot_row_q_x4(dtype, &row, r4), dot_row_q_x8(dtype, &row, r8));
+            for k in 0..8 {
+                let want = dot_row_q_impl(dtype, &row, &acts[k]);
+                let n1 = neon_ik_batch::<1>(dtype, &row, [r8[k]], true).unwrap_or_else(|| panic!("{dtype:?}: x1 not routed"))[0];
+                assert_eq!(n1.to_bits(), want.to_bits(), "{dtype:?} x1 act {k}");
+                assert_eq!(n8[k].to_bits(), want.to_bits(), "{dtype:?} x8 act {k}");
+                assert_eq!(e8[k].to_bits(), want.to_bits(), "{dtype:?} dot_row_q_x8 act {k}");
+                if k < 4 {
+                    assert_eq!(n4[k].to_bits(), want.to_bits(), "{dtype:?} x4 act {k}");
+                    assert_eq!(e4[k].to_bits(), want.to_bits(), "{dtype:?} dot_row_q_x4 act {k}");
+                }
+            }
+        }
+        assert!(neon_ik_batch::<1>(Dtype::Q4K, &[], [&Act::new(Dtype::Q4_0, &[0.0; 32]).unwrap()], true).is_none(), "formats without an IQ kernel are not routed");
+    }
+
     #[test]
     fn q5_1() {
         check(Dtype::Q5_1, &[0, 2]);

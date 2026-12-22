@@ -634,6 +634,150 @@ fn moe_loader_refusals() {
     let _ = std::fs::remove_file(&path);
 }
 
+// ------------------------------------------------------------------ A39: Qwen3-Next with the fused `ssm_in` projection
+
+/// Qwen3-Next with 3 key heads and 2 value heads per key head (`NEXT` has 2 key heads and 3 per key head): the grouping of v and z per key head
+/// differs from the grouping per value head index in both.
+const NEXT2: Spec = Spec { n_layer: 4, n_embd: 48, n_head: 4, n_kv: 2, hd: 16, n_rot: 8, n_ff: 80, s: 8, h_k: 3, h_v: 6, conv_k: 4, interval: 2, kind: 2, ne: 8, nu: 2, fe: 32, fsh: 16 };
+
+/// INDEPENDENT reference of the file layout of llama.cpp (`build_qkvz`): replaces `attn_qkv` + `attn_gate` of every recurrent layer by ONE
+/// `ssm_in` whose rows, per key head g, are `[q_g (S rows) | k_g (S rows) | v of value heads g*r .. g*r + r (r * S rows) | z of the same (r * S rows)]`.
+/// It copies whole rows one by one, from the same logical weights, with no code shared with the engine.
+fn fuse_qkvz(sp: Spec, w: &mut Vec<T>) {
+    let (key_dim, value_dim) = (sp.s * sp.h_k, sp.s * sp.h_v);
+    let conv_dim = 2 * key_dim + value_dim;
+    let (e, s, r) = (sp.n_embd, sp.s, sp.h_v / sp.h_k);
+    for i in 0..sp.n_layer {
+        if !is_lin(sp, i) {
+            continue;
+        }
+        let qn = format!("blk.{i}.attn_qkv.weight");
+        let zn = format!("blk.{i}.attn_gate.weight");
+        let qkv = get(&w[..], &qn).to_vec();
+        let z = get(&w[..], &zn).to_vec();
+        let mut data: Vec<f32> = Vec::with_capacity((conv_dim + value_dim) * e);
+        for g in 0..sp.h_k {
+            for d in 0..s {
+                let row = g * s + d; // q row of key head g
+                data.extend_from_slice(&qkv[row * e..(row + 1) * e]);
+            }
+            for d in 0..s {
+                let row = key_dim + g * s + d; // k row of key head g
+                data.extend_from_slice(&qkv[row * e..(row + 1) * e]);
+            }
+            for j in 0..r {
+                for d in 0..s {
+                    let row = 2 * key_dim + (g * r + j) * s + d; // v row of value head g * r + j
+                    data.extend_from_slice(&qkv[row * e..(row + 1) * e]);
+                }
+            }
+            for j in 0..r {
+                for d in 0..s {
+                    let row = (g * r + j) * s + d; // z row of value head g * r + j
+                    data.extend_from_slice(&z[row * e..(row + 1) * e]);
+                }
+            }
+        }
+        assert_eq!(data.len(), (conv_dim + value_dim) * e);
+        w.retain(|t| t.name != zn);
+        let t = w.iter_mut().find(|t| t.name == qn).unwrap();
+        t.name = format!("blk.{i}.ssm_in.weight");
+        t.dims = vec![e, conv_dim + value_dim];
+        t.data = data;
+    }
+}
+
+/// Logits of the last token, token by token and in batches, of the model made from `w` with the defect `plant` on while loading and running.
+/// `None` = the file was refused.
+fn logits_of(sp: Spec, w: &[T], seed: u64, tag: &str, plant: u32) -> Option<(Vec<f32>, Vec<f32>)> {
+    let path = tmp_path(tag);
+    write_gguf(sp, w, &path, &sections_of(sp));
+    PLANT.store(plant, Relaxed);
+    let m = match Model::load_with(&path, false) {
+        Ok(m) => m,
+        Err(_) => {
+            PLANT.store(0, Relaxed);
+            let _ = std::fs::remove_file(&path);
+            return None;
+        }
+    };
+    let tk = toks(14, seed as u32);
+    let mut a = m.new_session(64);
+    for (i, &t) in tk.iter().enumerate() {
+        m.forward(&mut a, t, i, i == tk.len() - 1);
+    }
+    let mut b = m.new_session(64);
+    let mut i = 0;
+    for chunk in [5usize, 4, 5] {
+        m.forward_batch(&mut b, &tk[i..i + chunk], i, i + chunk == tk.len());
+        i += chunk;
+    }
+    PLANT.store(0, Relaxed);
+    let r = (a.logits.clone(), b.logits.clone());
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+    Some(r)
+}
+
+fn same_bits(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// The fused `ssm_in` file gives the same logits, bit by bit (token by token and batch), as the split tensors of the same weights, and both
+/// are close to the f64 reference. Both specs have more than one value head per key head.
+#[test]
+fn qkvz_fused_ssm_in_equals_the_split_tensors() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (sp, seed) in [(NEXT, 17u64), (NEXT2, 19)] {
+        let w = make_weights(sp, seed);
+        let mut f = make_weights(sp, seed);
+        fuse_qkvz(sp, &mut f);
+        assert!(f.iter().any(|t| t.name == "blk.0.ssm_in.weight"), "the fused builder did not write ssm_in");
+        assert!(!f.iter().any(|t| t.name == "blk.0.attn_qkv.weight" || t.name == "blk.0.attn_gate.weight"), "the fused file still has the split names");
+        let (s1, b1) = logits_of(sp, &w, seed, "qkvz-split", 0).expect("the split file must load");
+        let (s2, b2) = logits_of(sp, &f, seed, "qkvz-fused", 0).expect("the fused ssm_in file must load (qkvz fused path)");
+        assert!(same_bits(&s1, &s2), "fused ssm_in: token-by-token logits differ from the split tensors");
+        assert!(same_bits(&b1, &b2), "fused ssm_in: batch logits differ from the split tensors");
+        let want = ref_logits(sp, &w, &toks(14, seed as u32));
+        let scale = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+        let d = s2.iter().zip(&want).map(|(a, b)| (*a as f64 - b).abs()).fold(0f64, f64::max);
+        assert!(d < tol(scale), "fused ssm_in is far from the f64 reference: {d}");
+    }
+}
+
+/// Defects planted in the de-interleaving of the fused projection (principle 3): the logits must leave those of the split tensors.
+#[test]
+fn qkvz_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (sp, seed) in [(NEXT, 17u64), (NEXT2, 19)] {
+        let w = make_weights(sp, seed);
+        let mut f = make_weights(sp, seed);
+        fuse_qkvz(sp, &mut f);
+        let (good, _) = logits_of(sp, &w, seed, "qkvz-split", 0).expect("the split file must load");
+        let scale = good.iter().fold(0f32, |m, v| m.max(v.abs())) as f64;
+        for (id, what) in [(390u32, "q and k swapped inside the key-head group"), (391, "v and z swapped inside the key-head group"), (392, "v and z grouped by value head index instead of by key head")] {
+            let (bad, _) = logits_of(sp, &f, seed, "qkvz-plant", id).expect("the fused file must load");
+            let d = bad.iter().zip(&good).map(|(a, b)| (*a as f64 - *b as f64).abs()).fold(0f64, f64::max);
+            assert!(d > 3.0 * tol(scale), "the defect '{what}' was NOT detected (diff {d}, h_k {}, h_v {})", sp.h_k, sp.h_v);
+        }
+        // the fused path never taken: the file is refused as before (`missing tensor: blk.0.attn_qkv.weight`)
+        assert!(logits_of(sp, &f, seed, "qkvz-plant", 393).is_none(), "with the fused path never taken the ssm_in file must be refused");
+    }
+}
+
+/// A fused projection with the wrong number of rows (not 2 * key_dim + 2 * value_dim) is an error, never a silent mis-read.
+#[test]
+fn qkvz_fused_with_wrong_rows_is_refused() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = make_weights(NEXT, 3);
+    fuse_qkvz(NEXT, &mut f);
+    let t = f.iter_mut().find(|t| t.name == "blk.0.ssm_in.weight").unwrap();
+    t.dims[1] -= 1;
+    let n = t.dims[0] * t.dims[1];
+    t.data.truncate(n);
+    assert!(logits_of(NEXT, &f, 3, "qkvz-bad", 0).is_none(), "an ssm_in with the wrong number of rows must be refused");
+}
+
 /// Principle 1: the batch prefill is identical to token by token: logits, KV bytes and the state bytes.
 fn strict_batch_check(sp: Spec, ntok: usize) -> (bool, bool, bool) {
     let (m, _w, path) = load_model(sp, 21, "batch");

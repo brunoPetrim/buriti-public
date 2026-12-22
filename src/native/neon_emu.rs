@@ -354,3 +354,52 @@ pub fn vpaddq_f32(a: float32x4_t, b: float32x4_t) -> float32x4_t {
 pub fn vgetq_lane_f32<const L: i32>(a: float32x4_t) -> f32 {
     a[L as usize]
 }
+
+// ---- Emulation of the instructions used by `neon_ik.rs` (the NEON kernels of the IQ formats), in addition to `vtstq_u8`, `vqtbl1q_s8`,
+// `vcombine_u8`, `vdup_n_u8`, `vsubq_s8`, `vreinterpretq_s8_u8`, `vcombine_s8` and `vmlaq_n_s32` above. Same rule: plain arrays, lane order as in the manual. ----
+
+#[allow(dead_code)]
+/// `veorq_u8(a, b)` (EOR): a XOR b.
+pub fn veorq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    let mut r = [0u8; 16];
+    for i in 0..16 {
+        r[i] = a[i] ^ b[i];
+    }
+    r
+}
+
+#[allow(dead_code)]
+/// `vreinterpretq_u8_s8(a)`: the same 128 bits seen as unsigned bytes.
+pub fn vreinterpretq_u8_s8(a: int8x16_t) -> uint8x16_t {
+    let mut r = [0u8; 16];
+    for i in 0..16 {
+        r[i] = a[i] as u8;
+    }
+    r
+}
+
+#[allow(dead_code)]
+/// `vshlq_n_s8::<N>(a)` (SHL by immediate): lane << N, the bits that leave the byte are dropped (wrapping, no saturation).
+pub fn vshlq_n_s8<const N: i32>(a: int8x16_t) -> int8x16_t {
+    let mut r = [0i8; 16];
+    for i in 0..16 {
+        r[i] = ((a[i] as u8) << N) as i8;
+    }
+    r
+}
+
+#[allow(dead_code)]
+/// `vaddq_s8(a, b)` (ADD): lane sum with wraparound.
+pub fn vaddq_s8(a: int8x16_t, b: int8x16_t) -> int8x16_t {
+    let mut r = [0i8; 16];
+    for i in 0..16 {
+        r[i] = a[i].wrapping_add(b[i]);
+    }
+    r
+}
+
+#[allow(dead_code)]
+/// `vdup_n_s8(v)`: 8 lanes, all `v`.
+pub fn vdup_n_s8(v: i8) -> int8x8_t {
+    [v; 8]
+}

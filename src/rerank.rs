@@ -557,10 +557,23 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
     }
     let sc = Scorer { models: st.paths.models.clone(), llama_bin: st.paths.engine_binary(), llama_log: st.paths.home.join("rerank-engine.log") };
     let t0 = Instant::now();
+    // the run log (A36-RUNLOG): the model NAME, the engine and how many documents (never the query or the documents)
+    let mut pend = crate::runlog::Pending::begin("rerank", &name, if backend == Backend::Own { "own" } else { "llama.cpp" });
+    if let Some(p) = pend.as_mut() {
+        p.run.processor = "cpu".to_string();
+        p.run.extra.push(("documents", req.docs.len() as f64));
+    }
     let (scores, tokens) = match score_keep(&sc, backend, &path, &req.query, &req.docs, req.instruction.as_deref(), p.mode == Mode::Dedicated, p.limits(), req.keep_alive).await {
         Ok(x) => x,
-        Err(e) => return failure(e),
+        Err(e) => {
+            crate::runlog::finish(pend, "error", "err_rerank_engine");
+            return failure(e);
+        }
     };
+    if let Some(p) = pend.as_mut() {
+        p.run.prompt_tokens = Some(tokens as u64);
+    }
+    crate::runlog::finish(pend, "ok", "");
     eprintln!("[rerank] {} document(s), {tokens} tokens, engine {} in {:.1}s", req.docs.len(), backend.name(), t0.elapsed().as_secs_f32());
     let ranked = rank(&scores, req.top_n);
     let meta = json!({ "engine": backend.name(), "mode": p.mode.name(), "plan": p.to_json() });

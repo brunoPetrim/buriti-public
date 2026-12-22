@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Sistemụ</th><th data-i18n="b74d0d4b">Processor</th><th data-i18n="2c3cafa4">Faịlụ</th><th data-i18n="a7250206">Ọnọdụ</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel na AMD, ọtụtụ PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">e wuru ma malite ya n'igwe GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon na ndị yiri ya)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">anwapụtabeghị: a gbabeghị ya na sistemụ a n'oge ọ bụla</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon na ndị yiri ya)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">e wuru ma malite ya n'igwe GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel na AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">e wuru ma malite ya n'igwe GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 ma ọ bụ nke ọhụrụ karịa, sava ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">e wuru ma malite ya n'igwe GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 na nke ọhụrụ karịa)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">e wuru ma malite ya n'igwe GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac ndị ochie)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">e wuru n'igwe GitHub, a malitere ya ebe ahụ naanị aka</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac ndị ochie)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">e wuru ma malite ya n'igwe GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Mmalite izizi</h2>
     <p data-i18n="843acae6" class="kicker">Ebughị aka n'ihe faịlụ ndị a, ya mere sistemụ gị ga-eziga ịdọ aka na ntị mgbe mbụ. Nke ahụ bụ ihe a tụrụ anya maka ụdị nnwale. Tinye mmemme ahụ n'otu folda nke ya: ọ na-emepụta folda a na-akpọ buriti-data n'akụkụ ya, nke nwere ụdị gị na mkparịta ụka gị zoro ezo.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Chekwaa faịlụ ahụ n'otu folda nke ya ma pịa ya ugboro abụọ.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Ihe nchọgharị gị na-emepe ibe Buriti. Iji jiri ahịrị iwu, mepee terminal n'ime folda ahụ ma gbaa <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Mepee terminal n'ime folda ebe i chekwara faịlụ ahụ ma gbaa <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Malite ya site na <code translate="no">./buriti</code>. Ka ịmata Mac i nwere, mepee menu Apple ma họrọ About This Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Mepee terminal n'ime folda ebe i chekwara faịlụ ahụ ma gbaa <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Ihe a nwapụtabeghị</h2>
     <ul>
       <li data-i18n="ec4f782d">Ndị a bụ ụdị nnwale e mere iji gbasaa òtù ndị na-anwale. A bịanyebeghị aka na ha ma ọ bụ nye ha nkwenye, ọ dịghịkwa mmelite akpaaka: budata ọzọ ka ị nweta ụdị kacha ọhụrụ.</li>
-      <li data-i18n="ead80002">Igwe GitHub na-ewu ụdị ndị a ma malite ha ebe ahụ ruo ole na ole sekọnd. Onye ọ bụla ejibeghị faịlụ ndị a budatara na desktọọpụ n'ezie: ihe nnọchianya tray na nhọrọ ịmalite ya na sistemụ bụ akụkụ ndị kachasị mkpa idozi.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 agbabeghị ọ bụla. A na-amalite macOS Intel naanị aka n'ime nnwale.</li>
+      <li data-i18n="d6ac5c2a">Igwe GitHub na-ewu ụdị ndị a ma malite ha ebe ahụ ruo ole na ole sekọnd. Ndị ọzọ ejirila faịlụ ndị a budatara na kọmputa nke ha, ọ rụkwara ọrụ, mana ejikọtabeghị sistemụ niile na atụmatụ niile: ihe nnọchianya tray na nhọrọ ịmalite ya na sistemụ bụ akụkụ ndị kachasị mkpa idozi.</li>
       <li data-i18n="215f42d9">Ụdị AI anọghị ya. I na-ahọrọ otu n'ime katalọgụ dị n'ime mmemme ahụ, ma ọ bụ gosi faịlụ i nwereburu.</li>
       <li data-i18n="587b5c2d">Ọ bụrụ na ihe adaa, bọtịnụ Report a problem dị n'ime mmemme ahụ na-emepe nsogbu a kwadebere, ibe ọrụ ahụ na GitHub bụkwa ebe ị ga-ajụ ajụjụ.</li>
     </ul>

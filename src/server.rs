@@ -178,6 +178,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::machines_api::routes())
         .merge(crate::autostart::routes())
         .merge(crate::instance::routes())
+        // the history of runs of this computer (owner only; `runlog.rs`)
+        .merge(crate::runlog::routes())
         .layer(middleware::from_fn_with_state(state.clone(), guard));
 
     let app = Router::new()
@@ -198,6 +200,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/lan.js", get(|| async { js(web!("lan.js")) }))
         .route("/linktest.js", get(|| async { js(web!("linktest.js")) }))
         .route("/dev.js", get(|| async { js(web!("dev.js")) }))
+        .route("/runlog.js", get(|| async { js(web!("runlog.js")) }))
         .route("/named-models.js", get(|| async { js(web!("named-models.js")) }))
         .route("/transcribe-chat.js", get(|| async { js(web!("transcribe-chat.js")) }))
         .route("/helpme.js", get(|| async { js(web!("helpme.js")) }))
@@ -219,7 +222,9 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .nest("/v1", crate::openai::router(state.clone()))
         // the Ollama-format API (full `/api/...` paths, its own key guard; `POST /api/chat` comes through `guard` below)
         .merge(crate::ollama::router(state.clone()))
-        .with_state(state);
+        .with_state(state)
+        // the source of a run (chat, code, cli, network), decided in one place for every door (`runlog.rs`)
+        .layer(middleware::from_fn(crate::runlog::scope_layer));
     if web {
         app
     } else {
@@ -332,6 +337,10 @@ pub(crate) async fn put_settings(State(st): State<Shared>, Json(new): Json<Setti
     }
     st.paths.save_settings(&new).map_err(err500)?;
     let old = std::mem::replace(&mut *st.settings.write().await, new.clone());
+    // the switch of the run log follows the setting (only when it changed: a save that does not touch it leaves the log as it is)
+    if old.run_log != new.run_log {
+        crate::runlog::set_enabled(new.run_log);
+    }
     // the extra resident models start again on demand, with the new settings
     crate::resident::unload_all(&st).await;
 
@@ -498,6 +507,7 @@ fn fs_list_blocking(path: &str, docs: bool, table: bool) -> Result<Value, String
     }
 
     let p = std::path::Path::new(path);
+    crate::fsafe::local_abs_path(p)?; // NET-07: before any file-system call on the path
     if !p.is_absolute() || !p.is_dir() {
         return Err(crate::errcode::coded("err_bad_folder", &[], "Invalid folder."));
     }

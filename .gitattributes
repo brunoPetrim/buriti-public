@@ -1,0 +1,9 @@
+# Line ends. Files that shell scripts read, that tests compare byte for byte or that are embedded in the program (include_str!) are LF on every machine.
+* text=auto
+*.sh text=auto eol=lf
+*.py text=auto eol=lf
+*.wgsl text=auto eol=lf
+*.jinja text=auto eol=lf
+tools/fixtures/** text=auto eol=lf
+tools/llama-cpp-ci-manifest.txt text=auto eol=lf
+src/imatrix/calib.txt text=auto eol=lf

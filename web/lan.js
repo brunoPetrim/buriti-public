@@ -4,7 +4,7 @@
 // for the PIN once and keeps the paired session token for the tab. All DOM is built with h() (no innerHTML).
 (function () {
   const REMOTE = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-  let LAN = { enabled: false, urls: [], addresses: [], pin: null, port: Number(location.port) || 8421 }, LAN_ERR = "", KEY = "";
+  let LAN = { enabled: false, urls: [], addresses: [], pin: null, port: Number(location.port) || 8421 }, LAN_ERR = "", KEY = "", CGNAT_WANT = false;
   ICONS.network = '<rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/>';
 
   // ---------- the button
@@ -49,12 +49,14 @@
       kids.push(all);
     }
     kids.push(h("p", { class: "hint" }, t("lan_dev_hint")));
+    kids.push(h("p", { class: "hint" }, t("lan_key_rotates"))); // disconnecting a device renews the API key (editors need the new one)
     devBox.replaceChildren(...kids);
   }
   async function revoke(path, bodyObj, msg) {
     LAN_ERR = "";
     try {
       LAN = Object.assign(LAN, await (await post(path, bodyObj)).json());
+      KEY = ""; await apiKey(); // disconnecting a device also renews the API key: show the new one in the examples
       announce(t(msg));
     } catch (e) { LAN_ERR = tm(e.message); }
     render(); // the PIN changes with every disconnection: show the new one
@@ -102,6 +104,13 @@
     };
     return h("div", { class: "card", style: "margin-bottom:16px" }, h("label", { for: "lan-share" }, cb, " ", t("lan_hist_label")), h("p", { class: "hint", id: "lan-share-hint" }, t("lan_hist_hint")));
   }
+  // "Also accept Tailscale-style addresses (100.64.0.0/10)": off by default, chosen when the access is switched on, not changeable while it is on
+  function cgnatBox() {
+    const cb = h("input", { type: "checkbox", id: "lan-cgnat", "aria-describedby": "lan-cgnat-hint" });
+    cb.checked = CGNAT_WANT;
+    cb.onchange = () => { CGNAT_WANT = cb.checked; };
+    return h("div", { class: "card", style: "margin-bottom:16px" }, h("label", { for: "lan-cgnat" }, cb, " ", t("lan_cgnat_label")), h("p", { class: "hint", id: "lan-cgnat-hint" }, t("lan_cgnat_hint")));
+  }
   function qrBox(url) {
     if (!url || !window.BuritiQR) return h("span", {});
     try {
@@ -117,6 +126,7 @@
     if (!LAN.enabled) {
       kids.push(h("p", {}, h("strong", {}, t("lan_state_off"))));
       kids.push(shareBox());
+      kids.push(cgnatBox());
       const go = h("button", { class: "btn", type: "button", id: "lan-enable" }, t("lan_enable"));
       go.onclick = () => set(true);
       kids.push(go);
@@ -124,6 +134,7 @@
       const root = (LAN.urls && LAN.urls[0]) || "http://" + location.hostname + ":" + LAN.port;
       const ip = (LAN.addresses && LAN.addresses[0]) || location.hostname;
       kids.push(h("p", {}, h("strong", {}, t("lan_state_on"))));
+      if (LAN.allow_cgnat) kids.push(h("p", { class: "hint" }, t("lan_cgnat_on")));
       kids.push(h("h3", {}, t("lan_addr")));
       for (const u of LAN.urls || []) kids.push(h("p", {}, h("code", { style: "font-size:1.15rem" }, u), " ", copyBtn(u)));
       kids.push(h("h3", {}, t("lan_pin")));
@@ -150,7 +161,8 @@
     LAN_ERR = "";
     try {
       const wantShare = on && !!LAN.share_history; // the box was ticked before switching on
-      LAN = Object.assign(LAN, await (await post(on ? "/lan/enable" : "/lan/disable")).json());
+      LAN = Object.assign(LAN, await (await post(on ? "/lan/enable" : "/lan/disable", on ? { allow_cgnat: CGNAT_WANT } : undefined)).json());
+      if (!on) CGNAT_WANT = false;
       if (on && LAN.enabled && wantShare) LAN = Object.assign(LAN, await (await post("/lan/history", { share: true })).json());
       if (!on) LAN.share_history = false;
       if (on) await apiKey();

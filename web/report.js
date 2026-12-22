@@ -89,6 +89,7 @@
 #rp-bar .rp-msg { flex:1 1 12em; }
 #rpdlg form { padding:16px 20px; }
 #rpdlg label.rp-l { display:block; margin-top:12px; font-weight:600; }
+#rpdlg label.rp-l[hidden] { display:none; }
 #rpdlg textarea { width:100%; box-sizing:border-box; resize:vertical; font-family:ui-monospace,Consolas,monospace; font-size:.85rem; }
 #rpdlg textarea:disabled { opacity:.55; }
 #rpdlg .rp-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:14px; }
@@ -105,6 +106,21 @@
     return e;
   }
   const i18n = (tag, key, attrs) => el(tag, Object.assign({ "data-i18n": key, text: tt(key) }, attrs || {}));
+
+  // "Include my last runs (no content)": shown only when the run log is on and not empty; off until the user ticks it (D473, docs/specs/run-log.md)
+  function runlogBox() {
+    const cb = el("input", { type: "checkbox", id: "rp-i-runlog" });
+    cb.onchange = scheduleLink;
+    return cb;
+  }
+  async function showRunlogBox() {
+    const l = dlg.querySelector("#rp-runlog-l"), cb = dlg.querySelector("#rp-i-runlog");
+    cb.checked = false; l.hidden = true;
+    try {
+      const j = await (await api("/runlog?limit=1")).json();
+      l.hidden = !(j && j.enabled && Array.isArray(j.entries) && j.entries.length);
+    } catch (e) { /* an old server, a device of the network or no log: the box stays hidden */ }
+  }
 
   function build() {
     if (bar) return;
@@ -153,6 +169,7 @@
         block("system", "rp_b_system", true, 7),
         block("stack", "rp_b_stack", true, 6),
         block("events", "rp_b_events", true, 6),
+        [el("label", { class: "rp-l", id: "rp-runlog-l", for: "rp-i-runlog", hidden: "" }, [runlogBox(), document.createTextNode(" "), i18n("span", "rl_report_include")])],
         [i18n("p", "rp_long", { id: "rp-long", class: "hint", hidden: "" }), el("p", { id: "rp-note", class: "hint" })],
         [el("div", { class: "rp-row" }, [open, copyBtn, search, close])]
       )),
@@ -193,6 +210,7 @@
         what: val("rp-what").value,
         system: val("rp-system").value, error: val("rp-error").value, stack: val("rp-stack").value, events: val("rp-events").value,
         include_system: checked("system"), include_stack: checked("stack"), include_events: checked("events"),
+        include_runlog: !val("rp-runlog-l").hidden && val("rp-i-runlog").checked,
       });
       lastLink = await r.json();
       open.href = lastLink.url;
@@ -231,6 +249,7 @@
     for (const k of ["system", "stack", "events"]) { val("rp-i-" + k).checked = true; val("rp-" + k).disabled = false; }
     val("rp-search").href = p.search_url;
     val("rp-note").textContent = "";
+    await showRunlogBox();
     lastLink = null;
     val("rp-open").setAttribute("aria-disabled", "true");
     dlg.showModal();

@@ -22,6 +22,8 @@ pub struct LlamaServerEngine {
     child: Mutex<Option<Child>>,
     last_error: Mutex<Option<String>>,
     port: AtomicU16,
+    /// the `--api-key` of the running child (random for each start, memory only, never logged)
+    secret: std::sync::Mutex<String>,
     /// what the running llama-server does with audio (set when it is started with an audio mmproj)
     audio: std::sync::Mutex<Option<AudioCaps>>,
     /// the audio projector is Voxtral's: audio goes through a raw prompt, not the chat route (D102)
@@ -53,6 +55,7 @@ impl LlamaServerEngine {
             child: Mutex::new(None),
             last_error: Mutex::new(None),
             port: AtomicU16::new(port),
+            secret: std::sync::Mutex::new(String::new()),
             audio: std::sync::Mutex::new(None),
             voxtral: std::sync::atomic::AtomicBool::new(false),
             vision: std::sync::Mutex::new(None),
@@ -85,6 +88,16 @@ impl LlamaServerEngine {
         self.port.load(Ordering::Relaxed)
     }
 
+    /// The `--api-key` of the running child (empty before the first start).
+    fn secret(&self) -> String {
+        self.secret.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// EVERY request to the child goes through this: it adds `Authorization: Bearer <secret>` (NET-02).
+    fn authed(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        super::child_auth::authed(rb, &self.secret())
+    }
+
     fn set_audio(&self, caps: Option<AudioCaps>) {
         *self.audio.lock().unwrap_or_else(|e| e.into_inner()) = caps;
     }
@@ -102,6 +115,10 @@ impl Engine for LlamaServerEngine {
 
     async fn child_pid(&self) -> Option<u32> {
         self.child.lock().await.as_ref().and_then(|c| c.id())
+    }
+
+    fn child_endpoint(&self) -> Option<(u16, String)> {
+        Some((self.port(), self.secret()))
     }
 
     async fn start(&self, s: &Settings) -> Result<(), String> {
@@ -128,10 +145,18 @@ impl Engine for LlamaServerEngine {
         let log = std::fs::File::create(&log_path).map_err(|e| format!("engine.log: {e}"))?;
         let log_err = log.try_clone().map_err(|e| format!("engine.log: {e}"))?;
 
-        // porta interna: se a configurada estiver ocupada, usa outra livre (só este programa a usa)
-        let engine_port = crate::config::free_local_port(s.engine_port);
-        if engine_port != s.engine_port {
-            eprintln!("[llama] port {} is busy; llama-server uses {engine_port}", s.engine_port);
+        // NET-02 / SUP-01: a random free loopback port and a secret (`--api-key`) for EVERY start; the `engine_port` of the settings is only a
+        // preference now and is not used. The secret lives in memory only and is never logged.
+        let engine_port = super::child_auth::random_port()?;
+        let secret = super::child_auth::new_secret()?;
+        // SUP-02: the engine files must still be the ones that were installed (not for `BURITI_ENGINE`, which is the owner's own path)
+        #[cfg(test)]
+        let verify_package = self.test_bin.lock().unwrap_or_else(|e| e.into_inner()).is_none();
+        #[cfg(not(test))]
+        let verify_package = true;
+        if verify_package {
+            let b2 = bin.clone();
+            tokio::task::spawn_blocking(move || super::integrity::verify_for_launch(&b2)).await.map_err(|e| e.to_string())??;
         }
         let mut cmd = Command::new(&bin);
         // requests at the same time (D92): same plan as the own engine, before the model takes its share of the RAM
@@ -150,7 +175,7 @@ impl Engine for LlamaServerEngine {
             proj_args = mmproj_args(p, s.gpu_layers);
         }
         self.had_projector.store(!proj_args.is_empty(), Ordering::SeqCst);
-        cmd.args(command_args(s, engine_port, &model, slots.as_ref().map_or(1, |p| p.plan.slots), lora_flags, proj_args));
+        cmd.args(command_args_keyed(s, engine_port, &secret, &model, slots.as_ref().map_or(1, |p| p.plan.slots), lora_flags, proj_args));
         if let Some(dir) = bin.parent() {
             if !dir.as_os_str().is_empty() {
                 cmd.current_dir(dir); // DLLs/libs ao lado do binário
@@ -166,6 +191,7 @@ impl Engine for LlamaServerEngine {
         crate::child_guard::before_spawn(&mut cmd);
         let child = cmd.spawn().map_err(|e| crate::errcode::coded("err_engine_start", &[&e.to_string()], format!("Failed to start the engine: {e}")))?;
         crate::child_guard::after_spawn(&child);
+        *self.secret.lock().unwrap_or_else(|e| e.into_inner()) = secret;
         self.port.store(engine_port, Ordering::Relaxed);
         *self.child.lock().await = Some(child);
         self.voxtral.store(projector.as_ref().is_some_and(|p| p.kind == "voxtral"), Ordering::SeqCst);
@@ -249,7 +275,7 @@ impl Engine for LlamaServerEngine {
                     crate::errcode::coded("err_cuda_runtime_missing", &[&code.to_string()], format!("The CUDA package could not start ({code}): a library it needs is missing or does not fit this system (a recent NVIDIA driver is required). Go back to the CPU or Vulkan package in Settings."))
                 } else {
                     // D160: the real reason is in the tail of engine.log (bounded read, private parts redacted)
-                    let private = crate::report::Private::from_env(vec![], vec![self.paths.home.display().to_string()]);
+                    let private = crate::report::Private::from_env(Some(self.secret()).filter(|s| !s.is_empty()).into_iter().collect(), vec![self.paths.home.display().to_string()]);
                     super::exit_reason::exit_error(&code.to_string(), &self.paths.home.join(&self.log_name), &private)
                 };
                 *self.last_error.lock().await = Some(m.clone());
@@ -258,7 +284,7 @@ impl Engine for LlamaServerEngine {
             Some(Err(e)) => EngineStatus { state: "error", message: Some(e.to_string()) },
             Some(Ok(None)) => {
                 let url = format!("http://127.0.0.1:{}/health", self.port());
-                let ok = matches!(self.http.get(url).send().await, Ok(r) if r.status().is_success());
+                let ok = matches!(self.authed(self.http.get(url)).send().await, Ok(r) if r.status().is_success());
                 if ok {
                     self.ever_ready.store(true, Ordering::SeqCst);
                 }
@@ -391,7 +417,7 @@ impl LlamaServerEngine {
     /// The text llama-server expects where the audio goes (random for each process).
     async fn media_marker(&self) -> Result<String, String> {
         let url = format!("http://127.0.0.1:{}/props", self.port());
-        let v: Value = self.stream_http.get(url).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+        let v: Value = self.authed(self.stream_http.get(url)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
         v.get("media_marker").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string).ok_or_else(|| "llama-server did not say how to place the audio (no media_marker)".to_string())
     }
 
@@ -420,7 +446,7 @@ impl LlamaServerEngine {
     /// POST ao llama-server local e devolve o corpo como fluxo de bytes.
     async fn post_stream(&self, path: &str, payload: Value) -> Result<ByteStream, String> {
         let url = format!("http://127.0.0.1:{}{}", self.port(), path);
-        let resp = self.stream_http.post(url).json(&payload).send().await.map_err(|e| e.to_string())?;
+        let resp = self.authed(self.stream_http.post(url)).json(&payload).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
@@ -498,6 +524,15 @@ fn command_args(s: &Settings, port: u16, model: &std::path::Path, slots: usize, 
     a.extend(lora);
     a.extend(projector);
     a.extend(s.llama_opts.args());
+    a
+}
+
+/// `command_args` plus `--api-key <secret>` as the LAST option (so nothing in the options of the settings page can replace it).
+fn command_args_keyed(s: &Settings, port: u16, secret: &str, model: &std::path::Path, slots: usize, lora: Vec<std::ffi::OsString>, projector: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut a = command_args(s, port, model, slots, lora, projector);
+    if !super::child_auth::a39_plant(4) {
+        a.extend(super::child_auth::key_args(secret));
+    }
     a
 }
 
@@ -723,6 +758,10 @@ fn infill_to_completion(v: &Value) -> Value {
 #[cfg(test)]
 #[path = "mmproj_glue_tests.rs"]
 mod mmproj_glue_tests;
+
+#[cfg(test)]
+#[path = "llama_server_auth_tests.rs"]
+mod llama_server_auth_tests;
 
 #[cfg(test)]
 mod tests {

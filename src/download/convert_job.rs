@@ -33,6 +33,7 @@ pub fn resolve_folder(paths: &Paths, model: Option<&str>, path: Option<&str>) ->
         (None, Some(s)) => {
             let s = s.trim().trim_matches('"');
             let p = PathBuf::from(s);
+            crate::fsafe::local_abs_path(&p)?; // NET-07
             if s.contains('\0') || !p.is_absolute() {
                 return Err(invalid(s));
             }
@@ -73,7 +74,9 @@ pub fn describe(dir: &Path, free: Option<u64>) -> Result<Value, String> {
         let (b, _) = convert::float_size(dir, t, None)?;
         add(t, b, true, b);
     }
-    for q in QType::ALL.iter().copied() {
+    // the conversion from a model folder has no importance matrix: the formats that need one (IQ1, IQ2, IQ3_XXS, IQ3_XS) are made
+    // with "Make this model smaller" on the converted file
+    for q in QType::ALL.iter().copied().filter(|q| !q.needs_imatrix()) {
         let a = convert::approx_quant_bytes(keep, dir, q)?;
         add(Target::Quant(q), a, false, keep + a);
     }
@@ -93,6 +96,12 @@ pub struct Prepared {
 pub fn prepare(paths: &Paths, dir: PathBuf, target: Target, free: &(dyn Fn(&Path) -> Option<u64> + Send + Sync)) -> Result<Prepared, String> {
     // the same validation the conversion does, so a refusal comes before the job exists
     let (keep, _) = convert::float_size(&dir, Target::Keep, None)?;
+    if let Target::Quant(q) = target {
+        if q.needs_imatrix() {
+            // no importance matrix exists for a folder yet: convert to a float or Q8_0 file first, then use "Make this model smaller"
+            return Err(coded_owned("err_convert_needs_imatrix", vec![q.name().to_string()], format!("The format {} needs an importance matrix, and a model folder has none. Convert to a float or Q8_0 file first, then use \"Make this model smaller\" with an importance matrix.", q.name())));
+        }
+    }
     let need_out = match target {
         Target::Quant(q) => keep + convert::approx_quant_bytes(keep, &dir, q)?,
         t => convert::float_size(&dir, t, None)?.0,
@@ -227,7 +236,7 @@ mod tests {
         let d = folder_with_tokenizer(&spec);
         let v = describe(&d.path, Some(u64::MAX)).unwrap();
         let types = v["types"].as_array().unwrap();
-        assert_eq!(types.len(), 4 + QType::ALL.len());
+        assert_eq!(types.len(), 4 + QType::ALL.iter().filter(|q| !q.needs_imatrix()).count(), "the types that need an importance matrix are not offered for a folder");
         for t in types.iter().filter(|t| t["exact"] == true) {
             let name = t["type"].as_str().unwrap();
             let out = root.path.join(format!("{name}.gguf"));

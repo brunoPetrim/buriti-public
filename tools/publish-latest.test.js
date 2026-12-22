@@ -26,7 +26,7 @@ test("matrix: Windows ships the .exe itself, Linux and macOS ship .tar.gz (the e
   }
 });
 
-test("sums and notes: SHA-256 of every buriti-* file, sorted, and the state of each system is stated honestly", () => {
+test("sums and notes: SHA-256 of every buriti-* file, sorted, and the state of each system is stated (all six started on a runner in the run of 2026-12-22)", () => {
   const d = tmp();
   fs.writeFileSync(path.join(d, "buriti-linux-x64.tar.gz"), "abc");
   fs.writeFileSync(path.join(d, "buriti-windows-arm64.exe"), "xyz");
@@ -36,7 +36,7 @@ test("sums and notes: SHA-256 of every buriti-* file, sorted, and the state of e
   const n = P.notes(d, { commit: "0123456789abcdef", run: "https://example.test/run/1", version: "0.8.9", rebuilt: "all" });
   assert.match(n, /Not signed/);
   assert.match(n, /commit 0123456789ab /);
-  assert.match(n, /\| Windows ARM64 \| `buriti-windows-arm64\.exe` \|[^\n]*NOT tested/);
+  assert.match(n, /\| Windows ARM64 \| `buriti-windows-arm64\.exe` \|[^\n]*built and started on a GitHub runner/);
   assert.match(n, /\| Linux x64 \|[^\n]*built and started on a GitHub runner/);
   assert.ok(!/other\.txt/.test(n));
   assert.throws(() => P.sums(tmp()), /no buriti-\* file/);

@@ -788,6 +788,12 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
         },
     };
     let (max_tokens, kv_budget_bytes) = p.limits();
+    // the run log (A36-RUNLOG): the model NAME, the engine and how many texts; dropped before the end it is written as `cancelled`
+    let mut pend = crate::runlog::Pending::begin("embed", &used_name, if dedicated_path.is_some() { "own" } else { crate::runlog::engine_word(eng.name()) });
+    if let Some(p) = pend.as_mut() {
+        p.run.processor = "cpu".to_string();
+        p.run.extra.push(("inputs", req.inputs.len() as f64));
+    }
     let job = EmbedJob { inputs: req.inputs, normalize: req.normalize, dimensions: req.dimensions, max_tokens, kv_budget_bytes };
     let t0 = Instant::now();
     let result = match dedicated_path {
@@ -796,9 +802,11 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
             // the chat model serves this one: its own idle layer takes the value (the next request that starts takes it)
             eng.set_keep_alive(keep);
             if let Err(e) = eng.wake().await {
+                crate::runlog::finish(pend, "error", "err_embed_engine");
                 return failure(e);
             }
             if eng.status().await.state != "ready" {
+                crate::runlog::finish(pend, "error", "err_embed_not_ready");
                 return api_err(StatusCode::CONFLICT, "model_not_ready", "No model is loaded and ready. Open Buriti, choose the model and start the engine (or name a dedicated embeddings model in `model`).");
             }
             eng.embed(job).await
@@ -806,8 +814,15 @@ pub async fn handler(State(st): State<Shared>, headers: axum::http::HeaderMap, r
     };
     let out = match result {
         Ok(o) => o,
-        Err(e) => return failure(e),
+        Err(e) => {
+            crate::runlog::finish(pend, "error", "err_embed_engine");
+            return failure(e);
+        }
     };
+    if let Some(p) = pend.as_mut() {
+        p.run.prompt_tokens = Some(out.prompt_tokens as u64);
+    }
+    crate::runlog::finish(pend, "ok", "");
     let dim = out.vectors.first().map(Vec::len).unwrap_or(0);
     eprintln!(
         "[embeddings] {} text(s), {} tokens, {dim} dimensions, mode {} ({}) in {:.1}s{}",

@@ -4,7 +4,8 @@
 //! These formats decode their weights through lookup grids and sign tables (about half of the work of a pass of 8 activations
 //! in `quant_ik::x86::dot`), and the decode is the same for every activation. `matmat_mm` used to call the kernel with 8
 //! activations per pass; here a pass takes `width` activations (default 32), so the decode is amortised over twice as many.
-//! No repacked copy exists (no extra memory, no change at load time) and **the results are bit-identical** to the passes of
+//! This pass works on the original layout (no extra memory, no change at load time; the adaptive repacked layout of `repack_iq.rs` has its
+//! own pass of 32) and, since round a38, the grid formats use the unsigned weights of `quant_ik::ubias`. **The results are bit-identical** to the passes of
 //! 8, 4 and 1: per activation the integer sum of a block is exact and the float step is the same operation in the same block order.
 //!
 //! `BURITI_IQ_WIDE=8|16|24|32` picks the activations per pass (read once per process; anything else gives the default 32);

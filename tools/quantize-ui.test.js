@@ -8,6 +8,9 @@
 //   18 the badge hides the importance matrix   19 the debounce runs every call   20 the start body has no overrides   21 the start body has no importance matrix
 //   22 the numbers of the importance matrix are not limited   23 a change of options does not ask for the new sizes   24 the start button does not send the options
 //   25 the list of models shows no badge
+//   26 the override list lacks the last IQ types   27 a chosen matrix does not enable a type that needs one   28 a type that needs a matrix is not blocked
+//   29 the folder conversion keeps the types that need a matrix   30 Start is not blocked by the missing matrix   31 the folder row ignores the filter
+//   32 the state change is not announced   33 the format list has no hint line   34 the reason line is not filled
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");
@@ -35,14 +38,23 @@ SRC = planted(18, SRC, "if (p.imatrix) s +=", "if (false) s +=");
 SRC = planted(19, SRC, "if (id !== null) cl(id); id = st(", "id = st(");
 SRC = planted(20, SRC, "overrides: overrides || []", "overrides: []");
 SRC = planted(21, SRC, 'imatrix: imatrix || ""', 'imatrix: ""');
+SRC = planted(26, SRC, '"IQ1_M", "IQ1_S"]', '"IQ1_M"]');
+SRC = planted(27, SRC, "x.needs_imatrix === true && !imatrix", "x.needs_imatrix === true");
+SRC = planted(28, SRC, "x.needs_imatrix === true && !imatrix", "false && !imatrix");
+SRC = planted(29, SRC, "return !(x && x.needs_imatrix === true);", "return true;");
 SRC = planted(22, SRC, "chunks: qzClamp(chunks, 1, 400, 40)", "chunks: Number(chunks)");
 
 let INDEX = read("web", "index.html");
 INDEX = planted(23, INDEX, "  qzUpdate();\n  qzReestimate();\n}", "  qzUpdate();\n}");
 INDEX = planted(24, INDEX, "post(\"/quantize/start\", qzStartBody(QZ.m, QZ.sel, ", "post(\"/quantize/start\", ({ ...(QZ.m.path ? { path: QZ.m.path } : { model: QZ.m.name }), type: QZ.sel }), (");
+INDEX = planted(30, INDEX, "|| !!QZ_IMJOB || need;", "|| !!QZ_IMJOB;");
+INDEX = planted(31, INDEX, 'const want = qzConvertOffered(["keep", "F16", "Q8_0", "Q4_K_M"], types);', 'const want = ["keep", "F16", "Q8_0", "Q4_K_M"];');
+INDEX = planted(32, INDEX, 'announce(need ? t("qz_needs_matrix") : t("qz_matrix_chosen"))', "0");
+INDEX = planted(33, INDEX, 'x.needs_imatrix === true ? h("span", { class: "hint qz-needs" }', 'false ? h("span", { class: "hint qz-needs" }');
+INDEX = planted(34, INDEX, 'need ? t("qz_needs_matrix") : warn', "warn");
 INDEX = planted(25, INDEX, 'm.quantized ? h("span", { class: "qz-badge" }', 'false ? h("span", { class: "qz-badge" }');
 
-const Q = new Function("module", SRC + "\nreturn { QZ_TARGETS, QZ_OV_TYPES, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzBadgeParts, qzBadgeText };")(undefined);
+const Q = new Function("module", SRC + "\nreturn { QZ_TARGETS, QZ_OV_TYPES, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };")(undefined);
 
 const PRESETS = [
   { id: "keep_output_embd_q8", label: "Keep", overrides: ["output=Q8_0", "token_embd=Q8_0"] },
@@ -238,6 +250,7 @@ test("every interface text the window uses exists in English (the app, or the ne
   const have = new Set(Object.keys(english()));
   let extra = {};
   try { extra = JSON.parse(fs.readFileSync(path.join(root, "..", "NEW-I18N-KEYS.json"), "utf8")); } catch { /* after the merge they are in web/i18n5.js */ }
+  if (process.env.BURITI_NEW_KEYS) extra = { ...extra, ...JSON.parse(fs.readFileSync(process.env.BURITI_NEW_KEYS, "utf8")) }; // keys not merged yet (a round in progress)
   for (const k of Object.keys(extra)) have.add(k);
   const block = INDEX.slice(INDEX.indexOf("// ---------- make a model smaller"), INDEX.indexOf("// ---------- Whisper (whisper.cpp)"));
   const dlg = /<dialog id="qzdlg"[\s\S]*?<\/dialog>/.exec(INDEX)[0];
@@ -247,4 +260,37 @@ test("every interface text the window uses exists in English (the app, or the ne
   const missing = [...used].filter((k) => !have.has(k));
   assert.deepStrictEqual(missing, [], "texts without an English entry");
   assert.ok(used.size > 30, "the scan found the keys (" + used.size + ")");
+});
+
+// ---- the formats that need an importance matrix (the IQ types of the server)
+test("the per-tensor list offers the IQ types after IQ4_NL, from more bits to fewer", () => {
+  const l = Q.QZ_OV_TYPES;
+  assert.deepStrictEqual(l.slice(l.indexOf("IQ4_NL")), ["IQ4_NL", "IQ3_S", "IQ3_XXS", "IQ2_S", "IQ2_XS", "IQ2_XXS", "IQ1_M", "IQ1_S"]);
+  for (const ty of l) assert.ok(Q.qzOvString("ffn_down", "", ty).endsWith("=" + ty), ty);
+});
+
+test("a type that needs a matrix keeps Start off until one is chosen", () => {
+  assert.strictEqual(Q.qzNeedsMatrix({ type: "IQ2_XS", needs_imatrix: true }, ""), true);
+  assert.strictEqual(Q.qzNeedsMatrix({ type: "IQ2_XS", needs_imatrix: true }, undefined), true);
+  assert.strictEqual(Q.qzNeedsMatrix({ type: "IQ2_XS", needs_imatrix: true }, "m.imatrix.gguf"), false, "choosing one enables it");
+  assert.strictEqual(Q.qzNeedsMatrix({ type: "IQ3_S", needs_imatrix: false }, ""), false, "IQ3_S works without one (a warning only)");
+  assert.strictEqual(Q.qzNeedsMatrix({ type: "Q4_K_M" }, ""), false, "an old answer without the field blocks nothing");
+  assert.strictEqual(Q.qzNeedsMatrix(undefined, ""), false);
+});
+
+test("the folder conversion never offers a type that needs a matrix", () => {
+  const types = [{ type: "F16" }, { type: "Q8_0" }, { type: "Q4_K_M" }, { type: "IQ2_XS", needs_imatrix: true }];
+  assert.deepStrictEqual(Q.qzConvertOffered(["keep", "F16", "IQ2_XS", "Q8_0", "Q4_K_M"], types), ["keep", "F16", "Q8_0", "Q4_K_M"]);
+  assert.deepStrictEqual(Q.qzConvertOffered(["keep", "Q4_K_M"], []), ["keep", "Q4_K_M"], "without sizes nothing is hidden");
+});
+
+test("the window wires the matrix rule: hint line, reason line, announce, Start and the folder row", () => {
+  const upd = /function qzUpdate\(\) \{[\s\S]*?\n\}\n/.exec(INDEX)[0];
+  assert.ok(upd.includes("qzNeedsMatrix(x, QZ.im)"));
+  assert.ok(upd.includes('lw.textContent = need ? t("qz_needs_matrix") : warn'), "the reason sits in qz-im-warn, outside the closed group and in aria-describedby of Start");
+  assert.ok(/announce\(need \? t\("qz_needs_matrix"\) : t\("qz_matrix_chosen"\)\)/.test(upd), "a change of state is announced");
+  assert.ok(/\$\("qz-start"\)\.disabled = [^;]*\|\| need;/.test(upd), "Start is off while the matrix is missing");
+  assert.ok(upd.includes('"qz-note qz-space qz-im-warn qz-opt-status"'));
+  assert.ok(INDEX.includes('x.needs_imatrix === true ? h("span", { class: "hint qz-needs" }, t("qz_needs_matrix"))'), "the format list says it");
+  assert.ok(INDEX.includes('const want = qzConvertOffered(["keep", "F16", "Q8_0", "Q4_K_M"], types);'), "the folder row filters");
 });

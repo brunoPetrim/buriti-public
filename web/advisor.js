@@ -40,7 +40,7 @@
   function showCard(e) {
     dlg.close();
     mlxSub("gguf");
-    if (!catShows(e)) { CAT_USES.forEach((u) => catOn.add(u)); renderCatalog(); }
+    if (!catShows(e)) catShowAll();
     tab("models");
     const card = $("cat-" + e.id);
     if (!card) return;

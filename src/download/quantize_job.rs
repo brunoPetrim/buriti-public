@@ -133,6 +133,7 @@ pub fn resolve_source(paths: &Paths, model: Option<&str>, path: Option<&str>) ->
         (None, Some(s)) => {
             let s = s.trim().trim_matches('"');
             let p = PathBuf::from(s);
+            crate::fsafe::local_abs_path(&p)?; // NET-07
             if s.contains('\0') || !p.is_absolute() || !s.to_ascii_lowercase().ends_with(".gguf") {
                 return Err(coded("err_model_path", &[], "Invalid path: use the full path of a .gguf file."));
             }
@@ -201,6 +202,7 @@ pub fn describe(source: &Path, free: Option<u64>, overrides: &[Override]) -> Res
             "bigger": p.output_bytes > input,
             "need_bytes": need,
             "fits": free.is_none_or(|f| f >= need),
+            "needs_imatrix": p.requires_imatrix,
             "warnings": p.warnings,
         }));
     }
@@ -223,7 +225,15 @@ pub struct Prepared {
 
 /// Plan, refusals (already quantized without permission, nothing to convert, no space) and the output name. Blocking.
 pub fn prepare(paths: &Paths, source: PathBuf, q: QType, allow_requantize: bool, overrides: Vec<Override>, imatrix_name: &str, free: &(dyn Fn(&Path) -> Option<u64> + Send + Sync)) -> Result<Prepared, String> {
-    let plan = quantize::plan_with(&source, q, &overrides)?;
+    // an importance matrix changes the mix of some file types (IQ3_XXS, IQ4_NL, Q4_0, Q5_0), so the plan is made with its name
+    let im_label = imatrix_name.trim();
+    let plan = quantize::plan_full(&source, q, &overrides, (!im_label.is_empty()).then_some(im_label))?;
+    // the very low-bit formats (IQ1, IQ2, IQ3_XXS) are made only with an importance matrix: refuse now, not after a long start
+    if im_label.is_empty() {
+        if let Some(e) = quantize::refusal_without_imatrix(&plan) {
+            return Err(e);
+        }
+    }
     if plan.needs_requantize && !allow_requantize {
         return Err(coded("err_quant_already_quantized", &[], "This model is already quantized. Converting it again loses quality; allow it explicitly to continue."));
     }

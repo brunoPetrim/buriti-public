@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Hệ thống</th><th data-i18n="b74d0d4b">Bộ xử lý</th><th data-i18n="2c3cafa4">Tệp</th><th data-i18n="a7250206">Trạng thái</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel và AMD, đa số PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">được build và khởi chạy trên máy của GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon và tương tự)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">chưa kiểm thử: chưa từng chạy trên hệ thống này</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon và tương tự)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">được build và khởi chạy trên máy của GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel và AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">được build và khởi chạy trên máy của GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 trở lên, máy chủ ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">được build và khởi chạy trên máy của GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 trở lên)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">được build và khởi chạy trên máy của GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac đời cũ)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">được build trên máy của GitHub, chỉ khởi chạy thủ công ở đó</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac đời cũ)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">được build và khởi chạy trên máy của GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Lần chạy đầu tiên</h2>
     <p data-i18n="843acae6" class="kicker">Các tệp chưa được ký, nên hệ thống sẽ cảnh báo bạn lần đầu. Điều đó là bình thường với bản build thử. Hãy đặt chương trình vào một thư mục riêng: nó tạo thư mục buriti-data ngay cạnh, chứa các mô hình và cuộc trò chuyện được mã hóa của bạn.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Lưu tệp vào một thư mục riêng và bấm đúp vào nó.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Trình duyệt của bạn mở trang Buriti. Để dùng dòng lệnh, hãy mở terminal trong thư mục đó và chạy <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Mở terminal trong thư mục bạn đã lưu tệp và chạy <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Khởi chạy bằng <code translate="no">./buriti</code>. Để biết bạn dùng Mac nào, hãy mở menu Apple và chọn Giới thiệu về máy Mac này.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Mở terminal trong thư mục bạn đã lưu tệp và chạy <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Những gì chưa được kiểm thử</h2>
     <ul>
       <li data-i18n="ec4f782d">Đây là các bản build thử nhằm mở rộng nhóm người thử nghiệm. Chúng chưa được ký hay công chứng, và không có cập nhật tự động: hãy tải lại để có bản build mới nhất.</li>
-      <li data-i18n="ead80002">Các bản build do máy của GitHub tạo ra và chỉ khởi chạy ở đó vài giây. Chưa ai dùng các tệp đã tải trên một máy tính thật: biểu tượng khay hệ thống và tùy chọn khởi động cùng hệ thống là những phần dễ cần sửa nhất.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 chưa từng chạy. macOS Intel chỉ được khởi chạy thủ công trong các lần thử.</li>
+      <li data-i18n="d6ac5c2a">Các bản build do máy của GitHub tạo ra và chỉ khởi chạy ở đó vài giây. Những người khác đã dùng các tệp đã tải trên máy tính của chính họ và chạy tốt, nhưng chưa phải hệ thống và tính năng nào cũng được kiểm tra: biểu tượng khay hệ thống và tùy chọn khởi động cùng hệ thống là những phần dễ cần sửa nhất.</li>
       <li data-i18n="215f42d9">Không kèm mô hình. Bạn chọn một mô hình từ danh mục trong chương trình, hoặc trỏ tới tệp bạn đã có.</li>
       <li data-i18n="587b5c2d">Nếu có gì hỏng, nút Báo cáo sự cố trong chương trình sẽ mở một issue đã soạn sẵn, và trang dự án trên GitHub là nơi để hỏi.</li>
     </ul>

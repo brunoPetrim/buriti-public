@@ -628,6 +628,7 @@ pub fn save_target(dir: &Path, name: &str, deny: &[PathBuf]) -> Result<PathBuf, 
         return Err(coded("err_recipe_filename", &[name], format!("'{name}' is not a usable file name (a plain name ending in .txt, .md, .csv, .json or .html).")));
     }
     let bad_folder = || coded("err_recipe_folder", &[], "Choose an existing folder for the result.");
+    crate::fsafe::local_abs_path(dir)?; // NET-07
     if !dir.is_absolute() || dir.to_string_lossy().contains('\0') {
         return Err(bad_folder());
     }

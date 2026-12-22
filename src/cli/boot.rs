@@ -51,6 +51,8 @@ pub async fn build(headless: bool) -> Result<(Built, Paths), String> {
     // panic record (redacted, no content) in buriti-data/crash/ for the next start (D143)
     crate::report::install_panic_hook(&paths.home, vec![token.clone(), api_key.clone()]);
     crate::devlog::init(vec![token.clone(), api_key.clone()], vec![paths.home.display().to_string()]);
+    // the run log (off unless the setting says so): its folder and its writer thread; nothing is written while it is off
+    crate::runlog::init(crate::runlog::dir_of(&paths.home), settings.run_log);
 
     let (listener, port, port_note) = if headless {
         let l = tokio::net::TcpListener::bind(("127.0.0.1", 0u16)).await.map_err(|e| format!("could not open a local port: {e}"))?;
@@ -89,6 +91,8 @@ pub async fn shutdown(state: &Shared) {
     // a conversion in progress stops and deletes its partial file
     state.downloads.stop_quantize(std::time::Duration::from_secs(10)).await;
     state.downloads.stop_imatrix(std::time::Duration::from_secs(10)).await;
+    // what the run log still holds in memory goes to disk (best effort)
+    let _ = tokio::task::spawn_blocking(crate::runlog::flush_at_exit).await;
 }
 
 // ------------------------------------------------------------------------------------------------ `buriti` / `buriti serve`

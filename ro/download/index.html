@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Sistem</th><th data-i18n="b74d0d4b">Procesor</th><th data-i18n="2c3cafa4">Fișier</th><th data-i18n="a7250206">Stare</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel și AMD, majoritatea PC-urilor)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">compilat și pornit pe o mașină GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon și similare)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">netestat: nu a rulat niciodată pe acest sistem</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon și similare)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">compilat și pornit pe o mașină GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel și AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">compilat și pornit pe o mașină GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 sau mai nou, servere ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">compilat și pornit pe o mașină GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 și mai noi)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">compilat și pornit pe o mașină GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac-uri mai vechi)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">compilat pe o mașină GitHub, pornit acolo doar manual</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac-uri mai vechi)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">compilat și pornit pe o mașină GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Prima pornire</h2>
     <p data-i18n="843acae6" class="kicker">Fișierele nu sunt semnate, așa că sistemul te avertizează la prima pornire. Este normal pentru o versiune de test. Pune programul într-un folder separat: el creează lângă el un folder numit buriti-data, cu modelele tale și conversațiile criptate.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Salvează fișierul într-un folder separat și dă dublu clic pe el.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Browserul se deschide pe pagina Buriti. Pentru linia de comandă, deschide un terminal în acel folder și rulează <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Deschide un terminal în folderul în care ai salvat fișierul și rulează <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Pornește-l cu <code translate="no">./buriti</code>. Ca să vezi ce Mac ai, deschide meniul Apple și alege Despre acest Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Deschide un terminal în folderul în care ai salvat fișierul și rulează <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Ce nu este testat</h2>
     <ul>
       <li data-i18n="ec4f782d">Acestea sunt versiuni de test, menite să extindă grupul de testeri. Nu sunt semnate sau notarizate și nu există actualizare automată: descarcă din nou pentru a primi cea mai nouă versiune.</li>
-      <li data-i18n="ead80002">Versiunile sunt făcute de mașini GitHub și pornite acolo câteva secunde. Încă nimeni nu a folosit fișierele descărcate pe un desktop real: pictograma din zona de notificare și opțiunea de pornire cu sistemul sunt părțile cel mai probabil să aibă nevoie de corecturi.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 nu a rulat niciodată. macOS Intel este pornit doar manual în teste.</li>
+      <li data-i18n="d6ac5c2a">Versiunile sunt făcute de mașini GitHub și pornite acolo câteva secunde. Alte persoane au folosit deja fișierele descărcate pe propriile calculatoare și a funcționat, dar nu au fost acoperite încă toate sistemele și toate funcțiile: pictograma din zona de notificare și opțiunea de pornire cu sistemul sunt părțile cel mai probabil să aibă nevoie de corecturi.</li>
       <li data-i18n="215f42d9">Modelele nu sunt incluse. Alegi unul din catalogul din program sau indici un fișier pe care îl ai deja.</li>
       <li data-i18n="587b5c2d">Dacă ceva nu merge, butonul Raportează o problemă din program deschide o problemă pregătită, iar pagina proiectului de pe GitHub este locul unde poți întreba.</li>
     </ul>

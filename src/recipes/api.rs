@@ -207,6 +207,7 @@ pub fn sheet_text(a: &crate::sheets::ask::Answer) -> String {
 /// The bytes of the spreadsheet the person picked: the same path rules as a document, .csv, .tsv, .txt or .xlsx, inside the size limit.
 pub fn read_table_file(path: &Path, deny: &[PathBuf]) -> Result<(Vec<u8>, String), String> {
     let bad = |why: &str| coded("err_recipe_file", &[why], format!("The document could not be read: {why}."));
+    crate::fsafe::local_abs_path(path)?; // NET-07
     if !path.is_absolute() || path.to_string_lossy().contains('\0') {
         return Err(bad("choose the full path of a document"));
     }
@@ -236,6 +237,7 @@ pub fn read_table_file(path: &Path, deny: &[PathBuf]) -> Result<(Vec<u8>, String
 /// size limit of that kind, and not inside Buriti's own data. PDF and DOCX go to the isolated child processes (as for attachments).
 pub fn read_input_file(path: &Path, deny: &[PathBuf]) -> Result<String, String> {
     let bad = |why: &str| coded("err_recipe_file", &[why], format!("The document could not be read: {why}."));
+    crate::fsafe::local_abs_path(path)?; // NET-07
     if !path.is_absolute() || path.to_string_lossy().contains('\0') {
         return Err(bad("choose the full path of a document"));
     }
@@ -323,7 +325,8 @@ fn busy() -> ApiErr {
 }
 
 fn spawn_run(a: Arc<Active>, gen: Arc<dyn Generator>, from: Option<usize>) {
-    tokio::spawn(async move {
+    // the answers of the steps carry the source of the request (or `chat` for a scheduled run) and the route `recipe` in the run log
+    tokio::spawn(crate::runlog::scoped_route("recipe", async move {
         let _guard = RunGuard(a.clone());
         let mut r = a.runner.lock().await;
         let from = from.unwrap_or_else(|| r.stopped_at());
@@ -332,7 +335,7 @@ fn spawn_run(a: Arc<Active>, gen: Arc<dyn Generator>, from: Option<usize>) {
             let v = a.view.lock().unwrap_or_else(|e| e.into_inner()).clone();
             super::schedule::note_result(&a.home, id, v.status, v.error.as_deref().unwrap_or(""));
         }
-    });
+    }));
 }
 
 async fn ready_engine(st: &Shared) -> Result<Arc<dyn Engine>, ApiErr> {

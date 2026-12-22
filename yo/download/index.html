@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Ẹ̀rọ</th><th data-i18n="b74d0d4b">Ẹ̀rọ-ìṣiṣẹ́</th><th data-i18n="2c3cafa4">Fáìlì</th><th data-i18n="a7250206">Ipò</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel àti AMD, ọ̀pọ̀ PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">a kọ́ ọ, a sì bẹ̀rẹ̀ rẹ̀ lórí ẹ̀rọ GitHub kan</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon àti irú rẹ̀)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">a kò tíì dánwò: kò tíì ṣiṣẹ́ rí lórí ẹ̀rọ yìí</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon àti irú rẹ̀)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">a kọ́ ọ, a sì bẹ̀rẹ̀ rẹ̀ lórí ẹ̀rọ GitHub kan</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel àti AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">a kọ́ ọ, a sì bẹ̀rẹ̀ rẹ̀ lórí ẹ̀rọ GitHub kan</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 tàbí tuntun jù, àwọn olupin ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">a kọ́ ọ, a sì bẹ̀rẹ̀ rẹ̀ lórí ẹ̀rọ GitHub kan</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 àti tuntun jù)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">a kọ́ ọ, a sì bẹ̀rẹ̀ rẹ̀ lórí ẹ̀rọ GitHub kan</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (àwọn Mac àtijọ́)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">a kọ́ ọ lórí ẹ̀rọ GitHub kan, a sì bẹ̀rẹ̀ rẹ̀ níbẹ̀ pẹ̀lú ọwọ́ nìkan</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (àwọn Mac àtijọ́)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">a kọ́ ọ, a sì bẹ̀rẹ̀ rẹ̀ lórí ẹ̀rọ GitHub kan</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Ìbẹ̀rẹ̀ àkọ́kọ́</h2>
     <p data-i18n="843acae6" class="kicker">A kò tíì fi ọwọ́ sí àwọn fáìlì náà, nítorí náà ẹ̀rọ rẹ yóò kìlọ̀ fún ọ ní ìgbà àkọ́kọ́. Ìyẹn wà ní ìrètí fún ẹ̀yà ìdánwò. Fi ètò náà sínú fóldà tirẹ̀: ó máa ṣẹ̀dá fóldà kan tí a ń pè ní buriti-data lẹ́gbẹ̀ẹ́ rẹ̀, pẹ̀lú àwọn àwòṣe rẹ àti àwọn ìjíròrò rẹ tí a fi ìfarasìn pamọ́.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Fi fáìlì náà pamọ́ sínú fóldà tirẹ̀, kí o sì tẹ̀ ẹ́ lẹ́ẹ̀mejì.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Aṣàwákiri rẹ yóò ṣí ojú-ìwé Buriti. Láti lo ìlà àṣẹ, ṣí terminal nínú fóldà yẹn kí o sì ṣiṣẹ́ <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Ṣí terminal nínú fóldà tí o ti fi fáìlì náà pamọ́ sí kí o sì ṣiṣẹ́ <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Bẹ̀rẹ̀ rẹ̀ pẹ̀lú <code translate="no">./buriti</code>. Láti mọ Mac tí o ní, ṣí àtòjọ Apple kí o sì yan Nípa Mac yìí.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Ṣí terminal nínú fóldà tí o ti fi fáìlì náà pamọ́ sí kí o sì ṣiṣẹ́ <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Ohun tí a kò tíì dánwò</h2>
     <ul>
       <li data-i18n="ec4f782d">Àwọn ẹ̀yà ìdánwò ni wọ̀nyí tí a ṣe láti mú kí ẹgbẹ́ àwọn aṣàyẹ̀wò pọ̀ sí i. A kò tíì fi ọwọ́ sí wọn, kò sì sí àtúnṣe aládàáṣe: gba tuntun padà láti rí ẹ̀yà tuntun jù lọ.</li>
-      <li data-i18n="ead80002">Àwọn ẹ̀rọ GitHub ló ń kọ́ àwọn ẹ̀yà náà, tí wọ́n sì ń bẹ̀rẹ̀ wọn níbẹ̀ fún ìṣẹ́jú-aaya díẹ̀. Kò tíì sí ẹni tó lo àwọn fáìlì tí a gbà lórí kọ̀ǹpútà gidi: àmì inú àpótí ètò àti àṣàyàn láti bẹ̀rẹ̀ pẹ̀lú ẹ̀rọ ni àwọn apá tó ṣeé ṣe jù lọ kí wọ́n nílò àtúnṣe.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 kò tíì ṣiṣẹ́ rí. A bẹ̀rẹ̀ macOS Intel pẹ̀lú ọwọ́ nìkan nínú àwọn ìdánwò.</li>
+      <li data-i18n="d6ac5c2a">Àwọn ẹ̀rọ GitHub ló ń kọ́ àwọn ẹ̀yà náà, tí wọ́n sì ń bẹ̀rẹ̀ wọn níbẹ̀ fún ìṣẹ́jú-aaya díẹ̀. Àwọn ènìyàn mìíràn ti lo àwọn fáìlì tí a gbà lórí kọ̀ǹpútà tiwọn, ó sì ṣiṣẹ́, ṣùgbọ́n a kò tíì ṣàyẹ̀wò gbogbo ẹ̀rọ ìṣiṣẹ́ àti gbogbo ẹ̀yà ara: àmì inú àpótí ètò àti àṣàyàn láti bẹ̀rẹ̀ pẹ̀lú ẹ̀rọ ni àwọn apá tó ṣeé ṣe jù lọ kí wọ́n nílò àtúnṣe.</li>
       <li data-i18n="215f42d9">A kò fi àwọn àwòṣe kún un. O yan ọ̀kan láti inú àtẹ inú ètò náà, tàbí kí o tọ́ka sí fáìlì tí o ti ní.</li>
       <li data-i18n="587b5c2d">Tí nǹkan bá bàjẹ́, bọ́tìnì Ròyìn ìṣòro inú ètò náà máa ṣí ìṣòro tí a ti pèsè, ojú-ìwé iṣẹ́ àkànṣe lórí GitHub sì ni ibi láti béèrè ìbéèrè.</li>
     </ul>

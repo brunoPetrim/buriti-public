@@ -15,7 +15,7 @@
   const ISSUE_WHAT = "Report of the Help us test battery. The full text is on the clipboard (paste it here) or attach the .txt file.";
 
   let PLAN = null, PLAN_ERR = "";
-  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, images: new Set() };
+  let SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, images: new Set(), videos: new Set() };
   let ST = null;            // last status from the server
   let REPORT = null;        // report text fetched at the end (cached so that Copy needs no await: browsers want a user gesture)
   let LINK = null;          // {url, clipboard} of the issue link
@@ -36,7 +36,7 @@
     if (!PLAN) return 0;
     const e = PLAN.est_minutes || {};
     const n = modelCount();
-    return (e.base || 0) + (e.per_model || 0) * n + (SEL.clip ? 2 : 0) + 30 * SEL.images.size + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0);
+    return (e.base || 0) + (e.per_model || 0) * n + (SEL.clip ? 2 : 0) + 30 * SEL.images.size + videoMinutes() + (SEL.llama ? e.llama || 0 : 0) + (SEL.gpu ? e.gpu || 0 : 0);
   };
   const downloadMB = () => {
     if (!PLAN) return 0;
@@ -54,7 +54,9 @@
   const mlxCount = () => SEL.mlx.size + SEL.mlx_download.size;
   const modelCount = () => SEL.models.size + SEL.download.size + mlxCount();
   // the photo search model and the image models are tested by steps of their own
-  const extraCount = () => (SEL.clip ? 1 : 0) + SEL.images.size;
+  const extraCount = () => (SEL.clip ? 1 : 0) + SEL.images.size + SEL.videos.size;
+  // the video step: the plan gives the lower-bound estimate of each installed video model that fits (one tiny clip)
+  const videoMinutes = () => (PLAN && PLAN.videos ? PLAN.videos.filter((x) => SEL.videos.has(modelId(x))).reduce((n, x) => n + (x.est_minutes || 1), 0) : 0);
   // why Start is off (empty = it can start)
   function whyNot() {
     if (!PLAN) return "hm_why_plan";
@@ -111,7 +113,7 @@
     catch (e) { if (isSession(e)) return; PLAN = null; PLAN_ERR = errText(e); P.runMsg.textContent = T("hm_plan_failed", { err: PLAN_ERR }); P.runMsg.hidden = false; announce(P.runMsg.textContent); return; }
     if (PLAN.running) { await refreshStatus(); showPanel(true); return; }
     // defaults: the (up to) 3 smallest installed models that are not too big; nothing is downloaded unless the user ticks it
-    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, images: new Set() };
+    SEL = { models: new Set(), download: new Set(), mlx: new Set(), mlx_download: new Set(), llama: false, gpu: false, clip: false, images: new Set(), videos: new Set() };
     for (const m of (mlxPlan().installed || []).filter((x) => x.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0)).slice(0, 2)) SEL.mlx.add(modelId(m));
     const inst =((PLAN.models && PLAN.models.installed) || []).filter((m) => m.fits !== "nofit").slice().sort((a, b) => (a.size_mb || 0) - (b.size_mb || 0));
     for (const m of inst.slice(0, 3)) SEL.models.add(modelId(m));
@@ -166,7 +168,7 @@
       const fs2 = h("fieldset", { class: "hm-fs", id: "hm-fs-dl" }, h("legend", {}, t("hm_download")), h("p", { class: "hint" }, t("hm_download_hint")));
       dl.forEach((x, i) => {
         const id = modelId(x), hid = "hm-dfit-" + i;
-        const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0) + (x.has_golden ? " · " + t("hm_has_golden") : ""));
+        const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0) + (x.has_golden ? " · " + t("hm_has_golden") : "") + (x.experimental ? " · " + t("cat_native_exp_chip") : ""));
         fs2.append(check("hm-d-" + i, T("hm_dl_label", { name: x.name || id }), SEL.download.has(id), (on) => { if (on) SEL.download.add(id); else SEL.download.delete(id); refreshModal(); }, { describedby: hid, hint }));
         const lic = typeof licenceOfCatalog === "function" ? licenceOfCatalog(x.id) : null;
         if (lic) fs2.append(lic);
@@ -194,8 +196,8 @@
     }
 
     // the photo search model and the image models already downloaded (nothing is ticked by default)
-    const C = PLAN.clip, imgs = PLAN.images || [];
-    if (C || imgs.length) {
+    const C = PLAN.clip, imgs = PLAN.images || [], vids = PLAN.videos || [], vidsNo = PLAN.videos_nofit || [];
+    if (C || imgs.length || vids.length || vidsNo.length) {
       const fs4 = h("fieldset", { class: "hm-fs", id: "hm-fs-extra" }, h("legend", {}, t("hm_extra")));
       if (C) {
         const tooBig = C.fits === "nofit";
@@ -208,6 +210,14 @@
         const hint = h("span", { class: "hint", id: hid }, " " + mb(x.size_mb || 0) + (tooBig ? " \u00b7 " + t("hm_fit_nofit") : ""));
         fs4.append(check("hm-i-" + i, T("hm_img_label", { name: x.name || id }), SEL.images.has(id) && !tooBig, (on) => { if (on) SEL.images.add(id); else SEL.images.delete(id); refreshModal(); }, { disabled: tooBig, describedby: hid, hint }));
       });
+      if (vids.length || vidsNo.length) fs4.append(h("p", { class: "hint" }, t("hm_vid_hint")));
+      vids.forEach((x, i) => {
+        const id = modelId(x), hid = "hm-vfit-" + i;
+        const hint = h("span", { class: "hint", id: hid }, " " + T("hm_vid_info", { disk: mb(x.size_mb || 0), size: x.size, frames: x.frames, time: x.time_words || "" }));
+        fs4.append(check("hm-v-" + i, T("hm_vid_label", { name: x.name || id }), SEL.videos.has(id), (on) => { if (on) SEL.videos.add(id); else SEL.videos.delete(id); refreshModal(); }, { describedby: hid, hint }));
+      });
+      // an installed video model whose tiny clip does not fit the memory is not offered: the page says so and why
+      vidsNo.forEach((x) => fs4.append(h("p", { class: "hint" }, T("hm_vid_nofit", { name: x.name || x.id, reason: x.reason || "" }))));
       body.append(fs4);
     }
 
@@ -248,6 +258,7 @@
     if (n - mlxCount() > 0) steps.splice(2, 0, t("hm_s_tools"));   // a tool call round trip per model whose engine supports tools ("not applicable" for the others)
     if (SEL.clip) steps.push(t("hm_s_clip"));
     if (SEL.images.size) steps.push(T("hm_s_img", { n: SEL.images.size }));
+    if (SEL.videos.size) steps.push(T("hm_s_vid", { n: SEL.videos.size }));
     if (SEL.gpu) steps.push(t("hm_s_gpu"));
     if (SEL.llama) steps.push(t("hm_s_llama"));
     steps.push(t("hm_s_summary"));
@@ -278,6 +289,7 @@
     if (SEL.mlx_download.size) body.mlx_download = [...SEL.mlx_download];
     if (SEL.clip) body.clip = true;
     if (SEL.images.size) body.images = [...SEL.images];
+    if (SEL.videos.size) body.videos = [...SEL.videos];
     try { await post("/helpme/start", body); }
     catch (e) {
       if (isSession(e)) return;

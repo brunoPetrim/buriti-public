@@ -76,9 +76,31 @@ fn store_of(st: &Shared) -> Store {
     Store::new(st.paths.home.join("search"), st.history.cipher())
 }
 
-/// Never indexed: Buriti's data and the files with keys.
+/// Never indexed or read: Buriti's data and the WHOLE folder that holds the key file (the history key, the API key, `proxy-password.txt`,
+/// `cli-session-*.json` and whatever is added there later), not single files.
 fn excluded(st: &Shared) -> Vec<PathBuf> {
-    [st.paths.home.clone(), st.paths.key_file(), st.paths.api_key_file()].into_iter().filter_map(|p| p.canonicalize().ok()).collect()
+    protected_roots(&st.paths.home, &st.paths.key_file(), &st.paths.api_key_file())
+}
+
+/// The folders and files that `walk` refuses (it compares canonical paths with `starts_with`, so a folder covers everything in it).
+fn protected_roots(home: &std::path::Path, key_file: &std::path::Path, api_key_file: &std::path::Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![home.to_path_buf(), key_file.to_path_buf(), api_key_file.to_path_buf()];
+    if !plant_a39(6) {
+        if let Some(dir) = key_file.parent().filter(|d| !d.as_os_str().is_empty()) {
+            v.push(dir.to_path_buf());
+        }
+    }
+    v.into_iter().filter_map(|p| p.canonicalize().ok()).collect()
+}
+
+/// Test-only planted defect (BURITI_PLANT_A39_LAN=6): only single key files are excluded, not their folder. False outside tests.
+#[cfg(test)]
+fn plant_a39(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A39_LAN").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+fn plant_a39(_n: u32) -> bool {
+    false
 }
 
 fn machine() -> text::Machine {
@@ -848,3 +870,6 @@ mod relevance_tests;
 
 #[cfg(test)]
 mod watch_tests;
+
+#[cfg(test)]
+mod exclude_tests;

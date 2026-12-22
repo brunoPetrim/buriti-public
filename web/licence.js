@@ -27,6 +27,8 @@ const LIC_BY_TEXT = {
   "stability ai community license": ["lic_stability"],
   "deepseek model license (use restrictions)": ["lic_deepseek"],
   "qwen community 1.0": ["lic_qwen"],
+  // the Qwen Research License allows research or evaluation use only (read on the model's LICENSE file, 2026-12-22)
+  "qwen research license (non-commercial)": ["lic_noncommercial"],
   "glm-5.3 (mit-style)": ["lic_glm"],
   "kimi k3 (mit-style)": ["lic_kimi"],
   // the text of the licence has not been read (such a model is not offered for download)

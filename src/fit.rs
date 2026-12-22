@@ -84,12 +84,16 @@ pub struct Arch {
     pub unsupported: Option<&'static str>,
     /// `header` (read from the file) or `table` (published layout of a model that is not downloaded)
     pub source: &'static str,
+    /// Bytes the own engine adds in RAM when it repacks the IQ tensors of this file into the interleaved layout of `native/repack_iq.rs`
+    /// (the growth over the file bytes; 0 = no IQ tensor that can be repacked, or a catalog entry that is not downloaded). Counted in the
+    /// weights only when the memory rule of the layout allows it on this machine (`iq_extra_mb`).
+    pub iq_extra_bytes: u64,
 }
 
 impl Arch {
     /// Dense layout: every layer has `kv_heads` heads of `head_dim` for K and for V.
     pub fn dense(name: &str, layers: u32, kv_heads: u32, head_dim: u32, ctx_train: u32) -> Arch {
-        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, mla_latent: 0, unsupported: None, source: "table" }
+        Arch { name: name.into(), layers, kv_full: layers as u64 * kv_heads as u64 * head_dim as u64 * 2, kv_local: 0, window: 0, ctx_train, moe: false, state_bytes: 0, act_per_token: 0, head_dim, kv_q8: false, mla_latent: 0, unsupported: None, source: "table", iq_extra_bytes: 0 }
     }
 
     /// `local_layers` of the `layers` use a sliding window of `window` tokens.
@@ -428,7 +432,7 @@ fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_:
             EngineKind::Native => OWN_BASE_MB,
             EngineKind::Llama { .. } => LLAMA_BASE_MB,
         };
-        (w_mb * own_repack_factor(engine), kv_mb_total, base, ram_usable, "ram", false)
+        (w_mb * own_repack_factor(engine) + iq_extra_mb(arch, engine, m, w_mb), kv_mb_total, base, ram_usable, "ram", false)
     };
     let needed = weights_mb + kv_mb + overhead_mb;
     let mut verdict = classify(needed, available);
@@ -532,7 +536,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     }
     let ctx_train = get("context_length").and_then(|v| v.as_u64()).unwrap_or(4096).min(u32::MAX as u64) as u32;
     let experts = get("expert_count").and_then(|v| v.as_u64()).unwrap_or(0);
-    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, mla_latent: 0, unsupported: None, source: "header" };
+    let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, mla_latent: 0, unsupported: None, source: "header", iq_extra_bytes: iq_extra_of(g) };
     if let (true, Some(rank)) = (name == "deepseek2", get("attention.kv_lora_rank").and_then(|v| v.as_u64())) {
         // DeepSeek-V2 (own engine, `native/mla.rs`): the cache is the latent plus the rope key, K only, f16. llama.cpp keeps the expanded K and V of every
         // head with the older GGUF files (no `key_length_mla`) and the same compressed cache with the newer ones.
@@ -699,6 +703,40 @@ fn own_repack_factor(engine: EngineKind) -> f64 {
     } else {
         1.0
     }
+}
+
+/// x86-64 only: the own engine repacks the IQ tensors into the interleaved layout of `native/repack_iq.rs` when the free RAM holds the model, the
+/// extra memory and a margin (`repack_iq::rule_allows`), and the repacked copy is 3% to 24% larger than the file bytes. The plan counts that growth
+/// in the weights under the same rule, with the RAM the machine has available now; where the rule refuses (a small computer) the plain layout is
+/// used and nothing is added. Never for llama.cpp, never when the switch `BURITI_NO_REPACK_IQ` or `BURITI_NO_REPACK` is set or the CPU cannot run it.
+fn iq_extra_mb(arch: &Arch, engine: EngineKind, m: &Machine, w_mb: f64) -> f64 {
+    // planted defect 9: the growth is never counted
+    if arch.iq_extra_bytes == 0 || !matches!(engine, EngineKind::Native) || std::env::var_os("BURITI_NO_REPACK").is_some() || crate::native::repack_iq::plant_a38(9) || !crate::native::repack_iq::can_run() {
+        return 0.0;
+    }
+    let free = m.ram_available_mb.unwrap_or(m.ram_total_mb) * 1_048_576;
+    let (total, model) = (m.ram_total_mb * 1_048_576, (w_mb * MIB) as u64);
+    if crate::native::repack_iq::rule_allows(free, total, model, arch.iq_extra_bytes) {
+        arch.iq_extra_bytes as f64 / MIB
+    } else {
+        0.0
+    }
+}
+
+/// The growth of the IQ tensors of an opened GGUF header when they are repacked (see `Arch::iq_extra_bytes`): the layer weights (`blk.*`) whose
+/// rows are a multiple of 8 and columns a multiple of 256; the experts of a 3D tensor count once per expert.
+fn iq_extra_of(g: &crate::native::gguf::Gguf) -> u64 {
+    g.tensors
+        .iter()
+        .filter(|(n, _)| n.starts_with("blk.") && n.ends_with(".weight"))
+        .filter_map(|(_, info)| {
+            let dtype = crate::native::gguf::Gguf::dtype_of(info)?;
+            let (cols, rows) = (*info.dims.first()?, info.dims.get(1).copied().unwrap_or(1));
+            let experts = info.dims.get(2).copied().unwrap_or(1).max(1);
+            let (src, dst) = crate::native::repack_iq::sizes(dtype, rows, cols)?;
+            Some(dst.saturating_sub(src) as u64 * experts as u64)
+        })
+        .sum()
 }
 
 /// Size of a model: the file, or the sum of the parts of a split one (`name-00001-of-00003.gguf`).

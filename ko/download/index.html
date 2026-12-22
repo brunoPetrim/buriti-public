@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">시스템</th><th data-i18n="b74d0d4b">프로세서</th><th data-i18n="2c3cafa4">파일</th><th data-i18n="a7250206">상태</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel 및 AMD, 대부분의 PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">GitHub 머신에서 빌드하고 시작함</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon 등)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">테스트 안 됨: 이 시스템에서는 아직 실행해 본 적 없음</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon 등)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">GitHub 머신에서 빌드하고 시작함</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel 및 AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub 머신에서 빌드하고 시작함</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 이상, ARM 서버)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub 머신에서 빌드하고 시작함</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 이상)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub 머신에서 빌드하고 시작함</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (오래된 Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">GitHub 머신에서 빌드, 그곳에서 직접 수동으로만 시작해 봄</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (오래된 Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub 머신에서 빌드하고 시작함</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">처음 시작하기</h2>
     <p data-i18n="843acae6" class="kicker">파일에 서명이 없으므로 처음에는 시스템이 경고를 표시합니다. 테스트 빌드에서는 정상입니다. 프로그램은 전용 폴더에 넣으세요. 옆에 buriti-data라는 폴더를 만들어 모델과 암호화된 대화를 저장합니다.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">파일을 전용 폴더에 저장하고 더블클릭하세요.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">브라우저에서 Buriti 페이지가 열립니다. 명령줄을 사용하려면 그 폴더에서 터미널을 열고 <code translate="no">.\buriti-windows-x64.exe --help</code>를 실행하세요.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">파일을 저장한 폴더에서 터미널을 열고 <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>를 실행하세요.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174"><code translate="no">./buriti</code>로 시작하세요. 어떤 Mac인지 확인하려면 Apple 메뉴에서 이 Mac에 관하여를 선택하세요.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">파일을 저장한 폴더에서 터미널을 열고 <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>를 실행하세요.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">테스트되지 않은 것</h2>
     <ul>
       <li data-i18n="ec4f782d">테스터 그룹을 넓히기 위한 테스트 빌드입니다. 서명도 공증도 되어 있지 않고 자동 업데이트도 없습니다. 최신 빌드를 받으려면 다시 다운로드하세요.</li>
-      <li data-i18n="ead80002">빌드는 GitHub 머신에서 만들어지고 그곳에서 몇 초 동안 시작됩니다. 다운로드한 파일을 실제 데스크톱에서 사용해 본 사람은 아직 없습니다. 트레이 아이콘과 시스템 시작 시 실행 옵션이 가장 수정이 필요할 가능성이 큰 부분입니다.</li>
-      <li data-i18n="8aa703ee">Windows ARM64는 한 번도 실행된 적이 없습니다. macOS Intel은 테스트에서 수동으로만 시작했습니다.</li>
+      <li data-i18n="d6ac5c2a">빌드는 GitHub 머신에서 만들어지고 그곳에서 몇 초 동안 시작됩니다. 다른 사람들이 이미 다운로드한 파일을 자신의 컴퓨터에서 사용해 봤고 잘 동작했지만, 모든 시스템과 기능을 확인한 것은 아닙니다. 트레이 아이콘과 시스템 시작 시 실행 옵션이 가장 수정이 필요할 가능성이 큰 부분입니다.</li>
       <li data-i18n="215f42d9">모델은 포함되어 있지 않습니다. 프로그램 안의 카탈로그에서 고르거나, 이미 가지고 있는 파일을 지정하세요.</li>
       <li data-i18n="587b5c2d">문제가 생기면 프로그램 안의 문제 신고 버튼이 준비된 issue를 열어 주고, 질문은 GitHub의 프로젝트 페이지에서 하시면 됩니다.</li>
     </ul>

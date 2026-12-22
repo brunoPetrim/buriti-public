@@ -75,6 +75,7 @@ fn text_err(why: &str) -> String {
 /// The same checks as the other paths the person chooses.
 pub fn check_text_path(p: &Path) -> Result<(), String> {
     let s = p.to_string_lossy();
+    crate::fsafe::local_abs_path(p)?; // NET-07
     if s.contains('\0') || !p.is_absolute() || !s.to_ascii_lowercase().ends_with(".txt") {
         return Err(text_err("use the full path of a .txt file"));
     }
@@ -91,7 +92,8 @@ pub fn check_text_path(p: &Path) -> Result<(), String> {
 /// The calibration text and the label of the dataset. A user file goes through [`check_text_path`] and must not be empty.
 pub fn read_text(text_path: Option<&Path>) -> Result<(String, String), String> {
     let Some(p) = text_path else {
-        return Ok((CALIB_TEXT.to_string(), "Buriti calibration text".to_string()));
+        // embedded with include_str!: a checkout with CRLF line ends must give the same text (and so the same matrix) as one with LF
+        return Ok((CALIB_TEXT.replace("\r\n", "\n"), "Buriti calibration text".to_string()));
     };
     check_text_path(p)?;
     let bytes = std::fs::read(p).map_err(|e| text_err(&e.to_string()))?;

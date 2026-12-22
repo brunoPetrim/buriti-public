@@ -76,11 +76,13 @@ pub struct Limits {
     /// All unpacked parts together.
     pub max_xml_total: u64,
     pub max_strings: usize,
+    /// Bytes of text held by the text cells of a workbook (a shared string is copied into every cell that uses it).
+    pub max_text: u64,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { max_rows: MAX_ROWS, max_cols: MAX_COLS, max_cells: MAX_CELLS, max_entries: 10_000, max_xml: 64 * 1024 * 1024, max_xml_total: 160 * 1024 * 1024, max_strings: 2_000_000 }
+        Limits { max_rows: MAX_ROWS, max_cols: MAX_COLS, max_cells: MAX_CELLS, max_entries: 10_000, max_xml: 64 * 1024 * 1024, max_xml_total: 160 * 1024 * 1024, max_strings: 2_000_000, max_text: 64 * 1024 * 1024 }
     }
 }
 

@@ -8,8 +8,7 @@
 // the targets the quantizer knows by name (Contract A of round a33); anything else goes as "name:<part of the tensor name>"
 const QZ_TARGETS = ["output", "token_embd", "attn_v", "attn_k", "attn_q", "attn_output", "ffn_down", "ffn_up", "ffn_gate"];
 // the types offered for one tensor; the quantizer refuses (err_quant_*) one it cannot produce, and the window shows that error
-const QZ_OV_TYPES = ["F16", "Q8_0", "Q6_K", "Q5_K", "Q5_0", "Q4_K", "Q4_0", "IQ4_NL"];
-// the formats that give poor results without an importance matrix (Q2 and Q3 mixes, every IQ format)
+const QZ_OV_TYPES = ["F16", "Q8_0", "Q6_K", "Q5_K", "Q5_0", "Q4_K", "Q4_0", "IQ4_NL", "IQ3_S", "IQ3_XXS", "IQ2_S", "IQ2_XS", "IQ2_XXS", "IQ1_M", "IQ1_S"];// the formats that give poor results without an importance matrix (Q2 and Q3 mixes, every IQ format)
 const QZ_LOWBIT = /^(Q2_K|Q3_K|IQ)/;
 
 // "target=TYPE" for the server, or "" when what was typed cannot be sent. target: one of QZ_TARGETS or "name:"; name: the part of the tensor name.
@@ -92,6 +91,18 @@ function qzLowBitWarn(type, imatrix) {
   return QZ_LOWBIT.test(String(type || "")) && !imatrix;
 }
 
+// whether the chosen format (an entry of the estimates) still lacks the importance matrix it needs: Start stays off until one is chosen
+// (the server would refuse with err_quant_needs_imatrix after the click)
+function qzNeedsMatrix(x, imatrix) {
+  return !!x && x.needs_imatrix === true && !imatrix;
+}
+
+// the targets of a model FOLDER conversion that can be offered: the server has no matrix for a folder (err_convert_needs_imatrix), so a
+// type that needs one is never offered there. `want` is the list of target names, `types` the entries of /api/convert/estimates.
+function qzConvertOffered(want, types) {
+  return (want || []).filter((n) => { const x = (types || []).find((y) => y.type === n); return !(x && x.needs_imatrix === true); });
+}
+
 // the interface text of a model that was made in Buriti: what the server read in the header of the file (quantize::Provenance, or null)
 function qzBadgeParts(q) {
   if (!q || typeof q !== "object" || !q.qtype) return null;
@@ -109,4 +120,4 @@ function qzBadgeText(q, t, fmt) {
   return s;
 }
 
-if (typeof module !== "undefined" && module.exports) module.exports = { QZ_TARGETS, QZ_OV_TYPES, QZ_LOWBIT, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzBadgeParts, qzBadgeText };
+if (typeof module !== "undefined" && module.exports) module.exports = { QZ_TARGETS, QZ_OV_TYPES, QZ_LOWBIT, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };

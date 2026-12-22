@@ -12,12 +12,20 @@
 pub mod imatrix;
 pub(crate) mod header;
 pub(crate) mod kernels;
+mod iq1;
+mod iq2;
+mod iq3;
+mod iq_grids;
+mod iq_plant;
+mod iq_tab;
 mod kernels_more;
 mod overrides;
 pub mod prov;
 mod rules;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_iq;
 #[cfg(test)]
 mod tests_more;
 
@@ -85,11 +93,31 @@ pub enum QType {
     Q6K,
     #[serde(rename = "IQ4_NL")]
     IQ4NL,
+    #[serde(rename = "IQ3_M")]
+    IQ3M,
+    #[serde(rename = "IQ3_S")]
+    IQ3S,
+    #[serde(rename = "IQ3_XS")]
+    IQ3XS,
+    #[serde(rename = "IQ3_XXS")]
+    IQ3XXS,
+    #[serde(rename = "IQ2_M")]
+    IQ2M,
+    #[serde(rename = "IQ2_S")]
+    IQ2S,
+    #[serde(rename = "IQ2_XS")]
+    IQ2XS,
+    #[serde(rename = "IQ2_XXS")]
+    IQ2XXS,
+    #[serde(rename = "IQ1_M")]
+    IQ1M,
+    #[serde(rename = "IQ1_S")]
+    IQ1S,
 }
 
 impl QType {
     /// Every file type, in the order the screen shows them (the best known first).
-    pub const ALL: [QType; 15] = [
+    pub const ALL: [QType; 25] = [
         QType::Q4KM,
         QType::Q5KM,
         QType::Q8_0,
@@ -105,6 +133,16 @@ impl QType {
         QType::Q5_0,
         QType::Q4_1,
         QType::Q5_1,
+        QType::IQ3M,
+        QType::IQ3S,
+        QType::IQ3XS,
+        QType::IQ3XXS,
+        QType::IQ2M,
+        QType::IQ2S,
+        QType::IQ2XS,
+        QType::IQ2XXS,
+        QType::IQ1M,
+        QType::IQ1S,
     ];
 
     pub fn name(self) -> &'static str {
@@ -124,6 +162,16 @@ impl QType {
             QType::Q5KM => "Q5_K_M",
             QType::Q6K => "Q6_K",
             QType::IQ4NL => "IQ4_NL",
+            QType::IQ3M => "IQ3_M",
+            QType::IQ3S => "IQ3_S",
+            QType::IQ3XS => "IQ3_XS",
+            QType::IQ3XXS => "IQ3_XXS",
+            QType::IQ2M => "IQ2_M",
+            QType::IQ2S => "IQ2_S",
+            QType::IQ2XS => "IQ2_XS",
+            QType::IQ2XXS => "IQ2_XXS",
+            QType::IQ1M => "IQ1_M",
+            QType::IQ1S => "IQ1_S",
         }
     }
 
@@ -153,6 +201,16 @@ impl QType {
             QType::Q5KM => 17,
             QType::Q6K => 18,
             QType::IQ4NL => 25,
+            QType::IQ2XXS => 19,
+            QType::IQ2XS => 20,
+            QType::IQ3XS => 22,
+            QType::IQ3XXS => 23,
+            QType::IQ1S => 24,
+            QType::IQ3S => 26,
+            QType::IQ3M => 27,
+            QType::IQ2S => 28,
+            QType::IQ2M => 29,
+            QType::IQ1M => 31,
         }
     }
 
@@ -170,6 +228,13 @@ impl QType {
             QType::Q5KS | QType::Q5KM => Dtype::Q5K,
             QType::Q6K => Dtype::Q6K,
             QType::IQ4NL => Dtype::IQ4NL,
+            QType::IQ2XXS => Dtype::IQ2XXS,
+            QType::IQ2XS | QType::IQ2S => Dtype::IQ2XS,
+            QType::IQ2M => Dtype::IQ2S,
+            QType::IQ3XXS => Dtype::IQ3XXS,
+            QType::IQ3XS | QType::IQ3S | QType::IQ3M => Dtype::IQ3S,
+            QType::IQ1S => Dtype::IQ1S,
+            QType::IQ1M => Dtype::IQ1M,
         }
     }
 
@@ -192,6 +257,17 @@ impl QType {
             QType::Q5KM => 5.7,
             QType::Q6K => 6.6,
             QType::IQ4NL => 4.6,
+            // rough whole-file figures (the embedding table and the output matrix stay at 2.6 and 5.5 bits)
+            QType::IQ3M => 3.8,
+            QType::IQ3S => 3.6,
+            QType::IQ3XS => 3.5,
+            QType::IQ3XXS => 3.3,
+            QType::IQ2M => 3.0,
+            QType::IQ2S => 2.8,
+            QType::IQ2XS => 2.6,
+            QType::IQ2XXS => 2.4,
+            QType::IQ1M => 2.1,
+            QType::IQ1S => 1.9,
         }
     }
 
@@ -213,12 +289,29 @@ impl QType {
             QType::Q5_0 => ("about 5.5 bits", "The older 5-bit format: simple, less accurate than the K formats."),
             QType::Q4_1 => ("about 5.1 bits", "The older 4-bit format with an offset; larger than Q4_0."),
             QType::Q5_1 => ("about 6.1 bits", "The older 5-bit format with an offset; larger than Q5_0."),
+            QType::IQ3M => ("about 3.8 bits", "A 3-bit mix with a lattice code; between Q3_K_M and Q4_K_S in size. An importance matrix helps."),
+            QType::IQ3S => ("about 3.6 bits", "A 3-bit lattice code; usually better than Q3_K_M at a similar size. An importance matrix helps."),
+            QType::IQ3XS => ("about 3.5 bits", "A smaller 3-bit mix; needs an importance matrix."),
+            QType::IQ3XXS => ("about 3.3 bits", "The smallest 3-bit lattice mix; needs an importance matrix."),
+            QType::IQ2M => ("about 3.0 bits", "A 2-bit mix with larger parts at 3 bits; needs an importance matrix; expect mistakes."),
+            QType::IQ2S => ("about 2.8 bits", "A 2-bit mix; needs an importance matrix; expect clear quality loss."),
+            QType::IQ2XS => ("about 2.6 bits", "A very small 2-bit format; needs an importance matrix; expect clear quality loss."),
+            QType::IQ2XXS => ("about 2.4 bits", "The smallest 2-bit format; needs an importance matrix; expect clear quality loss."),
+            QType::IQ1M => ("about 2.1 bits", "An extremely small 1-bit format; needs an importance matrix; only for very large models."),
+            QType::IQ1S => ("about 1.9 bits", "The smallest format there is; needs an importance matrix; only for very large models."),
         }
     }
 
     /// The formats that lose clearly more quality without an importance matrix (the screen warns when none is chosen).
     pub fn imatrix_recommended(self) -> bool {
-        matches!(self, QType::Q2K | QType::Q3KS | QType::Q3KM | QType::Q3KL | QType::IQ4NL)
+        matches!(self, QType::Q2K | QType::Q3KS | QType::Q3KM | QType::Q3KL | QType::IQ4NL) || self.needs_imatrix() || matches!(self, QType::IQ3S | QType::IQ3M)
+    }
+
+    /// The file types that `llama-quantize` refuses to make without an importance matrix: their mix puts IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS,
+    /// IQ1_S or IQ1_M on tensors other than the embedding table and the output matrix (`tensor_requires_imatrix`; IQ3_S and IQ3_M do not
+    /// need one). The exact answer for a model is `Plan::requires_imatrix`; this is the answer for any model with a few layers.
+    pub fn needs_imatrix(self) -> bool {
+        matches!(self, QType::IQ1S | QType::IQ1M | QType::IQ2XXS | QType::IQ2XS | QType::IQ2S | QType::IQ2M | QType::IQ3XXS | QType::IQ3XS)
     }
 }
 
@@ -307,6 +400,25 @@ pub struct Plan {
     pub warnings: Vec<String>,
     /// what the output file will say about itself (`buriti.quantized_*`)
     pub provenance: Provenance,
+    /// some tensor gets a format that `llama-quantize` makes only with an importance matrix (IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S,
+    /// IQ3_XXS; not for the embedding table and the output matrix): without a matrix `run` refuses
+    pub requires_imatrix: bool,
+    /// the first such tensor and its format, for the message of the refusal
+    #[serde(skip)]
+    first_required: Option<(String, String)>,
+}
+
+/// The refusal for a plan that needs an importance matrix when none is given (`err_quant_needs_imatrix`: tensor, format), else `None`.
+pub fn refusal_without_imatrix(plan: &Plan) -> Option<String> {
+    if !plan.requires_imatrix {
+        return None;
+    }
+    let (t, f) = plan.first_required.clone().unwrap_or_default();
+    Some(coded_owned(
+        "err_quant_needs_imatrix",
+        vec![t.clone(), f.clone()],
+        format!("This quantization needs an importance matrix: tensor {t} would be {f}. Make one for this model first (it keeps the weights that matter most) and choose it."),
+    ))
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -458,8 +570,11 @@ fn build_plan(src: &Source, q: QType, ctx: &PlanCtx) -> Result<Plan, String> {
         i_ffn_down: 0,
         has_tied_embeddings: !cats.contains(&rules::Cat::Output),
         has_imatrix: ctx.imatrix.is_some(),
+        i_ffn_gate: 0,
+        i_ffn_up: 0,
     };
     let mut plans: Vec<Option<TensorPlan>> = vec![None; tensors.len()];
+    let mut first_required: Option<(String, String)> = None;
     let (mut fallbacks, mut converted, mut copied) = (0usize, 0usize, 0usize);
     let mut needs_requantize = false;
     for &i in &order {
@@ -487,6 +602,9 @@ fn build_plan(src: &Source, q: QType, ctx: &PlanCtx) -> Result<Plan, String> {
             let (d, f) = rules::fallback(sel, ne0);
             to = Fmt::Dt(d);
             fb = f;
+            if first_required.is_none() && rules::requires_imatrix(d, &t.name) {
+                first_required = Some((t.name.clone(), Dtype::NAMES[d as usize].to_string()));
+            }
         }
         if fb {
             fallbacks += 1;
@@ -548,6 +666,8 @@ fn build_plan(src: &Source, q: QType, ctx: &PlanCtx) -> Result<Plan, String> {
         needs_requantize,
         warnings,
         provenance: prov,
+        requires_imatrix: first_required.is_some(),
+        first_required,
     })
 }
 
@@ -682,6 +802,11 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
     let im_name: Option<&str> = opts.imatrix.as_ref().map(|_| opts.imatrix_name.as_str());
     let plan = build_plan(&src, q, &PlanCtx { overrides: &opts.overrides, imatrix: im_name, source_name: &source_name })?;
     let mut warnings = plan.warnings.clone();
+    if opts.imatrix.is_none() && !iq_plant::a38_iqq_plant(30) {
+        if let Some(e) = refusal_without_imatrix(&plan) {
+            return Err(e);
+        }
+    }
     if let Some(im) = &opts.imatrix {
         im.check_finite()?;
         let missing = check_imatrix(&plan, im)?;
@@ -756,7 +881,10 @@ pub fn run(input: &Path, output: &Path, q: QType, opts: &Options) -> Result<Repo
             // rows of one expert matrix (a dense tensor is one matrix) and the weights of the importance matrix, if any
             let nrpe = (p.dims.get(1).copied().unwrap_or(1) as usize).max(1);
             let qw: Option<Vec<f32>> = match (&opts.imatrix, uses_weights(p.to_id)) {
-                (Some(im), true) if !is_token_embd(&p.name) => imatrix::weights_for(im, &p.name, ne0, nrows / nrpe)?,
+                // llama.cpp finds a matrix entry by tensor name only, the embedding table included: a tied model records one for
+                // `token_embd.weight` (its output matmul), an untied one does not, and then the table is quantized without weights
+                // (found by byte comparison on Qwen3 0.6B in 2026-12-22: the old "embedding table never uses the matrix" rule was wrong)
+                (Some(im), true) => imatrix::weights_for(im, &p.name, ne0, nrows / nrpe)?,
                 _ => None,
             };
             let (rs, rd) = (kernels::row_size(from, ne0), kernels::row_size(to, ne0));
@@ -816,9 +944,10 @@ fn uses_weights(to_id: u32) -> bool {
 }
 
 /// llama-quantize's rules for the importance matrix, applied before anything is written: a tensor to quantize whose entry has
-/// the wrong size is an error (the embedding table is excluded: it is quantized without the matrix); a tensor without an entry
+/// the wrong size is an error (the embedding table is not checked here: it uses its entry when the matrix has one, and `run` reports a wrong size); a tensor without an entry
 /// is quantized without weights. Returns how many converted tensors had no entry (`token_embd` and `output` are not counted).
-/// No format offered here is one of the very low-bit ones that llama-quantize refuses to make without a matrix.
+/// The very low-bit formats (`rules::requires_imatrix`) are stricter, as in llama-quantize: a tensor of such a format without an
+/// entry in the matrix is an error (`err_quant_imatrix_tensor_missing`), and so is a whole run without a matrix (`refusal_without_imatrix`).
 fn check_imatrix(plan: &Plan, im: &imatrix::Imatrix) -> Result<usize, String> {
     let mut missing = 0;
     for t in plan.tensors.iter().filter(|t| t.action == "convert" && uses_weights(t.to_id)) {
@@ -828,8 +957,16 @@ fn check_imatrix(plan: &Plan, im: &imatrix::Imatrix) -> Result<usize, String> {
         let ne0 = t.dims[0] as usize;
         let nrpe = (t.dims.get(1).copied().unwrap_or(1) as usize).max(1);
         let nrows = (nelements(&t.dims).unwrap_or(0) / t.dims[0].max(1)) as usize;
-        if imatrix::weights_for(im, &t.name, ne0, nrows / nrpe)?.is_none() && t.name != "output.weight" {
-            missing += 1;
+        if imatrix::weights_for(im, &t.name, ne0, nrows / nrpe)?.is_none() {
+            // llama-quantize: a tensor of a very low-bit format without an entry in the matrix is an error ("the result will be garbage")
+            if let Some(Fmt::Dt(d)) = Fmt::from_id(t.to_id) {
+                if rules::requires_imatrix(d, &t.name) && !iq_plant::a38_iqq_plant(31) {
+                    return Err(coded("err_quant_imatrix_tensor_missing", &[&t.name], format!("The importance matrix has no data for tensor {}, and its very low-bit format needs it.", t.name)));
+                }
+            }
+            if t.name != "output.weight" {
+                missing += 1;
+            }
         }
     }
     Ok(missing)

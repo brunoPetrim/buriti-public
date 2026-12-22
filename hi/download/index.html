@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">सिस्टम</th><th data-i18n="b74d0d4b">प्रोसेसर</th><th data-i18n="2c3cafa4">फ़ाइल</th><th data-i18n="a7250206">स्थिति</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel और AMD, ज़्यादातर PC)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">GitHub की एक मशीन पर बनाया और शुरू किया गया</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon और इसी तरह के)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">परीक्षण नहीं हुआ: इस सिस्टम पर अभी तक कभी नहीं चला</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon और इसी तरह के)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">GitHub की एक मशीन पर बनाया और शुरू किया गया</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel और AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub की एक मशीन पर बनाया और शुरू किया गया</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 या नया, ARM सर्वर)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub की एक मशीन पर बनाया और शुरू किया गया</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 और नए)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub की एक मशीन पर बनाया और शुरू किया गया</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (पुराने Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">GitHub की मशीन पर बनाया गया, वहाँ सिर्फ़ हाथ से शुरू किया गया</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (पुराने Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">GitHub की एक मशीन पर बनाया और शुरू किया गया</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">पहली बार शुरू करना</h2>
     <p data-i18n="843acae6" class="kicker">फ़ाइलें साइन नहीं की गई हैं, इसलिए आपका सिस्टम पहली बार चेतावनी देगा। टेस्ट बिल्ड के लिए यह अपेक्षित है। प्रोग्राम को उसके अपने फ़ोल्डर में रखें: वह अपने बगल में buriti-data नाम का फ़ोल्डर बनाता है, जिसमें आपके मॉडल और एन्क्रिप्टेड चैट रहती हैं।</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">फ़ाइल को उसके अपने फ़ोल्डर में सेव करें और उस पर डबल-क्लिक करें।</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">आपका ब्राउज़र Buriti के पेज पर खुलता है। कमांड लाइन इस्तेमाल करने के लिए, उसी फ़ोल्डर में टर्मिनल खोलें और <code translate="no">.\buriti-windows-x64.exe --help</code> चलाएँ।</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">जिस फ़ोल्डर में फ़ाइल सेव की है, वहाँ टर्मिनल खोलें और <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code> चलाएँ।</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">इसे <code translate="no">./buriti</code> से शुरू करें। यह देखने के लिए कि आपके पास कौन-सा Mac है, Apple मेन्यू खोलें और इस Mac के बारे में चुनें।</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">जिस फ़ोल्डर में फ़ाइल सेव की है, वहाँ टर्मिनल खोलें और <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code> चलाएँ।</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">जिनका परीक्षण नहीं हुआ</h2>
     <ul>
       <li data-i18n="ec4f782d">ये टेस्ट बिल्ड हैं, जिनका मक़सद टेस्टरों का दायरा बढ़ाना है। ये साइन या नोटराइज़ नहीं किए गए हैं, और कोई ऑटोमैटिक अपडेट नहीं है: नया बिल्ड पाने के लिए दोबारा डाउनलोड करें।</li>
-      <li data-i18n="ead80002">बिल्ड GitHub की मशीनें बनाती हैं और वहीं कुछ सेकंड के लिए शुरू करती हैं। डाउनलोड की गई फ़ाइलें अभी तक किसी असली डेस्कटॉप पर इस्तेमाल नहीं हुई हैं: ट्रे आइकन और सिस्टम के साथ शुरू होने का विकल्प वे हिस्से हैं जिन्हें सबसे ज़्यादा सुधार की ज़रूरत पड़ सकती है।</li>
-      <li data-i18n="8aa703ee">Windows ARM64 कभी नहीं चला। macOS Intel टेस्ट में सिर्फ़ हाथ से शुरू किया गया है।</li>
+      <li data-i18n="d6ac5c2a">बिल्ड GitHub की मशीनें बनाती हैं और वहीं कुछ सेकंड के लिए शुरू करती हैं। दूसरे लोग डाउनलोड की गई फ़ाइलें अपने कंप्यूटरों पर पहले ही इस्तेमाल कर चुके हैं और वे ठीक चलीं, लेकिन अभी हर सिस्टम और हर सुविधा की जाँच नहीं हुई है: ट्रे आइकन और सिस्टम के साथ शुरू होने का विकल्प वे हिस्से हैं जिन्हें सबसे ज़्यादा सुधार की ज़रूरत पड़ सकती है।</li>
       <li data-i18n="215f42d9">मॉडल शामिल नहीं हैं। आप प्रोग्राम के अंदर कैटलॉग से एक चुनते हैं, या अपनी पहले से मौजूद फ़ाइल की ओर इशारा करते हैं।</li>
       <li data-i18n="587b5c2d">अगर कुछ खराब हो, तो प्रोग्राम के अंदर समस्या रिपोर्ट करें बटन एक तैयार इश्यू खोलता है, और सवाल पूछने की जगह GitHub पर प्रोजेक्ट का पेज है।</li>
     </ul>

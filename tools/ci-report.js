@@ -81,6 +81,10 @@ const EXTRA_PHASE_NAMES = {
   // D164: the llama.cpp comparison workflows (tools/ci-compare-run.js writes compare.json)
   compare: "own engine against the pinned llama.cpp (tokens, logits, interleaved speed); the result is the section comparison (which names the build)",
   build_tests: "cargo test --locked --bin buriti --no-run: the test target, built once, that provides the ignored test dump_tokens (the token ids of the own tokenizer)",
+  // a37: the manual perf-arm workflow (tools/ci-perf-arm.js writes perf_arm.json; the result is the section arm_perf)
+  perf_arm: "ARM64 performance candidates against the pinned llama.cpp, A/B inside the job (tools/ci-perf-arm.js); the result is the section arm_perf",
+  bench_repack_base: "ignored test bench_repack with no experimental switch (the repacked sdot kernels, one thread; the base of the A/B in arm_perf)",
+  bench_repack_cand: "ignored test bench_repack with BURITI_ARM_PREFETCH=2, BURITI_ARM_DECODE_ILP=1 and BURITI_M1_TILE=1 (the candidate kernels; compared with bench_repack_base in arm_perf)",
 };
 const NOT_COVERED = [
   "Speed against llama.cpp: the CI downloads and runs no third-party binary.",
@@ -551,6 +555,8 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
   const appSmoke = readAppSmoke(dir, phases);
   let comparison = { status: "not run" }; // D164 hook
   try { comparison = require("./ci-compare.js").readComparison(dir); } catch (_) {}
+  let armPerf = { status: "not run" }; // a37: the perf-arm workflow
+  try { armPerf = require("./ci-perf-arm.js").readPerfArm(dir); } catch (_) {}
   const mt = readOpt(dir, "machine.log");
   const gt = readOpt(dir, "gpu.log");
   const ver = readOpt(dir, "versions.txt") || "";
@@ -632,6 +638,7 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
     platform,
     app_smoke: appSmoke,
     comparison, // D164
+    arm_perf: armPerf, // a37
     network: require("./ci-network.js").readNetwork(dir, phases), // D162
     firstrun: require("./ci-firstrun.js").readFirstrun(dir, phases), // D162
     cli: require("./ci-cli.js").readCli(dir, phases), // m31: validate-cli
@@ -639,7 +646,7 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
     ...require("./ci-targets.js").section(dir), // D177: the `targets` section (validate-targets wrote it since D163 but it was never put in the report)
     ...require("./ci-visiondocs.js").section(dir), // D163: the `vision_docs` section (it was written by validate-vision-docs but never put in the report)
     browsers: { status: browsersFound.length ? "measured" : "not run", note: "From tools/browser-check.js, run only by the manual validate-browsers workflow, with the browsers PRE-INSTALLED on the GitHub-hosted runner (owner exception, D158). Screenshots are not part of the report: only their names and SHA-256. D159: a11y = accessibility suite (arrow keys, dialogs, light and dark theme, contrast of text and field borders, with a planted-bug proof); report = the report-a-problem suite (no secret in the dialog, the link or the copied text; clipboard and link length per browser).", results: browsersFound.map((b) => { const { a11y_detail, report_detail, ...rest } = b; void a11y_detail; void report_detail; return rest; }), a11y: suiteDigest(browsersFound, "a11y"), report: suiteDigest(browsersFound, "report") },
-    not_covered: comparison.status === "measured" ? comparison.not_covered : realRuns.length || browsersFound.length || appSmoke.status !== "not run" ? NOT_COVERED_REAL : NOT_COVERED,
+    not_covered: comparison.status === "measured" ? comparison.not_covered : armPerf.status === "measured" ? armPerf.not_covered : realRuns.length || browsersFound.length || appSmoke.status !== "not run" ? NOT_COVERED_REAL : NOT_COVERED,
   };
 }
 
@@ -707,6 +714,7 @@ function renderMd(r) {
   L.push("");
   renderRealMd(L, r);
   try { L.push(...require("./ci-compare.js").renderComparisonMd(r.comparison)); } catch (_) {} // D164 hook
+  try { require("./ci-perf-arm.js").renderMd(L, r.arm_perf); } catch (_) {} // a37
   require("./ci-network.js").renderMd(L, r.network); // D162
   require("./ci-firstrun.js").renderMd(L, r.firstrun); // D162
   require("./ci-cli.js").renderMd(L, r.cli); // m31: validate-cli

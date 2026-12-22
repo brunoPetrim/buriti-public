@@ -61,7 +61,7 @@ fn plan_chunks_cuts_exact_blocks_and_puts_bos_first() {
 fn the_text_file_checks() {
     let home = scratch("text");
     let (t, label) = run::read_text(None).unwrap();
-    assert_eq!(t, CALIB_TEXT);
+    assert_eq!(t, CALIB_TEXT.replace("\r\n", "\n"));
     assert_eq!(label, "Buriti calibration text");
     std::fs::write(home.join("good.txt"), "Some plain text.\n").unwrap();
     std::fs::write(home.join("UPPER.TXT"), "More text.").unwrap();

@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">Aby użyć modelu, który już masz, wskaż Buriti plik <code>.gguf</code> albo folder MLX lub safetensors. Pliki są używane tam, gdzie leżą: <strong>nic nie jest wysyłane ani kopiowane</strong>.</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>Status:</strong> aktywnie rozwijany. Przetestowany ręcznie w systemie Windows 10 x64. W pierwszej rundzie CI na maszynach wirtualnych (2026-12-06) program zbudował się i działał także na <strong>Linux x86-64, Linux ARM64 i macOS Apple Silicon</strong>: pierwsze uruchomienie i folder profilu, pobieranie przez proxy i przez TLS, jeden model wizyjny oraz wyszukiwanie w dokumentach przeszły tam pomyślnie, w granicach wymienionych poniżej. Nikt nie używał aplikacji ręcznie w tych systemach, a Windows nie jest w CI. Na razie bez plików binarnych.</div>
+    <div data-i18n="803c1ed1" class="note"><strong>Status:</strong> aktywnie rozwijany. Przetestowany ręcznie w systemie Windows 10 x64. W pierwszej rundzie CI na maszynach wirtualnych (2026-12-06) program zbudował się i działał także na <strong>Linux x86-64, Linux ARM64 i macOS Apple Silicon</strong>: pierwsze uruchomienie i folder profilu, pobieranie przez proxy i przez TLS, jeden model wizyjny oraz wyszukiwanie w dokumentach przeszły tam pomyślnie, w granicach wymienionych poniżej. Niepodpisane wersje testowe dla Windows, Linux i macOS są na stronie pobierania, a inni ludzie już używali ich na własnych komputerach i działało; program nie został sprawdzony ręcznie w każdym systemie i każdej funkcji, a Windows nie jest w CI.</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">Testowane ręcznie na <strong>jednej maszynie z Windows 10</strong>. Linux x86-64, Linux ARM64 i macOS Apple Silicon działały tylko w maszynach wirtualnych CI (współdzielone runnery, głównie małe modele, brak prawdziwego GPU, nikt z nich nie korzystał).</li>
       <li data-i18n="cfcb7821">Obsługę GPU zmierzono tylko na jednej karcie klasy podstawowej.</li>
-      <li data-i18n="43250925">Na razie brak gotowych binariów, instalatora i podpisywania kodu.</li>
+      <li data-i18n="c44221d8">Wersje testowe są gotowe do pobrania, ale nie ma jeszcze instalatora, podpisywania kodu ani automatycznej aktualizacji.</li>
       <li data-i18n="91936da2">Modele MLX (tylko macOS) zostały zbudowane i przetestowane na Windows na plikach testowych; prawdziwe modele Qwen3 MLX działały w CI na runnerze macOS, ale nikt nie używał ich ręcznie na Macu.</li>
       <li data-i18n="01922383">Na ARM64 własny silnik mierzono tylko na współdzielonych maszynach CI: na ARM Linux przetwarzał prompt szybciej niż llama.cpp, a generował z 80 do 85% jego szybkości; na wirtualnym Apple M1 wynosiło to od 50% do 111%. Nikt nie testował prawdziwego telefonu, Raspberry Pi, Maca ani maszyny Windows ARM.</li>
     </ul>

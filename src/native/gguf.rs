@@ -249,9 +249,15 @@ pub(super) struct Header {
     pub data_start: usize,
 }
 
+/// Elements of all metadata arrays of one file together (about 32 bytes of memory each). A real vocabulary with its scores, types and merges
+/// is around 1 to 2 million elements; 4 million leaves room and bounds the memory the arrays can take to about 128 MB. (A judgement call.)
+pub(crate) const MAX_META_ELEMS: u64 = 4_000_000;
+
 struct Rd<'a> {
     b: &'a [u8],
     p: usize,
+    /// metadata array elements counted so far
+    elems: u64,
 }
 
 impl<'a> Rd<'a> {
@@ -301,6 +307,26 @@ impl<'a> Rd<'a> {
                 if n > 50_000_000 {
                     return Err("huge array in the GGUF".into());
                 }
+                // PARSE-03: an array of `n` elements takes at least `n * (smallest element)` bytes of the file, and every element becomes a
+                // 32-byte `Value` in memory: refuse a claim the rest of the file cannot hold BEFORE allocating, and bound the total of all arrays.
+                let min_el: usize = match et {
+                    0 | 1 | 7 => 1,
+                    2 | 3 => 2,
+                    4 | 5 | 6 => 4,
+                    10 | 11 | 12 => 8,
+                    8 => 8,
+                    9 => 12,
+                    _ if n == 0 => 1,
+                    _ => return Err(format!("unknown GGUF metadata type: {et}")),
+                };
+                let remaining = self.b.len() - self.p;
+                if n.saturating_mul(min_el) > remaining && !crate::fsafe::a39_plant(30) {
+                    return Err("the GGUF array is larger than the file".into());
+                }
+                self.elems = self.elems.saturating_add(n as u64);
+                if self.elems > MAX_META_ELEMS && !crate::fsafe::a39_plant(31) {
+                    return Err("the GGUF metadata arrays hold too many elements".into());
+                }
                 let mut v = Vec::with_capacity(n.min(1 << 20));
                 for _ in 0..n {
                     v.push(self.value(et, depth + 1)?);
@@ -317,7 +343,7 @@ impl<'a> Rd<'a> {
 
 /// Reads the header of the GGUF in `b`: magic, version, metadata, tensor table. Every access is bounds-checked.
 pub(super) fn parse_header(b: &[u8]) -> Result<Header, String> {
-    let mut r = Rd { b, p: 0 };
+    let mut r = Rd { b, p: 0, elems: 0 };
     if r.take(4)? != b"GGUF" {
         return Err(crate::errcode::coded("err_not_gguf_file", &[], "not a GGUF file"));
     }

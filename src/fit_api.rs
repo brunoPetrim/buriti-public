@@ -120,7 +120,7 @@ pub async fn handler(State(st): State<Shared>, Query(o): Query<Overrides>) -> Re
         Some((ModelSpec::of_file(&paths.models.join(&name)), name.clone()))
     } else {
         let p = std::path::PathBuf::from(&name);
-        (p.is_absolute() && crate::config::is_gguf(&p)).then(|| (ModelSpec::of_file(&p), name.clone()))
+        (p.is_absolute() && !crate::fsafe::is_non_local_spelling(&name) && crate::config::is_gguf(&p)).then(|| (ModelSpec::of_file(&p), name.clone()))
     };
     let Some((spec, label)) = spec_and_label else {
         return Err((StatusCode::NOT_FOUND, coded("err_fit_unknown_model", &[], "Model not found.")));

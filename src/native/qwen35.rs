@@ -42,7 +42,13 @@ pub(super) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 #[cfg(test)]
 #[inline(always)]
 fn planted(id: u32) -> bool {
-    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && id < 350 && a24_plant_env() == id) || (id >= 350 && id < 360 && a35_plant_env() == id)
+    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && id < 350 && a24_plant_env() == id) || (id >= 350 && id < 360 && a35_plant_env() == id) || (id >= 390 && id < 400 && a39_plant_env() == id)
+}
+/// `BURITI_PLANT_A39_QKVZ=<id>` (ids 390 to 393, only the fused `ssm_in` of Qwen3-Next; round a39): read once per process.
+#[cfg(test)]
+fn a39_plant_env() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A39_QKVZ").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 /// `BURITI_PLANT_A35_LFMMOE=<id>` (ids 350 and 351, only the LFM2-MoE router and experts; round a35): read once per process.
 #[cfg(test)]
@@ -81,9 +87,18 @@ pub(super) enum Ba {
     Fused(Tensor),
 }
 
+/// The two big input projections of a Gated DeltaNet layer: separate tensors `attn_qkv` + `attn_gate` (Qwen3.5), or ONE fused
+/// `ssm_in` (Qwen3-Next, HF `in_proj_qkvz`) of `2 * key_dim + 2 * value_dim` rows grouped per key head g:
+/// `[q_g (S rows) | k_g (S rows) | v of its r value heads (r * S rows) | z of its r value heads (r * S rows)]`, `r = H_v / H_k`.
+/// The fused product is computed as it is and its OUTPUT is de-interleaved (each row is its own dot product, so the numbers
+/// are those of the split tensors; the weights are never copied).
+pub(super) enum Qkvz {
+    Split { wqkv: Tensor, wz: Tensor },
+    Fused(Tensor),
+}
+
 pub(super) struct LinLayer {
-    wqkv: Tensor,
-    wz: Tensor,
+    qkvz: Qkvz,
     ba: Ba,
     /// `conv_dim` rows of `conv_k` taps (tap `conv_k - 1` multiplies the newest input)
     conv: Vec<f32>,
@@ -921,9 +936,19 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         let err = || format!("unexpected tensor shapes in layer {i}");
         let recurrent = (i + 1) % interval != 0;
         let mixer = if recurrent {
+            // Qwen3-Next files store the two projections fused as `ssm_in`; the split names keep the old path (planted 393: never fused)
+            let use_fused = interleave && !planted(393) && !g.tensors.contains_key(&p("attn_qkv.weight")) && g.tensors.contains_key(&p("ssm_in.weight"));
+            let qkvz = if use_fused {
+                let w = t(&p("ssm_in.weight"))?;
+                if w.cols != n_embd || w.rows != conv_dim + value_dim {
+                    return Err(format!("unexpected tensor shapes in layer {i}: ssm_in has {} rows of {} columns, expected {} rows of {n_embd} (2 * key_dim + 2 * value_dim)", w.rows, w.cols, conv_dim + value_dim));
+                }
+                Qkvz::Fused(w)
+            } else {
+                Qkvz::Split { wqkv: t(&p("attn_qkv.weight"))?, wz: t(&p("attn_gate.weight"))? }
+            };
             let l = LinLayer {
-                wqkv: t(&p("attn_qkv.weight"))?,
-                wz: t(&p("attn_gate.weight"))?,
+                qkvz,
                 ba: if interleave {
                     Ba::Fused(t(&p("ssm_ba.weight")).or_else(|_| t(&p("ssm_beta_alpha.weight")))?)
                 } else {
@@ -935,8 +960,10 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
                 norm: v(&p("ssm_norm.weight"))?,
                 wout: t(&p("ssm_out.weight"))?,
             };
-            let ok = l.wqkv.cols == n_embd && l.wqkv.rows == conv_dim
-                && l.wz.cols == n_embd && l.wz.rows == value_dim
+            let ok = match &l.qkvz {
+                    Qkvz::Split { wqkv, wz } => wqkv.cols == n_embd && wqkv.rows == conv_dim && wz.cols == n_embd && wz.rows == value_dim,
+                    Qkvz::Fused(w) => w.cols == n_embd && w.rows == conv_dim + value_dim,
+                }
                 && match &l.ba {
                     Ba::Split { beta, alpha } => beta.cols == n_embd && beta.rows == h_v && alpha.cols == n_embd && alpha.rows == h_v,
                     Ba::Fused(ba) => ba.cols == n_embd && ba.rows == 2 * h_v,
@@ -1021,7 +1048,11 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
             match &mut l.mixer {
                 Mixer::Attn(a) => ts.extend([&mut a.wq, &mut a.wk, &mut a.wv, &mut a.wo]),
                 Mixer::Lin(a) => {
-                    ts.extend([&mut a.wqkv, &mut a.wz, &mut a.wout]);
+                    match &mut a.qkvz {
+                        Qkvz::Split { wqkv, wz } => ts.extend([wqkv, wz]),
+                        Qkvz::Fused(w) => ts.push(w),
+                    }
+                    ts.push(&mut a.wout);
                     match &mut a.ba {
                         Ba::Split { beta, alpha } => ts.extend([beta, alpha]),
                         Ba::Fused(ba) => ts.push(ba),
@@ -1469,6 +1500,7 @@ impl Model {
         let mut braw = vec![0.0f32; n * h_v];
         let mut araw = vec![0.0f32; n * h_v];
         let mut ba = vec![0.0f32; n * 2 * h_v];
+        let mut qkvz: Vec<f32> = Vec::new(); // the fused `ssm_in` output (Qwen3-Next), sized on first use
         let rep_h = h_v / h_k;
         let mut core = vec![0.0f32; n * value_dim];
         let ctx = s.ctx;
@@ -1641,8 +1673,50 @@ impl Model {
                 }
                 Mixer::Lin(a) => {
                     let t0 = ph_start();
-                    self.mm35(&a.wqkv, &xn, n, &mut qkv, &mut ac);
-                    self.mm35(&a.wz, &xn, n, &mut z, &mut ac);
+                    match &a.qkvz {
+                        Qkvz::Split { wqkv, wz } => {
+                            self.mm35(wqkv, &xn, n, &mut qkv, &mut ac);
+                            self.mm35(wz, &xn, n, &mut z, &mut ac);
+                        }
+                        Qkvz::Fused(w) => {
+                            // rows of the fused output, per key head g: [q_g (sd) | k_g (sd) | v (rep_h * sd) | z (rep_h * sd)] (llama.cpp qwen3next `build_qkvz`)
+                            let tot = conv_dim + value_dim;
+                            let grp = 2 * sd + 2 * rep_h * sd;
+                            qkvz.resize(n * tot, 0.0);
+                            self.mm35(w, &xn, n, &mut qkvz, &mut ac);
+                            for t in 0..n {
+                                let (qrow, zrow) = (t * conv_dim, t * value_dim);
+                                for gk in 0..h_k {
+                                    let b = t * tot + gk * grp;
+                                    // planted 390: q and k swapped inside the group
+                                    let (qo, ko) = if planted(390) { (sd, 0) } else { (0, sd) };
+                                    qkv[qrow + gk * sd..qrow + (gk + 1) * sd].copy_from_slice(&qkvz[b + qo..b + qo + sd]);
+                                    qkv[qrow + key_dim + gk * sd..qrow + key_dim + (gk + 1) * sd].copy_from_slice(&qkvz[b + ko..b + ko + sd]);
+                                    if !planted(392) {
+                                        // planted 391: v and z swapped inside the group
+                                        let (vo, zo) = if planted(391) { (2 * sd + rep_h * sd, 2 * sd) } else { (2 * sd, 2 * sd + rep_h * sd) };
+                                        let w_len = rep_h * sd;
+                                        let vd = qrow + 2 * key_dim + gk * w_len;
+                                        qkv[vd..vd + w_len].copy_from_slice(&qkvz[b + vo..b + vo + w_len]);
+                                        let zd = zrow + gk * w_len;
+                                        z[zd..zd + w_len].copy_from_slice(&qkvz[b + zo..b + zo + w_len]);
+                                    }
+                                }
+                                if planted(392) {
+                                    // planted 392: value head h taken from key head h % h_k, slot h / h_k (grouped by value head index instead of by key head)
+                                    for h in 0..h_v {
+                                        let (gk, j) = (h % h_k, h / h_k);
+                                        let b = t * tot + gk * grp;
+                                        let (vs, zs) = (b + 2 * sd + j * sd, b + 2 * sd + rep_h * sd + j * sd);
+                                        let vd = qrow + 2 * key_dim + h * sd;
+                                        qkv[vd..vd + sd].copy_from_slice(&qkvz[vs..vs + sd]);
+                                        let zd = zrow + h * sd;
+                                        z[zd..zd + sd].copy_from_slice(&qkvz[zs..zs + sd]);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     match &a.ba {
                         Ba::Split { beta, alpha } => {
                             self.mm35(beta, &xn, n, &mut braw, &mut ac);

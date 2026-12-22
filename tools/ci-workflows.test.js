@@ -114,3 +114,65 @@ test("ci.yml: the bench_repack step runs the exact ignored test on ARM64 only, w
     assert.ok(!/secrets\.|actions\/cache|upload-artifact/.test(step));
   }
 });
+
+// ---- perf-arm.yml (a37): the manual ARM64 performance workflow keeps the rules of the comparison workflows ----
+test("perf-arm.yml: manual only, read-only, no secret, no cache, no upload, pinned actions, timeouts, only ARM64 runners, only llama-bench", () => {
+  const p = path.join(dir, "perf-arm.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const code = t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.match(code, /\non:\n  workflow_dispatch:\n/);
+  assert.ok(!/\n  (push|pull_request|pull_request_target|schedule|workflow_run):/.test(code), "no automatic trigger");
+  assert.match(code, /\npermissions:\n  contents: read\n/);
+  assert.ok(!/secrets\.|actions\/cache|upload-artifact|download-artifact|GITHUB_TOKEN/.test(code), "no secret, cache or artifact");
+  assert.match(code, /if: github\.event\.repository\.private == false/);
+  const uses = [...code.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+  assert.ok(uses.length >= 2);
+  for (const u of uses) assert.match(u, /^actions\/[a-z-]+@[0-9a-f]{40}$/, "pinned official action: " + u);
+  assert.ok(!/pip |pip3 |apt-get|brew |npm install|curl |wget |docker /.test(code), "nothing is installed or downloaded by the workflow itself");
+  assert.ok(!/windows|ubuntu-latest\n\s+timeout/i.test(code.split("\n  perf:\n")[1] || ""), "the measuring job has no Windows or x86 runner");
+  assert.ok(!/llama-server|llama-connect/.test(code), "only llama-bench is ever started");
+  // every heavy step has a timeout; the job has one
+  assert.match(code, /timeout-minutes: 240\n/);
+  const heavy = code.split("\n      - name:").slice(1).filter((s) => /cargo (build|test)|ci-perf-arm\.js run/.test(s));
+  assert.ok(heavy.length >= 5);
+  for (const s of heavy) assert.match(s, /timeout-minutes: \d+/, "a heavy step without a timeout: " + s.slice(0, 60));
+  // every file of ours it runs exists
+  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)/g) || []) assert.ok(fs.existsSync(path.join(dir, "..", "..", f)), f + " exists");
+  assert.match(code, /BURITI_CI_REQUIRED: build,perf_arm/);
+  assert.match(code, /run perf_arm -- node tools\/ci-perf-arm\.js run /);
+  // the plan refuses an unknown runner and offers only the two ARM64 ones
+  const P = require("./ci-perf-arm.js");
+  assert.deepStrictEqual(P.planMatrix("ubuntu-24.04-arm,macos-15").include.map((x) => x.os), ["ubuntu-24.04-arm", "macos-15"]);
+  assert.throws(() => P.planMatrix("ubuntu-latest"), /unknown runner/);
+  assert.throws(() => P.planMatrix(""), /no runner/);
+  assert.match(code, /OSES: \$\{\{ format\('\{0\}\{1\}', \(inputs\.run_linux_arm \|\| !inputs\.run_mac\) && 'ubuntu-24\.04-arm,' \|\| '', inputs\.run_mac && 'macos-15,' \|\| ''\) \}\}/);
+});
+test("perf-arm.yml: the kernel A/B runs the exact ignored test twice, the second time with exactly the candidate switches of tools/ci-perf-arm.js", () => {
+  const p = path.join(dir, "perf-arm.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const steps = t.split("\n      - name:");
+  const find = (phase) => steps.find((s) => s.includes("run " + phase + " --"));
+  const base = find("bench_repack_base"), cand = find("bench_repack_cand");
+  assert.ok(base && cand);
+  for (const s of [base, cand]) {
+    assert.match(s, /if: always\(\)/);
+    assert.match(s, /continue-on-error: true/);
+    assert.match(s, /cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture/);
+  }
+  assert.ok(!/BURITI_/.test(base.replace(/BURITI_CI_/g, "")), "the base run has no switch");
+  const P = require("./ci-perf-arm.js");
+  const env = Object.fromEntries([...cand.matchAll(/\n {10}(BURITI_[A-Z0-9_]+): "([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  assert.deepStrictEqual(env, P.BENCH_REPACK_CAND_ENV);
+  // the A/B step starts from a clean environment: no switch is set at the workflow level
+  const head = t.split("\njobs:\n")[0];
+  assert.ok(!P.SWITCH_VARS.some((k) => head.includes(k + ":")), "no experimental switch at the workflow level");
+});
+test("perf-arm.yml has teeth: a push trigger, a cache step or a llama-server mention is refused by the same rules", () => {
+  const bad = (s) => /\n  (push|pull_request):/.test(s) || /actions\/cache|upload-artifact/.test(s) || /llama-server/.test(s);
+  assert.strictEqual(bad("\non:\n  workflow_dispatch:\n"), false);
+  assert.strictEqual(bad("\non:\n  push:\n"), true);
+  assert.strictEqual(bad("uses: actions/upload-artifact@abc"), true);
+  assert.strictEqual(bad("run: llama-server -m x"), true);
+});

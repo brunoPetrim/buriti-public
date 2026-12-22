@@ -100,11 +100,11 @@
         <thead><tr><th data-i18n="bc0792d8">System</th><th data-i18n="b74d0d4b">Processor</th><th data-i18n="2c3cafa4">File</th><th data-i18n="a7250206">State</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel and AMD, most PCs)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">built and started on a GitHub machine</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon and similar)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">not tested: never run on this system yet</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon and similar)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">built and started on a GitHub machine</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel and AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">built and started on a GitHub machine</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 or newer, ARM servers)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">built and started on a GitHub machine</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 and newer)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">built and started on a GitHub machine</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (older Macs)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">built on a GitHub machine, started there only by hand</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (older Macs)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">built and started on a GitHub machine</td></tr>
         </tbody>
       </table>
     </div>
@@ -116,8 +116,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">First start</h2>
     <p data-i18n="843acae6" class="kicker">The files are not signed, so your system warns you the first time. That is expected for a test build. Put the program in a folder of its own: it creates a folder called buriti-data next to itself, with your models and your encrypted chats.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Save the file in a folder of its own and double-click it.</li>
@@ -125,7 +125,7 @@
           <li data-i18n="fbec08c7">Your browser opens on the Buriti page. To use the command line, open a terminal in that folder and run <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Open a terminal in the folder where you saved the file and run <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -133,7 +133,7 @@
           <li data-i18n="3c8b8174">Start it with <code translate="no">./buriti</code>. To see which Mac you have, open the Apple menu and choose About This Mac.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Open a terminal in the folder where you saved the file and run <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -162,8 +162,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">What is not tested</h2>
     <ul>
       <li data-i18n="ec4f782d">These are test builds meant to widen the group of testers. They are not signed or notarized, and there is no automatic update: download again to get the newest build.</li>
-      <li data-i18n="ead80002">The builds are made by GitHub machines and started there for a few seconds. Nobody has used the downloaded files on a real desktop yet: the tray icon and the option to start with the system are the parts most likely to need fixes.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 has never run. macOS Intel is only started by hand in the tests.</li>
+      <li data-i18n="d6ac5c2a">The builds are made by GitHub machines and started there for a few seconds. Other people have already used the downloaded files on their own computers and it worked, but not every system and feature has been covered yet: the tray icon and the option to start with the system are the parts most likely to need fixes.</li>
       <li data-i18n="215f42d9">Models are not included. You pick one from the catalog inside the program, or point to a file you already have.</li>
       <li data-i18n="587b5c2d">If something breaks, the Report a problem button inside the program opens a prepared issue, and the project page on GitHub is the place to ask.</li>
     </ul>

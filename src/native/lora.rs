@@ -503,7 +503,7 @@ pub fn live() -> Option<Live> {
 
 /// Valid path of an adapter setting: absolute, `.gguf`, no NUL.
 pub fn valid_path(p: &str) -> bool {
-    !p.is_empty() && !p.contains('\0') && Path::new(p).is_absolute() && p.to_ascii_lowercase().ends_with(".gguf")
+    !p.is_empty() && !p.contains('\0') && Path::new(p).is_absolute() && !crate::fsafe::is_non_local_spelling(p) && p.to_ascii_lowercase().ends_with(".gguf")
 }
 
 /// Clamps a user scale to `0..=SCALE_MAX` (NaN becomes 1).

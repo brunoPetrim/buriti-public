@@ -510,7 +510,7 @@ fn pre_of(tj: &Json, arch: &str) -> Result<&'static str, String> {
     };
     // the engine picks the chat format by architecture: a mismatch would silently mis-tokenize
     let consistent = match arch {
-        "qwen2" | "qwen3" => pre == "qwen2",
+        "qwen2" | "qwen3" | "qwen3moe" => pre == "qwen2",
         "llama" => pre == "llama-bpe",
         "phi3" => true,
         _ => pre != "gpt-4o",

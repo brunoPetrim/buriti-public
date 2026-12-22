@@ -23,6 +23,13 @@ pub mod convert; // float folder -> GGUF file (D151)
 #[path = "phi_gemma_tests.rs"]
 mod phi_gemma_tests; // a21: Phi-3 and Gemma 3 4B+ folders
 
+#[path = "moe.rs"]
+mod moe; // a39: Qwen3-MoE folders (`qwen3_moe`, MLX stacked experts) -> the `qwen3moe` GGUF layout
+
+#[cfg(test)]
+#[path = "moe_tests.rs"]
+mod moe_tests;
+
 #[derive(Default)]
 pub struct BuildOpts {
     /// Test/export only: force float weights to this dtype (F16 reproduces what llama.cpp's converter writes). `None` keeps
@@ -114,6 +121,7 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
         "llama" | "mistral" => Some("llama"),
         "gemma3_text" => Some("gemma3"),
         "phi3" => Some("phi3"),
+        "qwen3_moe" => Some("qwen3moe"),
         _ => None,
     };
     let from_arch = |n: &str| match n {
@@ -122,9 +130,10 @@ pub fn gguf_arch_of_config(cfg: &J) -> Result<&'static str, String> {
         "LlamaForCausalLM" | "MistralForCausalLM" => Some("llama"),
         "Gemma3ForCausalLM" => Some("gemma3"),
         "Phi3ForCausalLM" => Some("phi3"),
+        "Qwen3MoeForCausalLM" => Some("qwen3moe"),
         _ => None,
     };
-    let refuse = |name: &str| coded("err_hf_arch", &[name], format!("architecture '{name}' is not supported (qwen2, qwen3, llama, mistral, phi3 and gemma3 are)"));
+    let refuse = |name: &str| coded("err_hf_arch", &[name], format!("architecture '{name}' is not supported (qwen2, qwen3, qwen3_moe, llama, mistral, phi3 and gemma3 are)"));
     match (by_type, by_arch) {
         (None, None) => Err(refuse("?")),
         (Some(t), None) => from_type(t).ok_or_else(|| refuse(t)),
@@ -239,6 +248,8 @@ struct Hp {
     gemma: Option<GemmaHp>,
     /// Phi-3 only
     phi: Option<PhiHp>,
+    /// Qwen3-MoE only (a39): the experts of every layer
+    moe: Option<moe::MoeHp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -352,7 +363,11 @@ fn parse_hp(cfg: &J) -> Result<Hp, String> {
     };
     let layers = req_count(cfg, "num_hidden_layers")?;
     let n_embd = req_count(cfg, "hidden_size")?;
-    let n_ff = req_count(cfg, "intermediate_size")?;
+    // a Qwen3-MoE config may leave out the dense width (`intermediate_size`): every layer is a mixture of experts then
+    let n_ff = match (arch, opt_count(cfg, "intermediate_size")?) {
+        ("qwen3moe", None) => req_count(cfg, "moe_intermediate_size")?,
+        _ => req_count(cfg, "intermediate_size")?,
+    };
     let n_head = req_count(cfg, "num_attention_heads")?;
     let n_kv = opt_count(cfg, "num_key_value_heads")?.unwrap_or(n_head);
     let head_dim_cfg = opt_count(cfg, "head_dim")?;
@@ -381,7 +396,8 @@ fn parse_hp(cfg: &J) -> Result<Hp, String> {
         return Err(bad_cfg("attention width out of range"));
     }
     let phi = if arch == "phi3" { Some(parse_phi(cfg, n_embd, n_head, ctx, rope)?) } else { None };
-    Ok(Hp { arch, layers, n_embd, n_ff, n_head, n_kv, head_dim_cfg, ctx, eps, theta, vocab, tie, rope, gemma, phi })
+    let moe = if arch == "qwen3moe" { Some(moe::parse_moe(cfg, layers)?) } else { None };
+    Ok(Hp { arch, layers, n_embd, n_ff, n_head, n_kv, head_dim_cfg, ctx, eps, theta, vocab, tie, rope, gemma, phi, moe })
 }
 
 /// What the own engine's Phi-3 path implements (the fused `qkv_proj` and `gate_up_proj` are kept fused, as llama.cpp's GGUF
@@ -655,6 +671,8 @@ enum Kind {
     Quant { w: StTensor, s: StTensor, b: StTensor, rows: usize, cols: usize, bits: u32, group: usize, perm: Option<Vec<u32>> },
     /// computed here (`rope_freqs.weight`)
     Gen(Vec<f32>),
+    /// MLX affine triple written as F32 (the router of a mixture-of-experts layer: the engine reads it as a float vector)
+    Deq { w: StTensor, s: StTensor, b: StTensor, rows: usize, cols: usize, bits: u32, group: usize },
 }
 
 struct Item {
@@ -853,9 +871,14 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
             p.linear(&l("self_attn.k_proj"), &g("attn_k.weight"), kv_rows, e, perm_k.as_deref())?;
             p.linear(&l("self_attn.v_proj"), &g("attn_v.weight"), kv_rows, e, None)?;
             p.linear(&l("self_attn.o_proj"), &g("attn_output.weight"), e, q_rows, None)?;
-            p.linear(&l("mlp.gate_proj"), &g("ffn_gate.weight"), hp.n_ff, e, None)?;
-            p.linear(&l("mlp.up_proj"), &g("ffn_up.weight"), hp.n_ff, e, None)?;
-            p.linear(&l("mlp.down_proj"), &g("ffn_down.weight"), e, hp.n_ff, None)?;
+            if let Some(m) = &hp.moe {
+                // Qwen3-MoE: the router and the three stacked expert tensors of the layer (`moe.rs`)
+                moe::plan_layer(&mut p, &l("mlp"), i, e, m)?;
+            } else {
+                p.linear(&l("mlp.gate_proj"), &g("ffn_gate.weight"), hp.n_ff, e, None)?;
+                p.linear(&l("mlp.up_proj"), &g("ffn_up.weight"), hp.n_ff, e, None)?;
+                p.linear(&l("mlp.down_proj"), &g("ffn_down.weight"), e, hp.n_ff, None)?;
+            }
         }
         // q/k/v biases (Qwen2) are optional; the engine has no bias for the output projection or the MLP
         for (hf, gn, rows, perm) in [("q_proj", "attn_q.bias", q_rows, perm_q.as_deref()), ("k_proj", "attn_k.bias", kv_rows, perm_k.as_deref()), ("v_proj", "attn_v.bias", kv_rows, None)] {
@@ -870,7 +893,7 @@ fn plan(hp: &Hp, st: &StDir, qdef: Option<mlx::QuantSpec>, float_as: Option<Dtyp
                 return Err(bad_cfg(&format!("{} exists: biases on the output projection or the MLP are not supported", l(unsupported))));
             }
         }
-        if hp.arch == "qwen3" {
+        if hp.arch == "qwen3" || (hp.arch == "qwen3moe" && !moe::a39_moe_plant(7)) {
             p.vector(&l("self_attn.q_norm.weight"), &g("attn_q_norm.weight"), hd, None)?;
             p.vector(&l("self_attn.k_norm.weight"), &g("attn_k_norm.weight"), hd, None)?;
         } else if hp.arch == "gemma3" {
@@ -932,6 +955,11 @@ fn set_meta(b: &mut GgufBuilder, hp: &Hp) {
     }
     if a == "llama" {
         b.set(&k("rope.dimension_count"), u(hp.head_dim()));
+    }
+    if let Some(m) = &hp.moe {
+        b.set(&k("expert_count"), u(m.n_expert));
+        b.set(&k("expert_used_count"), u(if moe::a39_moe_plant(8) { m.n_expert } else { m.n_used }));
+        b.set(&k("expert_feed_forward_length"), u(m.n_ff_exp));
     }
     if let Some(ph) = &hp.phi {
         b.set(&k("rope.dimension_count"), u(ph.rot_dims));
@@ -1037,6 +1065,10 @@ pub fn build_virtual_gguf(dir: &Path, opts: &BuildOpts) -> Result<Gguf, String> 
                 let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
                 b.add_tensor(&it.name, &it.dims, Dtype::F32, &bytes)?;
             }
+            Kind::Deq { w, s, b: bias, rows, cols, bits, group } => {
+                let (wb, sb, bb) = (st.bytes(w), st.bytes(s), st.bytes(bias));
+                b.add_tensor_with(&it.name, &it.dims, Dtype::F32, &mut |out| moe::dequant_f32(*bits, wb, sb, s.dtype, bb, bias.dtype, *rows, *cols, *group, out))?;
+            }
         }
     }
     Ok(b.finish())
@@ -1101,7 +1133,12 @@ fn refuse_unsupported_kind(cfg: &J) -> Result<(), String> {
     if present("vision_config") || present("audio_config") || present("visual") || contains_any(&tl, &["_vl", "vision", "omni", "audio"]) || contains_any(&al, &["vl", "vision", "omni"]) {
         return Err(coded("err_mlx_vision", &[name], format!("{name} reads images or audio; Buriti runs only the text-only MLX models")));
     }
-    if ["num_experts", "num_local_experts", "n_routed_experts", "moe_intermediate_size"].iter().any(|k| present(k)) || contains_any(&tl, &["moe"]) || contains_any(&al, &["moe"]) {
+    // Qwen3-MoE (stacked experts, no shared expert) is the one mixture-of-experts type read since a39; its own checks are `moe::parse_moe`
+    let qwen3_moe = tl == "qwen3_moe" && (arch.is_empty() || arch == "Qwen3MoeForCausalLM") && !moe::a39_moe_plant(11);
+    let foreign_moe = ["num_local_experts", "n_routed_experts", "n_shared_experts", "shared_expert_intermediate_size"].iter().any(|k| present(k)) && !moe::a39_moe_plant(12);
+    let other_moe = ["num_experts", "num_local_experts", "n_routed_experts", "moe_intermediate_size"].iter().any(|k| present(k)) || contains_any(&tl, &["moe"]) || contains_any(&al, &["moe"]);
+    let refused = if qwen3_moe { foreign_moe } else { other_moe };
+    if refused {
         return Err(coded("err_mlx_moe", &[name], format!("{name} is a mixture-of-experts model; MLX folders of that kind are not supported")));
     }
     Ok(())
@@ -1164,7 +1201,7 @@ pub fn inspect(dir: &Path) -> Result<Facts, String> {
     let (mut q4, mut q8, mut float, mut engine_bytes) = (0usize, 0usize, 0usize, 0u64);
     for it in &items {
         engine_bytes = engine_bytes.saturating_add(it.bytes()? as u64 + 32);
-        if it.dims.len() == 2 {
+        if it.dims.len() >= 2 {
             match it.dtype {
                 Dtype::Q4_1 => q4 += 1,
                 Dtype::Q8_0 => q8 += 1,
@@ -1301,10 +1338,14 @@ mod tests {
         assert_eq!(a(json!({"architectures":["Qwen3ForCausalLM"]})), Ok("qwen3"));
         assert_eq!(a(json!({"model_type":"mistral","architectures":["MistralForCausalLM"]})), Ok("llama"));
         assert_eq!(a(json!({"model_type":"llama"})), Ok("llama"));
+        assert_eq!(a(json!({"model_type":"qwen3_moe","architectures":["Qwen3MoeForCausalLM"]})), Ok("qwen3moe"));
+        assert_eq!(a(json!({"model_type":"qwen3_moe"})), Ok("qwen3moe"));
         for bad in [
             json!({}),
             json!({"model_type":"gemma3"}),
-            json!({"model_type":"qwen3_moe","architectures":["Qwen3MoeForCausalLM"]}),
+            json!({"model_type":"qwen2_moe","architectures":["Qwen2MoeForCausalLM"]}),
+            json!({"model_type":"qwen3_moe","architectures":["Qwen3ForCausalLM"]}),
+            json!({"model_type":"qwen3","architectures":["Qwen3MoeForCausalLM"]}),
             json!({"model_type":"qwen2","architectures":["Qwen2ForSequenceClassification"]}),
             json!({"model_type":"qwen2","architectures":["Qwen3ForCausalLM"]}),
             json!({"model_type":7}),

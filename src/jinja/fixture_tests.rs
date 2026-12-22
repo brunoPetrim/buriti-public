@@ -103,6 +103,8 @@ fn cases_of(fixture: &str) -> Vec<Case> {
 }
 
 fn render_case(template: &str, case: &Case, bos: &str, eos: &str) -> Result<String, String> {
+    // a checkout that turns line ends into CRLF (a Windows machine without the repository's attributes) must not change what a template says
+    let template = &template.replace("\r\n", "\n");
     let extra = vec![("enable_thinking".to_string(), Value::Bool(true))];
     let segs = render_chat_at(template, &case.messages, case.tools.as_ref(), true, bos, eos, &extra, Some(recorded_clock()))?;
     Ok(segs.into_iter().map(|(t, _)| t).collect())

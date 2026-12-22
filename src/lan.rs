@@ -2,12 +2,14 @@
 //!
 //! The normal server listens on 127.0.0.1 only and nothing here changes it. When the owner switches the network access on
 //! (top bar button of the web page, loopback only), one extra listener is opened **on each private address of this
-//! computer** (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 169.254.x.x, 100.64-127.x.x), never on 0.0.0.0. Every request that comes
-//! through it passes `gate` first:
+//! computer** (192.168.x.x, 10.x.x.x, 172.16-31.x.x; 100.64-127.x.x only when the owner ticked that option, never 169.254.x.x),
+//! never on 0.0.0.0. Every request that comes through it passes `gate` first:
 //! - the peer must be a private address (a forwarded port from the Internet is refused);
 //! - the `Host` header must be one of our own private addresses with the port (DNS rebinding: a name never matches);
 //! - the page and its scripts are public inside the network, `/api/lan/pair` takes the PIN, `/api/lan/*` is loopback only;
-//! - everything else needs a **paired session token** (web, CLI) or the API key (`/v1`, Ollama routes), exactly like on loopback.
+//! - what a paired device may call is an explicit ALLOW-list (`ROUTE_CLASSES`); every other `/api` or `/v1` path is owner-only
+//!   (loopback), so a new route is closed to the network until somebody lists it (a test fails until every route has a row);
+//! - a listed route needs a **paired session token** (web, CLI) or the API key (`/v1`, Ollama routes), exactly like on loopback.
 //!   A paired token is swapped for the real session token and the `Host` is rewritten to loopback, so the existing guards
 //!   (`server::guard`, `openai::guard`, `ollama`) decide as they always did.
 //!
@@ -156,13 +158,35 @@ fn lan() -> std::sync::MutexGuard<'static, Inner> {
 
 // ------------------------------------------------------------------------------------------------ pure helpers
 
-/// Private, link-local and carrier-grade-NAT (Tailscale and similar) addresses; never loopback, unspecified or public ones.
-pub fn is_private_v4(ip: Ipv4Addr) -> bool {
+/// Did the owner tick "also accept 100.64.0.0/10 (Tailscale and similar)" when switching the access on? In memory only, off again at
+/// switch-off (like the rest of the network state). Link-local 169.254/16 is never accepted.
+static ALLOW_CGNAT: AtomicBool = AtomicBool::new(false);
+
+pub fn cgnat_allowed() -> bool {
+    ALLOW_CGNAT.load(Ordering::SeqCst)
+}
+
+/// 100.64.0.0/10: carrier-grade NAT and Tailscale.
+pub fn is_cgnat_v4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 100 && (64..=127).contains(&o[1])
+}
+
+/// The addresses of the private network: RFC 1918 (10/8, 172.16/12, 192.168/16), plus 100.64/10 only when `cgnat` is true. Never
+/// loopback, link-local (169.254/16), unspecified, broadcast, multicast or public ones.
+pub fn is_private_v4_with(ip: Ipv4Addr, cgnat: bool) -> bool {
     if ip.is_loopback() || ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast() {
         return false;
     }
-    let o = ip.octets();
-    ip.is_private() || ip.is_link_local() || (o[0] == 100 && (64..=127).contains(&o[1]))
+    if plant_a39(5) {
+        return ip.is_private() || ip.is_link_local() || is_cgnat_v4(ip); // planted: the old rule (link-local and CGNAT always)
+    }
+    ip.is_private() || (cgnat && is_cgnat_v4(ip))
+}
+
+/// The rule with the owner's current choice (see `ALLOW_CGNAT`).
+pub fn is_private_v4(ip: Ipv4Addr) -> bool {
+    is_private_v4_with(ip, cgnat_allowed())
 }
 
 /// May the link test (`linktest.rs`) call this address? The same rule as for a peer of the gate: private network addresses only.
@@ -255,14 +279,22 @@ pub fn host_allowed(host: &str, ips: &[Ipv4Addr], port: u16) -> bool {
 /// The private addresses of this computer, found without sending anything: a UDP socket "connected" to an address picks the
 /// interface the system would use, and its local address is ours.
 pub fn local_private_ips() -> Vec<Ipv4Addr> {
+    local_private_ips_with(cgnat_allowed())
+}
+
+/// Same, with the CGNAT choice given (`enable` decides it before the access is on): without it only RFC 1918 addresses are returned.
+pub fn local_private_ips_with(cgnat: bool) -> Vec<Ipv4Addr> {
     let mut v: Vec<Ipv4Addr> = Vec::new();
     for target in ["192.168.0.1:9", "192.168.1.1:9", "10.0.0.1:9", "172.16.0.1:9", "100.64.0.1:9", "8.8.8.8:80"] {
+        if !cgnat && target.starts_with("100.") {
+            continue;
+        }
         let Ok(s) = std::net::UdpSocket::bind("0.0.0.0:0") else { continue };
         if s.connect(target).is_err() {
             continue;
         }
         if let Ok(SocketAddr::V4(a)) = s.local_addr() {
-            if is_private_v4(*a.ip()) && !v.contains(a.ip()) {
+            if is_private_v4_with(*a.ip(), cgnat) && !v.contains(a.ip()) {
                 v.push(*a.ip());
             }
         }
@@ -394,24 +426,174 @@ enum Kind {
     Api,
 }
 
+/// What a paired device of the network may do with a route (the rest of the owner's routes are `Manage`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RouteClass {
+    /// any method, for a paired device (token) or the API key (`/v1`, Ollama)
+    Api,
+    /// GET and HEAD only; any other method is the owner's
+    ApiRead,
+    /// the owner of this computer only (loopback)
+    Manage,
+}
+
+const API: RouteClass = RouteClass::Api;
+const READ: RouteClass = RouteClass::ApiRead;
+const OWNER: RouteClass = RouteClass::Manage;
+
+/// THE LIST of the routes: every `.route("...")` of the program has a row here (a test scans the sources and fails for a route without
+/// one). A row covers its path and everything below it (`/api/chats` covers `/api/chats/<id>/title`); the LONGEST row wins
+/// (`/api/chats/import` is the owner's although `/api/chats` is open). A path without a row is `Manage`, so a new route is closed to the
+/// network until it is listed here on purpose. To open one to paired devices, add it as `API` (or `READ`) and say why.
+/// Rule for a row: a route that takes a file system path, starts a job or a process, changes settings, or shows where things are on disk is `OWNER`.
+pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
+    // ---- chat and its history (a device of the network has its own history unless the owner shares it, see `history_store`)
+    ("/api/chat", API),
+    ("/api/chats", API),
+    ("/api/chats/import", OWNER),
+    ("/api/conv-state", API),
+    ("/api/organize", API),
+    ("/api/translate", API),
+    ("/api/transcribe", API),
+    ("/api/attach", API),
+    // ---- what the page reads on start (read only)
+    ("/api/settings", READ),
+    ("/api/models", READ),
+    ("/api/models/delete", OWNER),
+    ("/api/engine/status", READ),
+    ("/api/catalog", READ),
+    ("/api/catalog/download", OWNER),
+    ("/api/vision", READ),
+    ("/api/audio", READ),
+    ("/api/thinking", READ),
+    ("/api/fit", READ),
+    ("/api/resources", READ),
+    ("/api/parallel", READ),
+    ("/api/loaded", READ),
+    ("/api/downloads", READ),
+    ("/api/downloads/cancel", OWNER),
+    ("/api/system", READ),
+    ("/api/disk", READ),
+    ("/api/whisper", READ),
+    ("/api/whisper/download", OWNER),
+    // ---- a model split between computers (the helper side) and the link test measured routes
+    ("/api/stage", API),
+    ("/api/linktest/ping", API),
+    ("/api/linktest/down", API),
+    ("/api/linktest/up", API),
+    ("/api/linktest/report", API),
+    ("/api/cli", API),
+    // ---- the Ollama-format routes that read or chat (the rest of them are the owner's)
+    ("/api/generate", API),
+    ("/api/embed", API),
+    ("/api/embeddings", API),
+    ("/api/tags", API),
+    ("/api/show", API),
+    ("/api/ps", API),
+    ("/api/version", API),
+    // ---- the OpenAI and Anthropic shaped routes (their own key guard)
+    ("/v1/audio/transcriptions", API),
+    ("/v1/audio/translations", API),
+    ("/v1/chat/completions", API),
+    ("/v1/completions", API),
+    ("/v1/embeddings", API),
+    ("/v1/fim/plan", API),
+    ("/v1/images/generations", API),
+    ("/v1/messages", API),
+    ("/v1/models", API),
+    ("/v1/rerank", API),
+    ("/v1/responses", API),
+    ("/v1/videos", OWNER),
+    // ---- the owner of this computer only
+    ("/api/lan", OWNER),
+    ("/api/linktest", OWNER),
+    ("/api/advisor", OWNER),
+    ("/api/offline-kit", OWNER),
+    ("/api/engine", OWNER),
+    ("/api/gpu", OWNER),
+    ("/api/quantize", OWNER),
+    ("/api/convert", OWNER),
+    ("/api/apikey", OWNER),
+    ("/api/fs", OWNER),
+    ("/api/search", OWNER),
+    ("/api/photos", OWNER),
+    ("/api/imatrix", OWNER),
+    ("/api/lora", OWNER),
+    ("/api/named-models", OWNER),
+    ("/api/hf", OWNER),
+    ("/api/mlx", OWNER),
+    ("/api/st", OWNER),
+    ("/api/network", OWNER),
+    ("/api/devlog", OWNER),
+    ("/api/dev", OWNER),
+    ("/api/report", OWNER),
+    ("/api/helpme", OWNER),
+    ("/api/imagegen", OWNER),
+    ("/api/videogen", OWNER),
+    ("/api/recipes", OWNER),
+    ("/api/compare", OWNER),
+    ("/api/sheets", OWNER),
+    ("/api/machines", OWNER),
+    ("/api/autostart", OWNER),
+    ("/api/ui-lang", OWNER),
+    ("/api/instance", OWNER),
+    ("/api/runlog", OWNER),
+    ("/api/delete", OWNER),
+    ("/api/pull", OWNER),
+    ("/api/push", OWNER),
+    ("/api/create", OWNER),
+    ("/api/copy", OWNER),
+    ("/api/blobs", OWNER),
+];
+
+/// The row of a path: the longest row that covers it (same path, or the path continues with `/`).
+pub(crate) fn route_row(path: &str) -> Option<RouteClass> {
+    let mut best: Option<(usize, RouteClass)> = None;
+    for (prefix, class) in ROUTE_CLASSES.iter() {
+        if plant_a39(8) && *prefix == "/api/runlog" {
+            continue; // planted: a row that went missing (only the route scan notices; the default is the same class)
+        }
+        let n = prefix.len();
+        let hit = path == *prefix || (path.len() > n && path.starts_with(*prefix) && path.as_bytes()[n] == b'/');
+        if hit && best.map(|(l, _)| n > l).unwrap_or(true) {
+            best = Some((n, *class));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// Planted defects of the older owner-only rules (each one re-opens one route family to the network; see the `plant*` helpers).
+fn planted_open(path: &str) -> bool {
+    let under = |p: &str| path == p || (path.len() > p.len() && path.starts_with(p) && path.as_bytes()[p.len()] == b'/');
+    (under("/api/videogen") && crate::videogen::plant(20))
+        || (under("/v1/videos") && crate::videogen::first_frame::plant(6))
+        || (path == "/api/chats/import" && plant_a25(2))
+        || (under("/api/sheets") && (plant_a25(1) || (plant_a25(3) && path != "/api/sheets/open")))
+        || (under("/api/named-models") && crate::named_models::plant(6))
+        || ((path == "/api/autostart" || path == "/api/ui-lang" || path == "/api/instance/open") && crate::autostart::plant(8))
+        || (path == "/api/delete" && crate::ollama_delete::plant(9))
+        || (path == "/api/linktest/run" && crate::linktest::plant(4))
+        || ((path == "/api/devlog" || under("/api/dev")) && crate::devlog::plant(4))
+        || (under("/api/lora") && !crate::lora_train_api::is_owner_path("/api/lora/models"))
+        || (plant_a39(2) && (path == "/api/fs" || under("/api/search")))
+}
+
 fn classify(path: &str, method: &Method) -> Kind {
     if path == "/api/lan/pair" && method == Method::POST {
-        Kind::Pair
-    } else if path == "/api/lan" || path.starts_with("/api/lan/") || path == "/api/recipes" || path.starts_with("/api/recipes/") || ((path == "/api/videogen" || path.starts_with("/api/videogen/")) && !crate::videogen::plant(20)) || ((path == "/v1/videos" || path.starts_with("/v1/videos/")) && !crate::videogen::first_frame::plant(6)) || (path == "/api/chats/import" && !plant_a25(2)) || ((path == "/api/sheets" || path.starts_with("/api/sheets/")) && !plant_a25(1) && !(plant_a25(3) && path != "/api/sheets/open")) || path == "/api/compare" || path.starts_with("/api/compare/") || path == "/api/photos" || path.starts_with("/api/photos/") || path.starts_with("/api/machines/") || ((path == "/api/named-models" || path.starts_with("/api/named-models/")) && !crate::named_models::plant(6)) || crate::lora_train_api::is_owner_path(path) || ((path == "/api/autostart" || path == "/api/ui-lang" || path == "/api/instance/open") && !crate::autostart::plant(8)) {
-        Kind::Manage
-    } else if path == "/api/delete" && !crate::ollama_delete::plant(9) {
-        // the Ollama-format model delete is the owner of this computer only (A35-DECIDE; the API key alone does not remove files from the network)
-        Kind::Manage
-    } else if path == "/api/linktest/run" && !crate::linktest::plant(4) {
-        // the link test is started by the owner of this computer only (A22-LINKTEST); its three small measured routes are normal paired API
-        Kind::Manage
-    } else if !crate::devlog::plant(4) && (path == "/api/devlog" || path == "/api/dev" || path.starts_with("/api/dev/")) {
-        // the developer screen (server log, speed of the answers): the owner's computer only (A18-DEVSCREEN)
-        Kind::Manage
-    } else if path == "/api" || path.starts_with("/api/") || path == "/v1" || path.starts_with("/v1/") {
-        Kind::Api
-    } else {
-        Kind::Page
+        return Kind::Pair;
+    }
+    if !(path == "/api" || path.starts_with("/api/") || path == "/v1" || path.starts_with("/v1/")) {
+        return Kind::Page; // the page, its scripts and images
+    }
+    if planted_open(path) {
+        return Kind::Api;
+    }
+    let read = method == Method::GET || method == Method::HEAD;
+    match route_row(path) {
+        Some(RouteClass::Api) => Kind::Api,
+        Some(RouteClass::ApiRead) if read || plant_a39(7) => Kind::Api,
+        _ if plant_a39(1) => Kind::Api, // planted: the old deny-list, everything not listed as the owner's is open
+        _ => Kind::Manage,
     }
 }
 
@@ -487,8 +669,14 @@ async fn pair_request(st: &Shared, peer: IpAddr, req: Request) -> Response {
         Pair::Locked => plain(StatusCode::TOO_MANY_REQUESTS, "too many wrong PINs: wait 30 seconds"),
         Pair::Wrong => plain(StatusCode::UNAUTHORIZED, "wrong PIN"),
         Pair::Ok(token) => {
-            let key = st.api_key.read().await.clone();
-            ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "token": token, "api_key": key, "port": st.port }))).into_response()
+            // The answer carries the paired token and the port only. The `/v1` API key is NOT handed out: no page or CLI of the
+            // network uses it (the web page and the CLI work with the token; editors get the key from the owner), and one shared key
+            // that every paired device keeps is what NET-04 was about.
+            let mut answer = json!({ "token": token, "port": st.port });
+            if plant_a39(4) {
+                answer["api_key"] = json!(st.api_key.read().await.clone()); // planted: the key goes to every paired device
+            }
+            ([(header::CACHE_CONTROL, "no-store")], Json(answer)).into_response()
         }
     }
 }
@@ -517,6 +705,7 @@ fn status_json(port: u16) -> Value {
         "sessions": l.sessions.len(),
         "devices": l.devices_json(),
         "share_history": share_history(),
+        "allow_cgnat": cgnat_allowed(),
     })
 }
 
@@ -527,10 +716,28 @@ async fn revoke(State(st): State<Shared>, Json(body): Json<Value>) -> Json<Value
     let removed = !id.is_empty() && lan().revoke(&id);
     if removed {
         crate::stage_service::drop_device(&id); // the stage sessions it held on this computer end with it
+        rotate_api_key(&st).await; // the `/v1` and Ollama key a disconnected device may know stops working
     }
     let mut v = status_json(st.port);
     v["removed"] = json!(removed);
     Json(v)
+}
+
+/// A new persistent API key, written atomically (`Paths::new_api_key`, the same as "regenerate" in the API screen) and put in the state
+/// that `openai::guard` and the Ollama guard compare against, so the old key is dead at the next request. A failure to write the file
+/// leaves the old key in force (and is logged): the disconnection itself is never undone.
+async fn rotate_api_key(st: &Shared) {
+    if plant_a39(3) {
+        return; // planted: revoking leaves the API key alone
+    }
+    match st.paths.new_api_key() {
+        Ok(key) => {
+            *st.api_key.write().await = key.clone();
+            crate::devlog::add_secret(&key);
+            eprintln!("[lan] API key renewed after a device was disconnected (editors need the new key from the API screen)");
+        }
+        Err(e) => eprintln!("[lan] could not renew the API key: {e}"),
+    }
 }
 
 /// `POST /api/lan/revoke-all`: every paired device is disconnected and the PIN is renewed; the switch stays on.
@@ -539,6 +746,7 @@ async fn revoke_all(State(st): State<Shared>) -> Json<Value> {
     if !crate::stage_service::plant(11) {
         crate::stage_service::drop_all(); // planted bug 11: the stage sessions stay after everybody was disconnected
     }
+    rotate_api_key(&st).await;
     Json(status_json(st.port))
 }
 
@@ -546,11 +754,14 @@ async fn status(State(st): State<Shared>) -> Json<Value> {
     Json(status_json(st.port))
 }
 
-async fn enable(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
+/// `POST /api/lan/enable` with an optional JSON body `{"allow_cgnat": true}`: also accept the 100.64.0.0/10 addresses (Tailscale and similar;
+/// default off, remembered only until the access is switched off). Any other or missing body means "RFC 1918 addresses only".
+async fn enable(State(st): State<Shared>, body: axum::body::Bytes) -> Result<Json<Value>, ApiErr> {
     if lan().on {
         return Ok(Json(status_json(st.port)));
     }
-    let ips = local_private_ips();
+    let want_cgnat = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["allow_cgnat"].as_bool()).unwrap_or(false);
+    let ips = local_private_ips_with(want_cgnat);
     if ips.is_empty() {
         return Err((StatusCode::CONFLICT, crate::errcode::coded("err_lan_no_network", &[], "No private network address was found. Connect this computer to a Wi-Fi or cable network and try again.")));
     }
@@ -566,6 +777,7 @@ async fn enable(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {
         return Err((StatusCode::CONFLICT, crate::errcode::coded_owned("err_lan_bind", vec![last_err.clone()], format!("Could not open the network port: {last_err}"))));
     }
     let bound: Vec<Ipv4Addr> = listeners.iter().map(|(ip, _)| *ip).collect();
+    ALLOW_CGNAT.store(want_cgnat, Ordering::SeqCst); // before the first request can arrive: the peer test reads it
     {
         let mut l = lan();
         l.on = true;
@@ -596,6 +808,7 @@ pub fn disable_now() {
     l.pin.clear();
     l.sessions.clear();
     l.ips.clear();
+    ALLOW_CGNAT.store(false, Ordering::SeqCst);
     crate::stage_service::drop_all();
     if !plant_hist(3) {
         SHARE_HISTORY.store(false, Ordering::SeqCst);
@@ -623,6 +836,20 @@ fn plant_a25(_n: u32) -> bool {
     false
 }
 
+/// Test-only planted defects of the network gate and its key (BURITI_PLANT_A39_LAN=<n>; the search folder rule has its own copy in
+/// `search/mod.rs`): 1 = a route without a row is open to the network (the old deny-list), 2 = `/api/fs` and `/api/search/*` are open,
+/// 3 = revoking a device keeps the API key, 4 = the pairing answer carries the API key, 5 = link-local and CGNAT addresses count as
+/// private without the owner's choice, 6 = (search) only single files of the key folder are excluded, 7 = a read-only route accepts any
+/// method, 8 = the `/api/runlog` row is missing (only the route scan notices). Always false outside tests.
+#[cfg(test)]
+fn plant_a39(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A39_LAN").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+fn plant_a39(_n: u32) -> bool {
+    false
+}
+
 /// `POST /api/lan/history {"share": true|false}` (loopback only): show the conversations of this computer to the devices of the network, or not.
 async fn set_history(State(st): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
     SHARE_HISTORY.store(body["share"].as_bool().unwrap_or(false), Ordering::SeqCst);
@@ -645,15 +872,33 @@ mod tests {
 
     #[test]
     fn private_ranges() {
-        for ok in ["192.168.1.5", "10.0.0.2", "172.16.0.1", "172.31.255.254", "169.254.3.4", "100.64.0.1", "100.127.255.255"] {
-            assert!(is_private_v4(ip(ok)), "{ok}");
+        // by default only RFC 1918 (NET-08); the global choice is never touched here (tests run in parallel), the pure rule takes it as an argument
+        for ok in ["192.168.1.5", "10.0.0.2", "172.16.0.1", "172.31.255.254"] {
+            assert!(is_private_v4_with(ip(ok), false), "{ok}");
+            assert!(is_private_v4_with(ip(ok), true), "{ok}");
         }
         for no in ["8.8.8.8", "127.0.0.1", "0.0.0.0", "172.32.0.1", "172.15.0.1", "100.63.0.1", "100.128.0.1", "224.0.0.1", "255.255.255.255", "203.0.113.9"] {
-            assert!(!is_private_v4(ip(no)), "{no}");
+            assert!(!is_private_v4_with(ip(no), false), "{no}");
+            assert!(!is_private_v4_with(ip(no), true), "{no}");
         }
+        // carrier-grade NAT (Tailscale): only when the owner chose it
+        for cg in ["100.64.0.1", "100.100.1.1", "100.127.255.255"] {
+            assert!(!is_private_v4_with(ip(cg), false), "{cg} must be refused by default");
+            assert!(is_private_v4_with(ip(cg), true), "{cg} must be accepted with the option");
+        }
+        // link-local never, with or without the option
+        for ll in ["169.254.3.4", "169.254.0.1"] {
+            assert!(!is_private_v4_with(ip(ll), false) && !is_private_v4_with(ip(ll), true), "{ll}");
+        }
+        assert!(!cgnat_allowed(), "the option is off unless the owner switched the access on with it");
         assert!(peer_ok("::ffff:192.168.0.7".parse().unwrap()));
         assert!(!peer_ok("::ffff:8.8.8.8".parse().unwrap()));
+        assert!(!peer_ok("::ffff:100.64.0.9".parse().unwrap()), "a CGNAT peer is refused by default");
         assert!(!peer_ok("2001:db8::1".parse().unwrap()));
+        // whatever addresses this computer has, the default selection holds nothing outside RFC 1918
+        for a in local_private_ips_with(false) {
+            assert!(a.is_private(), "{a}");
+        }
     }
 
     #[test]
@@ -674,29 +919,30 @@ mod tests {
         assert_eq!(classify("/api/lan/pair", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/lan/disable", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/lan", &Method::GET), Kind::Manage);
-        assert_eq!(classify("/api/lanx", &Method::GET), Kind::Api);
+        // since the allow-list (NET-05) a path with no row is the owner's, not open: the "x" paths below are unknown routes
+        assert_eq!(classify("/api/lanx", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/dev/state", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/devlog", &Method::GET), Kind::Manage);
-        assert_eq!(classify("/api/devx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/devx", &Method::GET), Kind::Manage);
         // named custom models: owner only (loopback), never from the network
         for m in [Method::GET, Method::PUT, Method::DELETE, Method::POST] {
             assert_eq!(classify("/api/named-models", &m), Kind::Manage);
             assert_eq!(classify("/api/named-models/x", &m), Kind::Manage);
         }
-        assert_eq!(classify("/api/named-modelsx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/named-modelsx", &Method::GET), Kind::Manage);
         // the Ollama-format model delete: owner only too (A35-DECIDE); the other Ollama routes stay normal paired API
         assert_eq!(classify("/api/delete", &Method::DELETE), Kind::Manage);
-        assert_eq!(classify("/api/deletex", &Method::DELETE), Kind::Api);
+        assert_eq!(classify("/api/deletex", &Method::DELETE), Kind::Manage);
         assert_eq!(classify("/api/tags", &Method::GET), Kind::Api);
         // start with the system changes this user's login items: owner only (A24-AUTOSTART)
         for m in [Method::GET, Method::POST] {
             assert_eq!(classify("/api/autostart", &m), Kind::Manage);
         }
-        assert_eq!(classify("/api/autostartx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/autostartx", &Method::GET), Kind::Manage);
         // the tray language record and the "show your page" call of a second start: owner only too (A24-TRAY)
         assert_eq!(classify("/api/ui-lang", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/instance/open", &Method::POST), Kind::Manage);
-        assert_eq!(classify("/api/ui-langx", &Method::POST), Kind::Api);
+        assert_eq!(classify("/api/ui-langx", &Method::POST), Kind::Manage);
         // recipes read and write files of this computer: never from the network (A18-RECIPES)
         assert_eq!(classify("/api/chats/import", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/chats/0123456789abcdef/title", &Method::PUT), Kind::Api);
@@ -705,10 +951,10 @@ mod tests {
             assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
         }
         assert_eq!(classify("/api/sheets", &Method::GET), Kind::Manage);
-        assert_eq!(classify("/api/sheetsx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/sheetsx", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/recipes", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/recipes/run", &Method::POST), Kind::Manage);
-        assert_eq!(classify("/api/recipesx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/recipesx", &Method::GET), Kind::Manage);
         // comparing models unloads and loads models of this computer: never from the network (A19-COMPARE)
         assert_eq!(classify("/api/compare/models", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/photos", &Method::GET), Kind::Manage);
@@ -724,7 +970,7 @@ mod tests {
         assert_eq!(classify("/api/compare/video/job", &Method::GET), Kind::Manage);
         assert_eq!(classify("/api/compare/video/cancel", &Method::POST), Kind::Manage);
         assert_eq!(classify("/api/compare/video/result", &Method::GET), Kind::Manage);
-        assert_eq!(classify("/api/comparex", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/comparex", &Method::GET), Kind::Manage);
         // the LoRA trainer reads the conversations and takes the whole computer: never from the network (A24-LORAP1); the older adapter routes keep their rule
         for p in ["/api/lora/models", "/api/lora/data/preview", "/api/lora/estimate", "/api/lora/train/start", "/api/lora/train/status", "/api/lora/train/pause", "/api/lora/train/resume", "/api/lora/train/stop", "/api/lora/checkpoints", "/api/lora/checkpoints/delete", "/api/lora/adapters", "/api/lora/adapters/delete", "/api/lora/adapters/export", "/api/lora/adapters/use", "/api/lora/compare"] {
             assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
@@ -733,24 +979,165 @@ mod tests {
         for (m, p) in [(Method::GET, "/api/lora"), (Method::POST, "/api/lora/add"), (Method::POST, "/api/lora/remove"), (Method::POST, "/api/lora/scale"), (Method::POST, "/api/lora/validate")] {
             assert_eq!(classify(p, &m), Kind::Manage, "{p}");
         }
-        assert_eq!(classify("/api/lora/modelsx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/lora/modelsx", &Method::GET), Kind::Manage);
         // making a video takes hours of the whole computer: never from the network (A23-VIDEOGEN)
         for p in ["/api/videogen/catalog", "/api/videogen/generate", "/api/videogen/job", "/api/videogen/result", "/api/videogen/cancel"] {
             assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
         }
-        assert_eq!(classify("/api/videogenx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/videogenx", &Method::GET), Kind::Manage);
         for p in ["/v1/videos", "/v1/videos/video_0123456789abcdef", "/v1/videos/video_0123456789abcdef/content"] {
             assert_eq!(classify(p, &Method::POST), Kind::Manage, "{p}");
         }
-        assert_eq!(classify("/v1/videosx", &Method::GET), Kind::Api);
+        assert_eq!(classify("/v1/videosx", &Method::GET), Kind::Manage);
         // the link test is started by the owner only; the three small routes it measures are normal paired-token API (A22-LINKTEST)
         assert_eq!(classify("/api/linktest/run", &Method::POST), Kind::Manage);
-        for p in ["/api/linktest/ping", "/api/linktest/down", "/api/linktest/up", "/api/linktest/runx"] {
+        for p in ["/api/linktest/ping", "/api/linktest/down", "/api/linktest/up"] {
             assert_eq!(classify(p, &Method::GET), Kind::Api, "{p}");
         }
-        assert_eq!(classify("/api/settings", &Method::PUT), Kind::Api);
+        assert_eq!(classify("/api/linktest/runx", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/api/linktest/reports", &Method::GET), Kind::Manage, "the list of the measurements is the owner's");
+        assert_eq!(classify("/api/linktest/report", &Method::POST), Kind::Api, "a device sends its own measurement");
+        assert_eq!(classify("/api/settings", &Method::GET), Kind::Api);
+        assert_eq!(classify("/api/settings", &Method::PUT), Kind::Manage, "a device reads the settings, it does not change them (NET-05)");
         assert_eq!(classify("/v1/chat/completions", &Method::POST), Kind::Api);
         assert_eq!(classify("/api/chat", &Method::POST), Kind::Api);
+    }
+
+    /// NET-05 / NET-01: the gate is an allow-list. A route nobody classified is the owner's, and the routes that read or write the disk
+    /// are the owner's by name.
+    #[test]
+    fn unknown_routes_are_owner_only() {
+        for p in ["/api/zzz-new-route", "/api/zzz/deeper/still", "/v1/zzz-new-route", "/api", "/v1", "/api/engine/start", "/api/models/delete", "/api/apikey", "/api/network", "/api/hf/download", "/api/mlx/download", "/api/helpme/start", "/api/imagegen/generate", "/api/report/prepare"] {
+            for m in [Method::GET, Method::POST, Method::PUT, Method::DELETE] {
+                assert_eq!(classify(p, &m), Kind::Manage, "{m} {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_disk_reading_routes_are_owner_only() {
+        for p in ["/api/fs", "/api/search", "/api/search/read", "/api/search/inspect", "/api/search/index", "/api/search/0123456789abcdef/query", "/api/search/0123456789abcdef/update"] {
+            for m in [Method::GET, Method::POST, Method::DELETE] {
+                assert_eq!(classify(p, &m), Kind::Manage, "{m} {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_phone_needs_stays_open() {
+        for (m, p) in [
+            (Method::POST, "/api/chat"),
+            (Method::GET, "/api/chats"),
+            (Method::POST, "/api/chats"),
+            (Method::PUT, "/api/chats/0123456789abcdef"),
+            (Method::DELETE, "/api/chats/0123456789abcdef"),
+            (Method::PUT, "/api/chats/0123456789abcdef/title"),
+            (Method::GET, "/api/models"),
+            (Method::GET, "/api/engine/status"),
+            (Method::GET, "/api/settings"),
+            (Method::GET, "/api/catalog"),
+            (Method::POST, "/api/translate"),
+            (Method::GET, "/api/translate/models"),
+            (Method::POST, "/api/transcribe"),
+            (Method::POST, "/api/attach/pdf"),
+            (Method::POST, "/api/attach/pdf-page"),
+            (Method::POST, "/api/attach/docx"),
+            (Method::POST, "/api/stage/open"),
+            (Method::POST, "/api/stage/forward"),
+            (Method::GET, "/api/stage/info"),
+            (Method::POST, "/api/stage/close"),
+            (Method::GET, "/api/organize"),
+            (Method::POST, "/api/generate"),
+            (Method::GET, "/api/tags"),
+            (Method::GET, "/v1/models"),
+            (Method::POST, "/v1/messages"),
+            (Method::POST, "/v1/embeddings"),
+        ] {
+            assert_eq!(classify(p, &m), Kind::Api, "{m} {p}");
+        }
+        // the read-only rows refuse a write
+        for p in ["/api/models", "/api/engine/status", "/api/catalog", "/api/downloads"] {
+            for m in [Method::POST, Method::PUT, Method::DELETE] {
+                assert_eq!(classify(p, &m), Kind::Manage, "{m} {p}");
+            }
+        }
+    }
+
+    /// Every `.route("...")` literal of the program (files outside the tests) as `(file, literal)`; a `.route(` whose first argument is not a
+    /// string literal (other than `self.route(`, a method of the stream parsers) is reported with the literal `<not a literal>`.
+    fn route_literals(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                route_literals(&p, out);
+                continue;
+            }
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if !name.ends_with(".rs") || name.contains("test") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&p) else { continue };
+            let text = text.replace("\r\n", "\n");
+            let end = text.find("\nmod tests {").unwrap_or(text.len());
+            // comment lines are not code: a doc comment that shows `.route("...")` must not count as a route
+            let code_owned: String = text[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            let code = code_owned.as_str();
+            let mut from = 0usize;
+            while let Some(i) = code[from..].find(".route(") {
+                let at = from + i;
+                from = at + ".route(".len();
+                if code[..at].ends_with("self") {
+                    continue;
+                }
+                let rest = code[from..].trim_start();
+                match rest.strip_prefix('"').and_then(|q| q.find('"').map(|j| q[..j].to_string())) {
+                    Some(lit) => out.push((name.clone(), lit)),
+                    None => out.push((name.clone(), "<not a literal>".to_string())),
+                }
+            }
+        }
+    }
+
+    /// NET-05: a developer who adds a route must classify it. The sources are scanned for `.route("...")` and every path has to be covered
+    /// by a row of `ROUTE_CLASSES` (open or owner-only, but written down). The router nests the API routes under `/api` and the OpenAI
+    /// ones under `/v1`; the Ollama ones are written in full, so each literal is tried in all three spellings.
+    #[test]
+    fn every_route_is_classified() {
+        let mut lits = Vec::new();
+        route_literals(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut lits);
+        assert!(lits.len() > 150, "the scan found only {} routes: the source folder moved?", lits.len());
+        let mut missing = Vec::new();
+        for (file, lit) in &lits {
+            // the page, its scripts and images are not API routes (`classify` serves them to the network on purpose)
+            if lit == "/" || lit.ends_with(".js") || lit.ends_with(".ico") || lit.starts_with("/images/") {
+                continue;
+            }
+            let spellings = [format!("/api{lit}"), format!("/v1{lit}"), lit.clone()];
+            if !spellings.iter().any(|s| route_row(s).is_some()) {
+                missing.push(format!("{file}: {lit}"));
+            }
+        }
+        assert!(missing.is_empty(), "routes with no row in lan::ROUTE_CLASSES (add one, as API/READ for a phone or OWNER for this computer only):\n  {}", missing.join("\n  "));
+    }
+
+    #[test]
+    fn the_route_table_is_well_formed() {
+        for (i, (p, _)) in ROUTE_CLASSES.iter().enumerate() {
+            assert!(p.starts_with("/api/") || p.starts_with("/v1/"), "{p}");
+            assert!(!p.ends_with('/') && !p.contains("//") && !p.contains('{'), "{p}");
+            for (q, _) in &ROUTE_CLASSES[i + 1..] {
+                assert_ne!(p, q, "a row twice: {p}");
+            }
+        }
+        // the longest row wins
+        assert_eq!(route_row("/api/chats/import"), Some(RouteClass::Manage));
+        assert_eq!(route_row("/api/chats/abc"), Some(RouteClass::Api));
+        assert_eq!(route_row("/api/linktest/reports"), Some(RouteClass::Manage));
+        assert_eq!(route_row("/api/linktest/report"), Some(RouteClass::Api));
+        assert_eq!(route_row("/api/engine/status"), Some(RouteClass::ApiRead));
+        assert_eq!(route_row("/api/engine/start"), Some(RouteClass::Manage));
+        assert_eq!(route_row("/api/chatsx"), None, "a prefix must end at a path boundary");
     }
 
     fn on() -> Inner {

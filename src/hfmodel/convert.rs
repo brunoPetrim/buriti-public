@@ -283,6 +283,10 @@ struct Prepared {
 fn prepare(dir: &Path, float_as: Option<Dtype>, opts: &ConvertOpts) -> Result<Prepared, String> {
     let cfg = read_config(dir)?;
     let hp = parse_hp(&cfg)?;
+    if hp.moe.is_some() {
+        // the stacked-expert tensors are read by the loader only (`moe.rs`); a GGUF written from them is not validated against llama.cpp
+        return Err(coded("err_mlx_moe", &[hp.arch], "converting a mixture-of-experts folder to GGUF is not supported"));
+    }
     let qdef = quant_default(&cfg)?;
     let st = StDir::open(dir)?;
     let items = plan(&hp, &st, qdef, float_as)?;
@@ -384,7 +388,7 @@ fn write_float(dir: &Path, output: &Path, float_as: Option<Dtype>, opts: &Conver
                 w.write_all(&bytes).map_err(io_err)?;
                 done += bytes.len() as u64;
             }
-            Kind::Quant { .. } => return Err(bad_cfg("quantized tensor in a float conversion")),
+            Kind::Quant { .. } | Kind::Deq { .. } => return Err(bad_cfg("quantized tensor in a float conversion")),
         }
         let pad = (pad_to(nbytes as u64) - nbytes as u64) as usize;
         w.write_all(&zeros[..pad]).map_err(io_err)?;

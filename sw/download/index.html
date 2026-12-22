@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">Mfumo</th><th data-i18n="b74d0d4b">Kichakataji</th><th data-i18n="2c3cafa4">Faili</th><th data-i18n="a7250206">Hali</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel na AMD, kompyuta nyingi)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">limejengwa na kuanzishwa kwenye mashine ya GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon na zinazofanana)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">halijajaribiwa: halijawahi kuendeshwa kwenye mfumo huu</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon na zinazofanana)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">limejengwa na kuanzishwa kwenye mashine ya GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel na AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">limejengwa na kuanzishwa kwenye mashine ya GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 au mpya zaidi, seva za ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">limejengwa na kuanzishwa kwenye mashine ya GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 na mpya zaidi)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">limejengwa na kuanzishwa kwenye mashine ya GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac za zamani)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">limejengwa kwenye mashine ya GitHub, limeanzishwa huko kwa mkono tu</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac za zamani)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">limejengwa na kuanzishwa kwenye mashine ya GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Kuanza mara ya kwanza</h2>
     <p data-i18n="843acae6" class="kicker">Faili hazijatiwa saini, kwa hivyo mfumo wako unakuonya mara ya kwanza. Hilo linatarajiwa kwa toleo la majaribio. Weka programu kwenye folda yake peke yake: inaunda kando yake folda iitwayo buriti-data, yenye miundo yako na mazungumzo yako yaliyosimbwa.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Hifadhi faili kwenye folda yake peke yake kisha ibofye mara mbili.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Kivinjari chako kinafunguka kwenye ukurasa wa Buriti. Ili kutumia mstari wa amri, fungua terminali kwenye folda hiyo na uendeshe <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Fungua terminali kwenye folda uliyohifadhi faili na uendeshe <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Ianzishe kwa <code translate="no">./buriti</code>. Ili kujua una Mac gani, fungua menyu ya Apple na uchague Kuhusu Mac Hii.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Fungua terminali kwenye folda uliyohifadhi faili na uendeshe <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Kisichojaribiwa</h2>
     <ul>
       <li data-i18n="ec4f782d">Haya ni matoleo ya majaribio yenye lengo la kupanua kundi la wajaribu. Hayajatiwa saini wala kuthibitishwa, na hakuna usasishaji wa kiotomatiki: pakua tena ili kupata toleo la karibuni zaidi.</li>
-      <li data-i18n="ead80002">Matoleo hujengwa na mashine za GitHub na kuanzishwa huko kwa sekunde chache. Hakuna aliyetumia faili zilizopakuliwa kwenye kompyuta halisi bado: ikoni ya trei na chaguo la kuanza na mfumo ni sehemu zinazowezekana zaidi kuhitaji marekebisho.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 haijawahi kuendeshwa. macOS Intel huanzishwa tu kwa mkono kwenye majaribio.</li>
+      <li data-i18n="d6ac5c2a">Matoleo hujengwa na mashine za GitHub na kuanzishwa huko kwa sekunde chache. Watu wengine tayari wametumia faili zilizopakuliwa kwenye kompyuta zao wenyewe na ilifanya kazi, lakini si kila mfumo na kipengele kimeshughulikiwa bado: ikoni ya trei na chaguo la kuanza na mfumo ni sehemu zinazowezekana zaidi kuhitaji marekebisho.</li>
       <li data-i18n="215f42d9">Miundo haijajumuishwa. Unachagua mmoja kutoka orodha ndani ya programu, au unaelekeza kwenye faili uliyonayo tayari.</li>
       <li data-i18n="587b5c2d">Kama kitu kitaharibika, kitufe cha Ripoti tatizo ndani ya programu kinafungua issue iliyoandaliwa, na ukurasa wa mradi kwenye GitHub ndio mahali pa kuuliza.</li>
     </ul>

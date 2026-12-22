@@ -331,6 +331,21 @@ pub async fn translations_handler(State(st): State<Shared>, headers: HeaderMap, 
 }
 
 async fn serve(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool) -> Response {
+    // the run log (A36-RUNLOG): `None` while it is off; dropped before the end (the client left) it is written as `cancelled`
+    let mut pend = crate::runlog::Pending::begin("transcribe", "", "other");
+    let r = serve_inner(st, headers, raw, translate, &mut pend).await;
+    let status = r.status().as_u16();
+    match pend {
+        // refused before any model work: not a run
+        Some(p) if status >= 400 && p.run.model.is_empty() => p.discard(),
+        Some(p) if status >= 400 => p.finish("error", &crate::runlog::http_code(status)),
+        Some(p) => p.finish("ok", ""),
+        None => {}
+    }
+    r
+}
+
+async fn serve_inner(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool, pend: &mut Option<crate::runlog::Pending>) -> Response {
     // `X-Buriti-Keep-Alive` (D223 note): read first, so a bad header is refused before the audio is touched; the form field wins
     let header_keep = match crate::idle::keep_alive_from_headers(&headers) {
         Ok(k) => k,
@@ -354,10 +369,20 @@ async fn serve(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool) -> R
     };
     let keep = if crate::idle::plant_s2(2) { header_keep.or(keep) } else { keep.or(header_keep) };
     let settings = st.settings.read().await.clone();
+    if let Some(p) = pend.as_mut() {
+        // the length of the audio only: a number, never the content
+        p.run.extra.push(("audio_seconds", (samples.len() as f64 / f64::from(SAMPLE_RATE) * 10.0).round() / 10.0));
+    }
     if translate && words.0 {
         return bad("Word timestamps are not available for translations.");
     }
     if settings.transcribe_engine == "whisper" {
+        if let Some(p) = pend.as_mut() {
+            let engine = if settings.whisper_engine == "server" { "whisper.cpp" } else { "own" };
+            p.run.model = if settings.whisper_model.is_empty() { "default".to_string() } else { settings.whisper_model.clone() };
+            p.run.engine = engine.to_string();
+            p.run.processor = "cpu".to_string();
+        }
         let extra = WhisperExtra { prompt, translate, beam_size };
         return whisper_response(&st, &settings, samples, language, temperature, format, keep, words, extra).await;
     }
@@ -378,6 +403,11 @@ async fn serve(st: Shared, headers: HeaderMap, raw: Bytes, translate: bool) -> R
     let Some(caps) = engine.audio() else {
         return bad("The active model or engine does not accept audio. Load an audio model (Voxtral Mini) with its audio projector.");
     };
+    if let Some(p) = pend.as_mut() {
+        p.run.model = crate::openai::model_id(&settings);
+        p.run.engine = crate::runlog::engine_word(engine.name()).to_string();
+        p.run.processor = "cpu".to_string();
+    }
     let ctx = st.settings.read().await.ctx_size as usize;
     let timed = matches!(format, Format::Srt | Format::Vtt | Format::Verbose);
     let pieces = if timed { blocks(&samples) } else { vec![(0, samples.len())] };

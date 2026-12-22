@@ -129,7 +129,9 @@ fn output_names_are_unique_clean_and_valid() {
 
 #[test]
 fn the_calibration_text_is_what_the_contract_says() {
-    let t = CALIB_TEXT;
+    // the program uses the text with LF line ends whatever the checkout did to the file (see run::read_text)
+    let (t, _) = super::run::read_text(None).unwrap();
+    let t = t.as_str();
     assert!((20_000..60_000).contains(&t.len()), "{} bytes", t.len());
     assert!(!t.contains('\r'), "LF only");
     // English, Portuguese and Spanish prose, code, JSON, a table

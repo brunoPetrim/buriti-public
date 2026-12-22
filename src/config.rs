@@ -37,7 +37,8 @@ pub struct Settings {
     pub threads: u32,
     /// Tamanho do contexto em tokens.
     pub ctx_size: u32,
-    /// Porta interna do motor llama.cpp (só 127.0.0.1).
+    /// Kept only so the settings file keeps loading: llama-server now starts on a RANDOM free loopback port for every start, with its own
+    /// `--api-key` (NET-02 / SUP-01); this number is no longer the port that is used.
     pub engine_port: u16,
     /// Qual motor usar: "llama" (llama.cpp baixado) ou "native" (motor próprio do Buriti).
     pub engine_kind: String,
@@ -108,6 +109,8 @@ pub struct Settings {
     /// How the own engine writes the chat prompt: "auto" (the hand-written format of the model, as always) or "generic" (the Jinja template of
     /// the file, `native/chat_generic.rs`). Not on the Settings page: a named model (`named_models.rs`) may set it. The llama.cpp engine ignores it.
     pub chat_template: String,
+    /// Keep a local history of the runs (model, machine, speed; never the content) in `logs/` of the data folder (`runlog.rs`). OFF by default.
+    pub run_log: bool,
 }
 
 /// One LoRA adapter of the settings.
@@ -161,6 +164,7 @@ impl Default for Settings {
             conv_state: false,
             conv_state_max_mb: 2048,
             chat_template: "auto".into(),
+            run_log: false,
         }
     }
 }
@@ -174,6 +178,7 @@ impl Settings {
         self.model_path = self.model_path.trim().trim_matches('"').to_string();
         if !self.model_path.is_empty() {
             let p = Path::new(&self.model_path);
+            crate::fsafe::local_abs_path(p)?; // NET-07: no UNC path
             if self.model_path.contains('\0')
                 || !p.is_absolute()
                 || !(self.model_path.to_ascii_lowercase().ends_with(".gguf") || crate::hfmodel::folder::is_hf_dir(p))
@@ -211,6 +216,7 @@ impl Settings {
         self.fim_model_path = self.fim_model_path.trim().trim_matches('"').to_string();
         if !self.fim_model_path.is_empty() {
             let p = Path::new(&self.fim_model_path);
+            crate::fsafe::local_abs_path(p)?; // NET-07
             if self.fim_model_path.contains('\0') || !p.is_absolute() || !self.fim_model_path.to_ascii_lowercase().ends_with(".gguf") {
                 return Err(crate::errcode::coded("err_fim_path", &[], "Invalid autocomplete model path: use the full path of a .gguf file."));
             }
@@ -236,6 +242,9 @@ impl Settings {
         }
         // draft model of speculative decoding: validated like the model path (absolute, `.gguf`, no NUL); the GGUF header is checked at start
         self.draft_model = self.draft_model.trim().trim_matches('"').to_string();
+        if !self.draft_model.is_empty() {
+            crate::fsafe::local_abs_path(Path::new(&self.draft_model))?; // NET-07
+        }
         if !self.draft_model.is_empty() && (self.draft_model.contains('\0') || !Path::new(&self.draft_model).is_absolute() || !self.draft_model.to_ascii_lowercase().ends_with(".gguf")) {
             return Err(crate::errcode::coded("err_draft_path", &[], "Invalid draft model path: use the full path of a .gguf file."));
         }
@@ -462,7 +471,8 @@ impl Paths {
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.models)?;
         std::fs::create_dir_all(&self.engine_dir)?;
-        std::fs::create_dir_all(&self.history)
+        // the history folder holds the names and sizes of the saved chats: 0700 on Unix (an existing folder is repaired)
+        crate::fsafe::ensure_private_dir(&self.history)
     }
 
     /// A chave do histórico NÃO fica na pasta do executável, e sim no perfil do usuário

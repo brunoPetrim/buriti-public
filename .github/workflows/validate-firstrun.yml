@@ -80,7 +80,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p ci-out
-          { rustc --version; cargo --version; node --version; df -Pk . | tail -1; id -u; echo "HOME=$HOME"; } | tee ci-out/versions.txt
+          { rustc --version; rustc -vV; cargo --version; node --version; df -Pk . | tail -1; id -u; echo "HOME=$HOME"; } | tee ci-out/versions.txt
       - name: Node tests of the lab and of the report sections (no program needed)
         if: always()
         continue-on-error: true

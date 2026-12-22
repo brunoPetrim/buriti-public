@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">すでに持っているモデルを使うには、Buriti に <code>.gguf</code> ファイル、または MLX や safetensors のフォルダーを指定します。ファイルはその場所のまま使われます。<strong>アップロードもコピーもされません</strong>。</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>状況:</strong> 活発に開発中です。Windows 10 x64 で手動テストしました。仮想マシン上の最初の CI(2026-12-06)では、<strong>Linux x86-64、Linux ARM64、macOS Apple Silicon</strong> でもビルドして実行できました。初回起動とプロファイルフォルダ、プロキシ経由および TLS でのダウンロード、ビジョンモデル 1 つ、文書検索がそこで通りました(下に挙げる制限の範囲内)。これらのシステムで手動でアプリを使った人はおらず、Windows は CI に含まれていません。バイナリはまだありません。</div>
+    <div data-i18n="803c1ed1" class="note"><strong>状況:</strong> 活発に開発中です。Windows 10 x64 で手動テストしました。仮想マシン上の最初の CI(2026-12-06)では、<strong>Linux x86-64、Linux ARM64、macOS Apple Silicon</strong> でもビルドして実行できました。初回起動とプロファイルフォルダ、プロキシ経由および TLS でのダウンロード、ビジョンモデル 1 つ、文書検索がそこで通りました(下に挙げる制限の範囲内)。Windows、Linux、macOS 向けの署名なしテストビルドはダウンロードページにあり、ほかの人たちがすでに自分のコンピューターで使って問題なく動作しました。ただし、すべてのシステムと機能で手動確認したわけではなく、Windows は CI に含まれていません。</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286"><strong>1 台の Windows 10 マシン</strong>で手動テストしました。Linux x86-64、Linux ARM64、macOS Apple Silicon は CI の仮想マシンでのみ実行しました（共有ランナー、ほとんどが小さいモデル、実際の GPU なし、人による使用なし）。</li>
       <li data-i18n="cfcb7821">GPU 対応はエントリー級のカード 1 枚でしか測定していません。</li>
-      <li data-i18n="43250925">ビルド済みバイナリ、インストーラー、コード署名はまだありません。</li>
+      <li data-i18n="c44221d8">テストビルドはダウンロードできますが、インストーラー、コード署名、自動更新はまだありません。</li>
       <li data-i18n="91936da2">MLX モデル（macOS のみ）は Windows でテストファイルを使ってビルド・テストしました。実際の Qwen3 MLX モデルは CI の macOS ランナーで動作しましたが、Mac で手作業で使った人はいません。</li>
       <li data-i18n="01922383">ARM64 では、独自エンジンは共有 CI マシンでのみ計測しました。ARM Linux ではプロンプトを llama.cpp より速く処理し、生成はその速度の 80〜85% でした。仮想 Apple M1 では 50%〜111% でした。実際のスマートフォン、Raspberry Pi、Mac、Windows ARM マシンで人がテストしたことはありません。</li>
     </ul>

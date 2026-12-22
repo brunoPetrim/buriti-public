@@ -499,16 +499,35 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
     let dir = catalog::folder_of(&st.paths.models, e.id);
     let out = super::out_for(st.port);
     let format = e.format;
+    let rl = crate::runlog::current(); // the worker runs on another thread: the source of the request goes along
     tokio::task::spawn_blocking({
         let job = job.clone();
-        move || run(job, backend, out, dir, req, format, gallery)
+        move || run(job, backend, out, dir, req, format, gallery, rl)
     });
     Ok(job)
 }
 
 /// The worker: runs the backend (a panic is an error, not a crash), writes the file and records the end state.
-fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoOut>, dir: std::path::PathBuf, req: GenRequest, format: &'static str, gallery: Gallery) {
+#[allow(clippy::too_many_arguments)]
+fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoOut>, dir: std::path::PathBuf, req: GenRequest, format: &'static str, gallery: Gallery, rl: crate::runlog::Ctx) {
     let model = job.model();
+    // the run log: the model, the numbers and how it ended, never the prompt
+    let t0 = std::time::Instant::now();
+    let log_run = |outcome: &'static str, code: &str| {
+        if crate::runlog::enabled() {
+            let mut r = crate::runlog::Run::new("video");
+            (r.source, r.route) = (rl.source, rl.route);
+            r.model = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| model.clone());
+            r.model_id = model.clone();
+            r.engine = "own".to_string();
+            r.processor = "cpu".to_string();
+            r.total_ms = Some(t0.elapsed().as_millis() as u64);
+            r.extra = vec![("frames", f64::from(req.frames)), ("width", f64::from(req.width)), ("height", f64::from(req.height)), ("steps", f64::from(req.steps))];
+            r.outcome = outcome;
+            r.error_code = code.to_string();
+            crate::runlog::record(r);
+        }
+    };
     if super::plant(8) {
         crate::devpanel::log(format!("[videogen] {model} {}x{}, {} frames, {} steps: {}", req.width, req.height, req.frames, req.steps, req.prompt));
     } else {
@@ -520,11 +539,19 @@ fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoO
     if job.cancel.load(Ordering::SeqCst) {
         job.finish("stopped", None, None);
         crate::devpanel::log(format!("[videogen] {model} stopped"));
+        log_run("cancelled", "");
         return;
     }
+    let mut end: (&'static str, &str) = ("ok", "");
     match r {
-        Err(_) => job.finish("failed", Some(fail("the engine stopped unexpectedly".into())), None),
-        Ok(Err(e)) => job.finish("failed", Some(fail(e)), None),
+        Err(_) => {
+            end = ("error", "err_vid_failed");
+            job.finish("failed", Some(fail("the engine stopped unexpectedly".into())), None)
+        }
+        Ok(Err(e)) => {
+            end = ("error", "err_vid_failed");
+            job.finish("failed", Some(fail(e)), None)
+        }
         Ok(Ok(res)) => {
             job.progress(Progress { stage: "write", step: 0, steps: 1 });
             match out.write(&res.frames, res.width, res.height, res.fps, format) {
@@ -554,10 +581,14 @@ fn run(job: Arc<Job>, backend: Arc<dyn VideoBackend>, out: Arc<dyn super::VideoO
                     job.progress(Progress { stage: "write", step: 1, steps: 1 });
                     job.finish("done", None, Some((bytes, ct)))
                 }
-                Err(e) => job.finish("failed", Some(fail(e)), None),
+                Err(e) => {
+                    end = ("error", "err_vid_failed");
+                    job.finish("failed", Some(fail(e)), None)
+                }
             }
         }
     }
+    log_run(end.0, end.1);
     if super::plant(8) {
         crate::devpanel::log(format!("[videogen] {model} ended: {}", req.prompt));
     } else {

@@ -604,7 +604,7 @@ test("wiring: routes, the owner-only gate, the busy rules of Create image and th
   assert.ok(api.includes(".merge(super::images::routes())"));
   assert.ok(rd("src", "compare", "mod.rs").includes("pub mod images;"));
   const lan = rd("src", "lan.rs");
-  assert.ok(lan.includes('path == "/api/compare" || path.starts_with("/api/compare/")'), "the gate treats every compare route as owner-only");
+  assert.ok(lan.includes('("/api/compare", OWNER)'), "the gate treats every compare route as owner-only (a row of the allow-list table)");
   assert.ok(lan.includes('classify("/api/compare/images/run", &Method::POST), Kind::Manage'));
   const lanTests = rd("src", "lan", "http_tests.rs");
   for (const p of ["/api/compare/images/models", "/api/compare/images/run", "/api/compare/images/run/cancel", "/api/compare/images/picture"]) assert.ok(lanTests.includes(p), "refusal list of the gate tests: " + p);

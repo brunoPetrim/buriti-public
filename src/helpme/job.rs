@@ -37,6 +37,8 @@ pub struct Options {
     pub clip: bool,
     /// installed image models to draw one picture with
     pub images: Vec<String>,
+    /// installed video models to make one tiny clip with
+    pub videos: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

@@ -523,6 +523,24 @@ impl VidRunner {
                 self.fail(i, coded("err_vid_failed", &[e], format!("Video generation failed: {e}")));
             }
         }
+        // the run log (A36-RUNLOG): one line per clip, the model and the numbers, never the prompt
+        if crate::runlog::enabled() {
+            let (outcome, code) = match self.edit(|v| v.sides[i].status) {
+                "done" => ("ok", ""),
+                "cancelled" => ("cancelled", ""),
+                _ => ("error", "err_vid_failed"),
+            };
+            let mut r = crate::runlog::Run::new("video");
+            r.model = m.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| m.id.clone());
+            r.model_id = m.id.clone();
+            r.engine = "own".to_string();
+            r.processor = "cpu".to_string();
+            r.total_ms = Some(ms);
+            r.extra = vec![("frames", f64::from(m.frames)), ("width", f64::from(self.params.width)), ("height", f64::from(self.params.height)), ("steps", f64::from(m.steps))];
+            r.outcome = outcome;
+            r.error_code = code.to_string();
+            crate::runlog::record(r);
+        }
         !stuck || plant(13)
     }
 
@@ -807,7 +825,7 @@ fn start_run(st: &Shared, params: VidParams, engine: Arc<dyn VideoEngine>, model
     }
     let first = view_json(&a);
     let history_dir = st.paths.history.clone();
-    tokio::spawn(async move {
+    tokio::spawn(crate::runlog::scoped_route("compare", async move {
         let _guard = RunGuard(a.clone());
         runner.run(engine).await;
         if plant(19) {
@@ -820,7 +838,7 @@ fn start_run(st: &Shared, params: VidParams, engine: Arc<dyn VideoEngine>, model
             }
         }
         crate::devpanel::log("[compare-video] ended");
-    });
+    }));
     Ok(Json(first))
 }
 

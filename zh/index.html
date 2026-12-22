@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">要使用你已有的模型，只需让 Buriti 指向 <code>.gguf</code> 文件，或指向 MLX 或 safetensors 文件夹。文件就在原处使用：<strong>不会上传，也不会复制</strong>。</p>
       </div>
     </div>
-    <div data-i18n="51ebe233" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上的首轮 CI(2026-12-06)中,该程序还在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上完成构建并运行:首次运行和配置文件夹、通过代理和 TLS 下载、一个视觉模型以及文档搜索均在那里通过,范围以下方所列限制为准。没有人在这些系统上手动使用过该应用,且 Windows 不在 CI 中。暂无二进制文件。</div>
+    <div data-i18n="803c1ed1" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上的首轮 CI(2026-12-06)中,该程序还在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上完成构建并运行:首次运行和配置文件夹、通过代理和 TLS 下载、一个视觉模型以及文档搜索均在那里通过,范围以下方所列限制为准。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上，其他人已经在自己的电脑上使用过并且运行正常；该程序尚未在每个系统和每项功能上手动检查过，且 Windows 不在 CI 中。</div>
   </div>
 </section>
 
@@ -744,7 +744,7 @@ buriti help [command]       every command, option and example</code></pre></div>
     <ul>
       <li data-i18n="a6f99286">已在<strong>一台 Windows 10 电脑</strong>上手动测试。Linux x86-64、Linux ARM64 和 macOS Apple Silicon 仅在 CI 虚拟机中运行过（共享运行器，多为小模型，没有真实 GPU，没有人实际使用）。</li>
       <li data-i18n="cfcb7821">GPU 支持只在一块入门级显卡上测量过。</li>
-      <li data-i18n="43250925">目前还没有预编译的二进制文件、安装程序和代码签名。</li>
+      <li data-i18n="c44221d8">测试构建可供下载，但目前还没有安装程序、代码签名和自动更新。</li>
       <li data-i18n="91936da2">MLX 模型（仅限 macOS）已在 Windows 上用测试文件构建并测试；真实的 Qwen3 MLX 模型已在 CI 的 macOS runner 上运行过，但还没有人在 Mac 上手动使用过。</li>
       <li data-i18n="01922383">在 ARM64 上，自有引擎只在共享 CI 机器上测量过：在 ARM Linux 上，它处理提示比 llama.cpp 快，生成速度为 llama.cpp 的 80% 至 85%；在虚拟 Apple M1 上介于 50% 和 111% 之间。没有人在真实的手机、Raspberry Pi、Mac 或 Windows ARM 机器上测试过。</li>
     </ul>

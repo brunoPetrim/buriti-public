@@ -104,7 +104,7 @@ impl HistoryStore {
     /// A second store with the same key in another folder: the history that devices of the network see when the owner did not share
     /// the conversations of this computer (`lan::history_store`).
     pub(crate) fn sibling(&self, dir: PathBuf) -> Self {
-        let _ = std::fs::create_dir_all(&dir);
+        let _ = crate::fsafe::ensure_private_dir(&dir);
         Self { dir, cipher: self.cipher.clone() }
     }
 
@@ -152,7 +152,8 @@ impl HistoryStore {
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ct);
         // a whole-file replace: atomic, with a temp name no other instance shares
-        crate::fsafe::write_atomic(&path, &out).map_err(|e| e.to_string())
+        // (0600 on Unix, and the folder repaired to 0700: names and sizes are visible to other local users otherwise)
+        crate::fsafe::write_atomic_private(&path, &out).map_err(|e| e.to_string())
     }
 
     pub fn load(&self, id: &str) -> Result<Chat, String> {
@@ -188,15 +189,31 @@ impl HistoryStore {
     }
 }
 
+/// SUP-04: reads the key file. `Ok(None)` ONLY when the file does not exist. A file that cannot be read (permissions, a folder in its place,
+/// a disk error) or that has the wrong length is an error: a new key would replace the old one for good and every saved chat would be lost.
+fn read_key_file(path: &Path) -> Result<Option<[u8; 32]>, String> {
+    use crate::engine::child_auth::a39_plant;
+    match std::fs::read(path) {
+        Ok(bytes) => match <[u8; 32]>::try_from(bytes.as_slice()) {
+            Ok(k) => Ok(Some(k)),
+            Err(_) if a39_plant(11) => Ok(None), // planted: a key file of the wrong length is replaced
+            Err(_) => Err(crate::errcode::coded("err_history_key_invalid", &[&path.display().to_string()], format!("The history key file {} has the wrong size, so it was not replaced: the saved conversations could not be read with a new key. Restore the file from a copy, or move it away to start a new history.", path.display()))),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) if a39_plant(10) => Ok(None), // planted: any read error counts as "no key yet"
+        Err(e) => Err(crate::errcode::coded("err_history_key_unreadable", &[&path.display().to_string(), &e.to_string()], format!("The history key file {} could not be read ({e}), so it was not replaced: the saved conversations could not be read with a new key. Fix the file or its permissions and start again.", path.display()))),
+    }
+}
+
 fn load_or_create_key(path: &Path) -> Result<[u8; 32], String> {
-    if let Ok(bytes) = std::fs::read(path) {
-        return <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("invalid key in {}", path.display()));
+    if let Some(k) = read_key_file(path)? {
+        return Ok(k);
     }
     // Two instances starting for the first time must not each create a different key (the second would make the first one's
     // chats unreadable): create it under the lock and look again once it is held.
     let _g = crate::fsafe::lock(path)?;
-    if let Ok(bytes) = std::fs::read(path) {
-        return <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("invalid key in {}", path.display()));
+    if let Some(k) = read_key_file(path)? {
+        return Ok(k);
     }
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).map_err(|e| e.to_string())?;
@@ -223,6 +240,25 @@ mod tests {
         // sem anexos o JSON gravado continua idêntico ao formato antigo
         let out = serde_json::to_string(&c.messages[0]).unwrap();
         assert_eq!(out, r#"{"role":"user","content":"oi"}"#);
+    }
+
+    /// Unix only: a saved chat is 0600 and its history folder 0700, also when both were looser before (an older version made them).
+    #[cfg(unix)]
+    #[test]
+    fn a37_saved_chat_is_0600_and_the_history_folder_0700() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let (store, dir) = temp_store("a37mode");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let chat = Chat { id: HistoryStore::new_id(), title: "x".into(), created: 1, updated: 1, messages: vec![], model: "some.gguf".into(), custom_title: false };
+        let file = dir.join(format!("{}.chat", chat.id));
+        std::fs::write(&file, b"older").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        store.save(&chat).unwrap();
+        assert_eq!(mode(&file), 0o600, "the chat file");
+        assert_eq!(mode(&dir), 0o700, "the history folder");
+        assert_eq!(store.load(&chat.id).unwrap().id, chat.id);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -265,5 +301,53 @@ mod tests {
         let mut ok = Message { role: "user".into(), content: String::new(), attachments: vec![AttachMeta { name: "a.pdf".into(), size: 1, kind: "pdf".into(), secs: None }] };
         ok.sanitize();
         assert_eq!(ok.attachments[0].kind, "pdf");
+    }
+
+    fn a39_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("buriti-hist-key-{tag}-{}", HistoryStore::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// SUP-04 (plant `BURITI_PLANT_A39_ENG=10`): a key file that cannot be READ is an error; it is not replaced by a new key. A FOLDER named
+    /// `key.bin` fails to read on every system.
+    #[test]
+    fn a39_a_key_file_that_cannot_be_read_is_not_replaced() {
+        let dir = a39_dir("unreadable");
+        let key = dir.join("key.bin");
+        std::fs::create_dir(&key).unwrap();
+        let e = match HistoryStore::open(dir.join("chats"), &key) {
+            Ok(_) => panic!("a new key was made over an unreadable one"),
+            Err(e) => e,
+        };
+        assert!(e.contains("err_history_key_unreadable"), "{e}");
+        assert!(key.is_dir(), "the old file (here a folder) is still what it was");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SUP-04 (plant 11): a key file of the wrong length is an error and stays as it is.
+    #[test]
+    fn a39_a_key_file_of_the_wrong_length_is_kept() {
+        let dir = a39_dir("length");
+        let key = dir.join("key.bin");
+        std::fs::write(&key, b"ten bytes!").unwrap();
+        let e = match HistoryStore::open(dir.join("chats"), &key) {
+            Ok(_) => panic!("a new key was made over a key file of the wrong length"),
+            Err(e) => e,
+        };
+        assert!(e.contains("err_history_key_invalid"), "{e}");
+        assert_eq!(std::fs::read(&key).unwrap(), b"ten bytes!", "the file was not touched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only a file that is really not there makes a key, and the next start reads the same one.
+    #[test]
+    fn a39_only_a_missing_key_file_creates_a_key_and_it_is_kept() {
+        let dir = a39_dir("missing");
+        let key = dir.join("key.bin");
+        let a = load_or_create_key(&key).unwrap();
+        assert_eq!(std::fs::read(&key).unwrap().len(), 32);
+        assert_eq!(load_or_create_key(&key).unwrap(), a, "the same key the second time");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

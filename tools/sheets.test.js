@@ -111,9 +111,10 @@ function smallScenario(X) {
   assert.equal(X.isRefusal(null), false);
   assert.equal(X.showSmallNote({ refused: true }), true);
   assert.equal(X.showSmallNote({ refused: false }), false);
-  // on the first attach only a model under 2 GB (exactly 2 GB is not small); an unknown size says nothing
+  // on the first attach only a model under 2.5 GB when the catalog does not know it (exactly 2.5 GB is not small); an unknown size says nothing
   assert.equal(X.showSmallNote({ firstAttach: true, bytes: 1.2 * GB }), true);
-  assert.equal(X.showSmallNote({ firstAttach: true, bytes: 2 * GB }), false);
+  assert.equal(X.showSmallNote({ firstAttach: true, bytes: 2.2 * GB }), true);
+  assert.equal(X.showSmallNote({ firstAttach: true, bytes: 2.5 * GB }), false);
   assert.equal(X.showSmallNote({ firstAttach: true, bytes: 4.5 * GB }), false);
   assert.equal(X.showSmallNote({ firstAttach: true, bytes: null }), false);
   assert.equal(X.showSmallNote({ firstAttach: false, bytes: 1 * GB }), false);
@@ -125,6 +126,25 @@ function smallScenario(X) {
   assert.equal(X.modelBytes({ model: "c.gguf" }, list), null);
   assert.equal(X.modelBytes({ model: "a.gguf" }, null), null);
   assert.equal(X.modelBytes(null, list), null);
+  // the parameters from the catalog decide when it knows the model (3 billion or fewer is small), whatever the file size says
+  assert.equal(X.showSmallNote({ firstAttach: true, paramsB: 0.6, bytes: 5 * GB }), true);
+  assert.equal(X.showSmallNote({ firstAttach: true, paramsB: 3, bytes: 5 * GB }), true);
+  assert.equal(X.showSmallNote({ firstAttach: true, paramsB: 3.1, bytes: 1 * GB }), false);
+  assert.equal(X.showSmallNote({ firstAttach: true, paramsB: 7.89, bytes: null }), false);
+  assert.equal(X.showSmallNote({ firstAttach: false, paramsB: 0.5 }), false);
+  assert.equal(X.parseParamsB("4.2B"), 4.2);
+  assert.equal(X.parseParamsB("258M"), 0.258);
+  assert.equal(X.parseParamsB("35B-A3B"), 35);
+  assert.equal(X.parseParamsB(""), null);
+  assert.equal(X.parseParamsB(null), null);
+  assert.equal(X.parseParamsB("many"), null);
+  const cat = [{ file: "Small-0.6B-Q4_K_M.gguf", params: "0.6B" }, { file: "Big-8B-Q4_K_M.gguf", params: "8B" }, { file: "NoParams.gguf" }];
+  assert.equal(X.modelParamsB({ model: "Small-0.6B-Q4_K_M.gguf" }, cat), 0.6);
+  assert.equal(X.modelParamsB({ model: "x", model_path: "C:/models/Big-8B-Q4_K_M.GGUF" }, cat), 8, "a file picked by path is found by its file name");
+  assert.equal(X.modelParamsB({ model: "NoParams.gguf" }, cat), null);
+  assert.equal(X.modelParamsB({ model: "other.gguf" }, cat), null);
+  assert.equal(X.modelParamsB({ model: "Small-0.6B-Q4_K_M.gguf" }, null), null);
+  assert.equal(X.modelParamsB(null, cat), null);
   // what the program repaired
   assert.deepEqual(X.repairLines({ repairs: ["a", 5] }), ["a", "5"]);
   assert.deepEqual(X.repairLines({}), []);
@@ -179,7 +199,11 @@ const PLANTS = [
   ["the used note never says all", "shown < total ?", "shown <= total ?", "noteScenario"],
   ["a cut result is not announced", "res.total_rows > shown", "res.total_rows < shown", "noteScenario"],
   ["a refusal of another kind gets the notice", 'o.code === "err_sheet_query" || o.code === "err_sheet_model"', 'o.code === "err_sheet_query" || o.code === "err_sheet_model" || o.code === "err_sheet_big"', "smallScenario"],
-  ["exactly 2 GB counts as small", "o.bytes < SMALL_MODEL_BYTES", "o.bytes <= SMALL_MODEL_BYTES", "smallScenario"],
+  ["a model of exactly 3 billion parameters is not small", "return o.paramsB <= SMALL_MODEL_PARAMS_B;", "return o.paramsB < SMALL_MODEL_PARAMS_B;", "smallScenario"],
+  ["the size of the file wins over the catalog parameters", "if (typeof o.paramsB === \"number\")", "if (false)", "smallScenario"],
+  ["millions of parameters are read as billions", 'm[2].toLowerCase() === "m" ? v / 1000 : v', "v", "smallScenario"],
+  ["a file picked by path is not found by its name", 'String(settings.model_path || settings.model || "")', 'String(settings.model || "")', "smallScenario"],
+  ["exactly 2.5 GB counts as small","o.bytes < SMALL_MODEL_BYTES", "o.bytes <= SMALL_MODEL_BYTES", "smallScenario"],
   ["a model chosen by path is measured by name", "settings.model_path ||", "", "smallScenario"],
   ["the notice shows on every attach, not only the first", "!!o.firstAttach &&", "", "smallScenario"],
   ["repairs do not repaint", "res.matched, res.retried, res.repairs,", "res.matched, res.retried,", "smallScenario"],
@@ -207,6 +231,9 @@ function englishKeys() {
   const en = require("./lib-i18n-en").english();
   // before the lead merges the round, the new texts are only in NEW-I18N-KEYS.json of the agent's folder
   const p = path.join(ROOT, "..", "NEW-I18N-KEYS.json");
+  // the keys of the agent of round a37 before the lead merged them: SHEETS_EXTRA_KEYS=<file>
+  const x = process.env.SHEETS_EXTRA_KEYS;
+  if (x && fs.existsSync(x)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(x, "utf8")))) if (!(k in en)) en[k] = v;
   if (fs.existsSync(p)) for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(p, "utf8")))) if (!(k in en)) en[k] = v;
   return en;
 }
@@ -262,6 +289,16 @@ test("the page rules hold", () => {
   assert.ok(SRC.includes('t("sheet_small_note")') && SRC.includes('t("sheet_repairs_h")'), "the new texts are used");
   assert.ok(SRC.includes('t("sheet_warn_h")') && SRC.includes('t("sheet_cols_cap")') && SRC.includes('t("sheet_role_h")'), "the evidence texts are used (A34)");
   assert.ok(/h\("button", \{ class: "btn sec sm", type: "button" \}, o\.name/.test(SRC), "the choice of a column is made of real buttons");
+});
+
+test("the answer shows the query that ran, says a small model often fails and the checks do not prove the meaning (item 92)", () => {
+  assert.ok(SRC.includes("JSON.stringify(res.query, null, 2)"), "the query text of the answer is shown");
+  assert.ok(SRC.includes('t("sheet_query_used")') && SRC.includes('t("sheet_query_note")'), "disclosure and note");
+  assert.ok(/h\("details", \{ id: "sheet-query-used" \}/.test(SRC), "it is collapsed (a details without open)");
+  assert.ok(!/sheet-query-used", open/.test(SRC));
+  assert.ok(SRC.includes("navigator.clipboard.writeText(qText)") && SRC.includes('t("sheet_query_copied")'), "copy button says it copied");
+  const en = englishKeys();
+  assert.ok(/small model/i.test(en.sheet_query_note) && /valid/i.test(en.sheet_query_note) && /mean/i.test(en.sheet_query_note), "the note is honest about the strict reading");
 });
 
 test("the wiring: script tag, route, development list, language change", () => {

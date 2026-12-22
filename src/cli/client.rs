@@ -114,7 +114,10 @@ fn body_message(body: &str, status: reqwest::StatusCode) -> String {
 impl Client {
     pub fn new(port: u16, token: String) -> Self {
         // loopback only: a proxy from the environment must never see the session token
-        let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build().expect("http client");
+        // every request says it comes from the command line (a label for the run log; it grants nothing)
+        let mut labels = reqwest::header::HeaderMap::new();
+        labels.insert(reqwest::header::HeaderName::from_static(crate::runlog::CLIENT_HEADER), reqwest::header::HeaderValue::from_static("cli"));
+        let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).default_headers(labels).build().expect("http client");
         Self { port, host: "127.0.0.1".into(), token, http }
     }
 

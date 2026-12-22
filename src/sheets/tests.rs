@@ -440,6 +440,34 @@ fn xlsx_caps_the_unpacked_size() {
     assert!(xlsx::read(&bytes, None, &Limits::default()).is_ok());
 }
 
+// PARSE-02 (a60). Planted defect `BURITI_PLANT_A24_SHEETS=40`: the text bytes of the cells are not counted.
+#[test]
+fn a60_xlsx_text_bytes_are_budgeted_not_only_cells() {
+    let big = "x".repeat(1024 * 1024);
+    let sst = format!("<?xml version=\"1.0\"?><sst xmlns=\"{NS}\" count=\"2\" uniqueCount=\"2\"><si><t>{big}</t></si><si><t>small</t></si></sst>");
+    let make = |cells: usize, text_cap: u64| {
+        let mut rows = String::new();
+        for i in 1..=cells {
+            rows.push_str(&format!("<row r=\"{i}\"><c r=\"A{i}\" t=\"s\"><v>0</v></c></row>"));
+        }
+        let mut parts = workbook_parts(&rows, "", false);
+        for p in parts.iter_mut() {
+            if p.0 == "xl/sharedStrings.xml" {
+                p.1 = sst.clone();
+            }
+        }
+        let lim = Limits { max_text: text_cap, ..Limits::default() };
+        xlsx::read(&zip_of(&parts), None, &lim)
+    };
+    // 70 cells of 1 MiB each = 70 MiB of text from a file of a few KB: refused with the coded error
+    let e = make(70, 64 * 1024 * 1024).unwrap_err();
+    assert_eq!(code(&e), "err_sheet_limits", "{e}");
+    // a handful of the same cells is fine
+    assert!(make(5, 64 * 1024 * 1024).is_ok());
+    // the budget is a field, so a small one is enforced as well
+    assert_eq!(code(&make(5, 2 * 1024 * 1024).unwrap_err()), "err_sheet_limits");
+}
+
 #[test]
 fn file_size_is_capped() {
     let big = vec![b'a'; MAX_FILE_BYTES + 1];

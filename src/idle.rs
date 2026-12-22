@@ -461,6 +461,28 @@ impl IdleEngine {
         self.core.st().settings.as_ref().map(crate::openai::model_id).unwrap_or_default()
     }
 
+    /// What the run log knows about an answer that starts now: source and route (of the request), model NAME, engine, processor and
+    /// context size. Called only while the log is on; the numbers of the answer are added when the stream ends (`Held`).
+    async fn run_template(&self) -> crate::runlog::Run {
+        let settings = self.core.st().settings.clone();
+        let status = self.core.inner.status().await;
+        let engine = crate::runlog::engine_word(self.core.inner.name());
+        let msg = status.message.as_deref();
+        let processor = if let Some(name) = crate::fim::gpu_name_from_status(msg) {
+            name
+        } else if msg.is_some_and(crate::errcode::is_gpu_on) || (engine == "llama.cpp" && settings.as_ref().is_some_and(|s| s.gpu_layers > 0)) {
+            "gpu".to_string()
+        } else {
+            "cpu".to_string()
+        };
+        let mut run = crate::runlog::Run::new("text");
+        run.model = self.model_name();
+        run.engine = engine.to_string();
+        run.processor = processor;
+        run.ctx = settings.as_ref().map(|s| u64::from(s.ctx_size));
+        run
+    }
+
     fn busy(&self) -> Busy {
         let mut s = self.core.st();
         s.busy += 1;
@@ -601,12 +623,23 @@ struct Held {
     inner: ByteStream,
     _busy: Busy,
     stats: Option<AnswerStats>,
+    /// the run log's record of this answer (only while the log is on; numbers and fixed words, never the text)
+    run: Option<crate::runlog::Run>,
+    /// the stream reached its end / carried an error of the engine (for the run log's result)
+    ended: bool,
+    errored: bool,
 }
 
 impl Held {
-    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant) -> Self {
-        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())) }
+    fn new(inner: ByteStream, busy: Busy, model: String, asked: Instant, run: Option<crate::runlog::Run>) -> Self {
+        Self { inner, _busy: busy, stats: Some(AnswerStats::new(model, asked, Instant::now())), run, ended: false, errored: false }
     }
+}
+
+/// Does this chunk of the stream say that the engine failed? (Our own `buriti_error`, or the `error` object of llama-server.)
+fn has_error_marker(bytes: &[u8]) -> bool {
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    has(b"\"buriti_error\"") || has(b"data: {\"error\"")
 }
 
 impl Stream for Held {
@@ -616,16 +649,42 @@ impl Stream for Held {
         if let (Poll::Ready(Some(Ok(b))), Some(st)) = (&r, self.stats.as_mut()) {
             st.seen(b, Instant::now());
         }
+        if self.run.is_some() {
+            match &r {
+                Poll::Ready(None) => self.ended = true,
+                Poll::Ready(Some(Err(_))) => self.errored = true,
+                Poll::Ready(Some(Ok(b))) if has_error_marker(b) => self.errored = true,
+                _ => {}
+            }
+        }
         r
     }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if let Some(st) = self.stats.take() {
-            if let Some((n, tps)) = answer_speed(st.first, st.last, st.chunks, st.tokens) {
-                crate::devpanel::answer(&st.model, st.prompt, n, tps, st.last.saturating_duration_since(st.started).as_millis() as u64, st.first_word_ms());
+        let Some(st) = self.stats.take() else { return };
+        let speed = answer_speed(st.first, st.last, st.chunks, st.tokens);
+        if let Some((n, tps)) = speed {
+            crate::devpanel::answer(&st.model, st.prompt, n, tps, st.last.saturating_duration_since(st.started).as_millis() as u64, st.first_word_ms());
+        }
+        if let Some(mut run) = self.run.take() {
+            run.prompt_tokens = (st.prompt > 0).then_some(st.prompt);
+            run.output_tokens = speed.map(|s| s.0).or((st.tokens > 0).then_some(st.tokens));
+            run.tps = speed.map(|s| s.1);
+            run.first_ms = st.first_word_ms();
+            run.total_ms = Some(st.last.saturating_duration_since(st.asked).as_millis() as u64);
+            run.outcome = if self.errored {
+                "error"
+            } else if self.ended {
+                "ok"
+            } else {
+                "cancelled"
+            };
+            if self.errored {
+                run.error_code = "err_engine_stream".to_string();
             }
+            crate::runlog::record(run);
         }
     }
 }
@@ -724,12 +783,17 @@ impl Engine for IdleEngine {
         self.core.inner.child_pid().await
     }
 
+    fn child_endpoint(&self) -> Option<(u16, String)> {
+        self.core.inner.child_endpoint()
+    }
+
     async fn chat(&self, req: ChatRequest) -> Result<ByteStream, String> {
         let asked = Instant::now();
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.chat(req).await?;
-        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked)))
+        let run = if crate::runlog::enabled() { Some(self.run_template().await) } else { None };
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run)))
     }
 
     async fn complete(&self, req: CompletionRequest) -> Result<ByteStream, String> {
@@ -737,14 +801,15 @@ impl Engine for IdleEngine {
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.complete(req).await?;
-        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked)))
+        let run = if crate::runlog::enabled() { Some(self.run_template().await) } else { None };
+        Ok(Box::pin(Held::new(inner, busy, self.model_name(), asked, run)))
     }
 
     async fn transcribe(&self, job: crate::engine::TranscribeJob) -> Result<ByteStream, String> {
         let busy = self.busy();
         self.wake().await?;
         let inner = self.core.inner.transcribe(job).await?;
-        Ok(Box::pin(Held { inner, _busy: busy, stats: None }))
+        Ok(Box::pin(Held { inner, _busy: busy, stats: None, run: None, ended: false, errored: false }))
     }
 
     async fn embed(&self, job: crate::embeddings::EmbedJob) -> Result<crate::embeddings::EmbedOutput, String> {

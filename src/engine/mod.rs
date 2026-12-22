@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::config::Settings;
 
+pub mod child_auth;
 pub mod exit_reason;
+pub mod integrity;
 pub mod llama_server;
 pub mod mmproj_retry;
 
@@ -245,6 +247,11 @@ pub trait Engine: Send + Sync {
     }
     /// Process of an external engine, so its memory can be counted with Buriti's.
     async fn child_pid(&self) -> Option<u32> {
+        None
+    }
+    /// The loopback port and the `--api-key` of an external engine child (only llama-server has them): for the "Help us" comparison,
+    /// which asks llama-server's own routes (`/props`, `/apply-template`, `/tokenize`) directly. `None` for every other engine.
+    fn child_endpoint(&self) -> Option<(u16, String)> {
         None
     }
     /// Gera a resposta em streaming (blocos `chat.completion.chunk`).

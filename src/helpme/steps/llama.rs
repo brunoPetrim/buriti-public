@@ -81,7 +81,6 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
         s.engine_port = crate::config::free_local_port(18090);
         s.ctx_size = 2048;
         s.threads = threads;
-        let port = s.engine_port;
         match ctx.start_model(s, ENGINE_TIMEOUT).await {
             Ok(secs) => j.item("llama", Status::Pass, "llama.cpp loads the model", &format!("ready in {secs:.1} s"), g),
             Err(e) if is_stop(&e) => return,
@@ -91,7 +90,13 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                 continue;
             }
         }
-        let t = Target { base: format!("http://127.0.0.1:{port}"), key: None };
+        // NET-02: llama-server runs on a random port with its own `--api-key`: both come from the engine object, not from the settings
+        let Some((port, secret)) = crate::server::active(&ctx.st).await.child_endpoint() else {
+            j.item("llama", Status::Skipped, "llama.cpp answers its own routes", "the engine did not say where llama-server listens", g);
+            ctx.stop_engine().await;
+            continue;
+        };
+        let t = Target { base: format!("http://127.0.0.1:{port}"), key: Some(secret) };
         if first {
             first = false;
             if let Ok(r) = ctx.get(&t, "/props", SHORT_TIMEOUT).await {

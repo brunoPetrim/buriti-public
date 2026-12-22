@@ -265,7 +265,11 @@ pub fn scan_archive(archive: &Path, zip: bool) -> Result<(), String> {
         let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
         for i in 0..z.len() {
             let e = z.by_index(i).map_err(|e| e.to_string())?;
-            let raw = e.name().replace('\\', "/");
+            // zip 9: the name can be invalid (a non-UTF-8 name that cannot be read), which is an unsafe entry as well
+            let raw = match e.name() {
+                Ok(n) => n.replace('\\', "/"),
+                Err(_) => return Err(bad("unreadable name")),
+            };
             if !safe(Path::new(&raw)) || e.enclosed_name().is_none() {
                 return Err(bad(&raw));
             }
@@ -419,6 +423,9 @@ impl Downloads {
             return Err(coded("err_cuda_swap", &[&e.to_string()], format!("Could not put the CUDA package in place (is the engine running? stop it and try again): {e}")));
         }
         cleanup_cuda(&stage, &rt_stage, &parts).await;
+        // SUP-02: the hash of every executable and library of the package (the very large CUDA libraries by size only), kept beside the folder
+        let root = final_dir.clone();
+        tokio::task::spawn_blocking(move || crate::engine::integrity::record(&root)).await.map_err(|e| e.to_string())??;
         write_backend(paths, "cuda").map_err(|e| e.to_string())
     }
 

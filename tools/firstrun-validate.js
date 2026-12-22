@@ -24,6 +24,15 @@ const { execFileSync } = require("child_process");
 const L = require("./netlab.js");
 
 const SCHEMA = "buriti-firstrun/1";
+
+// Unix modes that must be private (ROADMAP item 145 a, D466): the history folder and the profile folder 0700, a saved chat file 0600.
+// Only the keys given are judged; returns the list of problems (empty = fine).
+function judgePrivateModes(f) {
+  const want = { history_folder: "700", profile_folder: "700", chat_file: "600" };
+  const bad = [];
+  for (const k of Object.keys(want)) if (f && f[k] !== undefined && f[k] !== want[k]) bad.push(`${k} is ${f[k]}, expected ${want[k]}`);
+  return bad;
+}
 const { sleep, need } = L;
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 
@@ -179,13 +188,15 @@ async function run(opts) {
             need(m.every((x) => x === "600"), "modes " + m.join(","));
             return m.join(",");
           });
-          await rec.step("OBSERVED: the profile folder's own mode (the code sets none: create_dir_all with the umask)", async () => {
+          await rec.step("the profile folder the program created is 0700 (write_private sets it on a folder it creates)", async () => {
             const m = L.modeOf(dir);
             R.sections.profile.facts.profile_folder_mode = m;
-            R.sections.profile.facts.profile_folder_mode_note = m === "700" ? "private" : "NOT 0700: the program never sets a mode on the folder, only on the files inside it (CLAUDE.md does not claim 0700 either)";
-            return `mode ${m}; ${R.sections.profile.facts.profile_folder_mode_note}`;
+            const bad = judgePrivateModes({ profile_folder: m });
+            R.sections.profile.facts.profile_folder_mode_note = bad.length ? "NOT private: " + bad.join("; ") : "private";
+            need(!bad.length, bad.join("; "));
+            return `mode ${m}; private`;
           });
-          await rec.step("OBSERVED: modes of the data folder, settings.json and a saved chat file", async () => {
+          await rec.step("the history folder is 0700 and a saved chat file 0600; the other modes are recorded (ROADMAP item 145 a)", async () => {
             const c = await a.json("POST", "/api/chats");
             need(c.status === 200 && c.j.id, "create chat status " + c.status);
             const p = await a.json("PUT", "/api/chats/" + c.j.id, { title: "t", messages: [{ role: "user", content: "hello" }], model: "" });
@@ -196,6 +207,8 @@ async function run(opts) {
               port_txt: L.modeOf(path.join(a.home, "port.txt")),
             };
             R.sections.profile.facts.other_modes = f;
+            const bad = judgePrivateModes(f);
+            need(!bad.length, bad.join("; ") + " (modes " + JSON.stringify(f) + ")");
             return JSON.stringify(f);
           });
         } else rec.skip("file modes 0600", "Windows has no Unix modes (NTFS ACLs of the profile were not inspected)");
@@ -595,4 +608,4 @@ function portBusyWarning(log, port) {
   return new RegExp(String.raw`(^|\n)\s*(Warning|Aviso)\b[^\n]*\b${port}\b`).test(text);
 }
 
-module.exports = { portBusyWarning, run, rssBytes, slope, judgeRss, SCHEMA, kbLine, parseStatusSplit, parseSmapsRollup, memSplit };
+module.exports = { judgePrivateModes, portBusyWarning, run, rssBytes, slope, judgeRss, SCHEMA, kbLine, parseStatusSplit, parseSmapsRollup, memSplit };

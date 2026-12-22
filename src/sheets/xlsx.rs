@@ -103,9 +103,10 @@ pub fn read(bytes: &[u8], sheet: Option<&str>, lim: &Limits) -> Result<(Grid, St
         }
         None => sheets.iter().filter(|s| !s.hidden).chain(sheets.iter().filter(|s| s.hidden)).collect(),
     };
+    let mut text_total = 0u64;
     for s in order {
         let xml = pkg.text(&s.path)?.ok_or_else(|| super::err_bad(&format!("the sheet {} is missing from the file", s.name)))?;
-        let grid = parse_sheet(&xml, &sst, &styles, date1904, lim)?;
+        let grid = parse_sheet(&xml, &sst, &styles, date1904, lim, &mut text_total)?;
         if grid.iter().any(|r| r.iter().any(|c| *c != Cell::Empty)) {
             return Ok((grid, s.name.clone(), names));
         }
@@ -383,7 +384,7 @@ fn make_cell(t: &str, style: Option<usize>, v: &str, inline: &str, sst: &[String
     }
 }
 
-fn parse_sheet(xml: &str, sst: &[String], kinds: &[Kind], date1904: bool, lim: &Limits) -> Result<Grid, String> {
+fn parse_sheet(xml: &str, sst: &[String], kinds: &[Kind], date1904: bool, lim: &Limits, text_total: &mut u64) -> Result<Grid, String> {
     let mut rows: Grid = Vec::new();
     let mut next_row = 0usize;
     let (mut row, mut col) = (0usize, 0usize);
@@ -436,6 +437,13 @@ fn parse_sheet(xml: &str, sst: &[String], kinds: &[Kind], date1904: bool, lim: &
                     in_c = false;
                     let cell = make_cell(&t, style, &vbuf, &ibuf, sst, kinds, date1904);
                     if cell != Cell::Empty {
+                        // PARSE-02: a shared string is copied into every cell that points at it, so count the text bytes, not only the cells.
+                        if let Cell::Text(s) = &cell {
+                            *text_total = text_total.saturating_add(s.len() as u64);
+                            if *text_total > lim.max_text && !super::plant(40) {
+                                return Err(super::err_limits(&format!("the cells hold more than {} MB of text", lim.max_text / (1024 * 1024))));
+                            }
+                        }
                         if col >= lim.max_cols {
                             return Err(super::err_limits(&format!("more than {} columns", lim.max_cols)));
                         }

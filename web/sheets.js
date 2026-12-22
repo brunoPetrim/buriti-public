@@ -93,8 +93,10 @@
   // the line of the plain-words list of one part: the text is English from the program (it names the columns the person knows)
   const planLines = (res) => ((res && res.plain) || []).map((s) => String(s));
 
-  // models under 2 GB (about 3 billion parameters or fewer at 4 bits) often write queries that the checks refuse (measured 2026-12-20: 0 of 8 for a 0.6B, 5 of 8 for a 1.5B)
-  const SMALL_MODEL_BYTES = 2 * 1024 * 1024 * 1024;
+  // models of 3 billion parameters or fewer often write queries that the checks refuse (measured 2026-12-20: 0 of 8 for a 0.6B, 5 of 8 for a 1.5B).
+  // The catalog says how many parameters a model has; for a model it does not know, a file under about 2.5 GB (3 billion parameters at 4 bits) is the fallback
+  const SMALL_MODEL_PARAMS_B = 3;
+  const SMALL_MODEL_BYTES = 2.5 * 1024 * 1024 * 1024;
 
   // the server refused the question because the checks did not accept the query the model wrote (not a file or engine problem); `message` is the coded error text
   function isRefusal(message) {
@@ -111,10 +113,33 @@
     return m && typeof m.size === "number" && m.size > 0 ? m.size : null;
   }
 
-  // the calm notice about small models: with every refusal, and once when a file is attached while a model under 2 GB is set
+  // billions of parameters from the catalog text of a model ("4.2B", "258M", "35B-A3B": the leading number); null when it is not a number
+  function parseParamsB(text) {
+    const m = /^\s*(\d+(?:\.\d+)?)\s*([BbMm])/.exec(String(text == null ? "" : text));
+    if (!m) return null;
+    const v = parseFloat(m[1]);
+    return m[2].toLowerCase() === "m" ? v / 1000 : v;
+  }
+
+  // billions of parameters of the chat model that is set, from the catalog by its file name; null when the catalog does not know it
+  function modelParamsB(settings, catalog) {
+    if (!settings || !Array.isArray(catalog)) return null;
+    const f = String(settings.model_path || settings.model || "").split(/[\\/]/).pop().toLowerCase();
+    if (!f) return null;
+    const e = catalog.find((x) => x && String(x.file || "").toLowerCase() === f);
+    return e ? parseParamsB(e.params) : null;
+  }
+
+  // is the model small for questions about a spreadsheet? By parameters when the catalog knows them, else by the size of the file
+  function isSmallModel(o) {
+    if (typeof o.paramsB === "number") return o.paramsB <= SMALL_MODEL_PARAMS_B;
+    return typeof o.bytes === "number" && o.bytes < SMALL_MODEL_BYTES;
+  }
+
+  // the calm notice about small models: with every refusal, and once when a file is attached while a small model is set
   function showSmallNote(o) {
     if (o.refused) return true;
-    return !!o.firstAttach && typeof o.bytes === "number" && o.bytes < SMALL_MODEL_BYTES;
+    return !!o.firstAttach && isSmallModel(o);
   }
 
   // what the program changed in the query before running it, one sentence each (English, from the program, like the plain-words lines)
@@ -146,7 +171,7 @@
   // the question again with the column written in it (the server then reads the column as named, so the word is no longer ambiguous)
   const chooseQuestion = (question, word, col) => String(question || "").trim() + " (" + word + ': "' + col + '")';
 
-  const Logic = { MAX_FILE_BYTES, MAX_QUESTION_CHARS, USED_ROWS, SMALL_MODEL_BYTES, fileKind, whyNotOpen, openPath, whyNotAsk, schemaRows, isNumType, alignOf, tableModel, usedNote, resultNote, resultSig, planLines, isRefusal, modelBytes, showSmallNote, repairLines, warningLines, colsUsedModel, matchedNote, chooseOf, chooseQuestion };
+  const Logic = { MAX_FILE_BYTES, MAX_QUESTION_CHARS, USED_ROWS, SMALL_MODEL_BYTES, SMALL_MODEL_PARAMS_B, parseParamsB, modelParamsB, isSmallModel, fileKind, whyNotOpen, openPath, whyNotAsk, schemaRows, isNumType, alignOf, tableModel, usedNote, resultNote, resultSig, planLines, isRefusal, modelBytes, showSmallNote, repairLines, warningLines, colsUsedModel, matchedNote, chooseOf, chooseQuestion };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the panel
@@ -198,10 +223,14 @@
     injectCss();
     btn = h("button", { class: "btn sec", id: "sheet-btn", type: "button", "data-i18n-aria": "sheet_btn", "aria-expanded": "false", "aria-controls": "sheet-panel" });
     btn.innerHTML = ICON;
+    btn.append(h("span", {}, t("sheet_btn"))); // the label shows in the paperclip menu
     btn.setAttribute("aria-label", t("sheet_btn"));
+    if (btn.lastChild) btn.lastChild.textContent = t("sheet_btn");
     btn.dataset.tip = t("sheet_btn"); // the tooltip of the other buttons of the input row (CSS [data-tip])
     btn.onclick = () => togglePanel();
-    attach.after(btn);
+    // the fourth item of the menu of the paperclip; without that menu (an older page) it stays beside the paperclip
+    const menu = document.getElementById("attach-menu");
+    if (menu) { btn.setAttribute("role", "menuitem"); menu.append(btn); } else ((attach.closest && attach.closest(".attach-wrap")) || attach).after(btn);
     fileInput = h("input", { type: "file", id: "sheet-file", accept: ".csv,.tsv,.txt,.xlsx,.xlsm,.xls", hidden: "" });
     fileInput.onchange = () => { const f = fileInput.files && fileInput.files[0]; fileInput.value = ""; if (f) openFile(f, null, null); };
 
@@ -250,7 +279,7 @@
     if (!panel) return;
     panel.hidden = true;
     btn.setAttribute("aria-expanded", "false");
-    btn.focus();
+    if (typeof focusAttach === "function") focusAttach("sheet-btn"); else btn.focus();
   }
 
   // `extra` is a second text that is announced together with the error (one announcement, so the first is not lost)
@@ -275,7 +304,7 @@
       S.info = info; S.file = file; S.res = null; S.sig = "";
       paintAll();
       const opened = T("sheet_opened", { rows: String(info.rows), cols: String(info.columns.length) });
-      if (!smallSeen && showSmallNote({ firstAttach: true, bytes: modelBytes(typeof SETTINGS !== "undefined" ? SETTINGS : null, typeof MODELS !== "undefined" ? MODELS : null) })) {
+      if (!smallSeen && showSmallNote({ firstAttach: true, paramsB: modelParamsB(typeof SETTINGS !== "undefined" ? SETTINGS : null, typeof CATALOG !== "undefined" ? CATALOG : null), bytes: modelBytes(typeof SETTINGS !== "undefined" ? SETTINGS : null, typeof MODELS !== "undefined" ? MODELS : null) })) {
         smallSeen = true; setSmall(true); say(opened + " " + t("sheet_small_note"));
       } else say(opened);
     } catch (e) {
@@ -384,8 +413,15 @@
     }
     card.append(h("h4", {}, t("sheet_plan")));
     card.append(h("ul", { class: "sh-plan" }, ...planLines(res).map((l) => h("li", {}, l))));
-    const pre = h("pre", { class: "sh-json" }, JSON.stringify(res.query, null, 2));
-    card.append(h("details", {}, h("summary", {}, t("sheet_query_json")), pre));
+    // the query that ran (the safe query language the model wrote and the checks accepted), with an honest note and a copy button (item 92)
+    const qText = JSON.stringify(res.query, null, 2);
+    const pre = h("pre", { class: "sh-json", tabindex: "0" }, qText);
+    const copyBtn = h("button", { class: "btn sec sm", type: "button", id: "sheet-query-copy" }, t("sheet_query_copy"));
+    copyBtn.onclick = () => {
+      const done = () => say(t("sheet_query_copied"));
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(qText).then(done, () => {});
+    };
+    card.append(h("details", { id: "sheet-query-used" }, h("summary", {}, t("sheet_query_used")), h("p", { class: "hint", id: "sheet-query-note" }, t("sheet_query_note")), pre, copyBtn));
     const used = colsUsedModel(res);
     if (used.length) {
       const um = { head: [{ text: t("sheet_col"), align: "start" }, { text: t("sheet_type"), align: "start" }, { text: t("sheet_role_h"), align: "start" }], body: used.map((c) => [{ text: c.name, align: "start" }, { text: c.type, align: "start" }, { text: c.roleKeys.map((k) => t(k)).join(", "), align: "start" }]) };

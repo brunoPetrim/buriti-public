@@ -50,7 +50,7 @@ const ALL_WEIGHTED: [Dtype; 10] = [Dtype::Q4_0, Dtype::Q5_0, Dtype::Q4_1, Dtype:
 
 #[test]
 fn file_types_names_ftypes_and_order() {
-    assert_eq!(QType::ALL.len(), 15);
+    assert_eq!(QType::ALL.len(), 25);
     let mut names = HashSet::new();
     let mut ftypes = HashSet::new();
     for q in QType::ALL {
@@ -61,7 +61,7 @@ fn file_types_names_ftypes_and_order() {
         assert_eq!(serde_json::to_string(&q).unwrap(), format!("\"{}\"", q.name()), "the serde name is the file-type name");
         let (bits, hint) = q.describe();
         assert!(bits.starts_with("about ") && bits.ends_with(" bits") && !hint.is_empty());
-        assert!(q.approx_bpw() > 2.0 && q.approx_bpw() < 9.0);
+        assert!(q.approx_bpw() > 1.5 && q.approx_bpw() < 9.0);
     }
     // llama.cpp's llama_ftype numbers
     for (q, n) in [
@@ -295,7 +295,7 @@ fn hp(n_layer: usize, n_expert: u32, n_gqa: u32, arch: &str, is_70b: bool) -> ru
 }
 
 fn walk(q: QType, hp: &rules::Hparams, imatrix: bool) -> Walk {
-    let mut st = rules::State { n_attention_wv: hp.n_layer, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: imatrix };
+    let mut st = rules::State { n_attention_wv: hp.n_layer, i_attention_wv: 0, i_ffn_down: 0, has_tied_embeddings: false, has_imatrix: imatrix, i_ffn_gate: 0, i_ffn_up: 0 };
     let (mut v, mut down) = (Vec::new(), Vec::new());
     for l in 0..hp.n_layer {
         v.push(rules::select(q, &format!("blk.{l}.attn_v.weight"), 256, rules::Cat::AttnV, hp, &mut st).unwrap());
@@ -439,11 +439,15 @@ fn every_file_type_makes_a_file_of_the_planned_size_that_reloads() {
     let src = tmp("a33-all-src.gguf");
     model(&src, &small());
     let gs = Gguf::open(&src).unwrap();
+    // the very low-bit formats (IQ1, IQ2, IQ3_XXS, IQ3_XS) are refused without an importance matrix: they get one here
+    let im = Arc::new(full_imatrix(&src));
     for q in QType::ALL {
         let out = tmp(&format!("a33-all-{}.gguf", q.name()));
         rm(&[&out]);
-        let pl = plan(&src, q).unwrap();
-        let rep = run(&src, &out, q, &Options { threads: 2, ..Default::default() }).unwrap();
+        let with_im = q.needs_imatrix();
+        let pl = plan_full(&src, q, &[], with_im.then_some("m.imatrix")).unwrap();
+        let o = Options { threads: 2, imatrix: with_im.then(|| im.clone()), imatrix_name: "m.imatrix".into(), ..Default::default() };
+        let rep = run(&src, &out, q, &o).unwrap();
         assert_eq!(rep.output_bytes, std::fs::metadata(&out).unwrap().len(), "{}", q.name());
         assert_eq!(rep.output_bytes, pl.output_bytes, "{}: planned size is not the real size", q.name());
         assert!(!part_path(&out).exists());
@@ -466,6 +470,9 @@ fn every_file_type_makes_a_file_of_the_planned_size_that_reloads() {
                 Dtype::Q5K => 0.07,
                 Dtype::Q6K => 0.02,
                 Dtype::Q8_0 => 0.01,
+                Dtype::IQ3S | Dtype::IQ3XXS => 0.6,
+                // measured without weights, on data that an uneven importance matrix lets the quantizer trade away: only a sanity bound
+                Dtype::IQ2S | Dtype::IQ2XS | Dtype::IQ2XXS | Dtype::IQ1S | Dtype::IQ1M => 1.2,
                 _ => 1.0,
             };
             assert!(e < bound, "{} {} ({dt:?}): error {e}", q.name(), t.name);
@@ -585,8 +592,9 @@ fn imatrix_errors_follow_llama_quantize() {
     let e = run(&src, &out, QType::Q4KM, &mk("blk.0.attn_q.weight", Entry { sums: vec![1.0; 100], counts: vec![1] })).unwrap_err();
     assert_eq!(code(e), "err_imatrix_size");
     assert!(!out.exists() && !part_path(&out).exists(), "nothing is written before the matrix is checked");
-    // but not for the embedding table: it is quantized without the matrix
-    run(&src, &out, QType::Q4KM, &mk("token_embd.weight", Entry { sums: vec![1.0; 100], counts: vec![1] })).unwrap();
+    // the embedding table is no exception since 2026-12-22 (byte comparison with b13526: a tied model's entry for it is used)
+    let e = run(&src, &out, QType::Q4KM, &mk("token_embd.weight", Entry { sums: vec![1.0; 100], counts: vec![1] })).unwrap_err();
+    assert_eq!(code(e), "err_imatrix_size");
     rm(&[&out]);
     // a value that is not finite
     let e = run(&src, &out, QType::Q4KM, &mk("blk.0.attn_q.weight", Entry { sums: vec![f32::NAN; 256 * 256], counts: vec![1] })).unwrap_err();
@@ -618,7 +626,7 @@ fn parse_override_and_presets() {
     assert_eq!(code(parse_override("nothing=Q8_0").unwrap_err()), "err_quant_override_target");
     assert_eq!(code(parse_override("name:=Q8_0").unwrap_err()), "err_quant_override_target");
     assert_eq!(code(parse_override("output=Q9_9").unwrap_err()), "err_quant_override_type");
-    assert_eq!(code(parse_override("output=IQ2_XS").unwrap_err()), "err_quant_override_type", "a format this quantizer cannot make");
+    assert_eq!(code(parse_override("output=IQ4_XS").unwrap_err()), "err_quant_override_type", "a format this quantizer cannot make");
     assert_eq!(code(parse_override("output=BF16").unwrap_err()), "err_quant_override_type");
     for t in OVERRIDE_TARGETS {
         parse_override(&format!("{t}=Q8_0")).unwrap();
@@ -683,7 +691,7 @@ fn overrides_show_in_the_plan_and_in_the_file() {
     let p4 = plan_with(&src, QType::Q4KM, &ovr(&["name:no_such_tensor=Q8_0"])).unwrap();
     assert!(p4.warnings.iter().any(|w| code_of(w).as_deref() == Some("warn_quant_override_unused")), "{:?}", p4.warnings);
     // an override the quantizer cannot make, built by hand, is a coded error
-    let bad = vec![Override { target: "output".into(), to: "IQ2_XS".into() }];
+    let bad = vec![Override { target: "output".into(), to: "IQ4_XS".into() }];
     assert_eq!(code(plan_with(&src, QType::Q4KM, &bad).unwrap_err()), "err_quant_override_type");
     // a wrong row length falls back like the rules do: Q6_K on rows of 96 becomes Q8_0
     rm(&[&out, &src]);
@@ -941,7 +949,7 @@ fn convert_job_size_estimate_uses_the_bits_of_every_type() {
     // the estimate of the conversion dialog must know every type (a match without a branch would not compile; this checks values)
     for q in QType::ALL {
         let b = q.approx_bpw();
-        assert!((2.5..=8.6).contains(&b), "{}", q.name());
+        assert!((1.5..=8.6).contains(&b), "{}", q.name());
     }
     assert!(QType::Q2K.approx_bpw() < QType::Q3KM.approx_bpw() && QType::Q3KM.approx_bpw() < QType::Q4KM.approx_bpw() && QType::Q4KM.approx_bpw() < QType::Q8_0.approx_bpw());
 }

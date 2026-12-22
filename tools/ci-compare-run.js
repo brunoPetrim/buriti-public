@@ -119,10 +119,11 @@ function neonModeLine(text) {
 
 // ---------------------------------------------------------------- the own engine, driven over its HTTP API
 class OwnApp {
-  constructor({ exe, home, threads, port }) { this.exe = exe; this.home = home; this.threads = threads; this.port = port; this.app = null; this.key = ""; }
+  // `env` (optional, a37 perf-arm): extra environment variables for THIS process of the program, on top of the inherited ones
+  constructor({ exe, home, threads, port, env }) { this.exe = exe; this.home = home; this.threads = threads; this.port = port; this.env = env || {}; this.app = null; this.key = ""; }
   async start() {
     fs.mkdirSync(path.join(this.home, "models"), { recursive: true });
-    this.app = await smoke.launch({ exe: this.exe, env: { BURITI_HOME: this.home, BURITI_PORT: String(this.port || (await L.freePort())), BURITI_NO_BROWSER: "1", BURITI_KEY_FILE: path.join(this.home, "key.bin") }, timeoutMs: 90000 });
+    this.app = await smoke.launch({ exe: this.exe, env: { BURITI_HOME: this.home, BURITI_PORT: String(this.port || (await L.freePort())), BURITI_NO_BROWSER: "1", BURITI_KEY_FILE: path.join(this.home, "key.bin"), ...this.env }, timeoutMs: 90000 });
     if (!this.app.ok) throw new Error("the program did not print its address: " + this.app.log().slice(0, 200).replace(/\s+/g, " "));
     this.base = `http://127.0.0.1:${this.app.port}`;
     return this;
@@ -143,10 +144,11 @@ class OwnApp {
   }
   async v1(method, p, body, o = {}) { const r = await this.api(method, p, body, { ...o, key: true }); if (r.status !== 200) throw new Error(`own engine ${method} ${p}: HTTP ${r.status} ${r.text.slice(0, 160)}`); return r.j; }
   // select the model (a file inside <home>/models) for the own engine on the CPU, with a fixed thread count, and wait until it is ready
-  async loadModel(file, { ctx = 2048, readyMs = 600000 } = {}) {
+  // `settings` (optional, a37 perf-arm): extra fields of the settings PUT, for example { kv_type: "q8_0" }
+  async loadModel(file, { ctx = 2048, readyMs = 600000, settings = {} } = {}) {
     const abs = path.isAbsolute(file); // a file outside the models folder (local dry runs only): the program uses it where it is
     const s = await this.api("GET", "/api/settings");
-    const put = await this.api("PUT", "/api/settings", { ...(s.j || {}), engine_kind: "native", model: abs ? "" : file, model_path: abs ? file : "", threads: this.threads, ctx_size: ctx, processor: "cpu", gpu_layers: 0 });
+    const put = await this.api("PUT", "/api/settings", { ...(s.j || {}), engine_kind: "native", model: abs ? "" : file, model_path: abs ? file : "", threads: this.threads, ctx_size: ctx, processor: "cpu", gpu_layers: 0, ...settings });
     if (put.status !== 200) throw new Error("settings not accepted: " + put.status + " " + put.text.slice(0, 160));
     await this.api("POST", "/api/engine/start");
     const t0 = Date.now();
@@ -715,7 +717,7 @@ async function runMain(a) {
   return comp;
 }
 
-module.exports = { pinnedUrl, ownEncoderDumps, compareWordpiece, wordpieceVerdict, variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
+module.exports = { fetchFile, loadModels, noteData, pinnedUrl, ownEncoderDumps, compareWordpiece, wordpieceVerdict, variantLabels, normalizeDiagEnv, diagLines, neonModeLine, DIAG_KEEP, arg, flag, ownTokenIds, planMatrix, buildPlan, cutWords, compareLogits, errorAgainst, compareTokens, prefillPrompt, LOGIT_TEXTS, CHAT_CONVS, TOKEN_TEXTS, TOKEN_CONVS, EMBED_TEXTS, RERANK_SETS, OwnApp };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

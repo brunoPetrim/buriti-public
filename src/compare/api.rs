@@ -312,10 +312,11 @@ async fn run_start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<R
     }
     let first = view_json(&a);
     let be = backend_for(&st);
-    tokio::spawn(async move {
+    // the answers of both models carry the source of this request and the route `compare` in the run log (a spawned task has no request)
+    tokio::spawn(crate::runlog::scoped_route("compare", async move {
         let _guard = RunGuard(a);
         runner.run(be.as_ref()).await;
-    });
+    }));
     Ok(Json(first))
 }
 

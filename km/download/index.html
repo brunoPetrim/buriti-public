@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">ប្រព័ន្ធ</th><th data-i18n="b74d0d4b">ខួរក្បាលកុំព្យូទ័រ</th><th data-i18n="2c3cafa4">ឯកសារ</th><th data-i18n="a7250206">ស្ថានភាព</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel និង AMD, កុំព្យូទ័រភាគច្រើន)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">បានសាងសង់ និងចាប់ផ្តើមនៅលើម៉ាស៊ីនរបស់ GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon និងស្រដៀងគ្នា)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">មិនទាន់បានសាកល្បង៖ មិនទាន់ធ្លាប់ដំណើរការលើប្រព័ន្ធនេះទេ</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon និងស្រដៀងគ្នា)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">បានសាងសង់ និងចាប់ផ្តើមនៅលើម៉ាស៊ីនរបស់ GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel និង AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">បានសាងសង់ និងចាប់ផ្តើមនៅលើម៉ាស៊ីនរបស់ GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 ឬថ្មីជាង, ម៉ាស៊ីនមេ ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">បានសាងសង់ និងចាប់ផ្តើមនៅលើម៉ាស៊ីនរបស់ GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 និងថ្មីជាង)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">បានសាងសង់ និងចាប់ផ្តើមនៅលើម៉ាស៊ីនរបស់ GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac ចាស់ៗ)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">បានសាងសង់នៅលើម៉ាស៊ីនរបស់ GitHub ចាប់ផ្តើមនៅទីនោះដោយដៃប៉ុណ្ណោះ</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (Mac ចាស់ៗ)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">បានសាងសង់ និងចាប់ផ្តើមនៅលើម៉ាស៊ីនរបស់ GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">ការចាប់ផ្តើមលើកដំបូង</h2>
     <p data-i18n="843acae6" class="kicker">ឯកសារមិនទាន់ចុះហត្ថលេខាទេ ដូច្នេះប្រព័ន្ធរបស់អ្នកនឹងព្រមានលើកដំបូង។ នោះជារឿងធម្មតាសម្រាប់ build សាកល្បង។ សូមដាក់កម្មវិធីក្នុងថតផ្ទាល់ខ្លួន៖ វាបង្កើតថតឈ្មោះ buriti-data នៅក្បែរវា មានម៉ូដែល និងការសន្ទនាដែលអ៊ិនគ្រីបរបស់អ្នក។</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">រក្សាទុកឯកសារក្នុងថតផ្ទាល់ខ្លួន ហើយចុចពីរដង។</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">កម្មវិធីរុករករបស់អ្នកបើកទំព័រ Buriti។ ដើម្បីប្រើបន្ទាត់ពាក្យបញ្ជា សូមបើក terminal ក្នុងថតនោះ ហើយដំណើរការ <code translate="no">.\buriti-windows-x64.exe --help</code>។</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">បើក terminal ក្នុងថតដែលអ្នកបានរក្សាទុកឯកសារ ហើយដំណើរការ <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>។</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">ចាប់ផ្តើមវាដោយ <code translate="no">./buriti</code>។ ដើម្បីដឹងថាអ្នកមាន Mac ណា សូមបើកម៉ឺនុយ Apple ហើយជ្រើស អំពី Mac នេះ។</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">បើក terminal ក្នុងថតដែលអ្នកបានរក្សាទុកឯកសារ ហើយដំណើរការ <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>។</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">អ្វីដែលមិនទាន់បានសាកល្បង</h2>
     <ul>
       <li data-i18n="ec4f782d">ទាំងនេះជា build សាកល្បងដើម្បីពង្រីកក្រុមអ្នកសាកល្បង។ វាមិនទាន់ចុះហត្ថលេខា ឬបញ្ជាក់ទេ ហើយគ្មានការធ្វើបច្ចុប្បន្នភាពស្វ័យប្រវត្តិទេ៖ ទាញយកម្តងទៀតដើម្បីទទួលបាន build ថ្មីបំផុត។</li>
-      <li data-i18n="ead80002">build ត្រូវបានបង្កើតដោយម៉ាស៊ីនរបស់ GitHub ហើយចាប់ផ្តើមនៅទីនោះបានតែប៉ុន្មានវិនាទី។ មិនទាន់មាននរណាប្រើឯកសារដែលបានទាញយកនៅលើកុំព្យូទ័រពិតប្រាកដទេ៖ រូបតំណាងក្នុងថាសប្រព័ន្ធ និងជម្រើសចាប់ផ្តើមជាមួយប្រព័ន្ធ ជាផ្នែកដែលទំនងត្រូវកែបំផុត។</li>
-      <li data-i18n="8aa703ee">Windows ARM64 មិនទាន់ធ្លាប់ដំណើរការទេ។ macOS Intel ត្រូវបានចាប់ផ្តើមដោយដៃតែក្នុងការសាកល្បងប៉ុណ្ណោះ។</li>
+      <li data-i18n="d6ac5c2a">build ត្រូវបានបង្កើតដោយម៉ាស៊ីនរបស់ GitHub ហើយចាប់ផ្តើមនៅទីនោះបានតែប៉ុន្មានវិនាទី។ មនុស្សផ្សេងទៀតបានប្រើឯកសារដែលបានទាញយកនៅលើកុំព្យូទ័ររបស់ពួកគេរួចហើយ ហើយវាដំណើរការ ប៉ុន្តែមិនទាន់បានគ្របដណ្តប់គ្រប់ប្រព័ន្ធ និងមុខងារទាំងអស់នៅឡើយទេ៖ រូបតំណាងក្នុងថាសប្រព័ន្ធ និងជម្រើសចាប់ផ្តើមជាមួយប្រព័ន្ធ ជាផ្នែកដែលទំនងត្រូវកែបំផុត។</li>
       <li data-i18n="215f42d9">ម៉ូដែលមិនរួមបញ្ចូលទេ។ អ្នកជ្រើសមួយពីកាតាឡុកក្នុងកម្មវិធី ឬចង្អុលទៅឯកសារដែលអ្នកមានរួចហើយ។</li>
       <li data-i18n="587b5c2d">ប្រសិនបើមានអ្វីខូច ប៊ូតុងរាយការណ៍បញ្ហាក្នុងកម្មវិធីបើក issue ដែលរៀបចំរួច ហើយទំព័រគម្រោងនៅលើ GitHub គឺជាកន្លែងសួរ។</li>
     </ul>

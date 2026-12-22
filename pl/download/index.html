@@ -101,11 +101,11 @@
         <thead><tr><th data-i18n="bc0792d8">System</th><th data-i18n="b74d0d4b">Procesor</th><th data-i18n="2c3cafa4">Plik</th><th data-i18n="a7250206">Stan</th></tr></thead>
         <tbody>
           <tr data-id="windows-x64" data-label="Windows x64"><td translate="no">Windows</td><td data-i18n="c73dd098">x64 (Intel i AMD, większość komputerów)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-x64.exe">buriti-windows-x64.exe</a></td><td data-i18n="9fe1ac04">zbudowano i uruchomiono na maszynie GitHub</td></tr>
-          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon i podobne)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="4d9b5226">nieprzetestowano: jeszcze nigdy nie uruchomiono w tym systemie</td></tr>
+          <tr data-id="windows-arm64" data-label="Windows ARM64"><td translate="no">Windows</td><td data-i18n="764e4af0">ARM64 (Snapdragon i podobne)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-windows-arm64.exe">buriti-windows-arm64.exe</a></td><td data-i18n="9fe1ac04">zbudowano i uruchomiono na maszynie GitHub</td></tr>
           <tr data-id="linux-x64" data-label="Linux x64"><td translate="no">Linux</td><td data-i18n="2aeb4196">x64 (Intel i AMD)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-x64.tar.gz">buriti-linux-x64.tar.gz</a></td><td data-i18n="9fe1ac04">zbudowano i uruchomiono na maszynie GitHub</td></tr>
           <tr data-id="linux-arm64" data-label="Linux ARM64"><td translate="no">Linux</td><td data-i18n="86874cd4">ARM64 (Raspberry Pi 4 lub nowszy, serwery ARM)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-linux-arm64.tar.gz">buriti-linux-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">zbudowano i uruchomiono na maszynie GitHub</td></tr>
           <tr data-id="macos-arm64" data-label="macOS Apple Silicon"><td translate="no">macOS</td><td data-i18n="ba396b8e">Apple Silicon (M1 i nowsze)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-arm64.tar.gz">buriti-macos-arm64.tar.gz</a></td><td data-i18n="9fe1ac04">zbudowano i uruchomiono na maszynie GitHub</td></tr>
-          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (starsze komputery Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="8ae9d67a">zbudowano na maszynie GitHub, uruchamiano tam tylko ręcznie</td></tr>
+          <tr data-id="macos-x64" data-label="macOS Intel"><td translate="no">macOS</td><td data-i18n="63791ecc">Intel (starsze komputery Mac)</td><td translate="no"><a href="https://github.com/brunoPetrim/buriti-public/releases/download/latest/buriti-macos-x64.tar.gz">buriti-macos-x64.tar.gz</a></td><td data-i18n="9fe1ac04">zbudowano i uruchomiono na maszynie GitHub</td></tr>
         </tbody>
       </table>
     </div>
@@ -117,8 +117,8 @@
   <div class="wrap">
     <h2 data-i18n="6bc7876d">Pierwsze uruchomienie</h2>
     <p data-i18n="843acae6" class="kicker">Pliki nie są podpisane, więc system ostrzeże Cię przy pierwszym uruchomieniu. W wersji testowej to normalne. Umieść program w osobnym folderze: tworzy obok siebie folder buriti-data z Twoimi modelami i zaszyfrowanymi rozmowami.</p>
-    <div class="grid">
-      <div class="card">
+    <div class="grid" id="os-tabs">
+      <div class="card" data-os="windows">
         <h3 translate="no">Windows</h3>
         <ol>
           <li data-i18n="e572cca8">Zapisz plik w osobnym folderze i kliknij go dwukrotnie.</li>
@@ -126,7 +126,7 @@
           <li data-i18n="fbec08c7">Przeglądarka otworzy stronę Buriti. Aby użyć wiersza poleceń, otwórz terminal w tym folderze i uruchom <code translate="no">.\buriti-windows-x64.exe --help</code>.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="macos">
         <h3 translate="no">macOS</h3>
         <ol>
           <li data-i18n="b466c0a8">Otwórz terminal w folderze, w którym zapisano plik, i uruchom <code translate="no">tar -xzf buriti-macos-arm64.tar.gz</code>.</li>
@@ -134,7 +134,7 @@
           <li data-i18n="3c8b8174">Uruchom go poleceniem <code translate="no">./buriti</code>. Aby sprawdzić, jakiego Maca masz, otwórz menu Apple i wybierz „O tym Macu”.</li>
         </ol>
       </div>
-      <div class="card">
+      <div class="card" data-os="linux">
         <h3 translate="no">Linux</h3>
         <ol>
           <li data-i18n="278b71e9">Otwórz terminal w folderze, w którym zapisano plik, i uruchom <code translate="no">tar -xzf buriti-linux-x64.tar.gz</code>.</li>
@@ -163,8 +163,7 @@ Linux:    sha256sum buriti-linux-x64.tar.gz</code></pre>
     <h2 data-i18n="abaa45b7">Czego nie przetestowano</h2>
     <ul>
       <li data-i18n="ec4f782d">To wersje testowe, które mają powiększyć grono testerów. Nie są podpisane ani notaryzowane i nie ma automatycznych aktualizacji: pobierz ponownie, aby dostać najnowszą wersję.</li>
-      <li data-i18n="ead80002">Wersje budują maszyny GitHub i uruchamiają je tam na kilka sekund. Nikt jeszcze nie używał pobranych plików na prawdziwym pulpicie: ikona w zasobniku i opcja uruchamiania razem z systemem to części, które najpewniej będą wymagać poprawek.</li>
-      <li data-i18n="8aa703ee">Windows ARM64 nigdy nie był uruchomiony. macOS Intel jest uruchamiany tylko ręcznie w testach.</li>
+      <li data-i18n="d6ac5c2a">Wersje budują maszyny GitHub i uruchamiają je tam na kilka sekund. Inni ludzie już używali pobranych plików na własnych komputerach i działało, ale nie sprawdzono jeszcze każdego systemu i każdej funkcji: ikona w zasobniku i opcja uruchamiania razem z systemem to części, które najpewniej będą wymagać poprawek.</li>
       <li data-i18n="215f42d9">Modele nie są dołączone. Wybierasz je z katalogu w programie albo wskazujesz plik, który już masz.</li>
       <li data-i18n="587b5c2d">Jeśli coś się zepsuje, przycisk „Zgłoś problem” w programie otwiera przygotowane zgłoszenie, a strona projektu na GitHubie to miejsce na pytania.</li>
     </ul>

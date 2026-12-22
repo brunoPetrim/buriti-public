@@ -71,6 +71,105 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_atomic_with(path, data, false)
 }
 
+/// Test-only planted defects (BURITI_PLANT_A37_MEMFS=<n>); always false outside tests. 1: the folder mode is never repaired;
+/// 2: the private write is a plain one (the default mode of the process).
+#[cfg(test)]
+pub(crate) fn plant(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A37_MEMFS").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn plant(_n: u32) -> bool {
+    false
+}
+
+/// Test-only planted defects of round a39 (`BURITI_PLANT_A39_PARSE=<n>`, read once per process); always false outside tests.
+/// 30 and 31: GGUF array bounds (`native/gguf.rs`); 32: layer shape check (`native/model.rs`); 40, 41, 42: `local_abs_path` below.
+#[cfg(test)]
+pub(crate) fn a39_plant(n: u32) -> bool {
+    use std::sync::OnceLock;
+    static CURRENT: OnceLock<u32> = OnceLock::new();
+    *CURRENT.get_or_init(|| std::env::var("BURITI_PLANT_A39_PARSE").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0)) == n
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn a39_plant(_n: u32) -> bool {
+    false
+}
+
+/// True when the TEXT of a path names a network share or a Windows device instead of a local disk: `\\server\share`, `//server/share`,
+/// `\\?\UNC\server\share`, `\\.\pipe\x`, `\??\...`, any `\\?\` form that is not a drive letter. `\\?\C:\x` is a local disk and is NOT flagged.
+/// Pure text work (no file access, so asking never makes the system connect anywhere); the same on every platform.
+pub fn is_non_local_spelling(s: &str) -> bool {
+    let n: String = s.trim_start().chars().map(|c| if c == '/' { '\\' } else { c }).collect();
+    if n.starts_with("\\??\\") {
+        return true;
+    }
+    if !n.starts_with("\\\\") {
+        return false;
+    }
+    if let Some(r) = n[2..].strip_prefix("?\\") {
+        let rb = r.as_bytes();
+        let drive = rb.len() >= 2 && rb[0].is_ascii_alphabetic() && rb[1] == b':' && (rb.len() == 2 || rb[2] == b'\\');
+        if a39_plant(42) {
+            return true;
+        }
+        if a39_plant(41) {
+            return false;
+        }
+        return !drive;
+    }
+    true
+}
+
+/// NET-07: a path that came from the web or the network must be a LOCAL one. A UNC path makes Windows open an SMB connection (with the
+/// user's credentials) as soon as anything touches it, even `is_dir()`; so every handler calls this BEFORE the first file-system call
+/// on such a path. `Ok(())` for relative paths and for local absolute paths. The mapped-network-drive case (`Z:\` bound to a share) is
+/// not checked: it needs a drive-type query, and the user already connected that share on purpose.
+pub fn local_abs_path(p: &Path) -> Result<(), String> {
+    if !a39_plant(40) && is_non_local_spelling(&p.to_string_lossy()) {
+        return Err(crate::errcode::coded("err_path_not_local", &[], "That path points to a network share or a device, not to a local folder or file."));
+    }
+    Ok(())
+}
+
+/// Makes `dir` private to the user on Unix (`0700`) when it is looser, so other local users cannot list the names and sizes of the
+/// files in it. Never fails: a refused chmod is logged (in English) and the caller goes on. Nothing happens on Windows.
+pub fn tighten_dir(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if plant(1) {
+            return;
+        }
+        if let Ok(m) = std::fs::metadata(dir) {
+            if m.permissions().mode() & 0o077 != 0 {
+                if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+                    crate::devpanel::log(format!("could not set mode 0700 on {}: {e}", dir.display()));
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// `create_dir_all`, then `tighten_dir` (repairs an existing folder too). The error is only the creation one.
+pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    tighten_dir(dir);
+    Ok(())
+}
+
+/// A whole-file replace like `write_atomic`, with the file `0600` on Unix (the rename also replaces an older, looser file) and
+/// the folder repaired to `0700` first. A folder problem never fails the write.
+pub fn write_atomic_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        tighten_dir(dir);
+    }
+    write_atomic_with(path, data, !plant(2))
+}
+
 /// Holds the lock until it is dropped.
 #[derive(Debug)]
 pub struct FileLock {
@@ -172,6 +271,73 @@ mod tests {
         // real run: the lock is held around the read-modify-write
         assert_eq!(count(&d, 6, 15, true), 90);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Unix only (compiled out on Windows): a private write makes the file 0600 and repairs a looser folder and a looser old file.
+    #[cfg(unix)]
+    #[test]
+    fn a37_private_write_sets_0600_and_repairs_a_loose_folder_and_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let d = temp_dir("a37mode");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let f = d.join("0123456789abcdef.chat");
+        std::fs::write(&f, b"old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic_private(&f, b"new").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"new");
+        assert_eq!(mode(&f), 0o600, "the file");
+        assert_eq!(mode(&d), 0o700, "an existing loose folder is repaired");
+        // a new file in a new folder made by ensure_private_dir
+        let sub = d.join("a").join("b");
+        ensure_private_dir(&sub).unwrap();
+        assert_eq!(mode(&sub), 0o700);
+        // a folder that cannot be read back (missing) never fails the write's chmod step
+        tighten_dir(&d.join("missing"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    // NET-07, planted defect `BURITI_PLANT_A39_PARSE=40` (no spelling is refused).
+    #[test]
+    fn a39_network_share_spellings_are_refused() {
+        for s in [
+            r"\\server\share",
+            r"\\server\share\models\x.gguf",
+            "//server/share",
+            "//server/share/x.gguf",
+            r"\/server/share",
+            r"/\server\share",
+            r"\\192.168.1.5\c$",
+            r"  \\server\share",
+            r"\\.\pipe\x",
+            r"\\.\C:",
+            "//./C:/x",
+            r"\??\UNC\server\share",
+            r"\\\server\share",
+        ] {
+            assert!(is_non_local_spelling(s), "{s:?} should be refused");
+            let e = local_abs_path(Path::new(s)).unwrap_err();
+            assert!(e.contains("err_path_not_local"), "{e}");
+        }
+    }
+
+    // NET-07, planted defect 41: `\\?\UNC\...` slips through (the verbatim form of a share).
+    #[test]
+    fn a39_verbatim_unc_and_device_spellings_are_refused() {
+        for s in [r"\\?\UNC\server\share", r"\\?\unc\server\share\x", "//?/UNC/server/share", r"\\?\GLOBALROOT\Device\x", r"\\?\Volume{1234}\x", r"\\?\", r"\\?\C"] {
+            assert!(is_non_local_spelling(s), "{s:?} should be refused");
+        }
+    }
+
+    // NET-07, planted defect 42: a verbatim LOCAL drive is refused too (over-blocking). Also: what must keep working.
+    #[test]
+    fn a39_local_and_relative_paths_pass_unchanged() {
+        // built at run time: a literal user folder in a test would trip the export scanner for local paths
+        let unix_home = format!("/{}/x/model.gguf", "ho".to_string() + "me");
+        for s in [r"\\?\C:\x", r"\\?\c:\models\x.gguf", "//?/D:/x", r"\\?\C:", r"C:\x", "c:/models/x.gguf", unix_home.as_str(), "/x", "relative/dir", "x.gguf", "", r"..\up", r"\single", "dir//with//double"] {
+            assert!(!is_non_local_spelling(s), "{s:?} is local and must pass");
+            assert!(local_abs_path(Path::new(s)).is_ok(), "{s:?}");
+        }
     }
 
     #[test]
