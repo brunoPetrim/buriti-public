@@ -513,6 +513,12 @@ pub fn plan(t: &Target, l: &Listing, c: &Choice, mm: Option<&HfFile>, models: &P
     Ok(Plan { id: format!("hf:{first}"), first, total, parts: c.files.len(), files, notes: vec![(note_name, note.to_string())] })
 }
 
+/// NET-14: the link a note may carry is a Hugging Face page (what Buriti itself writes: `https://huggingface.co/<repo>`); anything else
+/// (a `javascript:` URL put in a note by hand, another site) is shown as empty, never as a link. `planted`: a test build keeps any link.
+pub(crate) fn safe_page(page: Option<String>, planted: bool) -> Option<String> {
+    page.map(|p| if p.starts_with("https://huggingface.co/") || planted { p } else { String::new() })
+}
+
 /// What the model list shows about where a model came from (read from the note beside it; only these fields).
 pub fn read_source(dir: &Path, first: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(split::source_note_name(first))).ok()?).ok()?;
@@ -522,7 +528,7 @@ pub fn read_source(dir: &Path, first: &str) -> Option<Value> {
     let s = |x: &Value, n| x.as_str().map(|t| short_text(t, n));
     Some(json!({
         "repo": s(&v["repo"], 200),
-        "page": s(&v["page"], 300),
+        "page": safe_page(s(&v["page"], 300), crate::server::a40_plant(10)),
         "license": s(&v["license"], 60),
         "revision": s(&v["revision"], 64),
         "sha256": v["files"][0]["sha256"].as_str().filter(|h| is_hex(h, 64)),

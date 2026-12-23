@@ -75,7 +75,8 @@ jobs:
     name: ${{ matrix.name }}
     if: github.event.repository.private == false && (github.event_name != 'workflow_dispatch' || inputs.linux)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # 60, not 45: the macOS Apple Silicon runner needs about 33 min to build and 5 to test (run 51161312148, 2026-12-22), so 45 left almost no margin
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -236,9 +237,55 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version && cargo --version
-      - name: Tests (the project's dev profile, which is already opt-level 3)
+      # ---- the CI report (tools/ci-report.js, docs/CI.md): the same steps as the other systems, so Windows has a report block too.
+      # Every step is run through the script, which saves the output and the exit code and ALWAYS lets the job go on; the last step (gate)
+      # fails the job if the build or the tests failed. Nothing is downloaded. Only the Unix and ARM64 steps are left out.
+      - name: Record versions
+        if: always()
         shell: bash
-        run: cargo test --locked
+        run: |
+          mkdir -p ci-out
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+      - name: Build the tests
+        shell: bash
+        run: node tools/ci-report.js run build -- cargo test --locked --no-run
+      - name: Tests (the project's dev profile, which is already opt-level 3)
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js run test -- cargo test --locked
+      - name: NEON tests again, with output (the emulator and the generic fallback on x86)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run neon -- cargo test --locked neon -- --nocapture
+      - name: Machine facts as the program sees them (CPU features, cores, memory)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
+      - name: GPU adapters the program can list (a runner normally has none)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: node tools/ci-report.js run gpu -- cargo test --locked ci_gpu_adapters -- --ignored --nocapture
+      - name: Kernel micro-benchmarks (noisy shared runner, one run, NOT a speed claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
+          node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      - name: Fail the job if the build or the tests failed
+        if: always()
+        shell: bash
+        run: node tools/ci-report.js gate
 
   macos:
     name: ${{ matrix.name }}

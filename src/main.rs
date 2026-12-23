@@ -2,6 +2,14 @@ mod advisor;
 mod anthropic;
 mod attach;
 mod audio;
+mod tts; // Portuguese text to phonemes for the audio generation (a40, fork D)
+mod memavail; // available memory with a macOS fallback (a40: sysinfo answered 0 on a real Mac)
+mod audiogen; // text to speech engine: the Kitten TTS 2 family in the own engine (a40, fork T2); needs `mod onnx;` and `mod tts;` registered by the lead
+mod audiogen_api; // audio generation (text to speech): routes, POST /v1/audio/speech (a40, fork T3)
+mod audiogen_catalog;
+mod audiogen_store;
+#[cfg(test)]
+mod audiogen_api_tests;
 mod autostart;
 mod instance;
 mod tray_texts;
@@ -9,6 +17,9 @@ mod catalog;
 mod catalog_mlx;
 mod catalog_st;
 mod child_guard;
+mod clef_api; // POST /v1/systemone: typed decisions of a Clef decision model (a40, fork B)
+#[cfg(test)]
+mod clef_api_tests;
 mod cli;
 #[cfg(test)]
 mod ci_report_tests;
@@ -72,6 +83,7 @@ mod native;
 mod offline_kit;
 mod ollama;
 mod ollama_delete; // A35-DECIDE: DELETE /api/delete
+mod onnx; // a small pure-Rust ONNX interpreter for the TTS models (a40, fork T1a)
 mod openai;
 mod v1_swap;
 mod webdev;

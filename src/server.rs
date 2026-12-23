@@ -65,8 +65,59 @@ pub async fn active(st: &AppState) -> Arc<dyn Engine> {
     st.engines.get(&crate::fallback::active_kind(&st.engines, &s.engine_kind, &s))
 }
 
+/// Planted defects of the NET-11 to NET-14 and SUP-05 fixes (`BURITI_PLANT_A40_NET=<n>`, test builds only; the table is `tools/plants.js`):
+///  1 a download keeps writing past the announced size        2 the redirect policy of the generic client lets plain http through
+///  3 the redirect policy lets an unknown host through         4 the session token is compared by its prefix only
+///  5 `/api/system` shows the local paths to the network       6 the page has no Content-Security-Policy
+///  7 `/api/*` has no `Cache-Control: no-store`                8 the nosniff, referrer and frame headers are missing
+///  9 `no-store` also lands on routes outside `/api` and on `/v1`   10 the source note of a GGUF model keeps any `page` link
+/// 11 the source note of an MLX model keeps any `page` link
+#[cfg(test)]
+pub(crate) fn a40_plant(n: u32) -> bool {
+    std::env::var("BURITI_PLANT_A40_NET").ok().and_then(|v| v.trim().parse::<u32>().ok()) == Some(n)
+}
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn a40_plant(_n: u32) -> bool {
+    false
+}
+
+/// The text of an error WITHOUT the words the operating system wrote: Rust prints an I/O error as "<text of the OS> (os error N)", and that
+/// text comes in the language of the computer (a Windows in Portuguese says it in Portuguese), cannot be translated by the page and may
+/// carry a path. Everything from the last ": " before "(os error N)" is replaced by "OS error N"; any other message is unchanged.
+pub(crate) fn without_os_text(msg: &str) -> String {
+    let Some(at) = msg.find(" (os error ") else { return msg.to_string() };
+    let rest = &msg[at + 11..];
+    let Some(end) = rest.find(')') else { return msg.to_string() };
+    let code = &rest[..end];
+    if code.is_empty() || !code.chars().all(|c| c.is_ascii_digit()) {
+        return msg.to_string();
+    }
+    let head = &msg[..at];
+    // the OS text is the part after the last ": " of the head (or the whole head when the message is only that text)
+    let cut = head.rfind(": ").map(|i| i + 2).unwrap_or(0);
+    format!("{}OS error {}{}", &head[..cut], code, &rest[end + 1..])
+}
+
+/// A short English description of an I/O error with no OS text: what happened as a kind, and the numeric code when the OS gave one.
+pub(crate) fn io_kind_text(e: &std::io::Error) -> String {
+    let kind = match e.kind() {
+        std::io::ErrorKind::NotFound => "not found",
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        std::io::ErrorKind::AlreadyExists => "already exists",
+        std::io::ErrorKind::InvalidInput => "invalid input",
+        std::io::ErrorKind::TimedOut => "timed out",
+        std::io::ErrorKind::OutOfMemory => "out of memory",
+        _ => "could not be read",
+    };
+    match e.raw_os_error() {
+        Some(c) => format!("{kind} (OS error {c})"),
+        None => kind.to_string(),
+    }
+}
+
 fn err500(e: impl ToString) -> ApiErr {
-    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    (StatusCode::INTERNAL_SERVER_ERROR, without_os_text(&e.to_string()))
 }
 fn err400(e: impl ToString) -> ApiErr {
     (StatusCode::BAD_REQUEST, e.to_string())
@@ -165,6 +216,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::helpme::routes())
         // image generation in the own engine: catalog, download, generate, stop, result (`src/imagegen/`)
         .merge(crate::imagegen::api::routes())
+        // audio generation (text to speech) in the own engine: models, download, speak, jobs, files (`src/audiogen_api.rs`)
+        .merge(crate::audiogen_api::routes())
         // video generation in the own engine, loopback owner only (`src/videogen/`)
         .merge(crate::videogen::api::routes())
         // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
@@ -205,6 +258,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/transcribe-chat.js", get(|| async { js(web!("transcribe-chat.js")) }))
         .route("/helpme.js", get(|| async { js(web!("helpme.js")) }))
         .route("/imagegen.js", get(|| async { js(web!("imagegen.js")) }))
+        .route("/audiogen.js", get(|| async { js(web!("audiogen.js")) }))
         .route("/videogen.js", get(|| async { js(web!("videogen.js")) }))
         .route("/videogen-create.js", get(|| async { js(web!("videogen-create.js")) }))
         .route("/recipes.js", get(|| async { js(web!("recipes.js")) }))
@@ -225,11 +279,47 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .with_state(state)
         // the source of a run (chat, code, cli, network), decided in one place for every door (`runlog.rs`)
         .layer(middleware::from_fn(crate::runlog::scope_layer));
-    if web {
-        app
-    } else {
-        app.layer(middleware::from_fn(api_only))
+    let app = if web { app } else { app.layer(middleware::from_fn(api_only)) };
+    // NET-11: the same safety headers on every answer of this router (the network door builds on it, so it gets them too)
+    app.layer(middleware::from_fn(security_headers))
+}
+
+/// NET-11: the page may load only its own files (the page runs from inline script and style, hence `'unsafe-inline'`; nothing comes from
+/// another site, no worker, no frame). Read from `web/index.html` and `web/*.js`: every `fetch` is to `/api`, media are `blob:` URLs, pictures
+/// are `/images`, `blob:` or `data:`.
+pub(crate) const PAGE_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+/// Which headers an answer for `path` gets. Never overwrites a header the route already set (photos and videos set their own `Cache-Control`
+/// and `nosniff`), never touches `/v1` (editors and SDKs), and adds nothing that changes a body, so streams are untouched.
+pub(crate) fn apply_security_headers(path: &str, h: &mut HeaderMap) {
+    let v1 = path == "/v1" || path.starts_with("/v1/");
+    if v1 && !a40_plant(9) {
+        return;
     }
+    let mut put = |name: header::HeaderName, value: &'static str, overwrite: bool| {
+        if overwrite || !h.contains_key(&name) {
+            h.insert(name, header::HeaderValue::from_static(value));
+        }
+    };
+    if !a40_plant(8) {
+        put(header::X_CONTENT_TYPE_OPTIONS, "nosniff", false);
+        put(header::REFERRER_POLICY, "no-referrer", false);
+        put(header::X_FRAME_OPTIONS, "DENY", false);
+    }
+    let api = path == "/api" || path.starts_with("/api/");
+    if (api || a40_plant(9)) && !a40_plant(7) {
+        put(header::CACHE_CONTROL, "no-store", a40_plant(9));
+    }
+    if path == "/" && !a40_plant(6) {
+        put(header::CONTENT_SECURITY_POLICY, PAGE_CSP, false);
+    }
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let mut resp = next.run(req).await;
+    apply_security_headers(&path, resp.headers_mut());
+    resp
 }
 
 /// Without the web UI: only `/api` and `/v1` are answered.
@@ -290,6 +380,14 @@ async fn image(Path(name): Path<String>) -> Response {
     }
 }
 
+/// NET-13: the session token is compared in constant time (the same helper as the API key and the PIN).
+fn token_matches(given: &str, real: &str) -> bool {
+    if a40_plant(4) {
+        return !given.is_empty() && real.starts_with(given); // planted: any beginning of the token is enough
+    }
+    crate::lan::ct_eq(given, real)
+}
+
 /// Protege a API: Host precisa ser localhost (contra DNS rebinding) e o token
 /// de sessão precisa bater (contra outros sites do navegador chamando a API).
 async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
@@ -310,7 +408,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         .headers()
         .get("x-buriti-token")
         .and_then(|h| h.to_str().ok())
-        .map(|t| t == st.token)
+        .map(|t| token_matches(t, &st.token))
         .unwrap_or(false);
     if !host_ok || !token_ok {
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
@@ -407,7 +505,7 @@ async fn disk_free(State(st): State<Shared>) -> Json<Value> {
     Json(json!({ "free_bytes": free }))
 }
 
-async fn system(State(st): State<Shared>) -> Json<Value> {
+async fn system(State(st): State<Shared>, headers: HeaderMap) -> Json<Value> {
     let (legacy, adapters) = tokio::join!(gpu::detect(), gpu::discover_isolated());
     let gpus = gpu::merge(legacy, adapters);
     let adapters_json = crate::gpu_ui::adapters_json(&adapters.adapters, &gpus);
@@ -415,7 +513,7 @@ async fn system(State(st): State<Shared>) -> Json<Value> {
     let engine_name = active(&st).await.name();
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
-    Json(json!({
+    let mut out = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -432,7 +530,20 @@ async fn system(State(st): State<Shared>) -> Json<Value> {
         "key_file": st.paths.key_file().display().to_string(),
         "mlx_supported": crate::hfmodel::gate::mlx_supported(),
         "mlx_reason_code": crate::hfmodel::gate::reason_code(),
-    }))
+    });
+    hide_owner_paths(&mut out, crate::lan::from_network(&headers));
+    Json(out)
+}
+
+/// NET-13: where the data, the key and the engine live on this computer is for its owner; a device of the network does not get it.
+pub(crate) fn hide_owner_paths(out: &mut Value, from_network: bool) {
+    if from_network && !a40_plant(5) {
+        if let Some(o) = out.as_object_mut() {
+            for k in ["data_dir", "key_file", "engine_path"] {
+                o.remove(k);
+            }
+        }
+    }
 }
 
 // ------------------------------------------- navegador de arquivos (sem upload)
@@ -452,7 +563,7 @@ async fn resources(State(st): State<Shared>) -> Json<Value> {
     let total_mb = sys.total_memory() / 1_048_576;
     Json(json!({
         "ram_total_mb": total_mb,
-        "ram_used_mb": total_mb.saturating_sub(sys.available_memory() / 1_048_576),
+        "ram_used_mb": total_mb.saturating_sub(crate::memavail::available_bytes(&sys) / 1_048_576),
         "app_mb": app / 1_048_576,
         "idle_auto_minutes": crate::idle::idle_minutes("auto", total_mb, model_bytes),
     }))
@@ -513,7 +624,7 @@ fn fs_list_blocking(path: &str, docs: bool, table: bool) -> Result<Value, String
     }
     let mut dirs = Vec::new();
     let mut files = Vec::new();
-    for e in std::fs::read_dir(p).map_err(|e| e.to_string())?.flatten() {
+    for e in std::fs::read_dir(p).map_err(|e| io_kind_text(&e))?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
@@ -572,7 +683,7 @@ async fn catalog_list(State(st): State<Shared>) -> Json<Value> {
                 "id": e.id, "name": e.name, "desc": e.desc, "file": e.file,
                 "size": e.size, "min_ram_gb": e.min_ram_gb, "native": e.native, "native_state": catalog::native_state(e),
                 "provider": e.provider, "released": e.released, "params": e.params, "ctx_k": e.ctx_k,
-                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding, "rerank": e.rerank, "translation": e.translation,
+                "license": e.license, "non_commercial": e.non_commercial, "langs": e.langs, "english_best": e.english_best, "thinking": e.thinking, "coding": e.coding, "embedding": e.embedding, "rerank": e.rerank, "translation": e.translation, "decision": e.decision,
                 "installed": catalog::is_installed(&st.paths.models, e),
                 "parts": catalog::part_count(e),
                 "vision": catalog::mmproj_for(e.id).is_some_and(|m| !m.hears_audio()),
@@ -1014,8 +1125,31 @@ fn a_chat_model_is_looked_for_where_it_was() {
 mod translate_tests;
 
 #[cfg(test)]
+#[path = "net_hardening_tests.rs"]
+mod net_hardening_tests;
+
+#[cfg(test)]
 #[path = "lora_http_tests.rs"]
 mod lora_http_tests;
 #[cfg(test)]
 #[path = "lora_train_http_tests.rs"]
 mod lora_train_http_tests;
+
+#[cfg(test)]
+#[test]
+fn a41_os_text_never_reaches_the_page() {
+    // the text of the OS (any language) goes away, the code stays; other messages are untouched
+    assert_eq!(without_os_text("Could not create the folder /x/Buriti: Permission denied (os error 13)"), "Could not create the folder /x/Buriti: OS error 13");
+    assert_eq!(without_os_text("O sistema n\u{e3}o pode encontrar o arquivo especificado. (os error 2)"), "OS error 2");
+    assert_eq!(without_os_text("write failed: disk full (os error 28) while saving"), "write failed: OS error 28 while saving");
+    assert_eq!(without_os_text("plain message"), "plain message");
+    assert_eq!(without_os_text("odd (os error x) text"), "odd (os error x) text");
+    assert_eq!(without_os_text("no close (os error 5"), "no close (os error 5");
+    let (code, body) = err500("open failed: Acesso negado. (os error 5)");
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, "open failed: OS error 5");
+    let e = std::io::Error::from_raw_os_error(2);
+    let t = io_kind_text(&e);
+    assert!(t.starts_with("not found") && t.contains("OS error 2") && t.is_ascii(), "{t}");
+    assert_eq!(io_kind_text(&std::io::Error::new(std::io::ErrorKind::Other, "secret C:\\path")), "could not be read");
+}

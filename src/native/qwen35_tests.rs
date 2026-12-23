@@ -9,6 +9,10 @@ use std::sync::Mutex;
 
 /// The planted defects are global: the tests that run the engine take turns.
 pub(crate) static LOCK: Mutex<()> = Mutex::new(());
+thread_local! {
+    /// A40 (Clef): while true on this thread, `write_gguf_tpl` names the architecture `clef` (per thread, so the other tests never see it).
+    static AS_CLEF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 fn lcg(s: &mut u64) -> f32 {
     *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -213,7 +217,8 @@ fn write_gguf_tpl(sp: Spec, w: &[T], path: &std::path::Path, sections: &[i32], t
         *t = 3;
     }
     let mut body = W(Vec::new(), 0);
-    let arch = ["qwen35", "qwen35moe", "qwen3next"][sp.kind as usize];
+    // A40 (Clef): the same tensors and keys under the architecture name `clef` (the Clef backbone is a Qwen3.5)
+    let arch = if AS_CLEF.with(|c| c.get()) { "clef" } else { ["qwen35", "qwen35moe", "qwen3next"][sp.kind as usize] };
     body.kv_str("general.architecture", arch);
     body.kv_u32(&format!("{arch}.block_count"), sp.n_layer as u32);
     body.kv_u32(&format!("{arch}.context_length"), 4096);
@@ -2339,5 +2344,89 @@ fn a34_the_qwen38_template_keeps_the_reasoning_only_after_the_last_real_query() 
     let text = m.tok.render_all(&ids);
     let want = "<|im_start|>user\nq1<|im_end|>\n<|im_start|>assistant\n<think>r1</think>\n\na1<|im_end|>\n<|im_start|>user\nq2<|im_end|>\n<|im_start|>assistant\n<think>\nr2\n</think>\n\na2<|im_end|>\n<|im_start|>user\n<tool_response>x</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n";
     assert_eq!(text, want, "after the last real query (the tool loop) the reasoning of an old assistant turn is re-written as a think block; before it the turn is left as it is (the synthetic arch is not a Qwen 3 family arch, so the older-turn drop is a different rule, tested with the real arch)");
+    let _ = std::fs::remove_file(&path);
+}
+
+// ------------------------------------------------------------------ A40: the Clef backbone (architecture `clef`, hidden rows of every position)
+
+fn clef_model(tag: &str) -> (Model, std::path::PathBuf) {
+    AS_CLEF.with(|c| c.set(true));
+    let (m, _w, path) = load_model(SMALL, 7, tag);
+    AS_CLEF.with(|c| c.set(false));
+    (m, path)
+}
+
+/// The hidden row the logits of a prefix are made from (what `want_logits` leaves in `s.xn`).
+fn prefix_row(m: &Model, ids: &[u32], k: usize) -> Vec<f32> {
+    let mut s = m.new_session(ids.len());
+    m.forward_batch(&mut s, &ids[..k], 0, true);
+    s.xn.clone()
+}
+
+/// A `clef` file loads as the Qwen3.5 backbone, and the row of EVERY position given by `q35_hidden_all` is, bit by bit, the row that
+/// gives the logits of the prefix that ends there (so it is after the output norm, in the right order, for the pieces of 64 tokens and
+/// for the one after them).
+#[test]
+fn a40_clef_backbone_rows_equal_the_rows_behind_the_logits_of_every_prefix() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, path) = clef_model("clefbb");
+    assert_eq!(m.gguf_meta().get("general.architecture").and_then(|v| v.as_str()), Some("clef"));
+    let ids = toks(70, 3); // pieces of 64 and 6
+    let n = SMALL.n_embd;
+    let hid = m.q35_hidden_all(&ids, &std::sync::atomic::AtomicBool::new(false)).expect("hidden rows");
+    assert_eq!(hid.len(), ids.len() * n);
+    for k in [1usize, 2, 5, 33, 63, 64, 65, 70] {
+        let want = prefix_row(&m, &ids, k);
+        assert!(same_bits(&hid[(k - 1) * n..k * n], &want), "the hidden row of position {} is not the row behind the logits of the prefix", k - 1);
+    }
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The same file under the name `qwen35` gives the same rows: the architecture name changes nothing of the arithmetic.
+#[test]
+fn a40_clef_backbone_equals_the_qwen35_file_of_the_same_weights() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (c, cpath) = clef_model("clefsame_a");
+    let (q, _w, qpath) = load_model(SMALL, 7, "clefsame_b");
+    let ids = toks(20, 9);
+    let off = std::sync::atomic::AtomicBool::new(false);
+    let (a, b) = (c.q35_hidden_all(&ids, &off).unwrap(), q.q35_hidden_all(&ids, &off).unwrap());
+    assert!(same_bits(&a, &b));
+    drop((c, q));
+    let _ = std::fs::remove_file(&cpath);
+    let _ = std::fs::remove_file(&qpath);
+}
+
+/// An empty input, a token outside the vocabulary, a cancelled call and a model that is not Qwen3.5 are refused with a message, never a panic.
+#[test]
+fn a40_clef_backbone_refusals() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, path) = clef_model("clefref");
+    let off = std::sync::atomic::AtomicBool::new(false);
+    assert!(m.q35_hidden_all(&[], &off).unwrap_err().contains("no tokens"));
+    assert!(m.q35_hidden_all(&[1, 99_999], &off).unwrap_err().contains("outside the vocabulary"));
+    let on = std::sync::atomic::AtomicBool::new(true);
+    assert_eq!(m.q35_hidden_all(&toks(5, 1), &on).unwrap_err(), "cancelled");
+    drop(m);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Teeth: the raw residual stream (400), the output norm without its weight (401) and the rows of a piece in reverse order (402) are each caught.
+#[test]
+fn a40_clef_backbone_planted_bugs_are_caught() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (m, path) = clef_model("clefplant");
+    let ids = toks(70, 3);
+    let n = SMALL.n_embd;
+    let off = std::sync::atomic::AtomicBool::new(false);
+    for plant in [400u32, 401, 402] {
+        PLANT.store(plant, Relaxed);
+        let hid = m.q35_hidden_all(&ids, &off).unwrap();
+        PLANT.store(0, Relaxed);
+        let caught = [1usize, 5, 33, 64, 70].iter().any(|&k| !same_bits(&hid[(k - 1) * n..k * n], &prefix_row(&m, &ids, k)));
+        assert!(caught, "planted {plant} was not caught");
+    }
+    drop(m);
     let _ = std::fs::remove_file(&path);
 }

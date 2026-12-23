@@ -89,6 +89,7 @@ mod dsv41;
 pub(crate) use tokenizer::Tokenizer;
 mod ucat;
 mod gptoss;
+pub(crate) mod clef; // (A40) Cloudflare Clef decision models: the joint schema head and the backbone driver (Qwen3.5 engine, arch `clef`)
 pub(crate) mod muse; // Muse Glimmer chat format and output splitter (ROADMAP item 128, experimental)
 pub(crate) mod whisper;
 pub(crate) mod mla;

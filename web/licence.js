@@ -76,7 +76,7 @@ function licenceBox(license, id, url) {
     n.status === "limits" ? h("span", { class: "chip warn" }, t("lic_badge")) : null,
     n.keys.map((k) => h("div", { class: "hint" }, t(k))),
     n.status !== "none" ? h("div", { class: "hint lic-risk" }, t("lic_risk")) : null,
-    url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("lic_read") + " (" + license + ")") : null);
+    url ? h("a", { href: safeHref(url), target: "_blank", rel: "noopener noreferrer" }, t("lic_read") + " (" + license + ")") : null);
 }
 
 // The same block for a screen that only has an id (document search, "Help us"): looked up in the model lists the page already has.

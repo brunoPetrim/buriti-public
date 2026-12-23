@@ -473,7 +473,7 @@ impl Sampler {
         self.sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
         let mb = |b: u64| b / 1_048_576;
         let total = self.sys.total_memory();
-        let avail = self.sys.available_memory();
+        let avail = crate::memavail::available_bytes(&self.sys);
         let cpus = self.sys.cpus();
         let load = if cpus.is_empty() { None } else { Some(cpus.iter().map(|c| f64::from(c.cpu_usage())).sum::<f64>() / cpus.len() as f64) };
         let clocks: Vec<u64> = cpus.iter().map(|c| c.frequency()).filter(|f| *f > 0).collect();

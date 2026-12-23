@@ -212,7 +212,7 @@ test("wiring: the menu button, the screen, the script, the routes and the langua
   assert.ok(INDEX.indexOf('id="t-cli"') < INDEX.indexOf('id="t-cmp"') && INDEX.indexOf('id="t-cmp"') < INDEX.indexOf('id="t-rec"'), "after Buriti CLI, before Recipes");
   assert.ok(INDEX.includes('<section id="s-cmp"') && INDEX.includes('<div id="cmp-screen"></div>'));
   assert.ok(INDEX.includes('<script src="/compare.js"></script>'));
-  assert.equal((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);
+  assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3);
   assert.ok(INDEX.includes('if (typeof cmpRelang === "function") cmpRelang();'));
   const server = LF(fs.readFileSync(path.join(ROOT, "src", "server.rs"), "utf8"));
   assert.ok(server.includes('.route("/compare.js", get(|| async { js(web!("compare.js")) }))'));

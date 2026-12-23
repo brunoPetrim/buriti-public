@@ -593,7 +593,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     };
     // Qwen3.5, Qwen3.5 MoE and Qwen3-Next (D167): Gated DeltaNet layers keep a recurrent state instead of a KV cache; every
     // `full_attention_interval`-th layer is attention (4 when the file does not say, as in the own engine: the Qwen3-Next header has no key)
-    let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
+    let interval = if matches!(name.as_str(), "qwen35" | "qwen35moe" | "qwen3next" | "qwen4exp" | "clef") { get("full_attention_interval").and_then(|v| v.as_u64()).unwrap_or(4).max(1) as usize } else { 0 };
     // Gemma 4 (D243 draft): the layer kinds come from a bool array, the head dimension differs per kind (`key_length_swa` for the sliding ones),
     // and the last `shared_kv_layers` layers read another layer's cache and keep none
     // Liquid (A24): LFM3 lists its sliding layers in `attention.sliding_window_pattern` (bools); an LFM2 file with `attention.sliding_window` > 0 slides in every attention layer

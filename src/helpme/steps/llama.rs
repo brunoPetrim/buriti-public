@@ -69,6 +69,11 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
     j.line("llama", "Method: both engines run plain greedy (repeat penalty 1, top_k 1) with the same prompts; the speed is measured one engine after the other (one model in memory at a time), NOT interleaved: the computer may have warmed up in between.");
     let threads = same_threads(saved.threads);
     j.line("llama", &format!("Speed, both engines: {threads} threads; 3 prompts of the same text, each starting with its own number, so that only the first tokens of the chat template can come from a cache (llama.cpp is also asked for none); prefill = prompt tokens / time to the first piece of text (template and tokenizing included); generation = from the first to the last piece of text. The own engine keeps its default speculative decoding (prompt lookup), which can change its generation speed."));
+    if !done.iter().any(|(_, o)| o.loaded && !o.neutral.is_empty()) {
+        // found in the first report of a Mac with only an MLX folder: the section showed the method and nothing else
+        j.item("llama", Status::Skipped, "comparison with llama.cpp", "no GGUF model was tested in this battery, and the comparison runs only on GGUF models (an MLX folder is not compared with llama.cpp): tick a GGUF model as well", None);
+        return;
+    }
     let fixed = golden::fixed();
     let mut first = true;
     for (m, own) in done.iter().filter(|(_, o)| o.loaded && !o.neutral.is_empty()) {
@@ -139,6 +144,23 @@ pub async fn run(ctx: &Ctx, done: &[(ModelRef, Outcome)], saved: &Settings) {
                     let cmp = golden::compare_tokens(&p.id, own_toks, &c.tokens);
                     match cmp.first_divergence {
                         None => j.item("llama", Status::Pass, &format!("greedy continuation, '{}'", p.id), &format!("the same {} tokens (largest log-probability difference before the end {:.4})", cmp.run_tokens, cmp.max_abs_dlogprob_before), g),
+                        // the common part is identical and only the length differs: say so, with both lengths, instead of "differs at token N of N"
+                        // llama.cpp also reports the end-of-turn token as one more token (seen on 2026-12-23: 7 against 8 on answers that end by themselves, the
+                        // first 7 identical): one extra token at the end of an otherwise identical answer is the same answer
+                        Some(n) if n == cmp.golden_tokens && cmp.run_tokens == cmp.golden_tokens + 1 => j.item(
+                            "llama",
+                            Status::Pass,
+                            &format!("greedy continuation, '{}'", p.id),
+                            &format!("the same {n} tokens (llama.cpp also counts the end-of-turn token, one more; largest log-probability difference before the end {:.4})", cmp.max_abs_dlogprob_before),
+                            g,
+                        ),
+                        Some(n) if n == cmp.golden_tokens.min(cmp.run_tokens) && cmp.golden_tokens != cmp.run_tokens => j.item(
+                            "llama",
+                            Status::Finding,
+                            &format!("greedy continuation, '{}'", p.id),
+                            &format!("the first {n} tokens are the same, then one engine stops: the own engine gave {} tokens, llama.cpp {} (the end-of-turn token may be counted by one of them)", cmp.golden_tokens, cmp.run_tokens),
+                            g,
+                        ),
                         Some(n) => j.item(
                             "llama",
                             Status::Finding,

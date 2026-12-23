@@ -39,7 +39,7 @@ pub(crate) static OVERRIDES: Mutex<Vec<(u16, Option<Arc<dyn ImageBackend>>)>> = 
 
 /// The backend a test server uses (`Some(None)` = none, the "not ready" case).
 pub fn override_for(port: u16) -> Option<Option<Arc<dyn ImageBackend>>> {
-    OVERRIDES.lock().unwrap().iter().find(|(p, _)| *p == port).map(|(_, b)| b.clone())
+    OVERRIDES.lock().unwrap().iter().rev().find(|(p, _)| *p == port).map(|(_, b)| b.clone())
 }
 
 struct Idle;
@@ -582,7 +582,7 @@ async fn not_enough_free_memory_is_refused_with_the_numbers_before_the_engine_is
     // a small computer: the small model no longer fits either
     RAM_OVERRIDE.lock().unwrap().push((r.port, 1500, Some(1000)));
     r.install(tiny());
-    // the FIRST override of the port wins in `ram_now`: replace it
+    // the LAST override of the port wins in `ram_now`; the earlier one is dropped here only to keep the list short
     RAM_OVERRIDE.lock().unwrap().retain(|(p, t, _)| *p != r.port || *t == 1500);
     let c = r.getj("/imagegen/catalog").await;
     assert_eq!(c["entries"].as_array().unwrap().iter().find(|e| e["id"] == "test-tiny").unwrap()["fit"]["verdict"], "no_fit");

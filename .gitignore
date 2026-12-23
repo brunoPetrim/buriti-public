@@ -2,3 +2,21 @@
 /buriti-data
 
 ci-out/
+
+# SUP-15 (2026-12-22): things that must never be staged by a careless `git add -A`
+*.gguf
+!tools/fixtures/synth/*.gguf
+key.bin
+api-key.txt
+cli-session-*.json
+instance.lock
+.env
+.env.*
+*.log
+!tools/fixtures/verdict/*.log
+# editing leftovers (the export refuses them too)
+*.bak
+*.orig
+*.rej
+*~
+night/*.log

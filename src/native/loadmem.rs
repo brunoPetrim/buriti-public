@@ -31,7 +31,7 @@ pub(crate) fn event(_kind: char, _off: usize) {
 fn free_ram() -> u64 {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
-    sys.available_memory()
+    crate::memavail::available_bytes(&sys)
 }
 
 /// What a load cost, in bytes.
@@ -70,7 +70,7 @@ impl LoadMeter {
                 let last = seen.load(Ordering::Acquire);
                 sys.refresh_memory();
                 sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-                peak.free_lowest = peak.free_lowest.min(sys.available_memory());
+                peak.free_lowest = peak.free_lowest.min(crate::memavail::available_bytes(&sys));
                 peak.rss_highest = peak.rss_highest.max(sys.process(pid).map_or(0, |p| p.memory()));
                 if last {
                     return peak;

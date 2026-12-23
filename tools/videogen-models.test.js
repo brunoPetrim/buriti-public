@@ -56,6 +56,7 @@ function makeDoc() {
 }
 function cut(re, what) { const m = re.exec(INDEX); assert.ok(m, what + " is missing from web/index.html"); return m[0]; }
 const PAGE_FUNCS = [
+  cut(/^function safeHref\(u\) \{[\s\S]*?\n\}/m, "safeHref()"),
   cut(/^function h\(tag, props = \{\}, \.\.\.kids\) \{[\s\S]*?\n\}/m, "h()"),
   cut(/^async function api\(path, opts = \{\}\) \{[\s\S]*?\n\}/m, "api()"),
   cut(/^const post = [^\r\n]*/m, "post()"),
@@ -291,7 +292,7 @@ test("wiring: a fifth sub-tab in the Models page, phone order, script loaded, ro
   assert.match(INDEX, /id="mt-vid"[^>]*aria-controls="mp-vid"[^>]*data-i18n="vid_tab"/);
   assert.match(INDEX, /<div id="mp-vid" role="tabpanel" aria-labelledby="mt-vid" hidden><\/div>/);
   assert.ok(!/<section[^>]*id="mp-vid"/.test(INDEX), "no <section> inside the screen");
-  assert.match(INDEX, /const MLX_SUBS = \["gguf", "mlx", "st", "img", "vid"\]/);
+  assert.match(INDEX, /const MLX_SUBS = \["gguf", "mlx", "st", "img", "vid", "aud"\]/);
   assert.match(INDEX, /\$\("mt-vid"\)\.onclick = \(\) => mlxTap\("vid"\);/);
   assert.match(INDEX, /#mt-vid \{ order:9; \} #mp-vid \{ order:10; \}/, "phone: the tab is a section after the image one");
   assert.match(INDEX, /typeof vidRelang === "function"\) vidRelang\(\)/);
@@ -299,7 +300,7 @@ test("wiring: a fifth sub-tab in the Models page, phone order, script loaded, ro
   const srv = fs.readFileSync(path.join(__dirname, "..", "src", "server.rs"), "utf8"), dev = fs.readFileSync(path.join(__dirname, "..", "src", "webdev.rs"), "utf8");
   assert.ok(srv.includes('.route("/videogen.js", get(|| async { js(web!("videogen.js")) }))'));
   assert.ok(dev.includes('"videogen.js"'));
-  // arrows and End walk through five tabs: the tab list is MLX_SUBS (last = vid)
+  // arrows and End walk through six tabs: the tab list is MLX_SUBS (last = aud)
   assert.match(INDEX, /mlxSub\(MLX_SUBS\[MLX_SUBS\.length - 1\], true\)/);
 });
 
@@ -307,7 +308,7 @@ test("phone: the tab bar logic of the page opens and closes the video section li
   const sub = cut(/^function mlxSub\(name, focus\) \{[\s\S]*?\n\}/m, "mlxSub()");
   const tap = cut(/^function mlxTap\(n\) \{[\s\S]*?\n\}/m, "mlxTap()");
   const mk = (id) => ({ id, hidden: true, a: {}, tabIndex: 0, setAttribute(k, v) { this.a[k] = v; }, removeAttribute(k) { delete this.a[k]; }, focus() {} });
-  const subs = ["gguf", "mlx", "st", "img", "vid"], els = {};
+  const subs = ["gguf", "mlx", "st", "img", "vid", "aud"], els = {};
   for (const n of subs) { els["mt-" + n] = mk("mt-" + n); els["mp-" + n] = mk("mp-" + n); }
   const phone = { matches: true };
   const ctx = { MLX_SUBS: subs, MLX_SUB: "gguf", MLX_PHONE: phone, $: (id) => els[id] };

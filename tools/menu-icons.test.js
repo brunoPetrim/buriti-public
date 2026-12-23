@@ -13,20 +13,20 @@ const between = (s, a, b) => { const i = s.indexOf(a); assert.ok(i >= 0, "missin
 
 function check(html) {
   const nav = between(html, '<nav id="mainnav"', "</nav>");
-  assert.ok(!nav.includes("t-cfg") && !nav.includes("t-help") && !nav.includes("t-lora") && !nav.includes("t-cli") && !nav.includes("t-api") && !nav.includes("t-rec") && !nav.includes("t-cmp") && !nav.includes("t-img") && !nav.includes("t-vid"), "Create image, Create video, Settings, Help, Recipes, Customize, Buriti Code and Buriti CLI are icons, not in the main menu");
+  assert.ok(!nav.includes("t-cfg") && !nav.includes("t-help") && !nav.includes("t-lora") && !nav.includes("t-cli") && !nav.includes("t-api") && !nav.includes("t-rec") && !nav.includes("t-cmp") && !nav.includes("t-img") && !nav.includes("t-vid") && !nav.includes("t-aud"), "Create image, Create video, Create audio, Settings, Help, Recipes, Customize, Buriti Code and Buriti CLI are icons, not in the main menu");
   for (const id of ["t-chat", "t-models"]) assert.ok(nav.includes('id="' + id + '"'), id + " stays in the menu");
   const panel = between(html, '<div class="grow" id="morepanel">', 'id="pillbox"');
-  for (const [id, key] of [["t-api", "tab_api"], ["t-cli", "cli_tab"], ["t-img", "img_screen_tab"], ["t-vid", "vid_screen_tab"], ["t-cmp", "cmp_models_tip"], ["t-rec", "rec_tab"], ["t-lora", "cust_tab"], ["t-cfg", "tab_cfg"], ["t-help", "tab_help"]]) {
+  for (const [id, key] of [["t-api", "tab_api"], ["t-cli", "cli_tab"], ["t-img", "img_screen_tab"], ["t-vid", "vid_screen_tab"], ["t-aud", "aud_screen_tab"], ["t-cmp", "cmp_models_tip"], ["t-rec", "rec_tab"], ["t-lora", "cust_tab"], ["t-cfg", "tab_cfg"], ["t-help", "tab_help"]]) {
     const re = new RegExp('<span class="tipbox"><button id="' + id + '" class="btn sec sm navicon" type="button" data-i18n-aria="' + key + '" aria-describedby="' + id + '-tip"><svg [^>]*aria-hidden="true"[\\s\\S]*?</svg></button><span id="' + id + '-tip" class="tip" role="tooltip" data-i18n="' + key + '"></span></span>');
     assert.ok(re.test(panel), id + ": icon button with tooltip in #morepanel");
     assert.ok(!new RegExp('id="' + id + '"[^>]*data-i18n="').test(panel), id + ": no text in the icon button");
   }
   // order: before the theme and network buttons
   const pos = (id) => panel.indexOf('id="' + id + '"');
-  assert.ok(pos("t-api") >= 0 && pos("t-api") < pos("t-cli") && pos("t-cli") < pos("t-img") && pos("t-img") < pos("t-vid") && pos("t-vid") < pos("t-cmp") && pos("t-cmp") < pos("t-rec") && pos("t-rec") < pos("t-lora") && pos("t-lora") < pos("lan-btn") && pos("lan-btn") < pos("t-cfg") && pos("t-cfg") < pos("theme") && pos("theme") < pos("t-help") && pos("t-help") < pos("lang"), "order");
+  assert.ok(pos("t-api") >= 0 && pos("t-api") < pos("t-cli") && pos("t-cli") < pos("t-img") && pos("t-img") < pos("t-vid") && pos("t-vid") < pos("t-aud") && pos("t-aud") < pos("t-cmp") && pos("t-cmp") < pos("t-rec") && pos("t-rec") < pos("t-lora") && pos("t-lora") < pos("lan-btn") && pos("lan-btn") < pos("t-cfg") && pos("t-cfg") < pos("theme") && pos("theme") < pos("t-help") && pos("t-help") < pos("lang"), "order");
   // the screens still point at the buttons and the tab code still drives them
   assert.ok(html.includes('<section id="s-cfg" aria-labelledby="t-cfg">') && html.includes('<section id="s-help" aria-labelledby="t-help">'), "aria-labelledby");
-  assert.ok(html.includes('for (const n of ["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);'), "click handlers");
+  assert.ok(html.includes('for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);'), "click handlers");
   assert.ok(html.includes('$("t-" + n).setAttribute("aria-current", "true")'), "aria-current");
   assert.ok(html.includes('function tabName(n) { const b = $("t-" + n); return b.textContent || b.getAttribute("aria-label") || ""; }'), "name of an icon tab");
   assert.ok(html.includes('document.title = "Buriti — " + tabName(name);'), "title from the name");
@@ -48,7 +48,7 @@ test("tab() marks the icon buttons like the others (DOM stub)", () => {
   const src = between(INDEX, "function tabName(n)", "// aviso curto");
   const els = {};
   const mk = (id, text) => { const cl = new Set(); els[id] = { textContent: text, attrs: {}, classList: { toggle: (c, on) => (on ? cl.add(c) : cl.delete(c)), has: (c) => cl.has(c), contains: (c) => cl.has(c) }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return this.attrs[k] || null; } }; };
-  for (const n of ["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) { mk("s-" + n, ""); mk("t-" + n, n === "cfg" || n === "help" || n === "api" || n === "cli" || n === "lora" || n === "img" || n === "vid" ? "" : n); }
+  for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) { mk("s-" + n, ""); mk("t-" + n, n === "cfg" || n === "help" || n === "api" || n === "cli" || n === "lora" || n === "img" || n === "vid" ? "" : n); }
   els["t-cfg"].attrs["aria-label"] = "Settings"; els["t-help"].attrs["aria-label"] = "Help";
   const document = { body: { classList: { toggle() {} } }, title: "", querySelectorAll: () => [] };
   const f = new Function("$", "document", "window", src + "; return tab;");

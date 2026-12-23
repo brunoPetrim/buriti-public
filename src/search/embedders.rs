@@ -27,7 +27,7 @@ pub fn recommend(ram_total_mb: u64, llama_ready: bool) -> &'static str {
 }
 
 pub fn entries() -> impl Iterator<Item = &'static CatalogEntry> {
-    CATALOG.iter().filter(|e| e.embedding && !e.rerank)
+    CATALOG.iter().filter(|e| e.embedding && !e.rerank && !e.decision)
 }
 
 /// The file used when the user does not choose: `BURITI_EMBED_MODEL` if it is there, else the recommended model if installed,

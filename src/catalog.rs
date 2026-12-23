@@ -40,6 +40,9 @@ pub struct CatalogEntry {
     /// reranker (`/v1/rerank`, D152): always also `embedding: true` so every "not a chat model" rule applies, but it is never an
     /// embedder for the document search
     pub rerank: bool,
+    /// decision model (A40, D491: Cloudflare Clef): scores typed questions in one pass and writes no text (`/v1/systemone`). Always also `embedding: true`
+    /// so every "not a chat model" rule applies, but it is never an embedder for the document search and never a reranker
+    pub decision: bool,
 }
 
 pub const CATALOG: &[CatalogEntry] = &[
@@ -66,6 +69,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen2.5-0.5b",
@@ -90,6 +94,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-0.6b",
@@ -114,6 +119,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3.5-0.8b",
@@ -138,6 +144,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3.5-2b",
@@ -162,6 +169,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // 2026-12-13 (HF survey, ROADMAP "Hugging Face survey of 2026-12-13", batch A): size and SHA-256 read from the X-Linked-Size and
     // X-Linked-ETag headers of the files; the rest from the model cards. Compared with llama.cpp on 2026-12-14 (D247, D248): Qwen 3.5 4B and 9B, Jan and
@@ -189,6 +197,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3.5-9b",
@@ -213,6 +222,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A21 (item 10): AI Singapore's fine-tune of Qwen3.5 9B (arch qwen35, which the own engine runs). Size and SHA-256 from the official aisingapore GGUF
     // repo tree (2026-12-18); languages, MIT licence and 262,144 context from its card. 5.78 GB is above the 5 GB limit of the developers' machine:
@@ -241,6 +251,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "minicpm5-2b",
@@ -265,6 +276,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "sea-lion-v4-4b",
@@ -289,6 +301,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "granite-4.2-3b",
@@ -313,6 +326,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "smollm3-3b",
@@ -337,6 +351,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "nanbeige4.3-3b",
@@ -361,6 +376,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "lfm2.5-1.2b",
@@ -385,6 +401,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "ling-3.0-tiny",
@@ -409,6 +426,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A28 (item 128): Muse Glimmer 1.5 30B, the official Meta INT4 Q4_K file (size and SHA-256 from the Hub tree API on 2026-12-20); never run on the real file
     CatalogEntry {
@@ -434,6 +452,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A34 (item 131): Nemotron 3.5 Lightning 30B-A3B, two quantizations. Sizes and SHA-256 from the Hub API (`?blobs=true`) on 2026-12-21 (ggml-org Q4_0, unsloth UD-Q4_K_M).
     // EXPERIMENTAL (NATIVE_EXPERIMENTAL): the Mamba-2 hybrid engine was written from the llama.cpp sources and checked on tiny synthetic models only; the real file (18.9 GB and up)
@@ -461,6 +480,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "nemotron-3.5-lightning-ud-q4-k-m",
@@ -485,6 +505,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "lfm3-1.7b",
@@ -509,6 +530,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "lfm2.5-1.2b-q8",
@@ -533,6 +555,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "lfm3-1.7b-q8",
@@ -557,6 +580,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A35 (item 99): LFM2-MoE rows, EXPERIMENTAL (native: false); sizes and SHA-256 from the Hugging Face API (blobs=true, lfs.sha256) on 2026-12-21; never run on the real files
     CatalogEntry {
@@ -582,6 +606,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "lfm2.5-8b-a1b",
@@ -606,6 +631,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "lfm2.5-24b-a2b",
@@ -630,6 +656,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "ornith-1.5-9b",
@@ -654,6 +681,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gigachat3.1-10b",
@@ -678,6 +706,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "minicpm5-1b",
@@ -702,6 +731,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "jan-v3.5-4b",
@@ -726,6 +756,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma3-1b",
@@ -750,6 +781,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "llama3.2-1b",
@@ -774,6 +806,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D235: compared with llama.cpp on 2026-12-11 (token ids, logits on the F16 control and on the quantized file): passed, so native
     CatalogEntry {
@@ -799,6 +832,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D234: comparison pending; the file has no chat template, the engine uses the Vicuna format
     CatalogEntry {
@@ -824,6 +858,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D234: comparison pending; community GGUF (21world), no chat template, Vicuna format
     CatalogEntry {
@@ -849,6 +884,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-1.7b",
@@ -873,6 +909,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // Official Qwen GGUF (Apache 2.0, not gated; size and SHA-256 from X-Linked-Size/X-Linked-ETag, 2026-12-19). `native: true` because the
     // architecture (qwen2) is the one of the validated 0.5B Instruct and 1.5B Coder; THIS file was not downloaded nor compared with llama.cpp.
@@ -899,6 +936,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen2.5-coder-1.5b",
@@ -923,6 +961,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // Versão BASE (não Instruct) do Coder: a melhor para autocompletar (FIM) no editor. O Qwen não publica GGUF do base;
     // o arquivo é o Q8_0 OFICIAL da organização do llama.cpp (ggml-org), Apache 2.0, sem acesso restrito (tamanho e
@@ -955,6 +994,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen2.5-1.5b",
@@ -979,6 +1019,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "starcoder2-3b",
@@ -1007,6 +1048,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "granite-3.1-3b-moe",
@@ -1031,6 +1073,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma2-2b",
@@ -1057,6 +1100,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "llama3.2-3b",
@@ -1081,6 +1125,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "phi-3.1-mini",
@@ -1105,6 +1150,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "phi-3.5-mini",
@@ -1129,6 +1175,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "phi-4-mini",
@@ -1153,6 +1200,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma3-4b",
@@ -1177,6 +1225,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma4-e2b",
@@ -1201,6 +1250,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma4-e4b",
@@ -1225,6 +1275,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma4-12b",
@@ -1249,6 +1300,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A20 draft: Gemma 4 26B-A4B (mixture of experts), Google's own QAT Q4_0 file (Apache 2.0 repository, not gated). Size and SHA-256 from the Hugging Face
     // tree API (read 2026-12-17). Nothing ran on the real file (14.4 GB, above the 5 GB limit of the development machine): experimental until a comparison.
@@ -1275,6 +1327,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-4b",
@@ -1299,6 +1352,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "olmoe-1b-7b",
@@ -1323,6 +1377,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "mistral-7b-v0.3",
@@ -1347,6 +1402,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "starcoder2-7b",
@@ -1373,6 +1429,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen2.5-7b",
@@ -1397,6 +1454,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "llama3.1-8b",
@@ -1421,6 +1479,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-8b",
@@ -1445,6 +1504,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "gemma2-9b",
@@ -1471,6 +1531,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen2.5-coder-7b",
@@ -1495,6 +1556,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "mistral-nemo-12b",
@@ -1521,6 +1583,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "starcoder2-15b-instruct",
@@ -1548,6 +1611,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "phi-4",
@@ -1572,6 +1636,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "mistral-small-24b",
@@ -1598,6 +1663,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-30b-moe",
@@ -1622,6 +1688,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D99: audio model (llama.cpp only for now). Size and SHA-256 from the Hugging Face tree API (2026-11-30). `min_ram_gb`
     // is an ESTIMATE (2.5 GB model + 0.7 GB audio encoder + context), not measured.
@@ -1648,6 +1715,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "smolvlm-500m",
@@ -1672,6 +1740,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D105: Qwen3-VL on the own engine, not yet compared with llama.cpp (hence `native: false`). Sizes and SHA-256 of the
     // official Qwen/Qwen3-VL-2B-Instruct-GGUF files (Hugging Face tree API, checked against the downloaded files, 2026-11-30).
@@ -1699,6 +1768,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D125 (2026-12-01): six entries added from files downloaded and SHA-256 checked after download.
     // Sizes and SHA-256 come from the Hugging Face API (`?blobs=true`, LFS hash) and match the downloaded files.
@@ -1732,6 +1802,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // Granite Docling 258M (IBM, Apache 2.0): converts a page image into structured "DocTags". The text part is the
     // `llama` architecture and the encoder is `idefics3` (the same family as SmolVLM, which the own engine reads), but the
@@ -1759,6 +1830,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // TranslateGemma 4B (Google, Gemma Terms of Use). The official `google/translategemma-4b-it` repository is gated
     // (manual approval); this is an UNOFFICIAL community conversion (bullerwins) that is not gated. Architecture `gemma3`
@@ -1789,6 +1861,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: true,
         rerank: false,
+        decision: false,
     },
     // EmbeddingGemma 300M (Google, Gemma Terms of Use): embeddings, architecture `gemma-embedding` (not in the own
     // engine). Official ggml-org conversion, not gated. Context 2048 tokens; mean pooling.
@@ -1815,6 +1888,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // BGE-M3 (BAAI, MIT): multilingual embeddings, architecture `bert` (XLM-RoBERTa; not in the own engine). Official
     // ggml-org conversion of the dense vectors only (no sparse or multi-vector output). Context 8192 tokens.
@@ -1841,6 +1915,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A24 (item 12): the three small English embedders (BERT, WordPiece vocabulary, 512 tokens). Community GGUF conversions of the official
     // models, Q8_0; sizes and SHA-256 read from the Hub (X-Linked-ETag) on 2026-12-18. All three licences are open for every user
@@ -1870,6 +1945,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "all-minilm-l6-v2",
@@ -1894,6 +1970,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "mxbai-embed-large-v1",
@@ -1918,6 +1995,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // Rerankers (D152): given a question and passages, they score each pair. Both Apache 2.0 (read from the model cards).
     // Qwen3-Reranker runs in the own engine (yes/no logits of a decoder); bge-reranker-v2-m3 is a cross-encoder (`bert`, only llama.cpp).
@@ -1944,6 +2022,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: true,
+        decision: false,
     },
     // Qwen3-Reranker 4B (A19): same family and same scorer as the 0.6B (rerank.rs does not depend on the size). The Qwen team publishes no GGUF;
     // this is a community llama.cpp conversion (dean2155, gguf-my-repo), size and LFS SHA-256 read from the Hub tree listing on 2026-12-17,
@@ -1972,6 +2051,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: true,
+        decision: false,
     },
     // A21 (item 4): the 8B twin of the entry above; data only. 8.71 GB: it cannot be run or checked under the owner's 5 GB per-file machine limit
     // (CLAUDE.md), so it has never been loaded by the Buriti developers. Community llama.cpp conversion (dean2155, gguf-my-repo); size and LFS
@@ -2000,6 +2080,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: true,
+        decision: false,
     },
     CatalogEntry {
         id: "bge-reranker-v2-m3",
@@ -2024,6 +2105,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: true,
         translation: false,
         rerank: true,
+        decision: false,
     },
     // gpt-oss 20B (OpenAI, Apache 2.0 + usage policy; not gated). Official ggml-org conversion, MXFP4 (the model's own
     // 4-bit format; there is no smaller file). 20.9B parameters, mixture of experts (3.6B active). The file is 12.1 GB,
@@ -2055,6 +2137,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D141: DeepSeek-R1 distills (Qwen 2.5 and Llama 3.1 bases). The own engine writes their chat template since D155. The Qwen 1.5B is native (D155: F16 logits within 0.0011 of llama.cpp, top-10 identical, 2026-12-04) and so is the Llama 8B (D170: token ids, chat ids and Q8_0 and Q4_K_M logits compared with llama.cpp); the Qwen 14B was not compared, so it stays false.
     CatalogEntry {
@@ -2080,6 +2163,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "deepseek-r1-distill-llama-8b",
@@ -2104,6 +2188,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "deepseek-r1-distill-qwen-14b",
@@ -2128,6 +2213,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // v1 (D223 draft): two more DeepSeek-R1 distills. native false until the owner authorizes the llama.cpp comparison (tools/compare-deepseek-r1-new.ps1); then flip native to true and fix the sentence "Runs through llama.cpp" of the description (and the m_* keys).
     CatalogEntry {
@@ -2153,6 +2239,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "deepseek-r1-distill-qwen-7b",
@@ -2177,6 +2264,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D141: very large models, data only (native false, nothing tested at this size). Split files: see SPLITS.
     CatalogEntry {
@@ -2202,6 +2290,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "glm-5.3-flash-iq1s",
@@ -2226,6 +2315,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "glm-5.3-flash",
@@ -2250,6 +2340,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "glm-5.3-iq1s",
@@ -2274,6 +2365,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen4-35b-a3b",
@@ -2298,6 +2390,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen4-35b-a3b-iq2",
@@ -2322,6 +2415,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen4-35b-a3b-iq1s",
@@ -2346,6 +2440,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D239 (2026-12-12): large models, data only (native false, nothing tested at this size on this machine). Studies ms1 and ms2.
     CatalogEntry {
@@ -2371,6 +2466,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3.8-27b-q2",
@@ -2395,6 +2491,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "devstral-small-2-24b",
@@ -2419,6 +2516,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "devstral-small-2-24b-q3",
@@ -2443,6 +2541,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-coder-next",
@@ -2467,6 +2566,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "qwen3-coder-next-iq1s",
@@ -2491,6 +2591,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "deepseek-v4.1-flash-iq1s",
@@ -2515,6 +2616,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "laguna-s-2.1-iq1s",
@@ -2539,6 +2641,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "laguna-s-2.1",
@@ -2563,6 +2666,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // D240 (2026-12-12): models the own engine learned to run in this round (Ministral 3, DeepSeek V2 Lite, Laguna XS 2.1); `native: false`, experimental state.
     CatalogEntry {
@@ -2588,6 +2692,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "ministral-3-8b",
@@ -2612,6 +2717,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "ministral-3-14b",
@@ -2636,6 +2742,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "deepseek-v2-lite-chat",
@@ -2660,6 +2767,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "deepseek-coder-v2-lite",
@@ -2684,6 +2792,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "laguna-xs-2.1",
@@ -2708,6 +2817,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "laguna-xs-2.1-iq1s",
@@ -2732,6 +2842,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     // A24 (item 10): Kimi K3 (data only; the 466 GB file cannot be run or tested here) and the two Nemotron 3.5 Bolt rows (the gemma4 architecture of the own engine).
     CatalogEntry {
@@ -2757,6 +2868,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "nemotron-bolt-e2b",
@@ -2781,6 +2893,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
     },
     CatalogEntry {
         id: "nemotron-bolt-e4b",
@@ -2805,6 +2918,115 @@ pub const CATALOG: &[CatalogEntry] = &[
         embedding: false,
         translation: false,
         rerank: false,
+        decision: false,
+    },
+    // A40 / D491 (2026-12-22): Cloudflare Clef decision models, added as EXPERIMENTAL data rows at the owner's request (the owner asked for Clef 27B and Clef 2 57B as
+    // experimental and for Clef-Flash to be implemented). Official ggml-org conversions; sizes and SHA-256 from the Hugging Face tree API and the X-Linked-Size /
+    // X-Linked-ETag headers on 2026-12-22. Licences read on the model cards: Apache 2.0 for the three models and for their bases (Qwen3.5 9B, Qwen3.8 27B, Qwen4-35B-A3B).
+    // `decision: true` rows are not chat models (they also carry `embedding: true`), never an embedder, never a reranker. Never `native: true` without a real comparison.
+    // The projector files (mmproj Q8_0: Flash 624,229,728 bytes sha256 9dd8bc279f57d33b0697d4d0fe900fe751a24c9e3d30ab90969d4714ffc0722d; 27B 629,247,456 bytes
+    // 744ad2db24c336fc9120dd5ba06344c0601b9efd365fe96be01ce5c4e6ab64cf; Clef 2 614,194,400 bytes 55bb5028c727402742f3b0169939fa7d7a9e15a498e64151a6b67fd88b3d6557) are NOT
+    // in MMPROJ on purpose: the own engine reads no pictures for these models yet and MMPROJ rows are downloaded with the model, so they would be 0.6 GB of dead weight.
+    // Above the "Nos ajude" download cut (about 2.5 GB), so no golden and no battery entry; above the CI disk budget, so not in validate-models.
+    CatalogEntry {
+        id: "clef-flash",
+        name: "Clef-Flash 9B (Q4_K_M)",
+        desc: "Cloudflare's small decision model (a Qwen3.5 9B with a small decision head). It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: the decision route of the own engine (/v1/systemone) was written from the published reference and tested only on small synthetic files; it never ran on the real file. The file is 6.7 GB, so it needs a roomy computer (about 9 GB of free memory).",
+        file: "Clef-Flash-Q4_K_M.gguf",
+        url: "https://huggingface.co/ggml-org/Clef-Flash-GGUF/resolve/main/Clef-Flash-Q4_K_M.gguf",
+        size: 6_732_781_824,
+        sha256: "eef2968c238a80d49d340430f22410ea3db9934ad1c6fdb233a503cbf9a9b54e",
+        min_ram_gb: 9,
+        native: false,
+        provider: "Cloudflare",
+        released: "2026-10",
+        params: "9.1B",
+        ctx_k: 64,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+        rerank: false,
+        decision: true,
+    },
+    CatalogEntry {
+        id: "clef-flash-q8",
+        name: "Clef-Flash 9B (Q8_0)",
+        desc: "The same Clef-Flash 9B decision model in the larger 8-bit file, closer to the original weights. It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: the decision route of the own engine (/v1/systemone) was written from the published reference and tested only on small synthetic files; it never ran on the real file. The file is 9.7 GB, so it needs a roomy computer (about 12 GB of free memory).",
+        file: "Clef-Flash-Q8_0.gguf",
+        url: "https://huggingface.co/ggml-org/Clef-Flash-GGUF/resolve/main/Clef-Flash-Q8_0.gguf",
+        size: 9_657_260_288,
+        sha256: "25f801e2a27610b0ccc0cb1558d7eda3d7a304e34e2c4a04e3079357ff7d906e",
+        min_ram_gb: 12,
+        native: false,
+        provider: "Cloudflare",
+        released: "2026-10",
+        params: "9.1B",
+        ctx_k: 64,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+        rerank: false,
+        decision: true,
+    },
+    CatalogEntry {
+        id: "clef-27b",
+        name: "Clef 27B (Q4_K_M)",
+        desc: "Cloudflare's first full-size decision model (a Qwen3.8 27B with a decision head). It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: the own engine reads it as the same family as Clef-Flash, but it never ran on the real file. The file is 19.5 GB and needs about 24 GB of free memory; the Buriti developers could not run it (their machine is limited to files of 5 GB).",
+        file: "Clef-Q4_K_M.gguf",
+        url: "https://huggingface.co/ggml-org/Clef-GGUF/resolve/main/Clef-Q4_K_M.gguf",
+        size: 19_540_136_096,
+        sha256: "06a819954debafc9664ac6bf3898818185d21d7efe36d0f01009d9958bf6e1fd",
+        min_ram_gb: 24,
+        native: false,
+        provider: "Cloudflare",
+        released: "2026-10",
+        params: "27B",
+        ctx_k: 64,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+        rerank: false,
+        decision: true,
+    },
+    CatalogEntry {
+        id: "clef-2-57b",
+        name: "Clef 2 57B (Q4_K_M)",
+        desc: "Cloudflare's second decision model, released on 2026-12-11: a mixture-of-experts model with a Qwen4 backbone (the base activates about 3B of its parameters per token, a vendor figure for the base, 57B in total with large n-gram embedding tables). It does NOT chat and writes no text: you give it a situation and a list of typed questions (yes or no, pick one option, or a level) and it answers with a probability for every option in one pass, for jobs such as routing a request, checking a rule or screening a message. Pictures are not read by Buriti's own engine yet, so it is text only here. The probabilities and the benchmark figures come from Cloudflare and were not reproduced by the Buriti developers; a model that screens messages lowers a risk and does not remove it. Apache 2.0 licence (the base model is Apache 2.0 too, read on its Hugging Face page on 2026-12-22). EXPERIMENTAL: it never ran; the own engine may refuse the Qwen4 n-gram architecture and the decision head of this model may differ from the first Clef, and llama.cpp may need a newer build than the installed one. The file is 33.0 GB and needs about 40 GB of free memory; the Buriti developers could not run it (their machine is limited to files of 5 GB).",
+        file: "Clef-2-Q4_K_M.gguf",
+        url: "https://huggingface.co/ggml-org/Clef-2-GGUF/resolve/main/Clef-2-Q4_K_M.gguf",
+        size: 33_014_210_912,
+        sha256: "3ec0af46ba4bec685f87e26980a3a3e76504f415673ad13d8318d78de63ea66b",
+        min_ram_gb: 40,
+        native: false,
+        provider: "Cloudflare",
+        released: "2026-12",
+        params: "57B",
+        ctx_k: 64,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: true,
+        translation: false,
+        rerank: false,
+        decision: true,
     },
 ];
 
@@ -3004,6 +3226,11 @@ pub const NATIVE_EXPERIMENTAL: &[&str] = &[
     "lfm2-8b-a1b",
     "lfm2.5-8b-a1b",
     "lfm2.5-24b-a2b",
+    // A40 (D491): Cloudflare Clef decision models; the own engine tries them (decision head, /v1/systemone), nothing ran on a real file
+    "clef-flash",
+    "clef-flash-q8",
+    "clef-27b",
+    "clef-2-57b",
 ];
 
 #[cfg(test)]
@@ -3369,3 +3596,8 @@ mod lfm_tests;
 #[cfg(test)]
 #[path = "catalog_wpm_tests.rs"]
 mod wpm_tests;
+
+// A40 (D491): the Clef decision-model rows: tests in their own file
+#[cfg(test)]
+#[path = "catalog_clef_tests.rs"]
+mod clef_tests;

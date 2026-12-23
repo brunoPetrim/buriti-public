@@ -320,7 +320,7 @@ fn new_pin() -> String {
     }
 }
 
-fn ct_eq(a: &str, b: &str) -> bool {
+pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;
@@ -494,6 +494,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     // ---- the OpenAI and Anthropic shaped routes (their own key guard)
     ("/v1/audio/transcriptions", API),
     ("/v1/audio/translations", API),
+    ("/v1/audio/speech", OWNER), // a speech job runs the engine on this computer and the text is private: the owner of this computer only
     ("/v1/chat/completions", API),
     ("/v1/completions", API),
     ("/v1/embeddings", API),
@@ -504,6 +505,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/v1/rerank", API),
     ("/v1/responses", API),
     ("/v1/videos", OWNER),
+    ("/v1/systemone", OWNER), // a decision model is loaded on this computer for its owner; a paired device does not get one
     // ---- the owner of this computer only
     ("/api/lan", OWNER),
     ("/api/linktest", OWNER),
@@ -530,6 +532,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/helpme", OWNER),
     ("/api/imagegen", OWNER),
     ("/api/videogen", OWNER),
+    ("/api/audiogen", OWNER),
     ("/api/recipes", OWNER),
     ("/api/compare", OWNER),
     ("/api/sheets", OWNER),
@@ -566,6 +569,7 @@ pub(crate) fn route_row(path: &str) -> Option<RouteClass> {
 fn planted_open(path: &str) -> bool {
     let under = |p: &str| path == p || (path.len() > p.len() && path.starts_with(p) && path.as_bytes()[p.len()] == b'/');
     (under("/api/videogen") && crate::videogen::plant(20))
+        || ((under("/api/audiogen") || path == "/v1/audio/speech") && crate::audiogen_api::lan_open())
         || (under("/v1/videos") && crate::videogen::first_frame::plant(6))
         || (path == "/api/chats/import" && plant_a25(2))
         || (under("/api/sheets") && (plant_a25(1) || (plant_a25(3) && path != "/api/sheets/open")))
@@ -1097,6 +1101,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Speaking is the owner's (A40-TTSAPI): the engine of this computer and a private text. Every audiogen route and `/v1/audio/speech` are owner-only,
+    /// for every method, and the neighbours keep their class. (`BURITI_PLANT_A40_TTSAPI=7` opens them: this test must fail.)
+    #[test]
+    fn a40_ttsapi_the_audio_routes_are_owner_only() {
+        for p in ["/api/audiogen/models", "/api/audiogen/speak", "/api/audiogen/jobs", "/api/audiogen/file/0123456789abcdef", "/api/audiogen/download", "/api/audiogen/settings", "/api/audiogen/item/delete", "/v1/audio/speech"] {
+            for m in [Method::GET, Method::POST] {
+                assert_eq!(classify(p, &m), Kind::Manage, "{p}");
+            }
+        }
+        assert_eq!(route_row("/api/audiogen/speak"), Some(RouteClass::Manage));
+        assert_eq!(route_row("/v1/audio/speech"), Some(RouteClass::Manage));
+        assert_eq!(classify("/api/audiogenx", &Method::GET), Kind::Manage);
+        assert_eq!(classify("/v1/audio/transcriptions", &Method::POST), Kind::Api, "the other audio routes keep their class");
     }
 
     /// NET-05: a developer who adds a route must classify it. The sources are scanned for `.route("...")` and every path has to be covered

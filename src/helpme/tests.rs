@@ -720,7 +720,11 @@ async fn an_mlx_folder_goes_through_the_whole_step_and_the_settings_come_back() 
     }
     let js = r.report_json().await;
     assert_eq!(find_item(&js, "mlx", "inspection").unwrap()["status"], "PASS");
-    assert_eq!(js["counts"]["fail"], 0, "{js}");
+    // with no GGUF model, the local API checks run on this MLX folder (ROADMAP 102 b); the rig's fake engine does not honour keep_alive 0, so that
+    // one item is the only failure the rig can produce there
+    assert_eq!(find_item(&js, "api", "GET /v1/models").expect("the API checks ran on the MLX folder")["status"], "PASS", "{js}");
+    let failed: Vec<String> = js["sections"].as_array().unwrap().iter().flat_map(|s| s["items"].as_array().cloned().unwrap_or_default()).filter(|i| i["status"] == "FAIL").map(|i| i["name"].as_str().unwrap_or("").to_string()).collect();
+    assert!(failed.iter().all(|n| n.starts_with("keep_alive 0")), "unexpected failures: {failed:?}");
 }
 
 /// Fails with `BURITI_PLANT_B1=6` (a difference between the two runs is hidden).

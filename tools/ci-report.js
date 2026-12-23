@@ -319,7 +319,7 @@ function readAppSmoke(dir, phases) {
   try { j = JSON.parse(text); } catch (_) { return { ...out, status: "unreadable" }; }
   out.platform = j.platform;
   out.arch = j.arch;
-  out.binary = j.binary ? { ...j.binary, documented_mib: DOCUMENTED_RELEASE_MIB, last_measurement: "12.7 MB on Windows on 2026-11-29; 32.1 to 37.1 MiB on macOS ARM64, Linux ARM64 and Linux x86-64 on 2026-12-21 (0.8.9)" } : null;
+  out.binary = j.binary ? { ...j.binary, documented_mib: DOCUMENTED_RELEASE_MIB, last_measurement: "12.7 MB on Windows on 2026-11-29; 32.1 to 37.1 MiB on macOS ARM64, Linux ARM64 and Linux x86-64 on 2026-12-21 (0.8.9); 35.1, 37.1 and 40.6 MiB on the same three on 2026-12-22 (the 0.8.9 follow-up commit, validate-network), 36.8 and 39.9 MiB for the Windows ARM64 and x64 files of the latest release" } : null;
   out.startup_ms = j.startup_ms;
   out.model = j.model;
   out.timings_noisy = j.timings_noisy;

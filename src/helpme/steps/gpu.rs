@@ -176,7 +176,14 @@ async fn run_child(ctx: &Ctx, m: &ModelRef, cpu: &Outcome, g: Option<&str>, slot
                         ok_runs += 1;
                         j.item("gpu", Status::Pass, &format!("GPU against CPU, prompt '{}'", p.id), &format!("the same {} tokens (largest top-1 log-probability difference {:.4}; only the top 5 are compared)", cmp.run_tokens, cmp.max_abs_dlogprob_before), g);
                     }
-                    Some(n) => j.item("gpu", Status::Finding, &format!("GPU against CPU, prompt '{}'", p.id), &format!("the GPU answer differs from the CPU answer at token {n} of {}{}", cmp.golden_tokens.min(cmp.run_tokens), if cmp.near_tie { " (a near-tie)" } else { "" }), g),
+                    Some(n) => {
+                        // what each side said around the first difference and how sure it was, so that a report tells a rounding flip from broken output
+                        let at = |v: &[golden::Tok]| -> String {
+                            v.iter().skip(n.saturating_sub(1)).take(4).map(|t| format!("{:?} ({:.2})", clip(&t.k, 24), t.lp)).collect::<Vec<_>>().join(", ")
+                        };
+                        let detail = format!("; CPU from token {}: {}; GPU: {}", n.saturating_sub(1), at(cpu_toks), at(&c.tokens));
+                        j.item("gpu", Status::Finding, &format!("GPU against CPU, prompt '{}'", p.id), &format!("the GPU answer differs from the CPU answer at token {n} of {}{}{}", cmp.golden_tokens.min(cmp.run_tokens), if cmp.near_tie { " (a near-tie)" } else { "" }, detail), g)
+                    }
                 }
             }
             Err(e) if is_stop(&e) => return Err(e),

@@ -89,7 +89,7 @@ pub(crate) fn check(file: u64, table: u64, available: u64) -> Result<(), String>
 fn available_ram() -> u64 {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
-    sys.available_memory()
+    crate::memavail::available_bytes(&sys)
 }
 
 /// The check of a file about to be bound: the real free memory, unless `BURITI_ALLOW_BIG_MODEL=1`.

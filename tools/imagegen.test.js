@@ -58,6 +58,7 @@ function makeDoc() {
 // the page's own h(), api() and post(): taken from web/index.html so that the test uses the real ones
 function cut(re, what) { const m = re.exec(INDEX); assert.ok(m, what + " is missing from web/index.html"); return m[0]; }
 const PAGE_FUNCS = [
+  cut(/^function safeHref\(u\) \{[\s\S]*?\n\}/m, "safeHref()"),
   cut(/^function h\(tag, props = \{\}, \.\.\.kids\) \{[\s\S]*?\n\}/m, "h()"),
   cut(/^async function api\(path, opts = \{\}\) \{[\s\S]*?\n\}/m, "api()"),
   cut(/^const post = [^\r\n]*/m, "post()"),
@@ -448,7 +449,7 @@ test("the page is built with h(), every control has a label, buttons are real bu
   assert.match(INDEX, /id="mt-img"[^>]*data-i18n="img_tab"/);
   assert.match(INDEX, /id="mp-img" role="tabpanel" aria-labelledby="mt-img" hidden/);
   assert.match(INDEX, /<script src="\/imagegen\.js"><\/script>/);
-  assert.match(INDEX, /MLX_SUBS = \["gguf", "mlx", "st", "img", "vid"\]/);
+  assert.match(INDEX, /MLX_SUBS = \["gguf", "mlx", "st", "img", "vid", "aud"\]/);
   assert.ok("img_tab" in KEYS);
 });
 test("nothing runs while the tab is hidden: no polling of the job and no catalog refresh", async () => {

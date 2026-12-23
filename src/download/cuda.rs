@@ -432,8 +432,8 @@ impl Downloads {
     async fn cuda_build(&self, pick: &Pick, plat: Plat, parts: &[PathBuf; 2], stage: &Path, rt_stage: &Path, cancel: &AtomicBool) -> Result<(), String> {
         tokio::fs::create_dir_all(stage).await.map_err(|e| e.to_string())?;
         tokio::fs::create_dir_all(rt_stage).await.map_err(|e| e.to_string())?;
-        self.fetch(CUDA_ENGINE_ID, &pick.main.url, &parts[0], &pick.main.sha, cancel, 0, pick.cudart.size).await?;
-        self.fetch(CUDA_ENGINE_ID, &pick.cudart.url, &parts[1], &pick.cudart.sha, cancel, pick.main.size, 0).await?;
+        self.fetch_max(CUDA_ENGINE_ID, &pick.main.url, &parts[0], &pick.main.sha, cancel, 0, pick.cudart.size, pick.main.size).await?;
+        self.fetch_max(CUDA_ENGINE_ID, &pick.cudart.url, &parts[1], &pick.cudart.sha, cancel, pick.main.size, 0, pick.cudart.size).await?;
         let jobs = [(parts[0].clone(), stage.to_path_buf()), (parts[1].clone(), rt_stage.to_path_buf())];
         let zip = plat.is_zip();
         tokio::task::spawn_blocking(move || -> Result<(), String> {

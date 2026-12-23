@@ -47,7 +47,8 @@ pub fn quant_line(dir: &Path) -> String {
     }
 }
 
-pub async fn run(ctx: &Ctx, folders: &[MlxRef], saved: &Settings) {
+/// `api_wanted`: true when no GGUF model ran the local API checks; the first MLX folder that loads then runs them (and sets it to false).
+pub async fn run(ctx: &Ctx, folders: &[MlxRef], saved: &Settings, api_wanted: &mut bool) {
     let j = &ctx.job;
     // the gate: MLX folders run only where the product says so
     if !crate::helpme::mlx_ok(ctx.st.port) && !crate::helpme::plant(5) {
@@ -64,7 +65,7 @@ pub async fn run(ctx: &Ctx, folders: &[MlxRef], saved: &Settings) {
         if j.stopped() {
             return;
         }
-        if run_folder(ctx, f, saved).await {
+        if run_folder(ctx, f, saved, api_wanted).await {
             return;
         }
         j.tick();
@@ -72,7 +73,7 @@ pub async fn run(ctx: &Ctx, folders: &[MlxRef], saved: &Settings) {
 }
 
 /// One folder. `true` = the job was stopped (the engine is unloaded).
-async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings) -> bool {
+async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings, api_wanted: &mut bool) -> bool {
     let j = &ctx.job;
     let g = Some(f.id.as_str());
     j.step("mlx", &format!("MLX folder {}", f.id));
@@ -222,6 +223,16 @@ async fn run_folder(ctx: &Ctx, f: &MlxRef, saved: &Settings) -> bool {
     match (median(pre), median(gen)) {
         (Some(p), Some(q)) => j.item("mlx", Status::Pass, "speed", &format!("prefill {p:.1} tok/s, generation {q:.1} tok/s (median of {rounds} rounds; measured on this computer just now while it may be doing other things: NOT comparable with other machines)"), g),
         _ => j.item("mlx", Status::Finding, "speed", "could not measure (the answers were too short or the rounds failed)", g),
+    }
+
+    // ---- the local API checks, once per battery, on the first model that loaded (here an MLX folder when no GGUF model ran them)
+    if *api_wanted {
+        *api_wanted = false;
+        super::api::run(ctx, &crate::openai::model_id(&s)).await;
+        if j.stopped() {
+            ctx.stop_engine().await;
+            return true;
+        }
     }
 
     // ---- unload and the memory check

@@ -8,12 +8,15 @@
 # The download page of the site (download/) links to these files. NOTHING IS SIGNED (owner decision, 2026-12-22: wider testing first), so
 # Windows SmartScreen and macOS Gatekeeper warn on the first start; the page explains it.
 #
-# Security (the rules of the other workflows, with ONE deliberate exception): only official GitHub actions pinned by commit hash (copied from
-# ci.yml), NO actions/cache (what is built here is published to users, so no cache may reach it), no secrets other than the job token and NO artifact
-# upload action (the files go straight to the release with the preinstalled `gh`), timeouts, the public repository only. The exception: `contents: write` on the jobs that publish (the release assets and the
-# moving tag `latest`), and nowhere else; the workflow itself stays `contents: read`. Nothing third-party is downloaded or executed: the program
-# is built from this repository with the Rust toolchain that ships on the image. Run it after the export and after a green CI, so that nobody
-# downloads a build of a broken commit.
+# Security (the rules of the other workflows, with ONE deliberate exception; SUP-03 of the security review of 2026-12-22): only official GitHub
+# actions pinned by commit hash, NO actions/cache (what is built here is published to users, so no cache may reach it), no secrets other than the job
+# token, timeouts, the public repository only. THE JOB THAT RUNS `cargo build` (every build.rs and proc-macro of the dependencies runs there) HAS
+# `contents: read` ONLY, checks out with `persist-credentials: false` and has no GH_TOKEN: a compromised dependency cannot overwrite the release.
+# It hands the packed file to the next job through upload-artifact / download-artifact (the only artifact use of the repository, kept for one day).
+# The exception: `contents: write` on the three jobs that never compile anything (`prepare`: the moving tag `latest` and the release; `upload`: the
+# release assets; `finish`: SHA256SUMS and the notes), and nowhere else; the workflow itself stays `contents: read`. Nothing third-party is
+# downloaded or executed: the program is built from this repository with the Rust toolchain that ships on the image. Run it after the export and
+# after a green CI, so that nobody downloads a build of a broken commit.
 name: publish-latest
 
 on:
@@ -72,12 +75,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Stable Rust (rustup already ships on the image)
         shell: bash
         run: |
@@ -102,15 +107,46 @@ jobs:
             tar -czf "dist/${{ matrix.file }}" -C target/release "${{ matrix.exe }}"
           fi
           ls -l dist
-      - name: Upload to the fixed release, replacing the previous file
+      # the build job has no write access: the packed file leaves it only as a one-day workflow artifact, published by the `upload` job
+      - name: Hand the packed file to the upload job (a workflow artifact, one day)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-${{ matrix.id }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    name: Upload to the fixed release
+    needs: [prepare, build]
+    # a system that failed to build has no artifact: the others are still published
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Take the packed files of the build jobs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Upload to the fixed release, replacing the previous files
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload latest "dist/${{ matrix.file }}" --clobber
+        run: |
+          ls -l dist
+          for f in dist/buriti-*; do
+            gh release upload latest "$f" --clobber
+          done
 
   finish:
     name: SHA256SUMS and notes
-    needs: [prepare, build]
+    needs: [prepare, build, upload]
     # runs even when one system failed: the others are already uploaded and the notes must say what is there
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04

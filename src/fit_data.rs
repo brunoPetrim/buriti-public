@@ -93,6 +93,16 @@ pub const ROWS: &[Row] = &[
     // cache (4 KV heads of 256), the other 24 a recurrent state
     hybrid(r("qwen3.5-4b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
     hybrid(r("qwen3.5-9b", "qwen35", 32, 4, 256, 262144, "header"), 8, 52_690_944),
+    // A40 (D491): Clef decision models (arch "clef" in the GGUF). Clef-Flash is a Qwen3.5 9B: the header of Clef-Flash-Q4_K_M.gguf (2026-12-22) says 32 layers, 4 KV heads of 256,
+    // 8 attention layers (full_attention_interval 4) and the same recurrent state as the Qwen3.5 9B (ssm: conv 4, state 128, groups 16, time-step rank 32). The decision head is
+    // about 0.2 GB of weights and has no KV cache (one prefill, no generation). The Q8_0 row has the same layout (config, the Q8_0 header was not read).
+    hybrid(r("clef-flash", "clef", 32, 4, 256, 262144, "header"), 8, 52_690_944),
+    hybrid(r("clef-flash-q8", "clef", 32, 4, 256, 262144, "config"), 8, 52_690_944),
+    // Clef 27B is a Qwen3.8 27B (64 layers, 4 KV heads of 256, 16 attention layers): the layout of the qwen3.8-27b rows (the Clef GGUF header was not read)
+    hybrid(r("clef-27b", "clef", 64, 4, 256, 262144, "config"), 16, 156_893_184),
+    // Clef 2 (config.json of the Hugging Face repository, read 2026-12-22): 40 layers, 30 linear and 10 full attention, 2 KV heads of 256, 256 experts (8 per token); the recurrent
+    // state is the one of the Qwen4-35B-A3B rows (same layer shapes, the Clef 2 GGUF header was not read, so this number is carried over, not read)
+    hybrid(moe(r("clef-2-57b", "clef", 40, 2, 256, 1048576, "config")), 10, 65_863_680),
     r("jan-v3.5-4b", "qwen3", 36, 8, 128, 262144, "header"),
     r("minicpm5-1b", "llama", 24, 2, 128, 131072, "header"),
     r("minicpm5-2b", "llama", 42, 2, 128, 131072, "header"),

@@ -42,7 +42,13 @@ pub(super) static PLANT: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 #[cfg(test)]
 #[inline(always)]
 fn planted(id: u32) -> bool {
-    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && id < 350 && a24_plant_env() == id) || (id >= 350 && id < 360 && a35_plant_env() == id) || (id >= 390 && id < 400 && a39_plant_env() == id)
+    PLANT.load(std::sync::atomic::Ordering::Relaxed) == id || (id >= 100 && id < 200 && a21_plant_env() == id) || (id >= 200 && a21_plant_env3() == id) || (id >= 240 && id < 350 && a24_plant_env() == id) || (id >= 350 && id < 360 && a35_plant_env() == id) || (id >= 390 && id < 400 && a39_plant_env() == id) || (id >= 400 && id < 410 && a40_plant_env() == id)
+}
+/// `BURITI_PLANT_A40_CLEFBB=<id>` (ids 400 to 402, only the hidden rows of every position that the Clef decision head reads; round a40): read once per process.
+#[cfg(test)]
+fn a40_plant_env() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("BURITI_PLANT_A40_CLEFBB").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 /// `BURITI_PLANT_A39_QKVZ=<id>` (ids 390 to 393, only the fused `ssm_in` of Qwen3-Next; round a39): read once per process.
 #[cfg(test)]
@@ -847,7 +853,7 @@ unsafe fn kda_head_avx2(s: usize, n: usize, m: &mut [f32], q: &[f32], q_stride: 
 /// interleaved key-head mapping and no multi-axis RoPE sections).
 pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     let key = |k: &str| format!("{arch}.{k}");
-    let is_moe = arch != "qwen35";
+    let is_moe = arch != "qwen35" && arch != "clef";
     let interleave = arch == "qwen3next";
     let bad = |what: &str| format!("inconsistent hyperparameters in the model ({what})");
     let n_layer_all = g.u64(&key("block_count"))? as usize;
@@ -1360,6 +1366,37 @@ pub(super) fn load_lfm2(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
 }
 
 impl Model {
+    /// (A40, Clef) The final normed hidden vector of EVERY position of `ids` (`ids.len() * n_embd` values, row after row), from one
+    /// batch prefill of a fresh session (no KV reuse). The same arithmetic as `forward_batch`: the row of the last position is exactly the
+    /// vector that gives the logits. Only for a Qwen3.5 backbone (also the `clef` architecture).
+    pub(crate) fn q35_hidden_all(&self, ids: &[u32], cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<f32>, String> {
+        /// tokens per batch call
+        const CHUNK: usize = 64;
+        let q = self.q35.as_ref().ok_or("this model is not a Qwen3.5 backbone")?;
+        if ids.is_empty() {
+            return Err("there is nothing to read: the input has no tokens".into());
+        }
+        let n_embd = self.cfg.n_embd;
+        if ids.iter().any(|&t| t as usize >= self.cfg.n_vocab) {
+            return Err("the input holds a token outside the vocabulary of the model".into());
+        }
+        let mut s = self.new_session_kv(ids.len(), false);
+        s.all_hidden = Some(Vec::with_capacity(ids.len() * n_embd));
+        let mut start = 0;
+        for chunk in ids.chunks(CHUNK) {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("cancelled".into());
+            }
+            self.forward_batch_q35(q, &mut s, chunk, start, false);
+            start += chunk.len();
+        }
+        let out = s.all_hidden.take().ok_or("the model lost its hidden states")?;
+        if out.len() != ids.len() * n_embd {
+            return Err("the model returned an unexpected number of hidden values".into());
+        }
+        Ok(out)
+    }
+
     /// One token at position `pos`. Same function as the batch (`forward_core`), with `matvec` as the product.
     pub(super) fn forward_q35(&self, q: &Q35, s: &mut Session, token: u32, pos: usize, want_logits: bool) {
         self.forward_core(q, s, &[token], pos, want_logits)
@@ -1906,6 +1943,25 @@ impl Model {
         }
         rec.cur.len = start + n;
         s.rec = Some(rec);
+
+        // (A40, Clef) the decision head reads the final normed hidden row of EVERY position (HF `last_hidden_state`: after the output norm,
+        // the vector the output matrix multiplies); the normal path pays one `Option` test
+        if let Some(buf) = s.all_hidden.as_mut() {
+            let mut row = vec![0.0f32; n_embd];
+            for i in 0..n {
+                // planted 402: the rows of a piece come out in reverse order
+                let src = if planted(402) { n - 1 - i } else { i };
+                let xr = &x[src * n_embd..(src + 1) * n_embd];
+                if planted(400) {
+                    row.copy_from_slice(xr); // planted 400: the raw residual stream, no output norm
+                } else if planted(401) {
+                    rmsnorm(&mut row, xr, &vec![1.0f32; n_embd], c.eps); // planted 401: the output norm without its weight
+                } else {
+                    rmsnorm(&mut row, xr, &self.out_norm, c.eps);
+                }
+                buf.extend_from_slice(&row);
+            }
+        }
 
         if want_logits {
             let t0 = ph_start();

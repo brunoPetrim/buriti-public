@@ -51,6 +51,7 @@ function makeDoc() {
 }
 function cut(re, what) { const m = re.exec(INDEX); assert.ok(m, what + " is missing from web/index.html"); return m[0]; }
 const PAGE_FUNCS = [
+  cut(/^function safeHref\(u\) \{[\s\S]*?\n\}/m, "safeHref()"),
   cut(/^function h\(tag, props = \{\}, \.\.\.kids\) \{[\s\S]*?\n\}/m, "h()"),
   cut(/^async function api\(path, opts = \{\}\) \{[\s\S]*?\n\}/m, "api()"),
   cut(/^const post = [^\r\n]*/m, "post()"),
@@ -393,7 +394,7 @@ test("accessibility and structure", async () => {
   assert.ok(INDEX.indexOf('id="t-img"') < INDEX.indexOf('id="t-vid"') && INDEX.indexOf('id="t-vid"') < INDEX.indexOf('id="t-cmp"'), "the icon comes right after Create image");
   assert.match(INDEX, /<section id="s-vid" aria-labelledby="t-vid">[\s\S]*?<div id="vid-screen"><\/div>/);
   assert.match(INDEX, /<script src="\/videogen-create\.js"><\/script>/);
-  assert.equal((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "the tab lists know the new screen");
+  assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "the tab lists know the new screen");
   assert.match(INDEX, /typeof vidRelang === "function"/);
   assert.ok(/"videogen-create\.js"/.test(fs.readFileSync(path.join(__dirname, "..", "src", "webdev.rs"), "utf8")));
   assert.ok(/\/videogen-create\.js/.test(fs.readFileSync(path.join(__dirname, "..", "src", "server.rs"), "utf8")));

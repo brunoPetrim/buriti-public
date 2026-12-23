@@ -661,6 +661,8 @@ pub struct Session {
     pub(crate) stage_io: Option<stage::StageIo>,
     /// intermediate hidden states asked for by the call in progress (`hidden_tap.rs`, FLUX.2 text encoder); `None` for everything else
     pub(crate) tap: Option<super::hidden_tap::HiddenTap>,
+    /// (A40, Clef) when `Some`, the Qwen3.5 batch loop appends the final normed hidden row of EVERY position it computes (`Model::q35_hidden_all`, the decision head reads them); `None` for everything else
+    pub(crate) all_hidden: Option<Vec<f32>>,
     x: Vec<f32>,
     xn: Vec<f32>,
     tmp: Vec<f32>,
@@ -766,7 +768,8 @@ impl Model {
         if arch == "starcoder2" {
             return starcoder2::load(g, repack);
         }
-        if arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" {
+        // Cloudflare Clef (A40): a Qwen3.5 backbone plus the tensors of the decision head, which `clef::ClefHead` reads from the same file
+        if arch == "qwen35" || arch == "qwen35moe" || arch == "qwen3next" || arch == "clef" {
             return qwen35::load(g, repack, &arch);
         }
         // Liquid LFM2 (round a21, never run on a real file): the Qwen3.5 recurrent path with a gated short convolution
@@ -1401,6 +1404,7 @@ impl Model {
             v: (0..c.n_layer).map(|i| vec![0u16; if mla_dim > 0 { 0 } else { f16_len(i) }]).collect(),
             stage_io: None,
             tap: None,
+            all_hidden: None,
             ds41: self.ds41.as_ref().map(|d| Box::new(d.session())),
             gidx: (0..c.n_layer).map(|i| vec![0f32; self.glm.as_ref().map_or(0, |d| match &d.next { Some(nx) => glm_next::gidx_len(nx, d, i, ctx), None if d.layers[i].idx.is_some() => ctx * d.idx_dim, None => 0 })]).collect(),
             kq: (0..c.n_layer).map(|i| vec![Q8Blk::ZERO; q8_len(i)]).collect(),

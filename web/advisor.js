@@ -52,7 +52,7 @@
 
   function actionNode(e, about) {
     const what = Logic.action(e, DL[e.id]);
-    if (what === "api") return h("code", {}, e.rerank ? "/v1/rerank" : "/v1/embeddings");
+    if (what === "api") return h("code", {}, e.decision ? "/v1/systemone" : e.rerank ? "/v1/rerank" : "/v1/embeddings");
     if (what === "running") return h("span", { class: "hint" }, t("adv_downloading"));
     if (what === "use") {
       return h("button", { type: "button", class: "btn sm", "aria-describedby": about, onclick: async (ev) => {
@@ -129,4 +129,93 @@
   $("adv-close").onclick = () => dlg.close(); // Escape closes it too (a modal dialog); the focus goes back to the button that opened it
   $("adv-form").onsubmit = (ev) => { ev.preventDefault(); ask(); };
   $("adv-text").onkeydown = (ev) => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ask(); } };
+})();
+
+// Search by model name on the Models screen: one input in the same place above every tab (GGUF, MLX, float, images, video, audio),
+// with an X that brings the whole list back. The "Tell me what you want to do" button sits in the same row and shows only on the GGUF tab.
+// The filter only hides cards (class msearch-off); the lists are redrawn by other scripts, so it is applied again after each redraw.
+// Tests: tools/modelsearch.test.js. (Lives in advisor.js so that it needs no new route: it shares the row with the advisor button.)
+(function () {
+  "use strict";
+  const TABS = [
+    { tab: "mt-gguf", panel: "mp-gguf", items: "#catalog > .card" },
+    { tab: "mt-mlx", panel: "mp-mlx", items: "#mlx-list > li" },
+    { tab: "mt-st", panel: "mp-st", items: "#st-list > li" },
+    { tab: "mt-img", panel: "mp-img", items: 'li[id^="img-m-"]' },
+    { tab: "mt-vid", panel: "mp-vid", items: 'li[id^="vid-m-"]' },
+    { tab: "mt-aud", panel: "mp-aud", items: 'li[id^="aud-m-"]' },
+  ];
+  // lower case, no accents, so "gemma" finds "Gemma" and "mistral" finds "Mistr\u00e2l"
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  // a card matches when every word typed is inside its title (the name of the model, not the description)
+  function matches(title, query) {
+    const words = norm(query).split(/\s+/).filter(Boolean);
+    const hay = norm(title);
+    return words.every((w) => hay.includes(w));
+  }
+  function titleOf(card) {
+    const s = card.querySelector(".cat-title strong") || card.querySelector("strong") || card.querySelector("h3,h4");
+    return (s || card).textContent || "";
+  }
+  if (typeof module !== "undefined" && module.exports) module.exports.Search = { matches, norm, TABS };
+  if (typeof document === "undefined") return;
+
+  const $ = (id) => document.getElementById(id);
+  const queries = {};   // the text typed on each tab
+  let current = "mp-gguf";
+  let busy = false;
+
+  function currentTab() {
+    for (const x of TABS) { const b = $(x.tab); if (b && b.getAttribute("aria-selected") === "true") return x; }
+    return TABS[0];
+  }
+  function apply() {
+    if (busy) return;
+    busy = true;
+    try {
+      const x = currentTab();
+      const q = queries[x.panel] || "";
+      const panel = $(x.panel);
+      let shown = 0, total = 0;
+      if (panel) for (const c of panel.querySelectorAll(x.items)) {
+        total++;
+        const ok = !q.trim() || matches(titleOf(c), q);
+        c.classList.toggle("msearch-off", !ok);
+        if (ok) shown++;
+      }
+      const none = $("msearch-none");
+      if (none) none.hidden = !(q.trim() && total > 0 && shown === 0);
+      const clr = $("msearch-clear");
+      if (clr) clr.hidden = !q;
+    } finally { busy = false; }
+  }
+  function onTab() {
+    const x = currentTab();
+    if (x.panel !== current) {
+      current = x.panel;
+      const inp = $("msearch");
+      if (inp) inp.value = queries[current] || "";
+    }
+    const adv = $("adv-open");
+    if (adv) adv.hidden = x.panel !== "mp-gguf";
+    apply();
+  }
+  function init() {
+    const inp = $("msearch");
+    if (!inp || typeof inp.addEventListener !== "function") return;   // not the real page (the advisor tests use a stand-in)
+    inp.addEventListener("input", () => { queries[current] = inp.value; apply(); });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Escape" && inp.value) { e.preventDefault(); clearIt(); } });
+    const clr = $("msearch-clear");
+    if (clr) clr.addEventListener("click", clearIt);
+    function clearIt() { inp.value = ""; queries[current] = ""; apply(); inp.focus(); }
+    if (typeof MutationObserver === "function") {
+      // a list redrawn by its own script loses the hidden marks: apply the filter again (only child changes are watched, so the marks do not loop)
+      const redraw = new MutationObserver(() => apply());
+      for (const x of TABS) { const p = $(x.panel); if (p) redraw.observe(p, { childList: true, subtree: true }); }
+      const tabs = new MutationObserver(onTab);
+      for (const x of TABS) { const b = $(x.tab); if (b) tabs.observe(b, { attributes: true, attributeFilter: ["aria-selected"] }); }
+    }
+    onTab();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

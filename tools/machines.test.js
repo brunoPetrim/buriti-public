@@ -467,7 +467,7 @@ function pageWiring() {
   assert.ok(INDEX.indexOf('id="t-lora"') < INDEX.indexOf('id="t-mac"') && INDEX.indexOf('id="t-mac"') < INDEX.indexOf('id="lan-btn"'), "the icon is just before network access");
   assert.ok(/<section id="s-mac" aria-labelledby="t-mac">[\s\S]*?<div id="mac-screen"><\/div>[\s\S]*?<\/section>/.test(INDEX), "the screen");
   assert.ok(INDEX.includes('<script src="/machines.js"></script>'));
-  assert.strictEqual((INDEX.match(/\["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");
+  assert.strictEqual((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title");
   assert.ok(INDEX.includes("macRelang"));
   const nav = INDEX.slice(INDEX.indexOf('<nav id="mainnav"'), INDEX.indexOf("</nav>", INDEX.indexOf('<nav id="mainnav"')));
   assert.ok(!nav.includes("t-cfg") && !nav.includes("t-help"), "the Settings and Help icons stay out of the menu");

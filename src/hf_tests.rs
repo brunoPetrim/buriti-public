@@ -1142,3 +1142,48 @@ async fn a_float_repository_with_a_wrong_sha256_leaves_no_folder_and_a_lying_con
     assert_eq!(j["state"], "error", "{j}");
     assert!(!mlx_dir_of(&r, "mlxtest--liar").exists() && !r.models.join("mlx").join("mlxtest--liar.partdir").exists());
 }
+
+// ------------------------------------------------------------------------------------ NET-14: the link of a source note
+//
+// Planted bugs (`BURITI_PLANT_A40_NET=<n>`): 10 the GGUF note keeps any link -> a40_net_gguf_source_note_page_is_a_hugging_face_link;
+// 11 the MLX note keeps any link -> a40_net_mlx_source_note_page_is_a_hugging_face_link.
+
+fn a40_note_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("buriti-a40note-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+const A40_BAD_PAGES: [&str; 5] = ["javascript:alert(1)", "http://huggingface.co/user/repo", "https://huggingface.co.evil.example/user/repo", "data:text/html,x", "//huggingface.co/x"];
+
+#[test]
+fn a40_net_gguf_source_note_page_is_a_hugging_face_link() {
+    let dir = a40_note_dir("gguf");
+    let note = dir.join(crate::split::source_note_name("m.gguf"));
+    let page_of = |page: &str| {
+        std::fs::write(&note, json!({ "source": "huggingface", "repo": "user/repo", "page": page, "license": "mit" }).to_string()).unwrap();
+        read_source(&dir, "m.gguf").expect("a note of ours")["page"].clone()
+    };
+    assert_eq!(page_of("https://huggingface.co/user/repo"), "https://huggingface.co/user/repo", "the link Buriti writes is kept");
+    for bad in A40_BAD_PAGES {
+        assert_eq!(page_of(bad), "", "{bad} must not come back as a link");
+    }
+    assert_eq!(read_source(&dir, "m.gguf").unwrap()["repo"], "user/repo", "the other fields stay");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a40_net_mlx_source_note_page_is_a_hugging_face_link() {
+    let models = a40_note_dir("mlx");
+    std::fs::create_dir_all(models.join("mlx")).unwrap();
+    let page_of = |page: &str| {
+        std::fs::write(crate::mlx_hf::note_path(&models, "user--repo"), json!({ "source": "huggingface", "repo": "user/repo", "page": page, "license": "mit" }).to_string()).unwrap();
+        crate::mlx_hf::read_source(&models, "user--repo").expect("a note of ours")["page"].clone()
+    };
+    assert_eq!(page_of("https://huggingface.co/user/repo"), "https://huggingface.co/user/repo");
+    for bad in A40_BAD_PAGES {
+        assert_eq!(page_of(bad), "", "{bad} must not come back as a link");
+    }
+    let _ = std::fs::remove_dir_all(&models);
+}

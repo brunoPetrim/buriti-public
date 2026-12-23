@@ -756,3 +756,20 @@ fn lfm3_layout_counts_the_cache_of_attention_layers_and_the_state_of_conv_layers
     assert!(!crate::native::kvq8::eligible_arch("lfm3", 128));
     assert!(!a.clone().with_kv_type("q8_0").kv_q8);
 }
+
+/// A40 (D491): a Clef GGUF has the architecture name "clef" (a Qwen3.5 backbone plus a decision head). The reader of a downloaded file must treat it like Qwen3.5:
+/// an attention layer every `full_attention_interval`-th layer and a recurrent state in the others. The header numbers are those of Clef-Flash-Q4_K_M.gguf (2026-12-22).
+#[test]
+fn a40_clefcat_flash_header_counts_a_cache_in_one_layer_of_four_and_a_state_in_the_rest() {
+    let a = header("clef", &[("block_count", 32), ("context_length", 262144), ("embedding_length", 4096), ("attention.head_count", 16), ("attention.head_count_kv", 4), ("attention.key_length", 256), ("attention.value_length", 256), ("ssm.conv_kernel", 4), ("ssm.state_size", 128), ("ssm.group_count", 16), ("ssm.time_step_rank", 32), ("ssm.inner_size", 4096), ("full_attention_interval", 4)]);
+    assert_eq!((a.name.as_str(), a.layers, a.ctx_train, a.source), ("clef", 32, 262144, "header"));
+    // 8 attention layers (3, 7, ..., 31) x 4 kv heads x (256 + 256)
+    assert_eq!(a.kv_full, 8 * 4 * 512);
+    // 24 Gated DeltaNet layers x (32 x 128 x 128 + conv_dim 8192 x 3) f32, the same recurrent state as the Qwen3.5 9B
+    assert_eq!(a.state_bytes, 24 * (32 * 128 * 128 + 8192 * 3) * 4);
+    assert_eq!(a.state_bytes, 52_690_944);
+    // the catalog row (a model that is not downloaded yet) says the same as the header of the file
+    let row = crate::fit_data::row_for("clef-flash").expect("a row");
+    assert_eq!((row.layers, row.kv_full, row.state_bytes), (a.layers, a.kv_full, a.state_bytes));
+    assert!(own_gpu_refuses(&a), "a recurrent model has no own GPU path");
+}

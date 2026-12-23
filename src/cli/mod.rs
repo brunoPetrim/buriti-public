@@ -215,7 +215,7 @@ async fn ps_handler(State(st): State<crate::server::Shared>) -> Json<Value> {
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
         let app: u64 = pids.iter().filter_map(|p| sys.process(*p)).map(|p| p.memory()).sum();
         let total = sys.total_memory() / 1_048_576;
-        (app / 1_048_576, total, total.saturating_sub(sys.available_memory() / 1_048_576))
+        (app / 1_048_576, total, total.saturating_sub(crate::memavail::available_bytes(&sys) / 1_048_576))
     };
     let s = st.settings.read().await.clone();
     let model_bytes = s.model_file(&st.paths).ok().map(|p| crate::hfmodel::folder::bytes_of(&p)).unwrap_or(0);

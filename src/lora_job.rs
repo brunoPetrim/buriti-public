@@ -77,7 +77,7 @@ pub(crate) static OVERRIDES: Mutex<Vec<(u16, Arc<dyn Trainer>)>> = Mutex::new(Ve
 /// The trainer a server on `port` uses (tests give their own).
 pub fn trainer_for(port: u16) -> Arc<dyn Trainer> {
     #[cfg(test)]
-    if let Some((_, t)) = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == port) {
+    if let Some((_, t)) = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|(p, _)| *p == port) {
         return t.clone();
     }
     let _ = port;

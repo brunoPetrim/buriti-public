@@ -518,7 +518,7 @@ async fn embedder_json(st: &Shared) -> Value {
     let (ram_mb, ready) = (machine().ram_total_mb, llama_ready(st));
     let recommended = embedders::recommend(ram_mb, ready);
     let mut list = Vec::new();
-    for e in crate::catalog::CATALOG.iter().filter(|e| e.embedding && !e.rerank) {
+    for e in crate::catalog::CATALOG.iter().filter(|e| e.embedding && !e.rerank && !e.decision) {
         list.push(embedder_entry(st, e, recommended).await);
     }
     // the default: the one `embed_file(None)` would use, or else the recommended one (to offer its download)

@@ -255,7 +255,7 @@ fn score(e: &CatalogEntry, it: &Intents, non_english: bool) -> Option<(f32, Vec<
     add(it.ocr && READS_DOCUMENTS.contains(&e.id), 10.0, "ocr");
     add(it.vision && sees, 10.0, "vision");
     add(it.audio && hears, if audio_only { 11.0 } else { 10.0 }, "audio");
-    add(it.embed && e.embedding && !e.rerank, 10.0, "embed");
+    add(it.embed && e.embedding && !e.rerank && !e.decision, 10.0, "embed");
     add(it.rerank && e.rerank, 10.0, "rerank");
     add(code_intent && e.coding && !completion, 15.0, "code");
     add(code_intent && chat && !e.coding && thinks, 9.0, "code");

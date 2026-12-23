@@ -52,6 +52,9 @@
     const sv = parseServer(raw);
     record({ kind: "rejection", code: sv.code, msg: sv.msg, stack: cut(r && r.stack, 3000) }, true);
   });
+  // roadmap 4b: lookups that only ask GitHub for a release list (the CUDA plan) fail when the network blocks it; the page already shows its own
+  // "could not ask" state, so that is not a program error and must not open the report bar.
+  const OPTIONAL = /\/engine\/cuda\/plan$/;
   const realFetch = window.fetch;
   window.fetch = async function (input, init) {
     let u, method = "GET";
@@ -69,7 +72,7 @@
       if (!unloading && !(err && err.name === "AbortError")) record({ kind: "network", method, path, msg: cut(err && err.message, 200) }, true);
       throw err;
     }
-    if (!resp.ok && resp.status !== 401) {
+    if (!resp.ok && resp.status !== 401 && !OPTIONAL.test(path)) {
       const status = resp.status;
       resp.clone().text().then((txt) => {
         const sv = parseServer(txt);
@@ -247,7 +250,7 @@
     val("rp-what").value = "";
     for (const k of ["system", "error", "stack", "events"]) val("rp-" + k).value = p.blocks[k];
     for (const k of ["system", "stack", "events"]) { val("rp-i-" + k).checked = true; val("rp-" + k).disabled = false; }
-    val("rp-search").href = p.search_url;
+    val("rp-search").href = typeof safeHref === "function" ? safeHref(p.search_url) : "#";
     val("rp-note").textContent = "";
     await showRunlogBox();
     lastLink = null;

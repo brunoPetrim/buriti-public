@@ -267,7 +267,7 @@ pub fn plant(n: u32) -> bool {
 pub fn mlx_ok(port: u16) -> bool {
     #[cfg(test)]
     {
-        if let Some((_, v)) = tests::MLX_PORTS.lock().unwrap().iter().find(|(p, _)| *p == port) {
+        if let Some((_, v)) = tests::MLX_PORTS.lock().unwrap().iter().rev().find(|(p, _)| *p == port) {
             return *v;
         }
     }

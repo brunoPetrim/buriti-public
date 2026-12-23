@@ -26,7 +26,7 @@ fn plant(_n: u32) -> bool {
 
 /// The installed catalog models that make embeddings in the own engine (rerankers score pairs, they have no vectors).
 pub fn installed(models: &Path) -> Vec<&'static CatalogEntry> {
-    catalog::CATALOG.iter().filter(|e| e.embedding && (!e.rerank || plant(4)) && e.native && e.size <= DOWNLOAD_HARD_MAX_BYTES && catalog::is_installed(models, e)).collect()
+    catalog::CATALOG.iter().filter(|e| e.embedding && !e.decision && (!e.rerank || plant(4)) && e.native && e.size <= DOWNLOAD_HARD_MAX_BYTES && catalog::is_installed(models, e)).collect()
 }
 
 /// The first 8 hex digits of the SHA-256 of the vectors, bit for bit (little endian, with their lengths).

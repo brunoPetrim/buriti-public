@@ -99,9 +99,9 @@ async function suiteA11y(be, app, R, check) {
       const f2 = await activeId();
       kc(`sub-tabs (${lang}): the "previous" arrow goes back`, s2 && f2 === "mt-gguf", `selected ${s2}, focus on #${f2}`);
       await be.key("End"); await sleep(200);
-      // the last sub-tab is Video generation (MLX_SUBS in web/index.html); the run of 2026-12-21 failed in 5 of 5 browsers because this still said mt-img
+      // the last sub-tab is Audio generation (MLX_SUBS in web/index.html); the run of 2026-12-21 failed in 5 of 5 browsers because this still said mt-img
       const lastTab = await be.ev("(function(){const t=[...document.querySelectorAll('#mlx-tablist [role=tab]')];return t.length?t[t.length-1].id:''})()");
-      const endOk = (await activeId()) === lastTab && lastTab === "mt-vid";
+      const endOk = (await activeId()) === lastTab && lastTab === "mt-aud";
       await be.key("Home"); await sleep(200);
       const homeId = await activeId();
       kc(`sub-tabs (${lang}): End goes to the last tab, Home to the first`, endOk && homeId === "mt-gguf", `End ok ${endOk}, Home focus on #${homeId}`);
@@ -138,8 +138,8 @@ async function suiteA11y(be, app, R, check) {
         A.dialogs.push({ label, focus_after_close: back, expected: openerId });
       } catch (e) { pc(label + ": ran", false, e.message); }
     };
-    await dialogCase("model info", "modelinfo", "(() => { localStorage.removeItem('buriti-models-seen'); SETTINGS.model = 'a11y-check.gguf'; SETTINGS.model_path = ''; showModelInfo(); return 1; })()", "docs-btn");
-    await dialogCase("quantize", "qzdlg", "(() => { openQuant({ name: 'a11y-check.gguf', file: 'a11y-check.gguf', size: 1e9 }); return 1; })()", "docs-btn");
+    await dialogCase("model info", "modelinfo", "(() => { localStorage.removeItem('buriti-models-seen'); SETTINGS.model = 'a11y-check.gguf'; SETTINGS.model_path = ''; showModelInfo(); return 1; })()", "attach-btn");
+    await dialogCase("quantize", "qzdlg", "(() => { openQuant({ name: 'a11y-check.gguf', file: 'a11y-check.gguf', size: 1e9 }); return 1; })()", "attach-btn");
   } catch (e) { pc("dialogs: ran", false, e.message); }
 
   // D. light and dark theme on the five tabs: layout, names, raw keys, contrast

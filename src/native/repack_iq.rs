@@ -291,7 +291,7 @@ pub fn can_run() -> bool {
 pub fn ram_now() -> (u64, u64) {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
-    (sys.available_memory(), sys.total_memory())
+    (crate::memavail::available_bytes(&sys), sys.total_memory())
 }
 
 /// Test/diagnostic hook for `fit.rs`: the plan counts the extra memory of the layout only when this is true for the numbers it has.

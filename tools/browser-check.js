@@ -350,6 +350,16 @@ async function suiteKbd(be, app, lang, R, check) {
   await be.ev(`(localStorage.setItem('buriti-lang', ${JSON.stringify(lang)}), 1)`);
   await be.reload();
   const info = be.name === "safari" ? " (informational for Safari)" : "";
+  // A headless browser that has no OS-level focus (Firefox on the runner) gives key events to nobody: Tab and Enter move nothing and every key
+  // check would fail for a reason that is not the page. Say so once, as an informational line, and skip the suite instead of failing it.
+  if (be.name !== "chrome") {
+    let focused = true;
+    try { focused = !!(await be.ev("document.hasFocus()")); } catch (_) {}
+    if (!focused) {
+      check("kbd", "keyboard suite skipped: the page has no OS focus in this browser (document.hasFocus() is false), so key events would not reach it" + info, true, "run it in a browser with a focused window to get a verdict", true);
+      return;
+    }
+  }
   for (const tabId of ["t-chat", "t-models", "t-cfg", "t-api", "t-help"]) {
     try {
       await be.ev(`(document.getElementById('${tabId}').click(), 1)`);
@@ -371,12 +381,13 @@ async function suiteKbd(be, app, lang, R, check) {
       check("kbd", `tab walk ${tabId}: ${seen.length} stops, none hidden, unnamed or without a focus ring${info}`, problems.length === 0 && seen.length > 1, problems.slice(0, 6).join(" | "));
     } catch (e) { check("kbd", `tab walk ${tabId}: ran`, false, e.message); }
   }
-  const dialogCase = async (label, tabId, openerId, dlgId) => {
+  const dialogCase = async (label, tabId, openerId, dlgId, opt = {}) => {
     try {
       await be.ev(`(document.getElementById('${tabId}').click(), 1)`);
       await sleep(1800);
       await be.ev(`((document.getElementById('${openerId}') || { scrollIntoView() {} }).scrollIntoView({ block: 'center' }), 1)`);
       if (!(await be.ev(`!!document.getElementById('${openerId}')`))) { check("kbd", label + ": opener exists", false, openerId); return; }
+      if (opt.prep) { await be.ev(opt.prep); await sleep(300); }
       await be.ev(`(document.getElementById('${openerId}').focus(), 1)`);
       await be.key("Enter", false);
       await sleep(900);
@@ -397,10 +408,11 @@ async function suiteKbd(be, app, lang, R, check) {
       await sleep(500);
       check("kbd", label + ": Escape closes it" + info, await be.ev(`!document.getElementById('${dlgId}').open`));
       const back = await be.ev("document.activeElement && document.activeElement.id");
-      check("kbd", label + ": focus returns to the opener" + info, back === openerId, "focus is on #" + back);
+      check("kbd", label + ": focus returns to the opener" + info, back === (opt.back || openerId), "focus is on #" + back);
     } catch (e) { check("kbd", label + ": ran", false, e.message); }
   };
-  await dialogCase("documents window", "t-chat", "docs-btn", "srchdlg");
+  // the opener lives in the paperclip menu: open the menu first; closing the dialog gives the focus back to the paperclip button
+  await dialogCase("documents window", "t-chat", "docs-btn", "srchdlg", { prep: "(document.getElementById('attach-btn').click(), 1)", back: "attach-btn" });
   await dialogCase("translate window", "t-chat", "tr-btn", "trdlg");
   await dialogCase("assistants manager", "t-chat", "org-manage", "orgdlg");
   await dialogCase("file browser", "t-cfg", "browse2", "dlg");

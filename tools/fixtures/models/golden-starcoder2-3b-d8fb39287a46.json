@@ -8,11 +8,23 @@
   "catalog_id": "starcoder2-3b"
  },
  "recorded": {
-  "date": "2026-12-04",
+  "date": "2026-12-23",
   "platform": "win32/x64",
   "processor": "cpu",
   "variant": "default",
-  "how": "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; a debug build of the working tree of 2026-12-04 (before D161)",
+  "how": "tools/models-run.js run --record, own engine on the CPU through /v1/chat/completions; a dev-profile build (opt-level 3) of the working tree of 2026-12-22 on top of 6cfa685 (re-recorded because the 2026-12-04 golden predated D161 and differed from Linux x64, Linux ARM64 and macOS ARM64 at the same near-tie)",
+  "source": "6cfa685",
+  "executable_sha256": "672e0ee43a8074b060bccdb35af620fb7dcf25ecb6cad301a416d786f1c0970d",
+  "executable_bytes": 81392598,
+  "buriti_env": {},
+  "host": {
+   "node": "v26.13.0",
+   "os": "win32",
+   "os_release": "10.0.19045",
+   "arch": "x64"
+  },
+  "model_sha256_argument": "d8fb39287a463549b80d97473b0a7595c3a5a6da3ae2604ca33906a1a43f7175",
+  "command": "node tools/models-run.js --bin <bin> --file <file> --label starcoder2-3b --sha256 d8fb39287a463549b80d97473b0a7595c3a5a6da3ae2604ca33906a1a43f7175 --kind family --id starcoder2-3b --out <out> --record --source 6cfa685 --how-file <how-file>",
   "engine_log": []
  },
  "settings": {

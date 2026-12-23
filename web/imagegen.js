@@ -197,7 +197,7 @@
   function card(e) {
     const job = downloads()["imagegen:" + e.id];
     const running = job ? job.state === "running" : !!e.installing;
-    const lic = e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license;
+    const lic = e.license_url ? h("a", { href: safeHref(e.license_url), target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license;
     const chipf = typeof chip === "function" ? chip : (k, v) => h("span", { class: "chip" }, k ? k + ": " : "", v);
     const speed = hasKey("img_speed_" + e.id) ? t("img_speed_" + e.id) : e.speed_note;
     const licNote = hasKey("img_license_" + e.id) ? t("img_license_" + e.id) : e.license_note;

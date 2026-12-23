@@ -71,7 +71,7 @@
   function card(e) {
     const job = downloads()["videogen:" + e.id];
     const running = job ? job.state === "running" : !!e.installing;
-    const lic = e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license;
+    const lic = e.license_url ? h("a", { href: safeHref(e.license_url), target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license;
     const chipf = typeof chip === "function" ? chip : (k, v) => h("span", { class: "chip" }, k ? k + ": " : "", v);
     const fps = e.fps || 0, frames = e.frames_default || 0;
     const secs = fps > 0 ? (frames / fps).toFixed(1) : "?";

@@ -28,7 +28,7 @@ pub fn basic(st: &Shared) -> Basic {
         arch: std::env::consts::ARCH,
         cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         ram_mb: sys.total_memory() / 1_048_576,
-        ram_free_mb: sys.available_memory() / 1_048_576,
+        ram_free_mb: crate::memavail::available_bytes(&sys) / 1_048_576,
         free_disk_mb: free.map(|b| b / 1_048_576),
     }
 }

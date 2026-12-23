@@ -59,6 +59,53 @@ mod pin_tests {
         assert!(ci.lines().any(|l| l.trim() == format!("tag {LLAMA_TAG}")), "the CI compares with the build the app installs");
     }
 
+    /// SUP-05: the whisper.cpp package is asked for by its tag, never "the newest one".
+    #[test]
+    fn a40_net_the_whisper_download_is_pinned_to_the_reviewed_build() {
+        assert_eq!(WHISPER_TAG, "b5907", "moving the pin needs a new review of the package and the comparison with the own engine");
+        assert!(WHISPER_RELEASES_URL.ends_with(&format!("/releases/tags/{WHISPER_TAG}")), "{WHISPER_RELEASES_URL}");
+        assert!(!WHISPER_RELEASES_URL.contains("per_page") && !WHISPER_RELEASES_URL.ends_with("/releases"));
+        assert!(WHISPER_RELEASES_URL.starts_with("https://api.github.com/repos/ggml-org/whisper.cpp/"));
+        // the answer for one tag is one object: it reads like a list of one, and a build that is not the pinned one is not picked from a list of one
+        let one = serde_json::json!({ "tag_name": WHISPER_TAG, "assets": [{ "name": "a.zip", "browser_download_url": "https://github.com/ggml-org/whisper.cpp/x", "digest": format!("sha256:{}", "a".repeat(64)) }] });
+        let got = pick_whisper_release(&release_list(one), "a.zip").expect("the pinned release is read");
+        assert_eq!(got.0, WHISPER_TAG);
+    }
+
+    /// NET-12: the redirect rule of the generic download client (https, a site of the list, default port, no user name).
+    /// Plants `BURITI_PLANT_A40_NET`: 2 lets plain http through, 3 lets an unknown site through.
+    #[test]
+    fn a40_net_a_download_redirect_goes_only_to_the_sites_of_the_list() {
+        let u = |s: &str| reqwest::Url::parse(s).unwrap();
+        for ok in [
+            "https://github.com/ggml-org/llama.cpp/releases/download/b1/x.zip",
+            "https://release-assets.githubusercontent.com/x",
+            "https://objects.githubusercontent.com/x",
+            "https://cdn-lfs.hf.co/x",
+            "https://cas-bridge.xethub.hf.co/x",
+            "https://huggingface.co/x",
+        ] {
+            assert!(redirect_allowed(&u(ok), None), "{ok}");
+        }
+        for bad in [
+            "http://github.com/x",
+            "http://cdn-lfs.hf.co/x",
+            "https://evil.example/x",
+            "https://github.com.evil.example/x",
+            "https://githubusercontent.com.evil.example/x",
+            "https://user:pw\u{40}github.com/x",
+            "https://github.com:8443/x",
+            "ftp://github.com/x",
+        ] {
+            assert!(!redirect_allowed(&u(bad), None), "{bad}");
+        }
+        // the fake server of the tests (loopback, `BURITI_HF_BASE`) is the one other place a redirect may go
+        let t = u("http://127.0.0.1:4555");
+        assert!(redirect_allowed(&u("http://127.0.0.1:4555/f"), Some(&t)));
+        assert!(!redirect_allowed(&u("http://127.0.0.1:4556/f"), Some(&t)));
+        assert!(!redirect_allowed(&u("http://127.0.0.1:4555/f"), None));
+    }
+
     #[test]
     fn one_release_and_a_list_of_releases_read_the_same() {
         let one = serde_json::json!({ "tag_name": "b1" });
@@ -106,6 +153,20 @@ mod pin_tests {
     }
 }
 
+/// NET-12: may a download of the generic client (packages of llama.cpp, CUDA and whisper.cpp, catalog models) follow a redirect to `url`?
+/// https only, a site of `netfail::HOSTS` (the one list of the places Buriti talks to), the default port, no user name. `test`: the
+/// origin of the fake server of the tests (`hf::test_origin`, loopback only).
+pub(crate) fn redirect_allowed(url: &reqwest::Url, test: Option<&reqwest::Url>) -> bool {
+    if let Some(t) = test {
+        if url.scheme() == t.scheme() && url.host_str() == t.host_str() && url.port_or_known_default() == t.port_or_known_default() {
+            return true;
+        }
+    }
+    let https = url.scheme() == "https" || crate::server::a40_plant(2);
+    let known = url.host_str().is_some_and(crate::netfail::known_host) || crate::server::a40_plant(3);
+    https && known && url.username().is_empty() && url.password().is_none() && matches!(url.port(), None | Some(443))
+}
+
 #[derive(Serialize, Clone)]
 pub struct Progress {
     pub id: String,
@@ -148,7 +209,22 @@ impl Downloads {
     }
 
     fn new_http() -> reqwest::Client {
-        crate::netcfg::client(|| reqwest::Client::builder().user_agent("buriti").connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)))
+        crate::netcfg::client(|| {
+            let test = crate::hf::test_origin();
+            reqwest::Client::builder()
+                .user_agent("buriti")
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(60))
+                .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                    if attempt.previous().len() >= 10 {
+                        attempt.error("too many redirects")
+                    } else if redirect_allowed(attempt.url(), test.as_ref()) {
+                        attempt.follow()
+                    } else {
+                        attempt.error("redirect to an address that is not allowed")
+                    }
+                }))
+        })
     }
 
     /// The downloading client, rebuilt when the network options (certificates, proxy) changed since it was made.
@@ -229,11 +305,11 @@ impl Downloads {
             let dest = paths.models.join(e.file);
             let part = paths.models.join(format!("{}.part", e.file));
             let res = async {
-                this.fetch(e.id, e.url, &part, e.sha256, &cancel, 0, mm.map_or(0, |m| m.size)).await?;
+                this.fetch_max(e.id, e.url, &part, e.sha256, &cancel, 0, mm.map_or(0, |m| m.size), e.size).await?;
                 if let Some(m) = mm {
                     let mm_dest = paths.models.join(crate::catalog::mmproj_file(e));
                     let mm_part = paths.models.join(format!("{}.part", crate::catalog::mmproj_file(e)));
-                    let r = this.fetch(e.id, m.url, &mm_part, m.sha256, &cancel, e.size, 0).await;
+                    let r = this.fetch_max(e.id, m.url, &mm_part, m.sha256, &cancel, e.size, 0, m.size).await;
                     if r.is_err() {
                         let _ = tokio::fs::remove_file(&mm_part).await;
                     }
@@ -260,11 +336,19 @@ impl Downloads {
     /// Baixa `url` para `dest` em streaming, calculando o SHA-256 no caminho.
     /// `offset`: bytes já baixados de arquivos anteriores do mesmo item; `extra`: bytes dos arquivos seguintes (só para o total).
     async fn fetch(&self, id: &str, url: &str, dest: &Path, expect_sha: &str, cancel: &AtomicBool, offset: u64, extra: u64) -> Result<(), String> {
+        self.fetch_max(id, url, dest, expect_sha, cancel, offset, extra, 0).await
+    }
+
+    /// `fetch` with the size the file is known to have (`max`, 0 = not known: then the length the server announced is the limit, when it announced
+    /// one). NET-12: a body that goes past the limit stops the download and the partial file is deleted, so a hostile server cannot fill the disk
+    /// before the hash is checked.
+    async fn fetch_max(&self, id: &str, url: &str, dest: &Path, expect_sha: &str, cancel: &AtomicBool, offset: u64, extra: u64, max: u64) -> Result<(), String> {
         let resp = crate::netfail::within(url, self.http().get(url).send()).await?.map_err(|e| crate::netfail::from_reqwest(url, &e))?;
         let resp = crate::netfail::screen(url, resp)?;
         let resp = resp
             .error_for_status()
             .map_err(|e| coded("err_server_error", &[&e.to_string()], format!("the server answered with an error: {e}")))?;
+        let limit = if max > 0 { Some(max) } else { resp.content_length() };
         if let Some(len) = resp.content_length() {
             self.update(id, |p| p.total = offset + len + extra);
         }
@@ -282,6 +366,12 @@ impl Downloads {
             hasher.update(&c);
             file.write_all(&c).await.map_err(|e| e.to_string())?;
             done += c.len() as u64;
+            if limit.is_some_and(|l| done > l) && !crate::server::a40_plant(1) {
+                drop(file);
+                let _ = tokio::fs::remove_file(dest).await;
+                let name = dest.file_name().map(|n| n.to_string_lossy().trim_end_matches(".part").to_string()).unwrap_or_default();
+                return Err(coded("err_dl_size", &[&name], format!("{name} is larger than the size announced; it was discarded.")));
+            }
             self.update(id, |p| p.done = offset + done);
         }
         file.flush().await.map_err(|e| e.to_string())?;
@@ -465,7 +555,10 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
 
 // ------------------------------------------------------------------ whisper.cpp (D122)
 
-pub(crate) const WHISPER_RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=30";
+/// SUP-05: the whisper.cpp build the app downloads is PINNED to the one that was reviewed and compared (the `whisper-server` of release b5907),
+/// like `LLAMA_TAG`. Moving it needs a new review of the package and the comparison with the own Whisper engine (`tools/compare-whisper.ps1`).
+pub(crate) const WHISPER_TAG: &str = "b5907";
+pub(crate) const WHISPER_RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/whisper.cpp/releases/tags/b5907";
 pub(crate) const WHISPER_URL_PREFIX: &str = "https://github.com/ggml-org/whisper.cpp/";
 /// Progress id of the whisper.cpp package; models use `whisper:<id>`.
 pub const WHISPER_ENGINE_ID: &str = "whisper-engine";
@@ -511,7 +604,8 @@ impl Downloads {
     }
 
     async fn whisper_engine_job(&self, paths: &Paths, asset: &str, releases_url: &str, url_prefix: &str, cancel: &AtomicBool) -> Result<(), String> {
-        let releases: Vec<serde_json::Value> = self
+        // one pinned release, asked for by its tag (a list is still read, for the test servers)
+        let release: serde_json::Value = self
             .github_get(releases_url)
             .await?
             .error_for_status()
@@ -519,6 +613,7 @@ impl Downloads {
             .json()
             .await
             .map_err(|e| e.to_string())?;
+        let releases = release_list(release);
         let (_tag, url, sha) = pick_whisper_release(&releases, asset)
             .ok_or_else(|| coded("err_whisper_no_release", &[asset], format!("No recent whisper.cpp release has '{asset}' with a SHA-256 hash. Download it manually from github.com/ggml-org/whisper.cpp/releases")))?;
         if !url.starts_with(url_prefix) {
@@ -566,7 +661,7 @@ impl Downloads {
             let res = async {
                 tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
                 let (dest, part) = (dir.join(m.file), dir.join(format!("{}.part", m.file)));
-                let r = this.fetch(&id, &url, &part, &sha, &cancel, 0, 0).await;
+                let r = this.fetch_max(&id, &url, &part, &sha, &cancel, 0, 0, m.size).await;
                 if r.is_err() {
                     let _ = tokio::fs::remove_file(&part).await;
                 }
@@ -610,3 +705,6 @@ pub(crate) mod quantize_tests;
 // which host failed and what kind of failure (D147)
 #[cfg(test)]
 mod netfail_tests;
+// NET-12: a body past its size stops and is deleted
+#[cfg(test)]
+mod net12_tests;

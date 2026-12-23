@@ -135,6 +135,7 @@
     cb.checked = !!on;
     if (opts.disabled) cb.disabled = true;
     if (opts.describedby) cb.setAttribute("aria-describedby", opts.describedby);
+    if (opts.ref) opts.ref(cb);
     cb.onchange = () => onchange(cb.checked);
     return h("div", { class: "hm-opt" }, cb, " ", h("label", { for: id }, label), opts.hint || null);
   }
@@ -222,13 +223,13 @@
     }
 
     // options
-    const L = PLAN.llama || {};
-    const llamaHint = h("span", { class: "hint", id: "hm-llama-h" }, " " + (L.installed ? t("hm_llama_have") : T("hm_llama_get", { size: mb(L.download_mb || 0) })));
     const gpuOk = !!PLAN.gpu_available;
-    const gpuHint = h("span", { class: "hint", id: "hm-gpu-h" }, " " + t(gpuOk ? "hm_gpu_ok" : "hm_gpu_none"));
+    P.llamaHint = h("span", { class: "hint", id: "hm-llama-h" });
+    P.gpuHint = h("span", { class: "hint", id: "hm-gpu-h" });
     body.append(h("fieldset", { class: "hm-fs", id: "hm-fs-opt" }, h("legend", {}, t("hm_options")),
-      check("hm-llama", t("hm_llama"), SEL.llama, (on) => { SEL.llama = on; refreshModal(); }, { describedby: "hm-llama-h", hint: llamaHint }),
-      check("hm-gpu", t("hm_gpu"), gpuOk && SEL.gpu, (on) => { SEL.gpu = on; refreshModal(); }, { disabled: !gpuOk, describedby: "hm-gpu-h", hint: gpuHint })));
+      check("hm-llama", t("hm_llama"), SEL.llama, (on) => { SEL.llama = on; refreshModal(); }, { describedby: "hm-llama-h", hint: P.llamaHint, ref: (cb) => { P.llamaCb = cb; } }),
+      check("hm-gpu", t("hm_gpu"), gpuOk && SEL.gpu, (on) => { SEL.gpu = on; refreshModal(); }, { disabled: !gpuOk, describedby: "hm-gpu-h", hint: P.gpuHint, ref: (cb) => { P.gpuCb = cb; } })));
+    applyGgufGate();
 
     // what will happen (steps, with the numbers that depend on the choices) and the warnings
     P.steps = h("ol", { class: "steps", id: "hm-steps" });
@@ -250,8 +251,20 @@
     refreshModal();
   }
   // updates only the parts that depend on the choices (the checkboxes themselves keep the focus)
+  // the llama.cpp comparison and the model-on-GPU test only take GGUF models: without one the two boxes are read-only, unticked, with the reason
+  function applyGgufGate() {
+    if (!P.llamaCb || !P.gpuCb) return;
+    const L = PLAN.llama || {}, gpuOk = !!PLAN.gpu_available;
+    const noGguf = SEL.models.size + SEL.download.size === 0;
+    if (noGguf) { SEL.llama = false; SEL.gpu = false; }
+    P.llamaCb.disabled = noGguf; P.llamaCb.checked = !!SEL.llama;
+    P.gpuCb.disabled = !gpuOk || noGguf; P.gpuCb.checked = gpuOk && !!SEL.gpu;
+    P.llamaHint.textContent = noGguf ? t("hm_need_gguf") : " " + (L.installed ? t("hm_llama_have") : T("hm_llama_get", { size: mb(L.download_mb || 0) }));
+    P.gpuHint.textContent = noGguf && gpuOk ? t("hm_need_gguf") : " " + t(gpuOk ? "hm_gpu_ok" : "hm_gpu_none");
+  }
   function refreshModal() {
     if (!dlg || !PLAN || !P.steps) return;
+    applyGgufGate();
     const n = modelCount();
     const steps = n || !extraCount() ? [t("hm_s_machine"), T("hm_s_models", { n: n - mlxCount() }), t("hm_s_api")] : [t("hm_s_machine")];
     if (mlxCount()) steps.splice(2, 0, T("hm_s_mlx", { n: mlxCount() }));

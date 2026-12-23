@@ -293,7 +293,7 @@ pub fn read_source(models: &Path, id: &str) -> Option<Value> {
         return None;
     }
     let s = |x: &Value, n: usize| x.as_str().map(|t| t.chars().filter(|c| !c.is_control()).take(n).collect::<String>());
-    Some(json!({ "repo": s(&v["repo"], 200), "page": s(&v["page"], 300), "license": s(&v["license"], 60), "revision": s(&v["revision"], 64) }))
+    Some(json!({ "repo": s(&v["repo"], 200), "page": hf::safe_page(s(&v["page"], 300), crate::server::a40_plant(11)), "license": s(&v["license"], 60), "revision": s(&v["revision"], 64) }))
 }
 
 fn quant_label(f: &ConfigFacts) -> &'static str {

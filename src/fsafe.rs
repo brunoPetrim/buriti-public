@@ -190,7 +190,17 @@ pub fn lock(path: &Path) -> Result<FileLock, String> {
 pub fn lock_wait(path: &Path, wait: Duration) -> Result<FileLock, String> {
     let lp = lock_path(path);
     if let Some(dir) = lp.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let existed = dir.exists();
         std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder {}: {e}", dir.display()))?;
+        // a folder that THIS call creates holds history, settings or keys: private to the user on Unix (the profile folder of the history
+        // key was left 0755 by the lock that is taken before the key is written; found by validate-firstrun on Linux x64, ARM64 and macOS)
+        #[cfg(unix)]
+        if !existed {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        #[cfg(not(unix))]
+        let _ = existed;
     }
     let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lp).map_err(|e| format!("Could not open the lock file {}: {e}", lp.display()))?;
     let t0 = Instant::now();
@@ -393,5 +403,25 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
         assert!(left.is_empty(), "temp files left: {left:?}");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// validate-firstrun (Linux x64, Linux ARM64, macOS ARM64) found the profile folder of the history key at 0755: the lock taken before the key
+    /// is written created it with the default mode. A folder that the lock creates is 0700; one that already existed keeps its mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_the_lock_creates_is_private_and_an_existing_one_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = temp_dir("lockmode");
+        let fresh = base.join("profile");
+        let g = lock(&fresh.join("key.bin")).unwrap();
+        drop(g);
+        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the new folder is {mode:o}");
+        let old = base.join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drop(lock(&old.join("x.bin")).unwrap());
+        assert_eq!(std::fs::metadata(&old).unwrap().permissions().mode() & 0o777, 0o755);
+        let _ = std::fs::remove_dir_all(base);
     }
 }

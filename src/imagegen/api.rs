@@ -255,7 +255,7 @@ pub static RAM_OVERRIDE: Mutex<Vec<(u16, u64, Option<u64>)>> = Mutex::new(Vec::n
 /// Total and available RAM in MiB (the same reading the other tabs use).
 fn ram_now(port: u16) -> (u64, Option<u64>) {
     #[cfg(test)]
-    if let Some((_, t, a)) = RAM_OVERRIDE.lock().unwrap().iter().find(|(p, _, _)| *p == port) {
+    if let Some((_, t, a)) = RAM_OVERRIDE.lock().unwrap().iter().rev().find(|(p, _, _)| *p == port) {
         return (*t, *a);
     }
     let _ = port;

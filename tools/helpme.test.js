@@ -217,6 +217,15 @@ const SCEN = {
     assert.equal(p.$("hm-gpu").checked, false);
     assert.match(p.text("hm-gpu-h"), /No usable graphics card/);
   },
+  async needsGguf(src) { // without a GGUF model the llama.cpp comparison and the GPU model test are read-only, with the reason, and never sent
+    const p = await boot0(src);
+    await p.openModal();
+    for (let i = 0; i < 6; i++) if (p.$("hm-m-" + i) && p.$("hm-m-" + i).checked) await p.tickBox("hm-m-" + i, false);
+    assert.ok(p.$("hm-llama").disabled && !p.$("hm-llama").checked, "comparison box is read-only without a GGUF: " + p.$("hm-llama").disabled + " " + p.$("hm-llama").checked + " m0=" + (p.$("hm-m-0") && p.$("hm-m-0").checked) + " m1=" + (p.$("hm-m-1") && p.$("hm-m-1").checked));
+    assert.ok(p.$("hm-gpu").disabled && !p.$("hm-gpu").checked, "GPU box is read-only without a GGUF");
+    assert.match(p.text("hm-llama-h"), /GGUF/);
+    assert.match(p.text("hm-gpu-h"), /GGUF/);
+  },
   async mlxChoices(src) { // where MLX can run the folders are listed, the fitting installed ones are ticked, and the choices are sent
     const plan = PLAN(); plan.mlx = MLX_PLAN(true);
     const p = await boot0(src, { server: { plan } });
@@ -285,7 +294,8 @@ const PLANTS = {
   noModel: ['if (!modelCount() && !extraCount()) return "hm_why_no_model";', ""],
   stopWired: ["P.stop.onclick = stopJob;", ""],
   copyServerText: ["const ok = await copyText(text);", 'const ok = await copyText("");'],
-  gpuNeedsAdapter: ["{ disabled: !gpuOk, describedby", "{ disabled: false, describedby"],
+  gpuNeedsAdapter: ["P.gpuCb.disabled = !gpuOk || noGguf;", "P.gpuCb.disabled = noGguf;"],
+  needsGguf: ["P.llamaCb.disabled = noGguf;", "P.llamaCb.disabled = false;"],
   extras: ["if (SEL.clip) body.clip = true;", ""],
   videos: ["if (SEL.videos.size) body.videos = [...SEL.videos];", ""],
   mlxChoices: ["if (SEL.mlx.size) body.mlx = [...SEL.mlx];", ""],

@@ -1,0 +1,174 @@
+# Exceptions of the Brazilian Portuguese front end (src/tts/g2p/pt_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Format: word, whitespace, phones in ASCII names (see src/tts/g2p/mod.rs, `ASCII`).
+# ' = stress mark (right before the ONSET of the stressed syllable). Words are lowercase, NFC.
+# Unstressed final vowels: a = 6, e = I, o = U (the same reductions the rules apply).
+
+# --- function words (unstressed, no stress mark) ---
+a       6
+as      6 s
+o       u
+os      u s
+um      u~
+uns     u~ s
+de      dZ I
+do      d u
+dos     d u s
+da      d 6
+das     d 6 s
+no      n u
+nos     n u s
+na      n 6
+nas     n 6 s
+em      e~ j
+e       i
+que     k I
+se      s I
+me      m I
+te      tS I
+lhe     L I
+lhes    L I s
+ao      a w
+aos     a w s
+com     k o~
+por     p o r
+para    p a r 6
+pra     p r 6
+pelo    p e l u
+pela    p e l 6
+pelos   p e l u s
+pelas   p e l 6 s
+ou      o w
+mas     m a s
+nem     n e~ j
+sem     s e~ j
+até     a ' t E
+já      ' Z a
+lá      ' l a
+cá      ' k a
+há      ' a
+à       a
+às      a s
+ele     ' e l I
+eles    ' e l I s
+ela     ' E l 6
+elas    ' E l 6 s
+eu      ' e w
+tu      ' t u
+meu     ' m e w
+seu     ' s e w
+teu     ' t e w
+nosso   ' n O s U
+nossa   ' n O s 6
+
+# --- numbers (the number grammar writes these words) ---
+zero    ' z E r U
+dois    ' d o j s
+duas    ' d u 6 s
+três    ' t r e s
+quatro  ' k w a t r U
+cinco   ' s i~ k U
+seis    ' s e j s
+sete    ' s E tS I
+oito    ' o j t U
+nove    ' n O v I
+dez     ' d E s
+onze    ' o~ z I
+doze    ' d o z I
+treze   ' t r e z I
+quatorze k w a ' t o r z I
+quinze  ' k i~ z I
+vinte   ' v i~ tS I
+cem     ' s e~ j
+mil     ' m i w
+milhão  m i ' L 6~ w
+milhões m i ' L o~ j s
+bilhão  b i ' L 6~ w
+bilhões b i ' L o~ j s
+
+# --- x pronounced ks ---
+táxi    ' t a k s i
+sexo    ' s E k s U
+nexo    ' n E k s U
+anexo   6~ ' n E k s U
+fixo    ' f i k s U
+complexo k o~ p ' l E k s U
+reflexo R e f ' l E k s U
+tórax   ' t O r a k s
+látex   ' l a t E k s
+oxigênio o k s i ' Z e~ n j U
+flexível f l e k ' s i v e w
+hexágono e ' z a g U n U
+
+# --- x pronounced s, z or ʃ where the rules would not guess ---
+máximo  ' m a s i m U
+próximo ' p r O s i m U
+auxílio a w ' s i l j U
+trouxe  ' t r o s I
+exame   e ' z 6~ m I
+êxito   ' e z i t U
+exato   e ' z a t U
+exemplo e ' z e~ p l U
+
+# --- hiatus the rules would read as a diphthong ---
+juiz    Z u ' i s
+ruim    R u ' i~
+saiu    s a ' i w
+caiu    k a ' i w
+traiu   t r a ' i w
+cai     ' k a j
+sai     ' s a j
+
+# --- vowel quality the rules would get wrong ---
+novo    ' n o v U
+ovo     ' o v U
+ovos    ' O v U s
+olho    ' o L U
+olhos   ' O L U s
+jogo    ' Z o g U
+jogos   ' Z O g U s
+sede    ' s e dZ I
+fogo    ' f o g U
+fogos   ' f O g U s
+corpo   ' k o r p U
+corpos  ' k O r p U s
+porto   ' p o r t U
+verde   ' v e r dZ I
+perde   ' p E r dZ I
+mesa    ' m e z 6
+cesta   ' s e s t 6
+festa   ' f E s t 6
+pessoa  p e ' s o 6
+esse    ' e s I
+essa    ' E s 6
+isso    ' i s U
+aquilo  6 ' k i l U
+coisa   ' k o j z 6
+sol     ' s O w
+mal     ' m a w
+mau     ' m a w
+difícil dZ i ' f i s i w
+nível   ' n i v e w
+possível p o ' s i v e w
+amável  6 ' m a v e w
+papel   p a ' p E w
+hotel   o ' t E w
+cruel   k r u ' E w
+azul    a ' z u w
+brasil  b r a ' z i w
+real    R e ' a w
+país    p a ' i s
+mãe     ' m 6~ j
+pai     ' p a j
+rei     ' R e j
+herói   e ' r O j
+
+# --- loanwords read as words ---
+mouse   ' m a w z I
+site    ' s a j tS I
+internet i~ t e r ' n E tS I
+email   i ' m e j w
+online  o~ ' l a j n I
+wifi    ' w a j f a j
+pizza   ' p i z 6

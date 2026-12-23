@@ -86,6 +86,12 @@
   .inputrow button[data-tip][aria-disabled=true] { opacity:1; }
   .inputrow button[data-tip][aria-disabled=true] svg { opacity:.35; }
   .modelbar.missing { border-color:var(--warn-line); background:var(--warn); }
+  .msearch-row { display:flex; gap:10px; align-items:stretch; margin:0 0 12px; }
+  .msearch { position:relative; flex:1 1 auto; min-width:0; display:flex; }
+  .msearch input { width:100%; min-width:0; padding-inline-end:2.4em; }
+  .msearch-x { position:absolute; inset-inline-end:4px; top:50%; transform:translateY(-50%); min-width:32px; min-height:32px; border:0; background:transparent; color:inherit; font-size:1.3em; line-height:1; cursor:pointer; border-radius:6px; }
+  .msearch-x:focus-visible { outline:2px solid var(--accent, currentColor); }
+  .msearch-off { display:none !important; }
   .catfilter { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 12px; }
   .catfilter [data-fit="fits"] { margin-inline-start:12px; }
   .cat-hl { outline:3px solid var(--accent); outline-offset:2px; }
@@ -144,6 +150,7 @@
   #dropov .box { background:var(--card); color:var(--fg); border:3px dashed var(--accent); border-radius:16px; padding:28px 32px; max-width:520px; text-align:center; }
   #dropov .box strong { display:block; font-size:1.2rem; margin-bottom:6px; }
   textarea, input[type=number], input[type=text], input[type=password], select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--field); border-radius:8px; padding:8px 10px; }
+  select { max-width:100%; min-width:0; box-sizing:border-box; text-overflow:ellipsis; } /* roadmap 4a: a long option (Khmer on Firefox) must not widen the select past its column */
   input[type=text], input[type=password] { width:100%; }
   textarea { flex:1; resize:none; }
   button.btn { background:var(--accent); color:var(--accent-fg); border:0; border-radius:8px; padding:8px 16px; cursor:pointer; font:inherit; }
@@ -318,6 +325,17 @@
   #vid-screen .btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
   #vid-screen button[data-tip] { position:relative; }
   #vid-screen button[data-tip]:hover::after, #vid-screen button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
+  /* audio generation (audiogen.js): the Models panel #mp-aud and the Create audio screen #aud-screen */
+  #mp-aud textarea, #aud-screen textarea { width:100%; resize:vertical; }
+  #mp-aud .aud-field, #aud-screen .aud-field { flex:1 1 9em; }
+  #mp-aud .aud-field label, #aud-screen .aud-field label { margin-top:8px; }
+  #aud-screen .aud-speedrow { display:flex; align-items:center; gap:10px; }
+  #aud-screen .aud-speedrow input[type=range] { flex:1 1 auto; min-width:0; margin:0; }
+  #mp-aud audio, #aud-screen audio { width:100%; margin-top:8px; }
+  #mp-aud .btn[aria-disabled=true], #aud-screen .btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
+  #mp-aud button[data-tip], #aud-screen button[data-tip] { position:relative; }
+  #mp-aud button[data-tip]:hover::after, #mp-aud button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
+  #aud-screen button[data-tip]:hover::after, #aud-screen button[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; }
   .mlx-btn { position:relative; }
   .mlx-btn[aria-disabled=true] { opacity:1; background:var(--card); color:var(--muted); border:1px dashed var(--field); cursor:not-allowed; }
   .mlx-btn[data-tip]:hover::after, .mlx-btn[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
@@ -387,6 +405,8 @@
   .linkbtn { background:none; border:0; padding:0; color:var(--accent); text-decoration:underline; font:inherit; cursor:pointer; }
   .img-modelrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
   .img-modelrow select { flex:1 1 12em; min-width:0; }
+  .aud-modelrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+  .aud-modelrow select { flex:1 1 12em; min-width:0; }
   @media (max-width:600px) {
     .m-only { display:inline-flex; align-items:center; justify-content:center; }
     #m-backdrop { display:block; position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.4); }
@@ -417,7 +437,7 @@
     #s-models.on { display:flex; flex-direction:column; }
     #s-models > h2 { order:0; }
     #mlx-tablist { display:contents; }
-    #mt-gguf { order:1; } #mp-gguf { order:2; } #mt-mlx { order:3; } #mp-mlx { order:4; } #mt-st { order:5; } #mp-st { order:6; } #mt-img { order:7; } #mp-img { order:8; } #mt-vid { order:9; } #mp-vid { order:10; }
+    #mt-gguf { order:1; } #mp-gguf { order:2; } #mt-mlx { order:3; } #mp-mlx { order:4; } #mt-st { order:5; } #mp-st { order:6; } #mt-img { order:7; } #mp-img { order:8; } #mt-vid { order:9; } #mp-vid { order:10; } #mt-aud { order:11; } #mp-aud { order:12; }
     .subtab { display:flex; align-items:center; justify-content:space-between; width:100%; margin:6px 0 0; padding:12px 14px; text-align:start; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:10px; font-weight:600; }
     .subtab::after { content:""; width:8px; height:8px; margin-inline-start:12px; border-inline-end:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(45deg); transition:transform .15s; }
     .subtab[aria-expanded=true]::after { transform:rotate(-135deg); }
@@ -460,6 +480,7 @@
     <span class="tipbox"><button id="t-cli" class="btn sec sm navicon" type="button" data-i18n-aria="cli_tab" aria-describedby="t-cli-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></button><span id="t-cli-tip" class="tip" role="tooltip" data-i18n="cli_tab"></span></span>
     <span class="tipbox"><button id="t-img" class="btn sec sm navicon" type="button" data-i18n-aria="img_screen_tab" aria-describedby="t-img-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button><span id="t-img-tip" class="tip" role="tooltip" data-i18n="img_screen_tab"></span></span>
     <span class="tipbox"><button id="t-vid" class="btn sec sm navicon" type="button" data-i18n-aria="vid_screen_tab" aria-describedby="t-vid-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button><span id="t-vid-tip" class="tip" role="tooltip" data-i18n="vid_screen_tab"></span></span>
+    <span class="tipbox"><button id="t-aud" class="btn sec sm navicon" type="button" data-i18n-aria="aud_screen_tab" aria-describedby="t-aud-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button><span id="t-aud-tip" class="tip" role="tooltip" data-i18n="aud_screen_tab"></span></span>
     <span class="tipbox"><button id="t-cmp" class="btn sec sm navicon" type="button" data-i18n-aria="cmp_models_tip" aria-describedby="t-cmp-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="5" cy="6" r="3"/><path d="M12 6h5a2 2 0 0 1 2 2v7"/><path d="m15 9-3-3 3-3"/><circle cx="19" cy="18" r="3"/><path d="M12 18H7a2 2 0 0 1-2-2V9"/><path d="m9 15 3 3-3 3"/></svg></button><span id="t-cmp-tip" class="tip" role="tooltip" data-i18n="cmp_models_tip"></span></span>
     <span class="tipbox"><button id="t-rec" class="btn sec sm navicon" type="button" data-i18n-aria="rec_tab" aria-describedby="t-rec-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></svg></button><span id="t-rec-tip" class="tip" role="tooltip" data-i18n="rec_tab"></span></span>
     <span class="tipbox"><button id="t-lora" class="btn sec sm navicon" type="button" data-i18n-aria="cust_tab" aria-describedby="t-lora-tip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></button><span id="t-lora-tip" class="tip" role="tooltip" data-i18n="cust_tab"></span></span>
@@ -547,6 +568,12 @@
     <div id="vid-screen"></div>
   </section>
 
+  <!-- CREATE AUDIO (audiogen.js; the models are in Models, Audio generation tab) -->
+  <section id="s-aud" aria-labelledby="t-aud">
+    <h2 class="sr" data-i18n="aud_screen_tab"></h2>
+    <div id="aud-screen"></div>
+  </section>
+
   <!-- RECIPES (recipes.js; routes /api/recipes*, loopback owner only) -->
   <section id="s-rec" aria-labelledby="t-rec">
     <h2 class="sr" data-i18n="rec_tab"></h2>
@@ -581,9 +608,15 @@
       <button type="button" role="tab" id="mt-st" class="subtab" aria-selected="false" aria-controls="mp-st" tabindex="-1" data-i18n="st_tab"></button>
       <button type="button" role="tab" id="mt-img" class="subtab" aria-selected="false" aria-controls="mp-img" tabindex="-1" data-i18n="img_tab"></button>
       <button type="button" role="tab" id="mt-vid" class="subtab" aria-selected="false" aria-controls="mp-vid" tabindex="-1" data-i18n="vid_tab"></button>
+      <button type="button" role="tab" id="mt-aud" class="subtab" aria-selected="false" aria-controls="mp-aud" tabindex="-1" data-i18n="aud_tab"></button>
     </div>
+    <!-- search by model name: the same place on every tab; the "tell me what you want to do" button shares the row on the GGUF tab -->
+    <div class="msearch-row">
+      <div class="msearch"><input type="text" id="msearch" autocomplete="off" spellcheck="false" data-i18n-ph="msearch_ph" data-i18n-aria="msearch_ph"><button type="button" id="msearch-clear" class="msearch-x" data-i18n-aria="msearch_clear" hidden>×</button></div>
+      <button class="btn sec" type="button" id="adv-open" aria-haspopup="dialog" data-i18n="adv_btn"></button>
+    </div>
+    <p class="hint" id="msearch-none" data-i18n="flt_none" hidden></p>
     <div id="mp-gguf" role="tabpanel" aria-labelledby="mt-gguf">
-    <div class="row"><button class="btn sec" type="button" id="adv-open" aria-haspopup="dialog" data-i18n="adv_btn"></button></div>
     <p class="hint" data-i18n="cat_note"></p>
     <p class="hint" data-i18n="cat_license_note"></p>
     <div id="catfilter" class="catfilter" role="group"></div>
@@ -729,6 +762,8 @@
     <div id="mp-img" role="tabpanel" aria-labelledby="mt-img" hidden></div>
     <!-- Video generation panel: the catalog, built by videogen.js (own engine only, models in models/videogen) -->
     <div id="mp-vid" role="tabpanel" aria-labelledby="mt-vid" hidden></div>
+    <!-- Audio generation panel: the catalog, built by audiogen.js (own engine only, models in models/audiogen) -->
+    <div id="mp-aud" role="tabpanel" aria-labelledby="mt-aud" hidden></div>
   </section>
 
   <!-- CONFIGURAÇÕES -->
@@ -1174,7 +1209,7 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
     </ul>
 
     <div id="helpme"></div>
@@ -1234,7 +1269,7 @@
       <summary data-i18n="help_gl_g_build"></summary>
       <ul>
         <li data-i18n="help_gl_rag"></li><li data-i18n="help_gl_vdb"></li><li data-i18n="help_gl_tools"></li><li data-i18n="help_gl_mcp"></li>
-        <li data-i18n="help_gl_agent"></li><li data-i18n="help_gl_lora"></li><li data-i18n="help_gl_guard"></li><li data-i18n="help_gl_voice"></li>
+        <li data-i18n="help_gl_agent"></li><li data-i18n="help_gl_lora"></li><li data-i18n="help_gl_guard"></li><li data-i18n="help_gl_voice"></li><li data-i18n="help_gl_synth"></li><li data-i18n="help_gl_decision"></li><li data-i18n="help_gl_prob"></li>
       </ul>
     </details>
     <details class="gloss">
@@ -1472,6 +1507,12 @@ function ico(name, size = 18) {
   s.innerHTML = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">' + (ICONS[name] || ICONS.file) + "</svg>";
   return s;
 }
+// NET-14: a link taken from data (a catalog entry, a Hub answer) is only followed when it is an https: URL; anything else becomes "#" (no javascript:, data:, http:).
+function safeHref(u) {
+  if (typeof u !== "string") return "#";
+  const s = u.replace(/^[\u0000-\u0020\u007f-\u009f\u00a0\u1680\u2000-\u200f\u2028\u2029\u202f\u205f\u3000\ufeff]+/, "");
+  try { const x = new URL(s); return x.protocol === "https:" ? x.href : "#"; } catch { return "#"; }
+}
 function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) { if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else e.setAttribute(k, v); }
@@ -1642,7 +1683,7 @@ function tab(name) {
   document.body.classList.toggle("chatmode", name === "chat");
   window.scrollTo(0, 0);
   if (window.mobileClose) window.mobileClose();
-  for (const n of ["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) {
+  for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) {
     $("s-" + n).classList.toggle("on", n === name);
     $("t-" + n).classList.toggle("on", n === name);
     if (n === name) $("t-" + n).setAttribute("aria-current", "true"); else $("t-" + n).removeAttribute("aria-current");
@@ -1653,7 +1694,7 @@ function tab(name) {
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);
+for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);
 $("t-cli").addEventListener("click", () => loadCli());
 
 // ---------- phone chrome (a narrow window only; the buttons are hidden above 600 px): main menu, the theme/network/language menu, the conversations drawer
@@ -1700,7 +1741,7 @@ function renderPains(el) {
   if (!SYS) return;
   const items = [fmt(t("pain_perf"), { threads: SYS.cpu_threads, ram: (SYS.ram_mb / 1024).toFixed(1) })];
   if (SYS.windows) items.push(t("pain_smart"));
-  items.push(t("pain_ram"), t("pain_fw"), fmt(t("pain_key"), { path: SYS.key_file }), t("pain_gpu"));
+  items.push(t("pain_ram"), t("pain_fw"), fmt(t("pain_key"), { path: SYS.key_file || "" }), t("pain_gpu"));
   el.append(h("div", { class: "card warn" }, h("strong", {}, ico("warn", 16), " ", t("pains_title")), h("ul", {}, items.map((x) => h("li", {}, x)))));
 }
 
@@ -1901,7 +1942,7 @@ function renderCatalog() {
   for (const e of byNewest(CATALOG)) {
     if (!catShows(e)) continue;
     const p = DL[e.id];
-    const action = e.installed ? (e.embedding ? h("code", {}, e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: (ev) => useModel(e.file, ev.currentTarget) }, t("cat_use"))) :
+    const action = e.installed ? (e.embedding ? h("code", {}, e.decision ? "/v1/systemone" : e.rerank ? "/v1/rerank" : "/v1/embeddings") : h("button", { class: "btn sm", onclick: (ev) => useModel(e.file, ev.currentTarget) }, t("cat_use"))) :
       p && p.state === "running" ? dlBox(e.id) :
       h("span", {}, h("button", { class: "btn sm", onclick: () => post("/catalog/download", { id: e.id }).then(pollDownloads).catch((x) => alert(tm(x.message))) }, t("cat_dl")), p && p.state === "error" ? dlBox(e.id) : null);
     el.append(h("div", { class: "card", id: "cat-" + e.id, tabindex: "-1" },
@@ -2185,7 +2226,7 @@ function renderSys() {
   const gpus = s.gpus.length ? s.gpus.map((g) => `${g.name}${g.vram_mb ? " (" + g.vram_mb + " MB)" : ""} — ${g.hint}`).join("; ") : t("sys_none");
   setIssueLink(s.version);
   $("sys").textContent = `${s.version ? "Buriti " + s.version + " · " : ""}${s.os}/${s.arch} · ${s.cpu_threads} threads · ${(s.ram_mb / 1024).toFixed(1)} GB RAM · GPU: ${gpus} · ${s.engine_name}: ` +
-    (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path}`);
+    (s.engine_found ? t("sys_engine_ok") : `${t("sys_engine_missing")} ${s.engine_path || ""}`);
 }
 // ---------- add a model from Hugging Face by address (D131)
 // HF = the last lookup {input, res, mm}. The page sends only the address and the path of the chosen file; the server reads the listing
@@ -3617,6 +3658,9 @@ function focusAttach(id) { const b = $(id); if (b && !attachMenu.hidden) b.focus
 $("attach-btn").onclick = (e) => attachMenuSet(attachMenu.hidden, e.detail === 0);
 $("attach-btn").addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); attachMenuSet(true, true); } else if (e.key === "Escape" && !attachMenu.hidden) { attachMenuSet(false, false); } });
 $("attach-file-btn").onclick = () => $("file-input").click();
+// capture phase: the focus goes to the (visible) toggle BEFORE the item acts, so a dialog the item opens remembers the toggle and gives the focus back to it
+// when it closes (the item itself is hidden as soon as the menu closes; found by validate-browsers on 2026-12-22: focus fell to the page body)
+attachMenu.addEventListener("click", () => { if (attachMenu.contains(document.activeElement)) $("attach-btn").focus(); }, true);
 attachMenu.addEventListener("click", () => attachMenuSet(false, false));
 attachMenu.addEventListener("keydown", (e) => {
   const its = attachItems(), i = its.indexOf(document.activeElement);
@@ -4255,7 +4299,7 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.i18nAria)));
   paintFree();
   document.querySelectorAll(".msg .sr[data-role]").forEach((e) => (e.textContent = t(e.dataset.role === "user" ? "chat_you" : "chat_assistant") + ": "));
-  document.title = "Buriti — " + tabName(["chat", "img", "vid", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat");
+  document.title = "Buriti — " + tabName(["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"].find((n) => $("s-" + n).classList.contains("on")) || "chat");
   const first = $("model").options[0]; if (first && first.value === "") first.textContent = t("model_select");
   fillGpuDevices(); renderIdle(); if (RES) loadResources();
   renderParallel(); renderWhisper(); renderCuda(); renderHosts();
@@ -4274,6 +4318,7 @@ function applyLang() {
   if (typeof stRelang === "function") stRelang();
   if (typeof imgRelang === "function") imgRelang();
   if (typeof vidRelang === "function") vidRelang();
+  if (typeof audRelang === "function") audRelang();
   if (typeof nmRelang === "function") nmRelang();
   if (typeof asRelang === "function") asRelang();
   if (!history.length) $("log").innerHTML = "";
@@ -4283,8 +4328,8 @@ function applyLang() {
 // stay focusable with aria-disabled="true", say why (tooltip + hidden text read through aria-describedby) and do nothing on click.
 let MLX = null, MLX_SUB = "gguf", MLX_SIG = "", MLX_STATE = {}, MLXL = null, MLXH = null, MLXH_BUSY = false, MLXH_SIG = "";
 const MLXH_GONE = new Set();
-const MLX_SUBS = ["gguf", "mlx", "st", "img", "vid"]; // the sub-tabs in order (Safetensors comes after MLX, image generation, then video generation last)
-const MLX_PHONE = matchMedia("(max-width:600px)"); // on a phone the five tabs are sections that open and close
+const MLX_SUBS = ["gguf", "mlx", "st", "img", "vid", "aud"]; // the sub-tabs in order (Safetensors comes after MLX, then image, video and audio generation last)
+const MLX_PHONE = matchMedia("(max-width:600px)"); // on a phone the six tabs are sections that open and close
 function mlxSub(name, focus) {
   MLX_SUB = MLX_SUBS.includes(name) ? name : "gguf";
   for (const n of MLX_SUBS) {
@@ -4305,6 +4350,7 @@ $("mt-mlx").onclick = () => mlxTap("mlx");
 $("mt-st").onclick = () => mlxTap("st");
 $("mt-img").onclick = () => mlxTap("img");
 $("mt-vid").onclick = () => mlxTap("vid");
+$("mt-aud").onclick = () => mlxTap("aud");
 mlxSub(MLX_SUB); // sets aria-expanded for the phone from the start
 $("mlx-tablist").addEventListener("keydown", (ev) => {
   const k = ev.key, rtl = document.documentElement.dir === "rtl";
@@ -4398,7 +4444,7 @@ function mlxCard(e, isRec) {
     } else actions.push(mlxBtn(t("cat_dl"), fmt(t("mlx_dl_for"), { name }), () => mlxDownload(e)));
     actions.push(prog);
   }
-  const lic = e.license ? (e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
+  const lic = e.license ? (e.license_url ? h("a", { href: safeHref(e.license_url), target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
   return h("li", { class: "card", id: "mlx-" + e.id },
     h("div", { class: "cat-title" }, h("strong", {}, name), isRec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
     h("div", { class: "row", style: "margin-top:6px" },
@@ -4478,7 +4524,7 @@ function mlxhRender(force) {
       $("mlxh-name").textContent = r.repo;
       const lic = r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown");
       $("mlxh-chips").replaceChildren(chip(t("mlxl_arch"), r.arch), chip("", r.quant === "unknown" ? t("mlxh_q_unknown") : t("mlxl_q_" + r.quant)), chip("", fmt(t("mlxl_layers"), { n: r.layers })), chip(t("cat_ctx"), String(r.ctx)),
-        chip("", fmtGB(r.size)), chip("", lic), h("a", { href: r.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
+        chip("", fmtGB(r.size)), chip("", lic), h("a", { href: safeHref(r.page), target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
       { const lb = r.license ? licenceBox(r.license, "") : null; if (lb) $("mlxh-chips").append(lb); }
       $("mlxh-verify").textContent = r.installed ? t("mlxh_installed") : t("mlxh_verify");
       $("mlxh-act").replaceChildren(...(r.installed ? [] : [mlxBtn(t("hf_dl"), fmt(t("hf_dl_for"), { name: r.repo }), mlxhDownload)]));
@@ -4505,7 +4551,7 @@ function mlxAddedCard(a) {
   return h("li", { class: "card", id: "mlx-" + a.id },
     h("div", { class: "cat-title" }, h("strong", {}, name), h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have"))),
     h("div", { class: "row", style: "margin-top:6px" }, lic ? chip("", lic) : null, src.revision ? chip("", String(src.revision).slice(0, 8)) : null,
-      src.page ? h("a", { href: src.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
+      src.page ? h("a", { href: safeHref(src.page), target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
     src.license ? licenceBox(src.license, "") : null,
     a.fit ? fitBlock(a.fit, "mlxa:" + a.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
@@ -4696,7 +4742,7 @@ function stActions(id, name, installed, running) {
 }
 function stCard(e, isRec) {
   const name = e.name || e.id, job = stJob(e.id), running = job ? job.state === "running" : !!e.installing;
-  const lic = e.license ? (e.license_url ? h("a", { href: e.license_url, target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
+  const lic = e.license ? (e.license_url ? h("a", { href: safeHref(e.license_url), target: "_blank", rel: "noopener noreferrer" }, e.license) : e.license) : "—";
   return h("li", { class: "card", id: "st-" + e.id },
     h("div", { class: "cat-title" }, h("strong", {}, name), isRec ? h("span", { class: "badge" }, t("cat_rec")) : null, e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have")) : null),
     h("div", { class: "row", style: "margin-top:6px" },
@@ -4719,7 +4765,7 @@ function stAddedCard(a) {
   return h("li", { class: "card", id: "st-" + a.id },
     h("div", { class: "cat-title" }, h("strong", {}, name), h("span", { class: "badge", style: "background:var(--muted)" }, t("mlx_have"))),
     h("div", { class: "row", style: "margin-top:6px" }, lic ? chip("", lic) : null, src.revision ? chip("", String(src.revision).slice(0, 8)) : null,
-      src.page ? h("a", { href: src.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
+      src.page ? h("a", { href: safeHref(src.page), target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: name })) : null),
     src.license ? licenceBox(src.license, "") : null,
     a.fit ? fitBlock(a.fit, "sta:" + a.id) : null,
     h("div", { class: "hint", style: "margin-top:8px" }, fmtGB(a.size)),
@@ -4844,7 +4890,7 @@ function sthRender(force) {
       $("sth-name").textContent = r.repo;
       const lic = r.license ? fmt(t("hf_license"), { license: r.license }) : t("hf_license_unknown");
       $("sth-chips").replaceChildren(chip(t("mlxl_arch"), r.arch), chip("", t("mlxl_q_float")), chip("", fmt(t("mlxl_layers"), { n: r.layers })), chip(t("cat_ctx"), String(r.ctx)),
-        chip("", fmtGB(r.size)), chip("", lic), h("a", { href: r.page, target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
+        chip("", fmtGB(r.size)), chip("", lic), h("a", { href: safeHref(r.page), target: "_blank", rel: "noopener noreferrer" }, fmt(t("hf_repo"), { repo: r.repo })));
       { const lb = r.license ? licenceBox(r.license, "") : null; if (lb) $("sth-chips").append(lb); }
       $("sth-verify").textContent = r.installed ? t("mlxh_installed") : t("mlxh_verify");
       $("sth-act").replaceChildren(...(r.installed ? [] : [h("button", { type: "button", class: "btn sm", "aria-label": fmt(t("hf_dl_for"), { name: r.repo }), onclick: sthDownload }, t("hf_dl"))]));
@@ -4902,6 +4948,7 @@ applyLang(); tab("chat");
 <script src="/runlog.js"></script>
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
+<script src="/audiogen.js"></script>
 <script src="/videogen.js"></script>
 <script src="/videogen-create.js"></script>
 <script src="/named-models.js"></script>

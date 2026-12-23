@@ -298,13 +298,18 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         j.tick();
     }
     if !j.stopped() {
-        steps::mlx::run(ctx, &mlx_refs, saved).await;
+        let mut api_wanted = !api_ran;
+        steps::mlx::run(ctx, &mlx_refs, saved, &mut api_wanted).await;
+        if !api_wanted {
+            api_ran = true;
+        }
     }
     if j.stopped() {
         return;
     }
     if !api_ran {
-        j.item("api", Status::Skipped, "local API checks", "no model could be loaded, so the API was not exercised", None);
+        let why = if mlx_refs.is_empty() { "no model could be loaded, so the API was not exercised" } else { "the API checks run on the first model that loads (a GGUF model, or an MLX folder when there is none); no model loaded, so the API was not exercised" };
+        j.item("api", Status::Skipped, "local API checks", why, None);
     }
     if j.opts.clip && !j.stopped() {
         ctx.stop_engine().await; // one model in memory at a time

@@ -39,11 +39,11 @@ pub(crate) static OVERRIDES: Mutex<Vec<(u16, Option<Arc<dyn VideoBackend>>)>> = 
 pub(crate) static OUT_OVERRIDES: Mutex<Vec<(u16, Arc<dyn VideoOut>)>> = Mutex::new(Vec::new());
 
 pub fn override_for(port: u16) -> Option<Option<Arc<dyn VideoBackend>>> {
-    OVERRIDES.lock().unwrap().iter().find(|(p, _)| *p == port).map(|(_, b)| b.clone())
+    OVERRIDES.lock().unwrap().iter().rev().find(|(p, _)| *p == port).map(|(_, b)| b.clone())
 }
 
 pub fn out_override_for(port: u16) -> Option<Arc<dyn VideoOut>> {
-    OUT_OVERRIDES.lock().unwrap().iter().find(|(p, _)| *p == port).map(|(_, o)| o.clone())
+    OUT_OVERRIDES.lock().unwrap().iter().rev().find(|(p, _)| *p == port).map(|(_, o)| o.clone())
 }
 
 struct Idle;

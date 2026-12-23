@@ -47,8 +47,10 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/embeddings", post(crate::embeddings::handler)) // D77
         .route("/embeddings/plan", get(crate::embeddings::plan_handler))
         .route("/rerank", post(crate::rerank::handler)) // D152
+        .route("/systemone", post(crate::clef_api::handler)) // typed decisions of a Clef decision model (own engine only)
         .route("/fim/plan", get(crate::fim::plan_handler)) // D78
         .route("/images/generations", post(crate::imagegen::api::v1_generate)) // image generation in the own engine
+        .route("/audio/speech", post(crate::audiogen_api::v1_speech)) // text to speech in the own engine (owner-only, wav or pcm)
         .merge(crate::videogen::api::v1::routes()) // video generation in the own engine (OpenAI-shaped, asynchronous)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // prompts de editor com muito código
         .layer(middleware::from_fn_with_state(state, guard))

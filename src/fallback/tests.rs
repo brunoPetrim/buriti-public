@@ -349,6 +349,8 @@ async fn a_watcher_of_an_older_start_gives_up() {
 async fn the_status_route_tells_the_screen_about_the_fall_back() {
     // The shared "projector note" (engine::mmproj_retry) is process-wide: serialise with the tests that set it (CI of 0.8.9 on macOS failed here).
     let _g = crate::engine::mmproj_retry::TEST_SERIAL.lock().await;
+    // a test that left the note set (2026-12-23: seen once in the full suite, never alone) must not leak into this one
+    crate::engine::mmproj_retry::set_note(false);
     use crate::{history::HistoryStore, server::{router, AppState}};
     let l = lab("http", false, ("ready", None));
     let dir = l.paths.home.clone();
