@@ -97,7 +97,7 @@
     <p data-i18n="960779b4" class="sub">单个可执行文件，大小约 35 至 41 MiB。你的聊天记录加密保存在你的机器上。没有遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn primary" href="download/">下载</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.0</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.1</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="8ae55adc"><strong>获取方式。</strong>单个可执行文件，大小约 35 至 41 MiB：<a href="download/">下载适用于你系统的测试版本</a>（尚未签名），或在几分钟内从源代码构建（见<a href="#build">从源代码构建</a>）。</li>
@@ -210,7 +210,7 @@
       <li data-i18n="958bf14a">三个小型英语嵌入模型 (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) 现已在 Buriti 自研引擎中通过验证，该引擎是它们的推荐选择。</li>
       <li data-i18n="855f1d98">修复了内置 Whisper 处理长音频以及 Gemma 4 音频输入的问题。在我们用少量音频和小文件做的测试中，它们现在与 whisper.cpp 和 llama.cpp 一致；这并不代表每个文件或语言都已得到验证。</li>
       <li data-i18n="3eab6419">macOS 列表新增七个 MLX 模型，尚未测试。</li>
-      <li data-i18n="772488ce"><strong>音频生成（实验性）：</strong>顶部栏的扬声器按钮会打开“创建音频”界面，用你电脑上的小型语音模型把文本转成 .wav 文件（Kitten TTS 2 Nano、Pico 或 Mini，Apache 2.0），程序也可以调用 <code>POST /v1/audio/speech</code>。目前只支持巴西葡萄牙语。文件会被标记为合成语音；请勿用这些声音冒充真人。它从未在真实的模型文件上运行过，因此音质和速度未知。</li>
+      <li data-i18n="0bdad250"><strong>音频生成（实验性）：</strong>顶部栏的扬声器按钮会打开“创建音频”界面，用你电脑上的小型语音模型把文本转成 .wav 文件（Kitten TTS 2，支持 16 种语言，以及葡萄牙语的 Canora，Apache 2.0；或 Supertonic 3，支持 31 种语言，OpenRAIL-M，使用限制会在应用中显示），程序也可以调用 <code>POST /v1/audio/speech</code>。文件会被标记为合成语音；请勿用这些声音冒充真人。每种语言的发音是在 Buriti 自身中编写的近似实现，母语者尚未检查；Supertonic 的葡萄牙语带有葡萄牙口音。在其他电脑上的速度未知。</li>
       <li data-i18n="d90449f1"><strong>决策模型（实验性）：</strong>决策模型不写文本；你给它一个情境和若干有类型的问题（是或否、选择、评分），它读一遍后为每个答案返回一个概率。Cloudflare 的 Clef-Flash（9B，Apache 2.0，6.7 GB 的文件）是为自有引擎编写的，Clef（27B）和 Clef 2 也已列出，通过 <code>POST /v1/systemone</code> 调用。尚未在真实的 Clef 文件上运行过，概率只是模型的评分，不是保证。</li>
       <li data-i18n="318a1bb6">第一个 MLX 文件夹已在一台真实的 Mac 上手动运行（Apple M1 Pro，Qwen3 4B Instruct 2507，4 位）：回答合理，重复运行时得到相同文本，速度约每秒 11.5 个 token，当时电脑还在做别的事，所以这不是可用于比较的速度。在同一台 Mac 上，一个 GGUF 模型与 Windows 上记录的 token 一致。</li>
       <li data-i18n="b5633f77">在聊天中，回形针按钮会打开一个菜单（搜索你的文档、附加文件、附加图片、询问电子表格），模型列表有<strong>放得下</strong>和<strong>放不下</strong>按钮。“帮助我们”测试组现在也提供实验性模型。</li>

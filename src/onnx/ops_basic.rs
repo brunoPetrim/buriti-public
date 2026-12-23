@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use rayon::prelude::*;
 
 use super::a40_onnx_plant;
+use super::a41_canora_plant;
 use super::exec::Ctx;
 use super::graph::Node;
 use super::ops_nn::{f16_bits_to_f32, f32_to_f16_bits};
@@ -108,7 +109,7 @@ fn bcast_walk<const N: usize>(out: &[usize], st: [&[usize]; N], mut f: impl FnMu
 }
 
 /// A binary function over two broadcast inputs.
-fn bcast2<A: Copy, B: Copy, O>(x: &[A], xs: &[usize], y: &[B], ys: &[usize], f: impl Fn(A, B) -> O) -> R<(Vec<O>, Vec<usize>)> {
+pub(crate) fn bcast2<A: Copy, B: Copy, O>(x: &[A], xs: &[usize], y: &[B], ys: &[usize], f: impl Fn(A, B) -> O) -> R<(Vec<O>, Vec<usize>)> {
     if xs == ys {
         let out: Vec<O> = x.iter().zip(y.iter()).map(|(&p, &q)| f(p, q)).collect();
         return Ok((out, xs.to_vec()));
@@ -411,6 +412,7 @@ pub(crate) fn where_op(c: &Tensor, x: &Tensor, y: &Tensor) -> R<Tensor> {
         (TensorData::I8(xs), TensorData::I8(ys)) => arm!(I8, xs, ys),
         (TensorData::U8(xs), TensorData::U8(ys)) => arm!(U8, xs, ys),
         (TensorData::Bool(xs), TensorData::Bool(ys)) => arm!(Bool, xs, ys),
+        (TensorData::F16(xs), TensorData::F16(ys)) => arm!(F16, xs, ys),
         _ => return Err(format!("onnx: Where needs two branches of the same type, got {} and {}", x.type_name(), y.type_name())),
     };
     Ok(Tensor { shape: os, data })
@@ -624,6 +626,9 @@ fn cast_vec<S: AsPrim>(v: &[S], to: i32) -> R<TensorData> {
         2 => TensorData::U8(v.iter().map(|&a| a.to_u8()).collect()),
         9 => TensorData::Bool(v.iter().map(|&a| a.to_bool()).collect()),
         10 => TensorData::F16(v.iter().map(|&a| a.to_f16()).collect()),
+        // double (11): the interpreter has no float64 type; a value cast to double is kept as float32 (the Kitten TTS graph casts to double and
+        // back around the duration arithmetic, where float32 is exact for the small numbers involved)
+        11 => TensorData::F32(v.iter().map(|&a| a.to_f32()).collect()),
         _ => return Err(format!("onnx: Cast to element type {to} is not supported")),
     })
 }
@@ -982,11 +987,20 @@ pub(crate) fn concat(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     if ts.is_empty() {
         return Err("onnx: Concat needs at least one input".to_string());
     }
-    let rank = ts[0].shape.len();
-    let mut axis: i64 = match node.attr("axis") {
+    let axis: i64 = match node.attr("axis") {
         Some(AttrVal::Int(a)) => *a,
         _ => return Err("onnx: Concat needs the attribute axis".to_string()),
     };
+    concat_axis(&ts, axis)
+}
+
+/// Joins tensors along an existing axis (negative counts from the end): the body of Concat and of ConcatFromSequence.
+pub(crate) fn concat_axis(ts: &[&Tensor], axis: i64) -> R<Tensor> {
+    if ts.is_empty() {
+        return Err("onnx: Concat needs at least one input".to_string());
+    }
+    let rank = ts[0].shape.len();
+    let mut axis = axis;
     if axis < 0 && !a40_onnx_plant(21) {
         axis += rank as i64;
     }
@@ -996,7 +1010,7 @@ pub(crate) fn concat(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     let ax = axis as usize;
     let mut out_shape = ts[0].shape.clone();
     let mut total_axis = 0usize;
-    for t in &ts {
+    for t in ts {
         if t.shape.len() != rank || t.type_name() != ts[0].type_name() {
             return Err("onnx: Concat needs inputs of the same rank and type".to_string());
         }
@@ -1015,7 +1029,7 @@ pub(crate) fn concat(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     macro_rules! arm {
         ($var:ident) => {{
             let mut parts: Vec<&[_]> = Vec::with_capacity(ts.len());
-            for t in &ts {
+            for t in ts {
                 match &t.data {
                     TensorData::$var(v) => parts.push(v.as_slice()),
                     _ => return Err("onnx: Concat needs inputs of the same type".to_string()),
@@ -1138,6 +1152,7 @@ pub(crate) enum Red {
     Mean,
     Sum,
     Max,
+    Prod,
 }
 
 fn reduce_vec<T: Copy>(src: &[T], shape: &[usize], keep_shape: &[usize], init: T, f: impl Fn(T, T) -> T) -> Vec<T> {
@@ -1183,6 +1198,7 @@ pub(crate) fn reduce(node: &Node, ins: &[Option<&Tensor>], kind: Red) -> R<Tenso
         TensorData::F32(v) => {
             let acc = match kind {
                 Red::Max => reduce_vec(v, &x.shape, &keep_shape, f32::NEG_INFINITY, |a, b| if b > a { b } else { a }),
+                Red::Prod => reduce_vec(v, &x.shape, &keep_shape, 1.0f32, |a, b| a * b),
                 _ => reduce_vec(v, &x.shape, &keep_shape, 0.0f32, |a, b| a + b),
             };
             let out: Vec<f32> = if kind == Red::Mean { acc.iter().map(|&s| s / count as f32).collect() } else { acc };
@@ -1192,6 +1208,7 @@ pub(crate) fn reduce(node: &Node, ins: &[Option<&Tensor>], kind: Red) -> R<Tenso
             let out = match kind {
                 Red::Max => reduce_vec(v, &x.shape, &keep_shape, i64::MIN, |a, b| if b > a { b } else { a }),
                 Red::Sum => reduce_vec(v, &x.shape, &keep_shape, 0i64, |a, b| a.wrapping_add(b)),
+                Red::Prod => reduce_vec(v, &x.shape, &keep_shape, if a41_canora_plant(18) { 0i64 } else { 1i64 }, |a, b| a.wrapping_mul(b)),
                 Red::Mean => return Err("onnx: ReduceMean does not take int64".to_string()),
             };
             Ok(Tensor::of_i64(out_shape, out))
@@ -1200,6 +1217,7 @@ pub(crate) fn reduce(node: &Node, ins: &[Option<&Tensor>], kind: Red) -> R<Tenso
             let out = match kind {
                 Red::Max => reduce_vec(v, &x.shape, &keep_shape, i32::MIN, |a, b| if b > a { b } else { a }),
                 Red::Sum => reduce_vec(v, &x.shape, &keep_shape, 0i32, |a, b| a.wrapping_add(b)),
+                Red::Prod => reduce_vec(v, &x.shape, &keep_shape, 1i32, |a, b| a.wrapping_mul(b)),
                 Red::Mean => return Err("onnx: ReduceMean does not take int32".to_string()),
             };
             Ok(Tensor::of_i32(out_shape, out))
@@ -1322,7 +1340,7 @@ pub(crate) fn gemm(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
 
 // ------------------------------------------------------------------------------------------------ RandomNormalLike
 
-fn splitmix64(state: &mut u64) -> u64 {
+pub(crate) fn splitmix64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *state;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -1336,11 +1354,16 @@ fn splitmix64(state: &mut u64) -> u64 {
 pub(crate) fn random_normal_like(node: &Node, x: &Tensor, ctx: &Ctx) -> R<Tensor> {
     let mean = node.float("mean", 0.0)?;
     let scale = node.float("scale", 1.0)?;
-    if let Some(AttrVal::Int(d)) = node.attr("dtype") {
-        if *d != 1 {
-            return Err("onnx: RandomNormalLike only makes float32".to_string());
-        }
-    }
+    // dtype 1 = float32, 10 = float16; without the attribute the output has the type of the input
+    let to16 = match node.attr("dtype") {
+        Some(AttrVal::Int(1)) => false,
+        Some(AttrVal::Int(10)) => true,
+        Some(_) => return Err("onnx: RandomNormalLike only makes float32 or float16".to_string()),
+        None => match &x.data {
+            TensorData::F16(_) => true,
+            _ => false,
+        },
+    };
     let n = x.numel();
     check_bytes(n, 4)?;
     let seed = if a40_onnx_plant(13) { 0 } else { ctx.seed };
@@ -1356,6 +1379,9 @@ pub(crate) fn random_normal_like(node: &Node, x: &Tensor, ctx: &Ctx) -> R<Tensor
         if out.len() < n {
             out.push(mean + scale * (r * th.sin()) as f32);
         }
+    }
+    if to16 {
+        return Ok(Tensor { shape: x.shape.clone(), data: TensorData::F16(out.iter().map(|&v| f32_to_f16_bits(v)).collect()) });
     }
     Ok(Tensor::of_f32(x.shape.clone(), out))
 }

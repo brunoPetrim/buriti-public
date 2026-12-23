@@ -247,3 +247,64 @@ test("the report: a failed configuration is listed with its reason and the repor
   assert.match(md, /- ilp: the own engine was not ready in time/);
   assert.match(md, /\| ilp \| generation \| - \| - \| - \| - \| failed/);
 });
+
+// ------------------------------------------------------------------ 2026-12-23: bisecting the combo, one switch per micro-benchmark run
+test("answerDiff: names the first differing character and a few characters of each answer around it", () => {
+  const d = P.answerDiff(" red, green and blue.", " red, green and BLUE!");
+  assert.strictEqual(d.first_difference_at_char, 16);
+  assert.strictEqual(d.base_length, 21);
+  assert.match(d.base_around, /blue\./);
+  assert.match(d.candidate_around, /BLUE!/);
+  // one answer being a prefix of the other differs where the shorter one ends
+  assert.strictEqual(P.answerDiff("abc", "abcd").first_difference_at_char, 3);
+  // a missing text is an empty answer, never a crash
+  assert.strictEqual(P.answerDiff(undefined, "x").first_difference_at_char, 0);
+});
+
+test("the diagnostic candidates run only when named, are judged like the others, and a wrong answer carries its diff", () => {
+  const ids = P.DIAG_CANDIDATES.map((c) => c.id);
+  assert.deepStrictEqual(ids, ["ilp_tile", "no_ilp"]);
+  for (const id of ids) assert.ok(!P.pickCandidates("all").some((c) => c.id === id), id + " must not run with candidates=all");
+  assert.deepStrictEqual(P.planConfigs(P.pickCandidates("ilp_tile,no_ilp")).map((c) => c.id), ["baseline", "baseline_b", "ilp_tile", "no_ilp"]);
+  // every switch of a diagnostic candidate is a known experimental switch (the job would refuse to start otherwise) and the combo is its superset
+  const combo = P.CANDIDATES.find((c) => c.id === "combo");
+  for (const c of P.DIAG_CANDIDATES) for (const [k, v] of Object.entries(c.env)) { assert.ok(P.SWITCH_VARS.includes(k) || k === "BURITI_SPIN_POOL_US"); assert.strictEqual(combo.env[k], v); }
+  // not run: absent from the analysis (no 'not run' rows added to every report)
+  assert.ok(!P.analyze(raw()).candidates.some((c) => ids.includes(c.id)));
+  const r = raw();
+  r.configs.push(cfg("ilp_tile", 1, 1, { switches_line: "x", text: " red, green and BLUE!" }), cfg("no_ilp", 1, 1, { switches_line: "x" }));
+  const a = P.analyze(r);
+  assert.strictEqual(byId(a, "ilp_tile").verdict, "WRONG ANSWER");
+  assert.strictEqual(byId(a, "ilp_tile").answer_diff.first_difference_at_char, 16);
+  assert.strictEqual(byId(a, "no_ilp").same_answer, true);
+  assert.strictEqual(byId(a, "no_ilp").answer_diff, undefined);
+  const d = reportDir(r, {});
+  const md = R.renderMd(R.buildReport(d, ENV));
+  assert.match(md, /- ilp_tile gave a DIFFERENT ANSWER from baseline: first difference at character 16/);
+});
+
+test("the report: the micro-benchmark once per switch gives one column per switch, each with its own ratio (a swapped log would show)", () => {
+  const logs = {
+    "bench_repack_base.log": benchLog(1, false), "bench_repack_cand.log": benchLog(1.5, false),
+    "bench_repack_prefetch2.log": benchLog(1.1, false), "bench_repack_ilp.log": benchLog(1.2, false), "bench_repack_tile.log": benchLog(1.4, false),
+  };
+  const d = reportDir(raw(), logs);
+  const rep = R.buildReport(d, ENV);
+  const br = rep.arm_perf.bench_repack;
+  assert.deepStrictEqual(br.singles.map((x) => x.id), ["prefetch2", "ilp", "tile"]);
+  const mean = (x) => x.rows.reduce((s, r) => s + r.ratio, 0) / x.rows.length;
+  assert.ok(Math.abs(mean(br.singles[0]) - 1.1) < 0.03 && Math.abs(mean(br.singles[1]) - 1.2) < 0.03 && Math.abs(mean(br.singles[2]) - 1.4) < 0.03);
+  assert.deepStrictEqual(br.singles[2].switches, { BURITI_M1_TILE: "1" });
+  const md = R.renderMd(rep);
+  assert.match(md, /The same test once per switch/);
+  assert.match(md, /\| kernel \| all three \| prefetch2 \| ilp \| tile \|/);
+  assert.match(md, /\| Q4K x4 repacked sdot \| 1\.5x \| 1\.1x \| 1\.2x \| 1\.4x \|/);
+  // a missing log is a missing column, not a crash and not a made-up number
+  delete logs["bench_repack_ilp.log"];
+  const d2 = reportDir(raw(), logs);
+  assert.deepStrictEqual(R.buildReport(d2, ENV).arm_perf.bench_repack.singles.map((x) => x.id), ["prefetch2", "tile"]);
+  // no per-switch log at all: the old report, without the field
+  const d3 = reportDir(raw(), { "bench_repack_base.log": benchLog(1, false), "bench_repack_cand.log": benchLog(1.5, false) });
+  assert.strictEqual(R.buildReport(d3, ENV).arm_perf.bench_repack.singles, undefined);
+  assert.ok(R.verifyBlock(R.renderBlock(rep).block).ok);
+});

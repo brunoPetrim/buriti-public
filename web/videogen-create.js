@@ -325,7 +325,7 @@
   function paintFrames() {
     const e = selected(), f = readFrames();
     if (!e || f == null) { setText(P.frames_hint, e ? T("vid_err_seconds", { max: secondsForFrames(e.frames_max || 81, fpsOf(e)) }) : ""); return; }
-    setText(P.frames_hint, T("vid_frames_hint", { frames: f, fps: fpsOf(e), seconds: secondsForFrames(f, fpsOf(e)), note: e.seconds_note ? " " + e.seconds_note : "" }));
+    setText(P.frames_hint, T("vid_frames_hint", { frames: f, fps: fpsOf(e), seconds: secondsForFrames(f, fpsOf(e)), note: e.seconds_note ? " " + ((typeof I18N !== "undefined" && I18N.en && I18N.en["vid_seconds_" + e.id] != null) ? T("vid_seconds_" + e.id) : e.seconds_note) : "" }));
   }
 
   // ---------- the verdicts (asked from the server for the current settings; an old answer is dropped)

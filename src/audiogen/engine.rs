@@ -24,6 +24,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[allow(unused_imports)]
 use super::front::{FrontEnd, PtFrontEnd};
 use super::split::split_sentences;
 use super::types::{Audio, SpeakRequest, VoiceInfo};
@@ -150,6 +151,8 @@ pub(crate) struct AudioModel {
     infos: Vec<VoiceInfo>,
     front: Box<dyn FrontEnd>,
     sample_rate: u32,
+    /// Canora (a Kokoro fine-tune): the style row is chosen by the number of phonemes, the audio is not trimmed
+    canora: bool,
 }
 
 /// A plain file name (no folder, no drive): the files of a model are looked up inside its own folder only.
@@ -244,7 +247,12 @@ pub(crate) fn pack_chunks(units: &[(String, bool)]) -> Vec<(String, f64)> {
 }
 
 /// The vendor's trimming and fades for one chunk of audio. `keep_start`: the first chunk keeps its start pause.
-pub(crate) fn finish_chunk(mut w: Vec<f32>, durations: &[i64], keep_start: bool) -> Vec<f32> {
+pub(crate) fn finish_chunk(w: Vec<f32>, durations: &[i64], keep_start: bool) -> Vec<f32> {
+    finish_chunk_with(w, durations, keep_start, true)
+}
+
+/// `trim = false`: the audio is only clipped and faded (Canora: the vendor does not cut the pauses of its graph).
+pub(crate) fn finish_chunk_with(mut w: Vec<f32>, durations: &[i64], keep_start: bool, trim: bool) -> Vec<f32> {
     let spf = SAMPLES_PER_FRAME;
     for v in w.iter_mut() {
         *v = v.clamp(-1.0, 1.0);
@@ -252,8 +260,8 @@ pub(crate) fn finish_chunk(mut w: Vec<f32>, durations: &[i64], keep_start: bool)
     let keep_start = keep_start && !super::plant(11);
     let first = durations.first().copied().unwrap_or(1);
     let last = durations.last().copied().unwrap_or(1);
-    let lead = if keep_start { 0 } else { (first - 1).max(0) as usize * spf };
-    let trail = (last - 1).max(0) as usize * spf;
+    let lead = if keep_start || !trim { 0 } else { (first - 1).max(0) as usize * spf };
+    let trail = if trim { (last - 1).max(0) as usize * spf } else { 0 };
     if lead + trail + spf < w.len() {
         let end = w.len() - trail;
         w = w[lead..end].to_vec();
@@ -275,8 +283,22 @@ impl AudioModel {
     /// `vocab.json` and, optional, `config.json`). More than one graph or voices file in the folder is an error: the
     /// catalog downloads one of each.
     pub(crate) fn load(dir: &Path) -> Result<AudioModel, String> {
+        if AudioModel::is_canora_folder(dir) {
+            return AudioModel::load_canora(dir);
+        }
         let (onnx, lang) = find_files(dir)?;
         AudioModel::load_files(dir, &onnx, &lang)
+    }
+
+    /// Loads the model for ONE language of a request (`pt-BR`, `es-ES`, `en` ...): the graph of the folder and the voices file of that
+    /// language (`voices_<code>.npz`, the code is the part before the dash). A folder may hold the voices of several languages.
+    pub(crate) fn load_lang(dir: &Path, lang: &str) -> Result<AudioModel, String> {
+        if AudioModel::is_canora_folder(dir) {
+            return AudioModel::load_canora(dir);
+        }
+        let code: String = lang.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
+        let onnx = find_onnx(dir)?;
+        AudioModel::load_files(dir, &onnx, &code)
     }
 
     /// Loads a Kitten TTS 2 model from a folder: the graph `onnx_file`, `vocab.json`, `voices_<lang>.npz` and (optional)
@@ -290,9 +312,8 @@ impl AudioModel {
         if lang.is_empty() || lang.len() > 8 || !lang.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(format!("'{voices_lang}' is not a language code of a voices file"));
         }
-        if lang != "pt" {
-            return Err(err("err_tts_lang_unsupported", format!("the voices of '{lang}' have no text front end yet: only Portuguese does")));
-        }
+        // the text front end of the language (Portuguese, Spanish, ... ; English reads its dictionary from the model folder)
+        let front = super::front_langs::front_for(&lang, dir)?;
         let runner = OnnxRunner::load(&dir.join(onnx_file))?;
         let vocab = Vocab::load(&dir.join("vocab.json"))?;
         let voices = VoiceSet::load(&dir.join(format!("voices_{lang}.npz")))?;
@@ -307,13 +328,41 @@ impl AudioModel {
             .unwrap_or(24000);
         let listed = cfg.as_ref().and_then(|c| c.get("voices")).and_then(|v| v.get(lang.as_str())).and_then(|v| v.as_array()).cloned().unwrap_or_default();
         let infos = voice_infos(&voices, &listed);
-        Ok(AudioModel::from_parts(name, Box::new(runner), vocab, voices, infos, Box::new(PtFrontEnd), sample_rate))
+        Ok(AudioModel::from_parts(name, Box::new(runner), vocab, voices, infos, front, sample_rate))
     }
 
     /// The pieces put together (the tests build a model from fakes this way).
     pub(crate) fn from_parts(name: String, runner: Box<dyn Runner>, vocab: Vocab, voices: VoiceSet, infos: Vec<VoiceInfo>, front: Box<dyn FrontEnd>, sample_rate: u32) -> AudioModel {
         let infos = if infos.is_empty() { voice_infos(&voices, &[]) } else { infos };
-        AudioModel { name, runner, vocab, voices, infos, front, sample_rate }
+        AudioModel { name, runner, vocab, voices, infos, front, sample_rate, canora: false }
+    }
+
+    /// Loads Canora Portuguese from its folder: `model_fp16.onnx`, `config.json` (it carries the vocabulary), `beatriz.bin` and `rafael.bin` (the voices as raw
+    /// float32 rows). The text front end is the Portuguese one: Canora was trained on the same espeak-style phonemes as Kitten.
+    pub(crate) fn load_canora(dir: &Path) -> Result<AudioModel, String> {
+        let runner = OnnxRunner::load(&dir.join("model_fp16.onnx"))?;
+        let cfg_text = std::fs::read_to_string(dir.join("config.json")).map_err(|e| format!("cannot read config.json: {e}"))?;
+        let vocab = Vocab::from_config_json(&cfg_text)?;
+        let mut list = Vec::new();
+        for key in ["beatriz", "rafael"] {
+            let p = dir.join(format!("{key}.bin"));
+            let meta = std::fs::metadata(&p).map_err(|e| format!("cannot open the voice {key}: {e}"))?;
+            if meta.len() > (4 << 20) {
+                return Err(format!("the voice {key} is larger than 4 MiB"));
+            }
+            let bytes = std::fs::read(&p).map_err(|e| format!("cannot read the voice {key}: {e}"))?;
+            list.push(Voice::from_raw_f32_le(key, &bytes)?);
+        }
+        let voices = VoiceSet::from_voices(list);
+        let infos = voice_infos(&voices, &[]);
+        let mut m = AudioModel::from_parts("Canora Portuguese".to_string(), Box::new(runner), vocab, voices, infos, Box::new(PtFrontEnd), 24000);
+        m.canora = true;
+        Ok(m)
+    }
+
+    /// True when the folder is a Canora folder.
+    pub(crate) fn is_canora_folder(dir: &Path) -> bool {
+        dir.join("model_fp16.onnx").is_file() && dir.join("beatriz.bin").is_file()
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -381,7 +430,8 @@ impl AudioModel {
     /// Runs the graph for one chunk of phonemes and returns the trimmed, faded audio.
     fn run_chunk(&self, phonemes: &str, voice: &Voice, speed: f32, seed: u64, first: bool, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
         let ids = self.vocab.encode(phonemes).ids;
-        let style = voice.style_row(ids.len());
+        // Canora picks the row by the number of phonemes (`voice[len(phonemes) - 1]`), the ids hold the two paddings besides
+        let style = voice.style_row(if self.canora { ids.len().saturating_sub(2) } else { ids.len() });
         // planted defect: the speed is applied twice
         let spd = if super::plant(7) { speed * speed } else { speed };
         let out = self.runner.run(&ids, style, spd, seed, cancel)?;
@@ -405,7 +455,7 @@ impl AudioModel {
         if out.wave.iter().any(|v| !v.is_finite()) {
             return Err(err("err_tts_bad_audio", "the graph produced audio with values that are not numbers"));
         }
-        Ok(finish_chunk(out.wave, &out.durations, first))
+        Ok(finish_chunk_with(out.wave, &out.durations, first, !self.canora))
     }
 
     /// Synthesizes the text sentence by sentence and hands each chunk to `sink` as it is finished (the chunk's audio is
@@ -483,6 +533,17 @@ impl AudioModel {
 }
 
 /// The graph and the voices file of a model folder: `(onnx file name, language code of voices_<lang>.npz)`.
+/// The ONE `.onnx` graph of a model folder.
+pub(crate) fn find_onnx(dir: &Path) -> Result<String, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot open the model folder: {e}"))?;
+    let mut onnx: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.to_ascii_lowercase().ends_with(".onnx")).collect();
+    onnx.sort();
+    if onnx.len() != 1 {
+        return Err(format!("the model folder must hold exactly one .onnx graph, it holds {}", onnx.len()));
+    }
+    Ok(onnx.remove(0))
+}
+
 pub(crate) fn find_files(dir: &Path) -> Result<(String, String), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot open the model folder: {e}"))?;
     let mut onnx: Vec<String> = Vec::new();

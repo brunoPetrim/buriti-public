@@ -120,7 +120,8 @@
       b.setAttribute("aria-pressed", String(pressed.has(id)));
     };
   }
-  $("adv-open").onclick = () => {
+  const advOpen = $("adv-open"); // null while the button is hidden in index.html (ROADMAP item 107)
+  if (advOpen) advOpen.onclick = () => {
     dlg.showModal();
     render(); // the last answer, in the current language and with the current downloads
     dlg.scrollTop = 0;

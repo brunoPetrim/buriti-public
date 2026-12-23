@@ -13,6 +13,7 @@
   const ACTIVE = ["running", "stopping"];
 
   let CAT = null, CAT_ERR = "";
+  let FILTER = null;                  // the language the list shows (null = not chosen yet: the language of the page when a voice exists for it)
   let JOBS = null, JOBS_SIG = "";     // /audiogen/jobs: the jobs of this run, the settings and the recipes
   let WATCH = "";                     // id of the job whose result this page shows
   let SIG = "", ticks = 0, BUSY_REQ = false, STAGE_KEY = "", FINAL_KEY = "";
@@ -25,6 +26,7 @@
   const T = (k, o) => sub(t(k), o);
   const setText = (el, s) => { if (el && el.textContent !== s) el.textContent = s; };
   const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message)) || T("aud_err_generic");
+  const ntext = (k, fb) => (typeof I18N !== "undefined" && I18N.en && I18N.en[k] != null) ? T(k) : fb; // a catalog note in the language of the page when a translation exists
   const isSession = (e) => !!e && e.name === "SessionError";
   const isActive = (s) => !!s && ACTIVE.includes(s.state);
   const downloads = () => (typeof DL !== "undefined" && DL) || {};
@@ -71,6 +73,9 @@
     P.synth2 = h("div", { class: "card warn", id: "aud-synth2", role: "group", "aria-labelledby": "aud-synth2-h" }, P.synth2_h, P.synth2_t);
     P.msg = h("p", { class: "hint", id: "aud-msg", hidden: "" }, "");
     P.models_h = h("h4", {}, "");
+    P.filter = h("select", { id: "aud-langfilter", "aria-label": "" });
+    P.filter.onchange = () => { FILTER = P.filter.value; renderModels(true); };
+    P.filterrow = h("div", { class: "catfilter", role: "group", id: "aud-filterrow", style: "flex-direction:column;align-items:flex-start;gap:4px" }, h("label", { for: "aud-langfilter", id: "aud-langfilter-l", style: "margin:0" }, ""), P.filter);
     P.none = h("p", { class: "hint", id: "aud-none", hidden: "" }, "");
     P.list = h("ul", { id: "aud-list", class: "mlx-list", "aria-labelledby": "aud-h" });
     P.why_busy = h("span", { id: "aud-del-why", class: "sr" }, "");
@@ -110,7 +115,9 @@
     P.save = h("button", { type: "button", class: "btn sec", id: "aud-save" }, "");
     P.save.onclick = () => save();
     P.result_h = h("h4", { id: "aud-result-h" }, "");
-    P.result = h("div", { id: "aud-result", role: "group", "aria-labelledby": "aud-result-h", hidden: "" }, P.result_h, P.player, h("div", { class: "row" }, P.save));
+    // shown while the audio on the screen was NOT kept on this computer: the last chance to download it
+    P.unkept = h("div", { class: "hint", id: "aud-unkept", hidden: "" }, "");
+    P.result = h("div", { id: "aud-result", role: "group", "aria-labelledby": "aud-result-h", hidden: "" }, P.result_h, P.player, h("div", { class: "row" }, P.save), P.unkept);
     P.gen_h = h("h4", { id: "aud-gen-h" }, "");
     P.card = h("div", { class: "card", id: "aud-gen", role: "group", "aria-labelledby": "aud-gen-h" },
       P.gen_h,
@@ -144,7 +151,7 @@
       P.list_h, P.list_intro, P.keepall_lab, h("div", { class: "row" }, h("div", { class: "aud-field" }, P.cap_lab, P.cap)), P.cap_hint, P.used, P.empty, P.items, h("div", { class: "row" }, P.del_all));
     // the models (download, delete) stay in Models; speaking and the list have their own screen, "Create audio" (#aud-screen)
     const screen = document.getElementById("aud-screen");
-    root.replaceChildren(P.title, P.intro, P.langnote, P.synth, P.msg, P.models_h, P.none, P.list, P.why_busy, ...(screen ? [] : [P.synth2, P.card, P.listcard]));
+    root.replaceChildren(P.title, P.intro, P.langnote, P.synth, P.msg, P.models_h, P.filterrow, P.none, P.list, P.why_busy, ...(screen ? [] : [P.synth2, P.card, P.listcard]));
     if (screen) screen.replaceChildren(P.nomodel, P.synth2, P.card, P.listcard);
     paintTexts();
   }
@@ -158,6 +165,7 @@
     setText(P.model_link, T("aud_go_models"));
     setText(P.nomodel_h, T("aud_nomodel_h")); setText(P.nomodel_t, T("aud_nomodel_t")); setText(P.nomodel_btn, T("aud_go_models"));
     setText(P.models_h, T("aud_models_h"));
+    setText(document.getElementById("aud-langfilter-l") || {}, T("aud_filter_by"));
     setText(P.none, T("aud_catalog_empty"));
     setText(P.why_busy, T("aud_delete_busy"));
     setText(P.gen_h, T("aud_gen_h"));
@@ -167,6 +175,7 @@
     setText(P.go, T("aud_speak"));
     setText(P.stop, ST_STOPPING() ? T("aud_stopping") : T("aud_stop"));
     setText(P.save, T("aud_download"));
+    setText(P.unkept, T("aud_unkept_hint"));
     setText(P.result_h, T("aud_result_h"));
     setText(P.list_h, T("aud_list_h"));
     setText(P.list_intro, T("aud_list_intro"));
@@ -194,23 +203,23 @@
     const acts = [];
     const prog = h("span", { class: "mlx-prog aud-prog", "data-id": e.id, "data-job": "audiogen:" + e.id });
     if (!e.available) {
-      const b = h("button", { type: "button", class: "btn sm", id: "aud-dl-" + e.id, "aria-label": T("mlx_dl_for", { name: e.name }), "aria-disabled": "true", "aria-describedby": "aud-unavail-" + e.id }, T("cat_dl"));
-      b.onclick = () => announce(T("aud_unavailable", { reason: e.unavailable }));
+      const b = h("button", { type: "button", class: "btn sm", id: "aud-dl-" + e.id, "aria-label": T("mlx_dl_for", { name: nm(e) }), "aria-disabled": "true", "aria-describedby": "aud-unavail-" + e.id, "data-tip": T("aud_unavailable", { reason: ntext("aud_unavail_" + e.id, e.unavailable) }) }, T("cat_dl"));
+      b.onclick = () => announce(T("aud_unavailable", { reason: ntext("aud_unavail_" + e.id, e.unavailable) }));
       acts.push(b);
     } else if (running) acts.push(prog);
     else {
       if (e.installed) {
-        const use = h("button", { type: "button", class: "btn sm", id: "aud-use-" + e.id, "aria-label": T("aud_use_for", { name: e.name }) }, T("aud_use"));
+        const use = h("button", { type: "button", class: "btn sm", id: "aud-use-" + e.id, "aria-label": T("aud_use_for", { name: nm(e) }) }, T("aud_use"));
         use.onclick = () => useModel(e);
         acts.push(use);
-        const del = h("button", { type: "button", class: "btn sec sm", id: "aud-del-" + e.id, "aria-label": T("mlx_remove_for", { name: e.name }) }, T("mlx_remove"));
+        const del = h("button", { type: "button", class: "btn sec sm", id: "aud-del-" + e.id, "aria-label": T("mlx_remove_for", { name: nm(e) }) }, T("mlx_remove"));
         if (e.speaking || (activeJob() && activeJob().model === e.id)) {
           del.setAttribute("aria-disabled", "true"); del.setAttribute("data-tip", T("aud_delete_busy")); del.setAttribute("aria-describedby", "aud-del-why");
         }
         del.onclick = () => { if (del.getAttribute("aria-disabled") === "true") { announce(T("aud_delete_busy")); return; } remove(e); };
         acts.push(del);
       } else {
-        acts.push(h("button", { type: "button", class: "btn sm", id: "aud-dl-" + e.id, "aria-label": T("mlx_dl_for", { name: e.name }), onclick: () => download(e) }, T("cat_dl")));
+        acts.push(h("button", { type: "button", class: "btn sm", id: "aud-dl-" + e.id, "aria-label": T("mlx_dl_for", { name: nm(e) }), onclick: () => download(e) }, T("cat_dl")));
       }
       acts.push(prog);
     }
@@ -226,31 +235,76 @@
     };
     const soon = (e.planned || []).length ? T("aud_langs_soon", { list: e.planned.join(", ") }) : "";
     return h("li", { class: "card", id: "aud-m-" + e.id },
-      h("div", { class: "cat-title" }, h("strong", {}, e.name),
+      h("div", { class: "cat-title" }, h("strong", {}, nm(e)),
         e.experimental ? h("span", { class: "chip warn aud-exp", id: "aud-exp-" + e.id, title: T("aud_experimental_note") }, T("aud_experimental")) : null,
         e.installed ? h("span", { class: "badge", style: "background:var(--muted)" }, T("mlx_have")) : null),
       h("div", { class: "row", style: "margin-top:6px" }, chipf(T("aud_family"), e.family), chipf(T("cat_license"), lic), chipf(T("aud_langs"), (e.langs || []).join(", "))),
       fit,
       e.experimental ? h("div", { class: "hint", id: "aud-exp-note-" + e.id, style: "margin-top:8px" }, T("aud_experimental_note")) : null,
-      !e.available ? h("div", { class: "hint", id: "aud-unavail-" + e.id, style: "margin-top:8px" }, T("aud_unavailable", { reason: e.unavailable })) : null,
+      !e.available ? h("div", { class: "hint", id: "aud-unavail-" + e.id, style: "margin-top:8px" }, T("aud_unavailable", { reason: ntext("aud_unavail_" + e.id, e.unavailable) })) : null,
       h("div", { class: "hint", style: "margin-top:8px" }, T("aud_size", { dl: mb(e.size), ram: mbText(e.ram_mb) })),
       (e.voices || []).length ? h("div", { class: "hint" }, T("aud_voices", { list: e.voices.map((v) => v.label).join(", ") })) : null,
       soon ? h("div", { class: "hint" }, soon) : null,
-      e.license_note ? h("div", { class: "hint" }, e.license_note) : null,
+      e.license_note ? h("div", { class: "hint" }, ntext("aud_license_" + (String(e.id).indexOf("kitten") === 0 ? "kitten" : e.id), e.license_note)) : null,
       typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,
-      h("div", { class: "hint" }, T("aud_speed_label", { note: e.speed_note })),
+      h("div", { class: "hint" }, T("aud_speed_label", { note: ntext("aud_speed_" + e.id, e.speed_note) })),
       h("div", { class: "row" }, cbtn), credits,
       h("div", { class: "row" }, ...acts));
+  }
+  // ---------- the language filter of the list: only a model being downloaded is always listed
+  const baseLang = (l) => String(l || "").split("-")[0].toLowerCase();
+  function langList() {
+    const seen = new Set();
+    for (const e of (CAT && CAT.entries) || []) for (const l of e.langs || []) seen.add(l);
+    // a plain code ("pt", a model that speaks every region) is not listed again when a regional one ("pt-BR") is: the regional filter lists both
+    return Array.from(seen).filter((l) => l.indexOf("-") >= 0 || !Array.from(seen).some((o) => o !== l && baseLang(o) === l.toLowerCase()));
+  }
+  // the catalog name carries an English language note ("(Portuguese)", "(31 languages)"): it is replaced by the language in the language of the screen
+  function nm(e) {
+    const m = /^(.*?)\s*\(([A-Z][a-z]+|\d+ languages)\)\s*$/.exec(e.name || "");
+    if (!m) return e.name;
+    const ls = e.langs || [];
+    const note = /^\d+/.test(m[2]) ? T("aud_n_langs", { n: ls.length || m[2].split(" ")[0] }) : ls.length === 1 ? langOnly(ls[0]) : null;
+    if (note === null) return e.name; // a note that is not a language (Kokoro fine-tune has a hyphen and a space: not matched either)
+    return m[1] + " (" + String(note).replace(/\s*\(([^)]*)\)/, ", $1") + ")"; // "português (Brasil)" inside the brackets reads "português, Brasil"
+  }
+  function langOnly(l) {
+    try { if (typeof Intl !== "undefined" && Intl.DisplayNames) { const n = new Intl.DisplayNames([typeof LANG !== "undefined" ? LANG : "en"], { type: "language" }).of(l); if (n && n !== l) return n; } } catch (e) { /* the code is enough */ }
+    return l;
+  }
+  function langName(l) {
+    try { if (typeof Intl !== "undefined" && Intl.DisplayNames) { const n = new Intl.DisplayNames([typeof LANG !== "undefined" ? LANG : "en"], { type: "language" }).of(l); if (n && n !== l) return n + " (" + l + ")"; } } catch (e) { /* the code is enough */ }
+    return l;
+  }
+  function inList(e) {
+    if (FILTER === "") return true;
+    if (e.installing) return true; // a download in progress stays in view; an installed model of another language is hidden like any other (All languages lists everything)
+    // an entry that lists a plain code ("pt": Supertonic) speaks every region of it ("pt-BR")
+    return (e.langs || []).some((l) => l === FILTER || (l.indexOf("-") < 0 && l.toLowerCase() === baseLang(FILTER)));
+  }
+  function paintFilter() {
+    const all = langList().sort((a, b) => langName(a).localeCompare(langName(b)));
+    if (FILTER === null) {
+      const ui = baseLang(typeof LANG !== "undefined" ? LANG : "pt");
+      FILTER = all.find((l) => baseLang(l) === ui) || (all.includes("pt-BR") ? "pt-BR" : "");
+    }
+    const sig = all.join(",") + "|" + (typeof LANG !== "undefined" ? LANG : "") + "|" + FILTER;
+    if (P.filter._sig === sig) return;
+    P.filter._sig = sig;
+    P.filter.replaceChildren(h("option", { value: "" }, T("aud_filter_all")), ...all.map((l) => h("option", { value: l }, langName(l))));
+    P.filter.value = FILTER;
   }
   function renderModels(force) {
     if (!CAT) return;
     const dls = downloads();
     const aj = activeJob();
-    const sig = JSON.stringify([typeof LANG !== "undefined" ? LANG : "", CAT.entries.map((e) => [e.id, e.installed, e.installing, e.speaking || (aj && aj.model === e.id), e.fit && e.fit.verdict]), CAT.entries.map((e) => (dls["audiogen:" + e.id] || {}).state || "")]);
+    const sig = JSON.stringify([typeof LANG !== "undefined" ? LANG : "", FILTER, CAT.entries.map((e) => [e.id, e.installed, e.installing, e.speaking || (aj && aj.model === e.id), e.fit && e.fit.verdict]), CAT.entries.map((e) => (dls["audiogen:" + e.id] || {}).state || "")]);
     if (!force && sig === SIG) return;
     SIG = sig;
-    P.list.replaceChildren(...CAT.entries.map(card));
-    P.none.hidden = CAT.entries.length > 0;
+    paintFilter();
+    const shown = CAT.entries.filter(inList);
+    P.list.replaceChildren(...shown.map(card));
+    P.none.hidden = shown.length > 0;
     paintSelect();
     progressTick();
   }
@@ -289,7 +343,7 @@
     if (P.model) { P.model.value = e.id; onModel(true); paintForm(); }
     if (typeof tab === "function") tab("aud");
     if (P.text && P.text.focus) P.text.focus();
-    announce(T("aud_use_done", { name: e.name }));
+    announce(T("aud_use_done", { name: nm(e) }));
   }
   function goModels() {
     if (typeof tab === "function") tab("models");
@@ -303,7 +357,7 @@
     if (P.model_key !== key) {
       P.model_key = key;
       const cur = P.model.value;
-      P.model.replaceChildren(...(none ? [h("option", { value: "" }, T("aud_no_model_opt"))] : ins.map((e) => h("option", { value: e.id }, e.experimental ? T("aud_experimental_opt", { name: e.name }) : e.name))));
+      P.model.replaceChildren(...(none ? [h("option", { value: "" }, T("aud_no_model_opt"))] : ins.map((e) => h("option", { value: e.id }, e.experimental ? T("aud_experimental_opt", { name: nm(e) }) : nm(e)))));
       P.model.value = ins.some((e) => e.id === cur) ? cur : ins[0] ? ins[0].id : "";
       onModel(false);
     }
@@ -313,7 +367,7 @@
     const e = selected();
     if (!e) { P.lang.replaceChildren(); P.voice.replaceChildren(); return; }
     const curL = P.lang.value, curV = P.voice.value;
-    P.lang.replaceChildren(...(e.langs || []).map((l) => h("option", { value: l }, l)));
+    P.lang.replaceChildren(...(e.langs || []).map((l) => h("option", { value: l }, (e.langs || []).length > 4 ? langName(l) : l)));
     P.lang.value = !userChange && (e.langs || []).includes(curL) ? curL : (e.langs || [])[0] || "";
     P.voice.replaceChildren(...(e.voices || []).map((v) => h("option", { value: v.id }, v.label + (genderText(v.gender) ? " (" + genderText(v.gender) + ")" : ""))));
     P.voice.value = !userChange && (e.voices || []).some((v) => v.id === curV) ? curV : ((e.voices || [])[0] || {}).id || "";
@@ -371,9 +425,9 @@
   }
   function dropAudio() {
     if (AUDIO_URL) { try { URL.revokeObjectURL(AUDIO_URL); } catch (e) { /* ignore */ } AUDIO_URL = ""; }
-    P.result.hidden = true; P.player.removeAttribute("src");
+    P.result.hidden = true; P.unkept.hidden = true; P.player.removeAttribute("src");
   }
-  async function showAudio(id, play) {
+  async function showAudio(id, play, kept) {
     try {
       const blob = await (await api("/audiogen/file/" + encodeURIComponent(id))).blob();
       dropAudio();
@@ -381,9 +435,21 @@
       P.player.setAttribute("src", AUDIO_URL);
       WATCH = id;
       P.result.hidden = false;
+      P.unkept.hidden = kept !== false; // only a speech that was not kept says so (a kept one is played from the list: kept is not given)
       if (play && P.player.play) { const r = P.player.play(); if (r && r.catch) r.catch(() => {}); }
       return true;
     } catch (x) { if (!isSession(x)) showError(/err_aud_no_result/.test(String((x && x.message) || "")) ? T("aud_not_kept") : errText(x)); return false; }
+  }
+  // the Download button of a speech in the list: its audio is fetched again (it is kept on this computer) and handed to the browser as a file
+  async function downloadItem(it) {
+    try {
+      const blob = await (await api("/audiogen/file/" + encodeURIComponent(it.id))).blob();
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: "buriti-speech-" + it.id + ".wav", style: "display:none" });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 4000);
+      announce(T("aud_saved"));
+    } catch (x) { if (!isSession(x)) showError(/err_aud_no_result/.test(String((x && x.message) || "")) ? T("aud_not_kept") : errText(x)); }
   }
   function save() {
     if (!AUDIO_URL) return;
@@ -392,12 +458,12 @@
     announce(T("aud_saved"));
   }
   async function download(e) {
-    try { await post("/audiogen/download", { id: e.id }); msg(T("mlx_started", { name: e.name })); if (typeof pollDownloads === "function") pollDownloads(); await loadCatalog(); }
+    try { await post("/audiogen/download", { id: e.id }); msg(T("mlx_started", { name: nm(e) })); if (typeof pollDownloads === "function") pollDownloads(); await loadCatalog(); }
     catch (x) { if (!isSession(x)) msg(errText(x), true); }
   }
   async function remove(e) {
-    if (!window.confirm(T("mlx_remove_confirm", { name: e.name }))) return;
-    try { await post("/audiogen/delete", { id: e.id }); await loadCatalog(); msg(T("mlx_removed", { name: e.name })); if (typeof refreshFree === "function") refreshFree(); }
+    if (!window.confirm(T("mlx_remove_confirm", { name: nm(e) }))) return;
+    try { await post("/audiogen/delete", { id: e.id }); await loadCatalog(); msg(T("mlx_removed", { name: nm(e) })); if (typeof refreshFree === "function") refreshFree(); }
     catch (x) { if (!isSession(x)) msg(errText(x), true); await loadCatalog(); }
   }
   function msg(text, err) { P.msg.textContent = text || ""; P.msg.hidden = !text; P.msg.style.color = err ? "var(--err)" : ""; if (text) announce(text); }
@@ -407,6 +473,9 @@
     const excerpt = it.text.length > 90 ? it.text.slice(0, 90) + "..." : it.text;
     const play = h("button", { type: "button", class: "btn sm", id: "aud-play-" + it.id, "aria-label": T("aud_play_for", { text: excerpt }) }, T("aud_play"));
     play.onclick = () => showAudio(it.id, true);
+    // a speech whose audio was not kept has nothing to download
+    const dl = it.has_audio ? h("button", { type: "button", class: "btn sec sm", id: "aud-itemdl-" + it.id, "aria-label": T("aud_download_for", { text: excerpt }) }, T("aud_download")) : null;
+    if (dl) dl.onclick = () => downloadItem(it);
     const again = h("button", { type: "button", class: "btn sec sm", id: "aud-again-" + it.id }, T("aud_again"));
     again.onclick = () => useRecipe(it);
     const del = h("button", { type: "button", class: "btn sec sm", id: "aud-itemdel-" + it.id, "aria-label": T("aud_delete_for", { text: excerpt }) }, T("aud_delete"));
@@ -414,7 +483,7 @@
     return h("li", { class: "card", id: "aud-it-" + it.id },
       h("div", {}, excerpt),
       h("div", { class: "hint" }, T("aud_item_line", { model: it.model, voice: it.voice, seconds: Number(it.seconds).toFixed(1), speed: Number(it.speed).toFixed(2) }) + (it.has_audio ? " · " + T("aud_kept") : "")),
-      h("div", { class: "row" }, play, again, del));
+      h("div", { class: "row" }, play, dl, again, del));
   }
   function renderItems(force) {
     if (!JOBS) return;
@@ -467,7 +536,11 @@
     const mine = jobList().find((j) => j.id === WATCH);
     if (mine && !isActive(mine) && FINAL_KEY !== mine.id) {
       FINAL_KEY = mine.id; BUSY_REQ = false;
-      if (mine.state === "done") { await showAudio(mine.id, false); announce(T("aud_done", { seconds: Number(mine.seconds).toFixed(1) })); setText(P.line, T("aud_done", { seconds: Number(mine.seconds).toFixed(1) })); }
+      if (mine.state === "done") {
+        const shown = await showAudio(mine.id, false, !!mine.kept);
+        announce(T("aud_done", { seconds: Number(mine.seconds).toFixed(1) })); setText(P.line, T("aud_done", { seconds: Number(mine.seconds).toFixed(1) }));
+        if (shown && !mine.kept) announce(T("aud_unkept_hint"));
+      }
       else if (mine.state === "stopped") { announce(T("aud_stopped")); setText(P.line, T("aud_stopped")); }
       else if (mine.state === "failed") { showError(errText({ message: mine.error })); setText(P.line, ""); }
     }

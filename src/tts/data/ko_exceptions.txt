@@ -1,0 +1,59 @@
+# Exceptions of the Korean front end (src/tts/g2p/ko_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Format: word, whitespace, phones in ASCII names (see ko_rules.rs, `KO_ASCII`).
+# ' = stress mark (right before the ONSET of the stressed syllable; the first syllable of a word of
+# two or more syllables, like the rules). Words are NFC Hangul.
+# k g kh k: = velar lax voiceless / lax voiced / aspirated / tense; t d th t:; p b ph p:;
+# c dz ch c: = alveolo-palatal affricates; s s: S S: = s, tense s, palatal s, tense palatal s;
+# V = open-mid back vowel, M = high back unrounded vowel, N = velar nasal, r = tap, l = lateral.
+
+# --- the genitive particle: pronounced e ---
+의 e
+
+# --- Sino-Korean words with a tense consonant after a final l (the rules do not know them) ---
+발달 ' p a l t: a l
+발전 ' p a l c: V n
+발생 ' p a l s: e N
+일시 ' i l S: i
+일정 ' i l c: V N
+일상 ' i l s: a N
+결정 ' k j V l c: V N
+결과 ' k j V l k: w a
+갈등 ' k a l t: M N
+갈증 ' k a l c: M N
+말살 ' m a l s: a l
+물질 ' m u l c: i l
+불법 ' p u l p: V p
+절대 ' c V l t: e
+열정 ' j V l c: V N
+열심히 ' j V l S: i m h i
+
+# --- other words with a tense consonant that is not written ---
+사건 ' s a k: V n
+조건 ' c o k: V n
+관건 ' k w a n k: V n
+관점 ' k w a n c: V m
+장점 ' c a N c: V m
+단점 ' t a n c: V m
+인기 ' i n k: i
+문법 ' m u n p: V p
+눈동자 ' n u n t: o N dz a
+닭고기 ' t a k k: o g i
+
+# --- words with sai-siot or an inserted n ---
+나뭇잎 ' n a m u n n i p
+깻잎 ' k: e n n i p
+뒷일 ' t w i n n i l
+한여름 ' h a n n j V r M m
+솜이불 ' s o m n i p u l
+담요 ' t a m n j o
+색연필 ' s e N n j V n ph i l
+서울역 ' s V u l l j V k
+
+# --- words whose last consonant keeps its sound before a vowel word (liaison across the compound) ---
+맛있다 ' m a S i t t: a
+맛없다 ' m a d V p t: a
+멋있다 ' m V S i t t: a
+멋없다 ' m V d V p t: a
+밟다 ' p a p t: a

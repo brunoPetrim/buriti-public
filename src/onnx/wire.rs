@@ -3,6 +3,7 @@
 
 use super::graph::Node;
 use super::ops_basic::{need, opt};
+use super::ops_extra;
 use super::ops_nn;
 use super::tensor::{check_bytes, R};
 use super::types::{Tensor, TensorData};
@@ -194,11 +195,14 @@ pub(crate) fn lstm(node: &Node, ins: &[Option<&Tensor>]) -> R<Vec<Tensor>> {
     ])
 }
 
-/// Resize with `mode = nearest`: the output size comes from `sizes` or from `scales` (floor of the input size times the scale).
+/// Resize with `mode = nearest` or `linear`: the output size comes from `sizes` or from `scales` (floor of the input size times the scale).
 pub(crate) fn resize(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     let mode = node.string("mode", "nearest")?;
-    if mode != "nearest" {
-        return Err(format!("onnx: Resize mode {mode} is not supported (only nearest)"));
+    if mode != "nearest" && mode != "linear" {
+        return Err(format!("onnx: Resize mode {mode} is not supported (only nearest and linear)"));
+    }
+    if mode == "linear" && (node.int("antialias", 0)? != 0 || node.int("exclude_outside", 0)? != 0) {
+        return Err("onnx: Resize: antialias and exclude_outside are not supported".to_string());
     }
     let coord = node.string("coordinate_transformation_mode", "half_pixel")?;
     let nearest = node.string("nearest_mode", "round_prefer_floor")?;
@@ -238,7 +242,15 @@ pub(crate) fn resize(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     };
     let n = out_shape.iter().try_fold(1usize, |a, &d| a.checked_mul(d)).ok_or_else(|| "onnx: Resize: the output is too large".to_string())?;
     check_bytes(n, 4)?;
-    let out = ops_nn::resize_nearest(x.f32s()?, &x.shape, &out_shape, &coord, &nearest)?;
+    let out = if mode == "linear" {
+        let sc: Option<&[f32]> = match scales {
+            Some(t) => Some(t.f32s()?),
+            None => None,
+        };
+        ops_extra::resize_linear(x.f32s()?, &x.shape, &out_shape, sc, &coord)?
+    } else {
+        ops_nn::resize_nearest(x.f32s()?, &x.shape, &out_shape, &coord, &nearest)?
+    };
     Tensor::new(out_shape, TensorData::F32(out))
 }
 
@@ -354,11 +366,11 @@ pub(crate) fn dequantize_linear(node: &Node, ins: &[Option<&Tensor>]) -> R<Tenso
     Tensor::new(x.shape.clone(), data)
 }
 
-/// Pad with `mode = reflect` (the only mode the graphs use).
+/// Pad with `mode = constant` (the default), `reflect` or `edge`.
 pub(crate) fn pad(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     let mode = node.string("mode", "constant")?;
-    if mode != "reflect" {
-        return Err(format!("onnx: Pad mode {mode} is not supported (only reflect)"));
+    if mode != "reflect" && mode != "edge" && mode != "constant" {
+        return Err(format!("onnx: Pad mode {mode} is not supported (only constant, reflect and edge)"));
     }
     let x = need(ins, 0, "Pad")?;
     let pads = match opt(ins, 1) {
@@ -368,6 +380,14 @@ pub(crate) fn pad(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
     if opt(ins, 3).is_some() {
         return Err("onnx: Pad with an axes input is not supported".to_string());
     }
-    let (out, sh) = ops_nn::pad_reflect(x.f32s()?, &x.shape, &pads)?;
+    if mode == "constant" {
+        return super::ops_tts::pad_constant(x, &pads, opt(ins, 2));
+    }
+    let (out, sh) = if mode == "edge" { ops_extra::pad_edge(x.f32s()?, &x.shape, &pads)? } else { ops_nn::pad_reflect(x.f32s()?, &x.shape, &pads)? };
     Tensor::new(sh, TensorData::F32(out))
+}
+
+/// InstanceNormalization (float32 data; the float16 graphs reach it through the promotion).
+pub(crate) fn instance_norm(node: &Node, ins: &[Option<&Tensor>]) -> R<Tensor> {
+    ops_extra::instance_norm(node, ins)
 }

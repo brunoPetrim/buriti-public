@@ -1,0 +1,76 @@
+# Exceptions of the Spanish (Spain) front end (src/tts/g2p/es_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Spanish orthography is regular, so the list is short on purpose: unstressed function words, a few
+# spellings with x, and a handful of loanwords and names. espeak-ng reads most unknown loanwords with
+# the Spanish rules too, so a loanword is listed only when the rules put the stress in an odd place.
+# Format: word, whitespace, phones in ASCII names (see es_rules.rs, `ES_ASCII`).
+# Names: a e i o u  j w (glides)  I U (off-glides after a vowel)  p b B(beta) t d D(eth) k g G(gamma)
+#        f T(theta) s z x tS(ch) Y(y) L(ll) J(enye) m n N(velar n) l r(tap) R(trill)
+# ' = primary stress, right before the ONSET of the stressed syllable; , = secondary stress.
+# Words are lowercase, NFC.
+
+# --- function words: no stress mark (the rules would stress every monosyllable) ---
+el      e l
+la      l a
+los     l o s
+las     l a s
+lo      l o
+un      u n
+unos    u n o s
+unas    u n a s
+de      d e
+del     d e l
+al      a l
+a       a
+y       i
+e       e
+o       o
+u       u
+en      e n
+con     k o n
+por     p o r
+sin     s i n
+que     k e
+se      s e
+me      m e
+te      t e
+le      l e
+les     l e s
+nos     n o s
+os      o s
+mi      m i
+tu      t u
+su      s u
+mis     m i s
+tus     t u s
+sus     s u s
+ni      n i
+si      s i
+mas     m a s
+ha      a
+he      e
+has     a s
+han     a n
+
+# --- x read as j, and other Mexican spellings ---
+méxico      m ' e x i k o
+mexico      m ' e x i k o
+mexicano    m e x i k ' a n o
+mexicana    m e x i k ' a n a
+mexicanos   m e x i k ' a n o s
+mexicanas   m e x i k ' a n a s
+texas       t ' e x a s
+texano      t e x ' a n o
+oaxaca      w a x ' a k a
+xavier      x a B j ' e r
+ximena      x i m ' e n a
+
+# --- loanwords whose stress the rules put in an odd place ---
+whisky      w ' i s k i
+email       i m ' e I l
+ok          o k ' e I
+pizza       p ' i T a
+google      g ' u G l e
+hobby       x ' o B i
+jersey      x e r s ' e I

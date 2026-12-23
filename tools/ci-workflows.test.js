@@ -176,3 +176,22 @@ test("perf-arm.yml has teeth: a push trigger, a cache step or a llama-server men
   assert.strictEqual(bad("uses: actions/upload-artifact@abc"), true);
   assert.strictEqual(bad("run: llama-server -m x"), true);
 });
+
+test("perf-arm.yml: the micro-benchmark also runs once per switch, each with exactly its one switch, and the logs are named like the ids", () => {
+  const p = path.join(dir, "perf-arm.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const steps = t.split("\n      - name:");
+  const P = require("./ci-perf-arm.js");
+  for (const [id, sw] of Object.entries(P.BENCH_REPACK_SINGLES)) {
+    const s = steps.find((x) => x.includes("run bench_repack_" + id + " --"));
+    assert.ok(s, "a step for " + id);
+    assert.match(s, /if: always\(\)/);
+    assert.match(s, /continue-on-error: true/);
+    assert.match(s, /cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture/);
+    const env = Object.fromEntries([...s.matchAll(/\n {10}(BURITI_[A-Z0-9_]+): "([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    assert.deepStrictEqual(env, sw, "exactly one switch for " + id);
+  }
+  // the three single switches are exactly the three of the 'all three' run
+  assert.deepStrictEqual(Object.assign({}, ...Object.values(P.BENCH_REPACK_SINGLES)), P.BENCH_REPACK_CAND_ENV);
+});

@@ -236,6 +236,8 @@ const SCEN = {
     assert.equal(p.$("aud-player").getAttribute("controls"), "", "the player has its controls");
     assert.match(p.text("aud-line"), /Done: 1\.5 seconds of speech\./);
     assert.ok(p.announced.includes("Done: 1.5 seconds of speech."), "the end is announced once");
+    assert.ok(!p.$("aud-unkept").hidden && /not kept on this computer/.test(p.text("aud-unkept")), "a speech that was not kept says so, next to Download");
+    assert.ok(p.announced.includes("This speech is not kept on this computer. Download it now if you want to keep it."), "and it is announced");
     assert.ok(!disabled(p.$("aud-go")) && p.$("aud-stop").hidden, "Speak is back, Stop is gone");
     // Download .wav
     const n0 = p.anchors.length;
@@ -245,6 +247,17 @@ const SCEN = {
     assert.equal(a.getAttribute("href"), "blob:1");
     assert.equal(a.getAttribute("download"), "buriti-speech-" + ID + ".wav");
     assert.ok(p.announced.includes("File saved."));
+  },
+  async keptHint(src) { // a speech that WAS kept does not carry the warning
+    const p = await boot0(src, { screen: true });
+    p.show();
+    await p.type("aud-text", "Ola");
+    await p.click("aud-go");
+    p.S.jobs = [job({ state: "done", done: 1, total: 1, has_result: true, seconds: 1, kept: true })];
+    await p.advance();
+    assert.ok(!p.$("aud-result").hidden, "the result is shown");
+    assert.ok(p.$("aud-unkept").hidden, "no warning for a kept speech");
+    assert.ok(!p.announced.some((m) => /not kept on this computer/.test(m)));
   },
   async stopFlow(src) { // Stop posts, is off while stopping, and the end is "Stopped." with no audio
     const p = await boot0(src, { screen: true, server: { jobs: [job({ total: 4, done: 1 })] } });
@@ -303,6 +316,22 @@ const SCEN = {
     p.S.fileError = JSON.stringify({ code: "err_aud_no_result", args: [], en: "There is no audio for this speech." });
     await p.click("aud-play-aaaaaaaaaaaaaaa1");
     assert.match(p.text("aud-err"), /The audio of this speech was not kept/);
+    // Download: only the speech whose audio is kept has the button; it fetches that file and hands it over as a .wav
+    assert.ok(p.$("aud-itemdl-aaaaaaaaaaaaaaa2") && !p.$("aud-itemdl-aaaaaaaaaaaaaaa1"), "Download only where the audio is kept");
+    assert.match(p.$("aud-itemdl-aaaaaaaaaaaaaaa2").getAttribute("aria-label"), /^Download the audio of: Segundo texto$/);
+    p.S.fileError = null; // the file of the first speech is there again
+    const n1 = p.anchors.length;
+    await p.click("aud-itemdl-aaaaaaaaaaaaaaa2");
+    assert.equal(p.calls("/audiogen/file/").slice(-1)[0].path, "/audiogen/file/aaaaaaaaaaaaaaa2");
+    assert.equal(p.anchors.length, n1 + 1);
+    const ia = p.anchors[p.anchors.length - 1];
+    assert.equal(ia.getAttribute("download"), "buriti-speech-aaaaaaaaaaaaaaa2.wav");
+    assert.ok(/^blob:/.test(ia.getAttribute("href")) && p.announced.includes("File saved."));
+    p.$("aud-err").textContent = ""; // the message of the earlier Play is gone: what shows next must come from the Download
+    p.S.fileError = JSON.stringify({ code: "err_aud_no_result", args: [], en: "There is no audio for this speech." });
+    await p.click("aud-itemdl-aaaaaaaaaaaaaaa2");
+    assert.match(p.text("aud-err"), /The audio of this speech was not kept/, "a file that is gone is explained, not a silent failure");
+    p.S.fileError = null;
     // Use again puts the recipe back in the form
     await p.click("aud-again-aaaaaaaaaaaaaaa2");
     assert.equal(p.$("aud-text").value, "Segundo texto");
@@ -342,6 +371,33 @@ const SCEN = {
     await q.click("aud-del-kitten-test");
     assert.deepEqual(q.calls("/audiogen/delete").map((c) => c.body), [{ id: "kitten-test" }]);
   },
+  async langFilter(src) { // the list shows the language of the filter, and always what is installed or installing
+    const es = ENTRY({ id: "kitten-es", name: "Kitten es", langs: ["es-ES"], installed: false });
+    const de = ENTRY({ id: "kitten-de", name: "Kitten de", langs: ["de"], installed: false });
+    const have = ENTRY({ id: "kitten-de-have", name: "Kitten de installed", langs: ["de"], installed: true });
+    const pt = ENTRY({ id: "kitten-pt", name: "Kitten pt", installed: false });
+    const st = ENTRY({ id: "supertonic-t", name: "Supertonic t (31 languages)", langs: ["pt", "fr", "ko"], installed: false });
+    const p = await boot0(src, { server: { catalog: CATALOG({ entries: [pt, es, de, have, st] }) } });
+    p.show();
+    assert.ok(p.$("aud-m-supertonic-t"), "a model that lists the plain code 'pt' is listed for the filter pt-BR");
+    const card = p.$("aud-m-supertonic-t");
+    const ct = (function walk(n) { return (n.textContent || "") + (n.children || []).map(walk).join(""); })(card);
+    assert.ok(/Supertonic t \(3 languages\)/.test(ct) && !/31 languages/.test(ct), "the language count of the name is the real one of the entry: " + ct.slice(0, 80));
+    const opts = Array.from(p.$("aud-langfilter").children || []).map((o) => o.getAttribute("value"));
+    assert.ok(opts.includes("pt-BR") && !opts.includes("pt"), "the plain code is not offered next to its regional one: " + opts.join(","));
+    assert.ok(opts.includes("fr") && opts.includes("ko"), "a plain code with no regional one stays");
+    assert.ok(p.$("aud-m-kitten-pt"), "the language of the filter (the page is in English with no English voice: Portuguese) is listed");
+    assert.ok(!p.$("aud-m-kitten-es") && !p.$("aud-m-kitten-de"), "the other languages are hidden");
+    assert.ok(!p.$("aud-m-kitten-de-have"), "an installed model of another language is hidden too");
+    const f = p.$("aud-langfilter");
+    assert.ok(f && (f.children || f.options || []).length >= 4, "the filter lists all languages and the choice of all");
+    f.value = "es-ES"; f.onchange(); await p.advance();
+    assert.ok(p.$("aud-m-kitten-es") && !p.$("aud-m-kitten-pt") && !p.$("aud-m-supertonic-t"), "choosing a language lists its models");
+    f.value = "fr"; f.onchange(); await p.advance();
+    assert.ok(p.$("aud-m-supertonic-t") && !p.$("aud-m-kitten-es"), "a plain code finds the model that lists it");
+    f.value = ""; f.onchange(); await p.advance();
+    assert.ok(p.$("aud-m-kitten-es") && p.$("aud-m-kitten-de") && p.$("aud-m-kitten-pt"), "all languages lists everything");
+  },
   async busyAtOpen(src) { // another job runs when the page opens: Speak is off and says so
     const p = await boot0(src, { screen: true, server: { jobs: [job({ total: 3 })] } });
     p.show();
@@ -359,6 +415,11 @@ test("the scenarios pass on the real page code", async () => {
 
 // ---------------------------------------------------------------------------------------------- planted bugs: each one must break its scenario
 const MUTANTS = [
+  ["the list download names the wrong file", 'download: "buriti-speech-" + it.id + ".wav"', 'download: "buriti-speech-x.wav"', "items"],
+  ["the list offers Download for a speech with no audio", "const dl = it.has_audio ? h(", "const dl = true ? h(", "items"],
+  ["the warning also shows for a kept speech", "P.unkept.hidden = kept !== false;", "P.unkept.hidden = false;", "keptHint"],
+  ["the warning never shows", "P.unkept.hidden = kept !== false;", "P.unkept.hidden = true;", "speakFlow"],
+  ["a gone file is a silent failure in the list", 'showError(/err_aud_no_result/.test(String((x && x.message) || "")) ? T("aud_not_kept") : errText(x)); }\n  }\n  function save() {', 'void 0; }\n  }\n  function save() {', "items"],
   ["Speak enabled with no text", 'if (!txt || txt.length > textMax()) return "aud_why_text";', "", "speakFlow"],
   ["an announcement on every tick", "if (key !== STAGE_KEY) { STAGE_KEY = key; announce(line); }", "announce(line);", "speakFlow"],
   ["Stop is not wired", "P.stop.onclick = () => stop();", "P.stop.onclick = () => {};", "stopFlow"],
@@ -366,9 +427,13 @@ const MUTANTS = [
   ["the audio is always kept", "keep: !!P.keep.checked", "keep: true", "speakFlow"],
   ["a model that cannot be downloaded is offered for download", "if (!e.available) {", "if (false) {", "cards"],
   ["the downloaded file is not a wav", '".wav", style:', '".mp3", style:', "speakFlow"],
-  ["a model is deleted without asking", 'if (!window.confirm(T("mlx_remove_confirm", { name: e.name }))) return;', "", "delete"],
+  ["a model is deleted without asking", 'if (!window.confirm(T("mlx_remove_confirm", { name: nm(e) }))) return;', "", "delete"],
   ["the model that speaks can be deleted", "if (e.speaking || (activeJob() && activeJob().model === e.id)) {", "if (false) {", "delete"],
   ["the text is not trimmed", "text: P.text.value.trim()", "text: P.text.value", "speakFlow"],
+  ["the filter hides nothing", "if (e.installing) return true; // a download in progress stays in view; an installed model of another language is hidden like any other (All languages lists everything)\n    // an entry that lists a plain code (\"pt\": Supertonic) speaks every region of it (\"pt-BR\")\n    return (e.langs || []).some((l) => l === FILTER || (l.indexOf(\"-\") < 0 && l.toLowerCase() === baseLang(FILTER)));", "return true;", "langFilter"],
+  ["a plain language code does not match its regions", "(l.indexOf(\"-\") < 0 && l.toLowerCase() === baseLang(FILTER))", "false", "langFilter"],
+  ["the name keeps the English language note", "const note = /^\\d+/.test(m[2])", "if (true) return e.name;\n    const note = /^\\d+/.test(m[2])", "langFilter"],
+  ["the plain code is listed twice", "return Array.from(seen).filter((l) => l.indexOf(\"-\") >= 0 || !Array.from(seen).some((o) => o !== l && baseLang(o) === l.toLowerCase()));", "return Array.from(seen);", "langFilter"],
   ["the credits are open from the start", 'h("div", { id: "aud-credits-" + e.id, hidden: "", class: "hint" },', 'h("div", { id: "aud-credits-" + e.id, class: "hint" },', "cards"],
   ["the cap is sent without a check", "if (!Number.isFinite(n) || n < 1 || n > max) {", "if (false) {", "items"],
   ["a refusal leaves the page waiting", "} catch (x) { BUSY_REQ = false; if (!isSession(x)) showError(errText(x)); paintForm(); return; }", "} catch (x) { if (!isSession(x)) showError(errText(x)); paintForm(); return; }", "refused"],
@@ -437,7 +502,9 @@ test("the screen #s-aud and the Models sub-tab follow the pattern of the other g
 
 test("every text of the page exists in English and the code follows the accessibility rules", () => {
   const used = new Set();
-  for (const m of SRC.matchAll(/["'](aud_[a-z0-9_]+)["']/g)) used.add(m[1]);
+  for (const m of SRC.matchAll(/["'](aud_[a-z0-9_]+)["']/g)) if (!m[1].endsWith("_")) used.add(m[1]); // a key ending in _ is a prefix completed with a model id
+  for (const id of ["kitten", "canora-portuguese"]) assert.ok(("aud_license_" + id) in KEYS, "licence note of " + id);
+  for (const id of ["kitten-tts-2-nano-pt", "kitten-tts-2-pico-pt", "kitten-tts-2-mini-pt", "canora-portuguese"]) assert.ok(("aud_speed_" + id) in KEYS, "speed note of " + id);
   for (const k of used) assert.ok(k in KEYS, "text missing: " + k);
   assert.ok(!/\.innerHTML\b|insertAdjacentHTML|outerHTML/.test(SRC), "no innerHTML: all DOM is built with h()");
   assert.ok(!/<div[^>]*onclick/.test(SRC) && !/h\("div"[^)]*onclick/.test(SRC), "clickable controls are buttons, never a div");

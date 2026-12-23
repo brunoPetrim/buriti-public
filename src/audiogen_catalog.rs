@@ -95,10 +95,20 @@ const KITTEN_CREDITS: &[&str] = &[
     "The training data of Kitten TTS 2 is not published by its maker.",
 ];
 
-const NANO_PLANNED: &[&str] = &["de", "en", "es", "fr", "hi", "it", "ru"];
-const MINI_PLANNED: &[&str] = &["da", "de", "en", "es", "fi", "fr", "hi", "it", "ja", "ko", "nl", "ru", "sv", "sw", "tr"];
 
 /// Pinned revisions of the three repositories (the commit the hashes were read at).
+macro_rules! canora_url {
+    ($f:literal) => {
+        concat!("https://huggingface.co/empiriolabsai/canora-portuguese/resolve/31b9c7c904c196c84c530df7d3211e64dc8cd4b4/", $f)
+    };
+}
+
+macro_rules! supertonic_url {
+    ($f:literal) => {
+        concat!("https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/", $f)
+    };
+}
+
 macro_rules! kitten_url {
     (NANO, $f:literal) => {
         concat!("https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/", $f)
@@ -124,7 +134,7 @@ pub static CATALOG: &[AudEntry] = &[
             AudFile { name: "config.json", url: kitten_url!(NANO, "config.json"), size: 21_108, sha256: "165db76ea801f743b41ab922bdb50d0fcd40ea2b03db1dd0c9c3ce240cf73db7" },
         ],
         langs: &["pt-BR"],
-        planned: NANO_PLANNED,
+        planned: &[],
         voices: KITTEN_VOICES_PT,
         sample_rate: 24_000,
         license: "Apache License 2.0",
@@ -150,7 +160,7 @@ pub static CATALOG: &[AudEntry] = &[
             AudFile { name: "config.json", url: kitten_url!(PICO, "config.json"), size: 20_304, sha256: "1600abd72549d49eca909e12778e3562a7999f2aa90686072952f48a427a63b2" },
         ],
         langs: &["pt-BR"],
-        planned: NANO_PLANNED,
+        planned: &[],
         voices: KITTEN_VOICES_PT,
         sample_rate: 24_000,
         license: "Apache License 2.0",
@@ -176,7 +186,7 @@ pub static CATALOG: &[AudEntry] = &[
             AudFile { name: "config.json", url: kitten_url!(MINI, "config.json"), size: 18_475, sha256: "fb960637bf495a6cd363044ca4fb5d358cb7eba7fb3eb233c1914455f64e72fa" },
         ],
         langs: &["pt-BR"],
-        planned: MINI_PLANNED,
+        planned: &[],
         voices: KITTEN_MINI_VOICES_PT,
         sample_rate: 24_000,
         license: "Apache License 2.0",
@@ -197,7 +207,14 @@ pub static CATALOG: &[AudEntry] = &[
         id: "canora-portuguese",
         name: "Canora Portuguese (Kokoro fine-tune)",
         family: "StyleTTS 2 / iSTFTNet, 82M",
-        files: &[],
+        files: &[
+            AudFile { name: "model_fp16.onnx", url: canora_url!("onnx/model_fp16.onnx"), size: 163_524_551, sha256: "dd4cf4ce41886b65fc137e0f555fc8bcb1db42a3214edd37e6d9a15934196d10" },
+            AudFile { name: "beatriz.bin", url: canora_url!("voices/beatriz.bin"), size: 522_240, sha256: "2de1d337b1c2083ce6f2968f25899b87e2f3befd7c13046d47b4b1fd23c6e783" },
+            AudFile { name: "rafael.bin", url: canora_url!("voices/rafael.bin"), size: 522_240, sha256: "124e865dee641d8887094fe7ecc1c043e0ee8b38341290a3bb12329902a61a23" },
+            AudFile { name: "config.json", url: canora_url!("config.json"), size: 2_542, sha256: "e4da95d48ae0f937adeda8dd99a804941913327e6d7607a7a15de11abb69a120" },
+            AudFile { name: "NOTICE", url: canora_url!("NOTICE"), size: 255, sha256: "9ea8a9db4c5481d79bddc37aae8546c26813c16edfef55925ef3daac744adb82" },
+            AudFile { name: "LICENSE", url: canora_url!("LICENSE"), size: 11_358, sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
+        ],
         langs: &["pt-BR"],
         planned: &[],
         voices: &[AudVoice { id: "beatriz", label: "Beatriz", gender: "female" }, AudVoice { id: "rafael", label: "Rafael", gender: "male" }],
@@ -212,13 +229,62 @@ pub static CATALOG: &[AudEntry] = &[
         ],
         maker_request: "The maker asks that the voice is not used to impersonate a person or to mislead listeners about whether speech is synthetic. This is a request of the model card, not a term of the licence.",
         min_ram_mb: 1200,
-        speed_note: "not known: it has not run in Buriti",
+        speed_note: "not measured: it has not run on real weights in Buriti yet (an 82 million parameter model, the same size as Kokoro, so about as slow as the Kitten Mini or slower on a laptop processor)",
         experimental: true,
-        available: false,
-        unavailable: "Not ready yet: its graph needs operators that Buriti's engine does not have, and the maker's int8 file is worse in quality, so it will come from the 163 MB fp16 file.",
-        approx_size: 163_500_000,
+        available: true,
+        unavailable: "",
+        approx_size: 0,
+    },
+    // Supertonic 3 (Supertone Inc., 2026): 31 languages from ONE folder, no text-to-phoneme step (the text goes in as characters), four float32 graphs that
+    // run in the own interpreter, ten preset voices, 44.1 kHz. The licence is BigScience OpenRAIL-M: use is free, including commercially, but the licence lists
+    // forbidden uses (Attachment A) that the card shows. The hashes are the ones of the files at the pinned revision (the large files: the SHA-256 of the Hub
+    // listing; the small ones: hashed as downloaded data). The graphs and the pipeline: `src/audiogen/supertonic.rs`.
+    AudEntry {
+        id: "supertonic-3",
+        name: "Supertonic 3 (31 languages)",
+        family: "flow matching + vocoder, 4 graphs, ~99M",
+        files: &[
+            AudFile { name: "duration_predictor.onnx", url: supertonic_url!("onnx/duration_predictor.onnx"), size: 3_700_147, sha256: "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db" },
+            AudFile { name: "text_encoder.onnx", url: supertonic_url!("onnx/text_encoder.onnx"), size: 36_416_150, sha256: "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff" },
+            AudFile { name: "vector_estimator.onnx", url: supertonic_url!("onnx/vector_estimator.onnx"), size: 256_534_781, sha256: "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c" },
+            AudFile { name: "vocoder.onnx", url: supertonic_url!("onnx/vocoder.onnx"), size: 101_424_195, sha256: "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba" },
+            AudFile { name: "tts.json", url: supertonic_url!("onnx/tts.json"), size: 8_253, sha256: "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09" },
+            AudFile { name: "unicode_indexer.json", url: supertonic_url!("onnx/unicode_indexer.json"), size: 277_676, sha256: "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f" },
+            AudFile { name: "F1.json", url: supertonic_url!("voice_styles/F1.json"), size: 292_046, sha256: "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2" },
+            AudFile { name: "F2.json", url: supertonic_url!("voice_styles/F2.json"), size: 292_423, sha256: "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6" },
+            AudFile { name: "F3.json", url: supertonic_url!("voice_styles/F3.json"), size: 290_794, sha256: "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab" },
+            AudFile { name: "F4.json", url: supertonic_url!("voice_styles/F4.json"), size: 291_808, sha256: "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b" },
+            AudFile { name: "F5.json", url: supertonic_url!("voice_styles/F5.json"), size: 291_479, sha256: "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d" },
+            AudFile { name: "M1.json", url: supertonic_url!("voice_styles/M1.json"), size: 291_748, sha256: "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b" },
+            AudFile { name: "M2.json", url: supertonic_url!("voice_styles/M2.json"), size: 292_055, sha256: "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50" },
+            AudFile { name: "M3.json", url: supertonic_url!("voice_styles/M3.json"), size: 290_198, sha256: "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b" },
+            AudFile { name: "M4.json", url: supertonic_url!("voice_styles/M4.json"), size: 291_522, sha256: "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303" },
+            AudFile { name: "M5.json", url: supertonic_url!("voice_styles/M5.json"), size: 291_469, sha256: "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2" },
+            AudFile { name: "LICENSE", url: supertonic_url!("LICENSE"), size: 15_007, sha256: "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f" },
+        ],
+        langs: &["en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et", "fi", "fr", "hi", "hr", "hu", "id", "it", "lt", "lv", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi"],
+        planned: &[],
+        voices: &[AudVoice { id: "F1", label: "Female 1", gender: "female" }, AudVoice { id: "F2", label: "Female 2", gender: "female" }, AudVoice { id: "F3", label: "Female 3", gender: "female" }, AudVoice { id: "F4", label: "Female 4", gender: "female" }, AudVoice { id: "F5", label: "Female 5", gender: "female" }, AudVoice { id: "M1", label: "Male 1", gender: "male" }, AudVoice { id: "M2", label: "Male 2", gender: "male" }, AudVoice { id: "M3", label: "Male 3", gender: "male" }, AudVoice { id: "M4", label: "Male 4", gender: "male" }, AudVoice { id: "M5", label: "Male 5", gender: "male" }],
+        sample_rate: 44_100,
+        license: "BigScience OpenRAIL-M",
+        license_url: "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE",
+        license_note: "Free to use, including commercially, but the licence forbids some uses: breaking the law, harming minors, harmful falsehoods or personal data, publishing speech without saying that a machine made it, imitating a real person without their consent, discrimination, medical advice, and decisions of justice, police or immigration. You answer for what you make; if you share the model you must pass these limits on.",
+        credits: &[
+            "Supertonic 3 by Supertone Inc., BigScience OpenRAIL-M v1.0 (the full text, with the list of forbidden uses, is the LICENSE file kept next to the model): https://huggingface.co/Supertone/supertonic-3",
+            "The ten voices are the preset voices of the open package (F1 to F5, M1 to M5); cloning a voice needs the maker's own paid service and is not part of Buriti.",
+        ],
+        maker_request: "",
+        min_ram_mb: 1200,
+        speed_note: "not measured: it has not run on real weights in Buriti yet. About 99 million parameters in four graphs and 8 refinement steps per sentence: expect a few seconds for a sentence on a laptop processor, slower than the Kitten voices",
+        experimental: true,
+        available: true,
+        unavailable: "",
+        approx_size: 0,
     },
 ];
+
+// the entries of the other languages of the three models (generated)
+include!("audiogen_catalog_gen.rs");
 
 /// A small fake entry for the tests (never in the real catalog).
 #[cfg(test)]
@@ -245,6 +311,20 @@ pub static TEST_ENTRY: AudEntry = AudEntry {
     available: true,
     unavailable: "",
     approx_size: 0,
+};
+
+/// A listed-only entry for the tests: it cannot be downloaded and says why (no real entry is in that state any more).
+#[cfg(test)]
+pub static TEST_NOT_READY: AudEntry = AudEntry {
+    id: "test-not-ready",
+    name: "Test not ready",
+    files: &[],
+    available: false,
+    unavailable: "Not ready yet: a test entry that cannot be downloaded.",
+    approx_size: 50_000_000,
+    credits: &["Kokoro training audio credits: Koniwa tnc (CC BY 3.0) and SIWIS (CC BY 4.0)."],
+    maker_request: "Please do not use the voice to impersonate a person.",
+    ..TEST_ENTRY_BASE
 };
 
 /// A fake entry that needs more memory than any test machine has.
@@ -284,11 +364,12 @@ const TEST_ENTRY_BASE: AudEntry = AudEntry {
 pub static EXTRA: std::sync::Mutex<Vec<&'static AudEntry>> = std::sync::Mutex::new(Vec::new());
 
 pub fn all() -> Vec<&'static AudEntry> {
-    let mut v: Vec<&'static AudEntry> = CATALOG.iter().collect();
+    let mut v: Vec<&'static AudEntry> = CATALOG.iter().chain(LANG_ENTRIES.iter()).collect();
     #[cfg(test)]
     {
         v.push(&TEST_ENTRY);
         v.push(&TEST_HUGE);
+        v.push(&TEST_NOT_READY);
         v.extend(EXTRA.lock().unwrap_or_else(|e| e.into_inner()).iter().copied());
     }
     v
@@ -329,6 +410,8 @@ pub fn canonical_lang(s: &str) -> Option<String> {
     }
     Some(match t.as_str() {
         "pt" | "pt-br" => "pt-BR".to_string(),
+        "en" | "en-us" => "en-US".to_string(),
+        "es" | "es-es" => "es-ES".to_string(),
         other => {
             let mut parts = other.splitn(2, '-');
             let l = parts.next().unwrap_or("").to_string();
@@ -342,7 +425,16 @@ pub fn canonical_lang(s: &str) -> Option<String> {
 
 /// True when the entry can speak `lang` now.
 pub fn speaks(e: &AudEntry, lang: &str) -> bool {
-    e.langs.iter().any(|l| l.eq_ignore_ascii_case(lang))
+    if e.langs.iter().any(|l| l.eq_ignore_ascii_case(lang)) {
+        return true;
+    }
+    // Supertonic lists plain language codes ("pt", "fr") and speaks every region of them ("pt-BR", "fr-CA"); the Kitten entries stay exact
+    if e.id.starts_with("supertonic") {
+        let base = lang.trim().replace('_', "-").to_ascii_lowercase();
+        let base = base.split('-').next().unwrap_or("");
+        return e.langs.iter().any(|l| l.eq_ignore_ascii_case(base));
+    }
+    false
 }
 
 pub fn license_apache_url() -> &'static str {

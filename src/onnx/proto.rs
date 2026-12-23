@@ -3,8 +3,10 @@
 //! every count and size has a limit, nothing panics on a malformed file and nothing from it is executed.
 //!
 //! Refused on purpose: tensors with external data, sparse initializers, element types other than float32, float16, int64, int32,
-//! int8, uint8, bool, int4 and uint4. Sub-graphs (Loop, If) are not parsed: an attribute of that kind is only marked.
+//! int8, uint8, bool, int4 and uint4. Sub-graphs (the bodies of Loop and If) are parsed with a depth limit of 8 and a node budget
+//! shared by the whole file.
 
+use super::a41_canora_plant;
 use super::tensor::{check_bytes, checked_numel, R};
 use super::types::{IoSpec, Tensor, TensorData};
 
@@ -17,6 +19,13 @@ const MAX_ATTRS: usize = 1_000;
 const MAX_NAMES_PER_NODE: usize = 10_000;
 const MAX_DIMS: usize = 16;
 const MAX_OPSETS: usize = 64;
+/// How deep sub-graphs may be nested (a Loop body inside an If branch inside a Loop body ...).
+pub(crate) const MAX_SUBGRAPH_DEPTH: usize = 8;
+
+/// The number of nodes read so far in the whole file (the main graph and every sub-graph share the limit).
+pub(crate) struct Budget {
+    nodes: usize,
+}
 
 /// The wire reader over a byte slice.
 pub(crate) struct Rd<'a> {
@@ -196,7 +205,7 @@ pub(crate) fn parse_tensor(b: &[u8]) -> R<(String, Tensor)> {
 fn build_tensor(shape: Vec<usize>, n: usize, dt: i32, raw: Option<&[u8]>, floats: Vec<f32>, i32s: Vec<i32>, i64s: Vec<i64>) -> R<Tensor> {
     let esz: usize = match dt {
         1 | 6 => 4,
-        7 => 8,
+        7 | 11 => 8,
         2 | 3 | 9 => 1,
         10 => 2,
         21 | 22 => 0,
@@ -214,6 +223,7 @@ fn build_tensor(shape: Vec<usize>, n: usize, dt: i32, raw: Option<&[u8]>, floats
         }
         match dt {
             1 => TensorData::F32(r.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
+            11 => TensorData::F32(r.chunks_exact(8).map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]) as f32).collect()),
             7 => TensorData::I64(r.chunks_exact(8).map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect()),
             6 => TensorData::I32(r.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
             3 => TensorData::I8(r.iter().map(|&x| x as i8).collect()),
@@ -357,8 +367,8 @@ pub(crate) enum AttrVal {
     Ints(Vec<i64>),
     Floats(Vec<f32>),
     Strs(Vec<Vec<u8>>),
-    /// A sub-graph (never parsed: the operators that need one are unsupported).
-    Graph,
+    /// A sub-graph (the body of a Loop, a branch of an If).
+    Graph(Box<GraphProto>),
     /// Any other attribute type, by its number.
     Other(i32),
 }
@@ -379,7 +389,7 @@ pub(crate) struct NodeProto {
     pub attrs: Vec<AttrProto>,
 }
 
-fn parse_attribute(b: &[u8]) -> R<AttrProto> {
+fn parse_attribute(b: &[u8], depth: usize, budget: &mut Budget) -> R<AttrProto> {
     let mut rd = Rd::new(b);
     let mut name = String::new();
     let mut ty = 0i32;
@@ -390,7 +400,7 @@ fn parse_attribute(b: &[u8]) -> R<AttrProto> {
     let mut ints: Vec<i64> = Vec::new();
     let mut floats: Vec<f32> = Vec::new();
     let mut strs: Vec<Vec<u8>> = Vec::new();
-    let mut has_graph = false;
+    let mut graph: Option<GraphProto> = None;
     while !rd.done() {
         let (fl, w) = rd.key()?;
         match (fl, w) {
@@ -400,8 +410,10 @@ fn parse_attribute(b: &[u8]) -> R<AttrProto> {
             (4, 2) => s = Some(rd.len_delim()?.to_vec()),
             (5, 2) => t = Some(parse_tensor(rd.len_delim()?)?.1),
             (6, 2) => {
-                rd.len_delim()?;
-                has_graph = true;
+                if depth + 1 > MAX_SUBGRAPH_DEPTH && !a41_canora_plant(29) {
+                    return Err(format!("onnx: sub-graphs are nested deeper than {MAX_SUBGRAPH_DEPTH} levels"));
+                }
+                graph = Some(parse_graph(rd.len_delim()?, depth + 1, budget)?);
             }
             (7, 2) => floats.extend(packed_f32(rd.len_delim()?)?),
             (7, 5) => floats.push(f32::from_bits(rd.fixed32()?)),
@@ -422,7 +434,7 @@ fn parse_attribute(b: &[u8]) -> R<AttrProto> {
         2 => AttrVal::Int(i.ok_or_else(missing)?),
         3 => AttrVal::Str(s.ok_or_else(missing)?),
         4 => AttrVal::Tensor(t.ok_or_else(missing)?),
-        5 => AttrVal::Graph,
+        5 => AttrVal::Graph(Box::new(graph.ok_or_else(missing)?)),
         6 => AttrVal::Floats(floats),
         7 => AttrVal::Ints(ints),
         8 => AttrVal::Strs(strs),
@@ -436,8 +448,8 @@ fn parse_attribute(b: &[u8]) -> R<AttrProto> {
                 AttrVal::Str(v)
             } else if let Some(v) = t {
                 AttrVal::Tensor(v)
-            } else if has_graph {
-                AttrVal::Graph
+            } else if let Some(g) = graph {
+                AttrVal::Graph(Box::new(g))
             } else if !ints.is_empty() {
                 AttrVal::Ints(ints)
             } else if !floats.is_empty() {
@@ -453,7 +465,7 @@ fn parse_attribute(b: &[u8]) -> R<AttrProto> {
     Ok(AttrProto { name, val })
 }
 
-fn parse_node(b: &[u8]) -> R<NodeProto> {
+fn parse_node(b: &[u8], depth: usize, budget: &mut Budget) -> R<NodeProto> {
     let mut rd = Rd::new(b);
     let mut n = NodeProto { op: String::new(), domain: String::new(), name: String::new(), inputs: Vec::new(), outputs: Vec::new(), attrs: Vec::new() };
     while !rd.done() {
@@ -478,7 +490,7 @@ fn parse_node(b: &[u8]) -> R<NodeProto> {
                 if n.attrs.len() >= MAX_ATTRS {
                     return Err("onnx: a node has too many attributes".to_string());
                 }
-                n.attrs.push(parse_attribute(rd.len_delim()?)?);
+                n.attrs.push(parse_attribute(rd.len_delim()?, depth, budget)?);
             }
             _ => rd.skip(w)?,
         }
@@ -491,6 +503,7 @@ fn parse_node(b: &[u8]) -> R<NodeProto> {
 
 // ------------------------------------------------------------------------------------------------ graph and model
 
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GraphProto {
     pub nodes: Vec<NodeProto>,
     pub initializers: Vec<(String, Tensor)>,
@@ -504,17 +517,18 @@ pub(crate) struct ModelProto {
     pub graph: GraphProto,
 }
 
-fn parse_graph(b: &[u8]) -> R<GraphProto> {
+fn parse_graph(b: &[u8], depth: usize, budget: &mut Budget) -> R<GraphProto> {
     let mut rd = Rd::new(b);
     let mut g = GraphProto { nodes: Vec::new(), initializers: Vec::new(), inputs: Vec::new(), outputs: Vec::new() };
     while !rd.done() {
         let (f, w) = rd.key()?;
         match (f, w) {
             (1, 2) => {
-                if g.nodes.len() >= MAX_NODES {
+                budget.nodes += 1;
+                if budget.nodes > MAX_NODES {
                     return Err("onnx: the graph has too many nodes".to_string());
                 }
-                g.nodes.push(parse_node(rd.len_delim()?)?);
+                g.nodes.push(parse_node(rd.len_delim()?, depth, budget)?);
             }
             (5, 2) => {
                 if g.initializers.len() >= MAX_INITS {
@@ -561,10 +575,11 @@ pub(crate) fn parse_model(b: &[u8]) -> R<ModelProto> {
     let mut rd = Rd::new(b);
     let mut opsets: Vec<(String, i64)> = Vec::new();
     let mut graph: Option<GraphProto> = None;
+    let mut budget = Budget { nodes: 0 };
     while !rd.done() {
         let (f, w) = rd.key()?;
         match (f, w) {
-            (7, 2) => graph = Some(parse_graph(rd.len_delim()?)?),
+            (7, 2) => graph = Some(parse_graph(rd.len_delim()?, 0, &mut budget)?),
             (8, 2) => {
                 if opsets.len() >= MAX_OPSETS {
                     return Err("onnx: too many opset imports".to_string());

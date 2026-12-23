@@ -1,0 +1,335 @@
+# Exceptions of the French front end (src/tts/g2p/fr_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Format: word, whitespace, phones in ASCII names (see fr_lex.rs, `ASCII`):
+#   a A e E i o O u y   2 = ø  9 = œ  @ = ə   A~ E~ O~ 9~ nasal vowels   j w H = ɥ
+#   p b t d k g f v s z S = ʃ  Z = ʒ  m n N = ɲ  G = ŋ  l R = ʁ   ' = stress mark
+# ' stands right before the stressed VOWEL. Words are lowercase, NFC. A key ending in an
+# apostrophe (l') is a clitic that joins the next word. A key with a hyphen is one whole word.
+# Function words have no stress mark (espeak leaves the short function words unstressed).
+
+# --- clitics ---
+l'       l
+d'       d
+j'       Z
+m'       m
+t'       t
+s'       s
+n'       n
+c'       s
+qu'      k
+jusqu'   Z y s k
+lorsqu'  l O R s k
+puisqu'  p H i s k
+quelqu'  k E l k
+presqu'  p R E s k
+t        t
+
+# --- articles, pronouns, prepositions, conjunctions (unstressed) ---
+le       l @
+la       l a
+les      l e
+un       9~
+une      y n
+des      d e
+du       d y
+de       d @
+au       o
+aux      o
+ce       s @
+cet      s E t
+cette    s E t
+ces      s e
+mon      m O~
+ma       m a
+mes      m e
+ton      t O~
+ta       t a
+tes      t e
+son      s O~
+sa       s a
+ses      s e
+notre    n O t R
+votre    v O t R
+nos      n o
+vos      v o
+leur     l 9 R
+leurs    l 9 R
+je       Z @
+tu       t y
+il       i l
+ils      i l
+elle     E l
+elles    E l
+on       O~
+nous     n u
+vous     v u
+me       m @
+te       t @
+se       s @
+ne       n @
+lui      l H i
+y        i
+en       A~
+et       e
+à        a
+ça       s a
+ci       s i
+dans     d A~
+sans     s A~
+sous     s u
+sur      s y R
+par      p a R
+pour     p u R
+avec     a v E k
+chez     S e
+vers     v E R
+entre    A~ t R
+contre   k O~ t R
+mais     m E
+ou       u
+où       u
+donc     d O~ k
+car      k a R
+que      k @
+qui      k i
+quoi     k w a
+dont     d O~
+comme    k O m
+quand    k A~
+si       s i
+très     t R E
+plus     p l y
+est      E
+es       E
+suis     s H i
+sommes   s O m
+êtes     E t
+ai       e
+as       a
+a        a
+avons    a v O~
+avez     a v e
+ont      O~
+sont     s O~
+font     f O~
+vont     v O~
+fait     f E
+vais     v E
+vas      v a
+va       v a
+eu       y
+est-ce   E s
+peut-être p 2 t ' E t R
+aujourd'hui o Z u R d H ' i
+week-end w i k ' E n d
+e-mail   i m ' E l
+c'est-à-dire s E t a d ' i R
+
+# --- numbers ---
+deux     d 2
+trois    t R w a
+cinq     s E~ k
+six      s i s
+sept     s E t
+huit     H i t
+neuf     n 9 f
+dix      d i s
+vingt    v E~
+vingts   v E~
+vint     v ' E~ t
+soixante s w a s ' A~ t
+mille    m ' i l
+million  m i l j ' O~
+millions m i l j ' O~
+milliard m i l j ' a R
+milliards m i l j ' a R
+zéro     z e R ' o
+premier  p R @ m j ' e
+cent     s ' A~
+cents    s ' A~
+
+# --- words with a different spelling and sound ---
+femme    f ' a m
+femmes   f ' a m
+monsieur m @ s j ' 2
+messieurs m e s j ' 2
+madame   m a d ' a m
+mademoiselle m a d m w a z ' E l
+mesdames m e d ' a m
+mesdemoiselles m e d m w a z ' E l
+oeil     9 j
+œil      9 j
+œuf      9 f
+œufs     2
+bœuf     b 9 f
+bœufs    b 2
+yeux     j ' 2
+mœurs    m 9 R s
+fils     f i s
+os       O s
+ours     u R s
+sens     s A~ s
+bus      b y s
+maïs     m a i s
+tennis   t E n ' i s
+pays     p e ' i
+paysage  p e i z ' a Z
+paysan   p e i z ' A~
+ville    v ' i l
+villes   v ' i l
+village  v i l ' a Z
+villages v i l ' a Z
+tranquille t R A~ k ' i l
+juillet  Z H i j ' E
+août     ' u
+doigt    d w ' a
+corps    k ' O R
+legs     l ' E
+longtemps l O~ t ' A~
+poids    p w ' a
+oignon   O N ' O~
+second   s @ g ' O~
+seconde  s @ g ' O~ d
+secondes s @ g ' O~ d
+examen   E g z a m ' E~
+agenda   a Z E~ d ' a
+automne  o t ' O n
+condamner k O~ d ' a n e
+condamné k O~ d ' a n e
+damné    d ' a n e
+sculpter s k y l t ' e
+sculpteur s k y l t ' 9 R
+baptême  b a t ' E m
+baptiser b a t i z ' e
+compter  k O~ t ' e
+compte   k ' O~ t
+comptes  k ' O~ t
+compté   k O~ t ' e
+exact    E g z ' a k t
+exactement E g z a k t @ m ' A~
+exil     E g z ' i l
+exister  E g z i s t ' e
+exemple  E g z ' A~ p l
+europe   2 R ' O p
+européen 2 R O p e ' E~
+européenne 2 R O p e ' E n
+ennemi   E n m ' i
+ennui    A~ n ' H i
+solennel s O l a n ' E l
+yaourt   j a ' u R t
+
+# --- final consonants that the rules would get wrong ---
+mer      m ' E R
+fer      f ' E R
+hiver    i v ' E R
+hivers   i v ' E R
+enfer    A~ f ' E R
+cher     S ' E R
+amer     a m ' E R
+hier     j ' E R
+ver      v ' E R
+fier     f j ' E R
+super    s y p ' E R
+cancer   k A~ s ' E R
+laser    l a z ' E R
+éther    e t ' E R
+divers   d i v ' E R
+travers  t R a v ' E R
+univers  y n i v ' E R
+revers   R @ v ' E R
+chef     S ' E f
+clef     k l ' e
+cerf     s ' E R
+nerf     n ' E R
+net      n ' E t
+set      s ' E t
+jet      Z ' E
+internet E~ t E R n ' E t
+ticket   t i k ' E
+but      b ' y t
+dot      d ' O t
+tabac    t a b ' a
+estomac  E s t O m ' a
+parc     p ' a R k
+arc      ' a R k
+trop     t R ' o
+sirop    s i R ' o
+galop    g a l ' O
+drap     d R ' a
+beaucoup b o k ' u
+plomb    p l ' O~
+aplomb   a p l ' O~
+gentil   Z A~ t ' i
+fusil    f y z ' i
+outil    u t ' i
+persil   p E R s ' i
+sourcil  s u R s ' i
+nombril  n O~ b R ' i
+fusils   f y z ' i
+gym      Z ' i m
+film     f ' i l m
+club     k l ' 9 b
+sport    s p ' O R
+riz      R ' i
+nez      n ' e
+gaz      g ' a z
+jazz     d Z ' a z
+pizza    p i d z ' a
+ok       O k ' E
+wifi     w i f ' i
+web      w ' E b
+whisky   w i s k ' i
+football f u t b ' O l
+sandwich s A~ d w ' i t S
+smartphone s m a R t f ' O n
+mail     m ' E l
+email    i m ' E l
+weekend  w i k ' E n d
+parking  p a R k ' i G
+camping  k A~ p ' i G
+meeting  m ' i t i G
+shopping S O p ' i G
+vient    v j ' E~
+tient    t j ' E~
+devient  d @ v j ' E~
+revient  R @ v j ' E~
+convient k O~ v j ' E~
+contient k O~ t j ' E~
+retient  R @ t j ' E~
+obtient  O p t j ' E~
+maintient m E~ t j ' E~
+soutient s u t j ' E~
+appartient a p a R t j ' E~
+bientôt  b j E~ t ' o
+aiment   ' E m
+ferment  f ' E R m
+forment  f ' O R m
+calment  k ' a l m
+blâment  b l ' A m
+charment S ' a R m
+nomment  n ' O m
+consomment k O~ s ' O m
+cuillère k H i j ' E R
+cueillir k 9 j ' i R
+accueil  a k ' 9 j
+accueillir a k 9 j ' i R
+orgueil  O R g ' 9 j
+express  E k s p R ' E s
+stress   s t R ' E s
+virus    v i R ' y s
+cactus   k a k t ' y s
+campus   k A~ p ' y s
+bonus    b O n ' y s
+autobus  o t o b ' y s
+atlas    a t l ' a s
+hélas    e l ' a s
+mars     m ' a R s
+lys      l ' i s
+index    E~ d ' E k s
+lynx     l ' E~ k s
+sphinx   s f ' E~ k s
+quatre   k ' a t R
+quatorze k a t ' O R z
+tout-à-coup t u t a k ' u
+ix       i k s

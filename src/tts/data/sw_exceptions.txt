@@ -1,0 +1,49 @@
+# Exceptions of the Swahili front end (src/tts/g2p/sw_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Swahili spelling is phonemic and the stress is always the penultimate syllable, so the list is short
+# on purpose: unstressed function words (the rules would stress every monosyllable), the letter name
+# `eichi` (the rules read ei as two syllables and would stress the i), a few acronyms read by
+# letter names and a few foreign names whose stress the rules put in the wrong place.
+# Format: word, whitespace, phones in ASCII names (see sw_rules.rs, `SW_ASCII`).
+# Names: a e i o u  j w  p b t d k g(g)  tS dZ  f v s z  S(sh) T(th) D(dh) G(gh) x(kh)  h  m n J(ny) N(ng')
+#        l r  m= n= (syllabic m and n)
+# ' = primary stress, right before the ONSET of the stressed syllable. Words are lowercase.
+
+# --- function words: no stress mark ---
+na      n a
+ya      j a
+wa      w a
+la      l a
+za      z a
+kwa     k w a
+ni      n i
+si      s i
+cha     tS a
+vya     v j a
+pa      p a
+ku      k u
+mu      m u
+ki      k i
+vi      v i
+hu      h u
+ma      m a
+
+# --- letter names that the rules would stress differently ---
+eichi   ' e i tS i
+ai      ' a i
+jei     ' dZ e i
+kei     ' k e i
+wai     ' w a i
+
+# --- acronyms read by the English letter names ---
+usa     j u e s ' e i
+uk      j u k ' e i
+
+# --- place names and foreign names ---
+zanzibar   ' z a n z i b a r
+salaam     s a l ' a a m
+dar        ' d a r
+nairobi    n a i r ' o b i
+mohamed    m o h ' a m e d
+abdallah   a b d ' a l a

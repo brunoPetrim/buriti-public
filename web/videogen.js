@@ -18,6 +18,7 @@
   const T = (k, o) => sub(t(k), o);
   const setText = (el, s) => { if (el && el.textContent !== s) el.textContent = s; };
   const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message)) || T("vid_err_generic");
+  const ntext = (k, fb) => (typeof I18N !== "undefined" && I18N.en && I18N.en[k] != null) ? T(k) : fb; // a catalog note in the language of the page when a translation exists
   const isSession = (e) => !!e && e.name === "SessionError";
   const downloads = () => (typeof DL !== "undefined" && DL) || {};
   const gb = (b) => (b / 1e9).toFixed(2) + " GB";
@@ -104,8 +105,8 @@
       h("div", { class: "hint", style: "margin-top:8px" }, T("vid_size", { dl: gb(e.size || 0), ram: mbText(e.ram_mb || 0) })),
       h("div", { class: "hint" }, T("vid_clip", { frames, max: e.frames_max || frames, seconds: secs, fps })),
       sizes ? h("div", { class: "hint" }, T("vid_sizes", { sizes })) : null,
-      e.seconds_note ? h("div", { class: "hint" }, e.seconds_note) : null,
-      e.license_note ? h("div", { class: "hint" }, e.license_note) : null,
+      e.seconds_note ? h("div", { class: "hint" }, ntext("vid_seconds_" + e.id, e.seconds_note)) : null,
+      e.license_note ? h("div", { class: "hint" }, ntext("vid_license_" + e.id, e.license_note)) : null,
       h("div", { class: "hint" }, T("vid_license_line")),
       typeof licenceBox === "function" ? licenceBox(e.license, e.id, e.license_url) : null,
       verdictBlock("time", e.time_verdict, "vid-time-" + e.id),

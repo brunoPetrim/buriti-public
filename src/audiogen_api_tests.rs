@@ -276,16 +276,25 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// Pure: every entry of the real catalog is well formed (a download needs a SHA-256 for every file, plain unique names and the Hub origin).
 #[test]
 fn a40_ttsapi_the_catalog_is_well_formed() {
-    let real = catalog::CATALOG;
+    // Supertonic 3 has its own licence, languages and sample rate: its entry is checked by a43_supertonic_entry_matches_the_engine
+    let real: Vec<&catalog::AudEntry> = catalog::CATALOG.iter().chain(catalog::LANG_ENTRIES.iter()).filter(|e| !e.id.starts_with("supertonic")).collect();
     assert!(real.len() >= 4, "three Kitten models and Canora");
     let mut ids = std::collections::HashSet::new();
-    for e in real {
+    for e in &real {
         assert!(ids.insert(e.id), "an id twice: {}", e.id);
         assert!(!e.id.is_empty() && e.id.len() <= 100 && !e.id.contains("..") && e.id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-')), "{} is not a plain folder id", e.id);
         assert!(e.license.contains("Apache"), "{}: the four models of the first version are Apache 2.0", e.id);
         assert!(!e.license_url.is_empty() && !e.license_note.is_empty() && !e.credits.is_empty(), "{}: licence, note and credits", e.id);
         assert!(e.experimental, "{}: nothing ran on the real weights yet", e.id);
-        assert_eq!(e.langs, &["pt-BR"], "{}: only Brazilian Portuguese is spoken in this version", e.id);
+        assert_eq!(e.langs.len(), 1, "{}: one language per entry", e.id);
+        let code = e.id.rsplit('-').next().unwrap_or("");
+        let want = match code {
+            "pt" | "portuguese" => "pt-BR",
+            "en" => "en-US",
+            "es" => "es-ES",
+            other => other,
+        };
+        assert_eq!(e.langs[0], want, "{}: the language of the entry follows its id", e.id);
         assert!(!e.voices.is_empty() && e.sample_rate == 24_000);
         if e.available {
             assert!(!e.files.is_empty() && e.unavailable.is_empty(), "{}", e.id);
@@ -294,27 +303,84 @@ fn a40_ttsapi_the_catalog_is_well_formed() {
                 assert!(names.insert(f.name.to_ascii_lowercase()), "{}: a file twice: {}", e.id, f.name);
                 assert!(f.sha256.len() == 64 && f.sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)), "{}: {} needs a SHA-256", e.id, f.name);
                 assert!(f.size > 0 && !f.name.contains(['/', '\\', ':']) && !f.name.starts_with('.'), "{}: {}", e.id, f.name);
-                assert!(f.url.starts_with("https://huggingface.co/KittenML/"), "{}: {}", e.id, f.url);
+                assert!(f.url.starts_with("https://huggingface.co/KittenML/") || f.url.starts_with("https://huggingface.co/empiriolabsai/canora-portuguese/"), "{}: {}", e.id, f.url);
                 assert!(f.url.contains("/resolve/") && !f.url.contains("/resolve/main/"), "{}: the revision is pinned: {}", e.id, f.url);
             }
-            for need in ["voices_pt.npz", "vocab.json", "config.json"] {
-                assert!(e.files.iter().any(|f| f.name == need), "{}: {need} is part of the folder", e.id);
+            let needs: Vec<String> = if e.id == "canora-portuguese" {
+                ["model_fp16.onnx", "beatriz.bin", "rafael.bin", "config.json", "NOTICE", "LICENSE"].iter().map(|s| s.to_string()).collect()
+            } else {
+                vec![format!("voices_{code}.npz"), "vocab.json".into(), "config.json".into()]
+            };
+            for need in &needs {
+                assert!(e.files.iter().any(|f| f.name == need.as_str()), "{}: {need} is part of the folder", e.id);
+            }
+            if code == "en" {
+                assert!(e.files.iter().any(|f| f.name == "cmu_misaki_us.json"), "{}: the English front end reads the maker dictionary", e.id);
             }
             assert!(e.files.iter().any(|f| f.name.ends_with(".onnx")), "{}: the graph", e.id);
         } else {
             assert!(e.files.is_empty() && !e.unavailable.is_empty() && e.approx_size > 0, "{}: a listed-only entry says why and shows a size", e.id);
         }
     }
-    // the three downloadable models and the one that is listed only
-    for id in ["kitten-tts-2-nano-pt", "kitten-tts-2-pico-pt", "kitten-tts-2-mini-pt"] {
+    // the three Portuguese models, Canora and every language of the three Kitten models (Nano 7, Pico 7, Mini 15 besides Portuguese)
+    for id in ["kitten-tts-2-nano-pt", "kitten-tts-2-pico-pt", "kitten-tts-2-mini-pt", "canora-portuguese"] {
         assert!(real.iter().any(|e| e.id == id && e.available), "{id}");
     }
-    assert!(real.iter().any(|e| e.id == "canora-portuguese" && !e.available));
+    assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-nano-")).count(), 8);
+    assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-pico-")).count(), 8);
+    assert_eq!(real.iter().filter(|e| e.id.starts_with("kitten-tts-2-mini-")).count(), 16);
+    // Mandarin is not offered: the Kitten models have no Mandarin voices
+    assert!(!real.iter().any(|e| e.langs.iter().any(|l| l.starts_with("zh"))));
+}
+
+/// Supertonic 3: the catalog entry agrees with what the engine reads (languages, voices, sample rate, the files the loader opens) and carries its licence.
+#[test]
+fn a43_supertonic_entry_matches_the_engine() {
+    let e = catalog::find("supertonic-3").expect("the entry exists");
+    assert!(e.available && e.experimental, "downloadable, and experimental until it has run on real files");
+    // the 31 languages and the 10 voices are exactly what the pipeline accepts
+    assert_eq!(e.langs, &crate::audiogen::supertonic::LANGS[..]);
+    assert_eq!(e.voices.iter().map(|v| v.id).collect::<Vec<_>>(), crate::audiogen::supertonic::VOICE_IDS.to_vec());
+    assert!(e.voices.iter().all(|v| v.gender == if v.id.starts_with('F') { "female" } else { "male" }));
+    assert_eq!(e.sample_rate, 44_100);
+    // the licence is the BigScience OpenRAIL-M text: kept next to the model, its limits stated, its url pointing at the licence file
+    assert_eq!(e.license, "BigScience OpenRAIL-M");
+    assert!(e.license_url.ends_with("/LICENSE") && e.license_note.contains("forbids") && e.license_note.contains("imitating"), "{}", e.license_note);
+    assert!(e.files.iter().any(|f| f.name == "LICENSE"), "the licence travels with the model");
+    // every file the loader opens is in the download, with a hash, a plain unique name and the pinned revision
+    let names: Vec<&str> = e.files.iter().map(|f| f.name).collect();
+    for need in ["duration_predictor.onnx", "text_encoder.onnx", "vector_estimator.onnx", "vocoder.onnx", "tts.json", "unicode_indexer.json"] {
+        assert!(names.contains(&need), "{need}");
+    }
+    for v in crate::audiogen::supertonic::VOICE_IDS {
+        assert!(names.contains(&format!("{v}.json").as_str()), "{v}");
+    }
+    let mut seen = std::collections::HashSet::new();
+    for f in e.files {
+        assert!(seen.insert(f.name), "{} twice", f.name);
+        assert!(crate::audiogen::engine::plain_name(f.name));
+        assert_eq!(f.sha256.len(), 64, "{}", f.name);
+        assert!(f.sha256.bytes().all(|c| c.is_ascii_hexdigit()), "{}", f.name);
+        assert!(f.url.starts_with("https://huggingface.co/Supertone/supertonic-3/resolve/"), "{}", f.url);
+        assert!(f.url.contains("/3cadd1ee6394adea1bd021217a0e650ede09a323/"), "pinned to a commit, not to main: {}", f.url);
+        assert!(f.size > 0);
+    }
+    // the weights are about 400 MB in all
+    assert!((390_000_000..410_000_000).contains(&e.total_size()), "{}", e.total_size());
+    // a request for any region of a language it lists is accepted; one it does not list is not; the Kitten entries stay exact
+    for l in ["pt", "pt-BR", "fr-CA", "en-US", "uk"] {
+        assert!(catalog::speaks(e, l), "{l}");
+    }
+    for l in ["zh", "zh-CN", "sw", ""] {
+        assert!(!catalog::speaks(e, l), "{l}");
+    }
+    let kitten = catalog::find("kitten-tts-2-nano-pt").unwrap();
+    assert!(catalog::speaks(kitten, "pt-BR") && !catalog::speaks(kitten, "pt-PT") && !catalog::speaks(kitten, "fr"));
 }
 
 #[test]
 fn a40_ttsapi_the_download_plan_has_a_hash_for_every_file_and_follows_the_fake_server() {
-    for e in catalog::CATALOG.iter().filter(|e| e.available) {
+    for e in catalog::CATALOG.iter().chain(catalog::LANG_ENTRIES.iter()).filter(|e| e.available) {
         let specs = api::specs_of(e, None);
         assert_eq!(specs.len(), e.files.len());
         for s in &specs {
@@ -322,7 +388,7 @@ fn a40_ttsapi_the_download_plan_has_a_hash_for_every_file_and_follows_the_fake_s
             assert!(s.url.starts_with("https://huggingface.co/"), "{}", s.url);
         }
         let fake = api::specs_of(e, Some("http://127.0.0.1:9999/"));
-        assert!(fake.iter().all(|s| s.url.starts_with("http://127.0.0.1:9999/KittenML/")), "the test origin replaces the Hub: {:?}", fake.iter().map(|s| s.url.clone()).collect::<Vec<_>>());
+        assert!(fake.iter().all(|s| s.url.starts_with("http://127.0.0.1:9999/KittenML/") || s.url.starts_with("http://127.0.0.1:9999/empiriolabsai/") || s.url.starts_with("http://127.0.0.1:9999/Supertone/")), "the test origin replaces the Hub: {:?}", fake.iter().map(|s| s.url.clone()).collect::<Vec<_>>());
     }
 }
 
@@ -361,9 +427,12 @@ async fn a40_ttsapi_the_models_route_says_installed_fit_licence_credits_voices_a
     std::fs::remove_file(catalog::folder_of(&r.models, "test-voice").join("config.json")).unwrap();
     let e = r.getj("/audiogen/models").await["entries"].as_array().unwrap().iter().find(|e| e["id"] == "test-voice").unwrap().clone();
     assert_eq!(e["installed"], false, "an incomplete folder is not an installed model");
-    // the real entries: Canora is listed, not downloadable, with its reason and its credits
-    let canora = r.getj("/audiogen/models").await["entries"].as_array().unwrap().iter().find(|e| e["id"] == "canora-portuguese").unwrap().clone();
+    // a listed-only entry (a test one: no real entry is in that state any more): not downloadable, with its reason and its credits
+    let canora = r.getj("/audiogen/models").await["entries"].as_array().unwrap().iter().find(|e| e["id"] == "test-not-ready").unwrap().clone();
     assert_eq!((canora["available"].clone(), canora["installed"].clone()), (json!(false), json!(false)));
+    // Canora itself is downloadable now
+    let real = r.getj("/audiogen/models").await["entries"].as_array().unwrap().iter().find(|e| e["id"] == "canora-portuguese").unwrap().clone();
+    assert_eq!((real["available"].clone(), real["installed"].clone()), (json!(true), json!(false)));
     assert!(canora["unavailable"].as_str().unwrap().len() > 20);
     assert!(canora["credits"].as_array().unwrap().iter().any(|c| c.as_str().unwrap().contains("CC BY 3.0")), "the Kokoro credits are listed");
     assert!(canora["maker_request"].as_str().unwrap().contains("impersonate"));
@@ -381,7 +450,7 @@ async fn a40_ttsapi_the_page_says_when_there_is_no_engine_in_this_build() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a40_ttsapi_a_model_that_cannot_be_downloaded_is_refused_and_an_unknown_one_is_not_found() {
     let r = rig(0).await;
-    let (s, b) = r.post("/audiogen/download", &json!({ "id": "canora-portuguese" })).await;
+    let (s, b) = r.post("/audiogen/download", &json!({ "id": "test-not-ready" })).await;
     assert_eq!((s, code(&b).as_str()), (400, "err_aud_unavailable"), "{b}");
     let (s, b) = r.post("/audiogen/download", &json!({ "id": "no-such-model" })).await;
     assert_eq!((s, code(&b).as_str()), (404, "err_dl_plan"), "{b}");
@@ -487,7 +556,7 @@ async fn a40_ttsapi_bad_requests_are_refused_before_anything_runs() {
     refused(s, &b, 404, "err_aud_unknown");
     let (s, b) = r.post("/audiogen/speak", &req(json!({ "model": "kitten-tts-2-nano-pt" }))).await;
     refused(s, &b, 404, "err_aud_not_installed");
-    let (s, b) = r.post("/audiogen/speak", &req(json!({ "model": "canora-portuguese" }))).await;
+    let (s, b) = r.post("/audiogen/speak", &req(json!({ "model": "test-not-ready" }))).await;
     refused(s, &b, 400, "err_aud_unavailable");
     // the text: 1 to 4000 characters
     for t in ["", "   ", "\n\t"] {
@@ -619,11 +688,10 @@ async fn a40_ttsapi_the_text_is_never_logged_and_the_audio_is_kept_only_when_ask
         assert!(!contains(&bytes, b"SEGREDO"), "the text is readable in {f:?}");
     }
     assert!(!files.iter().any(|f| f.extension().is_some_and(|e| e == "aud")), "no audio file is written unless the user asks: {files:?}");
-    // the recipe is in the list, with the text, and says the audio was not kept
+    // nothing is saved unless it was asked for: not the audio and not the text either (plant 13 writes the text of an unkept speech to the list)
     let list = r.getj("/audiogen/jobs").await;
     let items = list["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2, "{list}");
-    assert!(items.iter().all(|i| i["text"] == SECRET && i["has_audio"] == false));
+    assert!(items.is_empty(), "an unkept speech leaves nothing in the list: {list}");
     // `keep: true` keeps the audio, encrypted, and the list says so
     let kid = r.speak(json!({ "text": "texto que fica", "keep": true })).await;
     r.wait_job(&kid, &["done"], 10).await;
@@ -666,18 +734,19 @@ fn recipe(text: &str) -> Recipe {
     Recipe { id: HistoryStore::new_id(), created: 1, text: text.into(), model: "test-voice".into(), voice: "ana".into(), lang: "pt-BR".into(), speed: 1.0, seconds: 1.5, engine: "t".into(), has_audio: false, bytes: 0 }
 }
 
-/// Fails with `=13` (the recipe is not saved), `=11` (kept although off), `=14` (a delete does nothing).
+/// Fails with `=13` (the text of an unkept speech is saved anyway), `=11` (kept although off), `=14` (a delete does nothing).
 #[test]
-fn a40_ttsapi_the_list_keeps_the_recipe_always_and_the_audio_only_when_asked() {
+fn a40_ttsapi_the_list_keeps_a_speech_only_when_it_was_asked_for() {
     let (dir, h) = temp_history();
     let s = Store::of(&h);
     let (a, b, c) = (recipe("um"), recipe("dois"), recipe("tres"));
     assert!(!s.record(a.clone(), b"RIFF-one", false).unwrap(), "the audio is not kept by default");
+    assert!(s.load().unwrap().items.is_empty(), "and its text is not written either");
     assert!(s.record(b.clone(), b"RIFF-two", true).unwrap(), "unless this speech asked for it");
     let m = s.load().unwrap();
-    assert_eq!(m.items.len(), 2, "the recipes are always kept");
-    assert_eq!(m.items[0].text, "um");
-    assert_eq!((m.items[0].has_audio, m.items[1].has_audio), (false, true));
+    assert_eq!(m.items.len(), 1, "only the speech that asked to be kept is in the list");
+    assert_eq!(m.items[0].text, "dois");
+    assert!(m.items[0].has_audio);
     assert_eq!(s.audio(&b.id).unwrap(), b"RIFF-two");
     assert_eq!(crate::errcode::code_of(&s.audio(&a.id).unwrap_err()).as_deref(), Some("err_aud_item"));
     // the setting keeps every audio from now on
@@ -686,9 +755,9 @@ fn a40_ttsapi_the_list_keeps_the_recipe_always_and_the_audio_only_when_asked() {
     // a delete takes the recipe and the file; a second one says it was not there
     assert!(s.delete(&b.id).unwrap());
     assert!(!s.delete(&b.id).unwrap());
-    assert_eq!(s.load().unwrap().items.len(), 2);
+    assert_eq!(s.load().unwrap().items.len(), 1);
     assert!(s.audio(&b.id).is_err());
-    assert_eq!(s.delete_all().unwrap(), 2);
+    assert_eq!(s.delete_all().unwrap(), 1);
     assert!(s.load().unwrap().items.is_empty());
     let mut files = vec![];
     tree(&dir.join("history").join("audiogen"), &mut files);
@@ -746,7 +815,7 @@ fn a40_ttsapi_only_a_sixteen_hex_id_names_a_file() {
 fn a40_ttsapi_the_list_is_encrypted_and_a_wrong_key_is_an_error_not_an_empty_list() {
     let (dir, h) = temp_history();
     let s = Store::of(&h);
-    s.record(recipe(SECRET), b"RIFFxx", false).unwrap();
+    s.record(recipe(SECRET), b"RIFFxx", true).unwrap();
     let raw = std::fs::read(dir.join("history").join("audiogen").join("audio.bin")).unwrap();
     assert!(!contains(&raw, b"SEGREDO") && !contains(&raw, b"test-voice"), "the list is not readable on the disk");
     // another key cannot open it
@@ -760,11 +829,11 @@ fn a40_ttsapi_the_list_is_encrypted_and_a_wrong_key_is_an_error_not_an_empty_lis
 async fn a40_ttsapi_the_settings_and_the_list_are_routes_of_the_owner() {
     let r = rig(0).await;
     r.install(tiny());
-    let id = r.speak(json!({ "text": "primeiro" })).await;
+    let id = r.speak(json!({ "text": "primeiro", "keep": true })).await;
     r.wait_job(&id, &["done"], 10).await;
     let l = r.getj("/audiogen/jobs").await;
     assert_eq!((l["keep_audio"].clone(), l["cap_mb"].clone()), (json!(false), json!(200)));
-    assert_eq!(l["items"].as_array().unwrap().len(), 1, "the recipe is saved: {l}");
+    assert_eq!(l["items"].as_array().unwrap().len(), 1, "a speech that asked to be kept is in the list: {l}");
     let (s, b) = r.post("/audiogen/settings", &json!({ "keep_audio": true, "cap_mb": 50 })).await;
     assert_eq!(s, 200, "{b}");
     let l = r.getj("/audiogen/jobs").await;

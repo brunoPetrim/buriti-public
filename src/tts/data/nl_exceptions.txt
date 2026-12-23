@@ -1,0 +1,273 @@
+# Exceptions of the Dutch (Netherlands) front end (src/tts/g2p/nl_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# What goes here: unstressed function words (no stress mark), words with a final or second stress that
+# the rules cannot see, loanwords, the months, and a few words the rules read wrongly.
+# Format: word, whitespace, phones in ASCII names (see nl_rules.rs, `NL_ASCII`).
+# Vowels: A (a short) a: (aa) E (e short) e: (ee) @ (schwa) I (i short) i (ie) O (o short) o: (oo)
+#         Y (u short) y (u open) y: (uu) u (oe) 2: (eu) Ei (ei, ij) 9y (ui) Au (ou, au) a:i o:i ui e:u iu ai Oi yu
+# Consonants: p b t d k g(hard g) f v s z x(ch) G(gamma, g) S(sh) Z(zh) tS dZ h m n N(ng) J(nj) l r j w(v with hook) c(tj)
+# ' = primary stress, right before the ONSET of the stressed syllable; , = secondary stress.
+# Words are lowercase, NFC.
+
+# --- function words: no stress mark ---
+de      d @
+het     @ t
+een     @ n
+en      E n
+van     v A n
+dat     d A t
+die     d i
+dit     d I t
+dus     d Y s
+ik      I k
+je      j @
+jij     j Ei
+ge      G @
+me      m @
+mij     m Ei
+we      w @
+wij     w Ei
+ze      z @
+zij     z Ei
+hij     h Ei
+hem     h E m
+haar    h a: r
+ons     O n s
+uw      yu
+u       y
+te      t @
+ter     t E r
+ten     t E n
+der     d E r
+den     d E n
+des     d E s
+dan     d A n
+als     A l s
+maar    m a: r
+of      O f
+op      O p
+in      I n
+is      I s
+er      @ r
+met     m E t
+mijn    m Ei n
+jouw    j Au
+zijn    z Ei n
+jullie  j Y l i
+zich    z I x
+zo      z o:
+nu      n y
+hier    h i r
+daar    d a: r
+waar    w a: r
+wat     w A t
+wie     w i
+wel     w E l
+wil     w I l
+niet    n i t
+ook     o: k
+nog     n O x
+al      A l
+toch    t O x
+naar    n a: r
+voor    v o: r
+door    d o: r
+bij     b Ei
+tot     t O t
+om      O m
+na      n a:
+aan     a: n
+uit     9y t
+over    o: v @ r
+onder   O n d @ r
+tegen   t e: G @ n
+tussen  t Y s @ n
+zonder  z O n d @ r
+omdat   O m d A t
+want    w A n t
+ben     b E n
+bent    b E n t
+ga      G a:
+gaat    G a: t
+doe     d u
+doet    d u t
+kan     k A n
+kun     k Y n
+kunt    k Y n t
+zal     z A l
+zult    z Y l t
+zou     z Au
+zouden  z Au d @ n
+moet    m u t
+mag     m A x
+wordt   ' w O r t
+heeft   h e: f t
+hebt    h E p t
+heb     h E p
+had     h A t
+was     w A s
+waren   w a: r @ n
+
+# --- greetings, common words with a stress the rules miss ---
+hallo       h A ' l o:
+goedemorgen ' G u d @ m O r G @ n
+goedemiddag ' G u d @ m I d A x
+goedenavond ' G u d @ n a: v O n t
+goedenacht  ' G u d @ n A x t
+alstublieft A l s t y ' b l i f t
+alsjeblieft A l S @ ' b l i f t
+bedankt     b @ ' d A N k t
+sorry       ' s O r i
+dankjewel   ' d A N k j @ w E l
+dag         d ' A x
+doei        d ' ui
+natuurlijk  n a: t ' y: r l @ k
+eigenlijk   ' Ei G @ n l @ k
+misschien   m I ' s x i n
+bijvoorbeeld b Ei ' v o: r b e: l t
+tenminste   t @ ' m I n s t @
+onmogelijk  O n ' m o: G @ l @ k
+mogelijk    ' m o: G @ l @ k
+belangrijk  b @ ' l A N r Ei k
+bezig       ' b e: z @ x
+versie      ' v E r s i
+hertog      ' h E r t O x
+ander       ' A n d @ r
+anders      ' A n d @ r s
+jaar        j ' a: r
+jaren       ' j a: r @ n
+meneer      m @ ' n e: r
+mevrouw     m @ ' v r Au
+mijnheer    m @ ' n e: r
+idee        i ' d e:
+ideeen      i d e: ' j @ n
+museum      m y ' z e: Y m
+theater     t e: ' j a: t @ r
+piano       p i ' j a: n o:
+januari     ' j a: n y a: r i
+februari    ' f e: b r y a: r i
+april       a: ' p r I l
+augustus    Au ' G Y s t Y s
+september   s E p ' t E m b @ r
+oktober     O k ' t o: b @ r
+november    n o: ' v E m b @ r
+december    d e: ' s E m b @ r
+procent     p r o: ' s E n t
+miljoen     m I l ' j u n
+miljard     m I l ' j A r t
+biljoen     b I l ' j u n
+biljard     b I l ' j A r t
+triljoen    t r I l ' j u n
+euro        ' 2: r o:
+dollar      ' d O l A r
+pond        p ' O n t
+cent        s ' E n t
+uur         ' y: r
+minuut      m i ' n y: t
+seconde     s @ ' k O n d @
+seconden    s @ ' k O n d @ n
+komma       ' k O m a:
+punt        p ' Y n t
+plus        p l ' Y s
+min         m ' I n
+kilometer   k i l o: ' m e: t @ r
+meter       ' m e: t @ r
+kilogram    k i l o: ' G r A m
+liter       ' l i t @ r
+gram        G r ' A m
+graden      ' G r a: d @ n
+graad       G r ' a: t
+celsius     ' s E l s i y s
+fahrenheit  ' f a: r @ n h Ei t
+bladzijde   ' b l a: t s Ei d @
+telefoon    t e: l @ ' f o: n
+nummer      ' n Y m @ r
+wee         ' w e:
+doctor      ' d O k t O r
+doctorandus d O k t o: ' r A n d Y s
+ingenieur   I N G e: n i ' 2: r
+professor   p r o: ' f E s O r
+meester     ' m e: s t @ r
+heer        h ' e: r
+sint        s ' I n t
+circa       ' s I r k a:
+junior      ' j y n i O r
+versus      ' v E r s Y s
+exclusief   E k s k l y ' z i f
+inclusief   I N k l y ' z i f
+maximaal    m A k s i ' m a: l
+enzovoort   E n z o: v ' o: r t
+apenstaartje ' a: p @ n s t a: r c @
+schuine     ' s x 9y n @
+streep      s t r ' e: p
+streepje    ' s t r e: p j @
+dubbele     ' d Y b @ l @
+hekje       ' h E k j @
+sterretje   ' s t E r @ c @
+backslash   ' b E k s l E S
+laag        l ' a: x
+underscore  ' Y n d @ r s k o: r
+kleiner     ' k l Ei n @ r
+groter      ' G r o: t @ r
+gelijk      G @ ' l Ei k
+gedeeld     G @ ' d e: l t
+keer        k ' e: r
+vierkante   ' v i r k A n t @
+kubieke     ' k y b i k @
+
+# --- loanwords (English, French) ---
+computer    k O m ' p j y t @ r
+internet    ' I n t @ r n E t
+email       ' i m e: l
+mail        m ' e: l
+online      ' O n l ai n
+website     ' w E p s ai t
+baby        ' b e: b i
+weekend     ' w i k E n t
+team        ' t i m
+jeans       ' dZ i n s
+chef        ' S E f
+show        ' S o:
+chocolade   S O k o: ' l a: d @
+restaurant  r E s t o: ' r A n t
+bureau      b y ' r o:
+cadeau      k a: ' d o:
+plateau     p l a: ' t o:
+niveau      n i ' v o:
+garage      G a: ' r a: Z @
+bagage      b a: ' G a: Z @
+massage     m A ' s a: Z @
+horloge     h O r ' l o: Z @
+journaal    S Y r ' n a: l
+station     s t a: ' S O n
+stationnetje s t a: ' S O n c @
+pizza       ' p I t s a:
+sushi       ' s u S i
+yoghurt     ' j o: x Y r t
+yoga        ' j o: G a:
+taxi        ' t A k s i
+auto        ' Au t o:
+radio       ' r a: d i o:
+foto        ' f o: t o:
+kilo        ' k i l o:
+metro       ' m e: t r o:
+video       ' v i d e: o:
+hotel       h o: ' t E l
+cafe        k a: ' f e:
+café        k a: ' f e:
+twitter     ' t w I t @ r
+smartphone  ' s m A r t f o: n
+tablet      ' t E b l @ t
+printer     ' p r I n t @ r
+film        ' f I l m
+foutje      ' f Au c @
+tja         t ' j a:
+hoi         h ' Oi
+ja          j ' a:
+nee         n ' e:
+jawel       j a: ' w E l
+nou         n ' Au
+hè          h ' E
+zeg         z ' E x
+kijk        k ' Ei k

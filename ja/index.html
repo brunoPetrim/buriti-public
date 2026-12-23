@@ -97,7 +97,7 @@
     <p data-i18n="960779b4" class="sub">約35〜41 MiBの実行ファイル1つだけです。チャットは暗号化されてお使いのコンピューターに保存されます。テレメトリーはありません。ネットワークを使うのは、ダウンロードをクリックしたときだけです。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub リポジトリ</a> <a class="btn primary" href="download/">ダウンロード</a> <a class="btn secondary" href="#build">ソースからビルド</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.0</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.1</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="はじめ方、3つのステップ">
       <li data-i18n="8ae55adc"><strong>入手方法。</strong>約35〜41 MiBの実行ファイル1つです。<a href="download/">お使いのシステム向けのテスト版をダウンロード</a>するか(まだ署名されていません)、数分でソースからビルドしてください(<a href="#build">ソースからビルド</a>を参照)。</li>
@@ -210,7 +210,7 @@
       <li data-i18n="958bf14a">英語の小型埋め込みモデル3つ (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large) がBuriti独自のエンジンで検証済みになりました。これらにはこのエンジンが推奨です。</li>
       <li data-i18n="855f1d98">内蔵Whisperの長い音声と、Gemma 4の音声入力を修正しました。小さなファイルと少数の音声を使ったテストでは、whisper.cppおよびllama.cppと一致するようになりました。すべてのファイルや言語で証明されたわけではありません。</li>
       <li data-i18n="3eab6419">macOSの一覧にMLXモデルが7つ追加されました（未テスト）。</li>
-      <li data-i18n="772488ce"><strong>音声生成(実験的):</strong>上部バーのスピーカーボタンから「音声を作成」画面を開くと、お使いのコンピューター上の小さな音声モデル(Kitten TTS 2 Nano、Pico、Mini、Apache 2.0)でテキストを .wav ファイルに変換できます。プログラムからは <code>POST /v1/audio/speech</code> を呼び出せます。今のところ動作するのはブラジルのポルトガル語だけです。ファイルには合成音声であることが記されます。実在の人物になりすますためにこれらの声を使わないでください。実際のモデルファイルでは一度も実行されていないため、音質と速度は不明です。</li>
+      <li data-i18n="0bdad250"><strong>音声生成(実験的):</strong>上部バーのスピーカーボタンから「音声を作成」画面を開くと、お使いのコンピューター上の小さな音声モデル(16言語対応のKitten TTS 2とポルトガル語のCanora(Apache 2.0)、または31言語対応のSupertonic 3(OpenRAIL-M、使用上の制限はアプリに表示されます))でテキストを .wav ファイルに変換できます。プログラムからは <code>POST /v1/audio/speech</code> を呼び出せます。ファイルには合成音声であることが記されます。実在の人物になりすますためにこれらの声を使わないでください。各言語の発音はBuriti自身で書いた近似であり、ネイティブスピーカーによる確認はされていません。Supertonicのポルトガル語はポルトガルのアクセントです。他のコンピューターでの速度は不明です。</li>
       <li data-i18n="d90449f1"><strong>判断モデル(実験的):</strong>判断モデルは文章を書きません。状況と、型付きの質問(はい・いいえ、選択、スコア)を与えると、1回読み込んだだけで各答えの確率を返します。Cloudflare の Clef-Flash(9B、Apache 2.0、6.7 GB のファイル)は独自エンジン向けに書かれており、Clef(27B)と Clef 2 も一覧にあり、<code>POST /v1/systemone</code> の背後にあります。実際の Clef ファイルでは何も実行されておらず、確率はモデルのスコアであって保証ではありません。</li>
       <li data-i18n="318a1bb6">最初の MLX フォルダーは、実際の Mac(Apple M1 Pro、Qwen3 4B Instruct 2507 の 4 ビット)で手動実行されました。妥当な回答が得られ、再実行でも同じテキストになり、速度は毎秒約11.5トークンでした。ただし他の作業もしているコンピューターでの結果なので、比較できる速度ではありません。同じ Mac で、GGUF モデルは Windows で記録したトークンと一致しました。</li>
       <li data-i18n="b5633f77">チャットでは、クリップのボタンでメニュー(ドキュメントを検索、ファイルを添付、画像を添付、スプレッドシートについて質問)が開き、モデル一覧には<strong>収まる</strong>と<strong>収まらない</strong>のボタンがあります。「協力してください」のバッテリーでも、実験的なモデルを選べるようになりました。</li>

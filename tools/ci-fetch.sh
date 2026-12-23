@@ -7,16 +7,21 @@ sha_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 # fetch_verified <https huggingface.co url> <expected sha256> <output file>
+# On a failure FETCH_WHY holds the reason (the curl exit status, or the SHA-256 that was got), so the report says what happened.
+FETCH_WHY=""
 fetch_verified() {
-  url="$1"; want="$2"; out="$3"
+  url="$1"; want="$2"; out="$3"; FETCH_WHY=""
   case "$url" in https://huggingface.co/*) ;; *) echo "refused: not a huggingface.co https url: $url"; return 1 ;; esac
   case "$want" in *[!0-9a-f]*|"") echo "refused: bad sha256 for $out"; return 1 ;; esac
   [ "${#want}" -eq 64 ] || { echo "refused: sha256 for $out is not 64 characters"; return 1; }
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --retry 3 --connect-timeout 30 --max-time 1500 -o "$out.part" "$url" < /dev/null || { rm -f "$out.part"; echo "download failed: $out"; return 1; }
+    --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 --max-time 1500 -o "$out.part" "$url" < /dev/null
+  rc=$?
+  if [ "$rc" -ne 0 ]; then rm -f "$out.part"; FETCH_WHY="curl exit status $rc"; echo "download failed: $out ($FETCH_WHY)"; return 1; fi
   got="$(sha_of "$out.part")"
   if [ "$got" != "$want" ]; then
     rm -f "$out.part"
+    FETCH_WHY="SHA-256 mismatch, got $got"
     echo "SHA-256 MISMATCH for $out: wanted $want, got $got. The file was deleted and is NOT used."
     return 1
   fi
@@ -49,7 +54,7 @@ get_catalog_file() {
   url="$(printf '%s' "$line" | cut -f1)"; sha="$(printf '%s' "$line" | cut -f2)"; file="$(printf '%s' "$line" | cut -f3)"; size="$(printf '%s' "$line" | cut -f4)"
   need=$(( size / 1000000000 + 2 ))
   need_disk "$need" "$key (model file)" || return 1
-  fetch_verified "$url" "$sha" "$dir/$file" || { note_data "$key" failed "download or SHA-256 check failed"; rm -f "$dir/$file"; return 1; }
+  fetch_verified "$url" "$sha" "$dir/$file" || { note_data "$key" failed "download or SHA-256 check failed (${FETCH_WHY:-no reason recorded})"; rm -f "$dir/$file"; return 1; }
   note_data "$key" verified "SHA-256 checked, $size bytes, $url"
   printf '%s' "$dir/$file" > "$dir/last-file"
   printf '%s' "$sha" > "$dir/last-sha256"

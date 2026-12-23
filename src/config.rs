@@ -76,6 +76,12 @@ pub struct Settings {
     /// Who runs the Whisper model (ROADMAP item 34): "auto" (the built-in engine when the model file loads, the whisper-server only
     /// as a fallback when it is already installed), "native" (always built-in: no package, no child process) or "server".
     pub whisper_engine: String,
+    /// Read answers aloud (0.9.1): the voice model, the voice and the speed of the speaker button under an answer. "" = the smallest installed
+    /// voice model (Nano, then Pico, then Mini) and its first voice. The ids are those of `audiogen_catalog` (letters, digits, `.`, `-`, `_`).
+    pub speak_model: String,
+    pub speak_voice: String,
+    /// 0.5 to 2.0 (anything else becomes 1.0).
+    pub speak_speed: f32,
     /// CUDA package of llama.cpp (D133): which CUDA version to download, "auto" (the machine decides), "12" or "13".
     pub cuda_version: String,
     /// LoRA adapters (D127), applied in order on top of the model: the path of each `.gguf` file (used where it is, never
@@ -152,6 +158,9 @@ impl Default for Settings {
             transcribe_engine: "auto".into(),
             whisper_model: String::new(),
             whisper_engine: "auto".into(),
+            speak_model: String::new(),
+            speak_voice: String::new(),
+            speak_speed: 1.0,
             cuda_version: "auto".into(),
             lora: Vec::new(),
             llama_opts: Default::default(),
@@ -256,6 +265,19 @@ impl Settings {
         self.whisper_model = self.whisper_model.trim().to_ascii_lowercase();
         if !crate::whisper::models::valid_id(&self.whisper_model) {
             self.whisper_model.clear();
+        }
+        // the speaker button: a plain id or nothing, a speed the engine speaks
+        let plain_id = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        self.speak_model = self.speak_model.trim().to_ascii_lowercase();
+        if !plain_id(&self.speak_model) {
+            self.speak_model.clear();
+        }
+        self.speak_voice = self.speak_voice.trim().to_ascii_lowercase();
+        if !plain_id(&self.speak_voice) {
+            self.speak_voice.clear();
+        }
+        if !(0.5..=2.0).contains(&self.speak_speed) {
+            self.speak_speed = 1.0;
         }
         // who runs Whisper: unknown values are "auto"
         self.whisper_engine = crate::whisper::native::clean_mode(&self.whisper_engine);
@@ -750,6 +772,24 @@ mod tests {
         for bad in ["huge", "../tiny", "ggml-tiny.bin", "C:\\x"] {
             assert_eq!(ok("whisper", bad).whisper_model, "", "{bad}");
         }
+    }
+
+    #[test]
+    fn the_speaker_button_settings_are_validated_and_old_files_get_the_defaults() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!((old.speak_model.as_str(), old.speak_voice.as_str(), old.speak_speed), ("", "", 1.0), "a settings file from before the button still loads");
+        let ok = |m: &str, v: &str, s: f32| Settings { speak_model: m.into(), speak_voice: v.into(), speak_speed: s, ..Settings::default() }.sanitize().unwrap();
+        let g = ok(" Kitten-TTS-2-Nano-PT ", "Juliana", 1.25);
+        assert_eq!((g.speak_model.as_str(), g.speak_voice.as_str(), g.speak_speed), ("kitten-tts-2-nano-pt", "juliana", 1.25));
+        for bad in ["../x", "a b", "C:\\x", "x;y", "a/b", "a".repeat(65).as_str()] {
+            let s = ok(bad, bad, 1.0);
+            assert_eq!((s.speak_model.as_str(), s.speak_voice.as_str()), ("", ""), "{bad}");
+        }
+        for bad in [0.0f32, 0.49, 2.01, 9.0, f32::NAN, f32::INFINITY, -1.0] {
+            assert_eq!(ok("", "", bad).speak_speed, 1.0, "{bad}");
+        }
+        assert_eq!(ok("", "", 0.5).speak_speed, 0.5);
+        assert_eq!(ok("", "", 2.0).speak_speed, 2.0);
     }
 
     #[test]

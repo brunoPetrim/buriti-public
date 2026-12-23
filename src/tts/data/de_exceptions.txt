@@ -1,0 +1,309 @@
+# Exceptions of the German front end (src/tts/g2p/de_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Format: word, whitespace, phones in ASCII names (see de_rules.rs, `DE_ASCII`), each phone and each mark a token.
+# Names: a a: (long)  E E: (open e, long open e)  e e: @ (schwa) 6 (vocalised r)  I i i:  O o o:  U u u:  9 (oe) 2 2: (long oe)
+#        Y (short ue) y y:  aI aU OI (diphthongs)  p b t d k g f v s z S(sch) Z C(ich-Laut) x(ach-Laut) h m n N(ng) l R(uvular r) j
+#        ts tS dZ
+# ' = primary stress, right before the VOWEL of the stressed syllable; , = secondary stress.
+# Words are lowercase, NFC. A word without any mark is unstressed (function words).
+# A word in this file is used whole (rules are not run); when it is a piece of a compound its mark decides the stress.
+
+# --- articles, pronouns, prepositions, conjunctions, auxiliaries: no stress mark ---
+der     d E 6
+die     d i:
+das     d a s
+dass    d a s
+den     d e: n
+dem     d e: m
+des     d E s
+eine    aI n @
+einen   aI n @ n
+einem   aI n @ m
+einer   aI n 6
+eines   aI n @ s
+und     U n t
+oder    o: d 6
+aber    a: b 6
+denn    d E n
+weil    v aI l
+wenn    v E n
+ob      O p
+als     a l s
+ist     I s t
+sind    z I n t
+war     v a: 6
+waren   v a: R @ n
+bin     b I n
+bist    b I s t
+hat     h a t
+hast    h a s t
+wird    v I 6 t
+kann    k a n
+muss    m U s
+soll    z O l
+will    v I l
+darf    d a 6 f
+nicht   n I C t
+ich     I C
+du      d u:
+er      e: 6
+sie     z i:
+es      E s
+wir     v i: 6
+ihr     i: 6
+mich    m I C
+dich    d I C
+sich    z I C
+mir     m i: 6
+dir     d i: 6
+ihm     i: m
+ihn     i: n
+uns     U n s
+euch    OI C
+man     m a n
+in      I n
+im      I m
+an      a n
+am      a m
+auf     aU f
+aus     aU s
+bei     b aI
+mit     m I t
+nach    n a: x
+von     f O n
+vor     f o: 6
+zu      ts u:
+zum     ts U m
+zur     ts u: 6
+für     f y: 6
+um      U m
+ab      a p
+bis     b I s
+durch   d U 6 C
+gegen   g e: g @ n
+ohne    o: n @
+über    y: b 6
+unter   U n t 6
+zwischen ts v I S @ n
+seit    z aI t
+ins     I n s
+ans     a n s
+beim    b aI m
+vom     f O m
+was     v a s
+so      z o:
+da      d a:
+ja      j a:
+nein    n aI n
+auch    aU x
+noch    n O x
+schon   S o: n
+sehr    z e: 6
+nur     n u: 6
+dann    d a n
+hier    h i: 6
+dort    d O 6 t
+mehr    m e: 6
+viel    f i: l
+sein    z aI n
+haben   h a: b @ n
+
+# --- verb forms and adverbs whose vowel the rules get wrong ---
+werden  v ' e: 6 d @ n
+wurde   v ' U 6 d @
+wurden  v ' U 6 d @ n
+worden  v ' O 6 d @ n
+geben   g ' e: b @ n
+gebe    g ' e: b @
+gehen   g ' e: @ n
+gern    g ' E 6 n
+gerne   g ' E 6 n @
+gestern g ' E s t 6 n
+gegner  g ' e: g n 6
+erst    ' e: 6 s t
+erste   ' e: 6 s t @
+ersten  ' e: 6 s t @ n
+erster  ' e: 6 s t 6
+erstes  ' e: 6 s t @ s
+erstem  ' e: 6 s t @ m
+erde    ' e: 6 d @
+erbse   ' E 6 p s @
+ernte   ' E 6 n t @
+beste   b ' E s t @
+besten  b ' E s t @ n
+bester  b ' E s t 6
+bestes  b ' E s t @ s
+besser  b ' E s 6
+besen   b ' e: z @ n
+beet    b ' e: t
+warum   v a R ' U m
+darum   d a R ' U m
+hallo   h a l ' o:
+ok      o k ' e:
+okay    o k ' e:
+hoch    h ' o: x
+sprache S p R ' a: x @
+sprachen S p R ' a: x @ n
+rache   R ' a: x @
+bücher  b ' y: C 6
+tücher  t ' y: C 6
+plus    p l ' U s
+bus     b ' U s
+genie   Z e n ' i:
+papa    p ' a p a
+mama    m ' a m a
+paar    p ' a: 6
+haar    h ' a: 6
+meer    m ' e: 6
+see     z ' e:
+tee     t ' e:
+schnee  S n ' e:
+fee     f ' e:
+idee    i d ' e:
+zoo     ts ' o:
+boot    b ' o: t
+kaffee  k a f ' e:
+kino    k ' i: n o
+foto    f ' o: t o
+büro    b y R ' o:
+video   v ' i: d e o
+taxi    t ' a k s i
+radio   R ' a: d j o
+auto    ' aU t o
+hotel   h o t ' E l
+restaurant R E s t o R ' a n
+computer k O m p j ' u: t 6
+internet ' I n t 6 n E t
+email   ' i: m e: l
+handy   h ' E n d i
+pizza   p ' I ts a
+job     dZ ' O p
+team    t ' i: m
+party   p ' a: 6 t i
+online  ' O n l aI n
+smartphone s m ' a: 6 t f o: n
+
+# --- foreign words and words in -ie, -ien, -um ---
+familie f a m ' i: l j @
+familien f a m ' i: l j @ n
+ferien  f ' e: R j @ n
+italien i t ' a: l j @ n
+spanien S p ' a: n j @ n
+europa  OI R ' o: p a
+amerika a m ' e: R i k a
+afrika  ' a f R i k a
+asien   ' a: z j @ n
+studie  S t ' u: d j @
+aktie   ' a k ts j @
+serie   z ' e: R j @
+linie   l ' i: n j @
+lilie   l ' i: l j @
+materie m a t ' e: R j @
+museum  m u z ' e: U m
+zentrum ts ' E n t R U m
+datum   d ' a: t U m
+album   ' a l b U m
+berlin  b E 6 l ' i: n
+wien    v ' i: n
+köln    k ' 9 l n
+dresden d R ' e: s d @ n
+paris   p a R ' i: s
+london  l ' O n d O n
+mallorca m a j ' O R k a
+ingenieur I n Z e n j ' 2: 6
+doktor  d ' O k t o: 6
+professor p R o f ' E s o: 6
+telefon t e l e f ' o: n
+diplom  d i p l ' o: m
+paragraf p a R a g R ' a: f
+maximal m a k s i m ' a: l
+minimal m i n i m ' a: l
+musik   m u z ' i: k
+politik p o l i t ' i: k
+kritik  k R i t ' i: k
+physik  f y z ' i: k
+mathematik m a t e m a t ' i: k
+technik t ' E C n I k
+klinik  k l ' i: n I k
+plastik p l ' a s t I k
+taktik  t ' a k t I k
+panik   p ' a: n I k
+paket   p a k ' e: t
+kamera  k ' a m @ R a
+alkohol ' a l k o h o: l
+gmbh    g , e: , E m b , e: h ' a:
+
+# --- number words ---
+sechzehn z ' E C ts e: n
+siebzehn z ' i: p ts e: n
+dreizehn d R ' aI ts e: n
+vierzehn f ' I 6 ts e: n
+fünfzehn f ' Y n f ts e: n
+achtzehn ' a x t ts e: n
+neunzehn n ' OI n ts e: n
+vierzig  f ' I 6 ts I C
+milliarde m I l j ' a 6 d @
+milliarden m I l j ' a 6 d @ n
+billiarde b I l j ' a 6 d @
+
+# --- units, days and months ---
+kilometer k i l o m ' e: t 6
+zentimeter ts E n t i m ' e: t 6
+millimeter m I l i m ' e: t 6
+dezimeter d e ts i m ' e: t 6
+kilogramm k i l o g R ' a m
+milligramm m I l i g R ' a m
+milliliter m I l i l ' i: t 6
+zentiliter ts E n t i l ' i: t 6
+minute  m i n ' u: t @
+minuten m i n ' u: t @ n
+sekunde z e k ' U n d @
+sekunden z e k ' U n d @ n
+gigabyte g i g a b ' aI t
+megabyte m e g a b ' aI t
+kilobyte k i l o b ' aI t
+terabyte t E R a b ' aI t
+kilohertz k i l o h ' E 6 ts
+megahertz m e g a h ' E 6 ts
+gigahertz g i g a h ' E 6 ts
+kilowatt k i l o v ' a t
+hektar  h ' E k t a: 6
+celsius ts ' E l z i U s
+montag  m ' o: n t a: k
+dienstag d ' i: n s t a: k
+mittwoch m ' I t v O x
+donnerstag d ' O n 6 s t a: k
+freitag f R ' aI t a: k
+samstag z ' a m s t a: k
+sonntag z ' O n t a: k
+januar  j ' E n u a: 6
+februar f ' e: b R u a: 6
+märz    m ' E 6 ts
+april   a p R ' I l
+mai     m ' aI
+juni    j ' u: n i
+juli    j ' u: l i
+august  aU g ' U s t
+september z E p t ' E m b 6
+oktober O k t ' o: b 6
+november n o v ' E m b 6
+dezember d e ts ' E m b 6
+
+# --- letters (names read by the normaliser: see letter_word in de_rules.rs) ---
+ku      k ' u:
+jott    j ' O t
+zett    ts ' E t
+iks     ' I k s
+fau     f ' aU
+üpsilon ' Y p s i l O n
+
+# --- words the splitter and the ch rule would read wrongly ---
+gibt    g ' I p t
+gibst   g ' I p s t
+chemie  C e m ' i:
+china   C ' i: n a
+chor    k ' o: 6
+christ  k R ' I s t
+tourist t u R ' I s t
+frauchen f R ' aU C @ n

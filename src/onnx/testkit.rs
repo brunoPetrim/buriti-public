@@ -79,6 +79,8 @@ pub(crate) enum A {
     S(&'static str, &'static str),
     Ss(&'static str, Vec<&'static str>),
     T(&'static str, Tensor),
+    /// A graph attribute (a sub-graph written by `subgraph`).
+    G(&'static str, Vec<u8>),
 }
 
 fn attr_bytes(a: &A) -> Vec<u8> {
@@ -118,6 +120,11 @@ fn attr_bytes(a: &A) -> Vec<u8> {
             put_bytes(&mut o, 5, &tensor_bytes("", t));
             put_varint(&mut o, 20, 4);
         }
+        A::G(n, g) => {
+            put_str(&mut o, 1, n);
+            put_bytes(&mut o, 6, g);
+            put_varint(&mut o, 20, 5);
+        }
     }
     o
 }
@@ -144,6 +151,49 @@ fn value_info(name: &str, elem: i32, dims: Option<&[i64]>) -> Vec<u8> {
     put_str(&mut vi, 1, name);
     put_bytes(&mut vi, 2, &ty);
     vi
+}
+
+/// A `NodeProto`.
+pub(crate) fn node_bytes(name: &str, domain: &str, op: &str, ins: &[&str], outs: &[&str], attrs: &[A]) -> Vec<u8> {
+    let mut n = Vec::new();
+    for i in ins {
+        put_str(&mut n, 1, i);
+    }
+    for o in outs {
+        put_str(&mut n, 2, o);
+    }
+    put_str(&mut n, 3, name);
+    put_str(&mut n, 4, op);
+    for a in attrs {
+        put_bytes(&mut n, 5, &attr_bytes(a));
+    }
+    if !domain.is_empty() {
+        put_str(&mut n, 7, domain);
+    }
+    n
+}
+
+/// One node of a sub-graph: operator, inputs, outputs, attributes.
+pub(crate) type SgNode<'a> = (&'a str, Vec<&'a str>, Vec<&'a str>, Vec<A>);
+
+/// A `GraphProto` for a graph attribute (the body of a Loop, a branch of an If): its nodes IN THE ORDER GIVEN, initializers, the typed
+/// inputs (name, element type; 0 = untyped) and the output names.
+pub(crate) fn subgraph(nodes: &[SgNode<'_>], inits: &[(&str, Tensor)], ins: &[(&str, i32)], outs: &[&str]) -> Vec<u8> {
+    let mut g = Vec::new();
+    for (k, (op, i, o, a)) in nodes.iter().enumerate() {
+        put_bytes(&mut g, 1, &node_bytes(&format!("s{k}"), "", op, i, o, a));
+    }
+    put_str(&mut g, 2, "sg");
+    for (n, t) in inits {
+        put_bytes(&mut g, 5, &tensor_bytes(n, t));
+    }
+    for (n, et) in ins {
+        put_bytes(&mut g, 11, &value_info(n, *et, None));
+    }
+    for o in outs {
+        put_bytes(&mut g, 12, &value_info(o, 0, None));
+    }
+    g
 }
 
 /// The model builder. Every method returns the builder, so a model reads as one chain.
@@ -200,21 +250,7 @@ impl Mb {
     }
 
     pub(crate) fn node_dom(mut self, domain: &str, op: &str, ins: &[&str], outs: &[&str], attrs: &[A]) -> Mb {
-        let mut n = Vec::new();
-        for i in ins {
-            put_str(&mut n, 1, i);
-        }
-        for o in outs {
-            put_str(&mut n, 2, o);
-        }
-        put_str(&mut n, 3, &format!("n{}", self.nodes.len()));
-        put_str(&mut n, 4, op);
-        for a in attrs {
-            put_bytes(&mut n, 5, &attr_bytes(a));
-        }
-        if !domain.is_empty() {
-            put_str(&mut n, 7, domain);
-        }
+        let n = node_bytes(&format!("n{}", self.nodes.len()), domain, op, ins, outs, attrs);
         self.nodes.push(n);
         self
     }

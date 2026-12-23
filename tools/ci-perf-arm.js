@@ -53,8 +53,27 @@ const CANDIDATES = [
   { id: "kvq8", title: "8-bit KV cache (the setting kv_type = q8_0; runs the NEON q8 attention)", env: {}, settings: { kv_type: "q8_0" }, base: "baseline", metric: "generation", identical: false, informational: true, why: "informational: it changes the answers (an approximation by design), so it can never become the default; it shows what the NEON q8 attention costs or gains on this CPU" },
   { id: "combo", title: "the believed combination (prefetch 1, ILP, M1 tile, spin pool 50 us)", env: { BURITI_ARM_PREFETCH: "1", BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1", BURITI_SPIN_POOL_US: "50" }, base: "baseline", metric: "both", identical: true, why: "what the author would try first if one run were allowed" },
 ];
+// Diagnostic candidates (2026-12-23, after the "combo" of the macOS job gave a different answer from the baseline while every switch alone gave the
+// same one): they never run with candidates=all, only when named, and they exist to bisect that interaction. ilp_tile = the combo without prefetch
+// and without the spin pool; no_ilp = the combo without the ILP switch. Judge them like any other candidate (the answer must equal the baseline).
+const DIAG_CANDIDATES = [
+  { id: "ilp_tile", title: "diagnostic: ILP + M1 tile only (BURITI_ARM_DECODE_ILP=1, BURITI_M1_TILE=1)", env: { BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo minus prefetch and spin pool: if this one gives a different answer, the interaction is between the ILP split and the tile" },
+  { id: "no_ilp", title: "diagnostic: prefetch 1 + M1 tile + spin pool 50 us, no ILP", env: { BURITI_ARM_PREFETCH: "1", BURITI_M1_TILE: "1", BURITI_SPIN_POOL_US: "50" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo minus the ILP split: if this one gives the same answer as the baseline, the ILP split is part of the interaction" },
+];
 // the switches of the ignored test bench_repack for the second run (all kernel candidates together)
 const BENCH_REPACK_CAND_ENV = { BURITI_ARM_PREFETCH: "2", BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1" };
+// the same test once per switch (2026-12-23): the three switches together gave 1.3 to 1.7 times on Q8_0 and Q5_0 with several activations, and the
+// end-to-end A/B could not tell which switch does it. The workflow runs the test once for each of these (log file bench_repack_<id>.log).
+const BENCH_REPACK_SINGLES = { prefetch2: { BURITI_ARM_PREFETCH: "2" }, ilp: { BURITI_ARM_DECODE_ILP: "1" }, tile: { BURITI_M1_TILE: "1" } };
+
+// where two answers first differ (character index) and a few characters of each around it: a WRONG ANSWER verdict says which text came out
+function answerDiff(baseText, candText) {
+  const a = typeof baseText === "string" ? baseText : "", b = typeof candText === "string" ? candText : "";
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const cut = (s) => JSON.stringify(s.slice(Math.max(0, i - 12), i + 28));
+  return { first_difference_at_char: i, base_length: a.length, candidate_length: b.length, base_around: cut(a), candidate_around: cut(b) };
+}
 
 const median = (a) => {
   const s = a.filter((x) => typeof x === "number" && Number.isFinite(x)).sort((x, y) => x - y);
@@ -121,7 +140,7 @@ function analyze(raw) {
   const noise = { prefill: noiseOf("prefill"), generation: noiseOf("generation") };
   const text = (id) => (cfgs.get(id) || {}).text;
   const out = [];
-  for (const cand of CANDIDATES) {
+  for (const cand of CANDIDATES.concat(DIAG_CANDIDATES.filter((d) => cfgs.has(d.id)))) {
     const c = cfgs.get(cand.id);
     const base = cfgs.get(cand.base);
     const row = { id: cand.id, title: cand.title, why: cand.why, base: cand.base, target: cand.metric, informational: !!cand.informational };
@@ -132,6 +151,7 @@ function analyze(raw) {
     // did the program report the switch? (the line "[native] experimental switches ON" of src/native/armperf.rs)
     row.switch_seen = !Object.keys(cand.env || {}).some((k) => k.startsWith("BURITI_ARM_") || k === "BURITI_SPIN_POOL_US" || k === "BURITI_DECODE_ROWS" || k === "BURITI_M1_TILE") || !!c.switches_line;
     row.same_answer = cand.identical ? (typeof c.text === "string" && c.text === text(cand.base)) : null;
+    if (row.same_answer === false) row.answer_diff = answerDiff(text(cand.base), c.text);
     for (const metric of ["prefill", "generation"]) {
       const j = judge(gainsPct(c.rounds, base.rounds, metric), noise[metric]);
       j.ratio_vs_llama = { base: ratioVsLlama(base.rounds, llama, metric), candidate: ratioVsLlama(c.rounds, llama, metric) };
@@ -165,6 +185,17 @@ function repackTable(baseLog, candLog) {
   return { status: rows.length ? "measured" : b.emulated.length || c.emulated.length ? "emulated only (not speed)" : "no result lines", rows };
 }
 
+// the same microbenchmark once per switch: for each id with a log, the rows against the switches-off base (same join as repackTable)
+function repackSingles(baseLog, logs) {
+  const out = [];
+  for (const id of Object.keys(BENCH_REPACK_SINGLES)) {
+    const t = repackTable(baseLog, logs[id] == null ? null : logs[id]);
+    if (t.status === "not run") continue;
+    out.push({ id, switches: BENCH_REPACK_SINGLES[id], status: t.status, rows: t.rows });
+  }
+  return out;
+}
+
 const NOT_COVERED_PERF_ARM = [
   "One model (Qwen 2.5 0.5B Q4_K_M) and one prompt shape (a prompt of about 560 tokens, 64 generated tokens): a candidate that wins here is not proven on a 7B model or on another family.",
   "Shared, noisy virtual machines (plus or minus 20% between jobs): only the paired comparison INSIDE one job is meaningful, and a result needs a second job before it is trusted (docs/CI.md).",
@@ -184,6 +215,12 @@ function readPerfArm(dir) {
   const a = analyze(raw);
   let rp = { status: "not run", rows: [] };
   try { rp = repackTable(rd("bench_repack_base.log"), rd("bench_repack_cand.log")); } catch (_) {}
+  try {
+    const logs = {};
+    for (const id of Object.keys(BENCH_REPACK_SINGLES)) logs[id] = rd("bench_repack_" + id + ".log");
+    const singles = repackSingles(rd("bench_repack_base.log"), logs);
+    if (singles.length) rp = { ...rp, singles };
+  } catch (_) {}
   return {
     status: "measured",
     model: raw.model, machine: raw.machine, llama_cpp: raw.llama_cpp, conditions: raw.conditions, rounds: raw.rounds,
@@ -227,6 +264,7 @@ function renderMd(L, s) {
     L.push(`| ${c.id} | ${c.target} | ${cell(c.prefill)} | ${cell(c.generation)} | ${c.same_answer === null ? "n/a (changes answers)" : c.same_answer ? "yes" : "NO"} | ${rv("prefill")} / ${rv("generation")} | **${c.verdict}** |`);
   }
   L.push("");
+  for (const c of s.candidates) if (c.answer_diff) L.push(`- ${c.id} gave a DIFFERENT ANSWER from ${c.base}: first difference at character ${c.answer_diff.first_difference_at_char} (lengths ${c.answer_diff.base_length} / ${c.answer_diff.candidate_length}); baseline ${c.answer_diff.base_around}, candidate ${c.answer_diff.candidate_around}`);
   for (const c of s.candidates) if (c.why) L.push(`- ${c.id}: ${c.title}. Expected because: ${c.why}.`);
   if (s.failures.length) { L.push(""); L.push("Configurations that failed:"); for (const f of s.failures) L.push(`- ${f.id}: ${String(f.error).slice(0, 200)}`); }
   const dk = Object.keys(s.diag || {});
@@ -243,6 +281,17 @@ function renderMd(L, s) {
       L.push("|---|---|---|---|");
       for (const r of s.bench_repack.rows) L.push(`| ${r.kernel} | ${r.base_gmacs} | ${r.candidate_gmacs} | ${r.ratio}x |`);
     }
+    if (s.bench_repack.singles && s.bench_repack.singles.length) {
+      const ids = s.bench_repack.singles.map((x) => x.id);
+      L.push("");
+      L.push("The same test once per switch (ratio against switches off; one thread, one run each: a ratio between 0.95 and 1.05 is noise):");
+      L.push("| kernel | all three | " + ids.join(" | ") + " |");
+      L.push("|---|---|" + ids.map(() => "---").join("|") + "|");
+      for (const r of s.bench_repack.rows) {
+        const cells = s.bench_repack.singles.map((x) => { const f = x.rows.find((y) => y.kernel === r.kernel); return f ? f.ratio + "x" : "-"; });
+        L.push(`| ${r.kernel} | ${r.ratio}x | ${cells.join(" | ")} |`);
+      }
+    }
   }
   for (const n of s.notes || []) L.push(`- note: ${n}`);
   L.push("");
@@ -255,9 +304,10 @@ const log = (...x) => console.log("[perf-arm]", ...x);
 function pickCandidates(arg) {
   if (!arg || arg === "all") return CANDIDATES.slice();
   const want = arg.split(",").map((x) => x.trim()).filter(Boolean);
-  const bad = want.filter((w) => !CANDIDATES.some((c) => c.id === w));
-  if (bad.length) throw new Error("unknown candidate(s): " + bad.join(", ") + "; known: " + CANDIDATES.map((c) => c.id).join(", "));
-  return CANDIDATES.filter((c) => want.includes(c.id));
+  const pool = CANDIDATES.concat(DIAG_CANDIDATES);
+  const bad = want.filter((w) => !pool.some((c) => c.id === w));
+  if (bad.length) throw new Error("unknown candidate(s): " + bad.join(", ") + "; known: " + pool.map((c) => c.id).join(", "));
+  return pool.filter((c) => want.includes(c.id));
 }
 // the configurations to run: the baselines the chosen candidates need (always baseline and its A/A twin), then the candidates
 function planConfigs(cands) {
@@ -411,7 +461,7 @@ function selfTest() {
 }
 
 module.exports = {
-  SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, BENCH_REPACK_CAND_ENV, NOT_COVERED_PERF_ARM,
+  SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
   median, gainsPct, noisePct, judge, analyze, repackTable, readPerfArm, renderMd, pickCandidates, planConfigs, rotate, runMain, planMatrix, RUNNERS,
 };
 

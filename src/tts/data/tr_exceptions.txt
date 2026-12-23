@@ -1,0 +1,209 @@
+# Exceptions of the Turkish front end (src/tts/g2p/tr_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data, no Wiktionary dump. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Format: word, whitespace, respelling in Turkish letters (see tr_lex.rs). The respelling goes
+# through the same rules as any word, so only the STRESS (an apostrophe right before the stressed
+# vowel; a leading hyphen means no stress at all) and the odd spellings are written here.
+# Words are lowercase.
+
+# --- clitics and function words without stress ---
+ve -ve
+de -de
+da -da
+ki -ki
+mi -mi
+mı -mı
+mu -mu
+mü -mü
+ile -ile
+ise -ise
+ya -ya
+
+# --- conjunctions, adverbs and question words with the stress before the end ---
+ama 'ama
+lakin l'akin
+ancak 'ancak
+çünkü ç'ünkü
+yani y'ani
+belki b'elki
+şimdi ş'imdi
+sonra s'onra
+önce 'önce
+daha d'aha
+bazen b'azen
+bazı b'azı
+gibi g'ibi
+kadar k'adar
+sadece s'adece
+yalnız y'alnız
+hemen h'emen
+zaten z'aten
+sanki s'anki
+hatta h'atta
+yine y'ine
+neden n'eden
+nasıl n'asıl
+nerede n'erede
+nereye n'ereye
+neresi n'eresi
+niye n'iye
+niçin n'için
+hangi h'angi
+hangisi h'angisi
+kimse k'imse
+herkes h'erkes
+hiçbir h'içbir
+şey ş'ey
+lütfen l'ütfen
+rica r'ica
+merhaba merh'aba
+saire sa'ire
+
+# --- words the normaliser writes (numbers, symbols, units, months and days) ---
+nokta n'okta
+eksi 'eksi
+metre m'etre
+litre l'itre
+kilometre kilom'etre
+santimetre santim'etre
+milimetre milim'etre
+mililitre milil'itre
+metrekare metrek'are
+kilometrekare kilometrek'are
+metreküp metrek'üp
+saniye san'iye
+dakika dak'ika
+avro 'avro
+pazartesi pazart'esi
+salı s'alı
+çarşamba çarş'amba
+perşembe perş'embe
+cuma c'uma
+cumartesi cumart'esi
+numara num'ara
+doktor d'oktor
+profesör prof'esör
+doçent doç'ent
+
+# --- family and people ---
+anne 'anne
+abla 'abla
+amca 'amca
+teyze t'eyze
+dayı d'ayı
+hala h'ala
+dede d'ede
+nine n'ine
+baba b'aba
+abi 'abi
+
+# --- native nouns with the stress on the first syllable ---
+masa m'asa
+sandalye s'andalye
+defter d'efter
+devlet d'evlet
+millet m'illet
+bayram b'ayram
+hafta h'afta
+kahve k'ahve
+posta p'osta
+sayfa s'ayfa
+madde m'adde
+cadde c'adde
+mahalle mah'alle
+hazreti h'azreti
+hastane hast'ane
+postane post'ane
+eczane ecz'ane
+pastane past'ane
+kütüphane kütüph'ane
+lokanta lok'anta
+gazete gaz'ete
+domates dom'ates
+patates pat'ates
+salata sal'ata
+makarna mak'arna
+araba ar'aba
+komedi kom'edi
+
+# --- languages ---
+türkçe t'ürkçe
+arapça 'arapça
+rusça r'usça
+çince ç'ince
+ingilizce ingil'izce
+almanca alm'anca
+fransızca frans'ızca
+ispanyolca ispany'olca
+japonca jap'onca
+
+# --- place names ---
+türkiye t'ürkiye
+istanbul ist'anbul
+ankara 'ankara
+izmir 'izmir
+bursa 'bursa
+adana 'adana
+antalya ant'alya
+konya 'konya
+gaziantep gazi'antep
+mersin 'mersin
+kayseri 'kayseri
+eskişehir 'eskişehir
+diyarbakır diyarb'akır
+trabzon 'trabzon
+samsun 'samsun
+erzurum 'erzurum
+malatya mal'atya
+sivas 'sivas
+edirne ed'irne
+çanakkale çan'akkale
+bodrum 'bodrum
+muğla 'muğla
+manisa 'manisa
+balıkesir 'balıkesir
+tekirdağ 'tekirdağ
+kıbrıs 'kıbrıs
+ege 'ege
+karadeniz 'karadeniz
+akdeniz 'akdeniz
+marmara 'marmara
+anadolu anad'olu
+avrupa avr'upa
+asya 'asya
+amerika am'erika
+almanya alm'anya
+fransa 'fransa
+ingiltere 'ingiltere
+italya it'alya
+ispanya isp'anya
+rusya 'rusya
+japonya jap'onya
+suriye s'uriye
+londra 'londra
+moskova 'moskova
+amsterdam 'amsterdam
+
+# --- loanwords and brand names ---
+film f'ilm
+radyo r'adyo
+stüdyo st'üdyo
+sinema sin'ema
+kamera k'amera
+banka b'anka
+internet 'internet
+online 'onlayn
+wifi v'ayfay
+google g'ugıl
+youtube y'utüp
+instagram 'instagram
+whatsapp v'atsap
+facebook f'eysbuk
+twitter tv'itır
+tablet t'ablet
+robot r'obot
+metro m'etro
+taksi t'aksi
+fabrika f'abrika
+
+# --- other words with the stress before the end ---

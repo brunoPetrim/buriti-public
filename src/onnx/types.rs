@@ -1,7 +1,7 @@
 //! Contract of the small pure-Rust ONNX interpreter (lead, 2026-12-22).
 //!
-//! Scope: run the Kitten TTS 2 graphs (and later the Canora/Kokoro ones): weight-only DequantizeLinear, float activations,
-//! no subgraphs, no custom domains, one eager pass. Additive changes allowed; tell the others in your report.
+//! Scope: run the Kitten TTS 2 graphs and the Canora (Kokoro-style) float16 graph: weight-only DequantizeLinear, float activations
+//! (float16 is computed by promotion to float32), sub-graphs of Loop and If, sequences inside the graph, no custom domains, one eager pass. Additive changes allowed; tell the others in your report.
 //! Public API every user of the crate relies on:
 //!   `Session::load(path: &Path) -> Result<Session, String>`      (reads the whole .onnx file as DATA; nothing is executed)
 //!   `Session::inputs(&self) -> &[IoSpec]`, `Session::outputs(&self) -> &[IoSpec]`

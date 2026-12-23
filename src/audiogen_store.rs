@@ -160,11 +160,16 @@ impl Store {
         Ok(v)
     }
 
-    /// Keeps the recipe of a finished speech and, when the user asked for it (`keep` of the request or the setting), the WAV. Enforces the
-    /// disk cap (oldest audio first). Returns whether the audio was kept.
+    /// Keeps a finished speech (its recipe: the text, the voice and the length, and the WAV) ONLY when the user asked for it (`keep` of the request or
+    /// the setting); otherwise nothing of it is written, not even the text (0.9.1). Enforces the disk cap (oldest audio first; the recipe of an audio
+    /// that the cap removed stays). Returns whether the audio was kept.
     pub fn record(&self, mut r: Recipe, wav: &[u8], keep_now: bool) -> Result<bool, String> {
         self.edit(|m| {
             let keep = m.keep_audio || keep_now || plant(11);
+            // nothing is saved unless it was asked for (plant 13: the text of an unkept speech is written to the list anyway)
+            if !keep && !plant(13) {
+                return Ok(false);
+            }
             if keep {
                 let sealed = self.seal(MAGIC_AUD, r.id.as_bytes(), wav)?;
                 std::fs::create_dir_all(&self.dir).map_err(io)?;
@@ -175,9 +180,7 @@ impl Store {
                 r.has_audio = false;
                 r.bytes = 0;
             }
-            if !plant(13) {
-                m.items.push(r.clone());
-            }
+            m.items.push(r.clone());
             while m.items.len() > MAX_RECIPES {
                 let old = m.items.remove(0);
                 if old.has_audio {

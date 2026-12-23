@@ -1,0 +1,173 @@
+// Read an answer aloud (0.9.1): the speaker button under an answer of the chat. It uses the voice models of the "Audio generation" tab
+// (the server runs Buriti's own engine, `/api/audiogen/*`); nothing leaves the computer and the speech is NOT written to the list of speeches
+// (`keep: false`): it lives in the server's memory until the next speech and in a blob URL here until it ends.
+// The model, the voice and the speed come from the settings (`speak_model`, `speak_voice`, `speak_speed`); with an empty model the smallest
+// installed voice model speaks (Nano before Pico before Mini: the fastest). Only a click starts it (no automatic reading).
+// All DOM is built with h(); the text of the answer is never put in an address, a log or an announcement.
+// Accessibility: a real button with an accessible name and a tooltip, aria-pressed while it speaks, state by announce() only when it changes.
+(function () {
+  "use strict";
+  const MAX_CHARS = 4000;          // the server refuses more (`err_tts_text_too_long`)
+  const POLL_MS = 600;
+  const PREFERENCE = ["kitten-tts-2-nano-pt", "kitten-tts-2-pico-pt", "kitten-tts-2-mini-pt", "canora-portuguese"];
+
+  const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
+  const T = (k, o) => (typeof t === "function" ? sub(t(k), o) : k);
+
+  // ---------- the text that is spoken: the answer without the marks that are not words
+  function cleanForSpeech(md) {
+    let s = String(md == null ? "" : md);
+    s = s.replace(/<think>[\s\S]*?<\/think>/gi, " ");          // the reasoning block
+    s = s.replace(/<think>[\s\S]*$/i, " ");                    // an unfinished one
+    s = s.replace(/```[\s\S]*?```/g, " ");                     // fenced code is not read
+    s = s.replace(/```[\s\S]*$/g, " ");                        // an unfinished fence
+    s = s.replace(/~~~[\s\S]*?~~~/g, " ");
+    s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");            // a picture: its description
+    s = s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");             // a link: its text
+    s = s.replace(/<(https?:[^>\s]+)>/gi, " ");
+    s = s.replace(/https?:\/\/\S+/gi, " ");                    // a bare address is not read
+    s = s.replace(/<[^>\n]{1,200}>/g, " ");                    // a tag
+    s = s.replace(/`([^`\n]*)`/g, "$1");                       // inline code: the words
+    s = s.replace(/^\s{0,3}#{1,6}\s*/gm, "");                  // headings
+    s = s.replace(/^\s{0,3}>+\s?/gm, "");                      // quotes
+    s = s.replace(/^\s*[-*+]\s+/gm, "");                       // bullets
+    s = s.replace(/^\s*\d{1,3}[.)]\s+/gm, "");                 // numbered lists
+    s = s.replace(/^\s*[-*_=]{3,}\s*$/gm, " ");                // rules
+    s = s.replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, " ");         // the line under a table header
+    s = s.replace(/\|/g, ", ");                                // a table cell
+    s = s.replace(/(\*\*|__)(.*?)\1/g, "$2");                  // bold
+    s = s.replace(/(^|[\s(])([*_])([^*_\n]+)\2(?=$|[\s).,;:!?])/g, "$1$3"); // italic
+    s = s.replace(/~~([^~\n]*)~~/g, "$1");
+    s = s.replace(/[*_#`~]+/g, " ");                           // what is left of the marks
+    s = s.replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{2,}/g, "\n\n").trim();
+    return s;
+  }
+  // the text cut at the end of a sentence below the limit (the server takes MAX_CHARS); `cut` says it was shortened
+  function limitText(s, max) {
+    max = max || MAX_CHARS;
+    if (s.length <= max) return { text: s, cut: false };
+    const head = s.slice(0, max);
+    const at = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "), head.lastIndexOf("\n"));
+    return { text: (at > max * 0.5 ? head.slice(0, at + 1) : head).trim(), cut: true };
+  }
+
+  // ---------- which voice speaks
+  // the entries of GET /audiogen/models that can speak now; `settings` has speak_model / speak_voice / speak_speed
+  function pick(entries, settings) {
+    const ok = (entries || []).filter((e) => e && e.installed && e.available !== false);
+    if (!ok.length) return null;
+    const want = settings && settings.speak_model;
+    let e = want ? ok.find((x) => x.id === want) : null;
+    if (!e) { for (const id of PREFERENCE) { e = ok.find((x) => x.id === id); if (e) break; } }
+    if (!e) e = ok[0];
+    const voices = e.voices || [];
+    const v = settings && settings.speak_voice ? voices.find((x) => x.id === settings.speak_voice) : null;
+    const sp = Number(settings && settings.speak_speed);
+    return { model: e.id, voice: (v || voices[0] || {}).id || "", speed: sp >= 0.5 && sp <= 2 ? Math.round(sp * 100) / 100 : 1 };
+  }
+
+  // ---------- one speech at a time on the whole page
+  let CUR = null;      // { btn, id, audio, url, stopped }
+  function paint(btn, state) {
+    btn.setAttribute("data-state", state);
+    const busy = state === "loading", on = state === "playing";
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    const label = on ? T("spk_stop") : busy ? T("spk_wait") : T("spk_read");
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("data-tip", label);
+    btn.classList.toggle("on", on || busy);
+  }
+  function end(cur, state) {
+    if (!cur) return;
+    cur.stopped = true;
+    if (cur.audio) { try { cur.audio.pause(); } catch (e) { /* ignore */ } cur.audio.removeAttribute("src"); }
+    if (cur.url) { try { URL.revokeObjectURL(cur.url); } catch (e) { /* ignore */ } cur.url = ""; }
+    paint(cur.btn, state || "idle");
+    if (CUR === cur) CUR = null;
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const isSession = (e) => !!e && e.name === "SessionError";
+  const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message)) || T("spk_err");
+
+  async function toggle(btn, rawText) {
+    if (CUR && CUR.btn === btn) {                      // a second click stops
+      const was = CUR;
+      if (!was.audio) { try { await post("/audiogen/stop"); } catch (e) { /* the job may be over */ } }
+      end(was, "idle"); announce(T("spk_stopped")); return;
+    }
+    if (CUR) { const old = CUR; if (!old.audio) { try { await post("/audiogen/stop"); } catch (e) { /* ignore */ } } end(old, "idle"); }
+    const cur = { btn, id: "", audio: null, url: "", stopped: false };
+    CUR = cur; paint(btn, "loading");
+    try {
+      const cat = await (await api("/audiogen/models")).json();
+      const choice = pick(cat.entries, typeof SETTINGS !== "undefined" ? SETTINGS : {});
+      if (!choice) { end(cur, "idle"); announce(T("spk_need_voice")); return; }
+      const lim = limitText(cleanForSpeech(rawText));
+      if (!lim.text) { end(cur, "idle"); announce(T("spk_nothing")); return; }
+      if (lim.cut) announce(T("spk_cut"));
+      const st = await (await post("/audiogen/speak", { model: choice.model, text: lim.text, voice: choice.voice, speed: choice.speed, keep: false })).json();
+      cur.id = st.id;
+      for (let i = 0; i < 4000 && !cur.stopped; i++) {                     // about 40 min at most
+        await sleep(POLL_MS);
+        if (cur.stopped) return;
+        const j = await (await api("/audiogen/jobs")).json();
+        const job = (j.jobs || []).find((x) => x.id === st.id);
+        if (!job) continue;
+        if (job.state === "done") break;
+        if (job.state === "error" || job.state === "stopped" || job.state === "failed" || job.error) {
+          if (!cur.stopped) { end(cur, "idle"); if (job.error) announce(typeof tm === "function" ? tm(job.error) : job.error); }
+          return;
+        }
+      }
+      if (cur.stopped) return;
+      const blob = await (await api("/audiogen/file/" + encodeURIComponent(st.id))).blob();
+      if (cur.stopped) return;
+      cur.url = URL.createObjectURL(blob);
+      cur.audio = new Audio(cur.url);
+      cur.audio.onended = () => { if (CUR === cur) end(cur, "idle"); };
+      cur.audio.onerror = () => { if (CUR === cur) { end(cur, "idle"); announce(T("spk_err")); } };
+      paint(btn, "playing");
+      const r = cur.audio.play(); if (r && r.catch) r.catch(() => { if (CUR === cur) { end(cur, "idle"); announce(T("spk_err")); } });
+    } catch (x) {
+      if (CUR === cur) end(cur, "idle");
+      if (!isSession(x)) announce(errText(x));
+    }
+  }
+
+  // the button for one answer; `getText` returns the raw (markdown) text of the answer when it is clicked
+  function button(getText) {
+    const b = h("button", { type: "button", class: "mdbtn spk-btn", "data-tip": "" },
+      // a speaker icon, decorative: the name is on the button
+      (() => { const ns = "http://www.w3.org/2000/svg"; const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "16"); svg.setAttribute("height", "16"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+        const p = document.createElementNS(ns, "path"); p.setAttribute("d", "M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"); p.setAttribute("fill", "currentColor"); svg.append(p); return svg; })());
+    paint(b, "idle");
+    b.onclick = () => toggle(b, String(getText() || ""));
+    return b;
+  }
+
+  // ---------- the settings block (Settings screen): model, voice, speed of the speaker button
+  let SETTINGS_CAT = [];
+  function fillVoices(sel, entry, want) {
+    sel.replaceChildren();
+    const auto = document.createElement("option"); auto.value = ""; auto.textContent = T("spk_set_auto"); sel.append(auto);
+    for (const v of (entry && entry.voices) || []) { const o = document.createElement("option"); o.value = v.id; o.textContent = v.label || v.id; sel.append(o); }
+    sel.value = want && Array.from(sel.options).some((o) => o.value === want) ? want : "";
+  }
+  async function paintSettings(s) {
+    const m = document.getElementById("spkmodel"), v = document.getElementById("spkvoice"), sp = document.getElementById("spkspeed");
+    if (!m || !v || !sp) return;
+    sp.value = String(s && s.speak_speed >= 0.5 && s.speak_speed <= 2 ? s.speak_speed : 1);
+    try { SETTINGS_CAT = ((await (await api("/audiogen/models")).json()).entries || []).filter((e) => e.installed && e.available !== false); } catch (e) { SETTINGS_CAT = []; }
+    m.replaceChildren();
+    const auto = document.createElement("option"); auto.value = ""; auto.textContent = SETTINGS_CAT.length ? T("spk_set_auto") : T("spk_set_none"); m.append(auto);
+    for (const e of SETTINGS_CAT) { const o = document.createElement("option"); o.value = e.id; o.textContent = e.name || e.id; m.append(o); }
+    m.value = s && s.speak_model && SETTINGS_CAT.some((e) => e.id === s.speak_model) ? s.speak_model : "";
+    const entry = SETTINGS_CAT.find((e) => e.id === m.value) || pick(SETTINGS_CAT, {}) && SETTINGS_CAT.find((e) => e.id === pick(SETTINGS_CAT, {}).model);
+    fillVoices(v, entry, s && s.speak_voice);
+    m.onchange = () => fillVoices(v, SETTINGS_CAT.find((e) => e.id === m.value) || (pick(SETTINGS_CAT, {}) && SETTINGS_CAT.find((e) => e.id === pick(SETTINGS_CAT, {}).model)), "");
+  }
+
+  const api_ = { paintSettings, button, cleanForSpeech, limitText, pick, PREFERENCE, MAX_CHARS };
+  if (typeof window !== "undefined") window.Speak = api_;
+  if (typeof module !== "undefined" && module.exports) module.exports = api_;
+})();

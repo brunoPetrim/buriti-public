@@ -27,6 +27,8 @@ pub(crate) struct Encoded {
 #[derive(Clone, Debug)]
 pub(crate) struct Vocab {
     ids: HashMap<char, i64>,
+    /// the id written before the last padding id; `None` for the models that have none (Canora: `[0] + ids + [0]`)
+    end: Option<i64>,
 }
 
 impl Vocab {
@@ -47,7 +49,16 @@ impl Vocab {
             let id = val.as_i64().filter(|i| (0..=65535).contains(i)).ok_or_else(|| format!("the id of the symbol {k:?} is not a whole number from 0 to 65535"))?;
             ids.insert(c, id);
         }
-        Ok(Vocab { ids })
+        Ok(Vocab { ids, end: Some(END_ID) })
+    }
+
+    /// The vocabulary of a `config.json` that carries it under `"vocab"` (Canora, Kokoro): the same symbol to id map, and NO end symbol.
+    pub(crate) fn from_config_json(text: &str) -> Result<Vocab, String> {
+        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("config.json is not valid JSON: {e}"))?;
+        let obj = v.get("vocab").filter(|x| x.is_object()).ok_or("config.json has no \"vocab\" object")?;
+        let mut vocab = Vocab::from_json(&obj.to_string())?;
+        vocab.end = None;
+        Ok(vocab)
     }
 
     /// Reads `vocab.json` from a file (at most 1 MiB).
@@ -112,7 +123,9 @@ impl Vocab {
             }
         }
         if !super::plant(10) {
-            ids.push(END_ID);
+            if let Some(end) = self.end {
+                ids.push(end);
+            }
             ids.push(PAD_ID);
         }
         Encoded { ids, dropped: dropped.chars, dropped_count: dropped.count }

@@ -147,7 +147,20 @@ fn a40_onnx_cast_converts_between_every_type() {
     let back = run1("Cast", 17, &[A::I("to", 1)], &[Some(Tensor::new(vec![2], TensorData::F16(vec![0x3c00, 0x2e66])).unwrap())]).unwrap();
     assert_eq!(fv(&back), vec![1.0, 0.099_975_586_f32]);
     // an unknown target is refused
-    assert!(run1("Cast", 17, &[A::I("to", 11)], &[fo(&[1], &[1.0])]).is_err());
+    assert!(run1("Cast", 17, &[A::I("to", 16)], &[fo(&[1], &[1.0])]).is_err());
+    // double is kept as float32 (the interpreter has no float64)
+    assert_eq!(fv(&run1("Cast", 17, &[A::I("to", 11)], &[io(&[2], &[3, -4])]).unwrap()), vec![3.0, -4.0]);
+}
+
+/// The exported atan2 of the Canora vocoder has 0 / 0 = NaN at x = 0 and y = 0, where the original gives 0: an Atan of NaN is 0, the others are the usual Atan.
+/// Fails with BURITI_PLANT_A41_CANORA=35.
+#[test]
+fn a41_atan_of_nan_is_zero_and_the_others_are_the_usual_atan() {
+    let got = run1("Atan", 7, &[], &[fo(&[5], &[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0, 0.0])]).unwrap();
+    let v = fv(&got);
+    assert_eq!(v[0], 0.0, "the NaN of 0 / 0 becomes the 0 of atan2(0, 0)");
+    assert!((v[1] - std::f32::consts::FRAC_PI_2).abs() < 1e-6 && (v[2] + std::f32::consts::FRAC_PI_2).abs() < 1e-6, "the infinities keep their limits");
+    assert!((v[3] - std::f32::consts::FRAC_PI_4).abs() < 1e-6 && v[4] == 0.0);
 }
 
 #[test]

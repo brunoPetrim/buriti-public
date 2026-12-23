@@ -22,6 +22,8 @@ const LIC_BY_TEXT = {
   "llama 3.1 community": ["lic_llama"], "llama 3.1 community license": ["lic_llama"],
   "mit + llama 3.1 community": ["lic_llama"],
   "bigcode openrail-m v1": ["lic_bigcode"],
+  // the voice model Supertonic 3: the BigScience OpenRAIL-M text (Attachment A, read on the LICENSE file of the model, 2026-12-23)
+  "bigscience openrail-m": ["lic_bigscience"],
   "creativeml open rail++-m": ["lic_openrail_sd"],
   "mit (model page) on a creativeml openrail-m base": ["lic_openrail_sd"],
   "stability ai community license": ["lic_stability"],

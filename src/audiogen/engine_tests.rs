@@ -546,9 +546,9 @@ fn a40_tts_a_model_folder_must_hold_one_graph_and_one_voices_file() {
     std::fs::remove_file(dir.join("b.onnx")).unwrap();
     let e = AudioModel::load(&dir).err().expect("no voices file");
     assert!(e.contains("voices_<language>.npz"), "{e}");
-    // a voices file of another language has no front end: refused before the graph is opened
-    std::fs::write(dir.join("voices_en.npz"), b"x").unwrap();
-    let e = AudioModel::load(&dir).err().expect("English has no front end yet");
+    // a voices file of a language that has no front end (Mandarin: the Kitten models have no Mandarin voices): refused before the graph is opened
+    std::fs::write(dir.join("voices_zh.npz"), b"x").unwrap();
+    let e = AudioModel::load(&dir).err().expect("Mandarin has no front end");
     assert_eq!(code(&e), "err_tts_lang_unsupported");
     // file names are looked up in the folder only
     assert!(AudioModel::load_files(&dir, "../a.onnx", "pt").is_err());

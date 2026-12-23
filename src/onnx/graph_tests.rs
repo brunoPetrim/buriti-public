@@ -190,9 +190,9 @@ fn a40_onnx_bad_tensors_are_refused_with_a_reason() {
     // external data
     let e = Session::from_bytes(&model_with_init(raw_tensor(&[1], 1, &four, &[(14, 1)]))).err().unwrap();
     assert!(e.contains("external"), "{e}");
-    // a type that is not supported (double)
-    let e = Session::from_bytes(&model_with_init(raw_tensor(&[1], 11, &[0u8; 8], &[]))).err().unwrap();
-    assert!(e.contains("element type 11"), "{e}");
+    // a type that is not supported (bfloat16)
+    let e = Session::from_bytes(&model_with_init(raw_tensor(&[1], 16, &[0u8; 2], &[]))).err().unwrap();
+    assert!(e.contains("element type 16"), "{e}");
     // the raw data does not match the shape
     let e = Session::from_bytes(&model_with_init(raw_tensor(&[2], 1, &four, &[]))).err().unwrap();
     assert!(e.contains("expected 8"), "{e}");
@@ -447,7 +447,10 @@ fn a40_onnx_wire_conv_resize_pad_and_conv_transpose() {
     assert_eq!(fv(&ct), vec![1.0, 1.0, 2.0, 2.0]);
     // what the functions do not do is refused
     assert!(run1("Conv", 13, &[A::S("auto_pad", "SAME_UPPER")], &[Some(f32t(&[1, 1, 4], &[0.0; 4])), Some(f32t(&[1, 1, 1], &[1.0]))]).is_err());
-    assert!(run1("Pad", 13, &[], &[Some(f32t(&[3], &[1.0, 2.0, 3.0])), Some(i64t(&[2], &[1, 1]))]).is_err());
+    // Pad without a mode is the constant mode (the ONNX default, a43): zeros around the data; an unknown mode is still refused
+    let pc = run1("Pad", 13, &[], &[Some(f32t(&[3], &[1.0, 2.0, 3.0])), Some(i64t(&[2], &[1, 1]))]).unwrap();
+    assert_eq!(fv(&pc), vec![0.0, 1.0, 2.0, 3.0, 0.0]);
+    assert!(run1("Pad", 13, &[A::S("mode", "wrap")], &[Some(f32t(&[3], &[1.0, 2.0, 3.0])), Some(i64t(&[2], &[1, 1]))]).is_err());
 }
 
 #[test]

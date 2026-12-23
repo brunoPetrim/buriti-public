@@ -1,0 +1,125 @@
+# Swedish exceptions lexicon (hand-written, from the author's own knowledge of the language).
+# Format: word, then the phones in ASCII names (see sv.rs): a stress mark ' (main) or , (secondary)
+# is glued BEFORE the vowel it stresses and : is glued after a long vowel. One entry per line.
+# Names: a A(open back a) e E(open e) &(ae) i I(short i) o O(open o) u U(short o) 0(central u) y Y(short y)
+#        2(long o with umlaut) 9(short o with umlaut) @(schwa) 6(reduced a)  N(ng) C(tj) S(sj)
+#        Rt Rd Rn Rs (retroflex) g(the g of the vocabulary)
+
+# --- function words and pronouns
+och O k
+att a t
+det d 'e:
+de d 'O m
+dem d 'E m
+den d 'E n
+en 'E n
+ett 'E t
+jag j 'A:
+du d '0:
+han h 'a n
+hon h 'u: n
+man m 'a n
+men m 'E n
+kan k 'a n
+ska S 'A:
+skall S 'a l
+sig s 'E j
+mig m 'E j
+dig d 'E j
+med m 'e:
+vad v 'A:
+ned n 'e:
+för f '9 r
+om 'O m
+som s 'O m
+kom k 'O m
+fem f 'E m
+hem h 'E m
+rum r '0 m
+vem v 'E m
+mycket m 'Y k @
+ibland i b l 'a n d
+igen i j 'E n
+idag i d 'A: g
+imorgon i m 'O r O n
+morgon m 'O r O n
+iväg i v '&: g
+inget 'I N E t
+
+# --- words with stress or length the spelling does not show
+ursäkta '0: Rs E k t 6
+förlåt f 9 r l 'o: t
+förstå f 9 Rs t 'o:
+förbi f 9 r b 'i:
+besök b E s '2: k
+bestå b E s t 'o:
+bekväm b E k v 'E: m
+begär b E j '&: r
+sverige s v '& r j @
+internet 'I n t E r n E t
+taxi t 'a k s i
+kiosk C 'O s k
+pizza p 'I t s a
+gitarr g i t 'a r
+garage g a r 'A: S
+choklad S 'O k l a d
+idé i d 'e:
+kafé k a f 'e:
+mobil m u b 'i: l
+telefon t E l E f 'u: n
+euro 'E 0 r O
+procent p r u s 'E n t
+minus m 'i: n 0 s
+plus p l '0 s
+celsius s 'E l s i 0 s
+hektar h 'E k t a r
+
+# --- number words that the rules do not read right (the others are read by the rules)
+arton 'A: Rt O n
+trettio t r 'E t I
+fyrtio f 'Y Rt I
+femtio f 'E m t I
+sextio s 'E k s t I
+sjuttio S '0 t I
+åttio 'O t I
+nittio n 'I t I
+miljon m I l j 'u: n
+miljoner m I l j 'u: n E r
+miljard m I l j 'A: Rd
+miljarder m I l j 'A: Rd E r
+biljon b I l j 'u: n
+biljoner b I l j 'u: n E r
+minut m I n '0: t
+minuter m I n '0: t E r
+sekund s E k '0 n d
+sekunder s E k '0 n d E r
+styck s t 'Y k
+stycken s t 'Y k E n
+
+# --- months and weekdays
+januari j a n 0 'A: r i
+februari f E b r 0 'A: r i
+mars m 'a Rs
+april a p r 'I l
+juni j '0: n i
+juli j '0: l i
+augusti A 0 g '0 s t i
+september s E p t 'E m b E r
+oktober O k t 'u: b E r
+november n u v 'E m b E r
+december d e s 'E m b E r
+måndag m 'O n d A g
+tisdag t 'i: s d A g
+onsdag 'u: n s d A g
+torsdag t 'u: Rs d A g
+fredag f r 'e: d A g
+lördag l '9: Rd A g
+söndag s '9 n d A g
+
+# --- more frequent words
+varför v a r f '9: r
+alltså 'a l t s ,o:
+också 'O k s ,o:
+tillbaka t I l b 'A: k a
+tillsammans t I l s 'a m a n s
+förresten f 9 r 'E s t E n

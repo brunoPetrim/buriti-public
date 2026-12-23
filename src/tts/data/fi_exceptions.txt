@@ -1,0 +1,112 @@
+# Exceptions of the Finnish front end (src/tts/g2p/fi_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary, no espeak-ng
+# data. EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Finnish spelling is phonemic, so the rules read every native word; this list holds only
+# (1) acronyms that are read by the names of their letters, (2) loanwords and brand names whose
+# Finnish pronunciation differs from what the letters say.
+# Format: word, whitespace, phones in ASCII names (see fi_rules.rs, `FI_ASCII`).
+# Names: a(=ɑ) A(=æ, the letter ä) e i o u y O(=ø, the letter ö) :(=length mark ː)
+#        I U Y (off-glides ɪ ʊ ʏ) p b t d k g f s S(=ʃ) Z(=ʒ) tS h v(=ʋ) j l m n N(=ŋ) r
+# ' = primary stress and , = secondary stress, written before the syllable (the symbols layer moves the mark to its vowel).
+# Words are lowercase, NFC.
+
+# --- acronyms read by letter names ---
+eu      ' e : , u :
+yk      ' y : , k o :
+ok      ' o : , k o :
+ai      ' a : , i :
+usa     ' u : , A s , a :
+usb     ' u : , A s , b e :
+dna     ' d e : , A n , a :
+ip      ' i : , p e :
+it      ' i : , t e :
+url     ' u : , A r , A l
+oy      ' o : , y :
+hiv     ' h o : , i : , v e :
+epa     ' e : , p e : , a :
+nlp     ' A n , A l , p e :
+cia     ' s e : , i : , a :
+fbi     ' A f , b e : , i :
+bbc     ' b e : , b e : , s e :
+nasa    ' n a s a
+yle     ' y l e
+kela    ' k e l a
+vr      ' v e : , A r
+ps      ' p e : , A s
+# --- loanwords, brand names, names ---
+email   ' i : m e I l
+google  ' g u : g e l
+facebook ' f e I s , b u k
+youtube ' j u : , t u : b
+instagram ' i n s t a g r A m
+whatsapp ' v o t s , A p
+wifi    ' v a I , f a I
+iphone  ' a I , f o U n
+android ' A n d r o I d
+windows ' v i n d o U s
+microsoft ' m a I k r o , s o f t
+apple   ' A p , p e l
+amazon  ' A m , a s o n
+netflix ' n e t f l i k s
+spotify ' s p o t i , f a I
+linkedin ' l i N k , e d i n
+twitter ' t v i t , t e r
+online  ' o n , l a I n
+chat    ' tS A t
+chili   ' tS i l i
+sushi   ' s u S i
+pizza   ' p i t s : a
+yoga    ' j o g a
+quiz    ' k v i s
+queen   ' k v i : n
+show    ' S o U
+shop    ' S o p
+xbox    ' e k s , b o k s
+tiktok  ' t i k , t o k
+wow     ' v a U
+einstein ' a I n S t a I n
+goethe  ' g O : t e
+shakespeare ' S e I k s , p i : r
+mozart  ' m o t s a r t
+bach    ' b a h
+beethoven ' b e : t , h o : v e n
+bluetooth ' b l u : , t u : s
+software ' s o f t , v e r
+hardware ' h a r d , v e r
+laptop  ' l A p , t o p
+smartphone ' s m a r t , f o U n
+podcast ' p o t , k A s t
+hello   ' h e l o U
+bye     ' b a I
+weekend ' v i : k , e n d
+workshop ' v O r k , S o p
+freelance ' f r i : , l A n s
+manager ' m A n a g e r
+marketing ' m a r k e t i N
+meeting ' m i : t i N
+feedback ' f i : d , b A k
+brunch  ' b r a n tS
+lunch   ' l a n tS
+cheese  ' tS i : s
+checkout ' tS e k , a U t
+jeans   ' tS i : n s
+jazz    ' j A s
+rock    ' r o k
+pop     ' p o p
+hip     ' h i p
+hop     ' h o p
+reggae  ' r e g e
+disco   ' d i s k o
+cola    ' k o l a
+whisky  ' v i s k i
+wellness ' v e l n e s
+cocktail ' k o k t e I l
+blazer  ' b l e I s e r
+tweed   ' t v i : d
+paris   ' p a r i s
+london  ' l o n d o n
+berlin  ' b e r l i : n
+new     ' n i : u
+york    ' j o r k
+washington ' v o S i N t o n
+texas   ' t e k s a s

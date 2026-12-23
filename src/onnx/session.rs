@@ -53,6 +53,18 @@ impl Session {
         run_graph(&self.graph, inputs, seed, cancel, keep)
     }
 
+    /// Tests only: how many float16 initializers were widened to float32 so far.
+    #[cfg(test)]
+    pub(crate) fn f32_cache_conversions(&self) -> usize {
+        self.graph.f32_cache.conversions()
+    }
+
+    /// Tests only: how many widened initializers the cache holds.
+    #[cfg(test)]
+    pub(crate) fn f32_cache_len(&self) -> usize {
+        self.graph.f32_cache.len()
+    }
+
     fn check_inputs(&self, inputs: &[(&str, Tensor)]) -> R<()> {
         for spec in &self.graph.inputs {
             let (_, t) = inputs.iter().find(|(n, _)| *n == spec.name).ok_or_else(|| format!("onnx: the input {} is missing", spec.name))?;

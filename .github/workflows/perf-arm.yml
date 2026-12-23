@@ -34,7 +34,7 @@ on:
         type: boolean
         default: true
       candidates:
-        description: "Candidates, comma separated, or all: prefetch1, prefetch2, spin50, spin200, rows64, ilp, m1tile, kvq8, combo (see docs/CI.md)"
+        description: "Candidates, comma separated, or all: prefetch1, prefetch2, spin50, spin200, rows64, ilp, m1tile, kvq8, combo (see docs/CI.md). Diagnostics, only when named: ilp_tile, no_ilp (bisect the combo). To judge m1tile alone: candidates=m1tile and rounds=20"
         type: string
         default: "all"
       rounds:
@@ -146,6 +146,30 @@ jobs:
           BURITI_ARM_DECODE_ILP: "1"
           BURITI_M1_TILE: "1"
         run: node tools/ci-report.js run bench_repack_cand -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      - name: "Repacked sdot kernels, only prefetch 2 on (which switch gives the gain of the three together?)"
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 30
+        env:
+          BURITI_ARM_PREFETCH: "2"
+        run: node tools/ci-report.js run bench_repack_prefetch2 -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      - name: "Repacked sdot kernels, only the ILP split on"
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 30
+        env:
+          BURITI_ARM_DECODE_ILP: "1"
+        run: node tools/ci-report.js run bench_repack_ilp -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
+      - name: "Repacked sdot kernels, only the M1 tile on"
+        if: always()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 30
+        env:
+          BURITI_M1_TILE: "1"
+        run: node tools/ci-report.js run bench_repack_tile -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: "Download and verify llama.cpp b13526 and the model file, run the A/B rounds (the baseline, its A/A twin and every candidate, one fresh process each)"
         if: always()
         shell: bash

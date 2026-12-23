@@ -312,7 +312,9 @@ pub fn self_test() -> bool {
     true
 }
 
-/// Is the NEON attention in use in this process? ARM64 only; decided once (`BURITI_FORCE_GENERIC` and a failed self-test switch it off).
+/// Is the NEON attention in use in this process? ARM64 only; decided once (`BURITI_FORCE_GENERIC`, the diagnostic `BURITI_NO_NEON_ATTN=1` and a failed self-test
+/// switch it off). `BURITI_NO_NEON_ATTN` (2026-12-23) switches off ONLY the attention: the macOS runner gives a different first token from the Windows golden with
+/// every matrix kernel (sdot, vmull) and gives the golden only with everything off, so the attention is the one part all the wrong runs share.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub fn enabled() -> bool {
     #[cfg(target_arch = "aarch64")]
@@ -320,6 +322,10 @@ pub fn enabled() -> bool {
         static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *OK.get_or_init(|| {
             if crate::native::force_generic() {
+                return false;
+            }
+            if std::env::var("BURITI_NO_NEON_ATTN").map(|v| v == "1").unwrap_or(false) {
+                eprintln!("[native] NEON attention (f16 KV cache): off (BURITI_NO_NEON_ATTN=1, the scalar attention runs)");
                 return false;
             }
             let ok = self_test();

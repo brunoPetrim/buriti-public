@@ -248,6 +248,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/organize.js", get(|| async { js(web!("organize.js")) }))
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
         .route("/licence.js", get(|| async { js(web!("licence.js")) }))
+        .route("/speak.js", get(|| async { js(web!("speak.js")) }))
         .route("/quantize.js", get(|| async { js(web!("quantize.js")) }))
         .route("/qr.js", get(|| async { js(web!("qr.js")) }))
         .route("/lan.js", get(|| async { js(web!("lan.js")) }))

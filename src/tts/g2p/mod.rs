@@ -25,6 +25,222 @@ mod pt_tests;
 pub use pt::{g2p, g2p_text, normalize, try_normalize};
 pub use pt_symbols::to_model_symbols;
 
+// ---- languages of the Kitten TTS 2 voices (0.9.1): one front end per language, see NOTES of each in docs/studies-2026-12-23/
+mod es;
+mod es_lex;
+mod es_norm;
+mod es_numbers;
+mod es_rules;
+mod es_symbols;
+
+#[cfg(test)]
+mod es_cases;
+#[cfg(test)]
+mod es_tests;
+
+pub use es::{g2p as g2p_es, g2p_text as g2p_text_es, normalize as normalize_es, try_normalize as try_normalize_es};
+pub use es_symbols::to_model_symbols_es;
+mod it;
+mod it_lex;
+mod it_norm;
+mod it_numbers;
+mod it_rules;
+mod it_symbols;
+
+#[cfg(test)]
+mod it_cases;
+#[cfg(test)]
+mod it_tests;
+
+pub use it::{g2p as g2p_it, g2p_text as g2p_text_it, normalize as normalize_it, try_normalize as try_normalize_it};
+pub use it_symbols::{phonemes_it, to_model_symbols_it};
+mod fr;
+mod fr_lex;
+mod fr_norm;
+mod fr_numbers;
+mod fr_rules;
+mod fr_symbols;
+
+#[cfg(test)]
+mod fr_cases;
+#[cfg(test)]
+mod fr_tests;
+
+pub use fr::{g2p as g2p_fr, g2p_text as g2p_text_fr, normalize as normalize_fr, try_normalize as try_normalize_fr};
+pub use fr_symbols::{to_model_symbols_fr, to_model_symbols_fr_vec};
+mod en;
+mod en_dict;
+mod en_lex;
+mod en_norm;
+mod en_numbers;
+mod en_rules;
+mod en_symbols;
+
+#[cfg(test)]
+mod en_cases;
+#[cfg(test)]
+mod en_real_tests;
+#[cfg(test)]
+mod en_tests;
+
+pub use en::{g2p as g2p_en, g2p_text as g2p_text_en, normalize as normalize_en, try_normalize as try_normalize_en};
+pub use en_dict::EnDict;
+pub use en_symbols::to_model_symbols_en;
+mod ru;
+mod ru_lex;
+mod ru_norm;
+mod ru_numbers;
+mod ru_rules;
+mod ru_stress;
+mod ru_symbols;
+
+#[cfg(test)]
+mod ru_cases;
+#[cfg(test)]
+mod ru_tests;
+
+pub use ru::{g2p_ru, g2p_text_ru, normalize_ru, try_normalize_ru};
+pub use ru_rules::ph_ru;
+pub use ru_symbols::to_model_symbols_ru;
+mod ja;
+mod ja_lex;
+mod ja_norm;
+mod ja_numbers;
+mod ja_rules;
+mod ja_symbols;
+
+#[cfg(test)]
+mod ja_tests;
+
+pub use ja::{g2p as g2p_ja, g2p_text as g2p_text_ja, normalize as normalize_ja, try_normalize as try_normalize_ja};
+pub use ja_symbols::to_model_symbols_ja;
+mod de;
+mod de_lex;
+mod de_norm;
+mod de_numbers;
+mod de_rules;
+mod de_symbols;
+
+#[cfg(test)]
+mod de_cases;
+#[cfg(test)]
+mod de_tests;
+
+pub use de::{g2p as g2p_de, g2p_text as g2p_text_de, normalize as normalize_de, try_normalize as try_normalize_de};
+pub use de_symbols::to_model_symbols_de;
+mod hi;
+mod hi_lex;
+mod hi_norm;
+mod hi_numbers;
+mod hi_rules;
+mod hi_symbols;
+
+#[cfg(test)]
+mod hi_cases;
+#[cfg(test)]
+mod hi_tests;
+
+pub use hi::{g2p as g2p_hi, g2p_text as g2p_text_hi, normalize as normalize_hi, try_normalize as try_normalize_hi};
+pub use hi_symbols::to_model_symbols_hi;
+mod nl;
+mod nl_lex;
+mod nl_norm;
+mod nl_numbers;
+mod nl_rules;
+mod nl_symbols;
+
+#[cfg(test)]
+mod nl_cases;
+#[cfg(test)]
+mod nl_tests;
+
+pub use nl::{g2p as g2p_nl, g2p_text as g2p_text_nl, normalize as normalize_nl, try_normalize as try_normalize_nl};
+pub use nl_symbols::to_model_symbols_nl;
+mod sv;
+mod sv_lex;
+mod sv_norm;
+mod sv_numbers;
+mod sv_rules;
+mod sv_symbols;
+
+#[cfg(test)]
+mod sv_cases;
+#[cfg(test)]
+mod sv_tests;
+
+pub use sv::{g2p as g2p_sv, g2p_text as g2p_text_sv, normalize as normalize_sv, try_normalize as try_normalize_sv};
+pub use sv_symbols::{phonemes_sv, to_model_symbols_sv};
+mod da;
+mod da_lex;
+mod da_norm;
+mod da_numbers;
+mod da_rules;
+mod da_symbols;
+
+#[cfg(test)]
+mod da_cases;
+#[cfg(test)]
+mod da_tests;
+
+pub use da::{g2p as g2p_da, g2p_text as g2p_text_da, normalize as normalize_da, try_normalize as try_normalize_da};
+pub use da_symbols::{phonemes_da, to_model_symbols_da};
+mod fi;
+mod fi_lex;
+mod fi_norm;
+mod fi_numbers;
+mod fi_rules;
+mod fi_symbols;
+
+#[cfg(test)]
+mod fi_cases;
+#[cfg(test)]
+mod fi_tests;
+
+pub use fi::{g2p as g2p_fi, g2p_text as g2p_text_fi, normalize as normalize_fi, try_normalize as try_normalize_fi};
+pub use fi_symbols::to_model_symbols_fi;
+mod tr;
+mod tr_lex;
+mod tr_norm;
+mod tr_numbers;
+mod tr_rules;
+mod tr_symbols;
+
+#[cfg(test)]
+mod tr_cases;
+#[cfg(test)]
+mod tr_tests;
+
+pub use tr::{g2p as g2p_tr, g2p_text as g2p_text_tr, normalize as normalize_tr, try_normalize as try_normalize_tr};
+pub use tr_symbols::to_model_symbols_tr;
+mod sw;
+mod sw_lex;
+mod sw_norm;
+mod sw_numbers;
+mod sw_rules;
+mod sw_symbols;
+
+#[cfg(test)]
+mod sw_cases;
+#[cfg(test)]
+mod sw_tests;
+
+pub use sw::{g2p as g2p_sw, g2p_text as g2p_text_sw, normalize as normalize_sw, try_normalize as try_normalize_sw};
+pub use sw_symbols::to_model_symbols_sw;
+mod ko;
+mod ko_lex;
+mod ko_norm;
+mod ko_numbers;
+mod ko_rules;
+mod ko_symbols;
+
+#[cfg(test)]
+mod ko_cases;
+#[cfg(test)]
+mod ko_tests;
+
+pub use ko::{g2p as g2p_ko, g2p_text as g2p_text_ko, normalize as normalize_ko, try_normalize as try_normalize_ko};
+pub use ko_symbols::to_model_symbols_ko;
+
 /// One phone of the closed inventory (IPA, see `ph`). The stress mark is a phone of its own and
 /// stands right before the ONSET of the stressed syllable (standard IPA); `to_model_symbols`
 /// moves it to the espeak position (right before the vowel).

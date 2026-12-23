@@ -132,6 +132,7 @@ class Chrome {
   }
   // a real offline switch (the report suite uses it); WebDriver classic has none
   async offline(on) { await this.send("Network.emulateNetworkConditions", { offline: !!on, latency: 0, downloadThroughput: on ? 0 : -1, uploadThroughput: on ? 0 : -1 }); }
+  async focusWindow() { return true; } // Chrome headless always has focus for key events
   async shot(full) { const s = await this.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: !!full }); return Buffer.from(s.result.data, "base64"); }
   async close() { try { this.ws && this.ws.close(); } catch (_) {} try { this.proc && this.proc.kill(); } catch (_) {} try { fs.rmSync(this.dir, { recursive: true, force: true }); } catch (_) {} }
 }
@@ -187,6 +188,19 @@ class WebDriver {
     if (shift) acts.push({ type: "keyUp", value: KEYS.Shift });
     await this.http("POST", this.S("/actions"), { actions: [{ type: "key", id: "kbd", actions: acts }] });
     await this.http("DELETE", this.S("/actions"));
+  }
+  // Gives the page OS-level focus the way a person would: re-select the window, then a REAL pointer click (not element.click()) on an empty corner of
+  // the page. A headless Firefox that never got a click keeps document.hasFocus() false and then ignores Tab and Enter (the 9 failures of the CI runs
+  // of 2026-12-21 and 2026-12-23). Returns document.hasFocus() afterwards.
+  async focusWindow() {
+    try { const h = await this.http("GET", this.S("/window")); await this.http("POST", this.S("/window"), { handle: h }); } catch (_) {}
+    try {
+      await this.http("POST", this.S("/actions"), { actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [
+        { type: "pointerMove", duration: 0, origin: "viewport", x: 2, y: 2 }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] });
+      await this.http("DELETE", this.S("/actions"));
+    } catch (_) {}
+    await sleep(300);
+    try { return !!(await this.ev("document.hasFocus()")); } catch (_) { return false; }
   }
   async shot() { return Buffer.from(await this.http("GET", this.S("/screenshot")), "base64"); }
   async close() {
@@ -353,17 +367,24 @@ async function suiteKbd(be, app, lang, R, check) {
   // A headless browser that has no OS-level focus (Firefox on the runner) gives key events to nobody: Tab and Enter move nothing and every key
   // check would fail for a reason that is not the page. Say so once, as an informational line, and skip the suite instead of failing it.
   if (be.name !== "chrome") {
-    let focused = true;
-    try { focused = !!(await be.ev("document.hasFocus()")); } catch (_) {}
+    let focused = await be.focusWindow();
     if (!focused) {
       check("kbd", "keyboard suite skipped: the page has no OS focus in this browser (document.hasFocus() is false), so key events would not reach it" + info, true, "run it in a browser with a focused window to get a verdict", true);
       return;
     }
   }
+  // the tab buttons are clicked by script, which can take the window focus back: ask for it again before every key phase, and say so when it is lost
+  const withFocus = async (label) => {
+    if (be.name === "chrome") return true;
+    if (await be.focusWindow()) return true;
+    check("kbd", label + ": skipped, the page lost the OS focus (document.hasFocus() is false)" + info, true, "harness limit of a headless browser, not a verdict", true);
+    return false;
+  };
   for (const tabId of ["t-chat", "t-models", "t-cfg", "t-api", "t-help"]) {
     try {
       await be.ev(`(document.getElementById('${tabId}').click(), 1)`);
       await sleep(600);
+      if (!(await withFocus("tab walk " + tabId))) continue;
       await be.ev("(document.activeElement && document.activeElement.blur(), window.scrollTo(0, 0), 1)");
       const seen = [], problems = [];
       for (let i = 0; i < 90; i++) {
@@ -387,6 +408,7 @@ async function suiteKbd(be, app, lang, R, check) {
       await sleep(1800);
       await be.ev(`((document.getElementById('${openerId}') || { scrollIntoView() {} }).scrollIntoView({ block: 'center' }), 1)`);
       if (!(await be.ev(`!!document.getElementById('${openerId}')`))) { check("kbd", label + ": opener exists", false, openerId); return; }
+      if (!(await withFocus(label))) return; // before the prep: the click on the corner would close the paperclip menu the prep opens
       if (opt.prep) { await be.ev(opt.prep); await sleep(300); }
       await be.ev(`(document.getElementById('${openerId}').focus(), 1)`);
       await be.key("Enter", false);

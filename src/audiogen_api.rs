@@ -115,7 +115,11 @@ impl Speaker for Native {
 
 /// THE ONE PLACE that touches the engine of fork T2 (`src/audiogen/engine.rs`): load the folder, speak, free.
 fn native_speak(model_dir: &std::path::Path, req: &SpeakRequest, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<Audio, String> {
-    let model = crate::audiogen::engine::AudioModel::load(model_dir)?;
+    // Supertonic 3 has its own pipeline (characters, not phonemes; four graphs; voices in JSON)
+    if crate::audiogen::supertonic::Supertonic::is_folder(model_dir) {
+        return crate::audiogen::supertonic::speak(model_dir, req, cancel, progress);
+    }
+    let model = crate::audiogen::engine::AudioModel::load_lang(model_dir, &req.lang)?;
     model.synthesize(req, cancel, progress)
 }
 
@@ -312,7 +316,7 @@ fn err_param(en: impl Into<String>) -> Bad {
 }
 
 fn err_lang() -> Bad {
-    bad(StatusCode::BAD_REQUEST, "err_tts_lang_unsupported", "Only Brazilian Portuguese (pt-BR) can be spoken in this version: the step that turns text into sounds is not written for other languages yet.")
+    bad(StatusCode::BAD_REQUEST, "err_tts_lang_unsupported", "This model has no voice for that language. Pick a model of the language you want in Models, Audio generation.")
 }
 
 // ------------------------------------------------------------------------------------------------ memory

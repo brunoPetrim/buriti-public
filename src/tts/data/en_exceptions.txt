@@ -1,0 +1,83 @@
+# Exceptions of the English front end (src/tts/g2p/en_lex.rs).
+# HAND-WRITTEN by the author from his own knowledge of the language: no dictionary data.
+# EVERY LINE NEEDS A NATIVE SPEAKER'S REVIEW.
+# Format: word, whitespace, the symbols of the voice model written directly (Misaki US style).
+# A line here overrides the maker's dictionary, which is loaded at run time.
+# Words are lowercase. The ASCII letter g is not a model symbol: the model writes ɡ (U+0261).
+
+# brands, products, new words
+buriti bʊɹˈiTi
+whatsapp wˈɑtsˌæp
+youtube jˈutˌub
+github ɡˈɪthˌʌb
+linux lˈɪnəks
+ubuntu ʊbˈʊntu
+wifi wˈIfˌI
+emoji əmˈOʤi
+podcast pˈɑdkˌæst
+blockchain blˈɑkʧˌAn
+chatgpt ʧˈætʤˌipˌitˈi
+gif ʤˈɪf
+jpeg ʤˈApˌɛɡ
+gui ɡˈui
+iphone ˈIfˌOn
+ipad ˈIpˌæd
+android ˈændɹˌYd
+google ɡˈuɡᵊl
+facebook fˈAsbˌʊk
+twitter twˈɪTəɹ
+instagram ˈɪnstəɡɹˌæm
+tiktok tˈɪktˌɑk
+netflix nˈɛtflˌɪks
+spotify spˈɑTəfˌI
+amazon ˈæməzˌɑn
+zoom zˈum
+wikipedia wˌɪkipˈidiə
+covid kˈOvɪd
+nato nˈAtO
+unesco junˈɛskO
+ebay ˈibˌA
+paypal pˈApˌæl
+skype skˈIp
+bitcoin bˈɪtkˌOɪn
+ethereum ɪθˈɪɹiəm
+reddit ɹˈɛdɪt
+tumblr tˈʌmblɚ
+wiki wˈɪki
+app ˈæp
+apps ˈæps
+blog blˈɑɡ
+vlog vlˈɑɡ
+online ˌɑnlˈIn
+website wˈɛbsˌIt
+username jˈuzəɹnˌAm
+login lˈɑɡˌɪn
+logout lˈɑɡˌWt
+smartphone smˈɑɹtfˌOn
+selfie sˈɛlfi
+hashtag hˈæʃtˌæɡ
+
+# words the normaliser writes out
+et ˈɛt
+cetera sˈɛTəɹə
+miss mˈɪs
+oclock əklˈɑk
+o'clock əklˈɑk
+
+# interjections and fillers
+uh ˈʌ
+um ˈʌm
+hmm hˈmm
+ugh ˈʌɡ
+yeah jˈɛə
+yep jˈɛp
+nope nˈOp
+ok ˈOkˈA
+okay ˈOkˈA
+hey hˈA
+wow wˈW
+oops ˈups
+
+# function words the rules would get wrong
+a ə
+an ən

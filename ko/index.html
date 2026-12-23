@@ -97,7 +97,7 @@
     <p data-i18n="960779b4" class="sub">약 35~41 MiB의 실행 파일 하나입니다. 채팅은 암호화되어 내 컴퓨터에 저장됩니다. 텔레메트리는 없으며, 다운로드를 클릭할 때만 네트워크를 사용합니다.</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub 저장소</a> <a class="btn primary" href="download/">다운로드</a> <a class="btn secondary" href="#build">소스에서 빌드</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.0</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.1</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="시작하는 방법, 세 단계">
       <li data-i18n="8ae55adc"><strong>받기.</strong> 약 35~41 MiB의 실행 파일 하나입니다. <a href="download/">내 시스템용 테스트 빌드를 다운로드</a>하거나(아직 서명되지 않음) 몇 분 안에 소스에서 직접 빌드하세요(<a href="#build">소스에서 빌드</a> 참고).</li>
@@ -210,7 +210,7 @@
       <li data-i18n="958bf14a">작은 영어 임베딩 모델 세 개 (BGE Small, all-MiniLM-L6-v2, mxbai-embed-large)가 이제 Buriti 자체 엔진에서 검증되었으며, 이 모델들에는 자체 엔진이 권장됩니다.</li>
       <li data-i18n="855f1d98">내장 Whisper의 긴 오디오 처리와 Gemma 4의 오디오 입력을 수정했습니다. 작은 파일과 몇 개의 오디오로 한 테스트에서는 이제 whisper.cpp 및 llama.cpp와 일치하지만, 모든 파일이나 언어에 대한 증명은 아닙니다.</li>
       <li data-i18n="3eab6419">macOS 목록에 MLX 모델 7개가 추가되었으며 아직 테스트하지 않았습니다.</li>
-      <li data-i18n="772488ce"><strong>오디오 생성(실험적):</strong> 상단 바의 스피커 버튼이 오디오 만들기 화면을 열고, 내 컴퓨터의 작은 음성 모델(Kitten TTS 2 Nano, Pico 또는 Mini, Apache 2.0)로 텍스트를 .wav 파일로 바꿉니다. 프로그램은 <code>POST /v1/audio/speech</code>를 호출할 수 있습니다. 지금까지는 브라질 포르투갈어만 작동합니다. 파일에는 합성 음성이라고 표시됩니다. 실제 사람인 척하는 데 이 음성을 사용하지 마세요. 실제 모델 파일로는 한 번도 실행된 적이 없어서 음질과 속도는 알 수 없습니다.</li>
+      <li data-i18n="0bdad250"><strong>오디오 생성(실험적):</strong> 상단 바의 스피커 버튼이 오디오 만들기 화면을 열고, 내 컴퓨터의 작은 음성 모델(16개 언어의 Kitten TTS 2와 포르투갈어 Canora(Apache 2.0), 또는 31개 언어의 Supertonic 3(OpenRAIL-M, 앱에 표시되는 사용 제한 있음))로 텍스트를 .wav 파일로 바꿉니다. 프로그램은 <code>POST /v1/audio/speech</code>를 호출할 수 있습니다. 파일에는 합성 음성이라고 표시됩니다. 실제 사람인 척하는 데 이 음성을 사용하지 마세요. 각 언어의 발음은 Buriti 자체에서 작성한 근사치이며 원어민이 확인하지 않았습니다. Supertonic 포르투갈어는 포르투갈 억양입니다. 다른 컴퓨터에서의 속도는 알 수 없습니다.</li>
       <li data-i18n="d90449f1"><strong>결정 모델(실험적):</strong> 결정 모델은 글을 쓰지 않습니다. 상황과 유형이 있는 질문(예/아니요, 선택, 점수)을 주면 한 번 읽은 뒤 각 답에 대한 확률을 돌려줍니다. Cloudflare의 Clef-Flash(9B, Apache 2.0, 6.7 GB 파일)는 자체 엔진용으로 작성되었고, Clef(27B)와 Clef 2도 목록에 있으며 <code>POST /v1/systemone</code> 뒤에 있습니다. 실제 Clef 파일로는 아무것도 실행된 적이 없으며, 확률은 모델의 점수일 뿐 보장이 아닙니다.</li>
       <li data-i18n="318a1bb6">첫 번째 MLX 폴더는 실제 Mac(Apple M1 Pro, 4비트 Qwen3 4B Instruct 2507)에서 직접 실행했습니다. 합리적인 답변이 나왔고 다시 실행해도 같은 텍스트가 나왔으며, 속도는 초당 약 11.5 토큰이었습니다. 다른 작업도 하던 컴퓨터라서 비교할 만한 속도는 아닙니다. 같은 Mac에서 GGUF 모델은 Windows에서 기록한 토큰과 일치했습니다.</li>
       <li data-i18n="b5633f77">채팅에서 클립 버튼은 메뉴(문서 검색, 파일 첨부, 이미지 첨부, 스프레드시트 질문)를 열고, 모델 목록에는 <strong>맞음</strong> 및 <strong>맞지 않음</strong> 버튼이 있습니다. 이제 "도와주세요" 배터리도 실험적 모델을 제공합니다.</li>

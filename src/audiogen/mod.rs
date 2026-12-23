@@ -18,8 +18,10 @@
 
 pub(crate) mod engine;
 pub(crate) mod front;
+pub(crate) mod front_langs;
 pub(crate) mod npy;
 pub(crate) mod split;
+pub(crate) mod supertonic;
 pub(crate) mod types;
 pub(crate) mod vocab;
 pub(crate) mod voices;
@@ -31,6 +33,8 @@ mod engine_tests;
 mod npy_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod supertonic_tests;
 #[cfg(test)]
 mod vocab_tests;
 #[cfg(test)]

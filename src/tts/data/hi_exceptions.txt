@@ -1,0 +1,111 @@
+# Hindi exceptions lexicon (hand-written). Format: word  phones (ASCII names of hi_rules.rs, see HI_ASCII).
+# `'` before the onset of the stressed syllable. Function words carry NO stress mark (they are unstressed).
+# a = schwa, A = aa, i = short i, I = long i, u = short u, U = long u, e = long e, E = ai, o = long o, O = au,
+# c = short open o, ae = ash, eh = open e, ~ = nasal, N = ng, C = ch, J = j, T = retroflex t, D = retroflex d,
+# n2 = retroflex n, S = sh, R = flap r, r = tap, v = labiodental approximant, h = h, colon = long consonant.
+# Only the words where the rules give a result that differs from this list are kept here (the rules are
+# tested on their own on words that are NOT in this file).
+
+# --- function words (the rules would stress them as one-syllable words) ---
+है h E
+हैं h E~
+हूँ h U~
+हो h o
+हों h o~
+था t A
+थे t e
+थी t I
+थीं t I~
+का k A
+की k I
+के k e
+को k o
+से s e
+में m e~
+मैं m E~
+ने n e
+पर p a r
+और O r
+या j A
+कि k i
+जो J o
+तो t o
+भी bh I
+ही h I
+न n a
+यह j a h
+वह v a h
+ये j e
+वे v e
+वो v o
+तुम t u m
+आप A p
+हम h a m
+इस i s
+उस u s
+इन i n
+उन u n
+जब J a b
+क्या k j A
+तक t a k
+अब a b
+तब t a b
+सब s a b
+कब k a b
+कुछ k u Ch
+मत m a t
+
+# --- words where the schwa deletion or the stress of the rules goes the wrong way ---
+जनवरी ' J a n v a r I
+फ़रवरी ' f a r v a r I
+श्रीमती S r I ' m a t I
+रुपया r u ' p a j A
+रुपये r u ' p a j e
+रुपए r u ' p a j e
+लिए l i ' j e
+लिये l i ' j e
+इसलिए i s ' l i j e
+लेकिन l e ' k i n
+शुक्रिया S u k ' r i j A
+मिनट ' m i n a T
+डॉलर D c ' l a r
+
+# --- loanwords in Latin letters (lowercase) ---
+ok o ' k e
+hello h e ' l o
+hi ' h a j
+bye ' b a j
+sir ' s a r
+madam ' m ae d a m
+sorry ' s c r I
+thanks ' th ae N k s
+please ' p l I z
+yes ' j eh s
+internet ' i n T a r n eh T
+email ' I m e l
+computer k a m ' p j U T a r
+mobile ' m o b a j l
+phone ' f o n
+laptop ' l ae p T c p
+app ' ae p
+online c n ' l a j n
+video ' v i D i o
+audio ' O D i o
+wifi ' v a j f a j
+google ' g U g a l
+youtube ' j U T U b
+facebook ' f e s b U k
+whatsapp ' v c T s ae p
+bus ' b a s
+car ' k A r
+bank ' b ae N k
+doctor ' D c k T a r
+police p a ' l I s
+school ' s k U l
+radio ' r e D i o
+hotel h o ' T e l
+station ' s T e S a n
+ticket ' T i k a T
+cricket ' k r i k a T
+movie ' m U v I
+like ' l a j k
