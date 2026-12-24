@@ -377,7 +377,7 @@ impl Assembler {
             "store": false, "temperature": e.temperature, "text": e.text, "tool_choice": e.tool_choice, "tools": e.tools,
             "top_p": e.top_p, "truncation": "disabled", "metadata": e.metadata,
             "usage": self.usage.as_ref().map(|u| json!({
-                "input_tokens": u["prompt_tokens"], "input_tokens_details": { "cached_tokens": 0 },
+                "input_tokens": u["prompt_tokens"], "input_tokens_details": { "cached_tokens": (if openai::reuse_plant(5) { 0 } else { u["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0) }) }, // A44: 0 when the engine did not say
                 "output_tokens": u["completion_tokens"], "output_tokens_details": { "reasoning_tokens": 0 },
                 "total_tokens": u["total_tokens"],
             })),
@@ -903,3 +903,7 @@ mod tests {
         assert_eq!(ev.iter().filter(|e| e["type"] == "response.function_call_arguments.delta").count(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "responses_a44_tests.rs"]
+mod responses_a44_tests;

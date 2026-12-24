@@ -1068,6 +1068,7 @@
       <p data-i18n="api_cont_desc"></p>
       <p class="hint"><span data-i18n="api_cont_path"></span> <code>~/.continue/config.yaml</code> (Windows: <code>%USERPROFILE%\.continue\config.yaml</code>)</p>
       <pre class="code" id="api-cont-yaml"></pre>
+      <div class="row"><button class="btn sec sm" type="button" id="api-copy-yaml"></button></div>
       <p class="hint"><a href="https://docs.continue.dev/customize/model-providers/top-level/openai" target="_blank" rel="noopener">docs.continue.dev</a> ·
         <a href="https://docs.continue.dev/reference" target="_blank" rel="noopener">config.yaml</a> ·
         <a href="https://marketplace.visualstudio.com/items?itemName=Continue.continue" target="_blank" rel="noopener">VS Code: Continue</a> ·
@@ -1096,7 +1097,9 @@
       <h3 data-i18n="anth_cc_title"></h3>
       <p data-i18n="anth_cc_desc"></p>
       <pre class="code" id="anth-env"></pre>
-      <div class="row"><button class="btn sec sm" type="button" id="anth-copy-env"></button></div>
+      <div class="row"><button class="btn sec sm" type="button" id="anth-copy-env"></button> <button class="btn sm" type="button" id="cc-connect" data-i18n="cc_btn" aria-describedby="cc-hint"></button></div>
+      <p class="hint" id="cc-hint" data-i18n="cc_hint"></p>
+      <p class="hint" id="cc-note" role="alert" style="color:var(--err)" hidden></p>
       <h3 data-i18n="anth_ex"></h3>
       <pre class="code" id="anth-curl"></pre>
       <div class="row"><button class="btn sec sm" type="button" id="anth-copy-curl"></button></div>
@@ -1220,7 +1223,7 @@
     <h3 data-i18n="help_feat_title"></h3>
     <ul class="steps">
       <li data-i18n="help_f_engines2"></li><li data-i18n="help_f_model"></li><li data-i18n="help_f_attach"></li><li data-i18n="help_f_report"></li><li data-i18n="help_f_runlog"></li><li data-i18n="help_f_offline"></li>
-      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li>
+      <li data-i18n="help_f_translate"></li><li data-i18n="help_f_search"></li><li data-i18n="help_f_limits"></li><li data-i18n="help_f_images"></li><li data-i18n="help_f_images2"></li><li data-i18n="help_f_audio"></li><li data-i18n="help_f_audiodetail"></li><li data-i18n="help_f_whisper"></li><li data-i18n="help_f_whisper2"></li><li data-i18n="help_f_quant"></li><li data-i18n="help_f_lora"></li><li data-i18n="help_f_hf"></li><li data-i18n="help_f_fit"></li><li data-i18n="help_f_cuda"></li><li data-i18n="help_f_mlx"></li><li data-i18n="help_f_network"></li><li data-i18n="help_f_lan"></li><li data-i18n="help_f_lanqr"></li><li data-i18n="help_f_imggen"></li><li data-i18n="help_f_audgen"></li><li data-i18n="help_f_decision"></li><li data-i18n="help_f_code"></li><li data-i18n="help_f_license"></li><li data-i18n="help_f_cli"></li><li data-i18n="help_f_connect"></li><li data-i18n="help_f_speed"></li><li data-i18n="help_f_tools"></li><li data-i18n="help_f_cached"></li>
     </ul>
 
     <div id="helpme"></div>
@@ -2053,11 +2056,12 @@ setInterval(pollDownloads, 1000);
 // ---------- escolher arquivo no disco (sem upload: só o caminho é guardado)
 const dlg = $("dlg");
 let PICK_DOCS = null; // set while the browser chooses documents (D104) instead of a model
+let PICK_ADAPTER = false; // the picker lists LoRA adapter files too (.safetensors of PEFT), D507
 let PICK_GGUF = null; // set while the browser chooses a .gguf for something else than the model (a LoRA adapter, D127)
 let PICK_DIR = null; // set while the browser chooses a model FOLDER (MLX): only folders are listed and "Use this folder" picks the open one
 async function browse(path) {
   try {
-    const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=" + (PICK_DOCS.kind || "docs") : ""))).json();
+    const r = await (await api("/fs?path=" + encodeURIComponent(path) + (PICK_DOCS ? "&kind=" + (PICK_DOCS.kind || "docs") : PICK_GGUF && PICK_ADAPTER ? "&kind=adapter" : ""))).json();
     $("fsuse").hidden = !(PICK_DOCS || PICK_DIR) || !r.path; $("fsuse").onclick = () => { dlg.close(); (PICK_DOCS || PICK_DIR)(r.path); };
     $("fspath").textContent = r.path || t("browse_pc");
     $("fsup").disabled = !r.path; $("fsup").onclick = () => browse(r.parent || "");
@@ -2073,7 +2077,7 @@ async function browse(path) {
 }
 async function openBrowse() { PICK_DOCS = null; PICK_GGUF = null; PICK_DIR = null; dlg.showModal(); await browse(""); }
 async function browseDocs(pick) { PICK_DOCS = pick; PICK_GGUF = null; PICK_DIR = null; dlg.showModal(); await browse(""); }
-async function pickGguf(pick) { PICK_DOCS = null; PICK_GGUF = pick; PICK_DIR = null; dlg.showModal(); await browse(""); }
+async function pickGguf(pick, adapter) { PICK_ADAPTER = !!adapter; PICK_DOCS = null; PICK_GGUF = pick; PICK_DIR = null; dlg.showModal(); await browse(""); }
 async function pickDir(pick) { PICK_DOCS = null; PICK_GGUF = null; PICK_DIR = pick; dlg.showModal(); await browse(""); }
 async function chooseFile(p) {
   dlg.close();
@@ -2417,7 +2421,7 @@ function renderMyModels() {
     if (m.parts > 1 && !mine) why = t("hf_split_noquant");
     const btn = h("button", { type: "button", class: "btn sec sm", "data-qz": key, "aria-label": fmt(mine ? t("qz_show_for") : t("qz_btn_for"), { name: m.name }), onclick: () => openQuant(m) }, mine ? t("qz_show") : t("qz_btn"));
     if (why) btn.disabled = true;
-    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, m.quantized ? h("span", { class: "qz-badge" }, qzBadgeText(m.quantized, t, fmt)) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
+    el.append(h("li", {}, h("span", { class: "nm" }, m.name), m.size ? h("span", { class: "hint" }, qzSize(m.size)) : null, fitBlock(m.fit, "mdl:" + m.name), window.fitSpeedButton ? window.fitSpeedButton(m) : null, m.parts > 1 ? h("span", { class: "hint" }, fmt(t("hf_parts"), { n: m.parts }) + (SETTINGS.engine_kind === "native" ? " · " + fmt(t("hf_split_hint"), { n: m.parts }) : "")) : null, m.source ? h("span", { class: "hint" }, fmt(t("hf_from"), { repo: m.source.repo })) : null, m.quantized ? h("span", { class: "qz-badge" }, qzBadgeText(m.quantized, t, fmt)) : null, btn, m.path ? null : hfDelBtn(m), why ? h("span", { class: "hint" }, why) : null));
   }
   if (had) { const b = [...el.querySelectorAll("[data-qz]")].find((x) => x.getAttribute("data-qz") === had); if (b && !b.disabled) b.focus(); }
   qzCheckAll();
@@ -3209,7 +3213,7 @@ $("lora-add").onclick = () => {
       announce(fmt(t("lora_added"), { name: p.split(/[\\/]/).pop() }) + " " + (r.restarted ? t("lora_reload") : ""));
     } catch (e) { $("lora-err").textContent = tm(e.message); announce(tm(e.message)); }
     await loadConfig().catch(() => {}); await loadLora(); refreshStatus();
-  });
+  }, true);
 };
 
 // ---------- histórico (lista lateral; arquivos criptografados no servidor)
@@ -4209,6 +4213,7 @@ function renderApi() {
   $("anth-base").textContent = tx.root;
   $("anth-copy-base").textContent = t("api_copy"); $("anth-copy-base").setAttribute("aria-label", t("api_copy") + ": " + t("anth_base")); $("anth-copy-base").onclick = (ev) => copyText(tx.root, ev.target);
   $("anth-env").textContent = tx.env; $("anth-curl").textContent = tx.anthCurl;
+  $("api-copy-yaml").textContent = t("api_copy"); $("api-copy-yaml").setAttribute("aria-label", t("api_copy") + ": VS Code + JetBrains: Continue"); $("api-copy-yaml").onclick = (ev) => copyText(real.yaml, ev.target);
   $("anth-copy-env").textContent = t("api_copy"); $("anth-copy-env").setAttribute("aria-label", t("api_copy") + ": " + t("anth_cc_title")); $("anth-copy-env").onclick = (ev) => copyText(real.env, ev.target);
   $("anth-copy-curl").textContent = t("api_copy"); $("anth-copy-curl").setAttribute("aria-label", t("api_copy") + ": " + t("anth_ex")); $("anth-copy-curl").onclick = (ev) => copyText(real.anthCurl, ev.target);
 }
@@ -4973,7 +4978,9 @@ applyLang(); tab("chat");
 <script src="/chatio.js"></script>
 <script src="/lora.js"></script>
 <script src="/autostart.js"></script>
+<script src="/connect.js"></script>
 <script src="/json-answer.js"></script>
+<script src="/fit-speed.js"></script>
 <script src="/advisor.js"></script>
 </body>
 </html>

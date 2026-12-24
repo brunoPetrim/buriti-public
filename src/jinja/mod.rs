@@ -28,6 +28,8 @@ mod value;
 #[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]
+mod a44_prefix_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use plants::plant;

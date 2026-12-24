@@ -984,7 +984,7 @@ fn chat_with_images_reuses_the_cache_only_for_the_same_image() {
         assert!(!out.contains("buriti_error"), "{out}");
         // only the rows of the tokens in the session: a shorter request leaves old rows after them
         let used = sess.tokens.len() * KV_HEADS * HD;
-        (sess.tokens.clone(), sess.kv().0.iter().map(|layer| layer[..used].to_vec()).collect(), out)
+        (sess.tokens.clone(), sess.kv().0.iter().map(|layer| layer[..used].to_vec()).collect(), crate::native::norm_cached(out))
     };
     let fresh = |req: &ChatRequest| ask(&mut m.new_session(256), req);
     let mut sess = m.new_session(256);

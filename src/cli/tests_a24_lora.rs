@@ -185,7 +185,7 @@ fn the_parser_knows_the_flags_and_the_completion_helps() {
     let line = |t: &str| t.chars().collect::<Vec<char>>();
     let cc = CompleteCtx { kind: Kind::Command, models: &[] };
     let cands = |t: &str| complete(&line(t), t.chars().count(), &cc).candidates;
-    assert_eq!(cands("lora "), vec!["delete", "export", "list", "train", "use"]);
+    assert_eq!(cands("lora "), vec!["delete", "export", "list", "toolcheck", "train", "use"]);
     assert_eq!(cands("lora tr"), vec!["train"]);
     assert_eq!(cands("lora train --mode "), vec!["balanced", "fast", "quality"]);
     assert_eq!(cands("lora train --kind "), vec!["csv", "jsonl", "text"]);

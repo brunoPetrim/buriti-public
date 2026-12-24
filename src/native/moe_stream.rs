@@ -8,6 +8,14 @@
 //!    use and kept in that LRU (1024 MB when `BURITI_MOE_CACHE_MB` is not set). Whether an expert is repacked depends only on its
 //!    format and shape, never on the state of the cache, so the numbers are those of the eagerly repacked experts.
 //!
+//!  * `BURITI_MOE_PREDICT=1` (D507, implies the prefetch): while layer L is computed, the router of layer L+1 is run on the hidden state of layer L
+//!    (the residual stream changes little from one layer to the next) and the pages of the experts it would choose are hinted to the OS, so the
+//!    disk reads overlap with the computation of layer L. The hint is asynchronous (`PrefetchVirtualMemory`, `madvise`). Decode only; the stats
+//!    count how many of the experts layer L+1 then really chose had been predicted (`pred_hit` / `pred_total`).
+//!  * `BURITI_MOE_PIN=1` (D507): the cache keeps the experts that are used often. An eviction skips the experts in the top quarter by use count
+//!    (at least 2 uses; the counts survive an eviction), unless only such experts are left, so a scan of rarely used experts cannot push the hot
+//!    ones out. Only the cache changes: the bytes of the output do not.
+//!
 //! Prefetch and cache never change a bit of the output. Lazy repack changes which kernel runs (as eager repack does): on x86 the
 //! float summation order differs from the file layout, so compare it with a repacked run, not with a mapped one.
 //! Nothing here has been measured on a model larger than RAM; no speed claim. CPU path only (the GPU uploads the whole stack).
@@ -18,6 +26,22 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use super::{Expert, Model};
+
+thread_local! {
+    /// (layer, experts) predicted by the layer before, on this thread (a token runs its layers one after the other on the calling thread)
+    static PREDICTED: std::cell::RefCell<Option<(usize, Vec<usize>)>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// tests only: (layer that predicted, layer whose router was used, the hidden state, the experts predicted)
+    pub(crate) static PRED_LOG: std::cell::RefCell<Vec<(usize, usize, Vec<f32>, Vec<usize>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn last_prediction() -> Option<(usize, Vec<usize>)> {
+    PREDICTED.with(|p| p.borrow().clone())
+}
 
 const MB: u64 = 1 << 20;
 const DEFAULT_LAZY_MB: u64 = 1024;
@@ -37,6 +61,10 @@ pub(crate) struct Cfg {
     /// byte budget of the expert cache; `None` = no cache
     pub cache_bytes: Option<u64>,
     pub lazy: bool,
+    /// predict and hint the experts of the next layer (decode)
+    pub predict: bool,
+    /// protect the often-used experts from eviction
+    pub pin: bool,
 }
 
 impl Cfg {
@@ -46,7 +74,8 @@ impl Cfg {
         let lazy = on("BURITI_MOE_LAZY_REPACK") && repack_allowed;
         let mb = get("BURITI_MOE_CACHE_MB").and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0);
         let mb = mb.or(if lazy { Some(DEFAULT_LAZY_MB) } else { None });
-        Cfg { prefetch: on("BURITI_MOE_PREFETCH"), cache_bytes: mb.map(|n| n.saturating_mul(MB)), lazy }
+        let predict = on("BURITI_MOE_PREDICT");
+        Cfg { prefetch: on("BURITI_MOE_PREFETCH") || predict, cache_bytes: mb.map(|n| n.saturating_mul(MB)), lazy, predict, pin: on("BURITI_MOE_PIN") }
     }
 
     fn from_env() -> Cfg {
@@ -60,11 +89,15 @@ pub(crate) struct Lru<V> {
     order: BTreeMap<u64, usize>,        // tick -> key
     used: u64,
     tick: u64,
+    /// protect the often-used keys from eviction (`BURITI_MOE_PIN`)
+    pin: bool,
+    /// uses of a key, kept after an eviction
+    freq: HashMap<usize, u64>,
 }
 
 impl<V> Default for Lru<V> {
     fn default() -> Self {
-        Lru { map: HashMap::new(), order: BTreeMap::new(), used: 0, tick: 0 }
+        Lru { map: HashMap::new(), order: BTreeMap::new(), used: 0, tick: 0, pin: false, freq: HashMap::new() }
     }
 }
 
@@ -75,11 +108,26 @@ impl<V> Lru<V> {
 
     fn get(&mut self, key: usize) -> Option<&V> {
         let e = self.map.get_mut(&key)?;
+        *self.freq.entry(key).or_insert(0) += 1;
         self.tick += 1;
         self.order.remove(&e.0);
         e.0 = self.tick;
         self.order.insert(self.tick, key);
         Some(&e.2)
+    }
+
+    /// The use count from which a resident key is protected: the count of the key at a quarter of the list ranked by use, and at least 2.
+    fn hot_threshold(&self) -> u64 {
+        let mut counts: Vec<u64> = self.map.keys().map(|k| self.freq.get(k).copied().unwrap_or(0)).collect();
+        counts.sort_unstable_by(|a, b| b.cmp(a));
+        let top = counts.get(counts.len().saturating_sub(1) / 4).copied().unwrap_or(u64::MAX);
+        top.max(2)
+    }
+
+    fn is_hot(&self, key: usize, threshold: u64) -> bool {
+        // planted 6: the coldest are protected instead of the hottest
+        let f = self.freq.get(&key).copied().unwrap_or(0);
+        if plant() == 6 { f < threshold } else { f >= threshold }
     }
 
     /// Inserts `value` and returns what had to leave.
@@ -88,11 +136,20 @@ impl<V> Lru<V> {
             self.order.remove(&t);
             self.used -= b;
         }
+        *self.freq.entry(key).or_insert(0) += 1;
         let mut out = Vec::new();
         // planted 3: the budget is ignored
         while plant() != 3 && self.used + bytes > budget {
             // planted 2: the most recently used leaves instead of the least
-            let next = if plant() == 2 { self.order.iter().next_back() } else { self.order.iter().next() };
+            let next = if plant() == 2 {
+                self.order.iter().next_back()
+            } else if self.pin {
+                let hot = self.hot_threshold();
+                // the oldest entry that is not protected; when all are protected the oldest leaves anyway
+                self.order.iter().find(|(_, k)| !self.is_hot(**k, hot)).or_else(|| self.order.iter().next())
+            } else {
+                self.order.iter().next()
+            };
             let Some((&t, &k)) = next else { break };
             self.order.remove(&t);
             if let Some((_, b, v)) = self.map.remove(&k) {
@@ -127,6 +184,9 @@ pub(crate) struct Stats {
     pub hint_calls: AtomicU64,
     pub hint_bytes: AtomicU64,
     pub hint_failed: AtomicU64,
+    /// experts chosen by a layer that had been predicted from the layer before, and all experts chosen where a prediction existed
+    pub pred_hit: AtomicU64,
+    pub pred_total: AtomicU64,
 }
 
 /// Per loaded model (it lives in the `Gguf`, so it is dropped with the file it describes).
@@ -138,7 +198,7 @@ pub(crate) struct Stream {
 
 impl Stream {
     pub(crate) fn new(cfg: Cfg) -> Stream {
-        Stream { cfg, lru: Mutex::new(Lru::default()), stats: Stats::default() }
+        Stream { cfg, lru: Mutex::new(Lru { pin: cfg.pin, ..Lru::default() }), stats: Stats::default() }
     }
 
     fn lru(&self) -> std::sync::MutexGuard<'_, Lru<Entry>> {
@@ -151,9 +211,9 @@ impl Stream {
         let g = |a: &AtomicU64| a.load(Relaxed);
         let used = self.lru().used;
         format!(
-            "lookups={} hits={} misses={} evictions={} repacked={} eager={} hint_calls={} hint_mb={:.1} hint_failed={} cache_mb={:.1}",
+            "lookups={} hits={} misses={} evictions={} repacked={} eager={} hint_calls={} hint_mb={:.1} hint_failed={} pred={}/{} cache_mb={:.1}",
             g(&s.lookups), g(&s.hits), g(&s.misses), g(&s.evictions), g(&s.repacked), g(&s.eager), g(&s.hint_calls),
-            g(&s.hint_bytes) as f64 / 1e6, g(&s.hint_failed), used as f64 / 1e6
+            g(&s.hint_bytes) as f64 / 1e6, g(&s.hint_failed), g(&s.pred_hit), g(&s.pred_total), used as f64 / 1e6
         )
     }
 }
@@ -192,6 +252,33 @@ impl Model {
         if !os_prefetch(&self.gguf.mmap, &ranges) {
             s.stats.hint_failed.fetch_add(1, Relaxed);
         }
+    }
+
+    /// Decode only (`BURITI_MOE_PREDICT`): `h` is the hidden state the FFN of layer `li` just read and `actual` the experts it chose. First the
+    /// prediction made one layer earlier is scored against `actual`; then the router of layer `li + 1` is run on `h` and the pages of the
+    /// experts it picks are hinted. Costs one router product per layer, changes no output bit.
+    pub(super) fn moe_predict(&self, li: usize, h: &[f32], actual: &[usize]) {
+        let s = self.moe_stream();
+        if !s.cfg.predict || li == usize::MAX {
+            return;
+        }
+        PREDICTED.with(|p| {
+            if let Some((l, ids)) = p.borrow_mut().take() {
+                if l == li {
+                    s.stats.pred_total.fetch_add(actual.len() as u64, Relaxed);
+                    s.stats.pred_hit.fetch_add(actual.iter().filter(|e| ids.contains(e)).count() as u64, Relaxed);
+                }
+            }
+        });
+        // planted 7: the router of the same layer predicts (not the next one)
+        let target = if plant() == 7 { li } else { li + 1 };
+        let Some(next) = self.layers.get(target).and_then(|l| l.moe.as_ref()) else { return };
+        let c = &self.cfg;
+        let ids: Vec<usize> = super::moe_select(&super::moe_logits(&next.gate_inp, h), c.n_expert_used, c.moe_norm).into_iter().map(|p| p.0).collect();
+        #[cfg(test)]
+        PRED_LOG.with(|l| l.borrow_mut().push((li, target, h.to_vec(), ids.clone())));
+        self.moe_hint(&next.experts, ids.iter().copied());
+        PREDICTED.with(|p| *p.borrow_mut() = Some((li + 1, ids)));
     }
 
     /// `moe_hint` for a batch: every expert that some token uses.

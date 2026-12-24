@@ -38,6 +38,9 @@ mod fim;
 mod fit;
 mod fit_api;
 mod fit_data;
+mod fit_speed; // how slow a model that does not fit in memory will be: an upper bound from the disk (a44)
+#[cfg(test)]
+mod fit_speed_tests;
 mod forced;
 mod fsafe;
 mod gpu;
@@ -66,10 +69,12 @@ mod jinja;
 mod jsonschema;
 mod llama_opts;
 mod lora_api;
+mod connect_api; // one click to connect Claude Code: POST /api/connect/claude-code (a44)
 #[cfg(test)]
 mod quantize_api_tests;
 mod lora_child;
 mod lora_data;
+mod lora_tools;
 mod lora_job;
 mod lora_train_api;
 mod logprobs;

@@ -882,7 +882,8 @@ fn unsupported_models_are_refused_with_a_coded_error() {
     // the base file of another architecture (only its header is read) and an adapter for it
     let r = rig("llama");
     let ad = make_adapter(4, 8.0, 91, 0.4, &[F32], false);
-    for arch in ["gemma2", "starcoder2", "olmoe", "qwen3vl"] {
+    // (olmoe and qwen3moe are adapted since D507: lora_peft_tests.rs)
+    for arch in ["gemma2", "starcoder2", "qwen3vl"] {
         let p = r.f.path(&format!("base-{arch}.gguf"));
         write_base(&base_weights("llama", 92), F32, arch, &p);
         let a = r.f.path("ad.gguf");

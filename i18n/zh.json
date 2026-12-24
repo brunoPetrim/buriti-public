@@ -6,6 +6,7 @@
   "86652664": "macOS Apple M1（虚拟机）",
   "88127799": "引擎可执行文件的路径只能通过 <code>BURITI_ENGINE</code> 修改，不能在网页界面中修改。",
   "98089882": "<strong>更多模型支持工具调用</strong>（自有引擎）：提示词和回答解析器现已覆盖 Hermes 和 Qwen、Llama 3、Qwen XML、Granite 3 和 4.2、MiniCPM5、Laguna、Mistral（Nemo、Ministral、Devstral）、SmolLM3、Phi-4-mini、DeepSeek、GigaChat、gpt-oss 和 Gemma 4 的格式。每个提示词都与 llama.cpp 根据真实模板写出的内容做过对比，并在十个模型上检查了一次真实调用（MiniCPM5 2B、Jan v3.5、SmolLM3、Ministral 3、Gemma 4 E4B、Phi-4-mini、Granite 3.1 和 4.2、Qwen 3.5 4B 以及 Ornith）。因没有足够大的计算机而未运行：Mistral Nemo 12B、GigaChat 10B、gpt-oss 20B、Gemma 4 12B、Laguna 和 Devstral。Buriti 只负责把模型的文本变成调用；工具由你的编辑器或智能体来运行。",
+  "6d45b601": "<strong>较小的新增内容：</strong>API 界面上新增“连接使用 Anthropic API 格式的工具”按钮，例如 Claude Code（会显示将在该工具设置文件中更改的内容，并先做备份；写入后，该工具会改用 Buriti 而不是它平常的服务，直到恢复备份）；为内存放不下的已安装模型新增“估算速度”按钮（根据磁盘速度得出的上限，不是对模型的实测）；带有工具的训练数据，用于 Customize，以及命令 <code>buriti lora toolcheck</code>（仅在合成数据上测试过）；以及会说明有多少提示词 token 是从缓存中复用的 API 响应。",
   "42d59dd9": "Buriti - 在你自己的电脑上(本地)运行 AI 模型，轻巧又私密",
   "dbccfda1": "在你自己的电脑上离线、私密地运行 AI 模型。Buriti 是用 Rust 编写的小型本地服务器，网页界面支持 34 种语言。它可用纯 Rust 自研引擎或 llama.cpp 运行 GGUF、MLX 和 safetensors 模型，内置命令行（Buriti CLI），并为代码编辑器和各类工具提供 OpenAI、Anthropic 和 Ollama 格式的 API。无遥测。",
   "0a4470d6": "跳到正文",
@@ -51,7 +52,7 @@
   "ee6dad51": "服务器、自有推理引擎和构建系统全部是 Rust。没有 Go，没有 cgo，也不需要安装任何系统库：TLS 使用纯 Rust 实现的 <code>rustls</code>。",
   "feca2b01": "文件原地不动",
   "8dbd9bd0": "要使用你已有的模型，只需让 Buriti 指向 <code>.gguf</code> 文件，或指向 MLX 或 safetensors 文件夹。文件就在原处使用：<strong>不会上传，也不会复制</strong>。",
-  "803c1ed1": "<strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上的首轮 CI(2026-12-06)中,该程序还在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上完成构建并运行:首次运行和配置文件夹、通过代理和 TLS 下载、一个视觉模型以及文档搜索均在那里通过,范围以下方所列限制为准。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上，其他人已经在自己的电脑上使用过并且运行正常；该程序尚未在每个系统和每项功能上手动检查过，且 Windows 不在 CI 中。",
+  "2f0261bd": "<strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上,每次推送代码时,该程序都会在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上构建并运行(首轮在 2026-12-06):首次运行和配置文件夹、通过代理和 TLS 下载、真实模型、文档搜索,以及在 Chrome、Firefox 和 Safari 中的各个界面(Chrome 和 Safari 通过了全部检查;Firefox 除 9 项外全部通过,这 9 项源于测试的窗口焦点问题),范围以下方所列限制为准。其他系统上已知的未解决差异:有一个模型在 macOS Apple Silicon 上给出不同的第一个 token,Mac 上的 Metal GPU 路径与 CPU 的结果也有差异。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上,其他人已经在自己的电脑上使用过并且运行正常;该程序尚未在每个系统和每项功能上手动检查过,且 Windows 不在 CI 中。",
   "42b54377": "聊天界面，侧边栏列出历史对话，<strong>静态加密存储</strong>。",
   "4c34693f": "<strong>格式化的回答</strong>（0.6.1 新增）：用围栏标出的代码会显示在带有语言名称和<strong>复制</strong>按钮的方框中，并为 JavaScript、TypeScript、JSON、Go、Rust、Python、Java、PHP、HTML（其中的 <code>&lt;script&gt;</code> 和 <code>&lt;style&gt;</code> 也会着色）、CSS、shell 和 <code>curl</code> 以及 markdown 着色。标题、列表、表格、引用、粗体、斜体和行内代码会按各自样式绘制。每条回答都有<strong>显示原始文本 / 显示格式化内容</strong>切换和<strong>复制消息</strong>按钮。保存和复制的始终是原始文本。模型的文本绝不会被转换为 HTML，链接也无法点击（链接显示为纯文本，后面跟着其地址）。颜色只是阅读辅助，并非完整的解析器：不常见的写法可能得到错误的颜色，但绝不会出现错误的字符。尚未在真实浏览器中或使用屏幕阅读器测试过。",
   "5cdaacbf": "<strong>模型目录</strong>，包含提供方、发布日期、大小、许可证、优势和“最适合”说明，以及“适合你的电脑”的推荐提示。你也可以让 Buriti 指向磁盘上已有的任意 <code>.gguf</code> 文件或 MLX 文件夹。",
@@ -435,5 +436,6 @@
   "x_to_light": "浅色",
   "x_to_dark": "深色",
   "x_switch_light": "切换到浅色主题",
-  "x_switch_dark": "切换到深色主题"
+  "x_switch_dark": "切换到深色主题",
+  "b8460791": "<strong>来自 Hugging Face 工具的适配器（实验性）：</strong>自带引擎现在可以读取 PEFT 格式的 LoRA 适配器（<code>adapter_model.safetensors</code>，旁边放有 <code>adapter_config.json</code>），适用于 Qwen2、Qwen3、Qwen3-MoE、OLMoE、Gemma 3、Phi-3 和 Llama 模型，包括混合专家模型的专家和路由器。一个真实的 OLMoE 专家适配器已成功加载，改变了输出，并且批量处理与逐个 token 处理给出相同结果；但尚未验证它是否做到了其作者训练它去做的事。llama.cpp 仍然只能读取 <code>.gguf</code> 适配器。"
 }

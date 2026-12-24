@@ -400,7 +400,9 @@ async function run(opts) {
 
 // ------------------------------------------------------------------------------------------------------------------ the soak
 async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
-  const N = opts.requests, EVERY = opts.sampleEvery;
+  // `--minutes M` (M > 0): the requests go on for M minutes instead of a fixed count (the long round, D507); N becomes the count that was done
+  let N = opts.requests;
+  const EVERY = opts.sampleEvery, MIN = opts.minutes > 0 ? opts.minutes : 0;
   const home = mk("fr-soak-home");
   const kd = mk("fr-soak-key");
   const a = await startOk({ exe, home, keyFile: path.join(kd, "Buriti", "key.bin"), env: {} });
@@ -475,13 +477,25 @@ async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
     const done = { ok: 0, failed: 0, reasons: {} };
     await rec.step(`${N} chat requests, 2 at a time (half through /api/chat streaming, half through /v1 with the key), RSS sampled every ${EVERY}`, async () => {
       sample("start (model ready, before any request)", 0, rss);
-      let next = 0, finished = 0, nextSample = EVERY;
+      let next = 0, finished = 0, nextSample = EVERY, nextProbe = 400, probing = false;
       const t0 = Date.now();
+      // a fixed prompt at temperature 0, asked again every 400 requests: the answer must stay byte for byte the same (long round only)
+      const probe = { ref: null, n: 0, bad: 0, errors: 0 };
+      const probeOnce = async () => {
+        try {
+          const r = await a.json("POST", "/v1/chat/completions", { messages: [{ role: "user", content: "Name three colors." }], max_tokens: 16, temperature: 0, stream: false }, { auth: false, key, timeoutMs: 600000 });
+          const m = r.status === 200 && r.j && r.j.choices && r.j.choices[0] ? r.j.choices[0].message || {} : null;
+          if (!m) { probe.errors++; return; }
+          const txt = String((m.content || "") + (m.reasoning_content || ""));
+          probe.n++;
+          if (probe.ref === null) probe.ref = txt; else if (txt !== probe.ref) probe.bad++;
+        } catch (e) { probe.errors++; }
+      };
       const lat = [];
       const worker = async () => {
         for (;;) {
           const i = next++;
-          if (i >= N) return;
+          if (MIN > 0 ? Date.now() >= t0 + MIN * 60000 : i >= N) return;
           const t = Date.now();
           let r;
           try { r = await oneRequest(i); } catch (e) { r = { ok: false, why: "exception " + redact(e.message).slice(0, 60) }; }
@@ -489,9 +503,12 @@ async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
           if (r.ok) done.ok++; else { done.failed++; done.reasons[r.why] = (done.reasons[r.why] || 0) + 1; }
           finished++;
           if (finished >= nextSample) { nextSample += EVERY; sample(`after ${finished} requests`, finished, rss); }
+          if (MIN > 0 && finished >= nextProbe && !probing) { probing = true; nextProbe += 400; await probeOnce(); probing = false; }
         }
       };
+      if (MIN > 0) await probeOnce(); // the reference answer, before the load
       await Promise.all([worker(), worker()]);
+      if (MIN > 0) { N = finished; await probeOnce(); F.determinism = { probes: probe.n, mismatches: probe.bad, probe_errors: probe.errors, reference: probe.ref, minutes: MIN }; need(probe.bad === 0 && probe.n >= 2, `the fixed prompt gave another answer ${probe.bad} time(s) in ${probe.n} probes (${probe.errors} probe errors)`); }
       if (rss[rss.length - 1].requests === N) rss[rss.length - 1].label = "end of the requests"; else sample("end of the requests", N, rss);
       lat.sort((x, y) => x - y);
       F.requests = { planned: N, ok: done.ok, failed: done.failed, failure_reasons: done.reasons, wall_seconds_noisy: Math.round((Date.now() - t0) / 1000), latency_ms_noisy: { median: lat[lat.length >> 1], p95: lat[Math.floor(lat.length * 0.95)], max: lat[lat.length - 1] } };
@@ -588,7 +605,7 @@ async function finish(R, out, temps, servers, apps, redact) {
 
 async function main() {
   const exe = arg("bin", process.env.BURITI_BIN || path.join("target", "release", process.platform === "win32" ? "buriti.exe" : "buriti"));
-  const R = await run({ exe, out: arg("out", process.env.BURITI_CI_OUT || "ci-out"), only: arg("only", ""), requests: +arg("requests", "300"), sampleEvery: +arg("sample-every", "50"), downloadTimeoutMin: +arg("download-timeout-min", "25") });
+  const R = await run({ exe, out: arg("out", process.env.BURITI_CI_OUT || "ci-out"), only: arg("only", ""), requests: +arg("requests", "300"), minutes: +arg("minutes", "0"), sampleEvery: +arg("sample-every", "50"), downloadTimeoutMin: +arg("download-timeout-min", "25") });
   console.log(JSON.stringify({ binary: R.binary, summary: R.summary }));
   for (const [name, s] of Object.entries(R.sections)) {
     console.log("== " + name);

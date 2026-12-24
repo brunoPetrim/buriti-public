@@ -53,7 +53,7 @@ fn synth(path: &std::path::Path, cfg: Cfg) -> Model {
 }
 
 fn cfg(prefetch: bool, cache_bytes: Option<u64>, lazy: bool) -> Cfg {
-    Cfg { prefetch, cache_bytes, lazy }
+    Cfg { prefetch, cache_bytes, lazy, ..Cfg::default() }
 }
 
 fn stats(m: &Model) -> &Stats {
@@ -234,4 +234,109 @@ fn moe_stream_run() {
         n_gen as f64 / gen_s,
         m.moe_stream().report()
     );
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------------
+// D507: protection of the often-used experts and the prediction of the next layer. Planted bugs (same variable as above): 6 the cache
+// protects the COLDEST experts instead of the hottest; 7 the prediction runs the router of the layer itself instead of the next one.
+// ------------------------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a44_pin_keeps_the_hot_experts_through_a_scan_of_cold_ones() {
+    for pin in [false, true] {
+        let mut l: Lru<u32> = Lru { pin, ..Lru::default() };
+        // room for four entries of 10 bytes
+        for k in [1usize, 2] {
+            assert!(l.insert(k, 10, k as u32, 40).is_empty());
+        }
+        for _ in 0..5 {
+            for k in [1usize, 2] {
+                assert!(l.get(k).is_some());
+            }
+        }
+        // a scan of thirty experts that are used once each
+        for k in 100..130usize {
+            l.insert(k, 10, k as u32, 40);
+        }
+        assert_eq!(l.contains(1) && l.contains(2), pin, "pin = {pin}: the hot experts must survive the scan exactly when the protection is on");
+        assert!(l.used <= 50, "the budget holds (one entry above at most): {}", l.used);
+    }
+    // when every resident entry is protected the oldest still leaves (the cache never refuses an entry)
+    let mut l: Lru<u32> = Lru { pin: true, ..Lru::default() };
+    for k in 0..3usize {
+        l.insert(k, 10, 0, 30);
+        for _ in 0..4 {
+            l.get(k);
+        }
+    }
+    assert_eq!(l.insert(9, 10, 0, 30), vec![0]);
+}
+
+#[test]
+// (no lazy repack here: it runs another kernel, whose last bits differ from a run on the mapped file, see the header of moe_stream.rs)
+fn a44_predict_and_pin_change_no_bit_and_the_prediction_scores_itself() {
+    let path = tmp_path("moestream-pred");
+    write_moe(&MoeSpec::small(Gt::Q8_0, Gt::Q8_0, Gt::Q4_0, QkNorm::Off), &path);
+    let off = run(&synth(&path, Cfg::default()));
+    for c in [Cfg { predict: true, prefetch: true, ..Cfg::default() }, Cfg { predict: true, prefetch: true, pin: true, cache_bytes: Some(SMALL), lazy: false }, Cfg { pin: true, cache_bytes: Some(SMALL), ..Cfg::default() }] {
+        let m = synth(&path, c);
+        super::PRED_LOG.with(|l| l.borrow_mut().clear());
+        assert_eq!(run(&m), off, "{c:?}");
+        let s = stats(&m);
+        if c.predict {
+            let (hit, total) = (s.pred_hit.load(Relaxed), s.pred_total.load(Relaxed));
+            assert!(total > 0, "{c:?}: nothing was scored: {}", m.moe_stream().report());
+            assert!(hit <= total);
+            // every prediction came from the router of the NEXT layer, run on the hidden state of the layer that predicted
+            let log = super::PRED_LOG.with(|l| l.borrow().clone());
+            assert!(!log.is_empty());
+            for (li, target, h, ids) in log {
+                assert_eq!(target, li + 1, "the prediction of layer {li} must use the router of layer {}", li + 1);
+                let moe = m.layers[target].moe.as_ref().unwrap();
+                let want: Vec<usize> = crate::native::model::moe_select(&crate::native::model::moe_logits(&moe.gate_inp, &h), m.cfg.n_expert_used, m.cfg.moe_norm).into_iter().map(|p| p.0).collect();
+                assert_eq!(ids, want);
+            }
+        } else {
+            assert_eq!(s.pred_total.load(Relaxed), 0, "no prediction without the switch");
+        }
+    }
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn a44_the_new_switches_are_parsed_and_off_by_default() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| move |n: &str| pairs.iter().find(|p| p.0 == n).map(|p| p.1.to_string());
+    assert_eq!(Cfg::parse(env(&[("BURITI_MOE_PREDICT", "1")]), true), Cfg { predict: true, prefetch: true, ..Cfg::default() }, "predict implies the prefetch hints");
+    assert_eq!(Cfg::parse(env(&[("BURITI_MOE_PIN", "1")]), true), Cfg { pin: true, ..Cfg::default() });
+    assert_eq!(Cfg::parse(env(&[("BURITI_MOE_PREDICT", "0"), ("BURITI_MOE_PIN", "")]), true), Cfg::default());
+}
+
+/// With a real file (not run by default): BURITI_TEST_MODEL = a MoE GGUF whose experts the prediction can hint (OLMoE 1B-7B: 64 experts, 8 per
+/// token). Token by token over a prompt and 48 greedy steps with `predict` on, then how many of the experts a layer chose had been predicted from the
+/// layer before (the router of layer L+1 run on the hidden state read by layer L). Chance level is `n_expert_used / n_expert`. Measures the
+/// predictor only: no disk, no speed.
+#[test]
+#[ignore]
+fn a44_real_next_layer_prediction_accuracy() {
+    let Ok(p) = std::env::var("BURITI_TEST_MODEL") else {
+        eprintln!("skipped: set BURITI_TEST_MODEL");
+        return;
+    };
+    let m = synth(std::path::Path::new(&p), Cfg { predict: true, prefetch: true, ..Cfg::default() });
+    let toks: Vec<u32> = (0..24u32).map(|i| 4 + (i * 7 + 3) % 250).collect();
+    let mut s = m.new_session(160);
+    for (i, &t) in toks.iter().enumerate() {
+        m.forward(&mut s, t, i, i + 1 == toks.len());
+    }
+    let mut pos = toks.len();
+    for _ in 0..48 {
+        let t = argmax(&s.logits);
+        m.forward(&mut s, t, pos, true);
+        pos += 1;
+    }
+    let st = stats(&m);
+    let (hit, total) = (st.pred_hit.load(Relaxed), st.pred_total.load(Relaxed));
+    let chance = 100.0 * m.cfg.n_expert_used as f64 / m.cfg.n_expert as f64;
+    eprintln!("RESULT next-layer prediction: {hit} of {total} experts predicted = {:.1}% (chance level {chance:.1}%, {} of {} experts); {}", 100.0 * hit as f64 / total.max(1) as f64, m.cfg.n_expert_used, m.cfg.n_expert, m.moe_stream().report());
+    assert!(total > 0);
 }

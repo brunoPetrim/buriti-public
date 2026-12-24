@@ -138,6 +138,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/resources", get(resources))
         .route("/parallel", get(crate::parallel::plan_handler))
         .route("/fit", get(crate::fit_api::handler))
+        .route("/fit/speed", get(crate::fit_speed::handler))
         .route("/gpu/test", post(crate::gpu_ui::test_handler))
         .route("/vision", get(vision_caps))
         .route("/audio", get(audio_caps))
@@ -190,6 +191,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::imatrix::api::routes())
         // LoRA adapters (D127)
         .merge(crate::lora_api::routes())
+        // one click to connect Claude Code: writes `env` of ~/.claude/settings.json (owner only; A44-CONNECT)
+        .merge(crate::connect_api::routes())
         // the LoRA trainer: data, estimate, training job, adapters (owner only; A24-LORAP1)
         .merge(crate::lora_train_api::routes())
         // named custom models, Modelfile style (loopback only through the network gate; `named_models.rs`)
@@ -270,7 +273,9 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
         .route("/lora.js", get(|| async { js(web!("lora.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
+        .route("/connect.js", get(|| async { js(web!("connect.js")) }))
         .route("/json-answer.js", get(|| async { js(web!("json-answer.js")) }))
+        .route("/fit-speed.js", get(|| async { js(web!("fit-speed.js")) }))
         .route("/favicon.ico", get(favicon))
         .route("/images/{name}", get(image))
         .nest("/api", api)
@@ -583,14 +588,16 @@ async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
     let path = q.path.unwrap_or_default();
     let docs = q.kind.as_deref() == Some("docs");
     let table = q.kind.as_deref() == Some("table");
-    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table))
+    let adapter = q.kind.as_deref() == Some("adapter");
+    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table, adapter))
         .await
         .map_err(err500)?
         .map(Json)
         .map_err(err400)
 }
 
-fn fs_list_blocking(path: &str, docs: bool, table: bool) -> Result<Value, String> {
+/// `adapter`: the files of a LoRA adapter, a llama.cpp `.gguf` or a PEFT `.safetensors` (D507).
+fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool) -> Result<Value, String> {
     let mut entries: Vec<Value> = Vec::new();
 
     if path.is_empty() {
@@ -634,7 +641,7 @@ fn fs_list_blocking(path: &str, docs: bool, table: bool) -> Result<Value, String
         let full = e.path().display().to_string();
         if meta.is_dir() {
             dirs.push(json!({ "name": name, "path": full, "dir": true }));
-        } else if if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
+        } else if if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if adapter { name.to_ascii_lowercase().ends_with(".gguf") || name.to_ascii_lowercase().ends_with(".safetensors") } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
             files.push(json!({ "name": name, "path": full, "dir": false, "size": meta.len() }));
         }
     }

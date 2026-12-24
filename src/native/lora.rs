@@ -37,6 +37,10 @@ use super::{
 };
 use crate::errcode::coded;
 
+/// PEFT (Hugging Face) adapters: `adapter_model.safetensors` + `adapter_config.json`, read into the same `Adapter` (D507).
+#[path = "lora_peft.rs"]
+mod peft;
+
 /// Largest adapter file accepted.
 pub const MAX_FILE_BYTES: u64 = 512 << 20;
 /// Most memory the float matrices of ONE adapter may take.
@@ -47,7 +51,7 @@ pub const SCALE_MAX: f32 = 2.0;
 /// Architectures where the own engine applies adapters.
 /// A25-LORAARCH: also Gemma 3, Phi-3 (and Phi-4-mini), Granite 4.2 (dense) and SmolLM3. Mistral v0.3 is stored as `llama`. The adapter is
 /// applied at the same points of the same forward pass; no engine code differs per architecture.
-pub const OWN_ARCHS: [&str; 7] = ["qwen2", "qwen3", "llama", "gemma3", "phi3", "granite", "smollm3"];
+pub const OWN_ARCHS: [&str; 9] = ["qwen2", "qwen3", "llama", "gemma3", "phi3", "granite", "smollm3", "qwen3moe", "olmoe"];
 /// Phi-3 keeps q, k and v in ONE matrix `attn_qkv` (rows `[q; k; v]`) and gate and up in ONE `ffn_up` (rows `[gate; up]`). A LoRA pair on
 /// such a matrix is cut at load time: every part gets the same A and its own rows of B, which is the same sum as the fused product.
 const FUSED_QKV: Kind = 7;
@@ -156,11 +160,27 @@ pub struct Adapter {
     pub user_scale: f32,
     pub info: Info,
     layers: Vec<[Option<Mat>; 7]>,
+    /// mixture-of-experts parts (PEFT adapters only): one entry per layer, empty for a GGUF adapter
+    moe: Vec<MoeLayer>,
+}
+
+/// The adapted parts of one MoE layer: the router and, per expert, gate, up and down (index 0, 1, 2).
+#[derive(Default)]
+pub struct MoeLayer {
+    pub router: Option<Mat>,
+    pub experts: Vec<[Option<Mat>; 3]>,
 }
 
 impl Adapter {
     pub fn mat(&self, layer: usize, kind: Kind) -> Option<&Mat> {
         self.layers.get(layer).and_then(|l| l[kind].as_ref())
+    }
+    pub fn router(&self, layer: usize) -> Option<&Mat> {
+        self.moe.get(layer)?.router.as_ref()
+    }
+    /// `which`: 0 gate, 1 up, 2 down
+    pub fn expert(&self, layer: usize, e: usize, which: usize) -> Option<&Mat> {
+        self.moe.get(layer)?.experts.get(e)?[which].as_ref()
     }
 }
 
@@ -183,6 +203,26 @@ impl LoraSet {
     pub fn apply(&self, layer: usize, kind: Kind, xs: &[f32], n: usize, out: &mut [f32]) {
         for a in &self.adapters {
             if let Some(m) = a.mat(layer, kind) {
+                m.apply(xs, n, out);
+            }
+        }
+    }
+
+    /// Adds the branch of expert `e` (`which`: 0 gate, 1 up, 2 down) of every adapter that adapts it.
+    #[inline]
+    pub fn apply_expert(&self, layer: usize, e: usize, which: usize, xs: &[f32], n: usize, out: &mut [f32]) {
+        for a in &self.adapters {
+            if let Some(m) = a.expert(layer, e, which) {
+                m.apply(xs, n, out);
+            }
+        }
+    }
+
+    /// Adds the branch of the router of `layer` (the scores of the experts) of every adapter that adapts it.
+    #[inline]
+    pub fn apply_router(&self, layer: usize, xs: &[f32], n: usize, out: &mut [f32]) {
+        for a in &self.adapters {
+            if let Some(m) = a.router(layer) {
                 m.apply(xs, n, out);
             }
         }
@@ -335,7 +375,7 @@ fn check_base(h: &Header, base: &Gguf, own: bool) -> Result<usize, String> {
         return Err(coded("err_lora_arch", &[&h.arch, &barch], format!("The adapter is for the architecture \"{}\" but the model is \"{barch}\".", h.arch)));
     }
     if own && !OWN_ARCHS.contains(&barch.as_str()) {
-        return Err(coded("err_lora_base_arch", &[&barch], format!("The own engine does not apply adapters to the architecture \"{barch}\" yet (supported: qwen2, qwen3, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
+        return Err(coded("err_lora_base_arch", &[&barch], format!("The own engine does not apply adapters to the architecture \"{barch}\" yet (supported: qwen2, qwen3, qwen3moe, olmoe, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
     }
     let n_layer = base.meta.get(&format!("{barch}.block_count")).and_then(Value::as_u64).unwrap_or(0) as usize;
     for p in &h.pairs {
@@ -391,12 +431,18 @@ fn info_of(h: &Header, n_layer: Option<usize>) -> Info {
 /// Reads and checks an adapter file without a model: header, type, alpha, tensor names, types, shapes and size.
 /// (What the llama.cpp engine needs; for it the architecture string is compared with `check_arch`.)
 pub fn inspect(path: &Path) -> Result<Info, String> {
+    if peft::is_peft(path) {
+        return peft::inspect(path, None, true);
+    }
     let h = read_header(path)?;
     Ok(info_of(&h, None))
 }
 
 /// `inspect` plus the comparison with a base model file. `own` selects the own engine's rules.
 pub fn inspect_against(path: &Path, base: &Gguf, own: bool) -> Result<Info, String> {
+    if peft::is_peft(path) {
+        return peft::inspect(path, Some(base), own);
+    }
     let h = read_header(path)?;
     let n = check_base(&h, base, own)?;
     Ok(info_of(&h, Some(n)))
@@ -421,6 +467,9 @@ fn read_values(g: &Gguf, t: &TensorInfo, ty: Dtype) -> Result<Vec<f32>, String> 
 /// Loads an adapter for the own engine and checks it against `base` (the model's GGUF). `user_scale` is the user's scale.
 /// The file is unmapped when this returns.
 pub fn load(path: &Path, base: &Gguf, user_scale: f32) -> Result<Adapter, String> {
+    if peft::is_peft(path) {
+        return peft::load(path, base, user_scale);
+    }
     let h = read_header(path)?;
     let n_layer = check_base(&h, base, true)?;
     let info = info_of(&h, Some(n_layer));
@@ -457,7 +506,7 @@ pub fn load(path: &Path, base: &Gguf, user_scale: f32) -> Result<Adapter, String
             layers[layer][slot] = Some(Mat { rank: r, in_dim: p.in_dim, out_dim: n, a: a.clone(), b: b[r0 * r..(r0 + n) * r].to_vec(), scale });
         }
     }
-    Ok(Adapter { path: path.to_path_buf(), user_scale, info, layers })
+    Ok(Adapter { path: path.to_path_buf(), user_scale, info, layers, moe: Vec::new() })
 }
 
 /// Rows of the fused `attn_qkv` of a base model: (q rows, k or v rows), from its own metadata.
@@ -501,9 +550,20 @@ pub fn live() -> Option<Live> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Valid path of an adapter setting: absolute, `.gguf`, no NUL.
+/// Test only: the plant of the PEFT tests (`BURITI_PLANT_A44_PEFT`); the engine reads it where a bug can be planted in the MoE paths.
+#[cfg(test)]
+pub(crate) fn a44_plant() -> u32 {
+    peft::plant()
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn a44_plant() -> u32 {
+    0
+}
+
+/// Valid path of an adapter setting: absolute, `.gguf` (llama.cpp format) or `.safetensors` (PEFT, own engine only), no NUL.
 pub fn valid_path(p: &str) -> bool {
-    !p.is_empty() && !p.contains('\0') && Path::new(p).is_absolute() && !crate::fsafe::is_non_local_spelling(p) && p.to_ascii_lowercase().ends_with(".gguf")
+    !p.is_empty() && !p.contains('\0') && Path::new(p).is_absolute() && !crate::fsafe::is_non_local_spelling(p) && (p.to_ascii_lowercase().ends_with(".gguf") || p.to_ascii_lowercase().ends_with(".safetensors"))
 }
 
 /// Clamps a user scale to `0..=SCALE_MAX` (NaN becomes 1).

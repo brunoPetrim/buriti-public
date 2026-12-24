@@ -10,6 +10,9 @@
 //! - JSONL: one JSON object per line, either `{"messages": [{"role", "content"}, ...]}` or `{"prompt", "completion"}` (also the aliases
 //!   `instruction`/`question` and `response`/`answer`/`output`). Roles: `system`, `user`, `assistant` (and the common `human`, `gpt`,
 //!   `bot`, `model`). A line that is not valid, or has an unknown role, is skipped and counted.
+//! - JSONL with tools (a44, `lora_tools.rs`): OpenAI `{"messages": [.., {"role":"assistant","tool_calls":[..]}, {"role":"tool",..}], "tools": [..]}` or the
+//!   Hermes / ShareGPT shape `{"conversations": [{"from","value"}], "tools": ".."}`. Kept in a model-independent form; the trainer writes the text with the
+//!   tool-prompt renderer of the engine for the family of the chosen model. A line that cannot be used is skipped and counted in the `bad_tool_rows` warning.
 //! - CSV: two columns, prompt then answer. The delimiter (comma, semicolon or tab) is read from the first line; quotes and quoted
 //!   line breaks follow RFC 4180. A first row of known header words is a header (columns picked by name); otherwise the first two
 //!   columns are used and the first row is data.
@@ -59,7 +62,7 @@ impl Example {
     }
     /// The answer: the text of its last assistant message.
     pub fn answer(&self) -> String {
-        self.msgs.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()).unwrap_or_default()
+        self.msgs.iter().rev().find(|m| m.role == "assistant").map(|m| crate::lora_tools::display_text(&m.content)).unwrap_or_default()
     }
     /// The size in tokens, estimated at one token per four characters plus a few for the markers of each message.
     pub fn approx_tokens(&self) -> usize {
@@ -125,9 +128,18 @@ struct Stats {
     bad_rows: usize,
     first_bad: Option<usize>,
     bad_roles: usize,
+    /// function-calling lines that were not used (a44): how many, the first row, and how many for each reason (`lora_tools::Skip::index`)
+    tool_rows: usize,
+    tool_first: Option<usize>,
+    tool_reasons: [usize; 5],
 }
 
 impl Stats {
+    fn tool_skip(&mut self, row: usize, why: crate::lora_tools::Skip) {
+        self.tool_rows += 1;
+        self.tool_first.get_or_insert(row);
+        self.tool_reasons[why.index()] += 1;
+    }
     fn bad(&mut self, row: usize) {
         self.bad_rows += 1;
         self.first_bad.get_or_insert(row);
@@ -308,6 +320,21 @@ fn parse_jsonl(text: &str, caps: &Caps, st: &mut Stats) -> Vec<Example> {
             st.bad(i + 1);
             continue;
         };
+        // a44: a line with tools (OpenAI or Hermes/ShareGPT shape) is read by lora_tools; the old shapes below are untouched
+        if crate::lora_tools::is_tools_line(o) {
+            match crate::lora_tools::convert(line, &|s| cut_chars(s, caps.max_item_chars)) {
+                Ok((e, cut)) => {
+                    st.truncated += cut;
+                    out.push(e);
+                }
+                Err(why) => {
+                    if !crate::lora_tools::plant(5) {
+                        st.tool_skip(i + 1, why);
+                    }
+                }
+            }
+            continue;
+        }
         let ex = if let Some(ms) = o.get("messages").and_then(Value::as_array) {
             let mut pairs = Vec::new();
             let mut ok = true;
@@ -597,6 +624,14 @@ fn finish(raw: Vec<Example>, caps: &Caps, st: Stats) -> Result<Parsed, DataError
     }
     if st.bad_roles > 0 {
         warnings.push(Warning::new("bad_roles", "lora_warn_roles", json!({ "n": st.bad_roles })));
+    }
+    if st.tool_rows > 0 {
+        let r = st.tool_reasons;
+        warnings.push(Warning::new(
+            "bad_tool_rows",
+            "lora_warn_toolrows",
+            json!({ "n": st.tool_rows, "first": st.tool_first.unwrap_or(0), "no_tools": r[0], "unknown_tool": r[1], "bad_args": r[2], "missing_required": r[3], "bad_shape": r[4] }),
+        ));
     }
     if st.empty_answers > 0 {
         warnings.push(Warning::new("empty_answers", "lora_warn_empty", json!({ "n": st.empty_answers })));

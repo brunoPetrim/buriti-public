@@ -516,6 +516,15 @@ fn plant_lfmfit() -> u8 {
     0
 }
 
+/// Mixture of experts: the share of the experts one token uses (`<arch>.expert_used_count / <arch>.expert_count`), None for a dense model
+/// or when the header does not say (used by `fit_speed`).
+pub fn moe_active_fraction(g: &crate::native::gguf::Gguf) -> Option<f64> {
+    let name = g.meta.get("general.architecture")?.as_str()?.to_string();
+    let n = g.meta.get(&format!("{name}.expert_count"))?.as_u64()?;
+    let used = g.meta.get(&format!("{name}.expert_used_count"))?.as_u64()?;
+    (n > 0 && used > 0 && used <= n).then(|| used as f64 / n as f64)
+}
+
 /// The layout from the header of an open GGUF (metadata only).
 pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let name = g.meta.get("general.architecture")?.as_str()?.to_string();

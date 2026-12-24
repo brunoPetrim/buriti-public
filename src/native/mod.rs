@@ -66,6 +66,8 @@ mod reuse_tests;
 #[cfg(test)]
 mod lora_reuse_tests;
 #[cfg(test)]
+pub(crate) mod a44_reuse_tests;
+#[cfg(test)]
 mod fim_tests;
 #[cfg(test)]
 mod json_tests;
@@ -954,6 +956,35 @@ fn sse_logprobs(kind: Kind, text: &str, finish: Option<&str>, usage: Option<(usi
     Bytes::from(format!("data: {chunk}\n\n"))
 }
 
+/// Tests only: the final block of the stream carries `usage.prompt_tokens_details.cached_tokens` (A44), which is DIFFERENT for a reused and for a fresh
+/// run by design; the tests that compare what a reused run sends with what a fresh run sends compare the text with that number set to 0.
+#[cfg(test)]
+pub(crate) fn norm_cached(s: String) -> String {
+    let key = "\"cached_tokens\":";
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find(key) {
+        out.push_str(&rest[..i + key.len()]);
+        rest = &rest[i + key.len()..];
+        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+        out.push('0');
+        rest = &rest[n..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The last block of a finished answer: `sse_logprobs` plus `usage.prompt_tokens_details.cached_tokens` (A44), the prompt tokens that
+/// were reused instead of computed. Never above the prompt size; 0 when nothing was reused.
+fn sse_final(kind: Kind, finish: &str, prompt: usize, generated: usize, reused: usize, logprobs: Option<serde_json::Value>) -> Bytes {
+    let mut chunk = chunk_json(kind, "", Some(finish), Some((prompt, generated)));
+    chunk["usage"]["prompt_tokens_details"] = json!({ "cached_tokens": reused.min(prompt) });
+    if let Some(l) = logprobs {
+        chunk["choices"][0]["logprobs"] = l;
+    }
+    Bytes::from(format!("data: {chunk}\n\n"))
+}
+
 /// Como `sse`, com a contagem de tokens `(do prompt, gerados)` no campo extra `usage` (só no bloco final):
 /// `openai.rs` a lê e decide se a repassa (`stream_options.include_usage`) ou a soma na resposta única.
 fn sse_usage(kind: Kind, text: &str, finish: Option<&str>, usage: Option<(usize, usize)>) -> Bytes {
@@ -1438,6 +1469,17 @@ fn reusable_prefix(sess: &mut Session, prompt: &[u32], gpu: bool, image_limit: O
     #[cfg(test)]
     {
         common += PLANT_EXTRA_REUSE.with(|c| c.get()); // bug plantado pelos testes: reaproveita tokens demais
+        // A44 plants (`BURITI_PLANT_A44_REUSE`): 10 = the reuse stops early, 11 = the cache survives a different first token,
+        // 12 = the whole old prompt (and its checkpoint) is used past the first difference
+        if crate::openai::reuse_plant(10) {
+            common = common.saturating_sub(40);
+        }
+        if crate::openai::reuse_plant(11) && common == 0 {
+            common = sess.tokens.len();
+        }
+        if crate::openai::reuse_plant(12) {
+            common = sess.tokens.len();
+        }
     }
     let mut common = common.min(prompt.len().saturating_sub(1)); // ao menos o último token é recalculado
     // Qwen3.5 (D167): a recurrent state cannot be cut at `common`; it keeps the live state, restores its checkpoint or starts over
@@ -1891,7 +1933,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
             let _ = tx.blocking_send(sse_logprobs(kind, &rest, None, None, lp.take()));
         }
         // prompt_tokens conta o prompt inteiro, inclusive o prefixo reaproveitado do KV cache (como a OpenAI)
-        let _ = tx.blocking_send(sse_logprobs(kind, "", Some(finish), Some((prompt.len(), generated)), lp));
+        // A44: `common` is the prompt prefix that was NOT recomputed (KV cache, saved conversation, disk prefix, ring checkpoint); reported to API clients
+        let _ = tx.blocking_send(sse_final(kind, finish, prompt.len(), generated, common, lp));
     }
     if let Some(c) = &conv {
         if let Some(s) = crate::convstate::snapshot(c, sess, model.lora_key(), &model.prefix_arch()) {

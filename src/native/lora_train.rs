@@ -1377,8 +1377,10 @@ pub(crate) mod product {
         pub threads: usize,
     }
 
-    fn to_msgs(e: &crate::lora_data::Example) -> Vec<ChatMsg> {
-        e.msgs.iter().map(|m| ChatMsg { role: m.role.clone(), content: m.content.clone() }).collect()
+    /// The chat messages of an example. An ordinary one is its messages as they are; a function-calling one (a44) is written by the planner
+    /// of the chat route for the tool family of THIS model (`lora_tools::render_example`), so the model learns what the engine reads back.
+    fn to_msgs(sup: &crate::tools::ToolSupport, e: &crate::lora_data::Example) -> Result<Vec<ChatMsg>, String> {
+        crate::lora_tools::render_example(sup, e)
     }
 
     /// The contexts the memory plan is computed for (the asked one first).
@@ -1401,11 +1403,12 @@ pub(crate) mod product {
         ctx_check(&c, p.ctx)?;
         let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
         let mk = turn_markers(&g, &tok)?;
+        let sup = tok.tool_support();
         let step = (data.len() / sample.max(1)).max(1);
         let picked: Vec<&crate::lora_data::Example> = data.iter().step_by(step).take(sample).collect();
         let (mut tokens, mut counted, mut skipped, mut cut) = (0u64, 0u64, 0usize, 0usize);
         for e in &picked {
-            let ids = tok.chat_prompt(&to_msgs(e));
+            let ids = tok.chat_prompt(&to_msgs(&sup, e)?);
             if p.ctx > 0 && ids.len() > p.ctx {
                 cut += 1;
             }
@@ -1512,9 +1515,10 @@ pub(crate) mod product {
         ctx_check(&c, p.ctx)?;
         let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
         let mk = turn_markers(&g, &tok)?;
-        let render = |xs: &[crate::lora_data::Example]| -> Vec<Vec<u32>> { xs.iter().map(|e| tok.chat_prompt(&to_msgs(e))).collect() };
-        let (ex, _) = make_examples(&render(&spec.train), &mk, p.ctx, vocab)?;
-        let (vex, _) = make_examples(&render(&spec.valid), &mk, p.ctx, vocab)?;
+        let sup = tok.tool_support();
+        let render = |xs: &[crate::lora_data::Example]| -> Result<Vec<Vec<u32>>, String> { xs.iter().map(|e| Ok(tok.chat_prompt(&to_msgs(&sup, e)?))).collect() };
+        let (ex, _) = make_examples(&render(&spec.train)?, &mk, p.ctx, vocab)?;
+        let (vex, _) = make_examples(&render(&spec.valid)?, &mk, p.ctx, vocab)?;
         if ex.is_empty() {
             return Err(crate::errcode::coded("err_lora_no_answers", &[], "None of the examples has an answer that fits in the context. Raise the context or check the data."));
         }
@@ -1670,6 +1674,54 @@ pub(crate) mod product {
             pos += 1;
         }
         String::from_utf8_lossy(&bytes).trim().to_string()
+    }
+
+    /// What `buriti lora toolcheck` found: the tool family of the model and one score per held-out example.
+    pub struct ToolCheck {
+        pub family: String,
+        pub scores: Vec<crate::lora_tools::CallScore>,
+    }
+
+    /// Function-calling check (a44): for each example of `data` whose first assistant turn calls a function, writes the prompt with the planner of
+    /// the chat route for the tool family of the model, generates greedily (at most `max_new` tokens; with `adapter` the LoRA is attached) and scores the
+    /// text with the parser of the engine. `family` (optional) must equal the family the file's template gives; it is a check, not a switch.
+    /// One example at a time, in this thread. Written from the code of `compare`; not run on a real file by its author.
+    pub fn toolcheck(base: &Path, adapter: Option<&Path>, data: &[crate::lora_data::Example], family: Option<&str>, max_new: usize, cancel: &AtomicBool) -> Result<ToolCheck, String> {
+        supports(base).map_err(|k| crate::errcode::coded("err_lora_arch", &[k], format!("This model cannot be used here ({k}).")))?;
+        let g = Gguf::open(base)?;
+        let tok = crate::native::tokenizer::Tokenizer::from_gguf(&g)?;
+        let mk = turn_markers(&g, &tok)?;
+        let end = *mk.end.last().ok_or("no end-of-turn token")?;
+        drop(g);
+        let sup = tok.tool_support();
+        let fam = crate::lora_tools::family_name(&sup);
+        if matches!(sup, crate::tools::ToolSupport::No(_)) {
+            return Err(crate::errcode::coded("err_lora_tools_family", &[], "This model's chat format has no function calling in Buriti, so it cannot be checked with function-calling examples."));
+        }
+        if let Some(w) = family {
+            if !w.trim().eq_ignore_ascii_case(&fam) {
+                return Err(crate::errcode::coded("err_lora_toolcheck_family", &[w, fam.as_str()], format!("The tool family of this model is \"{fam}\", not \"{w}\".")));
+            }
+        }
+        let mut model = crate::native::model::Model::load_with(base, false)?;
+        if let Some(a) = adapter {
+            let skipped = model.attach_lora(&[(a.to_path_buf(), 1.0)]);
+            if let Some((_, why)) = skipped.first() {
+                return Err(why.clone());
+            }
+        }
+        let mut scores = Vec::new();
+        for ex in data {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let Some(case) = crate::lora_tools::case_of(ex) else { continue };
+            let plan = case.plan(&sup)?;
+            let ids = tok.chat_prompt(&plan.messages);
+            let text = greedy_text(&model, &tok, &ids, end, max_new, cancel);
+            scores.push(crate::lora_tools::score_call(&case.tools, &case.gold, crate::lora_tools::cut_at_stop(&text), &plan.fmt));
+        }
+        Ok(ToolCheck { family: fam, scores })
     }
 
     /// The same question to the base model and to the base model with the adapter, greedy, short, one after the other (the base is

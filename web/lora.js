@@ -50,6 +50,20 @@
     return "";
   }
 
+  // function-calling data (a44): does a JSONL carry `tools` (OpenAI shape) or `<tool_call>` turns with a `tools` list (Hermes / ShareGPT shape)? Looks at
+  // the first lines only; the server decides what is usable and counts the lines it skips.
+  function hasTools(text) {
+    let seen = 0;
+    for (const line of String(text == null ? "" : text).split("\n")) {
+      const l = line.trim();
+      if (!l) continue;
+      if (++seen > 40) break;
+      if (l.charAt(0) !== "{") continue;
+      try { const o = JSON.parse(l); if (o && typeof o === "object" && o.tools != null) return true; } catch (e) { /* a line that is not JSON: the server counts it */ }
+    }
+    return false;
+  }
+
   // the models list: [{id, name, ok, why_key?, size_bytes?}] -> rows; the smallest supported one is the recommended start when sizes are known
   function modelRows(models, t) {
     const list = (Array.isArray(models) ? models : []).map((m) => ({ id: String(m.id), name: m.name || String(m.id), ok: m.ok !== false, why: m.ok !== false ? "" : (m.why_key && t(m.why_key) !== m.why_key ? t(m.why_key) : t("cust_why_generic")), size: m.size_bytes != null ? num(m.size_bytes) : null, rec: false }));
@@ -236,7 +250,7 @@
   }
   const exampleJsonl = (t) => exampleRows(t).map((r) => JSON.stringify(r)).join("\n") + "\n";
 
-  const Logic = { exampleRows, exampleJsonl, EX_ADV, STEPS, GOALS, MODES, LEVELS, STATES, ADV, MAX_FILE, sub, fmtNum, fmtMb, fmtBytes, fmtDur, fmtLoss, baseName, isLive, kindFromName, modelRows, warningText, previewView, validateAdvanced, advErrorText, estimateView, whyNotStart, curveModel, overfitting, curveSummary, statusView, announceFor, stepReady, reachable, errorView, clip };
+  const Logic = { exampleRows, exampleJsonl, EX_ADV, STEPS, GOALS, MODES, LEVELS, STATES, ADV, MAX_FILE, sub, fmtNum, fmtMb, fmtBytes, fmtDur, fmtLoss, baseName, isLive, kindFromName, hasTools, modelRows, warningText, previewView, validateAdvanced, advErrorText, estimateView, whyNotStart, curveModel, overfitting, curveSummary, statusView, announceFor, stepReady, reachable, errorView, clip };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -244,7 +258,7 @@
   const S = {
     step: 1, goal: "format", models: null, model: "", file: null, chats: null, chatPick: new Set(), data: null, dataBusy: false, dataErr: "",
     mode: "balanced", adv: {}, advOpen: false, est: null, estErr: "", estBusy: false, estSeq: 0, ack: false, name: "", started: false,
-    status: null, statusErr: "", checkpoints: [], adapters: null, activeId: null, actErr: "", busy: false, confirm: "", exportAsk: null,
+    toolsFound: false, status: null, statusErr: "", checkpoints: [], adapters: null, activeId: null, actErr: "", busy: false, confirm: "", exportAsk: null,
     example: false, guideOpen: false, cmp: {}, sigs: {}, timers: { est: 0, poll: 0 }, polling: false,
   };
   let root = null, boxes = {};
@@ -459,12 +473,13 @@
   // ---- step 3: data
   function paintData() {
     const dv = previewView(S.data, t);
-    setBlock("data", sig([S.file && S.file.name, S.chats, [...S.chatPick], S.data, S.dataBusy, S.dataErr]), () => {
-      const kids = [h("p", {}, T("cust_data_intro")), h("p", { class: "hint" }, T("cust_data_formats"))];
+    setBlock("data", sig([S.file && S.file.name, S.chats, [...S.chatPick], S.data, S.dataBusy, S.dataErr, S.toolsFound]), () => {
+      const kids = [h("p", {}, T("cust_data_intro")), h("p", { class: "hint" }, T("cust_data_formats")), h("p", { class: "hint", id: "cust-data-tools-hint" }, T("cust_data_tools"))];
       const fi = h("input", { type: "file", id: "cust-file", accept: ".jsonl,.json,.ndjson,.csv,.tsv,.txt,.md" });
       fi.onchange = () => onFile(fi);
       kids.push(h("div", { class: "cust-row" }, h("label", { for: "cust-file" }, T("cust_data_file")), fi, btn("cust-chats-btn", "cust_data_chats", "sec", onChats)));
       if (S.file) kids.push(h("p", { class: "hint", id: "cust-file-name" }, T("cust_data_selected", { name: S.file.name })));
+      if (S.file && S.toolsFound && S.data) kids.push(h("p", { class: "hint", id: "cust-data-tools-found" }, T("cust_data_tools_found")));
       kids.push(h("p", { class: "hint" }, T("cust_data_local")));
       if (S.chats) {
         if (!S.chats.length) kids.push(h("p", { class: "hint", id: "cust-chats-none" }, T("cust_chats_none")));
@@ -522,11 +537,12 @@
     await doPreview({ kind: "chats", name: S.file.name, chat_ids: [...S.chatPick] });
   }
   async function doPreview(body) {
+    S.toolsFound = body.kind === "jsonl" && hasTools(body.text);
     S.dataBusy = true; S.dataErr = ""; S.data = null; S.est = null; paintData(); paintFoot(); paintNav(); paintGuide();
     try {
       S.data = await (await post("/lora/data/preview", body)).json();
       const v = previewView(S.data, t);
-      announce(T("cust_ann_preview", { examples: num(S.data.examples), warnings: v.warnings.length }));
+      announce(T("cust_ann_preview", { examples: num(S.data.examples), warnings: v.warnings.length }) + (S.toolsFound ? " " + T("cust_data_tools_found") : ""));
     } catch (e) { if (!isSession(e)) { S.dataErr = errText(e); announce(S.dataErr); } }
     S.dataBusy = false; paintData(); paintFoot(); paintNav(); paintGuide();
   }

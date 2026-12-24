@@ -407,6 +407,8 @@ pub(crate) fn coded_in_for(kind: &str, e: &str) -> JobErr {
                 "err_lora_ctx_rope" => "err_lora_ctx_rope",
                 "err_lora_compare_crashed" => "err_lora_compare_crashed",
                 "err_lora_inspect_crashed" => "err_lora_inspect_crashed",
+                "err_lora_tools_family" => "err_lora_tools_family",
+                "err_lora_tools_render" => "err_lora_tools_render",
                 _ => {
                     remapped = true;
                     failed_for(kind, "").0

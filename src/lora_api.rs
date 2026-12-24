@@ -45,7 +45,7 @@ fn has_projector(model: &Path) -> bool {
 pub fn check(s: &Settings, paths: &Paths, path: &str) -> Result<Info, String> {
     let p = Path::new(path);
     if !lora::valid_path(path) {
-        return Err(coded("err_lora_path", &[], "Invalid adapter path: use the full path of a .gguf file."));
+        return Err(coded("err_lora_path", &[], "Invalid adapter path: use the full path of a .gguf or .safetensors file."));
     }
     if !p.is_file() {
         return Err(coded("err_lora_missing", &[path], format!("Adapter file not found: {path}")));

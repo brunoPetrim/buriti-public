@@ -24,7 +24,7 @@ fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize, gpu: Op
     while let Ok(b) = rx.try_recv() {
         out.push_str(&String::from_utf8_lossy(&b));
     }
-    out
+    crate::native::norm_cached(out)
 }
 
 fn code_text(n: usize) -> String {

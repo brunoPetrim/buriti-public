@@ -14,7 +14,8 @@ use super::{
     registry::Instance,
 };
 
-pub const USAGE: &str = "buriti lora train|list|export|use|delete ...";
+pub const USAGE: &str = "buriti lora train|list|export|use|delete|toolcheck ...";
+const TOOLCHECK_USAGE: &str = "buriti lora toolcheck --model <file.gguf> --data <file.jsonl> [--adapter <adapter.gguf>] [--family <id>] [--n 50] [--max-tokens 160] [--seed 1]";
 const TRAIN_USAGE: &str = "buriti lora train --model <id|path> --data <file|folder|chats> [--kind jsonl|csv|text] [--mode fast|balanced|quality] [--name <name>] [--epochs <n>] [--rank <n>] [--ctx <n>] [--lr <x>] [--seed <n>] [--yes] | buriti lora train --resume <checkpoint>";
 
 /// The kind of data a file holds, from its extension.
@@ -66,6 +67,15 @@ pub fn warning_text(w: &Value) -> String {
         "bad_roles" => format!("{n} examples have a role that is not system, user or assistant and were skipped"),
         "capped" => format!("only the first {} examples are used", v["max"].as_u64().unwrap_or(0)),
         "too_long" => format!("{n} examples are longer than the context of {} tokens and are cut", v["ctx"].as_u64().unwrap_or(0)),
+        "bad_tool_rows" => format!(
+            "{n} function-calling examples were skipped (the first is row {}): {} without tools, {} calling a tool that is not listed, {} with arguments that are not a JSON object, {} missing a required argument, {} unreadable",
+            v["first"].as_u64().unwrap_or(0),
+            v["no_tools"].as_u64().unwrap_or(0),
+            v["unknown_tool"].as_u64().unwrap_or(0),
+            v["bad_args"].as_u64().unwrap_or(0),
+            v["missing_required"].as_u64().unwrap_or(0),
+            v["bad_shape"].as_u64().unwrap_or(0)
+        ),
         "no_answer_in_ctx" => format!("{n} examples have no answer inside the context and are skipped"),
         other => other.to_string(),
     }
@@ -148,6 +158,7 @@ pub async fn lora(ctx: &mut Ctx, a: Args) -> CliResult {
         "export" => export(ctx, a).await,
         "use" => use_cmd(ctx, a).await,
         "delete" => delete(ctx, a).await,
+        "toolcheck" => toolcheck(ctx, a).await,
         other => Err(CliError::usage(format!("unknown action \"{other}\". Usage: {USAGE}"))),
     }
 }
@@ -271,6 +282,71 @@ async fn follow(ctx: &mut Ctx, c: &Client) -> CliResult {
         }
         tokio::time::sleep(Duration::from_millis(if cfg!(test) { 40 } else { 1500 })).await;
     }
+}
+
+/// `buriti lora toolcheck`: does the model emit TOOL CALLS reliably? Takes the held-out part of a function-calling JSONL (the same deterministic split the
+/// trainer uses, so the examples were not trained on), asks the model for the first call of each example (greedy, one at a time, in this process, no
+/// instance needed) and scores the text with the parser of the engine. Run it without `--adapter` (before) and with it (after).
+async fn toolcheck(ctx: &mut Ctx, a: Args) -> CliResult {
+    a.max(1, TOOLCHECK_USAGE)?;
+    let model_in = a.get("model").ok_or_else(|| CliError::usage(format!("missing --model. Usage: {TOOLCHECK_USAGE}")))?.to_string();
+    let data_in = a.get("data").ok_or_else(|| CliError::usage(format!("missing --data. Usage: {TOOLCHECK_USAGE}")))?.to_string();
+    let adapter = a.get("adapter").map(str::to_string);
+    let family = a.get("family").map(str::to_string);
+    let n = a.num::<usize>("n")?.unwrap_or(50);
+    let max_new = a.num::<usize>("max-tokens")?.unwrap_or(160);
+    let seed = a.num::<u64>("seed")?.unwrap_or(1);
+    if n == 0 || max_new == 0 {
+        return Err(CliError::usage("--n and --max-tokens must be at least 1"));
+    }
+    if !std::path::Path::new(&model_in).is_file() {
+        return Err(CliError::not_found(format!("no such model file: {model_in} (give the path of a .gguf)")));
+    }
+    if let Some(ad) = &adapter {
+        if !std::path::Path::new(ad).is_file() {
+            return Err(CliError::not_found(format!("no such adapter file: {ad} (export one with `buriti lora export <adapter> --format gguf --out <file>`)")));
+        }
+    }
+    let (_, _, text) = read_data(&data_in, Some("jsonl")).await?;
+    let parsed = crate::lora_data::parse("jsonl", &text, &crate::lora_data::Caps::default()).map_err(|e| CliError::fail(e.en))?;
+    for w in &parsed.warnings {
+        ctx.note(&format!("Warning: {}", warning_text(&w.to_json())));
+    }
+    let (_, valid_idx) = crate::lora_data::split_indices(parsed.examples.len(), seed);
+    let held_out = !valid_idx.is_empty();
+    let pool: Vec<crate::lora_data::Example> = if held_out { crate::lora_data::pick(&parsed.examples, &valid_idx) } else { parsed.examples.clone() };
+    let mut cases: Vec<crate::lora_data::Example> = pool.into_iter().filter(|e| crate::lora_tools::case_of(e).is_some()).collect();
+    cases.truncate(n);
+    if cases.is_empty() {
+        return Err(CliError::fail("no example to check: the held-out part of the data has no function-calling example whose first assistant turn calls a function"));
+    }
+    if !held_out {
+        ctx.note("Warning: fewer than 20 examples, so there is no held-out part; the check uses all of them (the model may have trained on them).");
+    }
+    ctx.note(&format!("Loading the model and generating {} answers (greedy, up to {max_new} tokens each); this can take a while on a CPU.", cases.len()));
+    let (m2, a2, f2) = (model_in.clone(), adapter.clone(), family.clone());
+    let res = tokio::task::spawn_blocking(move || {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        crate::native::lora_p0::lora_p1::lora_train::product::toolcheck(std::path::Path::new(&m2), a2.as_deref().map(std::path::Path::new), &cases, f2.as_deref(), max_new, &cancel)
+    })
+    .await
+    .map_err(|e| CliError::fail(format!("the check stopped unexpectedly: {e}")))?
+    .map_err(|e| CliError::fail(crate::errcode::english(&e)))?;
+    let sum = crate::lora_tools::summarize(&res.scores);
+    let mut line = sum.to_json();
+    line["status"] = json!("toolcheck");
+    line["model"] = json!(model_in);
+    line["adapter"] = json!(adapter);
+    line["family"] = json!(res.family);
+    line["held_out"] = json!(held_out);
+    line["max_tokens"] = json!(max_new);
+    if ctx.json {
+        ctx.say_json(&line);
+    } else {
+        ctx.say(&line.to_string());
+        ctx.say(&format!("Tool family: {}; {}\n{}", res.family, if adapter.is_some() { "with the adapter" } else { "base model, no adapter" }, sum.table()));
+    }
+    Ok(())
 }
 
 async fn list(ctx: &mut Ctx, a: Args) -> CliResult {

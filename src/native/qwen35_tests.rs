@@ -912,7 +912,8 @@ fn greedy() -> Sampling {
     Sampling { temperature: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, repeat_penalty: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, seed: None, logprobs: None }
 }
 
-fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> String {
+/// What the engine sent, byte for byte (the A44 reuse tests read `cached_tokens` from it).
+fn go_raw(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> String {
     let (tx, mut rx) = mpsc::channel::<Bytes>(256);
     run(model, sess, prompt.to_vec(), max_new, greedy(), &Stops { texts: &[], ids: &[], suffix: None }, Kind::Text, &tx, None, None, None);
     drop(tx);
@@ -921,6 +922,11 @@ fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> Stri
         out.push_str(&String::from_utf8_lossy(&b));
     }
     out
+}
+
+/// `go_raw` with `cached_tokens` set to 0: the tests that compare a reused run with a fresh one compare the text, and that number differs by design.
+fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> String {
+    crate::native::norm_cached(go_raw(model, sess, prompt, max_new))
 }
 
 fn lcp(a: &[u32], b: &[u32]) -> usize {
@@ -2430,3 +2436,6 @@ fn a40_clef_backbone_planted_bugs_are_caught() {
     drop(m);
     let _ = std::fs::remove_file(&path);
 }
+
+#[path = "qwen35_a44_reuse_tests.rs"]
+mod qwen35_a44_reuse_tests;

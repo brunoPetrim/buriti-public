@@ -294,7 +294,11 @@ pub fn attend_group_capped(
     {
         if hd % 8 == 0 && neon_attn::enabled() {
             // SAFETY: NEON is part of ARMv8 (aarch64); the bounds were checked above and `enabled` ran the self-test.
-            return unsafe { neon_attn::attend_group_neon(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
+            unsafe { neon_attn::attend_group_neon(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
+            if neon_attn::diag_enabled() {
+                neon_attn::diag_compare(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, out);
+            }
+            return;
         }
     }
     attend_group_scalar(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out)

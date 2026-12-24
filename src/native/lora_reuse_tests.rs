@@ -17,7 +17,7 @@ fn go(model: &Model, sess: &mut Session, prompt: &[u32], max_new: usize) -> Stri
     while let Ok(b) = rx.try_recv() {
         out.push_str(&String::from_utf8_lossy(&b));
     }
-    out
+    crate::native::norm_cached(out)
 }
 
 /// What the second request sees, run on a session that the first model filled, against a fresh session of the second model.

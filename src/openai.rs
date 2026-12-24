@@ -475,7 +475,36 @@ pub(crate) fn normalize_usage(v: &Value) -> Option<Value> {
     let p = u.get("prompt_tokens").and_then(Value::as_u64)?;
     let c = u.get("completion_tokens").and_then(Value::as_u64)?;
     let t = u.get("total_tokens").and_then(Value::as_u64).unwrap_or(p + c);
-    Some(json!({ "prompt_tokens": p, "completion_tokens": c, "total_tokens": t }))
+    let mut out = json!({ "prompt_tokens": p, "completion_tokens": c, "total_tokens": t });
+    // A44: prompt tokens served from the cache. The own engine sends `usage.prompt_tokens_details.cached_tokens` (the tokens of the KV
+    // cache, saved conversation or disk prefix it did not recompute); llama-server sends `timings.cache_n` next to the usage. When
+    // neither is there the field is left out (never invented). Never larger than `prompt_tokens`.
+    let cached = u.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens")).and_then(Value::as_u64).or_else(|| v.get("timings").and_then(|t| t.get("cache_n")).and_then(Value::as_u64));
+    if let Some(n) = cached {
+        let n = if reuse_plant(1) {
+            0 // planted: the count is lost
+        } else if reuse_plant(2) {
+            p // planted: everything counts as cached
+        } else {
+            n.min(p)
+        };
+        out["prompt_tokens_details"] = json!({ "cached_tokens": n });
+    }
+    Some(out)
+}
+
+/// Test plants of A44 (`BURITI_PLANT_A44_REUSE=<n>`, read once per process, only under `cfg(test)`).
+pub(crate) fn reuse_plant(n: u32) -> bool {
+    #[cfg(test)]
+    {
+        static V: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        return *V.get_or_init(|| std::env::var("BURITI_PLANT_A44_REUSE").ok().and_then(|v| v.parse().ok())) == Some(n);
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
 }
 
 /// `stream_options.include_usage` do pedido: só com `true` explícito o fluxo ganha o bloco final de `usage`.
@@ -508,7 +537,10 @@ fn stream_chunks(v: &Value, chat: bool, include_usage: bool, mk: &dyn Fn(Vec<Val
         out.push(mk(vec![choice], None));
     }
     if include_usage {
-        if let Some(u) = normalize_usage(v) {
+        if let Some(mut u) = normalize_usage(v) {
+            if reuse_plant(3) {
+                u.as_object_mut().map(|o| o.remove("prompt_tokens_details")); // planted: the final chunk of the stream loses the field
+            }
             out.push(mk(vec![], Some(u)));
         }
     }
@@ -886,7 +918,10 @@ pub(crate) fn tool_stream_chunks(v: &Value, ts: &mut tools::ToolStream, choice: 
         out.push(last);
     }
     if include_usage {
-        if let Some(u) = normalize_usage(v) {
+        if let Some(mut u) = normalize_usage(v) {
+            if reuse_plant(3) {
+                u.as_object_mut().map(|o| o.remove("prompt_tokens_details")); // planted: the final chunk of the stream loses the field
+            }
             out.push(mk(vec![], Some(u)));
         }
     }
@@ -1391,3 +1426,7 @@ mod tests {
 #[cfg(test)]
 #[path = "api_http_tests.rs"]
 mod api_http_tests;
+
+#[cfg(test)]
+#[path = "openai_a44_tests.rs"]
+mod openai_a44_tests;

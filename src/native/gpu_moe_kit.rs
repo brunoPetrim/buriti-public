@@ -49,10 +49,15 @@ impl MoeSpec {
     }
 }
 
-fn mat(s: &mut u64, name: &str, dims: &[usize], ty: Gt, scale: f32) -> Tn {
+/// A hook of the tests that need to change the weights the model is written with (the merged-adapter reference of D507): it sees the
+/// name, the dims and the float values of every matrix before they are encoded.
+pub(crate) type Tweak<'a> = &'a mut dyn FnMut(&str, &[usize], &mut Vec<f32>);
+
+fn mat(s: &mut u64, tw: Tweak, name: &str, dims: &[usize], ty: Gt, scale: f32) -> Tn {
     let n: usize = dims.iter().product();
     let cols = dims[0];
-    let vals: Vec<f32> = (0..n).map(|_| lcg(s) * scale).collect();
+    let mut vals: Vec<f32> = (0..n).map(|_| lcg(s) * scale).collect();
+    tw(name, dims, &mut vals);
     Tn { name: name.to_string(), dims: dims.to_vec(), ty: ty.id(), data: encode_gt(ty, &vals, cols) }
 }
 
@@ -63,6 +68,11 @@ fn norm(s: &mut u64, name: &str, n: usize) -> Tn {
 
 /// Writes the model of `sp` to `path`.
 pub(crate) fn write_moe(sp: &MoeSpec, path: &std::path::Path) {
+    write_moe_with(sp, path, &mut |_, _, _| {})
+}
+
+/// `write_moe` with a hook on the float values of the matrices (see `Tweak`).
+pub(crate) fn write_moe_with(sp: &MoeSpec, path: &std::path::Path, tw: Tweak) {
     let arch = "qwen3moe";
     let mut h = W::default();
     h.str("general.architecture", arch);
@@ -85,14 +95,14 @@ pub(crate) fn write_moe(sp: &MoeSpec, path: &std::path::Path) {
     let w = |cols: usize| 1.7 / (cols as f32).sqrt() * 1.5;
     // the router scores need a spread (std about 2) so the chosen experts are well separated
     let router = 2.0 * 3f32.sqrt() / (e as f32).sqrt();
-    let mut ts = vec![mat(&mut s, "token_embd.weight", &[e, vocab_size(arch)], Gt::F32, w(e))];
+    let mut ts = vec![mat(&mut s, &mut *tw, "token_embd.weight", &[e, vocab_size(arch)], Gt::F32, w(e))];
     for i in 0..sp.n_layer {
         let p = |x: &str| format!("blk.{i}.{x}");
         ts.push(norm(&mut s, &p("attn_norm.weight"), e));
-        ts.push(mat(&mut s, &p("attn_q.weight"), &[e, qd], sp.attn, w(e)));
-        ts.push(mat(&mut s, &p("attn_k.weight"), &[e, kvd], sp.attn, w(e)));
-        ts.push(mat(&mut s, &p("attn_v.weight"), &[e, kvd], sp.attn, w(e)));
-        ts.push(mat(&mut s, &p("attn_output.weight"), &[qd, e], sp.attn, w(qd)));
+        ts.push(mat(&mut s, &mut *tw, &p("attn_q.weight"), &[e, qd], sp.attn, w(e)));
+        ts.push(mat(&mut s, &mut *tw, &p("attn_k.weight"), &[e, kvd], sp.attn, w(e)));
+        ts.push(mat(&mut s, &mut *tw, &p("attn_v.weight"), &[e, kvd], sp.attn, w(e)));
+        ts.push(mat(&mut s, &mut *tw, &p("attn_output.weight"), &[qd, e], sp.attn, w(qd)));
         match sp.qk {
             QkNorm::Off => {}
             QkNorm::PerHead => {
@@ -105,10 +115,10 @@ pub(crate) fn write_moe(sp: &MoeSpec, path: &std::path::Path) {
             }
         }
         ts.push(norm(&mut s, &p("ffn_norm.weight"), e));
-        ts.push(mat(&mut s, &p("ffn_gate_inp.weight"), &[e, sp.ne], Gt::F32, router));
-        ts.push(mat(&mut s, &p("ffn_gate_exps.weight"), &[e, sp.n_ff, sp.ne], sp.gate_up, w(e)));
-        ts.push(mat(&mut s, &p("ffn_up_exps.weight"), &[e, sp.n_ff, sp.ne], sp.gate_up, w(e)));
-        ts.push(mat(&mut s, &p("ffn_down_exps.weight"), &[sp.n_ff, e, sp.ne], sp.down, w(sp.n_ff)));
+        ts.push(mat(&mut s, &mut *tw, &p("ffn_gate_inp.weight"), &[e, sp.ne], Gt::F32, router));
+        ts.push(mat(&mut s, &mut *tw, &p("ffn_gate_exps.weight"), &[e, sp.n_ff, sp.ne], sp.gate_up, w(e)));
+        ts.push(mat(&mut s, &mut *tw, &p("ffn_up_exps.weight"), &[e, sp.n_ff, sp.ne], sp.gate_up, w(e)));
+        ts.push(mat(&mut s, &mut *tw, &p("ffn_down_exps.weight"), &[sp.n_ff, e, sp.ne], sp.down, w(sp.n_ff)));
     }
     ts.push(norm(&mut s, "output_norm.weight", e));
     write_gguf(&h, &ts, path);

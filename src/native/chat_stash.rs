@@ -166,7 +166,7 @@ mod tests {
         while let Ok(b) = rx.try_recv() {
             out.push_str(&String::from_utf8_lossy(&b));
         }
-        out
+        crate::native::norm_cached(out)
     }
 
     fn model(arch: &str) -> Model {

@@ -307,7 +307,7 @@ impl Settings {
         for e in self.lora.iter_mut() {
             e.path = e.path.trim().trim_matches('"').to_string();
             if !crate::native::lora::valid_path(&e.path) {
-                return Err(crate::errcode::coded("err_lora_path", &[], "Invalid adapter path: use the full path of a .gguf file."));
+                return Err(crate::errcode::coded("err_lora_path", &[], "Invalid adapter path: use the full path of a .gguf or .safetensors file."));
             }
             e.scale = crate::native::lora::clamp_scale(e.scale);
             let key = if cfg!(windows) { e.path.to_ascii_lowercase() } else { e.path.clone() };

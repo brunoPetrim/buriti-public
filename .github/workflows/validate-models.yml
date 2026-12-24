@@ -83,6 +83,10 @@ on:
         description: "Diagnostic (2026-12-23, ARM64 only): run the own engine with BURITI_NO_NEON_ATTN=1 (ONLY the NEON attention off, the scalar attention runs; the matrix kernels stay as neon_mode says). The macOS job differs from the Windows golden with every matrix kernel and matches it with everything off (force_generic): if this run matches, the NEON attention is the cause"
         type: boolean
         default: false
+      diag_neon_attn:
+        description: "Diagnostic (2026-12-23, ARM64 only): run the own engine with BURITI_DIAG_NEON_ATTN=1: after every NEON attention call the same call runs through the scalar code and the first calls that differ (shape, values, largest K) are printed in the engine log, then a count. Run it on the macOS job with the NEON attention ON (no_neon_attn off) to see what the Apple core gets wrong (ROADMAP 103). Slow"
+        type: boolean
+        default: false
       no_repack_variant:
         description: "Also run each family model again with BURITI_NO_REPACK=1 (the non-repacked kernels; NOT the scalar path)"
         type: boolean
@@ -149,6 +153,7 @@ jobs:
       BURITI_FORCE_GENERIC: ${{ inputs.force_generic && '1' || '' }}
       BURITI_NEON_MODE: ${{ inputs.neon_mode != 'auto' && inputs.neon_mode || '' }}
       BURITI_NO_NEON_ATTN: ${{ inputs.no_neon_attn && '1' || '' }}
+      BURITI_DIAG_NEON_ATTN: ${{ inputs.diag_neon_attn && '1' || '' }}
       MODELS_GOLDEN_ARGS: ${{ inputs.rope_f64 && '--golden-dir tools/fixtures/models-ropef64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -277,6 +282,7 @@ jobs:
       BURITI_FORCE_GENERIC: ${{ inputs.force_generic && '1' || '' }}
       BURITI_NEON_MODE: ${{ inputs.neon_mode != 'auto' && inputs.neon_mode || '' }}
       BURITI_NO_NEON_ATTN: ${{ inputs.no_neon_attn && '1' || '' }}
+      BURITI_DIAG_NEON_ATTN: ${{ inputs.diag_neon_attn && '1' || '' }}
       MODELS_GOLDEN_ARGS: ${{ inputs.rope_f64 && '--golden-dir tools/fixtures/models-ropef64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

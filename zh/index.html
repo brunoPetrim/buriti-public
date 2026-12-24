@@ -134,7 +134,7 @@
         <p data-i18n="8dbd9bd0">要使用你已有的模型，只需让 Buriti 指向 <code>.gguf</code> 文件，或指向 MLX 或 safetensors 文件夹。文件就在原处使用：<strong>不会上传，也不会复制</strong>。</p>
       </div>
     </div>
-    <div data-i18n="803c1ed1" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上的首轮 CI(2026-12-06)中,该程序还在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上完成构建并运行:首次运行和配置文件夹、通过代理和 TLS 下载、一个视觉模型以及文档搜索均在那里通过,范围以下方所列限制为准。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上，其他人已经在自己的电脑上使用过并且运行正常；该程序尚未在每个系统和每项功能上手动检查过，且 Windows 不在 CI 中。</div>
+    <div data-i18n="2f0261bd" class="note"><strong>状态:</strong>积极开发中。已在 Windows 10 x64 上手动测试。在虚拟机上,每次推送代码时,该程序都会在 <strong>Linux x86-64、Linux ARM64 和 macOS Apple Silicon</strong> 上构建并运行(首轮在 2026-12-06):首次运行和配置文件夹、通过代理和 TLS 下载、真实模型、文档搜索,以及在 Chrome、Firefox 和 Safari 中的各个界面(Chrome 和 Safari 通过了全部检查;Firefox 除 9 项外全部通过,这 9 项源于测试的窗口焦点问题),范围以下方所列限制为准。其他系统上已知的未解决差异:有一个模型在 macOS Apple Silicon 上给出不同的第一个 token,Mac 上的 Metal GPU 路径与 CPU 的结果也有差异。适用于 Windows、Linux 和 macOS 的未签名测试构建已放在下载页面上,其他人已经在自己的电脑上使用过并且运行正常;该程序尚未在每个系统和每项功能上手动检查过,且 Windows 不在 CI 中。</div>
   </div>
 </section>
 
@@ -211,6 +211,8 @@
       <li data-i18n="855f1d98">修复了内置 Whisper 处理长音频以及 Gemma 4 音频输入的问题。在我们用少量音频和小文件做的测试中，它们现在与 whisper.cpp 和 llama.cpp 一致；这并不代表每个文件或语言都已得到验证。</li>
       <li data-i18n="3eab6419">macOS 列表新增七个 MLX 模型，尚未测试。</li>
       <li data-i18n="0bdad250"><strong>音频生成（实验性）：</strong>顶部栏的扬声器按钮会打开“创建音频”界面，用你电脑上的小型语音模型把文本转成 .wav 文件（Kitten TTS 2，支持 16 种语言，以及葡萄牙语的 Canora，Apache 2.0；或 Supertonic 3，支持 31 种语言，OpenRAIL-M，使用限制会在应用中显示），程序也可以调用 <code>POST /v1/audio/speech</code>。文件会被标记为合成语音；请勿用这些声音冒充真人。每种语言的发音是在 Buriti 自身中编写的近似实现，母语者尚未检查；Supertonic 的葡萄牙语带有葡萄牙口音。在其他电脑上的速度未知。</li>
+      <li data-i18n="b8460791"><strong>来自 Hugging Face 工具的适配器（实验性）：</strong>自带引擎现在可以读取 PEFT 格式的 LoRA 适配器（<code>adapter_model.safetensors</code>，旁边放有 <code>adapter_config.json</code>），适用于 Qwen2、Qwen3、Qwen3-MoE、OLMoE、Gemma 3、Phi-3 和 Llama 模型，包括混合专家模型的专家和路由器。一个真实的 OLMoE 专家适配器已成功加载，改变了输出，并且批量处理与逐个 token 处理给出相同结果；但尚未验证它是否做到了其作者训练它去做的事。llama.cpp 仍然只能读取 <code>.gguf</code> 适配器。</li>
+      <li data-i18n="6d45b601"><strong>较小的新增内容：</strong>API 界面上新增“连接使用 Anthropic API 格式的工具”按钮，例如 Claude Code（会显示将在该工具设置文件中更改的内容，并先做备份；写入后，该工具会改用 Buriti 而不是它平常的服务，直到恢复备份）；为内存放不下的已安装模型新增“估算速度”按钮（根据磁盘速度得出的上限，不是对模型的实测）；带有工具的训练数据，用于 Customize，以及命令 <code>buriti lora toolcheck</code>（仅在合成数据上测试过）；以及会说明有多少提示词 token 是从缓存中复用的 API 响应。</li>
       <li data-i18n="d90449f1"><strong>决策模型（实验性）：</strong>决策模型不写文本；你给它一个情境和若干有类型的问题（是或否、选择、评分），它读一遍后为每个答案返回一个概率。Cloudflare 的 Clef-Flash（9B，Apache 2.0，6.7 GB 的文件）是为自有引擎编写的，Clef（27B）和 Clef 2 也已列出，通过 <code>POST /v1/systemone</code> 调用。尚未在真实的 Clef 文件上运行过，概率只是模型的评分，不是保证。</li>
       <li data-i18n="318a1bb6">第一个 MLX 文件夹已在一台真实的 Mac 上手动运行（Apple M1 Pro，Qwen3 4B Instruct 2507，4 位）：回答合理，重复运行时得到相同文本，速度约每秒 11.5 个 token，当时电脑还在做别的事，所以这不是可用于比较的速度。在同一台 Mac 上，一个 GGUF 模型与 Windows 上记录的 token 一致。</li>
       <li data-i18n="b5633f77">在聊天中，回形针按钮会打开一个菜单（搜索你的文档、附加文件、附加图片、询问电子表格），模型列表有<strong>放得下</strong>和<strong>放不下</strong>按钮。“帮助我们”测试组现在也提供实验性模型。</li>

@@ -1,0 +1,110 @@
+# Buriti "validate-soak": MANUAL ONLY (workflow_dispatch), public repository only. It never runs on a push or a pull request.
+#
+# The long round (D507): the RELEASE program under load for a number of MINUTES (default 120) with one tiny catalog model, on ONE runner
+# of your choice, with our own node script (tools/firstrun-validate.js --only soak --minutes N): chat requests 2 at a time (half through
+# /api/chat streaming, half through /v1 with the key), the memory of the process (RSS, and on Linux the anonymous and file parts) sampled
+# every K requests, a fixed prompt at temperature 0 asked again every 400 requests whose answer must stay byte for byte the same, then the
+# swaps by name and the idle unload of the short soak. The report gives the numbers and the slope; "no steady growth" is NOT a proof of
+# no leak, and one run on a shared runner is noise.
+#
+# Security (same rules as ci.yml and validate-firstrun.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by
+# commit hash (copied from validate-firstrun.yml), a timeout on the job and on every long step, no cache of models. NOTHING third-party is
+# executed: the program is built from this repository and the checks are node scripts of this repository. llama.cpp is NOT downloaded here.
+# The only downloads are three tiny GGUF DATA files fetched by the program itself and checked against the SHA-256 of its catalog.
+# Time: build about 10 to 40 minutes + the soak minutes + the swaps; a hosted job stops after 6 hours, so the minutes are limited to 240.
+name: validate-soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes of load (a number, 10 to 240; default 120)"
+        type: string
+        default: "120"
+      runner:
+        description: "Runner"
+        type: choice
+        options: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+        default: ubuntu-latest
+      sample_every:
+        description: "RSS is read every this many requests (a number, 20 to 1000)"
+        type: string
+        default: "100"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-soak-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  soak:
+    name: Soak ${{ inputs.runner }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cargo registry cache (dependency sources only, not target and no models)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the machine
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; rustc -vV; cargo --version; node --version; df -Pk . | tail -1; id -u; echo "HOME=$HOME"; } | tee ci-out/versions.txt
+      - name: Build the RELEASE program (the one under test)
+        timeout-minutes: 70
+        shell: bash
+        run: node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: The long soak of the release program (see the header of tools/firstrun-validate.js)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 300
+        shell: bash
+        env:
+          BURITI_BIN: target/release/buriti
+          SOAK_MINUTES: ${{ inputs.minutes }}
+          SAMPLE_EVERY: ${{ inputs.sample_every }}
+        run: |
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable (the build failed)."; exit 0; fi
+          # the inputs are text: only plain numbers go on the command line
+          case "$SOAK_MINUTES" in ''|*[!0-9]*) SOAK_MINUTES=120 ;; esac
+          case "$SAMPLE_EVERY" in ''|*[!0-9]*) SAMPLE_EVERY=100 ;; esac
+          if [ "$SOAK_MINUTES" -lt 10 ] || [ "$SOAK_MINUTES" -gt 240 ]; then SOAK_MINUTES=120; fi
+          if [ "$SAMPLE_EVERY" -lt 20 ] || [ "$SAMPLE_EVERY" -gt 1000 ]; then SAMPLE_EVERY=100; fi
+          df -Pk . | tail -1
+          node tools/ci-report.js run firstrun_validate -- node tools/firstrun-validate.js --only soak --out ci-out --minutes "$SOAK_MINUTES" --sample-every "$SAMPLE_EVERY"
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: Soak ${{ inputs.runner }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml.
+      - name: Fail the job only if the build failed (a failed step of the validation is a finding and is in the report)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build_release
+        run: node tools/ci-report.js gate

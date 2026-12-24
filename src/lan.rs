@@ -467,6 +467,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/audio", READ),
     ("/api/thinking", READ),
     ("/api/fit", READ),
+    ("/api/fit/speed", OWNER), // reads a file of the disk (A44)
     ("/api/resources", READ),
     ("/api/parallel", READ),
     ("/api/loaded", READ),
@@ -521,6 +522,7 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/photos", OWNER),
     ("/api/imatrix", OWNER),
     ("/api/lora", OWNER),
+    ("/api/connect", OWNER),
     ("/api/named-models", OWNER),
     ("/api/hf", OWNER),
     ("/api/mlx", OWNER),

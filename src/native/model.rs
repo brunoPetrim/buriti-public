@@ -138,6 +138,10 @@ mod loadmem_tests;
 #[cfg(test)]
 #[path = "gpu_moe_kit.rs"]
 pub(crate) mod gpu_moe_kit;
+/// PEFT adapters and the LoRA of the experts and the router of MoE models (D507).
+#[cfg(test)]
+#[path = "lora_peft_tests.rs"]
+mod lora_peft_tests;
 #[cfg(test)]
 #[path = "mxfp4_tests.rs"]
 pub(crate) mod mxfp4_tests;
@@ -1278,6 +1282,23 @@ impl Model {
         }
     }
 
+    /// Adds the LoRA branch of expert `e` (`which`: 0 gate, 1 up, 2 down) of MoE layer `layer` to `out` (D507). `layer` is
+    /// `usize::MAX` for the models that have no adapters (Qwen3.5 and the like), which makes this a no-op.
+    #[inline]
+    fn lora_expert(&self, layer: usize, e: usize, which: usize, xs: &[f32], n: usize, out: &mut [f32]) {
+        if let Some(ls) = &self.lora {
+            ls.apply_expert(layer, e, which, xs, n, out);
+        }
+    }
+
+    /// Adds the LoRA branch of the router of MoE layer `layer` to the scores `out` of the experts (one token).
+    #[inline]
+    fn lora_router(&self, layer: usize, h: &[f32], out: &mut [f32]) {
+        if let Some(ls) = &self.lora {
+            ls.apply_router(layer, h, 1, out);
+        }
+    }
+
     /// Identifies the adapter set (0 = none); a session whose KV cache was computed under another key must not reuse it.
     pub fn lora_key(&self) -> u64 {
         self.lora.as_ref().map_or(0, |l| l.key)
@@ -1296,8 +1317,8 @@ impl Model {
         let mut skipped = Vec::new();
         self.lora = None;
         let arch = self.gguf.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let why_not = (self.sc2.is_some() || self.q35.is_some() || self.q4x.is_some() || self.cfg.n_expert > 0 || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
-            .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
+        let why_not = (self.sc2.is_some() || self.q35.is_some() || self.q4x.is_some() || (self.cfg.n_expert > 0 && !matches!(arch.as_str(), "qwen3moe" | "olmoe")) || self.mrope.is_some() || !lora::OWN_ARCHS.contains(&arch.as_str()))
+            .then(|| crate::errcode::coded("err_lora_base_arch", &[&arch], format!("The own engine does not apply adapters to the architecture \"{arch}\" yet (supported: qwen2, qwen3, qwen3moe, olmoe, llama, gemma3, phi3, granite, smollm3). Use the llama.cpp engine.")));
         let mut loaded = Vec::new();
         for (path, scale) in entries.iter().filter(|(_, s)| *s > 0.0) {
             match why_not.clone().map_or_else(|| lora::load(path, &self.gguf, *scale), Err) {
@@ -1925,7 +1946,7 @@ impl Model {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.ffn_norm, c.eps);
             }
             if let Some(moe) = &l.moe {
-                self.moe_batch(moe, &xn[xo..], rows, &mut tmp[xo..]);
+                self.moe_batch_l(li, moe, &xn[xo..], rows, &mut tmp[xo..]);
                 for (a, d) in x[xo..].iter_mut().zip(&tmp[xo..]) {
                     *a += rs * d;
                 }
@@ -2017,18 +2038,31 @@ impl Model {
 
     /// FFN de uma camada MoE para um token: `out` = soma ponderada dos especialistas escolhidos (ordem de índice).
     fn moe_token(&self, moe: &Moe, h: &[f32], out: &mut [f32]) {
+        self.moe_token_l(usize::MAX, moe, h, out)
+    }
+
+    /// `moe_token` of layer `li`: the adapters of `li` are applied (D507); `usize::MAX` applies none.
+    fn moe_token_l(&self, li: usize, moe: &Moe, h: &[f32], out: &mut [f32]) {
         let c = &self.cfg;
         let (mut gate, mut up, mut down) = (vec![0.0f32; c.n_ff], vec![0.0f32; c.n_ff], vec![0.0f32; c.n_embd]);
         let mut ac_h = ActCache::default(); // a entrada é a mesma para o gate e o up de todos os especialistas
         out.fill(0.0);
-        let picks = moe_select(&moe_logits(&moe.gate_inp, h), c.n_expert_used, c.moe_norm);
+        let mut scores = moe_logits(&moe.gate_inp, h);
+        self.lora_router(li, h, &mut scores);
+        let picks = moe_select(&scores, c.n_expert_used, c.moe_norm);
         self.moe_hint(&moe.experts, picks.iter().map(|p| p.0));
+        self.moe_predict(li, h, &picks.iter().map(|p| p.0).collect::<Vec<_>>());
         for (e, w) in picks {
             let x = self.moe_expert(&moe.experts[e]);
             self.matvec(&x.gate, h, &mut gate, &mut ac_h);
             self.matvec(&x.up, h, &mut up, &mut ac_h);
+            self.lora_expert(li, e, 0, h, 1, &mut gate);
+            self.lora_expert(li, e, 1, h, 1, &mut up);
             silu_mul(&mut gate, &up);
             self.matvec(&x.down, &gate, &mut down, &mut ActCache::default());
+            if lora::a44_plant() != 9 {
+                self.lora_expert(li, e, 2, &gate, 1, &mut down);
+            }
             for (o, d) in out.iter_mut().zip(&down) {
                 *o += w * d;
             }
@@ -2045,11 +2079,21 @@ impl Model {
     /// Como `moe_token` para `n` tokens: agrupa por especialista (um `matmat` por grupo). Os especialistas são percorridos
     /// em ordem de índice, então cada token soma na mesma ordem do caminho de um token (resultado idêntico).
     fn moe_batch(&self, moe: &Moe, xn: &[f32], n: usize, out: &mut [f32]) {
+        self.moe_batch_l(usize::MAX, moe, xn, n, out)
+    }
+
+    /// `moe_batch` of layer `li` (see `moe_token_l`): the same sums in the same order as `n` calls of `moe_token_l`.
+    fn moe_batch_l(&self, li: usize, moe: &Moe, xn: &[f32], n: usize, out: &mut [f32]) {
         let c = &self.cfg;
         let n_embd = c.n_embd;
         let mut users: Vec<Vec<(usize, f32)>> = vec![Vec::new(); c.n_expert];
         for i in 0..n {
-            for (e, w) in moe_select(&moe_logits(&moe.gate_inp, &xn[i * n_embd..(i + 1) * n_embd]), c.n_expert_used, c.moe_norm) {
+            let h = &xn[i * n_embd..(i + 1) * n_embd];
+            let mut scores = moe_logits(&moe.gate_inp, h);
+            if lora::a44_plant() != 8 {
+                self.lora_router(li, h, &mut scores);
+            }
+            for (e, w) in moe_select(&scores, c.n_expert_used, c.moe_norm) {
                 users[e].push((i, w));
             }
         }
@@ -2065,8 +2109,11 @@ impl Model {
             let (mut gate, mut up, mut down) = (vec![0.0f32; m * c.n_ff], vec![0.0f32; m * c.n_ff], vec![0.0f32; m * n_embd]);
             self.matmat(&x.gate, &h, m, c.n_ff, &mut gate);
             self.matmat(&x.up, &h, m, c.n_ff, &mut up);
+            self.lora_expert(li, e, 0, &h, m, &mut gate);
+            self.lora_expert(li, e, 1, &h, m, &mut up);
             gate.par_chunks_mut(c.n_ff).zip(up.par_chunks(c.n_ff)).for_each(|(g, u)| silu_mul(g, u));
             self.matmat(&x.down, &gate, m, n_embd, &mut down);
+            self.lora_expert(li, e, 2, &gate, m, &mut down);
             for (j, &(i, w)) in list.iter().enumerate() {
                 for (o, d) in out[i * n_embd..(i + 1) * n_embd].iter_mut().zip(&down[j * n_embd..(j + 1) * n_embd]) {
                     *o += w * d;
@@ -2231,7 +2278,7 @@ impl Model {
             // ---- feed-forward (SwiGLU, ou GeGLU no Gemma; MoE: os especialistas do token)
             rmsnorm(&mut s.xn, &s.x, &l.ffn_norm, c.eps);
             if let Some(moe) = &l.moe {
-                self.moe_token(moe, &s.xn, &mut s.tmp);
+                self.moe_token_l(li, moe, &s.xn, &mut s.tmp);
                 for (x, d) in s.x.iter_mut().zip(&s.tmp) {
                     *x += c.residual_scale * d;
                 }

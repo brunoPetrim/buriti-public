@@ -291,7 +291,8 @@ fn sample(group: usize, hd: usize, pos: usize, n_kv: usize, seed: u64) -> (Vec<f
 /// the NEON attention off (the scalar path keeps running).
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub fn self_test() -> bool {
-    for (group, hd, pos, cap) in [(3usize, 72usize, 10usize, 0.0f32), (2, 64, 5, 3.0), (1, 24, 0, 0.0)] {
+    // the last two cases have the shapes of real models (Gemma 3: head size 256, 2 query heads per KV head; Llama: 128, 4) and a longer cache
+    for (group, hd, pos, cap) in [(3usize, 72usize, 10usize, 0.0f32), (2, 64, 5, 3.0), (1, 24, 0, 0.0), (2, 256, 37, 0.0), (4, 128, 150, 0.0)] {
         let (n_kv, g) = (2usize, 1usize);
         let kv_dim = n_kv * hd;
         let (q, kc, vc) = sample(group, hd, pos, n_kv, 0x9E37_79B9 ^ (hd as u64 * 31 + pos as u64));
@@ -310,6 +311,57 @@ pub fn self_test() -> bool {
         }
     }
     true
+}
+
+/// Diagnosis (`BURITI_DIAG_NEON_ATTN=1`, only by environment variable): after every NEON attention call the same call runs through the scalar
+/// code and the two outputs are compared; the first calls that differ by more than 1e-4 (relative) are printed with their shape and values,
+/// then a count. It exists to find out WHY the Apple M1 gives another first token than the golden of the other CPUs (ROADMAP 103) with the
+/// real model's data, which the self-test (small synthetic cases) did not reproduce. Slow (a second attention per call): diagnosis only.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub fn diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BURITI_DIAG_NEON_ATTN").map(|v| v == "1").unwrap_or(false))
+}
+
+/// The comparison of `diag_enabled`: `out` is what the NEON kernel just wrote for `group` heads.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub fn diag_compare(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, out: &[f32]) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    static BAD: AtomicUsize = AtomicUsize::new(0);
+    static SHOWN: AtomicUsize = AtomicUsize::new(0);
+    let np = pos + 1;
+    let (mut s2, mut o2) = (vec![0f32; group * np], vec![0f32; group * hd]);
+    super::attend_group_scalar(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, &mut s2, &mut o2);
+    let n = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut worst = (0usize, 0f32);
+    let mut bad = false;
+    for (i, (a, b)) in out[..group * hd].iter().zip(&o2).enumerate() {
+        let d = (a - b).abs() / (1.0 + b.abs());
+        if !a.is_finite() || d > 1e-4 {
+            bad = true;
+        }
+        if !(d <= worst.1) {
+            worst = (i, d);
+        }
+    }
+    if bad {
+        let nb = BAD.fetch_add(1, Ordering::Relaxed) + 1;
+        if SHOWN.fetch_add(1, Ordering::Relaxed) < 10 {
+            let kmax = (0..np).flat_map(|t| kc[t * kv_dim + g * hd..t * kv_dim + (g + 1) * hd].iter()).map(|&h| crate::native::quant::f16_to_f32(h).abs()).fold(0f32, f32::max);
+            eprintln!(
+                "[native] NEON attention DIAG: call {n} differs from the scalar code: pos {pos}, kv head {g}, group {group}, head size {hd}, kv_dim {kv_dim}, scale {scale}, cap {cap}; worst element (head {}, dim {}) neon {} scalar {} (relative diff {}); largest |K| {kmax}; bad calls so far {nb}",
+                worst.0 / hd,
+                worst.0 % hd,
+                out[worst.0],
+                o2[worst.0],
+                worst.1
+            );
+        }
+    } else if n == 1 || n % 20000 == 0 {
+        eprintln!("[native] NEON attention DIAG: {n} calls compared, {} differ (largest relative diff of this call {})", BAD.load(Ordering::Relaxed), worst.1);
+    }
 }
 
 /// Is the NEON attention in use in this process? ARM64 only; decided once (`BURITI_FORCE_GENERIC`, the diagnostic `BURITI_NO_NEON_ATTN=1` and a failed self-test

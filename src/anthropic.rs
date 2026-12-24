@@ -645,6 +645,8 @@ pub struct Assembler {
     reason: &'static str,
     /// (prompt, completion) tokens as the engine counted them
     usage: Option<(u64, u64)>,
+    /// A44: prompt tokens the engine served from its cache (`usage.prompt_tokens_details.cached_tokens`); `None` when it did not say
+    cached: Option<u64>,
     /// prompt tokens counted before the stream started
     announced: Option<u64>,
     chunks: u64,
@@ -673,6 +675,7 @@ impl Assembler {
             early: false,
             reason: "end_turn",
             usage: None,
+            cached: None,
             announced: None,
             chunks: 0,
             tool_error: None,
@@ -688,7 +691,14 @@ impl Assembler {
 
     fn usage_json(&self) -> Value {
         let (p, c) = self.usage.unwrap_or((0, self.chunks));
-        json!({ "input_tokens": p, "output_tokens": c })
+        let mut u = json!({ "input_tokens": p, "output_tokens": c });
+        // A44: `input_tokens` stays the whole prompt (unchanged); `cache_read_input_tokens` says how much of it was reused. The engine has no
+        // notion of cache WRITES (it caches everything it computes, nothing is requested), so `cache_creation_input_tokens` is left out
+        // rather than reported as a made-up number.
+        if let Some(n) = self.cached {
+            u[if crate::openai::reuse_plant(4) { "cache_read_tokens" } else { "cache_read_input_tokens" }] = json!(n.min(p));
+        }
+        u
     }
 
     /// The prompt size counted before the stream starts (see `count_prompt`); `None` when it could not be counted.
@@ -910,6 +920,7 @@ impl Assembler {
         // the token count may come with the last chunk or after it (llama-server)
         if let Some(u) = openai::normalize_usage(v) {
             self.usage = Some((u["prompt_tokens"].as_u64().unwrap_or(0), u["completion_tokens"].as_u64().unwrap_or(0)));
+            self.cached = u["prompt_tokens_details"]["cached_tokens"].as_u64();
         }
         if self.finish.is_some() {
             return out;
@@ -1189,3 +1200,7 @@ pub async fn models_handler(State(st): State<Shared>, headers: HeaderMap) -> Res
 #[cfg(test)]
 #[path = "anthropic_http_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "anthropic_a44_tests.rs"]
+mod anthropic_a44_tests;
