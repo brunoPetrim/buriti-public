@@ -2156,8 +2156,8 @@ pub(super) fn state_lines() -> Vec<String> {
             neon::Mode::Legacy => "legacy (vmull)",
         };
         let fl = match neon_repack::flavor() {
-            Some(neon_repack::ArmFlavor::Mmla) => "smmla (2 or more activations) and sdot (1)",
-            Some(neon_repack::ArmFlavor::Sdot) => "sdot",
+            Some(super::repack::ArmFlavor::Mmla) => "smmla (2 or more activations) and sdot (1)",
+            Some(super::repack::ArmFlavor::Sdot) => "sdot",
             None => "off (the non-repacked NEON kernels run)",
         };
         let sw = super::armperf::switches();
