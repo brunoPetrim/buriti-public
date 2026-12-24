@@ -51,25 +51,83 @@
     return { text: (at > max * 0.5 ? head.slice(0, at + 1) : head).trim(), cut: true };
   }
 
+  // ---------- which language is spoken
+  // the language of the text, by the commonest small words of a few languages; null when it is not clear (then the language of the screen is used).
+  // Returns the code the server takes: "pt-BR" for Portuguese, the two-letter code of the others.
+  const STOP = {
+    en: "the and of to is are was were it that this with for you not have has be as on at by from or can will would there their what which about your they but if so do does".split(" "),
+    pt: "o a os as de da do das dos em no na nos nas um uma uns umas que e é são foi com para por não mais como mas se ao aos você voce seu sua tem têm ser está estão muito também ou já".split(" "),
+    es: "el la los las de del en un una unos unas que y es son fue con para por no más como pero si al usted su sus tiene ser está están muy también o ya".split(" "),
+    fr: "le la les des du de un une et est sont était avec pour par ne pas plus comme mais si au aux vous votre son sa ses il elle ce cette très aussi ou déjà".split(" "),
+    de: "der die das den dem des und ist sind war mit für von nicht mehr wie aber wenn zu ein eine einer einem sie ihr sein sehr auch oder schon".split(" "),
+    it: "il lo la i gli le di del della dei delle in un una e è sono era con per non più come ma se al lei suo sua molto anche o già".split(" "),
+  };
+  function detectLang(text) {
+    const words = String(text || "").toLowerCase().match(/[\p{L}]+/gu) || [];
+    if (words.length < 6) return null;
+    const score = {};
+    for (const [l, list] of Object.entries(STOP)) { const set = new Set(list); score[l] = words.reduce((n, w) => n + (set.has(w) ? 1 : 0), 0); }
+    const r = Object.entries(score).sort((a, b) => b[1] - a[1]);
+    if (r[0][1] < 3 || r[0][1] < r[1][1] * 1.5) return null;
+    return r[0][0] === "pt" ? "pt-BR" : r[0][0];
+  }
+  const baseOf = (l) => String(l || "").replace("_", "-").toLowerCase().split("-")[0];
+  // the code to send for this entry and language, or "" when it does not speak it: an exact code ("pt-BR"); a plain code ("en") also matches the
+  // regional code the entry lists ("en-US", "es-ES": send the entry's own); a Supertonic entry lists plain codes and speaks their regions, like the server
+  function matchLang(e, lang) {
+    const want = String(lang || "").replace("_", "-").toLowerCase();
+    if (!want) return "";
+    const ls = (e.langs || []).map(String);
+    const exact = ls.find((l) => l.toLowerCase() === want);
+    if (exact) return exact;
+    if (!want.includes("-")) { const reg = ls.find((l) => baseOf(l) === want); if (reg) return reg; }
+    if (String(e.id || "").startsWith("supertonic") && ls.some((l) => l.toLowerCase() === baseOf(want))) return lang;
+    return "";
+  }
+  const speaksLang = (e, lang) => !!matchLang(e, lang);
+  const toCode = (ui) => (ui === "pt" ? "pt-BR" : ui || "");
+
   // ---------- which voice speaks
   // the entries of GET /audiogen/models that can speak now; `settings` has speak_model / speak_voice / speak_speed
-  function pick(entries, settings) {
+  // `opts` = { lang: the language of the text (or ""), ui: the language of the screen }; without it the choice ignores languages (the old rule)
+  function pick(entries, settings, opts) {
     const ok = (entries || []).filter((e) => e && e.installed && e.available !== false);
     if (!ok.length) return null;
     const want = settings && settings.speak_model;
-    let e = want ? ok.find((x) => x.id === want) : null;
-    if (!e) { for (const id of PREFERENCE) { e = ok.find((x) => x.id === id); if (e) break; } }
-    if (!e) e = ok[0];
+    let lang = "";
+    let pool = ok;
+    if (opts) {
+      // the language of the text first, then the one of the screen, else whatever is installed
+      for (const l of [opts.lang, toCode(opts.ui)]) {
+        if (!l) continue;
+        const sp = ok.filter((x) => speaksLang(x, l));
+        if (sp.length) { lang = l; pool = sp; break; }
+      }
+    }
+    let e = want ? pool.find((x) => x.id === want) : null;
+    if (!e) { for (const id of PREFERENCE) { e = pool.find((x) => x.id === id); if (e) break; } }
+    if (!e) e = pool[0];
+    if (opts) lang = (lang && matchLang(e, lang)) || (e.langs && e.langs[0]) || "pt-BR";
     const voices = e.voices || [];
     const v = settings && settings.speak_voice ? voices.find((x) => x.id === settings.speak_voice) : null;
     const sp = Number(settings && settings.speak_speed);
-    return { model: e.id, voice: (v || voices[0] || {}).id || "", speed: sp >= 0.5 && sp <= 2 ? Math.round(sp * 100) / 100 : 1 };
+    const out = { model: e.id, voice: (v || voices[0] || {}).id || "", speed: sp >= 0.5 && sp <= 2 ? Math.round(sp * 100) / 100 : 1 };
+    if (opts) out.lang = lang;
+    return out;
   }
 
   // ---------- one speech at a time on the whole page
   let CUR = null;      // { btn, id, audio, url, stopped }
+  // the line next to the button: what is happening (preparing) or what went wrong, so a click always shows a result; announce() repeats it for a screen reader
+  function say(btn, msg, isErr) {
+    const el = btn && btn._status;
+    if (el) { el.textContent = msg || ""; el.hidden = !msg; el.classList.toggle("err", !!isErr); }
+    if (msg) announce(msg);
+  }
   function paint(btn, state) {
     btn.setAttribute("data-state", state);
+    if (btn._status && state !== "idle") { btn._status.textContent = state === "loading" ? T("spk_wait") : ""; btn._status.hidden = state !== "loading"; btn._status.classList.remove("err"); }
+    else if (btn._status && !btn._status.classList.contains("err")) { btn._status.textContent = ""; btn._status.hidden = true; }
     const busy = state === "loading", on = state === "playing";
     btn.setAttribute("aria-pressed", on ? "true" : "false");
     const label = on ? T("spk_stop") : busy ? T("spk_wait") : T("spk_read");
@@ -93,19 +151,20 @@
     if (CUR && CUR.btn === btn) {                      // a second click stops
       const was = CUR;
       if (!was.audio) { try { await post("/audiogen/stop"); } catch (e) { /* the job may be over */ } }
-      end(was, "idle"); announce(T("spk_stopped")); return;
+      end(was, "idle"); say(btn, T("spk_stopped")); return;
     }
     if (CUR) { const old = CUR; if (!old.audio) { try { await post("/audiogen/stop"); } catch (e) { /* ignore */ } } end(old, "idle"); }
     const cur = { btn, id: "", audio: null, url: "", stopped: false };
     CUR = cur; paint(btn, "loading");
     try {
       const cat = await (await api("/audiogen/models")).json();
-      const choice = pick(cat.entries, typeof SETTINGS !== "undefined" ? SETTINGS : {});
-      if (!choice) { end(cur, "idle"); announce(T("spk_need_voice")); return; }
       const lim = limitText(cleanForSpeech(rawText));
-      if (!lim.text) { end(cur, "idle"); announce(T("spk_nothing")); return; }
+      const textLang = detectLang(lim.text);
+      const choice = pick(cat.entries, typeof SETTINGS !== "undefined" ? SETTINGS : {}, { lang: textLang, ui: typeof LANG !== "undefined" ? LANG : "" });
+      if (!choice) { end(cur, "idle"); say(btn, T("spk_need_voice"), true); return; }
+      if (!lim.text) { end(cur, "idle"); say(btn, T("spk_nothing"), true); return; }
       if (lim.cut) announce(T("spk_cut"));
-      const st = await (await post("/audiogen/speak", { model: choice.model, text: lim.text, voice: choice.voice, speed: choice.speed, keep: false })).json();
+      const st = await (await post("/audiogen/speak", { model: choice.model, text: lim.text, voice: choice.voice, lang: choice.lang, speed: choice.speed, keep: false })).json();
       cur.id = st.id;
       for (let i = 0; i < 4000 && !cur.stopped; i++) {                     // about 40 min at most
         await sleep(POLL_MS);
@@ -115,7 +174,7 @@
         if (!job) continue;
         if (job.state === "done") break;
         if (job.state === "error" || job.state === "stopped" || job.state === "failed" || job.error) {
-          if (!cur.stopped) { end(cur, "idle"); if (job.error) announce(typeof tm === "function" ? tm(job.error) : job.error); }
+          if (!cur.stopped) { end(cur, "idle"); if (job.error) say(btn, typeof tm === "function" ? tm(job.error) : job.error, true); }
           return;
         }
       }
@@ -125,12 +184,14 @@
       cur.url = URL.createObjectURL(blob);
       cur.audio = new Audio(cur.url);
       cur.audio.onended = () => { if (CUR === cur) end(cur, "idle"); };
-      cur.audio.onerror = () => { if (CUR === cur) { end(cur, "idle"); announce(T("spk_err")); } };
+      cur.audio.onerror = () => { if (CUR === cur) { end(cur, "idle"); say(btn, T("spk_err"), true); } };
       paint(btn, "playing");
-      const r = cur.audio.play(); if (r && r.catch) r.catch(() => { if (CUR === cur) { end(cur, "idle"); announce(T("spk_err")); } });
+      // the text is clearly in a language that no installed voice speaks: say so (the reading goes on with the voice that was chosen)
+      if (textLang && baseOf(choice.lang) !== baseOf(textLang)) say(btn, T("spk_other_lang"), false);
+      const r = cur.audio.play(); if (r && r.catch) r.catch(() => { if (CUR === cur) { end(cur, "idle"); say(btn, T("spk_err"), true); } });
     } catch (x) {
       if (CUR === cur) end(cur, "idle");
-      if (!isSession(x)) announce(errText(x));
+      if (!isSession(x)) say(btn, errText(x), true);
     }
   }
 
@@ -140,9 +201,11 @@
       // a speaker icon, decorative: the name is on the button
       (() => { const ns = "http://www.w3.org/2000/svg"; const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "16"); svg.setAttribute("height", "16"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
         const p = document.createElementNS(ns, "path"); p.setAttribute("d", "M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"); p.setAttribute("fill", "currentColor"); svg.append(p); return svg; })());
+    const st = h("span", { class: "spk-status", role: "status" }); st.hidden = true;
+    b._status = st;
     paint(b, "idle");
     b.onclick = () => toggle(b, String(getText() || ""));
-    return b;
+    return h("span", { class: "spk-wrap" }, b, st);
   }
 
   // ---------- the settings block (Settings screen): model, voice, speed of the speaker button
@@ -167,7 +230,7 @@
     m.onchange = () => fillVoices(v, SETTINGS_CAT.find((e) => e.id === m.value) || (pick(SETTINGS_CAT, {}) && SETTINGS_CAT.find((e) => e.id === pick(SETTINGS_CAT, {}).model)), "");
   }
 
-  const api_ = { paintSettings, button, cleanForSpeech, limitText, pick, PREFERENCE, MAX_CHARS };
+  const api_ = { paintSettings, button, cleanForSpeech, limitText, pick, detectLang, speaksLang, PREFERENCE, MAX_CHARS };
   if (typeof window !== "undefined") window.Speak = api_;
   if (typeof module !== "undefined" && module.exports) module.exports = api_;
 })();

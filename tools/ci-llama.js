@@ -2,7 +2,7 @@
 // extract it safely, and drive `llama-server` / `llama-bench` over 127.0.0.1. Node only, no packages.
 //
 // Rules this file enforces (owner decision 2026-12-04; they are also written at the top of every compare workflow):
-//   1. only the build named in tools/llama-cpp-ci-manifest.txt (tag b13526) is ever used;
+//   1. only the build named in tools/llama-cpp-ci-manifest.txt (tag b13683) is ever used;
 //   2. downloaded from the official GitHub release over https and verified by SHA-256 AND size against that manifest BEFORE the archive is
 //      read: a different value = refuse and delete the file;
 //   3. the tar members are listed before anything is written: an absolute path, a `..` segment, a link that leaves the folder, a hard link,

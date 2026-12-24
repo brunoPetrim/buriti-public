@@ -298,6 +298,9 @@ async fn battery(ctx: &Ctx, saved: &Settings) {
         j.tick();
     }
     if !j.stopped() {
+        steps::variants::run(ctx, &done).await;
+    }
+    if !j.stopped() {
         let mut api_wanted = !api_ran;
         steps::mlx::run(ctx, &mlx_refs, saved, &mut api_wanted).await;
         if !api_wanted {

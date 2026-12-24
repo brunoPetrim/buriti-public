@@ -393,6 +393,7 @@ async fn the_status_route_tells_the_screen_about_the_fall_back() {
     // nothing yet: the plain status of the engine, no fall back field
     let (code, v) = get("/engine/status").await;
     assert_eq!((code, v["state"].as_str(), v.get("fallback").is_none()), (200, Some("stopped"), true));
+    assert_eq!(v["engine"], "native", "the status names the engine that serves: {v}");
     // start without llama.cpp: refused with the install message, and the status carries it for the screen
     let (code, body) = post("/engine/start").await;
     assert_eq!(code, 400);
@@ -406,6 +407,7 @@ async fn the_status_route_tells_the_screen_about_the_fall_back() {
     assert_eq!(code, 200);
     let (_, v) = get("/engine/status").await;
     assert_eq!(v["fallback"]["kind"], "using_llama");
+    assert_eq!(v["engine"], "llama", "llama.cpp serves while it stands in: {v}");
     assert_eq!(l.llama.starts.load(Ordering::SeqCst), 1);
     let (_, s) = get("/settings").await;
     assert_eq!(s["engine_kind"], "native", "the saved engine is not changed");

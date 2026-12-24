@@ -883,7 +883,7 @@ fn gguf_reader_refuses_malformed_files_without_panicking() {
 #[test]
 fn dtype_table_covers_every_engine_type_once() {
     let mut seen = std::collections::HashSet::new();
-    for id in 0..64u32 {
+    for id in 0..256u32 {
         if let Some(d) = dtype_from_ggml(id) {
             assert_eq!(d.ggml_id(), id);
             assert!(seen.insert(d as usize));

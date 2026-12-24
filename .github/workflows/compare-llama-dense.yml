@@ -1,12 +1,12 @@
 # compare-llama-dense.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
 #
-# (A) The own engine against llama.cpp b13526 on the DENSE models of the README table: Qwen2.5 0.5B, Qwen3 0.6B, Llama 3.2 1B, Gemma 3 1B (Q4_K_M
+# (A) The own engine against llama.cpp b13683 on the DENSE models of the README table: Qwen2.5 0.5B, Qwen3 0.6B, Llama 3.2 1B, Gemma 3 1B (Q4_K_M
 # from the catalog; optionally the F16 file as the float reference, because the project method compares each engine's error against the FLOAT model).
 # One job per model and platform: ubuntu-latest (x86-64 AVX2), ubuntu-24.04-arm (ARM64 NEON), macos-15 (ARM64, 7 GB RAM).
 #
 # RULES OF THE COMPARISON WORKFLOWS (owner decision of 2026-12-04, D164; tools/ci-llama.js enforces the technical ones, and this comment is
 # the same in every compare-llama-*.yml):
-#  1. The ONLY third-party program that runs is the official llama.cpp, build b13526 (the build that was reviewed), and from it ONLY
+#  1. The ONLY third-party program that runs is the official llama.cpp, build b13683 (the build that was reviewed), and from it ONLY
 #     `llama-server` and `llama-bench`, bound to 127.0.0.1 with their own ports. `llama-connect` and every other binary of the package are
 #     refused by name and never started.
 #  2. It is downloaded from the official GitHub release over https and verified by SHA-256 AND size against tools/llama-cpp-ci-manifest.txt
@@ -142,7 +142,7 @@ jobs:
         shell: bash
         timeout-minutes: 90
         run: node tools/ci-report.js run build_tests -- cargo test --locked --bin buriti --no-run
-      - name: "Download and verify llama.cpp b13526, download and verify the model files, run the comparison"
+      - name: "Download and verify llama.cpp b13683, download and verify the model files, run the comparison"
         if: always()
         shell: bash
         timeout-minutes: 140

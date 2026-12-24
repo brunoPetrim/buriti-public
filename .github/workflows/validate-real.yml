@@ -393,6 +393,17 @@ jobs:
           if [ ! -f "$REAL_DATA/q8.ok" ]; then echo "SKIPPED: the 8-bit folder is not verified on disk."; exit 0; fi
           export BURITI_TEST_MLX_DIR="$REAL_DATA/q8"
           node tools/ci-report.js run mlx8_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
+      - name: Real MLX 4-bit and 8-bit of the same model in ONE process, interleaved, 5 rounds (ROADMAP 102; a ratio per round, never a speed claim)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        env:
+          BURITI_TEST_MLX: "1"
+        run: |
+          if [ ! -f "$REAL_DATA/q4.ok" ] || [ ! -f "$REAL_DATA/q8.ok" ]; then echo "SKIPPED: the 4-bit and the 8-bit folders are not both verified on disk."; exit 0; fi
+          export BURITI_TEST_MLX_DIR="$REAL_DATA/q4" BURITI_TEST_MLX_DIR8="$REAL_DATA/q8"
+          node tools/ci-report.js run mlx_paired -- cargo test --locked hfmodel::real_tests::mlx_paired_prefill_4bit_vs_8bit -- --ignored --exact --nocapture --test-threads=1
       - name: Real GGUF in the own engine, batch prefill == token by token on real weights (D153 NEON kernels with real Q4_K/Q6_K data)
         if: always()
         continue-on-error: true

@@ -110,5 +110,102 @@ test("the report carries the fields on top (JSON and human line), from fake read
   assert.ok(at > 0 && at < 6, "the CPU line is in the first lines, before the machine section");
 });
 
+// ---- a47: the extra facts (caches, P/E cores, cgroup limit, swap, free RAM and disk, clock)
+const KiB = 1024, MiB = 1024 * 1024;
+test("parsers of the extra facts: sizes, cgroup limits (v2 'max', v1 huge number), meminfo, macOS swap; junk is null", () => {
+  assert.strictEqual(M.parseCacheSize("32K\n"), 32 * KiB);
+  assert.strictEqual(M.parseCacheSize("32768K"), 32 * MiB);
+  assert.strictEqual(M.parseCacheSize("32M"), 32 * MiB);
+  assert.strictEqual(M.parseCacheSize("0K"), null);
+  assert.strictEqual(M.parseCacheSize("big"), null);
+  assert.strictEqual(M.parseCacheSize(null), null);
+  assert.deepStrictEqual(M.parseCgroupLimit("max\n"), { bytes: null, unlimited: true });
+  assert.deepStrictEqual(M.parseCgroupLimit("7516192768\n"), { bytes: 7516192768, unlimited: false });
+  assert.deepStrictEqual(M.parseCgroupLimit("9223372036854771712"), { bytes: null, unlimited: true });
+  assert.deepStrictEqual(M.parseCgroupLimit(""), { bytes: null, unlimited: null });
+  assert.deepStrictEqual(M.parseCgroupLimit("lots"), { bytes: null, unlimited: null });
+  assert.strictEqual(M.parseMeminfoKb("MemTotal: 100 kB\nSwapTotal:   2097148 kB\n", "SwapTotal"), 2097148 * KiB);
+  assert.strictEqual(M.parseMeminfoKb("SwapTotal: 0 kB\n", "SwapTotal"), 0);
+  assert.strictEqual(M.parseMeminfoKb("nothing", "SwapTotal"), null);
+  assert.strictEqual(M.parseSwapUsage("total = 1024.00M  used = 3.00M  free = 1021.00M  (encrypted)"), 1024 * MiB);
+  assert.strictEqual(M.parseSwapUsage("garbage"), null);
+});
+
+test("Linux extra facts from fake /sys and /proc files; swap of 0 is a measurement, an absent file is null", () => {
+  const files = {
+    "/sys/devices/system/cpu/cpu0/cache/index0/size": "64K\n", "/sys/devices/system/cpu/cpu0/cache/index0/level": "1\n", "/sys/devices/system/cpu/cpu0/cache/index0/type": "Data\n",
+    "/sys/devices/system/cpu/cpu0/cache/index1/size": "64K\n", "/sys/devices/system/cpu/cpu0/cache/index1/level": "1\n", "/sys/devices/system/cpu/cpu0/cache/index1/type": "Instruction\n",
+    "/sys/devices/system/cpu/cpu0/cache/index2/size": "1024K\n", "/sys/devices/system/cpu/cpu0/cache/index2/level": "2\n", "/sys/devices/system/cpu/cpu0/cache/index2/type": "Unified\n",
+    "/sys/devices/system/cpu/cpu0/cache/index3/size": "32M\n", "/sys/devices/system/cpu/cpu0/cache/index3/level": "3\n", "/sys/devices/system/cpu/cpu0/cache/index3/type": "Unified\n",
+    "/sys/fs/cgroup/memory.max": "max\n",
+    "/proc/meminfo": "MemTotal: 16000000 kB\nMemAvailable:   12582912 kB\nSwapTotal:             0 kB\n",
+    "/proc/cpuinfo": "processor : 0\ncpu MHz\t\t: 2445.426\n",
+    "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq": "3500000\n",
+  };
+  const d = { ...deps("linux", "x64", files, {}), freemem: 1, freeDiskBytes: (p) => (p === "/work" ? 30 * 2 ** 30 : null), cwd: "/work" };
+  const f = M.collectExtraFacts(d);
+  assert.deepStrictEqual([f.cache_l1d_bytes, f.cache_l1i_bytes, f.cache_l2_bytes, f.cache_l3_bytes], [64 * KiB, 64 * KiB, MiB, 32 * MiB]);
+  assert.strictEqual(f.cgroup_memory_limit_bytes, null);
+  assert.strictEqual(f.cgroup_memory_unlimited, true);
+  assert.strictEqual(f.swap_total_bytes, 0);
+  assert.strictEqual(f.free_ram_bytes, 12582912 * KiB, "MemAvailable wins over os.freemem");
+  assert.strictEqual(f.free_disk_bytes, 30 * 2 ** 30);
+  assert.strictEqual(f.cpu_mhz_now, 2445);
+  assert.strictEqual(f.cpu_mhz_max, 3500);
+  assert.strictEqual(f.performance_cores, null);
+  // a v1 cgroup with a real limit, nothing else readable: everything else null, no throw
+  const g = M.collectExtraFacts({ ...deps("linux", "arm64", { "/sys/fs/cgroup/memory/memory.limit_in_bytes": "4294967296\n" }, {}), freemem: 5 * MiB });
+  assert.strictEqual(g.cgroup_memory_limit_bytes, 4294967296);
+  assert.strictEqual(g.cgroup_memory_unlimited, false);
+  assert.strictEqual(g.cache_l2_bytes, null);
+  assert.strictEqual(g.swap_total_bytes, null);
+  assert.strictEqual(g.free_ram_bytes, 5 * MiB, "no /proc/meminfo: os.freemem");
+  assert.strictEqual(g.free_disk_bytes, null);
+});
+
+test("macOS extra facts from fake sysctl: P and E cores, caches, swap; Apple Silicon has no clock key", () => {
+  const keys = { "sysctl -n hw.l1dcachesize": "65536", "sysctl -n hw.l1icachesize": "131072", "sysctl -n hw.l2cachesize": "4194304", "sysctl -n hw.perflevel0.physicalcpu": "4", "sysctl -n hw.perflevel1.physicalcpu": "4", "sysctl -n vm.swapusage": "total = 2048.00M  used = 0.00M  free = 2048.00M  (encrypted)" };
+  const f = M.collectExtraFacts({ ...deps("darwin", "arm64", {}, keys), freemem: 3 * 2 ** 30, freeDiskBytes: () => { throw new Error("boom"); } });
+  assert.deepStrictEqual([f.cache_l1d_bytes, f.cache_l1i_bytes, f.cache_l2_bytes, f.cache_l3_bytes], [65536, 131072, 4194304, null]);
+  assert.deepStrictEqual([f.performance_cores, f.efficiency_cores], [4, 4]);
+  assert.strictEqual(f.swap_total_bytes, 2048 * MiB);
+  assert.strictEqual(f.cpu_mhz_now, null);
+  assert.strictEqual(f.free_ram_bytes, 3 * 2 ** 30);
+  assert.strictEqual(f.free_disk_bytes, null, "a failing reader is null, not a crash");
+  // every key printing "0" (a runner that reports nothing) is null for caches and cores
+  const z = M.collectExtraFacts(deps("darwin", "arm64", {}, Object.fromEntries(Object.keys(keys).map((k) => [k, "0"]))));
+  assert.strictEqual(z.cache_l2_bytes, null);
+  assert.strictEqual(z.performance_cores, null);
+  // Windows: nothing readable, everything null
+  const w = M.collectExtraFacts({ platform: "win32", arch: "x64", cpus: [], totalmem: 1, readFile: () => null, run: () => null });
+  assert.ok(Object.values(w).every((v) => v === null));
+});
+
+test("the report carries machine.facts: from machine_start.json when it exists (job start), else at report time; renders the lines", () => {
+  const R = require("./ci-report.js");
+  const dd = { ...deps("linux", "arm64", { "/proc/cpuinfo": fx("cpuinfo-neoverse-n2.txt"), "/proc/meminfo": "MemAvailable: 1000 kB\nSwapTotal: 0 kB\n" }, {}), freemem: 1, cwd: "." };
+  const d0 = fs.mkdtempSync(path.join(require("os").tmpdir(), "bci-fact0-"));
+  const r0 = R.buildReport(d0, {}, dd);
+  assert.strictEqual(r0.machine.facts.measured_when, "report time");
+  assert.strictEqual(r0.machine.facts.free_ram_bytes, 1000 * KiB);
+  const d1 = fs.mkdtempSync(path.join(require("os").tmpdir(), "bci-fact1-"));
+  fs.writeFileSync(path.join(d1, "machine_start.json"), JSON.stringify({ schema: "buriti-machine-start/1", measured_at: "2026-12-24T10:00:00.000Z", facts: { free_ram_bytes: 9 * 2 ** 30, free_disk_bytes: 40 * 2 ** 30, swap_total_bytes: 0, cache_l2_bytes: 123 } }));
+  const r1 = R.buildReport(d1, {}, dd);
+  assert.strictEqual(r1.machine.facts.measured_when, "job start");
+  assert.strictEqual(r1.machine.facts.free_ram_bytes, 9 * 2 ** 30, "the START value, not the report-time one");
+  assert.strictEqual(r1.machine.facts.free_ram_bytes_at_report, 1000 * KiB);
+  assert.strictEqual(r1.machine.facts.free_disk_bytes, 40 * 2 ** 30);
+  assert.strictEqual(r1.machine.facts.swap_total_bytes, 0);
+  assert.strictEqual(r1.machine.facts.cache_l2_bytes, 123);
+  const md = R.renderMd(r1);
+  assert.match(md, /- Caches: L1d \?, L1i \?, L2 0 KiB, L3 \?; cores: performance \?, efficiency \?/);
+  assert.match(md, /- Memory \(job start\): free RAM 9\.0 GiB, swap 0\.0 MiB, container limit \?, free disk of the work folder 40\.0 GiB/);
+  // a damaged start file falls back to the report-time facts, never a crash
+  const d2 = fs.mkdtempSync(path.join(require("os").tmpdir(), "bci-fact2-"));
+  fs.writeFileSync(path.join(d2, "machine_start.json"), "{nope");
+  assert.strictEqual(R.buildReport(d2, {}, dd).machine.facts.measured_when, "report time");
+  assert.ok(R.verifyBlock(R.renderBlock(r1).block).ok);
+});
+
 // Planted bugs (2026-12-09, each removed afterwards): `b * 8` -> `b` in parseSveBytes (6 tests fail), the N2 part name swapped to V3 (4 fail),
 // the avx512 word filter broken (2 fail).

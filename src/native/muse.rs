@@ -31,11 +31,14 @@ pub(crate) struct Ids {
     pub message: u32,
     pub eom: u32,
     pub eot: u32,
+    /// the pre-tokenizer `inkling2` (the real Muse Glimmer 1.5 file) has NO beginning-of-text token (llama.cpp: `special_bos_id = LLAMA_TOKEN_NULL`), so the
+    /// template's `{{bos_token}}` is empty and the prompt starts with `<|start|>`
+    pub no_bos: bool,
 }
 
 impl Ids {
     pub(crate) fn from_lookup(find: impl Fn(&str) -> Option<u32>) -> Option<Ids> {
-        Some(Ids { bos: find("<|begin_of_text|>")?, start: find("<|start|>")?, message: find("<|message|>")?, eom: find("<|eom|>")?, eot: find("<|eot|>")? })
+        Some(Ids { bos: find("<|begin_of_text|>")?, start: find("<|start|>")?, message: find("<|message|>")?, eom: find("<|eom|>")?, eot: find("<|eot|>")?, no_bos: false })
     }
 
     /// Ids that must never come out of user text.
@@ -52,6 +55,18 @@ pub(crate) enum MSeg {
 
 const IDENTITY: &str = "You are an open source large language model trained by Meta Superintelligence Labs";
 const CUTOFF: &str = "Knowledge cutoff: 2026-02-28.";
+
+/// The local date as YYYY-MM-DD (a fixed one in the tests, so that the expected prompts do not change from day to day).
+fn today_iso() -> String {
+    #[cfg(test)]
+    {
+        "2026-12-24".to_string()
+    }
+    #[cfg(not(test))]
+    {
+        super::gptoss::harmony::iso_date(super::tokenizer::local_unix_now())
+    }
+}
 /// The recipient block of a request without tools.
 const RECIPIENTS: &str = concat!(
     "Use the appropriate recipient for each message:\n\n",
@@ -82,7 +97,7 @@ fn strength(effort: Option<&str>) -> u32 {
 }
 
 pub(crate) fn render(ids: &Ids, msgs: &[ChatMsg], effort: Option<&str>) -> Vec<MSeg> {
-    let mut segs = vec![MSeg::Special(ids.bos)];
+    let mut segs = if ids.no_bos { Vec::new() } else { vec![MSeg::Special(ids.bos)] };
     fn text(segs: &mut Vec<MSeg>, t: &str) {
         match segs.last_mut() {
             Some(MSeg::Text(s)) => s.push_str(t),
@@ -108,7 +123,8 @@ pub(crate) fn render(ids: &Ids, msgs: &[ChatMsg], effort: Option<&str>) -> Vec<M
         }
         _ => (String::new(), msgs),
     };
-    let mut parts: Vec<String> = vec![IDENTITY.to_string(), CUTOFF.to_string()];
+    // the template writes the date of today (strftime_now, llama.cpp b13683: "Current date: 2026-12-24.") after the cutoff, before the instructions
+    let mut parts: Vec<String> = vec![IDENTITY.to_string(), CUTOFF.to_string(), format!("Current date: {}.", today_iso())];
     if !instructions.is_empty() {
         parts.push(instructions.clone());
     }
@@ -143,18 +159,61 @@ enum State {
     Idle,
 }
 
-/// Streaming splitter of the model's output: `to=self` messages are reasoning, everything else is content.
-pub(crate) struct Splitter {
+/// The output splitter of the model in use: Muse Glimmer (`to=self` messages) or Inkling 2 (`<|content_thinking|>` blocks, `super::model::inkling2::chat`).
+/// `native/mod.rs` drives both through the same four calls.
+pub(crate) enum Splitter {
+    Muse(MuseSplitter),
+    Inkling(super::model::inkling2::chat::Splitter),
+}
+
+impl Splitter {
+    /// `in_body`: the prompt already ends with `<|message|>` of the final answer (constrained output). Muse Glimmer.
+    pub(crate) fn new(ids: Ids, in_body: bool) -> Splitter {
+        Splitter::Muse(MuseSplitter::new(ids, in_body))
+    }
+
+    pub(crate) fn is_control(&self, id: u32) -> bool {
+        match self {
+            Splitter::Muse(s) => s.is_control(id),
+            Splitter::Inkling(s) => s.is_control(id),
+        }
+    }
+
+    pub(crate) fn push_special(&mut self, id: u32) {
+        match self {
+            Splitter::Muse(s) => s.push_special(id),
+            Splitter::Inkling(s) => s.push_special(id),
+        }
+    }
+
+    pub(crate) fn push_text(&mut self, t: &str) -> Option<Delta> {
+        match self {
+            Splitter::Muse(s) => s.push_text(t),
+            Splitter::Inkling(s) => s.push_text(t),
+        }
+    }
+
+    /// The text to show at the end when the model never wrote a header.
+    pub(crate) fn flush(&mut self) -> String {
+        match self {
+            Splitter::Muse(s) => s.flush(),
+            Splitter::Inkling(s) => s.flush(),
+        }
+    }
+}
+
+/// Streaming splitter of the Muse output: `to=self` messages are reasoning, everything else is content.
+pub(crate) struct MuseSplitter {
     ids: Ids,
     state: State,
     /// a `<|message|>` was seen (or forced): a generation without one is shown as it is
     any: bool,
 }
 
-impl Splitter {
+impl MuseSplitter {
     /// `in_body`: the prompt already ends with `<|message|>` of the final answer (constrained output).
-    pub(crate) fn new(ids: Ids, in_body: bool) -> Splitter {
-        Splitter { ids, state: if in_body { State::Content } else { State::Header(String::new()) }, any: in_body }
+    pub(crate) fn new(ids: Ids, in_body: bool) -> MuseSplitter {
+        MuseSplitter { ids, state: if in_body { State::Content } else { State::Header(String::new()) }, any: in_body }
     }
 
     pub(crate) fn is_control(&self, id: u32) -> bool {
@@ -203,7 +262,7 @@ impl Splitter {
 mod tests {
     use super::*;
 
-    const T: Ids = Ids { bos: 1, start: 2, message: 3, eom: 4, eot: 5 };
+    const T: Ids = Ids { bos: 1, start: 2, message: 3, eom: 4, eot: 5, no_bos: false };
 
     fn m(role: &str, content: &str) -> ChatMsg {
         ChatMsg { role: role.to_string(), content: content.to_string() }
@@ -223,7 +282,7 @@ mod tests {
             .collect()
     }
 
-    const HEAD: &str = "<|begin_of_text|><|start|>system<|message|>You are an open source large language model trained by Meta Superintelligence Labs\n\nKnowledge cutoff: 2026-02-28.\n\n";
+    const HEAD: &str = "<|begin_of_text|><|start|>system<|message|>You are an open source large language model trained by Meta Superintelligence Labs\n\nKnowledge cutoff: 2026-02-28.\n\nCurrent date: 2026-12-24.\n\n";
     const TAIL: &str = "Use the appropriate recipient for each message:\n\n- \"self\": private reasoning and tool planning.\n- \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n- \"user\": messages that end the assistant turn, such as a completed response or clarification question that waits for the user's reply; do not use for pre-tool updates or partial responses.\n\n# Valid recipients: \"self\", \"commentary\", \"user\".<|eot|>";
 
     #[test]
@@ -279,5 +338,16 @@ mod tests {
         let mut s = Splitter::new(T, false);
         assert_eq!(s.push_text("plain words"), None);
         assert_eq!(s.flush(), "plain words");
+    }
+
+    /// The pre-tokenizer `inkling2` writes no BOS (llama.cpp `special_bos_id = NULL`): the prompt starts with `<|start|>`; with BOS it is unchanged.
+    #[test]
+    fn a46_inkling2_prompt_has_no_bos() {
+        let with = render(&T, &[m("user", "hi")], None);
+        assert_eq!(with.first(), Some(&MSeg::Special(1)), "the usual prompt starts with the BOS");
+        let none = render(&Ids { no_bos: true, ..T }, &[m("user", "hi")], None);
+        assert_eq!(none.first(), Some(&MSeg::Special(2)), "inkling2: the first token is <|start|>");
+        assert_eq!(none.len() + 1, with.len(), "the only difference is the missing BOS");
+        assert_eq!(&none[..], &with[1..]);
     }
 }

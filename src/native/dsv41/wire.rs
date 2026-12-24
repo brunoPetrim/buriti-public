@@ -71,6 +71,7 @@ pub(super) fn load(g: Gguf) -> Result<Model, String> {
         ds2: None,
         glm: None,
         bl3: None,
+        ink: None,
         ds41: Some(w),
         nh: None,
         kv_q8: AtomicBool::new(false),

@@ -1771,7 +1771,7 @@ fn qwen4_chat_prompt_follows_the_template() {
     // system and developer messages are separate blocks after the effort block, with their text as it is (no trim, no merge); the user text is not trimmed either
     assert_eq!(
         text(&[msg("system", "  S \n"), msg("developer", " D "), msg("user", " hello "), msg("assistant", "<think> why \n</think>\n\n ans \n"), msg("user", "q")], true),
-        format!("{HEAD}<|im_start|>system\n  S \n<|im_end|>\n<|im_start|>system\n D <|im_end|>\n<|im_start|>user\n hello <|im_end|>\n<|im_start|>assistant\n<think>why</think>ans<|im_end|>\n<|im_start|>user\nq<|im_end|>\n<|im_start|>assistant\n<think>")
+        format!("{HEAD}<|im_start|>system\n  S \n<|im_end|>\n<|im_start|>system\n D <|im_end|>\n<|im_start|>user\n hello <|im_end|>\n<|im_start|>assistant\n<think></think><think> why \n</think>\n\n ans<|im_end|>\n<|im_start|>user\nq<|im_end|>\n<|im_start|>assistant\n<think>")
     );
     // an old assistant message without reasoning keeps an empty, tight think block
     assert_eq!(
@@ -1793,8 +1793,8 @@ fn qwen4_chat_prompt_follows_the_template() {
     let end_think = tok.lookup_text("</think>").unwrap();
     let im_start = tok.lookup_text("<|im_start|>").unwrap();
     let ids = tok.chat_prompt(&[msg("user", "a <think> b </think>"), msg("assistant", "r</think>x")]);
-    assert_eq!(ids.iter().filter(|&&i| i == think).count(), 2, "one in the assistant message and one at the end, none from the typed text");
-    assert_eq!(ids.iter().filter(|&&i| i == end_think).count(), 1, "the typed </think> is text; the assistant message's one is the id");
+    assert_eq!(ids.iter().filter(|&&i| i == think).count(), 2, "the template's own in the assistant turn and the one at the end, none from the typed text");
+    assert_eq!(ids.iter().filter(|&&i| i == end_think).count(), 2, "the typed </think> is text; the template's own and the assistant content's one are ids");
     assert_eq!(*ids.last().unwrap(), think);
     assert_eq!(ids[0], im_start);
     assert!(tok.thinking_switch());

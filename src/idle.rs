@@ -538,11 +538,13 @@ struct AnswerStats {
     asked: Instant,
     /// the first chunk that carried words (answer or thinking), not the first chunk of any kind
     word: Option<Instant>,
+    /// tokens of the prompt that the engine took from the previous request instead of reading again (the final usage chunk of the own engine)
+    cached: Option<u64>,
 }
 
 impl AnswerStats {
     fn new(model: String, asked: Instant, started: Instant) -> Self {
-        Self { model, first: None, last: started, chunks: 0, tokens: 0, prompt: 0, started, asked, word: None }
+        Self { model, first: None, last: started, chunks: 0, tokens: 0, prompt: 0, started, asked, word: None, cached: None }
     }
 
     fn seen(&mut self, b: &[u8], now: Instant) {
@@ -554,6 +556,9 @@ impl AnswerStats {
         }
         if let Some(n) = usage_tokens(b, "prompt_tokens") {
             self.prompt = n;
+        }
+        if let Some(n) = usage_tokens(b, "cached_tokens") {
+            self.cached = Some(n);
         }
         if self.word.is_none() && has_words(b) {
             self.word = Some(now);
@@ -609,6 +614,18 @@ fn usage_tokens(bytes: &[u8], key: &str) -> Option<u64> {
     let at = text.rfind(&pat)? + pat.len();
     let digits: String = text[at..].trim_start().chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+/// `wait_ms` (request arrived until the answer began), `prefill_ms` (answer began until the first word) and `cached_tokens` of the run log.
+fn wait_numbers(st: &AnswerStats) -> Vec<(&'static str, f64)> {
+    let mut v = vec![("wait_ms", st.started.saturating_duration_since(st.asked).as_millis() as f64)];
+    if let Some(w) = st.word {
+        v.push(("prefill_ms", w.saturating_duration_since(st.started).as_millis() as f64));
+    }
+    if let Some(c) = st.cached {
+        v.push(("cached_tokens", c as f64));
+    }
+    v
 }
 
 /// Tokens and tokens per second of an answer, or None when it was too short to measure.
@@ -673,6 +690,9 @@ impl Drop for Held {
             run.output_tokens = speed.map(|s| s.0).or((st.tokens > 0).then_some(st.tokens));
             run.tps = speed.map(|s| s.1);
             run.first_ms = st.first_word_ms();
+            // where the wait went (numbers only): before the answer started (a model loaded again, the queue), then reading the prompt, and how much of
+            // the prompt did not have to be read because the previous request had it
+            run.extra.extend(wait_numbers(&st));
             run.total_ms = Some(st.last.saturating_duration_since(st.asked).as_millis() as u64);
             run.outcome = if self.errored {
                 "error"
@@ -1224,3 +1244,25 @@ mod tests {
 #[cfg(test)]
 #[path = "keep_alive_routes_tests.rs"]
 mod routes_tests;
+
+#[cfg(test)]
+mod a46_wait_tests {
+    use super::*;
+
+    /// The numbers that say where the wait of a chat answer went (a46): arrival to start, start to first word, and the reused prompt tokens.
+    #[test]
+    fn a46_wait_numbers_split_the_wait_and_read_the_cached_tokens() {
+        let t0 = Instant::now();
+        let started = t0 + std::time::Duration::from_millis(1200);
+        let mut st = AnswerStats::new("m".into(), t0, started);
+        st.seen(b"data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n", started + std::time::Duration::from_millis(4500));
+        st.seen(b"data: {\"usage\":{\"prompt_tokens\":555,\"completion_tokens\":9,\"prompt_tokens_details\":{\"cached_tokens\":512}}}\n\n", started + std::time::Duration::from_millis(6000));
+        let v = wait_numbers(&st);
+        assert_eq!(v, vec![("wait_ms", 1200.0), ("prefill_ms", 4500.0), ("cached_tokens", 512.0)]);
+        assert_eq!(st.prompt, 555);
+        // an engine that reports no cached count writes no such number, and a run with no word has no prefill time
+        let mut st2 = AnswerStats::new("m".into(), t0, started);
+        st2.seen(b"data: {\"usage\":{\"prompt_tokens\":10}}\n\n", started);
+        assert_eq!(wait_numbers(&st2), vec![("wait_ms", 1200.0)]);
+    }
+}

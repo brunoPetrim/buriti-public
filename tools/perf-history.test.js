@@ -23,7 +23,7 @@ const speed = (pre, gen, spread = 5) => ({
 function block({ pre = 120, gen = 90, flags = ["AVX2"], platform = "linux", arch = "x64", commit = "a".repeat(40), run = "1", at = "2026-12-05T10:00:00Z", ci = true, notes = [], spread = 5 } = {}) {
   const d = tmp();
   const variants = [{ label: "Q4_K_M", file: "q.gguf", speed: speed(pre, gen, spread) }, { label: "F16", file: "f.gguf", speed: { status: "skipped" } }];
-  fs.writeFileSync(path.join(d, "compare.json"), JSON.stringify({ schema: C.SCHEMA, suite: "dense", llama_cpp: { tag: "b13526" }, machine: { cpu_model: "Fake CPU", platform, arch, cpu_flags_present: flags }, conditions: { threads: 4 }, models: [{ id: "qwen3-0.6b", variants }], notes }));
+  fs.writeFileSync(path.join(d, "compare.json"), JSON.stringify({ schema: C.SCHEMA, suite: "dense", llama_cpp: { tag: "b13683" }, machine: { cpu_model: "Fake CPU", platform, arch, cpu_flags_present: flags }, conditions: { threads: 4 }, models: [{ id: "qwen3-0.6b", variants }], notes }));
   const env = ci ? { GITHUB_ACTIONS: "true", RUNNER_OS: "Linux", RUNNER_ARCH: arch, GITHUB_RUN_ID: run, GITHUB_SHA: commit, BURITI_CI_JOB_NAME: "j" } : {};
   const rep = R.buildReport(d, env);
   rep.generated_at = at;

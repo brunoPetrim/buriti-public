@@ -23,9 +23,9 @@ use crate::{catalog::CatalogEntry, config::Paths, errcode::coded};
 
 /// The llama.cpp build the app downloads: PINNED to the last one compared with the own engine for this version of Buriti (owner, 2026-12-20; D438).
 /// Moving it needs the comparisons again and the CI manifest (`tools/llama-cpp-ci-manifest.txt`).
-pub(crate) const LLAMA_TAG: &str = "b13526";
-pub(crate) const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b13526";
-/// b13526 publishes no Intel Mac package: this is the last compared build that has one.
+pub(crate) const LLAMA_TAG: &str = "b13683";
+pub(crate) const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b13683";
+/// b13683 publishes no Intel Mac package: this is the last compared build that has one.
 pub(crate) const LLAMA_TAG_MAC_X64: &str = "b12606";
 pub(crate) const RELEASES_URL_MAC_X64: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b12606";
 
@@ -48,7 +48,7 @@ mod pin_tests {
 
     #[test]
     fn the_llama_cpp_download_is_pinned_to_the_compared_build() {
-        assert_eq!(LLAMA_TAG, "b13526", "moving the pin needs the comparisons again and the CI manifest");
+        assert_eq!(LLAMA_TAG, "b13683", "moving the pin needs the comparisons again and the CI manifest");
         assert!(RELEASES_URL.ends_with(&format!("/releases/tags/{LLAMA_TAG}")));
         assert!(RELEASES_URL_MAC_X64.ends_with(&format!("/releases/tags/{LLAMA_TAG_MAC_X64}")));
         assert_eq!(releases_url_for("bin-win-cpu-x64.zip"), RELEASES_URL);

@@ -101,6 +101,8 @@ pub fn dequant_block(dtype: Dtype, blk: &[u8], out: &mut [f32]) {
             }
         }
         Dtype::MXFP4 => super::mxfp4::dequant_block(blk, out),
+        Dtype::NVFP4 => super::nvfp4::dequant_block(blk, out),
+        d if super::lowbit::is_lowbit(d) => super::lowbit::dequant_block(d, blk, out),
         Dtype::Q4K => {
             let d = f16_at(blk, 0);
             let dmin = f16_at(blk, 2);

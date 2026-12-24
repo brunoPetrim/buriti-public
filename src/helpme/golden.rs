@@ -166,6 +166,12 @@ pub struct PromptCmp {
     pub max_abs_dlogprob_before: f64,
     pub near_tie: bool,
     pub sampler_adjusted: bool,
+    /// At the first different token: the two tokens (golden, run) and the smallest log-probability gap between them as each side saw it
+    /// (`None` when neither side lists the other in its top). Lets a report tell a near-tie from a real error without a second run.
+    pub diverged_tokens: Option<(String, String)>,
+    pub gap: Option<f64>,
+    /// Where the log-probability drift before the divergence was largest (token index), so a drift that grows can be told from noise.
+    pub max_drift_at: Option<usize>,
 }
 
 /// One golden prompt against the run of the same prompt (the first different token, the drift of the log-probabilities before it).
@@ -173,29 +179,37 @@ pub fn compare_tokens(id: &str, g: &[Tok], r: &[Tok]) -> PromptCmp {
     let n = g.len().min(r.len());
     let mut div = None;
     let mut maxd = 0.0f64;
+    let mut max_at = None;
     for i in 0..n {
         if g[i].k != r[i].k {
             div = Some(i);
             break;
         }
-        maxd = maxd.max((g[i].lp - r[i].lp).abs());
+        let d = (g[i].lp - r[i].lp).abs();
+        if d > maxd {
+            maxd = d;
+            max_at = Some(i);
+        }
     }
     if div.is_none() && g.len() != r.len() {
         div = Some(n);
     }
     let (mut near_tie, mut sampler_adjusted) = (false, false);
+    let (mut diverged_tokens, mut gap_out) = (None, None);
     if let Some(d) = div {
         if let (Some(ge), Some(re)) = (g.get(d), r.get(d)) {
             let gap = |a: &Tok, other: &Tok| a.top.iter().position(|t| t.0 == other.k).map(|rank| a.lp - a.top[rank].1);
             let gaps: Vec<f64> = [gap(ge, re), gap(re, ge)].into_iter().flatten().collect();
+            diverged_tokens = Some((ge.k.clone(), re.k.clone()));
             if let Some(g) = gaps.into_iter().reduce(f64::min) {
+                gap_out = Some(r4(g));
                 // negative: one side emitted a token that is not the top of its own raw distribution (a sampler decision, not a near-tie)
                 sampler_adjusted = g < 0.0;
                 near_tie = g >= 0.0 && g < NEAR_TIE;
             }
         }
     }
-    PromptCmp { prompt_id: id.to_string(), same: div.is_none(), golden_tokens: g.len(), run_tokens: r.len(), first_divergence: div, max_abs_dlogprob_before: r4(maxd), near_tie, sampler_adjusted }
+    PromptCmp { prompt_id: id.to_string(), same: div.is_none(), golden_tokens: g.len(), run_tokens: r.len(), first_divergence: div, max_abs_dlogprob_before: r4(maxd), near_tie, sampler_adjusted, diverged_tokens, gap: gap_out, max_drift_at: max_at }
 }
 
 /// The words of the CI report: `same`, `diverges late` (the first divergence is in the second half of the continuation), `diverges early`.

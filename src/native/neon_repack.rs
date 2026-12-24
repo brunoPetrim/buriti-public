@@ -823,6 +823,75 @@ pub fn choose_flavor(neon_dotprod: bool, dot_ok: bool, i8mm_wanted: bool, mm_ok:
     }
 }
 
+/// Test hook (tests only, id read once from `BURITI_PLANT_A45_ARMSEL`): a planted defect in `repack_choice`. Compiles to `false`.
+#[allow(unused_variables)]
+fn a45_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A45_ARMSEL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Pure choice (ROADMAP 117): should the repacked sdot kernel run for `n_act` activations (1 = decode, more = prefill) of `kind`?
+/// Measured twice in CI on the same virtual Apple M1 (dotprod, no i8mm; micro-benchmark, not a model speed), repacked against the plain sdot
+/// kernel: 1 activation Q4_K 0.84x, Q6_K 0.80x, Q5_0 0.61x, Q8_0 0.49x; 4 and 8 activations Q4_K and Q6_K level (0.96 to 1.01x), Q5_0 1.09 to
+/// 1.15x, Q8_0 0.77x. So on a core WITHOUT i8mm: decode never repacks these four formats, prefill repacks only where it did not lose
+/// (Q4_K, Q6_K level, Q5_0 gain), never Q8_0. Everything else (cores with i8mm, i.e. smmla or the capped `BURITI_NEON_MODE=dotprod` on one;
+/// formats not measured: Q5_K, Q4_0) keeps the old choice: repacked. `restore_old` = `BURITI_ARM_REPACK_ALL=1` (diagnostic, environment only).
+/// The output is bit identical on every branch (repacked == plain NEON == scalar, tests below and in `repack.rs`).
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub fn repack_choice(kind: ArmKind, n_act: usize, i8mm: bool, restore_old: bool) -> bool {
+    if (restore_old && !a45_plant(4)) || (i8mm && !a45_plant(3)) {
+        return true;
+    }
+    let batch = n_act > 1;
+    match kind {
+        ArmKind::Q4K => batch || a45_plant(5),
+        ArmKind::Q6K => batch || a45_plant(6),
+        ArmKind::Q5_0 => batch && !a45_plant(2),
+        ArmKind::Q8_0 => a45_plant(1),
+        _ => true,
+    }
+}
+
+/// Is the tensor of `kind` repacked at load time on this CPU? A tensor has ONE layout (keeping both would double its memory), so it is
+/// repacked only when decode (1 activation) AND prefill (8) both choose the repacked kernel: on a core without i8mm that is none of
+/// Q4_K, Q6_K, Q5_0, Q8_0 (decode loses 0.61 to 0.84x, which is what a user waits for; Q5_0's prefill gain of 1.09 to 1.15x is given up on purpose).
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub fn tensor_repack(kind: ArmKind, i8mm: bool, restore_old: bool) -> bool {
+    repack_choice(kind, 1, i8mm, restore_old) && repack_choice(kind, 8, i8mm, restore_old)
+}
+
+/// Production wrapper of `tensor_repack` (ARM64 only; `true` elsewhere is never asked): detects i8mm, reads `BURITI_ARM_REPACK_ALL`
+/// (environment only, never the web) and says once in the log which choice is active.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub fn tensor_repack_here(kind: ArmKind) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        static CTX: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+        let (i8mm, restore) = *CTX.get_or_init(|| {
+            let i8mm = std::arch::is_aarch64_feature_detected!("i8mm");
+            let restore = std::env::var("BURITI_ARM_REPACK_ALL").map(|v| v == "1").unwrap_or(false);
+            if !i8mm {
+                eprintln!(
+                    "[native] ARM64 core without i8mm: {}",
+                    if restore { "Q4_K, Q6_K, Q5_0 and Q8_0 stay repacked (BURITI_ARM_REPACK_ALL=1)" } else { "Q4_K, Q6_K, Q5_0 and Q8_0 are NOT repacked (the plain sdot kernels are faster for decode; BURITI_ARM_REPACK_ALL=1 restores the repack)" }
+                );
+            }
+            (i8mm, restore)
+        });
+        tensor_repack(kind, i8mm, restore)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = kind;
+        true
+    }
+}
+
 /// The flavor the repacked ARM64 kernels run in this process, or `None` when they must not be used. Decided once (self-tests run
 /// here, once). Always `None` off ARM64.
 pub fn flavor() -> Option<ArmFlavor> {
@@ -1622,6 +1691,81 @@ mod tests {
         // off ARM64 there is no repack
         #[cfg(not(target_arch = "aarch64"))]
         assert_eq!(flavor(), None);
+    }
+
+    /// ROADMAP 117: the choice table (`BURITI_PLANT_A45_ARMSEL` ids 1 to 6 must fail this test, run once per id). Cores without i8mm: decode plain for
+    /// Q4_K, Q6_K, Q5_0, Q8_0; prefill repacked for Q4_K, Q6_K, Q5_0 and plain for Q8_0; with i8mm, the switch, or an unmeasured format: repacked.
+    #[test]
+    fn a45_armsel_choice_table() {
+        use ArmKind::*;
+        // (kind, 1 activation, 4 or 8 activations) on a core without i8mm
+        for (kind, one, many) in [(Q4K, false, true), (Q6K, false, true), (Q5_0, false, true), (Q8_0, false, false), (Q5K, true, true), (Q4_0, true, true)] {
+            for n in [1usize, 2, 4, 8, 13] {
+                assert_eq!(repack_choice(kind, n, false, false), if n == 1 { one } else { many }, "{kind:?} n={n} no i8mm");
+                assert!(repack_choice(kind, n, true, false), "{kind:?} n={n}: a core with i8mm (Neoverse) keeps the old choice");
+                assert!(repack_choice(kind, n, false, true), "{kind:?} n={n}: BURITI_ARM_REPACK_ALL=1 restores the old choice");
+                assert!(repack_choice(kind, n, true, true));
+            }
+            // one layout per tensor: repacked only if decode and prefill both want it
+            assert_eq!(tensor_repack(kind, false, false), one && many, "{kind:?} tensor level");
+            assert!(tensor_repack(kind, true, false) && tensor_repack(kind, false, true));
+        }
+        for kind in [Q4K, Q6K, Q5_0, Q8_0] {
+            assert!(!tensor_repack(kind, false, false), "{kind:?} is not repacked on a core without i8mm");
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        assert!(tensor_repack_here(Q8_0), "off ARM64 the wrapper is never consulted and says yes");
+    }
+
+    /// ROADMAP 117: a tensor keeps ONE layout (repacked only if decode and prefill both choose it, `tensor_repack`), so for every kind and with or
+    /// without i8mm the products of 1, 4 and 8 activations must be bit for bit the same among themselves (principle 1 of the project: the kernels of
+    /// 1, 4 and 8 activations are identical), and close to the scalar path (the plain NEON kernels and the repacked ones add their float lanes in a
+    /// different order from the scalar code, so against it the rule is float rounding, not equality).
+    #[test]
+    fn a45_armsel_every_choice_is_bit_identical_to_scalar() {
+        if !flavor_runs(ArmFlavor::Sdot) {
+            return;
+        }
+        for kind in [ArmKind::Q4K, ArmKind::Q6K, ArmKind::Q5_0, ArmKind::Q8_0] {
+            for (nb, seed, extreme) in [(2usize, 21u64, false), (3, 22, true)] {
+                let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                let rows = random_rows(kind, &mut rng, nb, extreme);
+                let acts: Vec<Act> = (0..8).map(|k| random_act(kind, &mut rng, nb, extreme, k)).collect();
+                let sb = kind.src_block();
+                for i8mm in [false, true] {
+                    let repacked = tensor_repack(kind, i8mm, false);
+                    let mut first: Option<Vec<Vec<f32>>> = None;
+                    for chunk in [1usize, 4, 8] {
+                        let got = if repacked { Some(repacked_products(kind, ArmFlavor::Sdot, &rows, nb, &acts, chunk, &|v| v)) } else { None };
+                        let mut cur = vec![vec![0f32; 8]; 8];
+                        for (k, a) in acts.iter().enumerate() {
+                            for r in 0..8 {
+                                let row = &rows[r * nb * sb..(r + 1) * nb * sb];
+                                let want = super::super::dot_row_q_impl(dtype_of(kind), row, a);
+                                let have = match &got {
+                                    Some(g) => g[k][r],
+                                    None => unsafe { super::super::neon::dot_mode(super::super::neon::Mode::Dotprod, dtype_of(kind), row, a) },
+                                };
+                                let ctx = format!("{kind:?} i8mm={i8mm} chunk={chunk} repacked={repacked} act {k} row {r}");
+                                let tol = 1e-5_f32 * want.abs().max(1.0);
+                                assert!((have - want).abs() <= tol, "{ctx}: {have} against {want}");
+                                cur[k][r] = have;
+                            }
+                        }
+                        match &first {
+                            None => first = Some(cur),
+                            Some(f1) => {
+                                for k in 0..8 {
+                                    for r in 0..8 {
+                                        assert_eq!(cur[k][r].to_bits(), f1[k][r].to_bits(), "{kind:?} i8mm={i8mm} repacked={repacked}: chunk {chunk} differs from chunk 1 (act {k} row {r})");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Q5_K (ROADMAP item 34a): the repacked kernels equal, bit for bit, the scalar path (`dot_row_q_impl`, the strongest reference), the

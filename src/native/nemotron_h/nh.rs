@@ -478,6 +478,7 @@ pub(super) fn load(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
         ds2: None,
         glm: None,
         bl3: None,
+        ink: None,
         ds41: None,
         nh: Some(nh),
         attn_temp: None,

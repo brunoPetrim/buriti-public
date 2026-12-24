@@ -111,6 +111,10 @@ pub async fn run(ctx: &Ctx) {
     j.line("machine", &format!("CPU threads: {}", b.cores));
     j.line("machine", &format!("CPU extensions: {}", extensions()));
     j.line("machine", &format!("Kernel path in use: {}", simd_path()));
+    // what the engine really picked in this process (decided once, the same answers the start-up lines print) and the diagnostic switches set
+    for l in crate::native::kernel_state_lines() {
+        j.line("machine", &l);
+    }
     j.line("machine", &format!("RAM: {} MB total, {} MB available now", b.ram_mb, b.ram_free_mb));
     j.line("machine", &format!("Free disk (models folder): {}", b.free_disk_mb.map_or("unknown".to_string(), |m| format!("{m} MB"))));
     for g in gpus_json().await {

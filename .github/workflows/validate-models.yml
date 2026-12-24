@@ -87,6 +87,10 @@ on:
         description: "Diagnostic (2026-12-23, ARM64 only): run the own engine with BURITI_DIAG_NEON_ATTN=1: after every NEON attention call the same call runs through the scalar code and the first calls that differ (shape, values, largest K) are printed in the engine log, then a count. Run it on the macOS job with the NEON attention ON (no_neon_attn off) to see what the Apple core gets wrong (ROADMAP 103). Slow"
         type: boolean
         default: false
+      bisect:
+        description: "Bisect (2026-12-24): after the normal run, run each family model again once per kernel switch (token-by-token prefill, the old repack on cores without i8mm, repacked kernels off, NEON attention off, with the runtime check or with the per-call diagnosis, one scalar stage of the attention, legacy NEON kernels, scalar kernels), each compared with the golden. A difference from the golden that goes away with ONE switch names the part of the engine at fault. ARM64 runs all of them, x86-64 only the repack and scalar ones. Costs one more model run per switch."
+        type: boolean
+        default: false
       no_repack_variant:
         description: "Also run each family model again with BURITI_NO_REPACK=1 (the non-repacked kernels; NOT the scalar path)"
         type: boolean
@@ -217,6 +221,23 @@ jobs:
           if [ ! -f "$REAL_DATA/model/last-file" ] || [ ! -f target/release/buriti ]; then echo "SKIPPED: no verified model or no executable."; exit 0; fi
           f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
           node tools/ci-report.js run model_run_no_repack -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --variant no_repack $MODELS_GOLDEN_ARGS --out ci-out/models
+      - name: Bisect, one kernel switch at a time (only when asked; each run is compared with the golden and the log keeps the lines of the engine)
+        if: always() && inputs.bisect
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 120
+        run: |
+          if [ ! -f "$REAL_DATA/model/last-file" ] || [ ! -f target/release/buriti ]; then echo "SKIPPED: no verified model or no executable."; exit 0; fi
+          f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
+          case "$(uname -m)" in
+            arm64|aarch64) list="prefill_batch1 repack_all no_repack no_neon_attn neon_attn_check neon_attn_diag attn_stage_cvt attn_stage_scores attn_stage_pv neon_legacy scalar" ;;
+            *) list="no_repack scalar" ;;
+          esac
+          for v in $list; do
+            echo "::group::variant $v"
+            node tools/ci-report.js run "model_run_$v" -- node tools/models-run.js run --bin target/release/buriti --file "$f" --label "$MODEL_LABEL" --id "$MODEL_ID" --sha256 "$sha" --kind family --variant "$v" $MODELS_GOLDEN_ARGS --out ci-out/models || true
+            echo "::endgroup::"
+          done
       - name: Free the disk (release build)
         if: always()
         continue-on-error: true

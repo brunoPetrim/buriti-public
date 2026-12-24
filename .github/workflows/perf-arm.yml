@@ -8,7 +8,7 @@
 # counts, the job measures its own noise with a baseline-against-baseline pair, and a result needs the same verdict in TWO jobs.
 #
 # RULES (the same as the compare-llama-*.yml workflows, owner decision of 2026-12-04, D164; tools/ci-llama.js enforces the technical ones):
-#  1. The ONLY third-party program that runs is the official llama.cpp, build b13526 (the build that was reviewed), and from it ONLY
+#  1. The ONLY third-party program that runs is the official llama.cpp, build b13683 (the build that was reviewed), and from it ONLY
 #     `llama-bench`, which this job starts itself with no network port. `llama-server`, `llama-connect` and every other binary are never started here.
 #  2. It is downloaded from the official GitHub release over https and verified by SHA-256 AND size against tools/llama-cpp-ci-manifest.txt
 #     BEFORE the archive is read; a different value = refuse and delete. The tar members are listed first (no absolute path, no `..`, no link that
@@ -16,7 +16,8 @@
 #  3. permissions: contents: read ONLY. No secrets, no actions/cache, no artifact upload, only workflow_dispatch, a timeout on the job and on every
 #     heavy step. The runners are GitHub-hosted, ephemeral and isolated (public repository: free).
 #  4. Official actions only, pinned by the same commit hash as ci.yml (actions/checkout v7.0.1). The only other download is ONE model file
-#     (Qwen 2.5 0.5B Q4_K_M, about 0.5 GB), checked against a SHA-256 written in this repository (tools/ci-compare-models.json).
+#     (default Qwen 2.5 0.5B Q4_K_M, about 0.5 GB; the `model` input picks another chat entry of tools/ci-compare-models.json), checked against
+#     a SHA-256 written in this repository (an id or format that is not in that file is refused).
 #  5. The own engine is OUR program, built here with `cargo build --locked` (the development profile, opt-level 3). The data is deleted at the end.
 #  6. What it prints: the usual BURITI-CI-REPORT block (step "CI report"), in the log and in the job summary. Paste the block back.
 #     NOTHING in this workflow has run on a real runner yet (written 2026-12-22).
@@ -34,9 +35,13 @@ on:
         type: boolean
         default: true
       candidates:
-        description: "Candidates, comma separated, or all: prefetch1, prefetch2, spin50, spin200, rows64, ilp, m1tile, kvq8, combo (see docs/CI.md). Diagnostics, only when named: ilp_tile, no_ilp (bisect the combo). To judge m1tile alone: candidates=m1tile and rounds=20"
+        description: "Candidates, comma separated, or all: prefetch1, prefetch2, spin50, spin200, rows64, ilp, m1tile, kvq8, combo (see docs/CI.md). Diagnostics, only when named: ilp_tile, no_ilp, pf_ilp_tile, spin_ilp_tile, pf_spin, combo_twice (bisect the combo). Engine switches, only when named: repack_all, no_repack, no_neon_attn, neon_attn_on (may change bits: informational), no_q41_blocked, no_iq_wide, no_repack_iq4nl (x86 AVX2 paths: control rows on ARM), prefill_batch1. To judge m1tile alone: candidates=m1tile and rounds=20"
         type: string
         default: "all"
+      model:
+        description: "Model file to measure: <id> or <id>:<FORMAT> of the chat entries of tools/ci-compare-models.json (every file has a SHA-256 written in the repository; an unknown id or format is refused). Default qwen2.5-0.5b:Q4_K_M. Examples: llama3.2-1b:Q4_K_M, formats-llama3.2-1b:IQ4_XS, formats-qwen2.5-0.5b:Q2_K. A bigger file means slower rounds: lower `rounds` if needed (the job timeout is 150 min)"
+        type: string
+        default: "qwen2.5-0.5b:Q4_K_M"
       rounds:
         description: "Interleaved rounds (at least 5: fewer give no verdict; at most 20)"
         type: string
@@ -106,6 +111,8 @@ jobs:
           df -h . || true
           nproc 2>/dev/null || sysctl -n hw.ncpu
           (grep -m1 -E "model name|Features" /proc/cpuinfo || sysctl -n machdep.cpu.brand_string) 2>/dev/null || true
+          # caches, cores, container memory limit, swap, free RAM and free disk AT THE START of the job (read by the report as machine.facts)
+          node tools/ci-report.js machine-start || true
       - name: "Manifest and unit tests of the tools (no network, no llama.cpp)"
         shell: bash
         run: |
@@ -170,13 +177,14 @@ jobs:
         env:
           BURITI_M1_TILE: "1"
         run: node tools/ci-report.js run bench_repack_tile -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
-      - name: "Download and verify llama.cpp b13526 and the model file, run the A/B rounds (the baseline, its A/A twin and every candidate, one fresh process each)"
+      - name: "Download and verify llama.cpp b13683 and the model file, run the A/B rounds (the baseline, its A/A twin and every candidate, one fresh process each)"
         if: always()
         shell: bash
         timeout-minutes: 150
         env:
           BURITI_BIN: target/debug/buriti
           CANDIDATES: ${{ inputs.candidates }}
+          MODEL: ${{ inputs.model }}
           ROUNDS: ${{ inputs.rounds }}
           COOL: ${{ inputs.cool }}
           DIAG: ${{ inputs.diag_phases && 'true' || 'false' }}
@@ -185,9 +193,11 @@ jobs:
           case "$ROUNDS" in ''|*[!0-9]*) echo "ROUNDS must be a whole number"; exit 1 ;; esac
           case "$COOL" in ''|*[!0-9]*) echo "COOL must be a whole number"; exit 1 ;; esac
           case "$CANDIDATES" in *[!a-z0-9,]*) echo "CANDIDATES may hold only lower-case names, digits and commas"; exit 1 ;; esac
+          MODEL="${MODEL:-qwen2.5-0.5b:Q4_K_M}"
+          case "$MODEL" in *[!A-Za-z0-9._:-]*) echo "MODEL may hold only letters, digits, dot, underscore, dash and one colon"; exit 1 ;; esac
           data="$RUNNER_TEMP/perf-arm-data"
           mkdir -p "$data"
-          node tools/ci-report.js run perf_arm -- node tools/ci-perf-arm.js run --candidates "$CANDIDATES" --rounds "$ROUNDS" --cool "$COOL" --diag "$DIAG" --out ci-out --data "$data"
+          node tools/ci-report.js run perf_arm -- node tools/ci-perf-arm.js run --candidates "$CANDIDATES" --model "$MODEL" --rounds "$ROUNDS" --cool "$COOL" --diag "$DIAG" --out ci-out --data "$data"
       - name: "Delete the downloaded data (llama.cpp package and model)"
         if: always()
         shell: bash

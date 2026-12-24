@@ -140,6 +140,66 @@ fn a_folder_the_converter_accepts_is_not_touched() {
     assert_eq!(a.chat_prompt(&chat), b.chat_prompt(&chat));
 }
 
+/// A SentencePiece-style toy `tokenizer.json` (the three shapes the converter knows): `<unk> <s> </s>`, the 256 byte tokens, the marker,
+/// `a`, `b` and three merge results. Same layout as the toy of `tokenizer.rs`.
+fn spm_toy(norm: J, pre: J) -> String {
+    let mut vocab = serde_json::Map::new();
+    for (i, t) in ["<unk>", "<s>", "</s>"].iter().enumerate() {
+        vocab.insert((*t).into(), i.into());
+    }
+    for b in 0..256 {
+        vocab.insert(format!("<0x{b:02X}>"), (3 + b).into());
+    }
+    for (i, t) in ["\u{2581}", "a", "b", "\u{2581}a", "ab", "\u{2581}ab"].iter().enumerate() {
+        vocab.insert((*t).into(), (259 + i).into());
+    }
+    json!({
+        "added_tokens": [
+            {"id": 0, "content": "<unk>", "special": true}, {"id": 1, "content": "<s>", "special": true}, {"id": 2, "content": "</s>", "special": false},
+        ],
+        "normalizer": norm, "pre_tokenizer": pre,
+        "post_processor": {"type": "TemplateProcessing", "single": [{"SpecialToken": {"id": "<s>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}]},
+        "model": {"type": "BPE", "byte_fallback": true, "unk_token": "<unk>", "vocab": vocab, "merges": [["\u{2581}", "a"], ["a", "b"], ["\u{2581}a", "b"], ["\u{2581}", "ab"]]}
+    })
+    .to_string()
+}
+
+/// Every family that already has a hand-written tokenizer keeps the converter's keys bit for bit: byte-level BPE with the Llama 3 regex,
+/// and the three SentencePiece-style shapes (Mistral, Gemma 3, Phi-3) on their own architectures. The generic reader is never used for
+/// them, so their ids and chat prompts cannot change with the new path (ROADMAP 20; D478 only covered the Qwen shape).
+#[test]
+fn every_family_with_a_hand_written_tokenizer_keeps_its_path_bit_for_bit() {
+    use super::testkit_tok::{toy_tokenizer_json_with, ToyOpts};
+    let llama_added: [(&str, bool); 5] = [("<|begin_of_text|>", true), ("<|end_of_text|>", true), ("<|start_header_id|>", true), ("<|end_header_id|>", true), ("<|eot_id|>", true)];
+    let mistral = (J::Null, json!({"type": "Metaspace", "replacement": "\u{2581}", "prepend_scheme": "first", "split": false}));
+    let gemma = (
+        json!({"type": "Replace", "pattern": {"String": " "}, "content": "\u{2581}"}),
+        json!({"type": "Split", "pattern": {"String": " "}, "behavior": "MergedWithPrevious", "invert": false}),
+    );
+    let phi = (
+        json!({"type": "Sequence", "normalizers": [{"type": "Prepend", "prepend": "\u{2581}"}, {"type": "Replace", "pattern": {"String": " "}, "content": "\u{2581}"}]}),
+        J::Null,
+    );
+    let mut cases: Vec<(&str, &str, String)> = vec![(
+        "llama3 regex",
+        "llama",
+        toy_tokenizer_json_with(44, &llama_added, ToyOpts { llama_regex: true, bos_template: true, merge_pairs: true, ..Default::default() }),
+    )];
+    cases.push(("mistral spm", "llama", spm_toy(mistral.0, mistral.1)));
+    cases.push(("gemma spm", "gemma3", spm_toy(gemma.0, gemma.1)));
+    cases.push(("phi spm", "phi3", spm_toy(phi.0, phi.1)));
+    for (name, arch, tj) in cases {
+        let d = tmp_dir("tokwire-family");
+        write_text(&d.path, "tokenizer.json", &tj);
+        write_text(&d.path, "tokenizer_config.json", r#"{"bos_token": "<s>", "eos_token": "</s>"}"#);
+        let old = tokenizer_meta(&d.path, arch, 0).unwrap_or_else(|e| panic!("{name}: the converter must accept this folder: {e}"));
+        let new = tokenizer_meta_or_json(&d.path, arch, 0).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(format!("{old:?}"), format!("{new:?}"), "{name}: the same keys and values, bit for bit");
+        assert!(get(&new, KEY_JSON).is_none(), "{name}: no generic reader inside");
+        assert_ne!(get(&new, "tokenizer.ggml.model").unwrap().as_str(), Some(MODEL), "{name}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // a refused folder loads through the generic reader
 // ---------------------------------------------------------------------------------------------------------------------

@@ -75,7 +75,7 @@ function raw(over) {
   const llama = [];
   for (let r = 1; r <= NROUNDS; r++) llama.push({ round: r, ok: true, pp: 100 * (1 + 0.1 * r), tg: 20 * (1 + 0.05 * r) });
   const base = {
-    schema: P.SCHEMA, model: "qwen2.5-0.5b Q4_K_M", rounds: NROUNDS, threads: 4, machine: { platform: "linux", arch: "arm64" }, llama_cpp: { tag: "b13526", sha256_verified: true },
+    schema: P.SCHEMA, model: "qwen2.5-0.5b Q4_K_M", rounds: NROUNDS, threads: 4, machine: { platform: "linux", arch: "arm64" }, llama_cpp: { tag: "b13683", sha256_verified: true },
     conditions: "synthetic", llama_rounds: llama, diag: { baseline: ["[native] diag: Q4K: 1.0 ms"] }, notes: [],
     configs: [cfg("baseline", 1, 1), cfg("baseline_b", 1.004, 0.996), cfg("baseline_dotprod", 1, 1), cfg("prefetch1", 1, 1.02, { switches_line: "[native] experimental switches ON: prefetch 1" }), cfg("spin50", 1, 1.15, { switches_line: "x" }), cfg("ilp", 1, 1.1, { switches_line: "x" })],
   };
@@ -263,7 +263,7 @@ test("answerDiff: names the first differing character and a few characters of ea
 
 test("the diagnostic candidates run only when named, are judged like the others, and a wrong answer carries its diff", () => {
   const ids = P.DIAG_CANDIDATES.map((c) => c.id);
-  assert.deepStrictEqual(ids, ["ilp_tile", "no_ilp"]);
+  assert.deepStrictEqual(ids, ["ilp_tile", "no_ilp", "pf_ilp_tile", "spin_ilp_tile", "pf_spin", "combo_twice"]);
   for (const id of ids) assert.ok(!P.pickCandidates("all").some((c) => c.id === id), id + " must not run with candidates=all");
   assert.deepStrictEqual(P.planConfigs(P.pickCandidates("ilp_tile,no_ilp")).map((c) => c.id), ["baseline", "baseline_b", "ilp_tile", "no_ilp"]);
   // every switch of a diagnostic candidate is a known experimental switch (the job would refuse to start otherwise) and the combo is its superset
@@ -281,6 +281,63 @@ test("the diagnostic candidates run only when named, are judged like the others,
   const d = reportDir(r, {});
   const md = R.renderMd(R.buildReport(d, ENV));
   assert.match(md, /- ilp_tile gave a DIFFERENT ANSWER from baseline: first difference at character 16/);
+});
+
+// ------------------------------------------------------------------ a47: the model input and the named-only switch candidates
+test("switch candidates: named only, every variable is in SWITCH_VARS and exists in the Rust source, bit-changing ones are informational", () => {
+  const ids = P.SWITCH_CANDIDATES.map((c) => c.id);
+  assert.deepStrictEqual(ids, ["repack_all", "no_repack", "no_neon_attn", "neon_attn_on", "no_q41_blocked", "no_iq_wide", "no_repack_iq4nl", "prefill_batch1"]);
+  for (const id of ids) assert.ok(!P.pickCandidates("all").some((c) => c.id === id), id + " must not run with candidates=all");
+  assert.deepStrictEqual(P.planConfigs(P.pickCandidates("prefill_batch1,no_iq_wide")).map((c) => c.id), ["baseline", "baseline_b", "no_iq_wide", "prefill_batch1"]);
+  const bases = new Set(P.BASELINES.map((b) => b.id));
+  const srcDir = path.join(__dirname, "..", "src", "native");
+  const src = fs.existsSync(srcDir) ? fs.readdirSync(srcDir).filter((f) => f.endsWith(".rs")).map((f) => fs.readFileSync(path.join(srcDir, f), "utf8")).join("\n") : null;
+  for (const c of P.SWITCH_CANDIDATES) {
+    assert.ok(bases.has(c.base) && c.why && c.title, c.id);
+    assert.ok(c.identical === true || (c.identical === false && c.informational === true), c.id + ": a candidate that may change bits is informational");
+    for (const k of Object.keys(c.env)) {
+      assert.ok(P.SWITCH_VARS.includes(k), c.id + " " + k + " missing from SWITCH_VARS (the guard would not refuse it)");
+      if (src) assert.ok(src.includes('"' + k + '"') || src.includes(k + "="), c.id + ": " + k + " is not read by any file of src/native");
+    }
+  }
+});
+
+test("switch candidates are judged like the others: identical:true needs the same answer, informational never gets a win headline", () => {
+  const r = raw();
+  r.configs.push(cfg("prefill_batch1", 0.4, 1, { text: " red, green and blue." }), cfg("repack_all", 1.2, 1.2, { text: "something else" }));
+  let a = P.analyze(r);
+  assert.strictEqual(byId(a, "prefill_batch1").verdict, "loss");
+  assert.strictEqual(byId(a, "repack_all").verdict, "informational");
+  assert.strictEqual(byId(a, "repack_all").same_answer, null);
+  r.configs.find((c) => c.id === "prefill_batch1").text = "changed";
+  a = P.analyze(r);
+  assert.strictEqual(byId(a, "prefill_batch1").verdict, "WRONG ANSWER");
+  // not run: absent from the analysis
+  assert.ok(!P.analyze(raw()).candidates.some((c) => c.id === "no_repack"));
+});
+
+test("resolveModel: default, id:FORMAT, an IQ file, and refusals (unknown id, unknown format, embed model, bad text, missing hash)", () => {
+  const models = { a: { kind: "chat", files: { Q4_K_M: { file: "a.gguf", sha256: "a".repeat(64) }, IQ4_XS: { file: "b.gguf", sha256: "b".repeat(64) } } }, e: { kind: "embed", files: { Q8_0: { file: "e.gguf", sha256: "c".repeat(64) } } }, n: { kind: "chat", files: { Q4_K_M: { file: "n.gguf" } } } };
+  assert.strictEqual(P.resolveModel(models, "a").format, "Q4_K_M");
+  assert.strictEqual(P.resolveModel(models, "a:IQ4_XS").spec.file, "b.gguf");
+  assert.throws(() => P.resolveModel(models, "zzz"), /unknown model id: zzz/);
+  assert.throws(() => P.resolveModel(models, "a:Q9"), /no file Q9/);
+  assert.throws(() => P.resolveModel(models, "e"), /unknown model id/);
+  assert.throws(() => P.resolveModel(models, "a b"), /must look like/);
+  assert.throws(() => P.resolveModel(models, "n"), /no SHA-256/);
+  assert.throws(() => P.resolveModel(models, "__proto__"), /unknown model id/);
+  // the default is the model of the first jobs and it exists in the repository's own list
+  const real = JSON.parse(fs.readFileSync(path.join(__dirname, "ci-compare-models.json"), "utf8")).models;
+  const d = P.resolveModel(real, "");
+  assert.strictEqual(d.id + ":" + d.format, P.MODEL_ID + ":" + P.MODEL_FORMAT);
+  assert.ok(P.resolveModel(real, "formats-llama3.2-1b:IQ4_XS").spec.sha256.length === 64);
+});
+
+test("the report names the model file and its size", () => {
+  const r = raw({ model: "formats-llama3.2-1b IQ4_XS", model_file: { file: "x.gguf", bytes: 5 * 2 ** 20, sha256: "ab".repeat(32) } });
+  const md = R.renderMd(R.buildReport(reportDir(r), ENV));
+  assert.match(md, /Model formats-llama3\.2-1b IQ4_XS \(file x\.gguf, 5\.0 MiB, SHA-256 abababababababab\.\.\.\)/);
+  assert.match(R.renderMd(R.buildReport(reportDir(raw()), ENV)), /file size not recorded/);
 });
 
 test("the report: the micro-benchmark once per switch gives one column per switch, each with its own ratio (a swapped log would show)", () => {

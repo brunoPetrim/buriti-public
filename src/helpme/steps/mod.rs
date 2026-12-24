@@ -24,6 +24,7 @@ pub mod llama;
 pub mod machine;
 pub mod mlx;
 pub mod model;
+pub mod variants;
 pub mod video;
 
 pub type R<T> = Result<T, String>;

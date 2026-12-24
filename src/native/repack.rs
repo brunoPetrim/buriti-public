@@ -703,6 +703,10 @@ impl Repacked {
         #[cfg(target_arch = "aarch64")]
         {
             let fl = super::kernels::neon_repack::flavor()?;
+            // ROADMAP 117: on a core without i8mm the plain sdot kernels beat the repacked ones for decode (and Q8_0 also for prefill)
+            if !super::kernels::neon_repack::tensor_repack_here(kind) {
+                return None;
+            }
             if kind.block_elems() == 32 && !super::kernels::neon_repack::b32_ok() {
                 return None;
             }

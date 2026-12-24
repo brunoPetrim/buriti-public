@@ -411,6 +411,66 @@ fn mlx_real_model_generates_and_speed() {
     }
 }
 
+/// ROADMAP 102, the PAIRED measurement: the MLX 4-bit and the MLX 8-bit folder of the SAME model in ONE process, the prefill and the generation of the two
+/// interleaved (4, 8, 8, 4, 4, 8, ...) so that a noisy runner hits both alike, and the ratio of every round with its median. Needs BURITI_TEST_MLX=1,
+/// BURITI_TEST_MLX_DIR (4-bit) and BURITI_TEST_MLX_DIR8 (8-bit). The numbers of a shared runner are an indication, never a speed claim.
+#[test]
+#[ignore]
+fn mlx_paired_prefill_4bit_vs_8bit() {
+    if !enabled() {
+        return;
+    }
+    let Some(d4) = dir_or_skip("BURITI_TEST_MLX_DIR") else { return };
+    let Some(d8) = dir_or_skip("BURITI_TEST_MLX_DIR8") else { return };
+    let (m4, m8) = (load(&d4), load(&d8));
+    let base = m4.tok.encode_plain("The quick brown fox jumps over the lazy dog while the sun sets slowly behind the hills. ");
+    assert_eq!(base, m8.tok.encode_plain("The quick brown fox jumps over the lazy dog while the sun sets slowly behind the hills. "), "the two folders must tokenize alike");
+    let mut long: Vec<u32> = Vec::new();
+    while long.len() < 256 {
+        long.extend_from_slice(&base);
+    }
+    long.truncate(256);
+    let speed = |m: &Model| -> (f64, f64) {
+        let mut s = m.new_session(long.len() + 64);
+        let t = std::time::Instant::now();
+        let mut i = 0;
+        while i < long.len() {
+            let end = (i + 32).min(long.len());
+            m.forward_batch(&mut s, &long[i..end], i, end == long.len());
+            i = end;
+        }
+        let pre = long.len() as f64 / t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        let mut pos = long.len();
+        for _ in 0..32 {
+            let tk = argmax(&s.logits) as u32;
+            m.forward(&mut s, tk, pos, true);
+            pos += 1;
+        }
+        (pre, 32.0 / t.elapsed().as_secs_f64())
+    };
+    // one warm-up of each (page cache, thread pool), not counted
+    let _ = (speed(&m4), speed(&m8));
+    let (mut rp, mut rg): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+    for round in 0..5 {
+        let (a, b) = if round % 2 == 0 {
+            let a = speed(&m4);
+            (a, speed(&m8))
+        } else {
+            let b = speed(&m8);
+            (speed(&m4), b)
+        };
+        println!("PAIRED round {round}: 4-bit prefill {:.1} tok/s generation {:.1} tok/s | 8-bit prefill {:.1} tok/s generation {:.1} tok/s | 4-bit over 8-bit: prefill {:.2}, generation {:.2}", a.0, a.1, b.0, b.1, a.0 / b.0, a.1 / b.1);
+        rp.push(a.0 / b.0);
+        rg.push(a.1 / b.1);
+    }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        v[v.len() / 2]
+    };
+    println!("PAIRED median of 5 rounds: 4-bit over 8-bit: prefill {:.2}, generation {:.2} (below 1 = the 4-bit is slower)", med(&mut rp), med(&mut rg));
+}
+
 /// BURITI_TEST_MLX=1 BURITI_TEST_MLX_DIR=<folder>. D159 (validate-real, Qwen3-1.7B 8-bit): loads the folder with the own engine and
 /// completes "The capital of France is" greedily (a plain completion, no chat template, so no thinking block). It asserts that the
 /// completion has the full length, is not degenerate (several distinct tokens) and names Paris. The 40-character excerpt printed

@@ -476,7 +476,7 @@ test("on a phone the top-bar buttons are the menu #morepanel, so Create audio is
   assert.ok(phone > 0 && css.indexOf("body.m-more-open header .grow", phone) > 0, "the phone block shows #morepanel as the floating menu");
   assert.ok(INDEX.includes('aria-controls="morepanel"'), "and the phone button that opens it exists");
   assert.equal((INDEX.match(/\["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"\]/g) || []).length, 3, "tab(), the click wiring and the title know the audio screen");
-  assert.ok(INDEX.includes('for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);'));
+  assert.ok(INDEX.includes('for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => goTab(n);'));
   // the same classes make the open screen look open and give it the focus ring as the others
   assert.ok(css.indexOf("button.navicon.on {") > 0 && css.indexOf("button.navicon:focus-visible {") > 0);
 });

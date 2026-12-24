@@ -49,6 +49,12 @@ impl Act {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K if ggml => Some(Self::quantize_ggml(x, true)),
             Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 if ggml => Some(Self::quantize_ggml(x, false)),
+            // Q1_0, Q2_0, PTQ1_0 (lowbit.rs): the vec_dot_type of ggml is Q8_0, blocks of 32 like the formats above
+            Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 if ggml => Some(Self::quantize_ggml(x, false)),
+            Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 => Some(Self::quantize(x, super::lowbit::act_block(dtype), true)),
+            // NVFP4 (nvfp4.rs): the vec_dot_type of ggml is Q8_0 too, one block of weights (64) covers two activation blocks of 32
+            Dtype::NVFP4 if ggml => Some(Self::quantize_ggml(x, false)),
+            Dtype::NVFP4 => Some(Self::quantize(x, 32, true)),
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(Self::quantize(x, 256, true)),
             // bsums (somas de 16) também aqui: o kernel reempacotado do Q4_0/Q5_0 (repack.rs) precisa da soma
             // dos 32 valores do bloco (correção do deslocamento dos pesos sem sinal); os kernels antigos não as leem.
@@ -69,7 +75,7 @@ impl Act {
         match dtype {
             Dtype::F32 | Dtype::F16 | Dtype::BF16 => None,
             Dtype::Q4K | Dtype::Q5K | Dtype::Q6K => Some(0),
-            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 => Some(2),
+            Dtype::Q4_0 | Dtype::Q5_0 | Dtype::Q8_0 | Dtype::MXFP4 | Dtype::Q1_0 | Dtype::Q2_0 | Dtype::PTQ1_0 | Dtype::NVFP4 => Some(2),
             Dtype::Q4_1 | Dtype::Q5_1 => Some(3),
             Dtype::IQ4NL => Some(2),
             _ => Some(0), // Q2_K, Q3_K e os demais IQ: blocos de 256, como os formatos K
@@ -265,6 +271,15 @@ fn scale_min_k4(j: usize, q: &[u8]) -> (i32, i32) {
 
 /// Produto de uma linha quantizada de pesos por uma ativação já quantizada.
 pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
+    // Q1_0, Q2_0 and PTQ1_0 (lowbit.rs): one code path for 1, 4 and 8 activations (bit-identical by construction)
+    if super::lowbit::is_lowbit(dtype) {
+        return lowbit_dot::<1>(dtype, row, [a])[0];
+    }
+    // NVFP4 (nvfp4.rs): the same single code path for 1, 4 and 8 activations; no NEON kernel (ARM runs the generic code, which the
+    // compiler vectorises: the integer part is exact, so the bits are the same everywhere)
+    if dtype == Dtype::NVFP4 {
+        return nvfp4_dot::<1>(row, [a])[0];
+    }
     // Q2_K and Q3_K have NEON kernels (bit-identical to the scalar path of quant_ik.rs, self-tested at first use)
     #[cfg(target_arch = "aarch64")]
     {
@@ -671,6 +686,85 @@ mod x86 {
         _mm256_or_si256(nibbles(blk.as_ptr().add(8)), hi5)
     });
 
+    /// Q4_1 for `N` activations (4 or 8) with the scalar work hoisted out of the block loop (round a45, ROADMAP 102). BIT-IDENTICAL to
+    /// `dot_q4_1` / `dot_q4_1_x4` (same operations on the same values in the same order, nothing reassociated): per activation the
+    /// vector accumulator `acc` still gets one `fmadd(dw*d, cvt(s))` per block and the scalar `acc_m` still gets `(mw*d) * (bsum pair)`
+    /// added block after block in order. What changes is only WHERE the exact per-block factors are computed: for 8 blocks at once with
+    /// vector `mul`/`madd`/`cvt` (the same IEEE operations lane by lane, so the same bits), instead of a dozen scalar instructions per
+    /// (block, activation). The weights of a block are unpacked once for all `N` activations (as in `dot_q4_1_x4`) and a group of 8
+    /// blocks uses the vector path, the last `nb % 8` blocks the same code as the old kernel. `q41_plant` is a test-only planted defect
+    /// (0 = none; production always passes 0; see `q41_plant_id`).
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub unsafe fn dot_q4_1_blk<const N: usize>(row: &[u8], a: [&Act; N], q41_plant: u32) -> [f32; N] {
+        const BSZ: usize = 20;
+        let nb = row.len() / BSZ;
+        for x in &a {
+            assert!(x.q.len() >= nb * 32 && x.d.len() >= nb && x.bsums.len() >= nb * 2);
+        }
+        let ones = _mm256_set1_epi16(1);
+        let one_lo = _mm256_set1_epi32(1); // planted: only the first of each pair of sums
+        let p = row.as_ptr();
+        let mut acc = [_mm256_setzero_ps(); N];
+        let mut acc_m = [0f32; N];
+        let mut i = 0;
+        while i + 8 <= nb {
+            // d and m of 8 consecutive blocks (f16, stride 20 bytes) -> two f32 vectors, the conversion the old kernel does per block
+            let (mut dh, mut mh) = ([0u16; 8], [0u16; 8]);
+            for j in 0..8 {
+                let b = p.add((i + j) * BSZ);
+                dh[j] = std::ptr::read_unaligned(b as *const u16);
+                mh[j] = std::ptr::read_unaligned(b.add(2) as *const u16);
+            }
+            let dwv = _mm256_cvtph_ps(_mm_loadu_si128(dh.as_ptr() as *const __m128i));
+            let mut mwv = _mm256_cvtph_ps(_mm_loadu_si128(mh.as_ptr() as *const __m128i));
+            if q41_plant == 1 {
+                mwv = dwv; // planted: the minimum term uses the scale
+            }
+            // per activation: dw*d of the 8 blocks, and (mw*d) * (sum of the two 16-sums) of the 8 blocks
+            let mut dwd = [[0f32; 8]; N];
+            let mut tm = [[0f32; 8]; N];
+            for k in 0..N {
+                let ak = if q41_plant == 5 && k == N - 1 { a[0] } else { a[k] }; // planted: the last activation reads the scales of the first
+                let dv = _mm256_loadu_ps(ak.d.as_ptr().add(i));
+                _mm256_storeu_ps(dwd[k].as_mut_ptr(), _mm256_mul_ps(dwv, dv));
+                let bs = _mm256_loadu_si256(a[k].bsums.as_ptr().add(2 * i) as *const __m256i);
+                let sx = _mm256_cvtepi32_ps(_mm256_madd_epi16(bs, if q41_plant == 2 { one_lo } else { ones }));
+                _mm256_storeu_ps(tm[k].as_mut_ptr(), _mm256_mul_ps(_mm256_mul_ps(mwv, dv), sx));
+            }
+            for j in 0..8 {
+                let w = nibbles(p.add((i + j) * BSZ + 4));
+                for k in 0..N {
+                    let x = _mm256_loadu_si256(a[k].q.as_ptr().add((i + j) * 32) as *const __m256i);
+                    let s = _mm256_madd_epi16(_mm256_maddubs_epi16(w, x), ones);
+                    acc[k] = _mm256_fmadd_ps(_mm256_broadcast_ss(&dwd[k][j]), _mm256_cvtepi32_ps(s), acc[k]);
+                    acc_m[k] += tm[k][if q41_plant == 3 { 7 - j } else { j }]; // planted 3: the minimum terms added in another order
+                }
+            }
+            i += 8;
+        }
+        // the blocks that do not fill a group of 8: the arithmetic of the old kernel
+        while i < nb {
+            let blk = std::slice::from_raw_parts(p.add(i * BSZ), BSZ);
+            let w = nibbles(blk.as_ptr().add(4));
+            let (dw, mw) = (f16_at(blk, 0), f16_at(blk, 2));
+            for k in 0..N {
+                let x = _mm256_loadu_si256(a[k].q.as_ptr().add(i * 32) as *const __m256i);
+                let s = _mm256_madd_epi16(_mm256_maddubs_epi16(w, x), ones);
+                acc[k] = _mm256_fmadd_ps(_mm256_set1_ps(dw * a[k].d[i]), _mm256_cvtepi32_ps(s), acc[k]);
+                if q41_plant != 4 {
+                    // planted 4: the tail blocks lose the minimum term
+                    acc_m[k] += (mw * a[k].d[i]) * (a[k].bsums[2 * i] as i32 + a[k].bsums[2 * i + 1] as i32) as f32;
+                }
+            }
+            i += 1;
+        }
+        let mut out = [0f32; N];
+        for k in 0..N {
+            out[k] = hsum_ps(acc[k]) + acc_m[k];
+        }
+        out
+    }
+
     /// Q5_K: como o Q4_K, mas cada peso tem o 5º bit em `qh` (o grupo g usa o bit g de cada byte).
     /// Devolve os 8 vetores de 32 pesos (0..31): baixos e altos de cada um dos 4 pares de grupos.
     #[inline(always)]
@@ -769,6 +863,12 @@ mod x86 {
 
 /// Mesmo que 4 chamadas de `dot_row_q` (resultado idêntico), mas desempacota os pesos uma vez só.
 pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
+    if super::lowbit::is_lowbit(dtype) {
+        return lowbit_dot::<4>(dtype, row, a);
+    }
+    if dtype == Dtype::NVFP4 {
+        return nvfp4_dot::<4>(row, a);
+    }
     #[cfg(target_arch = "x86_64")]
     {
         if has_avx2() {
@@ -782,6 +882,7 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
                     Dtype::MXFP4 => x86::dot_mxfp4_x4(row, a),
                     Dtype::Q4K => x86::dot_q4k::<4>(row, a),
                     Dtype::Q6K => x86::dot_q6k::<4>(row, a),
+                    Dtype::Q4_1 if q41_blocked_ok() => x86::dot_q4_1_blk::<4>(row, a, q41_plant_id()),
                     Dtype::Q4_1 => x86::dot_q4_1_x4(row, a),
                     Dtype::Q5_1 => x86::dot_q5_1_x4(row, a),
                     Dtype::Q5K => x86::dot_q5k::<4>(row, a),
@@ -816,6 +917,12 @@ pub fn dot_row_q_x4(dtype: Dtype, row: &[u8], a: [&Act; 4]) -> [f32; 4] {
 /// 8 ativações por passada (resultado idêntico a 8 chamadas de `dot_row_q`). Nos formatos K os pesos
 /// são desempacotados uma vez para as 8; nos demais, são dois grupos de 4.
 pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
+    if super::lowbit::is_lowbit(dtype) {
+        return lowbit_dot::<8>(dtype, row, a);
+    }
+    if dtype == Dtype::NVFP4 {
+        return nvfp4_dot::<8>(row, a);
+    }
     #[cfg(target_arch = "aarch64")]
     {
         if neon_ik_dtype(dtype) {
@@ -836,6 +943,8 @@ pub fn dot_row_q_x8(dtype: Dtype, row: &[u8], a: [&Act; 8]) -> [f32; 8] {
                     Dtype::Q4K => return x86::dot_q4k::<8>(row, a),
                     Dtype::Q5K => return x86::dot_q5k::<8>(row, a),
                     Dtype::Q6K => return x86::dot_q6k::<8>(row, a),
+                    // blocked Q4_1 (round a45): bit-identical to two x4 calls and to 8 single calls; `BURITI_NO_Q41_BLOCKED=1` turns it off
+                    Dtype::Q4_1 if q41_blocked_ok() => return x86::dot_q4_1_blk::<8>(row, a, q41_plant_id()),
                     _ => {}
                 }
             }
@@ -889,6 +998,124 @@ fn neon_ik_batch<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N], neon_re
 fn has_avx2() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| (!crate::native::force_generic() && std::is_x86_feature_detected!("avx2")) && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c"))
+}
+
+/// Test-only planted defect of the blocked Q4_1 kernel (`BURITI_PLANT_A45_Q41=<n>`, ids 1 to 6, list in `a45_q41_tests`); always 0 outside tests.
+#[cfg(target_arch = "x86_64")]
+fn q41_plant_id() -> u32 {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A45_Q41").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    }
+    #[cfg(not(test))]
+    0
+}
+
+/// `BURITI_NO_Q41_BLOCKED` set to anything but empty or `0` means "off" (diagnostic switch, read once per process).
+#[cfg(target_arch = "x86_64")]
+fn q41_switch_off(v: Option<std::ffi::OsString>) -> bool {
+    v.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+#[cfg(target_arch = "x86_64")]
+type Q41Blk8 = unsafe fn(&[u8], [&Act; 8], u32) -> [f32; 8];
+#[cfg(target_arch = "x86_64")]
+type Q41Blk4 = unsafe fn(&[u8], [&Act; 4], u32) -> [f32; 4];
+
+/// Self-test of the blocked Q4_1 kernels: 8 and 4 activations over rows of 19 blocks (two groups of 8 and a tail of 3) against the old
+/// kernels, bit for bit. The kernels are parameters so a test can show that a wrong one is refused. `q41_plant` 6 is the planted
+/// "the self-test accepts anything".
+#[cfg(target_arch = "x86_64")]
+fn q41_selftest(k8: Q41Blk8, k4: Q41Blk4, q41_plant: u32) -> bool {
+    if q41_plant == 6 {
+        return true;
+    }
+    let nb = 19usize;
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let mut row: Vec<u8> = (0..nb * 20).map(|_| (next() & 0xFF) as u8).collect();
+    for b in 0..nb {
+        // finite f16 scales: 0.03125 (d) and -0.25 .. 0.25 (m)
+        row[b * 20] = 0x00;
+        row[b * 20 + 1] = 0x28;
+        row[b * 20 + 2] = (next() & 0xFF) as u8;
+        row[b * 20 + 3] = [0x34u8, 0xB4][(next() & 1) as usize];
+    }
+    let acts: Vec<Act> = (0..8)
+        .map(|k| {
+            let x: Vec<f32> = (0..nb * 32).map(|_| ((next() >> 40) as f32 / 8388608.0 - 1.0) * (1.0 + k as f32)).collect();
+            Act::new(Dtype::Q4_1, &x).unwrap()
+        })
+        .collect();
+    let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+    let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k + 2]);
+    // SAFETY: only called after `has_avx2()` (the callers) said the CPU has AVX2, FMA and F16C.
+    unsafe {
+        let (g8, g4) = (k8(&row, r8, q41_plant), k4(&row, r4, q41_plant));
+        (0..8).all(|k| g8[k].to_bits() == x86::dot_q4_1(&row, r8[k]).to_bits()) && (0..4).all(|k| g4[k].to_bits() == x86::dot_q4_1(&row, r4[k]).to_bits())
+    }
+}
+
+/// Use the blocked Q4_1 kernels? Decided once: AVX2 CPU, switch not set, self-test passed (otherwise the old kernels run).
+#[cfg(target_arch = "x86_64")]
+fn q41_blocked_ok() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        has_avx2() && !q41_switch_off(std::env::var_os("BURITI_NO_Q41_BLOCKED")) && q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, q41_plant_id())
+    })
+}
+
+/// Q1_0 / Q2_0 / PTQ1_0 (lowbit.rs) for `N` activations: the same Rust code runs with AVX2 enabled when the CPU has it (checked at run
+/// time, `BURITI_FORCE_GENERIC` turns it off) and without it otherwise. No intrinsics: the integer part is exact and the float
+/// operations keep their order, so both give the same bits (a test compares them).
+#[inline(always)]
+fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() {
+            // SAFETY: only after `has_avx2()` confirmed AVX2, FMA and F16C.
+            return unsafe { lowbit_avx2::<N>(dtype, row, a) };
+        }
+    }
+    super::lowbit::dot::<N>(dtype, row, a)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+unsafe fn lowbit_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    super::lowbit::dot::<N>(dtype, row, a)
+}
+
+/// NVFP4 (nvfp4.rs) for `N` activations: like `lowbit_dot`, the same Rust code with AVX2 enabled when the CPU has it (no intrinsics: the
+/// integer part of a sub-block is exact and the float operations keep their order, so both give the same bits; a test compares them).
+#[inline(always)]
+fn nvfp4_dot<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() {
+            // SAFETY: only after `has_avx2()` confirmed AVX2, FMA and F16C.
+            return unsafe { nvfp4_avx2::<N>(row, a) };
+        }
+    }
+    super::nvfp4::dot::<N>(row, a)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+unsafe fn nvfp4_avx2<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    super::nvfp4::dot::<N>(row, a)
+}
+
+/// The scalar NVFP4 kernel without any SIMD feature (the reference of the test that compares it with the dispatched one).
+#[cfg(test)]
+pub(crate) fn nvfp4_dot_generic<const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
+    super::nvfp4::dot::<N>(row, a)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1074,6 +1301,8 @@ pub(crate) fn dot_row_q_impl(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
                 acc += d * a.d[i] * sum as f32;
             }
         }
+        d if super::lowbit::is_lowbit(d) => acc = super::lowbit::dot::<1>(d, row, [a])[0],
+        Dtype::NVFP4 => acc = super::nvfp4::dot::<1>(row, [a])[0],
         d if d.is_ik() => acc = super::quant_ik::dot::<1>(d, row, [a])[0],
         _ => unreachable!("float formats use the float path"),
     }
@@ -1150,7 +1379,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_kernels() {
-        for (dtype, cols) in [(Dtype::Q4_0, 896), (Dtype::IQ4NL, 896), (Dtype::MXFP4, 896), (Dtype::Q5_0, 896), (Dtype::Q8_0, 896), (Dtype::Q4K, 1536), (Dtype::Q6K, 1536)] {
+        for (dtype, cols) in [(Dtype::Q4_0, 896), (Dtype::IQ4NL, 896), (Dtype::MXFP4, 896), (Dtype::Q2_0, 896), (Dtype::Q1_0, 896), (Dtype::PTQ1_0, 896), (Dtype::Q5_0, 896), (Dtype::Q8_0, 896), (Dtype::Q4_1, 1536), (Dtype::Q4K, 1536), (Dtype::Q6K, 1536)] {
             let (be, bb) = dtype.block();
             let rows = 4096;
             let row_bytes = cols / be * bb;
@@ -1162,6 +1391,11 @@ mod tests {
                 if dtype == Dtype::MXFP4 {
                     data[b * bb] = 122; // ordinary E8M0 scale; byte 1 is a nibble pair here
                     data[b * bb + 1] = (rng.next() & 0xFF) as u8;
+                }
+                if dtype == Dtype::Q4_1 {
+                    // a finite minimum (f16 0xB400 = -0.25), not random bytes (inf/NaN would time a different path)
+                    data[b * bb + 2] = 0x00;
+                    data[b * bb + 3] = 0xB4;
                 }
             }
             let x: Vec<f32> = (0..cols).map(|_| rng.f()).collect();
@@ -1210,7 +1444,167 @@ mod tests {
                 best8 = best8.min(t0.elapsed().as_secs_f64());
             }
             println!("{dtype:?} x8: {:.2} Gmac/s (1 thread) [{sink}]", 8.0 * elems / best8 / 1e9);
+
+            // Q4_1 (round a45, ROADMAP 102): the OLD kernels called directly (x1, x4, and x8 = two x4) against the blocked ones, same data, interleaved
+            // best-of-7. The lines above go through the dispatch (the blocked kernels unless BURITI_NO_Q41_BLOCKED=1), so before/after can
+            // also be had by running the whole test twice, with and without that variable.
+            #[cfg(target_arch = "x86_64")]
+            if dtype == Dtype::Q4_1 && has_avx2() {
+                let row_of = |r: usize| &data[r * row_bytes..(r + 1) * row_bytes];
+                let g4 = [&acts8[0], &acts8[1], &acts8[2], &acts8[3]];
+                let mut t = [f64::MAX; 6];
+                for _ in 0..7 {
+                    for which in 0..6 {
+                        let t0 = std::time::Instant::now();
+                        for _ in 0..3 {
+                            for r in 0..rows {
+                                // SAFETY: AVX2, FMA and F16C were checked by `has_avx2()`.
+                                unsafe {
+                                    sink += match which {
+                                        0 => x86::dot_q4_1(row_of(r), &acts8[0]),
+                                        1 => x86::dot_q4_1_x4(row_of(r), g4)[0],
+                                        2 => x86::dot_q4_1_x4(row_of(r), g4)[0] + x86::dot_q4_1_x4(row_of(r), [&acts8[4], &acts8[5], &acts8[6], &acts8[7]])[0],
+                                        3 => x86::dot_q4_1_blk::<4>(row_of(r), g4, 0)[0],
+                                        4 => x86::dot_q4_1_blk::<8>(row_of(r), g8, 0)[0],
+                                        _ => x86::dot_q4_1_blk::<4>(row_of(r), g4, 0)[0] + x86::dot_q4_1_blk::<4>(row_of(r), [&acts8[4], &acts8[5], &acts8[6], &acts8[7]], 0)[0],
+                                    };
+                                }
+                            }
+                        }
+                        t[which] = t[which].min(t0.elapsed().as_secs_f64());
+                    }
+                }
+                let macs = [1.0, 4.0, 8.0, 4.0, 8.0, 8.0];
+                let names = ["old x1", "old x4", "old x8 (2 x4)", "blocked x4", "blocked x8", "blocked 2 x x4"];
+                for w in 0..6 {
+                    println!("Q4_1 {}: {:.2} Gmac/s (1 thread) [{sink}]", names[w], macs[w] * elems / t[w] / 1e9);
+                }
+                println!("Q4_1 blocked/old: x4 {:.2}x, x8 {:.2}x [expected, not measured, until the lead runs it]", t[1] / t[3], t[2] / t[4]);
+            }
         }
+    }
+
+    // ---- round a45: the blocked Q4_1 kernels (x86-64 AVX2). Planted defects `BURITI_PLANT_A45_Q41=1..6` (table in tools/plants.js):
+    // 1 minimum term uses the scale, 2 only the first 16-sum of each pair, 3 minimum terms added in another order, 4 tail blocks lose the
+    // minimum term, 5 the last activation reads the scales of the first, 6 the self-test accepts anything. ----
+
+    /// A Q4_1 row of `nb` blocks with finite scales (d = 0.03125, m in +-[0.25, 0.5] or small) and random nibbles.
+    #[cfg(target_arch = "x86_64")]
+    fn a45_row(rng: &mut Rng, nb: usize) -> Vec<u8> {
+        let mut row: Vec<u8> = (0..nb * 20).map(|_| (rng.next() & 0xFF) as u8).collect();
+        for b in 0..nb {
+            row[b * 20] = (rng.next() & 0xFF) as u8;
+            row[b * 20 + 1] = [0x28u8, 0x2C, 0xA8][(rng.next() % 3) as usize]; // d in 0.03 .. 0.1 (some negative)
+            row[b * 20 + 2] = (rng.next() & 0xFF) as u8;
+            row[b * 20 + 3] = [0x34u8, 0xB4, 0x30, 0xB0][(rng.next() % 4) as usize];
+        }
+        row
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn a45_acts(rng: &mut Rng, nb: usize, n: usize) -> Vec<Act> {
+        (0..n)
+            .map(|k| {
+                let scale = [1.0f32, 0.01, 30.0, 0.5][k % 4];
+                let x: Vec<f32> = (0..nb * 32).map(|_| rng.f() * scale).collect();
+                Act::new(Dtype::Q4_1, &x).unwrap()
+            })
+            .collect()
+    }
+
+    /// The blocked kernels equal, bit for bit, the old single, x4 kernels and the dispatch, for 1/4/8 activations, odd block counts
+    /// (tails of 0 to 7 blocks, groups of 8, less than one group) and negative scales.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a45_q41_blocked_equals_the_old_kernels_bit_for_bit() {
+        if !has_avx2() {
+            return;
+        }
+        let plant = q41_plant_id();
+        let mut rng = Rng(0xA45_0001_7EED);
+        for nb in [1usize, 2, 3, 7, 8, 9, 15, 16, 17, 19, 24, 31, 33] {
+            for trial in 0..6 {
+                let row = a45_row(&mut rng, nb);
+                let acts = a45_acts(&mut rng, nb, 8);
+                let r8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+                let r4: [&Act; 4] = std::array::from_fn(|k| &acts[k + 4]);
+                // SAFETY: the CPU has AVX2, FMA and F16C (checked above).
+                let (b8, b4, b1) = unsafe { (x86::dot_q4_1_blk::<8>(&row, r8, plant), x86::dot_q4_1_blk::<4>(&row, r4, plant), x86::dot_q4_1_blk::<4>(&row, [r8[0], r8[1], r8[2], r8[3]], plant)) };
+                let old4 = unsafe { x86::dot_q4_1_x4(&row, r4) };
+                for k in 0..8 {
+                    let single = unsafe { x86::dot_q4_1(&row, r8[k]) };
+                    assert_eq!(b8[k].to_bits(), single.to_bits(), "nb {nb} trial {trial} act {k}: blocked x8 {} vs single {single}", b8[k]);
+                }
+                for k in 0..4 {
+                    assert_eq!(b4[k].to_bits(), old4[k].to_bits(), "nb {nb} trial {trial} act {k}: blocked x4 vs old x4");
+                    assert_eq!(b1[k].to_bits(), b8[k].to_bits(), "nb {nb} trial {trial} act {k}: the same activation in x4 and in x8 differs");
+                }
+            }
+        }
+    }
+
+    /// Through the public entry points (what the model calls): `dot_row_q_x4` / `dot_row_q_x8` equal 4 / 8 calls of `dot_row_q`, with rows long
+    /// enough for the group-of-8 path (the older tests use 6 blocks, the tail only), and the result stays close to the float reference.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a45_q41_dispatch_matches_single_with_full_groups() {
+        let mut rng = Rng(0xA45_0002_7EED);
+        for nb in [8usize, 11, 16, 28] {
+            let row = a45_row(&mut rng, nb);
+            let acts = a45_acts(&mut rng, nb, 8);
+            let g8: [&Act; 8] = std::array::from_fn(|k| &acts[k]);
+            let g4: [&Act; 4] = std::array::from_fn(|k| &acts[k]);
+            let (e8, e4) = (dot_row_q_x8(Dtype::Q4_1, &row, g8), dot_row_q_x4(Dtype::Q4_1, &row, g4));
+            for k in 0..8 {
+                let single = dot_row_q(Dtype::Q4_1, &row, &acts[k]);
+                assert_eq!(e8[k].to_bits(), single.to_bits(), "nb {nb} x8 act {k}");
+                if k < 4 {
+                    assert_eq!(e4[k].to_bits(), single.to_bits(), "nb {nb} x4 act {k}");
+                }
+            }
+            // close to the float reference (the same tolerance as `check`)
+            let x_of = |a: &Act| -> Vec<f32> { a.q.iter().enumerate().map(|(i, &q)| q as f32 * a.d[i / 32]).collect() };
+            let mut w = vec![0f32; nb * 32];
+            dequant_row(Dtype::Q4_1, &row, &mut w);
+            let x = x_of(&acts[0]);
+            let reference = dot_row(Dtype::Q4_1, &row, &x);
+            let scale: f32 = w.iter().zip(&x).map(|(a, b)| (a * b).abs()).sum();
+            assert!((e8[0] - reference).abs() <= 0.02 * scale + 1e-3, "nb {nb}: {} vs float {reference}", e8[0]);
+        }
+    }
+
+    /// The self-test passes for the real kernels and refuses a kernel that is wrong in a single bit of one activation, either width.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a45_q41_selftest_accepts_the_kernels_and_refuses_a_wrong_one() {
+        if !has_avx2() {
+            return;
+        }
+        let plant = q41_plant_id();
+        assert!(q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, plant), "the blocked kernels fail their own self-test");
+        unsafe fn bad8(row: &[u8], a: [&Act; 8], p: u32) -> [f32; 8] {
+            let mut r = x86::dot_q4_1_blk::<8>(row, a, p);
+            r[5] = f32::from_bits(r[5].to_bits() ^ 1);
+            r
+        }
+        unsafe fn bad4(row: &[u8], a: [&Act; 4], p: u32) -> [f32; 4] {
+            let mut r = x86::dot_q4_1_blk::<4>(row, a, p);
+            r[2] = f32::from_bits(r[2].to_bits() ^ 1);
+            r
+        }
+        assert!(!q41_selftest(bad8, x86::dot_q4_1_blk::<4>, plant), "a wrong x8 kernel was accepted");
+        assert!(!q41_selftest(x86::dot_q4_1_blk::<8>, bad4, plant), "a wrong x4 kernel was accepted");
+    }
+
+    /// The diagnostic switch: unset, empty and `0` leave the blocked kernels on; anything else turns them off.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a45_q41_switch_parsing() {
+        assert!(!q41_switch_off(None));
+        assert!(!q41_switch_off(Some("".into())));
+        assert!(!q41_switch_off(Some("0".into())));
+        assert!(q41_switch_off(Some("1".into())));
+        assert!(q41_switch_off(Some("yes".into())));
     }
 
     /// Teto de vazão com várias threads ao mesmo tempo (o micro-benchmark acima usa uma só):
@@ -1748,5 +2142,33 @@ mod tests {
     #[test]
     fn q6_k() {
         check(Dtype::Q6K, &[208]);
+    }
+}
+
+/// What the kernels really chose in THIS process, as report lines (the "Help us" machine block and the problem report read it): the NEON mode,
+/// the repacked ARM64 flavor and the experimental ARM switches. Each answer is decided once per process, so asking here prints nothing new and
+/// shows what the engine uses. Off ARM64 it says so.
+pub(super) fn state_lines() -> Vec<String> {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mode = match neon::active_mode() {
+            neon::Mode::Dotprod => "dotprod (sdot)",
+            neon::Mode::Legacy => "legacy (vmull)",
+        };
+        let fl = match neon_repack::flavor() {
+            Some(neon_repack::ArmFlavor::Mmla) => "smmla (2 or more activations) and sdot (1)",
+            Some(neon_repack::ArmFlavor::Sdot) => "sdot",
+            None => "off (the non-repacked NEON kernels run)",
+        };
+        let sw = super::armperf::switches();
+        vec![
+            format!("NEON kernel mode in use: {mode}"),
+            format!("Repacked Q4_K/Q6_K kernels in use: {fl}"),
+            format!("Experimental ARM switches: prefetch {} blocks, spin pool {} us, decode rows per task {}, decode ILP {}, M1 tile {}", sw.prefetch, sw.spin_us, sw.decode_rows, sw.decode_ilp, sw.m1_tile),
+        ]
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        vec!["NEON kernels: not applicable (this is not an ARM64 CPU)".to_string()]
     }
 }

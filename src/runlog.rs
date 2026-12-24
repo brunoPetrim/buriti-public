@@ -75,13 +75,15 @@ fn pick(list: &[&'static str], v: &str, default: &'static str) -> &'static str {
 }
 
 /// The numbers a kind may carry in `extra` (any other key is dropped).
-fn extra_keys(kind: &str) -> &'static [&'static str] {
+pub(crate) fn extra_keys(kind: &str) -> &'static [&'static str] {
     match kind {
         "image" => &["steps", "width", "height"],
         "video" => &["frames", "width", "height", "steps"],
         "transcribe" => &["audio_seconds"],
         "embed" => &["inputs"],
         "rerank" => &["documents"],
+        // where the wait of a chat answer went: before the answer began, reading the prompt, and the prompt tokens reused from the last request
+        "text" => &["wait_ms", "prefill_ms", "cached_tokens"],
         _ => &[],
     }
 }

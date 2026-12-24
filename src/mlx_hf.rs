@@ -42,7 +42,8 @@ const SMALL_MAX: u64 = 64 << 20;
 const CONFIG_MAX: u64 = 1 << 20;
 const MAX_FILES: usize = 200;
 /// The small files of an MLX folder that the loader reads, besides the weights.
-const SMALL_NAMES: [&str; 5] = ["config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "model.safetensors.index.json"];
+// special_tokens_map.json and generation_config.json carry the extra end-of-generation ids that the generic tokenizer.json reader needs (ROADMAP item 20)
+const SMALL_NAMES: [&str; 7] = ["config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "model.safetensors.index.json", "special_tokens_map.json", "generation_config.json"];
 
 #[cfg(test)]
 pub(crate) mod planted {

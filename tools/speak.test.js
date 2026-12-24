@@ -97,3 +97,52 @@ test("every text of the button exists in English and the accessibility rules hol
   assert.ok(/h\("button", \{ type: "button"/.test(SRC), "a real button with a type");
   assert.ok(/aria-pressed/.test(SRC) && /aria-label/.test(SRC) && /aria-hidden", "true"/.test(SRC), "name, state, decorative icon");
 });
+
+test("the language of the text and of the screen choose the voice and are sent to the server", () => {
+  const e = (id, langs, extra) => Object.assign({ id, installed: true, available: true, langs, voices: [{ id: "v1" }] }, extra || {});
+  const cat = [e("kitten-tts-2-nano-pt", ["pt-BR"]), e("supertonic-3", ["en", "pt", "fr", "es"])];
+  const EN = "This is the answer to your question about the weather and it is not very long at all.";
+  const PT = "Esta é a resposta para a sua pergunta sobre o tempo e não é muito longa, como você pode ver.";
+  assert.equal(S.detectLang(EN), "en");
+  assert.equal(S.detectLang(PT), "pt-BR");
+  assert.equal(S.detectLang("ok"), null, "too short to tell");
+  assert.equal(S.detectLang("zzz qqq www eee rrr ttt yyy"), null, "no known words");
+  // an English text is read by a voice that speaks English, in English, whatever the screen language is
+  let c = S.pick(cat, {}, { lang: "en", ui: "pt" });
+  assert.deepEqual([c.model, c.lang], ["supertonic-3", "en"]);
+  // Portuguese keeps the preferred small Portuguese voice
+  c = S.pick(cat, {}, { lang: "pt-BR", ui: "en" });
+  assert.deepEqual([c.model, c.lang], ["kitten-tts-2-nano-pt", "pt-BR"]);
+  // an unclear text follows the screen language
+  c = S.pick(cat, {}, { lang: null, ui: "en" });
+  assert.deepEqual([c.model, c.lang], ["supertonic-3", "en"]);
+  // no installed voice for the text language: the screen language, then whatever is installed (its own first language, never a refused one)
+  c = S.pick([e("kitten-tts-2-nano-pt", ["pt-BR"])], {}, { lang: "en", ui: "en" });
+  assert.deepEqual([c.model, c.lang], ["kitten-tts-2-nano-pt", "pt-BR"]);
+  // the model chosen in the settings wins when it speaks the language, else it is not used
+  c = S.pick(cat, { speak_model: "kitten-tts-2-nano-pt" }, { lang: "en", ui: "pt" });
+  assert.equal(c.model, "supertonic-3");
+  c = S.pick(cat, { speak_model: "supertonic-3" }, { lang: "pt-BR", ui: "pt" });
+  assert.equal(c.model, "supertonic-3");
+  assert.ok(S.speaksLang(cat[1], "pt-BR") && !S.speaksLang(cat[0], "en"));
+});
+
+test("a text in a language that no installed voice speaks gets a visible notice", () => {
+  const SRC = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "speak.js"), "utf8");
+  assert.ok(/baseOf\(choice\.lang\) !== baseOf\(textLang\)\) say\(btn, T\("spk_other_lang"\)/.test(SRC));
+  assert.ok(/"spk_other_lang"/.test(require("fs").readFileSync(require("path").join(__dirname, "..", "web", "i18n5.js"), "utf8")));
+});
+
+test("a plain language code finds the voice that lists a regional one (en -> en-US) and sends the voice's own code", () => {
+  const e = (id, langs) => ({ id, installed: true, available: true, langs, voices: [{ id: "v1" }] });
+  const cat = [e("kitten-tts-2-nano-pt", ["pt-BR"]), e("kitten-tts-2-nano-en", ["en-US"]), e("kitten-tts-2-nano-es", ["es-ES"]), e("kitten-tts-2-nano-de", ["de"])];
+  let c = S.pick(cat, {}, { lang: S.detectLang("Sure, I understand your request. Please provide me with three questions related to Brazil."), ui: "pt" });
+  assert.deepEqual([c.model, c.lang], ["kitten-tts-2-nano-en", "en-US"]);
+  c = S.pick(cat, {}, { lang: "es", ui: "pt" });
+  assert.deepEqual([c.model, c.lang], ["kitten-tts-2-nano-es", "es-ES"]);
+  c = S.pick(cat, {}, { lang: "de", ui: "pt" });
+  assert.deepEqual([c.model, c.lang], ["kitten-tts-2-nano-de", "de"]);
+  c = S.pick(cat, {}, { lang: "pt-BR", ui: "en" });
+  assert.deepEqual([c.model, c.lang], ["kitten-tts-2-nano-pt", "pt-BR"]);
+  assert.ok(!S.speaksLang(cat[0], "en") && S.speaksLang(cat[1], "en-US") && S.speaksLang(cat[1], "en"));
+});

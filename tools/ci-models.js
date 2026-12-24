@@ -297,7 +297,7 @@ function buildModelsSection(dir, phases = {}) {
     out.runs.push({
       kind: j.kind, label: j.label, variant: j.variant, file: j.file, size: j.size, sha256: j.sha256, platform: j.platform, arch: j.arch,
       // the first 8 lines of the engine, then the lines of the NEON attention diagnosis (BURITI_DIAG_NEON_ATTN), which come later in the log
-      cpu_path: [...(j.engine_log || []).filter((l) => !/DIAG/.test(l)).slice(0, 8), ...(j.engine_log || []).filter((l) => /DIAG/.test(l)).slice(0, 16)].map((l) => cut(l, 400)),
+      cpu_path: [...new Set([...(j.engine_log || []).filter((l) => !/DIAG/.test(l)).slice(0, 8), ...(j.engine_log || []).filter((l) => !/DIAG/.test(l) && /NEON|repack|kernels|experimental|attention/i.test(l)).slice(0, 8), ...(j.engine_log || []).filter((l) => /DIAG/.test(l)).slice(0, 16)])].map((l) => cut(l, 400)),
       status: j.status, error: j.error ? cut(j.error, 300) : undefined,
       verdict: j.comparison ? j.comparison.verdict : "no comparison",
       comparison: j.comparison ? { ...j.comparison, prompts: (j.comparison.prompts || []).map((p) => ({ ...p })) } : undefined,

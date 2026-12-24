@@ -1,4 +1,5 @@
 {
+  "14157587": "MLX 모델 (macOS 전용, 직접 시험한 횟수 적음)",
   "63200420": "<a href=\"../\">Buriti 홈페이지로 돌아가기</a> &middot; <a href=\"#top\">맨 위로</a>",
   "70557916": "<strong>Buriti Code</strong>: OpenAI 호환 API(<code>/v1</code>)에 더해, 0.6.0에서 새로 Anthropic 호환 API(<code>POST /v1/messages</code>)와 Ollama 형식 API(<code>/api/chat</code>, <code>/api/generate</code> 등)를 제공합니다. 모두 <code>127.0.0.1</code>에서 같은 서버에 나란히 동작하므로, 이 셋 중 어느 것을 위해 만들어진 편집기와 도구든 불러온 모델을 채팅과 중간 채우기(fill-in-the-middle) 자동 완성에 사용할 수 있습니다. 앱의 API 키는 항상 필요합니다. <a href=\"#code\">자세한 내용은 아래를 참고하세요.</a>",
   "72388820": "파일 확인하기",
@@ -177,7 +178,6 @@
   "4a8f14b7": "NEON을 지원하는 ARM64",
   "71340b48": "구현됨. 에뮬레이션, 크로스 컴파일, 실행 시 자체 테스트, 그리고 2026-12-06부터는 CI의 실제 ARM64 머신(Linux ARM64와 가상 Apple M1)으로 검증. 그곳에서는 llama.cpp보다 느림(Linux ARM64, 1회 실행: 프롬프트 읽기에서 약 21~43%, 생성에서 48~53%). 속도 면에서는 ARM에서 llama.cpp가 더 나은 선택. Q4_K, Q6_K, Q8_0, Q4_0, Q5_0용 0.6.0의 새 재패킹 커널은 에뮬레이션으로만 정확성을 증명함: ARM 하드웨어에서는 아무것도 실행하지 않았고 속도는 주장하지 않음",
   "53a4c8fc": "MLX 모델 폴더 (Hugging Face)",
-  "e86ee9a6": "macOS 전용. Windows에서는 테스트 파일로, CI에서는 macOS 러너의 실제 Qwen3 모델로, 직접 실행으로는 Mac 한 대에서 Qwen3 모델 하나로 테스트함. Mac에서 직접 시도한 다른 모델은 없음",
   "fd128635": "아니요",
   "a6a63185": "GPU",
   "5aed63ce": "선택 사항; GPU 한 종에서 확인",
@@ -194,9 +194,7 @@
   "37bea4b9": "요청별 keep-alive",
   "96274d34": "아직 아님(Ollama 형식 API는 받아들이지만 효과 없음)",
   "09e871c9": "이미지",
-  "c5813ce2": "MLX 모델(macOS 전용, CI에서만 테스트됨)",
   "34fbc998": "macOS에서는 자체 엔진이 Hugging Face의 <strong>MLX</strong> 모델 폴더(<code>mlx-community</code>: <code>config.json</code>, <code>tokenizer.json</code>, safetensors)도 읽을 수 있습니다. 대상은 Qwen 2 / 2.5, Qwen 3, Llama 3.x, Mistral 7B v0.3, Gemma 3 1B의 텍스트 모델이며, 가중치는 2, 3, 4, 5, 6, 8비트와 부동소수점을 지원합니다(2~5비트는 정확하게 다시 패킹되고, 6비트와 8비트는 8비트로 재양자화됩니다). 이들에는 llama.cpp를 쓰지 않으며 변환기도 거치지 않습니다. 폴더를 직접 읽고 가중치를 엔진 자체 블록으로 다시 패킹합니다(2~4비트는 <code>Q4_1</code>). 이미 디스크에 있는 폴더를 지정하거나 Hugging Face 주소를 붙여넣을 수도 있습니다(합성 폴더와 서버로만 테스트됨). 모델 페이지의 MLX 탭은 모든 시스템에서 보이지만, 이 모델들의 다운로드와 사용은 macOS에서만 활성화되며, 다른 곳에서는 버튼이 꺼지고 이유가 표시됩니다. 다운로드는 엄선된 목록에서 이루어지며 모든 파일은 SHA-256으로 검증됩니다.",
-  "a4f04fd9": "<strong>솔직한 상태:</strong> Windows에서 테스트 파일로 빌드하고 테스트했습니다. CI에서는 macOS Apple Silicon 러너에서 실제 Qwen3 MLX 모델(4비트와 8비트)을 불러와 질문에 답했습니다. 실제 Mac(Apple M1 Pro)에서 직접 실행한 모델은 하나(Qwen3 4B Instruct 2507, 4비트)뿐이며, 합리적으로 답했고 다시 실행해도 같은 텍스트를 냈습니다. 2, 3, 5, 6비트 폭과 폴더 및 주소 가져오기는 실제 Mac에서 실행되지 않았습니다. 공유 러너에서는 속도가 불안정하고, 정확도(4비트 MLX 모델은 같은 모델의 <code>Q4_K_M</code>보다 덜 정확할 수 있음)는 모델에 따라 다릅니다. CPU 전용이며, Phi, Gemma 3 4B 이상, 위에 나열한 계열 밖의 모델은 아직 지원되지 않습니다.",
   "2413dd27": "Safetensors 폴더(0.6.0 신규)",
   "17ead403": "일반 부동소수점 Hugging Face 폴더(<code>config.json</code>, <code>tokenizer.json</code>, bf16, f16 또는 f32의 <code>model*.safetensors</code>)를 자체 엔진으로 실행할 수 있습니다. 모델 페이지의 새 <strong>Safetensors</strong> 탭에는 카탈로그 모델 4개가 있습니다(Qwen3 0.6B와 Gemma 3 1B Instruct는 <em>validated</em>로 표시되며 이전에 llama.cpp와 비교했다는 뜻이고, Qwen2.5 0.5B Instruct와 Llama 3.2 1B Instruct는 <em>tested</em>로 표시되며 실행되어 프로젝트 자체 점검을 통과했지만 llama.cpp와는 비교하지 않았다는 뜻입니다). 디스크의 폴더나 Hugging Face 주소를 가져올 수 있고, 폴더를 GGUF(F16, Q8_0 또는 Q4_K_M, 크기를 먼저 표시)로 변환합니다. MLX와 달리 부동소수점 폴더는 모든 시스템에서 실행됩니다. 폴더가 부동소수점인지는 이름이 아니라 파일 헤더를 읽어 판단하며, MLX 양자화 폴더는 계속 macOS 전용입니다. 변환된 파일은 한가한 컴퓨터가 아니라 부하가 걸린 한 대의 컴퓨터에서 확인했고, 변환기의 다른 아키텍처는 명확한 메시지와 함께 거부됩니다. 아직 안 된 것: macOS 밖에서는 부동소수점 폴더가 아직 <code>/v1/models</code> 목록에 제공되지 않습니다.",
   "a68818a8": "검증 범위 밖: Gemma 3 12B 이상, 그리고 Phi longrope 모델에서 약 8천 토큰을 넘는 컨텍스트.",
@@ -437,5 +435,9 @@
   "x_to_dark": "다크",
   "x_switch_light": "라이트 테마로 전환",
   "x_switch_dark": "다크 테마로 전환",
-  "b8460791": "<strong>Hugging Face 도구의 어댑터(실험적):</strong> 자체 엔진이 이제 PEFT 형식의 LoRA 어댑터(<code>adapter_model.safetensors</code>와 그 옆의 <code>adapter_config.json</code>)를 Qwen2, Qwen3, Qwen3-MoE, OLMoE, Gemma 3, Phi-3, Llama 모델에서 읽을 수 있으며, 전문가 혼합 모델의 전문가와 라우터도 포함됩니다. OLMoE용 실제 전문가 어댑터가 로드되어 출력이 바뀌었고, 배치와 토큰 하나씩 처리했을 때 같은 결과가 나왔습니다. 작성자가 학습시킨 목적대로 동작하는지는 확인하지 않았습니다. llama.cpp는 여전히 <code>.gguf</code> 어댑터만 읽습니다."
+  "b8460791": "<strong>Hugging Face 도구의 어댑터(실험적):</strong> 자체 엔진이 이제 PEFT 형식의 LoRA 어댑터(<code>adapter_model.safetensors</code>와 그 옆의 <code>adapter_config.json</code>)를 Qwen2, Qwen3, Qwen3-MoE, OLMoE, Gemma 3, Phi-3, Llama 모델에서 읽을 수 있으며, 전문가 혼합 모델의 전문가와 라우터도 포함됩니다. OLMoE용 실제 전문가 어댑터가 로드되어 출력이 바뀌었고, 배치와 토큰 하나씩 처리했을 때 같은 결과가 나왔습니다. 작성자가 학습시킨 목적대로 동작하는지는 확인하지 않았습니다. llama.cpp는 여전히 <code>.gguf</code> 어댑터만 읽습니다.",
+  "d4936d42": "macOS 전용입니다. Windows에서는 테스트 파일로, CI에서는 macOS 러너의 실제 Qwen3 및 Gemma 3 모델로, 직접은 Mac 한 대(Apple M1 Pro)에서 폴더 세 개(Qwen3 4B, Llama 3.2 3B, Gemma 3 1B)로 시험했습니다. 다른 계열과 비트 폭은 Mac에서 직접 시험하지 않았습니다",
+  "6de3f24f": "Qwen3-VL 2B와 SmolVLM 500M (CPU). 실험적: Gemma 4 E2B와 E4B (이미지와 오디오), GLM-OCR과 Granite Docling 258M (문서)",
+  "d40d888c": "OLMoE, Granite 3.1 MoE, Qwen3 30B-A3B, GigaChat 3.1 (CPU). 더 큰 모델 중 일부는 실험적입니다 (모델 페이지 참고)",
+  "9ba30ebc": "<strong>솔직한 현황:</strong> Windows에서 테스트 파일로 만들고 시험했습니다. CI에서는 macOS Apple Silicon 러너에서 실제 Qwen3와 Gemma 3 1B MLX 모델(4비트와 8비트)을 불러와 질문에 답했습니다. 직접 시험은 실제 Mac 한 대(16 GB의 Apple M1 Pro, \"도와주세요\" 배터리 안)에서 했고, 폴더 세 개가 실행되어 다시 실행해도 같은 텍스트가 나왔습니다: Qwen3 4B Instruct 2507(4비트), Llama 3.2 3B Instruct(4비트), Gemma 3 1B(8비트). 같은 배터리에서 자체 엔진으로 GGUF 모델(Llama 3.2 1B, Qwen2.5-Coder 1.5B, Granite 4.2 3B)도 실행했으며, 그 답은 Windows에서 만든 기록과 일치했습니다. 다루지 않은 것: 다른 계열과 다른 Mac, 2·3·5·6비트 폭, 폴더와 주소 가져오기, 같은 모델의 GGUF 파일과의 속도 비교(확인한 속도는 사용 중인 컴퓨터에서 잰 것이라 보장이 아닙니다). 정확도(4비트 MLX 모델은 같은 모델의 <code>Q4_K_M</code>보다 덜 정확할 수 있음)는 모델에 따라 다릅니다. CPU 전용이며 Phi, Gemma 3 4B 이상, 위 계열 밖의 모델은 아직 지원하지 않습니다."
 }

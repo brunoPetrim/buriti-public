@@ -68,6 +68,12 @@ pub enum Dtype {
     BF16,
     // MXFP4 (`mxfp4.rs`); it must stay before `Q2K` (`is_ik` is `>= Q2K`)
     MXFP4,
+    // Q1_0, Q2_0 and PTQ1_0 (`lowbit.rs`, ggml 41, 42 and 143); they must stay before `Q2K` too (`is_ik` is `>= Q2K`)
+    Q1_0,
+    Q2_0,
+    PTQ1_0,
+    // NVFP4 (`nvfp4.rs`, ggml 40); it must stay before `Q2K` too (`is_ik` is `>= Q2K`)
+    NVFP4,
     // Q2_K, Q3_K e a familia IQ (`quant_ik.rs`); todos a partir de `Q2K`
     Q2K,
     Q3K,
@@ -83,9 +89,10 @@ pub enum Dtype {
 }
 
 impl Dtype {
-    pub const COUNT: usize = 23;
+    pub const COUNT: usize = 27;
     pub const NAMES: [&'static str; Dtype::COUNT] = [
-        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "MXFP4", "Q2_K", "Q3_K", "IQ4_NL", "IQ4_XS",
+        "F32", "F16", "Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "Q4_1", "Q5_1", "Q5_K", "BF16", "MXFP4", "Q1_0", "Q2_0", "PTQ1_0", "NVFP4", "Q2_K", "Q3_K",
+        "IQ4_NL", "IQ4_XS",
         "IQ3_XXS", "IQ3_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ1_S", "IQ1_M",
     ];
 
@@ -122,6 +129,10 @@ impl Dtype {
             Dtype::IQ1M => 29,
             Dtype::BF16 => 30,
             Dtype::MXFP4 => 39,
+            Dtype::NVFP4 => 40,
+            Dtype::Q1_0 => 41,
+            Dtype::Q2_0 => 42,
+            Dtype::PTQ1_0 => 143,
         }
     }
 
@@ -151,6 +162,10 @@ impl Dtype {
             29 => Dtype::IQ1M,
             30 => Dtype::BF16,
             39 => Dtype::MXFP4,
+            40 => Dtype::NVFP4,
+            41 => Dtype::Q1_0,
+            42 => Dtype::Q2_0,
+            143 => Dtype::PTQ1_0,
             _ => return None,
         })
     }
@@ -166,6 +181,11 @@ impl Dtype {
             Dtype::Q5_1 => (32, 24),
             Dtype::Q8_0 => (32, 34),
             Dtype::MXFP4 => (32, 17),
+            // 4 UE4M3 sub-block scales + 32 bytes of E2M1 nibbles for 64 weights (ggml-common.h `block_nvfp4`)
+            Dtype::NVFP4 => (64, 36),
+            Dtype::Q1_0 => (128, 18),
+            Dtype::Q2_0 => (64, 18),
+            Dtype::PTQ1_0 => (128, 28),
             Dtype::Q4K => (256, 144),
             Dtype::Q5K => (256, 176),
             Dtype::Q6K => (256, 210),
@@ -525,7 +545,7 @@ mod tests {
         let mut seen = 0;
         for i in 0..Dtype::COUNT {
             // `NAMES` and the enum share one order; find each variant through its id round trip
-            let id = (0..64u32).find(|t| Dtype::from_ggml(*t).is_some_and(|d| d as usize == i)).expect("every dtype has an id");
+            let id = (0..256u32).find(|t| Dtype::from_ggml(*t).is_some_and(|d| d as usize == i)).expect("every dtype has an id");
             let d = Dtype::from_ggml(id).unwrap();
             assert_eq!(d.ggml_id(), id);
             seen += 1;

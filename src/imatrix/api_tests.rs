@@ -279,7 +279,14 @@ async fn one_job_at_a_time_and_a_cancel_ends_it() {
     let (c, v2) = r.call("POST", "/imatrix/start", Some(json!({ "model": "tiny.gguf" }))).await;
     assert_eq!(c, 409, "{v2}");
     assert_eq!(code_of(&v2), "err_imatrix_busy");
-    assert_eq!(r.script.seen.lock().unwrap().len(), 1, "the second request never reached the runner");
+    // the first job runs on its own thread: under load it may not have reached the runner yet when the second request is refused, so wait for it
+    for _ in 0..200 {
+        if !r.script.seen.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(r.script.seen.lock().unwrap().len(), 1, "the second request never reached the runner (or the first never did)");
     let (c, _) = r.call("POST", "/imatrix/cancel", Some(json!({}))).await;
     assert_eq!(c, 200);
     let p = r.wait_state(&id, "error").await;

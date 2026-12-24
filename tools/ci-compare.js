@@ -191,7 +191,7 @@ const NOT_COVERED_COMPARE = [
   "llama.cpp ran restricted to the CPU (`-dev none -ngl 0`); no GPU, no Metal, no Accelerate/BLAS path. Hosted runners have no usable GPU.",
   "The own engine was the DEVELOPMENT profile (opt-level 3, no LTO, `cargo build --locked`), the profile the README table was measured with; the release profile was not measured.",
   "Logit and token comparisons use a handful of fixed texts and chat prompts (a few positions each): they find a decoding error, they do not measure answer quality.",
-  "llama.cpp b13526 only (the reviewed build); a newer llama.cpp can be faster or slower.",
+  "llama.cpp b13683 only (the reviewed build); a newer llama.cpp can be faster or slower.",
   "Models above 2.5 GB are not run on the 7 GB macOS runner; the 14 GB disk of every standard runner limits what is downloaded (each model is deleted after its job).",
 ];
 

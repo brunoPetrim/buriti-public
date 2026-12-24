@@ -101658,3 +101658,939 @@ const I18N147 = {
   },
 };
 for (const [lang, extra] of Object.entries(I18N147)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 1 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N148 = {
+  "en": {
+    "spk_other_lang": "No installed voice speaks the language of this answer, so another language is used. Install a voice for it in Models, Audio generation."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N148)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 3 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N149 = {
+  "en": {
+    "eng_name_native": "own engine",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Engine in use: {name}."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N149)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 3 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N150 = {
+  "en": {
+    "chat_stop": "Stop",
+    "chat_stopped": "Stopped.",
+    "chat_stopped_note": "You stopped this answer: it is incomplete."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N150)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 7 text(s) translated by tools/round.js i18n-merge
+const I18N151 = {
+  "en": {
+    "spk_other_lang": "No installed voice speaks the language of this answer, so another language is used. Install a voice for it in Models, Audio generation.",
+    "eng_name_native": "own engine",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Engine in use: {name}.",
+    "chat_stop": "Stop",
+    "chat_stopped": "Stopped.",
+    "chat_stopped_note": "You stopped this answer: it is incomplete."
+  },
+  "am": {
+    "spk_other_lang": "ይህን መልስ የሚናገር ድምፅ አልተጫነም፤ ስለዚህ ሌላ ቋንቋ ጥቅም ላይ ይውላል። በሞዴሎች፣ በድምፅ ማመንጨት ውስጥ ለእሱ ድምፅ ይጫኑ።",
+    "eng_name_native": "የራሱ ሞተር",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "ጥቅም ላይ ያለ ሞተር፦ {name}።",
+    "chat_stop": "አቁም",
+    "chat_stopped": "ቆሟል።",
+    "chat_stopped_note": "ይህን መልስ አቁመውታል፤ ያልተሟላ ነው።"
+  },
+  "ar": {
+    "spk_other_lang": "لا يوجد صوت مثبّت يتحدث لغة هذه الإجابة، لذلك تُستخدم لغة أخرى. ثبّت صوتًا لها في النماذج، ثم توليد الصوت.",
+    "eng_name_native": "المحرك الخاص",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "المحرك المستخدم: {name}.",
+    "chat_stop": "إيقاف",
+    "chat_stopped": "تم الإيقاف.",
+    "chat_stopped_note": "لقد أوقفت هذه الإجابة: إنها غير مكتملة."
+  },
+  "bn": {
+    "spk_other_lang": "এই উত্তরের ভাষায় কথা বলে এমন কোনো ভয়েস ইনস্টল করা নেই, তাই অন্য একটি ভাষা ব্যবহার করা হচ্ছে। মডেল, অডিও তৈরি অংশে এর জন্য একটি ভয়েস ইনস্টল করুন।",
+    "eng_name_native": "নিজস্ব ইঞ্জিন",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "ব্যবহৃত ইঞ্জিন: {name}।",
+    "chat_stop": "থামান",
+    "chat_stopped": "থামানো হয়েছে।",
+    "chat_stopped_note": "আপনি এই উত্তরটি থামিয়েছেন: এটি অসম্পূর্ণ।"
+  },
+  "de": {
+    "spk_other_lang": "Keine installierte Stimme spricht die Sprache dieser Antwort, daher wird eine andere Sprache verwendet. Installieren Sie dafür eine Stimme unter Modelle, Audioerzeugung.",
+    "eng_name_native": "eigene Engine",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Verwendete Engine: {name}.",
+    "chat_stop": "Stopp",
+    "chat_stopped": "Gestoppt.",
+    "chat_stopped_note": "Sie haben diese Antwort gestoppt: Sie ist unvollständig."
+  },
+  "es": {
+    "spk_other_lang": "Ninguna voz instalada habla el idioma de esta respuesta, así que se usa otro idioma. Instala una voz para él en Modelos, Generación de audio.",
+    "eng_name_native": "motor propio",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Motor en uso: {name}.",
+    "chat_stop": "Detener",
+    "chat_stopped": "Detenido.",
+    "chat_stopped_note": "Detuviste esta respuesta: está incompleta."
+  },
+  "fil": {
+    "spk_other_lang": "Walang naka-install na boses na nagsasalita ng wika ng sagot na ito, kaya ibang wika ang gagamitin. Mag-install ng boses para rito sa Mga Modelo, Paggawa ng audio.",
+    "eng_name_native": "sariling engine",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Engine na ginagamit: {name}.",
+    "chat_stop": "Ihinto",
+    "chat_stopped": "Inihinto.",
+    "chat_stopped_note": "Inihinto mo ang sagot na ito: hindi ito kumpleto."
+  },
+  "fr": {
+    "spk_other_lang": "Aucune voix installée ne parle la langue de cette réponse, une autre langue est donc utilisée. Installez une voix pour cette langue dans Modèles, Génération audio.",
+    "eng_name_native": "moteur propre",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Moteur utilisé : {name}.",
+    "chat_stop": "Arrêter",
+    "chat_stopped": "Arrêté.",
+    "chat_stopped_note": "Vous avez arrêté cette réponse : elle est incomplète."
+  },
+  "ha": {
+    "spk_other_lang": "Babu murya da aka sanya da ke magana da harshen wannan amsa, don haka ana amfani da wani harshe. Sanya murya don shi a Samfura, Samar da sauti.",
+    "eng_name_native": "injin kansa",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Injin da ake amfani da shi: {name}.",
+    "chat_stop": "Tsaya",
+    "chat_stopped": "An tsayar.",
+    "chat_stopped_note": "Ka tsayar da wannan amsa: ba ta cika ba."
+  },
+  "hi": {
+    "spk_other_lang": "इस उत्तर की भाषा बोलने वाली कोई आवाज़ इंस्टॉल नहीं है, इसलिए दूसरी भाषा इस्तेमाल होगी। मॉडल, ऑडियो बनाना में इसके लिए आवाज़ इंस्टॉल करें।",
+    "eng_name_native": "अपना इंजन",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "उपयोग में इंजन: {name}।",
+    "chat_stop": "रोकें",
+    "chat_stopped": "रोका गया।",
+    "chat_stopped_note": "आपने यह उत्तर रोक दिया: यह अधूरा है।"
+  },
+  "ht": {
+    "spk_other_lang": "Pa gen okenn vwa enstale ki pale lang repons sa a, kidonk yo itilize yon lòt lang. Enstale yon vwa pou li nan Modèl, Kreyasyon odyo.",
+    "eng_name_native": "motè pwòp",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Motè k ap itilize: {name}.",
+    "chat_stop": "Kanpe",
+    "chat_stopped": "Kanpe.",
+    "chat_stopped_note": "Ou kanpe repons sa a: li pa fini."
+  },
+  "id": {
+    "spk_other_lang": "Tidak ada suara terpasang yang berbicara dalam bahasa jawaban ini, sehingga bahasa lain dipakai. Pasang suara untuknya di Model, Pembuatan audio.",
+    "eng_name_native": "mesin sendiri",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Mesin yang dipakai: {name}.",
+    "chat_stop": "Berhenti",
+    "chat_stopped": "Dihentikan.",
+    "chat_stopped_note": "Anda menghentikan jawaban ini: jawabannya belum lengkap."
+  },
+  "ig": {
+    "spk_other_lang": "Ọ nweghị olu echekwara na-asụ asụsụ nke azịza a, ya mere a na-eji asụsụ ọzọ. Wụnye olu maka ya na Models, Audio generation.",
+    "eng_name_native": "injin nke ya",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Injin a na-eji: {name}.",
+    "chat_stop": "Kwụsị",
+    "chat_stopped": "Akwụsịrị.",
+    "chat_stopped_note": "I kwụsịrị azịza a: ọ dịghị ezu."
+  },
+  "it": {
+    "spk_other_lang": "Nessuna voce installata parla la lingua di questa risposta, quindi viene usata un'altra lingua. Installa una voce per essa in Modelli, Generazione audio.",
+    "eng_name_native": "motore proprio",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Motore in uso: {name}.",
+    "chat_stop": "Interrompi",
+    "chat_stopped": "Interrotto.",
+    "chat_stopped_note": "Hai interrotto questa risposta: è incompleta."
+  },
+  "ja": {
+    "spk_other_lang": "この回答の言語を話せるインストール済みの音声がないため、別の言語が使われます。モデルの「音声生成」でその言語の音声をインストールしてください。",
+    "eng_name_native": "独自エンジン",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "使用中のエンジン: {name}。",
+    "chat_stop": "停止",
+    "chat_stopped": "停止しました。",
+    "chat_stopped_note": "この回答を停止しました。未完了です。"
+  },
+  "km": {
+    "spk_other_lang": "មិនមានសំឡេងដែលបានដំឡើងនិយាយភាសានៃចម្លើយនេះទេ ដូច្នេះភាសាផ្សេងត្រូវបានប្រើ។ សូមដំឡើងសំឡេងសម្រាប់ភាសានោះនៅក្នុងម៉ូដែល ការបង្កើតសំឡេង។",
+    "eng_name_native": "ម៉ាស៊ីនផ្ទាល់ខ្លួន",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "ម៉ាស៊ីនដែលកំពុងប្រើ៖ {name}។",
+    "chat_stop": "បញ្ឈប់",
+    "chat_stopped": "បានបញ្ឈប់។",
+    "chat_stopped_note": "អ្នកបានបញ្ឈប់ចម្លើយនេះ៖ វាមិនទាន់ពេញលេញទេ។"
+  },
+  "ko": {
+    "spk_other_lang": "이 답변의 언어를 말하는 설치된 음성이 없어 다른 언어가 사용됩니다. 모델의 오디오 생성에서 해당 언어의 음성을 설치하세요.",
+    "eng_name_native": "자체 엔진",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "사용 중인 엔진: {name}.",
+    "chat_stop": "중지",
+    "chat_stopped": "중지됨.",
+    "chat_stopped_note": "이 답변을 중지했습니다. 답변이 완전하지 않습니다."
+  },
+  "ms": {
+    "spk_other_lang": "Tiada suara yang dipasang menuturkan bahasa jawapan ini, jadi bahasa lain digunakan. Pasang suara untuknya di Model, Penjanaan audio.",
+    "eng_name_native": "enjin sendiri",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Enjin digunakan: {name}.",
+    "chat_stop": "Henti",
+    "chat_stopped": "Dihentikan.",
+    "chat_stopped_note": "Anda menghentikan jawapan ini: ia tidak lengkap."
+  },
+  "nl": {
+    "spk_other_lang": "Geen geïnstalleerde stem spreekt de taal van dit antwoord, dus er wordt een andere taal gebruikt. Installeer er een stem voor onder Modellen, Audio genereren.",
+    "eng_name_native": "eigen engine",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Engine in gebruik: {name}.",
+    "chat_stop": "Stop",
+    "chat_stopped": "Gestopt.",
+    "chat_stopped_note": "Je hebt dit antwoord gestopt: het is onvolledig."
+  },
+  "om": {
+    "spk_other_lang": "Sagaleen kuufame tokkollee afaan deebii kanaa dubbatu hin jiru, kanaaf afaan biraa fayyadamama. Sagaleen isaaf Moodeelota, Uumama sagaleetti kuusi.",
+    "eng_name_native": "enjiinii mataa isaa",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Enjiiniin itti fayyadamamaa jiru: {name}.",
+    "chat_stop": "Dhaabi",
+    "chat_stopped": "Dhaabameera.",
+    "chat_stopped_note": "Deebii kana dhaabdeetta: guutuu miti."
+  },
+  "pa": {
+    "spk_other_lang": "ਕੋਈ ਵੀ ਸਥਾਪਤ ਆਵਾਜ਼ ਇਸ ਜਵਾਬ ਦੀ ਭਾਸ਼ਾ ਨਹੀਂ ਬੋਲਦੀ, ਇਸ ਲਈ ਹੋਰ ਭਾਸ਼ਾ ਵਰਤੀ ਜਾਂਦੀ ਹੈ। ਇਸ ਲਈ ਮਾਡਲਾਂ, ਆਡੀਓ ਜਨਰੇਸ਼ਨ ਵਿੱਚ ਇੱਕ ਆਵਾਜ਼ ਸਥਾਪਤ ਕਰੋ।",
+    "eng_name_native": "ਆਪਣਾ ਇੰਜਣ",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "ਵਰਤੋਂ ਵਿੱਚ ਇੰਜਣ: {name}।",
+    "chat_stop": "ਰੋਕੋ",
+    "chat_stopped": "ਰੋਕਿਆ ਗਿਆ।",
+    "chat_stopped_note": "ਤੁਸੀਂ ਇਹ ਜਵਾਬ ਰੋਕ ਦਿੱਤਾ: ਇਹ ਅਧੂਰਾ ਹੈ।"
+  },
+  "pap": {
+    "spk_other_lang": "Ningun bos instalá ta papia e idioma di e respuesta aki, ta p'esei ta usa otro idioma. Instalá un bos pa dje den Modelonan, Generashon di audio.",
+    "eng_name_native": "motor propio",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Motor na uso: {name}.",
+    "chat_stop": "Stòp",
+    "chat_stopped": "Stòp.",
+    "chat_stopped_note": "Bo a stòp e respuesta aki: e no ta kompletu."
+  },
+  "pl": {
+    "spk_other_lang": "Żaden zainstalowany głos nie mówi językiem tej odpowiedzi, więc użyty zostanie inny język. Zainstaluj dla niego głos w Modele, Generowanie dźwięku.",
+    "eng_name_native": "własny silnik",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Używany silnik: {name}.",
+    "chat_stop": "Zatrzymaj",
+    "chat_stopped": "Zatrzymano.",
+    "chat_stopped_note": "Zatrzymano tę odpowiedź: jest niepełna."
+  },
+  "pt": {
+    "spk_other_lang": "Nenhuma voz instalada fala o idioma desta resposta, então outro idioma é usado. Instale uma voz para ele em Modelos, Geração de áudio.",
+    "eng_name_native": "motor próprio",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Motor em uso: {name}.",
+    "chat_stop": "Parar",
+    "chat_stopped": "Parado.",
+    "chat_stopped_note": "Você parou esta resposta: ela está incompleta."
+  },
+  "ro": {
+    "spk_other_lang": "Nicio voce instalată nu vorbește limba acestui răspuns, așa că se folosește altă limbă. Instalați o voce pentru ea în Modele, Generare audio.",
+    "eng_name_native": "motor propriu",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Motor în uz: {name}.",
+    "chat_stop": "Oprește",
+    "chat_stopped": "Oprit.",
+    "chat_stopped_note": "Ați oprit acest răspuns: este incomplet."
+  },
+  "ru": {
+    "spk_other_lang": "Ни один установленный голос не говорит на языке этого ответа, поэтому используется другой язык. Установите голос для него в разделе «Модели», «Генерация аудио».",
+    "eng_name_native": "собственный движок",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Используемый движок: {name}.",
+    "chat_stop": "Остановить",
+    "chat_stopped": "Остановлено.",
+    "chat_stopped_note": "Вы остановили этот ответ: он неполный."
+  },
+  "sn": {
+    "spk_other_lang": "Hapana inzwi rakaiswa rinotaura mutauro weyi mhinduro, saka mumwe mutauro unoshandiswa. Isai inzwi remutauro uyu muMamodheru, Kugadzira ruzha.",
+    "eng_name_native": "injini yega",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Injini inoshandiswa: {name}.",
+    "chat_stop": "Mira",
+    "chat_stopped": "Yamiswa.",
+    "chat_stopped_note": "Wamisa mhinduro iyi: haina kuzara."
+  },
+  "sw": {
+    "spk_other_lang": "Hakuna sauti iliyosakinishwa inayozungumza lugha ya jibu hili, kwa hiyo lugha nyingine inatumika. Sakinisha sauti ya lugha hiyo katika Miundo, Utengenezaji wa sauti.",
+    "eng_name_native": "injini yake yenyewe",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Injini inayotumika: {name}.",
+    "chat_stop": "Simamisha",
+    "chat_stopped": "Imesimamishwa.",
+    "chat_stopped_note": "Umesimamisha jibu hili: halijakamilika."
+  },
+  "th": {
+    "spk_other_lang": "ไม่มีเสียงที่ติดตั้งไว้ที่พูดภาษาของคำตอบนี้ จึงใช้ภาษาอื่นแทน ติดตั้งเสียงของภาษานั้นได้ที่ โมเดล การสร้างเสียง",
+    "eng_name_native": "เอนจินของตัวเอง",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "เอนจินที่ใช้อยู่: {name}",
+    "chat_stop": "หยุด",
+    "chat_stopped": "หยุดแล้ว",
+    "chat_stopped_note": "คุณหยุดคำตอบนี้แล้ว คำตอบยังไม่สมบูรณ์"
+  },
+  "ur": {
+    "spk_other_lang": "نصب شدہ کوئی آواز اس جواب کی زبان نہیں بولتی، اس لیے دوسری زبان استعمال ہوتی ہے۔ اس کے لیے ماڈلز، آڈیو تخلیق میں ایک آواز نصب کریں۔",
+    "eng_name_native": "اپنا انجن",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "زیرِ استعمال انجن: {name}۔",
+    "chat_stop": "روکیں",
+    "chat_stopped": "روک دیا گیا۔",
+    "chat_stopped_note": "آپ نے یہ جواب روک دیا: یہ نامکمل ہے۔"
+  },
+  "vi": {
+    "spk_other_lang": "Không có giọng nào đã cài nói ngôn ngữ của câu trả lời này, nên một ngôn ngữ khác được dùng. Hãy cài giọng cho ngôn ngữ đó trong Mô hình, Tạo âm thanh.",
+    "eng_name_native": "engine riêng",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Engine đang dùng: {name}.",
+    "chat_stop": "Dừng",
+    "chat_stopped": "Đã dừng.",
+    "chat_stopped_note": "Bạn đã dừng câu trả lời này: câu trả lời chưa hoàn chỉnh."
+  },
+  "yo": {
+    "spk_other_lang": "Kò sí ohùn tí a fi sórí ẹ̀rọ tó ń sọ èdè ìdáhùn yìí, nítorí náà a lo èdè mìíràn. Fi ohùn fún un sórí ẹ̀rọ ní Àwọn àwòṣe, Ìṣẹ̀dá ohùn.",
+    "eng_name_native": "ẹ̀rọ tirẹ̀",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Ẹ̀rọ tí ń ṣiṣẹ́: {name}.",
+    "chat_stop": "Dúró",
+    "chat_stopped": "A ti dúró.",
+    "chat_stopped_note": "O ti dá ìdáhùn yìí dúró: kò parí."
+  },
+  "zh": {
+    "spk_other_lang": "没有已安装的语音支持此回答的语言，因此使用了另一种语言。请在“模型”的“音频生成”中为它安装一个语音。",
+    "eng_name_native": "自有引擎",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "正在使用的引擎：{name}。",
+    "chat_stop": "停止",
+    "chat_stopped": "已停止。",
+    "chat_stopped_note": "你已停止此回答：内容不完整。"
+  },
+  "zu": {
+    "spk_other_lang": "Ayikho izwi elifakiwe elikhuluma ulimi lwale mpendulo, ngakho kusetshenziswa olunye ulimi. Faka izwi lalo ku-Amamodeli, Ukwenziwa komsindo.",
+    "eng_name_native": "injini yayo",
+    "eng_name_llama": "llama.cpp",
+    "st_engine_is": "Injini esetshenziswayo: {name}.",
+    "chat_stop": "Misa",
+    "chat_stopped": "Kumisiwe.",
+    "chat_stopped_note": "Umise le mpendulo: ayiphelele."
+  },
+};
+for (const [lang, extra] of Object.entries(I18N151)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 5 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N152 = {
+  "en": {
+    "cfgu_title": "Settings not saved",
+    "cfgu_body": "You changed settings that are not saved yet. They only take effect after you press Save at the bottom of the Settings screen.",
+    "cfgu_save": "Save and leave",
+    "cfgu_leave": "Leave without saving",
+    "cfgu_stay": "Stay here"
+  }
+};
+for (const [lang, extra] of Object.entries(I18N152)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 5 text(s) translated by tools/round.js i18n-merge
+const I18N153 = {
+  "en": {
+    "cfgu_title": "Settings not saved",
+    "cfgu_body": "You changed settings that are not saved yet. They only take effect after you press Save at the bottom of the Settings screen.",
+    "cfgu_save": "Save and leave",
+    "cfgu_leave": "Leave without saving",
+    "cfgu_stay": "Stay here"
+  },
+  "am": {
+    "cfgu_title": "ቅንብሮች አልተቀመጡም",
+    "cfgu_body": "ገና ያልተቀመጡ ቅንብሮችን ቀይረዋል። ተግባራዊ የሚሆኑት በቅንብሮች ገጽ ግርጌ ያለውን አስቀምጥ ሲጫኑ ብቻ ነው።",
+    "cfgu_save": "አስቀምጥና ውጣ",
+    "cfgu_leave": "ሳያስቀምጡ ውጣ",
+    "cfgu_stay": "እዚሁ ቆይ"
+  },
+  "ar": {
+    "cfgu_title": "لم يتم حفظ الإعدادات",
+    "cfgu_body": "لقد غيّرت إعدادات لم تُحفظ بعد. لا تسري إلا بعد الضغط على حفظ في أسفل شاشة الإعدادات.",
+    "cfgu_save": "حفظ ثم مغادرة",
+    "cfgu_leave": "مغادرة دون حفظ",
+    "cfgu_stay": "البقاء هنا"
+  },
+  "bn": {
+    "cfgu_title": "সেটিংস সংরক্ষিত হয়নি",
+    "cfgu_body": "আপনি এমন সেটিংস বদলেছেন যা এখনও সংরক্ষিত হয়নি। সেটিংস স্ক্রিনের নিচে সংরক্ষণ চাপলে তবেই এগুলো কার্যকর হবে।",
+    "cfgu_save": "সংরক্ষণ করে বেরিয়ে যান",
+    "cfgu_leave": "সংরক্ষণ না করে বেরিয়ে যান",
+    "cfgu_stay": "এখানেই থাকুন"
+  },
+  "de": {
+    "cfgu_title": "Einstellungen nicht gespeichert",
+    "cfgu_body": "Sie haben Einstellungen geändert, die noch nicht gespeichert sind. Sie wirken erst, wenn Sie unten auf dem Einstellungsbildschirm auf Speichern klicken.",
+    "cfgu_save": "Speichern und verlassen",
+    "cfgu_leave": "Ohne Speichern verlassen",
+    "cfgu_stay": "Hier bleiben"
+  },
+  "es": {
+    "cfgu_title": "Ajustes sin guardar",
+    "cfgu_body": "Cambiaste ajustes que aún no se han guardado. Solo tendrán efecto cuando pulses Guardar, al final de la pantalla de Ajustes.",
+    "cfgu_save": "Guardar y salir",
+    "cfgu_leave": "Salir sin guardar",
+    "cfgu_stay": "Quedarme aquí"
+  },
+  "fil": {
+    "cfgu_title": "Hindi na-save ang mga setting",
+    "cfgu_body": "Nagbago ka ng mga setting na hindi pa na-save. Magkakabisa lang ang mga ito kapag pinindot mo ang I-save sa ibaba ng screen ng Mga Setting.",
+    "cfgu_save": "I-save at umalis",
+    "cfgu_leave": "Umalis nang hindi nagse-save",
+    "cfgu_stay": "Manatili rito"
+  },
+  "fr": {
+    "cfgu_title": "Paramètres non enregistrés",
+    "cfgu_body": "Vous avez modifié des paramètres qui ne sont pas encore enregistrés. Ils ne prennent effet qu'après un clic sur Enregistrer, en bas de l'écran des paramètres.",
+    "cfgu_save": "Enregistrer et quitter",
+    "cfgu_leave": "Quitter sans enregistrer",
+    "cfgu_stay": "Rester ici"
+  },
+  "ha": {
+    "cfgu_title": "Ba a adana saitunan ba",
+    "cfgu_body": "Kun canza saitunan da ba a adana ba tukuna. Za su fara aiki ne kawai bayan ka danna Ajiye a kasan allon Saituna.",
+    "cfgu_save": "Ajiye ka fita",
+    "cfgu_leave": "Fita ba tare da ajiyewa ba",
+    "cfgu_stay": "Ci gaba da zama a nan"
+  },
+  "hi": {
+    "cfgu_title": "सेटिंग सहेजी नहीं गई हैं",
+    "cfgu_body": "आपने ऐसी सेटिंग बदली हैं जो अभी सहेजी नहीं गई हैं। ये तभी लागू होंगी जब आप सेटिंग स्क्रीन के नीचे सहेजें दबाएँगे।",
+    "cfgu_save": "सहेजें और बाहर निकलें",
+    "cfgu_leave": "बिना सहेजे बाहर निकलें",
+    "cfgu_stay": "यहीं रुकें"
+  },
+  "ht": {
+    "cfgu_title": "Paramèt yo pa anrejistre",
+    "cfgu_body": "Ou chanje paramèt ki poko anrejistre. Yo p ap pran efè sof si ou peze Anrejistre anba ekran Paramèt la.",
+    "cfgu_save": "Anrejistre epi kite",
+    "cfgu_leave": "Kite san anrejistre",
+    "cfgu_stay": "Rete isit la"
+  },
+  "id": {
+    "cfgu_title": "Pengaturan belum disimpan",
+    "cfgu_body": "Anda mengubah pengaturan yang belum disimpan. Perubahan baru berlaku setelah Anda menekan Simpan di bagian bawah layar Pengaturan.",
+    "cfgu_save": "Simpan dan keluar",
+    "cfgu_leave": "Keluar tanpa menyimpan",
+    "cfgu_stay": "Tetap di sini"
+  },
+  "ig": {
+    "cfgu_title": "Ntọala edebeghị",
+    "cfgu_body": "Ị gbanwere ntọala ndị edebeghị ugbu a. Ha ga-arụ ọrụ naanị mgbe ị pịrị Chekwaa n'okpuru ihuenyo Ntọala.",
+    "cfgu_save": "Chekwaa wee pụọ",
+    "cfgu_leave": "Pụọ n'ememe chekwaa",
+    "cfgu_stay": "Nọdụ ebe a"
+  },
+  "it": {
+    "cfgu_title": "Impostazioni non salvate",
+    "cfgu_body": "Hai modificato impostazioni che non sono ancora salvate. Hanno effetto solo dopo aver premuto Salva in fondo alla schermata Impostazioni.",
+    "cfgu_save": "Salva ed esci",
+    "cfgu_leave": "Esci senza salvare",
+    "cfgu_stay": "Resta qui"
+  },
+  "ja": {
+    "cfgu_title": "設定が保存されていません",
+    "cfgu_body": "まだ保存されていない設定の変更があります。設定画面の下にある「保存」を押すと反映されます。",
+    "cfgu_save": "保存して移動",
+    "cfgu_leave": "保存せずに移動",
+    "cfgu_stay": "このまま留まる"
+  },
+  "km": {
+    "cfgu_title": "ការកំណត់មិនទាន់បានរក្សាទុក",
+    "cfgu_body": "អ្នកបានផ្លាស់ប្តូរការកំណត់ដែលមិនទាន់បានរក្សាទុក។ ការកំណត់ទាំងនោះនឹងមានប្រសិទ្ធភាព លុះត្រាតែអ្នកចុច រក្សាទុក នៅខាងក្រោមអេក្រង់ការកំណត់។",
+    "cfgu_save": "រក្សាទុក ហើយចាកចេញ",
+    "cfgu_leave": "ចាកចេញដោយមិនរក្សាទុក",
+    "cfgu_stay": "នៅទីនេះ"
+  },
+  "ko": {
+    "cfgu_title": "설정이 저장되지 않았습니다",
+    "cfgu_body": "아직 저장되지 않은 설정을 변경했습니다. 설정 화면 아래쪽의 저장을 눌러야 적용됩니다.",
+    "cfgu_save": "저장하고 나가기",
+    "cfgu_leave": "저장하지 않고 나가기",
+    "cfgu_stay": "여기에 머물기"
+  },
+  "ms": {
+    "cfgu_title": "Tetapan belum disimpan",
+    "cfgu_body": "Anda telah mengubah tetapan yang belum disimpan. Tetapan hanya berkuat kuasa selepas anda menekan Simpan di bahagian bawah skrin Tetapan.",
+    "cfgu_save": "Simpan dan keluar",
+    "cfgu_leave": "Keluar tanpa menyimpan",
+    "cfgu_stay": "Kekal di sini"
+  },
+  "nl": {
+    "cfgu_title": "Instellingen niet opgeslagen",
+    "cfgu_body": "Je hebt instellingen gewijzigd die nog niet zijn opgeslagen. Ze werken pas nadat je onderaan het scherm Instellingen op Opslaan drukt.",
+    "cfgu_save": "Opslaan en vertrekken",
+    "cfgu_leave": "Vertrekken zonder opslaan",
+    "cfgu_stay": "Hier blijven"
+  },
+  "om": {
+    "cfgu_title": "Qindaa'inni hin kuufamne",
+    "cfgu_body": "Qindaa'ina ammaaf hin kuufamin jijjiirtaniirta. Kan hojjetu yeroo gadi aanaa fuula Qindaa'ina irratti Kuusi jedhu tuqxe qofa.",
+    "cfgu_save": "Kuusii bahi",
+    "cfgu_leave": "Utuu hin kuusin bahi",
+    "cfgu_stay": "Asuma turi"
+  },
+  "pa": {
+    "cfgu_title": "ਸੈਟਿੰਗਾਂ ਸੰਭਾਲੀਆਂ ਨਹੀਂ ਗਈਆਂ",
+    "cfgu_body": "ਤੁਸੀਂ ਅਜਿਹੀਆਂ ਸੈਟਿੰਗਾਂ ਬਦਲੀਆਂ ਹਨ ਜੋ ਹਾਲੇ ਸੰਭਾਲੀਆਂ ਨਹੀਂ ਗਈਆਂ। ਇਹ ਤਾਂ ਹੀ ਲਾਗੂ ਹੋਣਗੀਆਂ ਜਦੋਂ ਤੁਸੀਂ ਸੈਟਿੰਗਾਂ ਸਕ੍ਰੀਨ ਦੇ ਹੇਠਾਂ ਸੰਭਾਲੋ ਦਬਾਓਗੇ।",
+    "cfgu_save": "ਸੰਭਾਲੋ ਅਤੇ ਬਾਹਰ ਜਾਓ",
+    "cfgu_leave": "ਬਿਨਾਂ ਸੰਭਾਲੇ ਬਾਹਰ ਜਾਓ",
+    "cfgu_stay": "ਇੱਥੇ ਹੀ ਰਹੋ"
+  },
+  "pap": {
+    "cfgu_title": "Konfigurashon no a wòrdu warda",
+    "cfgu_body": "Bo a kambia konfigurashon ku ainda no a wòrdu warda. Nan ta funshon so despues ku bo primi Warda na bou di e pantaya di Konfigurashon.",
+    "cfgu_save": "Warda i bai",
+    "cfgu_leave": "Bai sin warda",
+    "cfgu_stay": "Keda aki"
+  },
+  "pl": {
+    "cfgu_title": "Ustawienia nie zostały zapisane",
+    "cfgu_body": "Zmieniono ustawienia, które nie zostały jeszcze zapisane. Zaczną działać dopiero po naciśnięciu Zapisz na dole ekranu Ustawienia.",
+    "cfgu_save": "Zapisz i wyjdź",
+    "cfgu_leave": "Wyjdź bez zapisywania",
+    "cfgu_stay": "Zostań tutaj"
+  },
+  "pt": {
+    "cfgu_title": "Configurações não salvas",
+    "cfgu_body": "Você alterou configurações que ainda não foram salvas. Elas só passam a valer depois que você pressionar Salvar, na parte de baixo da tela de Configurações.",
+    "cfgu_save": "Salvar e sair",
+    "cfgu_leave": "Sair sem salvar",
+    "cfgu_stay": "Ficar aqui"
+  },
+  "ro": {
+    "cfgu_title": "Setări nesalvate",
+    "cfgu_body": "Ați modificat setări care nu au fost încă salvate. Ele intră în vigoare doar după ce apăsați Salvați, în partea de jos a ecranului Setări.",
+    "cfgu_save": "Salvați și ieșiți",
+    "cfgu_leave": "Ieșiți fără salvare",
+    "cfgu_stay": "Rămâneți aici"
+  },
+  "ru": {
+    "cfgu_title": "Настройки не сохранены",
+    "cfgu_body": "Вы изменили настройки, которые ещё не сохранены. Они вступят в силу только после нажатия «Сохранить» в нижней части экрана настроек.",
+    "cfgu_save": "Сохранить и выйти",
+    "cfgu_leave": "Выйти без сохранения",
+    "cfgu_stay": "Остаться здесь"
+  },
+  "sn": {
+    "cfgu_title": "Zvirongwa hazvina kuchengetwa",
+    "cfgu_body": "Washandura zvirongwa zvisati zvachengetwa. Zvinotanga kushanda chete mushure mekudzvanya Chengeta pasi pechiratidziro cheZvirongwa.",
+    "cfgu_save": "Chengeta uye buda",
+    "cfgu_leave": "Buda usina kuchengeta",
+    "cfgu_stay": "Gara pano"
+  },
+  "sw": {
+    "cfgu_title": "Mipangilio haijahifadhiwa",
+    "cfgu_body": "Umebadilisha mipangilio ambayo bado haijahifadhiwa. Itaanza kutumika tu baada ya kubonyeza Hifadhi chini ya skrini ya Mipangilio.",
+    "cfgu_save": "Hifadhi na uondoke",
+    "cfgu_leave": "Ondoka bila kuhifadhi",
+    "cfgu_stay": "Baki hapa"
+  },
+  "th": {
+    "cfgu_title": "ยังไม่ได้บันทึกการตั้งค่า",
+    "cfgu_body": "คุณเปลี่ยนการตั้งค่าที่ยังไม่ได้บันทึก การตั้งค่าจะมีผลก็ต่อเมื่อคุณกดบันทึกที่ด้านล่างของหน้าจอการตั้งค่า",
+    "cfgu_save": "บันทึกและออก",
+    "cfgu_leave": "ออกโดยไม่บันทึก",
+    "cfgu_stay": "อยู่ที่นี่ต่อ"
+  },
+  "ur": {
+    "cfgu_title": "ترتیبات محفوظ نہیں ہوئیں",
+    "cfgu_body": "آپ نے ایسی ترتیبات تبدیل کی ہیں جو ابھی محفوظ نہیں ہوئیں۔ یہ صرف اس وقت نافذ ہوں گی جب آپ ترتیبات کی اسکرین کے نیچے محفوظ کریں دبائیں گے۔",
+    "cfgu_save": "محفوظ کریں اور باہر نکلیں",
+    "cfgu_leave": "محفوظ کیے بغیر باہر نکلیں",
+    "cfgu_stay": "یہیں رہیں"
+  },
+  "vi": {
+    "cfgu_title": "Chưa lưu cài đặt",
+    "cfgu_body": "Bạn đã thay đổi các cài đặt chưa được lưu. Chúng chỉ có hiệu lực sau khi bạn nhấn Lưu ở cuối màn hình Cài đặt.",
+    "cfgu_save": "Lưu và rời đi",
+    "cfgu_leave": "Rời đi mà không lưu",
+    "cfgu_stay": "Ở lại đây"
+  },
+  "yo": {
+    "cfgu_title": "A kò tíì fi àwọn ètò pamọ́",
+    "cfgu_body": "O ti yí àwọn ètò tí a kò tíì fi pamọ́ padà. Wọ́n máa ṣiṣẹ́ nìkan lẹ́yìn tí o bá tẹ Fi pamọ́ ní ìsàlẹ̀ ojú ìwé Ètò.",
+    "cfgu_save": "Fi pamọ́ kí o sì jáde",
+    "cfgu_leave": "Jáde láìfi pamọ́",
+    "cfgu_stay": "Dúró síbí"
+  },
+  "zh": {
+    "cfgu_title": "设置尚未保存",
+    "cfgu_body": "你更改了尚未保存的设置。只有在设置界面底部点击“保存”后，这些更改才会生效。",
+    "cfgu_save": "保存并离开",
+    "cfgu_leave": "不保存并离开",
+    "cfgu_stay": "留在此处"
+  },
+  "zu": {
+    "cfgu_title": "Izilungiselelo azigcinwanga",
+    "cfgu_body": "Ushintshe izilungiselelo ezingakagcinwa. Zizosebenza kuphela uma ucindezela Gcina ngezansi kwesikrini Sezilungiselelo.",
+    "cfgu_save": "Gcina uphume",
+    "cfgu_leave": "Phuma ungagcini",
+    "cfgu_stay": "Hlala lapha"
+  },
+};
+for (const [lang, extra] of Object.entries(I18N153)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 1 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N154 = {
+  "en": {
+    "saving_msg": "Saving and applying…"
+  }
+};
+for (const [lang, extra] of Object.entries(I18N154)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 1 text(s) translated by tools/round.js i18n-merge
+const I18N155 = {
+  "en": {
+    "saving_msg": "Saving and applying…"
+  },
+  "am": {
+    "saving_msg": "በማስቀመጥ እና በመተግበር ላይ…"
+  },
+  "ar": {
+    "saving_msg": "جارٍ الحفظ والتطبيق…"
+  },
+  "bn": {
+    "saving_msg": "সংরক্ষণ ও প্রয়োগ করা হচ্ছে…"
+  },
+  "de": {
+    "saving_msg": "Wird gespeichert und angewendet…"
+  },
+  "es": {
+    "saving_msg": "Guardando y aplicando…"
+  },
+  "fil": {
+    "saving_msg": "Sine-save at ina-apply…"
+  },
+  "fr": {
+    "saving_msg": "Enregistrement et application…"
+  },
+  "ha": {
+    "saving_msg": "Ana adanawa da aiwatarwa…"
+  },
+  "hi": {
+    "saving_msg": "सहेजा और लागू किया जा रहा है…"
+  },
+  "ht": {
+    "saving_msg": "Ap anrejistre epi aplike…"
+  },
+  "id": {
+    "saving_msg": "Menyimpan dan menerapkan…"
+  },
+  "ig": {
+    "saving_msg": "Na-echekwa ma na-etinye ya n'ọrụ…"
+  },
+  "it": {
+    "saving_msg": "Salvataggio e applicazione in corso…"
+  },
+  "ja": {
+    "saving_msg": "保存して適用しています…"
+  },
+  "km": {
+    "saving_msg": "កំពុងរក្សាទុក និងអនុវត្ត…"
+  },
+  "ko": {
+    "saving_msg": "저장하고 적용하는 중…"
+  },
+  "ms": {
+    "saving_msg": "Menyimpan dan menerapkan…"
+  },
+  "nl": {
+    "saving_msg": "Opslaan en toepassen…"
+  },
+  "om": {
+    "saving_msg": "Olkaa'aa fi hojiirra oolchaa jira…"
+  },
+  "pa": {
+    "saving_msg": "ਸੰਭਾਲਿਆ ਅਤੇ ਲਾਗੂ ਕੀਤਾ ਜਾ ਰਿਹਾ ਹੈ…"
+  },
+  "pap": {
+    "saving_msg": "Ta warda i aplikando…"
+  },
+  "pl": {
+    "saving_msg": "Zapisywanie i stosowanie…"
+  },
+  "pt": {
+    "saving_msg": "Salvando e aplicando…"
+  },
+  "ro": {
+    "saving_msg": "Se salvează și se aplică…"
+  },
+  "ru": {
+    "saving_msg": "Сохранение и применение…"
+  },
+  "sn": {
+    "saving_msg": "Kuchengetedza uye kushandisa…"
+  },
+  "sw": {
+    "saving_msg": "Inahifadhi na kutumia…"
+  },
+  "th": {
+    "saving_msg": "กำลังบันทึกและนำไปใช้…"
+  },
+  "ur": {
+    "saving_msg": "محفوظ اور لاگو کیا جا رہا ہے…"
+  },
+  "vi": {
+    "saving_msg": "Đang lưu và áp dụng…"
+  },
+  "yo": {
+    "saving_msg": "Ń fipamọ́ àti ń lò ó…"
+  },
+  "zh": {
+    "saving_msg": "正在保存并应用…"
+  },
+  "zu": {
+    "saving_msg": "Iyalondoloza futhi iyasebenzisa…"
+  },
+};
+for (const [lang, extra] of Object.entries(I18N155)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 2 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N156 = {
+  "en": {
+    "chat_wait_load": "Loading the model… {s} s",
+    "chat_wait_read": "Reading your message… {s} s"
+  }
+};
+for (const [lang, extra] of Object.entries(I18N156)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 2 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N157 = {
+  "en": {
+    "err_inkling2_loop": "This Inkling 2 model repeats a block of its layers {0} times (loop.count). The own engine does not run the loop yet. Use the llama.cpp engine.",
+    "err_inkling2_config": "The hyperparameters of this Inkling 2 model are inconsistent ({0}). The file may be damaged or from an unsupported version."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N157)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-24: 4 text(s) translated by tools/round.js i18n-merge
+const I18N158 = {
+  "en": {
+    "chat_wait_load": "Loading the model… {s} s",
+    "chat_wait_read": "Reading your message… {s} s",
+    "err_inkling2_loop": "This Inkling 2 model repeats a block of its layers {0} times (loop.count). The own engine does not run the loop yet. Use the llama.cpp engine.",
+    "err_inkling2_config": "The hyperparameters of this Inkling 2 model are inconsistent ({0}). The file may be damaged or from an unsupported version."
+  },
+  "am": {
+    "chat_wait_load": "ሞዴሉን በመጫን ላይ… {s} ሰ",
+    "chat_wait_read": "መልእክትዎን በማንበብ ላይ… {s} ሰ",
+    "err_inkling2_loop": "ይህ Inkling 2 ሞዴል የንብርብሮቹን አንድ ክፍል {0} ጊዜ ይደግማል (loop.count)። የራሱ ሞተር ገና ዑደቱን አያስኬድም። የllama.cpp ሞተርን ይጠቀሙ።",
+    "err_inkling2_config": "የዚህ Inkling 2 ሞዴል ሃይፐርፓራሜተሮች ወጥነት የላቸውም ({0})። ፋይሉ የተበላሸ ወይም ያልተደገፈ ስሪት ሊሆን ይችላል።"
+  },
+  "ar": {
+    "chat_wait_load": "جارٍ تحميل النموذج… {s} ث",
+    "chat_wait_read": "جارٍ قراءة رسالتك… {s} ث",
+    "err_inkling2_loop": "يكرر نموذج Inkling 2 هذا مجموعة من طبقاته {0} مرات (loop.count). المحرك الخاص لا يشغّل الحلقة بعد. استخدم محرك llama.cpp.",
+    "err_inkling2_config": "المعاملات الفائقة لنموذج Inkling 2 هذا غير متسقة ({0}). قد يكون الملف تالفًا أو من إصدار غير مدعوم."
+  },
+  "bn": {
+    "chat_wait_load": "মডেল লোড হচ্ছে… {s} সে.",
+    "chat_wait_read": "আপনার বার্তা পড়া হচ্ছে… {s} সে.",
+    "err_inkling2_loop": "এই Inkling 2 মডেল তার স্তরগুলোর একটি অংশ {0} বার পুনরাবৃত্তি করে (loop.count)। নিজস্ব ইঞ্জিন এখনও লুপ চালাতে পারে না। llama.cpp ইঞ্জিন ব্যবহার করুন।",
+    "err_inkling2_config": "এই Inkling 2 মডেলের হাইপারপ্যারামিটারগুলো অসংগত ({0})। ফাইলটি ক্ষতিগ্রস্ত বা অসমর্থিত সংস্করণের হতে পারে।"
+  },
+  "de": {
+    "chat_wait_load": "Modell wird geladen… {s} s",
+    "chat_wait_read": "Ihre Nachricht wird gelesen… {s} s",
+    "err_inkling2_loop": "Dieses Inkling 2 Modell wiederholt einen Block seiner Schichten {0}-mal (loop.count). Die eigene Engine führt die Schleife noch nicht aus. Verwenden Sie die llama.cpp-Engine.",
+    "err_inkling2_config": "Die Hyperparameter dieses Inkling 2 Modells sind inkonsistent ({0}). Die Datei ist möglicherweise beschädigt oder stammt aus einer nicht unterstützten Version."
+  },
+  "es": {
+    "chat_wait_load": "Cargando el modelo… {s} s",
+    "chat_wait_read": "Leyendo tu mensaje… {s} s",
+    "err_inkling2_loop": "Este modelo Inkling 2 repite un bloque de sus capas {0} veces (loop.count). El motor propio aún no ejecuta el bucle. Usa el motor llama.cpp.",
+    "err_inkling2_config": "Los hiperparámetros de este modelo Inkling 2 son incoherentes ({0}). El archivo puede estar dañado o ser de una versión no compatible."
+  },
+  "fil": {
+    "chat_wait_load": "Nilo-load ang model… {s} s",
+    "chat_wait_read": "Binabasa ang mensahe mo… {s} s",
+    "err_inkling2_loop": "Inuulit ng Inkling 2 model na ito ang isang bloke ng mga layer nito nang {0} beses (loop.count). Hindi pa pinapatakbo ng sariling engine ang loop. Gamitin ang llama.cpp engine.",
+    "err_inkling2_config": "Hindi magkakatugma ang mga hyperparameter ng Inkling 2 model na ito ({0}). Maaaring sira ang file o mula sa hindi sinusuportahang bersyon."
+  },
+  "fr": {
+    "chat_wait_load": "Chargement du modèle… {s} s",
+    "chat_wait_read": "Lecture de votre message… {s} s",
+    "err_inkling2_loop": "Ce modèle Inkling 2 répète un bloc de ses couches {0} fois (loop.count). Le moteur propre n'exécute pas encore la boucle. Utilisez le moteur llama.cpp.",
+    "err_inkling2_config": "Les hyperparamètres de ce modèle Inkling 2 sont incohérents ({0}). Le fichier est peut-être endommagé ou d'une version non prise en charge."
+  },
+  "ha": {
+    "chat_wait_load": "Ana loda samfurin… {s} s",
+    "chat_wait_read": "Ana karanta saƙonka… {s} s",
+    "err_inkling2_loop": "Wannan samfurin Inkling 2 yana maimaita wani ɓangare na layukansa sau {0} (loop.count). Injin na kansa bai riga ya iya gudanar da zagayen ba. Yi amfani da injin llama.cpp.",
+    "err_inkling2_config": "Hyperparameters na wannan samfurin Inkling 2 ba su daidaita ({0}). Fayil ɗin na iya lalacewa ko kuma daga sigar da ba a goyi baya ba."
+  },
+  "hi": {
+    "chat_wait_load": "मॉडल लोड हो रहा है… {s} से.",
+    "chat_wait_read": "आपका संदेश पढ़ा जा रहा है… {s} से.",
+    "err_inkling2_loop": "यह Inkling 2 मॉडल अपनी परतों के एक खंड को {0} बार दोहराता है (loop.count)। अपना इंजन अभी लूप नहीं चलाता। llama.cpp इंजन का उपयोग करें।",
+    "err_inkling2_config": "इस Inkling 2 मॉडल के हाइपरपैरामीटर असंगत हैं ({0})। फ़ाइल क्षतिग्रस्त हो सकती है या असमर्थित संस्करण की हो सकती है।"
+  },
+  "ht": {
+    "chat_wait_load": "Y ap chaje modèl la… {s} s",
+    "chat_wait_read": "Y ap li mesaj ou a… {s} s",
+    "err_inkling2_loop": "Modèl Inkling 2 sa a repete yon blòk nan kouch li yo {0} fwa (loop.count). Motè pa nou an poko ka egzekite bouk la. Sèvi ak motè llama.cpp la.",
+    "err_inkling2_config": "Ipèparamèt modèl Inkling 2 sa a pa koweran ({0}). Fichye a ka domaje oswa li ka soti nan yon vèsyon ki pa sipòte."
+  },
+  "id": {
+    "chat_wait_load": "Memuat model… {s} dtk",
+    "chat_wait_read": "Membaca pesan Anda… {s} dtk",
+    "err_inkling2_loop": "Model Inkling 2 ini mengulang satu blok lapisannya sebanyak {0} kali (loop.count). Mesin sendiri belum menjalankan perulangan ini. Gunakan mesin llama.cpp.",
+    "err_inkling2_config": "Hiperparameter model Inkling 2 ini tidak konsisten ({0}). File mungkin rusak atau berasal dari versi yang tidak didukung."
+  },
+  "ig": {
+    "chat_wait_load": "Na-ebubata model… {s} s",
+    "chat_wait_read": "Na-agụ ozi gị… {s} s",
+    "err_inkling2_loop": "Model Inkling 2 a na-ekwughachi otu nkebi nke ọkwa ya ugboro {0} (loop.count). Injin nke aka anyị anaghị agbaso loop ahụ ugbu a. Jiri injin llama.cpp.",
+    "err_inkling2_config": "Hyperparameters nke model Inkling 2 a adịghị agbakọta ({0}). Faịlụ ahụ nwere ike imebi ma ọ bụ sitere na ụdị anaghị akwado."
+  },
+  "it": {
+    "chat_wait_load": "Caricamento del modello… {s} s",
+    "chat_wait_read": "Lettura del tuo messaggio… {s} s",
+    "err_inkling2_loop": "Questo modello Inkling 2 ripete un blocco dei suoi livelli {0} volte (loop.count). Il motore proprio non esegue ancora il ciclo. Usa il motore llama.cpp.",
+    "err_inkling2_config": "Gli iperparametri di questo modello Inkling 2 sono incoerenti ({0}). Il file potrebbe essere danneggiato o di una versione non supportata."
+  },
+  "ja": {
+    "chat_wait_load": "モデルを読み込んでいます… {s} 秒",
+    "chat_wait_read": "メッセージを読み取っています… {s} 秒",
+    "err_inkling2_loop": "この Inkling 2 モデルは、レイヤーの一部のブロックを {0} 回繰り返します (loop.count)。独自エンジンはまだこのループを実行できません。llama.cpp エンジンを使用してください。",
+    "err_inkling2_config": "この Inkling 2 モデルのハイパーパラメータに矛盾があります ({0})。ファイルが破損しているか、未対応のバージョンの可能性があります。"
+  },
+  "km": {
+    "chat_wait_load": "កំពុងផ្ទុកម៉ូដែល… {s} វិ",
+    "chat_wait_read": "កំពុងអានសាររបស់អ្នក… {s} វិ",
+    "err_inkling2_loop": "ម៉ូដែល Inkling 2 នេះធ្វើម្ដងទៀតនូវប្លុកមួយនៃស្រទាប់របស់វា {0} ដង (loop.count)។ ម៉ាស៊ីនផ្ទាល់ខ្លួនមិនទាន់អាចដំណើរការរង្វិលជុំនេះបានទេ។ សូមប្រើម៉ាស៊ីន llama.cpp។",
+    "err_inkling2_config": "ប៉ារ៉ាម៉ែត្រខ្ពស់នៃម៉ូដែល Inkling 2 នេះមិនស៊ីសង្វាក់គ្នា ({0})។ ឯកសារអាចខូច ឬមកពីកំណែដែលមិនគាំទ្រ។"
+  },
+  "ko": {
+    "chat_wait_load": "모델을 불러오는 중… {s}초",
+    "chat_wait_read": "메시지를 읽는 중… {s}초",
+    "err_inkling2_loop": "이 Inkling 2 모델은 레이어의 한 블록을 {0}번 반복합니다 (loop.count). 자체 엔진은 아직 이 반복을 실행하지 못합니다. llama.cpp 엔진을 사용하세요.",
+    "err_inkling2_config": "이 Inkling 2 모델의 하이퍼파라미터가 서로 맞지 않습니다 ({0}). 파일이 손상되었거나 지원되지 않는 버전일 수 있습니다."
+  },
+  "ms": {
+    "chat_wait_load": "Memuatkan model… {s} s",
+    "chat_wait_read": "Membaca mesej anda… {s} s",
+    "err_inkling2_loop": "Model Inkling 2 ini mengulang satu blok lapisannya sebanyak {0} kali (loop.count). Enjin sendiri belum menjalankan gelung ini. Gunakan enjin llama.cpp.",
+    "err_inkling2_config": "Hiperparameter model Inkling 2 ini tidak konsisten ({0}). Fail mungkin rosak atau daripada versi yang tidak disokong."
+  },
+  "nl": {
+    "chat_wait_load": "Model laden… {s} s",
+    "chat_wait_read": "Je bericht wordt gelezen… {s} s",
+    "err_inkling2_loop": "Dit Inkling 2-model herhaalt een blok van zijn lagen {0} keer (loop.count). De eigen engine voert de lus nog niet uit. Gebruik de llama.cpp-engine.",
+    "err_inkling2_config": "De hyperparameters van dit Inkling 2-model zijn inconsistent ({0}). Het bestand is mogelijk beschadigd of van een niet-ondersteunde versie."
+  },
+  "om": {
+    "chat_wait_load": "Moodelicha fe'aa jira… {s} s",
+    "chat_wait_read": "Ergaa kee dubbisaa jira… {s} s",
+    "err_inkling2_loop": "Moodeliin Inkling 2 kun kutaa sadarkaawwan isaa tokko altokko {0} deddeebi'a (loop.count). Muuxannoon dhuunfaa keenya loop kana ammayyuu hin hojjetu. Muuxannoo llama.cpp fayyadami.",
+    "err_inkling2_config": "Hyperparameters moodeliicha Inkling 2 kanaa wal hin simatu ({0}). Faayiliin kun miidhamuu danda'a yookaan gosa deeggaramu hin taane ta'uu danda'a."
+  },
+  "pa": {
+    "chat_wait_load": "ਮਾਡਲ ਲੋਡ ਹੋ ਰਿਹਾ ਹੈ… {s} ਸੈ",
+    "chat_wait_read": "ਤੁਹਾਡਾ ਸੁਨੇਹਾ ਪੜ੍ਹਿਆ ਜਾ ਰਿਹਾ ਹੈ… {s} ਸੈ",
+    "err_inkling2_loop": "ਇਹ Inkling 2 ਮਾਡਲ ਆਪਣੀਆਂ ਪਰਤਾਂ ਦੇ ਇੱਕ ਬਲਾਕ ਨੂੰ {0} ਵਾਰ ਦੁਹਰਾਉਂਦਾ ਹੈ (loop.count)। ਆਪਣਾ ਇੰਜਣ ਹਾਲੇ ਇਹ ਲੂਪ ਨਹੀਂ ਚਲਾਉਂਦਾ। llama.cpp ਇੰਜਣ ਵਰਤੋ।",
+    "err_inkling2_config": "ਇਸ Inkling 2 ਮਾਡਲ ਦੇ ਹਾਈਪਰਪੈਰਾਮੀਟਰ ਇਕਸਾਰ ਨਹੀਂ ਹਨ ({0})। ਫ਼ਾਈਲ ਖ਼ਰਾਬ ਹੋ ਸਕਦੀ ਹੈ ਜਾਂ ਅਣਸਮਰਥਿਤ ਵਰਜਨ ਦੀ ਹੋ ਸਕਦੀ ਹੈ।"
+  },
+  "pap": {
+    "chat_wait_load": "Ta karga e model… {s} s",
+    "chat_wait_read": "Ta lesa bo mensahe… {s} s",
+    "err_inkling2_loop": "E model Inkling 2 aki ta repetí un blòki di su kapanan {0} biaha (loop.count). E motor propio no ta kore e loop ainda. Usa e motor llama.cpp.",
+    "err_inkling2_config": "E hiperparámetronan di e model Inkling 2 aki no ta konsistente ({0}). Ta posibel ku e archivo ta dañá of ta di un versioon ku no ta sostené."
+  },
+  "pl": {
+    "chat_wait_load": "Wczytywanie modelu… {s} s",
+    "chat_wait_read": "Czytanie Twojej wiadomości… {s} s",
+    "err_inkling2_loop": "Ten model Inkling 2 powtarza blok swoich warstw {0} razy (loop.count). Własny silnik nie obsługuje jeszcze tej pętli. Użyj silnika llama.cpp.",
+    "err_inkling2_config": "Hiperparametry tego modelu Inkling 2 są niespójne ({0}). Plik może być uszkodzony lub pochodzić z nieobsługiwanej wersji."
+  },
+  "pt": {
+    "chat_wait_load": "Carregando o modelo… {s} s",
+    "chat_wait_read": "Lendo a sua mensagem… {s} s",
+    "err_inkling2_loop": "Este modelo Inkling 2 repete um bloco de suas camadas {0} vezes (loop.count). O motor próprio ainda não executa o laço. Use o motor llama.cpp.",
+    "err_inkling2_config": "Os hiperparâmetros deste modelo Inkling 2 são inconsistentes ({0}). O arquivo pode estar danificado ou ser de uma versão sem suporte."
+  },
+  "ro": {
+    "chat_wait_load": "Se încarcă modelul… {s} s",
+    "chat_wait_read": "Se citește mesajul dvs.… {s} s",
+    "err_inkling2_loop": "Acest model Inkling 2 repetă un bloc de straturi de {0} ori (loop.count). Motorul propriu nu execută încă bucla. Folosiți motorul llama.cpp.",
+    "err_inkling2_config": "Hiperparametrii acestui model Inkling 2 sunt incoerenți ({0}). Fișierul poate fi deteriorat sau dintr-o versiune neacceptată."
+  },
+  "ru": {
+    "chat_wait_load": "Загрузка модели… {s} с",
+    "chat_wait_read": "Чтение вашего сообщения… {s} с",
+    "err_inkling2_loop": "Эта модель Inkling 2 повторяет блок своих слоёв {0} раз (loop.count). Собственный движок пока не выполняет этот цикл. Используйте движок llama.cpp.",
+    "err_inkling2_config": "Гиперпараметры этой модели Inkling 2 несогласованны ({0}). Файл может быть повреждён или относиться к неподдерживаемой версии."
+  },
+  "sn": {
+    "chat_wait_load": "Irikutora modhero… {s} s",
+    "chat_wait_read": "Irikuverenga meseji yako… {s} s",
+    "err_inkling2_loop": "Modhero iyi yeInkling 2 inodzokorora chikamu chemadanho ayo ka{0} (loop.count). Injini yedu pachayo haisati ichimhanyisa loop iyi. Shandisai injini yellama.cpp.",
+    "err_inkling2_config": "Hyperparameters dzemodhero iyi yeInkling 2 hadzirongani ({0}). Faira rinogona kunge rakakuvara kana kuti rakabva paversion isingatsigirwi."
+  },
+  "sw": {
+    "chat_wait_load": "Inapakia modeli… {s} s",
+    "chat_wait_read": "Inasoma ujumbe wako… {s} s",
+    "err_inkling2_loop": "Modeli hii ya Inkling 2 hurudia kizuizi cha tabaka zake mara {0} (loop.count). Injini yetu yenyewe bado haiendeshi mzunguko huu. Tumia injini ya llama.cpp.",
+    "err_inkling2_config": "Vigezo vikuu (hyperparameters) vya modeli hii ya Inkling 2 haviendani ({0}). Faili inaweza kuwa imeharibika au ni ya toleo lisiloungwa mkono."
+  },
+  "th": {
+    "chat_wait_load": "กำลังโหลดโมเดล… {s} วินาที",
+    "chat_wait_read": "กำลังอ่านข้อความของคุณ… {s} วินาที",
+    "err_inkling2_loop": "โมเดล Inkling 2 นี้ทำซ้ำบล็อกของเลเยอร์ {0} ครั้ง (loop.count) เอนจินของ Buriti เองยังไม่รองรับการวนซ้ำนี้ โปรดใช้เอนจิน llama.cpp",
+    "err_inkling2_config": "ไฮเปอร์พารามิเตอร์ของโมเดล Inkling 2 นี้ไม่สอดคล้องกัน ({0}) ไฟล์อาจเสียหายหรือเป็นเวอร์ชันที่ไม่รองรับ"
+  },
+  "ur": {
+    "chat_wait_load": "ماڈل لوڈ ہو رہا ہے… {s} s",
+    "chat_wait_read": "آپ کا پیغام پڑھا جا رہا ہے… {s} s",
+    "err_inkling2_loop": "یہ Inkling 2 ماڈل اپنی تہوں کے ایک بلاک کو {0} بار دہراتا ہے (loop.count)۔ اپنا انجن ابھی یہ لوپ نہیں چلاتا۔ llama.cpp انجن استعمال کریں۔",
+    "err_inkling2_config": "اس Inkling 2 ماڈل کے ہائپر پیرامیٹرز غیر مطابق ہیں ({0})۔ فائل خراب ہو سکتی ہے یا غیر معاون ورژن کی ہو سکتی ہے۔"
+  },
+  "vi": {
+    "chat_wait_load": "Đang tải mô hình… {s} giây",
+    "chat_wait_read": "Đang đọc tin nhắn của bạn… {s} giây",
+    "err_inkling2_loop": "Mô hình Inkling 2 này lặp lại một khối các lớp của nó {0} lần (loop.count). Động cơ riêng chưa chạy được vòng lặp này. Hãy dùng động cơ llama.cpp.",
+    "err_inkling2_config": "Các siêu tham số của mô hình Inkling 2 này không nhất quán ({0}). Tệp có thể bị hỏng hoặc thuộc phiên bản không được hỗ trợ."
+  },
+  "yo": {
+    "chat_wait_load": "Ń gbé àwòṣe náà wọlé… {s} s",
+    "chat_wait_read": "Ń ka ìfiránṣẹ́ rẹ… {s} s",
+    "err_inkling2_loop": "Àwòṣe Inkling 2 yìí tún ìdìpọ̀ àwọn ipele rẹ̀ ṣe ní ìgbà {0} (loop.count). Ẹ̀rọ àbínibí wa kò tíì ṣe ìlọ́po yìí. Lo ẹ̀rọ llama.cpp.",
+    "err_inkling2_config": "Àwọn hyperparameter àwòṣe Inkling 2 yìí kò bára mu ({0}). Fáìlì náà lè ti bàjẹ́ tàbí kó jẹ́ ti ẹ̀dà tí a kò ṣe àtìlẹ́yìn fún."
+  },
+  "zh": {
+    "chat_wait_load": "正在加载模型… {s} 秒",
+    "chat_wait_read": "正在读取您的消息… {s} 秒",
+    "err_inkling2_loop": "此 Inkling 2 模型将其一组层重复 {0} 次（loop.count）。自有引擎暂不支持运行该循环。请使用 llama.cpp 引擎。",
+    "err_inkling2_config": "此 Inkling 2 模型的超参数不一致（{0}）。文件可能已损坏，或版本不受支持。"
+  },
+  "zu": {
+    "chat_wait_load": "Iyalayisha imodeli… {s} s",
+    "chat_wait_read": "Iyifunda umlayezo wakho… {s} s",
+    "err_inkling2_loop": "Le modeli ye-Inkling 2 iphinda ibhlokhi yezendlalelo zayo izikhathi ezingu-{0} (loop.count). Injini yethu uqobo ayikawusebenzisi lo mjikelezo. Sebenzisa injini ye-llama.cpp.",
+    "err_inkling2_config": "Ama-hyperparameter alo modeli ye-Inkling 2 ayaphikisana ({0}). Ifayela lingase lilimele noma libe yinguqulo engasekelwa."
+  },
+};
+for (const [lang, extra] of Object.entries(I18N158)) Object.assign((I18N[lang] ||= {}), extra);

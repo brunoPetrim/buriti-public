@@ -67,6 +67,12 @@ unsafe fn cvt8(p: *const u16) -> (float32x4_t, float32x4_t) {
 /// `hd` f16 values at `src` converted to f32 at `dst` (`hd` is a multiple of 8).
 #[inline(always)]
 unsafe fn convert_row(src: *const u16, dst: *mut f32, hd: usize) {
+    if scalar_stage() == 3 {
+        for i in 0..hd {
+            *dst.add(i) = crate::native::quant::f16_to_f32(*src.add(i));
+        }
+        return;
+    }
     let mut c = 0;
     while c < hd {
         let (lo, hi) = cvt8(src.add(c));
@@ -152,6 +158,29 @@ unsafe fn pv_pass<const J: usize, const W: usize>(vc: *const u16, base: usize, k
     }
 }
 
+/// Diagnostic only, `BURITI_NEON_ATTN_SCALAR_STAGE=scores|pv` (environment only, read once): ONE stage of the NEON attention is replaced by the
+/// plain scalar code (sequential sums, no fused multiply-add) while the other stage stays NEON. Run on the machine that shows a wrong answer
+/// (the Apple M1 with the SEA-LION model), the stage whose replacement restores the golden answer is the one to fix. 0 = none, 1 = scores, 2 = pv, 3 = cvt (see below).
+/// 3 = cvt: the f16 to f32 conversion of the K rows (the scores path) by the project's scalar conversion instead of the `fcvtl` instructions.
+#[cfg(test)]
+thread_local! {
+    static STAGE_OVERRIDE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn scalar_stage() -> u8 {
+    #[cfg(test)]
+    if let Some(s) = STAGE_OVERRIDE.with(|c| c.get()) {
+        return s;
+    }
+    static S: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *S.get_or_init(|| match std::env::var("BURITI_NEON_ATTN_SCALAR_STAGE").ok().as_deref() {
+        Some("scores") => 1,
+        Some("pv") => 2,
+        Some("cvt") => 3,
+        _ => 0,
+    })
+}
+
 /// `attend_group_capped` for the f16 cache on ARM64 (see the module comment). Same contract and same bounds as the scalar function;
 /// `hd` must be a multiple of 8 and at most `MAX_HEAD_DIM` (the caller checks).
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
@@ -162,9 +191,23 @@ pub unsafe fn attend_group_neon(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g
     assert!(q.len() >= group * hd && out.len() >= group * hd && scores.len() >= group * np);
     assert!(kc.len() >= pos * kv_dim + (g + 1) * hd && vc.len() >= pos * kv_dim + (g + 1) * hd);
     let mut buf = [0f32; MAX_HEAD_DIM];
+    let stage = scalar_stage();
     // 1) scores
     let mut t = 0;
-    if np >= 4 {
+    if stage == 1 {
+        // diagnostic stage: the scores by the scalar code (sequential dot product), everything else stays NEON
+        for tt in 0..np {
+            for j in 0..group {
+                let mut acc = 0f32;
+                for d in 0..hd {
+                    acc += q[j * hd + d] * crate::native::quant::f16_to_f32(kc[tt * kv_dim + g * hd + d]);
+                }
+                scores[j * np + tt] = acc * scale;
+            }
+        }
+        t = np;
+    }
+    if np >= 4 && t == 0 {
         let mut buf4 = [0f32; 4 * MAX_HEAD_DIM];
         while t + 4 <= np {
             for r in 0..4 {
@@ -194,6 +237,19 @@ pub unsafe fn attend_group_neon(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g
     super::soft_cap(&mut scores[..group * np], cap);
     for j in 0..group {
         super::softmax_scalar(&mut scores[j * np..(j + 1) * np]);
+    }
+    if stage == 2 {
+        // diagnostic stage: the weighted sum of V by the scalar code (sequential, not fused)
+        for j in 0..group {
+            for d in 0..hd {
+                let mut acc = 0f32;
+                for tt in 0..np {
+                    acc += scores[j * np + tt] * crate::native::quant::f16_to_f32(vc[tt * kv_dim + g * hd + d]);
+                }
+                out[j * hd + d] = acc;
+            }
+        }
+        return;
     }
     // 3) the weighted sum of V; two heads and up to 32 dimensions per pass; every output element keeps the same order of operations
     let mut j0 = 0;
@@ -335,6 +391,43 @@ pub fn diag_compare(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, gro
     let (mut s2, mut o2) = (vec![0f32; group * np], vec![0f32; group * hd]);
     super::attend_group_scalar(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, &mut s2, &mut o2);
     let n = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    // The norm-aware measure: the largest absolute difference against the size (rms) of the head output of the scalar code. Gemma 3 normalizes the
+    // attention output (post-attention RMSNorm), so an output of tiny size is scaled UP afterwards: a difference of 1e-6 on an output of size 1e-5 is
+    // invisible to the relative measure below (1 + |b|) and can still change the answer. Counts per threshold and the worst case are kept for the summary.
+    {
+        use std::sync::Mutex;
+        struct Stats {
+            over: [usize; 4],
+            worst_norm: (f32, usize, usize, f32),
+            tiny: usize,
+        }
+        static ST: Mutex<Stats> = Mutex::new(Stats { over: [0; 4], worst_norm: (0.0, 0, 0, 0.0), tiny: 0 });
+        for j in 0..group {
+            let (a, b) = (&out[j * hd..(j + 1) * hd], &o2[j * hd..(j + 1) * hd]);
+            let rms = (b.iter().map(|x| x * x).sum::<f32>() / hd as f32).sqrt();
+            let maxd = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+            let rel = maxd / rms.max(1e-30);
+            if let Ok(mut s) = ST.lock() {
+                for (i, th) in [1e-6f32, 1e-5, 1e-4, 1e-3].iter().enumerate() {
+                    if rel > *th {
+                        s.over[i] += 1;
+                    }
+                }
+                if rms < 1e-3 {
+                    s.tiny += 1;
+                }
+                if rel > s.worst_norm.0 {
+                    s.worst_norm = (rel, n, pos, rms);
+                }
+                if n == 1 || n % 5000 == 0 {
+                    eprintln!(
+                        "[native] NEON attention DIAG (norm-aware, per head against the head output rms): after {n} calls, heads with max|diff|/rms above 1e-6: {}, 1e-5: {}, 1e-4: {}, 1e-3: {}; heads with rms below 1e-3: {}; worst {:e} (call {}, pos {}, rms {:e})",
+                        s.over[0], s.over[1], s.over[2], s.over[3], s.tiny, s.worst_norm.0, s.worst_norm.1, s.worst_norm.2, s.worst_norm.3
+                    );
+                }
+            }
+        }
+    }
     let mut worst = (0usize, 0f32);
     let mut bad = false;
     for (i, (a, b)) in out[..group * hd].iter().zip(&o2).enumerate() {
@@ -364,9 +457,232 @@ pub fn diag_compare(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, gro
     }
 }
 
-/// Is the NEON attention in use in this process? ARM64 only; decided once (`BURITI_FORCE_GENERIC`, the diagnostic `BURITI_NO_NEON_ATTN=1` and a failed self-test
-/// switch it off). `BURITI_NO_NEON_ATTN` (2026-12-23) switches off ONLY the attention: the macOS runner gives a different first token from the Windows golden with
-/// every matrix kernel (sdot, vmull) and gives the golden only with everything off, so the attention is the one part all the wrong runs share.
+/// Test hook (tests only, id read once from `BURITI_PLANT_A45_NEONATTN`): a planted defect in `off_reason`. Compiles to `false`.
+#[allow(unused_variables)]
+fn a45_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A45_NEONATTN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Test hook (tests only, id read once from `BURITI_PLANT_A45_NEONCHK`): a planted defect in the runtime check. Compiles to `false`.
+#[allow(unused_variables)]
+fn chk_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A45_NEONCHK").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Pure decision (ROADMAP 103): why the NEON attention must NOT run, or `None` when it may (the self-test still decides after that).
+/// `no_attn`: `BURITI_NO_NEON_ATTN=1` (always wins); `force_off`: `BURITI_NEON_ATTN=0` (diagnostic). Since 2026-12-24 (second step) the attention is ON by
+/// default also on macOS, but there it runs under the runtime check of `needs_check` (the kernel gave a wrong first token for SEA-LION v4 4B on the
+/// M1 and the cause is not known; Linux ARM64 matched the golden and runs with no check). `macos` is an argument only so that the tests can ask.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub(crate) fn off_reason(macos: bool, no_attn: bool, force_off: bool, opt_in: bool) -> Option<&'static str> {
+    if no_attn && !a45_plant(1) {
+        return Some("BURITI_NO_NEON_ATTN=1");
+    }
+    if force_off && !a45_plant(2) {
+        return Some("BURITI_NEON_ATTN=0");
+    }
+    if macos && !opt_in && !a45_plant(3) {
+        return Some("macOS default: the cause of the SEA-LION error on the M1 is unknown; BURITI_NEON_ATTN=1 turns it on");
+    }
+    if a45_plant(4) && !macos {
+        return Some("planted");
+    }
+    None
+}
+
+/// Pure decision: does the runtime check (the first calls of every shape run through the NEON kernel AND the scalar code) apply? Only on macOS,
+/// unless `BURITI_NEON_ATTN=1` (`force_on`: on WITHOUT the check, diagnostic) or `BURITI_DIAG_NEON_ATTN=1` (`diag`: compares EVERY call itself).
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub(crate) fn needs_check(macos: bool, force_on: bool, diag: bool) -> bool {
+    (macos || chk_plant(5)) && !force_on && !diag
+}
+
+/// How many distinct shapes the check remembers (a model has one or two head shapes times about a dozen position classes). Past this, an
+/// unknown shape runs the scalar code (safe, bounded, never allocates a table entry).
+const MAX_KEYS: usize = 128;
+/// Calls of every shape key checked against the scalar code (at least; a new position class is a new key, so its first calls are checked too).
+const CHECKS_PER_KEY: u32 = 4;
+/// The tolerance of the self-test: relative to `1 + |scalar|`.
+const CHECK_TOL: f32 = 2e-5;
+
+/// What distinguishes a call for the check: head size, group size, kv width, soft capping on/off and a coarse class of the number of positions
+/// (the bit length of it: 1, 2-3, 4-7, ...). The sliding window of a layer shows up as a different number of positions.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct ShapeKey {
+    hd: u32,
+    group: u32,
+    kv_dim: u32,
+    class: u8,
+    capped: bool,
+}
+
+/// What `Guard::attend` did.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Verdict {
+    /// The NEON kernel ran alone (check off, or the shape is already proven).
+    Neon,
+    /// The scalar code ran alone (the attention was switched off by a failed check, or the key table was full).
+    Scalar,
+    /// Both ran; the scalar result was kept; `ok` = they agreed within the tolerance.
+    Checked { ok: bool },
+}
+
+/// The arguments of one `attend_group` call.
+pub(crate) struct Call<'a> {
+    pub q: &'a [f32],
+    pub kc: &'a [u16],
+    pub vc: &'a [u16],
+    pub pos: usize,
+    pub g: usize,
+    pub group: usize,
+    pub hd: usize,
+    pub kv_dim: usize,
+    pub scale: f32,
+    pub cap: f32,
+}
+
+/// The runtime check (macOS): a small table of shape keys with a counter each, a process-wide "tripped" flag and a once-only log line.
+pub(crate) struct Guard {
+    keys: std::sync::Mutex<Vec<(ShapeKey, u32)>>,
+    tripped: std::sync::atomic::AtomicBool,
+    logged: std::sync::atomic::AtomicBool,
+}
+
+impl Guard {
+    pub(crate) const fn new() -> Self {
+        Guard { keys: std::sync::Mutex::new(Vec::new()), tripped: std::sync::atomic::AtomicBool::new(false), logged: std::sync::atomic::AtomicBool::new(false) }
+    }
+
+    /// Has a check failed (the NEON attention is off for the rest of the process)?
+    #[allow(dead_code)]
+    pub(crate) fn is_tripped(&self) -> bool {
+        self.tripped.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Counts a call of `key`: `Some(calls before this one)`, or `None` when the table is full and the key is new.
+    fn count(&self, key: ShapeKey) -> Option<u32> {
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = keys.iter_mut().find(|e| e.0 == key) {
+            let before = e.1;
+            e.1 = e.1.saturating_add(1);
+            return Some(before);
+        }
+        if keys.len() >= MAX_KEYS && !chk_plant(6) {
+            return None;
+        }
+        if keys.is_empty() {
+            keys.reserve_exact(MAX_KEYS);
+        }
+        keys.push((key, 1));
+        Some(0)
+    }
+
+    /// Runs one attention call. `check`: apply the runtime check (`needs_check`); `neon` runs the NEON kernel (writes scores and output).
+    /// Checked calls always return the SCALAR result in `scores`/`out`. Any difference beyond `CHECK_TOL` trips the process-wide flag and
+    /// logs once; every later call uses the scalar code.
+    pub(crate) fn attend(&self, check: bool, c: &Call, neon: &dyn Fn(&mut [f32], &mut [f32]), scores: &mut [f32], out: &mut [f32]) -> Verdict {
+        use std::sync::atomic::Ordering::Relaxed;
+        let scalar = |s: &mut [f32], o: &mut [f32]| super::attend_group_scalar(c.q, c.kc, c.vc, c.pos, c.g, c.group, c.hd, c.kv_dim, c.scale, c.cap, s, o);
+        if self.tripped.load(Relaxed) {
+            scalar(scores, out);
+            return Verdict::Scalar;
+        }
+        if !check {
+            neon(scores, out);
+            return Verdict::Neon;
+        }
+        let np = c.pos + 1;
+        let key = ShapeKey { hd: c.hd as u32, group: c.group as u32, kv_dim: c.kv_dim as u32, class: (usize::BITS - np.leading_zeros()) as u8, capped: c.cap != 0.0 };
+        match self.count(key) {
+            None => {
+                scalar(scores, out);
+                Verdict::Scalar
+            }
+            Some(n) if n >= CHECKS_PER_KEY || chk_plant(1) => {
+                neon(scores, out);
+                Verdict::Neon
+            }
+            Some(_) => {
+                neon(scores, out);
+                let (mut s2, mut o2) = (vec![0f32; c.group * np], vec![0f32; c.group * c.hd]);
+                scalar(&mut s2, &mut o2);
+                let tol = if chk_plant(3) { CHECK_TOL * 1e6 } else { CHECK_TOL };
+                let mut worst = 0f32;
+                let mut bad = false;
+                for (a, b) in out[..c.group * c.hd].iter().zip(&o2) {
+                    let d = (a - b).abs() / (1.0 + b.abs());
+                    if !a.is_finite() || d > tol {
+                        bad = true;
+                    }
+                    if !(d <= worst) {
+                        worst = d;
+                    }
+                }
+                if !chk_plant(2) {
+                    scores[..c.group * np].copy_from_slice(&s2);
+                    out[..c.group * c.hd].copy_from_slice(&o2);
+                }
+                if bad {
+                    if !chk_plant(4) {
+                        self.tripped.store(true, Relaxed);
+                    }
+                    if !self.logged.swap(true, Relaxed) {
+                        eprintln!(
+                            "[native] NEON attention switched off for this process: the runtime check found a difference from the scalar code (head size {}, group {}, positions {}, kv_dim {}, cap {}): relative difference {} is above {}; the scalar attention runs from now on",
+                            c.hd, c.group, np, c.kv_dim, c.cap, worst, CHECK_TOL
+                        );
+                    }
+                }
+                Verdict::Checked { ok: !bad }
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+static GUARD: Guard = Guard::new();
+
+/// Is the runtime check on in this process (read once)? See `needs_check`.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+fn check_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| needs_check(cfg!(target_os = "macos"), std::env::var("BURITI_NEON_ATTN").map(|v| v == "1").unwrap_or(false), diag_enabled()))
+}
+
+/// The NEON attention as `vmath` calls it (ARM64): the diagnosis mode compares every call as before; otherwise the guard decides (macOS: the
+/// first calls of every shape are checked against the scalar code, and a difference switches the attention off for the process).
+///
+/// # Safety
+/// Same as `attend_group_neon`.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn attend_guarded(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, group: usize, hd: usize, kv_dim: usize, scale: f32, cap: f32, scores: &mut [f32], out: &mut [f32]) {
+    if diag_enabled() {
+        attend_group_neon(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out);
+        diag_compare(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, out);
+        return;
+    }
+    let c = Call { q, kc, vc, pos, g, group, hd, kv_dim, scale, cap };
+    // SAFETY: the caller's contract of `attend_group_neon`; the bounds are asserted inside it.
+    let neon = |s: &mut [f32], o: &mut [f32]| unsafe { attend_group_neon(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, s, o) };
+    GUARD.attend(check_enabled(), &c, &neon, scores, out);
+}
+
+/// Is the NEON attention in use in this process? ARM64 only; decided once (`BURITI_FORCE_GENERIC`, `BURITI_NO_NEON_ATTN=1`, `BURITI_NEON_ATTN=0` and
+/// a failed self-test switch it off). `BURITI_NO_NEON_ATTN` (2026-12-23) switches off ONLY the attention. On macOS it is on but guarded by the runtime
+/// check (`Guard`); `BURITI_NEON_ATTN=1` turns the check off, `BURITI_DIAG_NEON_ATTN=1` compares every call.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub fn enabled() -> bool {
     #[cfg(target_arch = "aarch64")]
@@ -376,13 +692,14 @@ pub fn enabled() -> bool {
             if crate::native::force_generic() {
                 return false;
             }
-            if std::env::var("BURITI_NO_NEON_ATTN").map(|v| v == "1").unwrap_or(false) {
-                eprintln!("[native] NEON attention (f16 KV cache): off (BURITI_NO_NEON_ATTN=1, the scalar attention runs)");
+            let var = |n: &str, want: &str| std::env::var(n).map(|v| v == want).unwrap_or(false);
+            if let Some(why) = off_reason(cfg!(target_os = "macos"), var("BURITI_NO_NEON_ATTN", "1"), var("BURITI_NEON_ATTN", "0"), var("BURITI_NEON_ATTN", "1") || var("BURITI_DIAG_NEON_ATTN", "1")) {
+                eprintln!("[native] NEON attention (f16 KV cache): off ({why}, the scalar attention runs)");
                 return false;
             }
             let ok = self_test();
             if ok {
-                eprintln!("[native] NEON attention (f16 KV cache): on (self-test passed)");
+                eprintln!("[native] NEON attention (f16 KV cache): on (self-test passed{})", if check_enabled() { "; runtime check against the scalar code on the first calls of every shape" } else { "" });
             } else {
                 eprintln!("[native] warning: the NEON attention failed the self-test; using the scalar attention (slower)");
             }
@@ -397,11 +714,235 @@ pub fn enabled() -> bool {
 mod tests {
     use super::*;
 
+    fn with_stage<R>(n: u8, f: impl FnOnce() -> R) -> R {
+        STAGE_OVERRIDE.with(|c| c.set(Some(n)));
+        let r = f();
+        STAGE_OVERRIDE.with(|c| c.set(None));
+        r
+    }
+
+    /// A53-STAGE: the diagnostic stages (BURITI_NEON_ATTN_SCALAR_STAGE). cvt (3) is bit-identical to the normal kernel (the conversion is exact either way);
+    /// scores (1) gives the SCORES of the scalar code bit for bit; pv (2) stays within the tolerance of the scalar code. Each differs from the normal run
+    /// somewhere (the stages are not no-ops), so a stage that silently did nothing fails here.
+    #[test]
+    fn a53_scalar_stages_replace_exactly_one_stage() {
+        let (group, hd, pos, n_kv, g) = (2usize, 256usize, 37usize, 2usize, 1usize);
+        let kv_dim = n_kv * hd;
+        let (q, kc, vc) = sample(group, hd, pos, n_kv, 0xA53);
+        let scale = 1.0 / (hd as f32).sqrt();
+        let run = |stage: u8| {
+            let (mut s, mut o) = (vec![0f32; group * (pos + 1)], vec![0f32; group * hd]);
+            with_stage(stage, || unsafe { attend_group_neon(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut s, &mut o) });
+            (s, o)
+        };
+        let (s0, o0) = run(0);
+        let (s1, o1) = run(1);
+        let (s2, o2) = run(2);
+        let (s3, o3) = run(3);
+        let (mut ss, mut os) = (vec![0f32; group * (pos + 1)], vec![0f32; group * hd]);
+        super::super::attend_group_scalar(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, 0.0, &mut ss, &mut os);
+        assert!(s3.iter().zip(&s0).all(|(a, b)| a.to_bits() == b.to_bits()) && o3.iter().zip(&o0).all(|(a, b)| a.to_bits() == b.to_bits()), "cvt stage must be bit-identical");
+        assert!(s1.iter().zip(&ss).all(|(a, b)| a.to_bits() == b.to_bits()), "scores stage must give the scalar scores bit for bit");
+        assert!(s0.iter().zip(&ss).any(|(a, b)| a.to_bits() != b.to_bits()), "the NEON scores must differ from the scalar ones somewhere, or the stage proves nothing");
+        assert!(s2.iter().zip(&s0).all(|(a, b)| a.to_bits() == b.to_bits()), "pv stage leaves the scores NEON");
+        for o in [&o1, &o2] {
+            assert!(o.iter().zip(&os).all(|(a, b)| (a - b).abs() <= 2e-5 * (1.0 + b.abs())));
+        }
+        assert!(o2.iter().zip(&o0).any(|(a, b)| a.to_bits() != b.to_bits()), "the pv stage must differ from the fused NEON sum somewhere");
+    }
+
     fn with_plant<R>(n: u8, f: impl FnOnce() -> R) -> R {
         PLANT.with(|c| c.set(n));
         let r = f();
         PLANT.with(|c| c.set(0));
         r
+    }
+
+    /// ROADMAP 103: the table of the default. The attention is ON everywhere by default (macOS under the runtime check); `BURITI_NO_NEON_ATTN=1` and
+    /// `BURITI_NEON_ATTN=0` switch it off; the check applies on macOS only, and not with `BURITI_NEON_ATTN=1` or `BURITI_DIAG_NEON_ATTN=1`.
+    /// Plant ids 1 to 4 of `BURITI_PLANT_A45_NEONATTN` (the executable run once per id) must fail this test; ids 5 of `BURITI_PLANT_A45_NEONCHK` too.
+    #[test]
+    fn a45_neonattn_default_table() {
+        // (macos, no_attn, force_off) -> off?
+        let table = [
+            (true, false, false, true),
+            (true, false, true, true),
+            (true, true, false, true),
+            (true, true, true, true),
+            (false, false, false, false),
+            (false, false, true, true),
+            (false, true, false, true),
+            (false, true, true, true),
+        ];
+        for (macos, no, off, expect) in table {
+            assert_eq!(off_reason(macos, no, off, false).is_some(), expect, "macos={macos} BURITI_NO_NEON_ATTN={no} BURITI_NEON_ATTN=0:{off}");
+        }
+        assert!(off_reason(true, false, true, false).unwrap().contains("BURITI_NEON_ATTN=0"), "the reason names the switch");
+        assert!(off_reason(false, true, false, false).unwrap().contains("BURITI_NO_NEON_ATTN"));
+        assert!(off_reason(true, false, false, true).is_none(), "macOS opt-in (BURITI_NEON_ATTN=1 or the diag) turns it on");
+        assert!(off_reason(true, true, false, true).is_some(), "BURITI_NO_NEON_ATTN always wins");
+        // (macos, BURITI_NEON_ATTN=1, BURITI_DIAG_NEON_ATTN=1) -> is the runtime check applied?
+        for (macos, force_on, diag, expect) in [
+            (true, false, false, true),
+            (true, true, false, false),
+            (true, false, true, false),
+            (true, true, true, false),
+            (false, false, false, false),
+            (false, true, false, false),
+            (false, false, true, false),
+        ] {
+            assert_eq!(needs_check(macos, force_on, diag), expect, "macos={macos} force_on={force_on} diag={diag}");
+        }
+    }
+
+    /// Data of one call for the check tests.
+    struct Data {
+        q: Vec<f32>,
+        kc: Vec<u16>,
+        vc: Vec<u16>,
+        pos: usize,
+        group: usize,
+        hd: usize,
+        kv_dim: usize,
+        cap: f32,
+    }
+    fn data(group: usize, hd: usize, pos: usize, n_kv: usize, cap: f32) -> Data {
+        let (q, kc, vc) = sample(group, hd, pos, n_kv, 0x51 + (hd * 13 + pos) as u64);
+        Data { q, kc, vc, pos, group, hd, kv_dim: n_kv * hd, cap }
+    }
+    /// One call through the guard. `perturb`: the "kernel" adds 0.01 to the first output element (a wrong kernel, planted through the closure).
+    /// Returns the verdict, the output and the scalar output of the same call.
+    fn call(guard: &Guard, check: bool, perturb: bool, d: &Data) -> (Verdict, Vec<f32>, Vec<f32>) {
+        let scale = 1.0 / (d.hd as f32).sqrt();
+        let np = d.pos + 1;
+        let c = Call { q: &d.q, kc: &d.kc, vc: &d.vc, pos: d.pos, g: 0, group: d.group, hd: d.hd, kv_dim: d.kv_dim, scale, cap: d.cap };
+        let neon = |s: &mut [f32], o: &mut [f32]| {
+            unsafe { attend_group_neon(&d.q, &d.kc, &d.vc, d.pos, 0, d.group, d.hd, d.kv_dim, scale, d.cap, s, o) };
+            if perturb {
+                o[0] += 0.01;
+            }
+        };
+        let (mut s, mut o) = (vec![0f32; d.group * np], vec![0f32; d.group * d.hd]);
+        let v = guard.attend(check, &c, &neon, &mut s, &mut o);
+        let (mut s2, mut o2) = (vec![0f32; d.group * np], vec![0f32; d.group * d.hd]);
+        super::super::attend_group_scalar(&d.q, &d.kc, &d.vc, d.pos, 0, d.group, d.hd, d.kv_dim, scale, d.cap, &mut s2, &mut o2);
+        (v, o, o2)
+    }
+    fn bits(v: &[f32]) -> Vec<u32> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    /// (a) A correct kernel passes the check and stays on: the first CHECKS_PER_KEY calls of a key are checked (the scalar result comes back, bit for
+    /// bit), the next ones run the kernel alone, and the first call of a new position class (a new key) is checked again.
+    #[test]
+    fn a45_neonchk_a_correct_kernel_passes_and_stays_on() {
+        let g = Guard::new();
+        let d = data(2, 256, 37, 2, 0.0);
+        for i in 0..CHECKS_PER_KEY {
+            let (v, o, scalar) = call(&g, true, false, &d);
+            assert_eq!(v, Verdict::Checked { ok: true }, "call {i}");
+            assert_eq!(bits(&o), bits(&scalar), "a checked call returns the scalar result, call {i}");
+        }
+        for _ in 0..3 {
+            assert_eq!(call(&g, true, false, &d).0, Verdict::Neon);
+        }
+        // a new position class (37 -> 100 positions: 6 bits to 7 bits) is checked from its first call
+        let d2 = data(2, 256, 100, 2, 0.0);
+        assert_eq!(call(&g, true, false, &d2).0, Verdict::Checked { ok: true });
+        // another head size and group, with soft capping
+        let d3 = data(4, 128, 20, 2, 3.0);
+        assert_eq!(call(&g, true, false, &d3).0, Verdict::Checked { ok: true });
+        assert!(!g.is_tripped());
+        assert!(!g.logged.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// (b) A wrong kernel result is detected on a checked call: the scalar result is returned, the process-wide flag turns the attention off, every
+    /// later call (also of another shape) runs the scalar code, and the log line is written once.
+    #[test]
+    fn a45_neonchk_a_wrong_kernel_is_detected_and_switches_off() {
+        let g = Guard::new();
+        let d = data(2, 256, 37, 2, 0.0);
+        let (v, o, scalar) = call(&g, true, true, &d);
+        assert_eq!(v, Verdict::Checked { ok: false });
+        assert_eq!(bits(&o), bits(&scalar), "the scalar result is the one used");
+        assert!(g.is_tripped(), "the flag is set");
+        assert!(g.logged.load(std::sync::atomic::Ordering::Relaxed), "the line was logged");
+        for other in [&d, &data(4, 128, 20, 2, 0.0)] {
+            let (v, o, scalar) = call(&g, true, true, other);
+            assert_eq!(v, Verdict::Scalar, "after the trip every call is scalar");
+            assert_eq!(bits(&o), bits(&scalar));
+        }
+        // a wrong result from the 3rd checked call of a key (the first two were fine) is still caught
+        let g2 = Guard::new();
+        assert_eq!(call(&g2, true, false, &d).0, Verdict::Checked { ok: true });
+        assert_eq!(call(&g2, true, false, &d).0, Verdict::Checked { ok: true });
+        assert_eq!(call(&g2, true, true, &d).0, Verdict::Checked { ok: false });
+        assert!(g2.is_tripped());
+        // a non-finite result is a difference too
+        let g3 = Guard::new();
+        let c = Call { q: &d.q, kc: &d.kc, vc: &d.vc, pos: d.pos, g: 0, group: d.group, hd: d.hd, kv_dim: d.kv_dim, scale: 0.0625, cap: 0.0 };
+        let nan = |s: &mut [f32], o: &mut [f32]| {
+            unsafe { attend_group_neon(&d.q, &d.kc, &d.vc, d.pos, 0, d.group, d.hd, d.kv_dim, 0.0625, 0.0, s, o) };
+            o[1] = f32::NAN;
+        };
+        let (mut s, mut o) = (vec![0f32; d.group * (d.pos + 1)], vec![0f32; d.group * d.hd]);
+        assert_eq!(g3.attend(true, &c, &nan, &mut s, &mut o), Verdict::Checked { ok: false });
+        assert!(o.iter().all(|x| x.is_finite()), "the scalar result replaced the NaN");
+    }
+
+    /// (c) The key table is bounded: past MAX_KEYS distinct shapes it does not grow and an unknown shape runs the scalar code (never the unchecked kernel).
+    #[test]
+    fn a45_neonchk_the_key_table_is_bounded() {
+        let g = Guard::new();
+        let mut verdicts = std::collections::HashMap::new();
+        let mut n = 0usize;
+        'outer: for group in 1..=8usize {
+            for n_kv in 1..=24usize {
+                let d = data(group, 8, 1, n_kv, 0.0);
+                let (v, o, scalar) = call(&g, true, false, &d);
+                *verdicts.entry(format!("{v:?}")).or_insert(0usize) += 1;
+                if matches!(v, Verdict::Scalar) {
+                    assert_eq!(bits(&o), bits(&scalar));
+                }
+                n += 1;
+                if n >= MAX_KEYS + 20 {
+                    break 'outer;
+                }
+            }
+        }
+        let len = g.keys.lock().unwrap().len();
+        assert_eq!(len, MAX_KEYS, "the table is full and no longer");
+        assert_eq!(verdicts.get("Scalar").copied(), Some(20), "the 20 shapes past the limit ran the scalar code: {verdicts:?}");
+        // a known key is still counted and still reaches the unchecked state
+        let d = data(1, 8, 1, 1, 0.0);
+        for _ in 0..CHECKS_PER_KEY + 1 {
+            call(&g, true, false, &d);
+        }
+        assert_eq!(call(&g, true, false, &d).0, Verdict::Neon);
+        assert_eq!(g.keys.lock().unwrap().len(), MAX_KEYS);
+    }
+
+    /// (d) Where the check does not apply (any platform but macOS: `needs_check(false, ..)`), nothing is checked, remembered or logged: the kernel
+    /// result is used as it is, even a wrong one (the guard is not a second opinion there).
+    #[test]
+    fn a45_neonchk_nothing_is_checked_off_macos() {
+        let check = needs_check(false, false, false);
+        assert!(!check);
+        let g = Guard::new();
+        let d = data(2, 256, 37, 2, 0.0);
+        for perturb in [false, true] {
+            let (v, o, scalar) = call(&g, check, perturb, &d);
+            assert_eq!(v, Verdict::Neon);
+            if perturb {
+                assert_ne!(bits(&o), bits(&scalar), "the (wrong) kernel result is used unchanged");
+            }
+        }
+        assert!(g.keys.lock().unwrap().is_empty(), "no key was recorded");
+        assert!(!g.is_tripped());
+        assert!(!g.logged.load(std::sync::atomic::Ordering::Relaxed));
+        // and on macOS the same wrong kernel IS caught
+        assert!(needs_check(true, false, false));
+        assert_eq!(call(&Guard::new(), needs_check(true, false, false), true, &d).0, Verdict::Checked { ok: false });
     }
 
     /// Runs the kernel and the reference on the same data; returns (scores equal, output equal) bit for bit.

@@ -1,4 +1,4 @@
-// Runner of the llama.cpp comparison workflows (compare-llama-*.yml, D164): own engine against llama.cpp b13526, one model per job.
+// Runner of the llama.cpp comparison workflows (compare-llama-*.yml, D164): own engine against llama.cpp b13683, one model per job.
 //   node tools/ci-compare-run.js plan --suite dense|formats|moe-code|embed-rerank [--models a,b] [--macos true] [--mistral true] [--formats a,b] [--extended true]
 //        prints `matrix=<json>` (for $GITHUB_OUTPUT) and the same on stdout: one entry per (model, platform)
 //   node tools/ci-compare-run.js run --model <id> [--formats a,b] [--float true] [--rounds 5] [--cool 15] [--out ci-out] [--bin target/debug/buriti] ...
@@ -680,7 +680,7 @@ async function runMain(a) {
   let llama;
   const llamaDir = arg(a, "llama-dir", "");
   if (llamaDir) {
-    llama = { root: path.resolve(llamaDir), server: L.findBinary(llamaDir, "llama-server"), bench: L.findBinary(llamaDir, "llama-bench"), tag: "b13526", sha256_verified: false, note: "a folder given by --llama-dir: NOT downloaded or verified by this run (local test only)" };
+    llama = { root: path.resolve(llamaDir), server: L.findBinary(llamaDir, "llama-server"), bench: L.findBinary(llamaDir, "llama-bench"), tag: "b13683", sha256_verified: false, note: "a folder given by --llama-dir: NOT downloaded or verified by this run (local test only)" };
   } else {
     const dl = fs.mkdtempSync(path.join(dataDir, "dl-"));
     const prep = await L.prepareLlama({ manifestPath: path.join(__dirname, "llama-cpp-ci-manifest.txt"), outDir: path.join(dataDir, "llama"), downloadDir: dl, log });

@@ -1,5 +1,5 @@
 # The ONLY llama.cpp package the comparison workflows (compare-llama-*.yml) may download and run (owner decision 2026-12-04, D164).
-# It is the build that was reviewed by hand: release b13526 of https://github.com/ggml-org/llama.cpp (the same build as the package that the
+# It is the build that was reviewed by hand: release b13683 of https://github.com/ggml-org/llama.cpp (the same build as the package that the
 # project's own comparison tools ran on the development machine).
 #
 # Rules (tools/ci-llama.js enforces them; a different hash, size, name or tag = refuse):
@@ -11,7 +11,7 @@
 #    the package), only bound to 127.0.0.1
 # The values below were computed locally on 2026-12-04 and are equal to the digests of the GitHub release API.
 # Format: tag <release tag>, then one line per file: <sha256> <size in bytes> <file name>
-tag b13526
-517848f4ca9a4cee721bbfda48c410cc899716a2832d7dfb4edb7f57fdddde96 24795142 llama-b13526-bin-ubuntu-x64.tar.gz
-1c2bbfd50c50816ebc8e88f0639c0c8e45bf71399c29a9ffbb97a41476ef0bbb 20202897 llama-b13526-bin-ubuntu-arm64.tar.gz
-4e5908c1dcbea76e7465485be630e2799a56dab5015f1fbed447546a7f7c40d5 17859127 llama-b13526-bin-macos-arm64.tar.gz
+tag b13683
+1281913e3e54566a8bb2f2bea9303f9554cabe8139c88d84626abd00757f29c3 24819461 llama-b13683-bin-ubuntu-x64.tar.gz
+b9768e6ac16a0f17f7b621adf5b72efed982f418899bc028c54b32876487b24a 20251875 llama-b13683-bin-ubuntu-arm64.tar.gz
+6883f442716abeedd0aedb4cf896a27d2ac20d01a5c0b2acd3bfa02104e240c7 17906451 llama-b13683-bin-macos-arm64.tar.gz

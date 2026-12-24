@@ -26,7 +26,7 @@ function check(html) {
   assert.ok(pos("t-api") >= 0 && pos("t-api") < pos("t-cli") && pos("t-cli") < pos("t-img") && pos("t-img") < pos("t-vid") && pos("t-vid") < pos("t-aud") && pos("t-aud") < pos("t-cmp") && pos("t-cmp") < pos("t-rec") && pos("t-rec") < pos("t-lora") && pos("t-lora") < pos("lan-btn") && pos("lan-btn") < pos("t-cfg") && pos("t-cfg") < pos("theme") && pos("theme") < pos("t-help") && pos("t-help") < pos("lang"), "order");
   // the screens still point at the buttons and the tab code still drives them
   assert.ok(html.includes('<section id="s-cfg" aria-labelledby="t-cfg">') && html.includes('<section id="s-help" aria-labelledby="t-help">'), "aria-labelledby");
-  assert.ok(html.includes('for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);'), "click handlers");
+  assert.ok(html.includes('for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => goTab(n);'), "click handlers");
   assert.ok(html.includes('$("t-" + n).setAttribute("aria-current", "true")'), "aria-current");
   assert.ok(html.includes('function tabName(n) { const b = $("t-" + n); return b.textContent || b.getAttribute("aria-label") || ""; }'), "name of an icon tab");
   assert.ok(html.includes('document.title = "Buriti — " + tabName(name);'), "title from the name");

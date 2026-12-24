@@ -97,7 +97,7 @@
     <p data-i18n="960779b4" class="sub">单个可执行文件，大小约 35 至 41 MiB。你的聊天记录加密保存在你的机器上。没有遥测：只有在你点击下载时才会使用网络。</p>
     <div class="btns-row">
       <div data-i18n="dc2a7572" class="btns"><a class="btn secondary" href="https://github.com/brunoPetrim/buriti-public">GitHub 仓库</a> <a class="btn primary" href="download/">下载</a> <a class="btn secondary" href="#build">从源码构建</a></div>
-      <strong class="ver" translate="no" id="site-version">v0.9.1</strong>
+      <strong class="ver" translate="no" id="site-version">v0.9.2</strong>
     </div>
     <ol data-i18n-a="7d217280" class="steps" aria-label="三步开始使用">
       <li data-i18n="8ae55adc"><strong>获取方式。</strong>单个可执行文件，大小约 35 至 41 MiB：<a href="download/">下载适用于你系统的测试版本</a>（尚未签名），或在几分钟内从源代码构建（见<a href="#build">从源代码构建</a>）。</li>
@@ -291,21 +291,21 @@
           <tr><td data-i18n="6ecf26df">在 CPU 上运行</td><td data-i18n="fb360f9c" class="yes">是</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
           <tr><td data-i18n="6994ffdb">支持 AVX2/F16C 的 x86-64</td><td data-i18n="daf7e6f0" class="yes">是（有显式 kernel；其他 CPU 回退到通用实现）</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
           <tr><td data-i18n="4a8f14b7">支持 NEON 的 ARM64</td><td data-i18n="71340b48">已实现；通过模拟、交叉编译、运行时自检以及自 2026-12-06 起在 CI 中的真实 ARM64 机器（Linux ARM64 和一台虚拟 Apple M1）进行验证。在那里比 llama.cpp 慢（Linux ARM64，一次运行：读取提示词约为 21% 至 43%，生成约为 48% 至 53%）；就速度而言，在 ARM 上 llama.cpp 是更好的选择；0.6.0 新增的针对 Q4_K、Q6_K、Q8_0、Q4_0 和 Q5_0 的重新打包内核仅通过模拟证明正确：没有在 ARM 硬件上运行过，也不声称任何速度</td><td data-i18n="fb360f9c" class="yes">是</td></tr>
-          <tr><td data-i18n="53a4c8fc">MLX 模型文件夹（Hugging Face）</td><td data-i18n="e86ee9a6" class="no">仅限 macOS；在 Windows 上用测试文件测试过，在 CI 中用真实的 Qwen3 模型在 macOS runner 上测试过，并在一台 Mac 上用一个 Qwen3 模型手动测试过；没有在 Mac 上手动尝试其他模型</td><td data-i18n="fd128635" class="no">否</td></tr>
+          <tr><td data-i18n="53a4c8fc">MLX 模型文件夹（Hugging Face）</td><td data-i18n="d4936d42" class="no">仅限 macOS；已在 Windows 上用测试文件测试，在 CI 中用 macOS 运行器上的真实 Qwen3 和 Gemma 3 模型测试，并在一台 Mac（Apple M1 Pro）上手动测试了三个文件夹（Qwen3 4B、Llama 3.2 3B 和 Gemma 3 1B）；其他系列和位宽未在 Mac 上手动尝试</td><td data-i18n="fd128635" class="no">否</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">可选；在一块 GPU 上试过</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="e94dc459">浮点 safetensors 文件夹（bf16/f16）</td><td data-i18n="7a8277e1" class="yes">0.6.0 新增（Safetensors 标签页），所有系统均可使用；两个目录模型被标记为已验证（与 llama.cpp 比较过），两个仅为已测试</td><td data-i18n="b02fd34c" class="no">否（请先转换为 GGUF）</td></tr>
           <tr><td data-i18n="81cc0bef">8 位 KV 缓存（可选）</td><td data-i18n="5c204c4a" class="yes">是（0.5.3）：f16 缓存的 53%；并非无损</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="647c3b87">提示词查找式推测解码</td><td data-i18n="d8cbefd5" class="yes">是（0.5.3，默认开启）：输出与普通解码相同；CPU，仅文本</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="4afc136e">解码步骤的连续批处理</td><td data-i18n="df724749" class="yes">0.6.0 新增：CPU 上的普通解码器模型（不含 MoE、StarCoder2、Qwen3.5、gpt-oss、图像或音频）；已证明输出相同；仅在 4 个或更多请求时、且仅在负载较高的机器上看到收益</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
           <tr><td data-i18n="37bea4b9">按请求的 keep-alive</td><td data-i18n="96274d34" class="no">暂不支持（Ollama 格式 API 接受该参数，但无效果）</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
-          <tr><td data-i18n="09e871c9">图片</td><td class="yes" translate="no">Qwen3-VL 2B, SmolVLM 500M (CPU)</td><td data-i18n="fd128635" class="no">否</td></tr>
-          <tr><td translate="no">Mixture-of-experts</td><td translate="no" class="yes">OLMoE, Granite, Qwen3 MoE (CPU)</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
+          <tr><td data-i18n="09e871c9">图片</td><td data-i18n="6de3f24f" class="yes">Qwen3-VL 2B 和 SmolVLM 500M（CPU）；实验性：Gemma 4 E2B 和 E4B（图像和音频）、GLM-OCR 和 Granite Docling 258M（文档）</td><td data-i18n="fd128635" class="no">否</td></tr>
+          <tr><td translate="no">Mixture-of-experts</td><td data-i18n="d40d888c" class="yes">OLMoE、Granite 3.1 MoE、Qwen3 30B-A3B 和 GigaChat 3.1（CPU）；若干更大的模型为实验性（见“模型”页面）</td><td data-i18n="4a6856d2">取决于 llama.cpp</td></tr>
         </tbody>
       </table>
     </div>
-    <h3 data-i18n="c5813ce2">MLX 模型（仅限 macOS，仅在 CI 中测试过）</h3>
+    <h3 data-i18n="14157587">MLX 模型（仅限 macOS，手动测试较少）</h3>
     <p data-i18n="34fbc998">在 macOS 上，自带引擎还可以读取来自 Hugging Face 的 <strong>MLX</strong> 模型文件夹（<code>mlx-community</code>：<code>config.json</code>、<code>tokenizer.json</code> 和 safetensors），支持 Qwen 2 / 2.5、Qwen 3、Llama 3.x、Mistral 7B v0.3 以及 Gemma 3 1B 的文本模型，权重为 2、3、4、5、6 和 8 位以及浮点（2 至 5 位被精确地重新打包；6 位和 8 位被重新量化为 8 位）。它们不使用 llama.cpp，也不涉及任何转换器：文件夹被直接读取，权重被重新打包为引擎自己的块（2 至 4 位使用 <code>Q4_1</code>）。你也可以指向磁盘上已有的文件夹，或粘贴 Hugging Face 地址（仅用合成文件夹和服务器测试过）。模型页的 MLX 标签页在所有系统上都可见，但下载和使用这些模型仅在 macOS 上启用；在其他系统上，其按钮被关闭并说明原因。下载来自精选列表，每个文件都会用 SHA-256 校验。</p>
-    <div data-i18n="a4f04fd9" class="note"><strong>真实状态：</strong>在 Windows 上用测试文件构建并测试。在 CI 中，在 macOS Apple Silicon runner 上，真实的 Qwen3 MLX 模型（4 位和 8 位）已加载并回答了一个问题；只有一个模型（Qwen3 4B Instruct 2507，4 位）在一台真实的 Mac（Apple M1 Pro）上手动运行过，回答合理，重复运行时给出相同文本，而 2、3、5 和 6 位的位宽以及文件夹和地址导入尚未在真实的 Mac 上运行过。在共享 runner 上速度波动较大，准确度（4 位 MLX 模型可能不如同一模型的 <code>Q4_K_M</code> 准确）取决于模型。仅限 CPU；暂不支持 Phi、Gemma 3 4B 及更大的模型，以及上述系列之外的模型。</div>
+    <div data-i18n="9ba30ebc" class="note"><strong>实际状态：</strong>在 Windows 上用测试文件构建并测试。在 CI 中，于 macOS Apple Silicon 运行器上，真实的 Qwen3 和 Gemma 3 1B MLX 模型（4 位和 8 位）已加载并回答了一个问题。手动方面，在一台真实的 Mac（16 GB 的 Apple M1 Pro，在“帮助我们”测试组中）上，三个文件夹运行成功，重复运行时给出相同文本：Qwen3 4B Instruct 2507（4 位）、Llama 3.2 3B Instruct（4 位）和 Gemma 3 1B（8 位）；同样的测试组也在自有引擎上运行了 GGUF 模型（Llama 3.2 1B、Qwen2.5-Coder 1.5B 和 Granite 4.2 3B，其回答与在 Windows 上做的记录一致）。未覆盖：其他系列和其他 Mac、2、3、5 和 6 位位宽、文件夹和地址导入，以及与同一模型的 GGUF 文件的速度对比（所见速度是在正在使用的电脑上取得的，不作为结论）。精度（4 位 MLX 模型可能不如同一模型的 <code>Q4_K_M</code> 精确）取决于模型。仅限 CPU；Phi、Gemma 3 4B 及更大的模型，以及上述系列之外的模型暂不支持。</div>
     <h3 data-i18n="2413dd27">Safetensors 文件夹（0.6.0 新增）</h3>
     <p data-i18n="17ead403">自带引擎可以运行普通的浮点 Hugging Face 文件夹（<code>config.json</code>、<code>tokenizer.json</code> 以及 bf16、f16 或 f32 的 <code>model*.safetensors</code>）。模型页新增的 <strong>Safetensors</strong> 标签页有四个目录模型（Qwen3 0.6B 和 Gemma 3 1B Instruct，标记为 <em>validated</em>，即此前与 llama.cpp 比较过；Qwen2.5 0.5B Instruct 和 Llama 3.2 1B Instruct，标记为 <em>tested</em>，即它们运行过并通过了项目自身的检查，但没有与 llama.cpp 比较），可让你从磁盘导入文件夹或使用 Hugging Face 地址，并可将文件夹转换为 GGUF（F16、Q8_0 或 Q4_K_M，并先显示大小）。与 MLX 不同，浮点文件夹在所有系统上都能运行；判断文件夹是否为浮点是通过读取其文件头，而不是看名称，MLX 量化文件夹仍然仅限 macOS。转换后的文件是在一台负载较高的机器上检查的，而不是在空闲的机器上；转换器的其他架构会被拒绝并给出明确的提示。未完成：在 macOS 之外，<code>/v1/models</code> 列表尚不提供浮点文件夹。</p>
     <p data-i18n="a68818a8" class="muted">验证未覆盖：Gemma 3 12B 及以上，以及 Phi longrope 模型超过约 8 千 tokens 的上下文。</p>

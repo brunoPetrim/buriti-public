@@ -138,7 +138,7 @@ test("perf-arm.yml: manual only, read-only, no secret, no cache, no upload, pinn
   assert.ok(heavy.length >= 5);
   for (const s of heavy) assert.match(s, /timeout-minutes: \d+/, "a heavy step without a timeout: " + s.slice(0, 60));
   // every file of ours it runs exists
-  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)/g) || []) assert.ok(fs.existsSync(path.join(dir, "..", "..", f)), f + " exists");
+  for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)\b/g) || []) assert.ok(fs.existsSync(path.join(dir, "..", "..", f)), f + " exists");
   assert.match(code, /BURITI_CI_REQUIRED: build,perf_arm/);
   assert.match(code, /run perf_arm -- node tools\/ci-perf-arm\.js run /);
   // the plan refuses an unknown runner and offers only the two ARM64 ones

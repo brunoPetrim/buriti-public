@@ -294,10 +294,9 @@ pub fn attend_group_capped(
     {
         if hd % 8 == 0 && neon_attn::enabled() {
             // SAFETY: NEON is part of ARMv8 (aarch64); the bounds were checked above and `enabled` ran the self-test.
-            unsafe { neon_attn::attend_group_neon(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
-            if neon_attn::diag_enabled() {
-                neon_attn::diag_compare(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, out);
-            }
+            // On macOS the first calls of every shape also run the scalar code and are compared (a difference turns the NEON attention off for the
+            // process); `BURITI_DIAG_NEON_ATTN=1` compares every call; elsewhere this is the kernel alone.
+            unsafe { neon_attn::attend_guarded(q, kc, vc, pos, g, group, hd, kv_dim, scale, cap, scores, out) };
             return;
         }
     }
@@ -1395,5 +1394,17 @@ mod tests {
                 eprintln!("hd={hd:>3} np={np:>6}: f16 {:.1} us, q8_0 {:.1} us ({:+.1}%)", p * 1e6, b * 1e6, 100.0 * (b / p - 1.0));
             }
         }
+    }
+}
+
+/// One report line: is the NEON attention in use in this process, and under which rule (ARM64 only; see `neon_attn::enabled`).
+pub(super) fn attention_state() -> String {
+    #[cfg(target_arch = "aarch64")]
+    {
+        format!("NEON attention (f16 KV cache) in use: {}", if neon_attn::enabled() { "yes" } else { "no (the scalar attention runs)" })
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        "NEON attention: not applicable (this is not an ARM64 CPU)".to_string()
     }
 }

@@ -1,0 +1,206 @@
+// Tests of tools/ci-helpme.js (no network beyond a fake Help-us server on 127.0.0.1, no program, no model).
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const H = require("./ci-helpme.js");
+
+// ------------------------------------------------------------------ a fake Help-us server (the routes of src/helpme/mod.rs)
+function fakeServer({ states, report, startStatus = 200, stopEndsJob = true, token = "tok-0123456789abcdef" }) {
+  const seen = { start: [], stop: 0, status: 0, badToken: 0 };
+  let i = 0, stopped = false;
+  const srv = http.createServer((req, res) => {
+    if (req.headers["x-buriti-token"] !== token) { seen.badToken++; res.writeHead(401); res.end("no"); return; }
+    const url = new URL(req.url, "http://x");
+    const send = (code, body, type = "application/json") => { res.writeHead(code, { "content-type": type }); res.end(typeof body === "string" ? body : JSON.stringify(body)); };
+    if (req.method === "GET" && url.pathname === "/api/helpme/plan") return send(200, { models: [] });
+    if (req.method === "POST" && url.pathname === "/api/helpme/start") {
+      let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { seen.start.push(JSON.parse(b)); startStatus === 200 ? send(200, { job_id: "j1" }) : send(startStatus, { code: "err_hm_bad_model", args: ["x"], en: "Unknown model: x." }); });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/helpme/status") {
+      seen.status++;
+      const st = stopped && stopEndsJob ? { state: "stopped", step: { id: "", title: "" }, done: 1, total: 5, models: [], elapsed_s: 9 } : states[Math.min(i++, states.length - 1)];
+      return send(200, st);
+    }
+    if (req.method === "POST" && url.pathname === "/api/helpme/stop") { seen.stop++; stopped = true; return send(200, { state: "stopping" }); }
+    if (req.method === "GET" && url.pathname === "/api/helpme/report") {
+      return url.searchParams.get("format") === "json" ? send(200, report) : send(200, "=== BURITI-HELPME-REPORT v1 BEGIN ===\nline\n=== BURITI-HELPME-REPORT v1 END ===\n", "text/plain");
+    }
+    send(404, "none");
+  });
+  return new Promise((r) => srv.listen(0, "127.0.0.1", () => r({ srv, seen, base: "http://127.0.0.1:" + srv.address().port, token })));
+}
+const running = (done, step = "models") => ({ state: "running", step: { id: step, title: step }, done, total: 5, models: [{ name: "m.gguf", state: "running", verdict: "" }], elapsed_s: done });
+
+const SAMPLE = {
+  schema: "buriti-helpme-report/1", partial: false, header: ["h"], final_state: "done",
+  sections: [
+    { id: "machine", title: "1. Machine", status: "PASS", lines: ["CPU: Fake CPU", "CPU extensions: neon dotprod", "Kernel path in use: NEON", "NEON mode: dotprod (kernels sdot)", "Repacked kernels: Q4_K Q6_K", "NEON attention: ON (checked)", "Switches set: none", "RAM: 7000 MB total, 5000 MB available now"], items: [] },
+    {
+      id: "models", title: "2. Models", status: "FINDING", lines: ["qwen3-0.6b.gguf: file 400 MB, memory check: fits"], items: [
+        { status: "PASS", name: "loads", detail: "", model: "m1.gguf" },
+        { status: "FINDING", name: "golden comparison", detail: "diverges late (golden recorded on windows on 2026-12-01 with the same file)", model: "m1.gguf" },
+        { status: "FINDING", name: "variants summary", detail: "the answers equal the golden when: BURITI_NEON_ATTN=0. That switch is the place to look.", model: "m1.gguf" },
+        { status: "PASS", name: "variant 'x'", detail: "same", model: "m1.gguf" },
+        { status: "PASS", name: "golden comparison", detail: "same (golden recorded on windows on 2026-12-01 with the same file)", model: "m2.gguf" },
+      ],
+    },
+    { id: "gpu", title: "4. GPU", status: "SKIPPED", lines: [], items: [{ status: "SKIPPED", name: "no GPU", detail: "none", model: null }] },
+  ],
+  counts: { pass: 3, fail: 0, finding: 2, skipped: 1 }, notes: ["a note"], not_covered: [],
+};
+
+// ------------------------------------------------------------------ pure functions
+test("splitList and validateModels refuse unknown and malformed ids", () => {
+  assert.deepStrictEqual(H.splitList("a, b  c,none"), ["a", "b", "c"]);
+  assert.deepStrictEqual(H.splitList(""), []);
+  const known = ["qwen3-0.6b", "llama3.2-1b"];
+  assert.deepStrictEqual(H.validateModels(["qwen3-0.6b", "qwen3-0.6b"], known), { ids: ["qwen3-0.6b"], errors: [] });
+  assert.match(H.validateModels(["nope"], known).errors[0], /unknown catalog model id: nope/);
+  assert.match(H.validateModels(["../etc/passwd"], known).errors[0], /not a catalog id/);
+  assert.match(H.validateModels(["Qwen3; rm -rf"], known).errors[0], /not a catalog id/);
+  assert.match(H.validateModels([], known).errors[0], /no model chosen/);
+  assert.ok(H.validateModels(Array.from({ length: 9 }, (_, i) => "m" + i), null).errors.some((e) => /at most 8/.test(e)));
+});
+
+test("catalogIds reads the ids of src/catalog.rs and qwen3-0.6b is among them", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "catalog.rs"), "utf8");
+  const ids = H.catalogIds(src);
+  assert.ok(ids.length > 10 && ids.includes("qwen3-0.6b"), "ids: " + ids.length);
+});
+
+test("buildStartBody has exactly the fields of StartBody and puts the models in download", () => {
+  const b = H.buildStartBody({ models: ["qwen3-0.6b"], llama: true, gpu: false, clip: true, mlxDownload: ["x-mlx"] });
+  assert.deepStrictEqual(Object.keys(b).sort(), ["clip", "download", "gpu", "images", "llama", "mlx", "mlx_download", "models", "videos"]);
+  assert.deepStrictEqual(b.download, ["qwen3-0.6b"]);
+  assert.deepStrictEqual(b.models, []);
+  assert.strictEqual(b.llama, true); assert.strictEqual(b.gpu, false); assert.strictEqual(b.clip, true);
+  assert.deepStrictEqual(b.mlx_download, ["x-mlx"]);
+  assert.strictEqual(H.bool("TRUE"), true); assert.strictEqual(H.bool("false"), false); assert.strictEqual(H.bool(""), false);
+});
+
+test("summarizeReport keeps the machine lines and ALL items of Models, with one summary per model", () => {
+  const s = H.summarizeReport(SAMPLE);
+  assert.strictEqual(s.machine_lines.length, SAMPLE.sections[0].lines.length);
+  assert.ok(s.machine_lines.some((l) => /NEON mode/.test(l)) && s.machine_lines.some((l) => /NEON attention/.test(l)) && s.machine_lines.some((l) => /Repacked/.test(l)) && s.machine_lines.some((l) => /Switches set/.test(l)));
+  assert.strictEqual(s.models_items.length, 5, "no item may be cut");
+  assert.deepStrictEqual(s.models_items.map((i) => i.name), SAMPLE.sections[1].items.map((i) => i.name));
+  assert.strictEqual(s.per_model.length, 2);
+  const m1 = s.per_model[0], m2 = s.per_model[1];
+  assert.strictEqual(m1.model, "m1.gguf");
+  assert.strictEqual(m1.verdict, "diverges late");
+  assert.match(m1.variants_summary.text, /BURITI_NEON_ATTN=0/);
+  assert.strictEqual(m1.status, "FINDING");
+  assert.strictEqual(m2.verdict, "same");
+  assert.strictEqual(m2.variants_summary, null);
+  assert.deepStrictEqual(s.counts, SAMPLE.counts);
+  assert.ok(s.other_sections.some((x) => x.id === "gpu"));
+});
+
+test("summarizeReport survives an empty or odd report", () => {
+  const s = H.summarizeReport({});
+  assert.deepStrictEqual(s.models_items, []);
+  assert.deepStrictEqual(s.per_model, []);
+  assert.strictEqual(H.summarizeReport(null).counts, null);
+});
+
+test("redaction removes the token, the key, folders, e-mails and home paths, but not ordinary words", () => {
+  const r = H.makeRedact(["tok-0123456789abcdef", "buriti-" + "a".repeat(64), "/tmp/buriti-hu-home-xyz"], "runner");
+  const t = r("token tok-0123456789abcdef key buriti-" + "a".repeat(64) + " dir /tmp/buriti-hu-home-xyz/x file /home/" + "someuser/.cache mail a.b@example.com X-Buriti-Token: abcdef123456 on the runner");
+  assert.ok(!/tok-0123456789abcdef|aaaaaaaaaa|hu-home-xyz|someuser|example\.com|abcdef123456/.test(t), t);
+  assert.ok(/the runner$/.test(t), "ordinary words stay: " + t);
+  assert.deepStrictEqual(H.mapStrings({ a: ["tok-0123456789abcdef", 3], b: { c: "x" } }, r), { a: ["<redacted>", 3], b: { c: "x" } });
+});
+
+test("progressLine shows the step, the counters and the models", () => {
+  const l = H.progressLine(running(2, "models"));
+  assert.match(l, /state=running step=models/); assert.match(l, /2\/5/); assert.match(l, /m\.gguf=running/);
+});
+
+// ------------------------------------------------------------------ polling against the fake server
+test("pollJob follows the job until done and prints progress lines", async () => {
+  const f = await fakeServer({ states: [running(0), running(1), running(1), { ...running(5), state: "done" }], report: SAMPLE });
+  try {
+    const c = H.makeClient(f.base, f.token);
+    const lines = [];
+    const r = await H.pollJob(c, { timeoutMs: 10000, pollMs: 5, log: (l) => lines.push(l) });
+    assert.strictEqual(r.state, "done"); assert.strictEqual(r.timed_out, false); assert.strictEqual(r.polls, 4);
+    assert.ok(lines.length >= 3 && lines.every((l) => /\[helpme\]/.test(l)), JSON.stringify(lines));
+    assert.strictEqual(f.seen.stop, 0); assert.strictEqual(f.seen.badToken, 0);
+    const rep = await c.json("GET", "/api/helpme/report?format=json");
+    assert.strictEqual(rep.status, 200); assert.strictEqual(rep.j.schema, "buriti-helpme-report/1");
+    const txt = await c.json("GET", "/api/helpme/report?format=txt");
+    assert.match(txt.text, /BURITI-HELPME-REPORT v1 BEGIN/);
+  } finally { f.srv.close(); }
+});
+
+test("pollJob times out, asks for a stop and returns the stopped state", async () => {
+  const f = await fakeServer({ states: [running(1)], report: SAMPLE });
+  try {
+    const c = H.makeClient(f.base, f.token);
+    const lines = [];
+    const r = await H.pollJob(c, { timeoutMs: 60, pollMs: 10, stopWaitMs: 5000, log: (l) => lines.push(l) });
+    assert.strictEqual(r.timed_out, true); assert.strictEqual(r.state, "stopped"); assert.strictEqual(f.seen.stop, 1);
+    assert.ok(lines.some((l) => /TIMEOUT/.test(l)));
+  } finally { f.srv.close(); }
+});
+
+test("pollJob gives up when the stop is ignored", async () => {
+  const f = await fakeServer({ states: [running(1)], report: SAMPLE, stopEndsJob: false });
+  try {
+    const r = await H.pollJob(H.makeClient(f.base, f.token), { timeoutMs: 30, pollMs: 5, stopWaitMs: 60, log: () => {} });
+    assert.strictEqual(r.timed_out, true); assert.strictEqual(r.state, "running"); assert.match(r.error, /did not end/);
+  } finally { f.srv.close(); }
+});
+
+test("pollJob reports an unreachable server instead of waiting for the timeout", async () => {
+  const f = await fakeServer({ states: [running(1)], report: SAMPLE });
+  const c = H.makeClient(f.base, "wrong-token-value");
+  try {
+    const r = await H.pollJob(c, { timeoutMs: 60000, pollMs: 1, log: () => {} });
+    assert.strictEqual(r.state, "unreachable"); assert.ok(f.seen.badToken >= 20);
+  } finally { f.srv.close(); }
+});
+
+test("a refused start (unknown model) is visible to the driver as an HTTP 400 with the coded error", async () => {
+  const f = await fakeServer({ states: [running(1)], report: SAMPLE, startStatus: 400 });
+  try {
+    const c = H.makeClient(f.base, f.token);
+    const r = await c.json("POST", "/api/helpme/start", H.buildStartBody({ models: ["x"] }));
+    assert.strictEqual(r.status, 400); assert.strictEqual(r.j.code, "err_hm_bad_model");
+    assert.deepStrictEqual(f.seen.start[0].download, ["x"]);
+  } finally { f.srv.close(); }
+});
+
+// ------------------------------------------------------------------ the section of the CI report
+test("readHelpme and renderMd show the machine block, every Models item and the per-model line", () => {
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "helpme-test-"));
+  try {
+    assert.strictEqual(H.readHelpme(dir, {}).status, "not run");
+    const R = { schema: H.SCHEMA, platform: "linux", arch: "arm64", node: "v22", binary: { file: "buriti", bytes: 1 }, options: { models: ["qwen3-0.6b"] },
+      machine_at_start: { cpu_model: "Fake CPU", logical_cores: 4, cpu_extensions_node: ["asimd"], ram_total_mb: 7000, ram_free_mb_at_start: 6000, disk_free_mb_at_start: 9000, os: "linux 6", arch: "arm64" },
+      steps: [{ name: "start", ok: true }], job: { state: "done", polls: 4, timed_out: false, errors: 0 }, summary: H.summarizeReport(SAMPLE), report_txt: "a\nb\n" };
+    fs.writeFileSync(path.join(dir, "helpme.json"), JSON.stringify(R));
+    const h = H.readHelpme(dir, { helpme_run: { exit_code: 0, seconds: 12 } });
+    assert.strictEqual(h.status, "measured"); assert.strictEqual(h.models_items.length, 5); assert.strictEqual(h.machine_lines.length, 8);
+    const L = []; H.renderMd(L, h);
+    const md = L.join("\n");
+    assert.match(md, /Fake CPU/); assert.match(md, /extensions asimd/); assert.match(md, /6000 MB free/); assert.match(md, /disk free 9000 MB/);
+    assert.match(md, /NEON mode: dotprod/); assert.match(md, /variants summary/); assert.match(md, /BURITI_NEON_ATTN=0/);
+    assert.match(md, /m1\.gguf: verdict diverges late/); assert.match(md, /variant 'x'/);
+    fs.writeFileSync(path.join(dir, "helpme.json"), JSON.stringify({ ...R, schema: "other" }));
+    assert.match(H.readHelpme(dir, {}).status, /unreadable/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the workflow is manual, read-only, without secrets, cache or artifact upload", () => {
+  const y = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "validate-helpme.yml"), "utf8");
+  assert.match(y, /workflow_dispatch:/); assert.doesNotMatch(y, /^\s*(push|pull_request):/m);
+  assert.match(y, /permissions:\s*\n\s*contents: read/);
+  assert.doesNotMatch(y, /secrets\./); assert.doesNotMatch(y, /actions\/cache|upload-artifact/);
+  for (const m of y.matchAll(/uses:\s*(\S+)/g)) assert.match(m[1], /^actions\/[a-z-]+@[0-9a-f]{40}$/, m[1]);
+  assert.match(y, /node tools\/ci-report\.js run helpme_run/);
+});

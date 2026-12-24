@@ -685,3 +685,11 @@ fn old_settings_files_load_with_the_log_off_and_the_field_survives_a_save() {
     assert!(on.clone().sanitize().unwrap().run_log);
     assert_eq!(serde_json::to_value(&on).unwrap()["run_log"], true);
 }
+
+/// A chat run keeps the three numbers that say where its wait went (a46); the other kinds keep theirs.
+#[test]
+fn a46_a_text_run_keeps_the_wait_numbers() {
+    assert_eq!(crate::runlog::extra_keys("text"), &["wait_ms", "prefill_ms", "cached_tokens"]);
+    assert_eq!(crate::runlog::extra_keys("embed"), &["inputs"]);
+    assert!(crate::runlog::extra_keys("unknown").is_empty());
+}

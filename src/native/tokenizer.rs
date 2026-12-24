@@ -54,9 +54,22 @@ pub struct Tokenizer {
     typed_translation: bool,
     /// Qwen3.5 (D167): its ChatML template trims every message and, as llama.cpp renders it (thinking on), ends the prompt with an open think tag
     qwen35: bool,
+    /// Ternary Bonsai (a Qwen3 file): its template has NO thinking switch and ALWAYS ends the generation prompt with a closed empty think block
+    /// (`<|im_start|>assistant\n<think>\n\n</think>\n\n`, llama.cpp b13683 /apply-template, 2026-12-24); a template that reads `enable_thinking` is not this case
+    empty_think_gen: bool,
     /// Qwen3.8-Flash-Next: with thinking on (the default) its template writes a system block that starts with the "xhigh" reasoning-effort sentence,
     /// followed by the system messages of the chat (all the leading ones, trimmed, joined by a newline); every assistant message keeps a think block
     reasoning_sys: bool,
+    /// A45: the template of the file READS the variable `reasoning_effort` (Qwen3.8 27B: `reasoning_effort|default('xhigh')`): the system block starts with the sentence of the
+    /// requested effort (xhigh = the default and `high`, nothing for `medium`, a short text for `low`). Detected from the template text only (`template_reads_effort`), so the
+    /// Qwen3.5 small models, whose template has no such logic, keep their prompt byte for byte. Always together with `reasoning_sys` (which does the block layout).
+    effort_sys: bool,
+    /// A45: the template writes the think frame in EVERY assistant turn of the history by default (`preserve_thinking is undefined or preserve_thinking is true`, Qwen3.8 27B,
+    /// Qwen-SEA-LION v5): `<think>\n` + reasoning + `\n</think>\n\n` + content. The official Qwen3.5 small-model template (only `loop.index0 > ns.last_query_index`) does not have it.
+    preserve_default: bool,
+    /// A45: with `preserve_default`, the template does NOT pull the reasoning out of the content (no `split('</think>')`; Qwen3.8 27B): the reasoning is empty (a `ChatMsg` has no
+    /// reasoning field) and a think block inside the content stays in the content. SEA-LION v5 does pull it out, so it keeps the split.
+    literal_think: bool,
     /// The template writes a think block (the reasoning between think tags, then a blank line and the answer) in EVERY assistant turn of the history (Ornith 1.5, an empty block when the turn has no reasoning), not only after the last user query as the stock Qwen3.5 template does. Detected from the template text, never from the architecture (0.8.4, D258).
     think_history: bool,
     /// The OFFICIAL Qwen3.5 template (D274): only the assistant messages AFTER the last real user query carry their `<think>` block (an empty one when they have no reasoning).
@@ -201,6 +214,9 @@ enum Chat {
     GigaChat { bos: u32, role_sep: u32, message_sep: u32, devsystem: &'static str },
     /// Muse Glimmer (arch "muse-glimmer", pre-tokenizer "gpt-4o"): `super::muse`. Text only; tools are refused.
     Muse { ids: super::muse::Ids },
+    /// Inkling 2 (arch "inkling2" / "inkling2_loop", pre-tokenizer "inkling2"; round a47, `model::inkling2::chat`): `<|message_user|><|content_text|>text<|end_message|>` blocks, a
+    /// "Thinking effort level" system block before the first non-system message, NO BOS and NO generation prompt (the model opens its own `<|message_model|>`). Text only; tools are refused.
+    Inkling { ids: super::model::inkling2::chat::Ids },
 }
 
 /// Marcador de imagem no texto de uma mensagem (o `mtmd_default_marker()` do llama.cpp).
@@ -335,6 +351,7 @@ fn tool_support_for(chat: &Chat, arch: &str, tmpl: &str) -> crate::tools::ToolSu
         Chat::Gemma4 { .. } if crate::tools::gemma4::template_supported(tmpl) => ToolSupport::Yes(ToolFormat::Gemma4 { schemas: vec![] }),
         Chat::Gemma4 { .. } => ToolSupport::not_implemented("Gemma 4, tool template of another shape"),
         Chat::Muse { .. } => ToolSupport::not_implemented("Muse Glimmer, XML tool calls"),
+        Chat::Inkling { .. } => ToolSupport::not_implemented("Inkling 2, tool calls (<|content_invoke_tool_json|>)"),
         // Liquid LFM2 / LFM2.5 / LFM2-MoE (A24, `tools/lfm.rs`): the Python-list calls. Two template layouts exist (the LFM2.5 one lists the tools as `List of tools: [...]`; the LFM2 and
         // LFM2-MoE ones wrap the list and the results in tokens); a template of another shape is refused, not guessed. The call markers must be tokens of the vocabulary (`lfm_tokens_present`).
         Chat::Lfm2 { .. } if tmpl.contains("List of tools: <|tool_list_start|>[") && tmpl.contains("<|tool_response_start|>") && tmpl.contains("<|tool_call_start|>") => ToolSupport::Yes(ToolFormat::LfmPy { kind: crate::tools::lfm::Kind::Wrapped, schemas: vec![] }),
@@ -451,6 +468,7 @@ fn check_template(chat: &Chat, arch: &str, tmpl: &str) -> Result<(), String> {
         Chat::Dsv41 { .. } => "<｜System｜>",
         Chat::Bailing3 { .. } => "<|role_end|>",
         Chat::Muse { .. } => "to=self",
+        Chat::Inkling { .. } => "<|message_user|>",
     };
     if tmpl.trim().is_empty() || tmpl.contains(marker) {
         return Ok(());
@@ -637,13 +655,26 @@ impl Tokenizer {
         } else if model == "gpt2" && arch == "muse-glimmer" {
             // Muse Glimmer (ROADMAP item 128): o200k pre-tokenizer + the `<|start|>`/`<|message|>` turns of its template. Anything else is refused.
             let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
-            if pre != "gpt-4o" {
-                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Muse Glimmer (only 'gpt-4o')")));
+            // `inkling2` (the real Muse Glimmer 1.5 file; llama.cpp b13683): the same split as `gpt-4o`, no BOS, no space cleaning, `ignore_merges` on
+            if pre != "gpt-4o" && pre != "inkling2" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Muse Glimmer (only 'gpt-4o' and 'inkling2')")));
             }
-            let ids = super::muse::Ids::from_lookup(|t| to_id.get(t).copied()).ok_or("Muse Glimmer: the vocabulary lacks the chat control tokens (<|start|>, <|message|>, <|eom|>, <|eot|>)")?;
+            let mut ids = super::muse::Ids::from_lookup(|t| to_id.get(t).copied()).ok_or("Muse Glimmer: the vocabulary lacks the chat control tokens (<|start|>, <|message|>, <|eom|>, <|eot|>)")?;
+            // the BOS follows the FILE, not the pre-tokenizer: the real Muse Glimmer 1.5 file has `bos_token_id` 200000 and `add_bos_token` true, and llama.cpp b13683
+            // starts its prompt ids with 200000 (compare-tokens, 2026-12-24); the Inkling 2 file has no BOS id and `add_bos_token` false and starts with `<|message_system|>`
+            ids.no_bos = pre == "inkling2" && (g.meta.get("tokenizer.ggml.bos_token_id").is_none() || g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()) == Some(false));
             let mut stops = vec![ids.eot];
             stops.extend(to_id.get("<|end_of_text|>").copied());
             (Chat::Muse { ids }, 3, stops)
+        } else if model == "gpt2" && (arch == "inkling2" || arch == "inkling2_loop") {
+            // Inkling 2 (a47): the o200k split with `ignore_merges`, no BOS (pre-tokenizer `inkling2`) and the `<|message_*|>` / `<|content_*|>` control tokens. Anything else is refused.
+            let pre = g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()).unwrap_or("");
+            if pre != "inkling2" {
+                return Err(crate::errcode::coded("err_pretok", &[&pre], format!("pre-tokenizer '{pre}' is not supported for Inkling 2 (only 'inkling2')")));
+            }
+            let ids = super::model::inkling2::chat::Ids::from_lookup(|t| to_id.get(t).copied()).ok_or("Inkling 2: the vocabulary lacks the chat control tokens (<|message_user|>, <|content_text|>, <|end_message|>, <|content_model_end_sampling|>, ...)")?;
+            // the generation stops at `<|content_model_end_sampling|>` (and the file's eos, added below); `<|end_message|>` ends a block and never stops
+            (Chat::Inkling { ids }, 3, super::model::inkling2::chat::stop_ids(&ids, None))
         } else if model == "gpt2" && arch == "deepseek41" {
             let ids = dsv41_prompt::ids(g, &to_id)?;
             (Chat::Dsv41 { ids }, 3, vec![ids.eos])
@@ -1132,6 +1163,7 @@ impl Tokenizer {
             Chat::Harmony { ids } => protected.extend(ids.protected()),
             Chat::Dsv41 { ids } => protected.extend(ids.protected()),
             Chat::Muse { ids } => protected.extend(ids.protected()),
+            Chat::Inkling { ids } => protected.extend(ids.protected()),
             Chat::Zephyr { bos, eos } | Chat::Vicuna { bos, eos } | Chat::DsV2 { bos, eos } => protected.extend([*bos, *eos]),
             Chat::Laguna { bos, assistant, assistant_end, .. } => protected.extend([*bos, *assistant, *assistant_end]),
             Chat::Bailing3 { role, role_close, role_end } => protected.extend([*role, *role_close, *role_end]),
@@ -1171,7 +1203,7 @@ impl Tokenizer {
         } else {
             None
         };
-        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("gpt-4o"), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral")), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none(), q4_tpl, ignore_merges: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("qwen4"), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral")), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && template_preserves_by_default(tmpl, arch), literal_think: !generic && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
@@ -1188,18 +1220,28 @@ impl Tokenizer {
     }
 
     /// Muse Glimmer: the output splitter for a prompt (`None` for every other model). A prompt that ends with `<|message|>` is inside the answer.
+    /// Inkling 2 (a47): the same call returns its splitter (`<|content_thinking|>` blocks are the reasoning); a prompt that ends with `<|content_text|>` is inside the answer.
     pub(crate) fn muse_splitter(&self, prompt: &[u32]) -> Option<super::muse::Splitter> {
         match self.chat {
             Chat::Muse { ids } => Some(super::muse::Splitter::new(ids, prompt.last() == Some(&ids.message))),
+            Chat::Inkling { ids } => Some(super::muse::Splitter::Inkling(super::model::inkling2::chat::Splitter::new(ids, prompt.last() == Some(&ids.text)))),
             _ => None,
         }
     }
 
     /// Muse Glimmer: writes the header of the final answer into the prompt (constrained output); other models are untouched.
+    /// Inkling 2: `<|message_model|><|content_text|>`, so the grammar applies to the answer and not to a thinking block.
     pub(crate) fn muse_force_final(&self, prompt: &mut Vec<u32>) {
-        if let Chat::Muse { ids } = self.chat {
-            prompt.extend(self.encode_text(" to=user", true));
-            prompt.push(ids.message);
+        match self.chat {
+            Chat::Muse { ids } => {
+                prompt.extend(self.encode_text(" to=user", true));
+                prompt.push(ids.message);
+            }
+            Chat::Inkling { ids } => {
+                prompt.push(ids.model);
+                prompt.push(ids.text);
+            }
+            _ => {}
         }
     }
 
@@ -1210,7 +1252,8 @@ impl Tokenizer {
             Chat::Llama3 { bos, .. } | Chat::Inst { bos, .. } | Chat::Gemma { bos, .. } | Chat::Phi3 { bos, .. } | Chat::StarCoder { bos, .. } | Chat::Tekken { bos, .. } | Chat::DeepSeek { bos, .. } | Chat::Zephyr { bos, .. } | Chat::Vicuna { bos, .. } | Chat::DsV2 { bos, .. } | Chat::Laguna { bos, .. } | Chat::Gemma4 { bos, .. } | Chat::MiniCpm5 { bos, .. } | Chat::Lfm2 { bos, .. } | Chat::Lfm3 { bos, .. } | Chat::GigaChat { bos, .. } => if self.add_bos { Some(bos) } else { None },
             Chat::Dsv41 { ids } => if self.add_bos { Some(ids.bos) } else { None },
             Chat::Nanbeige { im_start, .. } => if self.add_bos { Some(im_start) } else { None },
-            Chat::Muse { ids } => Some(ids.bos), // the template writes it itself
+            Chat::Muse { ids } => if ids.no_bos { None } else { Some(ids.bos) }, // the template writes it itself (inkling2 has none)
+            Chat::Inkling { .. } => None, // the pre-tokenizer `inkling2` has no BOS (llama.cpp `special_bos_id = NULL`)
             Chat::ChatMl { .. } | Chat::SmolVlm { .. } | Chat::Olmo { .. } | Chat::Granite { .. } | Chat::Granite4 { .. } | Chat::SmolLm3 { .. } | Chat::Docling { .. } | Chat::Glm { .. } | Chat::Glm5 { .. } | Chat::Phi4 { .. } | Chat::Harmony { .. } | Chat::Bailing3 { .. } => None,
         }
     }
@@ -1978,11 +2021,22 @@ impl Tokenizer {
                 let msgs = if self.reasoning_sys {
                     let n_sys = msgs.iter().take_while(|m| m.role == "system" || m.role == "developer").count();
                     let merged = msgs[..n_sys].iter().map(|m| m.content.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
-                    let text = match (thinking, merged.is_empty()) {
-                        (true, true) => Some(QWEN4EXP_XHIGH.to_string()),
-                        (true, false) => Some(format!("{QWEN4EXP_XHIGH}\n\n{merged}")),
-                        (false, false) => Some(merged),
-                        (false, true) => None,
+                    // A45: a template that reads `reasoning_effort` (Qwen3.8 27B) picks the sentence by the effort; the older Flash-Next template always writes xhigh
+                    let thinking_on = thinking || (a45_effort_plant(5) && self.effort_sys);
+                    let sentence: Option<&str> = if !thinking_on {
+                        None
+                    } else if self.effort_sys {
+                        qwen_effort_sentence(effort)
+                    } else {
+                        Some(QWEN4EXP_XHIGH)
+                    };
+                    let sep = if a45_effort_plant(4) { "\n" } else { "\n\n" };
+                    let text = match (sentence, merged.is_empty()) {
+                        (Some(s), true) => Some(s.to_string()),
+                        (Some(_), false) if a45_effort_plant(7) => Some(merged),
+                        (Some(s), false) => Some(format!("{s}{sep}{merged}")),
+                        (None, false) => Some(merged),
+                        (None, true) => None,
                     };
                     if let Some(text) = text {
                         segs.push(Seg::Special(im_start));
@@ -2014,13 +2068,18 @@ impl Tokenizer {
                     let content = if self.qwen35 { content.trim() } else { content };
                     // Qwen3.8-Flash-Next: its template keeps the think block of EVERY assistant message (`preserve_thinking` is undefined = true):
                     // `assistant\n<think>\n{reasoning}\n</think>\n\n{answer}`, the reasoning being what sat inside the think tags of the old message
-                    let asst_think: Option<String> = if (self.reasoning_sys || self.think_history || (self.think_after_query && mi > last_query)) && m.role == "assistant" {
+                    let asst_think: Option<String> = if (self.reasoning_sys || self.think_history || self.preserve_default || (self.think_after_query && mi > last_query)) && m.role == "assistant" {
                         let raw = m.content.as_str();
+                        // A45: the Qwen3.8 27B template takes the reasoning ONLY from `message.reasoning_content` (a ChatMsg has no such field, so it is empty);
+                        // a literal think block inside the content stays in the content
+                        // (`literal_think`; SEA-LION v5 pulls the reasoning out of the content like the older split, so only the frame is new there)
+                        let literal = (self.literal_think && !a45_effort_plant(8)) || (self.preserve_default && a45_preserve_plant(3)); // planted 8: the old split on the 27B; planted P3: SEA-LION never splits
                         let (reasoning, answer) = match raw.find("</think>") {
-                            Some(e) => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
-                            None => (String::new(), raw),
+                            Some(e) if !literal => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
+                            _ => (String::new(), raw),
                         };
-                        Some(format!("<think>\n{}\n</think>\n\n{}", reasoning.trim(), answer.trim()))
+                        // planted 9: one newline after the closing tag instead of two (changes every framed turn)
+                        Some(format!("<think>\n{}\n</think>{}{}", reasoning.trim(), if self.preserve_default && a45_effort_plant(9) { "\n" } else { "\n\n" }, answer.trim()))
                     } else {
                         None
                     };
@@ -2049,7 +2108,7 @@ impl Tokenizer {
                 segs.push(Seg::Special(im_start));
                 // Qwen3.5: llama.cpp renders the template with thinking enabled, so the prompt ends with an open `<think>` line (the ids
                 // were compared with llama-server; the template alone, without `enable_thinking`, would close an empty block instead)
-                push_text(&mut segs, qwen35_generation_prompt(self.qwen35, thinking));
+                push_text(&mut segs, if self.empty_think_gen { qwen35_generation_prompt(true, false) } else { qwen35_generation_prompt(self.qwen35, thinking) });
             }
             Chat::Llama3 { bos, start_header, end_header, eot } => {
                 // template oficial do Llama 3.1/3.2: o bloco de sistema sempre existe (com a data de
@@ -2359,6 +2418,15 @@ impl Tokenizer {
             }
             Chat::Muse { ids } => {
                 for seg in super::muse::render(&ids, msgs, effort) {
+                    match seg {
+                        super::muse::MSeg::Special(id) => segs.push(Seg::Special(id)),
+                        super::muse::MSeg::Text(t) => push_text(&mut segs, &t),
+                    }
+                }
+            }
+            Chat::Inkling { ids } => {
+                // the Jinja of `thinkingmachines-Inkling-2-Small` (`model::inkling2::chat`); no BOS, no generation prompt
+                for seg in super::model::inkling2::chat::render(&ids, msgs, effort) {
                     match seg {
                         super::muse::MSeg::Special(id) => segs.push(Seg::Special(id)),
                         super::muse::MSeg::Text(t) => push_text(&mut segs, &t),
@@ -3329,7 +3397,7 @@ const MONTHS: [&str; 12] =["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug
 
 /// Unix time shifted by the local UTC offset (so that its UTC calendar date is the local date), for `strftime_now("%Y-%m-%d")`.
 /// Parses the date that `today()` prints ("05 Dec 2026") back, which keeps one platform-specific code path.
-fn local_unix_now() -> i64 {
+pub(crate) fn local_unix_now() -> i64 {
     let t = today(); // "DD Mon YYYY"
     let mut it = t.split(' ');
     let (d, m, y) = (it.next().and_then(|x| x.parse::<i64>().ok()), it.next().and_then(|x| MONTHS.iter().position(|n| *n == x)), it.next().and_then(|x| x.parse::<i64>().ok()));
@@ -3610,6 +3678,68 @@ pub(crate) fn next_pretoken_starcoder(c: &[char], i: usize) -> usize {
 /// The sentence Qwen3.8-Flash-Next's template puts first in the system block when thinking is on and no `reasoning_effort` is given (the default is "xhigh").
 const QWEN4EXP_XHIGH: &str = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.";
 
+/// The sentence of the `low` effort in the Qwen3.8 27B template (A45).
+const QWEN38_LOW: &str = "Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the conclusion without unnecessary elaboration.";
+
+/// A45: true when the chat template of the file READS the variable `reasoning_effort` with the default `xhigh` (the Qwen3.8 27B template:
+/// `reasoning_effort|default('xhigh')`). Decided from the template text only, never from the architecture: the Qwen3.5 small models have no such logic.
+fn template_reads_effort(tmpl: &str) -> bool {
+    let squeezed: String = tmpl.chars().filter(|c| !c.is_whitespace()).collect();
+    squeezed.contains("reasoning_effort|default('xhigh')") || squeezed.contains("reasoning_effort|default(\"xhigh\")")
+}
+
+/// A45: the sentence the template puts first in the system block for a request effort (`None` = the request says nothing = the template default `xhigh`).
+/// `xhigh` and `high` give the long sentence, `medium` gives NOTHING, `low` the short one. The template raises an error for any other value; the engine
+/// does not refuse here (the request parser already rejects unknown levels) and treats an unknown value like the default.
+fn qwen_effort_sentence(effort: Option<&str>) -> Option<&'static str> {
+    let e = effort.map(|s| s.trim().to_ascii_lowercase());
+    match e.as_deref() {
+        Some("low") if !a45_effort_plant(1) => Some(QWEN38_LOW),
+        Some("low") => None, // planted 1: low treated like medium
+        Some("medium") if !a45_effort_plant(3) => None,
+        Some("medium") => Some(QWEN4EXP_XHIGH), // planted 3: medium writes the long sentence
+        Some("high") if a45_effort_plant(2) => None, // planted 2: high treated like medium
+        _ => Some(QWEN4EXP_XHIGH),
+    }
+}
+
+/// A45: the template writes the think frame in every assistant turn unless `preserve_thinking` is false. Decided from the template text (whitespace-insensitive),
+/// for the Qwen3.5 family (`qwen35`, `qwen35moe`) only, as `think_after_query` is. The official small-model template (`loop.index0 > ns.last_query_index` alone) is not matched.
+fn template_preserves_by_default(tmpl: &str, arch: &str) -> bool {
+    if !(arch == "qwen35" || arch == "qwen35moe") || tmpl.is_empty() {
+        return false;
+    }
+    if a45_preserve_plant(2) && tmpl.contains("loop.index0 > ns.last_query_index") {
+        return true; // planted 2: the official template matched too
+    }
+    let squeezed: String = tmpl.chars().filter(|c| !c.is_whitespace()).collect();
+    squeezed.contains("preserve_thinkingisundefinedorpreserve_thinkingistrue") && !a45_preserve_plant(1) // planted 1: never detected
+}
+
+/// Test hook (tests only, id read once from `BURITI_PLANT_A45_PRESERVE`): planted defects of the history frame detection. Compiles to `false`.
+#[allow(unused_variables)]
+fn a45_preserve_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A45_PRESERVE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Test hook (tests only, id read once from `BURITI_PLANT_A45_EFFORT`): planted defects of the Qwen3.8 effort prompt. Compiles to `false`.
+#[allow(unused_variables)]
+fn a45_effort_plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        return *P.get_or_init(|| std::env::var("BURITI_PLANT_A45_EFFORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)) == n;
+    }
+    #[cfg(not(test))]
+    false
+}
+
 fn qwen35_generation_prompt(qwen35: bool, thinking: bool) -> &'static str {
     match (qwen35, thinking) {
         (false, _) => "assistant\n",
@@ -3684,10 +3814,14 @@ fn qwen4_segs(msgs: &[ChatMsg], thinking: bool, ids: [u32; 4], im_start: u32, im
         segs.push(Seg::Special(im_start));
         match m.role.as_str() {
             "assistant" => {
+                // The template takes the reasoning ONLY from the field "reasoning_content" / "reasoning" of a message (a ChatMsg has none), so
+                // the reasoning is empty and the content (trimmed) follows the empty think block VERBATIM, a think block inside it included
+                // (llama.cpp /apply-template, b13683, 2026-12-24: <think></think><think>\nr\n</think>\n\nb). Plant 4 is the old reading (split at the
+                // first close tag of the content, as the Qwen3 templates do).
                 let raw = m.content.as_str();
                 let (reasoning, answer) = match raw.find("</think>") {
-                    Some(e) => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
-                    None => (String::new(), raw),
+                    Some(e) if plant == 4 => (raw[..e].replace("<think>", ""), &raw[e + "</think>".len()..]),
+                    _ => (String::new(), raw),
                 };
                 text(&mut segs, "assistant\n");
                 if plant == 1 {
@@ -3695,9 +3829,16 @@ fn qwen4_segs(msgs: &[ChatMsg], thinking: bool, ids: [u32; 4], im_start: u32, im
                 } else {
                     segs.push(Seg::Special(think));
                 }
-                text(&mut segs, if plant == 4 { &reasoning[..] } else { reasoning.trim() });
+                text(&mut segs, reasoning.trim());
                 segs.push(Seg::Special(end_think));
-                marked(&mut segs, answer.trim());
+                // the think tags of the content are tokens as well (the whole rendered text is tokenized with the special tokens parsed)
+                let mut rest = answer.trim();
+                while let Some((p, len, id)) = [("<think>", think), ("</think>", end_think)].iter().filter_map(|(mk, id)| rest.find(mk).map(|p| (p, mk.len(), *id))).min_by_key(|x| x.0) {
+                    marked(&mut segs, &rest[..p]);
+                    segs.push(Seg::Special(id));
+                    rest = &rest[p + len..];
+                }
+                marked(&mut segs, rest);
             }
             "tool" if plant == 5 => text(&mut segs, &format!("user\n{}", m.content)),
             "tool" => text(&mut segs, &format!("tool\n{}\n", m.content)),
@@ -3720,7 +3861,7 @@ fn qwen4_segs(msgs: &[ChatMsg], thinking: bool, ids: [u32; 4], im_start: u32, im
 }
 
 /// Test-only defects of `qwen4_segs` and of the `qwen4` pre-tokenizer (CLAUDE.md principle 3): `BURITI_PLANT_Q4TPL=<1..8>` from the built test executable
-/// (1 the think tag as text, 2 a newline after the open think tag, 3 the effort sentence ignores the switch, 4 the reasoning is not trimmed, 5 the tool
+/// (1 the think tag as text, 2 a newline after the open think tag, 3 the effort sentence ignores the switch, 4 the content is split at its close think tag (the old reading), 5 the tool
 /// result is a `user` turn, 6 system messages join the first block, 7 `ignore_merges` off, 8 the call tags are text).
 #[cfg(test)]
 fn q4_plant() -> u8 {
@@ -4645,6 +4786,10 @@ Answer1{e}{u}Q2{a}"),
 
     /// A ChatML tokenizer over bytes with ONE merge (`x` + U+0301's first byte), so the ids show whether a pre-token spans the mark.
     fn chatml_tokenizer(arch: &str, pre: &str) -> Tokenizer {
+        chatml_tokenizer_tpl(arch, pre, "<|im_start|>{{ m.role }}")
+    }
+
+    fn chatml_tokenizer_tpl(arch: &str, pre: &str, template: &str) -> Tokenizer {
         use super::super::gguf::Value;
         let mut vocab: Vec<String> = Vec::new();
         let mut types: Vec<Value> = Vec::new();
@@ -4672,8 +4817,186 @@ Answer1{e}{u}Q2{a}"),
         meta.insert("tokenizer.ggml.token_type".to_string(), Value::A(types));
         meta.insert("tokenizer.ggml.merges".to_string(), Value::A(vec![Value::S("x \u{cc}".into())]));
         meta.insert("tokenizer.ggml.eos_token_id".to_string(), Value::U(257));
-        meta.insert("tokenizer.chat_template".to_string(), Value::S("<|im_start|>{{ m.role }}".into()));
+        meta.insert("tokenizer.chat_template".to_string(), Value::S(template.into()));
         Tokenizer::from_gguf(&Gguf::from_parts(meta, HashMap::new(), Vec::new())).expect("tokenizer")
+    }
+
+    /// A53-BONSAI: the template of Ternary Bonsai (a Qwen3 file) ends the generation prompt with a CLOSED EMPTY think block, whatever the thinking switch says
+    /// (llama.cpp b13683 /apply-template: `<|im_start|>assistant\n<think>\n\n</think>\n\n`); an ordinary Qwen3 template (no such line) ends with `assistant\n`.
+    #[test]
+    fn a53_bonsai_template_closes_an_empty_think_block_and_the_ordinary_one_does_not() {
+        let bonsai = "{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}\n{%- endif %}";
+        let msg = |r: &str, c: &str| crate::engine::ChatMsg { role: r.into(), content: c.into() };
+        let t = chatml_tokenizer_tpl("qwen3", "qwen2", bonsai);
+        for thinking in [true, false] {
+            let text = t.render_all(&t.chat_prompt_think(&[msg("user", "x")], None, thinking));
+            assert!(text.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n"), "{thinking}: {text:?}");
+        }
+        let plain = chatml_tokenizer_tpl("qwen3", "qwen2", "<|im_start|>{{ m.role }}{%- if enable_thinking is defined and enable_thinking is false %}<think>\\n\\n</think>{%- endif %}");
+        let text = plain.render_all(&plain.chat_prompt_think(&[msg("user", "x")], None, true));
+        assert!(text.ends_with("<|im_start|>assistant\n"), "{text:?}");
+    }
+
+    // ---- A45: the reasoning effort of the Qwen3.8 27B template (arch `qwen35`). Planted: `BURITI_PLANT_A45_EFFORT=1..7` (tools/plants.js).
+    // The expected strings are copied from the template text of the file (`reasoning_instructions`, `merged_system`), not computed by the code under test.
+
+    /// The shape of the real template as far as the detection goes: it reads `reasoning_effort|default('xhigh')`.
+    const A45_TPL_EFFORT: &str = "{%- set resolved_reasoning_effort = reasoning_effort|default('xhigh') %}<|im_start|>{{ message.role }}{%- if preserve_thinking is undefined or preserve_thinking is true or loop.index0 > ns.last_query_index %}{{- '<think>\n' + reasoning_content + '\n</think>\n\n' + content }}{%- endif %}";
+    /// The history lines of the real Qwen-SEA-LION v5 template (lines 104 to 120): it pulls the reasoning out of the content, and writes the frame by default.
+    const A45_TPL_SEALION: &str = "<|im_start|>\n{%- if message.reasoning_content is string %}{%- else %}{%- if '</think>' in content %}{%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}{%- set content = content.split('</think>')[-1].lstrip('\\n') %}{%- endif %}{%- endif %}\n        {%- if preserve_thinking is undefined or preserve_thinking is true or loop.index0 > ns.last_query_index %}\n            {{- '<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content }}\n        {%- else %}\n            {{- content }}\n        {%- endif %}";
+    /// The shape of the official Qwen3.5 small-model template: the frame only after the last user query.
+    const A45_TPL_OFFICIAL: &str = "<|im_start|>{%- if loop.index0 > ns.last_query_index %}{{- '<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}{%- else %}{{- content }}{%- endif %}";
+    const A45_XHIGH: &str = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.";
+    const A45_LOW: &str = "Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the conclusion without unnecessary elaboration.";
+
+    fn a45_text(t: &Tokenizer, msgs: &[ChatMsg], thinking: bool, effort: Option<&str>) -> String {
+        t.render_all(&t.chat_prompt_full(msgs, None, thinking, false, effort))
+    }
+
+    #[test]
+    fn a45_effort_default_and_high_write_the_xhigh_system_block() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_EFFORT);
+        let msgs = [m("user", "Hello! What is 12345 + 678?")];
+        let want = format!("<|im_start|>system\n{A45_XHIGH}<|im_end|>\n<|im_start|>user\nHello! What is 12345 + 678?<|im_end|>\n<|im_start|>assistant\n<think>\n");
+        assert_eq!(a45_text(&t, &msgs, true, None), want, "default");
+        assert_eq!(a45_text(&t, &msgs, true, Some("high")), want, "high becomes xhigh");
+        assert_eq!(a45_text(&t, &msgs, true, Some("xhigh")), want, "xhigh");
+        assert_eq!(t.render_all(&t.chat_prompt(&msgs)), want, "chat_prompt (thinking on, no effort)");
+    }
+
+    #[test]
+    fn a45_effort_low_and_medium() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_EFFORT);
+        let msgs = [m("user", "Hi")];
+        assert_eq!(a45_text(&t, &msgs, true, Some("low")), format!("<|im_start|>system\n{A45_LOW}<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n"));
+        // medium adds nothing: no system block at all
+        assert_eq!(a45_text(&t, &msgs, true, Some("medium")), "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n");
+        // medium with a user system message: only that text
+        let with_sys = [m("system", "  Be brief.  "), m("user", "Hi")];
+        assert_eq!(a45_text(&t, &with_sys, true, Some("medium")), "<|im_start|>system\nBe brief.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n");
+        assert_eq!(a45_text(&t, &with_sys, true, Some("low")), format!("<|im_start|>system\n{A45_LOW}\n\nBe brief.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n"));
+    }
+
+    #[test]
+    fn a45_effort_merges_with_the_user_system_messages_like_the_template() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_EFFORT);
+        // one system message: effort, a blank line, the trimmed text
+        let one = [m("system", "\nYou are a pirate.\n"), m("user", "Hi")];
+        assert_eq!(a45_text(&t, &one, true, None), format!("<|im_start|>system\n{A45_XHIGH}\n\nYou are a pirate.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n"));
+        // leading system and developer messages are joined by ONE newline (each trimmed, empty ones skipped)
+        let two = [m("system", "A "), m("developer", " "), m("developer", " B"), m("user", "Hi")];
+        assert_eq!(a45_text(&t, &two, true, None), format!("<|im_start|>system\n{A45_XHIGH}\n\nA\nB<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n"));
+        // the system text that the tools layer builds (one system message that starts with the tools text and ends with the user system text)
+        let tools = [m("system", "# Tools\n\nYou have access to the following functions:\n\n<tools>\n{}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix\n\nBe brief."), m("user", "Hi")];
+        assert_eq!(
+            a45_text(&t, &tools, true, None),
+            format!("<|im_start|>system\n{A45_XHIGH}\n\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{{}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix\n\nBe brief.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n")
+        );
+        // with medium the tools block stands alone (no effort text, no blank line before it)
+        assert!(a45_text(&t, &tools, true, Some("medium")).starts_with("<|im_start|>system\n# Tools\n\n"));
+    }
+
+    #[test]
+    fn a45_effort_thinking_off_has_no_effort_text() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_EFFORT);
+        for e in [None, Some("low"), Some("medium"), Some("high")] {
+            assert_eq!(a45_text(&t, &[m("user", "Hi")], false, e), "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", "no system message, effort {e:?}");
+            assert_eq!(
+                a45_text(&t, &[m("system", "S"), m("user", "Hi")], false, e),
+                "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+                "system message, effort {e:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a45_effort_history_keeps_a_think_block_in_every_assistant_turn() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_EFFORT);
+        // a plain answer: an EMPTY reasoning inside the frame (the template's `reasoning_content` is '' when the field is absent)
+        let plain = [m("user", "Q"), m("assistant", "  A  "), m("user", "Q2")];
+        assert_eq!(
+            a45_text(&t, &plain, true, Some("low")),
+            format!("<|im_start|>system\n{A45_LOW}<|im_end|>\n<|im_start|>user\nQ<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nA<|im_end|>\n<|im_start|>user\nQ2<|im_end|>\n<|im_start|>assistant\n<think>\n")
+        );
+        // a literal think block inside the content is NOT extracted: it stays in the content (llama.cpp b13526)
+        let lit = [m("user", "What is 2+2?"), m("assistant", "<think>\nThe user asks a sum.\n</think>\n\n4."), m("user", "And 3+3?")];
+        assert_eq!(
+            a45_text(&t, &lit, true, None),
+            format!("<|im_start|>system\n{A45_XHIGH}<|im_end|>\n<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<think>\nThe user asks a sum.\n</think>\n\n4.<|im_end|>\n<|im_start|>user\nAnd 3+3?<|im_end|>\n<|im_start|>assistant\n<think>\n")
+        );
+    }
+
+    /// Qwen-SEA-LION v5 (llama.cpp b13526 gave exactly this string): the frame is written in every assistant turn by default, with an empty reasoning when the turn has none.
+    #[test]
+    fn a45_effort_preserve_default_writes_the_frame_in_every_turn_sealion_shape() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_SEALION);
+        assert!(t.preserve_default && !t.literal_think && !t.effort_sys);
+        let msgs = [m("system", "You are a pirate."), m("user", "Say hi"), m("assistant", "Arr, hi!"), m("user", "Again, please.")];
+        assert_eq!(
+            a45_text(&t, &msgs, true, None),
+            "<|im_start|>system\nYou are a pirate.<|im_end|>\n<|im_start|>user\nSay hi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nArr, hi!<|im_end|>\n<|im_start|>user\nAgain, please.<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        );
+        // this template pulls the reasoning out of the content (split at the closing tag), so the old split stays
+        let think = [m("user", "Q"), m("assistant", "<think>\nhm\n</think>\n\nArr"), m("user", "Q2")];
+        assert_eq!(
+            a45_text(&t, &think, true, None),
+            "<|im_start|>user\nQ<|im_end|>\n<|im_start|>assistant\n<think>\nhm\n</think>\n\nArr<|im_end|>\n<|im_start|>user\nQ2<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        );
+    }
+
+    /// The official Qwen3.5 small-model template shape keeps the old behaviour: no frame for a turn before the last user query.
+    #[test]
+    fn a45_effort_preserve_default_official_template_is_unchanged() {
+        let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_OFFICIAL);
+        assert!(!t.preserve_default && !t.literal_think && !t.effort_sys && t.think_after_query);
+        let msgs = [m("system", "You are a pirate."), m("user", "Say hi"), m("assistant", "Arr, hi!"), m("user", "Again, please.")];
+        assert_eq!(
+            a45_text(&t, &msgs, true, None),
+            "<|im_start|>system\nYou are a pirate.<|im_end|>\n<|im_start|>user\nSay hi<|im_end|>\n<|im_start|>assistant\nArr, hi!<|im_end|>\n<|im_start|>user\nAgain, please.<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        );
+        // another architecture with the SEA-LION text is not touched either
+        let other = chatml_tokenizer_tpl("qwen3", "qwen2", A45_TPL_SEALION);
+        assert!(!other.preserve_default);
+    }
+
+    /// The same history on a template WITHOUT the effort logic keeps the old rendering (the think block of the content is the reasoning, only after the last query
+    /// for the official template; here the plain fixture template writes the content as it is).
+    #[test]
+    fn a45_effort_history_of_a_template_without_it_is_unchanged() {
+        let t = chatml_tokenizer("qwen35", "qwen35");
+        let lit = [m("user", "What is 2+2?"), m("assistant", "<think>\nThe user asks a sum.\n</think>\n\n4."), m("user", "And 3+3?")];
+        let old = a45_text(&t, &lit, true, None);
+        assert_eq!(old, a45_text(&t, &lit, true, Some("low")));
+        assert!(!old.contains("<think>\n\n</think>\n\n<think>"), "{old}");
+    }
+
+    /// The old prompt is untouched when the template has no `reasoning_effort` logic (the Qwen3.5 small models), whatever the effort: byte for byte the
+    /// prompts the same tokenizer gave before A45 (the shapes of `a21_reasoning_effort_leaves_other_formats_byte_for_byte`, written out as text).
+    #[test]
+    fn a45_effort_a_template_without_it_keeps_the_old_prompt() {
+        assert!(!template_reads_effort("<|im_start|>{{ m.role }}"));
+        assert!(!template_reads_effort("{%- if enable_thinking is undefined or enable_thinking is true %}Reasoning effort is set to xhigh.{%- endif %}"));
+        assert!(template_reads_effort(A45_TPL_EFFORT));
+        assert!(template_reads_effort("{{ reasoning_effort | default( 'xhigh' ) }}<|im_start|>"));
+        let t = chatml_tokenizer("qwen35", "qwen35");
+        for e in [None, Some("low"), Some("medium"), Some("high"), Some("xhigh")] {
+            assert_eq!(a45_text(&t, &[m("user", "Hi")], true, e), "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n", "effort {e:?}");
+            assert_eq!(a45_text(&t, &[m("user", "Hi")], false, e), "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", "effort {e:?}");
+            assert_eq!(
+                a45_text(&t, &[m("system", "S"), m("user", "Q"), m("assistant", "A"), m("user", "Q2")], true, e),
+                "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nQ<|im_end|>\n<|im_start|>assistant\nA<|im_end|>\n<|im_start|>user\nQ2<|im_end|>\n<|im_start|>assistant\n<think>\n",
+                "effort {e:?}"
+            );
+        }
+    }
+
+    /// Detection by the template text, not by the architecture: the same architecture with a template that lacks the logic is untouched.
+    #[test]
+    fn a45_effort_detection_follows_the_template_text() {
+        let with = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_EFFORT);
+        let without = chatml_tokenizer_tpl("qwen35", "qwen35", "<|im_start|>{{ m.role }}");
+        assert!(with.effort_sys && with.reasoning_sys);
+        assert!(!without.effort_sys && !without.reasoning_sys);
     }
 
     /// Which pre-tokenizer the real tokenizer path uses: only the qwen35 architecture keeps `x` and U+0301 in one pre-token

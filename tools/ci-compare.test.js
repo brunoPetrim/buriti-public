@@ -166,7 +166,7 @@ test("readComparison reads compare.json, refuses another schema, and a missing f
 });
 test("renderComparisonMd prints machine, verdicts and the speed ratios", () => {
   const md = C.renderComparisonMd({
-    status: "measured", suite: "dense", llama_cpp: { tag: "b13526", asset: "a.tar.gz", sha256_verified: true, members: 62 }, machine: { cpu_model: "Fake CPU", platform: "linux", arch: "x64", logical_cores: 4, ram_gib: 16, cpu_flags_present: ["AVX2"] }, conditions: { threads: 4, summary: "s" },
+    status: "measured", suite: "dense", llama_cpp: { tag: "b13683", asset: "a.tar.gz", sha256_verified: true, members: 62 }, machine: { cpu_model: "Fake CPU", platform: "linux", arch: "x64", logical_cores: 4, ram_gib: 16, cpu_flags_present: ["AVX2"] }, conditions: { threads: 4, summary: "s" },
     models: [{ id: "m", title: "Model M", variants: [{ label: "Q4_K_M", file: "m.gguf", verdicts: { tokens: "identical", logits: "within", speed: "prefill 120%" }, tokens: { texts_total: 11, texts_identical: 11, chat_total: 3, chat_identical: 3 }, logits: { chat: { positions: 5, k: 10, mean_abs_dlogprob: 0.1, max_abs_dlogprob: 0.4, kl_mean: 0.01, top1: "5/5", top1_pct: 100, topk_overlap_pct: 98, same_order_pct: 80 } }, speed: { status: "measured", prefill: { n: 5, ratio_of_medians_pct: 120, ratio_min_pct: 110, ratio_max_pct: 130, spread_pct: 17, llama_median_tok_s_noise: 100, own_median_tok_s_noise: 120 }, generation: { n: 5, ratio_of_medians_pct: 99, ratio_min_pct: 95, ratio_max_pct: 101, spread_pct: 6, llama_median_tok_s_noise: 30, own_median_tok_s_noise: 29.7 } } }] }],
   }).join("\n");
   assert.match(md, /Fake CPU/);

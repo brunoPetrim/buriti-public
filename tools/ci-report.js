@@ -7,7 +7,8 @@
 //                                                          log between the markers; append the markdown to $GITHUB_STEP_SUMMARY
 //   node tools/ci-report.js gate                           exit 1 if a required phase (build, test) failed (the last step of the job)
 //   node tools/ci-report.js verify <file>                  check a pasted/downloaded block: sha256 and size of the JSON against the END line
-//   node tools/ci-report.js --self-test                    parser and checksum checks on built-in samples (no files needed)
+//   node tools/ci-report.js machine-start                  writes <out>/machine_start.json (free RAM, free disk, swap ... at the START of a job)
+//   node tools/ci-report.js --self-test                   parser and checksum checks on built-in samples (no files needed)
 // <out> is $BURITI_CI_OUT (default "ci-out").
 // D158: the manual validate-real workflow also runs extra phases (real models, the converter, the reranker, system-certs, node
 // tests, platform probes). Their logs are read here and become the sections `real_models`, `platform` and `extra_phases` of the SAME
@@ -37,6 +38,7 @@ const REAL_PHASES = {
   mlx8_requant: "Qwen3-0.6B MLX 8-bit -> Q8_0: requantization error against the bf16 weights (D154)",
   mlx8_ref: "Qwen3-0.6B MLX 8-bit (through Q8_0) against the bf16 reference and the Q4_K_M GGUF (D154)",
   mlx8_speed: "Qwen3-0.6B MLX 8-bit: load, greedy generation, speed (noisy)",
+  mlx_paired: "Qwen3-0.6B MLX 4-bit and 8-bit in ONE process, interleaved, 5 rounds: prefill and generation of each and the ratio (ROADMAP 102; noisy runner, an indication only)",
   gemma4_direct: "Gemma 3 1B MLX 4-bit against the Gemma 3 1B Q4_K_M GGUF, direct (D154)",
   gemma8_direct: "Gemma 3 1B MLX 8-bit against the Gemma 3 1B Q4_K_M GGUF, direct (D154)",
   gemma4_long: "Gemma 3 1B MLX 4-bit, prompt above the 512-token sliding window, last position (D154)",
@@ -78,6 +80,7 @@ const EXTRA_PHASE_NAMES = {
   cli_selftest: "python3 tools/ci-cli-pty.py --self-test: the pty driver against a fake line editor (m31: validate-cli)",
   cli_validate: "the release CLI driven through a pseudo-terminal with one tiny model (tools/ci-cli-pty.py; the result is the section cli)",
   node_tests: "node --test on the tools/*.test.js files present in this checkout",
+  helpme_run: "the 'Help us' battery of the release program driven headless over its own routes (tools/ci-helpme.js; the result is the section helpme)",
   // D164: the llama.cpp comparison workflows (tools/ci-compare-run.js writes compare.json)
   compare: "own engine against the pinned llama.cpp (tokens, logits, interleaved speed); the result is the section comparison (which names the build)",
   build_tests: "cargo test --locked --bin buriti --no-run: the test target, built once, that provides the ignored test dump_tokens (the token ids of the own tokenizer)",
@@ -290,6 +293,7 @@ function parseRealLog(text) {
       out.speed_noisy.push({ round: +m[1], prefill_tokens: +m[2], prefill_tok_s: +m[4], generation_tokens: +m[5], generation_tok_s: +m[7] });
       continue;
     }
+    if (/(?:^|\s)PAIRED /.test(l)) { out.other.push(cut(l.replace(/^.*?PAIRED /, "PAIRED "))); continue; }
     if (/^GREEDY (text|float text|text0)/.test(l)) { out.greedy.push(cut(l)); continue; }
     if (/^(8-bit weights over|e_src |e_req |e_tot |e_req \/ e_src)/.test(l)) { out.requant.push(cut(l)); continue; }
     if ((m = /^SPM tokenizer vs GGUF: (\d+) texts, (\d+) chat prompts, (\d+) differences/.exec(l))) { out.spm.push({ texts: +m[1], chat_prompts: +m[2], differences: +m[3] }); continue; }
@@ -454,7 +458,37 @@ function readPhases(dir) {
 function machineNow() {
   const readFile = (p) => { try { return fs.readFileSync(p, "utf8"); } catch (_) { return null; } };
   const run = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }); } catch (_) { return null; } };
-  return { platform: process.platform, arch: process.arch, cpus: os.cpus() || [], totalmem: os.totalmem(), readFile, run };
+  // a47: free disk of the work folder (fs.statfsSync, Node 18.15+; null where it does not exist) and free RAM, for the "facts" of the machine block
+  const freeDiskBytes = (p) => { try { const s = fs.statfsSync(p); return Number(s.bavail) * Number(s.bsize); } catch (_) { return null; } };
+  return { platform: process.platform, arch: process.arch, cpus: os.cpus() || [], totalmem: os.totalmem(), freemem: os.freemem(), freeDiskBytes, cwd: process.cwd(), readFile, run };
+}
+
+/** `node tools/ci-report.js machine-start`: writes <out>/machine_start.json with the extra machine facts as they are NOW. A workflow runs it as one of its
+ *  first steps, so that the report can say what the machine looked like at the START of the job (free RAM and free disk change during a build). */
+function cmdMachineStart(outDir) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const facts = MACHINE.collectExtraFacts(machineNow());
+  fs.writeFileSync(path.join(outDir, "machine_start.json"), JSON.stringify({ schema: "buriti-machine-start/1", measured_at: new Date().toISOString(), facts }, null, 1) + "\n");
+  console.log("[ci-report] machine facts at the start written to " + path.join(outDir, "machine_start.json"));
+}
+/** The facts for the report: the file written at the start of the job when it exists and is sound (`measured_when: "job start"`), else the
+ *  facts as they are when the report is built (`measured_when: "report time"`; free RAM and disk then describe the END of the job). */
+function machineFacts(dir, machineDeps) {
+  const now = MACHINE.collectExtraFacts(machineDeps);
+  const t = readOpt(dir, "machine_start.json");
+  if (t != null) {
+    try {
+      const j = JSON.parse(t);
+      if (j && j.schema === "buriti-machine-start/1" && j.facts && typeof j.facts === "object") {
+        const facts = {};
+        for (const k of Object.keys(now)) facts[k] = typeof j.facts[k] === "number" || typeof j.facts[k] === "boolean" ? j.facts[k] : null;
+        // the rest of the facts do not change during a job: where the start file lacks one, take it from now
+        for (const k of Object.keys(now)) if (facts[k] === null && !/^(free_|swap_)/.test(k)) facts[k] = now[k];
+        return { measured_when: "job start", measured_at: String(j.measured_at || "").slice(0, 40) || null, ...facts, free_ram_bytes_at_report: now.free_ram_bytes, free_disk_bytes_at_report: now.free_disk_bytes };
+      }
+    } catch (_) {}
+  }
+  return { measured_when: "report time", measured_at: null, ...now };
 }
 
 /** The inputs of a workflow_dispatch run, read from the event file the runner gives (GITHUB_EVENT_PATH): the options that were ticked or typed. Only plain
@@ -551,7 +585,7 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
       tests: tl,
       test_counts: res.length ? { passed: res.reduce((a, b) => a + b.passed, 0), failed: res.reduce((a, b) => a + b.failed, 0), ignored: res.reduce((a, b) => a + b.ignored, 0) } : null,
       // the ignored tests return silently when their input is missing: a test that says "ok" and printed a skip line did NOT check anything
-      did_not_check_anything: real ? real.skipped_silently || (real.stats.length === 0 && real.requant.length === 0 && real.spm.length === 0 && real.convert.length === 0 && real.rerank_scores.length === 0 && real.engine_checks.length === 0 && real.answer.length === 0 && real.long_prompt.length === 0 && real.speed_noisy.length === 0) : undefined,
+      did_not_check_anything: real ? real.skipped_silently || (real.stats.length === 0 && real.requant.length === 0 && real.spm.length === 0 && real.convert.length === 0 && real.rerank_scores.length === 0 && real.engine_checks.length === 0 && real.answer.length === 0 && real.long_prompt.length === 0 && real.speed_noisy.length === 0 && real.other.length === 0) : undefined,
       failures: parsed ? parsed.failures.slice(0, 20) : [],
       results: real,
     });
@@ -622,6 +656,9 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
       cpu_note: "cpu_extensions: null = this platform gives the OS readers of the report no list (Windows); [] = known, none of the listed ones. sve_vector_length_bits comes from /proc/sys/abi/sve_default_vector_length (the DEFAULT length the kernel gives a process, at most the hardware maximum); null = unknown or no SVE.",
       logical_cores_node: cpus.length,
       ram_total_bytes_node: machineDeps.totalmem,
+      // a47: cache sizes, performance/efficiency cores, container memory limit, swap, free RAM and disk, clock; each null when unreadable
+      facts: machineFacts(dir, machineDeps),
+      facts_note: "From the OS only (/sys, /proc, sysctl; nothing is run). null = not readable on this platform or runner. cgroup_memory_unlimited true = the container sets no memory limit. free_* describe the START of the job when facts.measured_when is 'job start' (a 'machine-start' step wrote machine_start.json), otherwise the moment the report was built.",
       os_platform: os.platform(),
       os_release: os.release(),
       os_version: typeof os.version === "function" ? os.version() : null,
@@ -667,6 +704,7 @@ function buildReport(dir, env = process.env, machineDeps = machineNow()) {
     network: require("./ci-network.js").readNetwork(dir, phases), // D162
     firstrun: require("./ci-firstrun.js").readFirstrun(dir, phases), // D162
     cli: require("./ci-cli.js").readCli(dir, phases), // m31: validate-cli
+    helpme: require("./ci-helpme.js").readHelpme(dir, phases), // a47: validate-helpme
     models: require("./ci-models.js").buildModelsSection(dir, phases), // D161
     ...require("./ci-targets.js").section(dir), // D177: the `targets` section (validate-targets wrote it since D163 but it was never put in the report)
     ...require("./ci-visiondocs.js").section(dir), // D163: the `vision_docs` section (it was written by validate-vision-docs but never put in the report)
@@ -694,6 +732,12 @@ function renderMd(r) {
   L.push("## Machine");
   L.push(`- CPU: ${m.cpu_model || "?"}; logical cores ${m.logical_cores_node}; RAM ${fmt(m.ram_total_bytes_node / 2 ** 30, 1)} GiB; ${m.os_platform} ${m.os_release}`);
   L.push(`- ${m.rustc || "rustc ?"}; ${m.cargo || "cargo ?"}; target ${m.target_triple || "?"}`);
+  if (m.facts) {
+    const x = m.facts, mib = (b) => (typeof b === "number" ? (b >= 2 ** 30 ? fmt(b / 2 ** 30, 1) + " GiB" : fmt(b / 2 ** 20, 1) + " MiB") : "?");
+    const kib = (b) => (typeof b === "number" ? (b >= 2 ** 20 ? fmt(b / 2 ** 20, 1) + " MiB" : fmt(b / 1024, 0) + " KiB") : "?");
+    L.push(`- Caches: L1d ${kib(x.cache_l1d_bytes)}, L1i ${kib(x.cache_l1i_bytes)}, L2 ${kib(x.cache_l2_bytes)}, L3 ${kib(x.cache_l3_bytes)}; cores: performance ${x.performance_cores ?? "?"}, efficiency ${x.efficiency_cores ?? "?"}; clock now ${x.cpu_mhz_now ?? "?"} MHz, max ${x.cpu_mhz_max ?? "?"} MHz`);
+    L.push(`- Memory (${x.measured_when}): free RAM ${mib(x.free_ram_bytes)}, swap ${mib(x.swap_total_bytes)}, container limit ${x.cgroup_memory_unlimited ? "none" : mib(x.cgroup_memory_limit_bytes)}, free disk of the work folder ${mib(x.free_disk_bytes)}`);
+  }
   L.push(`- Seen by the program: ${s.status ? s.status : `arch ${s.arch}, features ${JSON.stringify(s.features)}, cores ${s.logical_cores}`}`);
   const g = m.gpu_adapters_seen_by_the_program;
   L.push(`- GPU adapters: ${g && g.adapters ? (g.adapters.length ? g.adapters.map((a) => `${a.name} (${a.backend}, ${a.device_type}${a.software ? ", software" : ""})`).join("; ") : "none" + (g.reason ? " (" + g.reason + ")" : "")) : (g && g.status) || "?"}`);
@@ -747,6 +791,7 @@ function renderMd(r) {
   require("./ci-network.js").renderMd(L, r.network); // D162
   require("./ci-firstrun.js").renderMd(L, r.firstrun); // D162
   require("./ci-cli.js").renderMd(L, r.cli); // m31: validate-cli
+  require("./ci-helpme.js").renderMd(L, r.helpme); // a47: validate-helpme
   require("./ci-models.js").renderModelsMd(L, r.models); // D161
   require("./ci-visiondocs.js").render(L, r); // D163
   require("./ci-targets.js").render(L, r); // D177
@@ -958,6 +1003,7 @@ if (require.main === module) {
     cmdRun(out, a[1], a.slice(i + 1));
   } else if (a[0] === "report") cmdReport(out);
   else if (a[0] === "gate") cmdGate(out);
+  else if (a[0] === "machine-start") cmdMachineStart(out);
   else if (a[0] === "verify") {
     const v = verifyBlock(fs.readFileSync(a[1], "utf8"));
     console.log(v.ok ? `OK: ${v.why}` : `NOT OK: ${v.why}`);

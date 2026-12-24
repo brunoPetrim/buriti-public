@@ -2,7 +2,7 @@
 // Own program only (nothing third-party is started); the model is data that the workflow already verified against a SHA-256.
 //
 //   node tools/models-run.js run     --bin <exe> --file <model.gguf> --label <name> --sha256 <64 hex> [--kind family|format] [--id <catalog id>]
-//                                    [--out ci-out/models] [--golden-dir tools/fixtures/models] [--variant default|no_repack] [--record]
+//                                    [--out ci-out/models] [--golden-dir tools/fixtures/models] [--variant default|no_repack|no_neon_attn|neon_attn_check|neon_attn_diag|neon_legacy|neon_dotprod|scalar|prefill_batch1|repack_all|attn_stage_cvt|attn_stage_scores|attn_stage_pv] [--record]
 //                                    [--how "<text>" | --how-file <path>] [--source <commit-or-tree-hash>]   (only used with --record, see below)
 //   node tools/models-run.js convert --bin <exe> --folder <bf16 folder> --types F16,Q8_0,Q4_K_M [--out ci-out/models] [--record] [--keep F16,Q4_K_M --keep-dir <dir>]
 //
@@ -45,13 +45,31 @@ function howText(o) {
   return null;
 }
 // BURITI_* variables of this process; values that look like a path (or are long) are replaced, so that no local path reaches a golden
+// One switch per variant (the bisect of validate-models): each changes ONE thing, so that a difference from the golden that goes away with it
+// names the part of the engine to look at. The values are the diagnostic variables of CLAUDE.md.
+const VARIANT_ENV = {
+  no_repack: { BURITI_NO_REPACK: "1" },
+  no_neon_attn: { BURITI_NO_NEON_ATTN: "1" },
+  neon_attn_check: { BURITI_NEON_ATTN: "1" },
+  neon_attn_diag: { BURITI_DIAG_NEON_ATTN: "1" },
+  neon_legacy: { BURITI_NEON_MODE: "legacy" },
+  neon_dotprod: { BURITI_NEON_MODE: "dotprod" },
+  scalar: { BURITI_FORCE_GENERIC: "1" },
+  // the prefill token by token (the batched kernels never run): a difference that goes away with it is in the batched prefill
+  prefill_batch1: { BURITI_PREFILL_BATCH: "1" },
+  // ARM64 cores without i8mm: the repack of Q4_K/Q6_K/Q5_0/Q8_0 that was the default before 2026-12-24 (the macOS runner is such a core)
+  repack_all: { BURITI_ARM_REPACK_ALL: "1" },
+  attn_stage_cvt: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "cvt" },
+  attn_stage_scores: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "scores" },
+  attn_stage_pv: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "pv" },
+};
 function buritiEnv(env, variant) {
   const out = {};
   for (const k of Object.keys(env).filter((x) => /^BURITI_/.test(x)).sort()) {
     const v = String(env[k]);
     out[k] = v.length <= 24 && !/[\\/:]/.test(v) ? v : "<set, value not recorded>";
   }
-  if (variant === "no_repack") out.BURITI_NO_REPACK = "1";
+  Object.assign(out, VARIANT_ENV[variant] || {});
   return out;
 }
 async function provenance(o) {
@@ -84,7 +102,7 @@ async function provenance(o) {
 async function startApp(o) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "buriti-models-home-"));
   const env = { BURITI_HOME: home, BURITI_PORT: String(await freePort()), BURITI_NO_BROWSER: "1", BURITI_KEY_FILE: path.join(home, "key.bin"), ...(o.env || {}) };
-  if (o.variant === "no_repack") env.BURITI_NO_REPACK = "1";
+  Object.assign(env, VARIANT_ENV[o.variant] || {});
   const app = await S.launch({ exe: o.exe, args: o.args || [], env, timeoutMs: o.startTimeoutMs || 60000 });
   return { app, home };
 }

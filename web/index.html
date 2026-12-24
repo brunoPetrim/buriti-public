@@ -158,6 +158,7 @@
   button.btn.sm { padding:4px 10px; font-size:.9rem; }
   button:disabled, button[aria-disabled=true] { opacity:.5; cursor:not-allowed; }
   button[aria-busy=true] { cursor:progress; opacity:.85; }
+  img.thinking { display:block; width:40px; height:40px; }
   .spin { display:inline-block; width:.85em; height:.85em; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-.12em; margin-inline-end:6px; }
   @keyframes spin { to { transform:rotate(360deg); } }
   @media (prefers-reduced-motion:reduce) { .spin { animation-duration:2.4s; } }
@@ -218,6 +219,17 @@
   .codelang { font-family:ui-monospace,monospace; direction:ltr; unicode-bidi:isolate; }
   .codebox pre.code { margin:0; border:0; border-radius:0; }
   .msgtools { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; white-space:normal; }
+  .msgtools { align-items:center; }
+  .spk-wrap { display:inline-flex; align-items:center; gap:8px; }
+  button.spk-btn { display:inline-flex; align-items:center; justify-content:center; min-width:34px; padding:3px 8px; }
+  button.spk-btn svg { display:block; fill:currentColor; }
+  button.spk-btn[data-tip] { position:relative; }
+  button.spk-btn[data-tip]:hover::after, button.spk-btn[data-tip]:focus-visible::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px); inset-inline-start:0; z-index:20; width:max-content; max-width:min(320px, 80vw); padding:6px 10px; border-radius:8px; background:var(--fg); color:var(--bg); font-size:.8rem; line-height:1.35; text-align:start; white-space:normal; pointer-events:none; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+  button.spk-btn.on { background:var(--user); border-color:var(--accent); }
+  button.spk-btn[data-state="loading"] svg { animation:spkpulse 1s ease-in-out infinite; }
+  @keyframes spkpulse { 50% { opacity:.3; } }
+  @media (prefers-reduced-motion: reduce) { button.spk-btn[data-state="loading"] svg { animation:none; } }
+  .spk-status { font-size:.8rem; color:var(--muted); } .spk-status.err { color:var(--err); }
   button.mdbtn { background:none; border:1px solid var(--field); color:var(--fg); border-radius:6px; padding:2px 8px; font:inherit; font-size:.8rem; cursor:pointer; } button.mdbtn:hover { background:var(--card); }
   .api h3 { margin:16px 0 4px; font-size:1rem; }
   .api ul { margin:6px 0 0; padding-inline-start:1.2em; } .api li { margin:6px 0; }
@@ -239,6 +251,14 @@
   #s-cli ul { margin:6px 0 0; padding-inline-start:1.4em; } #s-cli li { margin:6px 0; }
   dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:12px; width:min(640px,94vw); max-height:80vh; padding:0; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
+  /* a dialog whose content is a plain .mi block gets the same inner space as the ones styled by id (these ids set the same values or their own, which win) */
+  dialog > .mi { padding:16px 20px; overflow-wrap:anywhere; }
+  /* Settings: the Save / Start / Stop buttons stay at the bottom of the window while the long form scrolls (sticky, no layout jump) */
+  .cfgbar { position:sticky; bottom:0; z-index:5; background:var(--bg); border-top:1px solid var(--line); padding:8px 0 6px; margin-top:12px; }
+  .cfgbar .row { margin-top:0; }
+  .cfgbar .hint { margin:4px 0 0; }
+  #cfg-unsaved h2, #ccdlg h2 { margin:0 0 10px; font-size:1.1rem; }
+  #cfg-unsaved .row, #ccdlg .row { margin-top:14px; }
   .rl-top { display:flex; justify-content:flex-end; margin:0 0 8px; }
   #rldlg { width:min(1180px,96vw); }
   #rldlg .mi { padding:16px 20px; overflow-wrap:anywhere; }
@@ -401,6 +421,7 @@
   /* Phones (0.8.0): everything below applies only to a narrow window (up to 600 px) or a touch screen; above that and with a mouse nothing here is used, so the desktop page is unchanged */
   .m-only, #m-backdrop { display:none; }
   .chathead { display:contents; }
+  @media (min-width:601px) { #chat-rename { margin-bottom:8px; } } /* the same gap as the model pill above it: without it the assistants row touched the title */
   .cat-free { font-size:.9rem; font-weight:400; color:var(--muted); }
   .linkbtn { background:none; border:0; padding:0; color:var(--accent); text-decoration:underline; font:inherit; cursor:pointer; }
   .img-modelrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
@@ -547,6 +568,7 @@
           <button class="btn sec" id="tr-btn" type="button" data-i18n-aria="tr_btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h8M7 3v2M4 9c1.4 3 3.6 5 6.5 6M10 5c-.9 4-3.2 7-6.5 9"/><path d="M13 21l4-10 4 10M14.5 18h5"/></svg></button>
           <textarea id="input" rows="2" data-i18n-aria="chat_label"></textarea>
           <button class="btn" id="send" type="submit" data-i18n="send"></button>
+          <button class="btn sec" id="stopgen" type="button" hidden data-i18n="chat_stop"></button>
         </div>
         <input type="file" id="file-input" multiple hidden tabindex="-1">
         <input type="file" id="img-input" accept="image/*" hidden tabindex="-1">
@@ -1028,12 +1050,14 @@
 
     <div class="card" id="as-card"></div>
 
-    <div class="row">
-      <button class="btn" id="save" data-i18n="save"></button>
-      <button class="btn sec" id="start" data-i18n="start"></button>
-      <button class="btn sec" id="stop" data-i18n="stop"></button>
+    <div class="cfgbar" id="cfgbar">
+      <div class="row">
+        <button class="btn" id="save" data-i18n="save"></button>
+        <button class="btn sec" id="start" data-i18n="start"></button>
+        <button class="btn sec" id="stop" data-i18n="stop"></button>
+      </div>
+      <p class="hint" id="cfgmsg"></p>
     </div>
-    <p class="hint" id="cfgmsg"></p>
   </section>
 
   <!-- API / BURITI CODE -->
@@ -1689,7 +1713,7 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r;
 }
-const post = (p, body) => api(p, { method: "POST", body: JSON.stringify(body || {}) });
+const post = (p, body, signal) => api(p, { method: "POST", body: JSON.stringify(body || {}), signal });
 
 // ---------- abas
 // visible text of a menu tab; Settings and Help are icon buttons, their name is the aria-label
@@ -1709,7 +1733,31 @@ function tab(name) {
 }
 // aviso curto para leitores de tela (região role=status)
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => (a.textContent = msg), 50); }
-for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => tab(n);
+// the Save button of Settings is at the bottom of its screen: leaving the screen with changes that were not saved asks first (CFG_DIRTY is set only by a person
+// touching a field the form reads, never by the program filling the form)
+let CFG_DIRTY = false;
+function goTab(n) {
+  if (CFG_DIRTY && n !== "cfg" && $("s-cfg").classList.contains("on")) { askUnsaved(n); return; }
+  tab(n);
+}
+for (const n of ["chat", "img", "vid", "aud", "rec", "cmp", "models", "cfg", "api", "cli", "mac", "lora", "help"]) $("t-" + n).onclick = () => goTab(n);
+window.addEventListener("beforeunload", (e) => { if (CFG_DIRTY) { e.preventDefault(); e.returnValue = ""; } });
+function askUnsaved(next) {
+  let d = $("cfg-unsaved");
+  if (!d) {
+    d = h("dialog", { id: "cfg-unsaved", "aria-labelledby": "cfgu-t" }, h("div", { class: "mi" },
+      h("h2", { id: "cfgu-t", tabindex: "-1" }), h("p", { id: "cfgu-p" }),
+      h("div", { class: "row" }, h("button", { id: "cfgu-save", type: "button", class: "btn" }), h("button", { id: "cfgu-leave", type: "button", class: "btn sec" }), h("button", { id: "cfgu-stay", type: "button", class: "btn sec" }))));
+    document.body.append(d);
+    if (typeof addCloseX === "function") addCloseX(d);
+  }
+  $("cfgu-t").textContent = t("cfgu_title"); $("cfgu-p").textContent = t("cfgu_body");
+  $("cfgu-save").textContent = t("cfgu_save"); $("cfgu-leave").textContent = t("cfgu_leave"); $("cfgu-stay").textContent = t("cfgu_stay");
+  $("cfgu-save").onclick = async () => { d.close(); try { await $("save").onclick(); } catch {} if (!CFG_DIRTY) tab(next); else $("t-cfg").focus(); };
+  $("cfgu-leave").onclick = () => { CFG_DIRTY = false; d.close(); loadConfig().catch(() => {}); tab(next); };
+  $("cfgu-stay").onclick = () => { d.close(); $("t-cfg").focus(); };
+  d.showModal(); $("cfgu-t").focus();
+}
 $("t-cli").addEventListener("click", () => loadCli());
 
 // ---------- phone chrome (a narrow window only; the buttons are hidden above 600 px): main menu, the theme/network/language menu, the conversations drawer
@@ -2140,6 +2188,7 @@ function renderLangHint(hit) {
   if (!was) announce(t("chat_en_hint"));
 }
 let BUSY = false;
+let CHAT_CTL = null; // the AbortController of the answer being written: closing the connection is what stops the engine (both engines check it)
 const canSend = () => engineState === "ready" || engineState === "sleeping";
 const currentModel = () => SETTINGS.model_path || SETTINGS.model || "";
 // why the open conversation cannot send: its model is gone, being switched to, or not the selected one
@@ -2151,7 +2200,7 @@ function updateLoadHint() {
   el.hidden = !loading;
   if (loading) el.textContent = "⏳ " + t("st_tip_starting");
 }
-function setSend() { updateLoadHint(); updateTrBtn(); trSync(); const off = BUSY || !canSend() || wrongModel(); $("send").setAttribute("aria-disabled", off ? "true" : "false"); if (PENDING.length) updateMeter(); }
+function setSend() { updateLoadHint(); updateTrBtn(); trSync(); const gen = BUSY && !!CHAT_CTL; $("send").hidden = gen; $("stopgen").hidden = !gen; const off = BUSY || !canSend() || wrongModel(); $("send").setAttribute("aria-disabled", off ? "true" : "false"); if (PENDING.length) updateMeter(); }
 // D193: the automatic fall back to llama.cpp. The server puts it in /engine/status as `fallback` ({kind: "using_llama" | "need_install", message});
 // the line is redrawn only when something it shows changes (keeps keyboard focus) and announced once per message.
 let FB_SIG = "", FB_MSG = "";
@@ -2178,6 +2227,9 @@ function renderFallback() {
   if (msg && msg !== FB_MSG) announce(msg);
   FB_MSG = msg;
 }
+// which engine serves the model now, from /api/engine/status (`engine`: "native" or "llama"); "" while the server does not say
+const engineName = () => (lastStatus && lastStatus.engine ? t(lastStatus.engine === "llama" ? "eng_name_llama" : "eng_name_native") : "");
+const engineLine = () => (engineName() ? fmt(t("st_engine_is"), { name: engineName() }) : "");
 function renderStatus() {
   renderModelBar();
   renderFallback();
@@ -2189,7 +2241,7 @@ function renderStatus() {
     const key = { stopped: "st_stopped", starting: "st_starting", ready: "st_ready", sleeping: "st_ready", error: "st_error" }[st];
     txt = t(key);
     const msg = lastStatus.message ? tm(lastStatus.message) : "";
-    if (st === "ready") { cls = "ok"; tip = (lastStatus.fallback ? tm(lastStatus.fallback.message) : "") || msg || t("st_tip_ready"); }
+    if (st === "ready") { cls = "ok"; tip = [engineLine(), (lastStatus.fallback ? tm(lastStatus.fallback.message) : "") || msg || t("st_tip_ready")].filter(Boolean).join(" "); }
     else if (st === "sleeping") { cls = "ok"; tip = t("rs_tip_sleep"); }
     else if (st === "error") { cls = "bad"; tip = msg; }
     else tip = t(st === "starting" ? "st_tip_starting" : "st_tip_stopped");
@@ -3087,16 +3139,35 @@ $("convclear").onclick = async () => {
   try { await api("/conv-state", { method: "DELETE" }); announce(t("cs_cleared")); } catch (e) { alert(tm(e.message)); }
   await loadConvState();
 };
-async function act(fn) { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
+// one action at a time: the three buttons are blocked while it runs and the one clicked shows a spinner, so there is no second click on "nothing happened"
+let ACT_BUSY = false;
+async function act(fn, btn, busyText) {
+  if (ACT_BUSY) return;
+  ACT_BUSY = true;
+  const all = ["save", "start", "stop"].map((i) => $(i));
+  for (const b of all) b.setAttribute("aria-disabled", "true");
+  const sp = btn ? h("span", { class: "spin", "aria-hidden": "true" }) : null;
+  if (btn) btn.prepend(sp);
+  if (busyText) { $("cfgmsg").textContent = busyText; announce(busyText); }
+  try { try { $("cfgmsg").textContent = await fn(); } catch (e) { $("cfgmsg").textContent = t("error") + ": " + tm(e.message); } await loadConfig().catch(() => {}); refreshStatus(); }
+  finally { if (sp) sp.remove(); for (const b of all) b.removeAttribute("aria-disabled"); ACT_BUSY = false; }
+}
+// every field the form reads marks the settings as changed when a person edits it
+(() => {
+  const ids = [...new Set((readForm.toString().match(/\$\("([\w-]+)"\)/g) || []).map((x) => x.slice(3, -2)))];
+  const mark = (ev) => { if (ev.isTrusted) CFG_DIRTY = true; };
+  for (const id of ids) { const el = $(id); if (el) { el.addEventListener("input", mark); el.addEventListener("change", mark); } }
+})();
 $("save").onclick = () => act(async () => {
   const before = currentModel();
   const r = await (await api("/settings", { method: "PUT", body: JSON.stringify(readForm()) })).json();
+  CFG_DIRTY = false; // only after the server accepted it
   await loadConfig(); onModelChosen(before); loadCatalog().catch(() => {}); // the verdicts depend on the saved settings
   return r.message ? t("saved") + " " + tm(r.message) : r.restarted ? t("saved_restart") : t("saved");
-});
-$("start").onclick = () => act(async () => { await post("/engine/start"); showModelInfo(); return t("starting_msg"); });
+}, $("save"), t("saving_msg"));
+$("start").onclick = () => act(async () => { await post("/engine/start"); showModelInfo(); return t("starting_msg"); }, $("start"));
 $("mi-close").onclick = () => $("modelinfo").close();
-$("stop").onclick = () => act(async () => { await post("/engine/stop"); return t("stopped_msg"); });
+$("stop").onclick = () => act(async () => { await post("/engine/stop"); return t("stopped_msg"); }, $("stop"));
 
 // ---------- llama.cpp options for models bigger than the video memory (D140). Nothing here is automatic: the text only suggests.
 const LO_CACHE = ["f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"];
@@ -3804,12 +3875,27 @@ $("chat-form").onsubmit = async (ev) => {
   clearPending(); setNote(skipNote);
   history.push(entry);
   quiet(() => addMsg("user", text, "", entry));
-  BUSY = true; setSend(); announce(t("chat_thinking"));
+  CHAT_CTL = new AbortController(); BUSY = true; setSend(); announce(t("chat_thinking"));
   $("log").setAttribute("aria-busy", "true");
   const out = addMsg("assistant", ".");
   // "pensando": . .. ... . .. ... enquanto a resposta não começa
   let nDots = 1;
-  const dots = () => setInterval(() => { nDots = nDots % 3 + 1; setBody(out, ".".repeat(nDots)); }, 400);
+  // the Buriti palm animation (a small GIF, decorative: the wait is announced by announce()) instead of three dots; the body is replaced by the first piece of the answer
+  // After 2 s the line under the animation says what the wait is: the model being loaded again (it left memory when idle, or it is being switched) or the
+  // message being read; the seconds count up. The server also writes where a wait went (wait_ms, prefill_ms, cached_tokens) in the run log. The timer is
+  // stopped by clearInterval(dotsTimer) when the first word arrives.
+  const dots = () => {
+    setBody(out, "");
+    const lbl = h("div", { class: "hint wait-line", "aria-hidden": "true" });
+    (out.body || out).append(h("img", { class: "thinking", src: "/images/buriti_thinking.gif", alt: "", width: "40", height: "40" }), lbl);
+    const t0 = performance.now();
+    const paint = () => {
+      const s = Math.floor((performance.now() - t0) / 1000);
+      const loading = engineState === "starting" || engineState === "sleeping" || engineState === "stopped";
+      lbl.textContent = s >= 2 ? fmt(t(loading ? "chat_wait_load" : "chat_wait_read"), { s }) : "";
+    };
+    return setInterval(paint, 500);
+  };
   let dotsTimer = dots();
   let acc = "", found = null, thinking = false;
   // speed (D85): estimated from the chunks while generating, exact at the end from the engine's token count
@@ -3820,7 +3906,7 @@ $("chat-form").onsubmit = async (ev) => {
     if (n < 2 || until <= first) return;
     const tps = ((n - 1) / ((until - first) / 1000)).toLocaleString(LANG, { maximumFractionDigits: 1 });
     const secs = ((first - asked0) / 1000).toLocaleString(LANG, { maximumFractionDigits: 1 });
-    speed.textContent = fmt(t("rs_speed"), { tps, n }) + " · " + fmt(t("rs_first"), { secs });
+    speed.textContent = [fmt(t("rs_speed"), { tps, n }), fmt(t("rs_first"), { secs }), engineName()].filter(Boolean).join(" · ");
     if (!speed.isConnected) out.append(speed);
   };
   try {
@@ -3840,7 +3926,7 @@ $("chat-form").onsubmit = async (ev) => {
     // another model may want another shape or size: prepare the kept image again
     const kept = imgAt >= 0 ? history[imgAt]._files.find((x) => x.img) : null;
     if (kept && VISION && kept.file && kept.img.rule !== JSON.stringify(VISION)) kept.img = await prepareImage(kept.file);
-    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })))));
+    const r = await post("/chat", convBody(jsonAnswer.apply(wanted, thinkBody(orgBody({ messages: history.map((m, i) => { const o = { role: m.role, content: composeContent(m) }; if (found && i === asked) o.content = found.context + "\n\n" + o.content; if (i === imgAt) { const g = m._files.find((x) => x.img).img; o.images = [g.size ? { size: g.size, rgb: g.rgb } : { grid: g.grid, tiles: g.tiles }]; } if (heard && i === heard.at) o.audios = [heard.audio.b64]; return o; }) })))), CHAT_CTL.signal);
     // D234: the server left the oldest messages out because the conversation does not fit the context; say so (seen and announced)
     const cut = +(r.headers.get("x-buriti-context-dropped") || 0);
     if (cut > 0) announce(fmt(t("ctx_dropped"), { n: cut }));
@@ -3893,18 +3979,37 @@ $("chat-form").onsubmit = async (ev) => {
     showSpeed(used || chunks, last);
     speed.removeAttribute("aria-hidden");
   } catch (e) {
+    if (CHAT_CTL && CHAT_CTL.signal.aborted) {
+      // stopped by the person: what was written so far stays as the answer (the connection is closed, so the engine stops too)
+      clearInterval(dotsTimer);
+      if (acc) {
+        const part = { role: "assistant", content: acc };
+        history.push(part); out.entry = part;
+        showRich(out, acc); addTools(out);
+        out.append(h("div", { class: "hint", id: "stopped-note" }, t("chat_stopped_note")));
+        showSpeed(used || chunks, last); speed.removeAttribute("aria-hidden");
+      } else {
+        setBody(out, t("chat_stopped")); history.pop();
+        if (!$("input").value) $("input").value = text;
+        for (const a of files) PENDING.push(a);
+        renderAttach();
+      }
+      announce(t("chat_stopped"));
+    } else {
     setBody(out, t("error") + ": " + tm(e.message)); out.classList.add("err"); history.pop();
     // devolve o texto e os arquivos de texto ao campo, para o usuário não perder o que já anexou
     if (!$("input").value) $("input").value = text;
     for (const a of files) PENDING.push(a);
     renderAttach();
+    }
   }
   clearInterval(dotsTimer);
-  if (!acc && !out.classList.contains("err")) setBody(out, "…"); // resposta vazia
-  BUSY = false; setSend(); $("log").removeAttribute("aria-busy");
+  if (!acc && !out.classList.contains("err") && !(CHAT_CTL && CHAT_CTL.signal.aborted)) setBody(out, "…"); // resposta vazia
+  CHAT_CTL = null; BUSY = false; setSend(); $("log").removeAttribute("aria-busy");
   await saveChat();
   refreshStatus();
 };
+$("stopgen").onclick = () => { if (CHAT_CTL) CHAT_CTL.abort(); };
 $("input").addEventListener("input", updateMeter);
 $("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("chat-form").requestSubmit(); } };
 

@@ -1,0 +1,141 @@
+# Buriti "validate-helpme": MANUAL ONLY (workflow_dispatch). It never runs on a push or a pull request, so it cannot affect ci.yml.
+#
+# What it adds: the "Help us" battery (src/helpme/, the page the user starts from the Help screen) had never run in CI. This workflow builds
+# the RELEASE program, starts it on 127.0.0.1 (free port chosen at run time, temporary data folder and key file), asks the battery over its
+# own routes (tools/ci-helpme.js: POST /api/helpme/start, GET /api/helpme/status until it ends, GET /api/helpme/report) to download ONE small
+# catalog model (default qwen3-0.6b; the program checks the SHA-256 of its catalog) and run, and puts the full report in the CI report block
+# as the section `helpme`. The report keeps the machine block (kernel path, NEON mode, repacked kernels, NEON attention, switches set) and
+# ALL items of section "Models", including the `variants` step (src/helpme/steps/variants.rs: a model whose answers differ from the golden is
+# rerun once per kernel switch), plus one summary line per model. Runner CPU model and extensions, free RAM and free disk at the start are
+# recorded as plain facts. Same three runners as validate-firstrun: Linux x86-64, Linux ARM64, macOS Apple Silicon.
+#
+# Inputs: model_ids (catalog ids, comma separated; unknown ids are refused before anything starts), llama (default false: the comparison with
+# llama.cpp; when true tools/ci-llama.js prepares the ONE pinned package of tools/llama-cpp-ci-manifest.txt, SHA-256 and size checked, tar
+# listed first, and hands it to the program as BURITI_ENGINE; only llama-server is started, on 127.0.0.1), gpu (default false), clip (default
+# false), mlx_download (MLX catalog ids, macOS only; the program refuses them elsewhere), timeout_min (default 90).
+#
+# Security (same rules as ci.yml and validate-firstrun.yml; CLAUDE.md): contents: read, no secrets, only official GitHub actions pinned by
+# commit hash (copied from validate-firstrun.yml), a timeout on the job and on every long step, no cache (not even of models), no artifact
+# upload. NOTHING third-party is executed unless the input llama is true (then only the pinned llama.cpp package, as the compare-llama-*
+# workflows do). The only downloads are the GGUF DATA file(s) fetched by the program itself and checked against the SHA-256 of its catalog.
+# Disk: 14 GB on every runner: about 5 GB for the release build and the model. macOS has about 7 GB of RAM: keep the models tiny there.
+# NOT RUN ON A REAL RUNNER YET.
+name: validate-helpme
+
+on:
+  workflow_dispatch:
+    inputs:
+      model_ids:
+        description: "Catalog ids of the models to download and test, comma separated (default: one small model). Unknown ids are refused"
+        type: string
+        default: "qwen3-0.6b"
+      llama:
+        description: "Also run the comparison with llama.cpp (the one pinned package of the manifest; off by default)"
+        type: boolean
+        default: false
+      gpu:
+        description: "Also run the GPU step (standard runners have no real GPU: expect SKIPPED)"
+        type: boolean
+        default: false
+      clip:
+        description: "Also install and test the photo search model (CLIP)"
+        type: boolean
+        default: false
+      mlx_download:
+        description: "MLX catalog ids to download and test, comma separated (macOS only; empty = none)"
+        type: string
+        default: ""
+      timeout_min:
+        description: "Minutes the battery may run before the driver stops it (a number, 5 to 300)"
+        type: string
+        default: "90"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-helpme-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  helpme:
+    name: ${{ matrix.name }}
+    # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64 (Help us battery)", os: ubuntu-latest }
+          - { name: "Linux ARM64 (Help us battery)", os: ubuntu-24.04-arm }
+          - { name: "macOS Apple Silicon (Help us battery)", os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Stable Rust (rustup already ships on the image)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+      - name: Record versions and the machine
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          { rustc --version; rustc -vV; cargo --version; node --version; df -Pk . | tail -1; id -u; } | tee ci-out/versions.txt
+      - name: Node tests of the driver and of the report sections (no program needed)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: node tools/ci-report.js run node_helpme_tests -- node --test tools/ci-helpme.test.js
+      - name: Build the RELEASE program (the one under test)
+        if: always()
+        timeout-minutes: 60
+        shell: bash
+        run: node tools/ci-report.js run build_release -- cargo build --release --locked
+      - name: The Help us battery over its own routes (see the header of tools/ci-helpme.js)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 140
+        shell: bash
+        env:
+          BURITI_BIN: target/release/buriti
+          IN_MODELS: ${{ inputs.model_ids }}
+          IN_LLAMA: ${{ inputs.llama }}
+          IN_GPU: ${{ inputs.gpu }}
+          IN_CLIP: ${{ inputs.clip }}
+          IN_MLX: ${{ inputs.mlx_download }}
+          IN_TIMEOUT: ${{ inputs.timeout_min }}
+        run: |
+          if [ ! -f target/release/buriti ]; then echo "SKIPPED: there is no release executable (the build failed)."; exit 0; fi
+          # the inputs are text: only plain, checked values go on the command line (the driver checks the ids again)
+          case "$IN_MODELS" in ''|*[!a-z0-9._,\ -]*) IN_MODELS="qwen3-0.6b" ;; esac
+          case "$IN_MLX" in *[!a-z0-9._,\ -]*) IN_MLX="" ;; esac
+          case "$IN_TIMEOUT" in ''|*[!0-9]*) IN_TIMEOUT=90 ;; esac
+          if [ "$IN_TIMEOUT" -lt 5 ] || [ "$IN_TIMEOUT" -gt 300 ]; then IN_TIMEOUT=90; fi
+          case "$IN_LLAMA" in true) LL=true ;; *) LL=false ;; esac
+          case "$IN_GPU" in true) GP=true ;; *) GP=false ;; esac
+          case "$IN_CLIP" in true) CL=true ;; *) CL=false ;; esac
+          df -Pk . | tail -1
+          node tools/ci-report.js run helpme_run -- node tools/ci-helpme.js --bin target/release/buriti --out ci-out --models "$IN_MODELS" --llama "$LL" --gpu "$GP" --clip "$CL" --mlx-download "$IN_MLX" --timeout-min "$IN_TIMEOUT"
+      - name: CI report (log block, job summary, files)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: ${{ matrix.name }}
+        run: node tools/ci-report.js report
+      # Artifact upload stays DISABLED, as in ci.yml: no upload action is used and a commit hash cannot be verified offline.
+      - name: Fail the job only if the build or the driver's own tests failed (a failed step of the battery is a finding and is in the report)
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_REQUIRED: build_release,node_helpme_tests
+        run: node tools/ci-report.js gate

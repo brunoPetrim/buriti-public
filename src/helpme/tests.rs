@@ -1047,3 +1047,22 @@ async fn the_speed_round_counts_the_text_pieces_of_the_stream() {
     assert_eq!(sp.pieces, 40, "{sp:?}"); // the fake server sends 40 pieces and says 40 tokens
     assert!(sp.round_line().starts_with("40 tokens generated in ") && sp.round_line().ends_with("(40 text pieces)"), "{}", sp.round_line());
 }
+
+/// A53-GOLDEN: the comparison keeps what a report needs to tell a near-tie from an error without a second run: the two tokens, the gap between
+/// them as each side saw it and where the drift was largest.
+#[test]
+fn a53_the_comparison_keeps_the_gap_and_the_tokens_at_the_divergence() {
+    use super::golden::{compare_tokens, Tok};
+    let t = |k: &str, lp: f64, top: &[(&str, f64)]| Tok { k: k.to_string(), lp, top: top.iter().map(|(a, b)| (a.to_string(), *b)).collect() };
+    let g = vec![t("a", -0.1, &[("a", -0.1)]), t("b", -0.9, &[("b", -0.9), ("c", -1.2)]), t("x", -0.5, &[("x", -0.5), ("y", -0.8)])];
+    let r = vec![t("a", -0.3, &[("a", -0.3)]), t("b", -0.9, &[("b", -0.9), ("c", -1.2)]), t("y", -0.6, &[("y", -0.6), ("x", -0.63)])];
+    let c = compare_tokens("p", &g, &r);
+    assert_eq!(c.first_divergence, Some(2));
+    assert_eq!(c.diverged_tokens, Some(("x".to_string(), "y".to_string())));
+    assert_eq!(c.max_drift_at, Some(0));
+    let gap = c.gap.expect("a gap");
+    assert!((gap - 0.03).abs() < 1e-3, "the smaller of the two gaps (0.3 and 0.03): {gap}");
+    assert!(c.near_tie);
+    let same = compare_tokens("p", &g, &g);
+    assert!(same.diverged_tokens.is_none() && same.gap.is_none());
+}

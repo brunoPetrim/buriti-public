@@ -1,7 +1,7 @@
 // perf-arm (round a37, part A): the driver, the analysis and the report section `arm_perf` of the manual workflow .github/workflows/perf-arm.yml.
-//   node tools/ci-perf-arm.js run [--out ci-out] [--data <dir>] [--rounds 5] [--cool 4] [--candidates all|id,id] [--bin target/debug/buriti] [--diag true]
-//        downloads the pinned llama.cpp (SHA-256 checked, tools/ci-llama.js) and the Qwen 2.5 0.5B Q4_K_M file (SHA-256 checked against
-//        tools/ci-compare-models.json), then, ROUND BY ROUND and in a rotating order, runs llama-bench once and the own engine once per
+//   node tools/ci-perf-arm.js run [--out ci-out] [--data <dir>] [--rounds 5] [--cool 4] [--candidates all|id,id] [--model <id>[:FORMAT]] [--bin target/debug/buriti] [--diag true]
+//        downloads the pinned llama.cpp (SHA-256 checked, tools/ci-llama.js) and the model file (default Qwen 2.5 0.5B Q4_K_M; --model picks
+//        another chat entry of tools/ci-compare-models.json, SHA-256 checked, an unknown id or format is refused), then, ROUND BY ROUND and in a rotating order, runs llama-bench once and the own engine once per
 //        configuration (the baseline, a second baseline that measures the noise of the job itself, and one configuration per candidate: an
 //        environment switch or a setting), each in its OWN process. Writes <out>/perf_arm.json (raw numbers only).
 //   node tools/ci-perf-arm.js plan --oses ubuntu-24.04-arm,macos-15     prints matrix=<json> (for $GITHUB_OUTPUT): one job per runner
@@ -32,7 +32,9 @@ const POSITIVE_FRACTION = 0.8; // this share of the rounds must go the same way 
 
 // The environment variables that change the engine on purpose. The job refuses to start when any of them is already set (the baseline would
 // not be a baseline), and every configuration sets only its own.
-const SWITCH_VARS = ["BURITI_ARM_PREFETCH", "BURITI_SPIN_POOL_US", "BURITI_DECODE_ROWS", "BURITI_ARM_DECODE_ILP", "BURITI_M1_TILE", "BURITI_NEON_MODE", "BURITI_DIAG", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_FORCE_GENERIC", "BURITI_FLOAT_ACT"];
+const SWITCH_VARS = ["BURITI_ARM_PREFETCH", "BURITI_SPIN_POOL_US", "BURITI_DECODE_ROWS", "BURITI_ARM_DECODE_ILP", "BURITI_M1_TILE", "BURITI_NEON_MODE", "BURITI_DIAG", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_FORCE_GENERIC", "BURITI_FLOAT_ACT",
+  // the switches of the named-only candidates (SWITCH_CANDIDATES below); each name was checked against the Rust source (src/native/*.rs)
+  "BURITI_ARM_REPACK_ALL", "BURITI_NO_NEON_ATTN", "BURITI_NEON_ATTN", "BURITI_NO_Q41_BLOCKED", "BURITI_NO_IQ_WIDE", "BURITI_IQ_WIDE", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_PREFILL_BATCH"];
 
 // The configurations. `base` = the configuration the candidate is compared with (the same job, the same round). `identical`: the answer of the
 // engine to IDENTITY_PROMPT must equal the baseline's byte for byte (every kernel candidate is written to give the same bits); the KV cache
@@ -59,7 +61,47 @@ const CANDIDATES = [
 const DIAG_CANDIDATES = [
   { id: "ilp_tile", title: "diagnostic: ILP + M1 tile only (BURITI_ARM_DECODE_ILP=1, BURITI_M1_TILE=1)", env: { BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo minus prefetch and spin pool: if this one gives a different answer, the interaction is between the ILP split and the tile" },
   { id: "no_ilp", title: "diagnostic: prefetch 1 + M1 tile + spin pool 50 us, no ILP", env: { BURITI_ARM_PREFETCH: "1", BURITI_M1_TILE: "1", BURITI_SPIN_POOL_US: "50" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo minus the ILP split: if this one gives the same answer as the baseline, the ILP split is part of the interaction" },
+  { id: "pf_ilp_tile", title: "diagnostic: prefetch 1 + ILP + M1 tile (no spin pool)", env: { BURITI_ARM_PREFETCH: "1", BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo minus the spin pool: if this one gives the other answer on the Mac, the spin pool is not the cause" },
+  { id: "spin_ilp_tile", title: "diagnostic: spin pool 50 us + ILP + M1 tile (no prefetch)", env: { BURITI_SPIN_POOL_US: "50", BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo minus prefetch: prefetch is a hint that changes no value, so this one should equal the baseline; if it does not, the spin pool with the F=1 kernels is the pair" },
+  { id: "pf_spin", title: "diagnostic: prefetch 1 + spin pool 50 us (no ILP, no tile)", env: { BURITI_ARM_PREFETCH: "1", BURITI_SPIN_POOL_US: "50" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the combo without the kernel variants: both are value-neutral by construction; a different answer here would point at the spin pool claiming rows twice or missing one when prefetch changes the timing" },
+  { id: "combo_twice", title: "diagnostic: the combo again (answer stability of the same configuration)", env: { BURITI_ARM_PREFETCH: "1", BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1", BURITI_SPIN_POOL_US: "50" }, base: "baseline", metric: "both", identical: true, diagnostic: true, why: "the same configuration as combo, run again: if its answer changes between two runs, the cause is a race in the spin pool (a nondeterministic answer), not a kernel" },
 ];
+// Switch candidates (a47): the engine's existing default-ON / default-OFF switches, to measure paired speed with the real `model` input (any chat
+// file of tools/ci-compare-models.json: a Q4_K_M, an IQ file ...). Like the diagnostic ones they run ONLY when named, never with candidates=all.
+// `informational: true` + `identical: false` = the switch may change bits (another kernel or summation order), so the answer is not required to equal
+// the baseline and the row never gets a win/loss headline: read the per-metric gains. The rows with identical:true are written to give the same bits
+// (D-notes: blocked Q4_1 "bit-identical to two x4 calls"; IQ wide pass; prefill batch = batch_equals_sequential), so a different answer is a WRONG ANSWER.
+// NOTE: BURITI_NO_Q41_BLOCKED, BURITI_NO_IQ_WIDE and BURITI_NO_REPACK_IQ4NL only act on x86-64 with AVX2 (the ARM runners of this workflow have no
+// such path): there they are control rows, the expected verdict is "no change".
+const SWITCH_CANDIDATES = [
+  { id: "repack_all", title: "old repacking of Q4_K/Q6_K/Q5_0/Q8_0 on cores without i8mm (BURITI_ARM_REPACK_ALL=1)", env: { BURITI_ARM_REPACK_ALL: "1" }, base: "baseline", metric: "both", identical: false, informational: true, named_only: true, why: "informational: it picks other (repacked) kernels, so the summation order may change the answer; since 2026-12-24 these four formats are NOT repacked on cores without i8mm because plain sdot decodes faster (ROADMAP 117): this row shows the size of that choice on the chosen file" },
+  { id: "no_repack", title: "no Q4_K/Q6_K repacking (BURITI_NO_REPACK=1)", env: { BURITI_NO_REPACK: "1" }, base: "baseline", metric: "both", identical: false, informational: true, named_only: true, why: "informational: the unrepacked kernels may sum in another order; shows what the repacked kernels give on this CPU" },
+  { id: "no_neon_attn", title: "scalar attention instead of the NEON one (BURITI_NO_NEON_ATTN=1)", env: { BURITI_NO_NEON_ATTN: "1" }, base: "baseline", metric: "both", identical: false, informational: true, named_only: true, why: "informational: the NEON attention sums in another order than the scalar one (checked to 2e-5 at run time), so bits may differ; shows what the NEON attention is worth. On macOS it is already OFF by default, so this row is a control there" },
+  { id: "neon_attn_on", title: "NEON attention on, with the run-time check (BURITI_NEON_ATTN=1)", env: { BURITI_NEON_ATTN: "1" }, base: "baseline", metric: "both", identical: false, informational: true, named_only: true, why: "informational: on macOS the NEON attention is OFF by default (the SEA-LION defect is still open), this row measures its speed there; on Linux ARM64 it is already ON, so the row is a control" },
+  { id: "no_q41_blocked", title: "no blocked Q4_1 kernel (BURITI_NO_Q41_BLOCKED=1)", env: { BURITI_NO_Q41_BLOCKED: "1" }, base: "baseline", metric: "prefill", identical: true, named_only: true, why: "the blocked Q4_1 kernel is bit-identical to two x4 calls and to 8 single calls; x86-64 AVX2 only, so on ARM this is a control row (expected: no change)" },
+  { id: "no_iq_wide", title: "IQ prefill in passes of 8 (BURITI_NO_IQ_WIDE=1)", env: { BURITI_NO_IQ_WIDE: "1" }, base: "baseline", metric: "prefill", identical: true, named_only: true, why: "the wide pass of the IQ formats (32 activations) gives the same sums as passes of 8 by construction; x86-64 AVX2 only, so on ARM this is a control row (expected: no change); it only means something with an IQ file" },
+  { id: "no_repack_iq4nl", title: "IQ4_NL not repacked (BURITI_NO_REPACK_IQ4NL=1)", env: { BURITI_NO_REPACK_IQ4NL: "1" }, base: "baseline", metric: "prefill", identical: false, informational: true, named_only: true, why: "informational: the repacked IQ4_NL kernel may sum in another order; x86-64 AVX2 only (ARM never repacks it), so on ARM this is a control row; it only means something with an IQ4_NL file" },
+  { id: "prefill_batch1", title: "prefill one token at a time (BURITI_PREFILL_BATCH=1)", env: { BURITI_PREFILL_BATCH: "1" }, base: "baseline", metric: "prefill", identical: true, named_only: true, why: "the batched prefill is proven identical to the token-by-token one (batch_equals_sequential, KV bytes included), so the answer must equal the baseline; the row shows what batching is worth on this CPU (expected: a clear loss)" },
+];
+// every candidate that may run, in the order of the report: the ones of candidates=all, then the named-only ones
+const NAMED_ONLY = () => DIAG_CANDIDATES.concat(SWITCH_CANDIDATES);
+
+// the model the job measures: "<id>" or "<id>:<FORMAT>" of tools/ci-compare-models.json (chat models only; every file there carries a SHA-256
+// that tools/check-ci-hashes.js keeps equal to src/catalog.rs). An unknown id or format is refused; the default is the model of the first jobs.
+function resolveModel(models, arg) {
+  const s = String(arg || "").trim() || MODEL_ID + ":" + MODEL_FORMAT;
+  if (!/^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9_]{1,16})?$/.test(s)) throw new Error("--model must look like <id> or <id>:<FORMAT>, got " + JSON.stringify(s.slice(0, 80)));
+  const [id, fmt] = s.split(":");
+  const m = Object.prototype.hasOwnProperty.call(models || {}, id) ? models[id] : null;
+  if (!m || m.kind !== "chat") throw new Error("unknown model id: " + id + "; chat models known: " + Object.keys(models || {}).filter((k) => models[k].kind === "chat").join(", "));
+  const formats = Object.keys(m.files || {});
+  const format = fmt || (formats.includes("Q4_K_M") ? "Q4_K_M" : formats[0]);
+  if (!Object.prototype.hasOwnProperty.call(m.files || {}, format)) throw new Error("model " + id + " has no file " + format + "; known: " + formats.join(", "));
+  const spec = m.files[format];
+  if (!spec || !/^[0-9a-f]{64}$/.test(String(spec.sha256 || ""))) throw new Error("model " + id + " " + format + " has no SHA-256 in tools/ci-compare-models.json: refused");
+  return { id, format, spec };
+}
+
 // the switches of the ignored test bench_repack for the second run (all kernel candidates together)
 const BENCH_REPACK_CAND_ENV = { BURITI_ARM_PREFETCH: "2", BURITI_ARM_DECODE_ILP: "1", BURITI_M1_TILE: "1" };
 // the same test once per switch (2026-12-23): the three switches together gave 1.3 to 1.7 times on Q8_0 and Q5_0 with several activations, and the
@@ -140,7 +182,7 @@ function analyze(raw) {
   const noise = { prefill: noiseOf("prefill"), generation: noiseOf("generation") };
   const text = (id) => (cfgs.get(id) || {}).text;
   const out = [];
-  for (const cand of CANDIDATES.concat(DIAG_CANDIDATES.filter((d) => cfgs.has(d.id)))) {
+  for (const cand of CANDIDATES.concat(NAMED_ONLY().filter((d) => cfgs.has(d.id)))) {
     const c = cfgs.get(cand.id);
     const base = cfgs.get(cand.base);
     const row = { id: cand.id, title: cand.title, why: cand.why, base: cand.base, target: cand.metric, informational: !!cand.informational };
@@ -149,7 +191,9 @@ function analyze(raw) {
     if (!base || base.status !== "ok") { out.push({ ...row, status: "no base", why_failed: "the base configuration " + cand.base + " did not run" }); continue; }
     row.status = "measured";
     // did the program report the switch? (the line "[native] experimental switches ON" of src/native/armperf.rs)
-    row.switch_seen = !Object.keys(cand.env || {}).some((k) => k.startsWith("BURITI_ARM_") || k === "BURITI_SPIN_POOL_US" || k === "BURITI_DECODE_ROWS" || k === "BURITI_M1_TILE") || !!c.switches_line;
+    // only the five variables of src/native/armperf.rs are announced in that line (BURITI_ARM_REPACK_ALL and the others are not)
+    const ANNOUNCED = ["BURITI_ARM_PREFETCH", "BURITI_ARM_DECODE_ILP", "BURITI_SPIN_POOL_US", "BURITI_DECODE_ROWS", "BURITI_M1_TILE"];
+    row.switch_seen = !Object.keys(cand.env || {}).some((k) => ANNOUNCED.includes(k)) || !!c.switches_line;
     row.same_answer = cand.identical ? (typeof c.text === "string" && c.text === text(cand.base)) : null;
     if (row.same_answer === false) row.answer_diff = answerDiff(text(cand.base), c.text);
     for (const metric of ["prefill", "generation"]) {
@@ -197,7 +241,8 @@ function repackSingles(baseLog, logs) {
 }
 
 const NOT_COVERED_PERF_ARM = [
-  "One model (Qwen 2.5 0.5B Q4_K_M) and one prompt shape (a prompt of about 560 tokens, 64 generated tokens): a candidate that wins here is not proven on a 7B model or on another family.",
+  "One model file per job (the one named at the top of the section; the default is Qwen 2.5 0.5B Q4_K_M) and one prompt shape (a prompt of about 560 tokens, 64 generated tokens): a candidate that wins on one file is not proven on a 7B model, on another quantization or on another family.",
+  "The switches that only act on x86-64 with AVX2 (no_q41_blocked, no_iq_wide, no_repack_iq4nl) are control rows on the ARM runners: they cannot show a gain there.",
   "Shared, noisy virtual machines (plus or minus 20% between jobs): only the paired comparison INSIDE one job is meaningful, and a result needs a second job before it is trusted (docs/CI.md).",
   "The Apple M1 runner is virtual and has no i8mm; the Linux ARM64 runner is a Neoverse N2 with i8mm. A real phone, a Graviton or an M2 and later may behave differently.",
   "The per-phase lines (BURITI_DIAG=1) cost a little speed: they explain where the time goes, they are never a speed figure.",
@@ -223,7 +268,7 @@ function readPerfArm(dir) {
   } catch (_) {}
   return {
     status: "measured",
-    model: raw.model, machine: raw.machine, llama_cpp: raw.llama_cpp, conditions: raw.conditions, rounds: raw.rounds,
+    model: raw.model, model_file: raw.model_file || null, machine: raw.machine, llama_cpp: raw.llama_cpp, conditions: raw.conditions, rounds: raw.rounds,
     rules: { min_gain_pct: MIN_GAIN_PCT, noise_multiplier: NOISE_MULT, noise_floor_pct: NOISE_FLOOR_PCT, min_rounds: MIN_ROUNDS, positive_fraction: POSITIVE_FRACTION },
     noise_pct: a.noise_pct,
     baseline: summaryOf(raw, "baseline"), baseline_dotprod: summaryOf(raw, "baseline_dotprod"),
@@ -248,7 +293,8 @@ function renderMd(L, s) {
   if (!s || s.status === "not run") return;
   L.push("## ARM performance candidates (perf-arm)");
   if (s.status !== "measured") { L.push(`${s.status}${s.why ? ": " + s.why : ""}`); L.push(""); return; }
-  L.push(`Model ${s.model}; llama.cpp ${s.llama_cpp && s.llama_cpp.tag}; ${s.rounds} interleaved rounds; ${s.conditions}`);
+  const mf = s.model_file;
+  L.push(`Model ${s.model}${mf ? ` (file ${mf.file}, ${typeof mf.bytes === "number" ? (mf.bytes / 2 ** 20).toFixed(1) + " MiB" : "size unknown"}, SHA-256 ${String(mf.sha256 || "?").slice(0, 16)}...)` : " (file size not recorded)"}; llama.cpp ${s.llama_cpp && s.llama_cpp.tag}; ${s.rounds} interleaved rounds; ${s.conditions}`);
   L.push(`Noise of THIS job (the baseline against itself, half the spread of its per-round gains): prefill ${s.noise_pct.prefill === null ? "?" : "+-" + s.noise_pct.prefill + "%"}, generation ${s.noise_pct.generation === null ? "?" : "+-" + s.noise_pct.generation + "%"}. A win needs a median gain of at least max(${s.rules.min_gain_pct}%, ${s.rules.noise_multiplier} x noise) with ${Math.round(s.rules.positive_fraction * 100)}% of the rounds agreeing, and the same answer as the baseline. **One job is never enough: the owner needs the same verdict in two jobs (docs/CI.md).**`);
   const b = s.baseline, bd = s.baseline_dotprod;
   const vs = (x) => (x && x.n ? x.median_pct + "% of llama.cpp" : "?");
@@ -304,7 +350,7 @@ const log = (...x) => console.log("[perf-arm]", ...x);
 function pickCandidates(arg) {
   if (!arg || arg === "all") return CANDIDATES.slice();
   const want = arg.split(",").map((x) => x.trim()).filter(Boolean);
-  const pool = CANDIDATES.concat(DIAG_CANDIDATES);
+  const pool = CANDIDATES.concat(NAMED_ONLY());
   const bad = want.filter((w) => !pool.some((c) => c.id === w));
   if (bad.length) throw new Error("unknown candidate(s): " + bad.join(", ") + "; known: " + pool.map((c) => c.id).join(", "));
   return pool.filter((c) => want.includes(c.id));
@@ -348,7 +394,7 @@ async function runMain(a) {
   // llama.cpp (verified) and the model file (verified)
   let llama;
   const llamaDir = arg("llama-dir", "");
-  if (llamaDir) llama = { root: path.resolve(llamaDir), bench: L.findBinary(llamaDir, "llama-bench"), tag: "b13526", sha256_verified: false };
+  if (llamaDir) llama = { root: path.resolve(llamaDir), bench: L.findBinary(llamaDir, "llama-bench"), tag: "b13683", sha256_verified: false };
   else {
     const dl = fs.mkdtempSync(path.join(dataDir, "dl-"));
     const prep = await L.prepareLlama({ manifestPath: path.join(__dirname, "llama-cpp-ci-manifest.txt"), outDir: path.join(dataDir, "llama"), downloadDir: dl, log });
@@ -356,10 +402,13 @@ async function runMain(a) {
     CR.noteData(outDir, "llama.cpp " + prep.tag, "verified", `${prep.asset}, SHA-256 ${prep.sha256}`);
   }
   if (!llama.bench) throw new Error("llama-bench not found in the package");
-  const spec = CR.loadModels().models[MODEL_ID].files[MODEL_FORMAT];
+  const chosen = resolveModel(CR.loadModels().models, arg("model", ""));
+  const spec = chosen.spec;
   const home = path.join(dataDir, "home");
   fs.mkdirSync(path.join(home, "models"), { recursive: true });
-  const modelFile = await CR.fetchFile(spec, path.join(home, "models", spec.file), outDir, `${MODEL_ID} ${MODEL_FORMAT}`);
+  const modelFile = await CR.fetchFile(spec, path.join(home, "models", spec.file), outDir, `${chosen.id} ${chosen.format}`);
+  let modelBytes = spec.bytes || null;
+  try { modelBytes = fs.statSync(modelFile).size; } catch (_) {}
 
   const withApp = async (cfg, extraEnv, fn) => {
     const app = new CR.OwnApp({ exe, home, threads, env: { ...cfg.env, ...extraEnv } });
@@ -420,7 +469,7 @@ async function runMain(a) {
   }
 
   const raw = {
-    schema: SCHEMA, generated_with: "tools/ci-perf-arm.js", model: `${MODEL_ID} ${MODEL_FORMAT}`, rounds, threads,
+    schema: SCHEMA, generated_with: "tools/ci-perf-arm.js", model: `${chosen.id} ${chosen.format}`, model_file: { file: spec.file, bytes: modelBytes, sha256: spec.sha256 }, rounds, threads,
     machine: { platform: process.platform, arch: process.arch, cpus: os.cpus().slice(0, 1).map((c) => c.model) },
     llama_cpp: { tag: llama.tag, sha256_verified: llama.sha256_verified, asset: llama.asset || null, sha256: llama.sha256 || null, devices: "llama-bench default (CPU build)" },
     conditions: `own engine through /v1/completions, one fresh process per configuration and round (prompt of about 560 tokens, ${genTokens} generated tokens, temperature 0); llama-bench -p 512 -n ${genTokens} -r 1 -t ${threads}; ${rounds} rounds ${cool} s apart, the configurations in a rotating order; development build`,
@@ -461,7 +510,7 @@ function selfTest() {
 }
 
 module.exports = {
-  SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
+  SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
   median, gainsPct, noisePct, judge, analyze, repackTable, readPerfArm, renderMd, pickCandidates, planConfigs, rotate, runMain, planMatrix, RUNNERS,
 };
 

@@ -57,6 +57,9 @@ pub(crate) mod glm_next;
 // Ling-3.0-tiny (`bailingmoe3`, experimental: KDA + MLA + sigmoid MoE with expert groups): loader, forward and session state in their own file.
 #[path = "bailing3/mod.rs"]
 pub(crate) mod bailing3;
+// Inkling 2 (`inkling2`, `inkling2_loop` with loop.count 1; experimental): loader, forward and session state in their own file tree (round a46, stage 1).
+#[path = "inkling2/mod.rs"]
+pub(crate) mod inkling2;
 /// DeepSeek-V2 (MLA) against a naive f64 reference on a synthetic model.
 #[cfg(test)]
 #[path = "deepseek2/ds2_tests.rs"]
@@ -145,6 +148,14 @@ mod lora_peft_tests;
 #[cfg(test)]
 #[path = "mxfp4_tests.rs"]
 pub(crate) mod mxfp4_tests;
+/// NVFP4 weights (`nvfp4.rs`, ggml 40): hand-worked blocks, the kernels of 1, 4 and 8 activations, the GGUF reading, planted defects.
+#[cfg(test)]
+#[path = "nvfp4_tests.rs"]
+mod nvfp4_tests;
+/// Q1_0, Q2_0 and PTQ1_0 weights (`lowbit.rs`): hand-computed blocks, the kernels of 1, 4 and 8 activations, a tiny model.
+#[cfg(test)]
+#[path = "lowbit_tests.rs"]
+mod lowbit_tests;
 /// Prefetch hint, bounded expert cache and lazy repack of the routed experts of a MoE (ROADMAP item 49), all off by default.
 #[path = "moe_stream.rs"]
 pub(crate) mod moe_stream;
@@ -553,6 +564,8 @@ pub struct Model {
     glm: Option<glm_dsa::GlmDsa>,
     /// Ling-3.0-tiny (`bailingmoe3`): weights and shape; `Some` switches `forward*` to `bailing3/mod.rs` (then `layers` is empty)
     bl3: Option<bailing3::Bl3>,
+    /// Inkling 2 (`inkling2`): weights and shape; `Some` switches `forward*` to `inkling2/mod.rs` (then `layers` is empty)
+    ink: Option<inkling2::Ink>,
     /// DeepSeek-V4.1 (experimental): bound weights; `Some` switches `forward*` to `dsv41/wire.rs` (then `layers` is empty)
     ds41: Option<super::dsv41::Dsv41>,
     /// Nemotron-H (experimental): weights and layer kinds; `Some` switches `forward*` to `nemotron_h/nh.rs` (then `layers` is empty)
@@ -752,7 +765,7 @@ impl Model {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer") && too_big_to_copy(g.mmap.len());
+        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
         if repack && by_size {
             eprintln!("[native] not repacking the weights: the model file is larger than half of the RAM. The model runs from the file, more slowly.");
         }
@@ -785,6 +798,10 @@ impl Model {
         }
         if arch == "bailingmoe3" {
             return bailing3::load(g, repack);
+        }
+        // Inkling 2 (a46, stage 1: no loop yet; `inkling2_loop` with loop.count > 1 is refused by the loader)
+        if arch == "inkling2" || arch == "inkling2_loop" {
+            return inkling2::load(g, repack, &arch);
         }
         if arch == "nemotron_h" || arch == "nemotron_h_moe" {
             return nh::load(g, repack, &arch);
@@ -1268,6 +1285,7 @@ impl Model {
             ds2: None,
             glm: None,
             bl3: None,
+            ink: None,
             ds41: None,
             nh: None,
             kv_q8: std::sync::atomic::AtomicBool::new(false),
@@ -1384,7 +1402,7 @@ impl Model {
     /// Can this model keep its KV cache as 8-bit blocks? Needs `head_dim` a multiple of 32 and the plain attention of
     /// `forward*` here or in StarCoder2 (Qwen3.5 and gpt-oss keep the f16 cache).
     pub fn supports_kv_q8(&self) -> bool {
-        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some())
+        kvq8::eligible(self.cfg.head_dim, self.q35.is_some() || self.q4x.is_some() || self.oss.is_some() || self.ds2.is_some() || self.lag.is_some() || self.glm.is_some() || self.bl3.is_some() || self.ink.is_some() || self.g4.is_some() || self.ds41.is_some() || self.nh.is_some())
     }
 
     /// Chooses the KV cache type of the sessions created from now on: `"q8_0"` = 8-bit blocks, anything else = f16 (default).
@@ -1406,7 +1424,7 @@ impl Model {
         let kv_dim = c.n_kv * c.head_dim;
         // DeepSeek-V2 (MLA): one K row of `rank + rope` values per position and layer holds the whole cache (`v` stays empty)
         let mla_dim = self.ds2.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.glm.as_ref().map_or(0, |d| d.dims.cache_dim()) + self.bl3.as_ref().map_or(0, |b| b.dims.cache_dim());
-        let f16_len = |i: usize| if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !q8 && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
+        let f16_len = |i: usize| if let Some(ik) = &self.ink { ik.kv_len(i, ctx) } else if let Some(g4) = &self.g4 { if q8 { 0 } else { g4.kv_len(i, ctx) } } else if mla_dim > 0 { if self.has_kv(i) { ctx * mla_dim } else { 0 } } else if let Some(q) = self.q35.as_ref() { if !q8 && self.has_kv(i) { q.kv_rows(i, ctx) * kv_dim } else { 0 } } else if !q8 && self.has_kv(i) { ctx * kv_dim } else { 0 };
         let q8_len = |i: usize| if q8 && self.has_kv(i) { ctx * kv_dim / kvq8::QB } else { 0 };
         Session {
             stash: None,
@@ -1415,14 +1433,15 @@ impl Model {
             cache_owner: 0,
             lora_key: self.lora_key(),
             spans: Vec::new(),
-            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))),
+            rec: self.q35.as_ref().map(|q| qwen35::new_rec(q, ctx)).or_else(|| self.q4x.as_ref().map(|q| q4x::new_rec(q, c.n_embd, ctx))).or_else(|| self.glm.as_ref().and_then(|d| d.next.as_ref()).map(|nx| glm_next::new_rec(nx, ctx))).or_else(|| self.bl3.as_ref().map(|b| bailing3::new_rec(b, ctx))).or_else(|| self.ink.as_ref().map(|k| inkling2::new_rec(k, ctx))).or_else(|| self.nh.as_ref().map(|n| nh::new_rec(n, ctx))),
             ix: (0..c.n_layer).map(|i| vec![0u16; self.q4x.as_ref().map_or(0, |q| q.ix_len(i, ctx))]).collect(),
             g4_base: 0,
             g4_window: self.g4.as_ref().map_or_else(|| self.q35.as_ref().map_or(0, |q| q.ring_window(ctx)), |g| g.ring_window(ctx)),
             ctx,
             // Qwen3.5: only the full-attention layers keep a KV cache
-            k: (0..c.n_layer).map(|i| vec![0u16; f16_len(i)]).collect(),
-            v: (0..c.n_layer).map(|i| vec![0u16; if mla_dim > 0 { 0 } else { f16_len(i) }]).collect(),
+            // Inkling 2 with a loop: one cache per layer VISIT (`n_slots`), not per physical layer
+            k: (0..self.ink.as_ref().map_or(c.n_layer, |k| k.n_slots())).map(|i| vec![0u16; f16_len(i)]).collect(),
+            v: (0..self.ink.as_ref().map_or(c.n_layer, |k| k.n_slots())).map(|i| vec![0u16; if mla_dim > 0 { 0 } else { f16_len(i) }]).collect(),
             stage_io: None,
             tap: None,
             all_hidden: None,
@@ -1563,6 +1582,9 @@ impl Model {
         if self.bl3.is_some() {
             return Err("embeddings are not supported for Ling (bailingmoe3) in the own engine".into());
         }
+        if self.ink.is_some() {
+            return Err("embeddings are not supported for Inkling 2 in the own engine".into());
+        }
         if self.ds41.is_some() {
             return Err("embeddings are not supported for DeepSeek-V4.1 in the own engine".into());
         }
@@ -1607,6 +1629,9 @@ impl Model {
         }
         if self.bl3.is_some() {
             return Err("Ling (bailingmoe3)");
+        }
+        if self.ink.is_some() {
+            return Err("Inkling 2");
         }
         if self.ds41.is_some() {
             return Err("DeepSeek-V4.1");
@@ -1663,6 +1688,10 @@ impl Model {
         if let Some(b) = &self.bl3 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Ling (bailingmoe3)");
             return self.forward_batch_bl3(b, s, tokens, start, want_logits);
+        }
+        if let Some(k) = &self.ink {
+            assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for Inkling 2");
+            return self.forward_batch_ink(k, s, tokens, start, want_logits);
         }
         if let Some(d) = &self.ds41 {
             assert!(embds.is_empty() && hidden.is_none(), "embedding input and hidden states are not supported for DeepSeek-V4.1");
@@ -2149,6 +2178,9 @@ impl Model {
         }
         if let Some(b) = &self.bl3 {
             return self.forward_bl3(b, s, token, pos, want_logits);
+        }
+        if let Some(k) = &self.ink {
+            return self.forward_ink(k, s, token, pos, want_logits);
         }
         if let Some(n) = &self.nh {
             return self.forward_nh(n, s, token, pos, want_logits);
@@ -3692,6 +3724,9 @@ impl Model {
         if self.bl3.is_some() {
             return Err("Ling (bailingmoe3) models run on the CPU only".into());
         }
+        if self.ink.is_some() {
+            return Err("Inkling 2 models run on the CPU only".into());
+        }
         if self.ds41.is_some() {
             return Err("DeepSeek-V4.1 models run on the CPU only".into());
         }
@@ -3888,7 +3923,7 @@ impl Model {
     /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
     /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
     pub(crate) fn spec_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

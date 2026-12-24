@@ -19,6 +19,8 @@ mod gguf_split_tests;
 mod a39_tests; // round a39 security fixes: GGUF array bounds, layer shape check (PARSE-03, PARSE-04)
 mod kernels;
 mod mxfp4;
+mod nvfp4; // NVFP4 weights (ggml 40): UE4M3 sub-block scales + E2M1 nibbles, and the per-expert outer scale (round a47)
+mod lowbit;
 pub(crate) mod lora;
 pub(crate) mod lora_p0;
 mod quant_ik;
@@ -1011,6 +1013,20 @@ fn sse_error(kind: Kind, code: &str, args: &[&str], en: &str, finish: Option<&st
     let mut chunk = chunk_json(kind, &format!("[{en}]"), finish, usage);
     chunk["buriti_error"] = serde_json::from_str(&crate::errcode::coded(code, args, en)).unwrap_or(serde_json::Value::Null);
     Bytes::from(format!("data: {chunk}\n\n"))
+}
+
+/// What the kernels and the attention really use in this process, plus the BURITI_* diagnostic switches that are set (report lines).
+pub(crate) fn kernel_state_lines() -> Vec<String> {
+    let mut v = kernels::state_lines();
+    v.push(vmath::attention_state());
+    // the diagnostic switches that are set (names and short values only; never a path, a key or a folder)
+    let mut set: Vec<String> = std::env::vars()
+        .filter(|(k, _)| k.starts_with("BURITI_") && !["KEY", "HOME", "ENGINE", "DIR", "PATH", "TOKEN", "FILE", "PORT", "TEST", "PLANT", "HF_BASE"].iter().any(|w| k.contains(w)))
+        .map(|(k, val)| format!("{k}={}", val.chars().take(24).collect::<String>()))
+        .collect();
+    set.sort();
+    v.push(if set.is_empty() { "Diagnostic switches set in the environment: none".to_string() } else { format!("Diagnostic switches set in the environment: {}", set.join(" ")) });
+    v
 }
 
 /// Diagnostic only (`BURITI_FORCE_GENERIC=1`, read once per process, environment only: the web interface cannot set it): no SIMD kernels

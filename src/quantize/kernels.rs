@@ -58,6 +58,12 @@ pub fn ggml_id(d: Dtype) -> u32 {
         Dtype::IQ1M => 29,
         Dtype::BF16 => 30,
         Dtype::MXFP4 => 39,
+        // read-only format of `native/nvfp4.rs` (no quantizer; not in `from_ggml_id`)
+        Dtype::NVFP4 => 40,
+        // read-only formats of `native/lowbit.rs` (no quantizer; not in `from_ggml_id`)
+        Dtype::Q1_0 => 41,
+        Dtype::Q2_0 => 42,
+        Dtype::PTQ1_0 => 143,
     }
 }
 

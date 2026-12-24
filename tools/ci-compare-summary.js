@@ -181,7 +181,7 @@ function drafts(M) {
     const cpu = [...pl.cpus].join(" / ");
     sentences.push(`- ${p} (${cpu}; ${[...pl.threads].join("/")} threads): ${rows.length} model(s) (${rows.map((r) => r.title.split(" (")[0]).join(", ")}), prefill ${rg(Math.min(...pf), Math.max(...pf))} and generation ${rg(Math.min(...ge), Math.max(...ge))} of llama.cpp.`);
   }
-  const cond = "Own engine (development build, opt-level 3, no LTO) against llama.cpp b13526 (`llama-bench -p 512 -n 64`, CPU only), same threads, same GitHub-hosted virtual machine, interleaved rounds, medians; a prompt of about 560 tokens for the own engine";
+  const cond = "Own engine (development build, opt-level 3, no LTO) against llama.cpp b13683 (`llama-bench -p 512 -n 64`, CPU only), same threads, same GitHub-hosted virtual machine, interleaved rounds, medians; a prompt of about 560 tokens for the own engine";
   L.push("README (Performance), a paragraph to ADD after the table:");
   L.push("");
   L.push(`> **On GitHub-hosted runners** (shared virtual machines whose CPU varies between runs; measured ${M.dates}). ${cond}. The ratio is the figure to read; the absolute tokens/s of a shared runner are noise.`);

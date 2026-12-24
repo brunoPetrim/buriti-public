@@ -1,4 +1,5 @@
 {
+  "14157587": "MLX ሞዴሎች (ለmacOS ብቻ፣ በእጅ ያነሰ የተሞከሩ)",
   "63200420": "<a href=\"../\">ወደ Buriti መነሻ ገጽ ተመለስ</a> &middot; <a href=\"#top\">ወደ ላይ ተመለስ</a>",
   "70557916": "<strong>Buriti Code</strong>: ከOpenAI ጋር ተኳሃኝ የሆነ API (<code>/v1</code>) እና በ0.6.0 አዲስ ከAnthropic ጋር ተኳሃኝ የሆነ (<code>POST /v1/messages</code>) እና በOllama ቅርጸት ያለ (<code>/api/chat</code>, <code>/api/generate</code> እና ሌሎችም)፣ ሁሉም በ<code>127.0.0.1</code> ላይ፣ በአንድ አገልጋይ ላይ ጎን ለጎን፣ ስለዚህ ለማንኛውም ከሦስቱ የተጻፉ አርታዒዎችና መሣሪያዎች የተጫነውን ሞዴል ለውይይትና ለfill-in-the-middle ራስ-ሙላት መጠቀም ይችላሉ። የመተግበሪያው API ቁልፍ ሁልጊዜ ያስፈልጋል። <a href=\"#code\">ዝርዝሩ ከታች ነው።</a>",
   "72388820": "ፋይሉን ይፈትሹ",
@@ -177,7 +178,6 @@
   "4a8f14b7": "ARM64 ከNEON ጋር",
   "71340b48": "ተተግብሯል፤ በማስመሰል፣ በcross-compilation፣ በሩጫ ጊዜ ራስን መፈተሽ እና ከ2026-12-06 ጀምሮ በCI ውስጥ በእውነተኛ ARM64 ማሽኖች (Linux ARM64 እና ምናባዊ Apple M1) ተረጋግጧል። እዚያ ከllama.cpp ይቀርፋል (Linux ARM64፣ አንድ ሩጫ፦ ፕሮምፕት በማንበብ በግምት 21 እስከ 43% እና በማመንጨት 48 እስከ 53%)፤ በARM ላይ ለፍጥነት llama.cpp የተሻለ ምርጫ ነው፤ ለQ4_K፣ Q6_K፣ Q8_0፣ Q4_0 እና Q5_0 የ0.6.0 አዲስ እንደገና የተጠቀለሉ kernels የተረጋገጡት በማስመሰል ብቻ ነው፦ በARM ሃርድዌር ላይ ምንም አልሮጠም እና ምንም ፍጥነት አይነገርም",
   "53a4c8fc": "የMLX ሞዴል አቃፊዎች (Hugging Face)",
-  "e86ee9a6": "macOS ብቻ፤ በWindows ላይ በሙከራ ፋይሎች፣ በCI ውስጥ በእውነተኛ Qwen3 ሞዴሎች በmacOS runner ላይ፣ እንዲሁም በአንድ Mac ላይ በአንድ Qwen3 ሞዴል በእጅ ተሞክሯል፤ በMac ላይ በእጅ የተሞከረ ሌላ ሞዴል የለም",
   "fd128635": "አይደለም",
   "a6a63185": "GPU",
   "5aed63ce": "አማራጭ፤ በአንድ GPU ተሞክሯል",
@@ -194,9 +194,7 @@
   "37bea4b9": "በጥያቄ keep-alive",
   "96274d34": "ገና አይደለም (በOllama ቅርጸት ያለው API ያለ ውጤት ይቀበለዋል)",
   "09e871c9": "ምስሎች",
-  "c5813ce2": "MLX ሞዴሎች (macOS ብቻ፣ በCI ውስጥ ብቻ የተሞከሩ)",
   "34fbc998": "በmacOS ላይ የራሱ ሞተር ከHugging Face የ<strong>MLX</strong> ሞዴል አቃፊዎችንም ማንበብ ይችላል (<code>mlx-community</code>፦ <code>config.json</code>፣ <code>tokenizer.json</code> እና safetensors)፣ ለQwen 2 / 2.5፣ Qwen 3፣ Llama 3.x፣ Mistral 7B v0.3 እና ለGemma 3 1B የጽሑፍ ሞዴል፣ በ2፣ 3፣ 4፣ 5፣ 6 እና 8-ቢት እና float ክብደቶች (2 እስከ 5 ቢት በትክክል እንደገና ይጠቀለላሉ፤ 6 እና 8 ቢት ወደ 8-ቢት እንደገና ይቀነሳሉ)። llama.cpp ለእነሱ አይጠቀምም እና ምንም ቀያሪ አይሳተፍም፦ አቃፊው በቀጥታ ይነበባል እና ክብደቶቹ ወደ ሞተሩ የራሱ ብሎኮች እንደገና ይጠቀለላሉ (ለ2 እስከ 4 ቢት <code>Q4_1</code>)። በዲስክ ላይ ወዳለ አቃፊ ማመልከት ወይም የHugging Face አድራሻ መለጠፍም ይችላሉ (የተሞከረው በሠራሽ አቃፊዎችና አገልጋዮች ብቻ ነው)። የሞዴሎች ገጽ የMLX ትር በሁሉም ስርዓት ይታያል፣ ነገር ግን እነዚህን ሞዴሎች ማውረድና መጠቀም የሚነቃው በmacOS ላይ ብቻ ነው፤ በሌላ ቦታ አዝራሮቹ ጠፍተዋል እና ምክንያቱን ይናገራሉ። ውርዶች ከተመረጠ ዝርዝር ይመጣሉ እና እያንዳንዱ ፋይል በSHA-256 ይረጋገጣል።",
-  "a4f04fd9": "<strong>ሐቀኛ ሁኔታ:</strong> በWindows ላይ በሙከራ ፋይሎች ተገንብቶ ተሞክሯል። በCI ውስጥ፣ በmacOS Apple Silicon runner ላይ፣ እውነተኛ Qwen3 MLX ሞዴሎች (4-ቢት እና 8-ቢት) ተጭነው ጥያቄ መለሱ፤ አንድ ሞዴል ብቻ (Qwen3 4B Instruct 2507፣ 4-ቢት) በእውነተኛ Mac ላይ፣ Apple M1 Pro ላይ፣ በእጅ ተሠርቷል፣ እዚያም አስተዋይ መልስ ሰጥቶ በድጋሚ ሲሠራ ተመሳሳይ ጽሑፍ ሰጥቷል፤ የ2፣ 3፣ 5 እና 6-ቢት ስፋቶችና የአቃፊና የአድራሻ ማስመጣት በእውነተኛ Mac ላይ አልሠሩም። በጋራ runners ላይ ፍጥነት ይለዋወጣል፣ ትክክለኛነትም (የ4-ቢት MLX ሞዴል ከተመሳሳዩ ሞዴል <code>Q4_K_M</code> ያነሰ ትክክለኛ ሊሆን ይችላል) በሞዴሉ ላይ ይወሰናል። CPU ብቻ፤ Phi፣ Gemma 3 4B እና ከዚያ የሚበልጡ፣ እንዲሁም ከላይ ካሉት ቤተሰቦች ውጭ ያሉ ሞዴሎች ገና አይደገፉም።",
   "2413dd27": "Safetensors አቃፊዎች (በ0.6.0 አዲስ)",
   "17ead403": "ተራ የfloat Hugging Face አቃፊዎች (<code>config.json</code>፣ <code>tokenizer.json</code> እና bf16፣ f16 ወይም f32 <code>model*.safetensors</code>) በራሱ ሞተር ሊሠሩ ይችላሉ። የሞዴሎች ገጽ አዲሱ <strong>Safetensors</strong> ትር አራት የካታሎግ ሞዴሎች አሉት (Qwen3 0.6B እና Gemma 3 1B Instruct፣ <em>validated</em> ተብለው የተመለከቱ፣ ማለትም ቀደም ሲል ከllama.cpp ጋር የተነጻጸሩ፤ Qwen2.5 0.5B Instruct እና Llama 3.2 1B Instruct፣ <em>tested</em> ተብለው የተመለከቱ፣ ማለትም ሮጠው የፕሮጀክቱን የራሱ ፍተሻዎች ያለፉ ግን ከllama.cpp ጋር ያልተነጻጸሩ)፣ ከዲስክዎ አቃፊ ወይም የHugging Face አድራሻ እንዲያስገቡ ያስችልዎታል፣ እና አቃፊን ወደ GGUF ይቀይራል (F16፣ Q8_0 ወይም Q4_K_M፣ መጠኖቹ መጀመሪያ ታይተው)። ከMLX በተለየ የfloat አቃፊዎች በሁሉም ስርዓት ይሠራሉ፤ አቃፊ float መሆኑ የሚወሰነው የፋይሎቹን ራስጌዎች በማንበብ እንጂ በስሙ አይደለም፣ እና በMLX የተቀነሱ አቃፊዎች ለmacOS ብቻ ይቀራሉ። የተቀየሩ ፋይሎች የተፈተሹት በአንድ ማሽን ላይ በጭነት ስር ነው፣ ጸጥ ባለ ማሽን ላይ አይደለም፤ የቀያሪው ሌሎች አርክቴክቸሮች በግልጽ መልእክት ውድቅ ይደረጋሉ። ያልተደረገ፦ የfloat አቃፊ ከmacOS ውጭ በ<code>/v1/models</code> ዝርዝር ገና አይቀርብም።",
   "a68818a8": "በማረጋገጫ ያልተሸፈነ፦ Gemma 3 12B እና ከዚያ በላይ፣ እንዲሁም በPhi longrope ሞዴሎች ከ8 ሺህ ቶከን ገደማ በላይ ያለ አውድ።",
@@ -437,5 +435,9 @@
   "x_to_dark": "ጨለማ",
   "x_switch_light": "ወደ ብርሃን ገጽታ ቀይር",
   "x_switch_dark": "ወደ ጨለማ ገጽታ ቀይር",
-  "b8460791": "<strong>ከHugging Face መሣሪያዎች የመጡ አስማሚዎች (ሙከራዊ)፦</strong> የራሱ ሞተር አሁን የLoRA አስማሚዎችን በPEFT ቅርጸት (<code>adapter_model.safetensors</code> እና ከጎኑ <code>adapter_config.json</code>) ለQwen2፣ Qwen3፣ Qwen3-MoE፣ OLMoE፣ Gemma 3፣ Phi-3 እና Llama ሞዴሎች ማንበብ ይችላል፣ የባለሙያዎችን ድብልቅ ሞዴሎች ባለሙያዎችና ራውተር ጨምሮ። ለOLMoE እውነተኛ የባለሙያ አስማሚ ተጭኗል፣ ውጤቱን ቀይሯል፣ እና በጥቅል እና በአንድ ቶከን በአንድ ጊዜ ተመሳሳይ ውጤት ሰጥቷል፤ ደራሲው ያሠለጠነውን እንደሚያደርግ ግን አልተረጋገጠም። llama.cpp አሁንም የ<code>.gguf</code> አስማሚዎችን ብቻ ያነባል።"
+  "b8460791": "<strong>ከHugging Face መሣሪያዎች የመጡ አስማሚዎች (ሙከራዊ)፦</strong> የራሱ ሞተር አሁን የLoRA አስማሚዎችን በPEFT ቅርጸት (<code>adapter_model.safetensors</code> እና ከጎኑ <code>adapter_config.json</code>) ለQwen2፣ Qwen3፣ Qwen3-MoE፣ OLMoE፣ Gemma 3፣ Phi-3 እና Llama ሞዴሎች ማንበብ ይችላል፣ የባለሙያዎችን ድብልቅ ሞዴሎች ባለሙያዎችና ራውተር ጨምሮ። ለOLMoE እውነተኛ የባለሙያ አስማሚ ተጭኗል፣ ውጤቱን ቀይሯል፣ እና በጥቅል እና በአንድ ቶከን በአንድ ጊዜ ተመሳሳይ ውጤት ሰጥቷል፤ ደራሲው ያሠለጠነውን እንደሚያደርግ ግን አልተረጋገጠም። llama.cpp አሁንም የ<code>.gguf</code> አስማሚዎችን ብቻ ያነባል።",
+  "d4936d42": "ለmacOS ብቻ፤ በWindows በሙከራ ፋይሎች ተሞክሯል፣ በCI ውስጥ በmacOS runner ላይ በእውነተኛ Qwen3 እና Gemma 3 ሞዴሎች ተሞክሯል፣ እንዲሁም በአንድ Mac (Apple M1 Pro) ላይ በሦስት አቃፊዎች (Qwen3 4B፣ Llama 3.2 3B እና Gemma 3 1B) በእጅ ተሞክሯል፤ ሌሎች ቤተሰቦች እና የቢት ስፋቶች በMac ላይ በእጅ አልተሞከሩም",
+  "6de3f24f": "Qwen3-VL 2B እና SmolVLM 500M (CPU)፤ ሙከራዊ፦ Gemma 4 E2B እና E4B (ምስሎች እና ድምፅ)፣ GLM-OCR እና Granite Docling 258M (ሰነዶች)",
+  "d40d888c": "OLMoE፣ Granite 3.1 MoE፣ Qwen3 30B-A3B እና GigaChat 3.1 (CPU)፤ በርካታ ትላልቅ ሞዴሎች ሙከራዊ ናቸው (የሞዴሎችን ገጽ ይመልከቱ)",
+  "9ba30ebc": "<strong>ሐቀኛ ሁኔታ፦</strong> በWindows ላይ በሙከራ ፋይሎች ተሠርቶ ተሞክሯል። በCI ውስጥ፣ በmacOS Apple Silicon runner ላይ፣ እውነተኛ Qwen3 እና Gemma 3 1B MLX ሞዴሎች (4-ቢት እና 8-ቢት) ተጭነው ጥያቄን መልሰዋል። በእጅ፣ በአንድ እውነተኛ Mac (Apple M1 Pro፣ 16 GB፣ በ\"ይርዱን\" ባትሪዎች) ሦስት አቃፊዎች ሮጠው በድጋሚ ሩጫ ተመሳሳይ ጽሑፍ ሰጥተዋል፦ Qwen3 4B Instruct 2507 (4-ቢት)፣ Llama 3.2 3B Instruct (4-ቢት) እና Gemma 3 1B (8-ቢት)፤ ተመሳሳዮቹ ባትሪዎች GGUF ሞዴሎችንም በራሱ ሞተር ላይ አሯሩጠዋል (Llama 3.2 1B፣ Qwen2.5-Coder 1.5B እና Granite 4.2 3B፤ መልሶቻቸው በWindows ከተሠራው መዝገብ ጋር ተመሳስለዋል)። ያልተሸፈኑ፦ ሌሎች ቤተሰቦች እና Macዎች፣ የ2፣ 3፣ 5 እና 6-ቢት ስፋቶች፣ የአቃፊ እና የአድራሻ ማስመጣት፣ እና ከተመሳሳይ ሞዴል GGUF ፋይል ጋር የፍጥነት ንጽጽር (የታዩት ፍጥነቶች ጥቅም ላይ ባለ ኮምፒውተር ላይ የተወሰዱ ናቸው፤ የይገባኛል ጥያቄ አይደሉም)። ትክክለኛነት (4-ቢት MLX ሞዴል ከተመሳሳይ ሞዴል <code>Q4_K_M</code> ያነሰ ትክክለኛ ሊሆን ይችላል) በሞዴሉ ላይ ይወሰናል። CPU ብቻ፤ Phi፣ Gemma 3 4B እና ከዚያ በላይ፣ እንዲሁም ከላይ ካሉት ቤተሰቦች ውጭ ያሉ ሞዴሎች ገና አይደገፉም።"
 }

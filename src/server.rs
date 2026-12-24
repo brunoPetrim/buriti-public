@@ -367,6 +367,8 @@ async fn i18n5_js() -> impl IntoResponse {
 const LOGO: &[u8] = include_bytes!("../web/images/buriti_logo.png");
 const LOGO_DARK: &[u8] = include_bytes!("../web/images/buriti_logo_dark_mode.png");
 const ICON: &[u8] = include_bytes!("../web/images/buriti_icon.png");
+/// The animation shown in the chat while the answer has not started (instead of three dots).
+const THINKING: &[u8] = include_bytes!("../web/images/buriti_thinking.gif");
 const FAVICON: &[u8] = include_bytes!("../web/images/buriti_favicon.ico");
 
 fn asset(content_type: &'static str, bytes: &'static [u8]) -> Response {
@@ -382,6 +384,7 @@ async fn image(Path(name): Path<String>) -> Response {
         "buriti_logo.png" => asset("image/png", LOGO),
         "buriti_logo_dark_mode.png" => asset("image/png", LOGO_DARK),
         "buriti_icon.png" => asset("image/png", ICON),
+        "buriti_thinking.gif" => asset("image/gif", THINKING),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -940,7 +943,15 @@ async fn convert_cancel(State(st): State<Shared>) -> Json<Value> {
 
 async fn engine_status(State(st): State<Shared>) -> Json<Value> {
     let status = active(&st).await.status().await;
-    Json(crate::fallback::merge_status(&st.engines, &*st.settings.read().await, status))
+    let mut v = crate::fallback::merge_status(&st.engines, &*st.settings.read().await, status);
+    // which engine serves the model now ("native" = Buriti's own engine, "llama" = llama.cpp, also while it stands in for the own engine): the page
+    // names it in the status tooltip and under each answer, so nobody has to guess after switching
+    let kind = {
+        let s = st.settings.read().await;
+        crate::fallback::active_kind(&st.engines, &s.engine_kind, &s)
+    };
+    v["engine"] = serde_json::json!(kind);
+    Json(v)
 }
 
 async fn engine_start(State(st): State<Shared>) -> Result<Json<Value>, ApiErr> {

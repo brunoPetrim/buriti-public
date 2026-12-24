@@ -44,10 +44,16 @@ async function urlSource(url, fetchFn) {
   return {
     size: Number(m[1]),
     read: async (start, len) => {
+      // an empty read has no valid Range header (`bytes=N-(N-1)`): a CDN answers HTTP 400 to it (seen on a 4-shard source of Qwen3.8 Flash-Next, 2026-12-24)
+      if (len <= 0) return Buffer.alloc(0);
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
           const x = await f(url, { headers: { Range: `bytes=${start}-${start + len - 1}` }, redirect: 'follow' });
-          if (x.status !== 206) throw new Error('HTTP ' + x.status + ' (expected 206)');
+          if (x.status !== 206) {
+            let body = '';
+            try { body = (await x.text()).slice(0, 120).replace(/\s+/g, ' '); } catch (_) { /* the status is what matters */ }
+            throw new Error('HTTP ' + x.status + ' (expected 206) for bytes ' + start + '-' + (start + len - 1) + (body ? ': ' + body : ''));
+          }
           const b = Buffer.from(await x.arrayBuffer());
           if (b.length === len) return b;
         } catch (e) { if (attempt === 4) throw e; }

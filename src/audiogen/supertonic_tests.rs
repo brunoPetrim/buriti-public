@@ -93,6 +93,8 @@ static N: AtomicU64 = AtomicU64::new(0);
 /// A model folder with the synthetic files: the config, an indexer (printable ASCII has ids, the rest is -1) and two voices (F1 starts with 1.0, M1 with 7.0).
 fn folder(voices: &[&str]) -> PathBuf {
     let d = std::env::temp_dir().join(format!("buriti-supertonic-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    // a folder left by an earlier run with the same process id (ids are reused) may hold the graph files a test wrote: start from an empty one
+    let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("tts.json"), r#"{"ae":{"sample_rate":44100,"base_chunk_size":512},"ttl":{"chunk_compress_factor":6,"latent_dim":24}}"#).unwrap();
     let idx: Vec<String> = (0..65536u32).map(|i| if (32..127).contains(&i) { (i - 31).to_string() } else { "-1".to_string() }).collect();

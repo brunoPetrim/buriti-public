@@ -145,6 +145,97 @@ function collectMachine(deps) {
   };
 }
 
+// ---- a47: facts the speed and memory questions need (cache sizes, performance/efficiency cores, memory limit of the container, swap, free RAM, free
+// disk, clock). Collected from the OS only (no program is run besides `sysctl`, and only on macOS). EVERY fact is optional: null = not readable.
+// deps (all optional): readFile(p), run(cmd, args), freemem (bytes, os.freemem()), freeDiskBytes(path) -> bytes|null, cwd.
+const KIB = 1024;
+// "32K", "1024K", "32M", "1G" (the size files of /sys/.../cache/index*/size) -> bytes; anything else null
+function parseCacheSize(text) {
+  const m = /^(\d{1,9})\s*([KMG]?)B?$/i.exec(String(text == null ? "" : text).trim());
+  if (!m) return null;
+  const n = +m[1];
+  const mult = { "": 1, K: KIB, M: KIB ** 2, G: KIB ** 3 }[m[2].toUpperCase()];
+  return n > 0 ? n * mult : null;
+}
+const wholeNum = (t) => { const s = String(t == null ? "" : t).trim(); return /^\d{1,18}$/.test(s) ? +s : null; };
+// the cgroup memory limit: v2 "max" or a number; v1 a number where a huge one (>= 2^60, the page-rounded "no limit") means unlimited.
+// -> { bytes: number|null, unlimited: boolean|null }
+function parseCgroupLimit(text) {
+  const s = String(text == null ? "" : text).trim();
+  if (s === "") return { bytes: null, unlimited: null };
+  if (s === "max") return { bytes: null, unlimited: true };
+  // the v1 "no limit" value (9223372036854771712) is above 2^53: compare it as a BigInt, a Number would lose it
+  if (/^[0-9]+$/.test(s) && BigInt(s) >= 2n ** 60n) return { bytes: null, unlimited: true };
+  const n = wholeNum(s);
+  if (n === null || n <= 0) return { bytes: null, unlimited: null };
+  if (n >= 2 ** 60) return { bytes: null, unlimited: true };
+  return { bytes: n, unlimited: false };
+}
+// "SwapTotal:   2097148 kB" style lines of /proc/meminfo
+function parseMeminfoKb(text, key) {
+  const m = new RegExp("^" + key + ":\\s*(\\d{1,15})\\s*kB", "m").exec(String(text || ""));
+  return m ? +m[1] * KIB : null;
+}
+// macOS `sysctl -n vm.swapusage`: "total = 1024.00M  used = 0.00M  free = 1024.00M  (encrypted)"
+function parseSwapUsage(text) {
+  const m = /total\s*=\s*([\d.]+)\s*([KMG])/i.exec(String(text || ""));
+  if (!m) return null;
+  return Math.round(parseFloat(m[1]) * { K: KIB, M: KIB ** 2, G: KIB ** 3 }[m[2].toUpperCase()]);
+}
+const tryRead = (deps, p) => { try { return deps.readFile ? deps.readFile(p) : null; } catch (_) { return null; } };
+const tryRun = (deps, c, a) => { try { return deps.run ? deps.run(c, a) : null; } catch (_) { return null; } };
+
+function collectExtraFacts(deps) {
+  const f = {
+    cache_l1d_bytes: null, cache_l1i_bytes: null, cache_l2_bytes: null, cache_l3_bytes: null,
+    performance_cores: null, efficiency_cores: null,
+    cgroup_memory_limit_bytes: null, cgroup_memory_unlimited: null,
+    swap_total_bytes: null, free_ram_bytes: null, free_disk_bytes: null,
+    cpu_mhz_now: null, cpu_mhz_max: null,
+  };
+  const platform = deps.platform;
+  if (platform === "linux") {
+    for (let i = 0; i < 8; i++) {
+      const base = `/sys/devices/system/cpu/cpu0/cache/index${i}/`;
+      const size = parseCacheSize(tryRead(deps, base + "size"));
+      if (size === null) continue;
+      const level = wholeNum(tryRead(deps, base + "level"));
+      const type = String(tryRead(deps, base + "type") || "").trim().toLowerCase();
+      if (level === 1 && type === "data") f.cache_l1d_bytes = size;
+      else if (level === 1 && type === "instruction") f.cache_l1i_bytes = size;
+      else if (level === 2 && f.cache_l2_bytes === null) f.cache_l2_bytes = size;
+      else if (level === 3 && f.cache_l3_bytes === null) f.cache_l3_bytes = size;
+    }
+    let cg = parseCgroupLimit(tryRead(deps, "/sys/fs/cgroup/memory.max"));
+    if (cg.unlimited === null) cg = parseCgroupLimit(tryRead(deps, "/sys/fs/cgroup/memory/memory.limit_in_bytes"));
+    f.cgroup_memory_limit_bytes = cg.bytes; f.cgroup_memory_unlimited = cg.unlimited;
+    const mi = tryRead(deps, "/proc/meminfo");
+    f.swap_total_bytes = parseMeminfoKb(mi, "SwapTotal");
+    f.free_ram_bytes = parseMeminfoKb(mi, "MemAvailable");
+    const mhz = /^cpu MHz\s*:\s*([\d.]+)/m.exec(String(tryRead(deps, "/proc/cpuinfo") || ""));
+    if (mhz) f.cpu_mhz_now = Math.round(parseFloat(mhz[1]));
+    const maxKhz = wholeNum(tryRead(deps, "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"));
+    if (maxKhz) f.cpu_mhz_max = Math.round(maxKhz / 1000);
+    const curKhz = wholeNum(tryRead(deps, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"));
+    if (curKhz && f.cpu_mhz_now === null) f.cpu_mhz_now = Math.round(curKhz / 1000);
+  } else if (platform === "darwin") {
+    const sc = (k) => wholeNum(tryRun(deps, "sysctl", ["-n", k]));
+    f.cache_l1d_bytes = sc("hw.l1dcachesize"); f.cache_l1i_bytes = sc("hw.l1icachesize"); f.cache_l2_bytes = sc("hw.l2cachesize"); f.cache_l3_bytes = sc("hw.l3cachesize");
+    f.performance_cores = sc("hw.perflevel0.physicalcpu"); f.efficiency_cores = sc("hw.perflevel1.physicalcpu");
+    f.swap_total_bytes = parseSwapUsage(tryRun(deps, "sysctl", ["-n", "vm.swapusage"]));
+    const hz = sc("hw.cpufrequency"), hzMax = sc("hw.cpufrequency_max"); // Intel Macs only: Apple Silicon has neither key
+    if (hz) f.cpu_mhz_now = Math.round(hz / 1e6);
+    if (hzMax) f.cpu_mhz_max = Math.round(hzMax / 1e6);
+  }
+  // a zero cache size, core count or clock is "not reported", not a measurement (a swap of 0 bytes IS a measurement: no swap)
+  for (const k of Object.keys(f)) if (f[k] === 0 && /^(cache_|performance_|efficiency_|cpu_mhz)/.test(k)) f[k] = null;
+  if (f.free_ram_bytes === null && typeof deps.freemem === "number" && deps.freemem > 0) f.free_ram_bytes = Math.round(deps.freemem);
+  if (typeof deps.freeDiskBytes === "function") {
+    try { const d = deps.freeDiskBytes(deps.cwd || "."); if (typeof d === "number" && d >= 0 && Number.isFinite(d)) f.free_disk_bytes = Math.round(d); } catch (_) {}
+  }
+  return f;
+}
+
 // One line for the top of every human report. `m` is a collectMachine() result; `programFeatures` (optional) is the `features` object that the
 // program itself printed (BURITI-CI-MACHINE), used only where the OS readers know no extensions (Windows).
 function summaryLine(m, programFeatures) {
@@ -162,4 +253,5 @@ function summaryLine(m, programFeatures) {
 module.exports = {
   ARM_PARTS, ARM_IMPLEMENTERS, X86_FLAGS, ARM_FLAGS,
   armPartsOf, armModelFromParts, parseCpuInfo, parseLscpuModel, parseSysctl, parseSveBytes, extensionList, collectMachine, summaryLine,
+  parseCacheSize, parseCgroupLimit, parseMeminfoKb, parseSwapUsage, collectExtraFacts,
 };

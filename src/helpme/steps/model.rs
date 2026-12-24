@@ -174,8 +174,9 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                     Some(n) => (
                         Status::Finding,
                         format!(
-                            "differs from the golden at token {n} of {}{}",
+                            "differs from the golden at token {n} of {}{}{}",
                             c.golden_tokens.min(c.run_tokens),
+                            c.gap.map_or(String::new(), |g| format!(" [log-probability gap between the two choices {g:.4}; largest drift before it {:.4}{}; golden token {:?}, run token {:?}]", c.max_abs_dlogprob_before, c.max_drift_at.map_or(String::new(), |p| format!(" at token {p}")), c.diverged_tokens.as_ref().map_or("", |t| t.0.as_str()), c.diverged_tokens.as_ref().map_or("", |t| t.1.as_str()))),
                             if c.sampler_adjusted { " (a sampler decision, not a near-tie)" } else if c.near_tie { " (a near-tie: float summation order can flip it)" } else { "" }
                         ),
                     ),
