@@ -1071,9 +1071,9 @@ fn q41_blocked_ok() -> bool {
     })
 }
 
-/// Q1_0 / Q2_0 / PTQ1_0 (lowbit.rs) for `N` activations: the same Rust code runs with AVX2 enabled when the CPU has it (checked at run
-/// time, `BURITI_FORCE_GENERIC` turns it off) and without it otherwise. No intrinsics: the integer part is exact and the float
-/// operations keep their order, so both give the same bits (a test compares them).
+/// Q1_0 / Q2_0 / PTQ1_0 for `N` activations: the AVX2 kernels of lowbit_avx2.rs when the CPU has them (checked at run time,
+/// `BURITI_FORCE_GENERIC` turns them off), the Rust code of lowbit.rs otherwise. The integer part is exact and the float operations keep
+/// their order, so both give the same bits (a test compares them).
 #[inline(always)]
 fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
     #[cfg(target_arch = "x86_64")]
@@ -1089,7 +1089,20 @@ fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma,f16c")]
 unsafe fn lowbit_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    if super::lowbit::use_avx2() {
+        return super::lowbit::dot_avx2::<N>(dtype, row, a);
+    }
     super::lowbit::dot::<N>(dtype, row, a)
+}
+
+/// The Rust kernel of the low-bit formats (the reference of the test) and whether the dispatch answers with the AVX2 one.
+#[cfg(test)]
+pub(crate) fn lowbit_dot_generic<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    super::lowbit::dot::<N>(dtype, row, a)
+}
+#[cfg(all(test, target_arch = "x86_64"))]
+pub(crate) fn lowbit_avx2_answers() -> bool {
+    has_avx2() && super::lowbit::use_avx2()
 }
 
 /// NVFP4 (nvfp4.rs) for `N` activations: like `lowbit_dot`, the same Rust code with AVX2 enabled when the CPU has it (no intrinsics: the

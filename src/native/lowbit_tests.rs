@@ -547,6 +547,74 @@ fn kernels_1_4_8_are_strictly_equal_and_close_to_the_reference() {
     }
 }
 
+/// The AVX2 kernels against the Rust code, bit for bit: every value of every byte of a block (all codes at all positions), odd block
+/// counts, and the largest sums (all codes 3 or 2 against activations of +127 and -127). Without AVX2 both sides are the Rust code.
+#[test]
+fn a57_lbavx_equals_the_rust_code_bit_for_bit() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let off = |k: &str| std::env::var_os(k).is_none();
+        if off("BURITI_FORCE_GENERIC") && off("BURITI_NO_LOWBIT_AVX2") && ["Q2", "Q1", "PTQ"].iter().all(|f| off(&format!("BURITI_PLANT_A46_{f}"))) {
+            let cpu = std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") && std::is_x86_feature_detected!("f16c");
+            assert_eq!(crate::native::kernels::lowbit_avx2_answers(), cpu, "the dispatch must use the AVX2 kernels on this CPU");
+        }
+    }
+    fn same(dt: Dtype, row: &[u8], r8: [&Act; 8], what: &str) {
+        use crate::native::kernels::lowbit_dot_generic as gen;
+        let r4: [&Act; 4] = std::array::from_fn(|i| r8[i + 2]);
+        let (g8, g4) = (gen::<8>(dt, row, r8), gen::<4>(dt, row, r4));
+        let (k8, k4) = (dot_row_q_x8(dt, row, r8), dot_row_q_x4(dt, row, r4));
+        for k in 0..8 {
+            assert_eq!(k8[k].to_bits(), g8[k].to_bits(), "{dt:?} x8 act {k}, {what}: {} vs {}", k8[k], g8[k]);
+            let (one, want) = (dot_row_q(dt, row, r8[k]), gen::<1>(dt, row, [r8[k]])[0]);
+            assert_eq!(one.to_bits(), want.to_bits(), "{dt:?} x1 act {k}, {what}: {one} vs {want}");
+            if k < 4 {
+                assert_eq!(k4[k].to_bits(), g4[k].to_bits(), "{dt:?} x4 act {k}, {what}: {} vs {}", k4[k], g4[k]);
+            }
+        }
+    }
+    let mut rng = Rng(0x5717_BEEF_0A57_0001);
+    for dt in FORMATS {
+        let (be, bb) = dt.block();
+        let acts_of = |rng: &mut Rng, n: usize| -> Vec<Act> {
+            (0..8).map(|k| Act::new(dt, &(0..n).map(|_| rng.f() * (0.5 + k as f32)).collect::<Vec<f32>>()).unwrap()).collect()
+        };
+        let acts = acts_of(&mut rng, 3 * be);
+        for pos in 0..bb {
+            if (d_off(dt)..d_off(dt) + 2).contains(&pos) {
+                continue;
+            }
+            for v in 0..=255u8 {
+                let nb = 1 + (v as usize + pos) % 3;
+                let mut row = random_row(dt, &mut rng, nb, false);
+                row[(nb - 1) * bb + pos] = v;
+                same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("byte {pos} = {v}, {nb} blocks"));
+            }
+        }
+        for nb in 1..=17 {
+            let acts = acts_of(&mut rng, nb * be);
+            let row = random_row(dt, &mut rng, nb, false);
+            same(dt, &row, std::array::from_fn(|i| &acts[i]), &format!("{nb} blocks"));
+        }
+        // the largest sums of a group: they must not wrap in i16
+        for fill in [0xFFu8, 0x00, 0xAA, 0x55] {
+            let mut row = vec![fill; 3 * bb];
+            for b in 0..3 {
+                row[b * bb + d_off(dt)..b * bb + d_off(dt) + 2].copy_from_slice(&f16le(0.37));
+            }
+            for sign in [1.0f32, -1.0] {
+                let act = Act::new(dt, &vec![sign * 3.1; 3 * be]).unwrap();
+                assert!(act_q_is(&act, sign as i8 * 127));
+                same(dt, &row, [&act; 8], &format!("fill {fill:#x}, sign {sign}"));
+            }
+        }
+    }
+}
+
+fn act_q_is(a: &Act, v: i8) -> bool {
+    a.q.iter().all(|q| *q == v)
+}
+
 /// A 1-token row and a batch row of the same data: the result of an activation does not depend on its neighbours.
 #[test]
 fn an_activation_does_not_depend_on_the_others_in_the_batch() {

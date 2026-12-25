@@ -13,7 +13,8 @@
 # RULES: contents: read only; no secrets, no cache, no artifact upload; official actions pinned by hash; no third-party program runs (no llama.cpp).
 # The model files are data, checked by the SHA-256 of src/catalog.rs before use. A test that finds no GPU prints SKIP and still "passes" in cargo:
 # the last step refuses that, so a green job means the kernels really ran on Metal.
-# NOTHING in this workflow has run on a real runner yet (written 2026-12-25).
+# First run (2026-12-25): the build passed in 15 min and the job stopped looking for the executable in target/debug/deps, which cargo 1.101 no
+# longer writes. Nothing after that step has run on a real runner yet.
 name: validate-metal
 
 on:
@@ -67,8 +68,10 @@ jobs:
         run: |
           set -euo pipefail
           node tools/ci-report.js run build_tests -- cargo test --locked --bin buriti --no-run
-          exe="$(find target/debug/deps -maxdepth 1 -type f -name 'buriti-*' -perm -u+x ! -name '*.*' | head -n 1)"
-          [ -n "$exe" ] || { echo "the test executable was not found"; exit 1; }
+          # the path is the one cargo prints: its folder changes between cargo versions (1.101 has no target/debug/deps), and the line has colours
+          exe="$(sed -n 's/.*Executable.*unittests src\/main\.rs (\(.*\)).*/\1/p' ci-out/build_tests.log | tail -n 1)"
+          [ -n "$exe" ] && [ -x "$exe" ] || { echo "the test executable was not found (cargo printed: '$exe')"; exit 1; }
+          echo "test executable: $exe"
           echo "TEST_EXE=$exe" >> "$GITHUB_ENV"
       # One process per test (a second GPU device in one process hung a driver before, D229). `perl -e alarm` is the time limit: macOS has no
       # `timeout`, and it stops exactly the test process, so one hang does not hide the tests after it.
@@ -118,7 +121,7 @@ jobs:
             elif ! grep -q 'test result: ok. 1 passed' "$log"; then why="FAILED, crashed or stopped by the time limit"
             # the adapter line the tests print ('[name] adapter: ...' in the kernel tests, 'adapter <name>; GPU load' in the model tests);
             # a plain 'adapter' would also match the test names (real_adapter_...) and could never fail
-            elif ! grep -qE '\] adapter: |^adapter .*; ' "$log"; then why="no adapter line in the log"
+            elif ! grep -qE '\] adapter: |adapter .*; (GPU load|prefill capacity)' "$log"; then why="no adapter line in the log"
             fi
             if [ -z "$why" ]; then echo "ok        $1"
             elif [ "$2" = 1 ]; then echo "PROBLEM   $1: $why"; bad=1

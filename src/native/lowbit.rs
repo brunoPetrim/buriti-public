@@ -23,10 +23,14 @@
 //! int8 values (`decode`, shared by the float and the integer path) and the `N` activations of a call (1, 4 or 8) are multiplied
 //! against that one decode, group of 32 by group of 32, with ONE float accumulator per activation and the SAME order of float
 //! operations for every `N`: the results of 1, 4 and 8 activations are bit-identical by construction. The integer part of a group is
-//! exact (at most 32 * 2 * 127 per group), so compiling the same code with AVX2 (`kernels.rs`) cannot change a bit either.
+//! exact (at most 32 * 2 * 127 per group), so the AVX2 kernels of `lowbit_avx2.rs` (same order of float operations) give the same bits.
 //! The formats are never repacked.
 
 use super::{gguf::Dtype, kernels::Act, quant::f16_to_f32};
+
+#[cfg(target_arch = "x86_64")]
+#[path = "lowbit_avx2.rs"]
+mod avx2;
 
 const KQ1: u8 = 0;
 const KQ2: u8 = 1;
@@ -297,6 +301,33 @@ fn dot_k<const N: usize, const K: u8>(row: &[u8], a: [&Act; N]) -> [f32; N] {
         }
     }
     acc
+}
+
+/// Whether the AVX2 kernels may answer: not with `BURITI_NO_LOWBIT_AVX2=1` (diagnostic, environment only, read once: the generic code as
+/// before), and not while a defect of the generic code is planted, which they would hide.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn use_avx2() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let set = |k: &str| std::env::var(k).is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+        let planted = cfg!(test) && ["BURITI_PLANT_A46_Q2", "BURITI_PLANT_A46_Q1", "BURITI_PLANT_A46_PTQ"].iter().any(|k| set(k));
+        !set("BURITI_NO_LOWBIT_AVX2") && !planted
+    })
+}
+
+/// The AVX2 kernels for the format `dtype` (one of the three), for `N` = 1, 4 or 8.
+///
+/// # Safety
+/// The CPU must have AVX2 and F16C.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub(super) unsafe fn dot_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
+    match dtype {
+        Dtype::Q1_0 => avx2::dot::<N, KQ1>(row, a),
+        Dtype::Q2_0 => avx2::dot::<N, KQ2>(row, a),
+        Dtype::PTQ1_0 => avx2::dot::<N, KPTQ>(row, a),
+        _ => unreachable!("not a low-bit format"),
+    }
 }
 
 /// `dot_k` for the format `dtype` (one of the three). Inlined into the AVX2 wrapper of `kernels.rs`.

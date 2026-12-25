@@ -234,3 +234,39 @@ test("validate-real: the check has teeth, an ungated new step is refused", () =>
   const fake = "name: Some new heavy step\n        run: echo x";
   assert.ok(!(REAL_SHARED.some((n) => fake.split("\n")[0].includes(n)) || fake.startsWith("uses: ")));
 });
+
+// The folder of a test executable belongs to cargo and changes between versions: cargo 1.101 writes target/debug/build/<crate>/<hash>/out and has
+// no target/debug/deps, which stopped the first run of validate-metal after a 15 minute build. The path is read from the line cargo prints.
+const noComments = (t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+test("no workflow looks for an executable in target/debug/deps", () => {
+  for (const f of fs.readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+    const t = noComments(fs.readFileSync(path.join(dir, f), "utf8").replace(/\r\n/g, "\n"));
+    assert.ok(!/target\/(debug|release)\/deps/.test(t), f + " uses the deps folder of cargo");
+  }
+});
+test("validate-metal: the path of the test executable is read from cargo's own line, coloured or not", () => {
+  const p = path.join(dir, "validate-metal.yml");
+  if (!fs.existsSync(p)) return;
+  const t = fs.readFileSync(p, "utf8");
+  const m = /sed -n 's\/(.*?)\/\\1\/p' ci-out\/build_tests\.log/.exec(t);
+  assert.ok(m, "the sed expression that reads the path");
+  // the sed expression as a JavaScript one: \( \) are groups there and ( ) are literal
+  const re = new RegExp(m[1].replace(/\\\/|\\\(|\\\)|\(|\)/g, (x) => ({ "\\/": "/", "\\(": "(", "\\)": ")", "(": "\\(", ")": "\\)" }[x])));
+  const want = "target/debug/build/buriti/0f3a/out/buriti-0f3a", esc = String.fromCharCode(27);
+  for (const line of ["  Executable unittests src/main.rs (" + want + ")", esc + "[1m" + esc + "[92m  Executable" + esc + "[0m unittests src/main.rs (" + want + ")"]) {
+    assert.strictEqual((re.exec(line) || [])[1], want);
+  }
+  assert.strictEqual(re.exec("  Executable tests/sheet_child.rs (" + want + ")"), null);
+});
+test("validate-metal: the verdict accepts the adapter lines the tests print and refuses a bare test name", () => {
+  const p = path.join(dir, "validate-metal.yml");
+  if (!fs.existsSync(p)) return;
+  const m = /grep -qE '([^']*adapter[^']*)' "\$log"/.exec(fs.readFileSync(p, "utf8"));
+  assert.ok(m, "the grep of the adapter line");
+  const re = new RegExp(m[1]);
+  // libtest prints the name of the test without a line break, so the first line of a test is glued to it
+  assert.ok(re.test("test gpu::model::tests::gpu_matches_cpu_engine ... adapter Apple Paravirtual device; GPU load 1.7 s; weights 463.1 MiB"));
+  assert.ok(re.test("test gpu::model::tests::gpu_prefill_matches_sequential ... adapter Apple Paravirtual device; prefill capacity 64, built in 0.01 s"));
+  assert.ok(re.test("test gpu::batch::tests::real_adapter_batch_ops ... [real] adapter: Apple Paravirtual device (Metal)"));
+  assert.ok(!re.test("test gpu::batch::tests::real_adapter_batch_ops ... ok"));
+});
