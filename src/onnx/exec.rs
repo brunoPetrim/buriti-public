@@ -14,6 +14,7 @@ use super::proto::{GraphProto, MAX_SUBGRAPH_DEPTH};
 use super::tensor::R;
 use super::types::{Tensor, TensorData};
 use super::{a40_onnx_plant, a41_canora_plant};
+use super::{conv2d, pool, resize2d, shuffle};
 use super::{ops_basic as b, ops_extra as ex, ops_seq as sq, ops_tts as tt, wire};
 
 /// What an operator may need besides its inputs.
@@ -47,18 +48,22 @@ const EXTRA_OPS: &[&str] = &[
 /// Added by a43 for the Supertonic graphs.
 const TTS_OPS: &[&str] = &["Erf", "PRelu", "Split", "Tile", "BatchNormalization"];
 
+/// Added by a56 for the image models (U2-Net, Real-ESRGAN): the 2-D pools, Upsample, DepthToSpace, SpaceToDepth and the hard activations
+/// (Conv, ConvTranspose, Resize and Pad are in `NN_OPS`; they take the 2-D path when the input has four dimensions).
+const IMG_OPS: &[&str] = &["MaxPool", "AveragePool", "GlobalAveragePool", "GlobalMaxPool", "Upsample", "DepthToSpace", "SpaceToDepth", "HardSigmoid", "HardSwish"];
+
 /// The operators that compute on floats: given float16 inputs they run in float32 and their float outputs are rounded back to float16.
 /// The others move data (Gather, Slice, Concat, Where, ...) or convert it (Cast, DequantizeLinear) and keep the type they got.
 const PROMOTE_F16: &[&str] = &[
     "Add", "Sub", "Mul", "Div", "Pow", "Sqrt", "Reciprocal", "Exp", "Sin", "Cos", "Atan", "Tanh", "Sigmoid", "Softplus", "LeakyRelu", "Relu", "Abs", "Neg",
     "Floor", "Round", "Min", "Max", "Clip", "Softmax", "Equal", "Greater", "GreaterOrEqual", "Less", "LessOrEqual", "CumSum", "ReduceMean", "ReduceSum",
     "ReduceMax", "ReduceProd", "MatMul", "Gemm", "Conv", "ConvTranspose", "LSTM", "Resize", "LayerNormalization", "InstanceNormalization", "Pad", "TopK",
-    "ScatterElements", "ScatterND",
+    "ScatterElements", "ScatterND", "MaxPool", "AveragePool", "GlobalAveragePool", "GlobalMaxPool", "Upsample", "HardSigmoid", "HardSwish",
 ];
 
 /// True when the interpreter implements the operator of that domain ("" and "ai.onnx" are the same domain).
 pub(crate) fn supported(domain: &str, op: &str) -> bool {
-    (domain.is_empty() || domain == "ai.onnx") && (BASIC_OPS.contains(&op) || NN_OPS.contains(&op) || EXTRA_OPS.contains(&op) || TTS_OPS.contains(&op))
+    (domain.is_empty() || domain == "ai.onnx") && (BASIC_OPS.contains(&op) || NN_OPS.contains(&op) || EXTRA_OPS.contains(&op) || TTS_OPS.contains(&op) || IMG_OPS.contains(&op))
 }
 
 fn one(r: R<Tensor>) -> R<Vec<Tensor>> {
@@ -136,10 +141,19 @@ pub(crate) fn run_node(node: &Node, ins: &[Option<&Tensor>], ctx: &Ctx) -> R<Vec
         "TopK" => ex::top_k(node, ins),
         "ScatterElements" => one(ex::scatter_elements(node, ins)),
         "ScatterND" => one(ex::scatter_nd(node, ins)),
-        "Conv" => one(wire::conv(node, ins)),
-        "ConvTranspose" => one(wire::conv_transpose(node, ins)),
+        "Conv" => one(conv2d::conv_any(node, ins)),
+        "ConvTranspose" => one(conv2d::conv_transpose_any(node, ins)),
         "LSTM" => wire::lstm(node, ins),
-        "Resize" => one(wire::resize(node, ins)),
+        "Resize" => one(resize2d::resize_any(node, ins)),
+        "Upsample" => one(resize2d::upsample(node, ins)),
+        "MaxPool" => pool::max_pool(node, ins),
+        "AveragePool" => one(pool::average_pool(node, ins)),
+        "GlobalAveragePool" => one(pool::global_pool(x()?, false)),
+        "GlobalMaxPool" => one(pool::global_pool(x()?, true)),
+        "DepthToSpace" => one(shuffle::depth_to_space(node, x()?)),
+        "SpaceToDepth" => one(shuffle::space_to_depth(node, x()?)),
+        "HardSigmoid" => one(shuffle::hard_sigmoid(node, x()?)),
+        "HardSwish" => one(shuffle::hard_swish(x()?)),
         "LayerNormalization" => one(wire::layer_norm(node, ins)),
         "DequantizeLinear" => one(wire::dequantize_linear(node, ins)),
         "Pad" => one(wire::pad(node, ins)),

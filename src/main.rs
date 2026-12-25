@@ -39,6 +39,7 @@ mod fallback;
 mod fim;
 mod fit;
 mod fit_api;
+mod memory_panel; // "Memory of this conversation" and the expert-load view (A55 DS-1, DS-6): GET /api/memory/*
 mod fit_data;
 mod fit_speed; // how slow a model that does not fit in memory will be: an upper bound from the disk (a44)
 #[cfg(test)]
@@ -51,6 +52,7 @@ mod grammar;
 mod hf;
 mod helpme;
 mod imagegen;
+mod imgtools; // background removal (U2-Netp) and upscaling (Real-ESRGAN) in the own engine (a56)
 mod videogen;
 mod hfmodel;
 mod history;
@@ -71,6 +73,7 @@ mod jinja;
 mod jsonschema;
 mod llama_opts;
 mod lora_api;
+mod quantize_errplan_api; // the plan by measured error of the "make smaller" window (a55-quant)
 mod connect_api; // one click to connect Claude Code: POST /api/connect/claude-code (a44)
 #[cfg(test)]
 mod quantize_api_tests;
@@ -105,8 +108,13 @@ mod quantize;
 mod recipes;
 mod compare;
 mod distill;
+mod batchjob; // many prompts through the batched decode path, with layer streaming when it is on (P13, a56): /api/jobs/batch
+#[allow(dead_code)]
+mod grpo;
+mod guard;
 mod sheetq;
 mod sheets;
+mod interp; // a restricted language for data analysis, run in a child process (a55)
 mod report;
 mod rerank;
 #[cfg(test)]
@@ -151,6 +159,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if std::env::args_os().nth(1).is_some_and(|a| a == sheets::child::SHEET_CHILD_ARG) {
         std::process::exit(sheets::child::child_main());
     }
+    // Program runner child (a55-interp): same isolation as the spreadsheet reader.
+    if std::env::args_os().nth(1).is_some_and(|a| a == interp::child::INTERP_CHILD_ARG) {
+        std::process::exit(interp::child::child_main());
+    }
     // DOCX reader child (D99): same isolation as the PDF one.
     if std::env::args_os().nth(1).is_some_and(|a| a == docx::DOCX_CHILD_ARG) {
         std::process::exit(docx::child_main());
@@ -163,6 +175,11 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if std::env::args_os().nth(1).is_some_and(|a| a == lora_child::CHILD_ARG) {
         std::process::exit(lora_child::child_main());
     }
+    // GRPO child (a56): the engine that writes the answers and the trainer that learns from them, isolated like the LoRA trainer
+    if std::env::args_os().nth(1).is_some_and(|a| a == grpo::child::CHILD_ARG) {
+        std::process::exit(grpo::child::child_main());
+    }
+
     // Importance-matrix child (A33-IMATRIX): the calibration runs here so that a bug of the model code cannot take the app down.
     if std::env::args_os().nth(1).is_some_and(|a| a == imatrix::child::CHILD_ARG) {
         std::process::exit(imatrix::child::child_main());

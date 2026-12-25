@@ -617,10 +617,15 @@ pub(crate) const ROUTE_CLASSES: &[(&str, RouteClass)] = &[
     ("/api/helpme", OWNER),
     ("/api/imagegen", OWNER),
     ("/api/videogen", OWNER),
+    ("/api/imgtools", OWNER), // reads a picture of this computer and writes the result into a folder the owner chose (a56)
     ("/api/audiogen", OWNER),
     ("/api/recipes", OWNER),
     ("/api/compare", OWNER),
+    ("/api/jobs/batch", OWNER), // many prompts through the loaded model into a file of the chosen folder (a56): the owner of this computer only
+    ("/api/memory", OWNER), // the cache of the loaded model and the expert counter (a POST switches the counter): the owner of this computer only
     ("/api/sheets", OWNER),
+    ("/api/interp", OWNER), // runs a program on this computer over the table of an opened sheet (a55)
+    ("/api/grpo", OWNER), // trains a small model from rule-based rewards on this computer (a56)
     ("/api/machines", OWNER),
     ("/api/autostart", OWNER),
     ("/api/ui-lang", OWNER),
@@ -665,6 +670,7 @@ fn planted_open(path: &str) -> bool {
         || ((path == "/api/devlog" || under("/api/dev")) && crate::devlog::plant(4))
         || (under("/api/lora") && !crate::lora_train_api::is_owner_path("/api/lora/models"))
         || (plant_a39(2) && (path == "/api/fs" || under("/api/search")))
+        || (under("/api/jobs/batch") && crate::native::model::layer_stream::plant() == 15)
 }
 
 fn classify(path: &str, method: &Method) -> Kind {
@@ -1207,6 +1213,21 @@ mod tests {
         assert_eq!(route_row("/v1/audio/speech"), Some(RouteClass::Manage));
         assert_eq!(classify("/api/audiogenx", &Method::GET), Kind::Manage);
         assert_eq!(classify("/v1/audio/transcriptions", &Method::POST), Kind::Api, "the other audio routes keep their class");
+    }
+
+    /// The batch job takes a file path, writes a file and keeps the model of this computer busy for hours (A56-STREAM): every route of it is
+    /// owner-only, for every method, and the neighbours keep their class. (`BURITI_PLANT_A56_STREAM=15` opens them: this test must fail.)
+    #[test]
+    fn a56_stream_the_batch_job_routes_are_owner_only() {
+        for p in ["/api/jobs/batch", "/api/jobs/batch/preview", "/api/jobs/batch/models", "/api/jobs/batch/stream", "/api/jobs/batch/7", "/api/jobs/batch/7/pause", "/api/jobs/batch/7/resume", "/api/jobs/batch/7/cancel"] {
+            for m in [Method::GET, Method::POST] {
+                assert_eq!(classify(p, &m), Kind::Manage, "{m} {p}");
+            }
+        }
+        assert_eq!(route_row("/api/jobs/batch"), Some(RouteClass::Manage));
+        assert_eq!(route_row("/api/jobs/batch/7/cancel"), Some(RouteClass::Manage));
+        assert_eq!(route_row("/api/jobs/batchx"), None, "a prefix must end at a path boundary");
+        assert_eq!(classify("/api/chats", &Method::GET), Kind::Api, "the neighbours keep their class");
     }
 
     /// NET-05: a developer who adds a route must classify it. The sources are scanned for `.route("...")` and every path has to be covered

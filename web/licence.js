@@ -38,7 +38,7 @@ const LIC_BY_TEXT = {
 };
 // tags Hugging Face gives for a repository added by address (general notices: these texts were not all read)
 const LIC_BY_TAG = {
-  "bsd-2-clause": [], "bsd-3-clause": [], "cc0-1.0": [], "unlicense": [],
+  "bsd-2-clause": [], "bsd-3-clause": [], "bsd 3-clause license": [], "cc0-1.0": [], "unlicense": [],
   "gemma": ["lic_gemma"],
   "llama2": ["lic_llama_other"], "llama3": ["lic_llama_other"], "llama3.1": ["lic_llama"], "llama3.2": ["lic_llama"],
   "llama3.3": ["lic_llama_other"], "llama4": ["lic_llama_other"],

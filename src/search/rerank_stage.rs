@@ -15,14 +15,16 @@ pub const TOP: usize = 20;
 const MAX_PASSAGE_CHARS: usize = 3_000;
 
 /// The new order of every ranked passage (the first `TOP` reranked), or the code of the reason it was not done.
-pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vector: Option<&[f32]>) -> Result<Vec<usize>, &'static str> {
+/// With `cut` (ROADMAP 29, `rerank_cut.rs`) the passages the reranker finds unrelated are left out, and so is the part of the
+/// first stage's order the reranker did not read; the second value is how many of the READ passages were left out.
+pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vector: Option<&[f32]>, cut: bool) -> Result<(Vec<usize>, usize), &'static str> {
     let how = if vector.is_some() { store::How::Both } else { store::How::Words };
     let ranked = {
         let (index, q, v) = (index.clone(), question.to_string(), vector.map(<[f32]>::to_vec));
         tokio::task::spawn_blocking(move || store::rank(&index, &q, v.as_deref(), how)).await.map_err(|_| "rerank_failed")?
     };
     if ranked.len() < 2 {
-        return Ok(ranked); // nothing to sort
+        return Ok((ranked, 0)); // nothing to sort
     }
     let (name, path) = rerank::resolve_model(&st.paths.models, None).map_err(|_| "rerank_missing")?;
     let backend = rerank::classify(&path).map_err(|_| "rerank_missing")?;
@@ -49,7 +51,14 @@ pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vecto
             return Err("rerank_failed");
         }
     };
+    if cut && scores.len() == top {
+        let c = super::rerank_cut::decide(&scores);
+        // sort only the kept passages (a NaN never comes first: filtered out before sorting)
+        let mut idx: Vec<usize> = (0..top).filter(|&i| c.keep[i]).collect();
+        idx.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
+        return Ok((idx.into_iter().map(|pos| ranked[pos]).collect(), c.dropped));
+    }
     let mut out: Vec<usize> = rerank::rank(&scores, top).into_iter().map(|(pos, _)| ranked[pos]).collect();
     out.extend_from_slice(&ranked[top..]);
-    Ok(out)
+    Ok((out, 0))
 }

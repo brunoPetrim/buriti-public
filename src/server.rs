@@ -193,6 +193,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::lora_api::routes())
         // one click to connect Claude Code: writes `env` of ~/.claude/settings.json (owner only; A44-CONNECT)
         .merge(crate::connect_api::routes())
+        // the plan by measured error of the "make smaller" window (owner only, under /api/quantize; A55-QUANT)
+        .merge(crate::quantize_errplan_api::routes())
         // the LoRA trainer: data, estimate, training job, adapters (owner only; A24-LORAP1)
         .merge(crate::lora_train_api::routes())
         // named custom models, Modelfile style (loopback only through the network gate; `named_models.rs`)
@@ -221,16 +223,28 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::imagegen::api::routes())
         // audio generation (text to speech) in the own engine: models, download, speak, jobs, files (`src/audiogen_api.rs`)
         .merge(crate::audiogen_api::routes())
+        // image tools (background removal, upscaling) in the own engine, loopback owner only (`src/imgtools/`)
+        .merge(crate::imgtools::api::routes())
         // video generation in the own engine, loopback owner only (`src/videogen/`)
         .merge(crate::videogen::api::routes())
         // recipes: saved step-by-step workflows, loopback owner only (`src/recipes/`)
         .merge(crate::recipes::api::routes())
         // compare two models on the same question, loopback owner only (`src/compare/`)
         .merge(crate::compare::api::routes())
+        // memory of the conversation (cache bytes by layer kind) and the expert-load counter, loopback owner only (`src/memory_panel.rs`)
+        .merge(crate::memory_panel::routes())
         // make training data from a model, loopback owner only (`src/distill/`; its routes sit under /api/compare/distill)
         .merge(crate::distill::api::routes())
+        // batch job over many prompts (P13, a56), loopback owner only
+        .merge(crate::batchjob::api::routes())
+        // the optional chat guard (`src/guard/`; its routes sit under /api/compare/guard, loopback owner only)
+        .merge(crate::guard::api::routes())
         // spreadsheet questions (src/sheets/, src/sheetq.rs): CSV and XLSX read into a typed table, a safe query run by the program
         .merge(crate::sheets::api::routes())
+        // a restricted language for data analysis on an opened table, run in a child process, loopback owner only (`src/interp/`)
+        .merge(crate::interp::api::routes())
+        // GRPO: training a small model from rule-based rewards, in a child process, loopback owner only (`src/grpo/`, `src/native/lora_grpo.rs`)
+        .merge(crate::grpo::api::routes())
         // a model split between computers: the helper side (a paired device may call it) and the owner's Machines routes (loopback only; a23)
         .merge(crate::stage_service::routes())
         .merge(crate::machines_api::routes())
@@ -253,6 +267,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/organize.js", get(|| async { js(web!("organize.js")) }))
         .route("/markdown.js", get(|| async { js(web!("markdown.js")) }))
         .route("/licence.js", get(|| async { js(web!("licence.js")) }))
+        .route("/memory.js", get(|| async { js(web!("memory.js")) }))
         .route("/speak.js", get(|| async { js(web!("speak.js")) }))
         .route("/quantize.js", get(|| async { js(web!("quantize.js")) }))
         .route("/qr.js", get(|| async { js(web!("qr.js")) }))
@@ -265,6 +280,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/helpme.js", get(|| async { js(web!("helpme.js")) }))
         .route("/imagegen.js", get(|| async { js(web!("imagegen.js")) }))
         .route("/audiogen.js", get(|| async { js(web!("audiogen.js")) }))
+        .route("/imgtools.js", get(|| async { js(web!("imgtools.js")) }))
         .route("/videogen.js", get(|| async { js(web!("videogen.js")) }))
         .route("/videogen-create.js", get(|| async { js(web!("videogen-create.js")) }))
         .route("/recipes.js", get(|| async { js(web!("recipes.js")) }))
@@ -275,6 +291,10 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
         .route("/lora.js", get(|| async { js(web!("lora.js")) }))
         .route("/distill.js", get(|| async { js(web!("distill.js")) }))
+        .route("/batchjob.js", get(|| async { js(web!("batchjob.js")) }))
+        .route("/guard.js", get(|| async { js(web!("guard.js")) }))
+        .route("/teach.js", get(|| async { js(web!("teach.js")) }))
+        .route("/grpo.js", get(|| async { js(web!("grpo.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
         .route("/connect.js", get(|| async { js(web!("connect.js")) }))
         .route("/json-answer.js", get(|| async { js(web!("json-answer.js")) }))
@@ -595,7 +615,8 @@ async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
     let docs = q.kind.as_deref() == Some("docs");
     let table = q.kind.as_deref() == Some("table");
     let adapter = q.kind.as_deref() == Some("adapter");
-    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table, adapter))
+    let images = q.kind.as_deref() == Some("images"); // PNG and JPEG files (the image tools, a56)
+    tokio::task::spawn_blocking(move || fs_list_blocking(&path, docs, table, adapter, images))
         .await
         .map_err(err500)?
         .map(Json)
@@ -603,7 +624,7 @@ async fn fs_list(Query(q): Query<FsQuery>) -> Result<Json<Value>, ApiErr> {
 }
 
 /// `adapter`: the files of a LoRA adapter, a llama.cpp `.gguf` or a PEFT `.safetensors` (D507).
-fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool) -> Result<Value, String> {
+fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool, images: bool) -> Result<Value, String> {
     let mut entries: Vec<Value> = Vec::new();
 
     if path.is_empty() {
@@ -647,7 +668,7 @@ fn fs_list_blocking(path: &str, docs: bool, table: bool, adapter: bool) -> Resul
         let full = e.path().display().to_string();
         if meta.is_dir() {
             dirs.push(json!({ "name": name, "path": full, "dir": true }));
-        } else if if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if adapter { name.to_ascii_lowercase().ends_with(".gguf") || name.to_ascii_lowercase().ends_with(".safetensors") } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
+        } else if if images { [".png", ".jpg", ".jpeg"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if table { [".csv", ".tsv", ".txt", ".xlsx"].iter().any(|e| name.to_ascii_lowercase().ends_with(e)) } else if adapter { name.to_ascii_lowercase().ends_with(".gguf") || name.to_ascii_lowercase().ends_with(".safetensors") } else if docs { crate::search::walk::kind_of(&name).is_some() } else { name.to_ascii_lowercase().ends_with(".gguf") } {
             files.push(json!({ "name": name, "path": full, "dir": false, "size": meta.len() }));
         }
     }

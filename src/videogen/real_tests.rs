@@ -150,7 +150,7 @@ fn the_loader_refuses_files_that_are_not_models_without_panicking() {
 fn the_real_backend_is_wired_and_fails_cleanly_on_an_empty_model_folder() {
     let b = super::real_backend().expect("the real backend exists");
     let dir = scratch("backend");
-    let req = GenRequest { prompt: "a cat".into(), negative_prompt: None, width: 64, height: 32, frames: 5, steps: 1, seed: 1, guidance: 5.0, shift: 5.0, fps: 8, first_frame: None };
+    let req = GenRequest { prompt: "a cat".into(), negative_prompt: None, width: 64, height: 32, frames: 5, steps: 1, seed: 1, guidance: 5.0, shift: 5.0, fps: 8, first_frame: None, sampler: Default::default() };
     let stages = Mutex::new(Vec::<&'static str>::new());
     let e = b.generate(&dir, &req, &AtomicBool::new(false), &|p: Progress| stages.lock().unwrap().push(p.stage)).err().expect("no files, no clip");
     assert!(e.contains("text_encoder.gguf") && e.contains("missing"), "{e}");
@@ -212,7 +212,7 @@ impl Loader for FLoader {
 fn the_three_parts_are_opened_and_freed_one_after_the_other() {
     let log: Log = Arc::new(Mutex::new(vec![]));
     let p = Pipeline::new(FLoader(log.clone()));
-    let req = GenRequest { prompt: "x".into(), negative_prompt: None, width: 64, height: 32, frames: 5, steps: 2, seed: 3, guidance: 5.0, shift: 5.0, fps: 8, first_frame: None };
+    let req = GenRequest { prompt: "x".into(), negative_prompt: None, width: 64, height: 32, frames: 5, steps: 2, seed: 3, guidance: 5.0, shift: 5.0, fps: 8, first_frame: None, sampler: Default::default() };
     let r = p.generate(Path::new("."), &req, &AtomicBool::new(false), &|_| {}).unwrap();
     assert_eq!(r.frames.len(), 5);
     let l = log.lock().unwrap().clone();

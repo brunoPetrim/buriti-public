@@ -124,6 +124,7 @@ pub fn other_busy(port: u16) -> bool {
         || crate::compare::video::any_running_on(port)
         || crate::compare::api::any_running()
         || crate::recipes::api::any_running()
+        || crate::grpo::api::is_running_on(port)
         || crate::idle::requests_in_progress() > 0
 }
 
@@ -447,7 +448,7 @@ async fn checkpoint_delete(State(st): State<Shared>, headers: HeaderMap, Json(b)
 
 // ------------------------------------------------------------------------------------------------ adapters
 
-fn path_str(p: &std::path::Path) -> String {
+pub(crate) fn path_str(p: &std::path::Path) -> String {
     p.display().to_string()
 }
 
@@ -488,7 +489,7 @@ struct IdBody {
 }
 
 /// Takes the trained adapters out of the list of the settings (the person's own adapters stay) and puts `add` in.
-async fn set_active(st: &Shared, add: Option<String>) -> Result<Value, ApiErr> {
+pub(crate) async fn set_active(st: &Shared, add: Option<String>) -> Result<Value, ApiErr> {
     let s = st.settings.read().await.clone();
     let dir = job::adapters_dir(&st.paths.home);
     let mut list: Vec<LoraEntry> = s.lora.iter().filter(|e| !std::path::Path::new(&e.path).starts_with(&dir)).cloned().collect();

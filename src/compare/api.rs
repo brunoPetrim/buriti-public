@@ -70,6 +70,9 @@ pub fn owner_only(headers: &HeaderMap) -> Result<(), ApiErr> {
 /// one), then the loaded engine asked like a chat message without history. The lease on the model is held until the answer ends.
 pub struct RealBackend {
     pub st: Shared,
+    /// Ask for the model's reasoning (`enable_thinking: true`). The Compare screen and the guard keep the plain answer (false); the teaching flow turns it on
+    /// when the filter requires a think block, because a Qwen3-class teacher writes none otherwise and every answer would be dropped.
+    pub thinking: bool,
 }
 
 /// The message of a refused swap (`v1_swap::SwapErr::response`) as an error of the screen.
@@ -119,7 +122,7 @@ impl Backend for RealBackend {
             max_tokens: Some(p.max_tokens),
             stop: vec![],
             // a seed too, so a temperature above 0 can be repeated
-            sampling: SamplingOpts { enable_thinking: Some(false), seed: Some(1), ..Default::default() },
+            sampling: SamplingOpts { enable_thinking: Some(self.thinking), seed: Some(1), ..Default::default() },
             images: vec![],
             audios: vec![],
             constraint: None,
@@ -200,7 +203,7 @@ fn backend_for(st: &Shared) -> Arc<dyn Backend> {
             return b;
         }
     }
-    Arc::new(RealBackend { st: st.clone() })
+    Arc::new(RealBackend { st: st.clone(), thinking: false })
 }
 
 fn active_run() -> Option<Arc<Active>> {
@@ -227,7 +230,7 @@ fn is_busy(a: &Active) -> bool {
 
 /// A comparison is going on (the recipes refuse to start while it is: both move models).
 pub fn any_running() -> bool {
-    active_run().is_some_and(|a| is_busy(&a)) || crate::distill::api::any_running()
+    active_run().is_some_and(|a| is_busy(&a)) || crate::distill::api::any_running() || crate::batchjob::api::any_running()
 }
 
 fn busy() -> ApiErr {
@@ -247,7 +250,7 @@ fn offered(st: &Shared, loaded: Option<&str>) -> Vec<String> {
 }
 
 async fn loaded_name(st: &Shared) -> Option<String> {
-    RealBackend { st: st.clone() }.loaded().await
+    RealBackend { st: st.clone(), thinking: false }.loaded().await
 }
 
 fn limits() -> Value {

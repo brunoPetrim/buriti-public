@@ -91,7 +91,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    # two parts per runner, in parallel (2026-12-25): the single job did two compiles, six micro-benchmarks and the A/B rounds in a row and was cancelled by this limit
+    timeout-minutes: ${{ matrix.part == 'ab' && 300 || 270 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -120,17 +121,18 @@ jobs:
           node tools/ci-llama.js check-manifest
           node --test tools/ci-llama.test.js tools/ci-perf-arm.test.js
       - name: "Build the own engine (development profile, opt-level 3)"
+        if: matrix.part == 'ab'
         shell: bash
         timeout-minutes: 90
         run: node tools/ci-report.js run build -- cargo build --locked
       - name: "Build the test target once (the ignored benchmarks below run from it)"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 90
         run: node tools/ci-report.js run build_tests -- cargo test --locked --bin buriti --no-run
       - name: "Kernel micro-benchmarks, switches off (1 thread and the multi-thread ceiling; the formats of the kernels under work)"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 30
@@ -138,13 +140,13 @@ jobs:
           node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
       - name: "Repacked sdot kernels, switches off (the base of the A/B)"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 30
         run: node tools/ci-report.js run bench_repack_base -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: "Repacked sdot kernels, the three kernel candidates on (prefetch 2, ILP, M1 tile): same test, same process shape"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 30
@@ -154,7 +156,7 @@ jobs:
           BURITI_M1_TILE: "1"
         run: node tools/ci-report.js run bench_repack_cand -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: "Repacked sdot kernels, only prefetch 2 on (which switch gives the gain of the three together?)"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 30
@@ -162,7 +164,7 @@ jobs:
           BURITI_ARM_PREFETCH: "2"
         run: node tools/ci-report.js run bench_repack_prefetch2 -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: "Repacked sdot kernels, only the ILP split on"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 30
@@ -170,7 +172,7 @@ jobs:
           BURITI_ARM_DECODE_ILP: "1"
         run: node tools/ci-report.js run bench_repack_ilp -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: "Repacked sdot kernels, only the M1 tile on"
-        if: always()
+        if: always() && matrix.part == 'kernels'
         continue-on-error: true
         shell: bash
         timeout-minutes: 30
@@ -178,7 +180,7 @@ jobs:
           BURITI_M1_TILE: "1"
         run: node tools/ci-report.js run bench_repack_tile -- cargo test --locked native::kernels::neon_repack::tests::bench_repack -- --ignored --exact --nocapture
       - name: "Download and verify llama.cpp b13683 and the model file, run the A/B rounds (the baseline, its A/A twin and every candidate, one fresh process each)"
-        if: always()
+        if: always() && matrix.part == 'ab'
         shell: bash
         timeout-minutes: 150
         env:
@@ -199,7 +201,7 @@ jobs:
           mkdir -p "$data"
           node tools/ci-report.js run perf_arm -- node tools/ci-perf-arm.js run --candidates "$CANDIDATES" --model "$MODEL" --rounds "$ROUNDS" --cool "$COOL" --diag "$DIAG" --out ci-out --data "$data"
       - name: "Delete the downloaded data (llama.cpp package and model)"
-        if: always()
+        if: always() && matrix.part == 'ab'
         shell: bash
         run: |
           rm -rf "$RUNNER_TEMP/perf-arm-data" || true
@@ -214,5 +216,5 @@ jobs:
         if: always()
         shell: bash
         env:
-          BURITI_CI_REQUIRED: build,perf_arm
+          BURITI_CI_REQUIRED: ${{ matrix.part == 'ab' && 'build,perf_arm' || 'build_tests' }}
         run: node tools/ci-report.js gate

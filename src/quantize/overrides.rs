@@ -100,6 +100,19 @@ pub fn render(list: &[Override]) -> String {
     list.iter().map(|o| format!("{}={}", o.target, o.to)).collect::<Vec<_>>().join(",")
 }
 
+/// Most choices the provenance text lists one by one (a plan made by measured error can have hundreds of `name:` lines).
+pub const PROVENANCE_LIST_MAX: usize = 16;
+
+/// Like `render`, for the provenance of the output file: the first `PROVENANCE_LIST_MAX` choices, then `...(+N more)`.
+/// A list that fits is exactly `render`'s text.
+pub fn render_short(list: &[Override]) -> String {
+    if list.len() <= PROVENANCE_LIST_MAX {
+        return render(list);
+    }
+    let n = list.len() - PROVENANCE_LIST_MAX;
+    format!("{},...(+{n} more)", render(&list[..PROVENANCE_LIST_MAX]))
+}
+
 /// The ready-made sets of overrides the screen offers.
 pub fn presets() -> Vec<(&'static str, &'static str, Vec<Override>)> {
     let o = |t: &str, to: &str| Override { target: t.to_string(), to: to.to_string() };

@@ -230,8 +230,8 @@ jobs:
           if [ ! -f "$REAL_DATA/model/last-file" ] || [ ! -f target/release/buriti ]; then echo "SKIPPED: no verified model or no executable."; exit 0; fi
           f="$(cat "$REAL_DATA/model/last-file")"; sha="$(cat "$REAL_DATA/model/last-sha256")"
           case "$(uname -m)" in
-            arm64|aarch64) list="prefill_batch1 repack_all no_repack no_neon_attn neon_attn_check neon_attn_diag attn_stage_cvt attn_stage_scores attn_stage_pv neon_legacy scalar" ;;
-            *) list="no_repack scalar" ;;
+            arm64|aarch64) list="prefill_batch1 repack_all no_repack no_neon_attn neon_attn_check neon_attn_diag attn_stage_cvt attn_stage_scores attn_stage_pv neon_legacy scalar no_spec alone alone_neon_attn neon_attn_layers" ;;
+            *) list="no_repack scalar no_spec" ;;
           esac
           for v in $list; do
             echo "::group::variant $v"

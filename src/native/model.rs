@@ -159,6 +159,15 @@ mod lowbit_tests;
 /// Prefetch hint, bounded expert cache and lazy repack of the routed experts of a MoE (ROADMAP item 49), all off by default.
 #[path = "moe_stream.rs"]
 pub(crate) mod moe_stream;
+/// Pin and stream (ROADMAP-PERFORMANCE P12, a56): a fixed set of layers stays, the others are read ahead from the file and given back; off by default.
+#[path = "layer_stream.rs"]
+pub(crate) mod layer_stream;
+/// Cache blocking of the batched multiplication (P23, a55): the shapes of the tiles, off with `BURITI_NO_MM_BLOCK=1`.
+#[path = "mmblock.rs"]
+pub(crate) mod mmblock;
+#[cfg(test)]
+#[path = "mmblock_tests.rs"]
+mod mmblock_tests;
 
 use super::{
     gguf::{Dtype, Gguf, Value},
@@ -1175,9 +1184,14 @@ impl Model {
         // The IQ formats are repacked only when the free RAM holds the model, the growth of the copy and a margin (`repack_iq::rule_allows`); the
         // log says how much memory that costs, the fit plan counts it too (`fit::iq_extra_mb`). `BURITI_NO_REPACK_IQ=1` keeps them plain.
         let iq_ok = repack && iq_repack_decision(&layers, &g);
+        // layer streaming (P12, off by default): the streamed layers are read from the mapping with the plain kernels, so they are not repacked
+        let ls_flags = layer_stream::prepare(&layers, &g, repack);
         if repack {
             let t0 = std::time::Instant::now();
-            for l in layers.iter_mut() {
+            for (li, l) in layers.iter_mut().enumerate() {
+                if ls_flags.as_ref().is_some_and(|f| f.get(li).copied().unwrap_or(false)) {
+                    continue;
+                }
                 let experts = l.moe.iter_mut().flat_map(|m| m.experts.iter_mut().flat_map(|e| [&mut e.gate, &mut e.up, &mut e.down]));
                 for t in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.w_gate, &mut l.w_up, &mut l.w_down].into_iter().chain(l.muse.iter_mut().map(|m| &mut m.gate)).filter(|t| t.rows > 0).chain(experts) {
                     let (b, f) = t.repack_release_iq(&g, iq_ok);
@@ -1203,6 +1217,7 @@ impl Model {
                 eprintln!("[native] repacked {n_rep} tensors ({}): {:.1} MB -> {:.1} MB in {:.2} s", kinds.join(", "), rep_src as f64 / 1e6, rep_dst as f64 / 1e6, t0.elapsed().as_secs_f64());
             }
         }
+        layer_stream::warm_pinned(&layers, &g);
 
         let half = n_rot / 2;
         let base: Vec<f32> = (0..half).map(|i| theta.powf(-(2.0 * i as f32) / n_rot as f32)).collect();
@@ -1791,6 +1806,7 @@ impl Model {
 
         for li in 0..n_phys * loops {
             let l = &self.layers[li % n_phys];
+            super::vmath::set_attn_layer(li); // diagnosis only (BURITI_DIAG_NEON_LAYERS): which layer the attention calls belong to
             // planted bug 3 of the Nanbeige tests: a later pass writes into (and reads) the KV slot of the first one
             #[cfg(test)]
             let kli = if a28_plant() == 3 { li % n_phys } else { li };
@@ -1811,6 +1827,7 @@ impl Model {
             if !stage::owns_layer(&self.layers, li) {
                 continue;
             }
+            self.ls_begin(li % n_phys); // layer streaming (P12): read the next layers ahead, give the finished ones back
             // hidden-state hook (`hidden_tap.rs`): copy the vectors after `li` layers, stop when nothing later is wanted
             if tap.as_mut().is_some_and(|t| t.record(li, &x)) {
                 break;
@@ -2083,6 +2100,16 @@ impl Model {
         let mut scores = moe_logits(&moe.gate_inp, h);
         self.lora_router(li, h, &mut scores);
         let picks = moe_select(&scores, c.n_expert_used, c.moe_norm);
+        if super::expert_load::enabled() && li != usize::MAX {
+            // DS-6: only reads the decision; the result below does not depend on it
+            super::expert_load::record_token(li, c.n_expert, &picks);
+            #[cfg(test)]
+            {
+                if super::expert_load::plant() == 3 {
+                    out[0] += 1e-3;
+                }
+            }
+        }
         self.moe_hint(&moe.experts, picks.iter().map(|p| p.0));
         self.moe_predict(li, h, &picks.iter().map(|p| p.0).collect::<Vec<_>>());
         for (e, w) in picks {
@@ -2129,6 +2156,9 @@ impl Model {
             for (e, w) in moe_select(&scores, c.n_expert_used, c.moe_norm) {
                 users[e].push((i, w));
             }
+        }
+        if super::expert_load::enabled() && li != usize::MAX {
+            super::expert_load::record_batch(li, n, c.n_expert, &users); // DS-6: read only
         }
         self.moe_hint_users(&moe.experts, &users);
         out.fill(0.0);
@@ -2227,6 +2257,8 @@ impl Model {
         let (n_phys, loops, loop_norm) = self.loop_plan();
         for li in 0..n_phys * loops {
             let l = &self.layers[li % n_phys];
+            super::vmath::set_attn_layer(li); // diagnosis only (BURITI_DIAG_NEON_LAYERS): which layer the attention calls belong to
+            self.ls_begin(li % n_phys); // layer streaming (P12)
             #[cfg(test)]
             let kli = if a28_plant() == 3 { li % n_phys } else { li };
             #[cfg(not(test))]
@@ -3450,6 +3482,12 @@ fn iq_repack_decision(layers: &[Layer], g: &Gguf) -> bool {
 
 /// `out = W · xs` for `n` vectors over the mapped weights `mm` (the body of `Model::matmat`, free so that the encoder models can use it).
 pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32]) {
+    matmat_mm_tiled(mm, t, xs, n, rows_out, out, None)
+}
+
+/// `matmat_mm` with the tile shapes given (`Some`, the tests of `mmblock_tests.rs`) or chosen (`None`: the old shapes, or the cache-sized ones of `mmblock`).
+/// The result is bit for bit the same for every shape: a tile only changes which task computes an output and in which order the outputs are made.
+pub(crate) fn matmat_mm_tiled(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: usize, out: &mut [f32], force: Option<mmblock::Tiling>) {
     // importance-matrix hook (src/imatrix/collect.rs): one relaxed load when no collector is installed; never changes xs outside a planted test
     let pert = crate::imatrix::collect::hook(mm, t.off, t.cols, xs, n);
     let xs = pert.as_deref().unwrap_or(xs);
@@ -3468,54 +3506,78 @@ pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: u
     let acts: Vec<Option<Act>> = (0..n).into_par_iter().map(|i| Act::new(t.dtype, &xs[i * cols..(i + 1) * cols])).collect();
     PH_NS[4].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     let quantized = acts.iter().all(Option::is_some);
+    // Tile shapes (P23): the old ones (~8 KB of weights per task, all the tokens at once) unless `mmblock` sizes them to the cache.
+    let wide = super::quant_ik_wide::width(t.dtype);
+    let tiling = match force {
+        Some(f) => f,
+        None => {
+            let (mm_bytes, mm_rows) = matmat_blocking();
+            let old = mmblock::old_tiling(mm_bytes, mm_rows, t.row_bytes);
+            let act_bytes = acts.first().and_then(|a| a.as_ref()).map_or(cols, |a| a.q.len() + 4 * a.d.len() + 2 * a.bsums.len() + 4 * a.bp.len());
+            mmblock::choose(old, &mmblock::Params { rows_out, row_bytes: t.row_bytes, act_bytes, n, threads: rayon::current_num_threads(), tok_unit: if wide > 8 { wide } else { 8 } })
+        }
+    };
     if let Some(rp) = &t.rep {
         assert!(quantized && rows_out == t.rows, "a repacked tensor needs an int8 activation and all the rows");
         // Tarefas por conjunto de grupos de 8 linhas (~8 KB de pesos por tarefa, como no caminho antigo),
         // lote de 8, 4 e 1 ativações: o mesmo resultado, bit a bit, para cada ativação em qualquer variante.
-        let (mm_bytes, _) = matmat_blocking();
-        let gpt = (mm_bytes / (8 * t.row_bytes.max(1))).max(1);
+        // With cache blocking the task owns more groups and walks the tokens in blocks (outer), the groups of the task inside a block.
+        let gpt = tiling.groups_per_task.max(1);
+        let tb = if tiling.tok_block == 0 { n.max(1) } else { tiling.tok_block };
         let ngroups = rows_out / 8;
         let optr = SyncPtr(out.as_mut_ptr());
         (0..ngroups.div_ceil(gpt)).into_par_iter().for_each(|ci| {
             let a = |i: usize| acts[i].as_ref().unwrap();
-            for g in ci * gpt..(ci * gpt + gpt).min(ngroups) {
-                // SAFETY: `out` tem n·rows_out elementos, exclusivo desta chamada; cada tarefa só escreve
-                // nas colunas 8g..8g+8 dos seus grupos (disjuntos entre tarefas).
-                let put = |tok: usize, r: &[f32; 8]| unsafe { std::ptr::copy_nonoverlapping(r.as_ptr(), optr.ptr().add(tok * rows_out + g * 8), 8) };
-                let mut i = 0;
-                // IQ layout: each block is decoded once for 32 tokens (the same bits as four passes of 8)
-                if rp.is_iq() && super::quant_ik_wide::width(t.dtype) > 8 {
-                    while i + 32 <= n {
-                        let mut r = [[0f32; 8]; 32];
-                        rp.gemm_wide(g, std::array::from_fn(|k| a(i + k)), &mut r);
-                        for k in 0..32 {
+            let g_end = if mmblock::plant() == 3 && gpt > 1 && ci * gpt + gpt >= ngroups { ngroups.saturating_sub(1) } else { (ci * gpt + gpt).min(ngroups) };
+            let mut base = 0;
+            while base < n {
+                let mut end = (base + tb).min(n);
+                if mmblock::plant() == 2 && end == n && base > 0 {
+                    end -= 1; // planted: the last token block loses a token
+                }
+                for g in ci * gpt..g_end {
+                    // SAFETY: `out` tem n·rows_out elementos, exclusivo desta chamada; cada tarefa só escreve
+                    // nas colunas 8g..8g+8 dos seus grupos (disjuntos entre tarefas).
+                    let put = |tok: usize, r: &[f32; 8]| {
+                        let tok = if mmblock::plant() == 6 && base > 0 && tok + 1 < end && tok % 2 == 0 { tok + 1 } else { tok }; // planted: two tokens swapped
+                        unsafe { std::ptr::copy_nonoverlapping(r.as_ptr(), optr.ptr().add(tok * rows_out + g * 8), 8) }
+                    };
+                    let mut i = base;
+                    // IQ layout: each block is decoded once for 32 tokens (the same bits as four passes of 8)
+                    if rp.is_iq() && wide > 8 {
+                        while i + 32 <= end {
+                            let mut r = [[0f32; 8]; 32];
+                            rp.gemm_wide(g, std::array::from_fn(|k| a(i + k)), &mut r);
+                            for k in 0..32 {
+                                put(i + k, &r[k]);
+                            }
+                            i += 32;
+                        }
+                    }
+                    while i + 8 <= end {
+                        let mut r = [[0f32; 8]; 8];
+                        rp.gemm::<8>(g, std::array::from_fn(|k| a(i + k)), &mut r);
+                        for k in 0..8 {
                             put(i + k, &r[k]);
                         }
-                        i += 32;
+                        i += 8;
+                    }
+                    while i + 4 <= end {
+                        let mut r = [[0f32; 8]; 4];
+                        rp.gemm::<4>(g, std::array::from_fn(|k| a(i + k)), &mut r);
+                        for k in 0..4 {
+                            put(i + k, &r[k]);
+                        }
+                        i += 4;
+                    }
+                    while i < end {
+                        let mut r = [[0f32; 8]; 1];
+                        rp.gemm::<1>(g, [a(i)], &mut r);
+                        put(i, &r[0]);
+                        i += 1;
                     }
                 }
-                while i + 8 <= n {
-                    let mut r = [[0f32; 8]; 8];
-                    rp.gemm::<8>(g, std::array::from_fn(|k| a(i + k)), &mut r);
-                    for k in 0..8 {
-                        put(i + k, &r[k]);
-                    }
-                    i += 8;
-                }
-                while i + 4 <= n {
-                    let mut r = [[0f32; 8]; 4];
-                    rp.gemm::<4>(g, std::array::from_fn(|k| a(i + k)), &mut r);
-                    for k in 0..4 {
-                        put(i + k, &r[k]);
-                    }
-                    i += 4;
-                }
-                while i < n {
-                    let mut r = [[0f32; 8]; 1];
-                    rp.gemm::<1>(g, [a(i)], &mut r);
-                    put(i, &r[0]);
-                    i += 1;
-                }
+                base = end.max(base + 1);
             }
         });
         let di = t.dtype as usize;
@@ -3525,15 +3587,19 @@ pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: u
     }
     // Blocagem para o cache L1: um punhado de linhas de pesos (~8 KB) fica quente enquanto
     // percorremos os tokens de 8 em 8; as ativações do grupo (8 × cols bytes) também cabem.
-    let (mm_bytes, mm_rows) = matmat_blocking();
-    let rpc = (mm_bytes / t.row_bytes.max(1)).clamp(1, mm_rows);
+    // (P23: `rpc` and the token blocks come from `tiling`; with the blocking off they are the old values.)
+    let rpc = tiling.rows_per_task.max(1);
+    let tb = if tiling.tok_block == 0 { n.max(1) } else { tiling.tok_block };
     let ntasks = rows_out.div_ceil(rpc);
     // Cada tarefa é dona de um conjunto de LINHAS (de pesos) e escreve direto no destino na ordem
     // [token][linha]: sem buffer intermediário nem transposição.
     let optr = SyncPtr(out.as_mut_ptr());
     (0..ntasks).into_par_iter().for_each(|ci| {
         let r0 = ci * rpc;
-        let nr = rpc.min(rows_out - r0);
+        let mut nr = rpc.min(rows_out - r0);
+        if mmblock::plant() == 1 && rpc > 1 && r0 + nr == rows_out && nr > 1 {
+            nr -= 1; // planted: the last tile of rows loses a row
+        }
         let row_of = |j: usize| t.row(mm, r0 + j);
         // SAFETY: `out` tem n·rows_out elementos e é exclusivo desta chamada; esta tarefa só
         // escreve nas colunas r0..r0+nr de cada token, e as tarefas têm intervalos de linhas disjuntos.
@@ -3547,45 +3613,53 @@ pub(crate) fn matmat_mm(mm: &[u8], t: &Tensor, xs: &[f32], n: usize, rows_out: u
             return;
         }
         let a = |i: usize| acts[i].as_ref().unwrap();
-        let mut i = 0;
-        // IQ formats on AVX2 (A32): each weight block is decoded once for 16 tokens instead of 8; bit-identical to the passes of 8 below
-        let wide = super::quant_ik_wide::width(t.dtype);
-        if wide > 8 {
-            let mut gv: Vec<&Act> = Vec::with_capacity(wide);
-            while i + wide <= n {
-                gv.clear();
-                gv.extend((i..i + wide).map(|k| a(k)));
-                super::quant_ik_wide::pass(t.dtype, &gv, nr, &row_of, |k, j, v| put(i + k, j, v));
-                i += wide;
+        // token blocks (P23): one block is the whole call unless `mmblock` sized it to the cache; the weight tile of the task stays in the L2 between blocks
+        let mut base = 0;
+        while base < n {
+            let mut end = (base + tb).min(n);
+            if mmblock::plant() == 2 && end == n && base > 0 {
+                end -= 1; // planted: the last token block loses a token
             }
-        }
-        while i + 8 <= n {
-            // 8 tokens por passada (formatos K: os pesos são desempacotados uma vez para os 8)
-            let g = [a(i), a(i + 1), a(i + 2), a(i + 3), a(i + 4), a(i + 5), a(i + 6), a(i + 7)];
-            for j in 0..nr {
-                let r = dot_row_q_x8(t.dtype, row_of(j), g);
-                for k in 0..8 {
-                    put(i + k, j, r[k]);
+            let mut i = base;
+            // IQ formats on AVX2 (A32): each weight block is decoded once for 16 tokens instead of 8; bit-identical to the passes of 8 below
+            if wide > 8 {
+                let mut gv: Vec<&Act> = Vec::with_capacity(wide);
+                while i + wide <= end {
+                    gv.clear();
+                    gv.extend((i..i + wide).map(|k| a(k)));
+                    super::quant_ik_wide::pass(t.dtype, &gv, nr, &row_of, |k, j, v| put(i + k, j, v));
+                    i += wide;
                 }
             }
-            i += 8;
-        }
-        while i + 4 <= n {
-            // 4 tokens por passada: os pesos são desempacotados uma vez só
-            let g = [a(i), a(i + 1), a(i + 2), a(i + 3)];
-            for j in 0..nr {
-                let r = dot_row_q_x4(t.dtype, row_of(j), g);
-                for k in 0..4 {
-                    put(i + k, j, r[k]);
+            while i + 8 <= end {
+                // 8 tokens por passada (formatos K: os pesos são desempacotados uma vez para os 8)
+                let g = [a(i), a(i + 1), a(i + 2), a(i + 3), a(i + 4), a(i + 5), a(i + 6), a(i + 7)];
+                for j in 0..nr {
+                    let r = dot_row_q_x8(t.dtype, row_of(j), g);
+                    for k in 0..8 {
+                        put(i + k, j, r[k]);
+                    }
                 }
+                i += 8;
             }
-            i += 4;
-        }
-        while i < n {
-            for j in 0..nr {
-                put(i, j, dot_row_q(t.dtype, row_of(j), a(i)));
+            while i + 4 <= end {
+                // 4 tokens por passada: os pesos são desempacotados uma vez só
+                let g = [a(i), a(i + 1), a(i + 2), a(i + 3)];
+                for j in 0..nr {
+                    let r = dot_row_q_x4(t.dtype, row_of(j), g);
+                    for k in 0..4 {
+                        put(i + k, j, r[k]);
+                    }
+                }
+                i += 4;
             }
-            i += 1;
+            while i < end {
+                for j in 0..nr {
+                    put(i, j, dot_row_q(t.dtype, row_of(j), a(i)));
+                }
+                i += 1;
+            }
+            base = end.max(base + 1);
         }
     });
     let di = t.dtype as usize;
@@ -3927,7 +4001,7 @@ impl Model {
     /// Only the plain transformer path (`forward_batch_core`): StarCoder2, Qwen3.5 (recurrent state that cannot be cut) and
     /// gpt-oss have their own batch passes (or a state that cannot be restored) and stay on the token-by-token path.
     pub(crate) fn spec_supported(&self) -> bool {
-        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && self.ds2.is_none() && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none()
+        self.sc2.is_none() && self.q35.is_none() && self.q4x.is_none() && self.oss.is_none() && (self.ds2.is_none() || self.ds_mtp_on()) && self.lag.is_none() && self.glm.is_none() && self.bl3.is_none() && self.ink.is_none() && self.g4.is_none() && self.ds41.is_none() && self.nh.is_none()
     }
 
     /// The logits that follow one row of the normalized hidden states `forward_hidden` returns (the `result_norm` row of a

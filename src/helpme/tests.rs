@@ -92,6 +92,32 @@ fn the_comparison_says_same_late_and_early_like_the_ci_report() {
     assert_eq!((v, c[2].first_divergence), ("diverges late", Some(3)));
 }
 
+#[test]
+fn a_second_numerical_family_is_accepted_only_when_it_matches_every_prompt() {
+    // Qwen3 0.6B Q4_K_M: Linux ARM64, macOS and the generic path flip a near-tie of prompt 'capital' at token 13 (2026-12-25)
+    let g = golden::by_sha("ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a").unwrap();
+    assert_eq!(g.alternatives.len(), 1);
+    let alt_runs: Vec<(String, Vec<golden::Tok>)> = g.alternatives[0].prompts.iter().map(|p| (p.id.clone(), p.tokens.clone())).collect();
+    assert_eq!(alt_runs.len(), 3);
+    // the main golden alone calls it a divergence (this is what the CI reported as a finding)
+    assert_eq!(golden::compare_run(g, &alt_runs, 24).1, "diverges late");
+    let (cmps, v, fam) = golden::compare_run_family(g, &alt_runs, 24);
+    assert_eq!((v, cmps.len()), ("same", 3));
+    assert_eq!(fam.map(|a| a.family.as_str()), Some("non-avx2 float order"));
+    // the AVX2 result is the main golden: same, and no family is named
+    let (_, v, fam) = golden::compare_run_family(g, &runs_of(g), 24);
+    assert_eq!((v, fam.is_none()), ("same", true));
+    // one changed token in the second family's run: it equals neither, so it stays a finding
+    let mut bad = alt_runs.clone();
+    bad[1].1[5].k = "deadbeef".into();
+    let (_, v, fam) = golden::compare_run_family(g, &bad, 24);
+    assert_ne!(v, "same");
+    assert!(fam.is_none());
+    // a file without alternatives behaves as before
+    let plain = golden::by_sha("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db").unwrap();
+    assert!(plain.alternatives.is_empty());
+}
+
 // ------------------------------------------------------------------------------------------------ pure: the report
 
 // The fake private values are assembled at run time: the public export refuses a source file that contains a literal local path or e-mail.

@@ -249,6 +249,8 @@ pub struct Gguf {
     pub shards: Vec<ShardInfo>,
     /// expert cache and prefetch state of a MoE (`moe_stream.rs`), created on first use
     pub(crate) moe_stream: std::sync::OnceLock<crate::native::model::moe_stream::Stream>,
+    /// layer streaming state of a dense model (`layer_stream.rs`, P12), created at load only when the setting asks for it
+    pub(crate) lstream: std::sync::OnceLock<crate::native::model::layer_stream::State>,
 }
 
 /// One shard of a split model inside the single range of `Backing::Split`.
@@ -439,7 +441,7 @@ impl Gguf {
             .map(|(n, dims, ggml_type, off)| (n, TensorInfo { dims, ggml_type, offset: data_start.saturating_add(off) }))
             .collect::<HashMap<_, _>>();
 
-        Ok(Gguf { mmap: Backing::Map(mmap), meta, tensors, shards: Vec::new(), moe_stream: Default::default() })
+        Ok(Gguf { mmap: Backing::Map(mmap), meta, tensors, shards: Vec::new(), moe_stream: Default::default(), lstream: Default::default() })
     }
 
     /// Which shard (index into `shards`) holds the bytes of this tensor; 0 for a single file.
@@ -451,7 +453,7 @@ impl Gguf {
     /// A GGUF held in memory. `tensors[..].offset` are ABSOLUTE offsets into `data` (as after `open`).
     #[allow(dead_code)] // used by `GgufBuilder` and the tests until `hfmodel` is wired
     pub fn from_parts(meta: HashMap<String, Value>, tensors: HashMap<String, TensorInfo>, data: Vec<u8>) -> Gguf {
-        Gguf { mmap: Backing::Owned(data), meta, tensors, shards: Vec::new(), moe_stream: Default::default() }
+        Gguf { mmap: Backing::Owned(data), meta, tensors, shards: Vec::new(), moe_stream: Default::default(), lstream: Default::default() }
     }
 
     pub fn u64(&self, key: &str) -> Result<u64, String> {

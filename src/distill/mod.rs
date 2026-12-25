@@ -23,6 +23,11 @@
 //! another model on their outputs: the screen shows the limit of the chosen model and asks for a confirmation before it starts.
 
 pub mod api;
+pub mod filter;
+pub mod heldout;
+pub mod teach_api;
+#[cfg(test)]
+mod teach_tests;
 #[cfg(test)]
 mod tests;
 
@@ -356,6 +361,9 @@ pub struct View {
     /// `pending`, `none` (nothing to put back), `restored` or `failed`
     pub restore: &'static str,
     pub restore_error: Option<String>,
+    /// the filter stage is on (A55-TEACH): `drops` says how many answers each rule left out
+    pub filter_on: bool,
+    pub drops: filter::Counts,
 }
 
 pub struct Runner {
@@ -364,6 +372,8 @@ pub struct Runner {
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
     out: File,
+    /// the filter stage and the expected answer of each prompt (same order as `params.prompts`); None = the plain data step
+    filter: Option<(filter::Rules, Vec<Option<String>>)>,
 }
 
 impl Runner {
@@ -387,8 +397,17 @@ impl Runner {
             loaded_before: None,
             restore: "pending",
             restore_error: None,
+            filter_on: false,
+            drops: filter::Counts::default(),
         };
-        Runner { params, view: Arc::new(Mutex::new(view)), cancel, pause, out }
+        Runner { params, view: Arc::new(Mutex::new(view)), cancel, pause, out, filter: None }
+    }
+
+    /// Switches the filter stage on (A55-TEACH, DS-2): `expected[i]` is the expected answer of prompt `i` (may be shorter than the prompts).
+    pub fn with_filter(mut self, rules: filter::Rules, expected: Vec<Option<String>>) -> Runner {
+        self.view.lock().unwrap_or_else(|e| e.into_inner()).filter_on = true;
+        self.filter = Some((rules, expected));
+        self
     }
 
     pub fn view_handle(&self) -> Arc<Mutex<View>> {
@@ -469,21 +488,38 @@ impl Runner {
             };
             match res {
                 Ok(a) => {
-                    let text = crate::recipes::runner::strip_think(&a.text).trim().to_string();
-                    let empty = text.is_empty();
-                    if empty && !plant(8) {
-                        self.edit(|v| v.skipped_empty += 1);
-                    } else if let Err(e) = self.write_line(&prompt, &text) {
-                        failed = Some(e);
-                        break;
-                    } else {
-                        let cut = a.tokens >= self.params.max_tokens as u64;
-                        self.edit(|v| {
-                            v.written += 1;
-                            if cut {
-                                v.cut += 1;
+                    // the verdict: the filter stage (A55-TEACH) when it is on, else the plain rule (no think block, nothing empty)
+                    let verdict = match &self.filter {
+                        Some((rules, expected)) => {
+                            // planted (A55_TEACH 9): the expected answer of the NEXT prompt is used
+                            let at = if filter::plant(9) { i + 1 } else { i };
+                            filter::judge(&a.text, expected.get(at).and_then(|e| e.as_deref()), rules)
+                        }
+                        None => {
+                            let text = crate::recipes::runner::strip_think(&a.text).trim().to_string();
+                            if text.is_empty() && !plant(8) {
+                                filter::Verdict::Drop(filter::Why::Empty)
+                            } else {
+                                filter::Verdict::Keep(text)
                             }
-                        });
+                        }
+                    };
+                    match verdict {
+                        filter::Verdict::Drop(filter::Why::Empty) => self.edit(|v| v.skipped_empty += 1),
+                        filter::Verdict::Drop(why) => self.edit(|v| v.drops.add(why)),
+                        filter::Verdict::Keep(text) => {
+                            if let Err(e) = self.write_line(&prompt, &text) {
+                                failed = Some(e);
+                                break;
+                            }
+                            let cut = a.tokens >= self.params.max_tokens as u64;
+                            self.edit(|v| {
+                                v.written += 1;
+                                if cut {
+                                    v.cut += 1;
+                                }
+                            });
+                        }
                     }
                     wall_ms += a.total_ms;
                     gen_ms += a.total_ms.saturating_sub(a.first_token_ms.unwrap_or(0));

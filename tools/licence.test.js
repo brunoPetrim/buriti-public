@@ -33,7 +33,7 @@ const find = (n, tag) => (typeof n === "string" ? [] : [...(n.tag === tag ? [n] 
 const load = (catalog, mlx) => new Function("h", "t", "CATALOG", "MLX", "module", "safeHref", SRC + "\nreturn { licenceNotices, licenceBox, licenceOfCatalog };")(h, (k) => "<" + k + ">", catalog, mlx, undefined, (u) => u);
 const { licenceNotices, licenceBox, licenceOfCatalog } = load([{ id: "lfm3-1.7b", license: "LFM Open License v1.0 (USD 10M revenue cap)" }], { entries: [] });
 
-const CATALOGS = ["src/catalog.rs", "src/catalog_mlx.rs", "src/catalog_st.rs", "src/audiogen_catalog.rs", "src/audiogen_catalog_gen.rs", "src/imagegen/catalog.rs", "src/imagegen/zimage/mod.rs", "src/videogen/catalog.rs", "src/photos/mod.rs", "src/whisper/models.rs"];
+const CATALOGS = ["src/catalog.rs", "src/catalog_mlx.rs", "src/catalog_st.rs", "src/audiogen_catalog.rs", "src/audiogen_catalog_gen.rs", "src/imagegen/catalog.rs", "src/imgtools/catalog.rs", "src/imagegen/zimage/mod.rs", "src/videogen/catalog.rs", "src/photos/mod.rs", "src/whisper/models.rs"];
 // every (id, licence) pair a catalog literally writes; the test-only entries are left out
 function pairs() {
   const out = [];

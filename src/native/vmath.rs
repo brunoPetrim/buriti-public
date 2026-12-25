@@ -9,6 +9,14 @@ use super::quant::f16_to_f32;
 #[cfg(any(target_arch = "aarch64", test))]
 #[path = "neon_attn.rs"]
 mod neon_attn;
+
+/// Diagnosis only (BURITI_DIAG_NEON_LAYERS): the layer loops of the model tell the NEON attention diagnosis which layer the next calls belong to.
+#[cfg(any(target_arch = "aarch64", test))]
+pub(crate) fn set_attn_layer(l: usize) {
+    neon_attn::set_layer(l);
+}
+#[cfg(not(any(target_arch = "aarch64", test)))]
+pub(crate) fn set_attn_layer(_l: usize) {}
 // ARM64: the NEON attention for the 8-bit (q8_0) KV cache (ROADMAP item 16); built on neon_attn; same cfg.
 #[cfg(any(target_arch = "aarch64", test))]
 #[path = "neon_attn_q8.rs"]

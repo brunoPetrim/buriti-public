@@ -38,6 +38,11 @@ const MAX_FIT_PIXELS: usize = 4096 * 4096;
 pub(crate) const HEADER: usize = 24;
 /// Bit of the third header word: one picture at an exact size (cover resize + centre crop; the starting frame of image-to-video).
 pub(crate) const FLAG_EXACT: usize = 2;
+/// Bit of the third header word: the whole picture at its own size (`[w u32][h u32][RGB]`), no resize (the image tools, a56). The file may be
+/// up to `FULL_FILE_BYTES` for this mode only.
+pub(crate) const FLAG_FULL: usize = 4;
+/// Largest file the child reads in the `FLAG_FULL` mode (the chat modes keep `MAX_FILE_BYTES`).
+pub(crate) const FULL_FILE_BYTES: usize = 25 * 1024 * 1024;
 
 const EXIT_FAILED: i32 = 22;
 const EXIT_BAD_INPUT: i32 = 23;
@@ -181,6 +186,7 @@ pub fn place_images(messages: &mut [crate::engine::ChatMsg], images: &mut [RawIm
 
 // ------------------------------------------------------------------ decoding (runs in the child)
 
+#[derive(Debug)]
 pub struct Rgb {
     pub w: usize,
     pub h: usize,
@@ -395,6 +401,14 @@ pub fn child_run(input: &[u8]) -> Result<Vec<u8>, String> {
     if at(8) & FLAG_EXACT != 0 {
         return crate::videogen::first_frame::child_exact(&input[HEADER..], at(0), at(4));
     }
+    if at(8) & FLAG_FULL != 0 {
+        let img = decode(&input[HEADER..])?;
+        let mut out = Vec::with_capacity(8 + img.data.len());
+        out.extend_from_slice(&(img.w as u32).to_le_bytes());
+        out.extend_from_slice(&(img.h as u32).to_le_bytes());
+        out.extend(img.data);
+        return Ok(out);
+    }
     let rule = FitRule { factor: at(12), min_pixels: at(16), max_pixels: at(20) };
     if rule.factor > 0 {
         if rule.factor > MAX_FACTOR || rule.max_pixels > MAX_FIT_PIXELS || rule.min_pixels > rule.max_pixels || rule.max_pixels < rule.factor * rule.factor {
@@ -455,9 +469,11 @@ pub fn child_main() -> i32 {
     if let Some(code) = crate::pdf::reader_child_setup() {
         return code;
     }
-    let max = HEADER + MAX_FILE_BYTES;
+    let max = HEADER + FULL_FILE_BYTES;
     let mut buf = Vec::new();
-    if std::io::stdin().lock().take(max as u64 + 1).read_to_end(&mut buf).is_err() || buf.len() <= HEADER || buf.len() > max {
+    // the larger file is accepted only in the FLAG_FULL mode (the third header word); every other mode keeps MAX_FILE_BYTES
+    let full = |b: &[u8]| b.len() >= HEADER && u32::from_le_bytes([b[8], b[9], b[10], b[11]]) as usize & FLAG_FULL != 0;
+    if std::io::stdin().lock().take(max as u64 + 1).read_to_end(&mut buf).is_err() || buf.len() <= HEADER || buf.len() > max || (buf.len() > HEADER + MAX_FILE_BYTES && !full(&buf)) {
         eprintln!("invalid input");
         return EXIT_BAD_INPUT;
     }

@@ -40,6 +40,16 @@ pub struct Golden {
     pub platform: String,
     pub date: String,
     pub prompts: Vec<GPrompt>,
+    /// Complete runs of the same file on another numerical family (the float summation order of the non-AVX2 paths); see `compare_run_family`.
+    pub alternatives: Vec<Alt>,
+}
+
+/// A second accepted result of the same file: every prompt, as recorded on another numerical family.
+#[derive(Clone, Debug)]
+pub struct Alt {
+    pub family: String,
+    pub note: String,
+    pub prompts: Vec<GPrompt>,
 }
 
 #[derive(Clone, Debug)]
@@ -67,9 +77,8 @@ pub fn fixed() -> &'static Fixed {
     })
 }
 
-fn parse(v: &Value) -> Option<Golden> {
-    let m = &v["model"];
-    let prompts = v["prompts"]
+fn parse_prompts(list: &Value) -> Option<Vec<GPrompt>> {
+    Some(list
         .as_array()?
         .iter()
         .map(|p| GPrompt {
@@ -88,7 +97,16 @@ fn parse(v: &Value) -> Option<Golden> {
                 })
                 .unwrap_or_default(),
         })
-        .collect();
+        .collect())
+}
+
+fn parse(v: &Value) -> Option<Golden> {
+    let m = &v["model"];
+    let prompts = parse_prompts(&v["prompts"])?;
+    let alternatives = v["alternatives"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| Some(Alt { family: x["family"].as_str()?.to_string(), note: x["note"].as_str().unwrap_or("").to_string(), prompts: parse_prompts(&x["prompts"])? })).collect())
+        .unwrap_or_default();
     Some(Golden {
         label: m["label"].as_str()?.to_string(),
         file: m["file"].as_str().unwrap_or("").to_string(),
@@ -97,6 +115,7 @@ fn parse(v: &Value) -> Option<Golden> {
         platform: v["recorded"]["platform"].as_str().unwrap_or("").to_string(),
         date: v["recorded"]["date"].as_str().unwrap_or("").to_string(),
         prompts,
+        alternatives,
     })
 }
 
@@ -232,4 +251,33 @@ pub fn compare_run(golden: &Golden, runs: &[(String, Vec<Tok>)], n_tokens: usize
     let cmps: Vec<PromptCmp> = runs.iter().filter_map(|(id, toks)| golden.prompts.iter().find(|p| &p.id == id).map(|gp| compare_tokens(id, &gp.tokens, toks))).collect();
     let v = verdict(&cmps, n_tokens);
     (cmps, v)
+}
+
+/// Like `compare_run`, and when the main golden does not match it tries the alternatives of the file: a run that equals one of them on EVERY
+/// prompt is `same` and the alternative is returned (2026-12-25: Linux ARM64 and macOS flip a near-tie of Qwen3 0.6B that x86 AVX2 does not).
+/// A run that equals none of them keeps the verdict of the main golden, so a real regression is still a finding.
+pub fn compare_run_family<'a>(golden: &'a Golden, runs: &[(String, Vec<Tok>)], n_tokens: usize) -> (Vec<PromptCmp>, &'static str, Option<&'a Alt>) {
+    let (cmps, v) = compare_run(golden, runs, n_tokens);
+    if v == "same" || cmps.is_empty() || plant_family(1) {
+        return (cmps, v, None);
+    }
+    for alt in &golden.alternatives {
+        let (c2, v2) = compare_prompts(&alt.prompts, runs, n_tokens);
+        // every prompt of the run must be covered by the alternative, or a missing prompt would count as a match
+        if v2 == "same" && !c2.is_empty() && c2.len() == cmps.len() {
+            return (c2, v2, Some(alt));
+        }
+    }
+    (cmps, v, None)
+}
+
+fn compare_prompts(prompts: &[GPrompt], runs: &[(String, Vec<Tok>)], n_tokens: usize) -> (Vec<PromptCmp>, &'static str) {
+    let cmps: Vec<PromptCmp> = runs.iter().filter_map(|(id, toks)| prompts.iter().find(|p| &p.id == id).map(|gp| compare_tokens(id, &gp.tokens, toks))).collect();
+    let v = verdict(&cmps, n_tokens);
+    (cmps, v)
+}
+
+/// Test-only, `BURITI_PLANT_A56_FAMILY=1`: ignore the alternatives (the behaviour before the second family existed). Never true outside tests.
+fn plant_family(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A56_FAMILY").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
 }

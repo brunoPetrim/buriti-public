@@ -28,6 +28,10 @@ use crate::native::mla::{self, planted, MlaDims, MlaUp};
 #[path = "m4.rs"]
 pub(super) mod m4;
 
+/// Multi-token-prediction head (DS-5, round a56): loader of the `nextn` block, its forward pass and the draft source of the speculative loop (`mtp.rs`).
+#[path = "mtp.rs"]
+pub(crate) mod mtp;
+
 /// How the query is produced.
 pub(super) enum QProj {
     Plain(Tensor),
@@ -65,6 +69,8 @@ pub(crate) struct Ds2 {
     pub(super) sigmoid: bool,
     /// attention temperature `(scale, floor)` of `mistral4` (`m4.rs`); `None` for every `deepseek2` file
     pub(super) temp: Option<m4::Temp>,
+    /// the multi-token-prediction head (`nextn` block) when the file has one and `BURITI_MTP` does not disable it (`mtp.rs`)
+    pub(super) mtp: Option<mtp::Head>,
 }
 
 impl Ds2 {
@@ -88,7 +94,8 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
     if n_next >= n_layer_all {
         return Err(bad("nextn_predict_layers"));
     }
-    let n_layer = n_layer_all - n_next;
+    // planted defect A56_MTP 7: the nextn block counted as an ordinary layer of the trunk
+    let n_layer = if mtp::plant(7) { n_layer_all } else { n_layer_all - n_next };
     let n_embd = g.u64(&key("embedding_length"))? as usize;
     let n_ff = g.u64(&key("feed_forward_length")).map(|x| x as usize).unwrap_or(0);
     let n_head = g.u64(&key("attention.head_count"))? as usize;
@@ -160,8 +167,8 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
     }
     let mm = &g.mmap[..];
     let deq = |tn: &Tensor, r: usize, out: &mut [f32]| dequant_row(tn.dtype, tn.row(mm, r), out);
-    let mut layers = Vec::with_capacity(n_layer);
-    for i in 0..n_layer {
+    // one block of the stack; `dense` = a plain SwiGLU FFN (the leading layers), else a MoE FFN. A closure so that the nextn block (`mtp.rs`) is read by the same code.
+    let load_layer = |i: usize, dense: bool| -> Result<DsLayer, String> {
         let p = |x: &str| format!("blk.{i}.{x}");
         let err = || format!("unexpected tensor shapes in layer {i}");
         let q = if q_lora > 0 {
@@ -202,7 +209,7 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
             return Err(err());
         }
         // planted defect 7 (load time): the dense first layer is expected to be a MoE layer, which its tensors cannot satisfy
-        let dense = if planted(7) { false } else { i < n_dense };
+        let dense = if planted(7) { false } else { dense };
         let ffn = if dense {
             let f = DsFfn::Dense { gate: t(&p("ffn_gate.weight"))?, up: t(&p("ffn_up.weight"))?, down: t(&p("ffn_down.weight"))? };
             if let DsFfn::Dense { gate, up, down } = &f {
@@ -248,12 +255,19 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         if l.attn_norm.len() != n_embd || l.ffn_norm.len() != n_embd {
             return Err(err());
         }
-        layers.push(l);
+        Ok(l)
+    };
+    let mut layers = Vec::with_capacity(n_layer);
+    for i in 0..n_layer {
+        layers.push(load_layer(i, i < n_dense)?);
     }
     let out_norm = v("output_norm.weight")?;
     if out_norm.len() != n_embd {
         return Err("unexpected shape of output_norm".into());
     }
+    // the multi-token-prediction block that follows the trunk (not repacked: it stays in the mapping; a few percent of the file)
+    let moe_ok = n_expert > 0 && n_expert_used > 0 && n_expert_used <= n_expert && n_expert <= 4096 && n_ff_exp > 0 && n_shared > 0 && n_shared <= 64;
+    let mtp_head = mtp::load_head(&g, arch, n_layer, n_embd, n_vocab, moe_ok, &load_layer)?;
 
     // the same repacking as the other families: layer matrices only, never the embedding or the output. A file larger than half the
     // RAM stays in the mapping (D90), which the caller already decided (`repack` is false then).
@@ -279,7 +293,7 @@ pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, Stri
         }
     }
 
-    let ds2 = Ds2 { dims, yarn, layers, n_ff_sh, weights_scale, sigmoid, temp };
+    let ds2 = Ds2 { dims, yarn, layers, n_ff_sh, weights_scale, sigmoid, temp, mtp: mtp_head };
     // `Config` follows the plain-attention fields where another part of the engine reads them: `n_kv` 1 and `head_dim` = the query width
     // keep the generic memory plans from believing in a per-head cache; the real cache is described by `Ds2`
     Ok(Model {
@@ -321,7 +335,7 @@ impl Model {
 
     /// MoE of a DeepSeek-V2 layer for `n` tokens: the routed experts grouped by expert (one `matmat` per expert and projection), the
     /// weighted sum in expert-index order, then the shared expert added. `out` = the FFN output (not yet added to the residual).
-    fn moe_batch_ds2(&self, d: &Ds2, moe: &Moe, bias: &[f32], sh: [&Tensor; 3], xn: &[f32], n: usize, out: &mut [f32]) {
+    fn moe_batch_ds2(&self, d: &Ds2, moe: &Moe, bias: &[f32], sh: [&Tensor; 3], xn: &[f32], n: usize, out: &mut [f32], li: usize) {
         let c = &self.cfg;
         let (n_embd, n_ff_exp) = (c.n_embd, moe.experts[0].gate.rows);
         let norm = if planted(8) { !c.moe_norm } else { c.moe_norm };
@@ -337,6 +351,9 @@ impl Model {
             for (e, w) in picks {
                 users[e].push((i, if d.sigmoid { w } else { w * d.weights_scale }));
             }
+        }
+        if crate::native::expert_load::enabled() {
+            crate::native::expert_load::record_batch(li, n, c.n_expert, &users); // DS-6: read only
         }
         self.moe_hint_users(&moe.experts, &users);
         out.fill(0.0);
@@ -458,13 +475,15 @@ impl Model {
                     gate.par_chunks_mut(2048).zip(up.par_chunks(2048)).for_each(|(gc, uc)| silu_mul(gc, uc));
                     self.matmat(wd, &gate, n, n_embd, &mut tmp);
                 }
-                DsFfn::Moe { moe, sh_gate, sh_up, sh_down, bias } => self.moe_batch_ds2(d, moe, bias, [sh_gate, sh_up, sh_down], &xn, n, &mut tmp),
+                DsFfn::Moe { moe, sh_gate, sh_up, sh_down, bias } => self.moe_batch_ds2(d, moe, bias, [sh_gate, sh_up, sh_down], &xn, n, &mut tmp, li),
             }
             for (a, b) in x.iter_mut().zip(&tmp) {
                 *a += b;
             }
         }
 
+        // DS-5: the speculative pass (`ds2_spec_rows`) collects the normalised final row of every token of the batch; inert otherwise
+        mtp::sink_rows(&x, n, n_embd, &self.out_norm, c.eps);
         if want_logits {
             rmsnorm(&mut s.xn, &x[(n - 1) * n_embd..], &self.out_norm, c.eps);
             self.matvec(&self.output, &s.xn, &mut s.logits, &mut ActCache::default());

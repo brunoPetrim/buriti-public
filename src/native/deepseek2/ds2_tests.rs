@@ -303,6 +303,11 @@ fn rot_adjacent(v: &mut [f64], cos: &[f64], sin: &[f64]) {
     }
 }
 
+thread_local! {
+    /// (layer, expert) of every router decision of the last `ref_logits` call on this thread (A55 DS-6)
+    static REF_PICKS: std::cell::RefCell<Vec<(usize, usize)>> = std::cell::RefCell::new(Vec::new());
+}
+
 /// Logits after the last token, f64, expanded attention, from the dequantised weights.
 fn ref_logits(sp: Sp, w: &[Tn], toks: &[u32]) -> Vec<f64> {
     let get: HashMap<&str, &Vec<f32>> = w.iter().map(|t| (t.name.as_str(), &t.deq)).collect();
@@ -394,6 +399,7 @@ fn ref_logits(sp: Sp, w: &[Tn], toks: &[u32]) -> Vec<f64> {
                 let mut order: Vec<usize> = (0..ne).collect();
                 order.sort_by(|&a, &b| ex[b].partial_cmp(&ex[a]).unwrap().then(a.cmp(&b)));
                 let chosen = &order[..sp.used];
+                REF_PICKS.with(|p| p.borrow_mut().extend(chosen.iter().map(|&i| (l, i)))); // A55 DS-6: the reference router decisions
                 let zk: f64 = chosen.iter().map(|&i| ex[i] / z).sum();
                 let mut out = vec![0f64; e];
                 for &i in chosen {
@@ -783,6 +789,99 @@ fn sigmoid_gating_is_refused() {
     assert!(e.contains("softmax"), "{e}");
 }
 
+// ---------------------------------------------------------------------------------------------- A55: memory panel (DS-1) and expert counts (DS-6)
+
+/// DS-1: the rows of the "Memory of this conversation" panel add up to the bytes a session of the engine really allocates, and the plain
+/// multi-head number is what the older llama.cpp layout keeps. Planted bugs of `memory_panel.rs` caught here: 1 (the compressed cache in
+/// 32-bit: the sum is double the allocation) and 4 (the plain number without the values).
+#[test]
+fn memory_panel_equals_the_allocation_of_a_session() {
+    use crate::fit::EngineKind;
+    use crate::memory_panel::{conversation_json, parts, plain_mha_elements};
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (g, _) = mini_gguf(MINI, 5);
+    let a = crate::fit::arch_from_gguf(&g).expect("the layout of a deepseek2 header");
+    let (m, _) = mini_model(MINI, 5, false);
+    for ctx in [1u32, 64, 100, 333] {
+        let rows = parts(&a, ctx, EngineKind::Native);
+        assert_eq!(rows.len(), 1, "a deepseek2 model keeps only the compressed cache: {rows:?}");
+        assert_eq!(rows[0].kind, "latent");
+        let allocated = m.new_session(ctx as usize).kv_bytes() as u64;
+        assert_eq!(rows[0].bytes, allocated, "ctx {ctx}: the panel and the allocation of the engine disagree");
+    }
+    let expanded = (MINI.n_layer * MINI.n_head * (MINI.nope + MINI.rope + MINI.vh)) as u64;
+    let elems = plain_mha_elements(&g, a.layers).expect("the head count and the lengths are in the header");
+    assert_eq!(elems, expanded, "the plain multi-head cache of one token");
+    // llama.cpp with a file of this kind keeps exactly that expanded cache
+    assert_eq!(parts(&a, 100, EngineKind::Llama { gpu_layers: 0 })[0].bytes, elems * 100 * 2);
+    let v = conversation_json("mini.gguf", &a, 100, EngineKind::Native, Some(elems));
+    assert_eq!(v["total"].as_u64().unwrap(), m.new_session(100).kv_bytes() as u64);
+    assert_eq!(v["plain"].as_u64().unwrap(), elems * 100 * 2);
+    assert!(v["total"].as_u64().unwrap() * 4 < v["plain"].as_u64().unwrap(), "the compressed cache is a fraction of the plain one");
+}
+
+/// The expert counts of the engine against the router of the f64 reference (`ref_logits`), token by token and in batches of 5. The reference
+/// has float activations and the engine int8 ones (the synthetic gains are large on purpose), so a router near a tie can choose the other
+/// expert: the counts may differ by a few picks (up to a quarter of all of them; 8 of 72 happened with seed 13) but the number of picks per layer is exact (`used` per token).
+/// A planted shift of the counts (`BURITI_PLANT_A55_EXLOAD=2`) moves about two thirds of them and is far above the allowance.
+#[test]
+fn expert_counts_follow_the_f64_router_of_the_reference() {
+    use crate::native::expert_load as el;
+    let _l = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = el::test_guard();
+    for (sp, seed, n) in [(MINI, 7u64, 14usize), (MINI2, 13, 12)] {
+        let (m, w) = mini_model(sp, seed, false);
+        let toks = toks(n, 3);
+        REF_PICKS.with(|p| p.borrow_mut().clear());
+        let _ = ref_logits(sp, &w, &toks);
+        let mut want = vec![vec![0u64; sp.n_expert]; sp.n_layer];
+        REF_PICKS.with(|p| {
+            for &(l, e) in p.borrow().iter() {
+                want[l][e] += 1;
+            }
+        });
+        let picks = (n * sp.used * (sp.n_layer - sp.n_dense)) as u64;
+        assert_eq!(want.iter().map(|l| l.iter().sum::<u64>()).sum::<u64>(), picks, "the reference routed `used` experts per token in every MoE layer");
+        for chunks in [vec![1usize; n], vec![5, 5, n - 10]] {
+            el::reset();
+            el::set_enabled(true);
+            let _ = run_chunks(&m, &toks, &chunks, 64);
+            el::set_enabled(false);
+            let load = el::snapshot();
+            let got = el::matrix(&load, sp.n_layer, sp.n_expert);
+            for (l, row) in got.iter().enumerate() {
+                let (s, t) = (row.iter().sum::<u64>(), if l < sp.n_dense { 0 } else { (n * sp.used) as u64 });
+                assert_eq!(s, t, "layer {l}: picks counted ({chunks:?})");
+            }
+            assert!(load.layers.iter().enumerate().filter(|(l, _)| *l >= sp.n_dense).all(|(_, x)| x.tokens == n as u64), "tokens per MoE layer");
+            assert!(load.layers.iter().take(sp.n_dense).all(|x| x.experts.is_empty()), "the dense layers have no experts");
+            let diff = el::distance(&got, &want);
+            assert!(diff <= picks / 4, "{} chunks, seed {seed}: the counts differ from the f64 router by {diff} of {picks} picks", chunks.len());
+        }
+    }
+}
+
+/// The counter only reads: the logits and the cache are bit-identical with it on and off, and off counts nothing.
+#[test]
+fn the_expert_counter_changes_no_bit_of_deepseek2() {
+    use crate::native::expert_load as el;
+    let _l = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = el::test_guard();
+    let (m, _) = mini_model(MINI2, 13, false);
+    let toks = toks(12, 5);
+    let bits = |s: &Session| s.logits.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+    let off = (bits(&run_seq(&m, &toks, 64)), bits(&run_chunks(&m, &toks, &[5, 7], 64)));
+    assert!(el::snapshot().layers.is_empty(), "off: nothing is counted");
+    el::set_enabled(true);
+    let on = (bits(&run_seq(&m, &toks, 64)), bits(&run_chunks(&m, &toks, &[5, 7], 64)));
+    el::set_enabled(false);
+    assert!(!el::snapshot().layers.is_empty(), "on: something is counted");
+    assert_eq!(off, on, "the logits changed with the counter on");
+    el::reset();
+    let _ = run_seq(&m, &toks, 64);
+    assert!(el::snapshot().layers.is_empty(), "switched off again: nothing is counted");
+}
+
 // ---------------------------------------------------------------------------------------------- real files (diagnostics)
 
 /// The memory plan (`fit.rs`) reads the compressed cache from the header and agrees with what a session really allocates.
@@ -928,3 +1027,7 @@ pub(crate) fn locked<R>(f: impl FnOnce() -> R) -> R {
 // Mistral Small 4 (round a54, agent m4): the same fixtures with the `mistral4` keys, fused experts, a sigmoid router and the attention temperature
 #[path = "m4_tests.rs"]
 mod m4_tests;
+
+// Multi-token-prediction head (round a56, agent mtp, DS-5): the loader of the nextn block, its forward step against an f64 reference, the speculative loop
+#[path = "mtp_tests.rs"]
+mod mtp_tests;

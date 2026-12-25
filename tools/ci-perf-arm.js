@@ -494,7 +494,9 @@ function planMatrix(oses) {
   const bad = want.filter((w) => !RUNNERS[w]);
   if (bad.length) throw new Error("unknown runner(s): " + bad.join(", ") + "; allowed: " + Object.keys(RUNNERS).join(", "));
   if (!want.length) throw new Error("no runner selected");
-  return { include: [...new Set(want)].map((os_) => ({ os: os_, name: "perf-arm (" + RUNNERS[os_] + ")" })) };
+  // two parallel jobs per runner (the single job hit the job time limit): "ab" = build the engine + the paired A/B rounds, "kernels" = build the tests + the micro-benchmarks
+  const PARTS = { ab: "A/B rounds", kernels: "kernel benchmarks" };
+  return { include: [...new Set(want)].flatMap((os_) => Object.keys(PARTS).map((part) => ({ os: os_, part, name: "perf-arm " + PARTS[part] + " (" + RUNNERS[os_] + ")" }))) };
 }
 
 // ------------------------------------------------------------------------------------------------ self-test

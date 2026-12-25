@@ -51,6 +51,7 @@ pub fn routes() -> Router<Shared> {
         .route("/compare/distill/pause", post(pause))
         .route("/compare/distill/resume", post(resume))
         .route("/compare/distill/cancel", post(cancel))
+        .merge(super::teach_api::routes())
 }
 
 fn status_of(e: &str) -> StatusCode {
@@ -108,7 +109,7 @@ fn is_busy(a: &Active) -> bool {
 /// A job of this module is going on: the comparison, the recipes, the pictures and the LoRA training refuse to start meanwhile (the
 /// comparison's `any_running` includes this one, and those jobs already ask it).
 pub fn any_running() -> bool {
-    active_run().is_some_and(|a| is_busy(&a))
+    active_run().is_some_and(|a| is_busy(&a)) || super::teach_api::heldout_running()
 }
 
 fn busy() -> ApiErr {
@@ -155,13 +156,18 @@ fn limits() -> Value {
 }
 
 async fn loaded_name(st: &Shared) -> Option<String> {
-    RealBackend { st: st.clone() }.loaded().await
+    RealBackend { st: st.clone(), thinking: false }.loaded().await
 }
 
 /// The prompts of the chosen source, with the limits applied.
-async fn gather(st: &Shared, headers: &HeaderMap, source: &str, file: &str, chat_ids: &[String], max_prompts: Option<usize>) -> Result<Prompts, ApiErr> {
+async fn gather(st: &Shared, headers: &HeaderMap, source: &str, file: &str, chat_ids: &[String], max_prompts: Option<usize>, seed: Option<u64>) -> Result<Prompts, ApiErr> {
     let max = max_prompts.unwrap_or(DEFAULT_PROMPTS).clamp(1, MAX_PROMPTS);
     match source.trim() {
+        // a task file: prompt, a tab, the expected answer (A55-TEACH); the expected answers are read again by `start`
+        "tasks" => {
+            let t = super::teach_api::read_tasks(st, file, max, seed).await?;
+            Ok(Prompts { list: t.prompts, skipped_long: t.skipped_long, skipped_dupes: t.skipped_dupes, capped: t.capped })
+        }
         "file" => {
             if file.trim().is_empty() {
                 return Err(fail(coded("err_distill_no_file", &[], "Choose the file with the prompts.")));
@@ -213,7 +219,7 @@ struct PreviewBody {
 
 async fn preview(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<PreviewBody>) -> Result<Json<Value>, ApiErr> {
     owner_only(&headers)?;
-    let p = gather(&st, &headers, &b.source, &b.file, &b.chat_ids, b.max_prompts).await?;
+    let p = gather(&st, &headers, &b.source, &b.file, &b.chat_ids, b.max_prompts, None).await?;
     let max_tokens = b.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS).clamp(16, MAX_TOKENS_LIMIT);
     let sample: Vec<String> = p.list.iter().take(3).map(|s| s.chars().take(200).collect()).collect();
     Ok(Json(json!({
@@ -244,6 +250,12 @@ struct StartBody {
     temperature: Option<f32>,
     #[serde(default)]
     licence_ack: bool,
+    /// the filter stage (A55-TEACH): absent and a plain source = the plain data step
+    #[serde(default)]
+    filter: Option<super::teach_api::FilterBody>,
+    /// shuffles a task file before the limit is applied (a seeded sample, the same sample on every run)
+    #[serde(default)]
+    seed: Option<u64>,
 }
 
 async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<StartBody>) -> Result<Json<Value>, ApiErr> {
@@ -257,7 +269,11 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
     let loaded = loaded_name(&st).await;
     let (st2, l2) = (st.clone(), loaded.clone());
     let installed = tokio::task::spawn_blocking(move || offered(&st2, l2.as_deref())).await.map_err(err500)?;
-    let prompts = gather(&st, &headers, &b.source, &b.file, &b.chat_ids, b.max_prompts).await?;
+    let max_n = b.max_prompts.unwrap_or(DEFAULT_PROMPTS).clamp(1, MAX_PROMPTS);
+    let prompts = gather(&st, &headers, &b.source, &b.file, &b.chat_ids, b.max_prompts, b.seed).await?;
+    // the filter stage and the expected answers (the task file is read a second time: the same text gives the same tasks)
+    let tasks = if b.source.trim() == "tasks" { Some(super::teach_api::read_tasks(&st, &b.file, max_n, b.seed).await?) } else { None };
+    let rules = if b.filter.is_some() || tasks.is_some() { Some(super::teach_api::rules_of(&b.filter.clone().unwrap_or_default(), tasks.as_ref()).map_err(fail)?) } else { None };
     validate(&b.model, &installed, b.licence_ack, prompts.list.len()).map_err(fail)?;
     if b.out_dir.trim().is_empty() {
         return Err(fail(coded("err_distill_no_folder", &[], "Choose the folder where the training file will be saved.")));
@@ -277,7 +293,11 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let pause = Arc::new(AtomicBool::new(false));
+    let wants_think = rules.as_ref().is_some_and(|r| r.require_think);
     let mut runner = Runner::new(params, file, crate::recipes::display_path(&path), cancel.clone(), pause.clone());
+    if let Some(r) = rules {
+        runner = runner.with_filter(r, tasks.map(|t| t.expected).unwrap_or_default());
+    }
     let a = Arc::new(Active { view: runner.view_handle(), cancel, pause, running: AtomicBool::new(true) });
     {
         let mut slot = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
@@ -289,7 +309,8 @@ async fn start(State(st): State<Shared>, headers: HeaderMap, Json(b): Json<Start
         *slot = Some(a.clone());
     }
     let first = view_json(&a);
-    let be = RealBackend { st: st.clone() };
+    // a teacher is asked to reason when the filter wants a think block (see `RealBackend::thinking`)
+    let be = RealBackend { st: st.clone(), thinking: wants_think };
     // the answers carry the source of this request and the route `distill` in the run log (a spawned task has no request)
     tokio::spawn(crate::runlog::scoped_route("distill", async move {
         let _guard = RunGuard(a);

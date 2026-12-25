@@ -185,7 +185,20 @@ const DRIFT = 0.01; // identical tokens but a log-probability that moved by more
 
 // All prompts of a run against the golden of the same file. Verdict: same / diverges late / diverges early (the first divergence of
 // the worst prompt: late = in the second half of the shorter continuation, early = in the first half).
+// A golden may carry `alternatives`: complete runs of the same file on another numerical family (the float summation order of the
+// non-AVX2 paths: Linux ARM64, macOS, x86 with BURITI_FORCE_GENERIC=1). A run that differs from the main golden but equals an alternative
+// token for token on every prompt is "same" and says which family it matched; anything else stays a finding. 2026-12-25.
 function compareRun(golden, run, nTokens = 24) {
+  const main = compareRunOne(golden, run, nTokens);
+  if (!golden || main.verdict === "same" || main.verdict === "could not compare" || !Array.isArray(golden.alternatives)) return main;
+  for (const alt of golden.alternatives) {
+    const r = compareRunOne({ prompts: alt.prompts || [], recorded: golden.recorded }, run, nTokens);
+    if (r.verdict === "same") return { ...r, matched_family: alt.family || "alternative", family_note: alt.note || "", main_verdict: main.verdict, main_first_divergence: main.first_divergence };
+  }
+  return main;
+}
+
+function compareRunOne(golden, run, nTokens = 24) {
   if (!golden) return { status: "no golden", verdict: "no golden", prompts: [] };
   const prompts = [];
   for (const rp of run.runs) {
@@ -257,7 +270,7 @@ function findGolden(dir, sha) {
     const j = optJson(path.join(dir, f));
     if (j && j.schema === SCHEMA_GOLDEN && j.model && j.model.sha256 === sha) {
       // the file keeps one compact line per token, [key, logprob, [[key, logprob], ...]]
-      for (const p of j.prompts || []) p.tokens = (p.tokens || []).map((t) => (Array.isArray(t) ? { k: t[0], lp: t[1], top: t[2] || [] } : t));
+      for (const p of [...(j.prompts || []), ...((j.alternatives || []).flatMap((a) => a.prompts || []))]) p.tokens = (p.tokens || []).map((t) => (Array.isArray(t) ? { k: t[0], lp: t[1], top: t[2] || [] } : t));
       return j;
     }
   }
@@ -357,6 +370,7 @@ function renderModelsMd(L, m) {
     for (const l of r.cpu_path || []) L.push("- engine log: " + l);
     const c = r.comparison;
     if (c && c.status === "compared") {
+      if (c.matched_family) L.push(`- matched the alternative golden "${c.matched_family}" (the main golden differs at position ${c.main_first_divergence}): ${c.family_note}`);
       L.push(`- golden recorded on ${c.golden_platform || "an unknown platform"}${c.golden_date ? " (" + c.golden_date + ")" : ""}; this run: ${r.platform}/${r.arch}`);
       L.push(`- prompts same ${c.prompts_same} of ${c.prompts_total}; first divergence ${c.first_divergence === null ? "none" : "position " + c.first_divergence}; max |dlogprob| before it ${c.max_abs_dlogprob_before}; diverged at a near-tie ${c.diverged_at_a_near_tie}${c.diverged_tie_unknown_sampler_adjusted ? ", tie unknown (sampler-adjusted, gap on raw logits) " + c.diverged_tie_unknown_sampler_adjusted : ""}; drift prompts ${c.drift_prompts}`);
       for (const p of c.prompts) {
@@ -531,6 +545,15 @@ function selfTest() {
   assert.strictEqual(compareRun(gold, run(keys.map((k, i) => (i === 20 ? "X" : k)))).verdict, "diverges late");
   assert.strictEqual(compareRun(gold, run(keys.map((k, i) => (i === 3 ? "X" : k)))).verdict, "diverges early");
   assert.strictEqual(compareRun(null, run(keys)).verdict, "no golden");
+  { // alternatives: a run equal to the second family is "same" and says so; a run equal to neither stays a finding
+    const alt = keys.map((k, i) => (i === 20 ? "X" : k));
+    const g2 = { ...gold, alternatives: [{ family: "fam2", note: "n", prompts: [{ id: "p", tokens: mk(alt).tokens }] }] };
+    const r2 = compareRun(g2, run(alt));
+    assert.strictEqual(r2.verdict, "same");
+    assert.strictEqual(r2.matched_family, "fam2");
+    assert.strictEqual(compareRun(g2, run(keys.map((k, i) => (i === 21 ? "Y" : k)))).verdict, "diverges late");
+    assert.strictEqual(compareRun(g2, run(keys)).matched_family, undefined);
+  }
   const bad = planMatrix({});
   assert.ok(bad.has_families && bad.has_formats);
   assert.throws(() => planMatrix({ models: "qwen3-0.6b; rm -rf /" }), /unknown model/);

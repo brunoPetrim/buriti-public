@@ -36,6 +36,12 @@
 #        <sha256>  tokenizer.json
 #        <sha256>  tokenizer_config.json
 #
+# Parts (2026-12-25): the macOS job is split into four jobs that run IN PARALLEL, because one job did three full compiles plus the real
+# models in a row (more than 4 hours, one limit for everything): "tests" (build and run the tests, NEON, probes, node tests, kernel
+# benchmarks), "release" (release build and smoke test), "mlx" (the real MLX, Gemma and reranker steps; it builds the tests itself) and
+# "certs" (the system-certs build and tests). Each part has its own time limit and its own required phases (BURITI_CI_REQUIRED) and its own
+# report. The Linux runners keep part "all" (everything in one job, as before). Parts do not share target/ (no cache and no artifacts here, by rule),
+# so every part compiles what it needs. A new step needs a part gate (tools/ci-workflows.test.js refuses one without it).
 # Disk: the macOS ARM runner has only about 14 GB. Each group of downloads is deleted after its tests, and every step that needs
 # space checks it first and SKIPS with a message (which the report shows) when there is not enough.
 # Speed numbers printed here come from a shared, noisy runner, one run: NOT a speed claim.
@@ -71,14 +77,22 @@ jobs:
     # same condition as ci.yml (D120): only in the public repository, where the standard machines are free
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 280
+    # the macOS runner (3 cores) compiles the crate three times in this job (tests, release, system-certs); GitHub allows 360 minutes for a job, so the Mac gets room
+    # and a stuck step is caught by the step limits below instead of by the job limit, which would lose the report (2026-12-25: the Mac job did not finish)
+    timeout-minutes: ${{ matrix.limit }}
+    # each part gates its own phases (an empty value means the default, build and test)
+    env:
+      BURITI_CI_REQUIRED: ${{ matrix.required }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "macOS Apple Silicon ARM64 (real NEON, real models)", os: macos-15 }
-          - { name: "Linux ARM64 (real NEON, real models)", os: ubuntu-24.04-arm }
-          - { name: "Linux x86-64 (AVX2, real models)", os: ubuntu-latest }
+          - { name: "macOS Apple Silicon ARM64 (Mac 1/4: tests)", os: macos-15, part: tests, required: "build,test", limit: 240 }
+          - { name: "macOS Apple Silicon ARM64 (Mac 2/4: release build and smoke test)", os: macos-15, part: release, required: "build_release", limit: 120 }
+          - { name: "macOS Apple Silicon ARM64 (Mac 3/4: real MLX and Gemma models)", os: macos-15, part: mlx, required: "build", limit: 240 }
+          - { name: "macOS Apple Silicon ARM64 (Mac 4/4: system certificate store)", os: macos-15, part: certs, required: "syscerts_build,syscerts_netcfg", limit: 120 }
+          - { name: "Linux ARM64 (real NEON, real models)", os: ubuntu-24.04-arm, part: all, required: "", limit: 280 }
+          - { name: "Linux x86-64 (AVX2, real models)", os: ubuntu-latest, part: all, required: "", limit: 280 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Folder for the downloaded data (the runner context is not available in job-level env)
@@ -195,29 +209,32 @@ jobs:
           note_data "disk at the start" info "$(free_gb) GB free in the data folder"
       # ---- the code under test (same phases and names as ci.yml, so tools/ci-report.js reads them)
       - name: Build the tests
+        if: (matrix.part == 'all' || contains('|tests|mlx|', format('|{0}|', matrix.part)))
+        timeout-minutes: 110
         shell: bash
         run: node tools/ci-report.js run build -- cargo test --locked --no-run
       - name: Tests (the project's dev profile, which is already opt-level 3)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
+        timeout-minutes: 90
         shell: bash
         run: node tools/ci-report.js run test -- cargo test --locked
       - name: NEON tests again, with output (real NEON instructions on the ARM runners; the MXFP4 NEON kernel and the Q4_1 kernels of the MLX path included)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: node tools/ci-report.js run neon -- cargo test --locked neon -- --nocapture
       - name: Machine facts as the program sees them (must say NEON on the ARM runners)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: node tools/ci-report.js run machine -- cargo test --locked ci_machine_report -- --ignored --nocapture
       - name: Operating-system probes (battery rule without a battery, rename over a file, mmap, file mode, case sensitivity)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: node tools/ci-report.js run platform_probe -- cargo test --locked ci_platform_report -- --ignored --nocapture
       - name: Node tool tests (tools/*.test.js that exist in this checkout, and the self-test of the report tool)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -229,7 +246,7 @@ jobs:
           # shellcheck disable=SC2086
           node tools/ci-report.js run node_tests -- node --test $files
       - name: Kernel micro-benchmarks (noisy shared runner, one run, NOT a speed claim)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 10
         shell: bash
@@ -237,7 +254,7 @@ jobs:
           node tools/ci-report.js run bench_kernels -- cargo test --locked native::kernels::tests::bench_kernels -- --ignored --exact --nocapture
           node tools/ci-report.js run bench_kernels_mt -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
       - name: Kernel micro-benchmarks again with BURITI_NEON_MODE=legacy (the vmull kernels; ARM64 only, same VM, to compare with the run above)
-        if: always() && runner.arch == 'ARM64'
+        if: always() && runner.arch == 'ARM64' && (matrix.part == 'all' || contains('|tests|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 10
         shell: bash
@@ -248,7 +265,7 @@ jobs:
           node tools/ci-report.js run bench_kernels_mt_legacy -- cargo test --locked native::kernels::tests::bench_kernels_mt -- --ignored --exact --nocapture
       # ================= the release build and a smoke test of the real program (D159). Our own program only.
       - name: Release build (cargo build --release; the wall time is a phase of the report; skips when the disk is too small)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|release|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 80
         shell: bash
@@ -257,7 +274,7 @@ jobs:
           need_disk 5 "release build" || exit 0
           node tools/ci-report.js run build_release -- cargo build --release --locked
       - name: Smoke test of the release program over its own HTTP API (it downloads one small catalog model through its own route, SHA-256 checked by the program)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|release|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 50
         shell: bash
@@ -269,16 +286,25 @@ jobs:
           need_disk 2 "app smoke test (one small catalog model)" || exit 0
           node tools/ci-report.js run app_smoke -- node tools/app-smoke.js --out ci-out
       - name: Free the disk (release build)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|release|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
           . "$REAL_DATA/fetch.sh"
           rm -rf target/release
           note_data "disk after the release build and smoke test" info "$(free_gb) GB free"
+      # a PARTIAL report here, so that the block exists in the log even if a later step is cancelled by the job limit or the runner dies (the final report below repeats and completes it)
+      - name: CI report, partial (after the build, the tests and the smoke test)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "${{ matrix.name }} (PARTIAL, later steps were not finished yet)"
+        run: node tools/ci-report.js report
       # ================= group 1: Qwen3-0.6B (4-bit, 8-bit, bf16 parent, Q4_K_M GGUF): MLX path, converter, real batch check
       - name: Download the 4-bit MLX folder (Qwen3-0.6B-4bit, pinned revision, hashes from src/catalog_mlx.rs)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -292,7 +318,7 @@ jobs:
           tokenizer_config.json 253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0
           HASHES
       - name: Download the 8-bit MLX folder (Qwen3-0.6B-8bit, pinned revision, hashes from src/catalog_mlx.rs)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -306,7 +332,7 @@ jobs:
           tokenizer_config.json 8e7dd4250db58b2a29792562d727b2715dc0fe79a94b446caa4c07db39eceba6
           HASHES
       - name: Download the bf16 parent (needs tools/mlx-bf16-manifest.txt; SKIPS when it is missing, nothing is invented)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -314,7 +340,7 @@ jobs:
           need_disk 4 "qwen3-0.6b-bf16" || exit 0
           get_manifest_folder "qwen3-0.6b-bf16" "$REAL_DATA/bf16" mlx-community/Qwen3-0.6B-bf16 tools/mlx-bf16-manifest.txt
       - name: "Download the Qwen3-0.6B Q4_K_M GGUF (hash from src/catalog.rs, data = known-good token ids and logits)"
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -323,7 +349,7 @@ jobs:
           get_file "qwen3-0.6b-q4_k_m.gguf" https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf \
             ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"
       - name: Real MLX 4-bit model, load + greedy generation + speed (speed is noisy, NOT a claim)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 20
         shell: bash
@@ -335,7 +361,7 @@ jobs:
           if [ -f "$REAL_DATA/bf16.ok" ]; then export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/bf16"; fi
           node tools/ci-report.js run mlx_real_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
       - name: Real MLX 4-bit model against the bf16 reference and the GGUF tokenizer (needs the bf16 folder)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -351,7 +377,7 @@ jobs:
           if [ -f "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_MLX_GGUF="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"; fi
           node tools/ci-report.js run mlx_real_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
       - name: Real MLX 8-bit (through Q8_0), D154, requantization error against the bf16 weights
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -366,7 +392,7 @@ jobs:
           export BURITI_TEST_MLX_FLOAT_DIR="$REAL_DATA/bf16"
           node tools/ci-report.js run mlx8_requant -- cargo test --locked hfmodel::real_tests::mlx_real_8bit_requantization_error_against_the_float_weights -- --ignored --exact --nocapture --test-threads=1
       - name: Real MLX 8-bit model against the bf16 reference and the Q4_K_M GGUF (errors, KL, token ids)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -383,7 +409,7 @@ jobs:
           if [ -f "$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf.ok" ]; then export BURITI_TEST_MLX_GGUF="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"; fi
           node tools/ci-report.js run mlx8_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
       - name: Real MLX 8-bit model, load + greedy generation + speed (speed is noisy, NOT a claim)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 20
         shell: bash
@@ -394,7 +420,7 @@ jobs:
           export BURITI_TEST_MLX_DIR="$REAL_DATA/q8"
           node tools/ci-report.js run mlx8_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
       - name: Real MLX 4-bit and 8-bit of the same model in ONE process, interleaved, 5 rounds (ROADMAP 102; a ratio per round, never a speed claim)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 20
         shell: bash
@@ -405,7 +431,7 @@ jobs:
           export BURITI_TEST_MLX_DIR="$REAL_DATA/q4" BURITI_TEST_MLX_DIR8="$REAL_DATA/q8"
           node tools/ci-report.js run mlx_paired -- cargo test --locked hfmodel::real_tests::mlx_paired_prefill_4bit_vs_8bit -- --ignored --exact --nocapture --test-threads=1
       - name: Real GGUF in the own engine, batch prefill == token by token on real weights (D153 NEON kernels with real Q4_K/Q6_K data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -414,7 +440,7 @@ jobs:
           export BURITI_TEST_MODEL="$REAL_DATA/Qwen3-0.6B-Q4_K_M.gguf"
           node tools/ci-report.js run gguf_real_batch -- cargo test --locked new_arch_real -- --ignored --nocapture --test-threads=1
       - name: Real safetensors -> GGUF converter on the bf16 folder (D151; writes two files of about 1.2 GB into a scratch folder, deleted by the test)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -429,7 +455,7 @@ jobs:
           node tools/ci-report.js run convert_real -- cargo test --locked convert_real_folder_matches_the_loader_bit_for_bit -- --ignored --nocapture --test-threads=1
           rm -rf "$REAL_DATA/convert-scratch"
       - name: Free the disk (group 1 data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -438,7 +464,7 @@ jobs:
           note_data "disk after group 1" info "$(free_gb) GB free"
       # ================= group 1b: Qwen3-1.7B 8-bit MLX folder (1.8 GB): loaded by the own engine and asked a short prompt (D159)
       - name: Download the Qwen3-1.7B 8-bit MLX folder (pinned revision, hashes from src/catalog_mlx.rs, entry qwen3-1.7b-8bit)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -452,7 +478,7 @@ jobs:
           tokenizer_config.json 253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0
           HASHES
       - name: Real Qwen3-1.7B 8-bit, the own engine loads it and completes a short prompt (asserts full length, not degenerate, names Paris; the timing is noisy, NOT a claim)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -463,7 +489,7 @@ jobs:
           export BURITI_TEST_MLX_DIR="$REAL_DATA/q17"
           node tools/ci-report.js run qwen17_answer -- cargo test --locked hfmodel::real_tests::mlx_real_model_answers_a_short_prompt -- --ignored --exact --nocapture --test-threads=1
       - name: Free the disk (group 1b data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -474,7 +500,7 @@ jobs:
       # Runners: the folders whose weights are up to 2.3 GB run everywhere; the two larger ones (4.3 and 4.6 GB of weights) run on Linux only,
       # because the macos-15 runner has only about 7 GB of RAM. The sizes are from src/catalog_mlx.rs; the RAM need was NOT measured.
       - name: MLX Qwen2.5-Coder-0.5B-Instruct-4bit (0.3 GB of weights), download, load, short prompt, speed, delete
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -498,7 +524,7 @@ jobs:
           note_data "disk after qwen2.5-coder-0.5b-instruct-4bit" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen2.5-Coder-3B-Instruct-4bit (1.7 GB of weights, non-commercial Qwen Research Licence), download, load, short prompt, speed, delete
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -522,7 +548,7 @@ jobs:
           note_data "disk after qwen2.5-coder-3b-instruct-4bit" info "$(free_gb) GB free"
           exit $rc
       - name: MLX gemma-3-1b-it-4bit-DWQ (0.7 GB of weights), download, load, short prompt, speed, delete
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -546,7 +572,7 @@ jobs:
           note_data "disk after gemma-3-1b-it-4bit-dwq" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen3-1.7B-4bit-DWQ-053125 (1.0 GB of weights), download, load, short prompt, speed, delete
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -570,7 +596,7 @@ jobs:
           note_data "disk after qwen3-1.7b-4bit-dwq" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen3-4B-Instruct-2507-4bit-DWQ-2510 (2.3 GB of weights), download, load, short prompt, speed, delete
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -595,7 +621,7 @@ jobs:
           note_data "disk after qwen3-4b-instruct-2507-4bit-dwq" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen3-4B-Thinking-2507-4bit (2.3 GB of weights), download, load, short prompt, speed, delete
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -620,7 +646,7 @@ jobs:
           note_data "disk after qwen3-4b-thinking-2507-4bit" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen3-4B-Instruct-2507-8bit (4.3 GB of weights, Linux only, too large for the 7 GB macOS runner), download, load, short prompt, speed, delete
-        if: always() && runner.os == 'Linux'
+        if: always() && runner.os == 'Linux' && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -645,7 +671,7 @@ jobs:
           note_data "disk after qwen3-4b-instruct-2507-8bit" info "$(free_gb) GB free"
           exit $rc
       - name: MLX Qwen3-8B-4bit-DWQ (4.6 GB of weights, Linux only, too large for the 7 GB macOS runner), download, load, short prompt, speed, delete
-        if: always() && runner.os == 'Linux'
+        if: always() && runner.os == 'Linux' && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -670,7 +696,7 @@ jobs:
           exit $rc
       # ================= group 2: Gemma 3 1B (4-bit and 8-bit MLX folders, Q4_K_M GGUF, SentencePiece tokenizer, sliding window)
       - name: Download the Gemma 3 1B folders and GGUF (pinned revisions and hashes from src/catalog_mlx.rs and src/catalog.rs)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -702,7 +728,7 @@ jobs:
           fi
           true
       - name: Real Gemma 3 1B, MLX 4-bit against the GGUF, direct (D154)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -717,7 +743,7 @@ jobs:
           export BURITI_TEST_MLX_BOUND_SCALE=2   # Gemma 3 1B 4-bit is worse than the Qwen3 the bounds were set for (D154: same ratio to Q4_K_M)
           node tools/ci-report.js run gemma4_direct -- cargo test --locked hfmodel::real_tests::mlx_real_model_direct_against_gguf -- --ignored --exact --nocapture --test-threads=1
       - name: Real Gemma 3 1B, MLX 8-bit against the GGUF, direct (D154)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -731,7 +757,7 @@ jobs:
           export BURITI_TEST_MLX_GGUF="$REAL_DATA/gemma-3-1b-it-Q4_K_M.gguf"
           node tools/ci-report.js run gemma8_direct -- cargo test --locked hfmodel::real_tests::mlx_real_model_direct_against_gguf -- --ignored --exact --nocapture --test-threads=1
       - name: Real Gemma 3 1B against its float parent (only when tools/mlx-gemma3-1b-bf16-manifest.txt exists; SKIPS otherwise)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -749,7 +775,7 @@ jobs:
             BURITI_TEST_MLX_DIR="$REAL_DATA/g8" BURITI_TEST_MLX_LABEL="Gemma-MLX8" node tools/ci-report.js run gemma8_ref -- cargo test --locked hfmodel::real_tests::mlx_real_model_matches_float_reference -- --ignored --exact --nocapture --test-threads=1
           fi
       - name: Real Gemma 3 1B, prompt above the 512-token sliding window, last position (4-bit and 8-bit against the GGUF)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -766,7 +792,7 @@ jobs:
             BURITI_TEST_MLX_DIR="$REAL_DATA/g8" BURITI_TEST_MLX_LABEL="Gemma-MLX8" node tools/ci-report.js run gemma8_long -- cargo test --locked hfmodel::real_tests::mlx_real_model_long_prompt_last_position -- --ignored --exact --nocapture --test-threads=1
           else echo "SKIPPED: the 8-bit folder is not verified."; fi
       - name: Real Gemma 3 1B, SentencePiece tokenizer.json against the GGUF tokenizer
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 20
         shell: bash
@@ -777,7 +803,7 @@ jobs:
           export BURITI_TEST_SPM_ARCH="gemma3"
           node tools/ci-report.js run gemma_spm -- cargo test --locked spm_real_tokenizer_matches_the_gguf -- --ignored --nocapture --test-threads=1
       - name: Real Gemma 3 1B 4-bit, load + greedy generation + speed (speed is noisy, NOT a claim)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 20
         shell: bash
@@ -788,7 +814,7 @@ jobs:
           export BURITI_TEST_MLX_DIR="$REAL_DATA/g4"
           node tools/ci-report.js run gemma4_speed -- cargo test --locked hfmodel::real_tests::mlx_real_model_generates_and_speed -- --ignored --exact --nocapture --test-threads=1
       - name: Free the disk (group 2 data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -797,7 +823,7 @@ jobs:
           note_data "disk after group 2" info "$(free_gb) GB free"
       # ================= group 3: Qwen3-Reranker 0.6B Q8_0 in the own engine (D152)
       - name: Download the Qwen3-Reranker 0.6B Q8_0 GGUF (hash from src/catalog.rs; data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -806,7 +832,7 @@ jobs:
           get_file "qwen3-reranker-0.6b-q8_0.gguf" https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf \
             22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48 "$REAL_DATA/qwen3-reranker-0.6b-q8_0.gguf"
       - name: Real reranker in the own engine (rerank_tests::real_*; the comparison with llama.cpp is NOT possible here)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -815,7 +841,7 @@ jobs:
           export BURITI_TEST_RERANKER="$REAL_DATA/qwen3-reranker-0.6b-q8_0.gguf"
           node tools/ci-report.js run rerank_real -- cargo test --locked rerank_tests::real_ -- --nocapture --test-threads=1
       - name: Free the disk (group 3 data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -824,7 +850,7 @@ jobs:
           note_data "disk after group 3" info "$(free_gb) GB free"
       # ================= group 4 (only when asked): Mistral 7B v0.3 SentencePiece tokenizer against its GGUF (metadata only is read from the GGUF)
       - name: Download the Mistral v0.3 tokenizer files and the Q4_K_M GGUF (4.4 GB, only when asked)
-        if: always() && inputs.mistral_tokenizer
+        if: always() && inputs.mistral_tokenizer && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -838,7 +864,7 @@ jobs:
           get_file "mistral-7b-instruct-v0.3-q4_k_m.gguf" https://huggingface.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF/resolve/main/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf \
             1270d22c0fbb3d092fb725d4d96c457b7b687a5f5a715abe1e818da303e562b6 "$REAL_DATA/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf"
       - name: Real Mistral v0.3 tokenizer.json against the GGUF tokenizer (only when asked)
-        if: always() && inputs.mistral_tokenizer
+        if: always() && inputs.mistral_tokenizer && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -849,7 +875,7 @@ jobs:
           export BURITI_TEST_SPM_ARCH="llama"
           node tools/ci-report.js run mistral_spm -- cargo test --locked spm_real_tokenizer_matches_the_gguf -- --ignored --nocapture --test-threads=1
       - name: Free the disk (group 4 data)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|mlx|', format('|{0}|', matrix.part)))
         continue-on-error: true
         shell: bash
         run: |
@@ -858,7 +884,7 @@ jobs:
           note_data "disk after the downloads" info "$(free_gb) GB free"
       # ================= the operating-system certificate store feature (D138): LAST, because it recompiles and needs disk
       - name: cargo build --features system-certs (the operating-system certificate store; type-checked only on Windows so far)
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|certs|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash
@@ -867,7 +893,7 @@ jobs:
           need_disk 3 "system-certs build" || exit 0
           node tools/ci-report.js run syscerts_build -- cargo build --locked --features system-certs
       - name: cargo test --features system-certs netcfg
-        if: always()
+        if: always() && (matrix.part == 'all' || contains('|certs|', format('|{0}|', matrix.part)))
         continue-on-error: true
         timeout-minutes: 45
         shell: bash

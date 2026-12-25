@@ -203,7 +203,8 @@ fn the_types_are_ggml_41_42_and_143_with_the_right_blocks() {
         assert!(!dt.is_ik(), "{name} must not go through the Q2_K/IQ code");
         assert_eq!(Dtype::from_ggml(id), Some(dt));
         assert_eq!(crate::quantize::kernels::ggml_id(dt), id);
-        assert!(!crate::quantize::kernels::can_produce(dt), "{name}: the engine reads this format, it does not write it");
+        // A55-QUANT: the quantizer writes Q2_0 (R119); Q1_0 and PTQ1_0 are still read-only
+        assert_eq!(crate::quantize::kernels::can_produce(dt), dt == Dtype::Q2_0, "{name}: only Q2_0 is written by the quantizer");
         // the GGUF builder accepts whole blocks and refuses a row that does not tile
         let mut b = gguf::GgufBuilder::with_capacity(0);
         let (be, bb) = block;

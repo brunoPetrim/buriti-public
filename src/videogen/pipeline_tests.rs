@@ -137,7 +137,7 @@ fn rig(vel_cond: f32, vel_uncond: f32) -> (Pipeline<FakeLoader>, Log, Calls) {
 }
 
 fn req(guidance: f32, steps: u32) -> GenRequest {
-    GenRequest { prompt: "a red house".into(), negative_prompt: None, width: 64, height: 32, frames: 9, steps, seed: 5, guidance, shift: 5.0, fps: 8, first_frame: None }
+    GenRequest { prompt: "a red house".into(), negative_prompt: None, width: 64, height: 32, frames: 9, steps, seed: 5, guidance, shift: 5.0, fps: 8, first_frame: None, sampler: Default::default() }
 }
 
 fn dims() -> LatentDims {
@@ -229,6 +229,26 @@ fn without_a_picture_every_frame_sees_the_same_timestep() {
     for (i, (ft, _)) in calls.dit.lock().unwrap().iter().enumerate() {
         assert_eq!(ft, &vec![sampler::timestep_of(sig[i]); 3]);
     }
+}
+
+/// UniPC is opt-in: the model sees the UniPC timesteps (first one 999, from sigma 0.999), one forward per step, a finite latent; the
+/// default request still takes the Euler path (first timestep 1000).
+#[test]
+fn the_unipc_sampler_is_selected_by_the_request_and_euler_stays_the_default() {
+    let (p, _, calls) = rig(1.0, 1.0);
+    let mut r = req(1.0, 4);
+    r.sampler = super::unipc::SamplerKind::UniPc;
+    run(&p, &r, &AtomicBool::new(false)).unwrap();
+    let ts: Vec<f32> = calls.dit.lock().unwrap().iter().map(|(ft, _)| ft[0]).collect();
+    let want: Vec<f32> = super::unipc::unipc_sigmas(4, 5.0)[..4].iter().map(|&s| super::unipc::unipc_timestep(s)).collect();
+    assert_eq!(ts, want);
+    assert_eq!(ts[0], 999.0);
+    let (lat, _) = calls.decoded.lock().unwrap().clone().unwrap();
+    assert!(lat.iter().all(|v| v.is_finite()));
+
+    let (p2, _, calls2) = rig(1.0, 1.0);
+    run(&p2, &req(1.0, 4), &AtomicBool::new(false)).unwrap();
+    assert_eq!(calls2.dit.lock().unwrap()[0].0[0], 1000.0, "the default is Euler, from sigma 1");
 }
 
 /// Fails with `=33` (the loop never looks at the cancel flag).

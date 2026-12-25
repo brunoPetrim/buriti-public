@@ -62,6 +62,13 @@ const VARIANT_ENV = {
   attn_stage_cvt: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "cvt" },
   attn_stage_scores: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "scores" },
   attn_stage_pv: { BURITI_NEON_ATTN: "1", BURITI_NEON_ATTN_SCALAR_STAGE: "pv" },
+  // one FRESH program per prompt (no reused prefix, no earlier request in the process): a prompt that diverges only when it runs third is a cache or state effect
+  // speculative decoding (prompt lookup) OFF through the setting, not an environment variable: a draft is checked in ONE batched pass, so a result that differs from the token-by-token pass on a CPU would show here (Mac, 25/12/2026: Qwen3 and Llama diverged at positions 13 and 9, where the log shows drafts)
+  no_spec: {},
+  alone: {},
+  alone_neon_attn: { BURITI_NEON_ATTN: "1" },
+  // the same prompts with the per-layer comparison of the NEON attention against the scalar code (DIAG_LAYERS, src/native/neon_attn.rs)
+  neon_attn_layers: { BURITI_NEON_ATTN: "1", BURITI_DIAG_NEON_LAYERS: "1" },
 };
 function buritiEnv(env, variant) {
   const out = {};
@@ -133,6 +140,21 @@ function api(app, home) {
 async function runModel(o) {
   const out = o.out || "ci-out/models";
   fs.mkdirSync(out, { recursive: true });
+  if (/^alone/.test(o.variant || "") && !o._sub) {
+    // one run per prompt, each in its own program; the runs are put together into the file of this variant
+    const all = o.prompts || M.loadPrompts();
+    let merged = null;
+    for (const p of all.prompts) {
+      const sub = await runModel({ ...o, prompts: { ...all, prompts: [p] }, _sub: true, record: false, out: path.join(out, "_sub") });
+      if (!merged) { merged = sub; merged.runs = [...sub.runs]; }
+      else { merged.runs.push(...sub.runs); merged.engine_log.push(...sub.engine_log); for (const k of Object.keys(sub.timings_noisy)) if (typeof sub.timings_noisy[k] === "number") merged.timings_noisy[k] = Math.round(((merged.timings_noisy[k] || 0) + sub.timings_noisy[k]) * 10) / 10; }
+    }
+    merged.variant = o.variant;
+    merged.notes.push("one fresh program per prompt (variant alone)");
+    merged.status = merged.runs.every((x) => x.ok) ? "ok" : merged.runs.some((x) => x.ok) ? "partial" : "error";
+    fs.writeFileSync(path.join(out, safeLabel(o.label) + "." + o.variant + ".json"), JSON.stringify(merged, null, 1) + "\n");
+    return merged;
+  }
   const prompts = o.prompts || M.loadPrompts();
   const nTokens = o.nTokens || prompts.n_tokens || 24;
   const R = {
@@ -164,7 +186,7 @@ async function runModel(o) {
     A = api(app, home);
     const set = await A.call("GET", "/api/settings");
     if (set.status !== 200) throw new Error("GET /api/settings answered " + set.status);
-    const put = await A.call("PUT", "/api/settings", { ...set.j, engine_kind: "native", model: "", model_path: o.file, processor: "cpu" });
+    const put = await A.call("PUT", "/api/settings", { ...set.j, engine_kind: "native", model: "", model_path: o.file, processor: "cpu", ...(o.variant === "no_spec" ? { speculative: "off" } : {}) });
     if (put.status !== 200) throw new Error("the settings were not accepted: " + A.redact(put.text).slice(0, 200));
     const t0 = Date.now();
     await A.call("POST", "/api/engine/start");

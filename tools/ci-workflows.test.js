@@ -133,17 +133,18 @@ test("perf-arm.yml: manual only, read-only, no secret, no cache, no upload, pinn
   assert.ok(!/windows|ubuntu-latest\n\s+timeout/i.test(code.split("\n  perf:\n")[1] || ""), "the measuring job has no Windows or x86 runner");
   assert.ok(!/llama-server|llama-connect/.test(code), "only llama-bench is ever started");
   // every heavy step has a timeout; the job has one
-  assert.match(code, /timeout-minutes: 240\n/);
+  assert.match(code, /timeout-minutes: \$\{\{ matrix\.part == .ab. && 300 || 270 \}\}\n/);
+  assert.match(code, /BURITI_CI_REQUIRED: \$\{\{ matrix\.part == .ab. && .build,perf_arm. || .build_tests. \}\}/);
   const heavy = code.split("\n      - name:").slice(1).filter((s) => /cargo (build|test)|ci-perf-arm\.js run/.test(s));
   assert.ok(heavy.length >= 5);
   for (const s of heavy) assert.match(s, /timeout-minutes: \d+/, "a heavy step without a timeout: " + s.slice(0, 60));
   // every file of ours it runs exists
   for (const f of code.match(/tools\/[A-Za-z0-9._-]+\.(?:js|py)\b/g) || []) assert.ok(fs.existsSync(path.join(dir, "..", "..", f)), f + " exists");
-  assert.match(code, /BURITI_CI_REQUIRED: build,perf_arm/);
+  assert.match(code, /'build,perf_arm'/); // the A/B part still requires the build and the paired rounds
   assert.match(code, /run perf_arm -- node tools\/ci-perf-arm\.js run /);
   // the plan refuses an unknown runner and offers only the two ARM64 ones
   const P = require("./ci-perf-arm.js");
-  assert.deepStrictEqual(P.planMatrix("ubuntu-24.04-arm,macos-15").include.map((x) => x.os), ["ubuntu-24.04-arm", "macos-15"]);
+  assert.deepStrictEqual(P.planMatrix("ubuntu-24.04-arm,macos-15").include.map((x) => x.os + ":" + x.part), ["ubuntu-24.04-arm:ab", "ubuntu-24.04-arm:kernels", "macos-15:ab", "macos-15:kernels"]);
   assert.throws(() => P.planMatrix("ubuntu-latest"), /unknown runner/);
   assert.throws(() => P.planMatrix(""), /no runner/);
   assert.match(code, /OSES: \$\{\{ format\('\{0\}\{1\}', \(inputs\.run_linux_arm \|\| !inputs\.run_mac\) && 'ubuntu-24\.04-arm,' \|\| '', inputs\.run_mac && 'macos-15,' \|\| ''\) \}\}/);
@@ -194,4 +195,42 @@ test("perf-arm.yml: the micro-benchmark also runs once per switch, each with exa
   }
   // the three single switches are exactly the three of the 'all three' run
   assert.deepStrictEqual(Object.assign({}, ...Object.values(P.BENCH_REPACK_SINGLES)), P.BENCH_REPACK_CAND_ENV);
+});
+
+// validate-real: the Mac job is split into four parallel parts (tests, release, mlx, certs); Linux runs everything as part "all".
+// A step of job `real` must either be one of the shared steps below or carry a part gate, otherwise a new step would run in no part
+// (or in all four, and compile everything four times) without anybody noticing.
+const REAL_SHARED = [
+  "Folder for the downloaded data", "Cargo registry cache", "Stable Rust", "Record versions", "Helper that downloads one file",
+  "CI report, partial", "CI report (log block", "Fail the job if the build",
+];
+function realSteps() {
+  const p = path.join(dir, "validate-real.yml");
+  if (!fs.existsSync(p)) return null;
+  const t = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const a = t.indexOf("\n    steps:\n"), b = t.indexOf("\n  cuda-static:");
+  return { text: t, steps: t.slice(a, b).split(/\n {6}- /).slice(1) };
+}
+test("validate-real: every step is shared or gated by a part, and every Mac part has work", () => {
+  const r = realSteps();
+  if (!r) return;
+  const ungated = r.steps.filter((s) => !s.includes("matrix.part")).map((s) => s.split("\n")[0]);
+  for (const u of ungated) {
+    assert.ok(u.startsWith("uses: ") || REAL_SHARED.some((n) => u.includes(n)), "step without a part gate: " + u);
+  }
+  for (const part of ["tests", "release", "mlx", "certs"]) {
+    assert.ok(r.steps.some((s) => s.includes(`'|${part}|'`) || new RegExp(`'\\|[a-z|]*\\b${part}\\b[a-z|]*\\|'`).test(s)), "no step for part " + part);
+    assert.match(r.text, new RegExp(`part: ${part}, required: "[^"]*", limit: \\d+`), "matrix row for " + part);
+  }
+  assert.match(r.text, /BURITI_CI_REQUIRED: \$\{\{ matrix\.required \}\}/);
+  assert.match(r.text, /timeout-minutes: \$\{\{ matrix\.limit \}\}/);
+  // the Mac parts must not all have the default gate (build, test): mlx needs a build step of its own
+  const build = r.steps.find((s) => s.startsWith("name: Build the tests"));
+  assert.ok(build && /\|tests\|mlx\|/.test(build), "the mlx part builds the tests itself");
+});
+test("validate-real: the check has teeth, an ungated new step is refused", () => {
+  const r = realSteps();
+  if (!r) return;
+  const fake = "name: Some new heavy step\n        run: echo x";
+  assert.ok(!(REAL_SHARED.some((n) => fake.split("\n")[0].includes(n)) || fake.startsWith("uses: ")));
 });

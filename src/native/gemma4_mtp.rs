@@ -104,7 +104,13 @@ impl Model {
     /// The hidden rows the speculative pass needs: like `forward_hidden` (the normalized final state of every token of the batch, appended
     /// to `out`, same pass, same KV) but also for Gemma 4, which `forward_hidden` refuses (embeddings are not offered for it).
     pub(crate) fn forward_spec_rows(&self, s: &mut Session, tokens: &[u32], start: usize, out: &mut Vec<f32>) -> Result<(), String> {
-        let Some(g) = &self.g4 else { return self.forward_hidden(s, tokens, start, out) };
+        let Some(g) = &self.g4 else {
+            // DeepSeek-V2 family with a multi-token-prediction head (A56 DS-5): its own batch pass with a row sink
+            if let Some(d) = &self.ds2 {
+                return self.ds2_spec_rows(d, s, tokens, start, out);
+            }
+            return self.forward_hidden(s, tokens, start, out);
+        };
         if tokens.is_empty() {
             return Ok(());
         }

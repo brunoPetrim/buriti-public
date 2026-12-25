@@ -13,6 +13,7 @@ use std::{
 
 use super::{
     sampler::{self, LatentDims},
+    unipc,
     GenRequest, GenResult, Progress, VideoBackend,
 };
 
@@ -151,6 +152,8 @@ impl<L: Loader> VideoBackend for Pipeline<L> {
             sampler::blend_first_frame(&mut x, z, dims);
         }
         let sig = sampler::sigmas(req.steps, req.shift);
+        // UniPC (opt-in): its own schedule (sigma_max 0.999) and state; Euler keeps the schedule above
+        let mut uni = (req.sampler == unipc::SamplerKind::UniPc).then(|| unipc::UniPc::new(unipc::unipc_sigmas(req.steps, req.shift), 2, true));
         {
             let dit = self.loader.denoiser(dir)?;
             for i in 0..req.steps as usize {
@@ -158,7 +161,10 @@ impl<L: Loader> VideoBackend for Pipeline<L> {
                     cancelled(cancel)?;
                 }
                 progress(Progress { stage: "dit", step: i as u32, steps: req.steps });
-                let t = sampler::timestep_of(sig[i]);
+                let t = match &uni {
+                    Some(u) => unipc::unipc_timestep(u.sigma()),
+                    None => sampler::timestep_of(sig[i]),
+                };
                 let mut ft = sampler::frame_timesteps(dims.f, t, z0.is_some());
                 if plant(32) {
                     ft = vec![t; dims.f];
@@ -180,7 +186,10 @@ impl<L: Loader> VideoBackend for Pipeline<L> {
                 if cond.len() != x.len() || uncond.as_ref().is_some_and(|u| u.len() != x.len()) {
                     return Err("The model returned a result of the wrong size.".into());
                 }
-                sampler::step(&mut x, &cond, uncond.as_deref(), req.guidance, sig[i], sig[i + 1], z0.as_deref(), dims);
+                match uni.as_mut() {
+                    Some(u) => unipc::step_unipc(&mut x, &cond, uncond.as_deref(), req.guidance, u, z0.as_deref(), dims),
+                    None => sampler::step(&mut x, &cond, uncond.as_deref(), req.guidance, sig[i], sig[i + 1], z0.as_deref(), dims),
+                }
             }
         }
         progress(Progress { stage: "dit", step: req.steps, steps: req.steps });

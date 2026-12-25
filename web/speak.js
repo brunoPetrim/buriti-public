@@ -8,7 +8,7 @@
 (function () {
   "use strict";
   const MAX_CHARS = 4000;          // the server refuses more (`err_tts_text_too_long`)
-  const POLL_MS = 600;
+  const POLL_MS = 300;
   const PREFERENCE = ["kitten-tts-2-nano-pt", "kitten-tts-2-pico-pt", "kitten-tts-2-mini-pt", "canora-portuguese"];
 
   const sub = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (o && o[k] != null ? o[k] : "{" + k + "}"));
@@ -49,6 +49,72 @@
     const head = s.slice(0, max);
     const at = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "), head.lastIndexOf("\n"));
     return { text: (at > max * 0.5 ? head.slice(0, at + 1) : head).trim(), cut: true };
+  }
+
+  // ---------- sentence by sentence (R92a): a plain rule, a pure function
+  // A sentence ends at . ! ? (also the ellipsis and the CJK marks) followed by a space or the end, or at a newline. A dot between digits
+  // (3.14), inside a word (a.b) or after a short title or a single capital letter (Dr. Silva, J. Silva) is not an end. Pieces shorter than
+  // `min` join the next one (the first piece may be shorter: `firstMin`, so the voice starts early); pieces longer than `max` are cut at
+  // a comma, a semicolon, a colon or a space. The speech engine loads its model for each request, so many tiny pieces would cost more
+  // than they save: that is the reason for a minimum.
+  const MIN_PIECE = 60, FIRST_MIN = 24, MAX_PIECE = 300;
+  const ABBREV = new Set(["dr", "dra", "sr", "sra", "srta", "mr", "mrs", "ms", "prof", "profa", "vs", "etc", "ex", "eg", "ie", "st", "sto", "sta", "av", "no"]);
+  function isAbbrev(line, start, dot) {
+    const m = /(\p{L}+)$/u.exec(line.slice(start, dot));
+    if (!m) return false;
+    const w = m[1];
+    if (ABBREV.has(w.toLowerCase())) return true;
+    return w.length === 1 && w === w.toUpperCase() && w !== w.toLowerCase();
+  }
+  function cutLong(piece, max) {
+    const out = [];
+    let rest = piece;
+    while (rest.length > max) {
+      const head = rest.slice(0, max);
+      let at = -1;
+      for (const sep of [", ", "; ", ": ", " "]) { const k = head.lastIndexOf(sep); if (k > max * 0.4) { at = k + (sep === " " ? 0 : 1); break; } }
+      if (at < 0) at = max;
+      out.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) out.push(rest);
+    return out.filter(Boolean);
+  }
+  function splitSentences(text, opt) {
+    const min = opt && opt.min > 0 ? opt.min : MIN_PIECE;
+    const firstMin = opt && opt.firstMin > 0 ? opt.firstMin : Math.min(FIRST_MIN, min);
+    const max = opt && opt.max > 0 ? opt.max : MAX_PIECE;
+    const raw = [];
+    for (const line of String(text == null ? "" : text).replace(/\r/g, "").split("\n")) {
+      const s = line.trim();
+      if (!s) continue;
+      let start = 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        let end = -1;
+        if (c === "\u3002" || c === "\uff01" || c === "\uff1f") end = i + 1;
+        else if (c === "." || c === "!" || c === "?" || c === "\u2026") {
+          let j = i + 1;
+          while (j < s.length && ".!?\u2026".includes(s[j])) j++;
+          while (j < s.length && "\"'\u201d\u2019\u00bb)]".includes(s[j])) j++;
+          if ((j >= s.length || /\s/.test(s[j])) && !(c === "." && j === i + 1 && isAbbrev(s, start, i))) end = j;
+          i = j - 1;
+        }
+        if (end > 0) { const p = s.slice(start, end).trim(); if (p) raw.push(p); start = end; i = Math.max(i, end - 1); }
+      }
+      const tail = s.slice(start).trim();
+      if (tail) raw.push(tail);
+    }
+    const joined = [];
+    let buf = "";
+    for (const p of raw) {
+      buf = buf ? buf + " " + p : p;
+      if (buf.length >= (joined.length ? min : firstMin)) { joined.push(buf); buf = ""; }
+    }
+    if (buf) { if (joined.length && buf.length < min) joined[joined.length - 1] += " " + buf; else joined.push(buf); }
+    const out = [];
+    for (const p of joined) out.push(...cutLong(p, max));
+    return out;
   }
 
   // ---------- which language is spoken
@@ -138,6 +204,7 @@
   function end(cur, state) {
     if (!cur) return;
     cur.stopped = true;
+    if (cur.wake) { try { cur.wake(); } catch (e) { /* ignore */ } }
     if (cur.audio) { try { cur.audio.pause(); } catch (e) { /* ignore */ } cur.audio.removeAttribute("src"); }
     if (cur.url) { try { URL.revokeObjectURL(cur.url); } catch (e) { /* ignore */ } cur.url = ""; }
     paint(cur.btn, state || "idle");
@@ -147,14 +214,47 @@
   const isSession = (e) => !!e && e.name === "SessionError";
   const errText = (e) => (typeof tm === "function" ? tm(e && e.message) : String(e && e.message)) || T("spk_err");
 
+  // one piece of speech: starts the job, waits for it, returns the audio. `cur.synthing` says a job of the server is in flight (a stop cancels it).
+  async function synth(cur, choice, text) {
+    if (cur.stopped) throw new Error("stopped");
+    cur.synthing = true;
+    try {
+      const st = await (await post("/audiogen/speak", { model: choice.model, text, voice: choice.voice, lang: choice.lang, speed: choice.speed, keep: false })).json();
+      cur.id = st.id;
+      for (let i = 0; i < 8000 && !cur.stopped; i++) {                     // about 40 min at most
+        await sleep(POLL_MS);
+        if (cur.stopped) throw new Error("stopped");
+        const j = await (await api("/audiogen/jobs")).json();
+        const job = (j.jobs || []).find((x) => x.id === st.id);
+        if (!job) continue;
+        if (job.state === "done") break;
+        if (job.state === "error" || job.state === "stopped" || job.state === "failed" || job.error) throw new Error(job.error ? (typeof tm === "function" ? tm(job.error) : job.error) : "stopped");
+      }
+      if (cur.stopped) throw new Error("stopped");
+      return await (await api("/audiogen/file/" + encodeURIComponent(st.id))).blob();
+    } finally { cur.synthing = false; }
+  }
+  // plays one blob; resolves when it ends (also when the speech is stopped: `cur.wake`)
+  function playBlob(cur, blob) {
+    return new Promise((resolve, reject) => {
+      if (cur.url) { try { URL.revokeObjectURL(cur.url); } catch (e) { /* ignore */ } }
+      cur.url = URL.createObjectURL(blob);
+      const a = new Audio(cur.url);
+      cur.audio = a; cur.wake = resolve;
+      a.onended = () => resolve();
+      a.onerror = () => reject(new Error("audio"));
+      const r = a.play(); if (r && r.catch) r.catch(() => reject(new Error("audio")));
+    });
+  }
+
   async function toggle(btn, rawText) {
     if (CUR && CUR.btn === btn) {                      // a second click stops
       const was = CUR;
-      if (!was.audio) { try { await post("/audiogen/stop"); } catch (e) { /* the job may be over */ } }
+      if (was.synthing) { try { await post("/audiogen/stop"); } catch (e) { /* the job may be over */ } }
       end(was, "idle"); say(btn, T("spk_stopped")); return;
     }
-    if (CUR) { const old = CUR; if (!old.audio) { try { await post("/audiogen/stop"); } catch (e) { /* ignore */ } } end(old, "idle"); }
-    const cur = { btn, id: "", audio: null, url: "", stopped: false };
+    if (CUR) { const old = CUR; if (old.synthing) { try { await post("/audiogen/stop"); } catch (e) { /* ignore */ } } end(old, "idle"); }
+    const cur = { btn, id: "", audio: null, url: "", stopped: false, synthing: false, wake: null };
     CUR = cur; paint(btn, "loading");
     try {
       const cat = await (await api("/audiogen/models")).json();
@@ -164,34 +264,26 @@
       if (!choice) { end(cur, "idle"); say(btn, T("spk_need_voice"), true); return; }
       if (!lim.text) { end(cur, "idle"); say(btn, T("spk_nothing"), true); return; }
       if (lim.cut) announce(T("spk_cut"));
-      const st = await (await post("/audiogen/speak", { model: choice.model, text: lim.text, voice: choice.voice, lang: choice.lang, speed: choice.speed, keep: false })).json();
-      cur.id = st.id;
-      for (let i = 0; i < 4000 && !cur.stopped; i++) {                     // about 40 min at most
-        await sleep(POLL_MS);
+      const parts = splitSentences(lim.text);
+      // the server makes one speech at a time: piece k+1 is made while piece k plays, never two at once
+      let pending = synth(cur, choice, parts[0]); pending.catch(() => {});
+      for (let k = 0; k < parts.length; k++) {
+        let blob;
+        try { blob = await pending; } catch (x) { if (cur.stopped) return; throw x; }
         if (cur.stopped) return;
-        const j = await (await api("/audiogen/jobs")).json();
-        const job = (j.jobs || []).find((x) => x.id === st.id);
-        if (!job) continue;
-        if (job.state === "done") break;
-        if (job.state === "error" || job.state === "stopped" || job.state === "failed" || job.error) {
-          if (!cur.stopped) { end(cur, "idle"); if (job.error) say(btn, typeof tm === "function" ? tm(job.error) : job.error, true); }
-          return;
-        }
+        if (k + 1 < parts.length) { pending = synth(cur, choice, parts[k + 1]); pending.catch(() => {}); }
+        paint(btn, "playing");
+        if (k === 0 && textLang && baseOf(choice.lang) !== baseOf(textLang)) say(btn, T("spk_other_lang"), false);
+        await playBlob(cur, blob);
+        if (cur.stopped) return;
+        if (k + 1 < parts.length) paint(btn, "loading");       // the next piece is not ready yet: the button shows the wait
       }
-      if (cur.stopped) return;
-      const blob = await (await api("/audiogen/file/" + encodeURIComponent(st.id))).blob();
-      if (cur.stopped) return;
-      cur.url = URL.createObjectURL(blob);
-      cur.audio = new Audio(cur.url);
-      cur.audio.onended = () => { if (CUR === cur) end(cur, "idle"); };
-      cur.audio.onerror = () => { if (CUR === cur) { end(cur, "idle"); say(btn, T("spk_err"), true); } };
-      paint(btn, "playing");
-      // the text is clearly in a language that no installed voice speaks: say so (the reading goes on with the voice that was chosen)
-      if (textLang && baseOf(choice.lang) !== baseOf(textLang)) say(btn, T("spk_other_lang"), false);
-      const r = cur.audio.play(); if (r && r.catch) r.catch(() => { if (CUR === cur) { end(cur, "idle"); say(btn, T("spk_err"), true); } });
-    } catch (x) {
       if (CUR === cur) end(cur, "idle");
-      if (!isSession(x)) say(btn, errText(x), true);
+    } catch (x) {
+      if (cur.stopped) return;
+      if (CUR === cur) end(cur, "idle");
+      if (x && x.message === "audio") say(btn, T("spk_err"), true);
+      else if (!isSession(x)) say(btn, errText(x), true);
     }
   }
 
@@ -230,7 +322,7 @@
     m.onchange = () => fillVoices(v, SETTINGS_CAT.find((e) => e.id === m.value) || (pick(SETTINGS_CAT, {}) && SETTINGS_CAT.find((e) => e.id === pick(SETTINGS_CAT, {}).model)), "");
   }
 
-  const api_ = { paintSettings, button, cleanForSpeech, limitText, pick, detectLang, speaksLang, PREFERENCE, MAX_CHARS };
+  const api_ = { paintSettings, button, cleanForSpeech, limitText, splitSentences, pick, detectLang, speaksLang, PREFERENCE, MAX_CHARS };
   if (typeof window !== "undefined") window.Speak = api_;
   if (typeof module !== "undefined" && module.exports) module.exports = api_;
 })();

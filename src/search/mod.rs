@@ -10,6 +10,7 @@ pub mod embedders;
 pub mod llama_embed;
 pub mod ocr;
 pub mod prompts;
+mod rerank_cut;
 mod rerank_stage;
 pub mod store;
 pub mod text;
@@ -734,6 +735,9 @@ struct QueryBody {
     /// sort the best rerank_stage::TOP passages with a reranking model first (D152); off by default
     #[serde(default)]
     rerank: bool,
+    /// with `rerank`: leave out the passages the reranker finds unrelated (ROADMAP 29, `rerank_cut.rs`); off by default
+    #[serde(default)]
+    rerank_cut: bool,
 }
 
 /// The passages for a question, as the block to put before it. `vector` is `None` for a search by words.
@@ -829,16 +833,25 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
     let passages = index.meta.passages;
     let index_partial = index.meta.partial;
     let index = std::sync::Arc::new(index);
-    let (mut reordered, mut rerank_note) = (None, None);
+    let (mut reordered, mut rerank_note, mut rerank_dropped) = (None, None, None);
     if b.rerank {
-        match rerank_stage::order(&st, &index, &question, vector.as_deref()).await {
-            Ok(o) => (reordered, rerank_note) = (Some(o), Some("applied")),
+        match rerank_stage::order(&st, &index, &question, vector.as_deref(), b.rerank_cut).await {
+            Ok((o, dropped)) => {
+                (reordered, rerank_note) = (Some(o), Some("applied"));
+                if b.rerank_cut {
+                    rerank_dropped = Some(dropped);
+                }
+            }
             Err(why) => rerank_note = Some(why),
         }
     }
     let mut out = blocking(move || answer_in_order(&index, &question, vector.as_deref(), ctx, b.used_tokens, machine(), b.passages, reordered)).await?;
     if let Some(r) = rerank_note {
         out["rerank"] = json!(r);
+    }
+    // how many passages the reranker left out as unrelated (only when the cut was asked and ran); shown with the sources
+    if let Some(n) = rerank_dropped {
+        out["rerank_dropped"] = json!(n);
     }
     out["note"] = json!(note);
     out["stale"] = match &changes {
@@ -852,7 +865,7 @@ async fn query(State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<Q
 
 /// The passages of index `id` for `question`, as the block that goes before a question (a recipe step; empty = no hit).
 pub(crate) async fn context_for(st: Shared, id: String, question: String) -> Result<String, String> {
-    let body = QueryBody { question, used_tokens: 0, passages: 0, rerank: false };
+    let body = QueryBody { question, used_tokens: 0, passages: 0, rerank: false, rerank_cut: false };
     match query(State(st), Path(id), Json(body)).await {
         Ok(Json(v)) => Ok(if v["sources"].as_array().is_some_and(|a| !a.is_empty()) { v["context"].as_str().unwrap_or_default().to_string() } else { String::new() }),
         Err((_, e)) => Err(e),

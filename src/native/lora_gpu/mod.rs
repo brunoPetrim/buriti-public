@@ -400,7 +400,8 @@ fn run_gpu(cx: Cx, m: &TModel, exs: &[&Example], cfg: &TrainCfg, cancel: &Atomic
 /// The hook of `batch_grad`: the GPU gradient of the batch, or `NotUsed` (the CPU path runs). Never an error: a GPU failure is noted, the GPU is
 /// switched off for the rest of the process and the CPU trainer takes over.
 pub(super) fn try_batch_grad(cx: Cx, m: &TModel, exs: &[&Example], cfg: &TrainCfg, cancel: &AtomicBool) -> Outcome {
-    if cfg.plant != 0 || exs.is_empty() || !requested() || DISABLED.load(Ordering::Relaxed) {
+    // the GPU head has no per-position weights (A56-GRPO hook): an example that carries them runs on the CPU
+    if cfg.plant != 0 || exs.is_empty() || !requested() || DISABLED.load(Ordering::Relaxed) || exs.iter().any(|e| e.plan.weights.is_some()) {
         return Outcome::NotUsed;
     }
     #[cfg(feature = "gpu")]

@@ -548,6 +548,10 @@
         <p id="load-hint" class="hint" hidden></p>
         <div id="fb-note" class="hint" hidden></div>
         <label class="check" id="think-row" hidden><input type="checkbox" id="think-on" checked> <span data-i18n="think_on"></span></label>
+        <details id="mem-box">
+          <summary data-i18n="mem_title"></summary>
+          <div id="mem-body"></div>
+        </details>
         <details id="js-box">
           <summary><span data-i18n="js_title"></span> <span id="js-badge"></span></summary>
           <label class="check"><input type="checkbox" id="js-on"> <span data-i18n="js_use"></span></label>
@@ -582,6 +586,7 @@
   <section id="s-img" aria-labelledby="t-img">
     <h2 class="sr" data-i18n="img_screen_tab"></h2>
     <div id="img-screen"></div>
+    <div id="imgtools-screen" role="group" data-i18n-aria="imgt_heading"></div>
   </section>
 
   <!-- CREATE VIDEO (videogen-create.js; the models are in Models, Video generation tab) -->
@@ -619,6 +624,9 @@
     <h2 class="sr" data-i18n="cust_tab"></h2>
     <div id="cust-screen"></div>
     <div id="dist-screen"></div>
+    <div id="teach-screen"></div>
+    <div id="grpo-screen"></div>
+    <div id="batch-screen"></div>
   </section>
 
   <!-- MODELOS -->
@@ -989,6 +997,12 @@
     <label for="spkspeed" data-i18n="spk_set_speed"></label>
     <input id="spkspeed" type="number" min="0.5" max="2" step="0.05" value="1" aria-describedby="spkhint">
     <p class="hint" id="spkhint" data-i18n="spk_set_hint"></p>
+    <!-- Guard for the chat (A55-GUARD): an installed model reads the question and the answer and says SAFE or UNSAFE; off by default -->
+    <h3 id="guard-h" data-i18n="guard_set_h"></h3>
+    <label for="guardmodel" data-i18n="guard_set_model"></label>
+    <select id="guardmodel" aria-describedby="guardhint"></select>
+    <div id="guard-lic"></div>
+    <p class="hint" id="guardhint" data-i18n="guard_set_hint"></p>
     <!-- Whisper (whisper.cpp) as an alternative transcription engine (D122) -->
     <label for="txeng" data-i18n="wh_label"></label>
     <select id="txeng" aria-describedby="whhint">
@@ -1274,6 +1288,31 @@
       <a href="https://github.com/brunoPetrim/buriti-public/issues/new" target="_blank" rel="noopener noreferrer" data-i18n="help_fb_link_new"></a></p>
     <p class="hint" data-i18n="help_fb_note"></p>
 
+    <h2 data-i18n="dsh_title"></h2>
+    <p class="hint" data-i18n="dsh_intro"></p>
+    <h3 data-i18n="dsh_cache_h"></h3>
+    <p data-i18n="dsh_cache"></p>
+    <p><button type="button" class="linkbtn" data-goto="chat" data-open="mem-box" data-i18n="dsh_go_mem"></button></p>
+    <h3 data-i18n="dsh_mla_h"></h3>
+    <p data-i18n="dsh_mla"></p>
+    <p><button type="button" class="linkbtn" data-goto="chat" data-open="mem-box" data-i18n="dsh_go_mem"></button></p>
+    <h3 data-i18n="dsh_moe_h"></h3>
+    <p data-i18n="dsh_moe"></p>
+    <p><button type="button" class="linkbtn" data-goto="chat" data-open="mem-box" data-i18n="dsh_go_experts"></button></p>
+    <h3 data-i18n="dsh_mtp_h"></h3>
+    <p data-i18n="dsh_mtp"></p>
+    <p><button type="button" class="linkbtn" data-goto="cfg" data-focus="draftmodel" data-i18n="dsh_go_cfg"></button></p>
+    <h3 data-i18n="dsh_low_h"></h3>
+    <p data-i18n="dsh_low"></p>
+    <p><button type="button" class="linkbtn" data-goto="models" data-i18n="dsh_go_models"></button></p>
+    <h3 data-i18n="dsh_dist_h"></h3>
+    <p data-i18n="dsh_dist"></p>
+    <p><button type="button" class="linkbtn" data-goto="lora" data-i18n="dsh_go_lora"></button></p>
+    <h3 data-i18n="dsh_rl_h"></h3>
+    <p data-i18n="dsh_rl"></p>
+    <p><button type="button" class="linkbtn" data-goto="lora" data-i18n="dsh_go_lora"></button></p>
+    <p class="hint" data-i18n="dsh_ref"></p>
+
     <h2 data-i18n="help_gl_title"></h2>
     <p class="hint" data-i18n="help_gl_intro"></p>
     <details class="gloss">
@@ -1295,7 +1334,7 @@
       <summary data-i18n="help_gl_g_run"></summary>
       <ul>
         <li data-i18n="help_gl_engine"></li><li data-i18n="help_gl_cpu"></li><li data-i18n="help_gl_mem"></li><li data-i18n="help_gl_gpu"></li>
-        <li data-i18n="help_gl_context"></li><li data-i18n="help_gl_temp"></li><li data-i18n="help_gl_tps"></li>
+        <li data-i18n="help_gl_context"></li><li data-i18n="help_gl_kvcache"></li><li data-i18n="help_gl_mla"></li><li data-i18n="help_gl_temp"></li><li data-i18n="help_gl_tps"></li>
       </ul>
     </details>
     <details class="gloss">
@@ -1400,6 +1439,15 @@
         <summary data-i18n="qz_adv"></summary>
         <div class="qz-adv-body">
           <p class="hint" data-i18n="qz_adv_hint"></p>
+          <fieldset id="qz-plan"><legend data-i18n="qz_plan_h"></legend>
+            <p class="hint" data-i18n="qz_plan_hint"></p>
+            <div class="qz-ovrow">
+              <div><label for="qz-plan-bpw" data-i18n="qz_plan_bpw"></label><input type="number" id="qz-plan-bpw" min="1.5" max="16" step="0.1" value="4.5" aria-describedby="qz-plan-out"></div>
+              <button class="btn sec sm" id="qz-plan-go" type="button" data-i18n="qz_plan_go"></button>
+              <button class="btn sec sm" id="qz-plan-off" type="button" data-i18n="qz_plan_off" hidden></button>
+            </div>
+            <p id="qz-plan-out" class="hint"></p>
+          </fieldset>
           <fieldset id="qz-presets-box"><legend data-i18n="qz_presets"></legend><div id="qz-presets"></div></fieldset>
           <fieldset id="qz-custom"><legend data-i18n="qz_custom"></legend>
             <p class="hint" data-i18n="qz_custom_hint"></p>
@@ -2516,13 +2564,13 @@ function qzResult(text, bad) { const r = $("qz-result"); r.hidden = !text; r.tex
 // a text with a translated key when the table has one (the new formats and presets only have the English text of the server)
 const qzTxt = (key, fallback) => (I18N.en[key] ? t(key) : fallback || "");
 // the overrides that the window currently asks for (the presets chosen, then the free lines)
-const qzOverrides = () => (QZ ? qzCollect(QZ.presets, QZ.chosen, QZ.custom) : []);
+const qzOverrides = () => (QZ ? qzCollect(QZ.presets, QZ.chosen, QZ.custom, QZ.planId ? qzPlanMark(QZ.planId) : "") : []);
 async function openQuant(m) {
   QZ = { m, est: null, sel: null, seq: null, view: "", ended: false, presets: [], chosen: [], custom: [], im: "", optErr: "", pending: false };
   QZ_REQ++; qzReestimate.cancel(); QZ_IMTEXT = "";
   $("qz-title").textContent = fmt(t("qz_title"), { name: m.name });
   qzResult(""); $("qz-allow").checked = false; $("qz-opts").replaceChildren();
-  $("qz-adv").open = false; $("qz-im-panel").hidden = true; $("qz-im-new").setAttribute("aria-expanded", "false"); $("qz-opt-status").textContent = "";
+  qzPlanShow(""); $("qz-adv").open = false; $("qz-im-panel").hidden = true; $("qz-im-new").setAttribute("aria-expanded", "false"); $("qz-opt-status").textContent = "";
   const imrun = Object.values(DL).find((p) => p.kind === "imatrix" && p.state === "running");
   QZ_IMJOB = imrun ? { id: imrun.id, output: String(imrun.id).slice(String(imrun.id).indexOf(":") + 1) } : null;
   qzImShow("");
@@ -2642,6 +2690,23 @@ $("qz-ov-add").onclick = () => {
   $("qz-ov-name").value = "";
   qzRenderOvList(); qzOptsChanged(); announce(fmt(t("qz_ov_added"), { line: s }));
 };
+// the plan by measured error (A55-QUANT): the server measures the tensors for a size target; its id travels with the other options (qzOverrides)
+function qzPlanShow(text, bad) { const o = $("qz-plan-out"); o.textContent = text || ""; o.classList.toggle("qz-bad", !!bad); $("qz-plan-off").hidden = !(QZ && QZ.planId); }
+$("qz-plan-go").onclick = async () => {
+  if (!QZ) return;
+  const bpw = qzPlanBpw($("qz-plan-bpw").value);
+  if (bpw === null) { const m = t("qz_plan_bad_bpw"); qzPlanShow(m, true); announce(m); $("qz-plan-bpw").focus(); return; }
+  const mine = QZ; $("qz-plan-go").disabled = true; qzPlanShow(t("qz_plan_working")); announce(t("qz_plan_working"));
+  try {
+    const s = await (await api(qzPlanUrl(mine.m, bpw, mine.im))).json();
+    if (QZ !== mine) return;
+    QZ.planId = s.id;
+    const msg = fmt(t(s.reached ? "qz_plan_done" : "qz_plan_low"), { bpw: s.achieved_bpw, n: s.planned, formats: qzPlanFormats(s) });
+    qzPlanShow(msg); announce(msg); qzOptsChanged();
+  } catch (e) { const m = t("error") + ": " + tm(e.message); if (QZ === mine) qzPlanShow(m, true); announce(m); }
+  finally { $("qz-plan-go").disabled = false; }
+};
+$("qz-plan-off").onclick = () => { if (!QZ) return; QZ.planId = ""; qzPlanShow(""); qzOptsChanged(); announce(t("qz_plan_removed")); $("qz-plan-go").focus(); };
 // the importance matrices that exist (GET /api/imatrix); the chosen one is kept when it is still there
 async function qzLoadIm(select) {
   const mine = QZ;
@@ -3121,7 +3186,7 @@ async function loadConfig() {
   $("resident").value = String(s.resident_models >= 1 && s.resident_models <= 4 ? s.resident_models : 1);
   $("kvtype").value = s.kv_type === "q8_0" ? "q8_0" : "f16"; $("ctxover").value = s.context_overflow === "middle" || s.context_overflow === "stop" ? s.context_overflow : "window"; $("reasoneffort").value = s.reasoning_effort === "low" || s.reasoning_effort === "high" ? s.reasoning_effort : "medium";
   $("speculative").value = s.speculative || "auto"; $("draftmodel").value = s.draft_model || ""; $("fimmode").value = s.fim_mode === "off" ? "off" : "auto"; $("fimpath").value = s.fim_model_path || "";
-  if (window.Speak) window.Speak.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; loadWhisper(); loadCuda();
+  if (window.Speak) window.Speak.paintSettings(s); if (window.Guard) window.Guard.paintSettings(s); $("txeng").value = s.transcribe_engine || "auto"; $("whengine").value = s.whisper_engine || "auto"; loadWhisper(); loadCuda();
   $("idle").dataset.sig = ""; renderIdle(); loadResources();
   $("parallel").dataset.sig = ""; renderParallel(); loadParallel();
   $("convstate").checked = !!s.conv_state; $("convmax").value = s.conv_state_max_mb || 2048; loadConvState();
@@ -3130,7 +3195,7 @@ async function loadConfig() {
 $("enginekind").addEventListener("change", updateProcBox);
 $("processor").addEventListener("change", updateProcBox);
 $("gpu").oninput = () => ($("gpuv").textContent = $("gpu").value);
-const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
+const readForm = () => ({ ...SETTINGS, conv_state: $("convstate").checked, conv_state_max_mb: +$("convmax").value || 2048, resident_models: +$("resident").value || 1, idle_unload: $("idle").value || "auto", idle_models: { ...(IDLEM || SETTINGS.idle_models || {}) }, parallel: $("parallel").value || "auto", audio_detail: $("audiodetail").value || "auto", kv_type: $("kvtype").value || "f16", context_overflow: $("ctxover").value || "window", reasoning_effort: $("reasoneffort").value || "medium", speculative: $("speculative").value || "auto", draft_model: $("draftmodel").value.trim(), fim_mode: $("fimmode").value || "auto", fim_model_path: $("fimpath").value.trim(),transcribe_engine: $("txeng").value || "auto", whisper_engine: $("whengine").value || "auto", speak_model: $("spkmodel").value || "", speak_voice: $("spkvoice").value || "", speak_speed: +$("spkspeed").value || 1, guard_model: $("guardmodel") ? $("guardmodel").value || "" : (SETTINGS.guard_model || ""), cuda_version: $("cudaver").value || SETTINGS.cuda_version || "auto", whisper_model: $("whmodel").value || "", model: $("model").value, model_path: $("modelpath").value.trim(), gpu_layers: +$("gpu").value, threads: +$("threads").value, ctx_size: +$("ctx").value, engine_port: +$("port").value, engine_kind: $("enginekind").value, processor: $("processor").value, gpu_device: $("gpudev").value || "best", llama_opts: loRead() });
 // saved conversation states (A28)
 async function loadConvState() {
   try { const j = await (await api("/conv-state")).json(); $("convinfo").textContent = fmt(t("cs_used"), { n: j.files, size: fmtSize(j.bytes) }); } catch { $("convinfo").textContent = ""; }
@@ -3976,7 +4041,7 @@ $("chat-form").onsubmit = async (ev) => {
       followChat();
     }
     history.push(reply); out.entry = reply;
-    if (acc) { showRich(out, acc); addTools(out); }
+    if (acc) { showRich(out, acc); addTools(out); if (window.Guard) window.Guard.after(out, text, acc); }
     showSpeed(used || chunks, last);
     speed.removeAttribute("aria-hidden");
   } catch (e) {
@@ -4443,6 +4508,7 @@ function applyLang() {
   if (typeof imgRelang === "function") imgRelang();
   if (typeof vidRelang === "function") vidRelang();
   if (typeof audRelang === "function") audRelang();
+  if (typeof imgtRelang === "function") imgtRelang();
   if (typeof nmRelang === "function") nmRelang();
   if (typeof asRelang === "function") asRelang();
   if (!history.length) $("log").innerHTML = "";
@@ -5073,6 +5139,7 @@ applyLang(); tab("chat");
 <script src="/helpme.js"></script>
 <script src="/imagegen.js"></script>
 <script src="/audiogen.js"></script>
+<script src="/imgtools.js"></script>
 <script src="/videogen.js"></script>
 <script src="/videogen-create.js"></script>
 <script src="/named-models.js"></script>
@@ -5084,10 +5151,15 @@ applyLang(); tab("chat");
 <script src="/chatio.js"></script>
 <script src="/lora.js"></script>
 <script src="/distill.js"></script>
+<script src="/guard.js"></script>
 <script src="/autostart.js"></script>
 <script src="/connect.js"></script>
 <script src="/json-answer.js"></script>
 <script src="/fit-speed.js"></script>
 <script src="/advisor.js"></script>
+<script src="/memory.js"></script>
+<script src="/teach.js"></script>
+<script src="/grpo.js"></script>
+<script src="/batchjob.js"></script>
 </body>
 </html>

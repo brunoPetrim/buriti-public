@@ -5,6 +5,7 @@
 //! É experimental e mais lento que o llama.cpp.
 
 mod audio;
+mod threadtune; // autotuned thread count behind BURITI_AUTOTUNE_THREADS=1, off by default (P22, a55)
 mod armperf; // ARM64 performance candidates behind default-off switches (a37, docs/CI.md perf-arm)
 pub(crate) mod f16;
 pub(crate) mod kvq8;
@@ -34,6 +35,7 @@ mod loadmem;
 mod slots;
 mod warm;
 mod chat_stash; // the KV of the conversation left behind, in memory (P25)
+pub(crate) mod expert_load; // DS-6: tokens per expert per layer of the last answer, off by default (A55)
 pub(crate) mod chat_generic; // the generic Jinja chat path, a fallback (A33)
 #[cfg(test)]
 mod chat_generic_tests;
@@ -568,7 +570,7 @@ impl Engine for NativeEngine {
         let threads = if s.threads > 0 {
             s.threads as usize
         } else {
-            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)
+            threadtune::auto_threads() // one per logical processor, or the autotuned count with BURITI_AUTOTUNE_THREADS=1
         };
         let want_ctx = s.ctx_size as usize;
         chat_generic::set_forced(s.chat_template == "generic"); // A35-DECIDE (a named model's template choice)
@@ -593,6 +595,7 @@ impl Engine for NativeEngine {
         let audio_detail = s.audio_detail.clone();
         let kv_type = s.kv_type.clone();
         spec::set_enabled(spec::setting_is_on(&s.speculative));
+        model::layer_stream::set_setting(&s.stream_layers); // P12: read when the model loads
         let plan = if mode == "cpu" { None } else { Some(gpu_plan().await) };
         let my_epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         *self.state.lock().unwrap() = State::Loading;
@@ -752,6 +755,7 @@ impl Engine for NativeEngine {
         if let Some(s) = crate::pipeline_run::active() {
             return split_chat::answer(s, req); // the model is split between computers (a23)
         }
+        expert_load::begin_answer(); // DS-6: a new answer starts the expert counts again (one atomic load when the counter is off)
         self.answer(req, None)
     }
 
@@ -1712,6 +1716,8 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
     // prompt-lookup speculative decoding (spec.rs): CPU, text only, plain transformer path. The output is identical to the plain loop.
     // Gemma 4 only speculates with its MTP assistant (a20): the cache ring and the hidden rows are served for that source alone
     let mtp_on = model.is_g4() && draft::current().is_some_and(|d| d.is_mtp());
+    // DeepSeek-V2 family: the model's own multi-token-prediction head is a third draft source (A56 DS-5; `spec_supported()` is true for it)
+    let dsm_on = model.ds_mtp_on();
     let spec_on = spec::enabled() && gpu.is_none() && media.is_none() && (model.spec_supported() || mtp_on);
     let mut gov = spec::Governor::default();
     // the draft model of this request (draft.rs), when the engine has one: its proposal is preferred, the lookup is the fallback
@@ -1859,9 +1865,11 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
         if spec_on {
             let try_model = drafter.is_some() && dgov.want_draft();
             // while the clock still times plain passes for the draft model, nothing drafts (a few tokens at the start of a request)
-            let try_lookup = !(drafter.is_some() && dgov.calibrating()) && gov.want_draft() && !mtp_on;
+            let gov_wants = !(drafter.is_some() && dgov.calibrating()) && gov.want_draft();
+            let try_lookup = gov_wants && !mtp_on;
+            let try_mtp = gov_wants && dsm_on;
             let room = ctx.saturating_sub(pos + 1).min(max_new.saturating_sub(generated));
-            if room > 0 && (try_model || try_lookup) {
+            if room > 0 && (try_model || try_lookup || try_mtp) {
                 let mut seq: Vec<u32> = Vec::with_capacity(pos + 1);
                 seq.extend_from_slice(&sess.tokens);
                 seq.push(next);
@@ -1877,6 +1885,9 @@ fn run(model: &Model, sess: &mut Session, prompt: Vec<u32>, max_new: usize, samp
                 }
                 if draft.is_empty() && try_lookup {
                     draft = spec::lookup(&seq, gov.min_ngram(), gov.max_draft().min(room));
+                }
+                if draft.is_empty() && try_mtp {
+                    draft = model.ds_mtp_draft(sess, &seq, gov.max_draft().min(room));
                 }
                 if !draft.is_empty() {
                     let mut batch = Vec::with_capacity(draft.len() + 1);

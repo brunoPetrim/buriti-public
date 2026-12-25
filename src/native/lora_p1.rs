@@ -124,6 +124,9 @@ struct LossPlan {
     target: Vec<usize>,
     /// tokens that have to run through the layers: positions after the last counted one cannot change the loss (causal attention)
     t_run: usize,
+    /// A56-GRPO (the hook): an optional weight per counted position (same order as `pos`). With `Some(w)` the gradient of counted position `o`
+    /// is `w[o] * (softmax - onehot) / n` instead of `(softmax - onehot) / n`; `None` is the old arithmetic, bit for bit.
+    weights: Option<Vec<f32>>,
 }
 
 /// (position, target) pairs: the hidden state of position j-1 predicts token j.
@@ -146,7 +149,7 @@ fn loss_plan(tokens: &[u32], targets: &[usize], plant: u32) -> LossPlan {
         }
         None => 0,
     };
-    LossPlan { pos, target, t_run }
+    LossPlan { pos, target, t_run, weights: None }
 }
 
 /// The P0 behaviour: every token after the first is a target.
@@ -372,6 +375,20 @@ struct TileFwd {
 /// target missing, 6 the mean taken over `t_h` instead of the counted positions, 8 the last partial block dropped, 9 see
 /// `fwd_int8`.
 fn head_masked(cx: Cx, hc: &HeadCfg, w: &Mat, h: &[f32], t_h: usize, pos: &[usize], targets: &[usize], dh: &mut [f32], plant: u32) -> HeadOut {
+    head_masked_w(cx, hc, w, h, t_h, pos, targets, dh, plant, None)
+}
+
+/// [`head_masked`] with the A56-GRPO hook: `weights` (one finite number per counted position, same order as `pos`) multiplies the gradient
+/// of each position, `g[o] = weights[q] * (softmax - onehot) / n`. The REPORTED loss is still the plain mean cross-entropy (the weights only
+/// shape the gradient). `None` runs exactly the arithmetic of `head_masked` before the hook (`pr * inv_n`, no extra multiplication), and a
+/// weight of exactly 1.0 gives the same bits too (`inv_n * 1.0 == inv_n`). Planted (`grpo::plant56`): 1 the block-relative index is used for
+/// the weight (right for the first block only), 2 the weights are ignored.
+fn head_masked_w(cx: Cx, hc: &HeadCfg, w: &Mat, h: &[f32], t_h: usize, pos: &[usize], targets: &[usize], dh: &mut [f32], plant: u32, weights: Option<&[f32]>) -> HeadOut {
+    let weights = if crate::grpo::plant56(2) { None } else { weights };
+    if let Some(ws) = weights {
+        assert_eq!(ws.len(), pos.len(), "one weight per counted position");
+        assert!(ws.iter().all(|x| x.is_finite()), "a weight is not finite");
+    }
     let (v, k) = (w.rows, w.cols);
     assert_eq!(h.len(), t_h * k);
     assert_eq!(dh.len(), t_h * k);
@@ -480,13 +497,18 @@ fn head_masked(cx: Cx, hc: &HeadCfg, w: &Mat, h: &[f32], t_h: usize, pos: &[usiz
                 let tf = &fw[r0 / tr];
                 for q in 0..p {
                     let l = &tf.logits[q * n..(q + 1) * n];
+                    // the A56-GRPO hook: the scale of this position (`1 / n` alone without weights: the old arithmetic)
+                    let inv_q = match weights {
+                        None => inv_n,
+                        Some(ws) => inv_n * ws[if crate::grpo::plant56(1) { q } else { start_i + q }],
+                    };
                     for o in 0..n {
                         let mut pr = (l[o] - lse32[q]).exp();
                         // planted bug 5: no `- onehot`
                         if plant != 5 && tg[q] == r0 + o {
                             pr -= 1.0;
                         }
-                        g[o] = pr * inv_n;
+                        g[o] = pr * inv_q;
                     }
                     let a = &mut acc[q * k..(q + 1) * k];
                     if plant == 4 {
@@ -1074,7 +1096,7 @@ fn chk_model_equalities(plant: u32) -> Result<String, String> {
         }
     }
     for i in 0..n {
-        let one = LossPlan { pos: vec![plan.pos[i]], target: vec![plan.target[i]], t_run: plan.pos[i] + 1 };
+        let one = LossPlan { pos: vec![plan.pos[i]], target: vec![plan.target[i]], t_run: plan.pos[i] + 1, weights: None };
         let o = step(cx, &model, &TOK, &one, false, false, true, &hc, plant);
         loss_sum += o.loss;
         let mut idx = 0;

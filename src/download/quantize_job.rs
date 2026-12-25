@@ -49,12 +49,39 @@ pub fn parse_overrides(items: &[String]) -> Result<Vec<Override>, String> {
         if s.trim().is_empty() {
             continue;
         }
+        // A55-QUANT: `plan_id=<id>` is not a per-tensor choice: it names a plan by measured error that the window asked for first
+        if let Some(id) = s.trim().strip_prefix(PLAN_MARK).and_then(|r| r.strip_prefix('=')) {
+            if !quantize::errplan::valid_id(id.trim()) {
+                return Err(coded("err_quant_plan_gone", &[], "The size plan is no longer available. Make it again."));
+            }
+            out.push(Override { target: PLAN_MARK.to_string(), to: id.trim().to_string() });
+            continue;
+        }
         out.push(quantize::parse_override(s)?);
     }
     if plant(1) {
         out.clear(); // planted: the choices are dropped
     }
     Ok(out)
+}
+
+/// The marker of a plan by measured error inside a list of choices (`plan_id=<id>`; `quantize::errplan`).
+pub const PLAN_MARK: &str = "plan_id";
+
+/// Replaces the marker of a plan by the choices of that plan (they go first: the explicit choices after them are read last). A plan
+/// that is not remembered any more, or was made for another file, is the coded refusal `err_quant_plan_gone`.
+pub fn expand_plan(source: &Path, overrides: Vec<Override>) -> Result<Vec<Override>, String> {
+    let mut plan: Vec<Override> = Vec::new();
+    let mut rest: Vec<Override> = Vec::new();
+    for o in overrides {
+        if o.target == PLAN_MARK {
+            plan.extend(quantize::errplan::overrides_of(&o.to, source)?);
+        } else {
+            rest.push(o);
+        }
+    }
+    plan.extend(rest);
+    Ok(plan)
 }
 
 /// `target=to` as the window and the CLI write it (`name:` targets keep their prefix).
@@ -185,7 +212,8 @@ pub fn describe(source: &Path, free: Option<u64>, overrides: &[Override]) -> Res
     let input = std::fs::metadata(source).map(|m| m.len()).unwrap_or(0);
     let mut types = Vec::new();
     let mut any_requant = false;
-    let ov: &[Override] = if plant(4) { &[] } else { overrides };
+    let expanded = expand_plan(source, overrides.to_vec())?;
+    let ov: &[Override] = if plant(4) { &[] } else { &expanded };
     for q in QType::ALL.iter().copied() {
         let p = quantize::plan_with(source, q, ov)?;
         let (bits, hint) = q.describe();
@@ -225,6 +253,7 @@ pub struct Prepared {
 
 /// Plan, refusals (already quantized without permission, nothing to convert, no space) and the output name. Blocking.
 pub fn prepare(paths: &Paths, source: PathBuf, q: QType, allow_requantize: bool, overrides: Vec<Override>, imatrix_name: &str, free: &(dyn Fn(&Path) -> Option<u64> + Send + Sync)) -> Result<Prepared, String> {
+    let overrides = expand_plan(&source, overrides)?;
     // an importance matrix changes the mix of some file types (IQ3_XXS, IQ4_NL, Q4_0, Q5_0), so the plan is made with its name
     let im_label = imatrix_name.trim();
     let plan = quantize::plan_full(&source, q, &overrides, (!im_label.is_empty()).then_some(im_label))?;

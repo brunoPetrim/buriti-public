@@ -54,7 +54,7 @@ INDEX = planted(33, INDEX, 'x.needs_imatrix === true ? h("span", { class: "hint 
 INDEX = planted(34, INDEX, 'need ? t("qz_needs_matrix") : warn', "warn");
 INDEX = planted(25, INDEX, 'm.quantized ? h("span", { class: "qz-badge" }', 'false ? h("span", { class: "qz-badge" }');
 
-const Q = new Function("module", SRC + "\nreturn { QZ_TARGETS, QZ_OV_TYPES, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };")(undefined);
+const Q = new Function("module", SRC + "\nreturn { qzPlanBpw, qzPlanUrl, qzPlanMark, qzPlanFormats, QZ_TARGETS, QZ_OV_TYPES, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };")(undefined);
 
 const PRESETS = [
   { id: "keep_output_embd_q8", label: "Keep", overrides: ["output=Q8_0", "token_embd=Q8_0"] },
@@ -293,4 +293,45 @@ test("the window wires the matrix rule: hint line, reason line, announce, Start 
   assert.ok(upd.includes('"qz-note qz-space qz-im-warn qz-opt-status"'));
   assert.ok(INDEX.includes('x.needs_imatrix === true ? h("span", { class: "hint qz-needs" }, t("qz_needs_matrix"))'), "the format list says it");
   assert.ok(INDEX.includes('const want = qzConvertOffered(["keep", "F16", "Q8_0", "Q4_K_M"], types);'), "the folder row filters");
+});
+
+// ---- the plan by measured error (A55-QUANT, P16): pure helpers and the wiring in the page (no browser was used)
+test("the size target is read as bits per weight between 1.5 and 16", () => {
+  assert.strictEqual(Q.qzPlanBpw("4.5"), 4.5);
+  assert.strictEqual(Q.qzPlanBpw(" 4,56 "), 4.6, "a comma is a decimal point; one decimal is kept");
+  assert.strictEqual(Q.qzPlanBpw(16), 16);
+  assert.strictEqual(Q.qzPlanBpw("1.4"), null);
+  assert.strictEqual(Q.qzPlanBpw("16.1"), null);
+  assert.strictEqual(Q.qzPlanBpw(""), null);
+  assert.strictEqual(Q.qzPlanBpw("abc"), null);
+});
+
+test("the plan address carries the model, the target and the chosen matrix", () => {
+  assert.strictEqual(Q.qzPlanUrl({ name: "a b.gguf" }, 4.5, ""), "/quantize/errplan?model=a%20b.gguf&bpw=4.5");
+  assert.strictEqual(Q.qzPlanUrl({ path: "C:\\m\\x.gguf", name: "x" }, 3, "m.imatrix.gguf"), "/quantize/errplan?path=C%3A%5Cm%5Cx.gguf&bpw=3&imatrix=m.imatrix.gguf");
+});
+
+test("a plan travels as the first override, once, and only with an id the server makes", () => {
+  assert.strictEqual(Q.qzPlanMark("0123456789abcdef"), "plan_id=0123456789abcdef");
+  for (const bad of ["", "xyz", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0", null, undefined]) assert.strictEqual(Q.qzPlanMark(bad), "", String(bad));
+  const mark = Q.qzPlanMark("0123456789abcdef");
+  assert.deepStrictEqual(Q.qzCollect(PRESETS, ["keep_output_embd_q8"], ["name:x=Q4_K"], mark), [mark, "output=Q8_0", "token_embd=Q8_0", "name:x=Q4_K"]);
+  assert.deepStrictEqual(Q.qzCollect(PRESETS, [], [], ""), [], "no plan: nothing is added");
+  assert.deepStrictEqual(Q.qzCollect(PRESETS, [], ["a=B"]), ["a=B"], "the old three-argument call still works");
+  assert.deepStrictEqual(Q.qzCollect(PRESETS, [], [mark], mark), [mark], "never sent twice");
+});
+
+test("the summary of a plan is shown as a list of formats", () => {
+  assert.strictEqual(Q.qzPlanFormats({ formats: [{ type: "Q4_K", tensors: 120 }, { type: "Q6_K", tensors: 30 }] }), "Q4_K \u00d7 120, Q6_K \u00d7 30");
+  assert.strictEqual(Q.qzPlanFormats({}), "");
+  assert.strictEqual(Q.qzPlanFormats(null), "");
+});
+
+test("the window has the plan panel and sends the plan with the other options", () => {
+  for (const id of ["qz-plan", "qz-plan-bpw", "qz-plan-go", "qz-plan-off", "qz-plan-out"]) assert.ok(INDEX.includes('id="' + id + '"'), id);
+  assert.ok(/<button class="btn sec sm" id="qz-plan-go" type="button"/.test(INDEX), "controls are buttons");
+  assert.ok(INDEX.includes("qzCollect(QZ.presets, QZ.chosen, QZ.custom, QZ.planId ? qzPlanMark(QZ.planId) : \"\")"), "the options sent (estimates and start) include the plan");
+  assert.ok(INDEX.includes("qzPlanUrl(mine.m, bpw, mine.im)"), "the plan is asked for the chosen matrix");
+  assert.ok(INDEX.includes('announce(t("qz_plan_working"))'), "the wait is announced");
+  assert.ok(/QZ\.planId = s\.id;[\s\S]*?qzOptsChanged\(\)/.test(INDEX), "a new plan asks for the new sizes");
 });

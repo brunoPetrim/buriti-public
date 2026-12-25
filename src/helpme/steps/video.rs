@@ -367,7 +367,7 @@ pub async fn run(ctx: &Ctx) {
         if plant(7) {
             j.log(&format!("prompt: {PROMPT}"));
         }
-        let req = GenRequest { prompt: PROMPT.to_string(), negative_prompt: None, width: p.width, height: p.height, frames: p.frames, steps: p.steps, seed: p.seed, guidance: p.guidance, shift: e.shift, fps: e.fps, first_frame: None };
+        let req = GenRequest { prompt: PROMPT.to_string(), negative_prompt: None, width: p.width, height: p.height, frames: p.frames, steps: p.steps, seed: p.seed, guidance: p.guidance, shift: e.shift, fps: e.fps, first_frame: None, sampler: Default::default() };
         let cancel = Arc::new(AtomicBool::new(false));
         let (c2, job) = (cancel.clone(), j.clone());
         let rss0 = ctx.rss_mb().await;

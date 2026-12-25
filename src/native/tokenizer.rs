@@ -1373,7 +1373,6 @@ impl Tokenizer {
     }
 
     /// Só para diagnóstico: o texto de uma sequência de ids COM os tokens de controle visíveis.
-    #[cfg(test)]
     pub fn render_all(&self, ids: &[u32]) -> String {
         let mut bytes = Vec::new();
         for &id in ids {

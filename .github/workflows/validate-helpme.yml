@@ -108,6 +108,8 @@ jobs:
         shell: bash
         env:
           BURITI_BIN: target/release/buriti
+          # prints, after every unload, the resident memory split (anonymous and file, Linux) and the task VM figures (macOS): the Mac keeps about 250 MB after unloading Qwen3 0.6B and malloc_zone_pressure_relief frees 0 MiB, so the rest is live memory or outside malloc
+          BURITI_DIAG: "1"
           IN_MODELS: ${{ inputs.model_ids }}
           IN_LLAMA: ${{ inputs.llama }}
           IN_GPU: ${{ inputs.gpu }}

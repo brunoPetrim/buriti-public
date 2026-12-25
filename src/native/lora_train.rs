@@ -44,6 +44,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[path = "lora_gpu/mod.rs"]
 pub(crate) mod lora_gpu;
 
+// What the trainer sees for the first example of a data file, with the student's own chat template (A55-TEACH, DS-3).
+#[path = "lora_teach.rs"]
+pub(crate) mod lora_teach;
+
+// GRPO on the trainer (A56-GRPO, DS-4 of `docs/ROADMAP-DEEPSEEK.md`): the policy of `crate::grpo` over the trainer's model and the engine.
+#[path = "lora_grpo.rs"]
+pub(crate) mod lora_grpo;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. The model (frozen layers, embedding, output norm, head) and the flat parameter vector
 // ---------------------------------------------------------------------------------------------------------------------
@@ -273,7 +281,7 @@ fn tstep(cx: Cx, m: &TModel, tokens: &[u32], plan: &LossPlan, ckpt: bool, trim: 
         hn.iter_mut().for_each(|v| *v *= ls);
     }
     let mut dh = vec![0f32; t * d];
-    let out = head_masked(cx, hc, &m.head, &hn, t, &plan.pos, &plan.target, &mut dh, plant);
+    let out = head_masked_w(cx, hc, &m.head, &hn, t, &plan.pos, &plan.target, &mut dh, plant, plan.weights.as_deref());
     // planted A25 bug 109: the logit scale is missing in the gradient
     if ls != 1.0 && plant != 109 {
         dh.iter_mut().for_each(|v| *v *= ls);

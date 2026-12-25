@@ -19,6 +19,7 @@ pub mod gallery;
 pub mod pipeline;
 pub mod real;
 pub mod sampler;
+pub mod unipc;
 pub mod verdict;
 pub mod wan_attn;
 pub mod wan_dit;
@@ -57,6 +58,8 @@ pub struct GenRequest {
     pub fps: u32,
     /// the starting picture as 8-bit RGB `width * height * 3` (image-to-video; `None` = text-to-video; made by `first_frame::prepare`).
     pub first_frame: Option<Vec<u8>>,
+    /// the solver of the sampling loop (`unipc::SamplerKind`; Euler by default)
+    pub sampler: unipc::SamplerKind,
 }
 
 /// A finished clip: `frames` pictures of `width * height * 3` bytes, 8-bit RGB.
@@ -284,7 +287,7 @@ pub fn run_one(port: u16, dir: &Path, req: &VidRequest, cancel: &AtomicBool, pro
     let frames = snap_frames(req.frames, e.arch.frames_per_latent, e.frames_max);
     // the Compare screen gives no negative prompt: the family default applies, as in Create video
     let negative = Some(catalog::default_negative(e.family)).filter(|n| !n.is_empty()).map(str::to_string);
-    let g = GenRequest { prompt: req.prompt.clone(), negative_prompt: negative, width: req.width, height: req.height, frames, steps: req.steps, seed: req.seed, guidance: req.guidance, shift: e.shift, fps: e.fps, first_frame: None };
+    let g = GenRequest { prompt: req.prompt.clone(), negative_prompt: negative, width: req.width, height: req.height, frames, steps: req.steps, seed: req.seed, guidance: req.guidance, shift: e.shift, fps: e.fps, first_frame: None, sampler: Default::default() };
     let res = backend.generate(dir, &g, cancel, progress)?;
     if cancel.load(std::sync::atomic::Ordering::SeqCst) {
         return Err("cancelled".into());

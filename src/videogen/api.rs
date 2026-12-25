@@ -336,6 +336,8 @@ struct Parsed {
     steps: Option<u32>,
     seed: Option<u64>,
     guidance: Option<f32>,
+    /// `"euler"` (default) or `"unipc"`
+    sampler: super::unipc::SamplerKind,
     /// the starting picture, still as the file the client sent
     image: Option<Vec<u8>>,
     /// accepted for the contract; nothing is embedded in the file yet (the writer takes no metadata)
@@ -413,7 +415,14 @@ fn parse(b: &Value) -> Result<Parsed, Bad> {
             _ => return Err(err_param("`guidance` must be a number between 0 and 20.")),
         },
     };
-    Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, frames, steps, seed, guidance, image, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false) })
+    let sampler = match o.get("sampler").filter(|v| !v.is_null()) {
+        None => super::unipc::SamplerKind::default(),
+        Some(v) => match v.as_str().and_then(super::unipc::SamplerKind::parse) {
+            Some(k) => k,
+            None => return Err(err_param("`sampler` must be \"euler\" or \"unipc\".")),
+        },
+    };
+    Ok(Parsed { model_field: s("model").unwrap_or("").trim().to_string(), prompt, negative, size, frames, steps, seed, guidance, sampler, image, keep_prompt: o.get("keep_prompt").and_then(|v| v.as_bool()).unwrap_or(false) })
 }
 
 fn resolve(st: &AppState, field: &str) -> Result<&'static VidEntry, Bad> {
@@ -491,7 +500,7 @@ async fn begin(st: &Shared, p: Parsed, gallery: Gallery, scope: std::path::PathB
         None => Some(catalog::default_negative(e.family)).filter(|n| !n.is_empty()).map(str::to_string),
         Some(n) => Some(n.clone()).filter(|n| !n.is_empty()),
     };
-    let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: negative, width: w, height: h, frames, steps, seed: p.seed.unwrap_or_else(random_seed), guidance, shift: e.shift, fps: e.fps, first_frame };
+    let req = GenRequest { prompt: p.prompt.clone(), negative_prompt: negative, width: w, height: h, frames, steps, seed: p.seed.unwrap_or_else(random_seed), guidance, shift: e.shift, fps: e.fps, first_frame, sampler: p.sampler };
     let (gf, _) = verdict::cpu_gflops();
     let estimate = verdict::time_verdict(&verdict::work(e, w, h, frames, steps, uses_guidance(guidance)), gf);
     let job = Job::new(&req, e.id, estimate, scope);

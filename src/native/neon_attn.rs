@@ -359,7 +359,10 @@ pub fn self_test() -> bool {
         unsafe { attend_group_neon(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut s1, &mut o1) };
         attend_group_reference_lanes(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut s2, &mut o2);
         super::attend_group_scalar(&q, &kc, &vc, pos, g, group, hd, kv_dim, scale, cap, &mut s3, &mut o3);
-        if o1.iter().zip(&o2).any(|(a, b)| a.to_bits() != b.to_bits()) || s1.iter().zip(&s2).any(|(a, b)| a.to_bits() != b.to_bits()) {
+        // A diagnostic stage (BURITI_NEON_ATTN_SCALAR_STAGE=scores|pv) replaces part of the kernel by the scalar code, so it can no longer equal the
+        // lane reference bit for bit; the CI run of 25/12/2026 lost both variants to exactly this (the self-test failed and the whole attention fell
+        // back to scalar, which proved nothing). With a stage active only the tolerance check against the scalar code below applies.
+        if scalar_stage() == 0 && (o1.iter().zip(&o2).any(|(a, b)| a.to_bits() != b.to_bits()) || s1.iter().zip(&s2).any(|(a, b)| a.to_bits() != b.to_bits())) {
             return false;
         }
         if o1.iter().zip(&o3).any(|(a, b)| !a.is_finite() || (a - b).abs() > 2e-5 * (1.0 + b.abs())) {
@@ -376,7 +379,21 @@ pub fn self_test() -> bool {
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub fn diag_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BURITI_DIAG_NEON_ATTN").map(|v| v == "1").unwrap_or(false))
+    *ON.get_or_init(|| std::env::var("BURITI_DIAG_NEON_ATTN").map(|v| v == "1").unwrap_or(false) || layers_enabled())
+}
+
+/// `BURITI_DIAG_NEON_LAYERS=1` (environment only, diagnosis): the diagnosis above also keeps the worst difference per LAYER and prints a table with it, to
+/// see whether the error of the NEON attention sits in particular layers (the global ones, the first, the last) or is spread evenly.
+pub fn layers_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BURITI_DIAG_NEON_LAYERS").map(|v| v == "1").unwrap_or(false))
+}
+
+static LAYER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Called by the layer loops of the model (one relaxed store per layer; the attention of the layer runs after it).
+pub fn set_layer(l: usize) {
+    LAYER.store(l, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The comparison of `diag_enabled`: `out` is what the NEON kernel just wrote for `group` heads.
@@ -407,6 +424,27 @@ pub fn diag_compare(q: &[f32], kc: &[u16], vc: &[u16], pos: usize, g: usize, gro
             let rms = (b.iter().map(|x| x * x).sum::<f32>() / hd as f32).sqrt();
             let maxd = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
             let rel = maxd / rms.max(1e-30);
+            if layers_enabled() {
+                use std::sync::Mutex as M2;
+                static PL: M2<Vec<(f32, usize, usize)>> = M2::new(Vec::new());
+                if let Ok(mut t) = PL.lock() {
+                    let li = LAYER.load(Ordering::Relaxed).min(255);
+                    if t.len() <= li {
+                        t.resize(li + 1, (0.0, 0, 0));
+                    }
+                    let e = &mut t[li];
+                    e.0 = e.0.max(rel);
+                    e.1 += (rel > 1e-5) as usize;
+                    e.2 += 1;
+                    if n % 2500 == 0 && j == 0 {
+                        let mut ranked: Vec<(usize, f32, usize)> = t.iter().enumerate().filter(|(_, r)| r.2 > 0).map(|(i, r)| (i, r.0, r.1)).collect();
+                        ranked.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
+                        let top: Vec<String> = ranked.iter().take(8).map(|(i, w, o)| format!("L{i}:{w:.0e}/{o}")).collect();
+                        // short on purpose: the report keeps about 230 characters of a log line
+                        eprintln!("[native] NEON LAYERS worst rel diff/heads over 1e-5, {n} calls, {} layers: {}", ranked.len(), top.join(" "));
+                    }
+                }
+            }
             if let Ok(mut s) = ST.lock() {
                 for (i, th) in [1e-6f32, 1e-5, 1e-4, 1e-3].iter().enumerate() {
                     if rel > *th {

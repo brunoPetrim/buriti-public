@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 
 /// The only names that can come from the folder: the same files that are compiled in.
 pub const NAMES: &[&str] = &[
-    "index.html", "i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js", "search.js", "photos.js", "report.js", "organize.js", "markdown.js", "licence.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js",
-    "named-models.js", "helpme.js", "imagegen.js", "audiogen.js", "videogen.js", "videogen-create.js", "recipes.js", "compare.js", "machines.js", "chatio.js", "sheets.js", "lora.js", "autostart.js", "connect.js", "json-answer.js",
+    "index.html", "i18n.js", "i18n2.js", "i18n3.js", "i18n4.js", "i18n5.js", "search.js", "photos.js", "report.js", "organize.js", "markdown.js", "licence.js", "memory.js", "speak.js", "quantize.js", "qr.js", "linktest.js", "lan.js", "dev.js",
+    "named-models.js", "helpme.js", "imagegen.js", "audiogen.js", "imgtools.js","videogen.js", "videogen-create.js", "recipes.js", "compare.js", "machines.js", "chatio.js", "sheets.js", "lora.js", "autostart.js", "connect.js", "json-answer.js",
     "advisor.js", "transcribe-chat.js", "runlog.js", "fit-speed.js",
 ];
 

@@ -25,9 +25,10 @@ function qzOvString(target, name, to) {
 
 // the overrides to send: the chosen presets in the order the server listed them, then the free lines (a free line comes last, so
 // it is the one that is read last), without repeating a string
-function qzCollect(presets, chosenIds, custom) {
+function qzCollect(presets, chosenIds, custom, planMark) {
   const out = [];
   const add = (s) => { if (s && out.indexOf(s) < 0) out.push(s); };
+  add(planMark); // the plan by measured error comes first: the server puts its choices before the others, so the explicit lines win
   for (const p of presets || []) if ((chosenIds || []).indexOf(p.id) >= 0) for (const o of p.overrides || []) add(o);
   for (const c of custom || []) add(c);
   return out;
@@ -120,4 +121,30 @@ function qzBadgeText(q, t, fmt) {
   return s;
 }
 
-if (typeof module !== "undefined" && module.exports) module.exports = { QZ_TARGETS, QZ_OV_TYPES, QZ_LOWBIT, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };
+// ---- the plan by measured error (A55-QUANT, P16): the server measures the tensors for a size target and answers with an id; the window then
+// sends "plan_id=<id>" inside the overrides (qzCollect), and the server swaps it for the per-tensor choices.
+
+// the size target typed by the user (bits per weight, 1.5 to 16) -> a number with one decimal, or null when it cannot be sent
+function qzPlanBpw(v) {
+  const n = Number(String(v == null ? "" : v).trim().replace(",", "."));
+  if (!Number.isFinite(n) || n < 1.5 || n > 16) return null;
+  return Math.round(n * 10) / 10;
+}
+
+// the address of the plan route for one model, one target and the chosen importance matrix ("" = none)
+function qzPlanUrl(m, bpw, imatrix) {
+  const base = "/quantize/errplan?" + (m.path ? "path=" + encodeURIComponent(m.path) : "model=" + encodeURIComponent(m.name)) + "&bpw=" + encodeURIComponent(String(bpw));
+  return imatrix ? base + "&imatrix=" + encodeURIComponent(imatrix) : base;
+}
+
+// the entry of the override list that stands for a plan ("" when the id is not what the server makes: 16 lowercase hex digits)
+function qzPlanMark(id) {
+  return /^[0-9a-f]{16}$/.test(String(id || "")) ? "plan_id=" + id : "";
+}
+
+// "Q4_K x 120, Q6_K x 30" from the summary of the plan route (the formats in the order the server gave them)
+function qzPlanFormats(sum) {
+  return ((sum && sum.formats) || []).map((f) => String(f.type) + " \u00d7 " + Number(f.tensors || 0)).join(", ");
+}
+
+if (typeof module !== "undefined" && module.exports) module.exports = { qzPlanBpw, qzPlanUrl, qzPlanMark, qzPlanFormats, QZ_TARGETS, QZ_OV_TYPES, QZ_LOWBIT, qzOvString, qzCollect, qzEstimatesUrl, qzStartBody, qzImatrixBody, qzClamp, qzApplyEstimate, qzIsStale, qzDebounce, qzBitsNumber, qzLowBitWarn, qzNeedsMatrix, qzConvertOffered, qzBadgeParts, qzBadgeText };

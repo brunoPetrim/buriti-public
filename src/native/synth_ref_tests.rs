@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 
 use super::super::{load_tensor, Model};
-use super::{batched, fixture, sequential, PROMPT};
+use super::{batched, bits, fixture, sequential, PROMPT};
 use crate::native::f16::f32_to_f16;
 use crate::native::gguf::{Dtype, Gguf};
 use crate::native::quant::{dequant_row, f16_to_f32};
@@ -130,6 +130,11 @@ impl Weights {
         let (w, cols, _) = self.0.get(name).unwrap_or_else(|| panic!("missing {name}"));
         self.mul(name, x, 0, w.len() / cols)
     }
+}
+
+thread_local! {
+    /// (layer, expert) of every router decision of the last `reference` call on this thread (A55 DS-6).
+    static REF_PICKS: std::cell::RefCell<Vec<(usize, usize)>> = std::cell::RefCell::new(Vec::new());
 }
 
 fn rms(x: &[f64], w: &[f32]) -> Vec<f64> {
@@ -254,7 +259,8 @@ fn reference(r: Rules, w: &Weights, tokens: &[u32], n_embd: usize, n_head: usize
                     pr.iter_mut().for_each(|e| e.1 /= s);
                 }
                 pr.sort_by_key(|e| e.0);
-                let gates = w.get(&p("ffn_gate_exps.weight")).len() / n_embd;
+                REF_PICKS.with(|p| p.borrow_mut().extend(pr.iter().map(|e| (li, e.0)))); // A55 DS-6: the router decisions, for the expert-count test
+                let gates =w.get(&p("ffn_gate_exps.weight")).len() / n_embd;
                 let ef = gates / n_expert;
                 let mut sum = vec![0f64; n_embd];
                 for (e, weight) in pr {
@@ -383,5 +389,96 @@ fn a_wrong_rule_in_the_reference_is_visible() {
     for (arch, what, r) in wrong {
         let (d, tol) = compare(arch, r);
         assert!(d > 3.0 * tol, "{arch}: the reference with '{what}' is not told apart (diff {d}, tol {tol})");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- A55 DS-6: the expert-load counter
+//
+// The counter (`native/expert_load.rs`) must (1) equal the router decisions of the f64 reference on the MoE fixtures, token by token
+// (`record_token`) and in one batch (`record_batch`), (2) never change a result (the logits are bit-identical with the counter on and
+// off), (3) count nothing when it is off. Planted bugs (`BURITI_PLANT_A55_EXLOAD=n`): 1 only the first pick of a token is counted
+// (caught by the counts of the token-by-token run), 2 the batch counts every expert on its neighbour (counts of the batch run),
+// 3 the counter changes a token's result (bit comparison), 4 the switch does not switch off (the "off counts nothing" check).
+
+/// The reference's router decisions over `PROMPT` as a `n_layer x n_expert` matrix.
+fn reference_counts(arch: &str, m: &Model, last_token_only: bool) -> Vec<Vec<u64>> {
+    let r = rules().into_iter().find(|x| x.0 == arch).unwrap().1;
+    let w = Weights::read(arch);
+    let c = &m.cfg;
+    REF_PICKS.with(|p| p.borrow_mut().clear());
+    let _ = reference(r, &w, &PROMPT, c.n_embd, c.n_head, c.n_kv, c.head_dim, c.n_layer);
+    let mut out = vec![vec![0u64; c.n_expert]; c.n_layer];
+    REF_PICKS.with(|p| {
+        let p = p.borrow();
+        // The prefill in one batch computes the LAST layer only for the last token (the other rows are never read), so the engine routes, and the
+        // counter counts, just that token there: its `n_expert_used` picks are the last ones the reference made in that layer.
+        let skip_from = if last_token_only { p.iter().filter(|x| x.0 == c.n_layer - 1).count().saturating_sub(c.n_expert_used) } else { 0 };
+        let mut seen_last = 0usize;
+        for &(l, e) in p.iter() {
+            if last_token_only && l == c.n_layer - 1 {
+                seen_last += 1;
+                if seen_last <= skip_from {
+                    continue;
+                }
+            }
+            out[l][e] += 1;
+        }
+    });
+    out
+}
+
+fn counted(m: &Model, batch: bool) -> (Vec<Vec<u64>>, crate::native::expert_load::Load) {
+    use crate::native::expert_load as el;
+    el::reset();
+    el::set_enabled(true);
+    let _ = if batch { batched(m, &PROMPT) } else { sequential(m, &PROMPT) };
+    el::set_enabled(false);
+    let load = el::snapshot();
+    (el::matrix(&load, m.cfg.n_layer, m.cfg.n_expert), load)
+}
+
+#[test]
+fn the_expert_counts_equal_the_router_of_the_f64_reference() {
+    if float_act() {
+        return; // the Q8_0 reference does not apply without int8 activations
+    }
+    let _g = crate::native::expert_load::test_guard();
+    for arch in ["qwen3moe", "olmoe"] {
+        let m = Model::load_with(&fixture(arch), false).unwrap();
+        let want = reference_counts(arch, &m, false);
+        let want_batch = reference_counts(arch, &m, true);
+        let used: u64 = want.iter().map(|l| l.iter().sum::<u64>()).sum();
+        assert!(used > 0, "{arch}: the reference routed nothing (no MoE layer?)");
+        for batch in [false, true] {
+            let (got, load) = counted(&m, batch);
+            assert_eq!(got, if batch { &want_batch } else { &want }.clone(), "{arch} (batch = {batch}): the counts differ from the f64 router decisions");
+            for (i, l) in load.layers.iter().enumerate().filter(|(_, l)| !l.experts.is_empty()) {
+                let expect = if batch && i == m.cfg.n_layer - 1 { 1 } else { PROMPT.len() as u64 };
+                assert_eq!(l.tokens, expect, "{arch} layer {i}: tokens that went through the router");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_counter_changes_no_bit_and_off_counts_nothing() {
+    use crate::native::expert_load as el;
+    let _g = el::test_guard();
+    for arch in ["qwen3moe", "olmoe"] {
+        let m = Model::load_with(&fixture(arch), false).unwrap();
+        // counter off: the plain run
+        let (off_seq, off_bat) = (sequential(&m, &PROMPT), batched(&m, &PROMPT));
+        assert!(el::snapshot().layers.is_empty(), "{arch}: the counter was off and something was counted");
+        el::reset();
+        el::set_enabled(true);
+        let (on_seq, on_bat) = (sequential(&m, &PROMPT), batched(&m, &PROMPT));
+        el::set_enabled(false);
+        assert!(!el::snapshot().layers.is_empty(), "{arch}: the counter was on and nothing was counted");
+        assert_eq!(bits(&off_seq), bits(&on_seq), "{arch}: the logits of the token-by-token run changed with the counter on");
+        assert_eq!(bits(&off_bat), bits(&on_bat), "{arch}: the logits of the batch run changed with the counter on");
+        // off again: nothing more is counted
+        el::reset();
+        let _ = (sequential(&m, &PROMPT), batched(&m, &PROMPT));
+        assert!(el::snapshot().layers.is_empty(), "{arch}: switched off, and the engine still counted");
     }
 }

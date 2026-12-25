@@ -18,8 +18,13 @@
 //!
 //! Planted defects (tests only, `BURITI_PLANT_A40_ONNX=<n>`, ids 1 to 25): the list is in `ops_basic_tests.rs` and `graph_tests.rs`.
 
+// a56 (conv2d, 2026-12-25): the 2-D image operators (Conv, ConvTranspose, pools, Resize on NCHW, DepthToSpace, ...) in their own files
+pub(crate) mod conv2d;
 pub(crate) mod exec;
 pub(crate) mod fp16;
+pub(crate) mod pool;
+pub(crate) mod resize2d;
+pub(crate) mod shuffle;
 pub(crate) mod graph;
 pub(crate) mod ops_basic;
 pub(crate) mod ops_extra;
@@ -36,6 +41,8 @@ pub(crate) mod wire;
 pub(crate) mod testkit;
 #[cfg(test)]
 mod canora_tests;
+#[cfg(test)]
+mod conv2d_tests;
 #[cfg(test)]
 mod graph_tests;
 #[cfg(test)]

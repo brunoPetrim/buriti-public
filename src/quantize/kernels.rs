@@ -69,7 +69,8 @@ pub fn ggml_id(d: Dtype) -> u32 {
 
 /// The inverse of `ggml_id`.
 pub fn from_ggml_id(t: u32) -> Option<Dtype> {
-    const ALL: [Dtype; 23] = [
+    const ALL: [Dtype; 24] = [
+        Dtype::Q2_0,
         Dtype::F32,
         Dtype::F16,
         Dtype::Q4_0,
@@ -117,6 +118,7 @@ pub fn can_produce(d: Dtype) -> bool {
             | Dtype::Q5_0
             | Dtype::Q5_1
             | Dtype::Q8_0
+            | Dtype::Q2_0
             | Dtype::Q2K
             | Dtype::Q3K
             | Dtype::Q4K
@@ -179,6 +181,7 @@ pub fn quantize_row_w(d: Dtype, x: &[f32], qw: Option<&[f32]>, out: &mut [u8]) {
                 let wb = qw.map(|w| &w[i * be..(i + 1) * be]);
                 match d {
                     Dtype::Q8_0 => q8_0(xb, ob),
+                    Dtype::Q2_0 => super::q2_0::q2_0(xb, ob),
                     Dtype::Q4_0 => q4_0(xb, ob),
                     Dtype::Q5_0 => q5_0(xb, ob),
                     Dtype::Q5_1 => q5_1(xb, ob),

@@ -167,7 +167,7 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
     // ---- against the golden
     match golden {
         Some(gd) if !runs.is_empty() => {
-            let (cmps, verdict) = golden::compare_run(gd, &runs, fixed.n_tokens as usize);
+            let (cmps, verdict, family) = golden::compare_run_family(gd, &runs, fixed.n_tokens as usize);
             for c in &cmps {
                 let (st, d) = match c.first_divergence {
                     None => (Status::Pass, format!("same {} tokens as the golden (largest log-probability drift before the end: {:.4})", c.run_tokens, c.max_abs_dlogprob_before)),
@@ -184,7 +184,11 @@ pub async fn run_model(ctx: &Ctx, m: &ModelRef, first: bool, saved: &Settings) -
                 j.item("models", st, &format!("golden, prompt '{}'", c.prompt_id), &d, g);
             }
             let st = if verdict == "same" { Status::Pass } else { Status::Finding };
-            j.item("models", st, "golden comparison", &format!("{verdict} (golden recorded on {} on {} with the same file)", gd.platform, gd.date), g);
+            let detail = match family {
+                Some(a) => format!("{verdict}, matching the second accepted result '{}' of this file ({}); the main golden was recorded on {} on {}", a.family, a.note, gd.platform, gd.date),
+                None => format!("{verdict} (golden recorded on {} on {} with the same file)", gd.platform, gd.date),
+            };
+            j.item("models", st, "golden comparison", &detail, g);
             out.verdict = verdict.to_string();
             // the prompt token counts (tokenizer and chat template)
             let bad: Vec<String> = prompt_tokens

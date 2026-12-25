@@ -358,7 +358,7 @@ pub(crate) fn page_span(base: usize, len: usize, off: usize, n: usize, page: usi
 }
 
 #[cfg(windows)]
-fn os_prefetch(mm: &[u8], ranges: &[(usize, usize)]) -> bool {
+pub(crate) fn os_prefetch(mm: &[u8], ranges: &[(usize, usize)]) -> bool {
     #[repr(C)]
     #[allow(dead_code)]
     struct Range {
@@ -379,7 +379,7 @@ fn os_prefetch(mm: &[u8], ranges: &[(usize, usize)]) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
-fn os_prefetch(mm: &[u8], ranges: &[(usize, usize)]) -> bool {
+pub(crate) fn os_prefetch(mm: &[u8], ranges: &[(usize, usize)]) -> bool {
     extern "C" {
         fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: core::ffi::c_int) -> core::ffi::c_int;
         fn getpagesize() -> core::ffi::c_int;
@@ -397,7 +397,7 @@ fn os_prefetch(mm: &[u8], ranges: &[(usize, usize)]) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
-fn os_prefetch(_mm: &[u8], _ranges: &[(usize, usize)]) -> bool {
+pub(crate) fn os_prefetch(_mm: &[u8], _ranges: &[(usize, usize)]) -> bool {
     false
 }
 

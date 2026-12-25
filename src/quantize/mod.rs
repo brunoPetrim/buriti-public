@@ -21,7 +21,11 @@ mod iq_tab;
 mod kernels_more;
 mod overrides;
 pub mod prov;
+mod q2_0;
 mod rules;
+pub mod errplan; // A55-QUANT: the plan by measured error (P16)
+#[cfg(test)]
+mod errplan_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -634,7 +638,7 @@ fn build_plan(src: &Source, q: QType, ctx: &PlanCtx) -> Result<Plan, String> {
         });
     }
     let plans: Vec<TensorPlan> = plans.into_iter().map(|p| p.unwrap()).collect();
-    let prov = Provenance::new(ctx.source_name, q.name(), ctx.imatrix.map(|n| if n.is_empty() { "imatrix" } else { n }).unwrap_or(""), &overrides::render(ctx.overrides), needs_requantize);
+    let prov = Provenance::new(ctx.source_name, q.name(), ctx.imatrix.map(|n| if n.is_empty() { "imatrix" } else { n }).unwrap_or(""), &overrides::render_short(ctx.overrides), needs_requantize);
     let (hdr_bytes, _) = out_header(src, q, &plans, &prov);
     let output_bytes = hdr_bytes.len() as u64 + plans.iter().map(|p| pad_to(p.to_bytes, src.alignment)).sum::<u64>();
     let mut warnings = Vec::new();
@@ -940,7 +944,7 @@ fn is_token_embd(name: &str) -> bool {
 
 /// The target formats whose kernels read the importance weights (Q8_0 ignores them, as in ggml; F16 is a plain conversion).
 fn uses_weights(to_id: u32) -> bool {
-    !matches!(Fmt::from_id(to_id), Some(Fmt::Dt(Dtype::Q8_0)) | Some(Fmt::Dt(Dtype::F16)) | Some(Fmt::Dt(Dtype::F32)) | Some(Fmt::Dt(Dtype::BF16)) | None)
+    !matches!(Fmt::from_id(to_id), Some(Fmt::Dt(Dtype::Q8_0)) | Some(Fmt::Dt(Dtype::Q2_0)) | Some(Fmt::Dt(Dtype::F16)) | Some(Fmt::Dt(Dtype::F32)) | Some(Fmt::Dt(Dtype::BF16)) | None)
 }
 
 /// llama-quantize's rules for the importance matrix, applied before anything is written: a tensor to quantize whose entry has

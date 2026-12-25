@@ -95,6 +95,7 @@ impl Model {
         }
 
         for (li, l) in self.layers.iter().enumerate() {
+            self.ls_begin(li); // layer streaming (P12)
             for i in 0..n {
                 rmsnorm(&mut xn[i * n_embd..(i + 1) * n_embd], &x[i * n_embd..(i + 1) * n_embd], &l.attn_norm, c.eps);
             }

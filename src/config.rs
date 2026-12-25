@@ -82,6 +82,9 @@ pub struct Settings {
     pub speak_voice: String,
     /// 0.5 to 2.0 (anything else becomes 1.0).
     pub speak_speed: f32,
+    /// Optional guard for the chat (A55-GUARD): the file name of an INSTALLED chat model that reads the question and the answer and says SAFE or
+    /// UNSAFE; "" = off (the default). A plain name, never a path.
+    pub guard_model: String,
     /// CUDA package of llama.cpp (D133): which CUDA version to download, "auto" (the machine decides), "12" or "13".
     pub cuda_version: String,
     /// LoRA adapters (D127), applied in order on top of the model: the path of each `.gguf` file (used where it is, never
@@ -92,6 +95,9 @@ pub struct Settings {
     /// Own engine, CPU: how the KV cache is stored. "f16" (default, exact as always) or "q8_0" (8-bit blocks, about half the
     /// memory, a small approximation). A model that cannot use it (head size not a multiple of 32, Qwen3.5, gpt-oss) stays on f16.
     pub kv_type: String,
+    /// Own engine, dense models larger than the free memory (P12, a56): "0" = off (default), "N" = keep the first N layers pinned and stream the rest
+    /// from the mapped file, "auto" = the free RAM decides. Streamed layers are read with the plain kernels (not repacked). See `native/layer_stream.rs`.
+    pub stream_layers: String,
     /// What happens when the conversation does not fit in the context (D234): "window" (default: the oldest whole turns are left
     /// out), "middle" (the first turn and the newest ones stay) or "stop" (nothing is left out; the request is refused).
     pub context_overflow: String,
@@ -161,10 +167,12 @@ impl Default for Settings {
             speak_model: String::new(),
             speak_voice: String::new(),
             speak_speed: 1.0,
+            guard_model: String::new(),
             cuda_version: "auto".into(),
             lora: Vec::new(),
             llama_opts: Default::default(),
             kv_type: "f16".into(),
+            stream_layers: "0".into(),
             context_overflow: "window".into(),
             reasoning_effort: "medium".into(),
             autostart: crate::autostart::plant(6),
@@ -276,6 +284,10 @@ impl Settings {
         if !plain_id(&self.speak_voice) {
             self.speak_voice.clear();
         }
+        self.guard_model = self.guard_model.trim().to_string();
+        if self.guard_model.len() > 255 || self.guard_model.chars().any(|c| c.is_control() || matches!(c, '/' | '\\')) {
+            self.guard_model.clear();
+        }
         if !(0.5..=2.0).contains(&self.speak_speed) {
             self.speak_speed = 1.0;
         }
@@ -288,6 +300,7 @@ impl Settings {
         }
         self.llama_opts = self.llama_opts.sanitize()?; // D140
         // KV cache type of the own engine: unknown values fall back to the exact default, never to an error
+        self.stream_layers = crate::native::model::layer_stream::clean_setting(&self.stream_layers); // P12: anything not understood is "0"
         self.kv_type = self.kv_type.trim().to_ascii_lowercase();
         if self.kv_type != "q8_0" {
             self.kv_type = "f16".into();
@@ -754,6 +767,18 @@ mod tests {
         assert_eq!((ok("q8_0"), ok(" Q8_0 "), ok("f16")), ("q8_0".to_string(), "q8_0".to_string(), "f16".to_string()));
         for bad in ["", "q4_0", "q8", "q8_0;x", "auto"] {
             assert_eq!(ok(bad), "f16", "{bad}");
+        }
+    }
+
+    #[test]
+    fn stream_layers_is_off_by_default_and_cleaned() {
+        let old: Settings = serde_json::from_str(r#"{"model":"a.gguf"}"#).unwrap();
+        assert_eq!(old.stream_layers, "0", "a settings file from before layer streaming loads with it off");
+        assert_eq!(Settings::default().stream_layers, "0");
+        let ok = |v: &str| Settings { stream_layers: v.into(), ..Settings::default() }.sanitize().unwrap().stream_layers;
+        assert_eq!((ok("auto"), ok(" AUTO "), ok("12"), ok("0")), ("auto".to_string(), "auto".to_string(), "12".to_string(), "0".to_string()));
+        for bad in ["", "-3", "many", "1e3", "12345", "auto;x"] {
+            assert_eq!(ok(bad), "0", "{bad}");
         }
     }
 
