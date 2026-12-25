@@ -74,7 +74,12 @@ fn stand_in() {
             while t0.elapsed() < Duration::from_secs(60) {
                 n += 1;
                 if let Some(a) = &alive {
-                    let _ = std::fs::write(a, n.to_string());
+                    // write a temporary file and rename it: a plain write empties the file first, and a kill that lands between the emptying
+                    // and the writing left it empty for good, which the test read as "the child never started" (x86 CI of 0.9.4)
+                    let tmp = a.with_extension("tmp");
+                    if std::fs::write(&tmp, n.to_string()).is_ok() {
+                        let _ = std::fs::rename(&tmp, a);
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }

@@ -366,8 +366,10 @@ mod tests {
         let op = Op::attn_batch();
         let qwen = AttnShape { n_head: 14, n_kv: 2, head_dim: 64, max_ctx: 200 };
         let wide = AttnShape { n_head: 4, n_kv: 1, head_dim: 256, max_ctx: 150 };
+        // hd 96 (Phi-3): 48 lanes x 2 groups use 96 of the 128 lanes, so the idle-lane branch of the weighted sum of V runs
+        let odd = AttnShape { n_head: 6, n_kv: 2, head_dim: 96, max_ctx: 120 };
         // (shape, first position, tokens, capacity, query scale)
-        for (i, (sh, pos0, t, cap, qs, win)) in [(qwen, 0usize, 1usize, 8usize, 2.0f32, 0u32), (qwen, 0, 37, 64, 2.0, 0), (qwen, 11, 19, 32, 2.0, 0), (qwen, 90, 50, 64, 2.0, 0), (wide, 40, 33, 64, 2.0, 0), (qwen, 5, 20, 32, 2000.0, 0), (qwen, 30, 20, 32, 2.0, 24), (qwen, 0, 40, 64, 2.0, 16)].into_iter().enumerate() {
+        for (i, (sh, pos0, t, cap, qs, win)) in [(qwen, 0usize, 1usize, 8usize, 2.0f32, 0u32), (qwen, 0, 37, 64, 2.0, 0), (qwen, 11, 19, 32, 2.0, 0), (qwen, 90, 50, 64, 2.0, 0), (wide, 40, 33, 64, 2.0, 0), (qwen, 5, 20, 32, 2000.0, 0), (qwen, 30, 20, 32, 2.0, 24), (qwen, 0, 40, 64, 2.0, 16), (odd, 7, 29, 64, 2.0, 0), (odd, 50, 21, 32, 2.0, 12)].into_iter().enumerate() {
             let e = attn_error(dev, &op, sh, pos0, t, cap, qs, win);
             println!("  attn_batch case {i}: heads {}/{} hd {} first position {pos0}, {t} tokens, window {win}: worst error {e:.3e}", sh.n_head, sh.n_kv, sh.head_dim);
             assert!(e < attn_tol(qs), "attn_batch error {e:e}");
@@ -381,6 +383,11 @@ mod tests {
             ("token_row_not_offset", replace_once(&src, "let row = tok * n_head + h;", "let row = h;")),
             ("gqa_modulo", replace_once(&src, "let g = h / group;", "let g = h % n_kv;")),
             ("max_not_subtracted", replace_once(&src, "let e = exp(sc[sb + t] - mx);", "let e = exp(sc[sb + t]);")),
+            ("score_lane_dropped", replace_once(&src, "for (var l = 0u; l < 8u; l = l + 1u) {", "for (var l = 0u; l < 7u; l = l + 1u) {")),
+            ("wrong_k_half", replace_once(&src, "s = s + q[qb + 2u * w] * kv.x + q[qb + 2u * w + 1u] * kv.y;", "s = s + q[qb + 2u * w] * kv.y + q[qb + 2u * w + 1u] * kv.x;")),
+            ("wrong_v_half", replace_once(&src, "o0 = o0 + e * v.x;", "o0 = o0 + e * v.y;")),
+            ("group_partials_dropped", replace_once(&src, "for (var k = 1u; k < ng; k = k + 1u) {", "for (var k = 1u; k < 1u; k = k + 1u) {")),
+            ("v_head_offset", replace_once(&src, "vc[(t0 + j) * kvw + kbw + pr]", "vc[(t0 + j) * kvw + pr]")),
         ] {
             let bad = op.with_wgsl(tag, wgsl);
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

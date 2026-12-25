@@ -1,0 +1,136 @@
+# validate-metal.yml: MANUAL ONLY (workflow_dispatch), PUBLIC REPOSITORY ONLY. It never runs on a push or a pull request.
+#
+# What it answers: does the own engine give the RIGHT answer on Metal? On a real M1 Pro (2026-12-23) Llama 3.2 1B Q4_K_M gave a different first
+# token on the GPU than on the CPU in 3 of 3 prompts (ROADMAP 105). Nobody of the project has a Mac, so this job looks for the defect on the
+# macos-15 runner: first every GPU kernel alone against its reference, then two small real models against the CPU engine.
+#
+# How to read it (docs/PLAN-GPU-PERFORMANCE.md):
+#  - A kernel fails: that kernel is the first suspect, the model results below it only confirm.
+#  - Kernels pass and a model fails: the defect is in how the kernels are put together (bindings, order, barriers), not in the arithmetic.
+#  - Everything passes: the defect does NOT reproduce on the virtual GPU. It does NOT clear the M1 Pro; a report from a real Mac is still needed.
+#  - The runner's GPU is a paravirtual device: every time printed here is NOISE, never a speed figure.
+#
+# RULES: contents: read only; no secrets, no cache, no artifact upload; official actions pinned by hash; no third-party program runs (no llama.cpp).
+# The model files are data, checked by the SHA-256 of src/catalog.rs before use. A test that finds no GPU prints SKIP and still "passes" in cargo:
+# the last step refuses that, so a green job means the kernels really ran on Metal.
+# NOTHING in this workflow has run on a real runner yet (written 2026-12-25).
+name: validate-metal
+
+on:
+  workflow_dispatch:
+    inputs:
+      real_models:
+        description: "Also compare two small real models with the CPU engine (Qwen 2.5 0.5B and Llama 3.2 1B, Q4_K_M; about 1.3 GB of downloads)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-metal-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+  KERNEL_TESTS: "kernels::tests::real_adapter_kernels matvec::tests::real_adapter_matvec matvec::tests::real_adapter_lanes ops::tests::real_adapter_ops batch::tests::real_adapter_batch_ops gemm::tests::real_adapter_gemm attention::tests::real_adapter_attention attention::tests::real_adapter_kv_write attention::tests::real_adapter_decode_loop"
+  PLANT_TESTS: "gemm::tests::real_adapter_planted_bugs attention::tests::real_adapter_planted_bugs"
+  MODEL_TESTS: "model::tests::gpu_matches_cpu_engine model::tests::gpu_prefill_matches_sequential"
+  MODEL_IDS: "qwen2.5-0.5b llama3.2-1b"
+
+jobs:
+  metal:
+    name: "macOS Apple Silicon, Metal (virtual GPU)"
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Stable Rust and the facts of the machine"
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          echo "REAL_DATA=$RUNNER_TEMP/real-data" >> "$GITHUB_ENV"
+          mkdir -p ci-out "$RUNNER_TEMP/real-data"
+          { rustc --version; cargo --version; rustc -vV; } > ci-out/versions.txt
+          cat ci-out/versions.txt
+          sw_vers
+          system_profiler SPDisplaysDataType || true
+          node tools/ci-report.js machine-start || true
+      - name: "Build the test executable once"
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          set -euo pipefail
+          node tools/ci-report.js run build_tests -- cargo test --locked --bin buriti --no-run
+          exe="$(find target/debug/deps -maxdepth 1 -type f -name 'buriti-*' -perm -u+x ! -name '*.*' | head -n 1)"
+          [ -n "$exe" ] || { echo "the test executable was not found"; exit 1; }
+          echo "TEST_EXE=$exe" >> "$GITHUB_ENV"
+      # One process per test (a second GPU device in one process hung a driver before, D229). `perl -e alarm` is the time limit: macOS has no
+      # `timeout`, and it stops exactly the test process, so one hang does not hide the tests after it.
+      - name: "Adapters and every kernel alone"
+        if: always() && env.TEST_EXE != ''
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          node tools/ci-report.js run gpu -- perl -e 'alarm shift; exec @ARGV' 120 "$TEST_EXE" ci_gpu_adapters --ignored --nocapture
+          for t in $KERNEL_TESTS $PLANT_TESTS; do
+            phase="metal_$(echo "$t" | sed 's/::tests::real_adapter//; s/::/_/g')"
+            node tools/ci-report.js run "$phase" -- perl -e 'alarm shift; exec @ARGV' 420 "$TEST_EXE" "gpu::$t" --exact --ignored --nocapture
+          done
+      - name: "Two small real models: GPU against CPU, and batched prefill against token by token"
+        if: always() && env.TEST_EXE != '' && inputs.real_models
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          . tools/ci-fetch.sh
+          for id in $MODEL_IDS; do
+            get_catalog_file entry "$id" "$REAL_DATA/$id" || continue
+            export BURITI_TEST_MODEL="$(cat "$REAL_DATA/$id/last-file")"
+            for t in $MODEL_TESTS; do
+              phase="metal_${id}_${t##*::}"
+              # BURITI_FLOAT_ACT=1: the CPU keeps the activations in float, as the GPU does, so the comparison is strict (16 equal tokens)
+              BURITI_FLOAT_ACT=1 node tools/ci-report.js run "$phase" -- perl -e 'alarm shift; exec @ARGV' 1200 "$TEST_EXE" "gpu::$t" --exact --ignored --nocapture
+            done
+            rm -rf "$REAL_DATA/$id"
+          done
+      - name: "CI report (log block, job summary, files)"
+        if: always()
+        shell: bash
+        env:
+          BURITI_CI_JOB_NAME: "validate-metal"
+        run: node tools/ci-report.js report
+      - name: "Verdict: every test really ran on Metal and passed"
+        if: always()
+        shell: bash
+        env:
+          WITH_MODELS: ${{ inputs.real_models && '1' || '' }}
+        run: |
+          bad=0
+          check() { # <phase> <required: 1 or 0>
+            log="ci-out/$1.log"; why=""
+            if [ ! -f "$log" ]; then why="not run"
+            elif grep -q 'SKIP \[' "$log"; then why="SKIPPED: no GPU device"
+            elif ! grep -q 'test result: ok. 1 passed' "$log"; then why="FAILED, crashed or stopped by the time limit"
+            # the adapter line the tests print ('[name] adapter: ...' in the kernel tests, 'adapter <name>; GPU load' in the model tests);
+            # a plain 'adapter' would also match the test names (real_adapter_...) and could never fail
+            elif ! grep -qE '\] adapter: |^adapter .*; ' "$log"; then why="no adapter line in the log"
+            fi
+            if [ -z "$why" ]; then echo "ok        $1"
+            elif [ "$2" = 1 ]; then echo "PROBLEM   $1: $why"; bad=1
+            else echo "note      $1: $why (does not decide the verdict)"; fi
+          }
+          {
+            echo '```'
+            for t in $KERNEL_TESTS; do check "metal_$(echo "$t" | sed 's/::tests::real_adapter//; s/::/_/g')" 1; done
+            for t in $PLANT_TESTS; do check "metal_$(echo "$t" | sed 's/::tests::real_adapter//; s/::/_/g')" 0; done
+            if [ -n "$WITH_MODELS" ]; then for id in $MODEL_IDS; do for t in $MODEL_TESTS; do check "metal_${id}_${t##*::}" 1; done; done; fi
+            echo '```'
+          } > ci-out/metal-verdict.md
+          cat ci-out/metal-verdict.md
+          cat ci-out/metal-verdict.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$bad"

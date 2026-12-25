@@ -343,6 +343,22 @@ async fn a_watcher_of_an_older_start_gives_up() {
     assert_eq!(active_kind(&l.engines, "native", &s), "native");
 }
 
+#[test]
+fn the_slot_of_engines_that_are_gone_is_removed() {
+    // The fall back note lives in a slot per engine. It was keyed by the bare address, so a test whose engines were allocated where a
+    // finished test's engines had been inherited that test's "using_llama" note (macOS CI of 0.9.4). Now the key is a Weak: while our
+    // Weak lives no other engine can get this address, and a slot whose engine died must be swept on the next use.
+    let mk = || Engines { llama: Arc::new(Fake::new("llama", ("ready", None))), native: Arc::new(Fake::new("native", ("ready", None))) };
+    let a = mk();
+    let wa = Arc::downgrade(&a.native);
+    super::touch_slot_for_tests(&a);
+    assert!(super::has_slot_for_tests(&wa), "a live engine has its slot");
+    drop(a);
+    let b = mk();
+    super::touch_slot_for_tests(&b);
+    assert!(!super::has_slot_for_tests(&wa), "the slot of an engine that is gone was kept");
+}
+
 // ------------------------------------------------------------------------------------------------ over HTTP
 
 #[tokio::test]

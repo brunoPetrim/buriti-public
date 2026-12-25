@@ -132,24 +132,44 @@ struct Slot {
     note: Option<Note>,
 }
 
-static SLOTS: Mutex<Vec<(usize, Slot)>> = Mutex::new(Vec::new());
-
-fn id(e: &Engines) -> usize {
-    Arc::as_ptr(&e.native) as *const () as usize
-}
+// The key is a Weak of the engine, not its address: while the Weak exists the allocation cannot be freed, so no other engine can be
+// given the same address and inherit this note. A slot whose engine is gone is dropped, which frees the address for a new, empty slot.
+// (The old key was the bare address: a test that built its engines where a finished test's engines had been inherited that test's
+// fall back, "using_llama" for another model; macOS CI of 0.9.4.)
+static SLOTS: Mutex<Vec<(std::sync::Weak<dyn crate::engine::Engine>, Slot)>> = Mutex::new(Vec::new());
 
 /// Runs `f` on the slot of these engines (created on first use).
 fn with_slot<R>(e: &Engines, f: impl FnOnce(&mut Slot) -> R) -> R {
     let mut all = SLOTS.lock().unwrap_or_else(|x| x.into_inner());
-    let i = id(e);
-    let at = match all.iter().position(|(k, _)| *k == i) {
+    if !plant_slots(1) {
+        all.retain(|(w, _)| w.strong_count() > 0);
+    }
+    let me = Arc::as_ptr(&e.native);
+    let at = match all.iter().position(|(w, _)| std::ptr::addr_eq(w.as_ptr(), me)) {
         Some(at) => at,
         None => {
-            all.push((i, Slot::default()));
+            all.push((Arc::downgrade(&e.native), Slot::default()));
             all.len() - 1
         }
     };
     f(&mut all[at].1)
+}
+
+/// Test-only, `BURITI_PLANT_A56_FBSLOT=1`: keep the slots of dead engines (the leak before the fix). Never true outside tests.
+fn plant_slots(n: u32) -> bool {
+    cfg!(test) && std::env::var("BURITI_PLANT_A56_FBSLOT").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
+}
+
+/// Test-only: uses the slot of these engines (which also sweeps the slots of engines that are gone).
+#[cfg(test)]
+pub(crate) fn touch_slot_for_tests(e: &Engines) {
+    with_slot(e, |_| ());
+}
+
+/// Test-only: is a slot kept for this engine? The Weak keeps its address reserved, so no other engine can answer for it.
+#[cfg(test)]
+pub(crate) fn has_slot_for_tests(w: &std::sync::Weak<dyn crate::engine::Engine>) -> bool {
+    SLOTS.lock().unwrap_or_else(|x| x.into_inner()).iter().any(|(k, _)| std::ptr::addr_eq(k.as_ptr(), w.as_ptr()))
 }
 
 fn gen_of(e: &Engines) -> u64 {
