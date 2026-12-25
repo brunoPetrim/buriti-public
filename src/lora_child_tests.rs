@@ -55,6 +55,19 @@ fn stand_in() {
         }
     };
     match mode.as_str() {
+        "slow_start" => {
+            // a child whose start takes longer than the silence limit: the silence clock must not have started yet
+            std::thread::sleep(Duration::from_secs(4));
+            let _ = std::fs::create_dir_all(&spec.out_dir);
+            emit(&encode_update(&upd(1, false)));
+            emit(&encode_end(&End::Done { steps: 1, loss_train: Some(2.7), loss_valid: Some(3.1), examples: spec.train.len() }));
+            std::process::exit(0);
+        }
+        "mute" => {
+            // never says a word: only the start limit can stop it
+            std::thread::sleep(Duration::from_secs(60));
+            std::process::exit(9);
+        }
         "finish" => {
             // the real trainer writes the adapter into `out_dir`; the parent then writes the record of the adapter next to it
             let _ = std::fs::create_dir_all(&spec.out_dir);
@@ -126,6 +139,7 @@ fn trainer(mode: &str, silence_ms: u64, grace_ms: u64, extra: &[(&str, String)])
         args: ["lora_child::tests::stand_in", "--exact", "--nocapture", "--test-threads=1"].iter().map(|s| s.to_string()).collect(),
         env,
         silence: Duration::from_millis(silence_ms),
+        start: Duration::from_secs(180), // the start of the test binary is NOT part of the silence (it was on the Mac CI of 0.9.2 and 0.9.4)
         grace: Duration::from_millis(grace_ms),
     }
 }
@@ -274,6 +288,28 @@ fn lines_that_are_not_protocol_are_ignored() {
 }
 
 #[test]
+fn a_slow_start_is_not_silence() {
+    let dir = scratch("slowstart");
+    // silence 1.5 s, but the child needs 4 s to say its first line: when the clock began at the spawn it was killed before it spoke
+    let r = trainer("slow_start", 1_500, 30_000, &[]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
+    assert!(matches!(r, Ok(RunEnd::Done { steps: 1, .. })), "{r:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_child_that_never_speaks_is_stopped_by_the_start_limit() {
+    let dir = scratch("mute");
+    let mut tr = trainer("mute", 1_500, 30_000, &[]);
+    tr.start = Duration::from_millis(2_500);
+    let t0 = Instant::now();
+    let e = tr.run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {}).expect_err("a mute child is an error");
+    assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_lora_child_crashed"), "{e}");
+    assert!(crate::errcode::english(&e).contains("stopped answering"), "{e}");
+    assert!(t0.elapsed() < Duration::from_secs(40), "stopped by the start limit and not by the child ending: {:?}", t0.elapsed());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_crashing_child_is_an_error_and_the_app_goes_on() {
     let dir = scratch("crash");
     let mut n = 0;
@@ -297,12 +333,12 @@ fn a_hung_child_is_killed_and_does_not_outlive_the_run() {
     let dir = scratch("hang");
     let alive = dir.join("alive.txt");
     let t0 = Instant::now();
-    // 25 s of silence (15 s was not enough for the start of the test binary on the 3-core virtual Mac of the CI of 0.9.2, which ran the whole suite beside it): starting the test binary on a busy virtual Mac can take many seconds, and the child must have started to prove the kill
-    let r = trainer("hang", 25_000, 45_000, &[(ALIVE, alive.to_string_lossy().to_string())]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
+    // 3 s of silence AFTER the first line of the child: the start of the test binary on a busy 3-core virtual Mac took more than 15 s and then more than 25 s when the silence clock began at the spawn (CI of 0.9.2 and 0.9.4), so the clock now starts at the first line and the child has surely written its counter file by the kill
+    let r = trainer("hang", 3_000, 45_000, &[(ALIVE, alive.to_string_lossy().to_string())]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
     let e = r.expect_err("a hung child is an error");
     assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_lora_child_crashed"), "{e}");
     assert!(crate::errcode::english(&e).contains("stopped answering"), "{e}");
-    assert!(t0.elapsed() < Duration::from_secs(70), "the timeout came from the silence limit, not from the child");
+    assert!(t0.elapsed() < Duration::from_secs(150), "the timeout came from the silence limit, not from the child (the child lives 60 s after its start)");
     // the stand-in writes a counter every 50 ms for 60 s: a killed child stops writing
     std::thread::sleep(Duration::from_millis(300));
     let c1 = std::fs::read_to_string(&alive).unwrap_or_default();

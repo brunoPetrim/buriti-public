@@ -122,6 +122,7 @@ fn runner(mode: &str, silence_ms: u64, grace_ms: u64, extra: &[(&str, String)]) 
         args: ["imatrix::child::tests::stand_in", "--exact", "--nocapture", "--test-threads=1"].iter().map(|s| s.to_string()).collect(),
         env,
         silence: Duration::from_millis(silence_ms),
+        start: Duration::from_secs(180), // the start of the test binary is NOT part of the silence
         grace: Duration::from_millis(grace_ms),
     }
 }
@@ -266,12 +267,12 @@ fn a_hung_child_is_killed_and_does_not_outlive_the_run() {
     let dir = scratch("hang");
     let alive = dir.join("alive.txt");
     let t0 = Instant::now();
-    // 15 s of silence: starting the test binary on a busy virtual machine can take several seconds, and the child must have started to prove the kill
-    let r = runner("hang", 15_000, 30_000, &[(ALIVE, alive.to_string_lossy().to_string())]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
+    // 3 s of silence AFTER the first line of the child (the clock used to start at the spawn, and the start of the test binary on a busy 3-core virtual Mac took longer than the limit)
+    let r = runner("hang", 3_000, 30_000, &[(ALIVE, alive.to_string_lossy().to_string())]).run(&spec_in(&dir), &AtomicBool::new(false), &mut |_u: &Update| {});
     let e = r.expect_err("a hung child is an error");
     assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_imatrix_child_crashed"), "{e}");
     assert!(crate::errcode::english(&e).contains("stopped answering"), "{e}");
-    assert!(t0.elapsed() < Duration::from_secs(45), "the timeout came from the silence limit, not from the child");
+    assert!(t0.elapsed() < Duration::from_secs(150), "the timeout came from the silence limit, not from the child (the child lives 60 s after its start)");
     // the stand-in writes a counter every 50 ms for 60 s: a killed child stops writing
     std::thread::sleep(Duration::from_millis(300));
     let c1 = std::fs::read_to_string(&alive).unwrap_or_default();

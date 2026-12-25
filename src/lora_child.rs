@@ -404,8 +404,10 @@ pub struct ChildTrainer {
     pub exe: PathBuf,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// no line at all for this long: the child is hung and is killed
+    /// no line for this long AFTER the child has said its first line: the child is hung and is killed
     pub silence: Duration,
+    /// how long a child may take to start and say its first line (a big test binary on a busy 3-core machine takes many seconds); the silence clock only runs after that
+    pub start: Duration,
     /// after a cancel the child has this long to write its checkpoint and end
     pub grace: Duration,
 }
@@ -414,7 +416,7 @@ impl ChildTrainer {
     /// This executable with the hidden argument. A step of a big model can take minutes, so the silence limit is long.
     pub fn production() -> ChildTrainer {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("buriti"));
-        ChildTrainer { exe, args: vec![CHILD_ARG.to_string()], env: Vec::new(), silence: Duration::from_secs(30 * 60), grace: Duration::from_secs(5 * 60) }
+        ChildTrainer { exe, args: vec![CHILD_ARG.to_string()], env: Vec::new(), silence: Duration::from_secs(30 * 60), start: Duration::from_secs(30 * 60), grace: Duration::from_secs(5 * 60) }
     }
 }
 
@@ -624,6 +626,7 @@ fn drive(t: &ChildTrainer, spec_env: &std::ffi::OsStr, input: Option<Vec<u8>>, c
     });
 
     let mut last_line = Instant::now();
+    let mut spoke = false; // the silence clock is armed by the first line of the child; before it only the start limit applies
     let mut cancel_sent: Option<Instant> = None;
     let mut end: Option<End> = None;
     let mut killed: Option<&str> = None;
@@ -644,6 +647,7 @@ fn drive(t: &ChildTrainer, spec_env: &std::ffi::OsStr, input: Option<Vec<u8>>, c
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(Item::Ev(Event::Update(u))) => {
                 last_line = Instant::now();
+                spoke = true;
                 if !plant(2) {
                     on(&u); // planted: the progress never reaches the job
                 }
@@ -661,7 +665,7 @@ fn drive(t: &ChildTrainer, spec_env: &std::ffi::OsStr, input: Option<Vec<u8>>, c
                 killed = Some("it did not stop in time");
                 break;
             }
-            None if last_line.elapsed() > t.silence => {
+            None if last_line.elapsed() > if !spoke && plant(9) { t.silence } else if spoke { t.silence } else { t.start } => {
                 killed = Some("it stopped answering");
                 break;
             }

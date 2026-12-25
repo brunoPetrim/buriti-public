@@ -357,11 +357,11 @@ fn a_loop_that_never_ends_stops_at_the_step_limit() {
 
 #[test]
 fn a_slow_program_stops_at_the_wall_limit() {
-    // the step limit is far away on purpose; only the clock can stop this one in time
-    let l = Limits { max_steps: 20_000_000, max_wall_ms: 150, ..lim() };
+    // the step limit is as far away as the interpreter allows (HARD.max_steps; 20 million was reached before 150 ms on an Apple M1 in the CI of 0.9.4, so the error came as steps); only the clock can stop this one in time
+    let l = Limits { max_steps: HARD.max_steps, max_wall_ms: 50, ..lim() };
     let t = std::time::Instant::now();
     let (c, a) = fails("while true { }", &l);
-    assert_eq!((c.as_str(), a), ("err_interp_time", vec!["150".to_string()]));
+    assert_eq!((c.as_str(), a), ("err_interp_time", vec!["50".to_string()]));
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
 }
 
