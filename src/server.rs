@@ -227,6 +227,8 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .merge(crate::recipes::api::routes())
         // compare two models on the same question, loopback owner only (`src/compare/`)
         .merge(crate::compare::api::routes())
+        // make training data from a model, loopback owner only (`src/distill/`; its routes sit under /api/compare/distill)
+        .merge(crate::distill::api::routes())
         // spreadsheet questions (src/sheets/, src/sheetq.rs): CSV and XLSX read into a typed table, a safe query run by the program
         .merge(crate::sheets::api::routes())
         // a model split between computers: the helper side (a paired device may call it) and the owner's Machines routes (loopback only; a23)
@@ -272,6 +274,7 @@ pub fn router_with(state: Shared, web: bool) -> Router {
         .route("/machines.js", get(|| async { js(web!("machines.js")) }))
         .route("/chatio.js", get(|| async { js(web!("chatio.js")) }))
         .route("/lora.js", get(|| async { js(web!("lora.js")) }))
+        .route("/distill.js", get(|| async { js(web!("distill.js")) }))
         .route("/autostart.js", get(|| async { js(web!("autostart.js")) }))
         .route("/connect.js", get(|| async { js(web!("connect.js")) }))
         .route("/json-answer.js", get(|| async { js(web!("json-answer.js")) }))

@@ -265,9 +265,15 @@ pub fn run_isolated_with(exe: &Path, args: &[&str], bytes: &[u8], timeout: Durat
 }
 
 fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration, out_cap: usize) -> Result<ChildEnd, String> {
+    run_isolated_mem(exe, args, bytes, timeout, out_cap, crate::hardening::reader_mem_cap())
+}
+
+/// `run_isolated_full` with the memory cap of the child chosen by the caller (PARSE-10: the parent kills a child that holds more).
+pub(crate) fn run_isolated_mem(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration, out_cap: usize, mem_cap: u64) -> Result<ChildEnd, String> {
     let _fila = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut cmd = Command::new(exe);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::hardening::minimal_env_std(&mut cmd); // a reader child needs no token, proxy or key of the user's environment
     crate::child_guard::before_spawn_std(&mut cmd);
     #[cfg(windows)]
     {
@@ -306,6 +312,8 @@ fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration,
     });
 
     let start = Instant::now();
+    let mut mem = crate::hardening::MemWatch::new(child.id(), mem_cap);
+    let mut mem_killed = false;
     let (status, killed_for_cap, timed_out) = loop {
         match child.try_wait() {
             Ok(Some(s)) => break (Some(s), false, false),
@@ -322,11 +330,22 @@ fn run_isolated_full(exe: &Path, args: &[&str], bytes: &[u8], timeout: Duration,
             let _ = child.wait();
             break (None, false, true);
         }
+        if mem.over_cap() {
+            let _ = child.kill();
+            let _ = child.wait();
+            mem_killed = true;
+            break (None, false, false);
+        }
         thread::sleep(Duration::from_millis(10));
     };
     let _ = writer.join();
     let out = reader.join().unwrap_or_default();
     let err = err_reader.join().unwrap_or_default();
+
+    if mem_killed {
+        // PARSE-10: reported like a crash of the reader (the callers turn `code: None` into their "could not be read" message)
+        return Ok(ChildEnd::Exited { code: None, out, err: b"memory limit exceeded".to_vec() });
+    }
 
     if timed_out {
         return Ok(ChildEnd::TimedOut);

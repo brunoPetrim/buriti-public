@@ -44,5 +44,6 @@ pub(super) const RAW: &[(&str, &str)] = &[
     ("golden-sea-lion-v4-4b-9a103dc33586.json", include_str!("../../tools/fixtures/models/golden-sea-lion-v4-4b-9a103dc33586.json")),
     ("golden-smollm3-3b-8334b850b7bd.json", include_str!("../../tools/fixtures/models/golden-smollm3-3b-8334b850b7bd.json")),
     ("golden-starcoder2-3b-d8fb39287a46.json", include_str!("../../tools/fixtures/models/golden-starcoder2-3b-d8fb39287a46.json")),
+    ("golden-ternary-bonsai-e17b298d84ee.json", include_str!("../../tools/fixtures/models/golden-ternary-bonsai-e17b298d84ee.json")),
     ("golden-tinyllama-1.1b-9fecc3b3cd76.json", include_str!("../../tools/fixtures/models/golden-tinyllama-1.1b-9fecc3b3cd76.json")),
 ];

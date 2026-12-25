@@ -454,6 +454,34 @@ pub const CATALOG: &[CatalogEntry] = &[
         rerank: false,
         decision: false,
     },
+    // 0.9.3 (item 119): Ternary Bonsai 8B, the Q2_0 file with groups of 64 weights (the published Q2_0 file uses groups of 128 and llama.cpp b13683 refuses it).
+    // Own engine compared with llama.cpp b13683 on 2026-12-24: token ids 11 of 11, chat prompts 3 of 3, same first choice in 4 of 4 texts, top-10 order 3 of 4.
+    // Size and SHA-256 from the Hub headers (tools/add-model.js, 2026-12-24). Apache 2.0.
+    CatalogEntry {
+        id: "ternary-bonsai",
+        name: "Ternary Bonsai 8B (Q2_0 g64)",
+        desc: "An 8-billion-parameter model squeezed to about 2 bits per weight, so it fits in a 2.3 GB file and runs on a computer with little memory. Quality at this size is lower than a normal 4-bit file of the same model family; use it when memory is the limit. Runs in Buriti's own engine (checked against llama.cpp on one prompt set) and through llama.cpp.",
+        file: "Ternary-Bonsai-8B-Q2_0_g64.gguf",
+        url: "https://huggingface.co/prism-ml/Ternary-Bonsai-8B-gguf/resolve/main/Ternary-Bonsai-8B-Q2_0_g64.gguf",
+        size: 2_310_125_920,
+        sha256: "e17b298d84ee78797916ae5c2ecc8211469cc65cccfe3080cd9a9bb503fbc55e",
+        min_ram_gb: 4,
+        native: true,
+        provider: "Prism ML",
+        released: "2026-04",
+        params: "8B",
+        ctx_k: 64,
+        license: "Apache 2.0",
+        non_commercial: false,
+        langs: "",
+        english_best: false,
+        thinking: false,
+        coding: false,
+        embedding: false,
+        translation: false,
+        rerank: false,
+        decision: false,
+    },
     // A34 (item 131): Nemotron 3.5 Lightning 30B-A3B, two quantizations. Sizes and SHA-256 from the Hub API (`?blobs=true`) on 2026-12-21 (ggml-org Q4_0, unsloth UD-Q4_K_M).
     // EXPERIMENTAL (NATIVE_EXPERIMENTAL): the Mamba-2 hybrid engine was written from the llama.cpp sources and checked on tiny synthetic models only; the real file (18.9 GB and up)
     // was never run. Too big for the "Nos ajude" list (cut about 2.5 GB) and for a CI runner.

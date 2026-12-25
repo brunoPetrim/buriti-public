@@ -160,7 +160,7 @@ pub async fn serve(_ctx: &mut Ctx, opts: ServeOpts) -> Result<(), CliError> {
     }
 
     let stop2 = stop.clone();
-    let served = axum::serve(listener, server::router_with(state.clone(), !opts.no_web)).with_graceful_shutdown(async move {
+    let served = axum::serve(crate::netguard::GuardedListener::new(listener, crate::netguard::MAIN_LIMITS), server::router_with(state.clone(), !opts.no_web)).with_graceful_shutdown(async move {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = stop2.notified() => {}
@@ -181,7 +181,7 @@ pub fn open_browser(url: &str) {
     #[cfg(windows)]
     let r = {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd").args(["/C", "start", "", url]).creation_flags(0x0800_0000).spawn()
+        std::process::Command::new(crate::hardening::system_exe("cmd.exe")).args(["/C", "start", "", url]).creation_flags(0x0800_0000).spawn()
     };
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(url).spawn();
@@ -206,7 +206,7 @@ pub async fn start_headless(_paths: &Paths) -> Result<(Client, Headless), String
     let token = state.token.clone();
     let app = server::router_with(state.clone(), false);
     let task = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(crate::netguard::GuardedListener::new(listener, crate::netguard::MAIN_LIMITS), app).await;
     });
     Ok((Client::new(port, token), Headless { state, task }))
 }

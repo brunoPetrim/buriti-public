@@ -17,6 +17,8 @@ mod catalog;
 mod catalog_mlx;
 mod catalog_st;
 mod child_guard;
+mod hardening; // memory cap of reader children, scrubbed environments, absolute helper paths, safe .html results (a54)
+mod netguard; // connection cap and timeouts of the HTTP servers (a54, NET-09)
 mod clef_api; // POST /v1/systemone: typed decisions of a Clef decision model (a40, fork B)
 #[cfg(test)]
 mod clef_api_tests;
@@ -102,6 +104,7 @@ mod pdf_scan;
 mod quantize;
 mod recipes;
 mod compare;
+mod distill;
 mod sheetq;
 mod sheets;
 mod report;

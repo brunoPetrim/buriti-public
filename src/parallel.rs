@@ -151,7 +151,7 @@ fn kv_layout_of(path: &Path) -> Option<(u64, String, u64)> {
             return Some((mla.saturating_mul(rank + rope).saturating_mul(2), arch, head_dim));
         }
     }
-    if arch == "deepseek2" {
+    if arch == "deepseek2" || arch == "mistral4" {
         if let (Some(rank), Some(rope)) = (get("attention.kv_lora_rank"), get("rope.dimension_count")) {
             return Some((layers.saturating_mul(rank + rope).saturating_mul(2), arch, head_dim));
         }

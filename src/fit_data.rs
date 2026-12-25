@@ -144,6 +144,8 @@ pub const ROWS: &[Row] = &[
     moe(gemma4(hybrid(r("ling-3.0-tiny", "bailingmoe3", 24, 1, 128, 131072, "header"), 6, 20_201_472), 6 * (512 + 64), 0, 0)),
     // A28: Muse Glimmer 1.5 30B (model card: 52 layers, 2 kv heads of 128, 1M context); the sliding window of 3 layers in 4 is not counted (the safe side)
     r("muse-glimmer-1.5-30b", "muse-glimmer", 52, 2, 128, 1048576, "config"),
+    // 0.9.3: Ternary Bonsai 8B (GGUF header: qwen3, 36 blocks, 8 kv heads of 128, context 65536)
+    r("ternary-bonsai", "qwen3", 36, 8, 128, 65536, "header"),
     // A34: Nemotron 3.5 Lightning 30B-A3B (config.json of the BF16 repository, 2026-12-21): 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (2 kv heads of 128, the only ones with a cache);
     // per Mamba layer the SSM state is d_inner 4096 x d_state 128 and the convolution history 6144 channels x 3, f32: 23 x 2,170,880 = 49,930,240 bytes. Both quantizations share the row.
     moe(hybrid(r("nemotron-3.5-lightning-q4-0", "nemotron_h_moe", 52, 2, 128, 262144, "config"), 6, 49_930_240)),

@@ -1203,7 +1203,7 @@ impl Tokenizer {
         } else {
             None
         };
-        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral")), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && template_preserves_by_default(tmpl, arch), literal_think: !generic && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
+        Ok(Tokenizer { generic: generic_chat, vocab, to_id, merge_rank, specials, byte_enc, byte_dec, eos, chat, digit_group, types: type_ids, spm, user_tokens, add_bos: g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) != Some("inkling2") && g.meta.get("tokenizer.ggml.add_bos_token").and_then(|v| v.as_bool()).unwrap_or(arch != "starcoder2" && arch != "gpt-oss" && arch != "granite" && arch != "smollm3" && !is_gigachat && !is_smollm), gpt4o: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("gpt-4o" | "inkling2")), starcoder: arch == "starcoder2" || is_smollm || arch == "granitemoe", gpt2plain: arch == "olmoe" || is_docling, tekken: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("tekken" | "pixtral")), gemma2: arch == "gemma2", tool_support, vision_marks, typed_translation: tmpl.contains(crate::translate_typed::TEMPLATE_MARKER), qwen35: arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "clef", empty_think_gen: !generic && arch == "qwen3" && !tmpl.contains("enable_thinking") && tmpl.contains("{{- '<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n' }}"), ds_llm: arch == "deepseek2" && !is_gigachat, laguna: arch == "laguna", gemma4: model == "gemma4", think_history: tmpl.contains("message.role + '\\n<think>\\n' + reasoning_content + '\\n</think>\\n\\n' + content") && !tmpl.contains("loop.index0 > ns.last_query_index"), think_after_query: (arch == "qwen35" || arch == "qwen35moe") && tmpl.contains("loop.index0 > ns.last_query_index"), reasoning_sys: (arch == "qwen4exp" && tmpl.contains("Reasoning effort is set to") && q4_tpl.is_none()) || (q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6))), effort_sys: q4_tpl.is_none() && !generic && (template_reads_effort(tmpl) || a45_effort_plant(6)), preserve_default: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch), literal_think: !generic && q4_tpl.is_none() && template_preserves_by_default(tmpl, arch) && !tmpl.contains("split('</think>')"), q4_tpl, ignore_merges: matches!(g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()), Some("qwen4" | "inkling2")), minicpm5_pre: arch == "llama" && g.meta.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) == Some("minicpm5"), json: None })
     }
 
     /// D173: Qwen3.5's template has the `enable_thinking` switch (the other ChatML templates here do not).
@@ -3706,7 +3706,9 @@ fn qwen_effort_sentence(effort: Option<&str>) -> Option<&'static str> {
 /// A45: the template writes the think frame in every assistant turn unless `preserve_thinking` is false. Decided from the template text (whitespace-insensitive),
 /// for the Qwen3.5 family (`qwen35`, `qwen35moe`) only, as `think_after_query` is. The official small-model template (`loop.index0 > ns.last_query_index` alone) is not matched.
 fn template_preserves_by_default(tmpl: &str, arch: &str) -> bool {
-    if !(arch == "qwen35" || arch == "qwen35moe") || tmpl.is_empty() {
+    // 0.9.3: Qwen3.8-Flash-Next (arch qwen4exp, no Qwen4 template of its own) has the same history rule as the 27B: the frame in every turn and the reasoning only from
+    // `message.reasoning_content` (llama.cpp b13683 writes `<think>\n\n</think>\n\n` + the content, think tags and all, for an old assistant turn)
+    if !(arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp") || tmpl.is_empty() {
         return false;
     }
     if a45_preserve_plant(2) && tmpl.contains("loop.index0 > ns.last_query_index") {
@@ -4945,6 +4947,16 @@ Answer1{e}{u}Q2{a}"),
     }
 
     /// The official Qwen3.5 small-model template shape keeps the old behaviour: no frame for a turn before the last user query.
+    /// 0.9.3: the Flash-Next template (arch qwen4exp) writes the frame in every turn; the same phrase on another architecture is not touched.
+    #[test]
+    fn a54_flash_next_shape_preserves_the_frame_by_default() {
+        let tmpl = "{%- if preserve_thinking is undefined or preserve_thinking is true or loop.index0 > ns.last_query_index %}x{%- endif %}";
+        assert!(template_preserves_by_default(tmpl, "qwen4exp"));
+        assert!(template_preserves_by_default(tmpl, "qwen35"));
+        assert!(!template_preserves_by_default(tmpl, "qwen3"));
+        assert!(!template_preserves_by_default("{%- if loop.index0 > ns.last_query_index %}x{%- endif %}", "qwen4exp"));
+    }
+
     #[test]
     fn a45_effort_preserve_default_official_template_is_unchanged() {
         let t = chatml_tokenizer_tpl("qwen35", "qwen35", A45_TPL_OFFICIAL);

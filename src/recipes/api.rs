@@ -453,6 +453,10 @@ pub(super) async fn start_run(st: &Shared, b: RunBody, schedule: Option<String>)
             return Err(busy());
         }
     }
+    if crate::distill::api::any_running() {
+        // a training-data job holds a model of this computer (`src/distill/`)
+        return Err((StatusCode::CONFLICT, coded("err_distill_busy", &[], "A training-data job is already running. Wait for it to finish or cancel it.")));
+    }
     let store = Store::new(&st.paths.home);
     let id = b.recipe_id.clone();
     let (recipe, _) = tokio::task::spawn_blocking(move || store.get(&id)).await.map_err(err500)?.map_err(fail)?;

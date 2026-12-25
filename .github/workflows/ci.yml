@@ -75,8 +75,9 @@ jobs:
     name: ${{ matrix.name }}
     if: github.event.repository.private == false && (github.event_name != 'workflow_dispatch' || inputs.linux)
     runs-on: ${{ matrix.os }}
-    # 60, not 45: the macOS Apple Silicon runner needs about 33 min to build and 5 to test (run 51161312148, 2026-12-22), so 45 left almost no margin
-    timeout-minutes: 60
+    # 90, not 60 (2026-12-24): the macOS Apple Silicon runner needed 33 min to build and 5 to test (run 51161312148, 2026-12-22), then 38.5 min to build and 5.6 to test
+    # with the benchmarks and checks after them (run 51669731486): 60 left no margin, and a job cut by the limit leaves the test phase missing ("required phase failed or missing: test")
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

@@ -99,6 +99,7 @@ fn prime(ips: Vec<Ipv4Addr>, on_state: bool) {
     l.fails = 0;
     l.locks = 0;
     l.locked_until = None;
+    l.ip_tries.clear();
 }
 
 #[tokio::test]

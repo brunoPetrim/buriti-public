@@ -24,6 +24,10 @@
 use super::*;
 use crate::native::mla::{self, planted, MlaDims, MlaUp};
 
+/// Mistral Small 4 (`mistral4`, experimental): the fused expert tensors, the attention temperature and the test plants of the variant (`m4.rs`).
+#[path = "m4.rs"]
+pub(super) mod m4;
+
 /// How the query is produced.
 pub(super) enum QProj {
     Plain(Tensor),
@@ -59,6 +63,8 @@ pub(crate) struct Ds2 {
     pub(super) weights_scale: f32,
     /// the router is the DeepSeek-V3 one (sigmoid scores, a correction bias that only decides the selection; `laguna/router.rs`), not the V2 softmax
     pub(super) sigmoid: bool,
+    /// attention temperature `(scale, floor)` of `mistral4` (`m4.rs`); `None` for every `deepseek2` file
+    pub(super) temp: Option<m4::Temp>,
 }
 
 impl Ds2 {
@@ -70,7 +76,11 @@ impl Ds2 {
 }
 
 pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
-    let arch = "deepseek2";
+    load_arch(g, repack, "deepseek2")
+}
+
+/// The loader of the whole DeepSeek-V2 family; `arch` is the GGUF architecture name whose keys are read ("deepseek2" or "mistral4").
+pub(super) fn load_arch(g: Gguf, repack: bool, arch: &str) -> Result<Model, String> {
     let key = |k: &str| format!("{arch}.{k}");
     let bad = |what: &str| format!("inconsistent hyperparameters in the model ({what})");
     let n_layer_all = g.u64(&key("block_count"))? as usize;
@@ -115,12 +125,14 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         Ok(2) => true,
         Ok(x) => return Err(format!("deepseek2.expert_gating_func = {x}: only the softmax and the sigmoid routers are supported by the own engine; use the llama.cpp engine")),
     };
+    let sigmoid = sigmoid && !m4::plant(3);
     if sigmoid && g.u64(&key("expert_group_count")).unwrap_or(1) > 1 {
         return Err("deepseek2 with expert groups (expert_group_count > 1) is not supported by the own engine yet; use the llama.cpp engine".into());
     }
     let weights_scale = g.f64(&key("expert_weights_scale")).map(|x| x as f32).unwrap_or(1.0);
     let weights_scale = if weights_scale == 0.0 { 1.0 } else { weights_scale };
     let weights_norm = g.meta.get(&key("expert_weights_norm")).and_then(Value::as_bool).unwrap_or(false);
+    let weights_norm = weights_norm && !m4::plant(4);
     let n_ff_sh = n_ff_exp * n_shared;
 
     // YaRN: llama.cpp reads the type, the factor, the original context, the two betas and the log multiplier of the file
@@ -132,6 +144,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
     let attn_factor = g.f64(&key("rope.scaling.attn_factor")).unwrap_or(1.0) as f32;
     let (yarn, scale) = mla::yarn_for_deepseek(qk_rope, theta, factor, n_ctx_orig, beta_fast, beta_slow, log_mul, attn_factor, yarn_type, q_head);
     let dims = MlaDims { n_head, qk_nope, qk_rope, v_head, rank, scale };
+    let temp = m4::attn_temp(&g, arch, n_ctx_orig)?;
 
     let tok = Tokenizer::from_gguf(&g)?;
     let n_vocab = tok.vocab_size();
@@ -208,15 +221,23 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
                 return Err(err());
             }
             let gate_inp = v(&p("ffn_gate_inp.weight"))?;
-            let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
-            if gate_inp.len() != n_expert * n_embd
-                || gate.cols != n_embd || gate.rows != n_expert * n_ff_exp
-                || up.cols != n_embd || up.rows != n_expert * n_ff_exp
-                || down.cols != n_ff_exp || down.rows != n_expert * n_embd
-            {
-                return Err(format!("unexpected expert shapes in layer {i}"));
-            }
-            let experts = (0..n_expert).map(|e| Expert { gate: gate.slice_rows(e * n_ff_exp, n_ff_exp), up: up.slice_rows(e * n_ff_exp, n_ff_exp), down: down.slice_rows(e * n_embd, n_embd) }).collect();
+            let experts: Vec<Expert> = if g.tensors.contains_key(&p("ffn_gate_up_exps.weight")) {
+                // mistral4: gate and up of every expert in ONE tensor (`m4.rs`)
+                if gate_inp.len() != n_expert * n_embd {
+                    return Err(format!("unexpected expert shapes in layer {i}"));
+                }
+                m4::fused_experts(&g, &p("ffn_gate_up_exps.weight"), &p("ffn_down_exps.weight"), n_embd, n_ff_exp, n_expert).map_err(|e| format!("{e} in layer {i}"))?
+            } else {
+                let (gate, up, down) = (t(&p("ffn_gate_exps.weight"))?, t(&p("ffn_up_exps.weight"))?, t(&p("ffn_down_exps.weight"))?);
+                if gate_inp.len() != n_expert * n_embd
+                    || gate.cols != n_embd || gate.rows != n_expert * n_ff_exp
+                    || up.cols != n_embd || up.rows != n_expert * n_ff_exp
+                    || down.cols != n_ff_exp || down.rows != n_expert * n_embd
+                {
+                    return Err(format!("unexpected expert shapes in layer {i}"));
+                }
+                (0..n_expert).map(|e| Expert { gate: gate.slice_rows(e * n_ff_exp, n_ff_exp), up: up.slice_rows(e * n_ff_exp, n_ff_exp), down: down.slice_rows(e * n_embd, n_embd) }).collect()
+            };
             let (sh_gate, sh_up, sh_down) = (t(&p("ffn_gate_shexp.weight"))?, t(&p("ffn_up_shexp.weight"))?, t(&p("ffn_down_shexp.weight"))?);
             if sh_gate.cols != n_embd || sh_gate.rows != n_ff_sh || sh_up.cols != n_embd || sh_up.rows != n_ff_sh || sh_down.cols != n_ff_sh || sh_down.rows != n_embd {
                 return Err(format!("unexpected shared-expert shapes in layer {i}"));
@@ -258,7 +279,7 @@ pub(super) fn load(g: Gguf, repack: bool) -> Result<Model, String> {
         }
     }
 
-    let ds2 = Ds2 { dims, yarn, layers, n_ff_sh, weights_scale, sigmoid };
+    let ds2 = Ds2 { dims, yarn, layers, n_ff_sh, weights_scale, sigmoid, temp };
     // `Config` follows the plain-attention fields where another part of the engine reads them: `n_kv` 1 and `head_dim` = the query width
     // keep the generic memory plans from believing in a per-head cache; the real cache is described by `Ds2`
     Ok(Model {
@@ -412,6 +433,7 @@ impl Model {
                         rope_cs(&mut q[(i * nh + h) * qh + dm.qk_nope..(i * nh + h + 1) * qh], cs_i, adjacent);
                     }
                 }
+                m4::scale_q(&mut q[i * nh * qh..(i + 1) * nh * qh], d.temp, pos);
             }
             // planted defect 11 exists only for a batch of more than one token: the equality test must see it
             let dims_i = if planted(11) && n > 1 { MlaDims { scale: dm.scale * 1.01, ..*dm } } else { *dm };

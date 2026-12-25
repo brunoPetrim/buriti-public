@@ -765,7 +765,7 @@ impl Model {
         // com ativação em float (diagnóstico) não há kernel reempacotado
         let repack = repack && std::env::var_os("BURITI_FLOAT_ACT").is_none();
         let arch = g.meta.get("general.architecture").and_then(Value::as_str).unwrap_or("?").to_string();
-        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
+        let by_size = (arch.ends_with("moe") || (arch == "gemma4" && g.u64("gemma4.expert_count").is_ok_and(|n| n > 0)) || arch == "gpt-oss" || arch == "deepseek2" || arch == "mistral4" || arch == "laguna" || arch == "glm5-next" || arch == "bailingmoe3" || arch == "muse-glimmer" || arch == "inkling2" || arch == "inkling2_loop") && too_big_to_copy(g.mmap.len());
         if repack && by_size {
             eprintln!("[native] not repacking the weights: the model file is larger than half of the RAM. The model runs from the file, more slowly.");
         }
@@ -795,6 +795,10 @@ impl Model {
         }
         if arch == "deepseek2" {
             return ds2::load(g, repack);
+        }
+        // Mistral Small 4 (a54, experimental, never run on real weights): the DeepSeek-V2 loader with fused experts and the optional attention temperature
+        if arch == "mistral4" {
+            return ds2::load_arch(g, repack, "mistral4");
         }
         if arch == "bailingmoe3" {
             return bailing3::load(g, repack);

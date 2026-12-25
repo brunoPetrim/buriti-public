@@ -924,3 +924,7 @@ pub(crate) fn locked<R>(f: impl FnOnce() -> R) -> R {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     f()
 }
+
+// Mistral Small 4 (round a54, agent m4): the same fixtures with the `mistral4` keys, fused experts, a sigmoid router and the attention temperature
+#[path = "m4_tests.rs"]
+mod m4_tests;

@@ -227,7 +227,7 @@ fn is_busy(a: &Active) -> bool {
 
 /// A comparison is going on (the recipes refuse to start while it is: both move models).
 pub fn any_running() -> bool {
-    active_run().is_some_and(|a| is_busy(&a))
+    active_run().is_some_and(|a| is_busy(&a)) || crate::distill::api::any_running()
 }
 
 fn busy() -> ApiErr {

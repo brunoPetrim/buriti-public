@@ -185,6 +185,7 @@ impl Engine for LlamaServerEngine {
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(log_err))
             .kill_on_drop(true);
+        crate::hardening::scrub_secrets_tokio(&mut cmd); // no token or key of this user's environment reaches the engine (round a54)
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 

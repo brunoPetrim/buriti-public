@@ -576,6 +576,15 @@ impl Runner {
 pub fn write_result(dir: &Path, name: &str, text: &str, overwrite: bool, deny: &[PathBuf]) -> Result<PathBuf, String> {
     use std::io::Write;
     let target = save_target(dir, name, deny)?;
+    // NET-17 (round a54): a result saved as .html is the text, escaped, in a page that runs no script (a model answer shaped by a poisoned
+    // document must not be able to run code when the owner opens the file)
+    let page;
+    let text = if crate::hardening::is_html_name(name) && !crate::hardening::plant_a54(15) {
+        page = crate::hardening::html_page(text);
+        page.as_str()
+    } else {
+        text
+    };
     let exists = target.exists();
     let replace = overwrite || plant(4);
     if exists && !replace {

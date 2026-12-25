@@ -597,7 +597,7 @@ pub fn reveal(file: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        Command::new("explorer.exe").raw_arg(format!("/select,\"{file}\"")).spawn().map(|_| ()).map_err(|e| e.to_string())
+        Command::new(crate::hardening::system_exe("explorer.exe")).raw_arg(format!("/select,\"{file}\"")).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
     #[cfg(target_os = "macos")]
     {

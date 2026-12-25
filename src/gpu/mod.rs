@@ -132,7 +132,7 @@ pub async fn detect() -> Vec<GpuInfo> {
     let mut gpus = Vec::new();
 
     // NVIDIA: nvidia-smi (Windows/Linux)
-    let mut cmd = Command::new("nvidia-smi");
+    let mut cmd = Command::new(crate::hardening::system_exe(if cfg!(windows) { "nvidia-smi.exe" } else { "nvidia-smi" }));
     cmd.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
         .kill_on_drop(true);
     #[cfg(windows)]

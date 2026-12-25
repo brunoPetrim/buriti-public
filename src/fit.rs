@@ -546,7 +546,7 @@ pub fn arch_from_gguf(g: &crate::native::gguf::Gguf) -> Option<Arch> {
     let ctx_train = get("context_length").and_then(|v| v.as_u64()).unwrap_or(4096).min(u32::MAX as u64) as u32;
     let experts = get("expert_count").and_then(|v| v.as_u64()).unwrap_or(0);
     let mut arch = Arch { name: name.clone(), layers: layers as u32, kv_full: 0, kv_local: 0, window: 0, ctx_train, moe: experts > 0, state_bytes: 0, act_per_token: 0, head_dim: 0, kv_q8: false, mla_latent: 0, unsupported: None, source: "header", iq_extra_bytes: iq_extra_of(g) };
-    if let (true, Some(rank)) = (name == "deepseek2", get("attention.kv_lora_rank").and_then(|v| v.as_u64())) {
+    if let (true, Some(rank)) = (name == "deepseek2" || name == "mistral4", get("attention.kv_lora_rank").and_then(|v| v.as_u64())) {
         // DeepSeek-V2 (own engine, `native/mla.rs`): the cache is the latent plus the rope key, K only, f16. llama.cpp keeps the expanded K and V of every
         // head with the older GGUF files (no `key_length_mla`) and the same compressed cache with the newer ones.
         let (heads, rope) = (get("attention.head_count")?.as_u64()?, get("rope.dimension_count")?.as_u64()?);

@@ -141,11 +141,13 @@ fn lazy_repack_equals_eager_repack() {
     // the reference: only the experts repacked, at load (the attention stays as in the lazy models)
     let mut eager = synth(&path, Cfg::default());
     let mut n = 0;
+    let mut tried = 0;
     {
         let mm = &eager.gguf.mmap[..];
         for l in eager.layers.iter_mut() {
             for e in l.moe.iter_mut().flat_map(|m| m.experts.iter_mut()) {
                 for t in [&mut e.gate, &mut e.up, &mut e.down] {
+                    tried += 1;
                     n += usize::from(t.try_repack(mm) > 0);
                 }
             }
@@ -164,7 +166,12 @@ fn lazy_repack_equals_eager_repack() {
         assert!(s.repacked.load(Relaxed) > 0, "{c:?}: nothing was repacked lazily");
         assert_eq!(s.evictions.load(Relaxed) > 0, c.cache_bytes < Some(MB), "{c:?}: {}", m.moe_stream().report());
     }
-    // experts repacked at load are left alone
+    // experts repacked at load are left alone (only when EVERY expert tensor repacks here: an ARM64 core without i8mm keeps Q8_0 un-repacked, ROADMAP 117, and the Q4_0 ones are then repacked lazily)
+    if n < tried {
+        eprintln!("the last check skipped: only {n} of {tried} expert tensors repack on this CPU");
+        std::fs::remove_file(&path).ok();
+        return;
+    }
     let m = Model::load_with(&path, true).unwrap();
     assert!(m.gguf.moe_stream.set(Stream::new(cfg(true, Some(SMALL), true))).is_ok());
     run(&m);

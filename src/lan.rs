@@ -17,6 +17,7 @@
 //! locks change the PIN. Paired tokens live in memory only and are dropped at switch-off.
 
 use crate::server::Shared;
+use crate::hardening::plant_a54;
 use axum::{
     body::Body,
     extract::{ConnectInfo, Request, State},
@@ -36,6 +37,8 @@ use tokio::task::JoinHandle;
 
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod a54_tests;
 
 /// Tests that prime the process-wide `LAN` state (and the stage sessions of `stage_service`) hold this lock for their whole run.
 #[cfg(test)]
@@ -47,6 +50,13 @@ const MAX_SESSIONS: usize = 50;
 const LOCK_AFTER: u32 = 5;
 const LOCK_FOR: Duration = Duration::from_secs(30);
 const NEW_PIN_AFTER_LOCKS: u32 = 3;
+/// NET-10 (round a54): the wrong tries of ONE address. After `IP_BACKOFF_AFTER` locks of the same address every further lock lasts twice
+/// as long as the one before (up to an hour). At most `MAX_IP_TRIES` addresses are remembered.
+const IP_BACKOFF_AFTER: u32 = 3;
+const IP_LOCK_MAX: Duration = Duration::from_secs(3600);
+const MAX_IP_TRIES: usize = 64;
+/// NET-15 (round a54): a paired device that sends nothing for this long is forgotten (the PIN is needed again).
+const SESSION_IDLE: Duration = Duration::from_secs(24 * 3600);
 
 /// One paired device. The token never leaves this module (the list shown to the owner carries `id`, `label`, `ip` and `at` only).
 struct Session {
@@ -57,6 +67,8 @@ struct Session {
     ip: String,
     /// seconds since the Unix epoch
     at: u64,
+    /// the last time this device used its token (idle expiry, NET-15)
+    seen: Instant,
 }
 
 struct Inner {
@@ -68,9 +80,19 @@ struct Inner {
     fails: u32,
     locks: u32,
     locked_until: Option<Instant>,
+    /// wrong tries of each address (NET-10), at most `MAX_IP_TRIES` addresses
+    ip_tries: Vec<IpTry>,
 }
 
-static LAN: Mutex<Inner> = Mutex::new(Inner { on: false, pin: String::new(), sessions: VecDeque::new(), ips: Vec::new(), tasks: Vec::new(), fails: 0, locks: 0, locked_until: None });
+/// What one address did at the pairing door: wrong tries since its last lock, how many locks it has had, and until when it is locked.
+struct IpTry {
+    ip: String,
+    fails: u32,
+    locks: u32,
+    locked_until: Option<Instant>,
+}
+
+static LAN: Mutex<Inner> = Mutex::new(Inner { on: false, pin: String::new(), sessions: VecDeque::new(), ips: Vec::new(), tasks: Vec::new(), fails: 0, locks: 0, locked_until: None, ip_tries: Vec::new() });
 
 /// Do the devices of the network see the conversations of this computer? Off by default and always off again when the access is switched
 /// off (in memory, like the switch itself). When off, a device of the network gets its own empty history in `history-remote`.
@@ -94,6 +116,7 @@ pub(crate) fn test_prime(ips: Vec<Ipv4Addr>, pin: &str) {
     l.fails = 0;
     l.locks = 0;
     l.locked_until = None;
+    l.ip_tries.clear();
 }
 
 /// Tests: how many devices are paired.
@@ -344,7 +367,11 @@ impl Inner {
         if self.locked_until.map(|t| now < t).unwrap_or(false) {
             return Pair::Locked;
         }
+        if self.ip_locked(ip, now) {
+            return Pair::Locked;
+        }
         if !ct_eq(pin.trim(), &self.pin) {
+            self.note_ip_fail(ip, now);
             self.fails += 1;
             if self.fails >= LOCK_AFTER {
                 self.fails = 0;
@@ -359,12 +386,51 @@ impl Inner {
         }
         self.fails = 0;
         self.locks = 0;
+        self.ip_tries.retain(|t| t.ip != ip); // a right PIN clears the record of that address
         let t = random_hex(24);
-        self.sessions.push_back(Session { id: random_hex(6), token: t.clone(), label: label.to_string(), ip: ip.to_string(), at: now_unix() });
+        self.sessions.push_back(Session { id: random_hex(6), token: t.clone(), label: label.to_string(), ip: ip.to_string(), at: now_unix(), seen: now });
         while self.sessions.len() > MAX_SESSIONS {
             self.sessions.pop_front();
         }
         Pair::Ok(t)
+    }
+
+    /// Is this address locked at the pairing door (NET-10)? An empty address (the unit tests pass none) is never locked here.
+    fn ip_locked(&self, ip: &str, now: Instant) -> bool {
+        !ip.is_empty() && self.ip_tries.iter().any(|t| t.ip == ip && t.locked_until.map(|u| now < u).unwrap_or(false))
+    }
+
+    /// A wrong PIN from `ip`: after `LOCK_AFTER` of them that ADDRESS is locked, for longer each time (`ip_lock_for`). The global counters keep working as before.
+    fn note_ip_fail(&mut self, ip: &str, now: Instant) {
+        if ip.is_empty() || plant_a54(11) {
+            return; // planted: no lock per address
+        }
+        let i = match self.ip_tries.iter().position(|t| t.ip == ip) {
+            Some(i) => i,
+            None => {
+                if self.ip_tries.len() >= MAX_IP_TRIES {
+                    self.ip_tries.remove(0);
+                }
+                self.ip_tries.push(IpTry { ip: ip.to_string(), fails: 0, locks: 0, locked_until: None });
+                self.ip_tries.len() - 1
+            }
+        };
+        let t = &mut self.ip_tries[i];
+        t.fails += 1;
+        if t.fails >= LOCK_AFTER {
+            t.fails = 0;
+            t.locks += 1;
+            t.locked_until = Some(now + Self::ip_lock_for(t.locks));
+        }
+    }
+
+    /// How long the `locks`-th lock of one address lasts: `LOCK_FOR` for the first `IP_BACKOFF_AFTER`, then twice as long each time, at most an hour.
+    fn ip_lock_for(locks: u32) -> Duration {
+        if plant_a54(12) {
+            return LOCK_FOR; // planted: no back-off
+        }
+        let doublings = locks.saturating_sub(IP_BACKOFF_AFTER).min(7);
+        (LOCK_FOR * (1u32 << doublings)).min(IP_LOCK_MAX)
     }
 
     /// The id of the paired device that owns this token (the gate puts it in a request header for the stage service).
@@ -372,9 +438,26 @@ impl Inner {
         self.sessions.iter().find(|s| ct_eq(&s.token, token)).map(|s| s.id.clone())
     }
 
-    fn session_ok(&self, token: &str) -> bool {
-        // compare against every token (no early exit on the first match)
-        self.sessions.iter().fold(false, |acc, s| acc | ct_eq(&s.token, token))
+    fn session_ok(&mut self, token: &str) -> bool {
+        self.session_ok_at(token, Instant::now())
+    }
+
+    /// Is this token a live paired session at `now`? A device that sent nothing for `SESSION_IDLE` is forgotten first (NET-15) and a valid
+    /// use renews it. The compare runs against every token (no early exit on the first match).
+    fn session_ok_at(&mut self, token: &str, now: Instant) -> bool {
+        if !plant_a54(13) {
+            self.sessions.retain(|s| now.saturating_duration_since(s.seen) < SESSION_IDLE);
+        }
+        let mut ok = false;
+        for s in self.sessions.iter_mut() {
+            if ct_eq(&s.token, token) {
+                if !plant_a54(14) {
+                    s.seen = now;
+                }
+                ok = true;
+            }
+        }
+        ok
     }
 
     /// Drops one paired device by its id (the token dies with it). `true` when there was such a device. The PIN is renewed, so the device
@@ -793,8 +876,14 @@ async fn enable(State(st): State<Shared>, body: axum::body::Bytes) -> Result<Jso
         l.fails = 0;
         l.locks = 0;
         l.locked_until = None;
+        l.ip_tries.clear();
         for (_, listener) in listeners {
             let app = app(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
+            // connection cap and timeouts (NET-09); `tap_io` keeps `ConnectInfo<SocketAddr>` working for the wrapped listener
+            let listener = {
+                use axum::serve::ListenerExt;
+                crate::netguard::GuardedListener::new(listener, crate::netguard::LAN_LIMITS).tap_io(|_io: &mut crate::netguard::GuardedIo| {})
+            };
             l.tasks.push(tokio::spawn(async move {
                 let _ = axum::serve(listener, app).await;
             }));
@@ -1162,7 +1251,7 @@ mod tests {
     }
 
     fn on() -> Inner {
-        Inner { on: true, pin: "123456".into(), sessions: VecDeque::new(), ips: vec![], tasks: vec![], fails: 0, locks: 0, locked_until: None }
+        Inner { on: true, pin: "123456".into(), sessions: VecDeque::new(), ips: vec![], tasks: vec![], fails: 0, locks: 0, locked_until: None, ip_tries: Vec::new() }
     }
 
     #[test]

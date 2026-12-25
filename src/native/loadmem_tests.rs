@@ -6,6 +6,18 @@ use super::new_arch_tests::tmp_path;
 use super::Model;
 use crate::native::loadmem::{LoadMeter, TEST_EVENTS};
 
+/// ROADMAP 117: an ARM64 core without i8mm keeps Q8_0 un-repacked (the plain sdot kernel is faster there), so the test has nothing to check on it.
+fn q8_repacks_here() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        crate::native::kernels::neon_repack::flavor().is_some() && crate::native::kernels::neon_repack::tensor_repack_here(crate::native::repack::ArmKind::Q8_0)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        true
+    }
+}
+
 fn load(ty: Gt, repack: bool) -> (Model, Vec<(char, usize)>) {
     let w = base_weights("llama", 0x1234_5678);
     let path = tmp_path("loadmem");
@@ -20,7 +32,7 @@ fn load(ty: Gt, repack: bool) -> (Model, Vec<(char, usize)>) {
 #[test]
 fn the_original_pages_are_released_right_after_each_tensor() {
     let (_m, events) = load(Gt::Q8_0, true);
-    if events.is_empty() && !crate::native::repack::enabled() {
+    if events.is_empty() && (!crate::native::repack::enabled() || !q8_repacks_here()) {
         eprintln!("this CPU repacks nothing: not checked");
         return;
     }

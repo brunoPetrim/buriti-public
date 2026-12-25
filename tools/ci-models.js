@@ -52,6 +52,7 @@ const FAMILIES = [
   { id: "granite-4.2-3b", family: "Granite 4.2 (dense)", def: false },
   { id: "smollm3-3b", family: "SmolLM3 (NoPE layers)", def: false },
   { id: "nanbeige4.3-3b", family: "Nanbeige4.3 3B (looped Llama layers)", def: false },
+  { id: "ternary-bonsai", family: "ternary-bonsai", def: false },
   { id: "ling-3.0-tiny", family: "Ling-3.0-tiny (bailingmoe3, linear and latent attention)", def: false },
   { id: "lfm2.5-8b-a1b", family: "Liquid LFM2.5 8B-A1B (lfm2moe, routed experts; 5.2 GB file: fits the 14 GB disk; the 7 GB macOS machine is tight, as for Ornith and Ling)", def: false },
   { id: "lfm2.5-1.2b", family: "Liquid LFM2.5 (gated short convolutions)", def: false },
