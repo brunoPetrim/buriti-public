@@ -115,11 +115,25 @@ fn measure_relevance() {
                 let rr = reranker.as_ref().and_then(|rp| {
                     let backend = crate::rerank::classify(rp).ok().filter(|b| *b == crate::rerank::Backend::Own)?;
                     let ranked = store::rank(&ix, question, Some(&v), How::Both);
-                    let top = ranked.len().min(super::rerank_stage::TOP);
+                    let limit = std::env::var("BURITI_N3_TOP").ok().and_then(|v| v.parse().ok()).unwrap_or(super::rerank_stage::TOP);
+                    let top = ranked.len().min(limit);
                     let texts: Vec<String> = ranked[..top].iter().map(|&i| ix.passages[i].text.chars().take(3_000).collect()).collect();
                     let sc = crate::rerank::Scorer { models: PathBuf::new(), llama_bin: PathBuf::new(), llama_log: PathBuf::new() };
                     let rsize = std::fs::metadata(rp).map(|m| m.len()).unwrap_or(0);
                     let (s, _) = rt.block_on(crate::rerank::score(&sc, backend, rp, question, &texts, None, false, plan_for(rsize).limits())).ok()?;
+                    // ROADMAP 29: the decision of the product on these scores, one line per question (a stopped run keeps its results)
+                    let answers: Vec<String> = q["answers"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_lowercase).collect()).unwrap_or_default();
+                    let has: Vec<bool> = texts.iter().map(|t| answers.iter().any(|a| t.to_lowercase().contains(a))).collect();
+                    let cut = super::rerank_cut::decide_probs(&s);
+                    let kept = |want: bool| (0..top).filter(|&i| cut.keep[i] && has[i] == want).count();
+                    println!(
+                        "CUT {} {corpus} read={top} kept={} answers={} answers_kept={} scores={} q={question}",
+                        if q["related"].as_bool().unwrap() { "R" } else { "U" },
+                        top - cut.dropped,
+                        has.iter().filter(|&&h| h).count(),
+                        kept(true),
+                        s.iter().zip(&has).map(|(x, h)| format!("{x:.4}{}", if *h { "*" } else { "" })).collect::<Vec<_>>().join(",")
+                    );
                     Some(s.into_iter().fold(f32::MIN, f32::max))
                 });
                 let cov = coverage(&ix, question).into_iter().fold(0.0f32, f32::max);

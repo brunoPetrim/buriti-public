@@ -104,6 +104,16 @@ pub fn vreinterpretq_s8_u8(a: uint8x16_t) -> int8x16_t {
     r
 }
 
+/// `vcgeq_u8(a, b)` (CMHS): a lane is 0xFF when a >= b (unsigned), 0 otherwise.
+pub fn vcgeq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    std::array::from_fn(|i| if a[i] >= b[i] { 0xFF } else { 0 })
+}
+
+/// `vmulq_u8(a, b)` (MUL): the low 8 bits of every product.
+pub fn vmulq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    std::array::from_fn(|i| a[i].wrapping_mul(b[i]))
+}
+
 /// `vtstq_u8`: cada lane vira 0xFF se `(a & b) != 0`, senão 0.
 pub fn vtstq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
     let mut r = [0u8; 16];

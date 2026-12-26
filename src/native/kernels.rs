@@ -1077,8 +1077,8 @@ fn q41_blocked_ok() -> bool {
 }
 
 /// Q1_0 / Q2_0 / PTQ1_0 for `N` activations: the AVX2 kernels of lowbit_avx2.rs when the CPU has them (checked at run time,
-/// `BURITI_FORCE_GENERIC` turns them off), on ARM64 the NEON kernel of neon_q2.rs for Q2_0, the Rust code of lowbit.rs otherwise. The integer part is exact and the float operations keep
-/// their order, so both give the same bits (a test compares them).
+/// `BURITI_FORCE_GENERIC` turns them off), on ARM64 the NEON kernels of neon_q2.rs and neon_q1.rs, the Rust code of lowbit.rs otherwise. The integer part
+/// is exact and the float operations keep their order, so both give the same bits (a test compares them).
 #[inline(always)]
 fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
     #[cfg(target_arch = "x86_64")]
@@ -1090,6 +1090,12 @@ fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N
     }
     #[cfg(target_arch = "aarch64")]
     {
+        if dtype != Dtype::Q2_0 && neon_ok() {
+            if let Some(mode) = neon::neon_q1::active(dtype) {
+                // SAFETY: NEON is part of ARMv8; `active` gives the dotprod mode only on a CPU that has it.
+                return unsafe { neon::neon_q1::dot_mode::<N>(mode, dtype, row, a) };
+            }
+        }
         if dtype == Dtype::Q2_0 && neon_ok() {
             if let Some(mode) = neon::neon_q2::active() {
                 // SAFETY: NEON is part of ARMv8; `active` gives the dotprod mode only on a CPU that has it.
@@ -1115,8 +1121,8 @@ pub(crate) fn lowbit_dot_generic<const N: usize>(dtype: Dtype, row: &[u8], a: [&
     super::lowbit::dot::<N>(dtype, row, a)
 }
 #[cfg(all(test, target_arch = "aarch64"))]
-pub(crate) fn lowbit_neon_answers() -> bool {
-    neon_ok() && neon::neon_q2::active().is_some()
+pub(crate) fn lowbit_neon_answers(d: Dtype) -> bool {
+    neon_ok() && if d == Dtype::Q2_0 { neon::neon_q2::active() } else { neon::neon_q1::active(d) }.is_some()
 }
 #[cfg(all(test, target_arch = "x86_64"))]
 pub(crate) fn lowbit_avx2_answers() -> bool {

@@ -52,7 +52,7 @@ pub(super) async fn order(st: &Shared, index: &Arc<Index>, question: &str, vecto
         }
     };
     if cut && scores.len() == top {
-        let c = super::rerank_cut::decide(&scores);
+        let c = super::rerank_cut::decide_probs(&scores);
         // sort only the kept passages (a NaN never comes first: filtered out before sorting)
         let mut idx: Vec<usize> = (0..top).filter(|&i| c.keep[i]).collect();
         idx.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));

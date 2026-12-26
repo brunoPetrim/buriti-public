@@ -84,7 +84,12 @@ fn bench_prefill_real() {
                     m.forward(&mut s, t, n_tok + k, true);
                 }
                 let secs = t1.elapsed().as_secs_f64();
+                let by_format: Vec<String> = (0..Dtype::COUNT)
+                    .filter(|&d| MV_NS[d].load(Relaxed) > 0)
+                    .map(|d| format!("{}:{:.3}", Dtype::NAMES[d], MV_NS[d].load(Relaxed) as f64 / 1e9))
+                    .collect();
                 println!("GEN round={round} tokens={n_gen} secs={secs:.3} tok_s={:.2} logits={:016x}", n_gen as f64 / secs, hash(&s.logits));
+                println!("GENMUL by_format=[{}]", by_format.join(","));
             }
         }
     });

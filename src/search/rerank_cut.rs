@@ -15,7 +15,7 @@ pub const UNRELATED: f32 = -2.8;
 pub const K: f32 = 0.5;
 
 /// Test only: `BURITI_PLANT_A55_RERANK=<n>` plants defect `n` (1 = no keep-the-best floor and a threshold above the best,
-/// 2 = no absolute "unrelated" rule, 3 = the comparison points the wrong way, 4 = NaN is kept); never true outside tests.
+/// 2 = no absolute "unrelated" rule, 3 = the comparison points the wrong way, 4 = NaN is kept, 5 = the sigmoid is not undone); never true outside tests.
 #[cfg(test)]
 fn plant(n: u32) -> bool {
     std::env::var("BURITI_PLANT_A55_RERANK").ok().and_then(|v| v.parse::<u32>().ok()) == Some(n)
@@ -30,6 +30,24 @@ fn plant(_: u32) -> bool {
 pub struct Cut {
     pub keep: Vec<bool>,
     pub dropped: usize,
+}
+
+/// The entry point of the search: `probs` are the scores of `rerank::score`, which are ALWAYS a sigmoid (0..1, both engines). The rule
+/// above is written for the number before the sigmoid (-2.8 is the probability 0.057), so the sigmoid is undone first. Without this step
+/// the floor never fires, because no probability is below -2.8 (found 2026-12-26: the tests used raw numbers and did not see it). The ends
+/// are clamped: a probability rounded to 0 is a very bad score, not a missing one.
+pub fn decide_probs(probs: &[f32]) -> Cut {
+    if plant(5) {
+        return decide(probs);
+    }
+    let raw: Vec<f32> = probs
+        .iter()
+        .map(|&p| {
+            let p = f64::from(p).clamp(1e-7, 1.0 - 1e-7); // NaN stays NaN
+            (p / (1.0 - p)).ln() as f32
+        })
+        .collect();
+    decide(&raw)
 }
 
 pub fn decide(scores: &[f32]) -> Cut {
@@ -113,6 +131,31 @@ mod tests {
             let c = decide(&unrelated(&mut seed));
             assert_eq!(c.dropped, 20, "unrelated question {q} must come back with no passage");
             assert!(c.keep.iter().all(|&k| !k));
+        }
+    }
+
+    fn sigmoid(x: f32) -> f32 {
+        (1.0 / (1.0 + (-f64::from(x)).exp())) as f32
+    }
+
+    /// The scores as the engines really give them (0..1): the same decisions as on the numbers before the sigmoid.
+    #[test]
+    fn a60_probabilities_are_judged_on_the_scale_of_the_rule() {
+        // a question the documents do not answer: every probability is small, nothing is kept
+        assert_eq!(decide_probs(&[0.05, 0.01, 0.0, 0.002]), Cut { keep: vec![false; 4], dropped: 4 });
+        // all rounded to zero is still "unrelated", not "nothing to judge by"
+        assert_eq!(decide_probs(&[0.0; 5]).dropped, 5);
+        // an answer among weak passages; one just above and one just below the floor (0.0573)
+        assert_eq!(decide_probs(&[0.01, 0.97, 0.001, 0.002]).keep, vec![false, true, false, false]);
+        assert_eq!((decide_probs(&[0.058]).keep, decide_probs(&[0.056]).keep), (vec![true], vec![false]));
+        // saturated at 1 and not a number
+        assert_eq!(decide_probs(&[1.0, 1.0, f32::NAN, 0.001, 0.001, 0.001]).keep, vec![true, true, false, false, false, false]);
+        let mut seed = 11;
+        for q in 0..16 {
+            for raw in [related(&mut seed, q, 4.0), unrelated(&mut seed)] {
+                let probs: Vec<f32> = raw.iter().map(|&x| sigmoid(x)).collect();
+                assert_eq!(decide_probs(&probs), decide(&raw), "question {q}");
+            }
         }
     }
 

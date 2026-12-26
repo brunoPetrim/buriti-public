@@ -33,6 +33,11 @@ pub use neon_ik::iq_row;
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 pub mod neon_q2;
 
+// NEON kernels of Q1_0 and PTQ1_0 (their own self-tests, same switch: `neon_q1::active`).
+#[path = "neon_q1.rs"]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub mod neon_q1;
+
 /// 16 produtos int8 × int8 somados em 4 acumuladores int32. `DP = false`: `vmull_s8` + `vpadalq_s16`
 /// (a lane i soma os elementos 2i, 2i+1, 8+2i, 9+2i); `DP = true`: `sdot` (a lane i soma os elementos 4i..4i+3).
 /// A soma das 4 lanes é a mesma (inteiros exatos); só a distribuição entre as lanes muda.
