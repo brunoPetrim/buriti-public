@@ -565,17 +565,21 @@ async function soak(R, rec, { exe, opts, mk, startOk, redact, secrets }) {
       const splitBefore = memSplit(a.pid);
       const t0 = Date.now();
       const s = await waitState("sleeping", 180000);
+      const sleptAfter = Math.round((Date.now() - t0) / 1000);
       need(s === "sleeping", "state after " + Math.round((Date.now() - t0) / 1000) + " s: " + s);
       await sleep(2000);
       const after = rssBytes(a.pid);
       const splitAsleep = memSplit(a.pid);
+      // macOS gives freed pages back late: a second reading, still asleep, before the wake-up request.
+      await sleep(28000);
+      const later = rssBytes(a.pid);
       const w0 = Date.now();
       const r = await oneRequest(7);
       need(r.ok, "the request after sleeping failed: " + r.why);
       const back = (await a.json("GET", "/api/engine/status")).j.state;
       need(back === "ready", "state after waking: " + back);
-      F.idle = { split_before: splitBefore, split_asleep: splitAsleep, slept_after_seconds_noisy: Math.round((Date.now() - t0) / 1000), rss_mib_before: before === null ? null : Math.round(before / 104857.6) / 10, rss_mib_asleep: after === null ? null : Math.round(after / 104857.6) / 10, wake_and_answer_seconds_noisy: Math.round((Date.now() - w0) / 100) / 10 };
-      return `slept after ~${F.idle.slept_after_seconds_noisy} s; RSS ${F.idle.rss_mib_before} -> ${F.idle.rss_mib_asleep} MiB asleep; woke and answered in ${F.idle.wake_and_answer_seconds_noisy} s`;
+      F.idle = { rss_mib_asleep_30s: later === null ? null : Math.round(later / 104857.6) / 10, split_before: splitBefore, split_asleep: splitAsleep, slept_after_seconds_noisy: sleptAfter, rss_mib_before: before === null ? null : Math.round(before / 104857.6) / 10, rss_mib_asleep: after === null ? null : Math.round(after / 104857.6) / 10, wake_and_answer_seconds_noisy: Math.round((Date.now() - w0) / 100) / 10 };
+      return `slept after ~${F.idle.slept_after_seconds_noisy} s; RSS ${F.idle.rss_mib_before} -> ${F.idle.rss_mib_asleep} MiB asleep (${F.idle.rss_mib_asleep_30s} after 30 s); woke and answered in ${F.idle.wake_and_answer_seconds_noisy} s`;
     });
     await rec.step("a model with its own keep-loaded time `never` (idle_models, D146) is NOT unloaded while the global limit is 1 minute", async () => {
       await setModel(B, { idle_unload: "1", idle_models: { [B.file]: "never" } });

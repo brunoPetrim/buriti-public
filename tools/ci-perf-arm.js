@@ -34,7 +34,7 @@ const POSITIVE_FRACTION = 0.8; // this share of the rounds must go the same way 
 // not be a baseline), and every configuration sets only its own.
 const SWITCH_VARS = ["BURITI_ARM_PREFETCH", "BURITI_SPIN_POOL_US", "BURITI_DECODE_ROWS", "BURITI_ARM_DECODE_ILP", "BURITI_M1_TILE", "BURITI_NEON_MODE", "BURITI_DIAG", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_FORCE_GENERIC", "BURITI_FLOAT_ACT",
   // the switches of the named-only candidates (SWITCH_CANDIDATES below); each name was checked against the Rust source (src/native/*.rs)
-  "BURITI_ARM_REPACK_ALL", "BURITI_NO_NEON_ATTN", "BURITI_NEON_ATTN", "BURITI_NO_Q41_BLOCKED", "BURITI_NO_IQ_WIDE", "BURITI_IQ_WIDE", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_PREFILL_BATCH"];
+  "BURITI_ARM_REPACK_ALL", "BURITI_NO_NEON_ATTN", "BURITI_NEON_ATTN", "BURITI_NO_Q41_BLOCKED", "BURITI_NO_REPACK_Q4_1", "BURITI_NO_IQ_WIDE", "BURITI_IQ_WIDE", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_PREFILL_BATCH"];
 
 // The configurations. `base` = the configuration the candidate is compared with (the same job, the same round). `identical`: the answer of the
 // engine to IDENTITY_PROMPT must equal the baseline's byte for byte (every kernel candidate is written to give the same bits); the KV cache
@@ -84,6 +84,14 @@ const SWITCH_CANDIDATES = [
   { id: "prefill_batch1", title: "prefill one token at a time (BURITI_PREFILL_BATCH=1)", env: { BURITI_PREFILL_BATCH: "1" }, base: "baseline", metric: "prefill", identical: true, named_only: true, why: "the batched prefill is proven identical to the token-by-token one (batch_equals_sequential, KV bytes included), so the answer must equal the baseline; the row shows what batching is worth on this CPU (expected: a clear loss)" },
 ];
 // every candidate that may run, in the order of the report: the ones of candidates=all, then the named-only ones
+// llama-bench on the CPU only, like tools/ci-compare-run.js: the macOS package has the Metal backend, and with the default devices the Mac jobs up to
+// 2026-12-25 compared the own engine (CPU) with llama.cpp on the paravirtual GPU (46% to 185% at prefill, 534% to 993% at generation: not a comparison).
+const LLAMA_CPU_ARGS = ["-dev", "none", "-ngl", "0"];
+// The settings of ONE configuration. The program SAVES its settings and loadModel sends the saved ones back, so whatever a configuration changes must be
+// named for every other one too: until 2026-12-25 kv_type = q8_0 of `kvq8` stayed on for `combo` (the next one, hence its "wrong answer" on the Mac)
+// and for every timed round after it.
+const DEFAULT_SETTINGS = { kv_type: "f16" };
+const loadSettings = (cfg) => ({ ...DEFAULT_SETTINGS, ...(cfg.settings || {}) });
 const NAMED_ONLY = () => DIAG_CANDIDATES.concat(SWITCH_CANDIDATES);
 
 // the model the job measures: "<id>" or "<id>:<FORMAT>" of tools/ci-compare-models.json (chat models only; every file there carries a SHA-256
@@ -414,7 +422,7 @@ async function runMain(a) {
     const app = new CR.OwnApp({ exe, home, threads, env: { ...cfg.env, ...extraEnv } });
     try {
       await app.start();
-      await app.loadModel(spec.file, { ctx: 2048, settings: cfg.settings || {} });
+      await app.loadModel(spec.file, { ctx: 2048, settings: loadSettings(cfg) });
       return await fn(app);
     } finally { await app.stop().catch(() => {}); }
   };
@@ -441,8 +449,8 @@ async function runMain(a) {
   let warm = false;
   for (let r = 1; r <= rounds; r++) {
     if (r > 1) await sleep(cool * 1000);
-    if (!warm) { await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1 }).catch(() => {}); warm = true; } // the first run of a job is often slow: discarded
-    const b = await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1 });
+    if (!warm) { await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1, extra: LLAMA_CPU_ARGS }).catch(() => {}); warm = true; } // the first run of a job is often slow: discarded
+    const b = await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1, extra: LLAMA_CPU_ARGS });
     llamaRounds.push({ round: r, ok: b.ok, pp: b.ok ? b.pp : null, tg: b.ok ? b.tg : null, why: b.ok ? undefined : b.why });
     log(`round ${r}: llama.cpp pp ${b.ok ? b.pp.toFixed(1) : "FAILED"} tg ${b.ok ? b.tg.toFixed(2) : "-"}`);
     for (const cfg of rotate(configs, r - 1)) {
@@ -471,7 +479,7 @@ async function runMain(a) {
   const raw = {
     schema: SCHEMA, generated_with: "tools/ci-perf-arm.js", model: `${chosen.id} ${chosen.format}`, model_file: { file: spec.file, bytes: modelBytes, sha256: spec.sha256 }, rounds, threads,
     machine: { platform: process.platform, arch: process.arch, cpus: os.cpus().slice(0, 1).map((c) => c.model) },
-    llama_cpp: { tag: llama.tag, sha256_verified: llama.sha256_verified, asset: llama.asset || null, sha256: llama.sha256 || null, devices: "llama-bench default (CPU build)" },
+    llama_cpp: { tag: llama.tag, sha256_verified: llama.sha256_verified, asset: llama.asset || null, sha256: llama.sha256 || null, devices: LLAMA_CPU_ARGS.join(" ") + " (CPU only)" },
     conditions: `own engine through /v1/completions, one fresh process per configuration and round (prompt of about 560 tokens, ${genTokens} generated tokens, temperature 0); llama-bench -p 512 -n ${genTokens} -r 1 -t ${threads}; ${rounds} rounds ${cool} s apart, the configurations in a rotating order; development build`,
     llama_rounds: llamaRounds,
     configs: [...state.values()],
@@ -512,7 +520,7 @@ function selfTest() {
 }
 
 module.exports = {
-  SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
+  LLAMA_CPU_ARGS, DEFAULT_SETTINGS, loadSettings, SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
   median, gainsPct, noisePct, judge, analyze, repackTable, readPerfArm, renderMd, pickCandidates, planConfigs, rotate, runMain, planMatrix, RUNNERS,
 };
 

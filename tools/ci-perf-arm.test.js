@@ -365,3 +365,23 @@ test("the report: the micro-benchmark once per switch gives one column per switc
   assert.strictEqual(R.buildReport(d3, ENV).arm_perf.bench_repack.singles, undefined);
   assert.ok(R.verifyBlock(R.renderBlock(rep).block).ok);
 });
+
+test("a setting of one configuration never stays on for the next one (the program saves its settings)", () => {
+  const all = P.BASELINES.concat(P.CANDIDATES, P.DIAG_CANDIDATES, P.SWITCH_CANDIDATES);
+  let saved = {}; // what the program keeps between two processes: loadModel sends the saved settings back with the ones of the configuration on top
+  for (const c of all.concat(all)) {
+    saved = { ...saved, ...P.loadSettings(c) };
+    assert.strictEqual(saved.kv_type, c.id === "kvq8" ? "q8_0" : "f16", c.id);
+    for (const k of Object.keys(c.settings || {})) assert.ok(k in P.DEFAULT_SETTINGS, c.id + ": the setting " + k + " needs a default, or it leaks into the next configuration");
+  }
+  assert.ok(all.some((c) => c.id === "kvq8"), "the case that leaked is still in the list");
+});
+
+test("llama-bench runs on the CPU only in every call (the macOS package would pick the GPU)", () => {
+  assert.deepStrictEqual(P.LLAMA_CPU_ARGS, ["-dev", "none", "-ngl", "0"]);
+  const src = fs.readFileSync(path.join(__dirname, "ci-perf-arm.js"), "utf8");
+  const calls = src.split("L.runLlamaBench(").slice(1);
+  assert.ok(calls.length >= 2);
+  for (const c of calls) assert.ok(c.slice(0, c.indexOf("})")).includes("extra: LLAMA_CPU_ARGS"), "a llama-bench call without the CPU flags");
+  assert.ok(src.includes("settings: loadSettings(cfg)"), "loadModel gets the complete settings of the configuration");
+});

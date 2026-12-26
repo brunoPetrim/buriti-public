@@ -76,6 +76,8 @@ pub enum ArmKind {
     Q8_0,
     Q4_0,
     Q5_0,
+    /// Q4_1 (round a59, ROADMAP 102): the Q4_0 layout plus the 8 minimums (f16); the format of the MLX 4-bit models
+    Q4_1,
 }
 
 impl ArmKind {
@@ -88,6 +90,7 @@ impl ArmKind {
             ArmKind::Q8_0 => 272, // 8 x 34, the size of the original rows
             ArmKind::Q4_0 => 144, // 8 x 18
             ArmKind::Q5_0 => 176, // 8 x 22
+            ArmKind::Q4_1 => 160, // 8 x 20
         }
     }
     /// columns of one block
@@ -106,6 +109,7 @@ impl ArmKind {
             ArmKind::Q8_0 => 34,
             ArmKind::Q4_0 => 18,
             ArmKind::Q5_0 => 22,
+            ArmKind::Q4_1 => 20,
         }
     }
 }
@@ -188,6 +192,31 @@ pub fn q5k_enabled() -> bool {
         let set = |n: &str| std::env::var_os(n).is_some_and(|v| v != "0" && !v.is_empty());
         !set("BURITI_NO_REPACK_Q5K")
     })
+}
+
+/// Is the ARM64 repack of Q4_1 on (round a59, ROADMAP 102)? `BURITI_NO_REPACK_Q4_1=1` turns it off (DIAGNOSTIC, to compare in the same
+/// executable: the results are the same bits). x86 has no repacked Q4_1 and never asks.
+pub fn q4_1_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| !std::env::var_os("BURITI_NO_REPACK_Q4_1").is_some_and(|v| v != "0" && !v.is_empty()))
+}
+
+/// May the repacked copy of an IN-MEMORY Q4_1 tensor (`bytes` long) be made? An MLX folder lives in a buffer whose original pages are not given
+/// back (see `release_owned_pages_opt_in`), so the copy adds to it. Pure rule: after the copy, twice the margin of the IQ rule (a quarter of the
+/// RAM, at least 2 GiB) must still be free, for the KV cache and the other programs. It is asked tensor by tensor, so a computer with little
+/// memory repacks a part of the model, or nothing. The plain kernel gives the same bits, so the answer of the model does not depend on it.
+pub fn q4_1_copy_allowed(free: u64, total: u64, bytes: u64) -> bool {
+    let margin = 2 * super::repack_iq::margin_bytes(total);
+    super::repack_iq::rule_allows(free, total, margin - super::repack_iq::margin_bytes(total), bytes)
+}
+
+/// `q4_1_copy_allowed` with the memory of this moment. Only ARM64 has the layout, so elsewhere nothing is measured.
+pub fn q4_1_copy_fits(bytes: usize) -> bool {
+    if !cfg!(target_arch = "aarch64") {
+        return true;
+    }
+    let (free, total) = super::repack_iq::ram_now();
+    q4_1_copy_allowed(free, total, bytes as u64)
 }
 
 /// O reempacotamento do Q6_K está ligado? (`BURITI_NO_REPACK_Q6=1` o desliga e deixa só o Q4_K
@@ -707,7 +736,11 @@ impl Repacked {
             if !super::kernels::neon_repack::tensor_repack_here(kind) {
                 return None;
             }
-            if kind.block_elems() == 32 && !super::kernels::neon_repack::b32_ok() {
+            if kind == ArmKind::Q4_1 {
+                if !super::kernels::neon_repack::q41_ok() {
+                    return None;
+                }
+            } else if kind.block_elems() == 32 && !super::kernels::neon_repack::b32_ok() {
                 return None;
             }
             if kind == ArmKind::Q5K && !super::kernels::neon_repack::q5k_ok() {
@@ -1199,7 +1232,7 @@ mod tests {
     #[test]
     fn arm_repacked_through_the_type() {
         use crate::native::kernels::neon_repack as nr;
-        for kind in [ArmKind::Q4K, ArmKind::Q5K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0] {
+        for kind in [ArmKind::Q4K, ArmKind::Q5K, ArmKind::Q6K, ArmKind::Q8_0, ArmKind::Q4_0, ArmKind::Q5_0, ArmKind::Q4_1] {
             let (rows_n, cols) = (24usize, 512usize);
             let nb = cols / kind.block_elems();
             let mut rng = nr::Rng(99);
@@ -1237,6 +1270,22 @@ mod tests {
         // the x86 constructors never build the ARM layout, and off ARM64 the production entry returns None
         #[cfg(not(target_arch = "aarch64"))]
         assert!(Repacked::new_arm(ArmKind::Q4K, &[0u8; 144 * 8], 8, 256).is_none());
+    }
+
+    /// The memory rule of the in-memory Q4_1 copy: a quarter of the RAM (at least 2 GiB) stays free after it.
+    #[test]
+    fn a59_q41_copy_needs_the_margin_after_it() {
+        const G: u64 = 1 << 30;
+        // 8 GiB of RAM: the margin is 2 GiB
+        assert!(q4_1_copy_allowed(3 * G, 8 * G, G));
+        assert!(!q4_1_copy_allowed(3 * G - 1, 8 * G, G));
+        // 32 GiB: 8 GiB
+        assert!(q4_1_copy_allowed(9 * G, 32 * G, G));
+        assert!(!q4_1_copy_allowed(9 * G - 1, 32 * G, G));
+        // memory that could not be read (zeros): no copy
+        assert!(!q4_1_copy_allowed(0, 0, 1));
+        #[cfg(not(target_arch = "aarch64"))]
+        assert!(q4_1_copy_fits(usize::MAX), "off ARM64 there is no copy, so nothing to refuse");
     }
 
     /// The ARM64 layout of Q8_0 / Q4_0 / Q5_0 gives, bit for bit, what the x86 repacked kernel of this file gives (both do one fused

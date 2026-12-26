@@ -28,6 +28,11 @@ pub use neon_ik::{is_iq_format, iq_formats_ok, iq_mode_in_use, route_planted, IQ
 #[cfg(test)]
 pub use neon_ik::iq_row;
 
+// NEON kernel of Q2_0 (its own self-test and switch: `neon_q2::active`).
+#[path = "neon_q2.rs"]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub mod neon_q2;
+
 /// 16 produtos int8 × int8 somados em 4 acumuladores int32. `DP = false`: `vmull_s8` + `vpadalq_s16`
 /// (a lane i soma os elementos 2i, 2i+1, 8+2i, 9+2i); `DP = true`: `sdot` (a lane i soma os elementos 4i..4i+3).
 /// A soma das 4 lanes é a mesma (inteiros exatos); só a distribuição entre as lanes muda.
@@ -158,10 +163,12 @@ unsafe fn dot_q5_0_previous_g<const DP: bool>(row: &[u8], a: &Act) -> f32 {
 
 /// Q4_1 (20 bytes per block: d f16, m f16, 16 bytes of nibbles; value = d*q + m, q in 0..15) for
 /// N activations at once (N = 1, 4, 8). Weights are unpacked once per block and reused by the N
-/// activations. Per activation: `d*sum(q*x)` goes into a vector accumulator (one fused
-/// multiply-add per block) and the min term `(m*dx)*sum(x)` into a separate scalar accumulator
-/// that is added at the very end, in the same order as the AVX2 macro `kernel32m!`. Every
-/// activation follows exactly the same operations whatever N is, so x1/x4/x8 are bit-identical.
+/// activations. Per activation the lanes are first added into ONE integer per block (exact), then two
+/// scalar accumulators take one fused multiply-add per block each: `(d*dx) * sum(q*x)` and
+/// `m * (dx*sum(x))`; they are added at the very end. This is the float step of the repacked kernel
+/// (`neon_repack.rs`, round a59) and of its scalar reference `ref_dot_b32`, so the three give the same
+/// bits, for any N and in both integer modes: which layout a tensor has (it depends on the free RAM for
+/// a model in memory) never changes an answer. Until 2026-12-25 the lanes were accumulated separately.
 #[inline(always)]
 unsafe fn dot_q4_1_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N]) -> [f32; N] {
     let nb = row.len() / 20;
@@ -169,7 +176,7 @@ unsafe fn dot_q4_1_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N])
         assert!(a[k].q.len() >= nb * 32 && a[k].d.len() >= nb && a[k].bsums.len() >= nb * 2);
     }
     let m = vdupq_n_u8(0x0F);
-    let mut acc = [vdupq_n_f32(0.0); N];
+    let mut acc = [0f32; N];
     let mut acc_m = [0f32; N];
     for (i, blk) in row.chunks_exact(20).enumerate() {
         let qs = vld1q_u8(blk.as_ptr().add(4));
@@ -179,13 +186,14 @@ unsafe fn dot_q4_1_n_g<const DP: bool, const N: usize>(row: &[u8], a: [&Act; N])
         let (dw, mw) = (f16_at(blk, 0), f16_at(blk, 2));
         for k in 0..N {
             let s = dot32::<DP>(lo, hi, a[k].q.as_ptr().add(i * 32));
-            acc[k] = vfmaq_n_f32(acc[k], vcvtq_f32_s32(s), dw * a[k].d[i]);
-            acc_m[k] += (mw * a[k].d[i]) * (a[k].bsums[2 * i] as i32 + a[k].bsums[2 * i + 1] as i32) as f32;
+            let sx = (a[k].bsums[2 * i] as i32 + a[k].bsums[2 * i + 1] as i32) as f32;
+            acc[k] = (dw * a[k].d[i]).mul_add(vaddvq_s32(s) as f32, acc[k]);
+            acc_m[k] = mw.mul_add(a[k].d[i] * sx, acc_m[k]);
         }
     }
     let mut out = [0f32; N];
     for k in 0..N {
-        out[k] = vaddvq_f32(acc[k]) + acc_m[k];
+        out[k] = acc[k] + acc_m[k];
     }
     out
 }

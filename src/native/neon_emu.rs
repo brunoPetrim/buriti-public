@@ -399,6 +399,17 @@ pub fn vaddq_s8(a: int8x16_t, b: int8x16_t) -> int8x16_t {
 }
 
 #[allow(dead_code)]
+/// `vshlq_u8(a, n)` (USHL): every lane shifted by its own signed count, left when positive and right when negative (logical, zeros enter);
+/// a count of 8 or more either way gives 0.
+pub fn vshlq_u8(a: uint8x16_t, n: int8x16_t) -> uint8x16_t {
+    std::array::from_fn(|i| match n[i] {
+        s if s >= 8 || s <= -8 => 0,
+        s if s >= 0 => a[i] << s,
+        s => a[i] >> -s,
+    })
+}
+
+#[allow(dead_code)]
 /// `vdup_n_s8(v)`: 8 lanes, all `v`.
 pub fn vdup_n_s8(v: i8) -> int8x8_t {
     [v; 8]

@@ -136,3 +136,22 @@ test("WebDriver client: a VALUE with an `error` field is data, a non-2xx answer 
     await assert.rejects(() => w.http("POST", "/fail", {}), /boom/, "a 500 answer is an error");
   } finally { srv.close(); }
 });
+
+test("the suites open EVERY screen that has a button in the top bar of the page", () => {
+  const fs = require("fs"), path = require("path");
+  const S = require("./browser-suites.js");
+  const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+  const screens = [...html.matchAll(/<section id="s-([a-z]+)"[^>]*aria-labelledby="t-([a-z]+)"/g)];
+  assert.ok(screens.length >= 13, "the pattern still finds the screens: " + screens.length);
+  for (const m of screens) assert.strictEqual(m[1], m[2], "a screen and its button share the name");
+  assert.deepStrictEqual([...S.APP_TABS].sort(), screens.map((m) => "t-" + m[2]).sort());
+  for (const f of ["browser-check.js", "browser-suites.js"]) assert.ok(!/\["t-chat", "t-models", "t-cfg"/.test(fs.readFileSync(path.join(__dirname, f), "utf8")), f + " has its own shorter list of screens");
+});
+
+test("waitTrue waits for a page that opens late and gives up on one that never does", async () => {
+  let n = 0;
+  const late = await B.waitTrue({ ev: async () => ++n >= 4 }, "x", 2000, 5);
+  assert.ok(late >= 0, "answered " + late);
+  assert.strictEqual(n, 4);
+  assert.strictEqual(await B.waitTrue({ ev: async () => false }, "x", 30, 5), -1);
+});

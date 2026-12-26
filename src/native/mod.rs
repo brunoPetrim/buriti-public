@@ -60,6 +60,8 @@ mod thread_tests;
 mod lastskip_tests;
 #[cfg(test)]
 mod prefill_bench;
+#[cfg(test)]
+mod noise_probe;
 mod spec;
 #[cfg(test)]
 mod slots_tests;

@@ -23,7 +23,7 @@ const net = require("net");
 const http = require("http");
 const crypto = require("crypto");
 const { expandList, langsOfInterface } = require("./ci-list.js");
-const { suiteA11y, suiteReport } = require("./browser-suites.js"); // D159: the accessibility and the "report a problem" suites
+const { suiteA11y, suiteReport, APP_TABS, shownJs } = require("./browser-suites.js"); // D159: the accessibility and the "report a problem" suites
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
@@ -337,16 +337,16 @@ async function main() {
 }
 
 async function suiteUi(be, app, langs, R, check, saveShot) {
-  const TABS = ["t-chat", "t-models", "t-cfg", "t-api", "t-help"];
   await be.viewport(1280, 900, false);
   for (const lang of langs) {
     await be.nav(app.url);
     await be.ev(`(localStorage.setItem('buriti-lang', ${JSON.stringify(lang)}), 1)`);
     await be.reload();
-    for (const tab of TABS) {
+    for (const tab of APP_TABS) {
       try {
         await be.ev(`(document.getElementById('${tab}').click(), 1)`);
         await sleep(700);
+        if (!(await be.ev(shownJs(tab)))) { check("ui", `${lang}/${tab}: the screen opens`, false, "the button did not show its screen"); continue; }
         const info = await be.ev(PROBE_UI);
         R.layout.push({ suite: "ui", lang, tab, ...info });
         const rtl = ["ar", "ur", "he", "fa"].includes(lang);
@@ -355,6 +355,17 @@ async function suiteUi(be, app, langs, R, check, saveShot) {
         saveShot(`${be.name}-ui-${lang}-${tab}.png`, await be.shot(true));
       } catch (e) { check("ui", `${lang}/${tab}: probe ran`, false, e.message); }
     }
+  }
+}
+
+// Polls a page expression until it is true; answers the time it took in ms, or -1. A fixed wait is not enough where the page asks the server first:
+// the report dialog makes two requests before it opens, and a loaded CI Mac took longer than the 0.9 s this suite used to wait (run 51855185803).
+async function waitTrue(be, expr, maxMs, stepMs = 150) {
+  const t0 = Date.now();
+  for (;;) {
+    if (await be.ev(expr)) return Date.now() - t0;
+    if (Date.now() - t0 >= maxMs) return -1;
+    await sleep(stepMs);
   }
 }
 
@@ -380,7 +391,7 @@ async function suiteKbd(be, app, lang, R, check) {
     check("kbd", label + ": skipped, the page lost the OS focus (document.hasFocus() is false)" + info, true, "harness limit of a headless browser, not a verdict", true);
     return false;
   };
-  for (const tabId of ["t-chat", "t-models", "t-cfg", "t-api", "t-help"]) {
+  for (const tabId of APP_TABS) {
     try {
       await be.ev(`(document.getElementById('${tabId}').click(), 1)`);
       await sleep(600);
@@ -411,15 +422,16 @@ async function suiteKbd(be, app, lang, R, check) {
       if (!(await withFocus(label))) return; // before the prep: the click on the corner would close the paperclip menu the prep opens
       if (opt.prep) { await be.ev(opt.prep); await sleep(300); }
       await be.ev(`(document.getElementById('${openerId}').focus(), 1)`);
+      const before = await be.ev(`(() => { const o = document.getElementById('${openerId}'); return 'opener visible ' + !!(o && o.getClientRects().length) + ', focused ' + (document.activeElement === o); })()`);
       await be.key("Enter", false);
-      await sleep(900);
       const isOpen = `(() => { const d = document.getElementById('${dlgId}'); return !!d && d.open; })()`;
-      if (!(await be.ev(isOpen))) {
+      const openMs = await waitTrue(be, isOpen, 8000);
+      if (openMs < 0) {
         // WebDriver has two Enter keys (U+E007 "Enter", code NumpadEnter, and U+E006 "Return", code Enter). If only the second opens the dialog, the
         // opener is fine and the harness key was the problem: say so instead of failing.
         let viaReturn = false;
         if (be.name === "firefox") { await be.key("Return", false); await sleep(900); viaReturn = !!(await be.ev(isOpen)); }
-        if (!viaReturn) { check("kbd", label + ": opens with Enter on the opener" + info, false, be.name === "firefox" ? "neither U+E007 (Enter) nor U+E006 (Return) opened it" : ""); return; }
+        if (!viaReturn) { check("kbd", label + ": opens with Enter on the opener" + info, false, be.name === "firefox" ? "neither U+E007 (Enter) nor U+E006 (Return) opened it; " + before : "not open after 8 s; before the key: " + before); return; }
         check("kbd", label + ": opens with Enter on the opener" + info, true, "opened with U+E006 (Return), NOT with U+E007 (Enter): the key code of the harness, not the page");
       }
       check("kbd", label + ": focus moves inside the dialog on open" + info, await be.ev(`!!document.activeElement && !!document.activeElement.closest('#${dlgId}')`));
@@ -507,4 +519,4 @@ async function suiteSiteRun(be, R, check, saveShot, urlFor) {
 }
 
 if (require.main === module) main().catch((e) => { console.error("browser-check failed:", e.message); process.exit(0); });
-module.exports = { ALL_SUITES, resolveSuites, resolveLangs, WebDriver, Chrome, wsConnect, PROBE_UI, PROBE_SITE, PROBE_STOP, startApp, makeBackend, KEYS, VK };
+module.exports = { waitTrue, ALL_SUITES, resolveSuites, resolveLangs, WebDriver, Chrome, wsConnect, PROBE_UI, PROBE_SITE, PROBE_STOP, startApp, makeBackend, KEYS, VK };

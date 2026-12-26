@@ -306,6 +306,8 @@ pub fn dot_row_q(dtype: Dtype, row: &[u8], a: &Act) -> f32 {
                     Dtype::MXFP4 => x86::dot_mxfp4(row, a),
                     Dtype::Q4K => x86::dot_q4k::<1>(row, [a])[0],
                     Dtype::Q6K => x86::dot_q6k::<1>(row, [a])[0],
+                    // one activation (generation, ROADMAP 128): the blocked kernel, the same bits as the old one
+                    Dtype::Q4_1 if q41_blocked_ok() => x86::dot_q4_1_blk::<1>(row, [a], q41_plant_id())[0],
                     Dtype::Q4_1 => x86::dot_q4_1(row, a),
                     Dtype::Q5_1 => x86::dot_q5_1(row, a),
                     Dtype::Q5K => x86::dot_q5k::<1>(row, [a])[0],
@@ -686,7 +688,7 @@ mod x86 {
         _mm256_or_si256(nibbles(blk.as_ptr().add(8)), hi5)
     });
 
-    /// Q4_1 for `N` activations (4 or 8) with the scalar work hoisted out of the block loop (round a45, ROADMAP 102). BIT-IDENTICAL to
+    /// Q4_1 for `N` activations (1, 4 or 8) with the scalar work hoisted out of the block loop (round a45, ROADMAP 102). BIT-IDENTICAL to
     /// `dot_q4_1` / `dot_q4_1_x4` (same operations on the same values in the same order, nothing reassociated): per activation the
     /// vector accumulator `acc` still gets one `fmadd(dw*d, cvt(s))` per block and the scalar `acc_m` still gets `(mw*d) * (bsum pair)`
     /// added block after block in order. What changes is only WHERE the exact per-block factors are computed: for 8 blocks at once with
@@ -1022,12 +1024,14 @@ fn q41_switch_off(v: Option<std::ffi::OsString>) -> bool {
 type Q41Blk8 = unsafe fn(&[u8], [&Act; 8], u32) -> [f32; 8];
 #[cfg(target_arch = "x86_64")]
 type Q41Blk4 = unsafe fn(&[u8], [&Act; 4], u32) -> [f32; 4];
+#[cfg(target_arch = "x86_64")]
+type Q41Blk1 = unsafe fn(&[u8], [&Act; 1], u32) -> [f32; 1];
 
-/// Self-test of the blocked Q4_1 kernels: 8 and 4 activations over rows of 19 blocks (two groups of 8 and a tail of 3) against the old
+/// Self-test of the blocked Q4_1 kernels: 8, 4 and 1 activations over rows of 19 blocks (two groups of 8 and a tail of 3) against the old
 /// kernels, bit for bit. The kernels are parameters so a test can show that a wrong one is refused. `q41_plant` 6 is the planted
 /// "the self-test accepts anything".
 #[cfg(target_arch = "x86_64")]
-fn q41_selftest(k8: Q41Blk8, k4: Q41Blk4, q41_plant: u32) -> bool {
+fn q41_selftest(k8: Q41Blk8, k4: Q41Blk4, k1: Q41Blk1, q41_plant: u32) -> bool {
     if q41_plant == 6 {
         return true;
     }
@@ -1059,6 +1063,7 @@ fn q41_selftest(k8: Q41Blk8, k4: Q41Blk4, q41_plant: u32) -> bool {
     unsafe {
         let (g8, g4) = (k8(&row, r8, q41_plant), k4(&row, r4, q41_plant));
         (0..8).all(|k| g8[k].to_bits() == x86::dot_q4_1(&row, r8[k]).to_bits()) && (0..4).all(|k| g4[k].to_bits() == x86::dot_q4_1(&row, r4[k]).to_bits())
+            && (0..8).all(|k| k1(&row, [r8[k]], q41_plant)[0].to_bits() == x86::dot_q4_1(&row, r8[k]).to_bits())
     }
 }
 
@@ -1067,12 +1072,12 @@ fn q41_selftest(k8: Q41Blk8, k4: Q41Blk4, q41_plant: u32) -> bool {
 fn q41_blocked_ok() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
-        has_avx2() && !q41_switch_off(std::env::var_os("BURITI_NO_Q41_BLOCKED")) && q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, q41_plant_id())
+        has_avx2() && !q41_switch_off(std::env::var_os("BURITI_NO_Q41_BLOCKED")) && q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, x86::dot_q4_1_blk::<1>, q41_plant_id())
     })
 }
 
 /// Q1_0 / Q2_0 / PTQ1_0 for `N` activations: the AVX2 kernels of lowbit_avx2.rs when the CPU has them (checked at run time,
-/// `BURITI_FORCE_GENERIC` turns them off), the Rust code of lowbit.rs otherwise. The integer part is exact and the float operations keep
+/// `BURITI_FORCE_GENERIC` turns them off), on ARM64 the NEON kernel of neon_q2.rs for Q2_0, the Rust code of lowbit.rs otherwise. The integer part is exact and the float operations keep
 /// their order, so both give the same bits (a test compares them).
 #[inline(always)]
 fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
@@ -1081,6 +1086,15 @@ fn lowbit_dot<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N
         if has_avx2() {
             // SAFETY: only after `has_avx2()` confirmed AVX2, FMA and F16C.
             return unsafe { lowbit_avx2::<N>(dtype, row, a) };
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if dtype == Dtype::Q2_0 && neon_ok() {
+            if let Some(mode) = neon::neon_q2::active() {
+                // SAFETY: NEON is part of ARMv8; `active` gives the dotprod mode only on a CPU that has it.
+                return unsafe { neon::neon_q2::dot_mode::<N>(mode, row, a) };
+            }
         }
     }
     super::lowbit::dot::<N>(dtype, row, a)
@@ -1099,6 +1113,10 @@ unsafe fn lowbit_avx2<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) ->
 #[cfg(test)]
 pub(crate) fn lowbit_dot_generic<const N: usize>(dtype: Dtype, row: &[u8], a: [&Act; N]) -> [f32; N] {
     super::lowbit::dot::<N>(dtype, row, a)
+}
+#[cfg(all(test, target_arch = "aarch64"))]
+pub(crate) fn lowbit_neon_answers() -> bool {
+    neon_ok() && neon::neon_q2::active().is_some()
 }
 #[cfg(all(test, target_arch = "x86_64"))]
 pub(crate) fn lowbit_avx2_answers() -> bool {
@@ -1465,9 +1483,9 @@ mod tests {
             if dtype == Dtype::Q4_1 && has_avx2() {
                 let row_of = |r: usize| &data[r * row_bytes..(r + 1) * row_bytes];
                 let g4 = [&acts8[0], &acts8[1], &acts8[2], &acts8[3]];
-                let mut t = [f64::MAX; 6];
+                let mut t = [f64::MAX; 7];
                 for _ in 0..7 {
-                    for which in 0..6 {
+                    for which in 0..7 {
                         let t0 = std::time::Instant::now();
                         for _ in 0..3 {
                             for r in 0..rows {
@@ -1479,6 +1497,7 @@ mod tests {
                                         2 => x86::dot_q4_1_x4(row_of(r), g4)[0] + x86::dot_q4_1_x4(row_of(r), [&acts8[4], &acts8[5], &acts8[6], &acts8[7]])[0],
                                         3 => x86::dot_q4_1_blk::<4>(row_of(r), g4, 0)[0],
                                         4 => x86::dot_q4_1_blk::<8>(row_of(r), g8, 0)[0],
+                                        6 => x86::dot_q4_1_blk::<1>(row_of(r), [&acts8[0]], 0)[0],
                                         _ => x86::dot_q4_1_blk::<4>(row_of(r), g4, 0)[0] + x86::dot_q4_1_blk::<4>(row_of(r), [&acts8[4], &acts8[5], &acts8[6], &acts8[7]], 0)[0],
                                     };
                                 }
@@ -1487,12 +1506,12 @@ mod tests {
                         t[which] = t[which].min(t0.elapsed().as_secs_f64());
                     }
                 }
-                let macs = [1.0, 4.0, 8.0, 4.0, 8.0, 8.0];
-                let names = ["old x1", "old x4", "old x8 (2 x4)", "blocked x4", "blocked x8", "blocked 2 x x4"];
-                for w in 0..6 {
+                let macs = [1.0, 4.0, 8.0, 4.0, 8.0, 8.0, 1.0];
+                let names = ["old x1", "old x4", "old x8 (2 x4)", "blocked x4", "blocked x8", "blocked 2 x x4", "blocked x1"];
+                for w in 0..7 {
                     println!("Q4_1 {}: {:.2} Gmac/s (1 thread) [{sink}]", names[w], macs[w] * elems / t[w] / 1e9);
                 }
-                println!("Q4_1 blocked/old: x4 {:.2}x, x8 {:.2}x [expected, not measured, until the lead runs it]", t[1] / t[3], t[2] / t[4]);
+                println!("Q4_1 blocked/old: x1 {:.2}x, x4 {:.2}x, x8 {:.2}x", t[0] / t[6], t[1] / t[3], t[2] / t[4]);
             }
         }
     }
@@ -1547,6 +1566,9 @@ mod tests {
                 for k in 0..8 {
                     let single = unsafe { x86::dot_q4_1(&row, r8[k]) };
                     assert_eq!(b8[k].to_bits(), single.to_bits(), "nb {nb} trial {trial} act {k}: blocked x8 {} vs single {single}", b8[k]);
+                    let one = unsafe { x86::dot_q4_1_blk::<1>(&row, [r8[k]], plant) }[0];
+                    assert_eq!(one.to_bits(), single.to_bits(), "nb {nb} trial {trial} act {k}: blocked x1 {one} vs the old single {single}");
+                    assert_eq!(dot_row_q(Dtype::Q4_1, &row, r8[k]).to_bits(), single.to_bits(), "nb {nb} trial {trial} act {k}: the dispatch");
                 }
                 for k in 0..4 {
                     assert_eq!(b4[k].to_bits(), old4[k].to_bits(), "nb {nb} trial {trial} act {k}: blocked x4 vs old x4");
@@ -1594,7 +1616,7 @@ mod tests {
             return;
         }
         let plant = q41_plant_id();
-        assert!(q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, plant), "the blocked kernels fail their own self-test");
+        assert!(q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, x86::dot_q4_1_blk::<1>, plant), "the blocked kernels fail their own self-test");
         unsafe fn bad8(row: &[u8], a: [&Act; 8], p: u32) -> [f32; 8] {
             let mut r = x86::dot_q4_1_blk::<8>(row, a, p);
             r[5] = f32::from_bits(r[5].to_bits() ^ 1);
@@ -1605,8 +1627,12 @@ mod tests {
             r[2] = f32::from_bits(r[2].to_bits() ^ 1);
             r
         }
-        assert!(!q41_selftest(bad8, x86::dot_q4_1_blk::<4>, plant), "a wrong x8 kernel was accepted");
-        assert!(!q41_selftest(x86::dot_q4_1_blk::<8>, bad4, plant), "a wrong x4 kernel was accepted");
+        unsafe fn bad1(row: &[u8], a: [&Act; 1], p: u32) -> [f32; 1] {
+            [f32::from_bits(x86::dot_q4_1_blk::<1>(row, a, p)[0].to_bits() ^ 1)]
+        }
+        assert!(!q41_selftest(bad8, x86::dot_q4_1_blk::<4>, x86::dot_q4_1_blk::<1>, plant), "a wrong x8 kernel was accepted");
+        assert!(!q41_selftest(x86::dot_q4_1_blk::<8>, bad4, x86::dot_q4_1_blk::<1>, plant), "a wrong x4 kernel was accepted");
+        assert!(!q41_selftest(x86::dot_q4_1_blk::<8>, x86::dot_q4_1_blk::<4>, bad1, plant), "a wrong x1 kernel was accepted");
     }
 
     /// The diagnostic switch: unset, empty and `0` leave the blocked kernels on; anything else turns them off.

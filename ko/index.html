@@ -237,7 +237,7 @@
       </div>
       <div class="card">
         <h3 data-i18n="5c58ce00">llama.cpp</h3>
-        <p data-i18n="4248b2fe"><code>llama-server</code>를 SHA-256 검증과 함께 다운로드하여 자식 프로세스로 실행합니다. <strong>GGUF</strong>만 읽습니다. 가장 호환성이 높은 선택지(자체 엔진이 아직 실행하지 못하는 파일도 실행)이며 현재는 ARM64에서 더 빠르고, GPU용 Vulkan 빌드도 있습니다. 저장된 엔진이 자체 엔진인데 어떤 모델이 거기서 실행되지 않으면, llama.cpp 패키지가 설치되어 있는 경우 Buriti(0.6.0 신규)가 그 모델에 한해 스스로 llama.cpp로 전환하고 화면에 이유를 표시합니다. 설치되어 있지 않으면 설치 버튼을 보여 주며 스스로 아무것도 다운로드하지 않습니다. 아직 다루지 않은 것: API로 이름을 지정해 모델을 전환하는 기능, 그리고 실제로 지원되지 않는 파일로는 시도해 보지 않았습니다.</p>
+        <p data-i18n="48ed06bf"><code>llama-server</code>를 SHA-256 검증과 함께 다운로드하여 자식 프로세스로 실행합니다. <strong>GGUF</strong>만 읽습니다. 가장 호환성이 높은 선택지(자체 엔진이 아직 실행하지 못하는 파일도 실행)이며, GPU용 Vulkan 빌드도 있습니다. 저장된 엔진이 자체 엔진인데 어떤 모델이 거기서 실행되지 않으면, llama.cpp 패키지가 설치되어 있는 경우 Buriti(0.6.0 신규)가 그 모델에 한해 스스로 llama.cpp로 전환하고 화면에 이유를 표시합니다. 설치되어 있지 않으면 설치 버튼을 보여 주며 스스로 아무것도 다운로드하지 않습니다. 아직 다루지 않은 것: API로 이름을 지정해 모델을 전환하는 기능, 그리고 실제로 지원되지 않는 파일로는 시도해 보지 않았습니다.</p>
       </div>
     </div>
 
@@ -290,7 +290,7 @@
         <tbody>
           <tr><td data-i18n="6ecf26df">CPU에서 실행</td><td data-i18n="fb360f9c" class="yes">예</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
           <tr><td data-i18n="6994ffdb">AVX2/F16C를 지원하는 x86-64</td><td data-i18n="daf7e6f0" class="yes">예(전용 kernel 사용, 다른 CPU는 범용 폴백)</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
-          <tr><td data-i18n="4a8f14b7">NEON을 지원하는 ARM64</td><td data-i18n="71340b48">구현됨. 에뮬레이션, 크로스 컴파일, 실행 시 자체 테스트, 그리고 2026-12-06부터는 CI의 실제 ARM64 머신(Linux ARM64와 가상 Apple M1)으로 검증. 그곳에서는 llama.cpp보다 느림(Linux ARM64, 1회 실행: 프롬프트 읽기에서 약 21~43%, 생성에서 48~53%). 속도 면에서는 ARM에서 llama.cpp가 더 나은 선택. Q4_K, Q6_K, Q8_0, Q4_0, Q5_0용 0.6.0의 새 재패킹 커널은 에뮬레이션으로만 정확성을 증명함: ARM 하드웨어에서는 아무것도 실행하지 않았고 속도는 주장하지 않음</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
+          <tr><td data-i18n="4a8f14b7">NEON을 지원하는 ARM64</td><td data-i18n="01922383">ARM64에서 자체 엔진은 공유 CI 머신에서만 측정했습니다. ARM Linux에서는 프롬프트를 llama.cpp보다 빠르게 처리했고 생성은 그 속도의 80~85%였습니다. 가상 Apple M1에서는 50%에서 111% 사이였습니다. 실제 휴대폰, Raspberry Pi, Mac, Windows ARM 머신은 사람이 테스트한 적이 없습니다.</td><td data-i18n="fb360f9c" class="yes">예</td></tr>
           <tr><td data-i18n="53a4c8fc">MLX 모델 폴더 (Hugging Face)</td><td data-i18n="d4936d42" class="no">macOS 전용입니다. Windows에서는 테스트 파일로, CI에서는 macOS 러너의 실제 Qwen3 및 Gemma 3 모델로, 직접은 Mac 한 대(Apple M1 Pro)에서 폴더 세 개(Qwen3 4B, Llama 3.2 3B, Gemma 3 1B)로 시험했습니다. 다른 계열과 비트 폭은 Mac에서 직접 시험하지 않았습니다</td><td data-i18n="fd128635" class="no">아니요</td></tr>
           <tr><td data-i18n="a6a63185">GPU</td><td data-i18n="5aed63ce" class="yes">선택 사항; GPU 한 종에서 확인</td><td data-i18n="4a6856d2">llama.cpp에 따름</td></tr>
           <tr><td data-i18n="e94dc459">부동소수점 safetensors 폴더(bf16/f16)</td><td data-i18n="7a8277e1" class="yes">0.6.0 신규(Safetensors 탭), 모든 시스템에서 사용 가능. 카탈로그 모델 2개는 검증됨(llama.cpp와 비교), 2개는 테스트만 됨</td><td data-i18n="b02fd34c" class="no">아니요(먼저 GGUF로 변환)</td></tr>

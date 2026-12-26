@@ -196,6 +196,19 @@ test("readHelpme and renderMd show the machine block, every Models item and the 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the console lines of the engine reach the report: self-tests and memory, no timing lines, repeats counted, secrets redacted", () => {
+  const vm = "[native] macOS vm: resident 246 MiB, reusable 190 MiB, phys_footprint 41 MiB";
+  const log = ["listening on #token=abc", "[native] NEON kernels: dotprod (sdot) tok-secret", vm, vm, "[native] diag: Q5_0: 0.42s", "[native] diag prefill 0.03s: x", "[native] resident after unload: n/a -> n/a"].join("\r\n");
+  const lines = H.engineLines(log, (s) => s.replace("tok-secret", "***"));
+  assert.deepStrictEqual(lines, ["[native] NEON kernels: dotprod (sdot) ***", vm + " (2 times)", "[native] resident after unload: n/a -> n/a"]);
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "helpme-test-"));
+  try {
+    fs.writeFileSync(path.join(dir, "helpme.json"), JSON.stringify({ schema: H.SCHEMA, steps: [], engine_lines: lines }));
+    const L = []; H.renderMd(L, H.readHelpme(dir, { helpme_run: { exit_code: 0, seconds: 1 } }));
+    assert.match(L.join("\n"), /phys_footprint 41 MiB \(2 times\)/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("the workflow is manual, read-only, without secrets, cache or artifact upload", () => {
   const y = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "validate-helpme.yml"), "utf8");
   assert.match(y, /workflow_dispatch:/); assert.doesNotMatch(y, /^\s*(push|pull_request):/m);

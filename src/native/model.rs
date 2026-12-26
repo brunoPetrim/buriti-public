@@ -436,6 +436,8 @@ impl Tensor {
             Dtype::Q8_0 if super::repack::enabled32(Kind32::Q8_0) => Repacked::new32(Kind32::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q8_0, &mm[self.off..self.off + n], self.rows, self.cols)),
             Dtype::Q5_0 if super::repack::enabled32(Kind32::Q5_0) => Repacked::new32(Kind32::Q5_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q5_0, &mm[self.off..self.off + n], self.rows, self.cols)),
             Dtype::Q4_0 if super::repack::enabled32(Kind32::Q4_0) => Repacked::new32(Kind32::Q4_0, &mm[self.off..self.off + n], self.rows, self.cols).or_else(|| Repacked::new_arm(super::repack::ArmKind::Q4_0, &mm[self.off..self.off + n], self.rows, self.cols)),
+            // Q4_1 (round a59, ROADMAP 102): ARM64 only (None on x86); the same bits as the plain NEON kernel; switch BURITI_NO_REPACK_Q4_1
+            Dtype::Q4_1 if super::repack::q4_1_enabled() => Repacked::new_arm(super::repack::ArmKind::Q4_1, &mm[self.off..self.off + n], self.rows, self.cols),
             // Q2_K / Q3_K (k10): bit-identical to the original kernels; switches BURITI_NO_REPACK_Q2K / _Q3K
             Dtype::Q2K if super::repack_ik::enabled_ik(IkKind::Q2K) => Repacked::new_ik(IkKind::Q2K, &mm[self.off..self.off + n], self.rows, self.cols),
             Dtype::Q3K if super::repack_ik::enabled_ik(IkKind::Q3K) => Repacked::new_ik(IkKind::Q3K, &mm[self.off..self.off + n], self.rows, self.cols),
@@ -463,6 +465,10 @@ impl Tensor {
 
     /// `repack_release` with the verdict of the memory rule of the IQ layout (`iq_ok`, see `iq_repack_decision`).
     fn repack_release_iq(&mut self, g: &Gguf, iq_ok: bool) -> (usize, usize) {
+        // an MLX 4-bit folder lives in memory and keeps its original bytes, so the copy is made only while the free RAM allows it
+        if self.dtype == Dtype::Q4_1 && !g.mmap.is_map() && !super::repack::q4_1_copy_fits(self.rows * self.row_bytes) {
+            return (0, 0);
+        }
         let b = self.try_repack_with(&g.mmap, iq_ok);
         let mut freed = 0;
         if b > 0 {
@@ -1964,6 +1970,8 @@ impl Model {
                 },
             );
             }
+            #[cfg(test)]
+            super::noise_probe::disturb(&mut att[out_from * q_dim..], hd, li, start + out_from);
             PH_NS[1].fetch_add(t_att.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
             if rows == 0 {
                 continue; // the last layer of a batch that wants no logits: K and V are stored, nothing else is read

@@ -54,6 +54,8 @@ const REAL_PHASES = {
   qwen17_answer: "Qwen3-1.7B MLX 8-bit (1.8 GB, through Q8_0): load with the own engine and complete 'The capital of France is' (D159; asserts: full length, not degenerate, names Paris)",
   mlx_coder05_answer: "Qwen2.5-Coder-0.5B-Instruct-4bit (0.3 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
   mlx_coder05_speed: "Qwen2.5-Coder-0.5B-Instruct-4bit: load, greedy generation, speed (noisy)",
+  mlx_coder3_answer: "Qwen2.5-Coder-3B-Instruct-4bit: load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
+  mlx_coder3_speed: "Qwen2.5-Coder-3B-Instruct-4bit: load, greedy generation, speed (noisy)",
   mlx_gemma_dwq_answer: "gemma-3-1b-it-4bit-DWQ (0.7 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
   mlx_gemma_dwq_speed: "gemma-3-1b-it-4bit-DWQ: load, greedy generation, speed (noisy)",
   mlx_q17dwq_answer: "Qwen3-1.7B-4bit-DWQ-053125 (1.0 GB of weights): load with the own engine and complete 'The capital of France is' (asserts: full length, not degenerate, names Paris)",
@@ -275,7 +277,8 @@ const cut = (l, n = 300) => scrub(l.trim()).slice(0, n);
 function parseRealLog(text) {
   const out = { stats: [], ratios: [], token_ids: [], speed_noisy: [], greedy: [], requant: [], spm: [], long_prompt: [], convert: [], rerank_scores: [], engine_checks: [], answer: [], other: [], pos_lines: 0, skipped_silently: false };
   for (const raw of stripAnsi(text).split(/\r?\n/)) {
-    const l = raw.trim();
+    // libtest with one thread prints "test x ... " without a newline, so the first line a test prints is glued to it: take the prefix off
+    const l = raw.trim().replace(/^test \S+ \.\.\. (?!(?:ok|FAILED|ignored)\b)/, "");
     let m;
     if (!l) continue;
     if (SKIP_RE.test(l)) { out.skipped_silently = true; out.other.push(cut(l)); continue; }
@@ -991,7 +994,7 @@ function selfTest() {
   console.log("ci-report self-test: ok");
 }
 
-module.exports = { dispatchInputs, parseBenchRepack, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, verifyBlock, BEGIN, SEP };
+module.exports = { REAL_PHASES, dispatchInputs, parseBenchRepack, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, verifyBlock, BEGIN, SEP };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

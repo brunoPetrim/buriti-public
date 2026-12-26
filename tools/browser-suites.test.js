@@ -259,7 +259,7 @@ test("a11y suite on a well-behaved fake page: every check passes (arrow keys mir
   assert.deepStrictEqual(failed, []);
   assert.ok(R.checks.length >= 50, "checks: " + R.checks.length);
   assert.ok(R.a11y.planted.text_seen && R.a11y.planted.border_seen);
-  assert.strictEqual(R.a11y.contrast.length, 12, "5 tabs + the Safetensors sub-tab, in two themes");
+  assert.strictEqual(R.a11y.contrast.length, 2 * (S.APP_TABS.length + 1), "every screen + the Safetensors sub-tab, in two themes");
   assert.strictEqual(R.a11y.subtabs.find((s) => s.lang === "ar").next_arrow, "ArrowLeft");
 });
 

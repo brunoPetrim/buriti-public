@@ -559,6 +559,13 @@ fn a57_lbavx_equals_the_rust_code_bit_for_bit() {
             assert_eq!(crate::native::kernels::lowbit_avx2_answers(), cpu, "the dispatch must use the AVX2 kernels on this CPU");
         }
     }
+    // on ARM64 the same comparison runs the NEON kernel of Q2_0 through the dispatch, on the real instructions
+    #[cfg(target_arch = "aarch64")]
+    {
+        if ["BURITI_FORCE_GENERIC", "BURITI_NO_LOWBIT_NEON", "BURITI_PLANT_A46_Q2"].iter().all(|k| std::env::var_os(k).is_none()) {
+            assert!(crate::native::kernels::lowbit_neon_answers(), "the dispatch must use the NEON kernel of Q2_0");
+        }
+    }
     fn same(dt: Dtype, row: &[u8], r8: [&Act; 8], what: &str) {
         use crate::native::kernels::lowbit_dot_generic as gen;
         let r4: [&Act; 4] = std::array::from_fn(|i| r8[i + 2]);

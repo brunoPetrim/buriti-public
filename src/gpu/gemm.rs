@@ -178,6 +178,7 @@ mod tests {
     const TOL: f64 = 1e-5;
 
     fn check(dev: &GpuDevice, formats: &[Dtype]) {
+        let mut bad = Vec::new(); // every format is measured before the verdict: which ones fail says where the fault is
         for &d in formats {
             let k = GemmKernel::new(d).unwrap();
             let single = run(dev, &k, None);
@@ -185,8 +186,11 @@ mod tests {
             let small = pack::array_row_bytes(d, COLS).iter().sum::<u64>() * 24;
             let multi = run(dev, &k, Some(small));
             println!("  {:>5}: error vs the exact reference, single chunk {single:.2e}, several chunks {multi:.2e}", pack::name(d));
-            assert!(single < TOL && multi < TOL, "{}: gemm error {single:e} / {multi:e}", pack::name(d));
+            if !(single < TOL && multi < TOL) {
+                bad.push(format!("{}: gemm error {single:e} / {multi:e}", pack::name(d)));
+            }
         }
+        assert!(bad.is_empty(), "{}", bad.join("; "));
     }
 
     fn selector() -> AdapterSelector {
@@ -201,6 +205,46 @@ mod tests {
             assert!(!k.wgsl.contains('@') || !k.wgsl.contains("@X@"), "{}: an unreplaced marker", pack::name(d));
             assert!(k.wgsl.contains("fn main("));
         }
+    }
+
+    /// No shader may write ONE component of a vector in workgroup (shared) memory: an implementation may rewrite the whole vector, so threads
+    /// that write different components of the same vector lose values (this was the wrong prefill on Metal, ROADMAP 105). Text check, no GPU.
+    fn component_writes(src: &str) -> Vec<String> {
+        let src = src.replace("\r\n", "\n");
+        let code: Vec<&str> = src.lines().map(|l| l.split("//").next().unwrap_or("").trim()).collect();
+        let shared: Vec<String> = code
+            .iter()
+            .filter(|l| l.starts_with("var<workgroup>") && l.contains("vec"))
+            .filter_map(|l| Some(l.split('>').nth(1)?.split(':').next()?.trim().to_string()))
+            .collect();
+        code.iter()
+            .filter(|l| {
+                let Some(eq) = l.find(" = ") else { return false };
+                let left = l[..eq].trim();
+                shared.iter().any(|n| left.starts_with(&format!("{n}["))) && !(left.ends_with(']') && left.matches("][").count() == 0)
+            })
+            .map(|l| l.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn no_shader_writes_one_component_of_a_shared_vector() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu/shaders");
+        let mut seen = 0;
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "wgsl") {
+                seen += 1;
+                let bad = component_writes(&std::fs::read_to_string(&p).unwrap());
+                assert!(bad.is_empty(), "{}: {bad:?}", p.display());
+            }
+        }
+        assert!(seen > 20, "shaders found: {seen}");
+        // teeth: the two ways to write a component are seen, whole vectors and scalar arrays are not
+        let decl = "var<workgroup> wt: array<vec4<f32>, 256>;\nvar<workgroup> s: array<f32, 4>;\n";
+        assert_eq!(component_writes(&format!("{decl}wt[a * 16u + sg][sl] = wv.x;")).len(), 1);
+        assert_eq!(component_writes(&format!("{decl}wt[a].x = 1.0;")).len(), 1);
+        assert_eq!(component_writes(&format!("{decl}wt[tid] = wv;\ns[b[1]] = 2.0;\nlet q = wt[a].x;")).len(), 0);
     }
 
     #[test]
@@ -221,15 +265,18 @@ mod tests {
     fn planted_bugs(dev: &GpuDevice, limit: usize) {
         let base = GemmKernel::new(Dtype::Q8_0).unwrap();
         let src = base.wgsl.clone();
+        // a planted bug proves something only when the kernel without it is right (the first Metal run "caught" all of them with a wrong base)
+        let clean = run(dev, &base, None);
+        assert!(clean < TOL, "the kernel without a planted bug is already wrong ({clean:e}): the bugs below would prove nothing");
         let bugs: Vec<(&str, String)> = vec![
             ("column_swapped", replace_once(&src, "wv = weight4(row0 + sr, k0 + kq);", "wv = weight4(row0 + sr, k0 + (kq ^ 4u));")),
             ("chunk_start_dropped", replace_once(&src, "yout[t * m_total + base + r] = acc[i * 4u + j];", "yout[t * m_total + r] = acc[i * 4u + j];")),
-            ("last_accumulator_uses_wrong_x", replace_once(&src, "acc[15] = acc[15] + w3 * x3;", "acc[15] = acc[15] + w3 * x2;")),
-            ("x_column_shifted", replace_once(&src, "xt[(kq + 1u) * 16u + sg][sl] = xin[xb + 1u];", "xt[(kq + 1u) * 16u + sg][sl] = xin[xb + 2u];")),
+            ("last_accumulator_uses_wrong_x", replace_once(&src, "acc[15] = acc[15] + dot(w3, x3);", "acc[15] = acc[15] + dot(w3, x2);")),
+            ("x_column_shifted", replace_once(&src, "xin[xb], xin[xb + 1u],", "xin[xb], xin[xb + 2u],")),
             ("k_tail_skipped", replace_once(&src, "for (var k0 = 0u; k0 < cols; k0 = k0 + KC) {", "for (var k0 = 0u; k0 + KC < cols; k0 = k0 + KC) {")),
-            ("second_row_uses_first_weight", replace_once(&src, "acc[5] = acc[5] + w1 * x1;", "acc[5] = acc[5] + w0 * x1;")),
-            ("shared_layout_stride_wrong", replace_once(&src, "wt[(kq + 2u) * 16u + sg][sl] = wv.z;", "wt[(kq + 2u) * 16u + sg][sl] = wv.w;")),
-            ("weight_lane_swapped", replace_once(&src, "wt[(kq + 1u) * 16u + sg][sl] = wv.y;", "wt[(kq + 1u) * 16u + sg][sl] = wv.x;")),
+            ("second_row_uses_first_weight", replace_once(&src, "acc[5] = acc[5] + dot(w1, x1);", "acc[5] = acc[5] + dot(w0, x1);")),
+            ("shared_layout_stride_wrong", replace_once(&src, "let xs = g * 64u + lid.x;", "let xs = g * 64u + (lid.x ^ 1u);")),
+            ("weight_lane_swapped", replace_once(&src, "wt[tid] = wv;", "wt[tid] = wv.yxzw;")),
             // not planted: the staging checks of the token and row bounds and the bounds on the writes of tokens beyond the count only
             // keep reads inside the buffers and the zero padding intact; removing them changes accumulators that are staged as zero or
             // never read, so those mutants are equivalent (verified: the first attempt at planting them was not detected, as expected).

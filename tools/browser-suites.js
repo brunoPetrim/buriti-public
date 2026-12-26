@@ -55,6 +55,12 @@ const PLANT = `(() => { const p = document.createElement('p'); p.id = 'planted-t
 // ---------------------------------------------------------------- the accessibility suite
 // Sub-tab arrow keys (LTR and RTL), the model-info and quantize dialogs, light and dark theme (overflow, unnamed controls, raw keys,
 // contrast of text >= 4.5:1 and of field borders >= 3:1) and, last, the planted-bug proof that the contrast probe sees what it must.
+// Every screen of the program that has a button in the top bar (web/index.html): the layout, keyboard and contrast suites open all of them. A screen
+// added to the page and not here makes tools/browser-check.test.js fail (until 2026-12-25 only five of the thirteen were opened).
+const APP_TABS = ["t-chat", "t-models", "t-api", "t-cli", "t-img", "t-vid", "t-aud", "t-cmp", "t-rec", "t-lora", "t-mac", "t-cfg", "t-help"];
+// true when the screen of the button is the one shown: a click that opened nothing would let a probe judge the PREVIOUS screen
+const shownJs = (tabId) => `(() => { const on = [...document.querySelectorAll('section.on')]; return on.length === 1 && on[0].id === '${tabId.replace(/^t-/, "s-")}'; })()`;
+
 async function suiteA11y(be, app, R, check) {
   const safari = be.name === "safari";
   // key- and focus-driven checks are informational in Safari (it does not Tab to buttons unless a setting is on)
@@ -149,7 +155,7 @@ async function suiteA11y(be, app, R, check) {
       let applied = (await be.ev("document.documentElement.getAttribute('data-theme') || ''")) || "";
       if (theme === "dark" && applied !== "dark") { await be.ev("(document.getElementById('theme').click(), 1)"); await sleep(500); applied = (await be.ev("document.documentElement.getAttribute('data-theme') || ''")) || ""; }
       if (theme === "dark") pc("the dark theme is applied (data-theme=dark)", applied === "dark", `data-theme="${applied}"`);
-      for (const tabId of ["t-chat", "t-models", "t-cfg", "t-api", "t-help"]) {
+      for (const tabId of APP_TABS) {
         await be.ev(`(document.getElementById('${tabId}').click(), 1)`);
         await sleep(700);
         const p = await be.ev(PROBE_CONTRAST);
@@ -335,4 +341,4 @@ async function suiteReport(be, app, R, check) {
   rep.notes.push("The page is made to throw an error that holds made-up paths, a made-up address and a made-up chat sentence plus the real session token; the dialog text, the prefilled link and the copied text must hold none of them. The clipboard, the length a link may have and the dialog behaviour differ per browser: the facts are recorded.");
 }
 
-module.exports = { setSleep, suiteA11y, suiteReport, reportDialogChecks, contrastChecks, planted, PROBE_CONTRAST, CONTRAST_LIB, PLANT, UNICODE_TEXT, OS_NAME };
+module.exports = { APP_TABS, shownJs, setSleep, suiteA11y, suiteReport, reportDialogChecks, contrastChecks, planted, PROBE_CONTRAST, CONTRAST_LIB, PLANT, UNICODE_TEXT, OS_NAME };

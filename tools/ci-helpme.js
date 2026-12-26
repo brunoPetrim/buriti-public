@@ -314,7 +314,20 @@ async function run(opts) {
   return finish(R, out, temps, app, redact);
 }
 
+// The engine writes its self-tests and (with BURITI_DIAG=1) the memory figures of every unload to the console of the program, not to the
+// battery's report. Keep those lines: the per-format timing lines ("diag") are left out, a repeated line is kept once with its count.
+function engineLines(log, redact = (x) => x) {
+  const seen = new Map();
+  for (const l of String(log || "").split(/\r?\n/)) {
+    if (!l.startsWith("[native]") || /^\[native\] diag\b/.test(l)) continue;
+    const k = cut(redact(l), 300);
+    seen.set(k, (seen.get(k) || 0) + 1);
+  }
+  return [...seen].slice(0, 80).map(([l, n]) => (n > 1 ? `${l} (${n} times)` : l));
+}
+
 async function finish(R, out, temps, app, redact) {
+  if (app && app.log) R.engine_lines = engineLines(app.log(), redact);
   if (app) { try { await app.stop(); } catch (_) { /* gone */ } }
   const L = require("./netlab.js");
   for (const t of temps) L.rmrf(t);
@@ -364,6 +377,7 @@ function readHelpme(dir, phases = {}) {
     out.per_model = s.per_model;
     out.other_sections = s.other_sections;
   }
+  out.engine_lines = Array.isArray(j.engine_lines) ? j.engine_lines : [];
   out.report_txt_lines = typeof j.report_txt === "string" ? j.report_txt.split("\n").length : 0;
   return out;
 }
@@ -402,6 +416,7 @@ function renderMd(L, h) {
       for (const l of s.lines) L.push("- " + l);
       for (const it of s.items) L.push(`- ${it.status} ${it.name}${it.detail ? ": " + it.detail : ""}`);
     }
+    if (h.engine_lines && h.engine_lines.length) { L.push(""); L.push("### Console of the engine (self-tests; memory after each unload)"); for (const l of h.engine_lines) L.push("- " + l); L.push(""); }
     for (const n of h.notes || []) L.push("- battery note: " + n);
     if (h.findings && h.findings.length) { L.push(""); L.push("**Failed driver steps:**"); for (const x of h.findings) L.push(`- ${x.name} -- ${x.detail || ""}`); }
   }
@@ -430,4 +445,4 @@ if (require.main === module) {
   })().catch((e) => { console.error("ci-helpme: " + e.message); process.exit(1); });
 }
 
-module.exports = { SCHEMA, splitList, catalogIds, validateModels, bool, buildStartBody, mapStrings, makeRedact, summarizeReport, makeClient, progressLine, pollJob, machineFacts, run, readHelpme, renderMd, NOT_COVERED };
+module.exports = { SCHEMA, splitList, catalogIds, validateModels, bool, buildStartBody, mapStrings, makeRedact, summarizeReport, makeClient, progressLine, pollJob, machineFacts, run, readHelpme, renderMd, engineLines, NOT_COVERED };
