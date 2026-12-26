@@ -327,6 +327,8 @@ test("llama-bench output: the JSON array and the markdown table are both read; g
   const md = "| model | size | params | backend | threads | test | t/s |\n| x | 1 | 1 | CPU | 4 | pp512 | 160.50 ± 1.2 |\n| x | 1 | 1 | CPU | 4 | tg64 | 22.25 ± 0.1 |\n";
   assert.deepStrictEqual(L.parseBenchOutput(md), { pp: 160.5, tg: 22.25, pp_tokens: 512, tg_tokens: 64 });
   assert.strictEqual(L.parseBenchOutput("nothing"), null);
+  const be = JSON.stringify([{ backends: "MTL,BLAS|<b>", n_prompt: 512, n_gen: 0, avg_ts: 10 }]);
+  assert.strictEqual(L.parseBenchOutput(be).backends, "MTL,BLASb", "the names are kept, markup is not");
 });
 test("runLlamaBench: refuses other binaries; reads the fake process output; reports a failure", async () => {
   const root = tmp();

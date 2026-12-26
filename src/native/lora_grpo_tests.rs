@@ -5,6 +5,8 @@
 //!   4 the gradient accumulator is not reset between calls                                                -> a56_gradient_accumulator_is_reset_every_call
 //!   12 the temperature is missing in the gradient (the answers were drawn at T, the gradient at 1)        -> a56_policy_gradient_matches_finite_differences
 //!   13 the generator is not given the adapter after an optimizer step                                    -> a56_the_loop_over_the_real_policy_learns_and_refreshes_the_generator
+//!   14 the engine keeps the prompt computed with the old adapter                                          -> a56_the_engine_reuses_the_prompt_and_writes_the_same_answers
+//!   15 an answer starts from the logits of the answer before it                                           -> the same test
 //! (5, 6, 7, 8, 10 are in `grpo/api_tests.rs`.)
 
 use super::*;
@@ -459,6 +461,48 @@ fn a56_a_cancel_stops_the_sampling_and_the_gradient() {
     let samples = vec![Sample { tokens: GOOD.to_vec(), text: String::new(), logp: vec![], ref_logp: vec![] }];
     let coefs = vec![vec![0.1, 0.2, 0.3, 0.4]];
     assert_eq!(pol.gradient(&items_for(&t, &samples, &coefs)).unwrap_err(), CANCELLED);
+}
+
+/// The engine as the generator (a synthetic model, no file to download): the answers of a group, which share one computed prompt, are the
+/// ones a new session gives token by token with the same random numbers; another prompt and another adapter start again.
+#[test]
+fn a56_the_engine_reuses_the_prompt_and_writes_the_same_answers() {
+    use crate::native::model::lora_tests as lt;
+    let files = lt::Files::new("grpo-gen");
+    let (base, ad) = (files.path("m.gguf"), files.path("ad.gguf"));
+    lt::write_base(&lt::base_weights("llama", 7), lt::Q8_0, "llama", &base);
+    lt::write_adapter(&lt::make_adapter(4, 8.0, 5, 0.5, &[lt::F32], false), "llama", &ad);
+    let load = || crate::native::model::Model::load_with(&base, false).unwrap();
+    let tok = crate::native::tokenizer::Tokenizer::from_gguf(&Gguf::open(&base).unwrap()).unwrap();
+    let mut gen = EngineGen::new(load(), tok, u32::MAX, "llama".into(), files.path("work"));
+    let mut plain = load();
+    let fresh = |m: &crate::native::model::Model, prompt: &[u32], n: usize, rng: &mut Rng| {
+        let mut s = m.new_session(prompt.len() + n + 8);
+        for (i, &t) in prompt.iter().enumerate() {
+            m.forward(&mut s, t, i, i + 1 == prompt.len());
+        }
+        let mut out = vec![sample_token(&s.logits, 0.9, uniform(rng))];
+        while out.len() < n {
+            m.forward(&mut s, out[out.len() - 1], prompt.len() + out.len() - 1, true);
+            out.push(sample_token(&s.logits, 0.9, uniform(rng)));
+        }
+        out
+    };
+    let long: Vec<u32> = (0..45u32).map(|i| 4 + (i * 7 + 3) % 250).collect();
+    let short: Vec<u32> = long[3..20].to_vec();
+    let (mut a, mut b) = (Rng(99), Rng(99));
+    let mut group = |gen: &mut EngineGen, plain: &crate::native::model::Model, p: &[u32]| {
+        for k in 0..4 {
+            let got = gen.generate(p, 12, 0.9, &mut a, &|| false).unwrap();
+            assert_eq!(got, fresh(plain, p, 12, &mut b), "answer {k} of a prompt of {} tokens", p.len());
+        }
+    };
+    group(&mut gen, &plain, &long);
+    group(&mut gen, &plain, &short);
+    group(&mut gen, &plain, &long);
+    gen.attach(&ad).unwrap();
+    assert!(plain.attach_lora(&[(ad.clone(), 1.0)]).is_empty());
+    group(&mut gen, &plain, &long);
 }
 
 #[test]

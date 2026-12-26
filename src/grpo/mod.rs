@@ -119,6 +119,19 @@ pub struct StepStat {
     pub zero_std_groups: f64,
 }
 
+/// The two numbers of the result line: the average of the first and of the last quarter of the steps (at least one step each). Every step
+/// draws other tasks, so the first step alone against the last one compares two handfuls of tasks more than it compares the model.
+/// `web/grpo.js` (`resultNote`) says how many steps each number averages, with the same rule.
+pub fn ends_mean(stats: &[StepStat]) -> (Option<f64>, Option<f64>) {
+    if stats.is_empty() {
+        return (None, None);
+    }
+    // planted bug 14: one step each
+    let k = if plant(14) { 1 } else { (stats.len() / 4).max(1) };
+    let mean = |v: &[StepStat]| Some(v.iter().map(|s| s.mean_reward).sum::<f64>() / v.len() as f64);
+    (mean(&stats[..k]), mean(&stats[stats.len() - k..]))
+}
+
 /// Draws exactly `g` answers (a sampler that returns another number is an error, not silently accepted).
 pub fn draw_group<S: Sampler + ?Sized>(s: &mut S, task: &Task, g: usize, temperature: f64) -> Result<Vec<Sample>, String> {
     // planted bug 5: one answer fewer than asked

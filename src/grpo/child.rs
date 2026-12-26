@@ -133,10 +133,11 @@ pub trait Runner: Send + Sync {
 #[cfg(test)]
 pub(crate) static OVERRIDES: std::sync::Mutex<Vec<(u16, Arc<dyn Runner>)>> = std::sync::Mutex::new(Vec::new());
 
-/// The runner a server on `port` uses (tests give their own).
+/// The runner a server on `port` uses (tests give their own; the LAST one given counts: the system can hand the port of a finished
+/// test to the next one).
 pub fn runner_for(port: u16) -> Arc<dyn Runner> {
     #[cfg(test)]
-    if let Some((_, r)) = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == port) {
+    if let Some((_, r)) = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|(p, _)| *p == port) {
         return r.clone();
     }
     let _ = port;

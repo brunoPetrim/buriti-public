@@ -344,11 +344,56 @@ struct EngineGen {
     work: std::path::PathBuf,
     n_files: u64,
     last: Option<std::path::PathBuf>,
+    /// the prompt already computed with the current adapter: the other answers of its group start from it
+    ready: Option<Ready>,
 }
+
+/// A computed prompt. An answer writes only the positions after the prompt, so the same session serves the next answer; the logits of the
+/// last prompt token are kept apart because an answer overwrites those of the session.
+struct Ready {
+    prompt: Vec<u32>,
+    sess: crate::native::model::Session,
+    logits: Vec<f32>,
+}
+
+/// Tokens per batch of the prompt (that of the engine's own prefill).
+const PROMPT_BATCH: usize = 32;
 
 impl EngineGen {
     fn new(model: crate::native::model::Model, tok: crate::native::tokenizer::Tokenizer, end: u32, arch: String, work: std::path::PathBuf) -> EngineGen {
-        EngineGen { model, tok, end, arch, work, n_files: 0, last: None }
+        EngineGen { model, tok, end, arch, work, n_files: 0, last: None, ready: None }
+    }
+
+    /// Attaches an adapter file. The computed prompt belongs to the adapter that was there before, so it goes.
+    /// Planted (A56-GRPO 14): it stays.
+    fn attach(&mut self, path: &Path) -> Result<(), String> {
+        if !crate::grpo::plant56(14) {
+            self.ready = None;
+        }
+        match self.model.attach_lora(&[(path.to_path_buf(), 1.0)]).first() {
+            Some((_, why)) => Err(why.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// The session with `prompt` computed and its logits in place, computed in batches (equal to token by token, bit for bit) and only when
+    /// it is not there already. Planted (A56-GRPO 15): the logits of the last answer are left in the session.
+    fn start(&mut self, prompt: &[u32], max_new: usize) {
+        let ctx = prompt.len() + max_new + 8;
+        if !self.ready.as_ref().is_some_and(|r| r.prompt == prompt && r.sess.ctx() >= ctx) {
+            let mut sess = self.model.new_session(ctx);
+            let mut at = 0;
+            for part in prompt.chunks(PROMPT_BATCH) {
+                self.model.forward_batch(&mut sess, part, at, at + part.len() == prompt.len());
+                at += part.len();
+            }
+            let logits = sess.logits.clone();
+            self.ready = Some(Ready { prompt: prompt.to_vec(), sess, logits });
+        }
+        let r = self.ready.as_mut().expect("just set");
+        if !crate::grpo::plant56(15) {
+            r.sess.logits.clone_from(&r.logits);
+        }
     }
 }
 
@@ -375,10 +420,7 @@ impl Gen for EngineGen {
         let path = self.work.join(format!("current-{}.gguf", self.n_files));
         let alpha = m.scale * rank_of(&m.lora) as f32;
         export_adapter_gguf_with(&path, &ExportLayout::of(&m.c, &self.arch), alpha, &m.lora, ExpType::F32, 0)?;
-        let skipped = self.model.attach_lora(&[(path.clone(), 1.0)]);
-        if let Some((_, why)) = skipped.first() {
-            return Err(why.clone());
-        }
+        self.attach(&path)?;
         if let Some(old) = self.last.replace(path) {
             let _ = std::fs::remove_file(old);
         }
@@ -386,10 +428,8 @@ impl Gen for EngineGen {
     }
 
     fn generate(&mut self, prompt: &[u32], max_new: usize, temperature: f64, rng: &mut Rng, stop: &dyn Fn() -> bool) -> Result<Vec<u32>, String> {
-        let mut s = self.model.new_session(prompt.len() + max_new + 8);
-        for (i, &t) in prompt.iter().enumerate() {
-            self.model.forward(&mut s, t, i, i + 1 == prompt.len());
-        }
+        self.start(prompt, max_new);
+        let s = &mut self.ready.as_mut().expect("start leaves the prompt ready").sess;
         let mut out: Vec<u32> = Vec::new();
         let mut pos = prompt.len();
         while out.len() < max_new {
@@ -401,7 +441,7 @@ impl Gen for EngineGen {
             if next == self.end || out.len() == max_new {
                 break;
             }
-            self.model.forward(&mut s, next, pos, true);
+            self.model.forward(s, next, pos, true);
             pos += 1;
         }
         Ok(out)
@@ -476,6 +516,10 @@ pub(crate) fn run_real(spec: &Spec, flags: &ChildFlags, free: &dyn Fn() -> Optio
     let model = crate::native::model::Model::load_with(&spec.model_path, false)?;
     let wr = EngineGen::new(model, tok, end, arch.clone(), spec.work_dir.clone());
     let mut pol = RealPolicy::new(m, wr, Cx { par: true }, spec.max_new, spec.seed, spec.ckpt_layers).with_cancel(&flags.cancel);
+    // the first step takes minutes on a laptop: from here on the screen says that the run is working, not that the model is loading
+    let mut u = Update::phase("running", steps);
+    u.secs = t0.elapsed().as_secs_f64();
+    on(&u);
     wait_turn(flags, free, spec.min_free_mb, steps, 0, t0, on);
     let stats = {
         let mut on_step = |st: &StepStat| {
@@ -510,7 +554,8 @@ pub(crate) fn run_real(spec: &Spec, flags: &ChildFlags, free: &dyn Fn() -> Optio
         return Err(crate::errcode::coded("err_grpo_exists", &[], "The adapter file already exists, so nothing was written. Start again."));
     }
     pol.export(&out, &arch)?;
-    Ok(RunEnd::Done { steps: stats.len() as u64, first_mean: stats.first().map(|s| s.mean_reward), last_mean: stats.last().map(|s| s.mean_reward) })
+    let (first_mean, last_mean) = crate::grpo::ends_mean(&stats);
+    Ok(RunEnd::Done { steps: stats.len() as u64, first_mean, last_mean })
 }
 
 #[cfg(test)]

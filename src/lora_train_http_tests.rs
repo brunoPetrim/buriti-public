@@ -386,6 +386,13 @@ async fn a_training_runs_reports_and_ends_with_an_adapter_that_can_be_exported_u
     assert_eq!(in_use, vec![own.display().to_string()], "only the trained adapter goes out");
     let (c, e) = r.call("POST", "/lora/adapters/use", Some(json!({ "id": "0123456789abcdef" }))).await;
     assert_eq!((c, e["code"].as_str()), (404, Some("err_lora_adapter_missing")));
+    // with another model selected the refusal says that the adapter belongs to another model
+    let another = r.dir.join("another.gguf");
+    write_base(&base_weights("llama", 7), F32, "llama", &another);
+    let selected = std::mem::replace(&mut r.state.settings.write().await.model_path, another.display().to_string());
+    let (c, e) = r.call("POST", "/lora/adapters/use", Some(json!({ "id": aid }))).await;
+    assert_eq!((c, e["code"].as_str()), (400, Some("err_teach_adapter_base")), "{e}");
+    r.state.settings.write().await.model_path = selected;
     // compare: the same question to both, one after the other
     let v = r.post_ok("/lora/compare", json!({ "id": aid, "prompt": "Hello there" })).await;
     assert_eq!((v["base"].as_str(), v["adapted"].as_str()), (Some("base says: Hello there"), Some("adapted says: Hello there")));

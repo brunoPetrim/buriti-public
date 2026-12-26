@@ -279,7 +279,7 @@ pub fn mlx_ok(port: u16) -> bool {
 pub fn unload_wait(port: u16) -> std::time::Duration {
     #[cfg(test)]
     {
-        if let Some((_, ms)) = tests::WAIT_MS.lock().unwrap().iter().find(|(p, _)| *p == port) {
+        if let Some((_, ms)) = tests::WAIT_MS.lock().unwrap().iter().rev().find(|(p, _)| *p == port) {
             return std::time::Duration::from_millis(*ms);
         }
     }

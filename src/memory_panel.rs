@@ -120,6 +120,20 @@ pub fn conversation_json(model: &str, a: &Arch, ctx: u32, engine: EngineKind, pl
     })
 }
 
+/// What the panel says about the 8-bit cache when it is not in use: the bytes this cache would take, and whether the model is short of
+/// memory AND the 8-bit cache makes it better (`fit::with_q8_cache`, the same rule as the advice of the Models page). `Null` when the
+/// setting has no effect here (llama.cpp, the graphics card, a model that cannot keep 8-bit blocks) or is on already.
+pub fn q8_offer(spec: &crate::fit::ModelSpec, ctx: u32, m: &crate::fit::Machine, engine: EngineKind, proc_: crate::fit::Processor) -> Value {
+    let Some(a) = spec.arch.as_ref().filter(|a| !a.kv_q8) else { return Value::Null };
+    let small = a.clone().with_kv_type("q8_0");
+    let now = crate::fit::fit(spec, ctx, m, engine, proc_);
+    if engine != EngineKind::Native || !small.kv_q8 || now.memory != "ram" {
+        return Value::Null;
+    }
+    let short = crate::fit::with_q8_cache(spec, ctx, m, engine, proc_, &now).is_some();
+    json!({ "bytes": parts(&small, ctx, engine).iter().map(|p| p.bytes).sum::<u64>(), "short": short })
+}
+
 pub fn unavailable(reason: &str) -> Value {
     json!({ "available": false, "reason": reason })
 }
@@ -149,6 +163,7 @@ async fn conversation(State(st): State<Shared>, Query(q): Query<Q>) -> Json<Valu
     let Ok(path) = fc.settings.model_file(&st.paths) else { return Json(unavailable("no_model")) };
     let (engine, ctx, kv_type) = (fc.engine, fc.ctx, fc.settings.kv_type.clone());
     let p2 = path.clone();
+    let paths = st.paths.clone();
     // the header of the file is read in a blocking task (it is cached by `fit::arch_of_file` after the first time)
     let out = tokio::task::spawn_blocking(move || {
         let a = crate::fit::arch_of_file(&p2)?;
@@ -158,7 +173,10 @@ async fn conversation(State(st): State<Shared>, Query(q): Query<Q>) -> Json<Valu
         let a = if engine == EngineKind::Native { (*a).clone().with_kv_type(&kv_type) } else { (*a).clone() };
         let plain = Gguf::open_header(&p2).ok().and_then(|g| plain_mha_elements(&g, a.layers));
         let name = p2.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        Some(conversation_json(&name, &a, ctx, engine, plain))
+        let mut v = conversation_json(&name, &a, ctx, engine, plain);
+        let spec = crate::fit::ModelSpec { arch: Some(a), ..crate::fit::ModelSpec::of_file(&p2) };
+        v["q8"] = q8_offer(&spec, ctx, &fc.machine(&spec, &paths), engine, fc.processor);
+        Some(v)
     })
     .await
     .ok()

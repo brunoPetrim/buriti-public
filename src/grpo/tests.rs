@@ -440,3 +440,14 @@ fn a_bad_config_is_refused_before_any_work() {
     }
     assert!(run(&mut f, &[], &spec(), &base, &cancel, &mut |_| {}).is_err());
 }
+
+/// The result line averages the first and the last quarter: one lucky or unlucky step does not decide it.
+#[test]
+fn the_result_averages_the_first_and_the_last_quarter_of_the_steps() {
+    let st = |v: &[f64]| v.iter().enumerate().map(|(i, r)| StepStat { step: i, mean_reward: *r, loss: 0.0, mean_kl: 0.0, clip_fraction: 0.0, zero_std_groups: 0.0 }).collect::<Vec<_>>();
+    assert_eq!(ends_mean(&[]), (None, None));
+    assert_eq!(ends_mean(&st(&[0.5])), (Some(0.5), Some(0.5)));
+    assert_eq!(ends_mean(&st(&[0.25, 9.0, 1.0])), (Some(0.25), Some(1.0)));
+    // eight steps: two each; the first step alone would say that the reward fell
+    assert_eq!(ends_mean(&st(&[1.0, 0.0, 9.0, 9.0, 9.0, 9.0, 1.0, 0.75])), (Some(0.5), Some(0.875)));
+}

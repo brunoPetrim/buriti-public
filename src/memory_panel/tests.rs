@@ -128,3 +128,24 @@ fn the_expert_json_lists_only_the_layers_with_experts() {
     assert_eq!(v["layers"][0]["tokens"], 1);
     assert_eq!(v["layers"][0]["counts"], json!([0, 1, 1, 0]));
 }
+
+/// The offer of the 8-bit cache: its size is the plan of that cache, "short" only when it changes the verdict, and none where the
+/// setting would do nothing.
+#[test]
+fn the_8_bit_cache_is_offered_only_where_it_works() {
+    use crate::fit::{Machine, ModelSpec, Processor};
+    let a = Arch::dense("llama", 16, 8, 64, 131072);
+    let spec = |a: &Arch| ModelSpec { weights_bytes: 1 << 30, companion_bytes: 0, arch: Some(a.clone()) };
+    let pc = |gb: u64| Machine { ram_total_mb: gb * 1024, ram_available_mb: None, gpu: None, reserved_mb: 0 };
+    let own = |a: &Arch, ctx: u32, gb: u64| q8_offer(&spec(a), ctx, &pc(gb), EngineKind::Native, Processor::Cpu);
+    let q8 = a.clone().with_kv_type("q8_0");
+    let roomy = own(&a, 4096, 64);
+    assert_eq!(roomy["bytes"], kv_bytes(&q8, 4096, EngineKind::Native));
+    assert_eq!(roomy["short"], false, "a machine with room is not told that memory is short");
+    assert!((2..=16).any(|gb| own(&a, 65536, gb)["short"] == true), "some machine must be short and helped");
+    assert!(own(&q8, 65536, 4).is_null(), "on already");
+    assert!(q8_offer(&spec(&a), 65536, &pc(4), EngineKind::Llama { gpu_layers: 0 }, Processor::Cpu).is_null(), "llama.cpp ignores the setting");
+    let mut odd = a.clone();
+    odd.head_dim = 80;
+    assert!(own(&odd, 65536, 4).is_null(), "a head size that cannot keep 8-bit blocks");
+}

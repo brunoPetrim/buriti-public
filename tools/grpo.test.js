@@ -82,6 +82,9 @@ function resultScenario(X) {
   assert.deepEqual(up.vars, { first: "0.250", last: "1.250", steps: 20 });
   assert.equal(X.resultLine({ status: "done", steps: 20, first_mean: 1.25, last_mean: 0.25 }).key, "grp_result_flat", "a reward that did not rise says so");
   assert.equal(X.resultLine({ status: "done", steps: 20, first_mean: 0.5, last_mean: 0.5 }).key, "grp_result_flat");
+  assert.deepEqual(X.resultNote({ status: "done", steps: 20, first_mean: 0.5, last_mean: 1 }), { key: "grp_result_avg", vars: { k: 5 } });
+  assert.equal(X.resultNote({ status: "done", steps: 7, first_mean: 0.5, last_mean: 1 }), null, "one step each needs no note");
+  assert.equal(X.resultNote({ status: "failed", steps: 20, first_mean: 0.5, last_mean: 1 }), null);
 }
 
 function stateScenario(X) {
@@ -132,6 +135,7 @@ const MUTANTS = [
   ["oldest rows shown", "r.slice(Math.max(0, r.length - (max || 12)))", "r.slice(0, max || 12)", ["tableScenario"]],
   ["a failed run reports a result", 'run.status !== "done" ||', "", ["resultScenario"]],
   ["a flat reward reported as a rise", "num(run.last_mean) > num(run.first_mean)", "true", ["resultScenario"]],
+  ["the note counts every step", "num(run && run.steps) / 4", "num(run && run.steps)", ["resultScenario"]],
   ["pause request not shown", "run.status === \"running\" && run.pause_requested", "false", ["stateScenario"]],
   ["a paused run is not active", 'r.status === "paused" ||', "", ["stateScenario"]],
   ["every poll announces", "if (prev.status === next.status) return null;", "", ["announceScenario"]],

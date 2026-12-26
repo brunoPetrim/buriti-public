@@ -322,6 +322,11 @@ fn c(code: &str, args: &[String], en: String) -> String {
 pub fn fit(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_: Processor) -> FitResult {
     let mut r = evaluate(model, ctx, m, engine, proc_);
     if matches!(r.verdict, Verdict::Tight | Verdict::NoFit) {
+        // the same context with the 8-bit cache comes first: it keeps the length of the conversation
+        if let Some(q) = with_q8_cache(model, ctx, m, engine, proc_, &r) {
+            let (n, a) = (fmt_mb(q.needed_mb as f64), fmt_mb(q.available_mb as f64));
+            r.hints.push(c("err_fit_hint_kv_q8", &[n.clone(), a.clone()], format!("With the 8-bit conversation memory (Settings, KV cache type, q8_0) it would need about {n} of the {a}, with the same context. The answers become slightly approximate.")));
+        }
         if let Some(a) = &model.arch {
             let limit = if engine == EngineKind::Native { a.ctx_train.max(256) } else { u32::MAX };
             let tries = |want: &[Verdict]| CTX_STEPS.iter().rev().copied().find(|&c| c < ctx && c <= limit && want.contains(&evaluate(model, c, m, engine, proc_).verdict));
@@ -333,6 +338,37 @@ pub fn fit(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_: 
         }
     }
     r
+}
+
+/// Test-only defects of `with_q8_cache` (listed there).
+fn plant_kvhint() -> u8 {
+    #[cfg(test)]
+    {
+        std::env::var("BURITI_PLANT_A61_KVHINT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+    #[cfg(not(test))]
+    0
+}
+
+/// The verdict with the 8-bit cache of the own engine, when that is worth proposing: the model keeps an f16 cache today, can use the
+/// 8-bit one, computes on the processor, and its verdict gets BETTER (a smaller number that changes nothing is not a proposal).
+/// Planted bugs (`BURITI_PLANT_A61_KVHINT`): 1 proposed even when the verdict stays, 2 proposed for llama.cpp, 3 proposed when it is on already.
+pub fn with_q8_cache(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_: Processor, now: &FitResult) -> Option<FitResult> {
+    let arch = model.arch.as_ref()?;
+    if (engine != EngineKind::Native && plant_kvhint() != 2) || now.memory != "ram" || (arch.kv_q8 && plant_kvhint() != 3) {
+        return None;
+    }
+    let small = model.clone().with_kv_type("q8_0");
+    if !small.arch.as_ref().is_some_and(|a| a.kv_q8) {
+        return None;
+    }
+    let r = evaluate(&small, ctx, m, engine, proc_);
+    let rank = |v: Verdict| match v {
+        Verdict::Fits => 2,
+        Verdict::Tight => 1,
+        _ => 0,
+    };
+    (r.memory == "ram" && (rank(r.verdict) > rank(now.verdict) || plant_kvhint() == 1 || plant_kvhint() == 2 || plant_kvhint() == 3)).then_some(r)
 }
 
 fn evaluate(model: &ModelSpec, ctx: u32, m: &Machine, engine: EngineKind, proc_: Processor) -> FitResult {

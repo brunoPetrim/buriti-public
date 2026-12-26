@@ -12,8 +12,9 @@
 //! - A device of the network uses `conv-state-remote` unless the owner shares the history (same rule as `lan::history_store`).
 //! - The folders together are kept under `conv_state_max_mb` (oldest used first), deleting a chat deletes its state, and
 //!   `DELETE /api/conv-state` removes all of them.
-//! - Only plain f16 KV sessions on the CPU without images or audio (the ones `prefix_kv_rows` supports). Qwen3.5, LFM, Gemma 4,
-//!   DeepSeek-V4.1, q8 KV and GPU sessions are simply computed as before.
+//! - Only plain KV sessions (f16 or the 8-bit `kv_type`) on the CPU without images or audio (the ones `prefix_kv_rows` supports).
+//!   Qwen3.5, LFM, Gemma 4, DeepSeek-V4.1 and GPU sessions are simply computed as before. An 8-bit cache is written as its blocks,
+//!   never converted, and a file of one type is not used by a session of the other (`Model::prefix_arch` names the type).
 //!
 //! Format (little endian): magic `BURITICS` | version u32 | header nonce (12) | header length u32 | header ciphertext |
 //! body nonce (12) | body ciphertext. Header plain: key (32) | n_tokens u32 | n_tensors u32 | rows u64 each | token ids u32 each.
@@ -208,7 +209,7 @@ fn state_key(identity: &str, arch: &str, ctx: usize, lora_key: u64) -> [u8; 32] 
     part(env!("CARGO_PKG_VERSION"));
     part(if plant(2) { "" } else { identity });
     part(arch);
-    part(&format!("ctx={ctx};lora={lora_key};kv=f16;{}", std::env::consts::ARCH));
+    part(&format!("ctx={ctx};lora={lora_key};{}", std::env::consts::ARCH));
     for v in ["BURITI_FLOAT_ACT", "BURITI_FORCE_GENERIC", "BURITI_ROPE_F64", "BURITI_ACT_GGML", "BURITI_NO_REPACK", "BURITI_NO_REPACK_Q6", "BURITI_NO_REPACK_IQ4NL", "BURITI_REPACK_IQ4NL", "BURITI_NEON_MODE"] {
         part(&std::env::var(v).unwrap_or_default());
     }

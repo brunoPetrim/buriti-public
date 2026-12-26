@@ -87,6 +87,23 @@ const SWITCH_CANDIDATES = [
 // llama-bench on the CPU only, like tools/ci-compare-run.js: the macOS package has the Metal backend, and with the default devices the Mac jobs up to
 // 2026-12-25 compared the own engine (CPU) with llama.cpp on the paravirtual GPU (46% to 185% at prefill, 534% to 993% at generation: not a comparison).
 const LLAMA_CPU_ARGS = ["-dev", "none", "-ngl", "0"];
+// Does llama.cpp multiply through a BLAS library (Apple's Accelerate in the macOS package, a CPU library that "-dev none" may not switch off)? Its BLAS
+// back end takes a matrix product only from 32 tokens per batch, so the same prompt in batches of 16 cannot use it: a big loss there, next to a
+// registered BLAS, points to the library. Smaller batches also cost something by themselves: the Linux job, which has no BLAS, is the control.
+const SMALL_UB = 16;
+const LLAMA_SMALL_ARGS = [...LLAMA_CPU_ARGS, "-ub", String(SMALL_UB)];
+function llamaBackend(raw) {
+  const rs = raw.llama_rounds || [];
+  const named = rs.map((r) => r.backends).find(Boolean) || null;
+  const pairs = rs.filter((r) => r.pp > 0 && r.pp_small > 0);
+  const out = { registered: named, small_ubatch: SMALL_UB, n: pairs.length, prefill_tok_s: null, prefill_small_tok_s: null, small_vs_full_pct: null };
+  if (pairs.length) {
+    out.prefill_tok_s = r1(median(pairs.map((r) => r.pp)));
+    out.prefill_small_tok_s = r1(median(pairs.map((r) => r.pp_small)));
+    out.small_vs_full_pct = r1(median(pairs.map((r) => (100 * r.pp_small) / r.pp)));
+  }
+  return out;
+}
 // The settings of ONE configuration. The program SAVES its settings and loadModel sends the saved ones back, so whatever a configuration changes must be
 // named for every other one too: until 2026-12-25 kv_type = q8_0 of `kvq8` stayed on for `combo` (the next one, hence its "wrong answer" on the Mac)
 // and for every timed round after it.
@@ -279,6 +296,7 @@ function readPerfArm(dir) {
     model: raw.model, model_file: raw.model_file || null, machine: raw.machine, llama_cpp: raw.llama_cpp, conditions: raw.conditions, rounds: raw.rounds,
     rules: { min_gain_pct: MIN_GAIN_PCT, noise_multiplier: NOISE_MULT, noise_floor_pct: NOISE_FLOOR_PCT, min_rounds: MIN_ROUNDS, positive_fraction: POSITIVE_FRACTION },
     noise_pct: a.noise_pct,
+    llama_backend: llamaBackend(raw),
     baseline: summaryOf(raw, "baseline"), baseline_dotprod: summaryOf(raw, "baseline_dotprod"),
     candidates: a.candidates,
     diag: raw.diag || {},
@@ -307,6 +325,8 @@ function renderMd(L, s) {
   const b = s.baseline, bd = s.baseline_dotprod;
   const vs = (x) => (x && x.n ? x.median_pct + "% of llama.cpp" : "?");
   if (b.status === "ok") L.push(`Baseline: prefill ${b.prefill_tok_s} tok/s (${vs(b.vs_llama.prefill)}), generation ${b.generation_tok_s} tok/s (${vs(b.vs_llama.generation)}).`);
+  const lb = s.llama_backend;
+  if (lb) L.push(`llama.cpp on this machine: back ends registered: ${lb.registered || "not reported"}; prefill ${lb.prefill_tok_s ?? "?"} tok/s with its normal batches, ${lb.prefill_small_tok_s ?? "?"} in batches of ${lb.small_ubatch} tokens (${lb.small_vs_full_pct ?? "?"}%, ${lb.n} rounds). A BLAS library is used only from 32 tokens per batch: a big loss here together with a registered BLAS points to that library; compare with the Linux job, which has none.`);
   if (bd.status === "ok") L.push(`Baseline forced to sdot: prefill ${bd.prefill_tok_s} tok/s (${vs(bd.vs_llama.prefill)}), generation ${bd.generation_tok_s} tok/s (${vs(bd.vs_llama.generation)}).`);
   L.push("");
   L.push("| candidate | aims at | prefill gain (median, rounds up/down) | generation gain | answer = baseline | vs llama.cpp (prefill / generation, base -> candidate) | verdict |");
@@ -451,7 +471,8 @@ async function runMain(a) {
     if (r > 1) await sleep(cool * 1000);
     if (!warm) { await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1, extra: LLAMA_CPU_ARGS }).catch(() => {}); warm = true; } // the first run of a job is often slow: discarded
     const b = await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: genTokens, reps: 1, extra: LLAMA_CPU_ARGS });
-    llamaRounds.push({ round: r, ok: b.ok, pp: b.ok ? b.pp : null, tg: b.ok ? b.tg : null, why: b.ok ? undefined : b.why });
+    const sm = await L.runLlamaBench({ bin: llama.bench, root: llama.root, model: modelFile, threads, pp: 512, tg: 1, reps: 1, extra: LLAMA_SMALL_ARGS });
+    llamaRounds.push({ round: r, ok: b.ok, pp: b.ok ? b.pp : null, tg: b.ok ? b.tg : null, pp_small: sm.ok ? sm.pp : null, backends: b.ok ? b.backends : undefined, why: b.ok ? undefined : b.why });
     log(`round ${r}: llama.cpp pp ${b.ok ? b.pp.toFixed(1) : "FAILED"} tg ${b.ok ? b.tg.toFixed(2) : "-"}`);
     for (const cfg of rotate(configs, r - 1)) {
       const st = state.get(cfg.id);
@@ -520,7 +541,7 @@ function selfTest() {
 }
 
 module.exports = {
-  LLAMA_CPU_ARGS, DEFAULT_SETTINGS, loadSettings, SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
+  LLAMA_CPU_ARGS, LLAMA_SMALL_ARGS, llamaBackend, DEFAULT_SETTINGS, loadSettings, SCHEMA, MODEL_ID, MODEL_FORMAT, MIN_GAIN_PCT, NOISE_MULT, NOISE_FLOOR_PCT, MIN_ROUNDS, POSITIVE_FRACTION, SWITCH_VARS, BASELINES, CANDIDATES, DIAG_CANDIDATES, SWITCH_CANDIDATES, resolveModel, BENCH_REPACK_CAND_ENV, BENCH_REPACK_SINGLES, answerDiff, repackSingles, NOT_COVERED_PERF_ARM,
   median, gainsPct, noisePct, judge, analyze, repackTable, readPerfArm, renderMd, pickCandidates, planConfigs, rotate, runMain, planMatrix, RUNNERS,
 };
 

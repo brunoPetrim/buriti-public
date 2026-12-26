@@ -40,6 +40,10 @@ function checks(P) {
   ok("summary without plain", !P.summaryText({ ctx: 10, total: 1000 }).includes("plain"));
   const rows = P.rowsModel({ total: 300, rows: [{ kind: "full", bytes: 200 }, { kind: "state", bytes: 100 }, { kind: "latent", bytes: 0 }] });
   ok("rows pct", rows[0].pct === 67 && rows[1].pct === 33 && rows[1].label === "Recurrent state" && rows[2].label === "Compressed cache (MLA)");
+  ok("offer none", P.offerText(MLA) === "" && P.offerText({ total: 5, q8: null }) === "" && P.offerText(null) === "");
+  const roomy = P.offerText({ total: 2e9, q8: { bytes: 1_062_500_000, short: false } }), short = P.offerText({ total: 2e9, q8: { bytes: 1_062_500_000, short: true } });
+  ok("offer without a shortage", roomy.includes("1.06 GB") && !/short of memory/.test(roomy) && /approximate/.test(roomy));
+  ok("offer with a shortage", short.includes("1.06 GB instead of 2.00 GB") && /short of memory/.test(short) && /approximate/.test(short));
   const e = P.expertStats({ layer: 3, tokens: 10, counts: [5, 1, 10, 4] });
   ok("expert stats", e.busiest === 2 && e.picks === 20 && e.share === 50 && e.even === 25 && e.unused === 0 && e.n === 4);
   ok("expert unused", P.expertStats({ layer: 0, tokens: 3, counts: [0, 3, 0] }).unused === 2);
@@ -57,6 +61,8 @@ test("the pure part gives the numbers the panel shows", () => {
 
 test("every planted bug in the source is caught", () => {
   const mutants = [
+    ["the shortage is told to everyone", (s) => s.replace('d.q8.short ? "mem_q8_short"', 'd.q8 ? "mem_q8_short"')],
+    ["the 8-bit size is the current one", (s) => s.replace("q8: fmtBytes(d.q8.bytes)", "q8: fmtBytes(d.total)")],
     ["a megabyte of 1024 * 1024", (s) => s.replace('["MB", 1e6]', '["MB", 1048576]')],
     ["the ratio upside down", (s) => s.replace("d.plain / d.total", "d.total / d.plain")],
     ["smaller and larger swapped", (s) => s.replace("if (x >= 1.05) return fill(tx(\"mem_smaller\")", "if (x >= 1.05) return fill(tx(\"mem_larger\")")],

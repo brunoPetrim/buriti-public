@@ -46,6 +46,66 @@ impl Engine for Eng {
     }
 }
 
+/// An engine that is still loading for the first `left` status questions (a setting was changed a moment ago), then answers.
+struct Loading {
+    left: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl Engine for Loading {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    async fn start(&self, _s: &Settings) -> Result<(), String> {
+        Ok(())
+    }
+    async fn stop(&self) {}
+    async fn status(&self) -> EngineStatus {
+        let loading = self.left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+        EngineStatus { state: if loading { "starting" } else { "ready" }, message: None }
+    }
+    async fn chat(&self, _req: ChatRequest) -> Result<ByteStream, String> {
+        let c = json!({ "choices": [{ "index": 0, "delta": { "content": "SHIP" }, "finish_reason": "stop" }] });
+        let b = axum::body::Bytes::from(format!("data: {c}\n\ndata: [DONE]\n\n"));
+        Ok(Box::pin(futures_util::stream::once(async move { Ok::<_, Box<dyn std::error::Error + Send + Sync>>(b) })))
+    }
+    async fn complete(&self, _req: CompletionRequest) -> Result<ByteStream, String> {
+        Err("not used".into())
+    }
+}
+
+/// The real backend asks a model whose engine is loading again (the same model name, another adapter): it waits for the load instead of
+/// failing with "the engine is not ready", and a cancel ends the wait.
+#[tokio::test]
+async fn the_real_backend_waits_for_an_engine_that_is_loading() {
+    let params = |limit: u64| Params {
+        models: ["a.gguf".into(), "a.gguf".into()],
+        prompt: "Where is my parcel?".into(),
+        system: String::new(),
+        temperature: 0.0,
+        max_tokens: 8,
+        answer_timeout: Duration::from_secs(10),
+        load_timeout: Duration::from_secs(limit),
+    };
+    let loading = |n: usize| Arc::new(Loading { left: n.into() });
+    let (r, st) = rig_with(loading(6)).await;
+    st.settings.write().await.model = "a.gguf".into();
+    let be = super::api::RealBackend { st: st.clone(), thinking: false };
+    let go = AtomicBool::new(false);
+    let a = be.answer("a.gguf", &params(10), &go, &|_| {}).await.expect("the load ends, so there is an answer");
+    assert_eq!(a.text, "SHIP");
+    let _ = std::fs::remove_dir_all(&r.dir);
+
+    let (r, st) = rig_with(loading(usize::MAX)).await;
+    st.settings.write().await.model = "a.gguf".into();
+    let be = super::api::RealBackend { st, thinking: false };
+    let e = be.answer("a.gguf", &params(1), &go, &|_| {}).await.expect_err("a load that never ends");
+    assert_eq!(crate::errcode::code_of(&e).as_deref(), Some("err_cmp_load"), "{e}");
+    let stop = AtomicBool::new(true);
+    assert_eq!(be.answer("a.gguf", &params(10), &stop, &|_| {}).await.expect_err("cancelled"), CANCELLED);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
 struct FakeBe {
     slow: AtomicBool,
 }
@@ -78,6 +138,10 @@ struct Rig {
 }
 
 async fn rig() -> Rig {
+    rig_with(Arc::new(Eng)).await.0
+}
+
+async fn rig_with(engine: Arc<dyn Engine>) -> (Rig, crate::server::Shared) {
     let dir = std::env::temp_dir().join(format!("buriti-cmp-http-{}-{}", std::process::id(), HistoryStore::new_id()));
     std::fs::create_dir_all(dir.join("models")).unwrap();
     std::fs::create_dir_all(dir.join("history")).unwrap();
@@ -88,7 +152,6 @@ async fn rig() -> Rig {
     let history = HistoryStore::open(dir.join("history"), &dir.join("key.bin")).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let engine: Arc<dyn Engine> = Arc::new(Eng);
     let state = Arc::new(AppState {
         whisper: crate::whisper::Whisper::new(paths.clone()),
         paths,
@@ -100,10 +163,11 @@ async fn rig() -> Rig {
         api_key: RwLock::new("testkey".into()),
         port,
     });
+    let shared = state.clone();
     tokio::spawn(async move {
         let _ = axum::serve(listener, router(state)).await;
     });
-    Rig { port, dir }
+    (Rig { port, dir }, shared)
 }
 
 fn client() -> reqwest::Client {

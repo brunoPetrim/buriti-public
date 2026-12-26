@@ -75,6 +75,30 @@ pub struct RealBackend {
     pub thinking: bool,
 }
 
+impl RealBackend {
+    /// Waits while the engine loads. A changed setting (the adapter switch of the held-out table of the teaching flow) restarts the engine
+    /// and comes back at once, and the swap sees the same model name and has nothing to wait for: asking then was refused as "not ready"
+    /// (found in the first real run of the flow). A load that fails gives its own reason.
+    async fn wait_loaded(&self, cancel: &AtomicBool, limit: Duration) -> Result<(), String> {
+        if plant(11) || active(&self.st).await.status().await.state != "starting" {
+            return Ok(());
+        }
+        let s = self.st.settings.read().await.clone();
+        let wait = crate::fallback::wait_ready(&self.st.engines, &self.st.paths, &s, limit);
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                r = &mut wait => return r.map_err(|e| coded("err_cmp_load", &[e.as_str()], format!("The model could not be loaded: {e}"))),
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(CANCELLED.to_string());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The message of a refused swap (`v1_swap::SwapErr::response`) as an error of the screen.
 async fn swap_error(resp: axum::response::Response) -> String {
     let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap_or_default();
@@ -105,6 +129,7 @@ impl Backend for RealBackend {
                 }
             }
         };
+        self.wait_loaded(cancel, p.load_timeout).await?;
         on_loaded(t_load.elapsed().as_millis() as u64);
         let engine = active(&self.st).await;
         engine.wake().await?;

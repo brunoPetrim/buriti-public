@@ -1,28 +1,57 @@
-//! Access to the plain f16 KV cache of a `Session` for the on-disk prefix cache (`prefix_cache.rs`). A child module of `model`, so it
-//! can see the private fields. Only the plain layout is supported: f16 (not q8), CPU, no recurrent state, no Gemma 4 sliding buffer,
-//! no indexer caches. Every other session gets `None` from `prefix_kv_rows` and is never saved or restored.
+//! Access to the plain KV cache of a `Session` for the on-disk prefix cache (`prefix_cache.rs`), the saved conversations
+//! (`convstate.rs`) and the copy in memory (`chat_stash.rs`). A child module of `model`, so it can see the private fields. Only the
+//! plain layout is supported, f16 or 8-bit blocks (`kv_type`): CPU, no recurrent state, no Gemma 4 sliding buffer, no indexer caches.
+//! Every other session gets `None` from `prefix_kv_rows` and is never saved or restored.
+//!
+//! Everything is counted in 16-bit units, so the callers do not care about the type: one 8-bit block (32 values) is 17 units, the f16
+//! scale and then the 32 signed bytes. A block is copied exactly, never converted: the restored cache has the same bits.
 
+use super::super::kvq8::{Q8Blk, BLOCK_BYTES};
 use super::{Model, Session};
 
+/// 16-bit units of one 8-bit block.
+const BLOCK_UNITS: usize = BLOCK_BYTES / 2;
+
+/// Planted bugs for the tests with teeth: `BURITI_PLANT_A61_KVQ8=<n>`. 1 the scale of a block is not restored; 2 the last byte of a
+/// block is not restored; 3 the values (V) of an 8-bit cache are not written into the session.
+fn plant(n: u8) -> bool {
+    #[cfg(test)]
+    {
+        static P: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        *P.get_or_init(|| std::env::var("BURITI_PLANT_A61_KVQ8").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) == n
+    }
+    #[cfg(not(test))]
+    {
+        let _ = n;
+        false
+    }
+}
+
 impl Session {
-    /// Number of u16 values per position of every cache tensor, in the fixed order "K of every layer, then V of every layer"
+    /// Number of 16-bit units per position of every cache tensor, in the fixed order "K of every layer, then V of every layer"
     /// (0 for a layer without cache; V is empty for the MLA models). `None` = this session is not supported.
     pub(crate) fn prefix_kv_rows(&self) -> Option<Vec<usize>> {
-        if self.q8 || self.rec.is_some() || self.ds41.is_some() || self.g4_window != 0 || self.ctx == 0 {
+        if self.rec.is_some() || self.ds41.is_some() || self.g4_window != 0 || self.ctx == 0 {
             return None;
         }
         if self.ix.iter().any(|x| !x.is_empty()) {
             return None;
         }
-        if self.gidx.iter().any(|x| !x.is_empty()) || self.kq.iter().chain(self.vq.iter()).any(|x| !x.is_empty()) {
+        if self.gidx.iter().any(|x| !x.is_empty()) {
             return None;
         }
-        let mut rows = Vec::with_capacity(self.k.len() + self.v.len());
-        for t in self.k.iter().chain(self.v.iter()) {
-            if t.len() % self.ctx != 0 {
+        // a session keeps one type only; anything else is not a layout this file knows
+        let other_is_used = if self.q8 { self.k.iter().chain(&self.v).any(|x| !x.is_empty()) } else { self.kq.iter().chain(&self.vq).any(|x| !x.is_empty()) };
+        if other_is_used {
+            return None;
+        }
+        let lens: Vec<(usize, usize)> = if self.q8 { self.kq.iter().chain(&self.vq).map(|t| (t.len(), BLOCK_UNITS)).collect() } else { self.k.iter().chain(&self.v).map(|t| (t.len(), 1)).collect() };
+        let mut rows = Vec::with_capacity(lens.len());
+        for (len, units) in lens {
+            if len % self.ctx != 0 {
                 return None;
             }
-            rows.push(t.len() / self.ctx);
+            rows.push(len / self.ctx * units);
         }
         if rows.iter().all(|&r| r == 0) {
             None
@@ -35,6 +64,15 @@ impl Session {
     pub(crate) fn prefix_kv_export(&self, rows: &[usize], n: usize) -> Vec<u8> {
         let total: usize = rows.iter().map(|r| r * n * 2).sum();
         let mut out = Vec::with_capacity(total);
+        if self.q8 {
+            for (t, &r) in self.kq.iter().chain(self.vq.iter()).zip(rows) {
+                for b in &t[..r / BLOCK_UNITS * n] {
+                    out.extend_from_slice(&b.d.to_le_bytes());
+                    out.extend(b.q.iter().map(|&q| q as u8));
+                }
+            }
+            return out;
+        }
         for (t, &r) in self.k.iter().chain(self.v.iter()).zip(rows) {
             for &x in &t[..r * n] {
                 out.extend_from_slice(&x.to_le_bytes());
@@ -54,6 +92,24 @@ impl Session {
         if data.len() != total {
             return false;
         }
+        if self.q8 {
+            let mut blocks = data.chunks_exact(BLOCK_BYTES);
+            let layers = self.kq.len();
+            for (i, (t, &r)) in self.kq.iter_mut().chain(self.vq.iter_mut()).zip(rows).enumerate() {
+                for (b, src) in t[..r / BLOCK_UNITS * n].iter_mut().zip(&mut blocks) {
+                    if plant(3) && i >= layers {
+                        continue;
+                    }
+                    let mut new = Q8Blk { d: if plant(1) { b.d } else { u16::from_le_bytes([src[0], src[1]]) }, q: b.q };
+                    let keep = if plant(2) { new.q.len() - 1 } else { new.q.len() };
+                    for (q, &x) in new.q[..keep].iter_mut().zip(&src[2..]) {
+                        *q = x as i8;
+                    }
+                    *b = new;
+                }
+            }
+            return true;
+        }
         let mut pos = 0usize;
         for (t, &r) in self.k.iter_mut().chain(self.v.iter_mut()).zip(rows) {
             for x in &mut t[..r * n] {
@@ -66,10 +122,12 @@ impl Session {
 }
 
 impl Model {
-    /// A string that names the architecture and the shape of the model for the key of the prefix cache.
+    /// A string that names the architecture, the shape of the model and the KV type of its sessions, for the keys of the prefix cache
+    /// and of the saved conversations.
     pub(crate) fn prefix_arch(&self) -> String {
         let a = self.gguf.meta.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("?");
         let c = &self.cfg;
-        format!("{a}/{}/{}/{}/{}/{}/{}", c.n_layer, c.n_embd, c.n_head, c.n_kv, c.head_dim, c.n_vocab)
+        let kv = if self.kv_q8.load(std::sync::atomic::Ordering::Relaxed) { "q8_0" } else { "f16" };
+        format!("{a}/{}/{}/{}/{}/{}/{}/kv={kv}", c.n_layer, c.n_embd, c.n_head, c.n_kv, c.head_dim, c.n_vocab)
     }
 }

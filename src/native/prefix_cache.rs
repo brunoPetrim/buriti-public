@@ -80,13 +80,13 @@ fn compute_path() -> String {
     s
 }
 
-/// The key (64 hex characters) of one prefix: format version, model file, session context, adapter set, KV type, architecture, compute
-/// path and the token ids.
+/// The key (64 hex characters) of one prefix: format version, model file, session context, adapter set, architecture (with
+/// the KV type, `Model::prefix_arch`), compute path and the token ids.
 pub(super) fn make_key(identity: &str, ctx: usize, lora_key: u64, arch: &str, tokens: &[u32]) -> String {
     let mut h = Sha256::new();
     h.update(b"buriti-kvp\0");
     h.update(FORMAT_VERSION.to_le_bytes());
-    for part in [identity, arch, "kv=f16", &compute_path()] {
+    for part in [identity, arch, &compute_path()] {
         h.update((part.len() as u64).to_le_bytes());
         h.update(part.as_bytes());
     }
@@ -243,7 +243,7 @@ pub(super) struct Snapshot {
 }
 
 pub(super) fn snapshot(sess: &Session, n_tokens: usize) -> Result<Snapshot, &'static str> {
-    let Some(rows) = sess.prefix_kv_rows() else { return Err("session not supported (q8, recurrent, sliding or no cache)") };
+    let Some(rows) = sess.prefix_kv_rows() else { return Err("session not supported (recurrent, sliding or no cache)") };
     if sess.cache_owner != 1 {
         return Err("cache not written by the CPU");
     }

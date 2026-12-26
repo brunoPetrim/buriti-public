@@ -163,6 +163,21 @@ pub(crate) fn base_weights(arch: &str, seed: u64) -> Vec<(String, usize, usize, 
 
 /// Writes the base model; the seven matrices of each layer have type `mat_ty` (F32 or Q8_0).
 pub(crate) fn write_base(weights: &[(String, usize, usize, Vec<f32>)], mat_ty: u32, arch: &str, path: &std::path::Path) {
+    write_base_heads(weights, mat_ty, arch, path, (H, KVH));
+}
+
+/// The base model with heads twice as wide (32 values, half as many heads: the matrices have the same shapes), the smallest one that
+/// can keep an 8-bit KV cache (`kvq8::eligible`).
+pub(crate) fn model_hd32(arch: &str) -> Model {
+    let files = Files::new("hd32");
+    let p = files.path("m.gguf");
+    write_base_heads(&base_weights(arch, 7), Q8_0, arch, &p, (H / 2, KVH / 2));
+    let m = Model::load_with(&p, false).unwrap();
+    assert_eq!(m.cfg.head_dim, 32);
+    m
+}
+
+fn write_base_heads(weights: &[(String, usize, usize, Vec<f32>)], mat_ty: u32, arch: &str, path: &std::path::Path, heads: (usize, usize)) {
     let mut h = W::default();
     h.str("general.architecture", arch);
     let k = |s: &str| format!("{arch}.{s}");
@@ -170,8 +185,8 @@ pub(crate) fn write_base(weights: &[(String, usize, usize, Vec<f32>)], mat_ty: u
     h.u32(&k("context_length"), 512);
     h.u32(&k("embedding_length"), E as u32);
     h.u32(&k("feed_forward_length"), FF as u32);
-    h.u32(&k("attention.head_count"), H as u32);
-    h.u32(&k("attention.head_count_kv"), KVH as u32);
+    h.u32(&k("attention.head_count"), heads.0 as u32);
+    h.u32(&k("attention.head_count_kv"), heads.1 as u32);
     h.f32(&k("attention.layer_norm_rms_epsilon"), 1e-6);
     h.f32(&k("rope.freq_base"), 10000.0);
     bpe_vocab(&mut h, arch);

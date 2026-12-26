@@ -429,6 +429,9 @@ function parseBenchOutput(text) {
         if (e.n_prompt > 0 && !e.n_gen) { r.pp = e.avg_ts; r.pp_tokens = e.n_prompt; }
         else if (e.n_gen > 0 && !e.n_prompt) { r.tg = e.avg_ts; r.tg_tokens = e.n_gen; }
       }
+      // the back ends the package registered besides its CPU one ("BLAS" is Apple's Accelerate on macOS): present, which is not proof of use
+      const be = arr.map((e) => e.backends).find((x) => typeof x === "string" && x);
+      if (be) r.backends = be.replace(/[^\w ,.+-]/g, "").slice(0, 80);
       if (r.pp !== null || r.tg !== null) return r;
     } catch (_) {}
   }

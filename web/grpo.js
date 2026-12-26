@@ -86,6 +86,12 @@
     return { key: num(run.last_mean) > num(run.first_mean) ? "grp_result" : "grp_result_flat", vars };
   }
 
+  // how many steps each of the two numbers averages: a quarter of the run (the rule of `ends_mean` in src/grpo/mod.rs); one step needs no note
+  function resultNote(run) {
+    const k = Math.floor(num(run && run.steps) / 4);
+    return resultLine(run) && k > 1 ? { key: "grp_result_avg", vars: { k } } : null;
+  }
+
   // the key of the state line and its variables
   function stateKey(run) {
     if (!run) return null;
@@ -115,7 +121,7 @@
     return [r.run, r.status, r.paused_for || "", r.pause_requested ? 1 : 0, r.step, (r.rows || []).length, r.error || "", r.adapter_id || ""].join("|");
   }
 
-  const Logic = { FALLBACK, clampNum, fmtDur, fmt3, isActive, whyNotStart, startBody, tableRows, resultLine, stateKey, progressPct, announceRun, runSig, baseName, sub };
+  const Logic = { FALLBACK, clampNum, fmtDur, fmt3, isActive, whyNotStart, startBody, tableRows, resultLine, resultNote, stateKey, progressPct, announceRun, runSig, baseName, sub };
   if (typeof module !== "undefined" && module.exports) { module.exports = Logic; return; }
 
   // ============================================================================================ the screen
@@ -299,7 +305,7 @@
         kids.push(h("div", { class: "grp-tablebox", tabindex: "0", role: "group", "aria-label": T("grp_table_caption") }, tb));
       }
       const line = resultLine(r);
-      if (line) kids.push(h("p", { class: "grp-state", id: "grp-result" }, T(line.key, line.vars)), h("p", { class: "hint grp-note", id: "grp-where" }, T("grp_where")));
+      if (line) kids.push(h("p", { class: "grp-state", id: "grp-result" }, T(line.key, line.vars)), resultNote(r) ? h("p", { class: "hint grp-note" }, T("grp_result_avg", resultNote(r).vars)) : "", h("p", { class: "hint grp-note", id: "grp-where" }, T("grp_where")));
     }
     b.replaceChildren(...kids);
   }

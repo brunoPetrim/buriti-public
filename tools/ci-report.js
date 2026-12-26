@@ -904,6 +904,43 @@ function renderBlock(r) {
   return { body, md, block: [BEGIN, body, SEP, md.trimEnd(), end].join("\n") + "\n" };
 }
 
+// ---------- the short report in the job's notices
+// The log of a job needs a login with admin rights; its notices are public. The runner keeps 10 notices per step and 4096 characters per message.
+const NOTICE_MAX = 9, NOTICE_CHARS = 3800;
+/** The markdown without what is the same in every run (what is not covered, downloads that were verified, groups and steps that passed). */
+function digest(md) {
+  const keep = [], alert = [];
+  let skip = false;
+  for (const line of md.split("\n")) {
+    if (/^#/.test(line)) skip = /^## NOT covered/.test(line);
+    else if (/^Not covered by this workflow/.test(line)) skip = true;
+    if (skip || !line.trim() || /^\|[-| ]+\|$/.test(line)) continue;
+    if (/^\| [^|]+ \| (ok \| 0|not run) \|/.test(line) || /^\| [^|]+: [^|]+ \| ok \| \d+ \| 0 \|/.test(line)) continue;
+    if (/^- .*: verified \(|^- disk |^ *- pass: |^- note: |^Probably skipped for lack|: not run; no result file|^\*\*SHARED NOISY|^- [^:]+ \[(text\d+|chat|pos 0 only)\b[^\]]*\]: positions /.test(line)) continue;
+    const l = line.replace(/^\| /, "").replace(/ \|$/, "").replace(/ \| /g, ", ").slice(0, 700);
+    keep.push(l);
+    if (/\bFAIL(ED)?\b|\| failed \||panicked|diverges_early|did not finish|DID NOT CHECK|mismatch/i.test(line) && !/^\| (group|binary|phase) \| status \|/.test(line) && !/\b0 failed\b/.test(line)) alert.push(l);
+  }
+  // a heading with nothing left under it says nothing
+  const body = keep.filter((l, i) => !/^#{2,3} /.test(l) || (keep[i + 1] !== undefined && !/^## /.test(keep[i + 1])));
+  return { alert, body };
+}
+/** The `::notice` lines of a report. What needs attention comes first, so a cut never hides it; a cut is said. */
+function noticeLines(md, max = NOTICE_MAX, chars = NOTICE_CHARS) {
+  const { alert, body } = digest(md);
+  const lines = [alert.length ? "NEEDS ATTENTION (" + alert.length + " lines):" : "Nothing marked as failed.", ...alert.slice(0, 40), "---", ...body];
+  const parts = [""];
+  for (const l of lines) {
+    if (parts[parts.length - 1].length + l.length + 1 > chars) parts.push("");
+    parts[parts.length - 1] += l + "\n";
+  }
+  const cut = parts.length > max;
+  const out = parts.slice(0, max);
+  if (cut) out[max - 1] += "(cut: the rest is only in the log)\n";
+  const esc = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  return out.map((t, i) => `::notice title=Buriti report ${i + 1} of ${out.length}::${esc(t.trimEnd())}`);
+}
+
 // ---------- verification of a pasted block
 function verifyBlock(text) {
   const lines = stripAnsi(text).split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, "").replace(/\s+$/, ""));
@@ -950,6 +987,7 @@ function cmdReport(outDir) {
   fs.writeFileSync(path.join(outDir, "report.md"), md);
   fs.writeFileSync(path.join(outDir, "report.txt"), block);
   process.stdout.write("\n" + block);
+  if (process.env.GITHUB_ACTIONS === "true") process.stdout.write(noticeLines(md).join("\n") + "\n");
   if (process.env.GITHUB_STEP_SUMMARY) {
     const extra = `\n<details><summary>Full block to paste back (between the markers; the same text is in report.txt of the artifact)</summary>\n\n\`\`\`text\n${block}\`\`\`\n\n</details>\n`;
     try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + extra); } catch (e) { console.log("[ci-report] could not write the job summary: " + e.message); }
@@ -994,7 +1032,7 @@ function selfTest() {
   console.log("ci-report self-test: ok");
 }
 
-module.exports = { REAL_PHASES, dispatchInputs, parseBenchRepack, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, verifyBlock, BEGIN, SEP };
+module.exports = { REAL_PHASES, dispatchInputs, parseBenchRepack, parseRealLog, parseTsv, parseNodeTests, parseCargoTest, parseBench, validations, buildReport, renderBlock, renderMd, digest, noticeLines, verifyBlock, BEGIN, SEP };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

@@ -510,7 +510,14 @@ async fn adapter_use(State(st): State<Shared>, headers: HeaderMap, Json(b): Json
             // the adapter must fit the model that is selected now: the reason comes back as it does in the adapters card
             let s = crate::fallback::effective(&st.engines, &*st.settings.read().await);
             let (paths, p2) = (st.paths.clone(), path.clone());
-            tokio::task::spawn_blocking(move || crate::lora_api::check(&s, &paths, &p2)).await.map_err(join_err)?.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            // an adapter of another base model is told as that, not as the first tensor that does not fit
+            let base = job::adapter_meta(&st.paths.home, &id).and_then(|m| m["base_name"].as_str().map(str::to_string));
+            let selected = std::path::Path::new(&s.model_path).file_name().map(|n| n.to_string_lossy().into_owned());
+            let other_base = base.is_some() && base != selected;
+            tokio::task::spawn_blocking(move || crate::lora_api::check(&s, &paths, &p2)).await.map_err(join_err)?.map_err(|e| {
+                let e = if other_base { crate::errcode::coded("err_teach_adapter_base", &[], "This adapter was trained on another model. Choose the model it was trained on.") } else { e };
+                (StatusCode::BAD_REQUEST, e)
+            })?;
             Some(path)
         }
     };

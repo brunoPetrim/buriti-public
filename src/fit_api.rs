@@ -78,8 +78,13 @@ impl FitContext {
         (self.ram_total_mb, self.ram_available_mb) = fit::machine_ram(0);
     }
 
+    /// The machine as the verdict of `spec` sees it (what other parts of Buriti will take is reserved).
+    pub(crate) fn machine(&self, spec: &ModelSpec, paths: &crate::config::Paths) -> Machine {
+        Machine { ram_total_mb: self.ram_total_mb, ram_available_mb: self.ram_available_mb, gpu: self.gpu.clone(), reserved_mb: fit::reserved_mb(&self.settings, paths, spec, self.ctx) }
+    }
+
     pub fn eval(&self, spec: &ModelSpec, paths: &crate::config::Paths) -> fit::FitResult {
-        let m = Machine { ram_total_mb: self.ram_total_mb, ram_available_mb: self.ram_available_mb, gpu: self.gpu.clone(), reserved_mb: fit::reserved_mb(&self.settings, paths, spec, self.ctx) };
+        let m = self.machine(spec, paths);
         // the 8-bit KV cache (D198) belongs to the own engine; llama.cpp's plan stays f16
         let spec = if self.engine == EngineKind::Native { spec.clone().with_kv_type(&self.settings.kv_type) } else { spec.clone() };
         fit::fit(&spec, self.ctx, &m, self.engine, self.processor)

@@ -254,6 +254,7 @@ async fn rig_with(mode: Mode, step_ms: u64) -> Rig {
     });
     let runner = FakeRunner::new(mode, step_ms);
     child::OVERRIDES.lock().unwrap().push((port, runner.clone()));
+    api::forget_port(port);
     let st = state.clone();
     tokio::spawn(async move {
         let _ = axum::serve(listener, router(st)).await;
@@ -410,6 +411,20 @@ async fn a56_a_run_learns_and_leaves_one_new_adapter() {
     assert_ne!(id, id2);
     assert_eq!(r.adapters().len(), 2);
     assert_eq!(std::fs::read_to_string(&file1).unwrap(), "fake adapter of run 1", "the first adapter was overwritten");
+}
+
+/// Seen in the CI (Linux, 2026-12-26): the system gave the port of a finished test to the next one, and the run got the fake trainer of the
+/// finished test, the one that panics.
+#[test]
+fn a61_a_port_used_again_gets_the_newest_runner() {
+    let port = 1; // no server of a test ever listens here
+    let (old, new) = (FakeRunner::new(Mode::Panic, 1), FakeRunner::new(Mode::Learn, 1));
+    child::OVERRIDES.lock().unwrap().push((port, old.clone()));
+    child::OVERRIDES.lock().unwrap().push((port, new.clone()));
+    let got = child::runner_for(port);
+    child::OVERRIDES.lock().unwrap().retain(|(p, _)| *p != port);
+    let is = |r: &Arc<FakeRunner>| std::ptr::eq(Arc::as_ptr(&got) as *const u8, Arc::as_ptr(r) as *const u8);
+    assert!(is(&new) && !is(&old), "the runner of a finished test was used");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

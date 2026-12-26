@@ -120089,3 +120089,338 @@ const I18N164 = {
   },
 };
 for (const [lang, extra] of Object.entries(I18N164)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-26: 4 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N165 = {
+  "en": {
+    "mem_q8_offer": "Stored in 8 bits it would take {q8}, with the same context. The answers become slightly approximate.",
+    "mem_q8_short": "This model is short of memory on this computer. Storing the cache in 8 bits would help: {q8} instead of {now}, with the same context. The answers become slightly approximate.",
+    "mem_q8_go": "Open this setting",
+    "err_fit_hint_kv_q8": "With the 8-bit conversation memory (Settings, KV cache type, q8_0) it would need about {0} of the {1}, with the same context. The answers become slightly approximate."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N165)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-26: 4 text(s) translated by tools/round.js i18n-merge
+const I18N166 = {
+  "en": {
+    "mem_q8_offer": "Stored in 8 bits it would take {q8}, with the same context. The answers become slightly approximate.",
+    "mem_q8_short": "This model is short of memory on this computer. Storing the cache in 8 bits would help: {q8} instead of {now}, with the same context. The answers become slightly approximate.",
+    "mem_q8_go": "Open this setting",
+    "err_fit_hint_kv_q8": "With the 8-bit conversation memory (Settings, KV cache type, q8_0) it would need about {0} of the {1}, with the same context. The answers become slightly approximate."
+  },
+  "am": {
+    "mem_q8_offer": "በ8 ቢት ቢከማች በተመሳሳይ አውድ {q8} ይወስዳል። መልሶቹ በትንሹ ግምታዊ ይሆናሉ።",
+    "mem_q8_short": "ለዚህ ሞዴል የዚህ ኮምፒውተር ማህደረ ትውስታ አይበቃም። ካሹን በ8 ቢት ማከማቸት ይረዳል፦ በተመሳሳይ አውድ ከ{now} ይልቅ {q8}። መልሶቹ በትንሹ ግምታዊ ይሆናሉ።",
+    "mem_q8_go": "ይህን ቅንብር ክፈት",
+    "err_fit_hint_kv_q8": "በ8 ቢት የውይይት ማህደረ ትውስታ (ቅንብሮች፣ የKV cache አይነት፣ q8_0) በተመሳሳይ አውድ ከ{1} ውስጥ ወደ {0} ገደማ ያስፈልገዋል። መልሶቹ በትንሹ ግምታዊ ይሆናሉ።"
+  },
+  "ar": {
+    "mem_q8_offer": "لو خُزّنت بدقة 8 بت لشغلت {q8} مع السياق نفسه. تصبح الإجابات تقريبية قليلًا.",
+    "mem_q8_short": "الذاكرة في هذا الحاسوب لا تكفي هذا النموذج. تخزين الذاكرة المؤقتة بدقة 8 بت يساعد: {q8} بدلًا من {now}، مع السياق نفسه. تصبح الإجابات تقريبية قليلًا.",
+    "mem_q8_go": "فتح هذا الإعداد",
+    "err_fit_hint_kv_q8": "مع ذاكرة المحادثة بدقة 8 بت (الإعدادات، نوع KV cache، q8_0) سيحتاج إلى نحو {0} من {1}، مع السياق نفسه. تصبح الإجابات تقريبية قليلًا."
+  },
+  "bn": {
+    "mem_q8_offer": "৮ বিটে রাখলে একই প্রসঙ্গে এটি {q8} নেবে। উত্তরগুলো সামান্য আনুমানিক হয়ে যায়।",
+    "mem_q8_short": "এই কম্পিউটারে এই মডেলের জন্য মেমরি কম। ক্যাশ ৮ বিটে রাখলে সুবিধা হবে: একই প্রসঙ্গে {now}-এর বদলে {q8}। উত্তরগুলো সামান্য আনুমানিক হয়ে যায়।",
+    "mem_q8_go": "এই সেটিংটি খুলুন",
+    "err_fit_hint_kv_q8": "৮ বিটের কথোপকথন মেমরি (সেটিংস, KV cache-এর ধরন, q8_0) দিয়ে একই প্রসঙ্গে {1}-এর মধ্যে প্রায় {0} লাগবে। উত্তরগুলো সামান্য আনুমানিক হয়ে যায়।"
+  },
+  "de": {
+    "mem_q8_offer": "Mit 8 Bit gespeichert würde er {q8} belegen, bei gleichem Kontext. Die Antworten werden leicht angenähert.",
+    "mem_q8_short": "Für dieses Modell ist der Speicher auf diesem Computer knapp. Den Cache mit 8 Bit zu speichern würde helfen: {q8} statt {now}, bei gleichem Kontext. Die Antworten werden leicht angenähert.",
+    "mem_q8_go": "Diese Einstellung öffnen",
+    "err_fit_hint_kv_q8": "Mit dem 8-Bit-Gesprächsspeicher (Einstellungen, KV-Cache-Typ, q8_0) würde es etwa {0} von {1} brauchen, bei gleichem Kontext. Die Antworten werden leicht angenähert."
+  },
+  "es": {
+    "mem_q8_offer": "Guardada en 8 bits ocuparía {q8}, con el mismo contexto. Las respuestas pasan a ser ligeramente aproximadas.",
+    "mem_q8_short": "A este modelo le falta memoria en este ordenador. Guardar la caché en 8 bits ayudaría: {q8} en lugar de {now}, con el mismo contexto. Las respuestas pasan a ser ligeramente aproximadas.",
+    "mem_q8_go": "Abrir este ajuste",
+    "err_fit_hint_kv_q8": "Con la memoria de la conversación en 8 bits (Ajustes, Tipo de KV cache, q8_0) necesitaría unos {0} de los {1}, con el mismo contexto. Las respuestas pasan a ser ligeramente aproximadas."
+  },
+  "fil": {
+    "mem_q8_offer": "Kung naka-store sa 8 bit, kukuha ito ng {q8}, sa parehong konteksto. Bahagyang nagiging tantiya ang mga sagot.",
+    "mem_q8_short": "Kulang ang memory ng computer na ito para sa modelong ito. Makakatulong ang pag-store ng cache sa 8 bit: {q8} sa halip na {now}, sa parehong konteksto. Bahagyang nagiging tantiya ang mga sagot.",
+    "mem_q8_go": "Buksan ang setting na ito",
+    "err_fit_hint_kv_q8": "Sa 8-bit na memory ng usapan (Mga Setting, Uri ng KV cache, q8_0), mangangailangan ito ng mga {0} sa {1}, sa parehong konteksto. Bahagyang nagiging tantiya ang mga sagot."
+  },
+  "fr": {
+    "mem_q8_offer": "Stocké sur 8 bits, il prendrait {q8}, avec le même contexte. Les réponses deviennent légèrement approximatives.",
+    "mem_q8_short": "Ce modèle manque de mémoire sur cet ordinateur. Stocker le cache sur 8 bits aiderait : {q8} au lieu de {now}, avec le même contexte. Les réponses deviennent légèrement approximatives.",
+    "mem_q8_go": "Ouvrir ce réglage",
+    "err_fit_hint_kv_q8": "Avec la mémoire de conversation sur 8 bits (Paramètres, Type de KV cache, q8_0), il faudrait environ {0} sur {1}, avec le même contexte. Les réponses deviennent légèrement approximatives."
+  },
+  "ha": {
+    "mem_q8_offer": "Idan an adana shi a bit 8 zai ɗauki {q8}, da mahallin iri ɗaya. Amsoshin za su zama na kusanci kaɗan.",
+    "mem_q8_short": "Ƙwaƙwalwar wannan kwamfuta ba ta isa ga wannan samfurin ba. Adana cache a bit 8 zai taimaka: {q8} maimakon {now}, da mahallin iri ɗaya. Amsoshin za su zama na kusanci kaɗan.",
+    "mem_q8_go": "Buɗe wannan saitin",
+    "err_fit_hint_kv_q8": "Da ƙwaƙwalwar tattaunawa ta bit 8 (Saituna, Nau'in KV cache, q8_0) zai buƙaci kusan {0} daga cikin {1}, da mahallin iri ɗaya. Amsoshin za su zama na kusanci kaɗan."
+  },
+  "hi": {
+    "mem_q8_offer": "8 बिट में रखने पर यह उसी संदर्भ के साथ {q8} लेगा। जवाब थोड़े अनुमानित हो जाते हैं।",
+    "mem_q8_short": "इस कंप्यूटर पर इस मॉडल के लिए मेमोरी कम है। कैश को 8 बिट में रखने से मदद मिलेगी: उसी संदर्भ के साथ {now} की जगह {q8}। जवाब थोड़े अनुमानित हो जाते हैं।",
+    "mem_q8_go": "यह सेटिंग खोलें",
+    "err_fit_hint_kv_q8": "8 बिट की बातचीत मेमोरी (सेटिंग्स, KV cache का प्रकार, q8_0) के साथ इसे {1} में से लगभग {0} चाहिए होगा, उसी संदर्भ के साथ। जवाब थोड़े अनुमानित हो जाते हैं।"
+  },
+  "ht": {
+    "mem_q8_offer": "Si li estoke sou 8 bit, li t ap pran {q8}, ak menm kontèks la. Repons yo vin yon ti jan apwoksimatif.",
+    "mem_q8_short": "Modèl sa a manke memwa sou òdinatè sa a. Estoke kach la sou 8 bit t ap ede: {q8} olye {now}, ak menm kontèks la. Repons yo vin yon ti jan apwoksimatif.",
+    "mem_q8_go": "Louvri paramèt sa a",
+    "err_fit_hint_kv_q8": "Ak memwa konvèsasyon an sou 8 bit (Paramèt, Kalite KV cache, q8_0), li t ap bezwen anviwon {0} sou {1}, ak menm kontèks la. Repons yo vin yon ti jan apwoksimatif."
+  },
+  "id": {
+    "mem_q8_offer": "Jika disimpan dalam 8 bit, ukurannya {q8}, dengan konteks yang sama. Jawaban menjadi sedikit kurang persis.",
+    "mem_q8_short": "Memori komputer ini kurang untuk model ini. Menyimpan cache dalam 8 bit akan membantu: {q8}, bukan {now}, dengan konteks yang sama. Jawaban menjadi sedikit kurang persis.",
+    "mem_q8_go": "Buka pengaturan ini",
+    "err_fit_hint_kv_q8": "Dengan memori percakapan 8 bit (Pengaturan, Jenis KV cache, q8_0) model ini memerlukan sekitar {0} dari {1}, dengan konteks yang sama. Jawaban menjadi sedikit kurang persis."
+  },
+  "ig": {
+    "mem_q8_offer": "Ọ bụrụ na e debe ya na bit 8, ọ ga-ewe {q8}, n'otu ọnọdụ ahụ. Azịza ga-adịtụ ka atụmatụ.",
+    "mem_q8_short": "Ebe nchekwa nke kọmputa a ezughị maka modelu a. Idebe cache na bit 8 ga-enyere aka: {q8} kama {now}, n'otu ọnọdụ ahụ. Azịza ga-adịtụ ka atụmatụ.",
+    "mem_q8_go": "Mepee ntọala a",
+    "err_fit_hint_kv_q8": "Site na ebe nchekwa mkparịta ụka nke bit 8 (Ntọala, Ụdị KV cache, q8_0) ọ ga-achọ ihe dịka {0} n'ime {1}, n'otu ọnọdụ ahụ. Azịza ga-adịtụ ka atụmatụ."
+  },
+  "it": {
+    "mem_q8_offer": "Salvata a 8 bit occuperebbe {q8}, con lo stesso contesto. Le risposte diventano leggermente approssimate.",
+    "mem_q8_short": "A questo modello manca memoria su questo computer. Salvare la cache a 8 bit aiuterebbe: {q8} invece di {now}, con lo stesso contesto. Le risposte diventano leggermente approssimate.",
+    "mem_q8_go": "Apri questa impostazione",
+    "err_fit_hint_kv_q8": "Con la memoria della conversazione a 8 bit (Impostazioni, Tipo di KV cache, q8_0) servirebbero circa {0} su {1}, con lo stesso contesto. Le risposte diventano leggermente approssimate."
+  },
+  "ja": {
+    "mem_q8_offer": "8 ビットで保存すると、同じコンテキストのまま {q8} になります。回答はわずかに近似的になります。",
+    "mem_q8_short": "このコンピューターでは、このモデルのメモリが足りません。キャッシュを 8 ビットで保存すると改善します。同じコンテキストのまま {now} が {q8} になります。回答はわずかに近似的になります。",
+    "mem_q8_go": "この設定を開く",
+    "err_fit_hint_kv_q8": "会話メモリを 8 ビットにすると（設定、KVキャッシュの種類、q8_0）、同じコンテキストのまま {1} のうち約 {0} で済みます。回答はわずかに近似的になります。"
+  },
+  "km": {
+    "mem_q8_offer": "បើរក្សាទុកជា 8 ប៊ីត វានឹងប្រើ {q8} ដោយបរិបទដដែល។ ចម្លើយនឹងក្លាយជាប្រហាក់ប្រហែលបន្តិច។",
+    "mem_q8_short": "កុំព្យូទ័រនេះខ្វះអង្គចងចាំសម្រាប់ម៉ូដែលនេះ។ ការរក្សាទុកឃ្លាំងសម្ងាត់ជា 8 ប៊ីតនឹងជួយបាន៖ {q8} ជំនួស {now} ដោយបរិបទដដែល។ ចម្លើយនឹងក្លាយជាប្រហាក់ប្រហែលបន្តិច។",
+    "mem_q8_go": "បើកការកំណត់នេះ",
+    "err_fit_hint_kv_q8": "ជាមួយអង្គចងចាំការសន្ទនា 8 ប៊ីត (ការកំណត់, ប្រភេទ KV cache, q8_0) វានឹងត្រូវការប្រហែល {0} ក្នុងចំណោម {1} ដោយបរិបទដដែល។ ចម្លើយនឹងក្លាយជាប្រហាក់ប្រហែលបន្តិច។"
+  },
+  "ko": {
+    "mem_q8_offer": "8비트로 저장하면 같은 컨텍스트에서 {q8}를 차지합니다. 답변이 약간 근사적으로 바뀝니다.",
+    "mem_q8_short": "이 컴퓨터에는 이 모델에 필요한 메모리가 부족합니다. 캐시를 8비트로 저장하면 도움이 됩니다. 같은 컨텍스트에서 {now} 대신 {q8}를 사용합니다. 답변이 약간 근사적으로 바뀝니다.",
+    "mem_q8_go": "이 설정 열기",
+    "err_fit_hint_kv_q8": "8비트 대화 메모리(설정, KV cache 유형, q8_0)를 쓰면 같은 컨텍스트에서 {1} 중 약 {0}가 필요합니다. 답변이 약간 근사적으로 바뀝니다."
+  },
+  "ms": {
+    "mem_q8_offer": "Jika disimpan dalam 8 bit, ia mengambil {q8}, dengan konteks yang sama. Jawapan menjadi sedikit anggaran.",
+    "mem_q8_short": "Memori komputer ini tidak cukup untuk model ini. Menyimpan cache dalam 8 bit akan membantu: {q8} dan bukannya {now}, dengan konteks yang sama. Jawapan menjadi sedikit anggaran.",
+    "mem_q8_go": "Buka tetapan ini",
+    "err_fit_hint_kv_q8": "Dengan memori perbualan 8 bit (Tetapan, Jenis KV cache, q8_0) model ini memerlukan kira-kira {0} daripada {1}, dengan konteks yang sama. Jawapan menjadi sedikit anggaran."
+  },
+  "nl": {
+    "mem_q8_offer": "In 8 bits opgeslagen zou hij {q8} innemen, met dezelfde context. De antwoorden worden licht benaderd.",
+    "mem_q8_short": "Dit model heeft op deze computer te weinig geheugen. De cache in 8 bits opslaan zou helpen: {q8} in plaats van {now}, met dezelfde context. De antwoorden worden licht benaderd.",
+    "mem_q8_go": "Deze instelling openen",
+    "err_fit_hint_kv_q8": "Met het 8-bits gespreksgeheugen (Instellingen, KV-cachetype, q8_0) zou het ongeveer {0} van de {1} nodig hebben, met dezelfde context. De antwoorden worden licht benaderd."
+  },
+  "om": {
+    "mem_q8_offer": "Bit 8 tiin yoo kuufame {q8} fudhata, haala walfakkaataadhaan. Deebiiwwan xiqqoo tilmaamaan dhihoo ta'u.",
+    "mem_q8_short": "Yaadannoon kompiitara kanaa moodeela kanaaf hin ga'u. Kaashii bit 8 tiin kuusuun ni gargaara: {now} irra {q8}, haala walfakkaataadhaan. Deebiiwwan xiqqoo tilmaamaan dhihoo ta'u.",
+    "mem_q8_go": "Qindaa'ina kana bani",
+    "err_fit_hint_kv_q8": "Yaadannoo haasaa bit 8 (Qindaa'inoota, Gosa KV cache, q8_0) waliin {1} keessaa gara {0} barbaada, haala walfakkaataadhaan. Deebiiwwan xiqqoo tilmaamaan dhihoo ta'u."
+  },
+  "pa": {
+    "mem_q8_offer": "8 ਬਿੱਟ ਵਿੱਚ ਸਟੋਰ ਕਰਨ ਤੇ ਇਹ ਉਸੇ ਸੰਦਰਭ ਨਾਲ {q8} ਲਵੇਗਾ। ਜਵਾਬ ਥੋੜ੍ਹੇ ਅੰਦਾਜ਼ਨ ਹੋ ਜਾਂਦੇ ਹਨ।",
+    "mem_q8_short": "ਇਸ ਕੰਪਿਊਟਰ ਤੇ ਇਸ ਮਾਡਲ ਲਈ ਮੈਮੋਰੀ ਘੱਟ ਹੈ। ਕੈਸ਼ ਨੂੰ 8 ਬਿੱਟ ਵਿੱਚ ਸਟੋਰ ਕਰਨ ਨਾਲ ਮਦਦ ਮਿਲੇਗੀ: ਉਸੇ ਸੰਦਰਭ ਨਾਲ {now} ਦੀ ਥਾਂ {q8}। ਜਵਾਬ ਥੋੜ੍ਹੇ ਅੰਦਾਜ਼ਨ ਹੋ ਜਾਂਦੇ ਹਨ।",
+    "mem_q8_go": "ਇਹ ਸੈਟਿੰਗ ਖੋਲ੍ਹੋ",
+    "err_fit_hint_kv_q8": "8 ਬਿੱਟ ਦੀ ਗੱਲਬਾਤ ਮੈਮੋਰੀ (ਸੈਟਿੰਗਾਂ, KV cache ਦੀ ਕਿਸਮ, q8_0) ਨਾਲ ਇਸਨੂੰ {1} ਵਿੱਚੋਂ ਲਗਭਗ {0} ਚਾਹੀਦਾ ਹੋਵੇਗਾ, ਉਸੇ ਸੰਦਰਭ ਨਾਲ। ਜਵਾਬ ਥੋੜ੍ਹੇ ਅੰਦਾਜ਼ਨ ਹੋ ਜਾਂਦੇ ਹਨ।"
+  },
+  "pap": {
+    "mem_q8_offer": "Wardá den 8 bit e lo okupá {q8}, ku e mesun konteksto. E kontestanan ta bira un poko aproksimá.",
+    "mem_q8_short": "E modelo aki tin falta di memoria riba e kòmpiuter aki. Warda e cache den 8 bit lo yuda: {q8} na lugá di {now}, ku e mesun konteksto. E kontestanan ta bira un poko aproksimá.",
+    "mem_q8_go": "Habri e konfigurashon aki",
+    "err_fit_hint_kv_q8": "Ku e memoria di kombersashon den 8 bit (Konfigurashon, Tipo di KV cache, q8_0) e lo mester di mas o ménos {0} di e {1}, ku e mesun konteksto. E kontestanan ta bira un poko aproksimá."
+  },
+  "pl": {
+    "mem_q8_offer": "Zapisana w 8 bitach zajęłaby {q8}, przy tym samym kontekście. Odpowiedzi stają się nieco przybliżone.",
+    "mem_q8_short": "Temu modelowi brakuje pamięci na tym komputerze. Zapisanie pamięci podręcznej w 8 bitach pomogłoby: {q8} zamiast {now}, przy tym samym kontekście. Odpowiedzi stają się nieco przybliżone.",
+    "mem_q8_go": "Otwórz to ustawienie",
+    "err_fit_hint_kv_q8": "Z 8-bitową pamięcią rozmowy (Ustawienia, Typ KV cache, q8_0) potrzeba by około {0} z {1}, przy tym samym kontekście. Odpowiedzi stają się nieco przybliżone."
+  },
+  "pt": {
+    "mem_q8_offer": "Guardado em 8 bits, ele ocuparia {q8}, com o mesmo contexto. As respostas ficam ligeiramente aproximadas.",
+    "mem_q8_short": "Falta memória neste computador para este modelo. Guardar o cache em 8 bits ajudaria: {q8} em vez de {now}, com o mesmo contexto. As respostas ficam ligeiramente aproximadas.",
+    "mem_q8_go": "Abrir esta configuração",
+    "err_fit_hint_kv_q8": "Com a memória da conversa em 8 bits (Configurações, Tipo do KV cache, q8_0), precisaria de cerca de {0} dos {1}, com o mesmo contexto. As respostas ficam ligeiramente aproximadas."
+  },
+  "ro": {
+    "mem_q8_offer": "Stocată pe 8 biți ar ocupa {q8}, cu același context. Răspunsurile devin ușor aproximative.",
+    "mem_q8_short": "Acestui model îi lipsește memorie pe acest computer. Stocarea memoriei cache pe 8 biți ar ajuta: {q8} în loc de {now}, cu același context. Răspunsurile devin ușor aproximative.",
+    "mem_q8_go": "Deschide această setare",
+    "err_fit_hint_kv_q8": "Cu memoria conversației pe 8 biți (Setări, Tipul KV cache, q8_0) ar avea nevoie de aproximativ {0} din {1}, cu același context. Răspunsurile devin ușor aproximative."
+  },
+  "ru": {
+    "mem_q8_offer": "При хранении в 8 битах он занял бы {q8} с тем же контекстом. Ответы становятся слегка приближёнными.",
+    "mem_q8_short": "Этой модели не хватает памяти на этом компьютере. Хранение кэша в 8 битах помогло бы: {q8} вместо {now}, с тем же контекстом. Ответы становятся слегка приближёнными.",
+    "mem_q8_go": "Открыть эту настройку",
+    "err_fit_hint_kv_q8": "С 8-битной памятью разговора (Настройки, Тип KV cache, q8_0) потребовалось бы около {0} из {1}, с тем же контекстом. Ответы становятся слегка приближёнными."
+  },
+  "sn": {
+    "mem_q8_offer": "Ikachengetwa mu8 bits yaizotora {q8}, nechirevo chimwe chete. Mhinduro dzinova dzekufungidzira zvishoma.",
+    "mem_q8_short": "Ndangariro yekombiyuta ino haina kukwana kumodeli iyi. Kuchengeta cache mu8 bits kwaizobatsira: {q8} panzvimbo pe{now}, nechirevo chimwe chete. Mhinduro dzinova dzekufungidzira zvishoma.",
+    "mem_q8_go": "Vhura chirongwa ichi",
+    "err_fit_hint_kv_q8": "Nendangariro yehurukuro ye8 bits (Zvirongwa, Rudzi rwe-KV cache, q8_0) yaizoda inenge {0} pa{1}, nechirevo chimwe chete. Mhinduro dzinova dzekufungidzira zvishoma."
+  },
+  "sw": {
+    "mem_q8_offer": "Ikihifadhiwa kwa biti 8 ingechukua {q8}, kwa muktadha uleule. Majibu yanakuwa ya kukadiria kidogo.",
+    "mem_q8_short": "Kumbukumbu ya kompyuta hii haitoshi kwa modeli hii. Kuhifadhi akiba kwa biti 8 kungesaidia: {q8} badala ya {now}, kwa muktadha uleule. Majibu yanakuwa ya kukadiria kidogo.",
+    "mem_q8_go": "Fungua mpangilio huu",
+    "err_fit_hint_kv_q8": "Kwa kumbukumbu ya mazungumzo ya biti 8 (Mipangilio, Aina ya KV cache, q8_0) ingehitaji takriban {0} kati ya {1}, kwa muktadha uleule. Majibu yanakuwa ya kukadiria kidogo."
+  },
+  "th": {
+    "mem_q8_offer": "หากเก็บเป็น 8 บิต จะใช้ {q8} โดยบริบทเท่าเดิม คำตอบจะเป็นค่าประมาณเล็กน้อย",
+    "mem_q8_short": "หน่วยความจำของคอมพิวเตอร์นี้ไม่พอสำหรับโมเดลนี้ การเก็บแคชเป็น 8 บิตจะช่วยได้: {q8} แทน {now} โดยบริบทเท่าเดิม คำตอบจะเป็นค่าประมาณเล็กน้อย",
+    "mem_q8_go": "เปิดการตั้งค่านี้",
+    "err_fit_hint_kv_q8": "หากใช้หน่วยความจำการสนทนาแบบ 8 บิต (การตั้งค่า, ชนิดของ KV cache, q8_0) จะต้องใช้ประมาณ {0} จาก {1} โดยบริบทเท่าเดิม คำตอบจะเป็นค่าประมาณเล็กน้อย"
+  },
+  "ur": {
+    "mem_q8_offer": "8 بٹ میں محفوظ ہو تو اسی سیاق کے ساتھ یہ {q8} لے گا۔ جوابات قدرے تخمینی ہو جاتے ہیں۔",
+    "mem_q8_short": "اس کمپیوٹر پر اس ماڈل کے لیے میموری کم ہے۔ کیش کو 8 بٹ میں محفوظ کرنے سے مدد ملے گی: اسی سیاق کے ساتھ {now} کے بجائے {q8}۔ جوابات قدرے تخمینی ہو جاتے ہیں۔",
+    "mem_q8_go": "یہ ترتیب کھولیں",
+    "err_fit_hint_kv_q8": "8 بٹ گفتگو میموری (ترتیبات، KV cache کی قسم، q8_0) کے ساتھ اسے {1} میں سے تقریباً {0} درکار ہوں گے، اسی سیاق کے ساتھ۔ جوابات قدرے تخمینی ہو جاتے ہیں۔"
+  },
+  "vi": {
+    "mem_q8_offer": "Nếu lưu ở 8 bit, nó sẽ chiếm {q8}, với cùng ngữ cảnh. Câu trả lời sẽ hơi mang tính gần đúng.",
+    "mem_q8_short": "Máy tính này thiếu bộ nhớ cho mô hình này. Lưu bộ nhớ đệm ở 8 bit sẽ giúp ích: {q8} thay vì {now}, với cùng ngữ cảnh. Câu trả lời sẽ hơi mang tính gần đúng.",
+    "mem_q8_go": "Mở cài đặt này",
+    "err_fit_hint_kv_q8": "Với bộ nhớ hội thoại 8 bit (Cài đặt, Loại KV cache, q8_0), mô hình sẽ cần khoảng {0} trong {1}, với cùng ngữ cảnh. Câu trả lời sẽ hơi mang tính gần đúng."
+  },
+  "yo": {
+    "mem_q8_offer": "Tí a bá pa á mọ́ ní bíìtì 8, yóò gba {q8}, pẹ̀lú àyíká ọ̀rọ̀ kan náà. Àwọn ìdáhùn á di ìsúnmọ́ díẹ̀.",
+    "mem_q8_short": "Ìrántí kọ̀ǹpútà yìí kò tó fún módẹ́lì yìí. Pípa kásẹ̀ mọ́ ní bíìtì 8 yóò ṣèrànwọ́: {q8} dípò {now}, pẹ̀lú àyíká ọ̀rọ̀ kan náà. Àwọn ìdáhùn á di ìsúnmọ́ díẹ̀.",
+    "mem_q8_go": "Ṣí ètò yìí",
+    "err_fit_hint_kv_q8": "Pẹ̀lú ìrántí ìbánisọ̀rọ̀ bíìtì 8 (Ètò, Irú KV cache, q8_0), yóò nílò nǹkan bí {0} nínú {1}, pẹ̀lú àyíká ọ̀rọ̀ kan náà. Àwọn ìdáhùn á di ìsúnmọ́ díẹ̀."
+  },
+  "zh": {
+    "mem_q8_offer": "以 8 位存储时占用 {q8}，上下文不变。回答会变得略为近似。",
+    "mem_q8_short": "这台电脑的内存对此模型来说不够。以 8 位存储缓存会有帮助：{q8}，而不是 {now}，上下文不变。回答会变得略为近似。",
+    "mem_q8_go": "打开此设置",
+    "err_fit_hint_kv_q8": "使用 8 位对话内存（设置，KV cache 类型，q8_0）时，约需 {1} 中的 {0}，上下文不变。回答会变得略为近似。"
+  },
+  "zu": {
+    "mem_q8_offer": "Uma igcinwa ngamabhithi angu-8 ingathatha u-{q8}, ngomongo ofanayo. Izimpendulo ziba ngokulinganiselwa kancane.",
+    "mem_q8_short": "Inkumbulo yale khompyutha ayanele le modeli. Ukugcina i-cache ngamabhithi angu-8 kungasiza: u-{q8} esikhundleni sika-{now}, ngomongo ofanayo. Izimpendulo ziba ngokulinganiselwa kancane.",
+    "mem_q8_go": "Vula lesi silungiselelo",
+    "err_fit_hint_kv_q8": "Ngenkumbulo yengxoxo yamabhithi angu-8 (Izilungiselelo, Uhlobo lwe-KV cache, q8_0) ingadinga cishe u-{0} ku-{1}, ngomongo ofanayo. Izimpendulo ziba ngokulinganiselwa kancane."
+  },
+};
+for (const [lang, extra] of Object.entries(I18N166)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-26: 1 English-only text(s) of a batch (tools/round.js i18n-add-en); translated before the version
+const I18N167 = {
+  "en": {
+    "grp_result_avg": "Each of the two numbers is the average of {k} steps, because every step uses different tasks."
+  }
+};
+for (const [lang, extra] of Object.entries(I18N167)) Object.assign((I18N[lang] ||= {}), extra);
+
+// 2026-12-26: 1 text(s) translated by tools/round.js i18n-merge
+const I18N168 = {
+  "en": {
+    "grp_result_avg": "Each of the two numbers is the average of {k} steps, because every step uses different tasks."
+  },
+  "am": {
+    "grp_result_avg": "ከሁለቱ ቁጥሮች እያንዳንዱ የ{k} ደረጃዎች አማካይ ነው፣ ምክንያቱም እያንዳንዱ ደረጃ የተለያዩ ተግባራትን ይጠቀማል።"
+  },
+  "ar": {
+    "grp_result_avg": "كل من الرقمين هو متوسط {k} من الخطوات، لأن كل خطوة تستخدم مهامًا مختلفة."
+  },
+  "bn": {
+    "grp_result_avg": "দুটি সংখ্যার প্রতিটি {k}টি ধাপের গড়, কারণ প্রতিটি ধাপে আলাদা কাজ ব্যবহৃত হয়।"
+  },
+  "de": {
+    "grp_result_avg": "Jede der beiden Zahlen ist der Durchschnitt von {k} Schritten, weil jeder Schritt andere Aufgaben verwendet."
+  },
+  "es": {
+    "grp_result_avg": "Cada uno de los dos números es la media de {k} pasos, porque cada paso usa tareas distintas."
+  },
+  "fil": {
+    "grp_result_avg": "Ang bawat isa sa dalawang numero ay average ng {k} hakbang, dahil magkakaibang gawain ang gamit ng bawat hakbang."
+  },
+  "fr": {
+    "grp_result_avg": "Chacun des deux nombres est la moyenne de {k} étapes, car chaque étape utilise des tâches différentes."
+  },
+  "ha": {
+    "grp_result_avg": "Kowane ɗaya daga cikin lambobin biyu matsakaici ne na matakai {k}, domin kowane mataki yana amfani da ayyuka daban-daban."
+  },
+  "hi": {
+    "grp_result_avg": "दोनों संख्याओं में से हर एक {k} चरणों का औसत है, क्योंकि हर चरण में अलग कार्य होते हैं।"
+  },
+  "ht": {
+    "grp_result_avg": "Chak youn nan de chif yo se mwayèn {k} etap, paske chak etap sèvi ak travay diferan."
+  },
+  "id": {
+    "grp_result_avg": "Masing-masing dari kedua angka adalah rata-rata {k} langkah, karena setiap langkah memakai tugas yang berbeda."
+  },
+  "ig": {
+    "grp_result_avg": "Nke ọ bụla n'ime ọnụọgụ abụọ ahụ bụ nkezi nke nzọụkwụ {k}, n'ihi na nzọụkwụ ọ bụla na-eji ọrụ dị iche iche."
+  },
+  "it": {
+    "grp_result_avg": "Ciascuno dei due numeri è la media di {k} passi, perché ogni passo usa compiti diversi."
+  },
+  "ja": {
+    "grp_result_avg": "ステップごとに使うタスクが異なるため、2 つの数値はそれぞれ {k} ステップの平均です。"
+  },
+  "km": {
+    "grp_result_avg": "លេខនីមួយៗក្នុងចំណោមលេខទាំងពីរ គឺជាមធ្យមភាគនៃ {k} ជំហាន ពីព្រោះជំហាននីមួយៗប្រើកិច្ចការខុសៗគ្នា។"
+  },
+  "ko": {
+    "grp_result_avg": "단계마다 다른 과제를 사용하므로 두 숫자는 각각 {k}단계의 평균입니다."
+  },
+  "ms": {
+    "grp_result_avg": "Setiap satu daripada dua nombor itu ialah purata {k} langkah, kerana setiap langkah menggunakan tugasan yang berbeza."
+  },
+  "nl": {
+    "grp_result_avg": "Elk van de twee getallen is het gemiddelde van {k} stappen, omdat elke stap andere taken gebruikt."
+  },
+  "om": {
+    "grp_result_avg": "Lakkoofsota lamaan keessaa tokkoon tokkoon isaa giddu-galeessa tarkaanfii {k} ti, sababiin isaas tarkaanfiin hundi hojii adda addaa fayyadama."
+  },
+  "pa": {
+    "grp_result_avg": "ਦੋਵਾਂ ਨੰਬਰਾਂ ਵਿੱਚੋਂ ਹਰ ਇੱਕ {k} ਕਦਮਾਂ ਦੀ ਔਸਤ ਹੈ, ਕਿਉਂਕਿ ਹਰ ਕਦਮ ਵੱਖਰੇ ਕੰਮ ਵਰਤਦਾ ਹੈ।"
+  },
+  "pap": {
+    "grp_result_avg": "Kada un di e dos numbernan ta e promedio di {k} paso, pasobra kada paso ta usa tarea diferente."
+  },
+  "pl": {
+    "grp_result_avg": "Każda z dwóch liczb to średnia z {k} kroków, ponieważ każdy krok używa innych zadań."
+  },
+  "pt": {
+    "grp_result_avg": "Cada um dos dois números é a média de {k} passos, porque cada passo usa tarefas diferentes."
+  },
+  "ro": {
+    "grp_result_avg": "Fiecare dintre cele două numere este media a {k} pași, deoarece fiecare pas folosește sarcini diferite."
+  },
+  "ru": {
+    "grp_result_avg": "Каждое из двух чисел — среднее по {k} шагам, потому что на каждом шаге используются разные задания."
+  },
+  "sn": {
+    "grp_result_avg": "Nhamba imwe neimwe pambiri idzi iavhareji yematanho {k}, nokuti danho rega rega rinoshandisa mabasa akasiyana."
+  },
+  "sw": {
+    "grp_result_avg": "Kila moja ya namba hizi mbili ni wastani wa hatua {k}, kwa sababu kila hatua hutumia kazi tofauti."
+  },
+  "th": {
+    "grp_result_avg": "ตัวเลขทั้งสองแต่ละตัวเป็นค่าเฉลี่ยของ {k} ขั้น เพราะแต่ละขั้นใช้งานที่ต่างกัน"
+  },
+  "ur": {
+    "grp_result_avg": "دونوں اعداد میں سے ہر ایک {k} مراحل کا اوسط ہے، کیونکہ ہر مرحلہ مختلف کام استعمال کرتا ہے۔"
+  },
+  "vi": {
+    "grp_result_avg": "Mỗi con số trong hai số là trung bình của {k} bước, vì mỗi bước dùng các nhiệm vụ khác nhau."
+  },
+  "yo": {
+    "grp_result_avg": "Ọ̀kọ̀ọ̀kan nínú nọ́ńbà méjèèjì jẹ́ ìpíndọ́gba ìgbésẹ̀ {k}, nítorí ìgbésẹ̀ kọ̀ọ̀kan ń lo iṣẹ́ tó yàtọ̀."
+  },
+  "zh": {
+    "grp_result_avg": "这两个数字各为 {k} 步的平均值，因为每一步使用的任务不同。"
+  },
+  "zu": {
+    "grp_result_avg": "Inombolo ngayinye kulezi ezimbili iyisilinganiso sezinyathelo ezingu-{k}, ngoba isinyathelo ngasinye sisebenzisa imisebenzi ehlukile."
+  },
+};
+for (const [lang, extra] of Object.entries(I18N168)) Object.assign((I18N[lang] ||= {}), extra);

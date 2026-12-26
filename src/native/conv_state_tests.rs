@@ -190,3 +190,72 @@ fn without_a_ticket_nothing_is_written() {
     go(&f.model, &mut s, &prompt(), 6);
     assert!(!Path::new(&dirs(&f)[0]).exists() && !Path::new(&dirs(&f)[1]).exists());
 }
+
+fn fix_q8(arch: &str) -> Fix {
+    let model = model_hd32(arch);
+    assert!(model.set_kv_type("q8_0"), "{arch}: the 8-bit cache must be in effect");
+    Fix { files: Files::new("convstate-q8"), model }
+}
+
+/// The 8-bit cache: the file holds the blocks themselves, so a resumed conversation has the same bits as one computed from nothing with
+/// the same setting (the approximation is that of the setting, nothing is added by the disk).
+#[test]
+fn a_conversation_with_the_8_bit_cache_is_saved_and_resumed_exactly() {
+    for arch in ["qwen2", "llama"] {
+        let f = fix_q8(arch);
+        let a = active(&f, ID, "m|1", 1, 1 << 30);
+        let first = first_turn(&f, &a);
+        assert!(first.kv_is_q8() && file(&f).is_file(), "{arch}: nothing was saved");
+        let (ok, restored) = resumed_equals_scratch(&f, &a, &next_prompt(&first));
+        assert_eq!(restored, first.tokens.len(), "{arch}: the whole saved conversation is reused");
+        assert!(ok, "{arch}: resumed differs from scratch");
+        // an edited message: only the part before it comes back
+        let mut p = first.tokens[..21].to_vec();
+        p.extend([250, 249, 248, 247, 246, 245, 244, 243, 242, 241]);
+        first_turn(&f, &a);
+        let (ok, restored) = resumed_equals_scratch(&f, &a, &p);
+        assert!(ok && restored == 21, "{arch}: edited history, {restored} restored");
+    }
+}
+
+/// Every restored block equals the block that was saved, scale included, and the positions after them stay empty.
+#[test]
+fn the_restored_8_bit_blocks_equal_the_saved_ones() {
+    let f = fix_q8("llama");
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    let first = first_turn(&f, &a);
+    let mut s = f.model.new_session(128);
+    let n = cs::restore(&a, &mut s, &next_prompt(&first), f.model.lora_key(), &f.model.prefix_arch());
+    assert_eq!(n, first.tokens.len());
+    let per_pos = f.model.cfg.n_kv * f.model.cfg.head_dim / kvq8::QB;
+    let zero = kvq8::Q8Blk::ZERO;
+    for (got, want) in [(s.kv_q8().0, first.kv_q8().0), (s.kv_q8().1, first.kv_q8().1)] {
+        for (g, w) in got.iter().zip(want) {
+            assert_eq!(g[..n * per_pos], w[..n * per_pos]);
+            assert!(w[..n * per_pos].iter().any(|b| b.d != 0), "an empty cache proves nothing");
+            assert!(g[n * per_pos..].iter().all(|b| *b == zero));
+        }
+    }
+    // a file of 8-bit blocks takes 34 bytes where f16 takes 64
+    let rows = first.prefix_kv_rows().unwrap();
+    let c = &f.model.cfg;
+    assert_eq!(rows.iter().sum::<usize>() * 2, c.n_layer * 2 * c.n_kv * c.head_dim * 34 / 32);
+}
+
+/// The type is part of the identity: a file written with one type is not used after the setting changed, in either direction.
+#[test]
+fn a_file_of_the_other_cache_type_is_not_used() {
+    let f = fix_q8("llama");
+    let a = active(&f, ID, "m|1", 1, 1 << 30);
+    for (write, read) in [("q8_0", "f16"), ("f16", "q8_0")] {
+        f.model.set_kv_type(write);
+        let named = f.model.prefix_arch();
+        let first = first_turn(&f, &a);
+        f.model.set_kv_type(read);
+        assert_ne!(named, f.model.prefix_arch());
+        let mut s = f.model.new_session(128);
+        let n = cs::restore(&a, &mut s, &next_prompt(&first), f.model.lora_key(), &f.model.prefix_arch());
+        assert!(n == 0 && s.tokens.is_empty(), "{write} file used by a {read} session");
+        assert!(s.kv().0.iter().flatten().all(|x| *x == 0) && s.kv_q8().0.iter().flatten().all(|b| *b == kvq8::Q8Blk::ZERO), "a refused file must leave the session untouched");
+    }
+}

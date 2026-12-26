@@ -130,6 +130,12 @@ static RUN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// The job of each server (a server of the tests has its own port): the last one started, running or finished.
 static ACTIVE: Mutex<Vec<(u16, Arc<Job>)>> = Mutex::new(Vec::new());
 
+/// Tests: a new server on a port that an earlier test used starts without the job of that test.
+#[cfg(test)]
+pub(crate) fn forget_port(port: u16) {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| *p != port);
+}
+
 fn job_of(port: u16) -> Option<Arc<Job>> {
     ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == port).map(|(_, j)| j.clone())
 }

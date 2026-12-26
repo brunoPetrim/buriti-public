@@ -595,6 +595,35 @@ fn the_verdict_uses_the_8_bit_cache_only_where_it_applies() {
     assert!(slots_extra_mb("4", &a8, 4096) < slots_extra_mb("4", &a, 4096));
 }
 
+/// The 8-bit cache is proposed exactly when it changes the verdict, and only where the own engine would use it.
+#[test]
+fn the_8_bit_cache_is_proposed_only_when_it_helps() {
+    let a = llama1b();
+    let says = |r: &FitResult| r.hints.iter().any(|h| code(h) == "err_fit_hint_kv_q8");
+    let run = |a: &Arch, gb: u64, ctx: u32, e: EngineKind| fit(&spec(GB, Some(a.clone())), ctx, &pc(gb), e, Processor::Cpu);
+    let q8 = a.clone().with_kv_type("q8_0");
+    let rank = |v: Verdict| match v { Verdict::Fits => 2, Verdict::Tight => 1, _ => 0 };
+    let (mut helped, mut useless) = (0, 0);
+    for gb in 2..=16 {
+        for ctx in [4096u32, 16384, 32768, 65536, 131072] {
+            let (f, q) = (run(&a, gb, ctx, NATIVE), run(&q8, gb, ctx, NATIVE));
+            let better = rank(q.verdict) > rank(f.verdict);
+            assert_eq!(says(&f), better, "{gb} GB, {ctx} tokens: {:?} to {:?}", f.verdict, q.verdict);
+            assert!(!says(&q), "already on");
+            assert!(!says(&run(&a, gb, ctx, LLAMA)), "llama.cpp does not use this setting");
+            helped += usize::from(better);
+            useless += usize::from(!better && f.verdict != Verdict::Fits);
+        }
+    }
+    assert!(helped > 0 && useless > 0, "the table must hold both cases: {helped} helped, {useless} short but not helped");
+    // a model that cannot keep 8-bit blocks (head size) never gets the advice
+    let mut odd = a.clone();
+    odd.head_dim = 80;
+    for gb in 2..=16 {
+        assert!(!says(&run(&odd, gb, 131072, NATIVE)), "{gb} GB");
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ Qwen4-35B-A3B (qwen4exp), qx2 2026-12-13
 // The numbers are the real first-shard header of unsloth/Qwen4-35B-A3B-GGUF UD-IQ1_S (data only).
 

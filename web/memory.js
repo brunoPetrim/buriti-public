@@ -30,6 +30,9 @@
     mem_bar_this: "This model",
     mem_bar_plain: "Plain multi-head cache",
     mem_q8: "The cache is stored in 8 bits (Settings).",
+    mem_q8_offer: "Stored in 8 bits it would take {q8}, with the same context. The answers become slightly approximate.",
+    mem_q8_short: "This model is short of memory on this computer. Storing the cache in 8 bits would help: {q8} instead of {now}, with the same context. The answers become slightly approximate.",
+    mem_q8_go: "Open this setting",
     mem_llama: "These numbers are for the llama.cpp engine, which stores the cache differently from the own engine.",
     mem_refresh: "Refresh",
     mem_none: "No model is chosen in Settings, so there is nothing to show.",
@@ -77,6 +80,11 @@
     if (d.plain > 0) parts.push(fill(tx("mem_plain"), { plain: fmtBytes(d.plain) }), compareText(d));
     return parts.filter(Boolean).join(" ");
   }
+  // the 8-bit cache, when it is off and would work here (the server decides both); "" = nothing to say
+  function offerText(d) {
+    if (!d || !d.q8 || !(d.q8.bytes > 0)) return "";
+    return fill(tx(d.q8.short ? "mem_q8_short" : "mem_q8_offer"), { q8: fmtBytes(d.q8.bytes), now: fmtBytes(d.total) });
+  }
   // one line of numbers of one layer: the busiest expert, its share of the picks, the experts never picked
   function expertStats(layer) {
     const c = layer.counts || [], n = c.length, picks = c.reduce((a, b) => a + b, 0);
@@ -87,7 +95,7 @@
     return fill(tx("mem_ex_row"), { layer: String(s.layer), tokens: String(s.tokens), busiest: String(s.busiest), share: s.share.toFixed(0), even: s.even.toFixed(0), unused: String(s.unused), n: String(s.n) });
   }
 
-  const pure = { fmtBytes, ratio, compareText, rowsModel, summaryText, expertStats, expertText, EN };
+  const pure = { fmtBytes, ratio, compareText, rowsModel, summaryText, offerText, expertStats, expertText, EN };
   if (typeof module !== "undefined" && module.exports) { module.exports = pure; }
   if (typeof document === "undefined" || typeof window === "undefined") return;
   window.memoryPanelPure = pure;
@@ -113,6 +121,11 @@
       out.append(h("ul", { class: "mem-rows" }, rows.map((r) => h("li", {}, fill(tx("mem_row"), { kind: r.label, bytes: fmtBytes(r.bytes), pct: String(r.pct) })))));
     }
     if (d.kv === "q8_0") out.append(h("p", { class: "hint" }, tx("mem_q8")));
+    const offer = offerText(d);
+    if (offer) {
+      out.append(h("p", d.q8.short ? {} : { class: "hint" }, offer),
+        h("button", { type: "button", class: "btn sec sm", "data-goto": "cfg", "data-focus": "kvtype" }, tx("mem_q8_go")));
+    }
     if (d.engine === "llama") out.append(h("p", { class: "hint" }, tx("mem_llama")));
   }
 

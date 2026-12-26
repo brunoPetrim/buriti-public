@@ -377,11 +377,19 @@ test("a setting of one configuration never stays on for the next one (the progra
   assert.ok(all.some((c) => c.id === "kvq8"), "the case that leaked is still in the list");
 });
 
+test("the report names the back ends of llama.cpp and compares its prefill with small batches", () => {
+  const raw = { llama_rounds: [{ pp: 200, pp_small: 50, backends: "MTL,BLAS" }, { pp: 100, pp_small: 30 }, { pp: 300, pp_small: 60 }, { pp: 400, pp_small: null }, { pp: null, pp_small: 10 }] };
+  assert.deepStrictEqual(P.llamaBackend(raw), { registered: "MTL,BLAS", small_ubatch: 16, n: 3, prefill_tok_s: 200, prefill_small_tok_s: 50, small_vs_full_pct: 25 });
+  const none = P.llamaBackend({ llama_rounds: [{ pp: 100 }] });
+  assert.ok(none.registered === null && none.n === 0 && none.small_vs_full_pct === null, "an older or failed measure is unknown, not zero");
+});
+
 test("llama-bench runs on the CPU only in every call (the macOS package would pick the GPU)", () => {
   assert.deepStrictEqual(P.LLAMA_CPU_ARGS, ["-dev", "none", "-ngl", "0"]);
   const src = fs.readFileSync(path.join(__dirname, "ci-perf-arm.js"), "utf8");
   const calls = src.split("L.runLlamaBench(").slice(1);
   assert.ok(calls.length >= 2);
-  for (const c of calls) assert.ok(c.slice(0, c.indexOf("})")).includes("extra: LLAMA_CPU_ARGS"), "a llama-bench call without the CPU flags");
+  for (const c of calls) assert.ok(c.slice(0, c.indexOf("})")).match(/extra: LLAMA_(CPU|SMALL)_ARGS/), "a llama-bench call without the CPU flags");
+  assert.deepStrictEqual(P.LLAMA_SMALL_ARGS, [...P.LLAMA_CPU_ARGS, "-ub", "16"]);
   assert.ok(src.includes("settings: loadSettings(cfg)"), "loadModel gets the complete settings of the configuration");
 });
